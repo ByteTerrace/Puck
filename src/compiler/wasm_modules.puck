@@ -91,6 +91,9 @@ positional fn read_imports(
       made.effect = .node
       made.takes = put_types(&room, &m, shape.takes)
       made.gives = put_types(&room, &m, shape.gives)
+      // A module of WebAssembly says nothing of secrets, of its own functions either.
+      made.params = Spans.Span()
+      made.outcomes = Spans.Span()
       room.push(&m.externals, made)
       room.push(&w.functions, WasmReader.Function(shape = shape, name = made.name))
     } else if sort == u8(WasmBytes.Sort.table) {

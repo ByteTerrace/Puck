@@ -51,16 +51,17 @@ printed [PIR](pir.md) including the function's push block, and what it calls. Th
 name appears in fault messages.
 
 Bodies travel into callers unless the module is raw, implements an interface, has a
-cell or calls code whose body cannot travel.
+cell or calls code whose body cannot travel. Those of a raw module that exports a function which
+[leaves something open](lang.md#a-type-left-open) travel into raw modules.
 
-[PUCKIFC v20](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v22](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
 (16), asker parameters (32) and scripts (64). Implementations bind by interface hash.
 
 Export order gives ordinals. Each entry carries the name, signature, parameter and
-result types, effect, positional flag, names, shader restriction, facts and retained views.
+result types, effect, flags for positional arguments and for a result that may be left, names, shader restriction, facts and retained views.
 A byte counts the views (255 means all). Each uses four bytes for `Of, Deep, Into, At`.
 The rows about memory are part of the same bytes and the same key. For an
 allocation, `from_in` names it within the function. Two views with the same
@@ -121,15 +122,24 @@ worlds ask, and goes on to each declaration that these name, in whichever module
 - A constant from a [file](lang.md#data) counts with what the file has.
 
 ```
-source = SHA-256(tag("puck.source.v1") ‖ u32 instances ‖ {str module, str numbers}* ‖ u32 declarations ‖
-                 {str module, str name, u32 bytes, words}*)          sorted by module and name
+source = SHA-256(tag("puck.source.v2") ‖ u32 instances ‖ {str module, str numbers, u32 n, str name*n}* ‖
+                 u32 declarations ‖ {str module, str name, u32 bytes, words}*)
 ```
 
-`numbers` are the [number inputs](lang.md#8-worlds) that the world gives. The words of a declaration are its tokens as they
+`numbers` are the [number inputs](lang.md#8-worlds) that the world gives. The names of an instance are those of its inputs,
+of its number inputs, and of the functions and scripts that other worlds ask for, each in the order of their
+declarations: the rest of the plan has a place for each and no name. The words of a declaration are its tokens as they
 are written, each with its length in 4 bytes, and `0xFFFFFFFF` before each statement. A text in quotes is its value. So
-comments, spaces, line breaks and a comma before a closing bracket do not count, nor `export` before a declaration, nor where
+comments, spaces, line breaks and a comma before a closing bracket do not count, nor `export` before a declaration, nor
 in which file it stands. Another name of a variable does count, as does another way to write a number: that is another
 source, though it may do the same.
+
+**The order of the declarations.** They are sorted by module, and then by name, so a declaration can move. Two kinds
+stand behind the others of their module in the order of the text, since that says what they do: the
+[scripts](lang.md#scripts), which go on one after the other, whether the state has them or a struct, and the passes, of
+which each draws over the ones before. Inputs, and functions that are asked for, count in their order too. Nothing else
+runs or gets a number by where it is declared. The members of a state, a struct or an enum have an order as well, but
+that lies within one declaration, whose words keep theirs.
 
 ## 3. The plan's bytes
 

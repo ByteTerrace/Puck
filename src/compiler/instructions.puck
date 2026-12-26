@@ -25,7 +25,7 @@ import Views
 //   of 4 bytes, or of 8 with EVEX.W, for all lanes. `k` works on masks alone: `x` and `y` say there what stands in VEX.L.
 //   A name gets a `v` in front in the forms `x`, `y`, `e` and `z`, but not with `k`.
 // - An instruction writes its first operand if `>` does not name others: fields, `a`, `d` and `s` for rax, rdx and rsp,
-//   and `*` for all.
+//   `b` for the four from rax to rbx, and `*` for all.
 // - Then comes what it does to the flags, if anything: with `=` they tell the sign of its first operand and whether that
 //   is zero, with `:` only the latter, with `!` nothing of it, and `~` leaves some of them as they were. `?` reads them.
 // - Behind `@` stands what the check of code that holds secrets asks ([Leaks]): how the instruction uses what it writes,
@@ -168,8 +168,8 @@ const lines = [
   "nop - 66.90 > @n",
   "nop m4 0F1F/0 > @n",
   "nop m2 66.0F1F/0 > @n",
-  "cpuid - 0FA2 >*",
-  "xgetbv - 0F01/2 >*",
+  "cpuid - 0FA2 >b",
+  "xgetbv - 0F01/2 >ad",
   "rdpru - 0F01/75 >ad",
   "rdtsc - 0F31 >ad",
   "rdpmc - 0F33 >ad",
@@ -475,6 +475,7 @@ export flags Writes: u8 {
   rdx = 16
   rsp = 32
   all = 64
+  to_rbx = 128  /// rax, rcx, rdx and rbx, the first four.
 }
 
 /// A way to give a [Row] its operands: what each may be, and where each goes.
@@ -722,6 +723,7 @@ positional fn written_by(c: u8) -> Writes {
       else if c == 'a' then .rax
       else if c == 'd' then .rdx
       else if c == 's' then .rsp
+      else if c == 'b' then .to_rbx
       else if c == '*' then .all
       else .none
 }
@@ -957,6 +959,7 @@ export positional fn written(r: Row, member: u8, reg: u8, rm: u8, first: u8, mem
       | (if w & .rax != .none then 1 else 0)
       | (if w & .rdx != .none then 4 else 0)
       | (if w & .rsp != .none then 16 else 0)
+      | (if w & .to_rbx != .none then 15 else 0)
 }
 
 /// What [r] leaves in the flags, with [number] at its end. A rotation writes two of them, a shift by nothing none, and
@@ -975,7 +978,7 @@ export positional fn asks_flags(r: Row, member: u8) -> bool {
 /// Whether [r] reads rax, rcx or rdx though no operand says so, or as the operand cl.
 export positional fn hides(r: Row) -> bool {
   let counts = any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'c' })
-  return counts or r.writes & (.rax | .rdx) != .none or r.writes == .all or r.name == wide_product
+  return counts or r.writes & (.rax | .rdx | .to_rbx) != .none or r.writes == .all or r.name == wide_product
 }
 
 const wide_product: u128 = letters("mulx")
@@ -1284,6 +1287,13 @@ example {
   i.next == 5 and i.wide and i.memory and i.size == 8
   i.reg == 0 and i.base == 9 and i.index == 1 and i.scale == 4 and i.disp == -8
   i.written == 1
+}
+// cpuid writes four registers and xgetbv two, and both leave the stack pointer.
+const asked: [u8] = [0x0F, 0xA2, 0x0F, 0x01, 0xD0]
+example {
+  let all = read(asked, 0) else { return false }
+  let state = read(asked, all.next) else { return false }
+  all.written == 0xF and state.written == 0x5 and state.next == 5
 }
 // The first four bytes of the first are not read. The second is, with the upper bit of its first register.
 example {

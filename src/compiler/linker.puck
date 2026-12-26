@@ -835,24 +835,48 @@ positional fn hide(
   return item
 }
 
-// Lists the words that [f] takes, or those that it gives, where the convention has them, with what each says of
-// secrets. A function whose values cannot cross has none.
+// What a function takes and what it gives, in [Watch.passed].
+struct Sides { takes: Spans.Span = Spans.Span() gives: Spans.Span = Spans.Span() }
+
+// The words that the function [f] takes and gives, with what each says of secrets.
+positional fn sides_of(l: &Linker, m: &Pir.Module, w: &Watch, f: Pir.Function) -> Sides {
+  let types = stack(Lists.List(Pir.Type))
+  for one in (f.values.each(m.values.used())[0..f.params.count] else []) { l.room.push(&types, one.type) }
+  let locator = stack(Conventions.Locator)
+  let takes = l.pass(&m, &w, types.used(), f.params.each(m.params.used()), [], &locator, false)
+  types.count = 0
+  let outcomes = f.gives.each(m.outcomes.used())
+  for one in outcomes { l.room.push(&types, one.type) }
+  locator.begin_results()
+  return Sides(takes = takes, gives = l.pass(&m, &w, types.used(), [], outcomes, &locator, true))
+}
+
+// The same of [e], a function of another image, as the interface of its module says it.
+positional fn sides_outside(l: &Linker, m: &Pir.Module, w: &Watch, e: Pir.External) -> Sides {
+  let locator = stack(Conventions.Locator)
+  let takes = l.pass(&m, &w, e.takes.each(m.types.used()), e.params.each(m.params.used()), [], &locator, false)
+  locator.begin_results()
+  let outcomes = e.outcomes.each(m.outcomes.used())
+  return Sides(takes = takes, gives = l.pass(&m, &w, e.gives.each(m.types.used()), [], outcomes, &locator, true))
+}
+
+// Lists the words of a function that takes [types], or that gives them, where the convention has them. A row of [params]
+// or of [outcomes] says of each what is secret of it, or none does. What cannot cross has no word.
 positional fn pass(
   l: &Linker,
   m: &Pir.Module,
   w: &Watch,
-  f: Pir.Function,
+  types: [Pir.Type],
+  params: [Pir.Param],
+  outcomes: [Pir.Outcome],
   locator: &Conventions.Locator,
   gives: bool,
 ) -> Spans.Span {
   let at = w.passed.count
-  let values = f.values.each(m.values.used())
-  let params = f.params.each(m.params.used())
-  let outcomes = f.gives.each(m.outcomes.used())
-  for k in 0..(if gives then length(outcomes) else length(params)) {
+  for k in 0..length(types) {
     let param = params[k] else Pir.Param()
     let outcome = outcomes[k] else Pir.Outcome()
-    let type = if gives then outcome.type else (values[k] else Pir.Value()).type
+    let type = types[k]
     let word = word_of(type.kind) else { continue }
     let each = if type.kind.is_integer() then max(type.kind.bytes() / 8, 1) else 1
     for _ in 0..max(type.lanes, 1) * each {
@@ -895,10 +919,10 @@ positional fn callee(l: &Linker, m: &Pir.Module, w: &Watch, x: Fixup) -> Leaks.C
   let s = stack(Conventions.Signature)
   if what.what == .function {
     let f = m.functions.used()[what.row] else { return made }
+    let sides = l.sides_of(&m, &w, f)
     made.callee = .function
-    made.takes = l.pass(&m, &w, f, &locator, false)
-    locator.begin_results()
-    made.gives = l.pass(&m, &w, f, &locator, true)
+    made.takes = sides.takes
+    made.gives = sides.gives
     return made
   }
   if text == Routines.reveal {
@@ -917,10 +941,20 @@ positional fn callee(l: &Linker, m: &Pir.Module, w: &Watch, x: Fixup) -> Leaks.C
   }
   if what.what == .external {
     let one = m.externals.used()[what.row] else { return made }
+    if one.convention == .puck {
+      // The call goes through a slot that is bound by the interface of the module, which says what is secret, and the
+      // check of that function in its own image holds it to the same.
+      let sides = l.sides_outside(&m, &w, one)
+      made.callee = .function
+      made.takes = sides.takes
+      made.gives = sides.gives
+      return made
+    }
     if not signature_outside(&l.room, &m, one, &s) { return made }
   } else if Texts.starts_with(text = text, front = "out ") {
     read_signature(&l.room, text[4..] else "", &s)
   } else {
+    made.unknown = true
     return made
   }
   made.takes = l.pass_kinds(&w, s.takes, &locator, false)
@@ -938,11 +972,9 @@ export positional fn is_tight(l: &Linker, m: &Pir.Module, one: Piece, found: &Li
   let f = m.functions.used()[one.row - 1] else { return true }
   let w = stack(Watch)
   let code = stack(Leaks.Code(bytes = one.bytes))
-  let locator = stack(Conventions.Locator)
-  let takes = l.pass(&m, &w, f, &locator, false)
-  locator.begin_results()
-  let gives = l.pass(&m, &w, f, &locator, true)
-  for x in one.fixups { if x.called { l.room.push(&w.calls, l.callee(&m, &w, x)) } }
+  let sides = l.sides_of(&m, &w, f)
+  // A call by a distance, and one through a slot beside the code, to a function of another image or of a host.
+  for x in one.fixups { l.room.push(&w.calls, l.callee(&m, &w, x)) }
   for x in one.told {
     if x.mark == .buffer {
       let item = Leaks.Buffer(at = -i64(x.number >> 32), bytes = i64(x.number & 0xFFFFFFFF))
@@ -967,8 +999,8 @@ export positional fn is_tight(l: &Linker, m: &Pir.Module, one: Piece, found: &Li
       own.hides = if whole then .all else .some
     }
   }
-  code.takes = takes.each(w.passed.used())
-  code.gives = gives.each(w.passed.used())
+  code.takes = sides.takes.each(w.passed.used())
+  code.gives = sides.gives.each(w.passed.used())
   code.calls = w.calls.used()
   code.passed = w.passed.used()
   code.buffers = w.buffers.used()

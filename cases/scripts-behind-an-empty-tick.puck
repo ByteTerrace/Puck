@@ -1,0 +1,35 @@
+// puckc run --headless --fresh --out out/scripts-behind --replay cases/scripts-alone.replay
+/// The same as [without the block](scripts-without-a-tick.puck).
+module Order
+struct Car { km: u32 = 0 }
+struct Bee { hops: u32 = 0 }
+state { x: u32 in 0..=1000 = 1 cars: [Car; 2] bees: [Bee; ..=4] }
+begin {
+  double()
+  cars[1].add()
+  if let bee = bees.add(Bee()) { bees[bee].hop() }
+}
+script double() {
+  for turn in 0..3 {
+    x = clamp(x * 2, 0, 1000)
+    wait 1
+  }
+}
+script add(car: &Car) {
+  for turn in 0..3 {
+    x = clamp(x + 3, 0, 1000)
+    wait 1
+  }
+}
+script hop(bee: &Bee) {
+  for turn in 0..3 {
+    wrap(bee.hops += 1)
+    wait 1
+  }
+}
+tick { }
+world order {
+  rate 60
+  Order()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -1,0 +1,12 @@
+// puckc run --headless --fresh --seed 7 --ticks 2 --out out/seeds-of-a-run
+// puckc run --headless --fresh --seed seven --ticks 2 --out out/seeds-of-a-run fails "a seed has 1 to 32 hexadecimal digits"
+// puckc run --headless --seed 8 --ticks 2 --out out/seeds-of-a-run fails "the world has another seed"
+/// What is no seed is refused before `--fresh` takes the save away: the world still has the seed of the first run.
+module Counted
+state { turns: u32 = 0 }
+tick { wrap(turns += 1) }
+world counted {
+  rate 60
+  Counted()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

@@ -123,7 +123,7 @@ export fn commands(
   let before = w.used
   w.write_value(0u16)
   var count: u32 = 0
-  let has_first = has_focus(devices = &devices, players = &players, person = 0, world = world)
+  let has_first = place_in(devices = &devices, players = &players, person = 0, world = world) != none
   for i in 0..length(seats) bound 65535 {
     let seat = &seats[i]
     let bytes = seat.layout.bytes
@@ -194,16 +194,16 @@ export fn commands(
   store(u16, place, u16(min(count, 65535)))
 }
 
-// Whether the focus of [person] is with a player in [world].
-fn has_focus(
+// The place of [person] in [world], if the focus is on it.
+fn place_in(
   devices: &Devices.Connected,
   players: &Players.Table,
   person: u32 in 0..Players.people,
   world: u32,
-) -> bool {
-  let way: u32 in 0..Players.ways = devices.focus.world_of(person) else { return false }
-  let place = &players.places[Players.player_in(person, way)]
-  return place.mark != 0 and place.world == world
+) -> Players.Place? {
+  let way: u32 in 0..Players.ways = devices.focus.world_of(person) else { return none }
+  let place = players.places[Players.player_in(person, way)]
+  return if place.mark != 0 and place.world == world then place else none
 }
 
 /// Says to the thread of the window what the players of [world] ask of the machine after a tick. [front] says whether
@@ -218,29 +218,14 @@ export fn request(
   state: [u8],
   now: u64,
 ) {
-  let seats = p.seats
   let effects = exported(p = &p, state = state, name = "haptics")
-  let haptics = stack([Haptics.Effects; Players.people])
-  let numbers = stack([u32; Players.people])
-  var has_player = false
-  var keys = false
-  for k in 0u32..Players.people {
-    // What the others have said of their players stays. No world moves the gamepad of somebody whose focus is
-    // elsewhere.
-    let way: u32? = devices.focus.world_of(k)
-    haptics[k] = if way == none then Haptics.at_rest(k) else requests.haptics[k]
-    numbers[k] = if devices.entries[k].is_here then devices.entries[k].device else 0
-    let nth: u32 in 0..Players.ways = way else { continue }
-    let place = &players.places[Players.player_in(k, nth)]
-    if place.mark == 0 or place.world != world { continue }
-    has_player = true
-    let one = effects[place.place * size(Haptics.Effects)..][0..size(Haptics.Effects)] else ""
-    haptics[k] = if length(one) == size(Haptics.Effects) then Haptics.Effects(address(one)) else Haptics.at_rest(k)
-    if k == 0 { if let seat = &seats[place.seat] { keys = takes_keys(seat = &seat) } }
-  }
-  if has_player { InputRequests.set_haptics(r = &requests, devices = numbers, haptics = &haptics, now = now) }
+  shake(requests = &requests, devices = &devices, players = &players, world = world, effects = effects, now = now)
   if not front { return }
   let some = stack([0u32])
+  var keys = false
+  if let place = place_in(devices = &devices, players = &players, person = 0, world = world) {
+    if let seat = &p.seats[place.seat] { keys = takes_keys(seat = &seat) }
+  }
   // The controls of the player are keys too, where there are several parts.
   if keys or devices.focus.count > 1 { some[0] = some[0] | InputRequests.keys }
   devices.focus.asks_alone = keys and says(p = &p, state = state, name = "mouse")
@@ -252,4 +237,85 @@ export fn request(
     if requests.writing.on { some[0] = some[0] | InputRequests.text }
   }
   requests.request(some[0])
+}
+
+// Says what the gamepads of the players of [world] do from its tick at [now] on. [effects] has the bytes of its export
+// `haptics`.
+fn shake(
+  requests: &InputRequests.Requests,
+  devices: &Devices.Connected,
+  players: &Players.Table,
+  world: u32,
+  effects: [u8],
+  now: u64,
+) {
+  let haptics = stack([Haptics.Effects?; Players.people])
+  let numbers = stack([u32; Players.people])
+  var has_player = false
+  for k in 0u32..Players.people {
+    numbers[k] = if devices.entries[k].is_here then devices.entries[k].device else 0
+    // No world moves the gamepad of somebody whose focus is elsewhere.
+    if devices.focus.world_of(k) == none { haptics[k] = Haptics.at_rest(k) }
+    // Of the players of other worlds this one says nothing.
+    let place = place_in(devices = &devices, players = &players, person = k, world = world) else { continue }
+    has_player = true
+    let one = effects[place.place * size(Haptics.Effects)..][0..size(Haptics.Effects)] else ""
+    haptics[k] = if length(one) == size(Haptics.Effects) then Haptics.Effects(address(one)) else Haptics.at_rest(k)
+  }
+  if has_player { InputRequests.set_haptics(r = &requests, devices = numbers, haptics = &haptics, now = now) }
+}
+
+// What a trial asks for its players.
+struct Trial { requests: InputRequests.Requests devices: Devices.Connected players: Players.Table }
+
+// The world [world] has ticked at [now], and the large motor of its player is to turn with [low].
+fn ticks(t: &Trial, world: u32, low: u8, now: u64) {
+  let own = stack(Haptics.Effects(low = low))
+  let effects = view_from_pointer([u8], address(own), size(Haptics.Effects))
+  shake(requests = &t.requests, devices = &t.devices, players = &t.players, world = world, effects = effects, now = now)
+}
+
+// How the large motor of [player] turns at [now], as the thread of the window reads it.
+fn motor_of(t: &Trial, player: u32 in 0..Players.people, now: u64) -> u8? {
+  let to = stack(Haptics.Effects)
+  let device = t.devices.entries[player].device
+  if InputRequests.haptics_of(r = &t.requests, device = device, now = now, to = &to) == none { return none }
+  return to.low
+}
+
+// Two players in two worlds. The world of the second one stops while the gamepad rumbles, and the other one ticks on.
+example {
+  let t = stack(Trial)
+  for k in 0u32..2 {
+    t.devices.entries[k].is_here = true
+    t.devices.entries[k].device = k + 5
+    t.players.sit(player = k, world = k, seat = 0, place = 0)
+  }
+  let step = 16000000u64
+  ticks(t = &t, world = 1, low = 200, now = 60 * step)
+  for n in 60u64..90 {
+    ticks(t = &t, world = 0, low = 90, now = n * step)
+    motor_of(t = &t, player = 0, now = n * step) == 90
+    // It ends 250 ms after the last tick of its own world.
+    motor_of(t = &t, player = 1, now = n * step) == (if n <= 75 then 200 else 0)
+  }
+}
+
+// Both in one world, which goes on when the second one goes over to another. What it said of that one ends all the same.
+example {
+  let t = stack(Trial)
+  for k in 0u32..2 {
+    t.devices.entries[k].is_here = true
+    t.devices.entries[k].device = k + 5
+    t.players.sit(player = k, world = 0, seat = 0, place = 0)
+  }
+  let step = 16000000u64
+  ticks(t = &t, world = 0, low = 200, now = 60 * step)
+  t.players.sit(player = 1, world = 1, seat = 0, place = 0)
+  for n in 61u64..90 {
+    ticks(t = &t, world = 0, low = 200, now = n * step)
+    motor_of(t = &t, player = 1, now = n * step) == (if n <= 75 then 200 else 0)
+  }
+  ticks(t = &t, world = 1, low = 30, now = 90 * step)
+  motor_of(t = &t, player = 1, now = 90 * step) == 30
 }

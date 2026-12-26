@@ -9,7 +9,7 @@ import Views
 /// Writes the draw words d0, d1 and d2 of a module instance (`spec/arithmetic.md` §4) to [out], from [world] and
 /// [instance], the instance's oldest key.
 export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.draw.v1\0")
   h.update(world)
   add_text(h = &h, text = instance)
@@ -19,7 +19,7 @@ export fn draws(out: &[u8; 12], world: [u8], instance: [u8]) {
 /// Writes the draw words e0, e1 and e2 of a random source (`spec/arithmetic.md` §4) to [out], from the oldest name of
 /// [source] and that of the [block] that draws, which is empty for a timeless source.
 export fn source_draws(out: &[u8; 12], source: [u8], block: [u8]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.source.v1\0")
   add_text(h = &h, text = source)
   add_text(h = &h, text = block)
@@ -28,23 +28,23 @@ export fn source_draws(out: &[u8; 12], source: [u8], block: [u8]) {
 
 // Begins the number of a population in the instance whose oldest key is [instance]. The way to the population follows,
 // and then [numbered] (`spec/layout.md` §3).
-fn number(h: &Sha256.Hasher, instance: [u8]) {
+fn number(h: &Sha256.Hasher(u8), instance: [u8]) {
   h.update("puck.population.v1\0")
   add_text(h = &h, text = instance)
 }
 
 // Adds a member of a struct to the way to a population.
-fn through(h: &Sha256.Hasher, key: [u8]) { add_text(h = &h, text = key) }
+fn through(h: &Sha256.Hasher(u8), key: [u8]) { add_text(h = &h, text = key) }
 
 // Adds an element of an array to the way to a population.
-fn past(h: &Sha256.Hasher, index: u32) {
+fn past(h: &Sha256.Hasher(u8), index: u32) {
   let place = stack([u8; 4])
   store(u32, place, index)
   h.update(place)
 }
 
 // Writes the number of a population that begins at [tick] to [out].
-fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
+fn numbered(h: &Sha256.Hasher(u8), tick: u64, out: &[u8; 4]) {
   let when = stack([u8; 8])
   store(u64, when, tick)
   h.update(when)
@@ -52,13 +52,13 @@ fn numbered(h: &Sha256.Hasher, tick: u64, out: &[u8; 4]) {
 }
 
 // Writes the first bytes of the digest of [h] to [out].
-fn finish(h: &Sha256.Hasher, out: &[u8]) {
+fn finish(h: &Sha256.Hasher(u8), out: &[u8]) {
   let digest = stack([u8; Sha256.digest_bytes])
   h.finish(digest)
   Views.copy(to = out, from = digest[0..min(length(out), Sha256.digest_bytes)])
 }
 
-fn add_text(h: &Sha256.Hasher, text: [u8]) {
+fn add_text(h: &Sha256.Hasher(u8), text: [u8]) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(text)))
   h.update(count)
@@ -79,7 +79,7 @@ export fn number_pools(types: [Layouts.Type], text: [u8], block: &[u8], instance
     Views.clear(of = below)
     let upper: u64 = at + 4 else { return }
     let place = &block[upper..upper + 4] else { return }
-    let h = stack(Sha256.Hasher)
+    let h = stack(Sha256.Hasher(u8))
     number(h = &h, instance = instance)
     for k in 0..w.depth {
       let level = &w.levels[k]

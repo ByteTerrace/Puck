@@ -549,7 +549,8 @@ that asks for the time, or for something of the processor that the key does not 
 and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
 there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
 
-With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. Their results are
+With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
+asks first whether they are there runs as machine code, and one that runs them all the same is left to the interpreter. Their results are
 cached apart from those of the processor as it is, by the same key.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
@@ -684,11 +685,11 @@ each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks a
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store. It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
 for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed and after an edit
-that is undone, one chain and state after each tick whatever the code is made for, saves that go on with other code, and
-the same budgets refused everywhere. It also saves into worlds that `puckc run` plays, since no build and no
-world alone shows whether a run outlives its edits. It starts itself with copies of
-`slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
-its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
+that is undone, other rules after an edit of what the world does, one chain and state after each tick whatever
+the code is made for, saves that go on with other code, and the same budgets refused everywhere. It also saves
+into worlds that `puckc run` plays, since no build and no world alone shows whether a run outlives its edits. It
+starts itself with copies of `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and its
+mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
 A run that dies or hangs is told with its exit code and what it said last. With
 `PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
 

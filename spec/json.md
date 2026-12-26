@@ -6,6 +6,7 @@ does it with memory, [JsonTrees](../src/std/text/jsontrees.puck) keeps a documen
 
 - [Four programs](#four-programs)
 - [What is taken](#what-is-taken)
+- [Names that are there twice](#names-that-are-there-twice)
 - [Numbers](#numbers)
 - [How each type looks](#types)
 - [What is written](#what-is-written)
@@ -120,7 +121,7 @@ A text is taken if it is one value of the grammar of RFC 8259 with nothing but b
 
 | Text | What becomes of it |
 |---|---|
-| A name twice in one object | Refused (`repeated`). With `Allows.repeated_names` the last one counts. `check` alone does not look for it, nor is it looked for in what is passed by or in a `Json.Value`, and `look` takes the first one |
+| A name twice in one object | Refused (`repeated`), [wherever that stands](#names-that-are-there-twice). With `Allows.repeated_names` the last one counts |
 | Half of a surrogate pair, such as `"\ud83d"` | Refused. With `Allows.halves` it becomes U+FFFD, as for the messages of an editor |
 | Bytes that are no UTF-8, a byte order mark, UTF-16 | Refused |
 | Numbers of any length and size | Taken by `check` and by a tree. A type refuses what it does not hold |
@@ -133,6 +134,28 @@ is wrong: `3:14: /items/2/price: ` and so on. `Reader.fault` has the same as a v
 
 `Json.look` does not check what it passes by: it goes by the quotes and the brackets. Whoever has to know that all of the
 text is JSON asks `check` first.
+
+## Names that are there twice
+
+Two programs can each take another one of two values with one name, and then what the first one checked is not what the
+second one does. RFC 7493 (I-JSON, 2015) forbids such names for that reason. A reader here refuses them wherever the object
+stands: in a struct, an enum, a map, a list of entries or a tree, in a `Json.Value`, in the value of a member that the type has not,
+among such members, and in `check`. Two names are the same if they say the same: `"a"` and `"\u0061"` are.
+
+With `Allows.repeated_names` the last one counts, as if those before it were not there: nothing of them stays. So of
+`{"p": {"x": 1}, "p": {"y": 2}}` the `x` of `p` is what it was before the text was read. The values before the last one have
+to be JSON. In a list of entries and a map they also have to be of the type, and without a supply the list has to have
+room for all of them. A tree has the last member of each name and no other.
+
+`Json.look` compares no names, and of two that are the same it takes the first one. After `check` there are none.
+
+The names come from a stranger too. They are sorted by a number made of each and then by themselves, so n names of one
+object take n log2 n comparisons at most, whoever chose them. For that each name takes two words of memory while its object is
+open, and so does the object:
+
+- **With a supply** there is as much of it as the text needs: in `JsonRooms.read_in`, `JsonRooms.check` and a tree.
+- **Without one** 2,048 names and objects can be open at once (`Json.most_names`). A text with more is refused (`many`),
+  unless whoever reads gives more room in `Reader.names`. The members of a struct count only if some are none that it has.
 
 ## Numbers
 
@@ -210,11 +233,11 @@ target and in a constant, and costs what the same code by hand does.
   asks for. A `/` and all beyond ASCII stand as they are.
 - **In lines** with `Writer.indent`: each member and element on a line of its own, and a blank behind the colon.
 - **Canonical** by `write_canonical`, as RFC 8785 has it: the names in the order of their units of UTF-16 and the numbers as
-  JavaScript writes them, so that a digest or a signature can be made of it. A whole number, or one of more than
-  17 digits, is a fault (`outside`) if the nearest number with 64 bits and a floating point is another one as JavaScript
-  writes it: 2^53 + 1 and 2^56 are, and 10^17 is none. Such a number belongs into a text. So no two values that a type tells
-  apart have one form. A `Json.Value` is a fault too (`kind`), since nobody put its bytes into that form. `JsonTrees.write`
-  does so with a writer that is `is_canonical`.
+  JavaScript writes them, so that a digest or a signature can be made of it. A whole number is taken if the shortest
+  decimal of the nearest binary64 is the same number: all up to 2^53 are, and 10^17 is. Any other is a fault (`outside`)
+  and belongs into a text, such as 2^53 + 1 and 2^56, for which JavaScript writes 72057594037927940. So no two values that a
+  type tells apart have one form. A `Json.Value` is a fault too (`kind`), since nobody put its bytes into that form.
+  `JsonTrees.write` does so with a writer that is `is_canonical`.
 - **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
 
 The same value gives the same bytes on every machine and target.
@@ -235,11 +258,12 @@ A text comes from a stranger, so each of these has a number:
 | How long the text is | `Reader.most_long`, at most 2^32 - 1 bytes | that |
 | How much memory a value takes | the supply of `JsonRooms` | what its owner gives |
 | Texts with escapes, without a supply | `Reader.room` | none |
+| Names to compare in what is open at once, without a supply | `Reader.names` | 2,048 with their objects |
 
 Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
-what lies in a value, at most 1,025 deep, and its stack is counted for all of that.
-Whether a name is there twice takes no more time for each name the more there are. The exception is
-`write_canonical` of a list of entries or a map: without memory to
+what lies in a value, at most 1,025 deep, and its stack is counted for all of that. [Whether a name is there
+twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map looks its keys up by their hash, and
+[Maps](../src/std/collections/maps.puck) says what that promises. The exception is `write_canonical` of a list of entries or a map: without memory to
 sort them in, it compares each with all others.
 
 A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part

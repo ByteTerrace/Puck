@@ -91,3 +91,16 @@ positional fn counted(q: unit64x2, n: i32 in 0..=9, m: i32 in 0..=9) -> i64 { re
 positional fn counted_first(q: unit64x2, n: i32 in 0..=9, m: i32 in 0..=9) -> fixed64 { return ((n, m) * q).y }
 
 example { all(times(0.5, 1) == (3, 1.5)) and counted((1, 0.5), 2, 5) == 2 and counted_first((1, 0.5), 2, 5) == 2.5 }
+
+// A `wrap` in a factor takes the low bits of the type that its lanes have.
+positional fn low_named(p: fixed64x2, n: i32x2, m: i32x2) -> fixed64 { return (p * wrap(n + m)).y }
+positional fn low(p: fixed64x2, n: i32, m: i32) -> fixed64 { return (p * wrap((n, m) + (m, n))).y }
+positional fn low_first(p: fixed64x2, n: i32, m: i32) -> fixed64 { return (wrap((n, m) + (m, n)) * p).y }
+positional fn low_counted(q: unit64x2, n: i32, m: i32) -> i64 { return floor((q * wrap((n, m) + (m, n))).y) }
+
+example { low((1, 0.5), 2147483647, 3) == -1073741823 and low_first((1, 0.5), 2, 3) == 2.5 }
+example { low_counted((1, 0.5), 2147483647, 3) == -1073741823 }
+property(p: fixed64x2 in -1000..=1000, n: i32, m: i32) {
+  let one = low_named(p, (n, m), (m, n))
+  low(p, n, m) == one and low_first(p, n, m) == one
+}

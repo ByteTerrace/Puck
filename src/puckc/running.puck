@@ -908,6 +908,11 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     if word == "--out" and next != "" {
       to.out = next
     } else if word == "--seed" and next != "" {
+      // Before `--fresh` takes the saves away.
+      if not read_seed(next, &stack([u8; 16])) {
+        let _ = Workspace.refuse(first = "a seed has 1 to 32 hexadecimal digits, not `", second = next, third = "`")
+        return false
+      }
       to.seed = next
     } else if word == "--replay" and next != "" {
       to.replay = next
@@ -1102,9 +1107,7 @@ positional fn make_store(
   let _ = Installs.finish_round(keeps = false)
   // The worlds, which are new or go on from their saves.
   let seed = stack([u8; 16])
-  if o.seed != "" and not read_seed(o.seed, &seed) {
-    return Workspace.refuse(first = "a seed has 1 to 32 hexadecimal digits, not `", second = o.seed, third = "`")
-  }
+  if o.seed != "" { let _ = read_seed(o.seed, &seed) }
   var has_seed = drawn_seed(o.seed, () { Os.random(to = &seed[0..4]) })
   let saved = stack(Lists.List(Saved))
   for name in names {

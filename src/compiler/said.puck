@@ -45,7 +45,7 @@ export enum Code: u8 {
   T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
   SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
-  SEC09 = 184
+  SEC09 = 184 E020 = 185
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -443,6 +443,7 @@ const code_names: [[u8]] = [
   "SEC07",
   "SEC08",
   "SEC09",
+  "E020",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -499,6 +500,7 @@ const rules: [[u8]; Code] = [
   given: A view is not used after the memory that it shows was given back, by the function itself or by one that it calls, or after a loop made its `stack` buffer again.
   shrunk: Behind `room` with an old view only the new view is used, from any source, unless the new count is proved to be no smaller.
   """,
+  E020 = "A `cell` has 64 bytes, and another one lies behind it, so what is read or written there ends within them.",
   F001 = "A name after `from` is an earlier name of this one, so no other field, variant or instance may still use it.",
   F002 = "A retired name stays reserved, so it cannot name anything that is still in use.",
   F003 = "A state field's name is at most 64 characters, as its layout records it.",
@@ -686,8 +688,8 @@ const rules: [[u8]; Code] = [
   SEC03 = "A secret is worked on only by operations that take the same time for all numbers: not `/` or `%` by a number that is not written out, a shift by a secret count, `sqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` or a product of vectors.",
   SEC04 = "A secret stays in places whose type says `secret`: a parameter, a result, a variable and memory. `reveal(...)` is the one way to make it public.",
   SEC05 = """
-  type: Only a whole number of up to 128 bits or a truth value is `secret`. Arrays, views and structs are secret by what they hold.
-  place: A state, a constant, a shader, a value that may be missing and the payload of an enum hold no secret, and no struct, array or state keeps a view or a reference of secrets.
+  type: Only a whole number of up to 128 bits, a vector of such numbers or a truth value is `secret`. Arrays, views and structs are secret by what they hold.
+  place: A state, a constant, a shader, a value that may be missing and the payload of an enum hold no secret, a foreign function takes and gives none, and no struct, array or state keeps a view or a reference of secrets.
   """,
   SEC06 = "A choice by a secret, `if c then a else b` or `c and d`, runs both sides, so each side can run where the other is meant: it writes nothing, calls nothing that does, and cannot fail.",
   SEC07 = "A function that leaves a type open and decides by `==`, `rank` or `hash` of its values is given no secret for that type.",

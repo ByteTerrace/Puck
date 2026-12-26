@@ -1,0 +1,19 @@
+// A hash asks first whether the processor has SHA instructions. So a block with one runs as machine code on each processor,
+// also where the interpreter alone would give up: this one takes more steps than it has.
+module Asked
+import Sha256
+
+// Hashes [turns] texts, and returns what the first byte of each digest adds up to.
+fn hashed(turns: u32) -> u32 {
+  let data = stack([u8; 64])
+  let out = stack([u8; Sha256.digest_bytes])
+  var all: u32 = 0
+  for turn in 0..turns {
+    data[0] = u8(turn & 255)
+    Sha256.hash(data = data, out = out)
+    all = wrap(all + out[0])
+  }
+  return all
+}
+example { hashed(turns = 512) == wrap(2 * hashed(turns = 256)) }
+example { hashed(turns = 10240) == wrap(40 * hashed(turns = 256)) }

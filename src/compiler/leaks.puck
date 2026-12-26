@@ -72,6 +72,9 @@ export enum Callee: u8 {
 /// The call whose four bytes of distance begin at [at] in the code.
 export struct Call {
   at: u32
+  /// Whether nothing says what the callee takes: a function of another image or of a host, which a call reaches through
+  /// a slot beside the code. Then no register that hands an operand over holds a secret or leads to one.
+  unknown: bool = false
   callee: Callee = .function
   takes: Spans.Span = Spans.Span()   /// In [Code.passed].
   gives: Spans.Span = Spans.Span()
@@ -685,6 +688,14 @@ positional fn call(w: &Work, code: &Code, found: &Lists.List(Finding), nth: u32,
     return
   }
   if i.memory and i.base != Instructions.no_register { w.find(&found, i.at, .through, one.symbol) }
+  if one.unknown {
+    for r in stack([7u8, 6, 2, 1, 8, 9]) {
+      let v = w.register(0, r)
+      let leads = v.sort == .vague or v.sort == .frame or (is_address(v) and not w.is_plain(0, v.thing))
+      if v.secret or leads { w.find(&found, i.at, .handed, one.symbol) }
+    }
+    if w.bits_of(0).vectors & 0xFF != 0 { w.find(&found, i.at, .handed, one.symbol) }
+  }
   let takes = one.takes.each(code.passed)
   let gives = one.gives.each(code.passed)
   if one.callee == .routine {
@@ -969,11 +980,20 @@ positional fn erasing(w: &Work, nth: u32) -> u32 {
   if before == 0 { return 0 }
   let last = w.steps[before] else { return 0 }
   let first = w.steps[before - 1] else { return 0 }
-  if Instructions.name(of = first) != address_of or Instructions.name(of = last) != address_of { return 0 }
-  if first.base != rbp or last.base != rbp or first.index != Instructions.no_register { return 0 }
-  if last.index != Instructions.no_register or first.size != 8 or last.size != 8 { return 0 }
+  // A buffer that ends where the frame begins has its end as a copy of rbp, and no `lea`.
+  let ends = Instructions.uses(of = last)
+  let copied = Instructions.name(of = last) == move
+      and not last.memory
+      and last.size == 8
+      and u64(ends.reads) == 1 << rbp
+      and u64(ends.writes) != 0
+  if Instructions.name(of = first) != address_of { return 0 }
+  if Instructions.name(of = last) != address_of and not copied { return 0 }
+  if first.base != rbp or first.index != Instructions.no_register or first.size != 8 { return 0 }
+  if not copied and (last.base != rbp or last.index != Instructions.no_register or last.size != 8) { return 0 }
   let at = first.reg & 15
-  let end = last.reg & 15
+  let target: u8 = first(for r: u8 in 0..16 where (u64(ends.writes) >> r) & 1 != 0 { r }) else rbp
+  let end = if copied then target else last.reg & 15
   if at == end or at == rbp or at == rsp or end == rbp or end == rsp or stores.base != at { return 0 }
   if (w.bits_of(0).zeros >> (stores.reg & 31)) & 1 == 0 { return 0 }
   let is_step = Instructions.name(of = adds) == family and adds.member == with_add and not adds.memory
@@ -988,7 +1008,7 @@ positional fn erasing(w: &Work, nth: u32) -> u32 {
   let base = w.register(0, rbp)
   if base.sort != .frame { return 0 }
   let from: i64 = wrap(base.at + first.disp)
-  let to: i64 = wrap(base.at + last.disp)
+  let to: i64 = if copied then base.at else wrap(base.at + last.disp)
   for k in 1..w.things.count {
     let t = w.thing(k)
     if t.is_buffer and t.at == from and wrap(to - from) == t.bytes and t.bytes % 16 == 0 and t.bytes > 0 {
@@ -1148,7 +1168,8 @@ export fn check(code: &Code, room: &Supplies.Supply, found: &Lists.List(Finding)
   }
   let made = code.calls
   for k: u32 in 0..length(made) {
-    // The distance of a call is its last four bytes: the instruction ends behind them.
+    // The distance of a call is its last four bytes: the instruction ends behind them. So is that to the slot which a
+    // call of a function of another image or of a host goes through.
     let end = u64(made[k].at) + 4
     for nth: u32 in 0..read {
       let i = w.steps[nth] else { break }
@@ -1214,6 +1235,8 @@ const asks_first: [u8] = [0x48, 0x85, 0xFF, 0x74, 0x03, 0x48, 0x89, 0xF0, 0xC3]
 const reads_by_first: [u8] = [0x48, 0x8B, 0x04, 0x3E, 0xC3]
 // mov rax, rdi; xor edx, edx; div rsi; ret: a division of the first parameter.
 const divides_first: [u8] = [0x48, 0x89, 0xF8, 0x31, 0xD2, 0x48, 0xF7, 0xF6, 0xC3]
+// push rbx; cpuid; pop rbx; ret: what a processor says goes to rax, rbx, rcx and rdx, and the stack stays where it is.
+const asks_processor: [u8] = [0x53, 0x0F, 0xA2, 0x5B, 0xC3]
 
 // How often the check finds [why] in [bytes], whose first parameter is a secret in rdi if [secret], and whose result is
 // one in rax if [gives].
@@ -1248,4 +1271,5 @@ example {
   finds(bytes = reads_by_first, secret = false, gives = false, why = .address) == 0
   finds(bytes = divides_first, secret = true, gives = true, why = .timing) == 1
   finds(bytes = divides_first, secret = false, gives = false, why = .timing) == 0
+  finds(bytes = asks_processor, secret = true, gives = false, why = .frame) == 0
 }

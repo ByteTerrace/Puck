@@ -455,7 +455,7 @@ positional fn collect_for(
   return true
 }
 
-// Whether each processor that one of the [worlds] has code for can run all of them. Else a world would be there for some
+// Whether each processor that one of the worlds has code for can run all of them. Else a world would be there for some
 // players and not for others.
 positional fn is_complete(m: &Shell.Shell, products: [Publishing.Product], tables: [Publishing.Product]) -> bool {
   for one in tables {

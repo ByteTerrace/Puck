@@ -1994,6 +1994,11 @@ positional fn declare(c: &Check) {
       e.convention == .puck or e.effect == .node,
       "PIR08 Foreign external `@{s}` has effect `{w}`; expected `node`",
     )
+    c.must(
+      (e.params.count == 0 or e.params.count == e.takes.count)
+          and (e.outcomes.count == 0 or e.outcomes.count == e.gives.count),
+      "PIR06 External `@{s}` does not say of each thing that it takes and gives whether it is secret",
+    )
     c.put(e.name, Place(external = wrap(k + 1)))
   }
   for k in 0..m.tables.count {

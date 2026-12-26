@@ -56,9 +56,8 @@ export positional fn send_once(j: &Jobs.Job, request: &Request, response: &Respo
   response = Response()
   let message = &request.message
   let host = host_of(message.url)
-  let left = j.left(message.idle_timeout)
-  if left == 0 { return j.fail(.late, [host, ": there is no time left for the request"]) }
-  message.idle_timeout = left
+  if j.is_over() { return j.fail(.late, [host, ": there is no time left for the request"]) }
+  message.until = j.until
   if j.base_of()[0].agent != "" and not Surroundings.is_page() {
     let all = stack(Lists.List(Http.Header))
     j.room.push_all(&all, message.headers)
@@ -191,8 +190,9 @@ example {
 // The longest that anybody waits between two tries.
 const longest_pause: u64 = 60000
 
-/// Decides behind the try number [turn], from 0, whether there is another one, and waits for its time. There is none
-/// without random numbers, as all who wait would come back at once: then the reason of the last try stays.
+/// Decides behind the try number [turn], from 0, whether there is another one, and waits for its time. There is none if
+/// the time of the job is over by then ([Jobs.limit]), and none without random numbers, as all who wait would come back
+/// at once. Then the response or the reason of the last try stays.
 export positional fn wait_to_retry(j: &Jobs.Job, request: &Request, response: &Response, turn: u32) -> bool {
   if turn + 1 >= request.tries or not is_retryable(response.status, j.why) { return false }
   let chance = stack([u8; 1])
