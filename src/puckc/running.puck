@@ -694,21 +694,55 @@ example {
   begins_at(131073) == 0
 }
 
+// What the log says since the last edit, whose plans are those of `known` from [first] on. A console answers with a plan
+// before the log says that it was taken, so an edit can be made against the plan before. The node refuses it then.
+struct Edited {
+  first: u64 = 0
+  is_moved: bool = false      // Whether a world took a plan of an earlier edit since then.
+  is_refused: bool = false    // Whether the node has no way from the plan that plays to one of this edit.
+}
+
+// Whether the edit has to be made once more, against the plan that plays.
+fn is_early(e: &Edited) -> bool { return e.is_moved and e.is_refused }
+
+// Notes what [line] of the log says of the plan [at] of [name], which begins with [digits]. Returns whether it was taken.
+positional fn note(e: &Edited, line: [u8], name: [u8], digits: [u8], at: u64) -> bool {
+  if at >= e.first and refused_in(line, name) == digits { e.is_refused = true }
+  if taken_in(line, name) != digits { return false }
+  if at < e.first { e.is_moved = true }
+  return true
+}
+
+example {
+  let e = stack(Edited(first = 2))
+  let before = "world aged 85050b3f: plan 591e3a56 accepted 130"
+  let given = "world aged 85050b3f: plan 61f943d3 refused prepare PLN10 the plan has no migration from the running arena"
+  note(&e, before, "aged", "591e3a56", 0)
+      and not is_early(e = &e)
+      and not note(&e, given, "aged", "61f943d3", 2)
+      and is_early(e = &e)
+}
+
+// Refused for another reason, or before anything else was taken, it would only be refused again.
+example {
+  let e = stack(Edited(first = 1))
+  let _ = note(&e, "world a 85050b3f: plan 591e3a56 accepted 130", "a", "591e3a56", 0)
+  let _ = note(&e, "world a 85050b3f: plan 61f943d3 refused prepare PLN05 it is too large", "a", "61f943d3", 1)
+  let other = stack(Edited(first = 1))
+  let _ = note(&other, "world a 85050b3f: plan 61f943d3 refused prepare PLN10 it has no way", "a", "61f943d3", 1)
+  not is_early(e = &e) and not is_early(e = &other)
+}
+
 // Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
-positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]) -> u64 {
+positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World], e: &Edited) -> u64 {
   let log = heard(&m, root)
   let rest = stack(Texts.Cursor(rest = log[from..] else ""))
   while true bound greatest(u32) {
     let line = rest.read_until('\n') else { break }
-    for one in known {
-      let front = m.room.joined(["world ", one.name, " "])
-      if (line[0..length(front)] else "") != front { continue }
+    for at in 0..length(known) {
+      let one = known[at]
       let digest = m.room.hex(one.digest)
-      let said = m.room.joined([": plan ", (digest[0..8] else ""), " accepted "])
-      let at = sat(length(front) + 8)
-      if (line[at..sat(at + length(said))] else "") == said {
-        let _ = Building.head(&m, root, one.name, one.digest)
-      }
+      if note(&e, line, one.name, digest[0..8] else "", at) { let _ = Building.head(&m, root, one.name, one.digest) }
     }
   }
   return length(log) - min(length(rest.rest), length(log))
@@ -767,6 +801,14 @@ positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists
 positional fn taken_in(line: [u8], name: [u8]) -> [u8] {
   if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 1) != name { return "" }
   if Texts.nth_part(line, ' ', 3) != "plan" or Texts.nth_part(line, ' ', 5) != "accepted" { return "" }
+  return Texts.nth_part(line, ' ', 4)
+}
+
+// The first digits of the plan that the world [name] cannot take from the one that it plays, if [line] of the log says
+// that (`PLN10`), or nothing.
+positional fn refused_in(line: [u8], name: [u8]) -> [u8] {
+  if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 1) != name { return "" }
+  if Texts.nth_part(line, ' ', 3) != "plan" or Texts.nth_part(line, ' ', 7) != "PLN10" { return "" }
   return Texts.nth_part(line, ' ', 4)
 }
 
@@ -1455,6 +1497,7 @@ positional fn play_in(
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
   let follows = o.ticks == 0 and o.frames == 0 and by.given == null
+  let edited = stack(Edited(first = known.count))
   if reads and not LineChannel.begin(&p.channel, &m, p.root, p.bond.kept, o.console, o.json) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
@@ -1503,9 +1546,10 @@ positional fn play_in(
       Os.end_process(process = process)
     }
     let is_new = follows and asked_at == 0 and has_changed(&m, &watch, paths.used())
-    from = hear(&m, p.root, from, known.used())
+    from = hear(&m, p.root, from, known.used(), &edited)
     wait = pause(spent = sat(Shell.now() - began))
-    if is_new {
+    if is_new or (is_early(e = &edited) and follows and asked_at == 0) {
+      edited = Edited(first = known.count)
       if is_second {
         let _ = edit(&m, &p, paths.used(), names, &known, &library, &kept, &s, &other, &watch)
       } else {
@@ -1516,7 +1560,7 @@ positional fn play_in(
     m.arena.reset(mark)
   }
   if reads { LineChannel.finish(&p.channel) }
-  let _ = hear(&m, p.root, from, known.used())
+  let _ = hear(&m, p.root, from, known.used(), &edited)
   if p.said != 0 { Os.close(file = p.said) }
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let log = heard(&m, p.root)[begun..] else ""

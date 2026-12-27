@@ -4746,10 +4746,26 @@ positional fn call_worker(host: Host, node: &State, w: &World) {
   ring_worker(host, &node)
 }
 
+// Says that [w] has taken the plan that it plays now.
+positional fn report_switch(host: Host, node: &State, w: &World) {
+  w.accepted = w.candidate.at
+  // A start by a question is no news of a release.
+  if w.row != 0 or w.accepted != w.resumed {
+    report(host, &w, w.generations[w.candidate.generation].plan, "accepted #", w.accepted, "")
+  }
+  log_notes(host, &w, w.candidate.reason[0..min(w.candidate.reason_length, 256)])
+  log_unmet(host, &node, w.index)
+  node.hand(&w, .none)
+}
+
 positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let w = &node.worlds[i]
   if w.standing() == .none or w.standing() == .gone { return }
-  if load_acquire(u32, address(w.failure_length)) != 0 { report_stop(host, &node, &w) }
+  // The log says what happened in its order, since `puckc` reads there which plan plays: a world that fails after a switch
+  // has taken that plan before. So this looks at the fault first, which comes last.
+  let has_failed = load_acquire(u32, address(w.failure_length)) != 0
+  if w.candidate_state() == .switched and w.standing() != .leaving { report_switch(host, &node, &w) }
+  if has_failed { report_stop(host, &node, &w) }
   if w.standing() == .leaving {
     if load_acquire(u32, address(w.watched)) != 0 or (node.still_slot != 0 and node.still_world == i) { return }      // Frames show it until the next instant. Then [watch] calls the worker.
     clear_out(host, &node, &w)
@@ -4770,15 +4786,6 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
     for k in 0..length(reason) { if reason[k] < ' ' or reason[k] > '~' { reason[k] = '?' } }
     report(host, &w, g.plan, "refused # $", w.candidate.at, reason)
     discard(host, &node, &w, &g)
-    node.hand(&w, .none)
-  } else if w.candidate_state() == .switched {
-    w.accepted = w.candidate.at
-    // A start by a question is no news of a release.
-    if w.row != 0 or w.accepted != w.resumed {
-      report(host, &w, g.plan, "accepted #", w.accepted, "")
-    }
-    log_notes(host, &w, w.candidate.reason[0..min(w.candidate.reason_length, 256)])
-    log_unmet(host, &node, i)
     node.hand(&w, .none)
   }
   // Frees each retired generation once no reader holds an older scene.
