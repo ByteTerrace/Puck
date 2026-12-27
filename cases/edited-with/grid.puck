@@ -1,0 +1,9 @@
+/// The world that the port in `cases/edited-with-others.puck` hears.
+module Grid
+export state { power: u32 = 1 }
+world grid {
+  rate 60
+  Grid()
+  budget { cpu 64 KiB, gpu 0 }
+  export power = Grid.power
+}

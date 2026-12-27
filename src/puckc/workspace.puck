@@ -295,6 +295,25 @@ positional fn give_beside(m: &Shell.Shell, l: &Library, s: &Sessions.Session, pa
   }
 }
 
+/// Does for the sources that [s] has been lent what [give_files] does for those that it reads: a constant finds the
+/// file that it names, as `file("levels.json")`.
+export positional fn lend_beside(m: &Shell.Shell, s: &Sessions.Session) {
+  for k in 0..s.sources.count {
+    let one = s.sources.get(k) else { break }
+    let folder = Paths.folder_of(one.path)
+    let r = stack(Texts.Cursor(rest = one.text))
+    while true bound greatest(u32) {
+      let name = next_beside(&r) else { break }
+      let made = stack(Sessions.Neighbour(source = k, name = name))
+      if let there = m.read(m.room.joined([folder, "/", name])) {
+        made.text = there
+        made.is_there = true
+      }
+      s.room.push(&s.files, made)
+    }
+  }
+}
+
 const beside: [u8] = "file(\""
 
 /// Reads the text of a source on behind the next file that a constant names, and returns its name, which leads down

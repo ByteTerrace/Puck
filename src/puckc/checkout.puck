@@ -119,7 +119,9 @@ export positional fn checked(
   asked: Checker.Asked,
 ) -> &[Sessions.Session] {
   let made = t.begin_check(program, only, asked)
-  if length(made) == 0 or not SessionCache.check_here(&m, &made[0], false) { return [] }
+  if length(made) == 0 { return [] }
+  Workspace.lend_beside(&m, &made[0])
+  if not SessionCache.check_here(&m, &made[0], false) { return [] }
   t.take_check(program)
   return made
 }
@@ -137,6 +139,7 @@ export positional fn check(m: &Shell.Shell, t: &Symbols.Table, program: u32, onl
 export positional fn check_cached(m: &Shell.Shell, t: &Symbols.Table, program: u32, out: [u8]) -> bool {
   let made = t.begin_check(program, [], .signatures)
   let s = &made[0] else { return is_right(&m, []) }
+  Workspace.lend_beside(&m, &s)
   if not SessionCache.check(&m, &s, out) { return is_right(&m, []) }
   if not is_right(&m, made) { return false }
   t.take_check(program)

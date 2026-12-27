@@ -4,10 +4,10 @@
 ///     console-trials <folder> <puckc> [<part>...] [--window]
 ///
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
-/// `out/run/boats+cellar+scales+tide+voyage`. With `--window` it opens windows for the pictures. It takes about a
-/// minute. The parts are `messages`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`,
-/// `replay` and `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but
-/// not `channels` beside `loss`.
+/// `out/run/balance+5-8267f6c15848`. With `--window` it opens windows for the pictures. It takes about a minute. The
+/// parts are `messages`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`, `replay` and
+/// `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but not
+/// `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
@@ -696,7 +696,7 @@ positional fn try_replay(m: &Program.Program, b: &Bench) {
     let recording = behind(tape, " ticks as ")
     chains[k] = recording
     if k == 1 { continue }
-    let store = m.room.joined([b.folder, "/", out, "/run/boats+cellar+scales+tide+voyage"])
+    let store = m.room.joined([b.folder, "/", out, "/run/balance+5-8267f6c15848"])
     let to: &[u8] = m.room.zeros(1 << 16)
     let used = replay(&m, &b, store, recording, &to)
     expect(
@@ -796,7 +796,7 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   let _ = close(&next)
   let _ = close(&first)
   // The worlds of another puckc: what lies in the store says that they speak an older version.
-  let path = "out/run/boats+cellar+scales+tide+voyage/console"
+  let path = "out/run/balance+5-8267f6c15848/console"
   let notice = read(&m, &b, path)
   let front = m.room.joined(["puck-console ", m.room.decimal(Consoles.version), "\n"])
   let rest_of = notice[length(front)..] else ""
