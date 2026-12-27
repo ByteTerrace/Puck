@@ -1,9 +1,10 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
-/// [done]; what it does lies in a module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches
+/// [done]; what it does lies in a module of its own. What this program has not goes to the one beside it ([Forwarding]).
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding
 import Assembling
 import Checkouts
 import Expounding
+import Forwarding
 import Lists
 import Os
 import Performing
@@ -30,9 +31,14 @@ fn command(start: ptr) -> u32 {
     return 1
   }
   let all = m.arguments() else { return 2 }
+  let word = (all[0] else Shell.Path()).text
+  // `help` and the commands that only the other program has, which also knows which words are none.
+  if not Forwarding.is_own(word) { return Forwarding.given(&m, all) }
+  let lacks = Forwarding.wanting(&m, all)
+  if lacks != "" { return Forwarding.by_old(&m, word, lacks) }
   let rest = stack(Lists.List(Shell.Path))
   if not Checkouts.put_rest(&m, all, &rest) { return 2 }
-  return done(&m, (all[0] else Shell.Path()).text, rest.used())
+  return done(&m, word, rest.used())
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.
@@ -43,9 +49,5 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "compose" { return Assembling.compose(&m, rest) }
   if word == "run" { return Performing.run(&m, rest) }
   if word == "states" { return Witnessing.states(&m, rest) }
-  if word == "explain" { return Expounding.explain(&m, rest) }
-  Shell.warn("puckc: unknown command `")
-  Shell.warn(word)
-  Shell.warn("`. Use `check`, `link`, `compose`, `run`, `states` or `explain`\n")
-  return 2
+  return Expounding.explain(&m, rest)
 }

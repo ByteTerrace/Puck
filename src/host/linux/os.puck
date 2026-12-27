@@ -499,14 +499,17 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 /// unless that is null: another thread can then call [ask_end] or [end_process]. The number means that process until
 /// this function returns.
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
-  let argv = stack(528)
+  // The path, up to 1023 arguments and the null that ends them.
+  let argv = stack(8200)
   store(ptr, argv, path)
   var rest = arguments
-  for i in 1..65 {
+  for i in 1..1024 {
     if length(rest) == 0 { break }
     store(ptr, argv + i * 8, address(rest))
     rest = rest[Bytes.c_string_length(text = address(rest), limit = 4096) + 1..] else { break }
   }
+  // More than that would be left out without a word.
+  if length(rest) != 0 { return none }
   // Only the launcher calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
   // parent.
   let ends = stack(8)

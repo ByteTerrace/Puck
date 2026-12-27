@@ -24,6 +24,7 @@ import Opening
 import Opens
 import Operators
 import Pir
+import Playing
 import Reckoning
 import Settling
 import Spans
@@ -43,7 +44,12 @@ export positional fn head(c: &Writing.Writer, at: u32) {
     plain, asked, entry, script { written(&c, at, f) }
     foreign, heard { foreign(&c, at, f) }
     tick, begin, migrate {
-      if let own = &c.s.m.functions.used()[at] { own.state = .begun }
+      // Read here, where the source of the module is at hand: a test of another module asks it ([Intrinsics.state_here]).
+      let owner = if f.role == .begin then Playing.reads_owner(&c, f.node) else 0
+      if let own = &c.s.m.functions.used()[at] {
+        own.state = .begun
+        own.owner_read = owner
+      }
     }
     pass { Drawing.head(&c, at, f) }
     else { }

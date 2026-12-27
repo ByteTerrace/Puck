@@ -173,6 +173,8 @@ export struct Function {
   keeps: Spans.Span = Spans.Span()  /// What it does with the memory that it is handed, in [Module.kept].
   stage: Pir.Stage = .none  /// Of one of the role [Role.pass] which stage of a shader it is,
   of_pass: u32 = nowhere    /// and of which of [Module.passes].
+  /// Of a `begin` the name of an input with another module's state that it reads, or 0.
+  owner_read: u32 = 0
 }
 
 /// Whether the depth that [f] states is a number, by which its calls are counted while they run.

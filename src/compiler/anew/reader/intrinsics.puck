@@ -141,7 +141,7 @@ export positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
       else 0
 }
 
-/// `stack(State)`: a state that begins as its fields say, and then as the `begin` of the module does.
+/// `stack(State)`: a state that begins as its fields say, and then as the `begin` of its module does.
 export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
   if not c.is_test {
     c.s.tell(
@@ -159,9 +159,29 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   Keeping.begun(&c, at)
   var made = Settling.place(&c, at, type, true)
   made.is_made = true
-  let begin = if type == c.s.m.state then Playing.begins(&c) else nowhere
+  var begin: u32 = nowhere
+  var inputs: u64 = 0
+  if type == c.s.m.state {
+    begin = Playing.begins(&c)
+    inputs = length(c.s.m.inputs.used())
+  } else {
+    // The state of another module: a test cannot call that `begin` itself.
+    let from = c.s.module_named(c.s.row(type).is.home)
+    let there: &[Modules.Module] = if from == nowhere then [] else c.s.home_of(from)
+    if let other = &there[0] {
+      if other.state == type {
+        let functions = other.functions.used()
+        for k in 0..length(functions) {
+          if functions[k].role != .begin { continue }
+          begin = Calling.imported(&c, from, wrap(u32(k)))
+          inputs = length(other.inputs.used())
+          break
+        }
+      }
+    }
+  }
   if begin == nowhere { return made }
-  let owner = Playing.reads_owner(&c, (c.s.m.functions.get(begin) else Modules.Function()).node)
+  let owner = (c.s.m.functions.get(begin) else Modules.Function()).owner_read
   if owner != 0 {
     c.s.tell(
       .X005,
@@ -175,7 +195,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   let given = stack(Lists.List(u32))
   d.room.push(&given, at)
   d.room.push(&given, d.number(c.s.plain(.u64), 1))
-  for _ in c.s.m.inputs.used() { d.room.push(&given, d.number(c.s.plain(.ptr), 0)) }
+  for _ in 0..inputs { d.room.push(&given, d.number(c.s.plain(.ptr), 0)) }
   let _ = d.put(Core.Step(op = .play, node = node, number = begin), given.used())
   Keeping.begun(&c, at)
   return made

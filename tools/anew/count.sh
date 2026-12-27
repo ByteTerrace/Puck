@@ -29,7 +29,7 @@ case $(uname -s) in
   MINGW*|MSYS*) system=win; platform=windows; exe=.exe ;;
   *) echo "count.sh runs on Windows and Linux only"; exit 2 ;;
 esac
-seed=$PWD/bootstrap/seed/puckc$exe; make=$PWD/$o/bin/make$exe; own=$PWD/$o/bin/own$exe
+seed=$PWD/bootstrap/seed/puckc-tools$exe; [ -f "$seed" ] || seed=$PWD/bootstrap/seed/puckc$exe; make=$PWD/$o/bin/make$exe; own=$PWD/$o/bin/own$exe
 selfmaking=src/compiler/anew/whole/selfmaking.puck; commanding=src/compiler/anew/whole/commanding.puck
 mkdir -p $o/bin $o/try $o/rows
 

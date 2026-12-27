@@ -360,6 +360,8 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
+  // The code that runs here is that of a file: what [made] does to the steps in front of the linker happens here too.
+  if not by_block(&h, begins(order), &by, &told) { return said(&h, "", &told) }
   let m = stack(Pir.Module)
   if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {
     return true
