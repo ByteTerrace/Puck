@@ -164,7 +164,7 @@ code does.
   secret. `P384.verify` works on public values and takes a time that depends on them.
 - The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands
   them out. What is held to this page begins where a function takes them as
-  `[secret u8]`: `Hmac`, `Signatures4.signing_key`, `Aes.begin`, the hashes
+  `[secret u8]`: `Hmac`, `Aes.begin`, the hashes
   for secret bytes and `Base64.encode_secret`.
 - A function that takes secrets is never put into its callers, and gets fewer
   passes. It can be slower for that than the same code for public bytes.
