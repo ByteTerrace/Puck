@@ -18,7 +18,8 @@
 # out/anew, a line for each file to out/anew/<count>.txt and what is said here to out/anew/said.txt as well.
 # `right`: its blocks hold. `bare`: it compiles and has no block that would ask it. `made`: it compiles and cannot run here.
 # Whoever changes the sources says `link` again. The other counts link only what is not there yet.
-# Without node the programs of `web` are made and not run.
+# Without node the programs of `web` are made and not run. NODE=<path> names another node than the first on the PATH. It has
+# to know tables of 64 bits, which Node 22 does not.
 set -u
 export LC_ALL=C
 cd "$(dirname "$0")/../.." || exit 2
@@ -110,7 +111,19 @@ counts() {
     END { for (k in part) { split(k, w, "\t"); line[w[1]] = line[w[1]] "  " w[2] " " part[k] }
       for (k in line) print name " " k ":" line[k] }' $o/$1.txt | sort
 }
+# Whether node, if there is one, can run what we make.
+has_tables() {
+  node=$(command -v "${NODE:-node}")
+  if [ -z "$node" ]; then
+    [ -z "${NODE:-}" ] || { echo "there is no node at $NODE"; return 1; }
+    return 0
+  fi
+  "$node" -e "new WebAssembly.Table({ element: 'anyfunc', address: 'i64', initial: 1n })" 2> /dev/null && return 0
+  echo "$node ($("$node" --version)) has no tables of 64 bits, so it runs nothing of ours: name another with NODE=<path>"; return 1
+}
+
 target() {
+  if [ $1 = web ]; then has_tables || return 2; fi
   counts $1 $1 -; counts $1-passes $1 --polish
   awk -F'\t' 'NR == FNR { how[$2] = $1; next } how[$2] != $1 { n++; print "  " $2 " | without " how[$2] " | with " $1 "  " $4 }
     END { print n + 0 " differ between without and with the passes" }' $o/$1.txt $o/$1-passes.txt
@@ -155,7 +168,7 @@ measured() {
 }
 
 case ${1:-} in
-  --one) shift; node=$(command -v node); one "$@"; exit ;;
+  --one) shift; node=$(command -v "${NODE:-node}"); one "$@"; exit ;;
   --faulty) shift; faulty "$@"; exit ;;
 esac
 
