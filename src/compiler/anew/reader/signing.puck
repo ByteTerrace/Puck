@@ -10,6 +10,7 @@ import Enquiring
 import Calling
 import Core
 import Desks
+import Dispatching
 import Drawing
 import Edges
 import Families
@@ -227,7 +228,16 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
       f.state = .broken
     }
     if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = sat(sat(c.s.m.params.count - from) + 1) }
-    if f.role == .script and c.s.is_known(type) { kept(&c, &f, type, one) }
+    // Only constants store functions, so what has one is handed to no function and to no script.
+    // A view has what its elements have.
+    let taken = c.s.row(type)
+    let takes = if taken.is.form == .view then c.s.row(taken.is.of) else taken
+    if c.s.is_known(type) and takes.is.form != .behaviour and takes.traits & .entries != .none {
+      Dispatching.kept_outside(&c, said)
+      f.state = .broken
+    } else if f.role == .script and c.s.is_known(type) {
+      kept(&c, &f, type, one)
+    }
     let name = c.s.name(one, 0)
     let is_twice = any(for k in from..max(from, c.s.m.params.count) {
       (c.s.m.params.get(k) else Modules.Param()).name == name

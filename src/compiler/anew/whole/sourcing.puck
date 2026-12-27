@@ -773,19 +773,20 @@ positional fn read_one(
     if is_seen { if let had = p.shown.get(j) { shown = had } }
     seen[j] = shown else { break }
   }
-  // And what those learned of views.
-  let none = stack(Summaries.Shapes)
-  reader.lies = none
-  for n in p.order.used() {
-    let is_seen = job.sees[n] else false
-    if not is_seen { continue }
-    let other = p.units.get(n) else { continue }
-    for row in other.told { reader.lies.note(&reader.room, row) }
-  }
-  let known = reader.lies.rows.count
   // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
   // the reading before told goes with it.
   while true bound most_readings {
+    // And what those learned of views. Each reading begins with that alone: what a reading learns lies in the memory of
+    // its module, which goes when that is closed.
+    let none = stack(Summaries.Shapes)
+    reader.lies = none
+    for n in p.order.used() {
+      let is_seen = job.sees[n] else false
+      if not is_seen { continue }
+      let other = p.units.get(n) else { continue }
+      for row in other.told { reader.lies.note(&reader.room, row) }
+    }
+    let known = reader.lies.rows.count
     let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
     if u64(place) == 0 {
       without_memory(&p, &wave, unit.path)

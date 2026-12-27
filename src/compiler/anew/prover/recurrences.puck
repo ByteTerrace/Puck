@@ -207,7 +207,8 @@ export positional fn gathers(k: &Proof.Knowledge, own: Core.Step, over: u32) {
     let it = k.c.held.get(k.c.over.get(nth) else nowhere) else { break }
     let type = k.c.show(it.spot).type
     if not Proof.is_number(&k, type) or Proof.row(&k, type).is.lanes > 1 { continue }
-    if count >= most_moving or k.c.known(it.spot) != nowhere { continue }
+    // What another thread can write is no number of a turn, whoever read it last.
+    if count >= most_moving or k.c.is_shared(it.spot) or k.c.known(it.spot) != nowhere { continue }
     moves(&k, Proof.Moving(first = it.atom, spot = it.spot, type = Proof.limits(&k, type)))
     wrap(count += 1)
   }

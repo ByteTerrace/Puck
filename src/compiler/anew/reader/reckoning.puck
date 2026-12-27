@@ -202,8 +202,14 @@ export positional fn start(
   let inner = Typing.ungrouped(&c.s, node)
   let is_named = c.s.kind(inner) == .Name or c.s.kind(inner) == .Select
   if not can_begin(&c, node, inner, cell_of(&c, type), is_named) { return 0 }
-  if is_named and of_table(&c, Bodies.expression(&c, inner, 0), type, &all) {
-    return Constants.run_of(&c, all.used())
+  if is_named {
+    let found = Bodies.expression(&c, inner, 0)
+    if of_table(&c, found, type, &all) { return Constants.run_of(&c, all.used()) }
+    // A table that is of another shape begins no element either.
+    if c.s.row(found.type).is.form == .array and (found.is == .constant or found.is == .place) {
+      Operators.mismatch(&c, found, type, node)
+      return 0
+    }
   }
   let is_right = if c.s.kind(inner) == .List then listed(&c, inner, type, &all)
       else value(&c, node, cell_of(&c, type), &all)

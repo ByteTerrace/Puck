@@ -606,7 +606,9 @@ export positional fn held_as(w: &Loom, v: u32, to: &Lists.List(Pir.Type)) {
   while atom != nowhere bound greatest(u32) {
     let one = w.l.body.value(atom)
     if is_marked(&w, atom) {
-      let own = if w.l.type_at(atom) != 0 then Pir.single(kind = .ptr) else w.l.class(atom)
+      // Where the elements of a view lie has an address for its type, which no class of numbers says.
+      let had = w.l.class(atom)
+      let own = if w.l.type_at(atom) != 0 or had.kind == .none then Pir.single(kind = .ptr) else had
       let words = if own.kind.bytes() == 32 then w.l.words_in(atom) * max(own.lanes, 1) else 0
       for _ in 0..words { w.l.c.room.push(&to, word) }
       if words == 0 { w.l.c.room.push(&to, own) }

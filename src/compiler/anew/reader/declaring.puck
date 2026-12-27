@@ -7,6 +7,7 @@ import Amounts
 import Constants
 import Core
 import Desks
+import Dispatching
 import Edges
 import Families
 import Grammar
@@ -398,7 +399,9 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
   // An element of which the members do not begin as its `where` says, and so no array of them does.
   let fails = is_array and c.s.row(row.is.of).is.form == .record and c.s.row(row.is.of).is.marks & .fails != .none
   let holds = row.traits & .in_place != .none and not is_unsaid(&c, own.type) and not fails
-  if can or row.is.form == .population or holds { return }
+  // A population lives in state, which keeps no function.
+  let keeps_one = row.is.form == .population and c.s.row(row.is.of).traits & .entries != .none
+  if (can or row.is.form == .population or holds) and not keeps_one { return }
   // A function has no value to begin with, and nothing that has one can be given one.
   if row.traits & .entries != .none {
     c.s.tell(
@@ -603,6 +606,12 @@ positional fn holding(
     return made
   }
   let row = c.s.row(made.type)
+  // What has a function says that, and not that an enum cannot hold it.
+  if row.traits & .entries != .none {
+    Dispatching.kept_outside(&c, first)
+    made.number = 0
+    return made
+  }
   if row.traits & .kept == .none {
     unheld(&c, first, made.type)
     made.number = 0
