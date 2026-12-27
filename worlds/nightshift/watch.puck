@@ -1,7 +1,7 @@
 /// Checks the shift after the last transfer. Readers can still see the first failure after a new shift.
 ///
 /// Watch keeps what it judges by. It works out the sockets, the light, the keeper's warmth and where each moth has to
-/// be from its own copy of the tick before. Steering takes the neighbours' contribution from Moths.
+/// be from its own copy of the tick before. Chorus checks the neighbours before flight.
 module Watch
 import Flocks
 import Histories
@@ -38,6 +38,7 @@ export enum Kind {
   bite
   warmth     /// The keeper's heat.
   motion     /// A moth that is not where its heading takes it.
+  pull
   deaf       /// A moth flying against its steering.
   score
   ending     /// A shift that ended, or went on, against the rules.
@@ -120,6 +121,12 @@ export state {
   /// Velocities of the next group before it steers.
   headings: [fixed64x3; Moths.ears]
   turns: u32 = 0
+  /// Last steering turn, including the hatch. The sampled slots run from first through first + heard - 1.
+  first: u32 = 0
+  heard: u32 = 0
+  unseen: u32 = 0
+  /// Unchecked steering decisions since launch, including earlier shifts.
+  missed: u64 = 0
 }
 
 const warmest = 900
@@ -491,7 +498,45 @@ example {
   not visible(walls = walls, a = a, b = b) and not visible(walls = walls, a = b, b = a)
 }
 
-// A stationary neighbour contributes nothing. In clear space inertia alone carries this turn.
+fn compare(own: &State, i: u32, got: fixed64x3, need: fixed64x3) {
+  if got == need { return }
+  if got.z != need.z {
+    own.report(kind = .pull, a = i, b = 2, got = raw(got.z), need = raw(need.z))
+    return
+  }
+  let x = got.x != need.x
+  own.report(
+    kind = .pull,
+    a = i,
+    b = if x then 0 else 1,
+    got = raw(if x then got.x else got.y),
+    need = raw(if x then need.x else need.y),
+  )
+}
+
+example {
+  let own = stack(State)
+  own.compare(i = 13, got = (0, 0, 0), need = (0, 0.25, 0))
+  own.fault.kind == .pull and own.fault.subject == 13 and own.fault.permitted == 16384
+}
+
+fn coverage(own: &State, active: u32, checked: u32) {
+  own.heard = checked
+  own.unseen = max(active - checked, 0)
+  sat(own.missed += own.unseen)
+}
+
+example {
+  let own = stack(State)
+  own.coverage(active = 17, checked = 16)
+  own.unseen == 1
+  own.coverage(active = 17, checked = 1)
+  own.unseen == 16 and own.missed == 17
+  own.coverage(active = 4096, checked = 16)
+  own.unseen == 4080
+}
+
+// With no neighbours or goal, inertia alone carries this turn.
 example {
   let own = stack(State)
   let expected: fixed64 = Moths.instinct().inertia * 1.5
@@ -745,18 +790,27 @@ tick {
     }
     let blocks = (moths.active + Moths.ears - 1) / Moths.ears
     if turns == 0 or shift.age % shift.interval_ticks == 0 {
-      let first = turns % blocks * Moths.ears
+      let start_slot = turns % blocks * Moths.ears
+      first = start_slot
+      var seen: u32 = 0
       let seed = Lattices.hash2(seed = shift.seed, x = shift.age, y = 87)
       for k in 0..Moths.ears {
-        let i = first + k
-        if i >= moths.active { break }
+        let i = start_slot + k
+        if i >= moths.active or moths.failed { break }
+        let pull = moths.witness[k] else {
+          state.report(kind = .pull, a = i, b = 3, got = 0, need = 1)
+          break
+        }
+        state.compare(i = i, got = moths.pull[k], need = pull)
+        sat(seen += 1)
         let goal = aim(
           p = unpack(p = was_places[i]),
           glow = light.glow[..],
           draw = Lattices.hash2(seed = seed, x = i, y = 0),
         )
-        state.hear(i = i, previous = headings[k], goal = goal, pull = moths.pull[k], got = moths.velocity[i])
+        state.hear(i = i, previous = headings[k], goal = goal, pull = pull, got = moths.velocity[i])
       }
+      state.coverage(active = moths.active, checked = seen)
       sat(turns += 1)
     }
     if turns != moths.turns {

@@ -1,5 +1,6 @@
 /// Moths fly at thirty steps per second and choose a heading five times per second.
 module Moths
+import Chorus
 import Flocks
 import Lattices
 import Random
@@ -23,6 +24,7 @@ export const ears = 16
 export state {
   /// Neighbours' contribution before goal, inertia and the speed limit.
   pull: [fixed64x3; ears]
+  witness: [fixed64x3?; ears]
   active: u32 in 1..=count = 64
   inspect: u32 in 1..=count = 24
   retain: u32 in 1..=kept = 8
@@ -157,7 +159,20 @@ fn headings(
   let next = stack([fixed64x3; own.active])
   let first = own.turns % ((own.active + ears - 1) / ears) * ears
   let weights = instinct()
-  for i in 0..own.active {
+  for k in 0..ears {
+    let i = first + k
+    if i >= own.active { break }
+    own.witness[k] = Chorus.pull(
+      points = own.swarm[0..own.active],
+      velocities = own.velocity[0..own.active],
+      who = i,
+      ordinal = own.turns + i,
+      budget = own.inspect,
+      limit = own.retain,
+      weights = weights,
+    )
+  }
+  for i in 0..length(next) {
     let neighbors = stack([Flocks.Neighbor; kept])
     let p = own.swarm[i].position
     var n: u32 in 0..=kept = 0
