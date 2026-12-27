@@ -1,0 +1,38 @@
+/// What stands on the left is read before what stands on the right writes it, whatever joins the two.
+module ReadBeforeTheCall
+struct Box { n: u32 = 0 }
+positional fn bump(b: &Box) -> u32x2 { b.n = 100 return (1, 7) }
+positional fn same(b: &Box) -> bool { return (b.n, 7) == bump(&b) }
+positional fn added(b: &Box) -> u32x2 { return wrap((b.n, 7) + bump(&b)) }
+positional fn flipped(b: &Box) -> u32x2 { return (b.n, 7) ^ bump(&b) }
+positional fn least(b: &Box) -> u32x2 { return min((b.n, 700), bump(&b)) }
+positional fn first_of(a: u32x2, b: u32x2) -> u32 { return a.x ^ (b.x << 8) }
+positional fn handed(b: &Box) -> u32 { return first_of((b.n, 7), bump(&b)) }
+
+example {
+  let one = stack(Box)
+  one.n = 1
+  same(&one)
+}
+example {
+  let one = stack(Box)
+  one.n = 5
+  let got = added(&one)
+  got.x == 6 and got.y == 14
+}
+example {
+  let one = stack(Box)
+  one.n = 5
+  let got = flipped(&one)
+  got.x == 4 and got.y == 0
+}
+example {
+  let one = stack(Box)
+  let got = least(&one)
+  got.x == 0 and got.y == 7
+}
+example {
+  let one = stack(Box)
+  one.n = 5
+  handed(&one) == 261
+}

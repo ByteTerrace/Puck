@@ -1,0 +1,16 @@
+/// A fact with fixed-point numbers speaks of what they are worth: a 1 beside one is a whole one and no step.
+module StepsForAWhole
+fn after(a: fixed64, b: fixed64) -> u32 where a + 1 <= b { return 1 }
+fn f() -> u32 { return after(a = 1, b = 1.5) }  // says R020
+
+module WholeAgainstAFraction
+fn below(a: fixed64, n: u32) -> u32 where n <= a { return n }
+fn f() -> u32 { return below(a = 1.5, n = 1000) }  // says R020
+
+module MoreThanOne
+fn within(a: unit64 in 0..=1, b: unit64 in 0..=1) -> u32 where a + b <= 1 { return 2 }
+fn f() -> u32 { return within(a = 0.75, b = 0.5) }  // says R020
+
+module StructOfFractions
+struct Span { low: fixed64 = 0 high: fixed64 = 2 } where low + 1 <= high
+fn f() -> Span { return Span(low = 1, high = 1.5) }  // says R021
