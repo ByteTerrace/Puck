@@ -1,7 +1,8 @@
 /// Break 32 panes in 20 seconds. Each win raises the bar by two, up to 44. A loss costs the streak. Steer with the left
 /// stick. Hold a shoulder or west to wind back at double speed, even just after a miss. You have three seconds to spend
-/// each round. Let go and change the catch. North cycles the instruments. Serving any count other than 24 or staging a
-/// special scene gives the full minute and all 128 panes.
+/// each round. Every pane that broke in the time that you take back wears a frame, and breaks again at the same tick,
+/// even if nothing hits it. So let go, catch what you missed, and play beside yourself. North cycles the instruments.
+/// Serving any count other than 24 or staging a special scene gives the full minute and all 128 panes.
 ///
 /// What it is hard on: contacts, and whether a tick can be undone. Up to 2,048 balls push each other, the bricks and
 /// the paddle. Each round is played to its end and then back to its first tick, which has to give the first state again
@@ -95,6 +96,9 @@ export state {
   paddles: [fixed64 in -paddle_far..=paddle_far; longest + 1] = 0
   met: [u32 in 0..=longest; bricks] = 0      /// the tick in which something first touched each brick, or 0
   gone: [u32 in 0..=longest; bricks] = 0     /// the tick with which it went, or 0
+  /// The tick with which each pane went in a time that was taken back, or 0. It goes at that tick again. This is the
+  /// one thing that time that goes back leaves behind, so [digest] is without it.
+  echo: [u32 in 0..=longest; bricks] = 0
   left: u32 in 0..=bricks = bricks
   // Terms of this round, fixed at launch. A requested scene is for the next round.
   goal: u32 in 1..=bricks = bricks
@@ -355,7 +359,8 @@ fn ahead(own: &State) {
   var removed: u32 in 0..=bricks = 0
   for k in 0..bricks {
     if touched[k] and own.met[k] == 0 { own.met[k] = clock }
-    if own.met[k] != 0 and own.gone[k] == 0 and not touched[k] {
+    // An echo waits for a ball that is in the pane, which then goes behind it.
+    if (own.met[k] != 0 or own.echo[k] == clock) and own.gone[k] == 0 and not touched[k] {
       own.gone[k] = clock
       removed += 1
     }
@@ -391,6 +396,7 @@ fn behind(own: &State) {
   for k in 0..bricks {
     if own.gone[k] == clock {
       own.gone[k] = 0
+      if not own.is_home { own.echo[k] = clock }
       own.left = min(own.left + 1, bricks)
     }
     if own.met[k] == clock { own.met[k] = 0 }
@@ -475,6 +481,7 @@ fn launch(own: &State, seed: u32x2) {
   own.waiting = 0
   own.met = 0
   own.gone = 0
+  own.echo = 0
   own.left = bricks
   own.paddles[0] = own.paddle
   own.work = 0
@@ -651,6 +658,37 @@ example {
   tick(own = &plain)
   tick(own = &looking, player = Gamepads.Gamepad(buttons = .north))
   plain.paddle == looking.paddle and plain.idle == looking.idle
+}
+
+// Who does the same again gains nothing, to the last bit. Who does something else keeps what broke, and gets the new.
+property(seed: u32, turns: u32 in 1..=90) {
+  let first = stack(State)
+  let again = stack(State)
+  first.asked = 24
+  first.launch(seed = (seed, 5))
+  again.asked = 24
+  again.launch(seed = (seed, 5))
+  for _ in 0..240 {
+    first.steer(to = first.wanted(), most_move = easy_speed)
+    first.ahead()
+    again.steer(to = again.wanted(), most_move = easy_speed)
+    again.ahead()
+  }
+  for _ in 0..turns { again.behind() }
+  for _ in 0..turns {
+    again.steer(to = again.wanted(), most_move = easy_speed)
+    again.ahead()
+  }
+  again.digest() == first.digest() and again.left == first.left
+
+  for _ in 0..turns { again.behind() }
+  for _ in 0..turns {
+    again.steer(to = -paddle_far, most_move = paddle_speed)
+    again.ahead()
+  }
+  // A ball that is in a pane at its tick holds it up for as long as it touches it.
+  all(for k in 0..bricks { first.gone[k] == 0 or again.gone[k] != 0 or again.met[k] != 0 })
+  again.wrong == Wrong()
 }
 
 // A serve must begin at rest with respect to every spring. No contact energy was charged at launch.
@@ -872,6 +910,7 @@ world court {
   seat gamepad
   Court(player = gamepad)
   CourtWindow(court = Court)
+  CourtGhosts(court = Court)
   CourtLoom(court = Court)
   CourtLens(court = Court, player = gamepad, woven = CourtLoom)
   CourtGlass(court = Court)
