@@ -84,6 +84,7 @@ export struct Code {
   stands: Lists.List(u32)        /// What [replace] put in the place of each value, or [Pir.nowhere].
   /// What a new step has above [below_mark] in its [Pir.Step.mark], if its row says nothing.
   origin: u32
+  tells: bool                    /// Whether whoever writes steps has [origin] say the node of the source, times 4.
   turn: u32
   copies: u32                    /// How many names were given by number.
   changed: bool

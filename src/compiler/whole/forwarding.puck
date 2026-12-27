@@ -28,7 +28,7 @@ const has: [Has] = [
   ("link", "--platform --isa --root --out-file --subsystem --reveals --product --company --version --version-text --description"),
   ("build", "--out --platform"),
   ("compose", "--out --platform"),
-  ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins"),
+  ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins --console --paused --json"),
   ("states", ""),
   ("explain", "--check")
 ]

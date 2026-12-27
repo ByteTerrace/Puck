@@ -107,6 +107,7 @@ export struct Sheet {
   functions: [Modimage.Counted]   /// Those in the image for every processor.
   more: [Modimage.Counted]        /// Those in the other one, if that has code of its own.
   counted: [Modimage.Counted]     /// All of them, as they are counted for every processor ([StackCounts]).
+  kept: u32                       /// For whoever keeps its steps, one more than their number there.
 }
 
 /// What is composed beside a world: the sheets of its modules, and then those of instances that give one its numbers,
@@ -173,6 +174,7 @@ export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
     functions = functions(&p, it.functions),
     more = functions(&p, it.more),
     counted = functions(&p, it.counted),
+    kept = 0,
   )
 }
 
