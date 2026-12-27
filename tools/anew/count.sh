@@ -32,7 +32,7 @@ mkdir -p $o/bin $o/try $o/rows
 
 # The files that the program [1] is made of, without itself.
 sources() {
-  { echo "$1"; find src/compiler/anew src/compiler/anew-std -name '*.puck' | sort
+  { echo "$1"; find src/compiler/anew -name '*.puck' | sort
     for f in src/compiler/*.puck src/compiler/cache/*.puck src/compiler/checker/*.puck src/puckc/*.puck; do echo "$f"; done
     find src/std -name '*.puck' | sort; for f in src/host/*.puck; do echo "$f"; done; } | awk -f $here/closure.awk
   find src/std src/host/store src/host/$system -name '*.puck'
