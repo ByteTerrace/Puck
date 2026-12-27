@@ -136,8 +136,8 @@ the north and south shortcuts. Busiest counts the last steering snapshot.
   must equal 15 plus initial fuel and actual refills.
 * For each tile the youngest source age at least its walking distance
   away gives heat 12 minus age, or zero if none survives. Six breadth-first
-  maps and twelve steps of pre-feed fuel history check a third of the rows
-  per tick and the whole floor on a shutter change.
+  maps and Watch's own record of the last twelve waves check a third of the
+  rows per tick and the whole floor on a shutter change.
 * Every moth must keep its slot, fly at zero height and avoid walls. Count
   centres at heat 6 or more again. For one rotating moth per turn compare
   a full-budget query with repeated minima by raw squared distance then
@@ -147,3 +147,27 @@ the north and south shortcuts. Busiest counts the last steering snapshot.
 * Check both legs of the keeper's step against nearby closed squares.
   Allow 12 raw steps below the 0.3 m radius for eight of sweep skin, three
   of slack and one of rounding. All other simulation comparisons are exact.
+* Watch works out the sockets from its copy of the tick before, with the surge
+  that was due. Only a keeper who stands on a socket can add to that.
+* The keeper's heat follows from the heat before it, the tile, the shield, a
+  burned cell and a bite. A bite with an empty pack shows nowhere else, so
+  Watch takes any loss of a bite's size for one.
+* Every moth stands where its heading takes it from where it was, or a wall
+  holds it. Sixteen at a time are listened to for five turns. One that keeps
+  its heading in the dark all that while is `deaf`.
+* A shift is won in the tick in which the keeper stands at the arrow with six
+  lamps lit and enough moths in the warmth. It is lost without heat or time.
+
+Each of these rules names its own fault. Planted in a copy, seed 7:
+
+| Planted | Named | At tick |
+| --- | --- | --- |
+| Heat stays the same in the dark | `warmth` | 1 |
+| Moth 3 never moves | `motion` | 2 |
+| Moth 3 ignores its headings | `deaf` | 30 |
+| Moth 9 jumps a metre at age 50 | `motion` | 50 |
+| A swung door leaves the old light | `heat` | 561 |
+| Lamp 5 never lights | `heat` | 570 |
+| The surge never comes | `fuel` | 900 |
+| One cell keeps a lamp burning | `heat` | 902 |
+| The exit opens without all lamps | `ending` | 934 |

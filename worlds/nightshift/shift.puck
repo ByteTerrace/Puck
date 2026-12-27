@@ -6,10 +6,10 @@ input tour: Tour
 export const interval = 30 * 30
 
 /// The outcome stays visible for three seconds between shifts.
-export enum Phase {
-  working
-  won
-  lost
+export enum Phase: u32 {
+  working = 0
+  won = 1
+  lost = 2
 }
 
 /// Starting arrangement of the six sockets.
