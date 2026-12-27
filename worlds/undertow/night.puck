@@ -69,7 +69,7 @@ pass shared: compute(5) {
     let on = unit3(look - at)
     if i == 0 { return (at, clock) }
     if i == 1 { return (on, shown(game.height)) }
-    if i == 2 { return (unit3(cross3(on, (0, 0, 1))), shown(game.front)) }
+    if i == 2 { return (unit3(cross3((0, 0, 1), on)), shown(game.front)) }
     if i == 3 { return (shown(game.curl), shown(game.flood), pull, if is_down then shown(game.held) else pull) }
     let holds = if phase == .haul then 1 else if phase == .hang then clamp(1 - since / 8, 0, 1) else 0
     let flash = if phase == .drain then clamp(1 - since / 26, 0, 1) * shown(game.held) else 0
@@ -86,7 +86,7 @@ positional fn eye_of(a: float32x4, b: float32x4, c: float32x4, size: float32x2) 
     at = (a.x, a.y, a.z),
     on = on,
     right = right,
-    up = cross3(right, on),
+    up = cross3(on, right),
     zoom = (size.y / max(size.x, 1) / field, -1 / field),
   )
 }
@@ -486,7 +486,7 @@ pass army: graphics(screen, depth) {
     let e = eye_of(shared[0], shared[1], shared[2], screen_size)
     let at = corner_of(e, egg, square[i])
     let there = project(e, at)
-    if there.w < 0.3 { return (none_at, zero, 1, zero, zero, zero, zero, ink) }
+    if dot3(egg.at - e.at, e.on) < egg.round + 0.7 { return (none_at, zero, 1, zero, zero, zero, zero, ink) }
     (there, at - e.at, there.w, egg.at - e.at, egg.a, egg.b, egg.c, ink)
   }
   fragment(
@@ -510,6 +510,80 @@ pass army: graphics(screen, depth) {
     ((film(mix(seen, (0.12, 0.05, 0.15), if ink.w > 0 then 0 else far)), 1), (0, 0, near, t * deep))
   }
   draw 6, instances = Undertow.most * crab_parts
+}
+
+// ---- The whale -------------------------------------------------------------------------------------------------------
+
+const whale_parts = 30
+
+// Where its middle is, for a part of its leap: over the sea and across the moon.
+positional fn leap(t: float32) -> float32x3 {
+  return (8 - 62 * t, -50 + 4 * t, -9 + 35 * sin_turns(clamp(t, -0.2, 1.2) * 0.5))
+}
+
+// Whoever held nearly all of the sea sees who lives in it.
+pass whale: graphics(screen, depth) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, ray: float32x3, deep: float32, home: float32x3, a: float32x3, b: float32x3, c: float32x3, ink: float32x4) {
+    let zero = float32x3(0)
+    let since = float32(shown(game.since))
+    if latest(game.phase) != .drain or latest(game.held) < 0.85 {
+      return (none_at, zero, 1, zero, zero, zero, zero, (0, 0, 0, 0))
+    }
+    let t = (since - 12) / 140
+    let k = u32(n)
+    let side: float32 = if k & 1 == 0 then -1 else 1
+    var egg = ball((0, 0, -50), (1, 1, 1))
+    var ink: float32x4 = (0.09, 0.1, 0.26, 0)
+    if k < 11 {
+      // Its back, link by link along the leap, thick before and thin behind.
+      let j = float32(k)
+      let p = leap(t + 0.16 - j * 0.027)
+      let q = leap(t + 0.1 - j * 0.027)
+      egg = bone(p, q, 4 * sqrt(clamp(1.02 - (j - 2.6) * (j - 2.6) / (if j < 2.6 then 9 else 78), 0.02, 1)))
+    } else if k < 13 {
+      let p = leap(t - 0.165)
+      egg = bone(p, p + (3.4, side * 1.5, side * 3.4 + 0.8), 0.75)
+    } else if k < 15 {
+      let p = leap(t + 0.04) + (0, side * 2.8, -1.6)
+      egg = bone(p, p + (4.5, side * 4, -3.4 + 2 * sin_turns(t * 1.5)), 0.9)
+    } else if k == 15 {
+      egg = ball(leap(t + 0.115) + (-0.4, 3.55, 0.3), (0.42, 0.42, 0.42))
+      ink = (1, 0.6, 0.15, 2.2)
+    } else {
+      let j = float32(k - 16)
+      egg = ball(leap(t + 0.09 - j * 0.0165) + (0, 3.75 - j * j * 0.016, 1 - j * 0.02), (0.3, 0.3, 0.3))
+      ink = (0.15, 1, 0.8, 1.6)
+    }
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let at = corner_of(e, egg, square[i])
+    let there = project(e, at)
+    (there, at - e.at, there.w, egg.at - e.at, egg.a, egg.b, egg.c, ink)
+  }
+  fragment(
+    ray: float32x3,
+    deep: float32,
+    home: float32x3,
+    a: float32x3,
+    b: float32x3,
+    c: float32x3,
+    ink: float32x4,
+  ) -> (color0, position) {
+    let t = hit(home, ray, a, b, c)
+    if t <= 0 { discard }
+    let p = ray * t
+    let l = p - home
+    let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
+    let at = p + (shared[0].x, shared[0].y, shared[0].z)
+    if at.z < 0 { discard }
+    var colour: float32x3 = (ink.x, ink.y, ink.z)
+    // A pale throat with pleats.
+    if ink.w == 0 and n.z < -0.25 { colour = if fract(n.z * 9) < 0.3 then (0.16, 0.2, 0.36) else (0.5, 0.5, 0.62) }
+    ((film(lit(colour, n, at, unit3(p), 0.5, shared[4].x) + colour * ink.w), 1), (0, 0, near, t * deep))
+  }
+  draw 6, instances = whale_parts
 }
 
 // ---- The moth --------------------------------------------------------------------------------------------------------
@@ -955,9 +1029,9 @@ pass count: graphics(screen, blend = over) {
     if bits == 0 { return (none_at, s, 0, (0, 0, 0)) }
     let whole: float32 = if caught > 99 then 3 else if caught > 9 then 2 else 1
     let jump = 1 + shared[4].z * 0.18
-    let p = ((whole - 1) * 0.5 - float32(place)) * 0.3
+    let p = ((whole - 1) * 0.5 - float32(place)) * 0.215
     (
-      (((p + s.x * 0.125) * jump) / tall, -0.6 + s.y * 0.15 * jump, 0, 1),
+      (((p + s.x * 0.092) * jump) / tall, -0.78 + s.y * 0.11 * jump, 0, 1),
       (s.x * 0.5 + 0.5, 0.5 + s.y * 0.5),
       bits,
       cream

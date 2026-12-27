@@ -276,6 +276,8 @@ world undertow {
   seat gamepad
   Undertow(pad = gamepad)
   Night(game = Undertow)
+  Roar(game = Undertow)
+  export sound = Roar.sound
   export report = Undertow.report
   budget { cpu 1 MiB, gpu 24 MiB }
 }
