@@ -184,6 +184,39 @@ export fn plan(start: Ship) -> Plan? {
   return best
 }
 
+// Judge the pilot without taking any steps. In units of 1/7200 mm the
+// vertical pulse adds a square and the horizontal one a difference of
+// squares. Every candidate finishes the 108 side burns before tick 600,
+// the earliest possible impact, with the same sideways speed.
+example {
+  let start = Ship(x = Axis(p = -18000, v = 6000), y = Axis(p = 60750, v = -8100))
+  let answer = plan(start = start) else { return false }
+  var safe: u32 = 0
+  var best: i64 = greatest(i64)
+  var chosen = (0i64, 0i64, 0i64)
+  for lift in 446i64..462 {
+    for t in 600i64..=900 {
+      let burn = t - lift
+      if 81000 * 7200 - 1620 * t * t + 3721 * burn * burn > 0 { continue }
+      let speed = abs(-1620 * t + 3721 * burn)
+      if speed > 2200 * 60 { break }
+      for side in 414i64..446 {
+        let miss = abs(-51600 * 7200 + 6550 * t * 120 - 3653 * 108 * (2 * (t - side) - 108))
+        if miss > 6500 * 7200 { continue }
+        safe += 1
+        let cost = miss + speed * 120
+        if cost < best {
+          best = cost
+          chosen = (side, lift, t)
+        }
+      }
+      break
+    }
+  }
+  safe == 128 and answer.safe == safe
+  chosen == (i64(answer.side), i64(answer.lift), i64(answer.touchdown))
+}
+
 // Sum a constant acceleration over n ticks, plus a rectangular pulse starting at f for b ticks.
 // The first pulse tick contributes 2(n-f)-1 and the last 2(n-f-b)+1 to the position numerator.
 // Both incoming remainders belong to the starting point. No calls to Rates or the live ledgers.
@@ -207,6 +240,27 @@ fn end_of_arc(
   let travel = n * (2 * u + a * n) + extra * (2 * (i128(n) - f) - b)
   report.compare(what = .velocity, at = tick_number, number = number, expected = n * a + extra, got = dv)
   report.compare(what = .position, at = tick_number, number = number, expected = travel, got = dx)
+}
+
+example {
+  let report = stack(Report)
+  for i in 0..2 {
+    let off = if i == 0 then Axis(v = from_raw(1)) else Axis(p = from_raw(1))
+    end_of_arc(
+      start = Axis(),
+      finish = off,
+      n = 1,
+      f = 0,
+      b = 0,
+      constant_pull = 0,
+      pulse = 0,
+      number = 2 + i,
+      tick_number = 1,
+      report = &report,
+    )
+    report.count == 1 and report.what == (if i == 0 then Fault.velocity else Fault.position)
+    report = Report()
+  }
 }
 
 // First coast, then sample different ignition times, burn lengths and lateral corrections.
