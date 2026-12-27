@@ -11,6 +11,7 @@ import Os
 import Paths
 import Pens
 import PlanDigests
+import ReplayFiles
 import Running
 import Shell
 import SourceDigests
@@ -758,6 +759,9 @@ positional fn replays(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
 positional fn replayed(m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
   let folder = Paths.folder_of(file)
   let name = m.room.joined([Paths.name_of(folder), "/", Paths.name_of(file)])
+  if ReplayFiles.goes_on(m.read(file) else "") {
+    return say(&m, [name, " has no `end`, so it would be played for ever\n"])
+  }
   if not m.clear(out) { return false }
   let first = m.room.joined([out, "/own"])
   if not run_replay(&m, folder, first, file, ["--record"]) { return say(&m, [name, " was not played\n"]) }
