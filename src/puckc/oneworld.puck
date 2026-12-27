@@ -692,10 +692,9 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [S
 // ended, and of which one can change with a save: that hangs on the order in which they begin.
 positional fn ends_of(m: &Shell.Shell, store: [u8]) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
-  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
+  let lines = stack(Texts.Cursor(rest = Saves.last_run(m.read(m.room.joined([store, "/log.txt"])) else "")))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.starts_with(text = line, front = "the host starts") { all.count = 0 }
     // `world <name> <id>: checkpoint <digest> after tick <n>`
     if Texts.nth_part(line, ' ', 3) != "checkpoint" or Texts.nth_part(line, ' ', 5) != "after" { continue }
     m.room.push(&all, Shell.Path(text = line))
