@@ -1,0 +1,367 @@
+/// How the hero looks: a pilot in heavy plates, with the wings of a moth folded to shells on her back. Each thing that
+/// she does has an outline of its own, so one can tell them apart where she is no more than a shadow. Two antennae say
+/// what the game has heard: they snap up when a press came too early and waits for the ground.
+///
+/// [drawn] paints her at a place beside her feet. [husk] paints the empty shell of one who fell and was forgiven.
+module Pilot
+import Angles
+
+/// What the picture has to know of her. Lengths are in meters, and speeds in meters a second.
+export struct Look {
+  v: float32x2 = (0, 0)      /// Turned so that she looks to the right.
+  walked: float32 = 0        /// The way that she went, for the steps.
+  stands: float32 = 1
+  low: float32 = 0
+  wall: float32 = 0          /// 1 where she leans against a wall before her.
+  landed: float32 = 0        /// From 1, as she lands, to 0.
+  heard: float32 = 0         /// 1 while a press waits.
+  still: float32 = 0         /// From 0 to 1, as she stands for a while.
+  clock: float32 = 0         /// In turns.
+}
+
+const lavender: float32x3 = (0.4, 0.23, 0.47)
+const ivory: float32x3 = (0.68, 0.56, 0.47)
+const joint: float32x3 = (0.03, 0.028, 0.05)
+const glow: float32x3 = (0.35, 1.05, 0.95)
+const amber: float32x3 = (1, 0.52, 0.16)
+
+// Where her parts are.
+struct Bones {
+  hip: float32x2
+  chest: float32x2
+  head: float32x2
+  near: float32x2       // the feet
+  far: float32x2
+  hand: float32x2       // the hands
+  back: float32x2
+  open: float32         // how far the shells are open
+  tip: float32x2        // the way in which the antennae point, and how they bend
+  bend: float32x2
+}
+
+fn towards(a: float32x2, b: float32x2, share: float32) -> float32x2 { return a + (b - a) * share }
+fn step(from: float32, to: float32, x: float32) -> float32 {
+  let t = clamp((x - from) / (to - from), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+fn mixed(a: Bones, b: Bones, share: float32) -> Bones {
+  return Bones(
+    hip = towards(a = a.hip, b = b.hip, share = share),
+    chest = towards(a = a.chest, b = b.chest, share = share),
+    head = towards(a = a.head, b = b.head, share = share),
+    near = towards(a = a.near, b = b.near, share = share),
+    far = towards(a = a.far, b = b.far, share = share),
+    hand = towards(a = a.hand, b = b.hand, share = share),
+    back = towards(a = a.back, b = b.back, share = share),
+    open = a.open + (b.open - a.open) * share,
+    tip = towards(a = a.tip, b = b.tip, share = share),
+    bend = towards(a = a.bend, b = b.bend, share = share),
+  )
+}
+
+fn posed(look: Look) -> Bones {
+  let breath = Angles.sin(turns = look.clock * 0.35) * 0.012
+  let stand = Bones(
+    hip = (0, 0.88),
+    chest = (-0.01, 1.34 + breath),
+    head = (0.03, 1.72 + breath),
+    near = (0.07, 0.09),
+    far = (-0.07, 0.09),
+    hand = (0.1, 0.86 + breath),
+    back = (-0.06, 0.86 + breath),
+    open = 0,
+    tip = (0.12, 0.3),
+    bend = (0.3 + 0.12 * look.still, -0.2 - 0.25 * look.still),
+  )
+  // A step is 1.5 m long.
+  let turn = look.walked / 3
+  let s = Angles.sin(turns = turn)
+  let c = Angles.cos(turns = turn)
+  let hop = abs(s) * 0.05
+  let run = Bones(
+    hip = (-0.02, 0.84 + hop),
+    chest = (0.2, 1.24 + hop),
+    head = (0.38, 1.56 + hop),
+    near = (s * 0.52 - 0.02, 0.1 + max(c, 0) * 0.34),
+    far = (-s * 0.52 - 0.02, 0.1 + max(-c, 0) * 0.34),
+    hand = (0.24 - s * 0.36, 1.02 + abs(s) * 0.12),
+    back = (0.24 + s * 0.36, 1.02 + abs(s) * 0.12),
+    open = 0.12,
+    tip = (-0.2, 0.2),
+    bend = (-0.55, 0.02 + c * 0.05),
+  )
+  let duck = Bones(
+    hip = (-0.12, 0.36),
+    chest = (0.14, 0.56),
+    head = (0.4, 0.66),
+    near = (0.22, 0.09),
+    far = (-0.4 + s * 0.1, 0.08),
+    hand = (0.42, 0.12),
+    back = (0.3, 0.1),
+    open = 0,
+    tip = (-0.2, 0.16),
+    bend = (-0.45, -0.16),
+  )
+  let rise = Bones(
+    hip = (0, 0.98),
+    chest = (0.1, 1.42),
+    head = (0.2, 1.76),
+    near = (0.24, 0.6),
+    far = (-0.22, 0.14),
+    hand = (0.46, 1.5),
+    back = (-0.24, 1.02),
+    open = 0.45,
+    tip = (0.02, 0.3),
+    bend = (-0.2, 0.2),
+  )
+  let fall = Bones(
+    hip = (0, 0.9),
+    chest = (0, 1.36),
+    head = (0.03, 1.72),
+    near = (0.13, 0.12),
+    far = (-0.05, 0.05),
+    hand = (0.4, 1.78),
+    back = (-0.36, 1.72),
+    open = 0.3,
+    tip = (-0.02, 0.36),
+    bend = (-0.06, 0.35),
+  )
+  let slide = Bones(
+    hip = (-0.12, 0.86),
+    chest = (0, 1.32),
+    head = (0.03, 1.7),
+    near = (0.27, 0.62),
+    far = (-0.14, 0.12),
+    hand = (0.33, 1.68),
+    back = (-0.3, 1.08),
+    open = 0.2,
+    tip = (-0.14, 0.26),
+    bend = (-0.3, 0.12),
+  )
+  let land = Bones(
+    hip = (-0.1, 0.5),
+    chest = (0.16, 0.86),
+    head = (0.36, 1.12),
+    near = (0.32, 0.09),
+    far = (-0.34, 0.09),
+    hand = (0.38, 0.2),
+    back = (-0.4, 0.86),
+    open = 1,
+    tip = (0.2, 0.14),
+    bend = (0.42, -0.1),
+  )
+  let pace = clamp(abs(look.v.x) / 7.5, 0, 1)
+  var ground = mixed(a = stand, b = run, share = step(from = 0, to = 0.5, x = pace))
+  ground = mixed(a = ground, b = land, share = look.landed)
+  ground = mixed(a = ground, b = duck, share = look.low)
+  var air = mixed(a = rise, b = fall, share = step(from = 5, to = -9, x = look.v.y))
+  air = mixed(a = air, b = slide, share = look.wall)
+  air = mixed(a = air, b = duck, share = look.low)
+  var bones = mixed(a = air, b = ground, share = look.stands)
+  // Snapped up like a match that is struck.
+  bones.tip = towards(a = bones.tip, b = (0.03, 0.4), share = look.heard)
+  bones.bend = towards(a = bones.bend, b = (0.02, 0.42), share = look.heard)
+  bones.open = max(bones.open, look.heard * 0.6)
+  return bones
+}
+
+/// How far [p] is from a rod that is [ra] thick at [a] and [rb] at [b].
+export fn rod(p: float32x2, a: float32x2, b: float32x2, ra: float32, rb: float32) -> float32 {
+  let d = b - a
+  let q = p - a
+  let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)
+  let to = q - d * t
+  return sqrt(to.x * to.x + to.y * to.y) - (ra + (rb - ra) * t)
+}
+
+// The joint between [a] and [b], when both bones are [long] and it bends to the side [way].
+fn bent(a: float32x2, b: float32x2, long: float32, way: float32) -> float32x2 {
+  let d = b - a
+  let square = d.x * d.x + d.y * d.y + 0.0001
+  let out = sqrt(max(long * long / square - 0.25, 0)) * way
+  return (a + b) * 0.5 + (-d.y, d.x) * out
+}
+
+// A shell of a wing: narrow where it hangs, wide below, and pointed at its end.
+fn shell(p: float32x2, at: float32x2, turns: float32) -> float32x2 {
+  let s = Angles.sin(turns = turns)
+  let c = Angles.cos(turns = turns)
+  let q = p - at
+  // Along it from 0 to 1, and to its side.
+  let along = -(q.x * s + q.y * c) / 0.86
+  let side = q.x * c - q.y * s
+  let t = clamp(along, 0, 1)
+  let wide = 0.23 * sqrt(max(t * (1 - t) * 4, 0)) * (0.62 + 0.5 * t) + 0.012
+  let off = along - t
+  return (sqrt(side * side + off * off * 0.74) - wide, along)
+}
+
+/// The color that light falls on, what glows by itself, and how much of the place both cover.
+export struct Painted { color: float32x3 glows: float32x3 cover: float32 }
+
+struct Ink { color: float32x3 glows: float32x3 cover: float32 line: float32 }
+
+// Lays a part over what is there. At its edge it is dark, so that plates that lie on plates can be told.
+fn laid(on: Ink, d: float32, color: float32x3, sharp: float32) -> Ink {
+  let cover = clamp(0.5 - d * sharp, 0, 1)
+  let inner = step(from = -0.012, to = -0.045, x = d)
+  let shaded = color * (0.22 + 0.78 * inner)
+  return Ink(
+    color = on.color + (shaded - on.color) * cover,
+    glows = on.glows * (1 - cover),
+    cover = max(on.cover, cover),
+    line = max(on.line * (1 - cover * 0.75), 1 - clamp(abs(d + 0.012) * 70, 0, 1)),
+  )
+}
+
+fn painted(p: float32x2, look: Look, sharp: float32) -> Ink {
+  let b = posed(look = look)
+  var ink = Ink(color = (0, 0, 0), glows = (0, 0, 0), cover = 0, line = 0)
+  let shoulder = b.chest + (0, 0.1)
+  let dim: float32x3 = (0.5, 0.5, 0.55)
+
+  // The far arm and leg, darker.
+  let far_elbow = bent(a = shoulder, b = b.back, long = 0.3, way = -1)
+  ink = laid(on = ink, d = rod(p = p, a = shoulder, b = far_elbow, ra = 0.07, rb = 0.06), color = joint, sharp = sharp)
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = far_elbow, b = b.back, ra = 0.075, rb = 0.1),
+    color = ivory * dim,
+    sharp = sharp,
+  )
+  let far_knee = bent(a = b.hip, b = b.far, long = 0.42, way = 1)
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = b.hip, b = far_knee, ra = 0.15, rb = 0.12),
+    color = ivory * dim,
+    sharp = sharp,
+  )
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = far_knee, b = b.far, ra = 0.1, rb = 0.14),
+    color = lavender * dim,
+    sharp = sharp,
+  )
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = b.far + (-0.05, -0.01), b = b.far + (0.11, -0.03), ra = 0.1, rb = 0.075),
+    color = ivory * dim,
+    sharp = sharp,
+  )
+
+  // The shells, the far one first. Bands go across them.
+  let hung = b.chest + (-0.14, 0.2)
+  let along = b.chest - b.hip
+  let lean = along.x * 0.3
+  for k in 0..2 {
+    let wide = if k == 0 then float32(0.36) else 0.17
+    let s = shell(
+      p = p,
+      at = hung + (0, if k == 0 then float32(0.03) else 0),
+      turns = 0.035 + lean * 0.7 + b.open * wide,
+    )
+    let band = abs(fract(s.y * 2.1 + 0.2) - 0.5)
+    let color = if band > 0.27 then ivory else lavender
+    ink = laid(on = ink, d = s.x, color = if k == 0 then color * dim else color, sharp = sharp)
+  }
+
+  // The trunk, the near leg, and the head.
+  ink = laid(on = ink, d = rod(p = p, a = b.hip, b = b.chest, ra = 0.13, rb = 0.15), color = joint, sharp = sharp)
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = b.chest + (0.04, 0.06), b = b.chest + (0.06, -0.08), ra = 0.15, rb = 0.13),
+    color = ivory,
+    sharp = sharp,
+  )
+  let knee = bent(a = b.hip, b = b.near, long = 0.42, way = 1)
+  ink = laid(on = ink, d = rod(p = p, a = b.hip, b = knee, ra = 0.17, rb = 0.13), color = ivory, sharp = sharp)
+  ink = laid(on = ink, d = rod(p = p, a = knee, b = b.near, ra = 0.13, rb = 0.2), color = lavender, sharp = sharp)
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = b.near + (-0.06, -0.01), b = b.near + (0.14, -0.03), ra = 0.11, rb = 0.08),
+    color = ivory,
+    sharp = sharp,
+  )
+  ink = laid(on = ink, d = rod(p = p, a = b.chest, b = b.head, ra = 0.08, rb = 0.08), color = joint, sharp = sharp)
+  // The antennae: two bows that begin above the ear.
+  let root = b.head + (0.02, 0.17)
+  for k in 0..2 {
+    let to = float32(k) * 0.07
+    let sway = Angles.sin(turns = look.clock * 0.8 + float32(k) * 0.3) * 0.02
+    let middle = root + b.tip * 1.2 + (to * 0.5, -to)
+    let end = root + b.tip + b.bend + (sway + to, sway - to)
+    var feather: float32 = 9
+    var last = root
+    for j in 1..=6 {
+      let t = float32(j) / 6
+      let next = towards(
+        a = towards(a = root, b = middle, share = t),
+        b = towards(a = middle, b = end, share = t),
+        share = t,
+      )
+      // Like a feather: thin at the root, wide in the middle, and pointed.
+      let wide = 0.012 + 0.1 * t * (1 - t)
+      feather = min(feather, rod(p = p, a = last, b = next, ra = wide, rb = wide))
+      last = next
+    }
+    let cover = clamp(0.5 - feather * sharp, 0, 1)
+    ink.color = ink.color + (ivory * 1.5 - ink.color) * cover
+    ink.glows = ink.glows + (glow * look.heard - ink.glows) * cover
+    ink.cover = max(ink.cover, cover)
+    ink.line = max(ink.line, cover)
+  }
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = b.head + (-0.03, 0.02), b = b.head + (0.02, 0.01), ra = 0.2, rb = 0.19),
+    color = lavender,
+    sharp = sharp,
+  )
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = b.head + (0.02, 0.12), b = b.head + (0.2, 0.08), ra = 0.05, rb = 0.035),
+    color = ivory,
+    sharp = sharp,
+  )
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = b.head + (-0.02, 0), b = b.head + (-0.01, 0), ra = 0.075, rb = 0.075),
+    color = ivory,
+    sharp = sharp,
+  )
+  let visor = clamp(
+    0.5 - rod(p = p, a = b.head + (0.12, 0), b = b.head + (0.18, -0.01), ra = 0.045, rb = 0.035) * sharp,
+    0,
+    1,
+  )
+  ink.color = ink.color * (1 - visor)
+  ink.glows = ink.glows + (glow * (1 - 0.75 * look.still) - ink.glows) * visor
+
+  // The near arm, with its heavy pauldron.
+  let elbow = bent(a = shoulder, b = b.hand, long = 0.3, way = -1)
+  ink = laid(on = ink, d = rod(p = p, a = shoulder, b = elbow, ra = 0.085, rb = 0.075), color = joint, sharp = sharp)
+  ink = laid(on = ink, d = rod(p = p, a = elbow, b = b.hand, ra = 0.1, rb = 0.135), color = ivory, sharp = sharp)
+  ink = laid(
+    on = ink,
+    d = rod(p = p, a = shoulder + (-0.05, 0.03), b = shoulder + (0.05, 0.02), ra = 0.17, rb = 0.15),
+    color = lavender,
+    sharp = sharp,
+  )
+  return ink
+}
+
+/// Her color at [p], which is measured from between her feet and turned so that she looks to the right, and how much of
+/// the place she covers. [sharp] is about half as many pixels as a meter has.
+export fn drawn(p: float32x2, look: Look, sharp: float32) -> Painted {
+  let ink = painted(p = p, look = look, sharp = sharp)
+  return Painted(color = ink.color, glows = ink.glows, cover = ink.cover)
+}
+
+/// The same for her husk, which is empty and glows a little. It turns over by [turned] as it falls.
+export fn husk(p: float32x2, look: Look, turned: float32, sharp: float32) -> float32x3 {
+  let s = Angles.sin(turns = turned)
+  let c = Angles.cos(turns = turned)
+  let q = p - (0, 1)
+  let ink = painted(p = (q.x * c + q.y * s, q.y * c - q.x * s + 1), look = look, sharp = sharp)
+  return amber * (ink.line * 0.75 + ink.cover * 0.07)
+}

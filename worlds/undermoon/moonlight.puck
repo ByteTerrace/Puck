@@ -8,6 +8,7 @@ import Layers
 import Hero
 import Lattices
 import Perlin
+import Pilot
 
 input game: Undermoon
 
@@ -352,13 +353,14 @@ fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
   return sqrt(q.x * q.x + q.y * q.y) - r
 }
 
-// The one who plays, and the egg.
+// The egg, the husk of one who fell, and the one who plays.
 pass figures: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, n: u32) {
     let hero = (float32(shown(game.now.hero.now.at.x)), float32(shown(game.now.hero.now.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
+    let shell: float32x2 = (float32(latest(game.now.hero.husk.at.x)), float32(latest(game.now.hero.husk.at.y)))
     let p = corners[i] * 2.4
-    let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2) else hero + (0, 1)
+    let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2) else if n == 1 then shell + (0, 1) else hero + (0, 1)
     (
       (
         Layers.seen(
@@ -375,6 +377,7 @@ pass figures: graphics(screen, blend = over) {
     )
   }
   fragment(p: float32x2, n: u32) -> color0 {
+    let sharp: float32 = 40
     if n == 0 {
       let y = p.y + 0.62
       let r = sqrt(p.x * p.x * (1 + y * 0.22) + y * y * 0.62) - 0.46
@@ -384,75 +387,39 @@ pass figures: graphics(screen, blend = over) {
           else (0.92, 0.82, 0.64)
       return (if r > 0 then (0.018, 0.012, 0.035) else if spots > 0.24 then shell * (0.35, 0.26, 0.4) else shell, 1)
     }
-    let v: float32x2 = (float32(latest(game.now.hero.now.v.x)), float32(latest(game.now.hero.now.v.y)))
-    let is_left = latest(game.now.hero.now.faces) < 0
-    let low = if latest(game.now.hero.now.is_low) then float32(0.55) else 1
-    let q: float32x2 = (if is_left then -p.x else p.x, (p.y + 1) / low)
-    let speed = abs(v.x) / 7.5
-    let step = Angles.sin(turns = float32(shown(game.now.hero.now.at.x)) * 0.36)
-    let lift = Angles.cos(turns = float32(shown(game.now.hero.now.at.x)) * 0.36)
-    let air = not latest(game.now.hero.now.stands)
-    let lean = speed * 0.12
-    let stride = if air then float32(0.55) else step * speed
-    let up = if air then float32(0.6) else max(lift, 0) * speed
-    let down = if air then float32(0.2) else max(-lift, 0) * speed
-    // Heavy boots, a slim middle, wide shoulders, a round helmet: a form to know by its outline.
-    let foot: float32x2 = (stride * 0.4, 0.16 + up * 0.22)
-    let other: float32x2 = (-stride * 0.4, 0.16 + down * 0.22)
-    let boots = min(
-      capsule(p = q, a = foot - (0.05, 0), b = foot + (0.12, -0.02), r = 0.15),
-      capsule(p = q, a = other - (0.05, 0), b = other + (0.12, -0.02), r = 0.15),
+    if n == 1 {
+      let left = float32(latest(game.now.hero.shed)) / float32(Hero.husk_ticks)
+      if left <= 0 { discard }
+      let side: float32 = if latest(game.now.hero.husk.faces) < 0 then -1 else 1
+      let lies = latest(game.now.hero.husk.stands)
+      let look = Pilot.Look(v = (3, -18), stands = 0)
+      let turned = if lies then float32(0.25) else (1 - left) * 1.2
+      let light = Pilot.husk(p = (p.x * side, p.y + 1), look = look, turned = turned, sharp = sharp)
+      return (light * smooth(from = 0, to = 0.4, x = left), 0)
+    }
+    let side: float32 = if latest(game.now.hero.now.faces) < 0 then -1 else 1
+    let look = Pilot.Look(
+      v = (float32(shown(game.now.hero.now.v.x)) * side, float32(shown(game.now.hero.now.v.y))),
+      walked = float32(shown(game.now.hero.now.at.x)) * side,
+      stands = if latest(game.now.hero.now.stands) then 1 else 0,
+      low = if latest(game.now.hero.now.is_low) then 1 else 0,
+      wall = if latest(game.now.hero.now.wall) != 0 then 1 else 0,
+      landed = float32(shown(game.now.hero.landed)) / float32(Hero.landed_ticks),
+      heard = if latest(game.now.hero.early) != 0 then 1 else 0,
+      still = clamp(float32(latest(game.now.hero.still)) / float32(Undermoon.stony), 0, 1),
+      clock = float32(shown(game.now.ticks) % 6000) / 60,
     )
-    let hip: float32x2 = (0, 0.78)
-    let legs = min(capsule(p = q, a = hip, b = foot, r = 0.105), capsule(p = q, a = hip, b = other, r = 0.105))
-    let chest: float32x2 = (lean, 1.2)
-    let trunk = min(
-      capsule(p = q, a = hip, b = chest, r = 0.14),
-      capsule(p = q, a = chest, b = chest + (0.05, 0.06), r = 0.25),
-    )
-    let head: float32x2 = (lean * 1.5 + 0.05, 1.66)
-    let helmet = capsule(p = q, a = head, b = head + (0.02, 0.01), r = 0.28)
-    // The pack is a pair of folded wings. In the air they open.
-    let open = if air then float32(1) else speed * 0.25
-    let root: float32x2 = chest + (-0.2, 0.14)
-    let tip: float32x2 = chest
-        + (
-          -0.36 - open * 0.75,
-          -0.72 + open * 0.55 + (if air then Angles.sin(turns = float32(shown(game.now.ticks)) * 0.06) * 0.12 else 0)
-        )
-    let along = clamp(
-      ((q.x - root.x) * (tip.x - root.x) + (q.y - root.y) * (tip.y - root.y))
-          / ((tip.x - root.x) * (tip.x - root.x) + (tip.y - root.y) * (tip.y - root.y)),
-      0,
-      1,
-    )
-    let wing = capsule(p = q, a = root, b = tip, r = 0.13 + 0.14 * along * (1.6 - along))
-    let body = min(min(boots, legs), min(trunk, min(helmet, wing)))
-    let cover = clamp(0.5 - (body - 0.045) * 40, 0, 1)
+    let she = Pilot.drawn(p = (p.x * side, p.y + 1), look = look, sharp = sharp)
+    if she.cover <= 0 { discard }
+    // The moon stands behind her to the left, and the red light takes what it finds.
     let bare = float32(latest(game.now.bare)) / 3
-    // Two values: the pale moon stands behind to the left, or the red light where it finds a way.
-    let side = (if is_left then float32(-1) else 1) * (q.x - lean) * 0.8 - (q.y - 1) * 0.35 + rough(at = p * 5) * 0.08
-    let is_lit = side < 0.06
-    let mauve: float32x3 = if is_lit then (0.42, 0.13, 0.5) else (0.15, 0.05, 0.24)
-    let ivory: float32x3 = if is_lit then (0.86, 0.68, 0.52) else (0.36, 0.25, 0.36)
-    let coal: float32x3 = (0.035, 0.03, 0.055)
-    var ink = coal
-    if boots < 0 { ink = if q.y < 0.14 + rough(at = p * 6) * 0.03 then ivory else mauve }
-    if trunk < 0 { ink = if q.y > 1.08 then ivory else coal }
-    if wing < 0 { ink = if fract(along * 2.2 + 0.1) < 0.45 then ivory else mauve }
-    if helmet < 0 { ink = mauve }
-    let visor = capsule(p = q, a = head + (0.11, -0.03), b = head + (0.22, -0.03), r = 0.11)
-    // What moves glows, and what keeps quite still goes dark.
-    let quiet = clamp(float32(latest(game.now.hero.still)) / float32(Undermoon.stony), 0, 1)
-    if visor < 0 and helmet < 0.02 { ink = mixed(a = (0.5, 1.15, 1.05), b = (0.03, 0.09, 0.11), share = quiet) }
-    ink = mixed(a = ink, b = ink * 0.45 + danger * 0.75, share = if is_lit then bare else bare * 0.4)
-    if quiet >= 1 { ink = mixed(a = ink, b = sand * (if is_lit then float32(0.8) else 0.3), share = 0.72) }
-    if body > -0.012 { ink = (0.018, 0.012, 0.035) }
-    // Whoever is caught is a dark form in a red world.
-    if latest(game.now.rest) > 0 { ink = (0.018, 0.012, 0.035) }
-    return (ink * cover, cover)
+    let moon = if p.y - p.x * 0.6 + rough(at = p * 5) * 0.2 > 0 then float32(0.95) else 0.6
+    // Whoever keeps still long enough is a stone, and is painted as one.
+    let paint = if look.still >= 1 then mixed(a = she.color, b = sand, share = 0.6) * 0.6 else she.color
+    let color = paint * (pale * moon + haze * 1.4) + paint * danger * bare * 1.1 + she.glows * (1 - look.still)
+    return (color * she.cover, she.cover)
   }
-  draw 6, instances = 2
+  draw 6, instances = 3
 }
 
 // What stands before the lane, nearly black.
