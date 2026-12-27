@@ -737,17 +737,17 @@ positional fn replay(m: &Program.Program, b: &Bench, store: [u8], name: [u8], to
 }
 
 // A script that lets a world tick so many times looks at the code alone: 0 only if the world came to them.
-positional fn try_ends(m: &Shell.Shell, b: &Bench) {
+positional fn try_ends(m: &Program.Program, b: &Bench) {
   let file = m.room.joined([b.folder, "/ends/ends.puck"])
   for k in 0..3 {
     let does = if k == 2 then "wrap(n += much)" else "wrap(n += 1)\n  while n >= 20 bound 3 { m = n }"
-    let is_written = m.write(
+    let is_written = write(
+      &b,
       file,
       m.room.joined([
         "module Ends\nstate {\n  n: u32 = 0\n  m: u32 = 0\n}\ntick {\n  ", does,
         "\n}\nworld ends {\n  rate 60\n  Ends()\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n"
       ]),
-      false,
     )
     let ticks = if k == 1 then "60" else "19"
     let t = stack(Talk)
