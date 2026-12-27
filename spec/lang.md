@@ -931,6 +931,8 @@ does not reach into that `sat`.
 `wrap` truncates a scalar integer result to the destination width or the
 widest operand. Inner arithmetic stays exact until another wrap or
 conversion. In `wrap(wrap(a + b) / 2)` the sum truncates before division.
+A conversion in it truncates as well, so `wrap(u8(x) + 1)` gives 45 for an `x` of 300. In front of an `else` it still
+[has to fit](../cases/a-wrap-around-an-else.puck): `wrap(u8(x) else 3)` gives 3.
 Integer vectors and shaders wrap each operation. See [fixed formulas](arithmetic.md#fixed-formulas)
 for `wrap` on `unit64`. Only `add` and `sub` take a wrapping mode on
 `unit64` in [PIR](pir.md).

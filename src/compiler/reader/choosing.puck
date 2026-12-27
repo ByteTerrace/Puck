@@ -635,7 +635,8 @@ export struct Instead {
   node: u32 = nowhere
   at: u32 = nowhere         /// The attempt that is written.
   due: u32 = 0
-  fails: u32 = nowhere      /// The `else` that stood around.
+  fails: u32 = nowhere      /// The `else` that stood around,
+  sense: Writing.Sense = Writing.Sense()    /// and what stood around the numbers.
   rows: u32 = nowhere
   is_placed: bool = false
   tried: Writing.Found = Writing.Found()
@@ -658,6 +659,11 @@ export positional fn begins_instead(c: &Writing.Writer, state: &Instead, node: u
   state.at = d.begin_way(Core.Step(op = .attempt, flags = .choice, node = node), [])
   let _ = d.enter(state.at)
   c.fails = state.at
+  // What fails in `a` gives `b`, also in a `wrap`: that cuts what comes of both.
+  state.sense = c.sense
+  c.sense.cuts = false
+  c.sense.is_low = false
+  c.sense.unplaced = false
   hands_place(&c, x, state.is_placed)
 }
 
@@ -667,6 +673,7 @@ export positional fn wants_instead(c: &Writing.Writer, state: &Instead, given: W
   let x = c.s.first(state.node)
   state.tried = fitted(&c, way_value(&c, x, given, state.due), state.due, x)
   c.fails = state.fails
+  c.sense = state.sense
   state.first = way_out(&c, state.at, state.tried, state.due, x)
   d.end()
   let _ = d.enter(state.at)
