@@ -418,7 +418,8 @@ a second finger for east. Going from one finger to two presses east, even if one
 A binding acts by [`How`](../src/std/input/bindings.puck): at once and as long as the control is down, as a tap, once it was
 down for some time, with a second press, or as a switch. Of the rows for a control those act that ask for the most others
 to be down, so Ctrl+S is no S. For sticks, trigger travel and motion, choose these rows when sampling the direction.
-These times count in microseconds of the stream and not in ticks. A second press must precede
+These times count in microseconds of the stream and not in ticks. A tap ends strictly before its deadline. A hold starts at its deadline.
+A second press must precede
 the double deadline measured from the first press. At the deadline a pending tap acts, even if the reader has
 already heard the next press by the time the tick takes it. When a world changes its
 table, all commands end, and what is still held goes on only if it says where something goes.
