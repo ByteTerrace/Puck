@@ -19,4 +19,4 @@ twin tick 36000 holds ecb5c66b5e8cdc7c31d6d39878793d81
 undermoon tick 36000 holds 0e55fdf8c1bc5041972fccfcbd04779e
 warden tick 6000 holds 95fae6c6bf5a67e3628731d2f4f1bbb9
 west tick 36000 holds 76c6923716dfae9a5d0edb9ca4184629
-wilds tick 36000 holds 552d34130aeec55b07418fdfb57989a8
+wilds tick 36000 holds 8e3f2eb6def5245c53ff992410f0da07

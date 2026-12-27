@@ -1,0 +1,129 @@
+/// Give the captain the same clock the player sees, even when it runs backwards.
+module Minds
+import Courts
+
+export enum Tide { high falling low rising }
+
+export struct Captain {
+  wants_back: bool = false
+  tried: bool = false
+  crossing: bool = false
+  rallied: bool = false
+}
+
+positional fn near(a: fixed64x2, b: fixed64x2, r: fixed64 in 0..=128) -> bool {
+  let x: fixed64x2 in 0..=127 = clamp(a)
+  let y: fixed64x2 in 0..=127 = clamp(b)
+  let v = x - y
+  return sum(v * v) <= r * r
+}
+
+// Count only those on the bar and within sight of a friendly soldier.
+fn exposed(army: &Courts.Armies, c: u32 in 0..2, ford: fixed64x2) -> u32 {
+  var count: u32 = 0
+  for i in 0..army.living[1 - c] {
+    let p = army.at[1 - c][i]
+    if not near(p, ford, 7) { continue }
+    for j in 0..army.living[c] {
+      if near(p, army.at[c][j], 12) { wrap(count += 1) break }
+    }
+  }
+  return count
+}
+
+/// Call before step. left counts ticks until the ford closes, zero while closed. `wants_back` is a single tick request.
+/// Only the shore spends history.
+export fn think(
+  own: &Captain,
+  army: &Courts.Armies,
+  court: u32 in 0..2,
+  tick: u32,
+  ford: fixed64x2,
+  tide: Tide,
+  left: u32,
+) {
+  own.wants_back = false
+  if tick % 30 != 0 or army.keeps[0].life <= 0 or army.keeps[1].life <= 0 { return }
+  let c = court
+  let home: fixed64x2 in 0..=127 = clamp(army.keeps[c].at)
+  let away: fixed64x2 in 0..=127 = clamp(army.keeps[1 - c].at)
+  let bar: fixed64x2 in 0..=127 = clamp(ford)
+  let bank = bar + unit_vector(home - bar) * 8
+  var on_bar: u32 = 0
+  for i in 0..army.living[c] {
+    if near(army.at[c][i], bar, 7) { wrap(on_bar += 1) }
+  }
+  if not own.tried and tide == .falling and exposed(army = &army, c = c, ford = bar) >= on_bar + 5 {
+    own.tried = true
+    own.wants_back = true
+  }
+  let danger = tide == .high or (tide == .rising and left <= 150)
+  if danger and own.crossing {
+    // Those across keep their attack. Call back only the tail of the column.
+    for i in 0..army.living[c] {
+      let p: fixed64x2 in 0..=127 = clamp(army.at[c][i])
+      army.picked[c][i] = sum((p - bar) * (home - bar)) >= 0
+    }
+    Courts.send(own = &army, court = c, to = bank, is_fighting = false)
+    own.crossing = false
+    own.rallied = true
+  }
+  if not own.crossing and (not own.rallied or tick % 180 == 0) {
+    let _ = Courts.pick(own = &army, court = c, at = home, wide = 7)
+    Courts.send(own = &army, court = c, to = bank, is_fighting = true)
+    own.rallied = true
+  }
+  if not danger and left > 150 and (tide == .low or tide == .falling) and not own.wants_back {
+    if not own.crossing or tick % 180 == 0 {
+      let n = Courts.pick(own = &army, court = c, at = bank, wide = 14)
+      if n >= 12 {
+        Courts.send(own = &army, court = c, to = away, is_fighting = true)
+        own.crossing = true
+      }
+    }
+  }
+}
+
+example {
+  let a = stack(Courts.Armies)
+  let mind = stack(Captain)
+  let spots = stack([fixed64x2; 2])
+  spots[0] = (40, 64)
+  spots[1] = (88, 64)
+  a.begin_match(seed = 0, keeps = spots)
+  let bar: fixed64x2 = (64, 64)
+  for i in 0..6 { a.at[0][i] = bar }
+  mind.think(army = &a, court = 1, tick = 0, ford = bar, tide = .falling, left = 600)
+  not mind.wants_back
+  for i in 0..12 { a.at[1][i] = (72, 64) }
+  mind.think(army = &a, court = 1, tick = 30, ford = bar, tide = .falling, left = 570)
+  mind.wants_back
+  mind.think(army = &a, court = 1, tick = 31, ford = bar, tide = .falling, left = 569)
+  not mind.wants_back
+  mind.think(army = &a, court = 1, tick = 60, ford = bar, tide = .low, left = 540)
+  mind.crossing
+  a.at[1][0] = (60, 64)
+  mind.think(army = &a, court = 1, tick = 480, ford = bar, tide = .rising, left = 120)
+  not mind.crossing and not a.picked[1][0] and a.picked[1][1]
+  mind.think(army = &a, court = 1, tick = 720, ford = bar, tide = .falling, left = 600)
+  not mind.wants_back
+}
+
+// A minute with nobody at the pad. The gate must come down.
+example {
+  let a = stack(Courts.Armies)
+  let mind = stack(Captain)
+  let spots = stack([fixed64x2; 2])
+  spots[0] = (24, 64)
+  spots[1] = (104, 64)
+  a.begin_match(seed = 0, keeps = spots)
+  a.living[0] = 0
+  a.born[0] = 0
+  a.limit = 0
+  let board = stack([[i32; Courts.across]; Courts.across])
+  for t in 0..3600 {
+    mind.think(army = &a, court = 1, tick = t, ford = (64, 64), tide = .low, left = 3600 - t)
+    a.step(tick = t, ground = board, water = board)
+  }
+  a.keeps[0].life == 0 and a.fault == .clean
+}

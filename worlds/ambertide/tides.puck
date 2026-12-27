@@ -1,0 +1,215 @@
+/// The sea over the coast, and the way back of it. A step brings the sea in through the creeks, lets the water run in
+/// four phases ([Rivers]), and wipes out the tracks that it covers. All of that can be taken back, bit for bit, and the
+/// tracks come back with it: the salt remembers who went there.
+///
+/// Whoever walks on the salt has a time of their own. What they tread now is written into whatever moment the coast
+/// has.
+module Tides
+import Pasts
+import Rivers
+import Shores
+
+export const across = Shores.across
+const highest = Rivers.highest
+const deepest = Rivers.deepest
+/// The steps of a tide, from one low water to the next.
+export const whole_tide = 2400
+const falls_until = 330
+const low_until = 1330
+const rises_until = 1650
+/// More water than that wipes out a track.
+export const wipes = 260
+// A look at the tracks after so many steps, a power of 2.
+const between = 8
+
+export struct Sea {
+  /// Steps since the beginning. Going back they go down.
+  steps: u32 = 0
+  ground: [[i32 in -highest..=highest; across]; across]
+  water: [[i32 in 0..=deepest; across]; across]
+  same_ground: [[i32 in -highest..=highest; across]; across]
+  was_water: [[i32 in 0..=deepest; across]; across]
+  /// A bit for each cell where somebody of a court went since the sea was there last: the lower half of a row, the
+  /// upper.
+  tracks: [[[u64; 2]; across]; 2]
+  /// Where they went since the last look.
+  trod: [[[u64; 2]; across]; 2]
+  past: Pasts.Past(2048)
+  /// What came in from outside, less what went out again.
+  come: i64 = 0
+}
+
+/// How high the sea stands at a step.
+export positional fn level(step: u32) -> i32 in Shores.low_water..=Shores.high_water {
+  let t = i32(step % whole_tide)
+  let part: fixed64 in 0..=1 = if t < falls_until then clamp(1 - fixed64(t) / falls_until)
+      else if t < low_until then 0
+      else if t < rises_until then clamp(fixed64(t - low_until) / (rises_until - low_until))
+      else 1
+  let smooth: fixed64 in 0..=1 = clamp(part * part * (3 - 2 * part))
+  return clamp(Shores.low_water + floor(smooth * (Shores.high_water - Shores.low_water)))
+}
+/// Whether the sea rises, falls, or stands.
+export enum Turn { falls low rises high }
+export positional fn turn(step: u32) -> Turn {
+  let t = step % whole_tide
+  return if t < falls_until then .falls else if t < low_until then .low else if t < rises_until then .rises else .high
+}
+/// The steps until the ford goes under again.
+export positional fn until_flood(step: u32) -> u32 in 0..whole_tide {
+  return (low_until + whole_tide - step % whole_tide) % whole_tide
+}
+
+/// The coast of a seed at the beginning, when the sea has just begun to fall.
+export fn begin_coast(own: &Sea, seed: u32) {
+  own.steps = 0
+  own.past.forget_all()
+  let sea = level(0)
+  for y in 0..across {
+    for x in 0..across {
+      let high = Shores.height(seed, i32(x), i32(y))
+      own.ground[y][x] = high
+      own.water[y][x] = max(sea - high, 0)
+    }
+    for court in 0..2 {
+      own.tracks[court][y] = 0
+      own.trod[court][y] = 0
+    }
+  }
+  own.same_ground = own.ground
+  own.was_water = own.water
+  own.come = Rivers.whole_water(own.water)
+}
+
+/// Somebody of a [court] stands in a cell.
+export fn tread(own: &Sea, court: u32 in 0..2, x: i32 in 0..across, y: i32 in 0..across) {
+  own.trod[court][y][x >> 6] = own.trod[court][y][x >> 6] | (1u64 << (x & 63))
+}
+export fn is_trodden(own: Sea, court: u32 in 0..2, x: i32 in 0..across, y: i32 in 0..across) -> bool {
+  return (own.tracks[court][y][x >> 6] >> (x & 63)) & 1 != 0
+}
+
+fn run(own: &Sea, phase: u32 in 0..Rivers.phases, is_back: bool) {
+  own.was_water = own.water
+  Rivers.go(
+    ground = &own.ground,
+    water = &own.water,
+    past = &own.past,
+    was_ground = own.same_ground,
+    was_water = own.was_water,
+    phase = phase,
+    is_back = is_back,
+    takes_soil = false,
+  )
+}
+
+/// Goes on by a step.
+export fn go_on(own: &Sea) {
+  if own.steps & 1 == 0 {
+    // A creek and the sea meet halfway, and one bit says which of two amounts it was.
+    let sea = level(own.steps)
+    for y in 0..across {
+      for x in 0..across {
+        if own.ground[y][x] >= Shores.creeks { continue }
+        let stands = max(sea - own.ground[y][x], 0)
+        let both = own.water[y][x] + stands
+        Pasts.push(&own.past.lanes[y], u32(both & 1), 1)
+        wrap(own.come += (both >> 1) - own.water[y][x])
+        own.water[y][x] = clamp(both >> 1)
+      }
+    }
+  }
+  for phase in 0..Rivers.phases { own.run(phase = phase, is_back = false) }
+  if own.steps % between == 0 {
+    for y in 0..across {
+      var dry: u64x2 = (0, 0)
+      for x in 0..64 {
+        if own.water[y][x] < wipes { dry.x = dry.x | (1u64 << x) }
+        if own.water[y][x + 64] < wipes { dry.y = dry.y | (1u64 << x) }
+      }
+      for court in 0..2 {
+        for half in 0..2 {
+          let was = own.tracks[court][y][half]
+          let is = (was | own.trod[court][y][half]) & (if half == 0 then dry.x else dry.y)
+          own.trod[court][y][half] = 0
+          if is != was {
+            Pasts.push(&own.past.lanes[y], wrap(u32(was)), 32)
+            Pasts.push(&own.past.lanes[y], u32(was >> 32), 32)
+          }
+          Pasts.push(&own.past.lanes[y], if is != was then 1 else 0, 1)
+          own.tracks[court][y][half] = is
+        }
+      }
+    }
+  }
+  wrap(own.steps += 1)
+  own.past.close()
+}
+
+/// How it ended when somebody asked for a step back.
+export enum Back {
+  went        /// It went back.
+  empty       /// There is no past left.
+  torn        /// It went back, and not by the same way as it came. That must not be.
+}
+/// Takes the last step back.
+export fn go_back(own: &Sea) -> Back {
+  if not own.past.can_go_back() { return .empty }
+  own.past.open()
+  wrap(own.steps -= 1)
+  if own.steps % between == 0 {
+    for n in 0..across {
+      let y = across - 1 - n
+      for k in 0..4 {
+        let (court, half) = ((3 - k) >> 1, (3 - k) & 1)
+        if Pasts.pop(&own.past.lanes[y], 1) == 0 { continue }
+        let upper: u64 = Pasts.pop(&own.past.lanes[y], 32)
+        let lower: u64 = Pasts.pop(&own.past.lanes[y], 32)
+        own.tracks[court][y][half] = (upper << 32) | lower
+      }
+    }
+  }
+  for k in 0..Rivers.phases { own.run(phase = Rivers.phases - 1 - k, is_back = true) }
+  if own.steps & 1 == 0 {
+    let sea = level(own.steps)
+    for y in 0..across {
+      for n in 0..across {
+        let x = across - 1 - n
+        if own.ground[y][x] >= Shores.creeks { continue }
+        let stands = max(sea - own.ground[y][x], 0)
+        let both = own.water[y][x] * 2 + i32(Pasts.pop(&own.past.lanes[y], 1) & 1)
+        wrap(own.come += both - stands - own.water[y][x])
+        own.water[y][x] = clamp(both - stands)
+      }
+    }
+  }
+  return if own.past.closed_back() then .went else .torn
+}
+
+/// A number for all that goes back with the time.
+export fn digest(own: Sea) -> u64 {
+  var all = hash(own.steps, hash(own.come))
+  for y in 0..across {
+    for x in 0..across { all = hash(own.water[y][x], all) }
+    for court in 0..2 { all = hash(own.tracks[court][y][0], hash(own.tracks[court][y][1], all)) }
+  }
+  return all
+}
+
+// The sea comes and goes with tracks in it, and all of that comes back. No water is lost but over the edge.
+example {
+  let own = stack(Sea)
+  own.begin_coast(seed = 5)
+  for _ in 0..40 { own.go_on() }
+  let first = own.digest()
+  for i in 0..120 {
+    own.tread(court = i & 1, x = i32(i) & 127, y = 60)
+    own.go_on()
+  }
+  own.digest() != first
+  Rivers.whole_water(own.water) == own.come
+  var is_right = true
+  for _ in 0..120 { if own.go_back() != .went { is_right = false } }
+  is_right
+  own.digest() == first
+}
