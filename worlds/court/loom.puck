@@ -2,38 +2,46 @@
 /// memory. Time that goes back unravels it, and of a tick that was really undone nothing is left.
 ///
 /// [Court.State.wrong] can only say every 60 ticks that a digest is another one. The first thread that hangs out of the
-/// cloth has the tick, the ball and the bit: `court.snag()`. It is on in every view, at some 50 words a tick, and
-/// writes nothing into the court.
+/// cloth has the tick, the ball and the bit: `court.snag()`. It is on in every view, and writes nothing into the court.
 module CourtLoom
 import Looms
 
 input court: Court
 
 /// How many threads a row has, and of how many ticks the cloth is.
-export const threads: u32 = 64
+export const threads: u32 = 117
 export const rows: u32 = 256
-/// So many balls have two threads of their own, where they are and where they go. More share them, each turned by a
+/// So many balls have four threads of their own, where they are and where they go. More share them, each turned by a
 /// bit.
 export const own_balls: u32 = 24
-const panes_at: u32 = 2 * own_balls
+const panes_at: u32 = 4 * own_balls
 const rest_at: u32 = panes_at + Court.rows
+
+// A ball group (or a column) also writes its difference to the threads
+// selected by the seven bits of its number. Even group 64 has its own name.
+const tags: u32 = rest_at + 6
 
 /// What a thread is of.
 export enum Part: u8 {
   none = 0
-  place = 1      /// Where a ball is: x in the low half of the word and y in the high one.
+  place = 1      /// Where a ball is: x in bits 0..63, y in 64..127.
   way = 2        /// How far it goes in a slice of a tick, in the same way.
   panes = 3      /// In which ticks the panes of a row were hit and went.
   paddle = 4
   work = 5       /// What the paddle gave to the balls.
+  drift = 7
+  contacts = 8
+  balls = 9
+  multiple = 10
   count = 6      /// How many panes stand.
 }
 
-/// The first thread that did not vanish: at which tick of which round, of what, of which ball or row, and at which bit.
+/// The first thread that did not vanish: at which tick of which round, of what, of which ball or pane, and at which
+/// bit.
 export struct Found {
   part: Part = .none
   number: u32 = 0
-  bit: u32 in 0..64 = 0
+  bit: u32 in 0..128 = 0
   tick: u32 = 0
   round: u32 = 0
   was: u64 = 0
@@ -49,8 +57,14 @@ export state {
   found: Found
 }
 
-positional fn both(low: i64, high: i64) -> u64 { return u64(low & 0xffffffff) | (u64(high & 0xffffffff) << 32) }
+positional fn word(v: fixed64) -> u64 { return wrap(u64(raw(v))) }
 positional fn turned(word: u64, by: u32 in 0..64) -> u64 { return wrap(word << by) | (word >> ((64 - by) & 63)) }
+
+fn tag(to: &[u64; threads], group: u32, value: u64) {
+  for b in 0..7 {
+    if group & (1u32 << b) != 0 { to[tags + b] = to[tags + b] ^ value }
+  }
+}
 
 // The words of a tick: where [n] balls are and where they go, and when each pane was hit and went.
 fn row_of(
@@ -63,14 +77,25 @@ fn row_of(
 ) {
   for k in 0..threads { to[k] = 0 }
   for i in 0..n {
-    let k = i % own_balls
-    let by: u32 in 0..64 = i / own_balls % 64
-    to[2 * k] = to[2 * k] ^ turned(both(raw(at[i].x), raw(at[i].y)), by)
-    to[2 * k + 1] = to[2 * k + 1] ^ turned(both(raw(way[i].x), raw(way[i].y)), by)
+    let k = 4 * (i % own_balls)
+    let group = i / own_balls
+    let by = group % 64
+    let x = turned(word(at[i].x), by)
+    let y = turned(word(at[i].y), by)
+    let dx = turned(word(way[i].x), by)
+    let dy = turned(word(way[i].y), by)
+    to[k] = to[k] ^ x
+    to[k + 1] = to[k + 1] ^ y
+    to[k + 2] = to[k + 2] ^ dx
+    to[k + 3] = to[k + 3] ^ dy
+    if group != 0 { tag(to = &to, group = group, value = x ^ y ^ dx ^ dy) }
   }
   for k in 0..Court.bricks {
     let r = panes_at + k / Court.columns
-    to[r] = to[r] ^ turned(u64(gone[k]) | (u64(met[k]) << 32), k % Court.columns)
+    let col = k % Court.columns
+    let value = turned(u64(gone[k]) | (u64(met[k]) << 32), col)
+    to[r] = to[r] ^ value
+    if value != 0 { tag(to = &to, group = col, value = value) }
   }
 }
 
@@ -78,16 +103,32 @@ fn name(own: &State) {
   if own.found.part != .none { return }
   let snag = own.loom.snag else { return }
   let k = snag.place
-  let part: Part = if k < panes_at then (if k % 2 == 0 then .place else .way)
+  let row = &own.loom.cloth[snag.tick % rows]
+  var count: u32 = 0
+  for i in 0..tags { count += popcount(row[i]) }
+  var group: u32 in 0..128 = 0
+  for b in 0..7 {
+    if row[tags + b] == 0 { continue }
+    if row[tags + b] != 1u64 << snag.bit { count = 2 }
+    group = min(group | (1u32 << b), 127)
+  }
+  let part: Part = if count != 1 then .multiple
+      else if k < panes_at then (if k % 4 < 2 then .place else .way)
       else if k < rest_at then .panes
       else if k == rest_at then .paddle
       else if k == rest_at + 1 then .work
-      else .count
-  let number = if k < panes_at then k / 2 else if k < rest_at then k - panes_at else 0
+      else if k == rest_at + 2 then .count
+      else if k == rest_at + 3 then .drift
+      else if k == rest_at + 4 then .contacts
+      else .balls
+  let number = if k < panes_at then k / 4 + group * own_balls
+      else if k < rest_at then (k - panes_at) * Court.columns + group
+      else 0
+  let bit = (snag.bit + 64 - group % 64) % 64
   own.found = Found(
     part = part,
-    number = number,
-    bit = snag.bit,
+    number = if count == 1 then number else 0,
+    bit = bit + (if k < panes_at and k % 2 == 1 then 64 else 0),
     tick = snag.tick,
     round = own.round,
     was = snag.was,
@@ -129,9 +170,12 @@ fn follow(own: &State, now: u32, round: u32, words: [u64; threads]) {
 tick {
   let row = stack([u64; threads])
   row_of(to = &row, at = court.at, way = court.way, n = court.balls, met = court.met, gone = court.gone)
-  row[rest_at] = both(raw(court.paddle), 0)
-  row[rest_at + 1] = both(raw(court.work), raw(court.work) >> 32)
+  row[rest_at] = word(court.paddle)
+  row[rest_at + 1] = word(court.work)
   row[rest_at + 2] = court.left
+  row[rest_at + 3] = word(court.off)
+  row[rest_at + 4] = court.pairs
+  row[rest_at + 5] = court.balls
   state.follow(now = court.clock, round = court.round, words = row)
 }
 
@@ -154,5 +198,38 @@ example {
     if n == 49 { own.clock == 19 and own.loom.looks == 10 and own.loom.snags == 0 }
   }
   own.loom.looks == 20 and own.loom.snags == 1
-  own.found.part == .place and own.found.number == 7 and own.found.tick == 23 and own.found.bit == 34
+  own.found.part == .place and own.found.number == 7 and own.found.tick == 23 and own.found.bit == 66
+}
+
+// A rotation repeats after 1,536 balls. The group bits still distinguish
+// every address, including bits beyond the old low halves.
+example {
+  let own = stack(State)
+  let at = stack([fixed64x2; Court.most])
+  let way = stack([fixed64x2; Court.most])
+  let met = stack([u32; Court.bricks])
+  let words = stack([u64; threads])
+  let sizes: [u32] = [25, 48, 1536, 1537, 2048]
+  for n in sizes {
+    own.loom.snag = none
+    own.found = Found()
+    let i = min(sat(n - 1), Court.most - 1)
+    own.loom.weave(tick = 257, threads = stack([u64; threads]))
+    way[i].y = from_raw(1i64 << 59)
+    row_of(to = &words, at = at, way = way, n = i + 1, met = met, gone = met)
+    own.loom.unweave(tick = 257, threads = words) == false
+    own.name()
+    own.found.part == .way and own.found.number == i and own.found.bit == 123
+    way[i].y = 0
+  }
+  // Ball 0 bit 1 and ball 24 bit 0 both land at bit 1.
+  own.loom.snag = none
+  own.found = Found()
+  own.loom.weave(tick = 2, threads = stack([u64; threads]))
+  at[0].x = from_raw(2)
+  at[24].x = from_raw(1)
+  row_of(to = &words, at = at, way = way, n = 25, met = met, gone = met)
+  words[0] == 0 and own.loom.unweave(tick = 2, threads = words) == false
+  own.name()
+  own.found.part == .multiple
 }
