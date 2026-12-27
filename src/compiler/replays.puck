@@ -365,7 +365,8 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
     one.block = k
     one.code = code
     one.env = env
-    one.begin = function_of(&c, "begin")
+    // Where a module has no such block a function of it can be called that. `tick` is the name of the block alone.
+    one.begin = if s.has_block(part, .Begin) then function_of(&c, "begin") else nowhere
     one.tick = if b.tick == Blueprints.none then nowhere else function_of(&c, "tick")
     // One that only begins, such as a module that draws a map, runs too.
     if one.begin == nowhere and one.tick == nowhere and not h.answers_of(k) { continue }
