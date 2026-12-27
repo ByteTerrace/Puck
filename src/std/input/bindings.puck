@@ -300,10 +300,14 @@ export fn hear(r: &Reader, binds: [Bind], change: Controls.Change) {
 export fn change_table(r: &Reader, was: [Bind], now: [Bind], time: u32) {
   for i in 0..min(length(was), binds_most) { r.end(binds = was, i = i) }
   for i in 0..binds_most { r.rows[i] = Row() }
+  let asked = stack([u8; Controls.most])
+  r.longest(binds = now, asked = &asked)
   for i in 0..min(length(now), binds_most) {
     let bind = now[i]
     let goes_on = bind.how == .held and bind.toward != .whole and bind.control != 0
-    if goes_on and r.is_down(bind.control) and r.company(bind) != none { r.begin(binds = now, i = i, time = time) }
+    if goes_on and r.is_down(bind.control) and r.company(bind) == u32(asked[bind.control]) {
+      r.begin(binds = now, i = i, time = time)
+    }
   }
 }
 
@@ -807,4 +811,16 @@ example {
   t.does(260, true, 17)
   t.ticks()
   t.given.way == (1, 0) and t.given.way_too == 0
+}
+
+example {
+  let t = stack(Trial)
+  t.does(29, true, 1)
+  t.does(31, true, 2)
+  t.ticks()
+  let now = stack([Bind(control = 31, toward = .left), Bind(control = 31, with = 29, command = 1, toward = .right)])
+  t.r.change_table(was = t.binds, now = now, time = t.from)
+  t.r.take(binds = now, from = t.from, span = 16000, given = &t.given)
+  t.is(on = 2, began = 2, ended = 1 << 5)
+  t.given.way == 0 and t.given.way_too == (1, 0)
 }
