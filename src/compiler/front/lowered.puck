@@ -48,6 +48,9 @@ export struct Cursor { at: u32 = 0 }
 /// A constant that stands at the beginning of the function.
 export struct Known { type: Pir.Type = Pir.Type() bits: u128 = 0 value: u32 = 0 }
 
+/// What stood for a value before something else did.
+export struct Bound { v: u32 = 0 now: u32 = nowhere run: Spans.Span = Spans.Span() place: Place = Place() }
+
 export struct Lowered {
   c: Edited.Code
   written: Edited.Written
@@ -63,7 +66,9 @@ export struct Lowered {
   runs: &[Spans.Span]       /// Of each that stands whole its pieces, in [pieces].
   pieces: Lists.List(u32)
   places: &[Place]          /// Of each that is a place where that is.
+  undone: Lists.List(Bound)  // What [ends] takes back.
   whole: &[bool]            /// Of each whether somebody needs all of it.
+  low: &[Kinds.Kind]        /// Of each number whose low bits alone are read those of which kind, or `none`.
   lacks: u32                /// The first step for which nothing here has code, or [nowhere].
 }
 
@@ -82,14 +87,56 @@ export positional fn begin(
   l.types = types
   l.constants = Lists.List(memory = [])
   l.pieces = Lists.List(memory = [])
+  l.undone = Lists.List(memory = [])
   l.lacks = nowhere
   l.now = l.c.room.zeros(length(body.values))
   Views.fill(to = l.now, value = nowhere)
   l.runs = l.c.room.zeros(length(body.values))
   l.places = l.c.room.zeros(length(body.values))
   l.whole = l.c.room.zeros(length(body.values))
+  l.low = l.c.room.zeros(length(body.values))
+  reads_low(&l)
   l.region = l.c.region(nowhere)
   l.first = l.c.append(Pir.Step(op = .nothing), [], [], l.region)
+}
+
+// Finds the whole numbers of which only the low bits are read: what goes to a `wrap`, or into a sum of which that is so.
+// They are worked out in no more bits than those. Each step stands behind what it reads, so one walk from the end finds
+// all readers of a number before its maker.
+positional fn reads_low(l: &Lowered) {
+  let all: &[bool] = l.c.room.zeros(length(l.body.values))
+  let steps = l.body.steps
+  for n in 0..length(steps) {
+    let own = steps[length(steps) - 1 - n]
+    let reads = l.body.reads(own)
+    let of = if own.value == nowhere or own.count == 0 then .none else low_of(&l, own, all[own.value] else true)
+    for k in 0..length(reads) {
+      let v = reads[k]
+      let is_count = own.op == .shift_left and k > 0
+      let is_test = own.op == .select and k == 0
+      let to: Kinds.Kind = if is_count or is_test then .none else of
+      if to == .none {
+        all[v] = true else { continue }
+        l.low[v] = .none else { continue }
+      } else if not (all[v] else true) {
+        let had = l.low[v] else .none
+        if had == .none or had.bytes() < to.bytes() { l.low[v] = to else { continue } }
+      }
+    }
+  }
+}
+
+// Of which kind the low bits of its operands are all that the step [own] needs, or `none`. Somebody reads all of what it
+// gives if [is_all].
+positional fn low_of(l: &Lowered, own: Core.Step, is_all: bool) -> Kinds.Kind {
+  let is = l.plain(own.type)
+  if not is.kind.is_integer() or is.lanes != 1 { return .none }
+  if own.op == .wrap { return is.kind }
+  let passes = own.op == .add or own.op == .subtract or own.op == .multiply or own.op == .negate or own.op == .shift_left
+      or own.op == .bits_and or own.op == .bits_or or own.op == .bits_xor or own.op == .select
+  if not passes { return .none }
+  if not is_all { return l.low[own.value] else .none }
+  return l.class(own.value).kind
 }
 
 /// Notes that nothing here has code for the step [at].
@@ -159,6 +206,8 @@ export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
     return if value.unit == 0 and at.within(Bounds.full(own.kind)) then own else Pir.vector(kind = kind_for(at, own.kind), lanes = own.lanes)
   }
   if value.unit == 0 and not value.is_loose { return own }
+  let low = l.low[v] else .none
+  if low != .none and own.lanes == 1 { return Pir.single(kind = low) }
   let range = l.range(v)
   // A number that is stored counts the steps of its type.
   if value.unit == 0 and not own.kind.is_fixed() and range.within(Bounds.full(own.kind)) { return own }
@@ -365,11 +414,37 @@ export positional fn one(l: &Lowered, v: u32) -> u32 {
 export positional fn run_of(l: &Lowered, v: u32) -> [u32] { return (l.runs[v] else Spans.Span()).of(l.pieces.used()) else [] }
 
 /// Has [x] be the value [v].
-export positional fn set(l: &Lowered, v: u32, x: u32) { l.now[v] = x else { return } }
+export positional fn set(l: &Lowered, v: u32, x: u32) {
+  l.binds(v)
+  l.now[v] = x else { return }
+}
+
+/// Has [place] be the value [v].
+export positional fn set_place(l: &Lowered, v: u32, place: Place) {
+  l.binds(v)
+  l.places[v] = place else { return }
+}
+
+// Keeps what stands for the value [v], since something else will.
+positional fn binds(l: &Lowered, v: u32) {
+  let had = Bound(v = v, now = l.now[v] else nowhere, run = l.runs[v] else Spans.Span(), place = l.places[v] else Place())
+  l.c.room.push(&l.undone, had)
+}
+
+/// Has each value be what it was when [Lowered.undone] had [to] rows: where a region ends, what it gave the values of the
+/// core is of no use to the code behind it.
+export positional fn ends(l: &Lowered, to: u32) {
+  while l.undone.count > to bound greatest(u32) {
+    let one = l.undone.pop() else { return }
+    l.now[one.v] = one.now else { return }
+    l.runs[one.v] = one.run else { return }
+    l.places[one.v] = one.place else { return }
+  }
+}
 
 /// Has [x] be the value [v], a number or a place.
 export positional fn sets(l: &Lowered, v: u32, x: u32) {
-  if l.type_at(v) != 0 { l.places[v] = Place(base = x) else { return } } else { l.set(v, x) }
+  if l.type_at(v) != 0 { l.set_place(v, Place(base = x)) } else { l.set(v, x) }
 }
 
 /// Has [pieces] be the value [v], and finds the atoms in them that somebody asks for.
@@ -380,6 +455,7 @@ export positional fn set_run(l: &Lowered, v: u32, pieces: [u32]) {
 
 positional fn notes_run(l: &Lowered, v: u32, pieces: [u32]) {
   let run = l.c.room.put_all(&l.pieces, pieces)
+  l.binds(v)
   l.runs[v] = run else { return }
   if length(pieces) == 1 { l.set(v, pieces[0]) }
 }
@@ -425,7 +501,7 @@ positional fn takes(l: &Lowered, v: u32, spot: Spot, pieces: [u32]) {
     return
   }
   let x = l.read_spot(spot, pieces)
-  if l.type_at(v) != 0 { l.places[v] = Place(base = x) else { return } } else { l.set(v, x) }
+  l.sets(v, x)
 }
 
 /// What stands at [spot] among [pieces].
@@ -798,6 +874,11 @@ export positional fn place(l: &Lowered, v: u32) -> Place {
   return Place(base = l.zero(Pir.single(kind = .ptr)))
 }
 
+/// Where the address leads that the value [v] is, or that of the first element of a view.
+export positional fn place_of(l: &Lowered, v: u32) -> Place {
+  return if l.type_at(v) != 0 then l.place(v) else Place(base = l.one(v))
+}
+
 /// The place [bytes] behind [from].
 export positional fn behind(from: Place, bytes: u32) -> Place { return Place(base = from.base, at = sat(from.at + bytes)) }
 
@@ -817,7 +898,7 @@ export positional fn loads(l: &Lowered, v: u32, type: u32, from: Place, traits: 
   let own = l.plain(type)
   if own.kind != .none and own.kind.bytes() < 32 {
     let x = l.read(own, from, traits)
-    if l.type_at(v) != 0 { l.places[v] = Place(base = x) else { return } } else { l.set(v, x) }
+    l.sets(v, x)
     return
   }
   let is_whole = l.whole[v] else true
@@ -839,7 +920,7 @@ export positional fn loads(l: &Lowered, v: u32, type: u32, from: Place, traits: 
       l.set_run(at, words.used())
     } else {
       let x = l.read(spot.type, behind(from, spot.at), traits | .loose)
-      if l.type_at(at) != 0 { l.places[at] = Place(base = x) else { return } } else { l.set(at, x) }
+      l.sets(at, x)
     }
     at = one.next
   }

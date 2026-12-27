@@ -33,8 +33,7 @@ import Lowered
 import Modules
 import Pir
 import Spans
-import Types
-import Views
+import Storing
 
 const nowhere: u32 = Lowered.nowhere
 
@@ -85,13 +84,42 @@ export struct Closed {
   which: u32 = nowhere               // The value that says which goal it is, by its number.
 }
 
-/// A call of another function, whose name [Versions] has.
-export struct Call {
-  row: u32 = 0
-  function: u32 = nowhere
-  given: u32 = 0            // The types for what that leaves open.
-  step: u32 = 0             // The step of core.
+/// What a step names that [Versions] has a name for.
+export enum Names {
+  function       /// The function [Link.number] of the module, for the types [Link.other] and what [Link.handed] says.
+  relied         /// A function of the library that the language calls: [Link.number] of [Relied].
+  text           /// The bytes of the run [Link.number].
+  table          /// The constant [Link.number], and of that the column [Link.other].
+  cell           /// The cell [Link.number].
 }
+
+/// That the step [row] names something.
+export struct Link {
+  row: u32 = 0
+  is: Names = .function
+  number: u32 = 0
+  other: u32 = 0
+  handed: Spans.Span = Spans.Span()  /// In [Lowering.handed].
+}
+
+/// What a function was handed for one of its parameters that is a function, or hands on for one of those that it calls:
+/// what [symbol] names, or for a call the block of the [region], or the function [function] for the types [given]. It
+/// takes values of the types [taken] behind its arguments, which it reads around it, and of those that blocks change
+/// [count] from [from] on, which it gives back behind its result.
+export struct Handing {
+  param: u32 = 0
+  symbol: u32 = 0
+  region: u32 = 0
+  function: u32 = nowhere
+  given: u32 = 0
+  taken: Spans.Span = Spans.Span()   // In [Lowering.types], or for what the function was handed in [Lowering.taken].
+  from: u32 = 0
+  count: u32 = 0
+}
+
+/// The first function of the library that the language calls.
+export const folds_word: u32 = 0
+export const equal_bytes: u32 = 1
 
 export struct Lowering {
   l: Lowered.Lowered
@@ -103,6 +131,9 @@ export struct Lowering {
   opened: &[u32]            // In which join.
   is_small: &[bool]
   used: &[bool]             // Of each value whether somebody reads it.
+  /// The values made within each step with regions that are read behind it, though it does not give them: one way alone
+  /// goes on there, so they are there. In [Lowering.values].
+  brought: &[Spans.Span]
   exits: Lists.List(Exit)
   tails: Lists.List(Tail)
   joins: Lists.List(Join)
@@ -110,8 +141,18 @@ export struct Lowering {
   values: Lists.List(u32)
   types: Lists.List(Pir.Type)
   heads: Lists.List(Head)   // The loops that are open.
-  calls: Lists.List(Call)
-  symbols: Lists.List(u32)
+  links: Lists.List(Link)
+  handed: Lists.List(Handing)
+  changed: Lists.List(Pir.Type)  /// Of each call that hands something over the types of what that changes.
+  blocks: Lists.List(u32)   /// The regions of the blocks that calls hand over, which have to be written too.
+  /// What the function was handed, with the types of what that takes and of what it changes. Whoever begins sets it.
+  handings: [Handing]
+  taken: [Pir.Type]
+  threads_: [Pir.Type]
+  held: Spans.Span          // What stands for the values of [taken], in [values],
+  threads: Spans.Span       // and what stands now for those that blocks change.
+  self: u32                 // Where the state of the module lies, where the function is a tick,
+  env: u32                  // and what the node says of that.
 }
 
 /// A loop whose turn is written.
@@ -122,8 +163,9 @@ export struct Head {
   test: u32 = nowhere       // The branch that asks whether it turns again, if it is asked at the end.
 }
 
-/// Writes the code of the function that [w.l] began with, into the rows that that has.
-export positional fn writes(w: &Lowering) {
+/// Writes the code of the function that [w.l] began with into the rows that that has. With a [region] it is the block of
+/// that region, which the call around it hands over.
+export positional fn writes(w: &Lowering, region: u32) {
   let count = length(w.l.body.steps)
   w.ways = w.l.c.room.zeros(count)
   w.fails = w.l.c.room.zeros(count)
@@ -133,6 +175,7 @@ export positional fn writes(w: &Lowering) {
   w.opened = w.l.c.room.zeros(count)
   w.is_small = w.l.c.room.zeros(count)
   w.used = w.l.c.room.zeros(length(w.l.body.values))
+  w.brought = w.l.c.room.zeros(count)
   w.exits = Lists.List(memory = [])
   w.tails = Lists.List(memory = [])
   w.joins = Lists.List(memory = [])
@@ -140,16 +183,24 @@ export positional fn writes(w: &Lowering) {
   w.values = Lists.List(memory = [])
   w.types = Lists.List(memory = [])
   w.heads = Lists.List(memory = [])
-  w.calls = Lists.List(memory = [])
+  w.links = Lists.List(memory = [])
+  w.handed = Lists.List(memory = [])
+  w.changed = Lists.List(memory = [])
+  w.blocks = Lists.List(memory = [])
+  w.held = Spans.Span()
+  w.threads = Spans.Span()
   surveys(&w)
   asks(&w)
-  let own = region(&w, 0)
-  takes_params(&w)
+  brings(&w)
+  let own = region(&w, region)
+  if region == 0 { takes_params(&w) } else { takes_block(&w, region) }
   begin_join(&w, false)
   runs(&w, own.first, own.end) else { w.l.lack(0) }
   let closed = close(&w)
-  let all = closed.places.of(w.values.used()) else []
-  let _ = w.l.put(Pir.Step(op = .leave), if closed.goals.count == 0 then nothing_given(&w) else all)
+  let all = stack(Lists.List(u32))
+  if closed.goals.count > 0 { w.l.c.room.push_all(&all, values_for(&w, closed, 0)) } else { nothing_given(&w, region, &all) }
+  w.l.c.room.push_all(&all, w.threads.of(w.values.used()) else [])
+  let _ = w.l.put(Pir.Step(op = .leave), all.used())
   w.l.c.remove(w.l.first)
 }
 
@@ -159,6 +210,13 @@ export positional fn writes(w: &Lowering) {
 positional fn takes_params(w: &Lowering) {
   let params = stack(Lists.List(u32))
   let heads = w.l.f.params
+  if w.l.f.role == .tick or w.l.f.role == .begin {
+    // The state of the module, and what the node says of the tick (`spec/abi.md` §1).
+    w.self = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "self", 0)
+    w.env = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "env", 0)
+    w.l.c.room.push(&params, w.self)
+    w.l.c.room.push(&params, w.env)
+  }
   for nth in 0..heads.count {
     let param = w.l.heads.params[i64(heads.at) + nth] else { break }
     if w.l.row(param.type).is.form == .behaviour { continue }
@@ -173,7 +231,127 @@ positional fn takes_params(w: &Lowering) {
     }
     if v != nowhere { takes(&w.l, v, param.type, own.used()) }
   }
+  takes_handed(&w, &params)
   w.l.c.set_params(w.l.region, params.used())
+}
+
+// Puts behind [params] what the blocks take that the function was handed, and what they change.
+positional fn takes_handed(w: &Lowering, params: &Lists.List(u32)) {
+  let at = w.values.count
+  for type in w.taken { w.l.c.room.push(&w.values, w.l.fresh(type)) }
+  w.held = Spans.since(at = at, end = w.values.count)
+  let from = w.values.count
+  for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
+  w.threads = Spans.since(at = from, end = w.values.count)
+  w.l.c.room.push_all(&params, w.values.used()[at..] else [])
+}
+
+// The call that hands over the block of the region [region].
+positional fn call_of(w: &Lowering, region: u32) -> Core.Step { return w.l.body.step(region(&w, region).owner) }
+
+// Has the block of the region [region] take its arguments, what it reads around it and what it changes.
+positional fn takes_block(w: &Lowering, region: u32) {
+  let own = region(&w, region)
+  let call = call_of(&w, region)
+  let changed = changed_by(call)
+  let params = stack(Lists.List(u32))
+  for nth in 0..sat(own.params.count - changed) {
+    let v = sat(own.params.at + nth)
+    let type = w.l.body.value(v).type
+    let all = stack(Lists.List(Pir.Type))
+    leaves(&w.l, type, &all)
+    let given = stack(Lists.List(u32))
+    for one in all.used() {
+      let made = w.l.named(one, w.l.body.value(v).name, if all.count > 1 then given.count else nowhere)
+      w.l.c.room.push(&params, made)
+      w.l.c.room.push(&given, made)
+    }
+    takes(&w.l, v, type, given.used())
+  }
+  let read = stack(Lists.List(u32))
+  captures(&w, region, &read)
+  for v in read.used() { takes_as(&w, v, &params) }
+  let at = w.values.count
+  for type in w.taken { w.l.c.room.push(&w.values, w.l.fresh(type)) }
+  w.held = Spans.since(at = at, end = w.values.count)
+  w.l.c.room.push_all(&params, w.values.used()[at..] else [])
+  for nth in 0..changed { takes_as(&w, sat(sat(own.params.at + sat(own.params.count - changed)) + nth), &params) }
+  let from = w.values.count
+  for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
+  w.threads = Spans.since(at = from, end = w.values.count)
+  w.l.c.room.push_all(&params, w.values.used()[from..] else [])
+  w.l.c.set_params(w.l.region, params.used())
+}
+
+// Has the value [v] be new parameters, behind those of [params].
+positional fn takes_as(w: &Lowering, v: u32, params: &Lists.List(u32)) {
+  let types = stack(Lists.List(Pir.Type))
+  held_as(&w, v, &types)
+  let own = stack(Lists.List(u32))
+  for type in types.used() { w.l.c.room.push(&own, w.l.fresh(type)) }
+  let _ = holds(&w, v, own.used(), 0)
+  w.l.c.room.push_all(&params, own.used())
+}
+
+// How many variables the blocks of the call [own] change.
+positional fn changed_by(own: Core.Step) -> u32 { return if own.type == 0 then own.count else sat(own.count - 1) }
+
+// Puts behind [to] the values that the region [region] reads and that are made around it.
+positional fn captures(w: &Lowering, region: u32, to: &Lists.List(u32)) {
+  let own = region(&w, region)
+  for at in own.first..max(own.first, own.end) {
+    if not is_reached(&w, at) { continue }
+    let step = w.l.body.step(at)
+    for v in w.l.body.reads(step) { captured(&w, own, v, &to) else { break } }
+    if step.op == .check and step.to != nowhere {
+      let second = region_of(&w, step.to).beside
+      for nth in 0..region(&w, second).params.count { captured(&w, own, w.l.body.operands[u64(step.extra) + nth] else nowhere, &to) else { break } }
+    }
+  }
+}
+
+positional fn captured(w: &Lowering, own: Core.Region, v: u32, to: &Lists.List(u32)) depth 70 bound 4096 {
+  let value = w.l.body.value(v)
+  if value.is == .none or value.is == .constant or value.is == .unset { return }
+  let maker = w.l.body.maker(v)
+  if maker.op == .make or maker.op == .variant {
+    for one in w.l.body.reads(maker) { captured(&w, own, one, &to) }
+    return
+  }
+  // Where it is made is within the region, or its value was handed to the block.
+  var inner = value.region
+  for _ in 0..greatest(u32) {
+    let around = region(&w, inner)
+    if inner != 0 and around.first == own.first and around.end == own.end and around.owner == own.owner { return }
+    if around.owner == nowhere { break }
+    inner = around.parent
+  }
+  if not any(for had in to.used() { had == v }) { w.l.c.room.push(&to, v) }
+}
+
+// Whether something in the region [region] calls what the function itself was handed, or hands it on.
+positional fn passes_on(w: &Lowering, region: u32) -> bool {
+  let own = region(&w, region)
+  return any(for at in own.first..max(own.first, own.end) { is_passed(&w, w.l.body.step(at)) })
+}
+
+positional fn is_passed(w: &Lowering, step: Core.Step) -> bool {
+  if step.op == .call_block { return true }
+  if step.op != .call or step.region != 0 { return step.op == .call and hands_param(&w, step) }
+  return hands_param(&w, step)
+}
+
+positional fn hands_param(w: &Lowering, step: Core.Step) -> bool {
+  let f = w.l.heads.functions[step.number] else { return false }
+  var nth: u32 = 0
+  for k in 0..f.params.count {
+    let param = w.l.heads.params[i64(f.params.at) + k] else { break }
+    if w.l.row(param.type).is.form != .behaviour { continue }
+    let one = w.l.body.handed[u64(step.extra) + nth] else Core.Handed()
+    wrap(nth += 1)
+    if one.is == .param { return true }
+  }
+  return false
 }
 
 positional fn param_value(w: &Lowering, nth: u32) -> u32 {
@@ -243,13 +421,46 @@ positional fn gives(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.List(u32)
   l.c.room.push(&to, flag)
 }
 
-// What the function gives where nothing gets to its end.
-positional fn nothing_given(w: &Lowering) -> [u32] {
+// What the function, or the block of the region [region], gives where nothing gets to its end.
+positional fn nothing_given(w: &Lowering, region: u32, to: &Lists.List(u32)) {
   let all = stack(Lists.List(Pir.Type))
-  leaves(&w.l, w.l.f.gives, &all)
-  let to = stack(Lists.List(u32))
+  gives_types(&w, region, &all)
   for type in all.used() { w.l.c.room.push(&to, w.l.zero(type)) }
-  return to.used()
+}
+
+/// Puts behind [to] the types of what the function gives, or the block of the region [region]: its result and what it
+/// changes, but not what the blocks change that it was handed.
+export positional fn gives_types(w: &Lowering, region: u32, to: &Lists.List(Pir.Type)) {
+  if region == 0 {
+    leaves(&w.l, w.l.f.gives, &to)
+    return
+  }
+  let call = call_of(&w, region)
+  let own = region(&w, region)
+  let last = w.l.body.step(sat(own.end - 1))
+  let changed = changed_by(call)
+  // Each block ends with one step that says what it gives.
+  let is_said = last.op == .answer
+  if is_said and last.operands.count > changed { leaves(&w.l, w.l.body.value(w.l.body.read(last, 0)).type, &to) }
+  if not is_said {
+    let is = w.l.row(block_type(&w, region)).is
+    leaves(&w.l, is.of, &to)
+  }
+  for nth in 0..changed { held_as(&w, sat(sat(call.value + sat(call.count - changed)) + nth), &to) }
+}
+
+// The type of the parameter for which the call hands over the block of the region [region].
+positional fn block_type(w: &Lowering, region: u32) -> u32 {
+  let call = call_of(&w, region)
+  let f = w.l.heads.functions[call.number] else { return 0 }
+  var nth: u32 = 0
+  for k in 0..f.params.count {
+    let param = w.l.heads.params[i64(f.params.at) + k] else { break }
+    if w.l.row(param.type).is.form != .behaviour { continue }
+    if (w.l.body.handed[u64(call.extra) + nth] else Core.Handed()).number == region { return param.type }
+    wrap(nth += 1)
+  }
+  return 0
 }
 
 // ---- What is where, and who needs what
@@ -318,6 +529,49 @@ positional fn surveys(w: &Lowering) {
   }
   for at in 0..u32(min(length(w.l.body.steps), greatest(u32))) {
     if w.l.body.step(at).region != 0 { w.is_small[at] = ends_soon(&w, at) else { return } }
+  }
+}
+
+// Finds what is read behind the construct in which it is made.
+positional fn brings(w: &Lowering) {
+  let steps = w.l.body.steps
+  let found = stack(Lists.List(Brought))
+  for at in 0..u32(min(length(steps), greatest(u32))) {
+    if not is_reached(&w, at) { continue }
+    let own = steps[at] else { break }
+    for v in w.l.body.reads(own) { reads_at(&w, at, v, &found) else { break } }
+  }
+  for one in found.used() {
+    let had = w.brought[one.of] else { continue }
+    if had.count > 0 { continue }
+    // All that belong to one construct, side by side.
+    let from = w.values.count
+    for other in found.used() { if other.of == one.of { w.l.c.room.push(&w.values, other.v) } }
+    w.brought[one.of] = Spans.since(at = from, end = w.values.count) else { return }
+  }
+}
+
+// That the value [v] is made in the construct [of] and read behind it.
+export struct Brought { of: u32 = 0 v: u32 = 0 }
+
+// Notes for each construct that the step [at] does not stand in, but the value [v] that it reads was made in.
+positional fn reads_at(w: &Lowering, at: u32, v: u32, to: &Lists.List(Brought)) depth 70 bound 4096 {
+  let own = w.l.body.value(v)
+  if own.is == .none or own.is == .constant or own.is == .param or own.is == .unset { return }
+  let maker = w.l.body.maker(v)
+  if maker.op == .make or maker.op == .variant {
+    // It is what it is made of.
+    for one in w.l.body.reads(maker) { reads_at(&w, at, one, &to) }
+    return
+  }
+  var region = own.region
+  for _ in 0..greatest(u32) {
+    let around = region(&w, region)
+    if around.owner == nowhere or (at >= around.first and at < around.end) { return }
+    if not any(for had in to.used() { had.of == around.owner and had.v == v }) {
+      w.l.c.room.push(&to, Brought(of = around.owner, v = v))
+    }
+    region = around.parent
   }
 }
 
@@ -405,8 +659,24 @@ positional fn asks_of(w: &Lowering, at: u32, own: Core.Step) -> bool {
         if needs_all and value.is == .atom { is_new = marks(&w, value.of, true) or is_new }
       }
     }
+    answer {
+      // What a block changes is what the call gives then, and what the next run begins with.
+      for v in reads { is_new = marks(&w, v, true) or is_new }
+    }
     note, assume { }
-    else { for v in reads { is_new = marks(&w, v, true) or is_new } }
+    else {
+      for v in reads { is_new = marks(&w, v, true) or is_new }
+      if own.region != 0 {
+        let changed = changed_by(own)
+        for nth in 0..changed { is_new = marks(&w, sat(sat(own.value + sat(own.count - changed)) + nth), true) or is_new }
+        var inner = own.region
+        while inner != 0 bound greatest(u32) {
+          let one = region(&w, inner)
+          for nth in 0..changed { is_new = marks(&w, sat(sat(one.params.at + sat(one.params.count - changed)) + nth), true) or is_new }
+          inner = one.beside
+        }
+      }
+    }
   }
   return is_new
 }
@@ -457,9 +727,21 @@ positional fn join(w: &Lowering) -> Join { return w.joins.get(i64(w.joins.count)
 positional fn exits(w: &Lowering, one: Exit) {
   var own = one
   let now = join(&w)
+  if w.threads.count > 0 and own.to != nowhere {
+    // What blocks change goes along on every way.
+    own.values = with_threads(&w, own.values)
+    if own.other != nowhere { own.others = with_threads(&w, own.others) }
+  }
   if w.l.region != now.region { own.row = w.l.put(Pir.Step(op = .yield), []) }
   let at = w.l.c.room.put(&w.exits, own)
   if own.row == nowhere { if let row = &w.joins.used()[sat(w.joins.count - 1)] { row.direct = at } }
+}
+
+positional fn with_threads(w: &Lowering, values: Spans.Span) -> Spans.Span {
+  let all = stack(Lists.List(u32))
+  w.l.c.room.push_all(&all, values.each(w.values.used()))
+  w.l.c.room.push_all(&all, w.threads.each(w.values.used()))
+  return w.l.c.room.put_all(&w.values, all.used())
 }
 
 // Has the step [row] with regions, the last of the region that is written, hand on what its ways give.
@@ -588,21 +870,21 @@ positional fn goal_of(w: &Lowering, from: u32, to: u32) -> u32 {
   return w.goals.count
 }
 
-// The values that [closed] has for its goal [nth].
+// The values that [closed] has for its goal [nth]. What blocks change stands behind them, and is that from here on.
 positional fn values_for(w: &Lowering, closed: Closed, nth: u32) -> [u32] {
   let one = w.goals.get(i64(closed.goals.at) + nth) else { return [] }
   let to = stack(Lists.List(u32))
-  let is_direct = closed.goals.count == 1 and one.at.count == closed.places.count
   for k in 0..one.at.count {
-    let place = if is_direct and closed.which == nowhere and one.at.count == closed.places.count then place_or(&w, one, k, closed) else (w.values.get(i64(one.at.at) + k) else 0)
+    let place = w.values.get(i64(one.at.at) + k) else k
     w.l.c.room.push(&to, w.values.get(i64(closed.places.at) + place) else nowhere)
   }
+  let threads = w.threads.count
+  if threads > 0 and to.count >= threads {
+    let from = to.count - threads
+    w.threads = w.l.c.room.put_all(&w.values, to.used()[from..] else [])
+    to.truncate(from)
+  }
   return to.used()
-}
-
-positional fn place_or(w: &Lowering, one: Goal, k: u32, closed: Closed) -> u32 {
-  let _ = closed
-  return w.values.get(i64(one.at.at) + k) else k
 }
 
 // Goes from the end of [closed] to its goals from [from] on, whichever it is.
@@ -621,17 +903,24 @@ positional fn goes_on(w: &Lowering, closed: Closed, from: u32) depth most_deep b
   let cond = if type.kind == .bool then w.l.of_one(.complement, closed.which, type)
       else w.l.both(.equal, .proved, closed.which, w.l.constant(type, from))
   let around = w.l.region
+  let kept = w.l.undone.count
+  let threads = w.threads
   let row = w.l.put(Pir.Step(op = .branch), stack([cond]))
-  enters(&w, row, false)
+  enters(&w, row, false, kept)
   go(&w, one.to, values)
-  enters(&w, row, true)
+  enters(&w, row, true, kept)
+  w.threads = threads
   goes_on(&w, closed, from + 1)
   w.l.region = around
+  w.l.ends(kept)
+  w.threads = threads
   tail(&w, row)
 }
 
-// Begins to write the first region of the step [row], or the second one.
-positional fn enters(w: &Lowering, row: u32, is_second: bool) {
+// Begins to write the first region of the step [row], or the second one. What the region before it gave values of the
+// core is taken back, down to the [kept] rows that there were.
+positional fn enters(w: &Lowering, row: u32, is_second: bool, kept: u32) {
+  w.l.ends(kept)
   let region = w.l.c.region(row)
   if let own = &w.l.c.steps.used()[row] { if is_second { own.other = region } else { own.region = region } }
   w.l.region = region
@@ -662,7 +951,7 @@ positional fn second(w: &Lowering, at: u32, values: [u32]) depth most_deep bound
     dead(&w)
     return
   }
-  binds_all(&w, own.params, values)
+  let _ = binds_all(&w, own.params, values)
   runs(&w, own.first, own.end)
 }
 
@@ -792,12 +1081,19 @@ positional fn holds(w: &Lowering, v: u32, values: [u32], from: u32) -> u32 {
 // Has what the construct [at] gives be [values].
 positional fn binds(w: &Lowering, at: u32, values: [u32]) {
   let own = w.l.body.step(at)
-  binds_all(&w, Spans.Span(at = own.value, count = own.count), values)
+  let next = binds_all(&w, Spans.Span(at = own.value, count = own.count), values)
+  if next >= length(values) { return }
+  let all = stack(Lists.List(u32))
+  w.l.c.room.push_all(&all, brought_by(&w, at))
+  var from = next
+  for v in all.used() { from = holds(&w, v, values, from) }
 }
 
-positional fn binds_all(w: &Lowering, which: Spans.Span, values: [u32]) {
+// Has the values of the core from [which] on be [values], and returns how many of these they are.
+positional fn binds_all(w: &Lowering, which: Spans.Span, values: [u32]) -> u32 {
   var next: u32 = 0
   for nth in 0..which.count { next = holds(&w, sat(which.at + nth), values, next) }
+  return next
 }
 
 // ---- Steps one after the other
@@ -820,6 +1116,10 @@ positional fn runs(w: &Lowering, from: u32, end: u32) depth most_deep bound grea
       }
       again {
         turns_again(&w, own)
+        return
+      }
+      answer {
+        answers(&w, own)
         return
       }
       check {
@@ -854,7 +1154,24 @@ positional fn goal_with(w: &Lowering, own: Core.Step, to: &Lists.List(u32)) -> u
   }
   let target = w.l.body.step(own.to)
   for nth in 0..target.count { hands(&w, w.l.body.read(own, nth), sat(target.value + nth), &to) }
+  if is_nested(&w, own.to) { for v in brought_by(&w, own.to) { hands(&w, v, v, &to) } }
   return sorts * min(own.to, 1 << 29) + behind_it
+}
+
+positional fn brought_by(w: &Lowering, at: u32) -> [u32] { return (w.brought[at] else Spans.Span()).of(w.values.used()) else [] }
+
+// Ends the block that is written with what the step [own] gives.
+positional fn answers(w: &Lowering, own: Core.Step) depth most_deep bound greatest(u32) {
+  let call = w.l.body.step(own.to)
+  let changed = changed_by(call)
+  let count = sat(own.operands.count - changed)
+  let to = stack(Lists.List(u32))
+  if count > 0 {
+    let v = w.l.body.read(own, 0)
+    gives(&w.l, v, w.l.body.value(v).type, &to)
+  }
+  for nth in 0..changed { hands(&w, w.l.body.read(own, sat(count + nth)), sat(sat(call.value + sat(call.count - changed)) + nth), &to) }
+  go(&w, out, to.used())
 }
 
 // Writes the construct [at], and returns whether what comes behind it is written too.
@@ -912,12 +1229,17 @@ positional fn branches(w: &Lowering, at: u32, own: Core.Step) depth most_deep bo
     return
   }
   let around = w.l.region
+  let kept = w.l.undone.count
+  let threads = w.threads
   let row = w.l.put(Pir.Step(op = .branch), stack([w.l.as_type(cond, Pir.single(kind = .bool))]))
-  enters(&w, row, false)
+  enters(&w, row, false, kept)
   runs(&w, first.first, first.end)
-  enters(&w, row, true)
+  enters(&w, row, true, kept)
+  w.threads = threads
   if first.beside == 0 { go(&w, sorts * min(at, 1 << 29) + behind_it, []) } else { runs(&w, other.first, other.end) }
   w.l.region = around
+  w.l.ends(kept)
+  w.threads = threads
   tail(&w, row)
 }
 
@@ -941,16 +1263,21 @@ positional fn attempts(w: &Lowering, at: u32, own: Core.Step) depth most_deep bo
 positional fn splits(w: &Lowering, at: u32, own: Core.Step, end: u32) depth most_deep bound greatest(u32) {
   let cond = tested(&w, own)
   let around = w.l.region
+  let kept = w.l.undone.count
+  let threads = w.threads
   let row = w.l.put(Pir.Step(op = .branch, answers = .mostly), stack([cond]))
-  enters(&w, row, false)
+  enters(&w, row, false, kept)
   runs(&w, sat(at + 1), end)
-  enters(&w, row, true)
+  enters(&w, row, true, kept)
+  w.threads = threads
   let to = stack(Lists.List(u32))
   let second = region_of(&w, own.to).beside
   let params = region(&w, second).params
   for nth in 0..params.count { hands(&w, w.l.body.operands[u64(own.extra) + nth] else nowhere, sat(params.at + nth), &to) }
   fails_to(&w, own.to, to.used())
   w.l.region = around
+  w.l.ends(kept)
+  w.threads = threads
   tail(&w, row)
 }
 
@@ -1013,12 +1340,17 @@ positional fn arms(
     cond = if cond == nowhere then is_it else w.l.both(.bits_or, .proved, cond, is_it)
   }
   let around = w.l.region
+  let kept = w.l.undone.count
+  let threads = w.threads
   let row = w.l.put(Pir.Step(op = .branch, answers = .guessed), stack([if cond == nowhere then w.l.truth(false) else cond]))
-  enters(&w, row, false)
+  enters(&w, row, false, kept)
   runs(&w, arm.first, arm.end)
-  enters(&w, row, true)
+  enters(&w, row, true, kept)
+  w.threads = threads
   arms(&w, at, own, asked, rows, behind)
   w.l.region = around
+  w.l.ends(kept)
+  w.threads = threads
   tail(&w, row)
 }
 
@@ -1077,29 +1409,35 @@ positional fn loops(w: &Lowering, at: u32, own: Core.Step) depth most_deep bound
   let region = w.l.body.regions[own.region] else { return }
   let begins = stack(Lists.List(u32))
   for nth in 0..region.params.count { hands(&w, w.l.body.read(own, nth), sat(region.params.at + nth), &begins) }
+  w.l.c.room.push_all(&begins, w.threads.each(w.values.used()))
   let test = test_of(&w, own)
   if test == nowhere {
     turns(&w, at, own, region, begins.used(), test)
     return
   }
   // In front of the first turn.
-  binds_all(&w, region.params, begins.used())
+  let _ = binds_all(&w, region.params, begins.used())
   let cond = asks_test(&w, region.first, test)
   if w.l.known(cond) == 1 {
     turns(&w, at, own, region, begins.used(), test)
     return
   }
   let around = w.l.region
+  let kept = w.l.undone.count
+  let threads = w.threads
   let row = w.l.put(Pir.Step(op = .branch), stack([cond]))
-  enters(&w, row, false)
+  enters(&w, row, false, kept)
   turns(&w, at, own, region, begins.used(), test)
-  enters(&w, row, true)
-  binds_all(&w, region.params, begins.used())
+  enters(&w, row, true, kept)
+  w.threads = threads
+  let _ = binds_all(&w, region.params, begins.used())
   let to = stack(Lists.List(u32))
   let off = off_of(&w, test)
   for nth in 0..own.count { hands(&w, w.l.body.read(off, nth), sat(own.value + nth), &to) }
   go(&w, sorts * min(at, 1 << 29) + behind_it, to.used())
   w.l.region = around
+  w.l.ends(kept)
+  w.threads = threads
   tail(&w, row)
 }
 
@@ -1125,14 +1463,17 @@ positional fn turns(
   test: u32,
 ) depth most_deep bound greatest(u32) {
   let around = w.l.region
+  let kept = w.l.undone.count
+  let threads = w.threads
   let has_index = any(for step in w.l.body.steps { step.op == .turns_left and step.number == at })
   let row = w.l.put(Pir.Step(op = .loop, traits = if has_index then .indexed else .none), begins)
-  enters(&w, row, false)
+  enters(&w, row, false, kept)
   let inner = w.l.region
   let params = stack(Lists.List(u32))
   for v in begins { w.l.c.room.push(&params, w.l.fresh(w.l.c.type(v))) }
   let index = if has_index then w.l.fresh(Pir.single(kind = .u32)) else nowhere
-  binds_all(&w, region.params, params.used())
+  let next = binds_all(&w, region.params, params.used())
+  w.threads = w.l.c.room.put_all(&w.values, params.used()[next..] else [])
   w.l.c.room.push(&w.heads, Head(step = at, row = row, index = index, test = test))
   begin_join(&w, true)
   if test == nowhere { runs(&w, region.first, region.end) } else {
@@ -1144,6 +1485,8 @@ positional fn turns(
   w.l.region = inner
   let closed = close_loop(&w, at, row, begins, params.used(), index)
   w.l.region = around
+  w.l.ends(kept)
+  w.threads = threads
   bounds(&w, at, own, row)
   goes_on(&w, closed, 0)
 }
@@ -1180,21 +1523,26 @@ positional fn turns_again(w: &Lowering, own: Core.Step) depth most_deep bound gr
     return
   }
   // The question for the next turn, with what that begins with.
-  binds_all(&w, region.params, to.used())
+  let kept = w.l.undone.count
+  let _ = binds_all(&w, region.params, to.used())
   let cond = asks_test(&w, region.first, head.test)
   let others = stack(Lists.List(u32))
   let off = off_of(&w, head.test)
   for nth in 0..target.count { hands(&w, w.l.body.read(off, nth), sat(target.value + nth), &others) }
   var ends = sorts * min(at, 1 << 29) + behind_it
-  if goes_soon(&w, at) and is_nested(&w, at) {
-    // What comes behind the loop only says where the way goes, so the question leads there at once.
-    let values_ = stack(Lists.List(u32))
-    w.l.c.room.push_all(&values_, others.used())
-    binds(&w, at, values_.used())
+  var one = at
+  for _ in 0..8 {
+    if not goes_soon(&w, one) or not is_nested(&w, one) { break }
+    // What comes behind only says where the way goes, so the question leads there at once.
+    let there = stack(Lists.List(u32))
+    w.l.c.room.push_all(&there, others.used())
+    binds(&w, one, there.used())
     others.clear()
-    var next = behind(&w, at)
+    var next = behind(&w, one)
     while w.l.body.step(next).op != .leave and w.l.body.step(next).op != .answer bound 8 { next = sat(next + 1) }
     ends = goal_with(&w, w.l.body.step(next), &others)
+    if ends == out { break }
+    one = w.l.body.step(next).to
   }
   exits(&w, Exit(
     to = again,
@@ -1203,6 +1551,7 @@ positional fn turns_again(w: &Lowering, own: Core.Step) depth most_deep bound gr
     other = ends,
     others = w.l.c.room.put_all(&w.values, others.used()),
   ))
+  w.l.ends(kept)
 }
 
 // Gives what the ways out of the loop [at] need a place among what it carries, and ends its turn. The loop is the step
@@ -1452,33 +1801,96 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
     member {
       let of = l.type_at(a)
       let offsets = types.types(l.row(of).offsets)
-      l.places[own.value] = Lowered.behind(l.place(a), offsets[own.number] else 0) else { return }
+      l.set_place(own.value, Lowered.behind(l.place(a), offsets[own.number] else 0))
     }
-    holding { l.places[own.value] = Lowered.behind(l.place(a), l.row(l.type_at(a)).room) else { return } }
-    whole { l.places[own.value] = l.place(a) else { return } }
+    holding { l.set_place(own.value, Lowered.behind(l.place(a), l.row(l.type_at(a)).room)) }
+    whole { l.set_place(own.value, l.place(a)) }
     holder {
       let offsets = types.types(l.row(own.other).offsets)
       let from = l.place(a)
-      l.places[own.value] = Lowered.Place(base = from.base, at = sat(from.at - (offsets[own.number] else 0))) else { return }
+      l.set_place(own.value, Lowered.Place(base = from.base, at = sat(from.at - (offsets[own.number] else 0))))
     }
-    element { l.places[own.value] = element(&l, own, a, b) else { return } }
+    element { l.set_place(own.value, element(&l, own, a, b)) }
     stack {
       let row = l.row(l.type_at(own.value))
       let made = l.give(Pir.Step(op = .stack, number = max(row.bytes, 1)), [], Pir.single(kind = .ptr))
       l.sets(own.value, made)
     }
-    begin { begins(&w, at, own, a) }
+    stack_many {
+      let size = max(l.row(l.type_at(own.value)).bytes, 1)
+      let word = Pir.single(kind = .u64)
+      let most = clamp(l.range(a).high.near(), 0, 1 << 32) * size
+      let bytes = l.both(.multiply, .proved, l.as_type(a, word), l.constant(word, size))
+      let made = l.give(Pir.Step(op = .stack, number = i64(clamp(most, 1, 1 << 40))), stack([Counting.proved(&l, bytes, Bounds.between(0, most))]), Pir.single(kind = .ptr))
+      l.sets(own.value, made)
+    }
+    begin {
+      let maker = l.body.value(a)
+      let is_fresh = maker.is == .result and l.body.step(maker.of).op == .stack and own.type == l.type_at(a)
+      Storing.begins(&l, l.place(a), own.type, is_fresh)
+    }
     load { l.loads(own.value, l.body.value(own.value).type, l.place(a), .none) }
     store { l.stores(b, own.type, l.place(a), .none) }
-    text, table { l.sets(own.value, l.give(Pir.Step(op = .address, symbol = own.number), [], Pir.single(kind = .ptr))) }
-    look_up { l.lack(at) }
+    copy { Storing.copies(&l, l.place(a), l.place(b), l.row(own.type).bytes) }
+    fill { Storing.fills(&l, l.place(a), own.type, b, l.body.read(own, 2)) }
+    move_elements { Storing.moves(&l, l.place(a), l.place(b), own.type, l.body.read(own, 2)) }
+    is_same { l.set(own.value, same(&w, l.place(a), l.place(b), own.number, l.body.read(own, 2))) }
+    text { l.sets(own.value, linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Link(is = .text, number = own.number))) }
+    table { l.sets(own.value, linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Link(is = .table, number = own.number))) }
+    cell { l.sets(own.value, linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Link(is = .cell, number = own.number))) }
+    look_up { looks_up(&w, own, a) }
+    state {
+      let is_own = own.number == 0 and (l.f.role == .tick or l.f.role == .begin)
+      if is_own { l.set_place(own.value, Lowered.Place(base = w.self)) } else { l.lack(at) }
+    }
+    clock { l.set(own.value, l.read(Pir.single(kind = .u64), Lowered.Place(base = w.env), .none)) }
     turns_left {
       let head = first(for one in w.heads.used() where one.step == own.number) else Head()
       let half = Pir.single(kind = .u32)
       let most = w.l.body.step(own.number).number
       l.sets(own.value, l.both(.less, .proved, if head.index == nowhere then l.zero(half) else head.index, l.constant(half, most)))
     }
-    call { calls(&w, at, own) }
+    amount {
+      let known = l.range(own.value)
+      if not known.is_one() { l.lack(at) }
+      l.set(own.value, l.number(l.class(own.value), known.low))
+    }
+    bytes_of { l.set(own.value, l.constant(l.class(own.value), l.row(own.number).bytes)) }
+    hash { l.set(own.value, hashed(&w, a, b)) }
+    rank { l.set(own.value, ranked(&l, a)) }
+    given_block { l.set(own.value, l.truth(handing(&w, own.number).symbol != 0)) }
+    call, call_block { calls(&w, at, own) }
+    offset {
+      let known = l.range(b)
+      let far = known.low.near()
+      if known.is_one() and far > -(1 << 62) and far < 1 << 62 {
+        let made = l.pointer(Lowered.Place(base = l.one(a), at = clamp(far, least(i64), greatest(i64))))
+        l.set(own.value, made)
+      } else {
+        let word = Pir.single(kind = .u64)
+        l.set(own.value, l.give(Pir.Step(op = .index, number = 1), stack([l.one(a), l.as_type(b, word)]), Pir.single(kind = .ptr)))
+      }
+    }
+    address {
+      if a == nowhere { l.set(own.value, linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Link(number = sat(own.number - 1)))) } else { l.set(own.value, l.one(a)) }
+    }
+    place_at { l.set_place(own.value, Lowered.Place(base = l.one(a))) }
+    read { l.loads(own.value, own.type, l.place_of(a), .none) }
+    write { l.stores(b, own.type, l.place_of(a), .none) }
+    read_acquire {
+      let type = l.plain(own.type)
+      l.set(own.value, l.give(Pir.Step(op = .load_acquire), stack([l.one(a)]), type))
+    }
+    write_release { let _ = l.put(Pir.Step(op = .store_release), stack([l.one(a), l.as_type(b, l.plain(own.type))])) }
+    exchange { exchanges(&l, own, a, b) }
+    keep_stores { let _ = l.put(Pir.Step(op = .keep_stores), stack([l.one(a)])) }
+    erase {
+      let word = Pir.single(kind = .u64)
+      let bytes = l.both(.multiply, .proved, l.as_type(b, word), l.constant(word, max(l.row(own.type).bytes, 1)))
+      let _ = l.put(Pir.Step(op = .erase), stack([l.one(a), bytes]))
+    }
+    machine { machines(&w, at, own) }
+    room { rooms(&l, own) }
     reveal {
       let made = stack(Lists.List(u32))
       for x in l.all_of(a) { l.c.room.push(&made, l.of_one(.reveal, x, l.c.type(x))) }
@@ -1486,6 +1898,191 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
     }
     else { l.lack(at) }
   }
+}
+
+// A step like [row] that gives one value of [type] and names what [link] says.
+positional fn linked(w: &Lowering, row: Pir.Step, type: Pir.Type, link: Link) -> u32 {
+  let made = w.l.give(row, [], type)
+  var own = link
+  own.row = w.l.c.maker(made)
+  w.l.c.room.push(&w.links, own)
+  return made
+}
+
+// The element of a constant table that the number [a] says, column by column.
+positional fn looks_up(w: &Lowering, own: Core.Step, a: u32) {
+  let l = &w.l
+  let types = &l.types[0] else { return }
+  let v = own.value
+  let type = l.body.value(v).type
+  let index = Counting.proved(&l, l.one(a), l.range(a))
+  let atoms = types.atoms(type)
+  let made = stack(Lists.List(u32))
+  for nth in 0..u32(min(length(atoms), 1 << 20)) {
+    let is_place = l.row(atoms[nth]).is.form == .reference
+    let word = Pir.single(kind = .u64)
+    let own_type = l.plain(atoms[nth])
+    let row = Pir.Step(op = .lookup)
+    let x = l.give(row, stack([index]), if is_place then Pir.single(kind = .u32) else own_type)
+    w.l.c.room.push(&w.links, Link(row = l.c.maker(x), is = .table, number = own.number, other = nth + 1))
+    if not is_place {
+      w.l.c.room.push(&made, x)
+      continue
+    }
+    // The column says where among the bytes of the table that begins.
+    let base = linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Link(is = .table, number = own.number, other = nowhere))
+    w.l.c.room.push(&made, l.give(Pir.Step(op = .index, number = 1), stack([base, l.into(x, word)]), Pir.single(kind = .ptr)))
+  }
+  if l.plain(type).kind != .none { l.sets(v, made.get(0) else nowhere) } else { l.set_run(v, made.used()) }
+}
+
+// ---- Steps that go by the bits of a value
+
+// The hash of the value [v] from [seed] on: of its numbers one after the other, packed into words.
+positional fn hashed(w: &Lowering, v: u32, seed: u32) -> u32 {
+  let l = &w.l
+  let word = Pir.single(kind = .u64)
+  var hash = l.as_type(seed, word)
+  var now = nowhere
+  var filled: u32 = 0
+  for x in all_words(&l, v) {
+    let type = l.c.type(x)
+    let size: u32 = type.kind.bytes()
+    let bits = l.resized(x, word)
+    if now != nowhere and filled + size <= 8 {
+      now = l.both(.bits_or, .proved, now, l.both(.shift_left, .wrap, bits, l.constant(word, 8 * filled)))
+      filled = sat(filled + size)
+      continue
+    }
+    if now != nowhere { hash = folded(&w, now, hash) }
+    now = bits
+    filled = size
+  }
+  return folded(&w, if now == nowhere then l.zero(word) else now, hash)
+}
+
+// The numbers of [v] as words of as many bytes as each has.
+positional fn all_words(l: &Lowered.Lowered, v: u32) -> [u32] {
+  let to = stack(Lists.List(u32))
+  let word = Pir.single(kind = .u64)
+  for x in l.all_of(v) {
+    let type = l.c.type(x)
+    for k in 0..max(type.lanes, 1) {
+      let one = l.lane(x, k)
+      if type.kind.bytes() == 16 {
+        let all = l.to_bits(one)
+        l.c.room.push(&to, l.of_one(.wrap, all, word))
+        l.c.room.push(&to, l.of_one(.wrap, l.both(.shift_right, .proved, all, l.constant(l.c.type(all), 64)), word))
+        continue
+      }
+      // Both zeros of a floating-point number are the same.
+      let zero = l.zero(Pir.lane(of = type))
+      let plain = if type.kind == .float32 then l.chosen(l.both(.equal, .proved, one, zero), zero, one) else one
+      l.c.room.push(&to, l.to_bits(plain))
+    }
+  }
+  return to.used()
+}
+
+positional fn folded(w: &Lowering, bits: u32, hash: u32) -> u32 {
+  let made = w.l.give(Pir.Step(op = .call), stack([bits, hash]), Pir.single(kind = .u64))
+  w.l.c.room.push(&w.links, Link(row = w.l.c.maker(made), is = .relied, number = folds_word))
+  return made
+}
+
+// A word with the order of the values of the type of [v].
+positional fn ranked(l: &Lowered.Lowered, v: u32) -> u32 {
+  let word = Pir.single(kind = .u64)
+  var x = l.as_type(v, l.plain(l.body.value(v).type))
+  let kind = l.c.type(x).kind
+  if kind == .bool { return l.into(x, word) }
+  let has_sign = kind.is_signed() or kind.is_fixed()
+  if kind == .fixed32 { x = l.into(l.steps_of(x), Pir.single(kind = .i64)) }
+  let bits = l.to_bits(x)
+  if not has_sign { return l.resized(bits, word) }
+  let own = l.c.type(bits)
+  let last = 8 * max(min(own.kind.bytes(), 8), 1) - 1
+  let top = l.constant(own, 1u128 << last)
+  return l.resized(l.both(.bits_xor, .proved, bits, top), word)
+}
+
+// Whether as many elements of [type] as [count] says are the same at two places.
+positional fn same(w: &Lowering, a: Lowered.Place, b: Lowered.Place, type: u32, count: u32) -> u32 {
+  let l = &w.l
+  let own = l.plain(type)
+  let word = Pir.single(kind = .u64)
+  let is_plain = own.kind.is_integer() or own.kind == .fixed64 or own.kind == .fixed32 or own.kind == .bool or own.kind == .unit64
+  if not is_plain or own.kind.bytes() == 32 or own.lanes != 1 { return Storing.same(&l, a, b, type, count) }
+  // Numbers without bytes between them are the same if their bytes are.
+  let range = l.range(count)
+  let bytes = l.both(.multiply, .proved, l.as_type(count, word), l.constant(word, max(l.row(type).bytes, 1)))
+  let most = Bounds.Range(low = Edges.End(), high = range.high.times(Edges.of(max(l.row(type).bytes, 1))))
+  let near = Counting.proved(&l, bytes, most.meet(Bounds.between(0, greatest(u32))))
+  let made = l.give(Pir.Step(op = .call), stack([l.pointer(a), near, l.pointer(b), near]), Pir.single(kind = .bool))
+  w.l.c.room.push(&w.links, Link(row = l.c.maker(made), is = .relied, number = equal_bytes))
+  return made
+}
+
+// ---- What threads share, and the processor
+
+positional fn exchanges(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) {
+  let type = l.plain(own.type)
+  let op = Pir.Op(own.sort) else .exchange
+  let reads = stack(Lists.List(u32))
+  l.c.room.push(&reads, l.one(a))
+  l.c.room.push(&reads, l.as_type(b, type))
+  if op == .exchange_if { l.c.room.push(&reads, l.as_type(l.body.read(own, 2), type)) }
+  l.set(own.value, l.give(Pir.Step(op = op), reads.used(), type))
+}
+
+positional fn machines(w: &Lowering, at: u32, own: Core.Step) {
+  let l = &w.l
+  let op = Pir.Op(wrap(u8(own.number))) else .nothing
+  let word = Pir.single(kind = .u64)
+  if op == .pause {
+    let _ = l.put(Pir.Step(op = .pause), [])
+    return
+  }
+  if op == .stamp {
+    // The counter goes into a word of the frame as well.
+    let place = l.give(Pir.Step(op = .stack, number = 8), [], Pir.single(kind = .ptr))
+    l.set(own.value, l.give(Pir.Step(op = .stamp), stack([place, l.constant(word, own.other)]), word))
+    return
+  }
+  let reads = stack(Lists.List(u32))
+  for v in l.body.reads(own) { l.c.room.push(&reads, l.as_type(v, l.plain(l.body.value(v).type))) }
+  if own.count == 0 {
+    l.lack(at)
+    return
+  }
+  l.sets(own.value, l.give(Pir.Step(op = op), reads.used(), l.plain(own.type)))
+}
+
+// Asks a source for memory: by the first of its members for a new block, and by the second for another one in the place
+// of a block that it gave.
+positional fn rooms(l: &Lowered.Lowered, own: Core.Step) {
+  let source = l.place(l.body.read(own, 0))
+  let had = l.body.read(own, 2)
+  let word = Pir.single(kind = .u64)
+  let pointer = Pir.single(kind = .ptr)
+  let view = l.row(own.type).is.of
+  let size = max(l.row(l.row(view).is.of).bytes, 1)
+  let count = l.body.read(own, 1)
+  let call = l.read(pointer, Lowered.behind(source, if had == nowhere then 0 else 8), .none)
+  let of = l.read(pointer, Lowered.behind(source, 16), .none)
+  let n = l.as_type(count, word)
+  let bytes = l.both(.multiply, .proved, n, l.constant(word, size))
+  let reads = stack(Lists.List(u32))
+  l.c.room.push(&reads, call)
+  l.c.room.push(&reads, of)
+  if had != nowhere {
+    l.c.room.push(&reads, l.one(had))
+    l.c.room.push(&reads, l.both(.multiply, .proved, l.as_type(l.body.read(own, 3), word), l.constant(word, size)))
+  }
+  l.c.room.push(&reads, bytes)
+  let made = l.give(Pir.Step(op = .call_pointer), reads.used(), pointer)
+  let is_there = l.both(.unequal, .proved, l.of_one(.convert, made, word), l.zero(word))
+  l.set_run(own.value, stack([is_there, made, n]))
 }
 
 // The place of the element [b] behind the place [a].
@@ -1504,85 +2101,170 @@ positional fn element(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> Lo
   return Lowered.Place(base = made, at = from.at)
 }
 
-// Has what lies at the place [a] begin as its type says. Room of the frame is zeros already where it is made.
-positional fn begins(w: &Lowering, at: u32, own: Core.Step, a: u32) {
-  let l = &w.l
-  let types = &l.types[0] else { return }
-  let row = l.row(own.type)
-  let maker = l.body.value(a)
-  let is_fresh = maker.is == .result and l.body.step(maker.of).op == .stack and own.type == l.type_at(a)
-  if not is_fresh { l.lack(at) }
-  if row.traits & .begins_apart != .none { starts(&l, own.type, l.place(a)) else { return } }
-  let _ = types
-}
-
-// Writes the numbers with which a value of [type] begins that are not zero.
-positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound 1 << 20 {
-  let types = &l.types[0] else { return }
-  let row = types.row(type)
-  if row.traits & .begins_apart == .none { return }
-  if row.is.form != .record {
-    l.lack(0)
-    return
-  }
-  let parts = types.parts(row.is.parts)
-  let offsets = types.types(row.offsets)
-  for k in 0..length(parts) {
-    let part = parts[k]
-    let place = Lowered.behind(to, offsets[k] else 0)
-    if part.start == 0 {
-      starts(&l, part.type, place)
-      continue
-    }
-    if Views.is_zero(of = types.run(part.start)) { continue }
-    begins_as(&l, part.type, types.run(part.start), place)
-  }
-}
-
-// Writes the numbers of [run], 32 bytes for each lane of each atom, as a value of [type].
-positional fn begins_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) {
-  let types = &l.types[0] else { return }
-  let atoms = types.atoms(type)
-  var next: u64 = 0
-  for nth in 0..u32(min(length(atoms), 1 << 20)) {
-    let own = l.plain(atoms[nth])
-    let spot = l.spot(type, nth)
-    let lanes = stack(Lists.List(u32))
-    for _ in 0..max(own.lanes, 1) {
-      let number = Types.number_of(.i256, run[32 * min(next, 1 << 40)..][0..32] else "")
-      if own.kind.bytes() < 32 { l.c.room.push(&lanes, l.number(Pir.lane(of = own), number)) } else {
-        for k in 0..4 { l.write(l.constant(Pir.single(kind = .u64), u64(wrap(u64(number.bits() >> (64 * k))))), Lowered.behind(to, sat(spot.at + 8 * u32(k))), .none) }
-      }
-      wrap(next += 1)
-    }
-    if own.kind.bytes() >= 32 { continue }
-    l.write(l.vector(lanes.used(), own), Lowered.behind(to, spot.at), .none)
-  }
-}
-
 // ---- Calls
+
+// What the function was handed for its parameter [param].
+positional fn handing(w: &Lowering, param: u32) -> Handing {
+  return first(for one in w.handings where one.param == param) else Handing()
+}
 
 positional fn calls(w: &Lowering, at: u32, own: Core.Step) {
   let l = &w.l
+  let operands = stack(Lists.List(u32))
+  let results = stack(Lists.List(Pir.Type))
+  leaves(&l, own.type, &results)
+  let gives_own = results.count
+  if own.op == .call_block {
+    let one = handing(&w, own.number)
+    for v in l.body.reads(own) { gives(&l, v, l.body.value(v).type, &operands) }
+    let held = one.taken.each(w.taken)
+    let _ = held
+    for k in 0..one.taken.count { l.c.room.push(&operands, w.values.get(i64(w.held.at) + one.taken.at + k) else nowhere) }
+    for k in 0..one.count {
+      let v = w.values.get(i64(w.threads.at) + one.from + k) else nowhere
+      l.c.room.push(&operands, v)
+      l.c.room.push(&results, l.c.type(v))
+    }
+    let made = gives_all(&l, Pir.Step(op = .call, symbol = one.symbol), operands.used(), results.used())
+    changes(&w, one.from, made[gives_own..] else [])
+    if own.type != 0 and own.count > 0 { takes(&l, own.value, own.type, made[0..gives_own] else []) }
+    return
+  }
   let f = l.heads.functions[own.number] else {
     l.lack(at)
     return
   }
-  if own.region != 0 { l.lack(at) }
-  let operands = stack(Lists.List(u32))
   var nth: u32 = 0
+  var blocks: u32 = 0
   for k in 0..f.params.count {
     let param = l.heads.params[i64(f.params.at) + k] else { break }
-    if l.row(param.type).is.form == .behaviour { continue }
+    if l.row(param.type).is.form == .behaviour {
+      wrap(blocks += 1)
+      continue
+    }
     let v = l.body.read(own, nth)
     wrap(nth += 1)
     if v != nowhere { gives(&l, v, l.body.value(v).type, &operands) }
   }
-  let types = stack(Lists.List(Pir.Type))
-  leaves(&l, own.type, &types)
-  let results = stack(Lists.List(u32))
-  for type in types.used() { l.c.room.push(&results, l.fresh(type)) }
-  let row = l.c.append(Pir.Step(op = .call), operands.used(), results.used(), l.region)
-  l.c.room.push(&w.calls, Call(row = row, function = own.number, given = own.other, step = at))
-  if own.type != 0 and own.count > 0 { takes(&l, own.value, own.type, results.used()) }
+  var link = Link(number = own.number, other = own.other)
+  let threads = stack(Lists.List(Pir.Type))
+  if blocks > 0 { link.handed = hands_over(&w, own, f, &operands, &threads) }
+  l.c.room.push_all(&results, threads.used())
+  let made = gives_all(&l, Pir.Step(op = .call), operands.used(), results.used())
+  link.row = w.l.c.maker(made[0] else nowhere)
+  if link.row == nowhere { link.row = sat(w.l.c.steps.count - 1) }
+  l.c.room.push(&w.links, link)
+  if own.type != 0 and own.count > 0 { takes(&l, own.value, own.type, made[0..gives_own] else []) }
+  if threads.count == 0 { return }
+  // What the blocks changed is behind it.
+  let last = made[gives_own..] else []
+  let changed = changed_by(own)
+  var next: u32 = 0
+  for k in 0..changed { next = holds(&w, sat(sat(own.value + sat(own.count - changed)) + k), last, next) }
+  if next < length(last) { changes(&w, 0, last[next..]) }
+}
+
+// Writes a step like [row], and returns the values that it gives, one of each of [types].
+positional fn gives_all(l: &Lowered.Lowered, row: Pir.Step, reads: [u32], types: [Pir.Type]) -> [u32] {
+  let made = stack(Lists.List(u32))
+  for type in types { l.c.room.push(&made, l.fresh(type)) }
+  let _ = l.c.append(row, reads, made.used(), l.region)
+  return made.used()
+}
+
+// Has what blocks change from [from] on be [now].
+positional fn changes(w: &Lowering, from: u32, now: [u32]) {
+  if length(now) == 0 { return }
+  let all = stack(Lists.List(u32))
+  for k in 0..w.threads.count {
+    let had = w.values.get(i64(w.threads.at) + k) else nowhere
+    var one = had
+    if k >= from { one = now[k - from] else had }
+    w.l.c.room.push(&all, one)
+  }
+  w.threads = w.l.c.room.put_all(&w.values, all.used())
+}
+
+// Puts behind [operands] what the blocks and functions take that the call [own] of [f] hands over, and behind that what
+// they change, whose types go to [threads]. Returns what stands for each parameter that is a function.
+positional fn hands_over(
+  w: &Lowering,
+  own: Core.Step,
+  f: Modules.Function,
+  operands: &Lists.List(u32),
+  threads: &Lists.List(Pir.Type),
+) -> Spans.Span {
+  let l = &w.l
+  let from = w.handed.count
+  let changed = changed_by(own)
+  let begins = stack(Lists.List(u32))
+  for k in 0..changed {
+    let v = l.body.read(own, sat(sat(own.operands.count - changed) + k))
+    hands(&w, v, sat(sat(own.value + sat(own.count - changed)) + k), &begins)
+  }
+  let own_changed = begins.count
+  var goes_on = false
+  var nth: u32 = 0
+  for k in 0..f.params.count {
+    let param = l.heads.params[i64(f.params.at) + k] else { break }
+    if l.row(param.type).is.form != .behaviour { continue }
+    let one = l.body.handed[u64(own.extra) + nth] else Core.Handed()
+    wrap(nth += 1)
+    let made = stack(Handing)
+    made.param = k
+    let at = w.types.count
+    match one.is {
+      nothing { }
+      function {
+        made.function = one.number
+        made.given = one.types
+      }
+      param {
+        let had = handing(&w, one.number)
+        made.symbol = had.symbol
+        for n in 0..had.taken.count {
+          let v = w.values.get(i64(w.held.at) + had.taken.at + n) else nowhere
+          l.c.room.push(&operands, v)
+          l.c.room.push(&w.types, l.c.type(v))
+        }
+        made.from = sat(own_changed + had.from)
+        made.count = had.count
+        goes_on = goes_on or had.count > 0
+      }
+      block {
+        made.region = one.number
+        l.c.room.push(&w.blocks, one.number)
+        let read = stack(Lists.List(u32))
+        captures(&w, one.number, &read)
+        let taken = stack(Lists.List(u32))
+        for v in read.used() { hands(&w, v, v, &taken) }
+        let passes = passes_on(&w, one.number)
+        if passes { l.c.room.push_all(&taken, w.held.each(w.values.used())) }
+        for v in taken.used() {
+          l.c.room.push(&operands, v)
+          l.c.room.push(&w.types, l.c.type(v))
+        }
+        made.count = sat(own_changed + (if passes then w.threads.count else 0))
+        goes_on = goes_on or (passes and w.threads.count > 0)
+      }
+    }
+    made.taken = Spans.since(at = at, end = w.types.count)
+    l.c.room.push(&w.handed, made)
+  }
+  if goes_on { l.c.room.push_all(&begins, w.threads.each(w.values.used())) }
+  for v in begins.used() {
+    l.c.room.push(&operands, v)
+    l.c.room.push(&threads, l.c.type(v))
+  }
+  return Spans.since(at = from, end = w.handed.count)
+}
+
+/// Whether the block of the region [region] takes what the function around it was handed ([hands_over]).
+export positional fn takes_on(w: &Lowering, region: u32) -> bool { return passes_on(&w, region) }
+
+/// Puts behind [to] the types of what the block of the region [region] changes, without what it passes on.
+export positional fn changes_types(w: &Lowering, region: u32, to: &Lists.List(Pir.Type)) {
+  let call = call_of(&w, region)
+  let changed = changed_by(call)
+  for nth in 0..changed { held_as(&w, sat(sat(call.value + sat(call.count - changed)) + nth), &to) }
 }
