@@ -59,14 +59,6 @@ positional fn clear(r: &Run, folder: [u8]) -> bool {
   return true
 }
 
-// The files below `out/each`, where `check --each` keeps its records. Before the first run there is no such folder.
-positional fn records(r: &Run, to: &Lists.List(FileSystem.Entry)) -> bool {
-  let all = stack(Lists.List(FileSystem.Entry))
-  if not FileSystem.list_all("out/each", &r.program.room, &all, &r.why) { return r.why.kind == .absent }
-  for one in all.used() { if one.kind == .file { r.program.room.push(&to, one) } }
-  return true
-}
-
 fn command(start: ptr) -> u32 {
   let r = stack(Run)
   let m = &r.program
@@ -177,8 +169,7 @@ positional fn try_edits(r: &Run) {
   write(&r, "program/top.puck", top)
   passes(&r, "a program passes", true)
   // Without these every check is a first one, and nothing below would say anything of what is kept.
-  let is_kept = FileSystem.is_file(path(&r, "kept/wholes")) and FileSystem.is_file(path(&r, "kept/trials"))
-  hold(&r, "what passed is kept", is_kept, "")
+  hold(&r, "what passed is kept", FileSystem.is_file(path(&r, "kept/verdicts")), "")
   passes(&r, "it passes again", true)
   for one in edits {
     let now = edited(&r, deep, one.was, one.now)
@@ -248,7 +239,8 @@ positional fn stays_closed(r: &Run, what: [u8], words: [[u8]], file: [u8], close
   let said = stack(Lists.List(u8))
   let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
   let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else Children.End(code = 1)
-  let is_written = end.code == 0 and (FileSystem.read_whole(file, &m.room, stack(SystemErrors.Failure)) else "") != before
+  let is_written = end.code == 0
+      and (FileSystem.read_whole(file, &m.room, stack(SystemErrors.Failure)) else "") != before
   hold(&r, m.room.joined([what, " writes such a file"]), is_written, said.used())
   hold(&r, "  and it is still for its owner alone", rights_of(&r, file) == closed, rights_of(&r, file))
 }
@@ -323,35 +315,28 @@ example { turned(6) != 0 }
 
 """
 
-// The number of the process that has begun the file [name] and not ended it, by the records under `out/each`, or 0. The
-// first record of a process has its number. Those that were there [before] are of runs that have ended, and their numbers
-// may be of other processes by now.
-positional fn process_at(r: &Run, name: [u8], before: [FileSystem.Entry]) -> u32 {
+// Ends the process below the one with the number [above] that checks the slow file, and says whether there was one. No
+// program but one of the system can ask for the words that a process was started with.
+positional fn ends_slow(r: &Run, above: u32) -> bool {
   let m = &r.program
-  let files = stack(Lists.List(FileSystem.Entry))
-  // A record can go while this looks, and then the next look sees the others.
-  let _ = records(&r, &files)
-  for one in files.used() {
-    if Texts.ends_with(text = one.path, end = ".txt") or any(for had in before { had.path == one.path }) { continue }
-    let text = FileSystem.read_whole(one.path, &m.room, stack(SystemErrors.Failure)) else ""
-    let begun = Texts.find(text = text, part = m.room.joined(["\"path\":\"", name, "\""])) else { continue }
-    // The first place behind that where a file is ended is of this one.
-    if Texts.find(text = text[begun..], part = "\"found\":{") != none { continue }
-    let mark: [u8] = "\"process\":"
-    let there = Texts.find(text = text, part = mark) else { continue }
-    let digits = text[there + length(mark)..]
-    let end = first_position(for c in digits where c < '0' or c > '9') else 0
-    return u32(min(Texts.parse_u64(text = digits[0..end]) else 0, greatest(u32)))
-  }
-  return 0
-}
-
-// The same, and gives back what the look took.
-positional fn looked(r: &Run, name: [u8], before: [FileSystem.Entry]) -> u32 {
-  let mark = r.program.arena.mark()
-  let process = process_at(&r, name, before)
-  r.program.arena.reset(mark)
-  return process
+  let mark = m.arena.mark()
+  let number = m.room.decimal(above)
+  let find = m.room.joined([
+    "$p = Get-CimInstance Win32_Process -Filter 'ParentProcessId=", number,
+    "' | Where-Object CommandLine -like '*b_slow.puck*'; if ($p) { Stop-Process -Id $p.ProcessId -Force; 'ended' }"
+  ])
+  let kill = m.room.joined(["pkill -KILL -P ", number, " -f b_slow.puck && echo ended"])
+  let said = stack(Lists.List(u8))
+  let is_windows = Environment.is_windows()
+  let folders = m.environment.variable("PATH", &m.room, &r.why) else ""
+  let shell = FileSystem.find_program(if is_windows then "powershell" else "sh", folders, &m.room, &r.why) else ""
+  let order = Children.Order(path = shell, output = .pipe)
+  let words = if is_windows then stack(["-NoProfile", "-Command", find]) else stack(["-c", kill, ""])
+  let given = words[0..(if is_windows then 3 else 2)] else []
+  let _ = Children.run(order, given, Children.Within(), &m.room, &said, &r.why)
+  let is_ended = Texts.starts_with(text = said.used(), front = "ended")
+  m.arena.reset(mark)
+  return is_ended
 }
 
 positional fn try_ended(r: &Run) {
@@ -360,11 +345,6 @@ positional fn try_ended(r: &Run) {
   write(&r, "ended/b_slow.puck", slow)
   write(&r, "ended/c_quick.puck", quick)
   let said = path(&r, "ended.txt")
-  let before = stack(Lists.List(FileSystem.Entry))
-  if not records(&r, &before) {
-    hold(&r, "the runs before can be listed", false, m.reason(&r.why))
-    return
-  }
   // It may say more than a pipe holds before anybody reads that.
   let f = stack(FileSystem.File)
   let _ = FileSystem.open(&f, said, .appends, &r.why)
@@ -375,13 +355,14 @@ positional fn try_ended(r: &Run) {
     hold(&r, "a run of `check --each` starts", false, m.reason(&r.why))
     return
   }
-  let slow_one = m.environment.whole_path(path(&r, "ended/b_slow.puck"), &m.room, &r.why) else ""
-  var process: u32 = 0
-  while process == 0 and Children.ended(&c, 20) == none unbounded {
-    process = looked(&r, slow_one, before.used())
-  }
-  hold(&r, "a process begins the slow file", process != 0, FileSystem.read_whole(said, &m.room, stack(SystemErrors.Failure)) else "")
-  if let one = Children.at(process) { let _ = Children.end_process(one) }
+  var is_ended = false
+  while not is_ended and Children.ended(&c, 20) == none unbounded { is_ended = ends_slow(&r, c.process.number) }
+  hold(
+    &r,
+    "a process begins the slow file",
+    is_ended,
+    FileSystem.read_whole(said, &m.room, stack(SystemErrors.Failure)) else "",
+  )
   let end = Children.ended(&c, greatest(u32)) else Children.End()
   Children.close(&c)
   let _ = FileSystem.close(&f, &r.why)

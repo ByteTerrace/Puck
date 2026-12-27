@@ -1,0 +1,17 @@
+/// A character is a number without a type, so one number with a type says what a list of them holds.
+raw module Characters
+
+fn first_word() -> u64 {
+  let nul = stack(['N', 'U', 'L', 0u16])
+  return load(u64, address(nul))
+}
+
+fn at(k: u32) -> u32 {
+  let all = stack([7u32, 'a', 'b'])
+  return all[k] else 0
+}
+
+example {
+  first_word() == 0x4C0055004E
+  at(k = 0) == 7 and at(k = 1) == 97 and at(k = 2) == 98
+}
