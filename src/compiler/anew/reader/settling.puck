@@ -184,9 +184,9 @@ export positional fn nothing_of(c: &Writing.Writer, type: u32, node: u32) -> Wri
   // Of what names a member of a population it is the one that names nobody.
   if c.s.row(type).is.form != .maybe and c.s.row(type).is.marks & .names == .none {
     c.s.tell(
-      .T032,
+      .N001,
       node,
-      "This value is never `none`\nhelp: Only a value of a type `T?` can be missing.\nplaceholder: 0",
+      "`none` needs an optional type here\nnote: `none` is valid only where an optional type `T?` is expected.\nhelp: Give the binding an optional type or use `if let` to test an optional value.\nplaceholder: 0",
       "",
       "",
     )

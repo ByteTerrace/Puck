@@ -338,7 +338,8 @@ positional fn signature(
       if is.form == .behaviour { continue }
       let own = stack(Lists.List(Word))
       handed(&p, &types, type, &own)
-      if is.form == .record and own.count >= least_block {
+      // A vector is one value, however many words it goes in.
+      if is.form != .plain and own.count >= least_block {
         p.room.push(&takes, block(&p, &types, type, false))
       } else {
         p.room.push_all(&takes, own.used())

@@ -75,7 +75,7 @@ export positional fn members(c: &Writing.Writer, of: u32, node: u32, parts: &Lis
     }
     // It begins as one that does not run.
     let zeros: &[Edges.End] = c.work.zeros(Constants.atoms_in(&c, part.type))
-    part.start = Constants.run_of(&c, zeros)
+    if of != 0 { part.start = Constants.run_of(&c, zeros) }
     own.field = parts.count
     c.work.push(&parts, part)
   }

@@ -162,6 +162,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Shading.all(&c)
   Cycles.all(&c)
   Chances.mixed(&c)
+  Feeding.unowned(&c)
   c.s.m.is_broken = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) })
   if not c.s.m.is_broken {
     nothing_silent(&c.s)

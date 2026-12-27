@@ -175,7 +175,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
 positional fn add_services(
   m: &Shell.Shell,
   l: &Workspace.Library,
-  system: Programs.System,
+  system: Systems.System,
   paths: &Lists.List(Shell.Path),
 ) {
   let root = Workspace.home(&m)
@@ -389,7 +389,7 @@ export positional fn program(
   b: &Builds.Build,
   name: [u8],
   main: u32,
-  system: Programs.System,
+  system: Systems.System,
   window: bool,
   upper: bool,
   who: &Resources.Identity,
@@ -416,7 +416,7 @@ export positional fn program(
     for k in more.used() { if not any(for other in reached.used() { other == k }) { m.room.push(&reached, k) } }
   }
   let w = stack(Programs.Work)
-  if not w.open(system = system, by = &m.system) {
+  if not w.open(system = Builds.program_system(system), by = &m.system) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }

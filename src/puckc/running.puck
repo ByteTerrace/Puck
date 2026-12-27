@@ -30,7 +30,6 @@ import Paths
 import Pens
 import PlanDigests
 import Processors
-import Programs
 import ReplayFiles
 import Resources
 import Root
@@ -190,7 +189,7 @@ export positional fn host(
   l: &Workspace.Library,
   home: [u8],
   out: [u8],
-  system: Programs.System,
+  system: Systems.System,
 ) -> [u8] {
   if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
   let paths = stack(Lists.List(Shell.Path))
@@ -222,7 +221,7 @@ export positional fn node(
   out: [u8],
   objects: [u8],
   headless: bool,
-  system: Programs.System,
+  system: Systems.System,
 ) -> [u8] {
   return asked_node(&m, &l, home, out, objects, headless, system, null, stack(Lists.List([u8])))
 }
@@ -236,7 +235,7 @@ export positional fn asked_node(
   out: [u8],
   objects: [u8],
   headless: bool,
-  system: Programs.System,
+  system: Systems.System,
   asked: ptr,
   exports: &Lists.List([u8]),
 ) -> [u8] {
@@ -1084,7 +1083,7 @@ positional fn leave(m: &Shell.Shell) {
 
 /// Makes the store in which [system] plays the world in [folder] from its beginning, under [out], and returns where
 /// that is, or `none` once it said why there is none.
-export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: Programs.System) -> [u8]? {
+export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: Systems.System) -> [u8]? {
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   let l = stack(Workspace.Library)
@@ -1113,7 +1112,7 @@ positional fn make_store(
   m: &Shell.Shell,
   o: &Options,
   paths: [Shell.Path],
-  system: Programs.System,
+  system: Systems.System,
   l: &Workspace.Library,
   s: &Sessions.Session,
   b: &Builds.Build,

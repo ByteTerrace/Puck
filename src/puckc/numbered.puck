@@ -4,6 +4,7 @@
 raw module Numbered
 import Answers
 import BuildCaches
+import Builds
 import CachedModules
 import Columns
 import Held
@@ -118,7 +119,7 @@ positional fn compile(
 ) -> bool {
   let r = &a.table.room
   let w = stack(Images.Work)
-  if not w.open(by = &m.system, system = Systems.own) { return false }
+  if not w.open(by = &m.system, system = Builds.program_system(Systems.own)) { return false }
   w.begin(name)
   w.add(&own, true, 0, [])
   let roots = stack(Lists.List([u8]))

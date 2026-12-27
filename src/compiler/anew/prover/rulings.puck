@@ -319,8 +319,8 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
   return not s.is_far and k.r.proves(&s)
 }
 
-/// The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider
-/// type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
+// The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider
+// type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
 positional fn cut_at(k: &Proof.Knowledge, v: u32, wide: u32) -> u32 {
   return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type)) else v
 }
@@ -373,7 +373,7 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
   return nowhere
 }
 
-// How many elements a view of the type [type] can have.
+// How many elements a view of the type of the check [own] can have.
 positional fn count_limits(k: &Proof.Knowledge, own: Core.Step) -> Bounds.Range {
   let types = &k.types[0] else { return Bounds.any }
   return types.count_limits(own.type, own.sort != 0)

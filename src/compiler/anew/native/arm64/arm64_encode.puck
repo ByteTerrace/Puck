@@ -1299,10 +1299,11 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes)
   return cold
 }
 
-// What the last check for secrets is told of a function that has some: that it does, and where its buffers lie, in
-// bytes down from the stack pointer of the entry, which lies the frame above `x29`.
+// What the last check for secrets is told of a function: whether it has some, and where its buffers lie, in bytes down
+// from the stack pointer of the entry, which lies the frame above `x29`. That is told of every function, since one
+// without a secret of its own is checked too, if it calls some that has.
 positional fn tell(w: &ArmPlaces.Work, s: &Leaves.Work, out: &Emitted.Code) {
-  w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .secrets, number = 0))
+  if s.hides { w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .secrets, number = 0)) }
   for b in 0..length(w.frame.buffers) {
     let down: u32 = u32(max(i64(w.frame.size) - i64(w.frame.buffers[b] else 0), 0))
     let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
@@ -1332,7 +1333,7 @@ export positional fn encode(
   let fits = w.m.n.room.run(from = &from, work = () {
     let cold = emit_all(&w, &s, &homes)
     keep(&w, u64(w.frame.size), cold, &from, &out)
-    if s.hides and out.fault == .none { tell(&w, &s, &out) }
+    if out.fault == .none { tell(&w, &s, &out) }
     ran = true
   })
   if not fits or not ran { out.fault = .room }

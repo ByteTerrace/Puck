@@ -470,6 +470,7 @@ positional fn both_sides(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weavin
 // Writes the steps of one side of such a choice where they stand, and puts what it gives behind [to].
 positional fn side(w: &Weaving.Loom, region: Core.Region, to: &Lists.List(u32)) depth Weaving.most_deep bound greatest(u32) {
   let kept = w.l.undone.count
+  let written = w.l.c.steps.count
   var at = region.first
   while at + 1 < region.end bound greatest(u32) {
     let own = w.l.body.step(at)
@@ -488,7 +489,23 @@ positional fn side(w: &Weaving.Loom, region: Core.Region, to: &Lists.List(u32)) 
   } else {
     w.l.lack(at)
   }
+  unclaims(&w, written)
   w.l.ends(kept)
+}
+
+// The steps from [from] on are of a side that runs also where its condition does not hold, so that a sum of whole numbers
+// that fits its type only under that condition claims nothing: its low bits count, and the choice drops the rest.
+positional fn unclaims(w: &Weaving.Loom, from: u32) {
+  for k in from..w.l.c.steps.count {
+    let step = w.l.c.steps.get(k) else { break }
+    let adds = step.op == .add or step.op == .subtract or step.op == .multiply or step.op == .negate
+    if step.mode != .proved or not (adds or step.op == .shift_left) { continue }
+    let made = w.l.c.listed(step.results)[0] else { continue }
+    if not w.l.c.type(made).kind.is_integer() { continue }
+    var changed = step
+    changed.mode = .wrap
+    let _ = w.l.c.steps.set(index = k, item = changed)
+  }
 }
 
 positional fn notes_nest(w: &Weaving.Loom, at: u32, nests: bool) {

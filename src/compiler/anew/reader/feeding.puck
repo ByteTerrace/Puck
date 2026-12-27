@@ -16,6 +16,7 @@ import Naming
 import Operators
 import Preparing
 import Reckoning
+import Said
 import Types
 import Typing
 import Writing
@@ -98,6 +99,17 @@ positional fn typed(
 
 // ---- The state of another module
 
+/// Tells each input whose owner no module is, where nothing else was told: a source that was not handed in is the
+/// likeliest reason, and then every other fault of the module says more.
+export positional fn unowned(c: &Writing.Writer) {
+  if any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) }) { return }
+  for input in c.s.m.inputs.used() {
+    if not input.is_owner { continue }
+    let type = c.s.first(input.node)
+    if c.s.module_named(c.s.name(type, 0)) == nowhere { Naming.no_owner(&c.s, type) }
+  }
+}
+
 // Whether the type [node] is a name that nothing here has, so that it means a module.
 positional fn is_owner(c: &Writing.Writer, node: u32) -> bool {
   let whole = c.s.tree.node(node)
@@ -110,10 +122,8 @@ positional fn owner(c: &Writing.Writer, own: &Modules.Input, node: u32) {
   let name = c.s.name(node, 0)
   own.is_owner = true
   let at = c.s.module_named(name)
-  if at == nowhere {
-    Naming.no_owner(&c.s, node)
-    return
-  }
+  // Told by [unowned], behind all else.
+  if at == nowhere { return }
   if c.s.count(own.node) > 1 { no_default(&c, own.node) }
   for one in c.s.m.sees.used() {
     if one.name != name or not one.is_imported or one.node == nowhere { continue }

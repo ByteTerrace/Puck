@@ -209,7 +209,7 @@ positional fn sums_of(k: &Proof.Knowledge, one: Proof.Open, step: u32) -> Spans.
     Relations.clear(&s)
     k.r.add(&s, given, 0, 1)
     if s.is_far or s.count != 1 or s.terms[0].times != 1 { continue }
-    // The number is an atom and [more].
+    // The number is an atom and `more`.
     let atom = s.terms[0].atom
     let more = s.plus
     var at = k.r.uses_of.get(atom) else nowhere

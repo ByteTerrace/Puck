@@ -10,7 +10,6 @@ import Lists
 import Messages
 import Os
 import Paths
-import Programs
 import Resources
 import SessionCache
 import Sessions
@@ -139,7 +138,7 @@ positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     let code = weigh_images(&m, [one], to)
     if code != 0 { return code }
   }
-  for system in stack([Programs.System.windows, .linux]) {
+  for system in stack([Systems.System.windows, .linux]) {
     paths.count = 0
     Systems.host(&m, home, system, &paths)
     let l = stack(Workspace.Library)
@@ -192,7 +191,7 @@ positional fn weigh_images(m: &Shell.Shell, paths: [Shell.Path], to: [u8]) -> u3
 // Writes the compiler for both systems to the folder [to], and what the compiler that runs found out of its lines.
 positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   for name in names {
-    let system: Programs.System = if name == "/puckc.exe" then .windows else .linux
+    let system: Systems.System = if name == "/puckc.exe" then .windows else .linux
     let paths = stack(Lists.List(Shell.Path))
     Systems.compiler(&m, home, system, &paths)
     let l = stack(Workspace.Library)

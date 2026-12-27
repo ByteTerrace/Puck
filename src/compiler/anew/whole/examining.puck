@@ -86,7 +86,7 @@ export positional fn check_coded(
   host: Hosting.Host,
   by: &Pages.System,
 ) -> bool {
-  let order = Making.Order(examples = true, keeps_on = true, crew = crew, windows = host.windows)
+  let order = Making.Order(windows = host.windows, examples = true, keeps_on = true, crew = crew)
   if not Making.steps(&h, order) { return false }
   let working = stack(Arenas.Arena)
   if not working.open(by = &by, first = first_bytes) {

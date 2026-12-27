@@ -131,6 +131,20 @@ export positional fn names(
     let _ = Designating.declare(&c, local, token)
     return
   }
+  if (own.is == .function or own.is == .handed) and type == 0 {
+    c.s.tell(
+      .T045,
+      part,
+      "A function stands only in a constant, or is handed over\nhelp: List the functions in a constant table, and keep the number of the element here.\nplaceholder: u32",
+      "",
+      "",
+    )
+    own = c.broken()
+    local.stands = .nothing
+    local.type = c.s.desk.unknown
+    let _ = Designating.declare(&c, local, token)
+    return
+  }
   // Something in memory goes by where it lies, if the source asks for that or if no value of it can be made.
   let is_borrowed = c.s.kind(part) == .Unary and c.s.own(part) == "&"
   let is_made = own.is == .place and own.is_made

@@ -41,7 +41,9 @@ positional fn declared(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
     for step in types.types(end.path) { path = Abodes.pushed(path, step) }
     let what = Summaries.Entry(outer = wrap(u64(path & 0xFFFFFFFFFFFFFFFF)), rest = u64(min(end.param, 14)))
     let since: u64 = if end.since != nowhere then u64(end.since) + 1 else 0
-    to[count] = Summaries.Said(what = Summaries.as_said(what, .ends), by = Summaries.Entry(outer = since)) else { break }
+    to[count] = Summaries.Said(what = Summaries.as_said(what, .ends), by = Summaries.Entry(outer = since)) else {
+      break
+    }
     wrap(count += 1)
   }
   return count
@@ -50,7 +52,9 @@ positional fn declared(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
 // Whether [all] has the sentence [one].
 positional fn has(all: [Modules.Kept], one: Modules.Kept) -> bool {
   return any(for had in all {
-    had.words.x == one.words.x and had.words.y == one.words.y and had.words.z == one.words.z
+    had.words.x == one.words.x
+        and had.words.y == one.words.y
+        and had.words.z == one.words.z
         and had.words.w == one.words.w
   })
 }
@@ -107,25 +111,6 @@ positional fn publish(
     let what = Summaries.as_said(Summaries.Entry(rest = n), .reveals)
     all[count] = Summaries.Said(what = what, by = Summaries.Entry(rest = shows)) else { break }
     wrap(count += 1)
-  }
-  // One that takes a bare address may have put all that it was handed anywhere.
-  var is_raw = false
-  for n in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
-    let row = types.row(param.type)
-    if row.is.form == .plain and row.is.kind == .ptr { is_raw = true }
-  }
-  if is_raw {
-    let what = Summaries.as_said(Summaries.Entry(rest = Summaries.outside), .puts)
-    for n in 0..min(f.params.count, 14) {
-      let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
-      let row = types.row(param.type)
-      if not Summaries.leads(&types, param.type) or (row.is.form == .plain and row.is.kind == .ptr) { continue }
-      for by in stack([Summaries.present | n, Summaries.present | Summaries.shown | n]) {
-        all[count] = Summaries.Said(what = what, by = Summaries.Entry(rest = by)) else { break }
-        wrap(count += 1)
-      }
-    }
   }
   for k in 0..min(l.says, 64) {
     all[count] = l.said[k] else { break }

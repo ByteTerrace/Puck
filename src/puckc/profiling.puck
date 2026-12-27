@@ -443,7 +443,7 @@ positional fn make(p: &Program, m: &Shell.Shell, l: &Workspace.Library, paths: [
   let reached = stack(Lists.List(u32))
   s.reached(first = main, to = &reached)
   let w = &p.work
-  if not w.open(system = Systems.own, by = &m.system) { return "" }
+  if not w.open(system = Builds.program_system(Systems.own), by = &m.system) { return "" }
   w.linker.crew = Commands.crew(&m)
   w.linker.prices = SessionCache.prices(&m)
   w.merge.marks = true

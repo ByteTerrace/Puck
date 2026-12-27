@@ -125,8 +125,12 @@ export positional fn packed(path: u128) -> u32 {
   for k in 0..4u32 {
     let one = step(path, k)
     if one == 0 { break }
-    let byte = if one < 0xC0 then one else if one == through then 0xFDu32 else if one < numbered then too_great else if one - numbered < 0x3D
-        then one - numbered + 0xC0 else if is_element(one) then 0xFF else 0xFE
+    let byte = if one < 0xC0 then one
+        else if one == through then 0xFDu32
+        else if one < numbered then too_great
+        else if one - numbered < 0x3D then one - numbered + 0xC0
+        else if is_element(one) then 0xFF
+        else 0xFE
     if byte == too_great { return 0 }
     made = made | (byte << (k * 8))
   }
@@ -139,7 +143,45 @@ export positional fn unpacked(of: u32) -> u128 {
   for k in 0..4u32 {
     let byte = (of >> (k * 8)) & 0xFF
     if byte == 0 { break }
-    let one = if byte < 0xC0 then byte else if byte == 0xFF then any_element else if byte == 0xFE then held else if byte == 0xFD then through
+    let one = if byte < 0xC0 then byte
+        else if byte == 0xFF then any_element
+        else if byte == 0xFE then held
+        else if byte == 0xFD then through
+        else numbered + (byte - 0xC0)
+    made = pushed(made, one)
+  }
+  return made
+}
+
+/// All eight steps of [path] in a byte each, without any value of a function, or 0 where that cannot say it.
+export positional fn packed_all(path: u128) -> u64 {
+  var made: u64 = 0
+  for k in 0..8u32 {
+    let one = step(path, k)
+    if one == 0 { break }
+    let byte = if one < 0xC0 then one
+        else if one == through then 0xFDu32
+        else if one < numbered then too_great
+        else if one - numbered < 0x3D then one - numbered + 0xC0
+        else if is_element(one) then 0xFF
+        else 0xFE
+    if byte == too_great { return 0 }
+    made = made | (u64(byte) << (k * 8))
+  }
+  return made
+}
+
+/// The path that [packed_all] made this of, split into low and high words.
+export positional fn unpacked_all(lo: u32, hi: u32) -> u128 {
+  let whole = u64(lo) | (u64(hi) << 32)
+  var made: u128 = 0
+  for k in 0..8u32 {
+    let byte = u32((whole >> (k * 8)) & 0xFF)
+    if byte == 0 { break }
+    let one = if byte < 0xC0 then byte
+        else if byte == 0xFF then any_element
+        else if byte == 0xFE then held
+        else if byte == 0xFD then through
         else numbered + (byte - 0xC0)
     made = pushed(made, one)
   }

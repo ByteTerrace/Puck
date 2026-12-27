@@ -804,7 +804,7 @@ export positional fn no_member(s: &Subjects.Subject, node: u32, type: u32, name:
   let is = s.row(type).is
   if is.form == .open {
     s.tell_at(
-      .N010,
+      .T049,
       token,
       "`{a}` stands for every type here, so nothing says that it has a member `{b}`\nhelp: Take what you need of it as a parameter, or a block that gives it.",
       Typing.told(&s, type),

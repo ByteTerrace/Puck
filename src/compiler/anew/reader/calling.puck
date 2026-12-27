@@ -848,6 +848,11 @@ export positional fn version(c: &Writing.Writer, node: u32, at: u32, taken: [Wri
       unsettled(&c, node, at, first, left, taken)
       return nowhere
     }
+    // Arguments that stand for one open type agree, and only a number without a type goes where the others say.
+    if let other = says_it_too(&c, at, first, left.wrong, taken) {
+      Operators.apart(&c, other, left.type, (taken[left.wrong] else Writing.Taken()).node)
+      return nowhere
+    }
     return first
   }
   if not is_one(left.all) {
@@ -877,6 +882,31 @@ export positional fn hangs(c: &Writing.Writer, at: u32, taken: [Writing.Taken]) 
 
 // Tells that the call [node] does not say which version of [at] it means, with [first] of those that are left as the
 // example.
+// The type of another argument than [nth] that has one of its own and stands for the same open type in the version
+// [first] of the function [at], if the argument [nth] has one of its own too.
+positional fn says_it_too(c: &Writing.Writer, at: u32, first: u32, nth: u32, taken: [Writing.Taken]) -> u32? {
+  let f = c.s.m.functions.get(at) else { return none }
+  let own = c.s.m.functions.get(first) else { return none }
+  let wrong = taken[nth] else { return none }
+  if not has_own_type(&c, wrong.found) { return none }
+  let type = c.s.param_of(own, nth).type
+  for k in 0..length(taken) {
+    let other = taken[k] else { continue }
+    if k != nth and has_own_type(&c, other.found) and differs(&c, f, k) and c.s.param_of(own, k).type == type
+        and takes(&c, type, other.found.type) {
+      return other.found.type
+    }
+  }
+  return none
+}
+
+// Whether what was [found] is a whole number of the code whose type something says.
+positional fn has_own_type(c: &Writing.Writer, found: Writing.Found) -> bool {
+  if found.is != .value and found.is != .place { return false }
+  let value = c.draft.value(found.value)
+  return Operators.kind_of(&c, found.type).is_integer() and not value.is_loose and not value.is_bare
+}
+
 positional fn unsettled(c: &Writing.Writer, node: u32, at: u32, first: u32, left: Left, taken: [Writing.Taken]) {
   let f = c.s.m.functions.get(at) else { return }
   var own = c.s.m.functions.get(first) else { return }

@@ -524,7 +524,15 @@ positional fn each(c: &Writing.Writer, node: u32) {
 
 // What the `for` with the [parts] goes over.
 positional fn gone_over(c: &Writing.Writer, parts: Turnings.Each) -> Turnings.Range {
-  if parts.until == nowhere { return Turnings.gone_over(&c, parts, expression(&c, parts.from, 0)) }
+  if parts.until == nowhere {
+    // A view or a table behind `&` is read for itself, so that what is told is that a loop takes no `&` there.
+    var from = parts.from
+    if c.s.kind(from) == .Unary and c.s.own(from) == "&" {
+      let form = c.s.row(Calling.hint(&c, c.s.first(from))).is.form
+      if form == .view or form == .array { from = c.s.first(from) }
+    }
+    return Turnings.gone_over(&c, parts, expression(&c, from, 0))
+  }
   let said = if parts.type == nowhere then 0 else Typing.said(&c.s, parts.type, .local)
   let due = if said == 0 then c.s.plain(.u32) else said
   let a = settled(&c, value(&c, parts.from, said), due, parts.from)

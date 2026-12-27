@@ -1,0 +1,219 @@
+/// What `Rewriting` has to know of a function before it walks through it: where addresses come from, which buffers of
+/// the frame can be taken apart into values, and what each loop writes. One walk over the steps finds all of it.
+///
+/// A buffer is *taken apart* where every step that has its address reads or writes a number at a fixed place in it, and
+/// two such places are the same or have no byte in common. Each of them is a *cell* then: a value that changes, as a
+/// variable of the source does. It is *private* as long as nothing but loads and stores has its address, so no call and
+/// no other address leads there.
+module Scouting
+import Lists
+import Pir
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+// The most bytes of a buffer that is taken apart. A larger one is a row that is gone through by an index.
+const most_bytes: i64 = 4096
+
+/// Where an address leads: so many bytes behind the value [base], if that is known.
+export struct Origin { base: u32 = nowhere at: i64 = 0 is_fixed: bool = true }
+
+/// A buffer of the frame.
+export struct Buffer {
+  value: u32 = nowhere         /// Its address.
+  step: u32 = 0
+  bytes: i64 = 0
+  is_private: bool = true
+  is_whole: bool = false       /// Whether it stays as it is, and is not taken apart.
+  is_read: bool = false        /// Whether something reads it.
+}
+
+/// A place in a buffer that is a value of its own.
+export struct Cell { buffer: u32 = 0 at: i64 = 0 type: Pir.Type = Pir.Type() }
+
+/// A step that writes to memory, by the value that its address was made of, or [nowhere] for one that may write
+/// anywhere. For 0 [bytes] the place behind that is not known.
+export struct Write { step: u32 = 0 base: u32 = nowhere at: i64 = 0 bytes: u32 = 0 }
+
+/// A step that writes the cell [cell].
+export struct Change { step: u32 = 0 cell: u32 = 0 }
+
+/// A read or a write of a buffer at a fixed place.
+export struct Access { buffer: u32 = 0 at: i64 = 0 type: Pir.Type = Pir.Type() step: u32 = 0 is_write: bool = false }
+
+/// What was found. All of it lies in the memory of the function that is worked on.
+export struct Scout {
+  origins: &[Origin]           /// Of each value.
+  buffer_of: &[u32]            /// Of each value the buffer that it is the beginning of, and one more, or 0.
+  cell_of: &[u32]              /// Of each load and store the cell that it is about, and one more, or 0.
+  buffers: Lists.List(Buffer)
+  cells: Lists.List(Cell)
+  writes: Lists.List(Write)    /// In the order of the steps, as [changes].
+  changes: Lists.List(Change)
+  accesses: Lists.List(Access)
+}
+
+/// The bytes that a value of [type] takes in memory.
+export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=8160 { return type.kind.bytes() * max(u32(type.lanes), 1) }
+
+/// Looks through [b]. [writes] says of a function by its symbol whether a call of it can write to memory.
+export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, writes: [bool]) {
+  s.buffers = Lists.List(memory = [])
+  s.cells = Lists.List(memory = [])
+  s.writes = Lists.List(memory = [])
+  s.changes = Lists.List(memory = [])
+  s.accesses = Lists.List(memory = [])
+  s.origins = room.zeros(length(b.values))
+  s.buffer_of = room.zeros(length(b.values))
+  s.cell_of = room.zeros(length(b.steps))
+  for v in 0..length(s.origins) { s.origins[v] = Origin(base = wrap(u32(v))) }
+  for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), writes) }
+  parts(&s, &room)
+}
+
+// The number that the value [v] is, if it is a constant.
+positional fn number_of(b: &Pir.Body, v: u32) -> i64? {
+  let value = b.values[v] else { return none }
+  let step = b.steps[value.step] else { return none }
+  if step.op != .constant or value.type.lanes != 1 or not value.type.kind.is_integer() { return none }
+  let bits = b.numbers[step.extra.at] else { return none }
+  return if bits < 1 << 40 then i64(bits) else none
+}
+
+// Has the buffer that [v] leads to, if one does, be known to more than loads and stores.
+positional fn escapes(s: &Scout, v: u32) {
+  let from = s.origins[v] else { return }
+  let which = s.buffer_of[from.base] else { return }
+  if which == 0 { return }
+  if let one = &s.buffers.used()[which - 1] {
+    one.is_private = false
+    one.is_whole = true
+    one.is_read = true
+  }
+}
+
+positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, writes: [bool]) {
+  let step = b.steps[at] else { return }
+  let reads = Pir.reads(of = &b, step = step)
+  let result = step.results.at
+  let op = step.op
+  if op == .constant { return }
+  if op == .stack {
+    let made = room.put(&s.buffers, Buffer(value = result, step = at, bytes = step.number, is_whole = step.shape != 0))
+    if let which = &s.buffer_of[result] { which = wrap(made + 1) }
+    return
+  }
+  if op == .offset or op == .index {
+    let address = reads[0] else { return }
+    var from = s.origins[address] else { return }
+    if op == .offset {
+      from.at = wrap(from.at + step.number)
+      if step.extra.count != 0 { from.is_fixed = false }
+    } else {
+      let nth = number_of(&b, reads[1] else nowhere) else 0
+      if nth == 0 and number_of(&b, reads[1] else nowhere) == none { from.is_fixed = false }
+      if step.shape != 0 { from.is_fixed = false }
+      from.at = wrap(from.at + nth * step.number)
+    }
+    if let to = &s.origins[result] { to = from }
+    return
+  }
+  if op == .load {
+    let address = reads[0] else { return }
+    let value = b.values[result] else { return }
+    touches(&s, &room, address, step, value.type, at)
+    return
+  }
+  if op == .store {
+    let value = reads[0] else { return }
+    let address = reads[1] else { return }
+    escapes(&s, value)
+    let type = (b.values[value] else Pir.Value()).type
+    touches(&s, &room, address, step, type, at)
+    let from = s.origins[address] else { return }
+    let bytes = if from.is_fixed and step.extra.count == 0 then bytes_of(type) else 0
+    room.push(&s.writes, Write(step = at, base = from.base, at = wrap(from.at + step.number), bytes = bytes))
+    return
+  }
+  for v in reads { escapes(&s, v) }
+  let is_write = op == .store_lanes or op.within(.keep_stores, .exchange_if) or op == .call_pointer or op == .split
+      or op == .pause or (op == .call and (writes[step.symbol] else true))
+  if is_write { room.push(&s.writes, Write(step = at)) }
+}
+
+// Notes a load or a store at [address].
+positional fn touches(s: &Scout, room: &Supplies.Supply, address: u32, step: Pir.Step, type: Pir.Type, at: u32) {
+  let from = s.origins[address] else { return }
+  let which = s.buffer_of[from.base] else { return }
+  if which == 0 { return }
+  let one = &s.buffers.used()[which - 1] else { return }
+  let is_write = step.op == .store
+  if not is_write { one.is_read = true }
+  let place: i64 = wrap(from.at + step.number)
+  let is_inside = place >= 0 and place <= most_bytes and one.bytes <= most_bytes and place + bytes_of(type) <= one.bytes
+  if not from.is_fixed or step.extra.count != 0 or not is_inside {
+    one.is_whole = true
+    return
+  }
+  room.push(&s.accesses, Access(buffer = which - 1, at = place, type = type, step = at, is_write = is_write))
+}
+
+// Finds the cells of the buffers that are taken apart.
+positional fn parts(s: &Scout, room: &Supplies.Supply) {
+  let all: &[Access] = room.copy(s.accesses.used())
+  room.sort(
+    items = all,
+    less = (a, b) {
+      if a.buffer != b.buffer then a.buffer < b.buffer else if a.at != b.at then a.at < b.at else a.step < b.step
+    },
+  )
+  // Where two that differ have a byte in common the buffer stays whole.
+  var last = Access(buffer = nowhere)
+  var end: i64 = 0
+  for one in all {
+    if one.buffer != last.buffer {
+      end = one.at
+    } else if (one.at != last.at or one.type != last.type) and one.at < end {
+      if let buffer = &s.buffers.used()[one.buffer] { buffer.is_whole = true }
+    }
+    end = max(end, wrap(one.at + bytes_of(one.type)))
+    last = one
+  }
+  last = Access(buffer = nowhere)
+  for one in all {
+    let buffer = s.buffers.get(one.buffer) else { continue }
+    if buffer.is_whole { continue }
+    if one.buffer != last.buffer or one.at != last.at {
+      room.push(&s.cells, Cell(buffer = one.buffer, at = one.at, type = one.type))
+    }
+    last = one
+    if let cell = &s.cell_of[one.step] { cell = s.cells.count }
+  }
+  for one in s.accesses.used() {
+    let cell = s.cell_of[one.step] else { continue }
+    if cell != 0 and one.is_write { room.push(&s.changes, Change(step = one.step, cell = cell - 1)) }
+  }
+}
+
+/// Which of [steps] is the first that is no step before [first].
+export positional fn first_change(steps: [Change], first: u32) -> u64 {
+  var low: u64 = 0
+  var high = length(steps)
+  while low < high bound 64 {
+    let mid = low + (high - low) / 2
+    let one = steps[mid] else { return length(steps) }
+    if one.step < first { low = mid + 1 } else { high = mid }
+  }
+  return low
+}
+
+/// The same for writes to memory.
+export positional fn first_write(steps: [Write], first: u32) -> u64 {
+  var low: u64 = 0
+  var high = length(steps)
+  while low < high bound 64 {
+    let mid = low + (high - low) / 2
+    let one = steps[mid] else { return length(steps) }
+    if one.step < first { low = mid + 1 } else { high = mid }
+  }
+  return low
+}

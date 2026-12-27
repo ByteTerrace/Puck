@@ -30,7 +30,7 @@ import Worlds
 export struct Source { path: [u8] = "" text: [u8] = "" is_asked: bool = false }
 
 // What the words of the command ask.
-struct Asked { out: [u8] = "out" is_web: bool = false is_windows: bool = false }
+struct Asked { out: [u8] = "" is_web: bool = false is_windows: bool = false }
 
 // A world or a node of the asked sources.
 struct Named { name: [u8] = "" is_node: bool = false }
@@ -39,7 +39,7 @@ const sign: [u8] = "/src/std/memory/memory.puck"
 
 /// Does `puckc compose` with the words behind its name. Returns the exit code.
 export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let asked = stack(Asked(is_windows = Systems.own == .windows, is_web = Systems.own == .web))
+  let asked = stack(Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
   let paths = stack(Lists.List(Shell.Path))
   var at: u64 = 0
   while at < length(words) bound 4096 {
@@ -68,8 +68,8 @@ export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not worlds_of(&m, sources.used(), &names) { return refuse("the system gives no memory", "", 1) }
   let folder = m.room.joined([asked.out, "/o"])
   for kind in stack(["o", "w", "rules"]) { Shell.make_folders(m.room.joined([asked.out, "/", kind])) }
-  Shell.make_folders(m.room.joined([asked.out, "/code/", processor(asked)]))
-  for one in names.used() { if not made(&m, sources.used(), one, asked, folder) { return 1 } }
+  Shell.make_folders(m.room.joined([asked.out, "/code/", processor(&asked)]))
+  for one in names.used() { if not made(&m, sources.used(), one, &asked, folder) { return 1 } }
   Shell.say(m.room.joined(["object directory ", folder, "\n"]))
   return 0
 }
@@ -162,9 +162,10 @@ positional fn worlds_of(m: &Shell.Shell, sources: [Source], to: &Lists.List(Name
   for k in 0..w.homes.count {
     let said = w.declaring.get(k) else { break }
     if not said.is_asked { continue }
-    let one = stack(w.homes.get(k) else { break })
-    let name = m.room.copy(one.tree.own_name(one.at, 1))
-    m.room.push(&to, Named(name = name, is_node = one.tree.kind(one.at) == .Node))
+    let one = w.homes.get(k) else { break }
+    let tree = stack(one.tree)
+    let name = m.room.copy(tree.own_name(one.at, 1))
+    m.room.push(&to, Named(name = name, is_node = tree.kind(one.at) == .Node))
   }
   Worldmaking.close(&w)
   return true
@@ -214,7 +215,7 @@ positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], o
   }
   order.before = plan
   order.layouts = layouts.used()
-  let code = m.read(m.room.joined([asked.out, "/code/", processor(asked), "/", digest])) else { return }
+  let code = m.read(m.room.joined([asked.out, "/code/", processor(&asked), "/", digest])) else { return }
   let table = object(&m, folder, code[0..64] else "") else { return }
   let bytes: &[u8] = m.room.zeros(Pens.digest_bytes)
   if Texts.read_hex(text = code[0..64] else "", to = &bytes) { order.before_table = bytes }
@@ -268,7 +269,7 @@ positional fn made(
   }
   add_all(&m, &w, sources)
   let order = stack(Worldmaking.Order(
-    target = if asked.is_web then Targets.Which.web else .x64,
+    target = if asked.is_web then .web else .x64,
     windows = asked.is_windows,
     crew = Commands.deep_crew(&m),
   ))
@@ -295,7 +296,7 @@ positional fn write(
   if plan == "" or table == "" { return false }
   let rules = stack([u8; Pens.digest_bytes])
   PlanDigests.rules(plan = w.made.plan, out = &rules)
-  if not lead(&m, m.room.joined([asked.out, "/code/", processor(asked), "/", plan]), table) { return false }
+  if not lead(&m, m.room.joined([asked.out, "/code/", processor(&asked), "/", plan]), table) { return false }
   if not one.is_node and not lead(&m, m.room.joined([asked.out, "/rules/", m.room.hex(rules)]), plan) { return false }
   if not lead(&m, m.room.joined([asked.out, "/w/", one.name]), plan) { return false }
   say(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules))

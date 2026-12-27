@@ -251,13 +251,21 @@ export positional fn parts_of(c: &Writing.Writer, node: u32) -> Each {
   return own
 }
 
+positional fn one_name(c: &Writing.Writer, parts: Each) -> Range {
+  c.s.tell(.T048, parts.from, "A loop over these elements takes one name and reads each value", "", "")
+  return Range()
+}
+
 /// What the `for` over the one thing [found], which the source names at [parts], goes over.
 export positional fn gone_over(c: &Writing.Writer, parts: Each, found: Writing.Found) -> Range {
   let d = &c.draft
   let long = c.s.plain(.u64)
   if found.is == .broken { return Range() }
   let zero = d.number(long, 0)
+  // Only the members of a population have places, by which a loop could change them or count them.
+  let is_apart = parts.second != nowhere or (c.s.kind(parts.from) == .Unary and c.s.own(parts.from) == "&")
   if found.is == .constant and Constants.is_table(&c, found) {
+    if is_apart { return one_name(&c, parts) }
     let count = d.number(long, Constants.count_of(&c, found))
     return Range(from = zero, until = count, type = long, found = found, over = .table, is_right = true)
   }
@@ -279,9 +287,7 @@ export positional fn gone_over(c: &Writing.Writer, parts: Each, found: Writing.F
     c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
     return Range()
   }
-  if parts.second != nowhere or (c.s.kind(parts.from) == .Unary and c.s.own(parts.from) == "&") {
-    c.s.tell(.T048, parts.from, "A loop over these elements takes one name and reads each value", "", "")
-  }
+  if is_apart { return one_name(&c, parts) }
   return Range(from = zero, until = all.count, type = long, found = own, over = .elements, is_right = true)
 }
 

@@ -328,7 +328,8 @@ positional fn all_of(c: &Writing.Writer, node: u32) -> u32 {
   if c.draft.find(name) == nowhere and c.s.meaning(name).means == .constant { return 0 }
   var is = c.s.row(Calling.hint(&c, c.s.first(one))).is
   if is.form == .reference { is = c.s.row(is.of).is }
-  return if is.form == .array then is.count else 0
+  // A parameter `[T; N]` is a view that says its length.
+  return if is.form == .array or (is.form == .view and is.marks & .sized != .none) then is.count else 0
 }
 
 /// How many elements the view of [type] shows that the [ways] gave, where all of them show as many and that is known,

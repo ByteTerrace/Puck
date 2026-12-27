@@ -2,8 +2,10 @@
 /// order of the source: the one to mend. A step that returns is told only if no other is at fault. One walk over the
 /// steps, and one over the two sides of each choice by a secret.
 module SecrecyTells
+import Bounds
 import Comparables
 import Core
+import Edges
 import Grammar
 import Modules
 import Revealed
@@ -150,24 +152,63 @@ positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) ->
   }
 }
 
+// Between which numbers the value [v] lies whatever a choice asked: by the types and by what made it.
+positional fn unasked(
+  w: &Walk,
+  types: &Types.Table,
+  v: u32,
+  deep: u32 in 0..=16,
+) -> Bounds.Range depth 17 bound greatest(u32) {
+  if v == nowhere { return Bounds.any }
+  let one = w.body.value(v)
+  if one.is == .constant { return Bounds.only(w.body.numbers[one.of] else Edges.End()) }
+  let all = types.limits(one.type)
+  if one.is != .result or deep == 0 { return all }
+  let step = w.body.step(one.of)
+  match step.op {
+    add, subtract, multiply, divide, remainder, bits_and, bits_or, bits_xor, shift_right, least, greatest {
+      let a = unasked(&w, &types, w.body.read(step, 0), deep - 1)
+      let b = unasked(&w, &types, w.body.read(step, 1), deep - 1)
+      return Bounds.result(step.op.machine(), a, b).meet(all)
+    }
+    select {
+      let a = unasked(&w, &types, w.body.read(step, 1), deep - 1)
+      return a.join(unasked(&w, &types, w.body.read(step, 2), deep - 1)).meet(all)
+    }
+    wrap, saturate {
+      let a = unasked(&w, &types, w.body.read(step, 0), deep - 1)
+      return if a.within(all) then a else all
+    }
+    else { return all }
+  }
+}
+
+// Whether the number that the check [step] is about fits its type also where the other side of a choice is meant. One
+// that was proved by what the choice asked does not: the proof says nothing of the run that takes both sides.
+positional fn fits_unasked(w: &Walk, types: &Types.Table, step: Core.Step) -> bool {
+  return unasked(&w, &types, w.body.read(step, 0), 16).within(types.limits(step.type))
+}
+
 // Whether the step [at] of a side of a choice can run where the other side is meant.
-positional fn is_still(w: &Walk, step: Core.Step) -> bool {
+positional fn is_still(w: &Walk, types: &Types.Table, step: Core.Step) -> bool {
   return match step.op {
     load, read, read_acquire, look_up, is_same, call, call_block, call_at, call_host, draw, play, room, loop, fault {
       false
     }
-    check { step.to == nowhere and not Core.may_end(step) }
+    check {
+      step.to == nowhere and not Core.may_end(step) and (step.asks != .fits or fits_unasked(&w, &types, step))
+    }
     else { not Core.may_write(step.op) }
   }
 }
 
 // Looks through both sides of the choice [step], which goes by a secret.
-positional fn sides(w: &Walk, at: u32, step: Core.Step) {
+positional fn sides(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) {
   let end = w.body.behind(at)
   for k in sat(at + 1)..max(sat(at + 1), end) {
     let one = w.body.step(k)
     let leaves = one.op == .leave and (one.to == nowhere or one.to < at)
-    if leaves or not is_still(&w, one) {
+    if leaves or not is_still(&w, &types, one) {
       find(&w, at, .side)
       return
     }
@@ -374,7 +415,15 @@ positional fn read_until(w: &Walk, types: &Types.Table, m: &Modules.Module, at: 
       }
     }
     // A check that fails hands what the variables stand for to its `else`, beside what it reads.
-    if step.op == .check and step.to != nowhere { return greatest(u32) }
+    if step.op == .check and step.to != nowhere {
+      let region = w.body.regions[w.body.step(step.to).region] else { return greatest(u32) }
+      let other = w.body.regions[region.beside] else { return greatest(u32) }
+      for n in 0..other.params.count {
+        let v = w.body.operands[sat(step.extra + n)] else { continue }
+        let own = whole_of(&w.body, v)
+        if any(for j in 0..count { made[j] == own }) { return greatest(u32) }
+      }
+    }
     if not reads { continue }
     if step.op == .call_block or step.op == .call_at or step.op == .call_host { return greatest(u32) }
     if step.op == .call and can_keep(&types, &m, step) { return greatest(u32) }
@@ -433,7 +482,7 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
   match step.op {
     branch {
       if hidden(&w, step, 0) {
-        if step.flags & .choice != .none { sides(&w, at, step) } else { find(&w, at, .asks) }
+        if step.flags & .choice != .none { sides(&w, &types, at, step) } else { find(&w, at, .asks) }
       }
     }
     choose, fault, wait, goes_on { if any_hidden(&w, step) { find(&w, at, .asks) } }

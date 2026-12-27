@@ -294,14 +294,15 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
       called = o.called,
     ))
   }
+  // What the last check for secrets is told of the frame. Where the buffers lie is told of every function: also one that
+  // has no secret of its own is checked, if it calls some that has.
+  for b in 0..length(w.frame.buffers) {
+    let down = w.frame.buffers[b] else 0
+    let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
+    w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
+  }
   if s.hides {
-    // What the check of a function with secrets is told of its frame (`Leaks`).
     w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .secrets, number = 0))
-    for b in 0..length(w.frame.buffers) {
-      let down = w.frame.buffers[b] else 0
-      let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
-      w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
-    }
     for one in s.hidden.used() {
       let number = (u64(one.buffer) << 48) | (u64(one.from & 0xFFFFFF) << 24) | (one.to & 0xFFFFFF)
       w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .hidden, number = number))

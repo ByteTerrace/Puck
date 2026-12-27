@@ -80,10 +80,8 @@ export positional fn begun_with(k: &Proof.Knowledge, region: u32, carried: u32) 
 // them as it found them, but for these:
 //
 // - Of [Proof.Knowledge.moving] and [Proof.Knowledge.guesses] the rows from those of [found] on have the guesses, which
-//   are what a
-//   trial is for, and those of loops within, as [Proof.Knowledge.found] does. If a guess did not hold, [tries] takes
-// back what
-//   was found within. The rows in front belong to the loops around and stay as they are.
+//   are what a trial is for, and those of loops within, as [Proof.Knowledge.found] does. If a guess did not hold,
+//   `Prover.tries` takes back what was found within. The rows in front belong to the loops around and stay.
 // - [Proof.Knowledge.rests] and [Proof.Knowledge.products] say which steps gave a remainder or a product, which no way
 //   changes.
 // - [Proof.Knowledge.met] and [Proof.Knowledge.question] number questions, and each begins without the others.
@@ -412,7 +410,7 @@ positional fn is_one_sum(a: [Relations.Term], b: [Relations.Term]) -> bool {
   return all(for one in a { any(for it in b { it.atom == one.atom and it.times == one.times }) })
 }
 
-// Guesses that the sum of [terms] stays as it is before the first turn, as [Guess] has it.
+// Guesses that the sum of [terms] stays as it is before the first turn, as [Proof.Guess] has it.
 positional fn guess_at(k: &Proof.Knowledge, from: u32, terms: [Relations.Term]) {
   for nth in from..max(from, k.guesses.count) {
     let had = (k.guesses.get(nth) else Proof.Guess()).terms.of(k.parts.used()) else []

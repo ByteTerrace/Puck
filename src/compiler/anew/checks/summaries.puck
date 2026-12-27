@@ -78,10 +78,7 @@ export positional fn row_of(of: Said) -> Modules.Kept {
   return Modules.Kept(words = words)
 }
 export positional fn said(of: Modules.Kept) -> Said {
-  return Said(
-    what = Entry(outer = of.words.x, rest = of.words.y),
-    by = Entry(outer = of.words.z, rest = of.words.w),
-  )
+  return Said(what = Entry(outer = of.words.x, rest = of.words.y), by = Entry(outer = of.words.z, rest = of.words.w))
 }
 
 /// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own
@@ -113,10 +110,10 @@ export positional fn reveals(m: &Modules.Module, others: &[Modules.Shown], at: u
   return 0
 }
 
-/// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source
-/// in its member [source]. So whoever gives that back ends what the other shows. Both are ways as
-/// [Abodes.packed] has them.
-export struct Lies { type: u32 = 0 view: u32 = 0 source: u32 = 0 how: How = .taken }
+/// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source in
+/// its member [source]. So whoever gives that back ends what the other shows. Both are ways as [Abodes.packed_all] has
+/// them (low words in [view]/[source], high words in [view_hi]/[source_hi]).
+export struct Lies { type: u32 = 0 view: u32 = 0 source: u32 = 0 view_hi: u32 = 0 source_hi: u32 = 0 how: How = .taken }
 
 /// What a [Lies] says of the member [Lies.view].
 export enum How: u8 {

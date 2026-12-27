@@ -67,7 +67,7 @@ export struct Way {
   // What the first way knows of numbers that are made in the construct. It counts where no other way leads on.
   news: Spans.Span = Spans.Span()    // In [Proof.Knowledge.ranges].
   inner: Spans.Span = Spans.Span()   // In [Proof.Knowledge.facts].
-  still: u64 = 0                     // Which things that a state says hold here ([holds_still]).
+  still: u64 = 0                     // Which things that a state says hold here.
 }
 
 /// A state that some step trusts ([Core.Op.trust]): where it lies, and its type.
@@ -110,7 +110,7 @@ export struct Moving {
 /// That a sum of numbers is at most [gap] at the beginning of each turn: how one of them is beside another, or all that
 /// a comparison has.
 export struct Guess {
-  terms: Spans.Span = Spans.Span()   // In [Proof.Knowledge.parts], whose atoms are places ([place_of]).
+  terms: Spans.Span = Spans.Span()   // In [Proof.Knowledge.parts], whose atoms are places (`Recurrences.place_of`).
   gap: i256 = 0
   begins: i256 = 0          // What it is before the first turn.
   stays: bool = true
