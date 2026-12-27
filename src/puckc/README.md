@@ -860,9 +860,12 @@ They [keep](keptprograms.puck) what each name stood for when its module was righ
 rename: it writes the places of which it is [sure](namings.puck), and lists those that it left because nobody can say
 now what they stand for. If nothing else in reach has the new name, only names can change, and nothing is checked
 again. Else those modules are checked in which the new name can mean something else, and the PIR of their functions has
-to be the same up to names, as for each move. What is known of the names goes [along](carriednames.puck) with a rename,
-so the next one in the same process checks nothing again. `--cache-verify` compares that with a check. That excludes stop messages, links, test blocks and machine code. `move` and `change` need the
-modules that name the declaration to be right, and `change` writes also what is not right afterwards.
+to be the same up to names, as for each move. That excludes stop messages, links, test blocks and machine code. `move`
+and `change` need the modules that name the declaration to be right, and `change` writes also what is not right
+afterwards.
+
+What is known of the names goes [along](carriednames.puck) with a rename, so the next one in the same process checks
+nothing again. `--cache-verify` compares that with a check.
 
 A file that somebody else wrote since it was read stops all three. They write all files or none. Review references
 outside `.puck` files separately.
