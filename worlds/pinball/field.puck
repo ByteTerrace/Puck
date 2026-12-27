@@ -69,6 +69,7 @@ export const scoop: Cushions.Rail = Cushions.Rail((0, -6), (0, -6), 1.8)
 export struct Bat {
   /// Normalized travel from the lower stop to the upper stop.
   spring: Springs.Spring(1)
+  start: Springs.Spring(1)
   /// Where it is when the tick begins.
   was: Transforms.Transform
   /// Where it is when the tick ends.
@@ -89,7 +90,7 @@ export fn flip(before: Springs.Spring(1), right: bool, down: bool) -> Bat {
   let now = arm(place = s.position, right = right)
   let tip = now.point_to_parent((long, 0, 0))
   let rail = Cushions.Rail(clamp((now.position.x, now.position.y)), clamp((tip.x, tip.y)), rubber_radius)
-  return Bat(spring = s, was = arm(place = before.position, right = right), now = now, rail = rail)
+  return Bat(spring = s, start = before, was = arm(place = before.position, right = right), now = now, rail = rail)
 }
 
 fn arm(place: fixed64, right: bool) -> Transforms.Transform {
@@ -132,4 +133,12 @@ export fn cast(
     by = (by, 0),
     since = since,
   )
+}
+
+/// Cancels a stroke. Leave the rubber at the exact position of the last tick and release spring tension.
+export fn brake(bat: Bat) -> Bat {
+  let tip = bat.was.point_to_parent((long, 0, 0))
+  let rail = Cushions.Rail(clamp((bat.was.position.x, bat.was.position.y)), clamp((tip.x, tip.y)), rubber_radius)
+  let s = Springs.Spring(position = bat.start.position, target = bat.start.position)
+  return Bat(spring = s, start = s, was = bat.was, now = bat.was, rail = rail)
 }

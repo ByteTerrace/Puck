@@ -19,32 +19,62 @@ Brake left before you reach the pad. Start lifting as the vertical needle approa
 green and ease off if it rises again. Get both bars inside the white mark before touchdown.
 The lamp at upper right turns gold on pickup, green on landing and red on a miss.
 
+The side jet and lift share a valve. Fire both at once for the price of one.
+Brake later to bring back more fuel. **BEST** counts only your own rescues.
+**LIFT NOW** uses the remaining distance after braking to the speed limit.
+At the ground, read which side you missed on or which speed was too high.
+Press Q even after a miss to try the last two seconds again.
+
 The pilot cycles through a rescue, a free fall, late ignition and a reversal.
+Five seconds into a rescue it flies 512 possible approaches for up to 600 ticks each.
+It picks a safe one by distance from the pad centre plus vertical speed at contact.
+It brings home 174 fuel. Can you make 218?
+
+## One flight, two clocks
+
+Follow the white joints along the bottom. For each blue arch at 60 Hz, a second world,
+`twin`, flies four gold arches at 240 Hz using the same command. Each gold height
+shows the size of the vertical travel remainder after that quarter. **EXACT** counts
+confirmed arrivals. A joint requires agreement on both axes, fuel and the command
+checksum. The picture waits for those replies only for the trace. The ship responds
+to your stick immediately.
+
+Rewind starts a new tape from the retained commands. Twin flies up to 64 commands
+per tick to catch up. Watch **NO LINK** clear and the trace fill again. A stale reply
+also breaks the trace. **MISMATCH** and a pink lamp point to the first fault in
+`moon.wrong` or `twin.report.wrong`. Further failures increase the count.
+
+## Instruments
+
 Try these lines in the console while playing.
 
 ```puck
 moon.launch(course = .reversal)
 moon.dial(branches = 128, horizon = 500)
-moon.lens(mode = 2)
+moon.show(view = .paths)
 moon.forecast
 moon.wrong
+twin.report
 ```
 
-Lens 1 plots the last 64 vertical remainders, blue for speed and amber for travel.
-Lens 2 circles the best predicted endpoint. Each branch tries a timed burn until
-ground contact or the horizon. `work` counts steps actually flown. The dial runs
-independently of the lens. Return to `moon.dial(branches = 1, horizon = 30)` for coast alone.
-The search gives in first: at horizon 600 a tick of the laptop with the least card takes 13 ms for 2,048 branches and
-26 ms for 4,096, and a tick has 16.7.
-Lens 3 shows the previous path and samples the command tape every five ticks.
-Cyan includes a side jet, amber is lift alone. Lens 0 closes the instruments.
+- `.carries` plots 64 vertical remainders, blue for speed and amber for travel.
+- `.paths` circles the best predicted endpoint. The dial runs this extra search every
+  flying tick, even with the view off. Each branch tries one timed burn until contact
+  or the horizon. `work` counts steps flown. Try up to 4,096 branches and 600 ticks.
+  Return to `moon.dial(branches = 1, horizon = 30)` for coast alone.
+- `.tape` shows the previous path and samples the commands every five ticks.
+  Cyan includes a side jet, amber is lift alone.
+- `.none` closes the instruments.
 
-`twin` is a second world that flies the tape at 240 ticks a second and compares its place with the lander's to the last
-remainder. `twin.report` counts how often. Since thrust stays the same within a tick, no rate may come to anything else.
+`moon.plan` holds the pilot's choice. Its burn indices start at zero.
+For motion faults numbers 0 and 1 mean x and y. Forecast branch i uses 2+2i and 3+2i.
+Fuel and free-fall checks give the command index. The tape check names the prefix length.
+Flight sums impulses and their time moments in i128. Twin compares raw speeds times
+the rate and raw positions times twice the squared rate, each with its remainder,
+after scaling both ships to the same denominator.
 
-A bright pink lamp means `moon.wrong` or `twin.report` has a first fault. The count keeps rising on
-further failures. For motion checks numbers 0 and 1 are the real x and y axes.
-Forecast branch i uses 2+2i and 3+2i. Tape fuel and free-fall checks give the command index.
-`moon.digest` covers Flight. The whole-world hash also covers Look and console answer rows.
+`moon.digest` covers Flight. The whole-world hash also covers Look, Regolith and console answer rows.
 From the checkout root, `./worlds/moon/lenses.ps1` compares the four views at the same ticks.
-`brake.replay` takes control of the rescue, rewinds and lands again from the retained tape.
+`brake.replay` takes the stick on tick 421, lifts on 455, rewinds during the burn and
+rescues with 218 left. Lifting one tick later with that side burn hits too hard.
+On the next flight the controller leaves under thrust.

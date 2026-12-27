@@ -1,4 +1,4 @@
-/// What lies behind the night printer, drawn over its picture. `marks.show(view = 1)` or the left shoulder button
+/// What lies behind the night printer, drawn over its picture. `marks.show(view = .odds)` or the left shoulder button
 /// switches it.
 ///
 /// It reads the printer and never writes to it, and does nothing at rest.
@@ -21,7 +21,6 @@ export enum View: u8 {
   gains = 3
   draws = 4           /// The places of chance that the three strips came from, and the sheets.
 }
-const views: u32 = 5
 const past: u32 = 256
 const windows: u32 = Press.wide * Marks.rows
 
@@ -35,6 +34,9 @@ export state {
   marks: [u32x2; Marks.rows] = u32x2(0)
   share: [fixed64; Press.kinds] = 0          /// how often a kind came, against how often it should
   says: u32x3 = (0, 0, 0)
+  decimal: [u32; 20] = 0
+  high: u32 = 0
+  best: i32 = 0
 }
 
 tick {
@@ -54,7 +56,10 @@ tick {
         share[kind] = if due == 0 then 0
             else fixed64(min(u128(press.seen[kind]) * Marks.total * 1024 / due, 4096)) / 1024
       }
-      says = (wrap(press.drawn), u32(press.odd) else 0, u32(press.worst_odd) else 0)
+      // Split before crossing the shader boundary. A long sample need not fit in u32.
+      state.split(value = press.drawn)
+      high = max(for w in press.weights { w }) else 0
+      says = (0, u32(press.odd) else greatest(u32), u32(press.worst_odd) else greatest(u32))
     }
     marks {
       for y in 0..Marks.rows { marks[y] = (wrap(press.marks[y]), press.marks[y] >> 32) }
@@ -65,21 +70,43 @@ tick {
     gains {
       let row = press.marks[press.row]
       let wanted = press.wanted[press.row]
-      let kind = press.offers[press.slot].kind
-      now = Press.worth(lit = Bits.prefix_xor(marks = row), wanted = wanted)
-      for at in 0..Press.wide {
-        gains[at] = Press.worth(lit = Bits.prefix_xor(marks = row ^ Press.marks(kind = kind, at = at)), wanted = wanted)
-      }
-      says = (sat(u32(now)), sat(u32(max(for g in gains { g }) else 0)), popcount(wanted))
+      let kind = if press.straight then 2 else press.offers[press.slot].kind
+      state.try_strip(row = row, wanted = wanted, kind = kind)
     }
     draws { says = (press.dealt, press.stamped, press.melted) }
   }
 }
 
-/// Draws the view with a number of [View], and returns how many there are.
-export fn show(own: &State, _who: asker in 0..8, view: u32 in 0..views) -> u32 {
-  own.view = match view { 0 { .none } 1 { .odds } 2 { .marks } 3 { .gains } 4 { .draws } }
-  return views
+/// Draws a view, and returns the one before it.
+export fn show(own: &State, _who: asker in 0..8, view: View) -> View {
+  let was = own.view
+  own.view = view
+  return was
+}
+
+fn split(own: &State, value: u64) {
+  var rest = value
+  for i in 0..20 {
+    own.decimal[i] = if rest == 0 and i > 0 then 10 else u32(rest % 10)
+    rest /= 10
+  }
+}
+
+fn try_strip(own: &State, row: u64, wanted: u64, kind: u32 in 0..Press.kinds) {
+  own.now = Press.worth(lit = Bits.prefix_xor(marks = row), wanted = wanted)
+  for at in 0..Press.wide {
+    own.gains[at] = Press.worth(lit = Bits.prefix_xor(marks = row ^ Press.marks(kind = kind, at = at)), wanted = wanted)
+  }
+  own.best = max(for g in own.gains { g }) else 0
+  own.says = (u32(abs(max(own.now, -128))), u32(abs(max(own.best, -128))), popcount(wanted))
+}
+
+example {
+  let view = stack(State)
+  view.split(value = 4294967296)
+  view.decimal[0] == 6 and view.decimal[9] == 4 and view.decimal[10] == 10
+  view.try_strip(row = 1, wanted = 0, kind = 2)
+  view.now == -128 and view.says.x == 128 and view.best < 0
 }
 
 const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
@@ -92,6 +119,9 @@ pass signs: graphics(screen, blend = over) {
     let k = u32(n)
     let c = square[i]
     let which = latest(view)
+    if k == windows and which != .none {
+      return (on_screen(p = (-11.0, 7.04) + c * (4.6, 1.24), size = screen_size), (0.01, 0.012, 0.04, 1))
+    }
     if which == .odds {
       if k < 2 {
         return (on_screen(p = (0, -2.4) + c * (15.4, 4.5), size = screen_size), (0, 0, 0.02, if k == 0 then 0.8 else 0))
@@ -100,12 +130,12 @@ pass signs: graphics(screen, blend = over) {
         // For each kind a column as high as it should be, and before it one as high as it is.
         let j = k - 2
         let kind = j / 2
-        let due = float32(latest(press.weights[kind])) * 0.6
-        let high = if j % 2 == 0 then due else due * float32(latest(share[kind]))
+        let due = float32(latest(press.weights[kind])) * 6 / max(8, float32(latest(high)))
+        let height = if j % 2 == 0 then due else min(7.5, due * float32(latest(share[kind])))
         let x = -13 + float32(kind) * 1.7
         let half = if j % 2 == 0 then 0.62 else 0.36
         let ink: float32x4 = if j % 2 == 0 then (0.3, 0.4, 0.6, 0.6) else (1, 0.75, 0.3, 1)
-        return (on_screen(p = (x + c.x * half, 1.2 - high * (0.5 - 0.5 * c.y)), size = screen_size), ink)
+        return (on_screen(p = (x + c.x * half, 1.2 - height * (0.5 - 0.5 * c.y)), size = screen_size), ink)
       }
       let t = k - 2 - 2 * Press.kinds
       if t < past {
@@ -145,11 +175,11 @@ pass signs: graphics(screen, blend = over) {
     return (none_there, (0, 0, 0, 0))
   }
   fragment(ink: float32x4) -> color0 { (ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w) }
-  draw 6, instances = windows
+  draw 6, instances = windows + 1
 }
 
 const label: u32 = 8
-const number: u32 = 10
+const number: u32 = 20
 const line: u32 = label + number
 const labels: [[u8; label]] = [
   "        ",
@@ -181,21 +211,26 @@ pass words: graphics(screen) {
     if row < 3 {
       let three = latest(says)
       let value = if row == 0 then three.x else if row == 1 then three.y else three.z
+      let place = line - 1 - x
+      let digit = latest(decimal[min(place, 19)])
+      let negative = which == .gains and ((row == 0 and latest(now) < 0) or (row == 1 and latest(best) < 0))
       let bits = if x < label then DotLetters.dots(code = shown(labels[u32(which) * 3 + row][x]))
-          else DotLetters.digit(value = value, place = line - 1 - x, least = 1)
-      let p = (-15.2 + float32(x) * 0.36, 6.6 + float32(row) * 0.6) + c * (0.15, 0.2)
+          else if row == 0 and which == .odds
+          then (if digit > 9 then 0 else DotLetters.digit(value = digit, place = 0, least = 1))
+          else if negative and place == 3 then DotLetters.dots(code = '-')
+          else DotLetters.digit(value = value, place = place, least = 1)
+      let p = (-15.05 + float32(x) * 0.30, 6.42 + float32(row) * 0.65) + c * (0.125, 0.17)
       return (on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
     }
     // The place of chance under each strip on offer: the ticket, and behind it the number of the draw.
     let s = row - 3
     if which != .draws or s >= Marks.slots { return (none_there, at, 0, (0, 0, 0)) }
-    let index = latest(press.offers[min(s, Marks.slots - 1)].words)
-    let bits = DotLetters.digit(
-      value = if x < 9 then index.x % 1000000000 else index.y % 1000000000,
-      place = (17 - x) % 9,
-      least = 9,
-    )
-    let p = (-12.6 + 9.5 * float32(s) + float32(x % 9) * 0.36, if x < 9 then -7.1 else -6.5) + c * (0.15, 0.2)
+    if x >= 15 { return (none_there, at, 0, (0, 0, 0)) }
+    let serial = latest(press.serial[min(s, Marks.slots - 1)])
+    let bits = if x < 10 then DotLetters.digit(value = latest(press.ticket), place = 9 - x, least = 1)
+        else if x == 10 then DotLetters.dots(code = '/')
+        else DotLetters.digit(value = serial, place = 14 - x, least = 4)
+    let p = (-11.12 + 8.6 * float32(s) + float32(x) * 0.36, -6.95) + c * (0.15, 0.2)
     return (on_screen(p = p, size = screen_size), at, bits, (0.6, 0.9, 1))
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {

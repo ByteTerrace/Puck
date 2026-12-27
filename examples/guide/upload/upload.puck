@@ -1,8 +1,8 @@
-/// Puts a file into a container of Blob Storage as whoever runs it: the developer at a desk, or the identity of a
-/// server. There is no secret in it and none to configure.
+/// Puts a file into a container of Blob Storage, on a server that has a workload identity or a managed one. There is no
+/// secret in it and none to configure.
 ///
 ///     upload https://<account>.blob.core.windows.net <container> <file> [<name>]
-raw module Upload takes Arenas, AzureBlobs, AzureChains, AzureSignatures, AzureTools, Bytes, Ciphers, Console, Cpu, Credentials, Disk, Entra, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Processes, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
+raw module Upload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Seals, Secrets, Services, Sockets, Startup, Storage, Streams, Surroundings, Tls
 import AzureBlobs
 import AzureChains
 import Credentials
@@ -26,8 +26,8 @@ entry(start: ptr) -> u32 {
   let who = stack(Credentials.Credential)
   let box = stack(Storage.Box)
   let thing = stack(Storage.Thing)
-  let is_done = AzureChains.usual(&j, &who, &stack(AzureChains.Options(machine_last = true)))
-      and AzureBlobs.open(&j, &box, words[0], words[1], &who)
+  let is_done = AzureChains.usual(&j, &who, &stack(AzureChains.Options))
+      and AzureBlobs.open(&j, &box, words[0], words[1], &who, &stack(AzureBlobs.Options))
       and Storage.upload_file(&j, &box, name, words[2], &stack(Storage.How), &thing)
   let _ = Os.warn(
     text = if is_done then j.room.joined([j.room.decimal(thing.size), " bytes are there\n"])
