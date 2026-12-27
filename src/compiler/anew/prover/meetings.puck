@@ -612,8 +612,18 @@ positional fn range_in(k: &Proof.Knowledge, way: Proof.Way, atom: u32) -> Bounds
 }
 
 // What lies at [spot] where the way [way] leaves.
+//
+// Every way has the rows in one order but for what it wrote, and they are asked for in that order. So the search goes on
+// where the last one ended, and comes round.
 positional fn lies(k: &Proof.Knowledge, way: Proof.Way, spot: u32) -> u32 {
-  return first(for it in way.held.each(k.held.used()) where it.spot == spot { it.atom }) else nowhere
+  let all = way.held.of(k.held.used()) else []
+  let from = min(k.held_next, length(all))
+  for n in from..length(all) {
+    if all[n].spot != spot { continue }
+    k.held_next = n
+    return all[n].atom
+  }
+  return first(for it in all[0..from] where it.spot == spot { it.atom }) else nowhere
 }
 
 // Has [it], which the first way knows of memory, lie there behind all of them: the same number, or one that lies where

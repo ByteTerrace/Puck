@@ -22,8 +22,8 @@ export struct Reach {
   desk: Polynomials.Desk
   nodes: &[Polynomials.Node]
   count: u32
-  reads: u32                // How often something is read,
-  names: Lists.List(u32)    // and what, each once.
+  reads: u32                // How many parts were looked at for what is read,
+  names: Lists.List(u32)    // and what is.
   is_open: bool
   is_far: bool              // Whether it has too many parts, or one that nothing is known of.
 }
@@ -38,18 +38,20 @@ export positional fn of(
   v: u32,
 ) -> Bounds.Range? {
   if not r.is_open {
-    r.nodes = room.zeros(most_parts)
     if not r.desk.open(nodes = most_parts, from = &room.from) { return none }
+    r.nodes = r.desk.nodes
     r.is_open = true
   }
   r.count = 0
   r.reads = 0
   r.names.clear()
   r.is_far = false
+  // Nearly every formula names each of its parts once, and the ranges say all of it then.
+  if not (reads_twice(&r, &known, types, &room, v) else false) { return none }
   r.desk.pool.used = 0
   r.desk.pool.full = false
   let last = part(&r, &known, types, &room, v) else { return none }
-  if r.is_far or last == nowhere or r.reads == r.names.count or r.desk.pool.full { return none }
+  if r.is_far or last == nowhere or r.desk.pool.full { return none }
   let own = r.nodes[last] else { return none }
   // Its steps are so many over so many: as many of the value, rounded inward.
   let times = whole(&r, unit_of(&known, types, v)) else { return none }
@@ -107,6 +109,52 @@ positional fn too_far(r: &Reach) -> u32 {
   return nowhere
 }
 
+// What the step [op] is in a formula: one of its operations, or something that is read.
+positional fn op_of(op: Core.Op) -> Polynomials.Op {
+  return match op {
+    add { .add }
+    subtract { .subtract }
+    multiply { .multiply }
+    negate { .negate }
+    absolute { .absolute }
+    least { .least }
+    greatest { .greatest }
+    select { .select }
+    vector { .lanes }
+    else { .read }
+  }
+}
+
+// Whether the formula [v] reads something twice, as far as [part] looks at it.
+positional fn reads_twice(
+  r: &Reach,
+  known: &Relations.Relations,
+  types: &[Types.Table],
+  room: &Supplies.Supply,
+  v: u32,
+) -> bool depth most_parts bound 4096 {
+  r.reads = sat(r.reads + 1)
+  if v == nowhere or r.reads > 2 * most_parts or known.body.value(v).is == .constant { return false }
+  let step = known.body.maker(v)
+  let reads = known.body.reads(step)
+  if step.op == .scale {
+    let from = reads[0] else nowhere
+    if is_one_number(&known, types, step, from, v) { return reads_twice(&r, &known, types, &room, from) else false }
+  }
+  let op = op_of(step.op)
+  if op == .read {
+    let name = known.root(v)
+    if any(for had in r.names.used() { had == name }) { return true }
+    room.push(&r.names, name)
+    return false
+  }
+  for other in reads[min(if op == .select then 1 else 0, length(reads))..] {
+    let is_twice = reads_twice(&r, &known, types, &room, other) else false
+    if is_twice { return true }
+  }
+  return false
+}
+
 // Writes down the value [v], and returns its node, or [nowhere].
 positional fn part(
   r: &Reach,
@@ -144,33 +192,19 @@ positional fn part(
     let from = known.body.read(step, 0)
     if is_one_number(&known, types, step, from, v) { return part(&r, &known, types, &room, from) else too_far(&r) }
   }
-  let op: Polynomials.Op = match step.op {
-    add { .add }
-    subtract { .subtract }
-    multiply { .multiply }
-    negate { .negate }
-    absolute { .absolute }
-    least { .least }
-    greatest { .greatest }
-    select { .select }
-    vector { .lanes }
-    else { .read }
-  }
+  let op = op_of(step.op)
   if op == .read {
     let near = known.range(v)
     if near.is_empty() or lanes > 4 { return too_far(&r) }
     let low = whole(&r, near.low) else { return too_far(&r) }
     let high = whole(&r, near.high) else { return too_far(&r) }
     let under = whole(&r, unit_of(&known, types, v)) else { return too_far(&r) }
-    r.reads += 1 else { return too_far(&r) }
-    // What was read from one place twice is one name.
-    let name = known.root(v)
-    if not any(for had in r.names.used() { had == name }) { room.push(&r.names, name) }
     return put(
       &r,
       Polynomials.Node(
         op = .read,
-        name = name,
+        // What was read from one place twice is one name.
+        name = known.root(v),
         lanes = lanes,
         over = one,
         under = under,

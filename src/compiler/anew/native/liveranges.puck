@@ -200,36 +200,6 @@ positional fn stretch(l: &Lives, room: &Supplies.Supply, v: u32, from: u32, to: 
   l.last[v] = wrap(made + 1) else { return }
 }
 
-/// Has the value [parent] be needed wherever [child] is, too: its stretches and those of [child] become its own. The
-/// stretches of [child] stay.
-export positional fn cover(l: &Lives, room: &Supplies.Supply, parent: u32, child: u32) {
-  var p = l.first[parent] else { return }
-  var q = l.first[child] else { return }
-  if q == 0 { return }
-  var head: u32 = 0
-  var tail: u32 = 0
-  while p != 0 or q != 0 bound greatest(u32) {
-    let left = if p == 0 then Segment() else (l.segments.used()[p - 1] else Segment())
-    let right = if q == 0 then Segment() else (l.segments.used()[q - 1] else Segment())
-    let first = q == 0 or (p != 0 and left.from <= right.from)
-    let one = if first then left else right
-    if first { p = left.next } else { q = right.next }
-    if tail != 0 {
-      if let last = &l.segments.used()[tail - 1] {
-        if one.from <= last.to {
-          last.to = max(last.to, one.to)
-          continue
-        }
-      }
-    }
-    let made = wrap(room.put(&l.segments, Segment(from = one.from, to = one.to)) + 1)
-    if tail == 0 { head = made } else if let last = &l.segments.used()[tail - 1] { last.next = made }
-    tail = made
-  }
-  l.first[parent] = head else { return }
-  l.last[parent] = tail else { return }
-}
-
 // Finds the stretches of the value [v], whose operands begin at [start] in [refs].
 positional fn follow(
   l: &Lives,

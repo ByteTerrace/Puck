@@ -1900,8 +1900,8 @@ export positional fn bare_of(c: &Writing.Writer, node: u32) -> Bare {
   return nested_bare(&c, node) else .no
 }
 
-// Whether the end of a type stands in [node], as `greatest(u64)`, which has that type by itself.
-positional fn names_end(c: &Writing.Writer, node: u32) -> bool {
+/// Whether the end of a type stands in [node], as `greatest(u64)`, which has that type by itself.
+export positional fn names_end(c: &Writing.Writer, node: u32) -> bool {
   return any(for at in node..max(node, c.s.tree.node(node).next) where is_end(&c, at))
 }
 

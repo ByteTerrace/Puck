@@ -53,7 +53,8 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
     if is.form == .view and is.marks & .writes != .none and not lists_alone(&c, nodes) { return 0 }
     if type == 0 { continue }
     let found = if misses and is.form != .maybe then Typing.optional(&c.s, type) else type
-    if Calling.bare_of(&c, one) == .no { return found }
+    // The end of a type says it for itself alone: beside another one it is not cut to this.
+    if Calling.bare_of(&c, one) == .no and not Calling.names_end(&c, one) { return found }
     if said != 0 and said != found { return 0 }
     said = found
   }

@@ -38,7 +38,11 @@ export positional fn failed(
   loose: &Lists.List(Writing.Loose),
 ) {
   if not facts.is_whole {
-    s.stop(f.node, "The range check ended before the end of this function")
+    s.stop(
+      f.node,
+      if facts.is_short then "The range check had too little memory for this function"
+          else "The range check ended before the end of this function",
+    )
     return
   }
   // Two draws at one index, which no check of a number can say.

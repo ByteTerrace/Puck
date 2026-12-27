@@ -23,15 +23,8 @@ export struct Home { in_register: bool = false register: u8 = 0 slot: u32 = 0 }
 /// A register that a value keeps across a call that is rarely made: it waits in its slot while that runs.
 export struct Save { register: u8 = 0 bytes: u8 = 8 slot: u32 = 0 next: u32 = 0 }
 
-/// What [Splitting] asks of the second choice. By value: the one that a piece holds a copy of, and 1, or 0, and
-/// whether it stays in the frame since pieces of it go into registers. Neither is joined with another, and a piece
-/// that gets no register lies where its value does. [stores] are the instructions, in their order, that write a piece
-/// back to its value. All are empty at the first choice.
-export struct Pieces { under: [u32] framed: [bool] stores: [u32] }
-
 /// The places of all values.
 export struct Homes {
-  one: &[u32]          /// By value the one that it is joined with, which stands for itself.
   of: &[Home]
   slots: u32           /// The bytes that the slots take.
   used: u64            /// The registers that are used.
@@ -53,7 +46,6 @@ struct Scan {
   partner: &[u32]      // and a value and 1 whose register would save a move, or 0.
   taken: &[u64]        // By register [words] words with a bit for each point at which it holds something.
   words: u64
-  pieces: Pieces
 }
 
 // The value that [v] has become a part of.
@@ -118,16 +110,11 @@ positional fn merged(lives: &LiveRanges.Lives, x: u32, y: u32) -> Chain {
   return Chain(head = head, tail = tail)
 }
 
-// Whether [v] is a piece or a value that has some.
-positional fn apart(s: &Scan, v: u32) -> bool {
-  return (s.pieces.under[v] else 0) != 0 or (s.pieces.framed[v] else false)
-}
-
 // Has [b] be a part of [a] if both can lie in one place: then their stretches are one chain.
 positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, second: u32) {
   let a = s.root(first)
   let b = s.root(second)
-  if a == b or s.apart(a) or s.apart(b) { return }
+  if a == b { return }
   let one = c.regs.used()[a] else { return }
   let other = c.regs.used()[b] else { return }
   if one.vector != other.vector or one.bytes != other.bytes { return }
@@ -236,7 +223,6 @@ positional fn take(s: &Scan, register: u8, from: u32, to: u32) {
 
 // Gives the value [v] a register if one is free for all its stretches.
 positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, row: Chips.Row, v: u32) {
-  if (s.pieces.framed[v] else false) { return }
   let own = c.regs.used()[v] else { return }
   let chain = lives.first[v] else { return }
   let order = if own.vector then row.vectors else row.generals
@@ -288,12 +274,10 @@ export positional fn choose(
   lives: &LiveRanges.Lives,
   chip: Chips.Chip,
   room: &Supplies.Supply,
-  pieces: Pieces,
   to: &Homes,
 ) {
   let count = c.regs.count
   let scan = stack(Scan)
-  scan.pieces = pieces
   scan.of = room.zeros(count)
   scan.wish = room.zeros(count)
   scan.partner = room.zeros(count)
@@ -351,10 +335,6 @@ export positional fn choose(
   }
   if splits { scan.save(&c, &lives, &room, &to, row) }
   scan.lay(&c, &lives, &room, &to)
-  let one: &[u32] = room.zeros(count)
-  if room.short { return }
-  for v in 0..count { one[v] = scan.root(v) else { break } }
-  to.one = one
 }
 
 // Notes around each cold call the registers that hold a value which lives across it and that the call changes.
@@ -435,7 +415,7 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
   if room.short { return }
   for j in 0..count {
     let v: u32 = sat(sat(count - 1) - j)
-    if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register or (s.pieces.under[v] else 0) != 0 { continue }
+    if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register { continue }
     let head = lives.first[v] else { continue }
     if head == 0 { continue }
     let begins = lives.segments.used()[head - 1] else { continue }
@@ -485,12 +465,6 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
     let whole = s.root(v)
     if whole == v { continue }
     let home = to.of[whole] else { continue }
-    to.of[v] = home else { continue }
-  }
-  for v in 0..count {
-    let under = s.pieces.under[v] else { break }
-    if under == 0 or (to.of[v] else Home()).in_register { continue }
-    let home = to.of[under - 1] else { continue }
     to.of[v] = home else { continue }
   }
 }

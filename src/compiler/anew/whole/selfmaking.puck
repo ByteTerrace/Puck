@@ -1,7 +1,7 @@
 /// The compiler as a program that can make itself, and the root that pulls in every part, so that whoever links it has
 /// checked them all.
 ///
-///     selfmaking link|x64|wide|web|shaders <out> [--polish] [--halves] [--linux|--windows] <sources>.. [-- @<list>]
+///     selfmaking link|x64|wide|arm|web|shaders <out> [--polish] [--halves] [--linux|--windows] <sources>.. [-- @<list>]
 ///
 /// `link` makes the program that begins at the `entry` of the sources, as for the compiler itself, and writes beside it
 /// `<out>.map`, a line for each function with where it lies in the code. The other words make a program that runs the
@@ -97,6 +97,7 @@ fn command(start: ptr) -> u32 {
   let crew = Commands.deep_crew(&m)
   var order = if word == "link" then Making.Order(target = .x64, crew = crew)
       else if word == "wide" then Making.Order(target = .x64_wide, examples = true, crew = crew)
+      else if word == "arm" then Making.Order(target = .arm64, examples = true, crew = crew)
       else if word == "web" then Making.Order(target = .web, examples = true, crew = crew)
       else if word == "shaders" then Making.Order(target = .x64, examples = true, shaders = true, crew = crew)
       else Making.Order(target = .x64, examples = true, crew = crew)

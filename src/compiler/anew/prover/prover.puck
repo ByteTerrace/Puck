@@ -89,6 +89,7 @@ export positional fn walk(
   k.terms = Lists.List(memory = [])
   k.ranges = Lists.List(memory = [])
   k.held = Lists.List(memory = [])
+  k.held_next = 0
   k.gaps = Lists.List(memory = [])
   k.met = Lists.List(memory = [])
   k.question = 0
@@ -215,7 +216,9 @@ positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
   to.fails = k.fails.used()
   to.counted = k.counted_turns
   to.is_void = k.is_void
-  to.is_whole = k.is_whole
+  // A list that did not grow lacks what was to come into it, and that can be the one check that fails.
+  to.is_short = k.room.short or k.r.room.short or k.c.room.short
+  to.is_whole = k.is_whole and not to.is_short
 }
 
 // Whether what the function asks of a call contradicts itself: one of its facts is the opposite of what the others say.

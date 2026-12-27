@@ -189,6 +189,7 @@ export struct Knowledge {
   terms: Lists.List(Relations.Term)
   ranges: Lists.List(Narrowed)
   held: Lists.List(Contents.Held)
+  held_next: u64            // Where the search for a row of a way begins (`Meetings.lies`).
   gaps: Lists.List(Gap)
   met: Lists.List(u32)      // Of each atom the number of the last question that met it.
   question: u32

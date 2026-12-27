@@ -343,14 +343,15 @@ positional fn enters(e: &Equation, one: Turns) {
     if had.by >= own.by { place = k + 1 }
   }
   // There is room for the loops of two draws, and nobody puts more into it.
-  if e.count == most_unknowns { return }
-  var at: u32 = e.count
-  while at > place bound most_unknowns {
-    e.parts[at] = e.parts[at - 1]
-    at -= 1
+  let count = e.count
+  if count >= most_unknowns { return }
+  for k in 0..count {
+    let at = count - 1 - k
+    if at < place { break }
+    e.parts[at + 1] = e.parts[at]
   }
-  e.parts[place] = own
-  e.count += 1
+  e.parts[min(place, count)] = own
+  e.count = count + 1
 }
 
 // Whether the parts of [e] from [from] on can come to [target], and with [differs] so that one of them is not 0.

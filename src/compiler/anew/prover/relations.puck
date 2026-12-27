@@ -165,6 +165,7 @@ export struct Relations {
   unlike: Lists.List(Fact)  // Sums that are not 0. What is at most 0 beside that is at most -1.
   log: Lists.List(Undo)
   stops: Lists.List(Stop)
+  stop_of: &[u32]           // Of each value one more than its place there, or 0. Empty until there is one.
   is_idle: bool             /// Whether nothing gets here, by what is known.
   left: u32                 /// How many more sums the proof may ask that runs.
   // Whether the proof left some sum alone only since it took as many facts as it may one after the other. One that did
@@ -1147,10 +1148,17 @@ positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> i
 /// Notes that the value [value] is what its step makes of a number where that is held to [ends], which are the same
 /// wherever the walk comes by.
 export positional fn held_to(r: &Relations, value: u32, ends: Bounds.Range) {
-  for k in 0..r.stops.count {
-    if (r.stops.get(k) else Stop()).value == value { return }
-  }
-  r.room.push(&r.stops, Stop(value = value, ends = ends))
+  if length(r.stop_of) == 0 { r.stop_of = r.room.zeros(length(r.body.values)) }
+  let to = &r.stop_of[value..][0..1] else { return }
+  if to[0] == 0 { to[0] = sat(r.room.put(&r.stops, Stop(value = value, ends = ends)) + 1) }
+}
+
+// To which ends the atom [atom] is held, or `none` if it is no such number.
+positional fn ends_of(r: &Relations, atom: u32) -> Bounds.Range? {
+  let place = r.stop_of[atom] else 0
+  if place == 0 { return none }
+  let one = r.stops.get(place - 1) else { return none }
+  return one.ends
 }
 
 // How many numbers that are held to ends are asked whether they still can be at one, the last ones.
@@ -1193,7 +1201,7 @@ positional fn stops(
   steps: u32,
   goal: Edges.End,
 ) -> Edges.End depth most_open bound greatest(u32) {
-  let ends = first(for it in r.stops.used() where it.value == own.atom { it.ends }) else { return Edges.most }
+  let ends = ends_of(&r, own.atom) else { return Edges.most }
   let inner = stack(Sum)
   clear(&inner)
   add(&r, &inner, r.body.read(step, 0), 0, 1)
@@ -1549,7 +1557,7 @@ positional fn short_stops(
   has_goal: bool,
 ) -> Shorts.Top? depth most_open bound greatest(u32) {
   let open = Shorts.Top(is_open = true)
-  let ends = first(for it in r.stops.used() where it.value == own.atom { it.ends }) else { return open }
+  let ends = ends_of(&r, own.atom) else { return open }
   let inner = stack(Sum)
   clear(&inner)
   add(&r, &inner, r.body.read(step, 0), 0, 1)
