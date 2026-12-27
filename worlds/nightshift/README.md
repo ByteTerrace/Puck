@@ -111,7 +111,7 @@ metres. A corner touching either closed square blocks the ray. Compare
 with fixed-point segment clips against wall boxes and carry the age from
 rays through both blur passes to the paving. This check is visual only.
 
-Glass runs last and no game instance reads it. To test, start two paused,
+NightGlass runs last and no game instance reads it. To test, start two paused,
 padless seed-7 runs. Send these lines to both, omitting the second line
 in one. Compare the last three answers. The saved view itself differs.
 

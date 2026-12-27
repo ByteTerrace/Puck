@@ -210,7 +210,7 @@ world nightshift {
     keeper = Keeper,
     moths = Moths,
   )
-  Glass(
+  NightGlass(
     tour = Tour,
     watch = Watch,
     house = Greenhouse,
@@ -222,9 +222,9 @@ world nightshift {
     beetles = Beetle,
     light = Light,
   )
-  export view = Glass.view
+  export view = NightGlass.view
   export tour = Tour.tour
-  export load = Glass.load
+  export load = NightGlass.load
   export flock = Shift.flock
   export reset = Shift.reset
   export fault = Watch.fault
