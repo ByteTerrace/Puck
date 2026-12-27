@@ -1,0 +1,274 @@
+/// Trials of `src/system` on the system that this runs on:
+///
+///     puckc link tests/systemtrials/promises.puck tests/systemtrials/systemtrials.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/systemtrials.exe
+///     out/systemtrials.exe out/systemtrials
+///
+/// It empties the folder first, works in it and nowhere else, and ends with 0 if all held. For Linux it is
+/// `src/host/linux` and `--platform linux`. What holds hangs on the disk that the folder lies on, so run it on each
+/// that matters. It has other programs make links and close files and folders, with `powershell` and `icacls` or with
+/// `ln` and `chmod`, so it is of no use for a user who may read all.
+///
+/// `Os` starts those programs and holds a file. A loss of power is no trial: what is said of that rests on what the
+/// documentation says ([FileSystem]).
+raw module SystemTrials takes Arenas, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Promises, Services, Startup, Streams, SystemTrials, Threads
+import Console
+import Disk
+import Environment
+import FileSystem
+import Lists
+import Os
+import Paths
+import Program
+import Promises
+import Startup
+import SystemErrors
+import Texts
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+
+fn command(start: ptr) -> u32 {
+  let r = stack(Promises.Run)
+  let p = &r.program
+  if not p.open(start, &r.why) { return p.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &r.why) { return p.end(2) }
+  let first = word(&words, 0)
+  // What it is started with by itself, to see what then comes of its end.
+  if first == "--says" {
+    Console.write("a text\n")
+    return p.end(0)
+  }
+  if first == "--sends" { return p.end(if Console.send("bytes", &r.why) then 0 else 7) }
+  if first == "--words" {
+    let is_right = words.count == 4
+        and word(&words, 1) == ""
+        and word(&words, 2) == "a \"b\\"
+        and word(&words, 3) == "é"
+    return p.end(if is_right then 5 else 6)
+  }
+  if words.count != 1 {
+    Console.write_error("systemtrials <folder>\n")
+    return p.end(2)
+  }
+  if not Promises.begin(&r, first) {
+    Promises.hold(&r, "(the folder is empty)", false)
+    return p.end(1)
+  }
+  Promises.try_all(&r)
+  try_links(&r)
+  try_closed(&r)
+  try_held(&r)
+  try_rights(&r)
+  try_ends(&r)
+  Console.write_number(r.good)
+  Console.write(" held, ")
+  Console.write_number(r.bad)
+  Console.write(" did not.\n")
+  return p.end(if r.bad == 0 then 0 else 1)
+}
+
+positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
+  return (all.used()[at] else Environment.Argument()).text
+}
+
+const is_windows: bool = Os.system == "win"
+
+// Runs the program [name] of the search path with [words], each with a NUL behind it. What it says goes to the file [to]
+// of `Os`. Returns its exit code.
+positional fn run(r: &Promises.Run, name: [u8], words: [[u8]], to: u64) -> u32 {
+  let p = &r.program
+  let folders = p.environment.variable("PATH", &p.room, &r.why) else { return 1000 }
+  let path = FileSystem.find_program(name, folders, &p.room, &r.why) else { return 1000 }
+  return start(&r, path, words, to)
+}
+
+positional fn start(r: &Promises.Run, path: [u8], words: [[u8]], to: u64) -> u32 {
+  let all = stack(Lists.List(u8))
+  for one in words { r.program.room.push_all(&all, r.program.room.joined([one, "\0"])) }
+  return Os.run_program_into(path = address(r.program.room.joined([path, "\0"])), arguments = all.used(), to = to)
+      else 1001
+}
+
+// Does [run], and returns what it said.
+positional fn asked(r: &Promises.Run, name: [u8], words: [[u8]]) -> [u8] {
+  let path = Promises.at(&r, "said")
+  let _ = FileSystem.remove(path, &r.why)
+  let file = Os.open_append(path = address(r.program.room.joined([path, "\0"])))
+  let _ = run(&r, name, words, file)
+  Os.close(file = file)
+  return FileSystem.read(path, 1 << 20, &r.program.room, &r.why) else ""
+}
+
+// A path as the programs of Windows want it.
+positional fn native(r: &Promises.Run, name: [u8]) -> [u8] {
+  let path: &[u8] = r.program.room.copy(Promises.at(&r, name))
+  if is_windows { for i in 0..length(path) { if path[i] == '/' { path[i] = '\\' } } }
+  return path
+}
+
+// Has the folder [to] or the file have another name: a junction on Windows, which every user can make, and else a link.
+positional fn link(r: &Promises.Run, from: [u8], to: [u8]) -> bool {
+  let said = Os.open_append(path = address(r.program.room.joined([Promises.at(&r, "said"), "\0"])))
+  let own = r.program.environment.working_folder(&r.program.room, &r.why) else ""
+  let there = Promises.at(&r, to)
+  let whole = if Paths.is_whole(there) then there else r.program.room.joined([own, "/", there])
+  let words = r.program.room.joined([
+    "New-Item -ItemType Junction -Path '",
+    Promises.at(&r, from),
+    "' -Target '",
+    whole,
+    "'"
+  ])
+  let code = if is_windows then run(&r, "powershell", ["-NoProfile", "-Command", words], said)
+      else run(&r, "ln", ["-s", whole, Promises.at(&r, from)], said)
+  Os.close(file = said)
+  return code == 0
+}
+
+positional fn try_links(r: &Promises.Run) {
+  let room = &r.program.room
+  let _ = Promises.write(&r, "links/own/f", "own", .visible)
+  let _ = Promises.write(&r, "outside/precious.txt", "precious", .visible)
+  Promises.hold(&r, "(a link to a folder)", link(&r, "links/away", "outside"))
+  Promises.hold(&r, "(and one in a circle)", link(&r, "links/own/up", "links"))
+  let away = Promises.at(&r, "links/away")
+  Promises.hold(&r, "a link is one", FileSystem.kind_of(away, &r.why) == .link)
+  let all = stack(Lists.List(FileSystem.Entry))
+  let is_whole = FileSystem.list_all(Promises.at(&r, "links"), &room, &all, &r.why)
+  let links = count(for one in all.used() where one.kind == .link)
+  Promises.hold(&r, "a walk tells links and goes into none", is_whole and all.count == 4 and links == 2)
+  let is_through = Promises.has(&r, "links/away/precious.txt", "precious")
+      and Promises.write(&r, "links/away/new", "n", .stored)
+  Promises.hold(&r, "a link on the way is a folder", is_through and Promises.has(&r, "outside/new", "n"))
+  let is_over = Promises.write(&r, "links/away", "", .visible)
+  Promises.hold(&r, "no write goes over a link", not is_over and Promises.was(&r, .is_link))
+  let is_moved = FileSystem.move(Promises.at(&r, "outside/new"), away, .visible, .anything, &r.why)
+  Promises.hold(&r, "nor does a move", not is_moved and Promises.was(&r, .is_link))
+  let is_folder = FileSystem.remove_folder(away, &r.why)
+  Promises.hold(&r, "it is no folder to remove", not is_folder and Promises.was(&r, .is_link))
+  let is_gone = FileSystem.remove(away, &r.why) and FileSystem.kind_of(away, &r.why) == .absent
+  Promises.hold(&r, "removing takes the link", is_gone and FileSystem.remove(Promises.at(&r, "links/own/up"), &r.why))
+  Promises.hold(&r, "and not what it leads to", Promises.has(&r, "outside/precious.txt", "precious"))
+  if is_windows { return }
+  let _ = Promises.write(&r, "real", "real", .visible)
+  Promises.hold(&r, "(a link to a file, and one to nothing)", link(&r, "l", "real") and link(&r, "nowhere", "none"))
+  let is_file = Promises.write(&r, "l", "x", .visible)
+  Promises.hold(
+    &r,
+    "no write goes through one",
+    not is_file and Promises.was(&r, .is_link) and Promises.has(&r, "real", "real"),
+  )
+  let is_lost = Promises.write(&r, "nowhere", "x", .visible)
+  Promises.hold(&r, "also where it leads nowhere", not is_lost and Promises.was(&r, .is_link))
+}
+
+// Closes [name] to this user, or opens it again.
+positional fn close(r: &Promises.Run, name: [u8], is_closed: bool) -> bool {
+  let to = Os.open_append(path = address(r.program.room.joined([Promises.at(&r, "said"), "\0"])))
+  let path = native(&r, name)
+  let user = r.program.environment.variable("USERNAME", &r.program.room, stack(SystemErrors.Failure)) else ""
+  let who = r.program.room.joined([user, if is_closed then ":(R,RD)" else ""])
+  let code = if not is_windows then run(&r, "chmod", [if is_closed then "000" else "755", path], to)
+      else if is_closed then run(&r, "icacls", [path, "/deny", who], to)
+      else run(&r, "icacls", [path, "/remove:d", who], to)
+  Os.close(file = to)
+  return code == 0
+}
+
+positional fn try_closed(r: &Promises.Run) {
+  let room = &r.program.room
+  let _ = Promises.write(&r, "closed/in/f", "f", .visible) and Promises.write(&r, "closed/file", "file", .visible)
+  Promises.hold(&r, "(a folder is closed)", close(&r, "closed/in", true))
+  let all = stack(Lists.List(FileSystem.Entry))
+  let is_empty = FileSystem.list(Promises.at(&r, "closed/in"), &room, &all, &r.why)
+  Promises.hold(&r, "a folder that cannot be read is not empty", not is_empty and Promises.was(&r, .no_permission))
+  let is_whole = FileSystem.list_all(Promises.at(&r, "closed"), &room, &all, &r.why)
+  let is_named = r.why.path == Promises.at(&r, "closed/in")
+  Promises.hold(&r, "a walk stops there and names it", not is_whole and is_named and Promises.was(&r, .no_permission))
+  Promises.hold(&r, "(and is open again)", close(&r, "closed/in", false) and Promises.has(&r, "closed/in/f", "f"))
+  Promises.hold(&r, "(a file is closed)", close(&r, "closed/file", true))
+  let is_read = FileSystem.read(Promises.at(&r, "closed/file"), 10, &room, &r.why) != none
+  Promises.hold(&r, "a file that cannot be read is not absent", not is_read and Promises.was(&r, .no_permission))
+  let how = FileSystem.How(over = .nothing)
+  let is_over = FileSystem.write(Promises.at(&r, "closed/file"), "x", .stored, how, &r.why)
+  Promises.hold(&r, "and a write over nothing keeps it", not is_over and Promises.was(&r, .there_already))
+  Promises.hold(&r, "(and is open again)", close(&r, "closed/file", false) and Promises.has(&r, "closed/file", "file"))
+}
+
+positional fn try_held(r: &Promises.Run) {
+  let _ = Promises.write(&r, "held", "before", .visible)
+  let path = r.program.room.joined([Promises.at(&r, "held"), "\0"])
+  let reader = Os.open_read(path = address(path))
+  let from = Startup.now()
+  let is_new = Promises.write(&r, "held", "behind", .stored)
+  let took = sat(Startup.now() - from)
+  Promises.hold(
+    &r,
+    "a reader stops no write, and nobody waits for him",
+    is_new and took < 400000000 and Promises.has(&r, "held", "behind"),
+  )
+  let to = stack([u8; 16])
+  let count = Os.read(file = reader, to = to) else 0
+  Promises.hold(&r, "and he keeps what he has", count == 6 and to[0..6] == "before")
+  Os.close(file = reader)
+  if not is_windows { return }
+  // Alone: it shares nothing.
+  let alone = Os.lock_file(path = address(path))
+  let is_over = Promises.write(&r, "held", "x", .stored)
+  let left = r.why.left
+  Promises.hold(&r, "one that lets nobody else in does", not is_over and left == .as_it_was and Promises.was(&r, .held))
+  let is_read = FileSystem.read(Promises.at(&r, "held"), 10, &r.program.room, &r.why) != none
+  Promises.hold(&r, "and is held for a reader too", not is_read and Promises.was(&r, .held))
+  Promises.hold(&r, "it is there all the same", FileSystem.kind_of(Promises.at(&r, "held"), &r.why) == .file)
+  Os.close(file = alone)
+  Promises.hold(&r, "and is as it was", Promises.has(&r, "held", "behind"))
+}
+
+// The rights of the file [name] as a program of the system says them.
+positional fn rights(r: &Promises.Run, name: [u8]) -> [u8] {
+  return if is_windows then asked(&r, "icacls", [native(&r, name)])
+      else asked(&r, "stat", ["-c", "%a", Promises.at(&r, name)])
+}
+
+positional fn try_rights(r: &Promises.Run) {
+  let path = Promises.at(&r, "key")
+  let how = FileSystem.How(over = .nothing, rights = .private)
+  let is_made = FileSystem.write(path, "k", .stored, how, &r.why)
+  let first = rights(&r, "key")
+  // `(I)` stands behind a right that comes from the folder.
+  let is_private = if is_windows then first != "" and Texts.find(text = first, part = "(I)") == none
+      else first == "600\n"
+  Promises.hold(&r, "a private file is for its owner alone", is_made and is_private)
+  let is_again = Promises.write(&r, "key", "l", .stored)
+  Promises.hold(&r, "and stays so when it is written again", is_again and rights(&r, "key") == first)
+  if is_windows { return }
+  let program = FileSystem.How(rights = .program)
+  let is_program = FileSystem.write(Promises.at(&r, "run"), "#!/bin/sh\nexit 3\n", .stored, program, &r.why)
+  Promises.hold(&r, "a program can be run", is_program and start(&r, Promises.at(&r, "run"), [], 0) == 3)
+}
+
+// What comes of the end of this program itself, with an output that takes nothing: a file that is open for reading.
+positional fn try_ends(r: &Promises.Run) {
+  let p = &r.program
+  let own = p.environment.own_path(&p.room, &r.why) else ""
+  let _ = Promises.write(&r, "output", "", .visible)
+  let path = p.room.joined([Promises.at(&r, "output"), "\0"])
+  let good = Os.open_append(path = address(path))
+  Promises.hold(&r, "a program that says something ends with 0", start(&r, own, ["--says"], good) == 0)
+  Promises.hold(&r, "and its text is there", Promises.has(&r, "output", "a text\n"))
+  Promises.hold(&r, "one that sends bytes too", start(&r, own, ["--sends"], good) == 0)
+  Os.close(file = good)
+  let bad = Os.open_read(path = address(path))
+  Promises.hold(&r, "with an output that takes nothing it ends with 1", start(&r, own, ["--says"], bad) == 1)
+  Promises.hold(&r, "and one that sends bytes says so at once", start(&r, own, ["--sends"], bad) == 7)
+  Os.close(file = bad)
+  Promises.hold(&r, "each word arrives as it was", start(&r, own, ["--words", "", "a \"b\\", "é"], 0) == 5)
+  if is_windows { return }
+  let full = Os.open_append(path = "/dev/full\0")
+  Promises.hold(&r, "a full disk is no good end", start(&r, own, ["--says"], full) == 1)
+  Os.close(file = full)
+  let is_over = FileSystem.write("/dev/null", "x", .visible, FileSystem.How(), &r.why)
+  Promises.hold(&r, "a device is no file to write over", not is_over and Promises.was(&r, .not_supported))
+  let is_read = FileSystem.read("/proc/self/status", 1 << 20, &p.room, &r.why) else ""
+  Promises.hold(&r, "a file without a size is read to its end", length(is_read) > 100)
+}

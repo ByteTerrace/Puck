@@ -108,9 +108,10 @@ for is denied, the agent hears that, and the turn goes on.
 ## Try it
 
 [AgentTrials](../../tests/agenttrials/agenttrials.puck) is a program that plays all three CLIs from scripts, and tries
-`puck-agents` with that from the outside, without an account or cost. Link it as above, with `tests/agenttrials` for
-`tools/agents` and without `src/puckc/letters.puck`, and give it a new folder and the program:
+`puck-agents` with that from the outside, without an account or cost. Link it for the same system, and give it a new
+folder and the program:
 
+    bootstrap/seed/puckc link tests/agenttrials src/net/native/processes.puck src/host/faults.puck src/host/gates.puck src/host/linux src/host/children/linux --platform linux --out out/agents/agent-trials
     out/agents/agent-trials out/agents/trials out/agents/puck-agents
 
 It takes about two minutes, since only then a run counts as lost. What the CLIs themselves do only a real run can show.
