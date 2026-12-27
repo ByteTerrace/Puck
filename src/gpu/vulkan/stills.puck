@@ -118,20 +118,18 @@ export fn draw(
     imageExtent = Vk.Extent3D(b.width, b.height, 1),
   )
   d.vk.cmdCopyImageToBuffer(b.commands, view.image, .transfer_src_optimal, b.buffer.handle, whole)
-  // Without the fields that it reads no kernel ran, and then its place has what an earlier frame left.
-  b.told = 0
-  if time != 0 or w.programs[which & 1].fields == 0 {
-    b.told = Drawing.tell_results(
-      d = &d,
-      w = &w,
-      commands = b.commands,
-      which = which,
-      frame = frame,
-      to = b.buffer.handle,
-      at = u64(b.width) * b.height * 4 else 0,
-      bytes = b.bytes,
-    )
-  }
+  b.told = Drawing.tell_results(
+    d = &d,
+    w = &w,
+    commands = b.commands,
+    which = which,
+    frame = frame,
+    to = b.buffer.handle,
+    at = u64(b.width) * b.height * 4 else 0,
+    bytes = b.bytes,
+    // Without the fields that it reads no kernel ran, and then its place has what an earlier frame left.
+    has_run = time != 0 or w.programs[which & 1].fields == 0,
+  )
   let written = stack(Vk.MemoryBarrier2(
     srcStageMask = .all_transfer,
     srcAccessMask = .transfer_write,

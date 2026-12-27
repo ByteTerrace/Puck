@@ -580,7 +580,7 @@ struct Runs {
 struct Logged { number: u64 tick: u64 text: [u8] }
 // A picture, and what its small compute passes gave, by their names.
 struct Taken { width: u32 height: u32 file: [u8] results: [Result] }
-struct Result { pass: [u8] words: u32 values: [u32] }
+struct Result { pass: [u8] elements: u32 words: u32 values: [u32] why: [u8] }
 
 // Writes the value of an outcome as JSON behind [to]. Returns nothing, or why there is none.
 positional fn put_value(m: &Shell.Shell, p: &Place, note: Note, of: Consoles.Outcome, to: &Lists.List(u8)) -> [u8] {
@@ -647,7 +647,16 @@ positional fn put_value(m: &Shell.Shell, p: &Place, note: Note, of: Consoles.Out
         let names = Descriptions.passes(&m, m.room.joined([p.root, sources_name]), note.world)
         for given in kept.results {
           let pass = names[given.pass] else Shell.Path(text = m.room.decimal(given.pass))
-          m.room.push(&results, Result(pass = pass.text, words = given.words, values = given.values))
+          m.room.push(
+            &results,
+            Result(
+              pass = pass.text,
+              elements = given.elements,
+              words = given.words,
+              values = given.values,
+              why = given.why,
+            ),
+          )
         }
       }
       let one = Taken(width = still.width, height = still.height, file = kept.file, results = results.used())

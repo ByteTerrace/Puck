@@ -1,0 +1,24 @@
+# Takes the helm, steers for the shore, digs and heaps up while it rains, looks at each view, and leaves the boat to
+# itself. The land has to come out the same with the views as without.
+world wilds
+seed 7
+
+1    gamepad 1
+30   stick 1 left -1 0.2
+150  press 1 south
+170  release 1 south
+180  press 1 west
+184  release 1 west
+200  press 1 east
+260  stick 1 left -0.3 -1
+330  release 1 east
+340  press 1 north
+352  release 1 north
+360  press 1 west
+364  release 1 west
+400  stick 1 left 0 0
+420  press 1 west
+424  release 1 west
+600  holds wilds 4ded47cc9e8a8a7099cbf97ee24c60a8
+1500 holds wilds 56190ebe9a26eac9e48d19e867f3da7a
+1500 end
