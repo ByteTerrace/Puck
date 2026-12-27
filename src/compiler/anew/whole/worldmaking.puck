@@ -198,7 +198,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
   if not Blueprints.pass(&p, &plan) { return refuse(&w, "puckc", "the running plan cannot be read") }
   w.blocks = length(plan.blocks)
   let layouts: &[[u8]] = w.room.zeros(length(order.layouts))
-  for k in 0..length(layouts) { layouts[k] = digest(&w, order.layouts[k] else "") else { break } }
+  for k in 0..length(layouts) { layouts[k] = digest(&w, order.layouts[k] else "") }
   let t = &Sourcing.table(&w.program)[0] else { return refuse(&w, "puckc", no_memory) }
   let home = w.homes.get(own) else { return false }
   let tree = &home.tree
@@ -615,7 +615,7 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
       not (s.m.inputs.get(n) else Modules.Input()).is_number
     }))
     let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = sat(u32(bytes)))
-    all[k] = own else { break }
+    all[k] = own
     sheet.shown_bytes = sat(one.offset + u32(bytes))
   }
   sheet.shown = all

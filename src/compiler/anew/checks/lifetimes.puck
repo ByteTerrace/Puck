@@ -20,8 +20,9 @@
 /// it was.
 ///
 /// It does not follow, and lets pass: a loop over a row after each element was written again; what a function of
-/// another module puts into a struct; a call through a table of functions, beyond that it keeps all; a mark that a block or a callee makes
-/// for itself; views in memory more than two deep; more than 63 places, 8 things given back or 4 blocks moved.
+/// another module puts into a struct; a call through a table of functions, beyond that it keeps all; a mark that a block
+/// or a callee makes for itself; views in memory more than two deep; more than 63 places, 8 things given back or read,
+/// or 4 blocks moved.
 ///
 ///     let lives = stack(Lifetimes.Lifetimes)
 ///     if not lives.walk(&types, &m, others, of, &body, &facts, &arena.source) { return }
@@ -68,6 +69,10 @@ export struct Fault {
   value: u32 = 0      /// The value that is used.
 }
 
+// A view that was stored through a reference, where a later step puts back what was there: what the places [to] hold
+// beside the rest. [at] is one more than the step of the store, or 0 for none.
+struct Held { at: u32 = 0 to: u64 = 0 what: u64 = 0 }
+
 // What holds at a point of the code. Without [is_reached] no way comes there. [written] are the places into which the
 // function put a view on every way there, so that nothing of before is left in them. [moved] are the places of blocks
 // that are no longer where a view shows them, and [renewed] the members that got another one on some way.
@@ -83,10 +88,6 @@ export struct State {
   ended: u32 = 0
   is_reached: bool = false
 }
-
-// A view that was stored through a reference, where a later step puts back what was there: what the places [to] hold
-// beside the rest. [at] is one more than the step of the store, or 0 for none.
-struct Held { at: u32 = 0 to: u64 = 0 what: u64 = 0 }
 
 // What the sources at some places do with a block that moves, and the entry by which a caller would know it, or 0.
 struct Decided { says: Givers.Says = .nothing asks: u32 = 0 }
@@ -124,32 +125,45 @@ export struct Lifetimes {
   reads: u64x4 = u64x4(0) /// What it reads of what it was handed.
 }
 
-// What a parameter showed, as one side of two that may be the same.
+// What both of two hold, where they are of one store, or the one that there is.
 positional fn either(a: Held, b: Held) -> Held {
   if a.at == 0 { return b }
   if a.at != b.at { return a }
   return Held(at = a.at, to = a.to | b.to, what = a.what | b.what)
 }
 
+// Takes [held] into one of the two that [s] has room for. Returns whether there was room.
+positional fn taken_in(s: &State, held: Held) -> bool {
+  if held.at == 0 { return true }
+  if s.first.at == held.at or (s.first.at == 0 and s.second.at != held.at) {
+    s.first = either(s.first, held)
+  } else if s.second.at == held.at or s.second.at == 0 {
+    s.second = either(s.second, held)
+  } else {
+    return false
+  }
+  return true
+}
+
 positional fn joined(a: State, b: State) -> State {
   if not a.is_reached { return b }
   if not b.is_reached { return a }
-  var first = either(a.first, if b.first.at == a.second.at then Held() else b.first)
-  var second = either(a.second, if b.second.at == a.first.at then Held() else b.second)
-  if a.first.at != 0 and a.first.at == b.second.at { first = either(first, b.second) }
-  if a.second.at != 0 and a.second.at == b.first.at { second = either(second, b.first) }
-  return State(
-    rewritten = a.rewritten | b.rewritten,
-    first = first,
-    second = second,
+  var made = State(
     dead = a.dead | b.dead,
     gone = a.gone | b.gone,
     written = a.written & b.written,
     moved = a.moved | b.moved,
     renewed = a.renewed | b.renewed,
+    rewritten = a.rewritten | b.rewritten,
+    first = a.first,
+    second = a.second,
     ended = max(a.ended, b.ended),
     is_reached = true,
   )
+  // With no room left the store is forgotten, which lets pass.
+  let _ = taken_in(&made, b.first)
+  let _ = taken_in(&made, b.second)
+  return made
 }
 
 // Whether a turn ends as it began.
@@ -440,11 +454,7 @@ positional fn use_of(l: &Lifetimes, at: u32, v: u32, how: Why) {
 
 // Puts a view that leads to [what] into the places [to]. A write to one member of one struct takes all that was there.
 positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
-  var is_one = to & (to - min(1, to)) == 0
-  if is_one and not is_member {
-    // One element by its number or its index is one view too.
-    is_one = to != 0 and to != Abodes.outer and abode(&l, u32(tzcnt(to))).elem != 0
-  }
+  let is_one = is_member and to & (to - min(1, to)) == 0
   for k in 0..l.count {
     if to & Abodes.bit(k) == 0 { continue }
     let had = l.holds[k] else { continue }
@@ -584,6 +594,8 @@ positional fn under(l: &Lifetimes, to: u64, members: u64) -> u64 {
   for n in 0..l.count {
     if to & Abodes.bit(n) == 0 { continue }
     let at = abode(&l, n)
+    // The root of room is a step and no parameter.
+    if at.kind == .room { continue }
     let depth: u32 = if at.path == 0 then 0u32 else if at.path < 0x100 then 8u32
         else if at.path < 0x10000 then 16u32 else 24u32
     let is_own = at.kind == .local or at.is_own
@@ -604,13 +616,24 @@ positional fn write_to(l: &Lifetimes, at: u32, step: Core.Step, what: u64) {
   let to = l.body.read(step, 0)
   let into = leads(&l, to)
   if what != 0 and escapes(&l, what, into) { fault(&l, Fault(why = .stored, at = at)) }
-  if not held_back(&l, at, step, into, what) { put_in(&l, into, what, l.body.maker(to).op == .member) }
+  let is_held = held_back(&l, at, step, into, what)
+  if not is_held { put_in(&l, into, what, is_alone(&l, to, into)) }
   for k in 0..l.count {
     if into & Abodes.bit(k) == 0 { continue }
     let one = abode(&l, k)
     if one.kind == .place { l.wrote = l.wrote | Abodes.bit(one.root) }
-    note_write(&l, one, 1)
+    // What is taken back again is not what a caller would find there.
+    if not is_held { note_write(&l, one, 1) }
   }
+}
+
+// Whether what is written at [to], which leads to [into], is all that lies there: a member, or an element that is told
+// apart from the others.
+positional fn is_alone(l: &Lifetimes, to: u32, into: u64) -> bool {
+  let step = l.body.maker(to)
+  if step.op == .member { return true }
+  if step.op != .element or not is_first_array(&l, l.body.read(step, 0)) { return false }
+  return any(for k in 0..l.count { into == Abodes.bit(k) and abode(&l, k).elem != 0 })
 }
 
 // ---- What is put back
@@ -660,15 +683,7 @@ positional fn held_back(l: &Lifetimes, at: u32, step: Core.Step, into: u64, what
     }
   }
   if not is_taken_back { return false }
-  let made = Held(at = sat(at + 1), to = into, what = what)
-  if l.now.first.at == 0 or l.now.first.at == made.at {
-    l.now.first = either(made, l.now.first)
-  } else if l.now.second.at == 0 or l.now.second.at == made.at {
-    l.now.second = either(made, l.now.second)
-  } else {
-    return false
-  }
-  return true
+  return taken_in(&l.now, Held(at = sat(at + 1), to = into, what = what))
 }
 
 // Whether the store of [value] to the member [nth] of [base] takes back what [held] says.
@@ -1079,7 +1094,7 @@ positional fn refilled(l: &Lifetimes, at: u32, of: u64) {
     for n in 0..l.count {
       let to = abode(&l, n)
       // What one element was filled with is not there for another one that may only be the same.
-      let is_it = one.elem < Abodes.by_value and to.elem < Abodes.by_value or one.elem == to.elem or to.elem == 0
+      let is_it = (one.elem < Abodes.by_value and to.elem < Abodes.by_value) or one.elem == to.elem or to.elem == 0
       if of & Abodes.bit(n) != 0 and is_of(one, to) and is_it and Abodes.begins(to.path, one.path) { is_under = true }
     }
     if not is_under { continue }

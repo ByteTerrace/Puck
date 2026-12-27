@@ -6,7 +6,6 @@ import Successors
 import Kinds
 import Layouts
 import Lists
-import Pir
 import Readers
 import Subjects
 import Types
@@ -135,7 +134,7 @@ positional fn record(s: &Subjects.Subject, l: Layouts.Layout, one: Layouts.Type,
       let word = s.limit(Edges.of(count))
       bits = s.typed(Types.Type(form = .measure, count = count, low = word, high = word))
     }
-    parts[k] = Types.Part(name = key, type = type, was = names(&s, own.was), bits = bits) else { break }
+    parts[k] = Types.Part(name = key, type = type, was = names(&s, own.was), bits = bits)
   }
   let types = &s.desk.types[0] else { return 0 }
   return s.typed(Types.Type(form = .record, name = s.run(Successors.name), parts = types.enter_parts(parts)))
