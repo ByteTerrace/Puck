@@ -39,8 +39,15 @@ export struct Night {
   ticks: u32 = 0
 }
 
+/// The first moment teaches the rule without a word: she stands right over the small one, and it lies curled up in her
+/// red. To the left that stays so. To the right the shadow of the first column comes over it within a second or two, and it
+/// gets up and walks.
 export fn begun(own: &Night) {
   own.body.placed(at = Canyon.start)
+  own.her = Canyon.start.x
+  own.light = own.her
+  own.brave = 0
+  own.is_curled = true
 }
 
 /// Whether the small one dares to walk where it is: in a shadow, and with her light around it.
@@ -176,6 +183,8 @@ example {
   red.light = 20.5
   let shade = stack(Night)
   shade.begun()
+  shade.her = 8
+  shade.light = 8
   let dark = stack(Night)
   dark.begun()
   dark.her = 100
@@ -188,6 +197,20 @@ example {
   red.is_curled and red.body.now.stands and red.body.now.at.x < 22
   not shade.is_curled and shade.body.now.at.x > 4
   dark.is_curled and dark.body.now.at.x < 4
+}
+
+// The first moment: nothing stirs until she goes, and then the shadow comes and the small one walks.
+example {
+  let own = stack(Night)
+  own.begun()
+  for t in 0..300 { own.advance(way = 0) }
+  own.is_curled and own.body.now.at == Canyon.start
+  var woke: u32 = 0
+  for t in 0u32..120 {
+    own.advance(way = if t < 45 then 1 else 0)
+    if not own.is_curled and woke == 0 { woke = t }
+  }
+  woke > 0 and woke < 90 and own.body.now.at.x > Canyon.start.x + 0.5
 }
 
 // Over the hollow a glance drops nobody, wherever the light goes from there.

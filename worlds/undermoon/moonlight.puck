@@ -376,13 +376,16 @@ pass figures: graphics(screen, blend = over) {
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
     let shell: float32x2 = (float32(latest(game.now.hero.husk.at.x)), float32(latest(game.now.hero.husk.at.y)))
     let p = corners[i] * 2.4
-    if n == 3 and not shown(game.is_hers) { return ((2, 2, 0, 1), p, 3) }
+    // Once it is home, it lies beside the first.
+    let is_laid = not shown(game.is_hers) and not shown(game.is_hers_next) and shown(game.now.found) > 0
+    if n == 3 and not shown(game.is_hers) and not is_laid { return ((2, 2, 0, 1), p, 3) }
     let carried: float32x2 = (
       if shown(game.now.hero.now.faces) < 0 then -0.42 else 0.42,
       if shown(game.hers.is_curled) then 0.55 else 1.05
     )
     let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2)
         else if n == 1 then shell + (0, 1)
+        else if n == 3 and is_laid then (float32(Canyon.egg) + 0.95, 0.42)
         else if n == 3 then hero + carried
         else hero + (0, 1)
     (
