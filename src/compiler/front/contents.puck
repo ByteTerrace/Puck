@@ -27,7 +27,8 @@ export enum Sort {
   state          /// The state of the module, or for a [Spot.nth] of 1 the one before.
   input          /// The input [Spot.nth].
   room           /// What the step [Spot.nth] made in the frame.
-  constant       /// A text or a table, which nobody writes.
+  constant       /// A text, or a table for a [Spot.plus] of 1, which nobody writes.
+  amount         /// No place, but the number that the type [Spot.nth] is.
   param          /// What the parameter [Spot.nth] leads to.
   address        /// What the address leads to that the atom [Spot.nth] is.
   unknown        /// Anything.
@@ -63,6 +64,7 @@ export struct Contents {
   lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
   held: Lists.List(Held)
   over: Lists.List(u32)     // The rows of [held] that ended, one after the other.
+  writes: u32               /// How often something was written, or may have been.
 }
 
 /// Begins with nothing known, for [count] values.
@@ -199,7 +201,7 @@ positional fn can_meet(c: &Contents, a: u32, b: u32) -> bool {
   let x = c.show(a)
   let y = c.show(b)
   if x.is == .unknown or y.is == .unknown { return true }
-  if x.is == .constant or y.is == .constant { return false }
+  if x.is == .constant or y.is == .constant or x.is == .amount or y.is == .amount { return false }
   // Room of the function is nobody else's before somebody is given its address.
   let is_own = x.is == .room or y.is == .room
   if x.is == .room and y.is == .room { return false }
@@ -263,6 +265,7 @@ export positional fn hold(c: &Contents, at: u32, atom: u32) {
 
 /// Forgets what lies wherever something at the spot [at] can.
 export positional fn written(c: &Contents, r: &Relations.Relations, at: u32) {
+  wrap(c.writes += 1)
   if c.is_raw { return }
   for k in 0..c.held.count {
     let one = c.held.get(k) else { break }
@@ -278,17 +281,19 @@ positional fn ends(c: &Contents, row: u32) {
 
 /// Forgets what lies anywhere but in room of the function that nobody was lent.
 export positional fn all_written(c: &Contents) {
+  wrap(c.writes += 1)
   for k in 0..c.held.count {
     let one = c.held.get(k) else { break }
     let root = c.root(one.spot)
     let is_own = c.show(root).is == .room and not (c.lent.get(root) else true)
-    if one.is_over or is_own or c.show(root).is == .constant { continue }
+    if one.is_over or is_own or c.show(root).is == .constant or c.show(root).is == .amount { continue }
     c.ends(k)
   }
 }
 
 /// Forgets what lies behind an address that nobody follows to its root: what a call can reach through views.
 export positional fn reached(c: &Contents) {
+  wrap(c.writes += 1)
   for k in 0..c.held.count {
     let one = c.held.get(k) else { break }
     if one.is_over { continue }
@@ -301,7 +306,11 @@ export positional fn reached(c: &Contents) {
 
 /// Forgets all of it.
 export positional fn forgotten(c: &Contents) {
-  for k in 0..c.held.count { if not (c.held.get(k) else Held()).is_over { c.ends(k) } }
+  wrap(c.writes += 1)
+  for k in 0..c.held.count {
+    let one = c.held.get(k) else { break }
+    if not one.is_over and c.show(one.spot).is != .amount { c.ends(k) }
+  }
 }
 
 /// Notes that somebody was given the address of the spot [at].

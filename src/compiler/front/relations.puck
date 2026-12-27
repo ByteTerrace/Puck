@@ -425,6 +425,11 @@ positional fn gather(
     vector {
       if lane == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, r.body.read(step, lane - 1), 0, times) }
     }
+    insert {
+      if lane == 0 { atomic(&r, &s, value, lane, times) } else if step.number == lane - 1 {
+        gather(&r, &s, second, 0, times)
+      } else { gather(&r, &s, first, lane, times) }
+    }
     total {
       let from = r.body.value(first)
       let maker = if from.is == .result then r.body.step(from.of) else Core.Step()

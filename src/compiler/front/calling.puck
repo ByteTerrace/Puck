@@ -1096,12 +1096,14 @@ export positional fn members_say(c: &Checking.Checking, node: u32, type: u32, t:
 
 // ---- What a call asks
 
-/// Puts what the `where` of [f], the function [of], asks of the arguments [taken] of the call [node].
+/// Puts what the `where` of [f], the function [of], asks of the arguments [taken] of the call [node], which gives the
+/// types that the run [given] lists for what is left open.
 export positional fn claims(
   c: &Checking.Checking,
   f: Modules.Function,
   of: u32,
   taken: [Checking.Taken],
+  given: u32,
   node: u32,
 ) {
   let d = &c.draft
@@ -1110,7 +1112,7 @@ export positional fn claims(
     if claim.of_result { continue }
     let operands = stack(Lists.List(u32))
     for term in claim.terms.each(c.m.terms.used()) { d.room.push(&operands, atom_of(&c, taken, term)) }
-    let at = d.check(.claim, operands.used(), 0, node, c.fails)
+    let at = d.check(.claim, operands.used(), given, node, c.fails)
     if let step = &d.steps.used()[at] {
       step.number = k
       step.other = of

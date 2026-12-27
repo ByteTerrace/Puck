@@ -288,12 +288,43 @@ export struct Shown {
   is_raw: bool = false
 }
 
-/// What the functions of a module say to those who call them.
-export struct Heads { functions: [Function] params: [Param] claims: [Claim] terms: [Term] }
+/// What a proof asks of a module: what its functions say to those who call them, and its constants. The numbers of those
+/// of another module lie among the [others].
+export struct Heads {
+  functions: [Function]
+  params: [Param]
+  claims: [Claim]
+  terms: [Term]
+  constants: [Constant]
+  numbers: [Edges.End]
+  others: &[Shown]
+}
 
 /// Those of the module [m].
-export positional fn heads(m: &Module) -> Heads {
-  return Heads(functions = m.functions.used(), params = m.params.used(), claims = m.claims.used(), terms = m.terms.used())
+export positional fn heads(m: &Module, others: &[Shown]) -> Heads {
+  return Heads(
+    functions = m.functions.used(),
+    params = m.params.used(),
+    claims = m.claims.used(),
+    terms = m.terms.used(),
+    constants = m.constants.used(),
+    numbers = m.numbers.used(),
+    others = others,
+  )
+}
+
+/// The numbers of the constant [own], one for each lane of each single value of its elements.
+export positional fn numbers_of(h: &Heads, own: Constant) -> [Edges.End] {
+  if own.home == 0 { return own.numbers.of(h.numbers) else [] }
+  let others = h.others
+  for k in 0..length(others) {
+    let one = &others[k]
+    if one.own != own.home and one.name != own.home { continue }
+    let m = &one.module[0] else { return [] }
+    let there = m.constants.get(own.there) else own
+    return there.numbers.of(m.numbers.used()) else []
+  }
+  return []
 }
 
 /// The meaning that the module [m] exports by the name [name].

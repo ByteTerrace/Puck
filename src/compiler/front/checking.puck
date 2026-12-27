@@ -163,6 +163,7 @@ export struct Checking {
   draws: bool               /// Whether random numbers can be drawn here.
   is_constant: bool         /// Whether a constant is worked out.
   in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
+  cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool
   test: Test

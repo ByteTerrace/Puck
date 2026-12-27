@@ -23,7 +23,7 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   let f = c.m.functions.get(at) else { return }
   let body = stack(Core.Body)
   c.draft.show(&body)
-  c.proof.walk(body, f, c.m.heads(), c.types, c.work, c.m.is_raw)
+  c.proof.walk(body, f, c.m.heads(c.others), c.types, c.work, c.m.is_raw)
   tell(&c, &c.proof)
 }
 
