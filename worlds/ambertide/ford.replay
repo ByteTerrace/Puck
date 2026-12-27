@@ -1,7 +1,7 @@
 # Sends all against the other keep while the tide still falls, so that they cross on the first dry ford, and then whoever
-# has come since. The flood is held back for these. It wins; the same orders ten seconds later do not.
+# has come since. The flood is held back for these. It wins against a gull, which leaves its keep alone. A heron breaks it.
 world ambertide
-seed 7
+seed a
 
 1    gamepad 1
 60   stick 1 left 1 0
@@ -14,9 +14,9 @@ seed 7
 1604 release 1 north
 1610 press 1 west
 1614 release 1 west
-1900 holds ambertide 5b50de191ff6e3c9f22a8f1ff00afdbd
+1900 holds ambertide f1f1bc817011bc783a4d66c699338893
 2000 trigger 1 left 1
 2150 trigger 1 left 0
-2150 holds ambertide e50e8195ba2cd76cf35a4a765e3d5f1c
-3600 holds ambertide 942d0c67ccc151ee1ccdfcfe08298e13
-3600 end
+2150 holds ambertide a4a36ba7e0f9d8f635bc27ca74c9df36
+4200 holds ambertide eae0448f390dec46826f56cdaec37234
+4200 end
