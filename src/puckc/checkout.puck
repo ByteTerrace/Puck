@@ -102,7 +102,7 @@ export positional fn list(
     return false
   }
   let worlds = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([root, "/worlds"]), true, &worlds)
+  if not m.list(m.room.joined([root, "/worlds"]), true, &worlds) { return false }
   let sorted = &worlds.used()
   m.sort_paths(&sorted)
   for k in 0..length(sorted) { if not add(&m, &l, sorted[k..k + 1], &to) { return false } }

@@ -27,14 +27,12 @@ import Lists
 import Secrets
 import Surroundings
 import Texts
-
-// Upper bound on the shared work queue. Services choose their own part limit up to this many.
-const upload_limit: u32 = 50000
+import Views
+import Xxh128
 
 /// A container, and how to reach it. The section of a service fills it. It lives as long as the base.
 export struct Box {
   name: [u8] = ""            /// The container.
-  part_limit: u32 in 1..=upload_limit = 10000    /// Maximum parts per upload, set by the service.
   does: u64 = 0              /// The address of a `fn(job, own, act: u32, call: ptr) -> u32`.
   own: u64 = 0               /// What the service needs for it.
 }
@@ -63,7 +61,7 @@ export struct How {
   if_match: [u8] = ""
   if_none_match: [u8] = ""
   version: [u8] = ""         /// Which version is meant, else the one that counts.
-  /// The bytes of a part, from 5 MiB to 1 GiB, or 0 for 8 MiB. Those of a large thing get larger by themselves.
+  /// The bytes of a part, from 1 MiB to 1 GiB, or 0 for 8 MiB. Those of a large thing get larger by themselves.
   part_bytes: u32 = 0
   lanes: u32 = 0             /// How many parts go at a time, or 0 for 4.
 }
@@ -89,12 +87,9 @@ export struct Link {
   version: [u8] = ""
 }
 
-/// A part that is there.
-export struct Part { number: u32 = 0 id: [u8] = "" etag: [u8] = "" sum: [u8] = "" }
-
 /// What a service does.
 export enum Act: u32 {
-  put = 1 get = 2 look = 3 list = 4 remove = 5 note = 6 make = 7 begin = 8 part = 9 finish = 10 drop = 11 link = 12
+  put = 1 get = 2 look = 3 list = 4 remove = 5 note = 6 make = 7 begin = 8 part = 9 finish = 10 link = 11
 }
 
 /// What goes to a service and comes back. Which members count is what each function here says.
@@ -106,10 +101,8 @@ export struct Call {
   how: How
   link: Link
   upload: [u8] = ""            // The name that the service gives an upload in parts.
-  number: u32 = 0
-  parts: [Part] = []
+  number: u32 = 0              // Which part it is, from 1, and at the end how many there are.
   size: u64 = 0
-  part: Part
   got: u64 = 0
   url: Secrets.Secret = Secrets.Secret()
   thing: ptr = null            // Where what is known of the thing goes ([Thing]).
@@ -189,7 +182,7 @@ export positional fn page_of(call: &Call) -> &[Page] where length(result) == 1 {
 
 positional fn new_call(call: &Call, name: [u8], how: &How, thing: &Thing) {
   thing = Thing(name = name)
-  call = Call(name = name, how = how, link = Link(may = May(0)), part = Part(), thing = address(thing))
+  call = Call(name = name, how = how, link = Link(may = May(0)), thing = address(thing))
 }
 
 /// Makes the container of [box] if there is none. Nobody but who may is let into a new one.
@@ -243,14 +236,9 @@ export positional fn remove(j: &Jobs.Job, box: &Box, name: [u8], how: &How) -> b
   let call = stack(Call)
   new_call(&call, name, &how, &stack(Thing))
   if does(&j, &box, .remove, &call) { return true }
-  if j.why != .absent or is_no_container(&j) { return false }
+  if j.why != .absent or Jobs.code(&j) == "ContainerNotFound" { return false }
   j.clear()
   return true
-}
-
-positional fn is_no_container(j: &Jobs.Job) -> bool {
-  let code = Jobs.code(&j)
-  return code == "ContainerNotFound" or code == "NoSuchBucket"
 }
 
 /// Has the thing [name] carry [How.metadata] in place of what it carried.
@@ -273,7 +261,10 @@ export positional fn link(j: &Jobs.Job, box: &Box, name: [u8], link: &Link) -> S
 // ---- In parts
 
 const most_lanes: u32 = 16
-const most_parts: u32 = 10000
+// "Put Block List": how many blocks a blob can have. A download takes as many at most.
+const most_parts: u32 = 50000
+const mib: u64 = 1 << 20
+const largest_part: u64 = 1 << 30
 
 // An upload or a download that several threads work on. Each takes the next number until there is none.
 struct Work {
@@ -287,8 +278,8 @@ struct Work {
   size: u64
   part_bytes: u64
   count: u32
-  parts: &[Part]
   is_done: &[u8]                // One for each part that is there, `1`, else `0`.
+  sums: &[u8] = []              // Of a download to a file the digest of each of these parts, and zeros for the others.
   notes: [u8]                   // The file that says so for a later start, if this is a download to a file.
   head: [u8]                    // What stands before that in it.
   goes_up: bool
@@ -299,23 +290,23 @@ struct Work {
   first: ptr                    // The job that waits, whose reason is that of the first that failed.
 }
 
-// The bytes of a part, of which none has fewer but the last. A thing of no more goes up in one request.
-positional fn wanted_part(how: &How) -> u64 in 5242880..=1 << 30 {
-  return if how.part_bytes == 0 then 8388608 else clamp(how.part_bytes, 5242880, 1 << 30)
+// The bytes of a part, of which none has fewer but the last. A thing of no more goes up in one request. It lies in memory
+// whole, so a wish for more ends at 1 GiB.
+positional fn wanted_part(how: &How) -> u64 in mib..=largest_part {
+  return if how.part_bytes == 0 then 8 * mib else clamp(how.part_bytes, mib, largest_part)
 }
 
-// What goes up in one request lies in memory whole, so a wish for more ends at 1 GiB.
-example { wanted_part(&stack(How(part_bytes = 3 << 30))) == 1 << 30 and wanted_part(&stack(How)) == 8388608 }
+example { wanted_part(&stack(How(part_bytes = 3 << 30))) == largest_part and wanted_part(&stack(How)) == 8 * mib }
 
-positional fn part_size(size: u64, least: u64 in 5242880..=1 << 30) -> u64 {
-  let needed = size / most_parts + 1
-  // Whole MiB, so that the parts of a file lie well.
-  return if needed <= least then least else (needed + 1048575) / 1048576 * 1048576
+// The bytes of each part of [size], [least] or more where there would be too many, and then whole MiB.
+positional fn part_size(size: u64, least: u64 in mib..=largest_part) -> u64 in mib..=greatest(u64) {
+  let needed = sat(size - 1) / most_parts
+  return if needed < least then least else sat((needed / mib + 1) * mib)
 }
 
-property(size: u64 in 0..=1 << 45, least: u64 in 5242880..=1 << 30) {
+property(size: u64, least: u64 in mib..=largest_part) {
   let some = part_size(size, least)
-  some >= 5242880 and size / some < most_parts
+  some >= least and sat(size - 1) / some < most_parts
 }
 
 // Does the work with a job of this thread.
@@ -337,7 +328,7 @@ fn lane(given: ptr) -> u32 {
 
 positional fn work(w: &Work, j: &Jobs.Job) {
   j.until = w.until
-  while atomic_add(u32, address(w.failed), 0) == 0 bound upload_limit + 1 {
+  while atomic_add(u32, address(w.failed), 0) == 0 bound most_parts + 1 {
     let number = atomic_add(u32, address(w.next), 1)
     if number >= w.count { return }
     if (w.is_done[number] else '1') == '1' { continue }
@@ -377,18 +368,7 @@ positional fn up(w: &Work, j: &Jobs.Job, number: u32) -> bool {
   call.number = sat(number + 1)
   call.from = from
   call.size = w.size
-  if not does(&j, &w.box, .part, &call) { return false }
-  let b = &j.base_of()[0]
-  // Its texts have to outlive the job of this thread.
-  b.lock()
-  if let part = &w.parts[number] {
-    part.number = sat(number + 1)
-    part.id = b.room.copy(call.part.id)
-    part.etag = b.room.copy(call.part.etag)
-    part.sum = b.room.copy(call.part.sum)
-  }
-  b.unlock()
-  return true
+  return does(&j, &w.box, .part, &call)
 }
 
 positional fn down(w: &Work, j: &Jobs.Job, number: u32) -> bool {
@@ -403,7 +383,9 @@ positional fn down(w: &Work, j: &Jobs.Job, number: u32) -> bool {
   let b = &j.base_of()[0]
   b.lock()
   if let done = &w.is_done[number..number + 1] { done[0] = '1' }
-  if w.notes != "" { let _ = Surroundings.keep_file(w.notes, j.room.joined([w.head, w.is_done])) }
+  let sum = u64(number) * Xxh128.digest_bytes
+  if let own = &w.sums[sum..sum + Xxh128.digest_bytes] { Xxh128.hash(data = part, out = own) }
+  if w.notes != "" { let _ = Surroundings.keep_file(w.notes, j.room.joined([w.head, w.sums])) }
   b.unlock()
   return true
 }
@@ -436,24 +418,12 @@ positional fn go(w: &Work, j: &Jobs.Job, lanes: u32) -> bool {
   return false
 }
 
-// Round up twice, first to whole bytes and then to MiB. Subtract before dividing, even for a maximum file size.
-positional fn upload_width(size: u64, limit: u32 in 1..=upload_limit, least: u64 in 5242880..=1 << 30) -> u64 {
-  let mib: u64 = 1 << 20
-  let needed = sat(size - 1) / limit
-  return if needed < least then least else sat((needed / mib + 1) * mib)
-}
-
-property(size: u64, limit: u32 in 1..=upload_limit) {
-  let width = upload_width(size, limit, 8388608)
-  width >= 8388608 and sat(size - 1) / width < limit
-}
-
 // Sends what [w] names in parts, and puts them together.
 positional fn send_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &Thing) -> bool {
   w.box = box
   w.how = how
   w.goes_up = true
-  w.part_bytes = upload_width(w.size, box.part_limit, wanted_part(&how))
+  w.part_bytes = part_size(w.size, wanted_part(&how))
   w.count = u32(1 + sat(w.size - 1) / w.part_bytes) else {
     return j.fail(.wrong, ["too many parts for an upload"])
   }
@@ -462,38 +432,15 @@ positional fn send_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &T
   begun.size = w.size
   if not does(&j, &box, .begin, &begun) { return false }
   w.upload = begun.upload
-  w.parts = room([Part; w.count], &j.arena.source) else { return j.short() }
   w.is_done = j.room.zeros(w.count)
   if length(w.is_done) != w.count { return j.short() }
-  if go(&w, &j, how.lanes) and join_parts(&j, &box, &w, &how, &thing) { return true }
-  drop_parts(&j, &box, &w, &how)
-  return false
-}
-
-// What did not come together goes, so that nobody pays for it, unless the time of the job is over: then nothing more is
-// sent. The reason stays the first one.
-positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
-  let why = j.why
-  let status = j.status
-  let text = j.room.copy(j.reason())
-  let code = j.room.copy(Jobs.code(&j))
-  let call = stack(Call)
-  new_call(&call, w.name, &how, &stack(Thing))
-  call.upload = w.upload
-  let _ = does(&j, &box, .drop, &call)
-  let _ = j.fail(why, [text])
-  j.why = why
-  j.note(status, code)
-}
-
-// Puts the parts that are there together.
-positional fn join_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &Thing) -> bool {
-  let call = stack(Call)
-  new_call(&call, w.name, &how, &thing)
-  call.upload = w.upload
-  call.parts = w.parts
-  call.size = w.size
-  return does(&j, &box, .finish, &call)
+  if not go(&w, &j, how.lanes) { return false }
+  let joined = stack(Call)
+  new_call(&joined, w.name, &how, &thing)
+  joined.upload = w.upload
+  joined.number = w.count
+  joined.size = w.size
+  return does(&j, &box, .finish, &joined)
 }
 
 /// Writes [bytes] as the thing [name], in one request or in parts.
@@ -510,7 +457,6 @@ export positional fn upload(j: &Jobs.Job, box: &Box, name: [u8], bytes: [u8], ho
     size = length(bytes),
     part_bytes = 0,
     count = 0,
-    parts = [],
     is_done = [],
     notes = "",
     head = "",
@@ -549,7 +495,6 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
     size = size,
     part_bytes = 0,
     count = 0,
-    parts = [],
     is_done = [],
     notes = "",
     head = "",
@@ -565,26 +510,62 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
   return is_done
 }
 
+// Takes over the parts that [noted] has a digest of, if they lie in the file. The bytes in it count and not the notes:
+// a program that ends leaves the notes beside a file that is moved away already, and a power cut can leave them without
+// the bytes, or with those of an earlier try. The system writes both to the disk in any order, so none of these is told
+// from a good one by the times or the sizes. What is not as noted is fetched again.
+positional fn take_over(j: &Jobs.Job, w: &Work, noted: [u8]) -> bool {
+  let buffer: &[u8] = j.room.zeros(1 << 20)
+  let sum = stack([u8; Xxh128.digest_bytes])
+  for number in 0..w.count {
+    let from = u64(number) * Xxh128.digest_bytes
+    let known = noted[from..from + Xxh128.digest_bytes] else { return true }
+    if Views.is_zero(of = known) { continue }
+    var place = min(sat(u64(number) * w.part_bytes), w.size)
+    let end = min(sat(place + w.part_bytes), w.size)
+    let h = stack(Xxh128.Hasher)
+    while place < end bound greatest(u32) {
+      let some = &buffer[0..min(length(buffer), sat(end - place))]
+      let got = Surroundings.read_file(w.file, place, &some) else 0
+      if got == 0 { break }
+      h.update(some[0..got] else "")
+      place = sat(place + got)
+    }
+    h.finish(sum)
+    if place != end or sum != known { continue }
+    if let own = &w.sums[from..from + Xxh128.digest_bytes] { Views.copy(to = own, from = sum) }
+    if let done = &w.is_done[number..number + 1] { done[0] = '1' }
+  }
+  return length(buffer) > 0 or j.short()
+}
+
 /// Writes the thing [name] to the file [path], by ranges and several at a time. Until it is whole it is called
-/// `<path>.part`, and beside it `<path>.parts` says which thing it is of and what is there. So the same call goes on
-/// where another one stopped, also one of a program that ended, if the thing is still the same.
+/// `<path>.part`, and beside it `<path>.parts` says which thing it is of and which bytes are there. So the same call
+/// goes on where another one stopped, also one of a program that ended, if the thing is still the same.
 export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8], how: &How, thing: &Thing) -> bool {
   if not look(&j, &box, name, &how, &thing) { return false }
   if thing.etag == "" { return j.fail(.failed, ["the service gives the thing no tag, so its parts could be of two"]) }
   let size = thing.size
   let part_bytes = part_size(size, wanted_part(&how))
-  let count = u32(min((size + part_bytes - 1) / part_bytes else 0, most_parts + 1))
+  let count = if size == 0 then 0 else u32(min(1 + sat(size - 1) / part_bytes, most_parts))
   let own = j.room.joined([path, ".part\0"])
   let notes = j.room.joined([path, ".parts\0"])
   let head = j.room.joined([thing.etag, "\n", j.room.decimal(size), " ", j.room.decimal(part_bytes), "\n"])
   let is_done: &[u8] = j.room.zeros(count)
+  let sums: &[u8] = j.room.zeros(count * Xxh128.digest_bytes)
   if j.room.short or length(is_done) != count { return j.short() }
   for i in 0..length(is_done) { is_done[i] = '0' }
-  let before = j.file(j.room.joined([path, ".parts"]), 65536) else ""
+  let before = j.file(j.room.joined([path, ".parts"]), 1 << 20) else ""
+  var noted: [u8] = ""
   var file: u64 = 0
-  if Texts.starts_with(text = before, front = head) and length(before) == length(head) + length(is_done) {
+  if Texts.starts_with(text = before, front = head) and length(before) == length(head) + length(sums) {
+    // Without the file that they are of, the notes say nothing.
     file = Surroundings.open_file(own, .goes_on)
-    if file != 0 { for i in 0..length(is_done) { is_done[i] = before[length(head) + i] } }
+    if file != 0 and (Surroundings.size_of(file) else greatest(u64)) > size {
+      Surroundings.close_file(file)
+      file = 0
+    }
+    if file != 0 { noted = before[length(head)..] }
   }
   if file == 0 { file = Surroundings.open_file(own, .begins) }
   if file == 0 { return j.fail(.wrong, ["the file `", path, ".part` cannot be written"]) }
@@ -602,8 +583,8 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
     size = size,
     part_bytes = part_bytes,
     count = count,
-    parts = [],
     is_done = is_done,
+    sums = sums,
     notes = notes,
     head = head,
     goes_up = false,
@@ -613,9 +594,16 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
     running = 0,
     first = null,
   ))
-  let is_whole = go(&w, &j, how.lanes)
+  let is_whole = take_over(&j, &w, noted) and go(&w, &j, how.lanes)
+  let held = Surroundings.size_of(file) else greatest(u64)
   Surroundings.close_file(file)
   if not is_whole { return false }
+  // What takes the place of a good file is counted first.
+  if held != size {
+    return j.fail(.failed, ["the file `", path, ".part` has another size than what was written to it"])
+  }
+  // The notes go last. If the program ends before that, they are beside no file, or beside a new one with other bytes,
+  // and [take_over] finds nothing for them.
   if not Surroundings.move_file(own, j.room.joined([path, "\0"])) {
     return j.fail(.wrong, ["the file `", path, "` cannot be written"])
   }

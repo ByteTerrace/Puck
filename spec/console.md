@@ -38,7 +38,7 @@ argument that is missing, misspelt or [out of its range](lang.md#ranges) gets th
 its place in the line. The interpreter then works out what the question is. So an argument can be any expression over
 constants, and whatever a world exports can be asked for at once, with nothing to register.
 
-A type of a module is named with that, as in `west.enter(sheep = Meadow.Sheep(at = 1.0, pace = 0.0, mark = 7))`.
+A type of a module is named with that, as in `west.enter(sheep = Meadow.Sheep(at = (1.0, 4.0), pace = (0.5, 0.0), mark = 7, hop = 0))`.
 
 A parameter `asker` is not given: the node assigns it, as it does for a port. So the line for
 `export fn cast(sea: &State, asker: u32 in 0..rods, size: u32 in 1..=20)` is `tide.cast(size = 20)`.
@@ -88,12 +88,19 @@ machine stay with whom they belong to.
 A read copies bytes of the state between two ticks, by the [layout](layout.md) of the plan that the world
 runs then. The world does not know of it. What a line tells is a value of [JSON](json.md): a struct is an object, an array
 or a [population](lang.md#populations) a list, an enum the name of its variant, an optional value it or `null`, and a
-number its shortest form. A row that nobody has is `null`. [Valued](../src/puckc/valued.puck) makes it from the layout
+number its shortest form. A row that nobody has is `null`. Of a population, `flock[3].at` reads that place alone, so its
+size is no limit, and is refused if nobody is there. [Valued](../src/puckc/valued.puck) makes it from the layout
 alone, and makes the text for people from that. `puckc run` says a state at its end by the same two.
 
 A picture shows one tick: the frame is drawn from the scenes after that, with nothing between two ticks and
 without what a device would add. The card draws it beside the frames of the window, at the size of that, so nobody waits for it. It
 lies as `captures/<world>-<tick>-<digest>.png` in the store. Without a window nothing draws, and the line is refused.
+
+With it come the `results` of each [compute pass](lang.md#passes), as the card has them for that picture: the name of the
+pass, such as `Wilds.verdict`, how many elements it has, how many words of 32 bits each takes, the low one first, and the
+`values` of all those words as whole numbers. Of a pass that gives more than 256 words, or that did not run for that
+picture, there are no values, and `why` says so. No tick ever sees what a card worked out, so this is how a world tells whether its shaders
+come to the same as its ticks: a small pass counts where they differ, and says where.
 
 ## 5. The endpoint
 
@@ -102,12 +109,15 @@ through the pipe of `--owner` ([ABI §5](abi.md#5-the-hosttable-v1)), which `puc
 127.0.0.1 that the system chooses, and writes `<store>/console` with rights for the user alone:
 
 ```
-puck-console 1
+puck-console <version>
 process <number>
 port <number>
 opened <ns by the clock of the host>
 secret <64 hexadecimal digits>
 ```
+
+These lines are the same in each version, as is what the first message and a refusal look like. So a channel that meets
+another version can say so at once, and says which.
 
 The file goes when the host ends. One of a host that was killed leads to a port where nobody can prove the secret.
 

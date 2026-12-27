@@ -7,6 +7,7 @@ input shift: Shift
 export const depots: [fixed64x2] = [(2.5, 5.5), (33.5, 5.5), (14.5, 15.5)]
 
 export state {
+  credits: u32 = 0
   /// Each depot has enough for two lamps and one replacement cell.
   stock: [u8 in 0..=5; 3] = [5, 5, 5]
 }
@@ -15,7 +16,7 @@ tick {
   if shift.age == 0 {
     state = State()
   } else if shift.phase == .working and shift.age % Shift.interval == 0 {
-    for i in 0..3 { stock[i] = clamp(stock[i] + 1) }
+    for i in 0..3 { if stock[i] < 5 { stock[i] += 1 sat(credits += 1) } }
   }
 }
 

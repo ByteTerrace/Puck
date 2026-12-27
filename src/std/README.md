@@ -147,6 +147,8 @@ Which of two neighbours to take:
   Files and devices fill the two parts of `unused()` before `commit` or read from `used()` before `drop_first`,
   without a copy between. Work that has to stay known once it is done is a list and the index of the next
   one, and what is found by its number is an array.
+- For what happened last, a [history](collections/histories.puck) in a state: `Histories.History(Summary, 256)` keeps the
+  last 256 entries, and finds one by its tick.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
@@ -186,8 +188,8 @@ Which of two neighbours to take:
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
-  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
-  [AWS](../aws/README.md) have sections of their own.
+  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) has a
+  section of its own.
   Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
   be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
   any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a

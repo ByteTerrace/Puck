@@ -72,7 +72,10 @@ export fn number_pools(types: [Layouts.Type], text: [u8], block: &[u8], instance
   w.begin(types = types, text = text, block = block)
   while w.advance() bound 4294967295 {
     let one = types[w.type] else { return }
-    if one.kind != .pool { continue }
+    if one.kind != .pool {
+      let _ = w.pass_array()
+      continue
+    }
     // The upper half of the number: a static pool has zero below, and what a running world numbers counts there.
     let at = u64(w.at) + Measures.numbered(slots = min(one.count, Measures.most_slots))
     let below = &block[at..at + 4] else { return }

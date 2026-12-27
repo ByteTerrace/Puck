@@ -1,0 +1,28 @@
+/// A world whose tick fails once its clerk has answered. The clerk has a question of its own open then, whose answer
+/// comes while it waits for the office to go on, and it never takes that. `console-trials` mends the fault by saving
+/// another [mark], which has to come in.
+module Office
+import Clerk
+
+const mark: u32 = 100      // Also how many rounds a loop takes, of which it may take 50.
+
+input clerk: Clerk.work
+
+export state { marked: u32 = 0 done: u32 = 0 }
+
+tick {
+  if let n = clerk.answer {
+    var rounds: u32 = 0
+    while rounds < mark bound 50 { sat(rounds += 1) }
+    sat(done += n)
+    marked = rounds
+  }
+  let _ = clerk.ask(n = 1)
+}
+
+world office {
+  rate 60
+  port clerk from new clerk.work
+  Office(clerk = clerk)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

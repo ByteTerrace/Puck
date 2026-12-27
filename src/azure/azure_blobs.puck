@@ -216,12 +216,7 @@ export positional fn open(
     )
   ]))
   if room.short { return j.short() }
-  to = Storage.Box(
-    name = own[0].container else "",
-    part_limit = most_blocks,
-    does = u64(address(act)),
-    own = u64(address(own)),
-  )
+  to = Storage.Box(name = own[0].container else "", does = u64(address(act)), own = u64(address(own)))
   return true
 }
 
@@ -252,7 +247,6 @@ fn act(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
     begin { begin(&j, &c) }
     part { stage(&j, &s, &c) }
     finish { finish(&j, &s, &c) }
-    drop { true }
     link { link(&j, &s, &c) }
   }
   if j.room.short { let _ = j.short() return 0 }
@@ -556,7 +550,7 @@ positional fn delete_blob(j: &Jobs.Job, s: &Service, c: &Storage.Call, snapshots
 export positional fn remove_with_snapshots(j: &Jobs.Job, box: &Storage.Box, name: [u8], how: &Storage.How) -> bool {
   j.clear()
   let s = &service_of(&j, &box)[0] else { return false }
-  let c = stack(Storage.Call(name = name, how = how, link = Storage.Link(may = Storage.May(0)), part = Storage.Part()))
+  let c = stack(Storage.Call(name = name, how = how, link = Storage.Link(may = Storage.May(0))))
   if delete_blob(&j, &s, &c, "include") { return true }
   if Jobs.code(&j) != "BlobNotFound" { return false }
   j.clear()
@@ -613,9 +607,7 @@ positional fn stage(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let q = stack(Sent)
   prepare(&j, &q, "putting a block", "PUT", address_of(&j, &s, c.name, query), c.bytes)
   put_header(&j, &q, checksum, sum_of(&j, c.bytes))
-  if not send(&j, &s, &q) { return false }
-  c.part = Storage.Part(number = c.number)
-  return true
+  return send(&j, &s, &q)
 }
 
 positional fn finish(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
@@ -623,7 +615,7 @@ positional fn finish(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><BlockList>")
   // `Latest` and not `Uncommitted`: if the answer is lost, a second try finds the blocks in the blob that the first one
   // made. No other upload has blocks of these names.
-  for one in c.parts { Xml.put_element(&j.room, &body, "Latest", block_name(&j, c.upload, one.number)) }
+  for number in 1..=c.number { Xml.put_element(&j.room, &body, "Latest", block_name(&j, c.upload, number)) }
   j.room.push_all(&body, "</BlockList>")
   let q = stack(Sent)
   prepare(&j, &q, "putting the blocks together", "PUT", address_of(&j, &s, c.name, "comp=blocklist"), body.used())

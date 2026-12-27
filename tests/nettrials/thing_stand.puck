@@ -35,7 +35,6 @@ export positional fn open_box(s: &Stands.Stand, door: Stands.Door, box: [u8]) {
       kind = "",
       modified = 0,
       metadata = [],
-      sum = "",
       is_there = true,
     ),
   )
@@ -44,16 +43,10 @@ export positional fn open_box(s: &Stands.Stand, door: Stands.Door, box: [u8]) {
 /// Whether the container [box] is there. A container is a thing without a name.
 export positional fn has_box(t: &Stands.Talk, box: [u8]) -> bool { return length(find(&t, box, "")) > 0 }
 
-/// Returns the CRC-64/NVME of [bytes] in Base64, its `first` byte the highest one or the lowest.
-export positional fn sum_of(t: &Stands.Talk, bytes: [u8], highest_first: bool) -> [u8] {
-  let sum = Crcs.of(data = bytes, kind = .crc64nvme)
-  return shown_sum(&t, sum, highest_first)
-}
-
-/// Returns [sum] in Base64.
-export positional fn shown_sum(t: &Stands.Talk, sum: u64, highest_first: bool) -> [u8] {
+/// Returns the CRC-64/NVME of [bytes] in Base64, its lowest byte first.
+export positional fn sum_of(t: &Stands.Talk, bytes: [u8]) -> [u8] {
   let to = stack([u8; 8])
-  store(u64, to, if highest_first then bswap(sum) else sum)
+  store(u64, to, Crcs.of(data = bytes, kind = .crc64nvme))
   return Stands.base64(&t, to)
 }
 
@@ -67,15 +60,7 @@ export positional fn is_met(t: &Stands.Talk, thing: [Stands.Thing]) -> bool {
 }
 
 /// Puts [pieces] in the place of the thing [name], and answers with its tag.
-export positional fn put(
-  t: &Stands.Talk,
-  box: [u8],
-  name: [u8],
-  pieces: [[u8]],
-  kind: [u8],
-  metadata: [Http.Header],
-  sum: [u8],
-) {
+export positional fn put(t: &Stands.Talk, box: [u8], name: [u8], pieces: [[u8]], kind: [u8], metadata: [Http.Header]) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
   let room = &Stands.room_of(&s)[0]
@@ -99,7 +84,6 @@ export positional fn put(
       kind = room.copy(kind),
       modified = now,
       metadata = kept.used(),
-      sum = room.copy(sum),
       is_there = true,
     ),
   )
@@ -222,56 +206,30 @@ export positional fn lines_of(
 }
 
 /// Keeps a part of an upload.
-export positional fn stage(
-  t: &Stands.Talk,
-  box: [u8],
-  name: [u8],
-  upload: [u8],
-  id: [u8],
-  number: u32,
-  bytes: [u8],
-) -> [u8] {
-  let j = &Stands.job_of(&t)[0]
+export positional fn stage(t: &Stands.Talk, box: [u8], name: [u8], id: [u8], bytes: [u8]) {
   let s = &Stands.stand_of(&t)[0]
   let room = &Stands.room_of(&s)[0]
-  let tag = j.room.joined(["\"part", j.room.decimal(Stands.next(&t)), "\""])
   room.push(
     &s.pieces,
     Stands.Piece(
       door = t.door,
       box = room.copy(box),
       name = room.copy(name),
-      upload = room.copy(upload),
       id = room.copy(id),
-      number = number,
       bytes = room.copy(bytes),
-      etag = room.copy(tag),
     ),
   )
-  return tag
 }
 
-/// Returns the part of an upload that was put last under [id] or [number], as a view of one.
-export positional fn staged(
-  t: &Stands.Talk,
-  box: [u8],
-  name: [u8],
-  upload: [u8],
-  id: [u8],
-  number: u32,
-) -> &[Stands.Piece] {
+/// Returns the part of an upload that was put last under [id], as a view of one.
+export positional fn staged(t: &Stands.Talk, box: [u8], name: [u8], id: [u8]) -> &[Stands.Piece] {
   let s = &Stands.stand_of(&t)[0]
   for i in 0..s.pieces.count {
     let at = s.pieces.count - 1 - i else { break }
     let rest = &s.pieces.used()[at..at + 1] else { break }
     if length(rest) == 0 { break }
     let one = &rest[0]
-    if one.door == t.door
-        and one.box == box
-        and one.name == name
-        and one.upload == upload
-        and one.id == id
-        and one.number == number {
+    if one.door == t.door and one.box == box and one.name == name and one.id == id {
       return rest
     }
   }

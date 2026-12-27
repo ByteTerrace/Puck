@@ -34,13 +34,11 @@ positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: 
 }
 
 /// Puts the entry of the world of [family] into [to] whose id begins with the text [id], or without one that of the
-/// world that runs by itself. Returns `false` if the store in [root] has none.
+/// world that runs by itself. Returns `false` if the store in [root] has none, and once it said that its folders cannot
+/// be read.
 export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], to: &Installs.World) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  for folder in folders {
-    let path = m.room.joined([root, folder])
-    if Shell.is_folder(path) { m.list_all(path, "", &files) }
-  }
+  for folder in folders { if not m.list_all(m.room.joined([root, folder]), "", &files) { return false } }
   var is_there = false
   let each = size(Installs.World)
   for file in files.used() {

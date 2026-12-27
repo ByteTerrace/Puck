@@ -79,6 +79,33 @@ export positional fn put(
   return if text == "" then "the system gives no memory" else ""
 }
 
+/// The names of the passes of the world [family], such as `Meadow.sheep`, in the order in which it draws. [path] says
+/// of which sources it is. There are none if they cannot be read.
+export positional fn passes(m: &Shell.Shell, path: [u8], family: [u8]) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  let paths = stack(Lists.List(Shell.Path))
+  if not Askings.sources(&m, path, &paths) { return [] }
+  let s = stack(Sessions.Session)
+  if Askings.check(&m, &s, paths.used(), "", false) {
+    for k in 0..s.parts.count {
+      let part = s.parts.get(k) else { break }
+      if part.sort != .world or part.realm == 0 or part.name != family { continue }
+      let realm = &Sessions.realm_at(part.realm)[0]
+      for i in realm.work.world.instances.used() {
+        let known = realm.work.known[i.module] else { continue }
+        let at = s.find(known.name) else { continue }
+        let tree = &s.file_of(at)[0].tree
+        for node in 0..u32(length(tree.kinds)) {
+          if tree.kind(node) != .Pass { continue }
+          m.room.push(&all, Shell.Path(text = m.room.joined([i.key, ".", tree.declared(node)])))
+        }
+      }
+    }
+  }
+  s.close()
+  return all.used()
+}
+
 positional fn first_sentence(r: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [u8] {
   return JsonRooms.as_text(Documents.first(Documents.said(&r, &tree, item)), &r)
 }

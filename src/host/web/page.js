@@ -141,8 +141,8 @@ writer.addEventListener('compositionend', event => {
 });
 writer.addEventListener('input', event => {
   if (is_composing || event.isComposing) return;
-  if (event.data) write_text(event.data);
-  else if (event.inputType === 'insertFromPaste') write_text(writer.value);
+  // compositionend already committed and emptied the field. A trailing input can repeat its data.
+  if (writer.value && event.inputType !== 'insertFromComposition') write_text(writer.value);
   writer.value = '';
 });
 const write_at = (x, y, height) => {
@@ -293,16 +293,21 @@ const poll = () => {
   }
   if (gamepads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
 };
+const shaking = new Map();
+const stop_renewal = index => {
+  clearTimeout(shaking.get(index));
+  shaking.delete(index);
+};
 addEventListener('gamepaddisconnected', ({ gamepad }) => {
+  stop_renewal(gamepad.index);
   if (gamepads.delete(gamepad.index)) tell(sorts.gamepad, ends, gamepad.index);
 });
 // The motors stop by themselves after 5 seconds, so whoever goes on is told again before that.
-const shaking = new Map();
 const shake = (index, low, high, left, right) => {
-  clearTimeout(shaking.get(index));
+  stop_renewal(index);
+  const pad = navigator.getGamepads?.()[index], motors = pad?.vibrationActuator;
+  if (!pad?.connected || !motors) return;
   if (low || high || left || right) shaking.set(index, setTimeout(shake, 4000, index, low, high, left, right));
-  const motors = navigator.getGamepads?.()[index]?.vibrationActuator;
-  if (!motors) return;
   const how = {
     duration: low || high || left || right ? 5000 : 0, startDelay: 0, strongMagnitude: low / 255, weakMagnitude: high / 255,
     leftTrigger: left / 255, rightTrigger: right / 255,

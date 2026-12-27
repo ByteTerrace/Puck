@@ -11,14 +11,11 @@
 ///     PUCK_LIVE_CALLER      a token of a caller, with PUCK_LIVE_TENANT, PUCK_LIVE_CLIENT, PUCK_LIVE_IDENTITY (the client
 ///                           id of the identity of the machine) and PUCK_LIVE_SCOPE, to go on its behalf
 ///     PUCK_LIVE_MACHINE     `system`, or the client id of an identity of the machine that runs this
-///     PUCK_LIVE_BUCKET      a bucket of S3, with AWS_REGION, and PUCK_LIVE_PREFIX as above
-///     PUCK_LIVE_SECRET      a secret of Secrets Manager that the run may write a version of
 ///     PUCK_LIVE_MIB         how large the large thing is, or 256
 ///
 /// What is not set is left out, and the run says so.
 raw module LiveTrials
 import Admissions
-import AwsCredentials
 import AzureBlobs
 import AzureChains
 import BlobLinks
@@ -32,9 +29,7 @@ import JsonTrees
 import KeyVaults
 import Lists
 import ManagedIdentities
-import S3
 import Secrets
-import SecretsManager
 import Storage
 import StorageTrials
 import Surroundings
@@ -51,7 +46,6 @@ export positional fn all(r: &TrialRuns.Run) {
   if is_set(&r, &j, "PUCK_LIVE_VAULT") { vault(&r, &j) }
   machine(&r, &j)
   caller(&r, &j)
-  aws(&r, &j)
   j.close()
   base.close_base()
 }
@@ -71,9 +65,7 @@ positional fn hide(r: &TrialRuns.Run, j: &Jobs.Job) {
       room.push(&r.names, room.copy(Texts.nth_part(url.host, '.', 0)))
     }
   }
-  for name in stack(["PUCK_LIVE_CONTAINER", "PUCK_LIVE_BUCKET", "PUCK_LIVE_SECRET"]) {
-    room.push(&r.names, room.copy(j.variable(name)))
-  }
+  room.push(&r.names, room.copy(j.variable("PUCK_LIVE_CONTAINER")))
 }
 
 positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
@@ -468,32 +460,4 @@ positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
       and was.text_of("oid") == now.text_of("oid")
       and was.text_of("aud") != now.text_of("aud")
   TrialRuns.works(&r, &j, "a token for the next service, of the same user", is_same)
-}
-
-positional fn aws(r: &TrialRuns.Run, j: &Jobs.Job) {
-  if not is_set(&r, &j, "PUCK_LIVE_BUCKET") { return }
-  TrialRuns.begin(&r, "AWS, by the usual chain")
-  let who = stack(Credentials.Credential)
-  let box = stack(Storage.Box)
-  let is_in = AwsCredentials.usual(&j, &who, &stack(AwsCredentials.Options))
-      and S3.open(&j, &box, j.variable("PUCK_LIVE_BUCKET"), &who, &stack(S3.Options))
-  TrialRuns.works(&r, &j, "open the bucket", is_in)
-  if not is_in { return }
-  things(&r, &j, &box)
-  large(&r, &j, &box)
-  forbidden(&r, &j, &box)
-  let response = stack(HttpRequests.Response)
-  let link = Storage.link(&j, &box, name_of(&j, "one"), &stack(Storage.Link(may = .read, seconds = 600)))
-  TrialRuns.works(
-    &r,
-    &j,
-    "read by a signed address",
-    fetch(&j, link, &response) and response.status == 200 and response.body == "1",
-  )
-  tidy(&r, &j, &box)
-  if not is_set(&r, &j, "PUCK_LIVE_SECRET") { return }
-  let options = stack(SecretsManager.Options)
-  let name = j.variable("PUCK_LIVE_SECRET")
-  TrialRuns.works(&r, &j, "put a secret", SecretsManager.put(&j, &who, name, Secrets.lying("made up"), &options))
-  TrialRuns.works(&r, &j, "get it", Secrets.reveal(SecretsManager.get(&j, &who, name, "", &options)) == "made up")
 }

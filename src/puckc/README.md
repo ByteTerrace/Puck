@@ -489,7 +489,7 @@ With `--record` a recording has what the lines asked for, and a replay needs non
 |---|---|---|
 | `exec` | `lines`, `run`, `wait_ms` | Says a script. What a world exports is no tool of its own: it is a line. |
 | `wait` | `operation`, `cancel`, `wait_ms` | Gets what a pending operation came to, or ends it. |
-| `capture` | `tick`, `run`, `wait_ms` | Gives the picture of a tick. |
+| `capture` | `tick`, `run`, `wait_ms` | Gives the picture of a tick, and what the small compute passes of the world [came to](../../spec/console.md#4-reading-and-pictures) on the card. |
 | `worlds` | | Lists the runs that can be reached, their worlds and operations. |
 | `start` | `path`, `window`, `paused`, `seed`, `wait_ms` | Starts worlds for this session alone. |
 | `stop` | `run` | Ends a run that this session started. |

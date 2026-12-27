@@ -28,8 +28,6 @@ export struct Request {
   message: Http.Request        /// Its `headers` are those of [headers] and what a credential puts there.
   headers: [Http.Header] = []
   most: u64 = 1 << 22          /// The most bytes that the response may have.
-  plain: [u8] = ""             /// The bytes that a signature puts into chunks to make the body, if it signs them so.
-  trailer: [u8] = ""           /// The value of the trailer field behind those chunks, if there is one.
   into: &[u8] = []             /// Where the body of a response below 300 goes, if it has any bytes.
   tries: u32 = 4               /// How often it is sent, at most.
   /// Whether another try would meet what the first one did, as a write with a condition does. If its answer is lost it
