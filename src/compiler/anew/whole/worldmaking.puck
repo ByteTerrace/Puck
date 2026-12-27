@@ -242,6 +242,40 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
   return known
 }
 
+// ---- Modules without a plan
+
+/// Makes each module of the sources that were asked, as far as one is made without a world: its images with their
+/// shaders, its interface and the layout of its state, all in [Maker.images] by their digests, and a row of
+/// [Maker.said] for each. Returns `false`, with the messages in [Maker.program], if one could not be made.
+export positional fn modules(w: &Maker, order: Order) -> bool {
+  let by = &system(&w)[0]
+  Sourcing.needs(&w.program, shader_math)
+  if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
+  let known = known_modules(&w)
+  for k in 0..w.program.units.count {
+    let unit = w.program.units.get(k) else { break }
+    if not unit.is_asked or unit.is_interface { continue }
+    let sheet = stack(Composing.Sheet)
+    if not fill(&w, k, order, &sheet) or not code(&w, k, order, &sheet) { return false }
+    let face = known[k] else { continue }
+    let interface = digest(&w, face.bytes)
+    keep_once(&w, interface, face.bytes)
+    if length(sheet.state) != 0 { keep_once(&w, digest(&w, sheet.state), sheet.state) }
+    w.room.push(
+      &w.said,
+      Built(name = sheet.name, given = "", image = sheet.image, upper = sheet.upper, interface = interface),
+    )
+  }
+  return true
+}
+
+// Keeps [bytes], whose digest is [name], among what is written by its digest.
+positional fn keep_once(w: &Maker, name: [u8], bytes: [u8]) {
+  if not any(for one in w.images.used() { one.digest == name }) {
+    w.room.push(&w.images, Image(digest = name, bytes = bytes))
+  }
+}
+
 // The interface of a module of which only the name is known.
 positional fn unread(w: &Maker, name: [u8]) -> [u8] {
   let face = stack(Interfaces.Interface)
@@ -313,7 +347,7 @@ positional fn again(w: &Maker, own: u32) {
   let token = tree.own_token_of(id = one.at, kind = .Name, nth = 1) else { return }
   let what: [u8] = if tree.kind(one.at) == .Node then "node" else "world"
   let name = tree.tokens.text(token)
-  at_place(&w, said.path, tree.tokens.source, tree.tokens.token(token).start, "N002", w.room.joined(
+  at_place(&w, said.path, tree.tokens.source, tree.tokens.token(token).start, "error N002", w.room.joined(
     ["Duplicate ", what, " name `", name, "`\nhelp: Choose a distinct name."],
   ))
   w.program.wrong = sat(w.program.wrong + 1)
@@ -494,7 +528,8 @@ positional fn tell(w: &Maker, work: &Worlds.Work, own: u32) {
   for one in work.book.mistakes.used() {
     let from: [u8] = words[one.problem.start..] else ""
     let problem: [u8] = from[0..one.problem.length] else from
-    at_place(&w, said.path, source, one.start, Said.name_of(one.code), problem)
+    let weight: [u8] = if Said.is_remark(one.code) then "info " else "error "
+    at_place(&w, said.path, source, one.start, w.room.joined([weight, Said.name_of(one.code)]), problem)
     if not Said.is_remark(one.code) { w.program.wrong = sat(w.program.wrong + 1) }
   }
 }

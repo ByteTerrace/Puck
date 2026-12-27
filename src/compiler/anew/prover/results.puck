@@ -80,12 +80,11 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
       return
     }
     copy, fill, move_elements, erase, begin {
-      let spot = Whereabouts.spot_of(&k, a)
-      Whereabouts.written(&k, spot, own.op != .copy and own.op != .begin)
+      let spot = Whereabouts.puts(&k, own)
       if own.op == .begin { Whereabouts.begun(&k, spot, own.type) }
       return
     }
-    pack { Whereabouts.written(&k, Whereabouts.spot_of(&k, a), true) }
+    pack { let _ = Whereabouts.puts(&k, own) }
     address { k.c.lend(Whereabouts.spot_of(&k, a)) }
     // The report of a test is nothing that the program knows of.
     write { if own.flags & .made == .none { Whereabouts.effects(&k, own) } }

@@ -4,20 +4,30 @@
 ///
 ///     puckc states [<world>..]
 ///
-/// Only as machine code of this processor: a page, a run that plays each tick twice, the replays and what is asked of all
-/// worlds together are not played yet.
+/// The worlds are played as machine code, and once more as code for every x86-64 with each tick played twice. Then each
+/// `*.replay` beside a world is held to the states that it says.
+///
+/// Not yet: the two forms of WebAssembly, since [Worldmaking] has no way to make images that go through it, `--keep`,
+/// and what is asked of all worlds together, of saves into worlds that run and of a replay that somebody watches.
 raw module Witnessing
 import Checkouts
 import Lists
 import Os
 import Paths
 import Performing
+import ReplayFiles
 import Shell
 import Stores
 import Texts
 
 // Ten minutes at 60 ticks a second, as `puckc states` plays them.
 const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
+
+// A way of playing a world: whether as code for every x86-64 with each tick played twice, how it is said, and the folder
+// of its stores.
+positional struct Form { is_twice: bool said: [u8] folder: [u8] }
+
+const forms: [Form] = [(false, "", "own"), (true, " as code for every x86-64 with each tick played twice", "low")]
 
 /// Does `puckc states` with the words behind its name. Returns the exit code.
 export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -52,35 +62,73 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let out = m.room.joined([home, "/out/states-anew"])
   var wrong: u32 = 0
   var same: u32 = 0
-  for folder in folders.used() {
-    let all = stack(Lists.List(Shell.Path))
-    m.room.push(&all, folder)
-    for word in how { m.room.push(&all, Shell.Path(text = word)) }
-    m.room.push(&all, Shell.Path(text = out))
-    let told = stack(Lists.List(u8))
-    let code = Performing.play_with(&m, all.used(), &told)
-    if Os.times_asked() != 0 { return 1 }
-    if code != 0 {
-      Shell.say(m.room.joined([Paths.name_of(folder.text), " did not play to its end\n"]))
-      wrap(wrong += 1)
-      continue
-    }
-    let lines = stack(Texts.Cursor(rest = told.used()))
-    while length(lines.rest) > 0 bound greatest(u32) {
-      let one = Stores.shortened(&m, lines.read_part('\n')) else { continue }
-      let before = Stores.found(was.used(), Stores.world_of(one))
-      if before == one {
-        wrap(same += 1)
-        Shell.say(m.room.joined(["same: ", one, "\n"]))
-      } else {
+  for form in forms {
+    let place = m.room.joined([out, "/", form.folder])
+    for folder in folders.used() {
+      let all = stack(Lists.List(Shell.Path))
+      m.room.push(&all, folder)
+      for word in how { m.room.push(&all, Shell.Path(text = word)) }
+      m.room.push(&all, Shell.Path(text = place))
+      if form.is_twice {
+        for word in stack(["--end", "low", "--twice"]) { m.room.push(&all, Shell.Path(text = word)) }
+      }
+      let told = stack(Lists.List(u8))
+      let code = Performing.play_with(&m, all.used(), &told)
+      if Os.times_asked() != 0 { return 1 }
+      if code != 0 {
+        Shell.say(m.room.joined([Paths.name_of(folder.text), " did not play to its end", form.said, "\n"]))
         wrap(wrong += 1)
-        Shell.say(m.room.joined(["differs: `", before, "` before, now `", one, "`\n"]))
+        continue
+      }
+      let lines = stack(Texts.Cursor(rest = told.used()))
+      while length(lines.rest) > 0 bound greatest(u32) {
+        let one = Stores.shortened(&m, lines.read_part('\n')) else { continue }
+        let before = Stores.found(was.used(), Stores.world_of(one))
+        if before == one {
+          wrap(same += 1)
+          Shell.say(m.room.joined(["same", form.said, ": ", one, "\n"]))
+        } else {
+          wrap(wrong += 1)
+          Shell.say(m.room.joined(["differs", form.said, ": `", before, "` before, now `", one, "`\n"]))
+        }
       }
     }
   }
+  var replays: u32 = 0
+  for folder in folders.used() {
+    let files = stack(Lists.List(Shell.Path))
+    if not m.list_all(folder.text, ".replay", &files) { return 1 }
+    m.sort_paths(&files.used())
+    for replay in files.used() {
+      wrap(replays += 1)
+      if not holds(&m, folder.text, replay.text, m.room.joined([out, "/replays"])) { wrap(wrong += 1) }
+      if Os.times_asked() != 0 { return 1 }
+    }
+  }
+  Shell.say_number(replays)
+  Shell.say(" replays were played\n")
   Shell.say_number(same)
-  Shell.say(" worlds end in the state that spec/states.txt says, ")
+  Shell.say(" plays end in the state that spec/states.txt says, ")
   Shell.say_number(wrong)
-  Shell.say(" do not\n")
+  Shell.say(" plays or replays do not\n")
   return if wrong == 0 then 0 else 1
+}
+
+// Whether the replay [file] of the world in [folder] comes to the states that it says. Says which does not.
+positional fn holds(m: &Shell.Shell, folder: [u8], file: [u8], out: [u8]) -> bool {
+  let text = m.read(file) else ""
+  if ReplayFiles.goes_on(text) {
+    Shell.say(m.room.joined([m.shown(file), " has no `end`, so it would be played for ever\n"]))
+    return false
+  }
+  let all = stack(Lists.List(Shell.Path))
+  for word in stack([folder, "--fresh", "--headless", "--replay", file, "--out", out]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  let told = stack(Lists.List(u8))
+  let code = Performing.play_with(&m, all.used(), &told)
+  let held = Stores.lines_of(&m, told.used(), "held ")
+  if code == 0 and Stores.with_states(&m, text, held) == text { return true }
+  Shell.say(m.room.joined([m.shown(file), " does not come to what it says\n"]))
+  return false
 }

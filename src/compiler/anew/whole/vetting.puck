@@ -81,8 +81,9 @@ fn check_some(given: ptr) -> u32 {
   }
   let keep = stack(Supplies.Supply)
   keep.open(&hand.kept.source)
+  let told = &view_from_pointer(&[Summaries.Shapes], asked.facts, 1)[0]
   let facts = stack(Summaries.Shapes)
-  facts.copy(&view_from_pointer(&[Summaries.Shapes], asked.facts, 1)[0], &keep)
+  facts.copy(&told, &keep)
   let book = stack(Said.Book)
   book.source = tree.tokens.source
   book.supply.open(&hand.kept.source)
@@ -100,6 +101,15 @@ fn check_some(given: ptr) -> u32 {
     let words = stack(Lists.List(u8))
     keep.push_all(&words, book.words.used())
     let is_secret = hides(&types, &m, at, &hand.work)
+    // What a check noted of views is of its function alone: each one sees what the summaries told, whichever core has
+    // it and whatever that one checked before.
+    if facts.rows.count != told.rows.count {
+      facts.rows.count = 0
+      facts.heads.count = 0
+      facts.copy(&told, &keep)
+    }
+    // A check without memory is left undone, as all behind it, and is told as such.
+    if hand.kept.lacks or hand.work.lacks or keep.short or book.supply.short { break }
     if let to = &found[nth] {
       to = Found(
         is_done = true,

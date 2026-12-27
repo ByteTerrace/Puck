@@ -63,6 +63,9 @@ positional fn captured(w: &Weaving.Loom, own: Core.Region, v: u32, to: &Lists.Li
   let value = w.l.body.value(v)
   if value.is == .none or value.is == .constant or value.is == .unset { return }
   let maker = w.l.body.maker(v)
+  // A shader has no addresses, so a place, such as the state, is not handed to a block: the block reads there by
+  // itself.
+  if w.l.is_carded() and w.l.type_at(v) != 0 { return }
   if maker.op == .make or maker.op == .variant {
     for one in w.l.body.reads(maker) { captured(&w, own, one, &to) }
     return

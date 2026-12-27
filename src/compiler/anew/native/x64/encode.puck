@@ -292,6 +292,30 @@ positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
   return true
 }
 
+// Whether the jump at [at] goes to what comes right behind it in the bytes anyway: between the two stand labels and
+// moves of values to where they already are.
+positional fn goes_on(w: &Seats.Work, c: &Lir.Code, at: u32) -> bool {
+  let jump = c.ins.used()[at] else { return false }
+  for k in at..c.ins.count {
+    let i = c.ins.used()[k] else { return false }
+    if k == at or i.cold != jump.cold { continue }
+    if i.op == .label {
+      if i.label == jump.label { return true }
+    } else if i.op == .moves {
+      let defs = c.defined(i)
+      let uses = c.used(i)
+      for n in 0..length(defs) {
+        let d = defs[n] else { return false }
+        let u = uses[n] else { return false }
+        if not Notes.same(Seats.spot(&w, d), Seats.spot(&w, u)) { return false }
+      }
+    } else {
+      return false
+    }
+  }
+  return false
+}
+
 // ---- The bytes
 
 positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwinding.Step), out: &Emitted.Code) {
@@ -434,6 +458,7 @@ export positional fn encode(
       w.n.mark(.begin, out.statements.count)
       w.n.supply.push(&out.statements, statement)
     }
+    if i.op == .jump and goes_on(&w, &s.code, k) { continue }
     if i.op == .moves {
       hand_on(&w, &s, i)
     } else if i.op == .params {

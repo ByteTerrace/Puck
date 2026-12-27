@@ -92,13 +92,23 @@ fn read_some(given: ptr) -> u32 {
     c.s.wants.count = 0
     let before = c.s.m.functions.get(one.at) else { continue }
     Bodywork.written(&c, one.at)
-    if let to = &made[nth] { to = taken(&c, &main, base, one.at) }
+    let got = taken(&c, &main, base, one.at)
+    // What is cut short for want of memory is not what the body says, so it is left undone, as all behind it.
+    if has_run_short(&hand, &c) { break }
+    if let to = &made[nth] { to = got }
     // The next body sees the declarations, and nothing of this one.
     let _ = c.s.m.functions.set(index = one.at, item = before)
     back(&c, base)
     c.s.book.cut(clean)
   }
   return 0
+}
+
+/// Whether the core [hand], which writes with [c], had no memory for something that it asked for. What it holds since
+/// is not to be trusted.
+export positional fn has_run_short(hand: &Hand, c: &Writing.Writer) -> bool {
+  return hand.kept.lacks or hand.work.lacks or c.s.kept.short or c.s.work.short or c.work.short
+      or c.s.desk.room.short or c.s.book.supply.short
 }
 
 /// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends and no code.

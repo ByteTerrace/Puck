@@ -80,6 +80,8 @@ fn prove_some(given: ptr) -> u32 {
     let loose = stack(Lists.List(Writing.Loose))
     let _ = c.s.kept.put_all(&loose, c.loose.used())
     c.loose.count = 0
+    // A walk without memory proves less than there is to prove, so it is left undone, as all behind it.
+    if Spreading.has_run_short(&hand, &c) or prover.proof.arena.lacks or prover.proof.lasting.lacks { break }
     let own = c.s.m.functions.get(nth) else Modules.Function()
     if let to = &found[nth] {
       to = Found(

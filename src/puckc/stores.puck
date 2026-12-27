@@ -1397,3 +1397,43 @@ export positional fn found(lines: [Shell.Path], world: [u8]) -> [u8] {
   for one in lines { if world_of(one.text) == world { return one.text } }
   return ""
 }
+
+// The lines of [text] that begin with [front].
+export positional fn lines_of(m: &Shell.Shell, text: [u8], front: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if Texts.starts_with(text = line, front = front) { m.room.push_all(&all, m.room.joined([line, "\n"])) }
+  }
+  return all.used()
+}
+
+// The replay [text] with the states of [held] behind each `holds`, whose lines are `held <world> <tick> <state>`.
+export positional fn with_states(m: &Shell.Shell, text: [u8], held: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    let words = stack(Texts.Cursor(rest = line))
+    let tick = words.read_part(' ')
+    words.rest = Texts.trimmed(words.rest)
+    let is_holds = words.read_part(' ') == "holds"
+    let world = Texts.trimmed(words.rest)
+    let long = first_position(for c in world where c == ' ' or c == '#') else length(world)
+    let name = world[0..min(long, length(world))]
+    let front = m.room.joined(["held ", name, " ", tick, " "])
+    let state = lines_of(&m, held, front)[length(front)..][0..32] else ""
+    if not is_holds or state == "" {
+      m.room.push_all(&all, line)
+      m.room.push(&all, '\n')
+      continue
+    }
+    let end = min(sat(length(line) - length(world)) + length(name), length(line))
+    let behind = line[end..]
+    let mark = min(first_position(for c in behind where c == '#') else length(behind), length(behind))
+    let remark = behind[mark..]
+    m.room.push_all(&all, m.room.joined([line[0..end], " ", state, if remark == "" then "" else "  ", remark, "\n"]))
+  }
+  return all.used()
+}

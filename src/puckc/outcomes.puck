@@ -251,7 +251,7 @@ positional fn play_replay(
     if k != 0 { for word in stack(["--end", form.word]) { m.room.push(&all, Shell.Path(text = word)) } }
     let told = stack(Lists.List(u8))
     let code = Running.play_with(&m, all.used(), &told)
-    let held = lines_of(&m, told.used(), "held ")
+    let held = Stores.lines_of(&m, told.used(), "held ")
     if k == 0 { native = held }
     // 1 is also what a run gives whose replay says something else, which `--keep` is for.
     if held == native and (code == 0 or (keep and code == 1 and held != "")) { continue }
@@ -259,51 +259,11 @@ positional fn play_replay(
     return false
   }
   let text = m.read(file) else ""
-  let now = with_states(&m, text, native)
+  let now = Stores.with_states(&m, text, native)
   if now == text { return true }
   if keep { return m.write(file, now, false) or Checkouts.cannot(&m, "write", file) == 0 }
   let _ = wrong.add(&m, [m.shown(file), " does not say yet what its worlds hold: `puckc states --keep` writes it"])
   return false
-}
-
-// The lines of [text] that begin with [front].
-positional fn lines_of(m: &Shell.Shell, text: [u8], front: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  let rest = stack(Texts.Cursor(rest = text))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    if Texts.starts_with(text = line, front = front) { m.room.push_all(&all, m.room.joined([line, "\n"])) }
-  }
-  return all.used()
-}
-
-// The replay [text] with the states of [held] behind each `holds`, whose lines are `held <world> <tick> <state>`.
-positional fn with_states(m: &Shell.Shell, text: [u8], held: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  let rest = stack(Texts.Cursor(rest = text))
-  while length(rest.rest) > 0 bound greatest(u32) {
-    let line = rest.read_part('\n')
-    let words = stack(Texts.Cursor(rest = line))
-    let tick = words.read_part(' ')
-    words.rest = Texts.trimmed(words.rest)
-    let is_holds = words.read_part(' ') == "holds"
-    let world = Texts.trimmed(words.rest)
-    let long = first_position(for c in world where c == ' ' or c == '#') else length(world)
-    let name = world[0..min(long, length(world))]
-    let front = m.room.joined(["held ", name, " ", tick, " "])
-    let state = lines_of(&m, held, front)[length(front)..][0..32] else ""
-    if not is_holds or state == "" {
-      m.room.push_all(&all, line)
-      m.room.push(&all, '\n')
-      continue
-    }
-    let end = min(sat(length(line) - length(world)) + length(name), length(line))
-    let behind = line[end..]
-    let mark = min(first_position(for c in behind where c == '#') else length(behind), length(behind))
-    let remark = behind[mark..]
-    m.room.push_all(&all, m.room.joined([line[0..end], " ", state, if remark == "" then "" else "  ", remark, "\n"]))
-  }
-  return all.used()
 }
 
 // Plays the worlds of each of [folders] with a store under [out], and puts a line for each behind [to], in memory that

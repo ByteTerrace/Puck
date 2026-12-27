@@ -59,7 +59,11 @@ export positional fn failed(
       s.kept.push(&loose, Writing.Loose(function = function, step = call_behind(&body, one.step, own)))
       continue
     }
-    if (own.asks == .fits or own.asks == .within or own.asks == .nonzero) and Secrecies.hangs_on_veil(&body, one.step) {
+    // Where a secret says which place is meant, that is what is wrong, whether or not the place is one.
+    if function != nowhere and Secrecies.picks_place(s.desk.types, &s.m, function, &body, one.step, &s.work.from) {
+      s.tell(.SEC02, own.node, Secrecies.secret_place, "", "")
+    } else if (own.asks == .fits or own.asks == .within or own.asks == .nonzero)
+        and Secrecies.hangs_on_veil(&body, one.step) {
       s.tell(
         .SEC06,
         own.node,

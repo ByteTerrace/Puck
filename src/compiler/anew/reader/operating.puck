@@ -5,6 +5,7 @@ import Calling
 import Comparing
 import Constants
 import Core
+import Desks
 import Edges
 import Exacts
 import Modules
@@ -302,8 +303,13 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
   let found = Settling.settled(&c, given, wants_borrowed(&c, want), x)
   if found.is == .broken { return found }
   if is_value_field(&c, x) { return no_reference(&c, node) }
+  // A number is no struct, so where one of those is due nothing is referred to.
+  let is_number = c.s.row(found.type).is.form == .plain or c.s.row(found.type).is.form == .choice
+  if found.is == .place and is_number and c.s.row(want).is.form == .reference { return no_struct(&c, node) }
   if found.is == .place {
     if not found.writes {
+      // There is no `&` of what another module has.
+      if is_of_input(&c, found.value) { return no_struct(&c, node) }
       Naming.cannot_borrow(&c.s, x, node)
       return c.broken()
     }
@@ -325,10 +331,25 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
     }
     return found
   }
+  return no_struct(&c, node)
+}
+
+// Tells that the `&` at [node] shows no struct that lies in memory.
+positional fn no_struct(c: &Writing.Writer, node: u32) -> Writing.Found {
   c.s.tell(
     .T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", ""
   )
   return c.broken()
+}
+
+// Whether the place [at] is what an input shows, or a part of that.
+positional fn is_of_input(c: &Writing.Writer, at: u32) -> bool {
+  var step = c.draft.maker(at)
+  while step.op == .member or step.op == .element or step.op == .holding bound Desks.most_nested {
+    let whole = c.draft.reads(step)[0] else { return false }
+    step = c.draft.maker(whole)
+  }
+  return step.op == .input
 }
 
 // ---- Two operands

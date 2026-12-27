@@ -240,7 +240,14 @@ positional fn tree_of(unit: Unit) -> &[Grammar.Tree] where length(result) == 1 {
 
 // The first module of each name, and the first interface of each.
 // And whether the tests are read too, which go on where the reading of a module stopped.
-struct Names { modules: Maps.Map(u32, u32) interfaces: Maps.Map(u32, u32) reads_tests: bool }
+struct Names {
+  modules: Maps.Map(u32, u32)
+  interfaces: Maps.Map(u32, u32)
+  reads_tests: bool
+  closures: Lists.List(Closure)  /// Of each module that the compiler relies on, once all that it names.
+}
+
+struct Closure { from: u32 = 0 seen: &[bool] = [] }
 
 positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u32) {
   if to.get(name) != none { return }
@@ -342,15 +349,18 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
     return false
   }
   // What is known of where views lie, which the checks of every module read.
-  let lies = stack(Lists.List(u8))
+  let told_lies = stack(Lists.List(u8))
   for one in p.lies.rows.used() {
     for number in stack([(u128(one.type) << 8) | u8(one.how), one.view, one.source]) {
-      for byte in 0..16u32 { p.room.push(&lies, wrap(u8((number >> (8 * byte)) & 0xFF))) }
+      for byte in 0..16u32 { p.room.push(&told_lies, wrap(u8((number >> (8 * byte)) & 0xFF))) }
     }
   }
+  // Digested once, and each module's stamp takes the digest.
+  let lies: &[u8] = p.room.zeros(Sha256.digest_bytes)
+  if let out = &lies[0..Sha256.digest_bytes] { Sha256.hash(data = told_lies.used(), out = out) }
   // The checks go the way of the reading, which worked out the summaries.
   for n in 0..p.order.count {
-    if not check(&p, p.order.get(n) else nowhere, lies.used(), crew, &by) {
+    if not check(&p, p.order.get(n) else nowhere, lies, crew, &by) {
       complain(&p, "puckc", "the system gives no memory for the checks")
       return false
     }
@@ -417,13 +427,14 @@ positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   p.wrong = sat(p.wrong + 1)
 }
 
-// Whether the unit [from] names the unit [to], or names one that does, as far as what is read with it goes.
-positional fn reaches(p: &Program, names: &Names, from: u32, to: u32) -> bool {
-  let t = &table(&p)[0] else { return false }
+// The units that the unit [from] names, and those that they name, as far as what is read with it goes.
+positional fn closure(p: &Program, names: &Names, from: u32) -> &[bool] {
+  if let had = first(for one in names.closures.used() where one.from == from { one.seen }) { return had }
+  let t = &table(&p)[0] else { return [] }
   let seen: &[bool] = p.room.zeros(p.units.count)
   let open = stack(Lists.List(u32))
   p.room.push(&open, from)
-  seen[from] = true else { return false }
+  seen[from] = true else { return [] }
   for n: u32 in 0..p.units.count {
     let k = open.get(n) else { break }
     let unit = p.units.get(k) else { continue }
@@ -439,7 +450,6 @@ positional fn reaches(p: &Program, names: &Names, from: u32, to: u32) -> bool {
         continue
       }
       let at = named(&names, &declared, &t, &tree, id)
-      if at == to and k != to { return true }
       if at != nowhere and not (seen[at] else true) {
         seen[at] = true else { continue }
         p.room.push(&open, at)
@@ -447,7 +457,8 @@ positional fn reaches(p: &Program, names: &Names, from: u32, to: u32) -> bool {
       id += 1
     }
   }
-  return false
+  p.room.push(&names.closures, Closure(from = from, seen = seen))
+  return seen
 }
 
 // Reads the module [k] behind all that it names.
@@ -474,7 +485,7 @@ positional fn read_unit(
       if at == k { continue }
       // One that the module itself is made into, as the primes are into what hashes, is not taken in: the module would
       // wait for itself.
-      if reaches(&p, &names, at, k) { continue }
+      if closure(&p, &names, at)[k] else false { continue }
       if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
       p.room.push_all(&imported, (p.units.get(at) else Unit()).stamp)
     }

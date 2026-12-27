@@ -259,7 +259,7 @@ export positional fn made(
   }
   add_all(&m, &w, sources)
   let order = stack(Worldmaking.Order(
-    target = if asked.is_web then .web else .x64,
+    target = if asked.is_web then .web else .x64_wide,
     windows = asked.is_windows,
     crew = Commands.deep_crew(&m),
   ))

@@ -62,10 +62,7 @@ const most_guesses: u32 = 24
 // Forgets what any step from [from] to before [end] can write. A place that a later one of them gives away is one that
 // an earlier one can write in the next turn.
 export positional fn touched(k: &Proof.Knowledge, from: u32, end: u32) {
-  for at in from..max(from, end) {
-    let own = k.body.step(at)
-    if not Core.stays_here(own.op) { Whereabouts.gives_away(&k, own) }
-  }
+  for at in from..max(from, end) { Whereabouts.gives_away(&k, k.body.step(at)) }
   for at in from..max(from, end) { Whereabouts.effects(&k, k.body.step(at)) }
 }
 

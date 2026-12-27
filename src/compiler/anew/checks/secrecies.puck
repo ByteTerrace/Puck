@@ -61,6 +61,33 @@ export positional fn veil(s: &Secrecies, b: &Core.Body, from: &Memory.Source) ->
   return true
 }
 
+/// What `SEC02` says.
+export const secret_place: [u8] = "A secret says here which memory is read or written\nnote: Which memory code touches can be seen from outside, so no index, end of a slice or address comes from a secret.\nhelp: Go over all elements, read each, and keep the one that is meant: `let x = v[i]`, then `kept = if i == k then x else kept`."
+
+/// Whether a check that asks [asks] asks about a place in memory: an index, the ends of a slice, a length.
+export positional fn asks_place(asks: Core.Check) -> bool {
+  return asks == .within or asks == .ends_within or asks == .ordered or asks == .counts or asks == .long_enough
+      or asks == .same_count
+}
+
+/// Whether the check [at] of [body] asks about a place by a secret. Then `SEC02` is what is wrong there, also where
+/// the prover cannot say that the place is one. [body] is the code of the function [of] of [m]. It works the secrets of
+/// the function out, so it is for a check that failed. All comes from [from]; without enough the answer is `false`.
+export positional fn picks_place(
+  types: &Types.Table,
+  m: &Modules.Module,
+  of: u32,
+  body: &Core.Body,
+  at: u32,
+  from: &Memory.Source,
+) -> bool {
+  let step = body.step(at)
+  if step.op != .check or not asks_place(step.asks) { return false }
+  let s = stack(Secrecies)
+  if not work(&s, &types, &m, of, &body, [], &from) { return false }
+  return any(for n in 0..step.operands.count { secret_read(&s, &body, step, n) })
+}
+
 // Whether the step [at] stands in a side of a choice by a secret.
 positional fn in_side(body: &Core.Body, at: u32) -> bool {
   for k in 0..min(at, u32(min(length(body.steps), 1 << 30))) {

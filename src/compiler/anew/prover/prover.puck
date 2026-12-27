@@ -251,7 +251,7 @@ positional fn step(k: &Proof.Knowledge, at: u32) -> u32 depth most_deep bound gr
       notes_use(&k, at, own)
       if is_end or not Core.takes_loose(own.op) { holds_types(&k, at, own) }
     }
-    if not Core.stays_here(own.op) { Whereabouts.gives_away(&k, own) }
+    Whereabouts.gives_away(&k, own)
     if mixes(&k, own) {
       mixed(&k, at, own)
       return sat(at + 1)

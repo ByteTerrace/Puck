@@ -187,7 +187,10 @@ export positional fn made(
     swap_if {
       let other = (taken[3] else Writing.Taken()).value
       let step = Core.Step(op = .exchange, sort = u8(own.op), type = type)
-      return Operators.value(&c, d.work(step, stack([place.address, value, other])), type)
+      var made = Operators.value(&c, d.work(step, stack([place.address, value, other])), type)
+      // Whoever asks nothing of the word only wants it changed.
+      made.can_drop = true
+      return made
     }
     else { }
   }

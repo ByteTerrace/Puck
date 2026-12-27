@@ -850,8 +850,10 @@ export positional fn convert(c: &Writing.Writer, state: &Turning, given: Writing
       and Operators.lanes_of(&c, own.type) == 1
       and Operators.kind_of(&c, own.type).is_integer()
   if c.sense.cuts and is_whole and to.is_integer() and Operators.lanes_of(&c, type) == 1 {
-    // In a `wrap` nobody asks whether it fits.
-    var low = cut(&c, own, .wrap, type, node, one)
+    // In a `wrap` nobody asks whether it fits. The source says the type, so what a `wrap` lost before is meant.
+    var meant = own
+    meant.is_cut = false
+    var low = cut(&c, meant, .wrap, type, node, one)
     low.is_cut = false
     return low
   }

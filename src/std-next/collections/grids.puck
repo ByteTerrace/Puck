@@ -699,6 +699,83 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   flood(on = &grid, cells = group[0..words], through = through[0..words])
 }
 
+/// Does what [flood] does, for large boards on which little changes at a time, as with a long path or a front of water.
+/// It looks only at words that have new cells, where [flood] goes over the whole board for each step. [frontier] has to
+/// have two numbers for each word of [cells]. Returns `false`, and changes nothing, if it is shorter.
+export fn flood_far(on: &Shape, cells: &[u64], through: [u64], frontier: &[u32]) -> bool {
+  let words = length(cells)
+  let waiting = &frontier[0..words] else { return false }
+  let is_waiting = &frontier[words..words + words] else { return false }
+  let shifts = on.shift_count()
+  // The words that wait, as a ring: each waits at most once, so there is room for all.
+  var head: u32 = 0
+  var count: u32 = 0
+  for i in 0..words {
+    is_waiting[i] = 0
+    if cells[i] == 0 { continue }
+    waiting[count] = wrap(u32(i)) else { return false }
+    is_waiting[i] = 1
+    count = count + 1 else { return false }
+  }
+  // Each turn takes a word that waits, and a word waits only when it has new cells.
+  while count > 0 bound greatest(u32) {
+    let next = waiting[head] else { return true }
+    let at = u64(next)
+    head = if u64(head) + 1 < words then wrap(head + 1) else 0
+    count -= 1
+    is_waiting[at] = 0 else { return true }
+    // What its cells reach within the same word goes on at once.
+    while true bound word + 1 {
+      let here = cells[at] else { return true }
+      var added: u64 = 0
+      for number in 0..shifts {
+        let shift = on.shift_at(number) else { return true }
+        let by = u64(shift.distance & (word - 1))
+        let first = i64(at) + (shift.distance >> word_log2)
+        for half in 0..2 {
+          let to = first + half
+          if to < 0 { continue }
+          let bits = if half == 0 then here << by else here >> 1 >> (word - 1 - by)
+          let spot = u64(to)
+          let there = cells[spot] else { continue }
+          let more = bits & (shift.landings[spot] else 0) & (through[spot] else 0) & ~there
+          if more == 0 { continue }
+          cells[spot] = there | more else { continue }
+          if spot == at {
+            added = added | more
+            continue
+          }
+          if is_waiting[spot] != 0 { continue }
+          is_waiting[spot] = 1 else { continue }
+          var tail = u64(head) + u64(count)
+          if tail >= words { tail = tail - words else { return true } }
+          waiting[tail] = wrap(u32(to)) else { return true }
+          count = count + 1 else { return true }
+        }
+      }
+      if added == 0 { break }
+    }
+  }
+  return true
+}
+
+property(by: Drawn) {
+  let trial = stack(Trial)
+  trial.prepare(by = by, memory = stack([u64; tried_memory]))
+  let slow = stack([u64; tried_words])
+  slow = trial.cells
+  trial.shape.flood(cells = slow, through = trial.others)
+  let fast = stack([u64; tried_words])
+  fast = trial.cells
+  trial.shape.flood_far(cells = fast, through = trial.others, frontier = stack([u32; 2 * tried_words]))
+  fast == slow
+  // A frontier that is too short changes nothing.
+  let kept = stack([u64; tried_words])
+  kept = trial.cells
+  not trial.shape.flood_far(cells = kept, through = trial.others, frontier = stack([u32; 2 * tried_words - 1]))
+  kept == trial.cells
+}
+
 /// Replaces [cells] with all existing cells outside the set, excluding holes and padding.
 export fn complement(on: &Shape, cells: &[u64]) {
   for i in 0..length(cells) { cells[i] = ~cells[i] & (on.cells[i] else 0) }

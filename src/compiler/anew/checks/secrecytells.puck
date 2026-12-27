@@ -202,6 +202,7 @@ positional fn hands(
   if one.is == .function {
     let f = m.functions.get(one.number) else { return }
     let own = types.types(one.types)
+    if takes_room(&types, f, own) { find(&w, at, .room) }
     var k: u64 = 0
     for param in f.params.each(m.params.used()) {
       if types.row(param.type).is.form == .behaviour { continue }
@@ -245,10 +246,22 @@ positional fn answers(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32
   w.given = before
 }
 
+// Whether [given] has a secret for a type that [f] takes zeros of. It takes room for them from a source then, which
+// gives none for secrets.
+positional fn takes_room(types: &Types.Table, f: Modules.Function, given: [u32]) -> bool {
+  for one in types.types(f.opens) {
+    let row = types.row(one)
+    if row.is.marks & .zeroed == .none { continue }
+    if types.row(given[row.is.count] else 0).traits & (.hides | .leads) != .none { return true }
+  }
+  return false
+}
+
 // Holds what a call hands over to the types of the parameters of its function.
 positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step, of: u32) {
   let f = m.functions.get(step.number) else { return }
   let given = types.types(step.other)
+  if takes_room(&types, f, given) { find(&w, at, .room) }
   for n in 0..length(given) {
     let type = given[n]
     if Comparables.any_of(f) & SecretShapes.bit(n) == 0 { continue }
@@ -457,13 +470,7 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
     loop { if Secrecies.goes_by_secret(&w.s, &w.body, step) { find(&w, at, .asks) } }
     check {
       if any_hidden(&w, step) {
-        let is_place = step.asks == .within
-            or step.asks == .ends_within
-            or step.asks == .ordered
-            or step.asks == .counts
-            or step.asks == .long_enough
-            or step.asks == .same_count
-        if is_place {
+        if Secrecies.asks_place(step.asks) {
           find(&w, at, .address)
         } else if step.to != nowhere or Core.may_end(step) {
           find(&w, at, .asks)
@@ -554,7 +561,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC02,
         at.start,
         at.end,
-        "A secret says here which memory is read or written\nnote: Which memory code touches can be seen from outside, so no index, end of a slice or address comes from a secret.\nhelp: Go over all elements, read each, and keep the one that is meant: `let x = v[i]`, then `kept = if i == k then x else kept`.",
+        Secrecies.secret_place,
         "",
         "",
       )
