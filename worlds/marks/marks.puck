@@ -80,6 +80,8 @@ export state {
   // A melt changes future deals only. Save the weights of each live strip.
   dealt_with: [[u32; Press.kinds]; slots] = 0
   serial: [u32; slots] = 0
+  after_stamp: u32 in 0..Press.kinds = 0
+  after_melt: u32 in 0..Press.kinds = 0
   slot: u32 in 0..slots = 0
   at: u32 in 0..Press.wide = 28
   paper: u32 = 0
@@ -403,6 +405,8 @@ tick {
   }
   state.check_sheets()
   state.check_paper()
+  let peek = u64(ticket) * (2 * deals_of_a_ticket) + 2 * (dealt % deals_of_a_ticket)
+  state.forecast(words = (random_at(deals, peek), random_at(deals, peek + 1)))
   // Check the just printed row even when the stamp also advanced the press.
   state.check_windows(r = ticks % rows)
   if does_stamp { state.check_windows(r = printed) }
@@ -658,6 +662,39 @@ example {
     let score = Press.worth(lit = Bits.prefix_xor(marks = ink), wanted = wanted)
     5 * score >= 3 * i32(width)
   }
+}
+
+// The next word pair is fixed. Melting can move its boundary to a different strip.
+fn forecast(own: &State, words: u32x2) {
+  own.after_stamp = Weights.pick(from = own.table, draw = words)
+  own.after_melt = own.after_stamp
+  let from = own.offers[own.slot].kind
+  let to = own.offers[(own.slot + 1) % slots].kind
+  if from == to or own.weights[from] == 0 { return }
+  let weights = stack([u32; Press.kinds])
+  for k in 0..Press.kinds { weights[k] = own.weights[k] }
+  sat(weights[from] -= 1)
+  sat(weights[to] += 1)
+  let future = stack([Weights.Column; Press.kinds])
+  if Weights.build(columns = future, weights = weights) {
+    own.after_melt = Weights.pick(from = future, draw = words)
+  } else {
+    own.note(what = .weights, number = from, expected = total, got = 0)
+  }
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  for _ in 0..12 {
+    let stamp = own.after_stamp
+    tick(own = &own, player = Gamepads.Gamepad(buttons = .south))
+    own.offers[0].kind == stamp
+    let melt = own.after_melt
+    tick(own = &own, player = Gamepads.Gamepad(buttons = .west))
+    own.offers[0].kind == melt
+  }
+  own.wrong == Wrong()
 }
 
 world marks {
