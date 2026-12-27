@@ -1,0 +1,14 @@
+module HandedFunc
+
+fn run_it(x: secret u64, do: fn(a: secret u64) -> u64) -> u64 {
+  return do(a = x)
+}
+
+fn bad(a: u64) -> u64 {
+  if a == 0 { return 1 }
+  return 2
+}
+
+export fn leak(k: secret u64) -> u64 {
+  return run_it(x = k, do = bad)  // says T046
+}

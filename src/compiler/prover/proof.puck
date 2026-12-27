@@ -1,0 +1,386 @@
+/// What a walk over the core of one function holds while it runs, and the questions about its values that all of the
+/// walk asks: what type a number has, which atom stands for it, between which numbers it lies.
+///
+/// [Prover] walks. [Results] says what each step makes, [Premises] what a condition says, [Whereabouts] what lies in
+/// memory, [Meetings] what is known behind a construct, [Recurrences] what holds in every turn, [Rulings] what becomes
+/// of each check, [Sayings] what a claim of a function says, and [Bounding] whether a number is proved to lie
+/// somewhere.
+///
+/// Each question here is one look-up. The values of one function are some thousand at most.
+///
+/// **What is learned here, and why it is so:**
+/// - [same]: a step that is proved to change nothing gives the very number that it took.
+module Proof
+import Arenas
+import Bounds
+import Contents
+import Core
+import Edges
+import Proven
+import Kinds
+import Lists
+import Modules
+import Reaches
+import Relations
+import Spans
+import Supplies
+import Types
+
+export const nowhere: u32 = Core.nowhere
+
+// How many of these can be open at once. A loop takes seven for each turn that is walked, and the parser lets nothing
+// stand deeper than 100 in each other.
+export const most_deep: u32 = 2400
+
+/// Which step is the last one that leaves a construct, and which check the last one that leads to its second region.
+export struct Leaves { by: u32 = 0 failing: u32 = 0 }
+
+/// A construct that is walked.
+export struct Open {
+  step: u32 = nowhere
+  known: Relations.Mark = Relations.Mark()
+  held: Contents.Mark = Contents.Mark()
+  atoms: u32 = 0            // How many atoms there were.
+  ways: Spans.Span = Spans.Span()
+  fails: u32 = 0            // How many ways lead to its second region by a check.
+  takens: u32 = 0           // How many rows of [Proof.Knowledge.takens] there were.
+  keeps: bool = false       // Whether it gives a truth value or what may be none, so that each way counts.
+}
+
+/// A range that a way knows of an atom, which other one it is, if it is one, and the first of its lanes.
+export struct Narrowed { atom: u32 = 0 range: Bounds.Range = Bounds.Range() same: u32 = nowhere lanes: u32 = nowhere }
+
+/// That the number [own] that a way hands on is at most [high] more than the atom [other], and that at most [low] more
+/// than it.
+export struct Gap { own: u32 = nowhere other: u32 = nowhere high: Edges.End = Edges.End() low: Edges.End = Edges.End() }
+
+/// What a way knows that leaves a construct, or goes to the second region of an attempt for a check that fails.
+export struct Way {
+  of: u32 = nowhere         // The construct,
+  step: u32 = nowhere       // and the step that leaves it.
+  is_failure: bool = false
+  facts: Spans.Span = Spans.Span()   // In [Proof.Knowledge.facts].
+  ranges: Spans.Span = Spans.Span()  // In [Proof.Knowledge.ranges].
+  given: Spans.Span = Spans.Span()   // There too: of the numbers that it hands on.
+  held: Spans.Span = Spans.Span()    // In [Proof.Knowledge.held].
+  gaps: Spans.Span = Spans.Span()    // In [Proof.Knowledge.gaps].
+  // Of the first way what it knows of the numbers that it hands on beside two others or more, by the values of the
+  // construct. A row stays as long as all ways know it.
+  sums: Spans.Span = Spans.Span()    // In [Proof.Knowledge.facts].
+  // What the first way knows of numbers that are made in the construct. It counts where no other way leads on.
+  news: Spans.Span = Spans.Span()    // In [Proof.Knowledge.ranges].
+  inner: Spans.Span = Spans.Span()   // In [Proof.Knowledge.facts].
+  still: u64 = 0                     // Which things that a state says hold here.
+  unlike: Spans.Span = Spans.Span()  // In [Proof.Knowledge.facts]: sums that are not 0.
+}
+
+/// Which numbers of the table [table] were looked at: in its rows [rows], each of [width] numbers, the [lanes] from
+/// [column] on.
+export struct Column {
+  table: u32 = nowhere
+  column: u64 = 0
+  width: u64 = 0
+  lanes: u32 = 0
+  rows: Spans.Span = Spans.Span()
+}
+
+/// That the numbers [at] lie in [range].
+export struct Looked { at: Column = Column() range: Bounds.Range = Bounds.Range() }
+
+/// A state that some step trusts ([Core.Op.trust]): where it lies, and its type.
+export struct Trusted { spot: u32 = nowhere type: u32 = 0 }
+
+/// That a way leads out of a construct with the number [range] as the value [value] of it. Where that is known to be
+/// another one the way was not taken, and where one way alone is left all of it is known that this way knew. Of what
+/// may be none the number is its flag. What lies in memory counts as long as nothing more was written than by then.
+///
+///     if i < length(v) and v[i] < 4 { }     // in the block both hold, and `v[i]` is the number that was compared
+export struct Taken {
+  value: u32 = nowhere
+  step: u32 = nowhere       // The construct.
+  range: Bounds.Range = Bounds.Range()
+  writes: u32 = 0
+  way: Way = Way()
+}
+
+/// A sum that is at most 0, kept for a way.
+export struct Kept { terms: Spans.Span = Spans.Span() plus: i256 = 0 stays: bool = true }
+
+/// A number that goes on from turn to turn: a value that a loop or the blocks of a call hand on, an atom of one, or
+/// what lies at a spot that they write.
+export struct Moving {
+  atom: u32 = nowhere       // The atom at the beginning of the turn that is walked.
+  which: u32 = nowhere      // Which of the values that go on it is or is of, or none for a spot,
+  nth: u32 = nowhere        // and its number among the atoms of that, or none for the whole.
+  first: u32 = nowhere      // What it is before the first turn.
+  spot: u32 = nowhere
+  type: Bounds.Range = Bounds.Range()
+  guess: Bounds.Range = Bounds.Range()  // Where a trial takes it to lie in every turn: at first where it begins.
+  next: Bounds.Range = Bounds.Range()   // Between which numbers the turns of the last trial put it,
+  least: Edges.End = Edges.End()        // what one adds at least
+  most: Edges.End = Edges.End()         // and at most,
+  is_met: bool = false      // and whether one went on at all.
+  has_moved: bool = false   // Whether the guess did not hold in the last trial,
+  is_open: bool = false     // and whether one that does not hold again goes to the end of the type.
+}
+
+/// That a sum of numbers is at most [gap] at the beginning of each turn: how one of them is beside another, or all that
+/// a comparison has.
+export struct Guess {
+  terms: Spans.Span = Spans.Span()   // In [Proof.Knowledge.parts], whose atoms are places (`Recurrences.place_of`).
+  gap: i256 = 0
+  begins: i256 = 0          // What it is before the first turn.
+  stays: bool = true
+  was_moved: bool = false
+}
+
+/// What trials found of a loop, or of a call with blocks.
+export struct Found {
+  step: u32 = nowhere
+  moving: Spans.Span = Spans.Span()
+  guesses: Spans.Span = Spans.Span()
+  is_settled: bool = false  // Whether the last trial kept every guess. If not, nothing is known of what goes on.
+}
+
+/// A turn of a loop, or a block of a call, that is walked.
+export struct Turning {
+  step: u32 = nowhere
+  turn: u32 = nowhere       // The atom that counts the turns before it.
+  carried: u32 = 0          // How many values go on.
+  moving: Spans.Span = Spans.Span()
+  guesses: Spans.Span = Spans.Span()
+  is_trial: bool = false
+  has_moved: bool = false   // Whether some guess did not hold again where it went on.
+}
+
+export struct Knowledge {
+  arena: Arenas.Arena       // What the last walk found lies here, until the next one begins.
+  lasting: Arenas.Arena     // Room for formulas, which every walk takes again.
+  desk: Supplies.Supply
+  r: Relations.Relations
+  c: Contents.Contents
+  reach: Reaches.Reach
+  body: Core.Body
+  room: Supplies.Supply
+  types: &[Types.Table]
+  heads: Modules.Heads
+  f: Modules.Function
+  given: u32                       /// The types of the version that is walked, or 0.
+  outcomes: &[Proven.Outcome]      /// Of each step that is a check.
+  numbers: &[bool]          /// Of each value whether it is one number that a range says something of.
+  turns: &[u32]             /// Of each loop the most turns,
+  counted_turns: &[bool]    /// where somebody knows them.
+  made: &[Bounds.Range]     /// Of each value where it is made.
+  reached: &[bool]          /// Of each step whether something gets there.
+  leaves: &[Leaves]         // Of each step that is a construct.
+  uses: Lists.List(Proven.Use)  // In the order of their steps.
+  uncut: &[bool]            /// Of each step that cuts a number to its type whether that was one of it already.
+  fails: Lists.List(Proven.Shortfall)
+  opened: Lists.List(Open)
+  ways: Lists.List(Way)
+  takens: Lists.List(Taken)
+  trusted: Lists.List(Trusted)
+  // What was looked for in tables, since each walk of a loop asks the same again. One that another drives out is looked
+  // for again.
+  looked: &[Looked]         // By the hash of the column.
+  products: Lists.List(u32)  // The values that products of two unknown numbers gave.
+  rests: Lists.List(u32)    // The values that remainders gave,
+  shares: Lists.List(u32)   // and those that quotients did.
+  // Choices that are known to be so or not, though it was open which way gave that. A value never changes, so one that
+  // another way through the code asked for is asked again in vain at most.
+  open_choices: Lists.List(u32)
+  is_asking: bool           // Whether these are asked again just now.
+  facts: Lists.List(Kept)
+  terms: Lists.List(Relations.Term)
+  ranges: Lists.List(Narrowed)
+  held: Lists.List(Contents.Held)
+  held_next: u64            // Where the search for a row of a way begins (`Meetings.lies`).
+  gaps: Lists.List(Gap)
+  met: Lists.List(u32)      // Of each atom the number of the last question that met it.
+  question: u32
+  moving: Lists.List(Moving)
+  guesses: Lists.List(Guess)
+  parts: Lists.List(Relations.Term)
+  turning: Lists.List(Turning)
+  found: Lists.List(Found)
+  /// Whether the walk got to the end. One that stopped before asked nothing of what comes behind.
+  is_whole: bool
+  is_cut: bool              /// Whether some construct stood too deep for it, so that what is in that was not walked.
+  is_void: bool             /// Whether nothing that a call hands over is as the function asks.
+  /// Whether each trial looks whether it left all as it found it ([Relations.Relations.is_checked]).
+  is_checked: bool
+  differs: bool             /// Whether one did not.
+}
+
+/// What is known of the type [type].
+export positional fn row(k: &Knowledge, type: u32) -> Types.Row { return k.c.row(type) }
+
+export positional fn kind_of(k: &Knowledge, type: u32) -> Kinds.Kind {
+  let is = k.row(type).is
+  return if is.form == .plain or is.form == .choice then is.kind else .none
+}
+
+/// Between which numbers one of the type [type] lies ([Types.limits]). Of what is no number nothing is said.
+export positional fn limits(k: &Knowledge, type: u32) -> Bounds.Range {
+  let types = &k.types[0] else { return Bounds.any }
+  return if is_number(&k, type) then types.limits(type) else Bounds.any
+}
+
+// Whether a value of [type] is one number whose size a proof can ask about.
+export positional fn is_number(k: &Knowledge, type: u32) -> bool {
+  let is = k.row(type).is
+  return (is.form == .plain and is.kind != .ptr and not is.kind.is_float())
+      or is.form == .choice
+      or is.form == .measure
+      or (is.form == .open and is.marks & .number != .none)
+}
+
+// Has nothing be known of the atom [at] but that it lies in [range]. A loop makes its values anew in each walk.
+export positional fn renew(k: &Knowledge, at: u32, range: Bounds.Range) {
+  k.r.renew(at, range)
+  k.c.places(at, nowhere)
+}
+
+// The atom [nth] of the value [v], or [nowhere] where nobody asked for it.
+export positional fn atom_of(k: &Knowledge, v: u32, nth: u32) -> u32 {
+  let own = k.body.value(v)
+  if own.is == .result {
+    let step = k.body.step(own.of)
+    if step.op == .make { return k.body.read(step, nth) }
+    if step.op == .variant { return nowhere }
+  }
+  var at = own.first
+  while at != nowhere bound greatest(u32) {
+    let one = k.body.value(at)
+    if one.nth == nth { return at }
+    at = one.next
+  }
+  // One that is a number is its own atom.
+  return if nth == 0 and is_number(&k, own.type) then v else nowhere
+}
+
+/// Between which numbers the value [v] lies here, also by what it is made of.
+export positional fn range_of(k: &Knowledge, v: u32) -> Bounds.Range {
+  if k.r.is_idle { return Bounds.nothing }
+  let own = k.r.range(v)
+  let value = k.body.value(v)
+  if value.is != .result { return own }
+  let op = k.body.step(value.of).op
+  let is_sum = op == .add or op == .subtract or op == .negate or op == .multiply or op == .shift_left or op == .scale
+  if not is_sum { return own }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  if s.is_far { return own }
+  return own.meet(Bounds.Range(low = k.r.lowest(&s), high = k.r.highest(&s)))
+}
+
+// The step behind the last region of the step [own], which stands at [at].
+export positional fn behind(k: &Knowledge, at: u32, own: Core.Step) -> u32 {
+  var end = sat(at + 1)
+  var region = own.region
+  while region != 0 bound greatest(u32) {
+    let one = k.body.regions[region] else { break }
+    end = max(end, one.end)
+    region = one.beside
+  }
+  return end
+}
+
+/// How many steps of the value [v] are the number 1.
+export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End {
+  let own = k.body.value(v)
+  return if own.unit != 0 then (k.body.numbers[own.unit] else Edges.of(1)) else step_of(&k, own.type)
+}
+
+// How many steps of a number that is stored in [type] are the number 1.
+export positional fn step_of(k: &Knowledge, type: u32) -> Edges.End {
+  let kind = kind_of(&k, type)
+  return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
+}
+
+// Has the value [v] be the same number as [a].
+export positional fn same(k: &Knowledge, v: u32, a: u32) {
+  if a == nowhere or unit_of(&k, v) != unit_of(&k, a) { return }
+  let own = k.body.value(a)
+  let maker = if own.is == .result then k.body.step(own.of).op else .nothing
+  let is_sum = maker == .add
+      or maker == .subtract
+      or maker == .negate
+      or maker == .multiply
+      or maker == .shift_left
+      or maker == .scale
+  if own.is != .constant and not is_sum {
+    k.r.join(v, a)
+    return
+  }
+  // A sum is no atom: the two are at most each other.
+  k.r.learn_less(v, 0, a)
+  k.r.learn_less(a, 0, v)
+}
+
+// Where the members of a struct are: the atoms of a value from [first] on, or a spot. With [as_seen] what this function
+// saw or wrote there last counts, also where another thread can write ([Contents.seen]).
+export struct Holder { value: u32 = nowhere first: u32 = 0 spot: u32 = nowhere as_seen: bool = false }
+
+// The truth value that [v] is, or the flag of one that may be none, or [nowhere].
+export positional fn truth_of(k: &Knowledge, v: u32) -> u32 {
+  let type = k.body.value(v).type
+  if kind_of(&k, type) == .bool and k.row(type).is.lanes <= 1 { return v }
+  return if k.row(type).is.form == .maybe then atom_of(&k, v, 0) else nowhere
+}
+
+// Whether the atom [atom] was there when the construct [one] began.
+export positional fn was_there(k: &Knowledge, atom: u32, one: Open) -> bool {
+  var at = atom
+  for _ in 0..8 {
+    if at >= length(k.body.values) { return at < one.atoms }
+    let own = k.body.value(at)
+    match own.is {
+      constant, param, unset, none { return true }
+      result { return own.of < one.step }
+      carried { return own.of < one.step }
+      atom { at = own.of }
+    }
+  }
+  return false
+}
+
+// Adds the atom [v] to [s], as the sum that it is if it is a value.
+export positional fn add_atom(k: &Knowledge, s: &Relations.Sum, v: u32, times: i256) {
+  if v < length(k.body.values) { k.r.add(&s, v, 0, times) } else { s.put(k.r.root(v), times) }
+}
+
+export positional fn range_there(k: &Knowledge, v: u32) -> Bounds.Range {
+  return if v < length(k.body.values) then range_of(&k, v) else k.r.range(v)
+}
+
+// The function that the call [own] goes to.
+export positional fn callee(k: &Knowledge, own: Core.Step) -> Modules.Function {
+  return k.heads.functions[own.number] else Modules.Function()
+}
+
+export positional fn param_type(k: &Knowledge, f: Modules.Function, nth: u32) -> u32 {
+  return (k.heads.params[i64(f.params.at) + nth] else Modules.Param()).type
+}
+
+// Notes what became of the check at [at].
+export positional fn comes(k: &Knowledge, at: u32, outcome: Proven.Outcome) {
+  if is_sure(&k) { k.outcomes[at] = outcome else { return } }
+}
+
+// How many numbers a comparison has at most of which a guess takes them all together.
+export const most_together: u32 = 4
+
+// Whether what is found now is so, and does not hang on the guess of a trial.
+export positional fn is_sure(k: &Knowledge) -> bool { return all(for one in k.turning.used() { not one.is_trial }) }
+
+// The atom that counts the turns of the loop [step], if that is walked.
+export positional fn turn_of(k: &Knowledge, step: u32) -> u32 {
+  let all = k.turning.used()
+  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == step { all[length(all) - 1 - n].turn })
+      else nowhere
+}
+
+// Any number of turns.
+export fn any_turns() -> Bounds.Range { return Bounds.Range(low = Edges.End(), high = Edges.power(64)) }

@@ -1,6 +1,6 @@
 import subprocess,time,threading,os,statistics as st,re,sys
-O=os.getcwd()+'/out/anew'; F='worlds/shoal/shoal.puck'; src=open(F).read(); assert src.count('0.013 + n')==1
-P={'old':os.getcwd()+'/bootstrap/seed/puckc-tools','new':O+'/bin/commands'}
+O=os.getcwd()+'/out/counts'; F='worlds/shoal/shoal.puck'; src=open(F).read(); assert src.count('0.013 + n')==1
+P={'old':os.getcwd()+'/out/counts/old','new':O+'/bin/commands'}
 def put(k): open(F,'w').write(src.replace('0.013 + n','0.013%02d + n'%k))
 def say(l,x): print('%s: median %.3f s (%.3f to %.3f), %d turns'%(l,st.median(x),min(x),max(x),len(x)),flush=True)
 k=10

@@ -4,7 +4,7 @@
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
 It starts `puckc` through the [host](../../src/host/README.md). With `--platform web` that runs each program as WebAssembly too, and
 with `--passes` what the [passes](../../src/puckc/README.md) make of it in the interpreter.
-With `--invited` their code has the copies that the [price model](../../src/compiler/invited.puck) puts in the place of
+With `--invited` their code has the copies that the price model puts in the place of
 calls, as a linked program has it. Without it nothing tries those, so take it before a merge.
 
     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--platform web] [--passes] [--invited]] [--out <dir>] [--shrink [--tries <n>]]
@@ -144,8 +144,8 @@ the cut too 41 times. `checked` finds the last one 38 times and the first one on
 
 [A case](../../cases/goes-on.puck) keeps the two about loops, which no other one saw.
 
-`rows` finds these in [several turns at once](../../src/compiler/abreast.puck) and in
-[what says that turns are free of each other](../../src/compiler/apart.puck), here in 3,000 programs:
+`rows` finds these in several turns at once and in
+what says that turns are free of each other, here in 3,000 programs:
 
 | Planted | Found |
 |---|---|
@@ -204,7 +204,7 @@ Raw code may share its memory with other threads, so the compiler takes nothing 
 is why only half of `rows`, and one in seven of `shared`, are raw modules with a `property` over a page: a kind
 that is raw throughout is blind to the passes that remember what memory holds.
 
-`shared` finds these in [what memory holds](../../src/compiler/contents.puck), here in 6,000 programs:
+`shared` finds these in what memory holds, here in 6,000 programs:
 
 | Planted | Found |
 |---|---|
@@ -218,7 +218,7 @@ that is raw throughout is blind to the passes that remember what memory holds.
 | A loop that writes by both names keeps what it held | No |
 | A read goes in front of a loop that may have no turn | No: it shows only where a page is missing |
 
-In 6,000 programs `shared` finds these in [what a loop holds in a register](../../src/compiler/keeps.puck):
+In 6,000 programs `shared` finds these in what a loop holds in a register:
 
 | Planted | Found |
 |---|---|
@@ -234,7 +234,7 @@ In 6,000 programs `shared` finds these in [what a loop holds in a register](../.
 | A place is held though no turn may come to it | Seldom: 1, where a view has no memory |
 | A place is held though something reads or writes a part of it, or a limit of an index is taken for one less | No |
 
-Loops of [lanes](../../src/compiler/abreast.puck) over two rows of different widths have to ask whether these are apart.
+Loops of lanes over two rows of different widths have to ask whether these are apart.
 Of 553 that `shared` drew in 900 programs, 359 had lanes, and it finds these there:
 
 | Planted | Found |
@@ -249,7 +249,7 @@ had this fault, and none without.
 
 `fields` found that a statement read a place as it was before the one in front of it stored there: in some 90 of
 12,000 programs, and never while a turn had only one statement. In 6,000 programs it finds these in
-[loops over neighbours](../../src/compiler/reeled.puck):
+loops over neighbours:
 
 | Planted | Found |
 |---|---|
@@ -280,7 +280,7 @@ over the end. It found that the same pass took `sat(j -= 1)` for a step that alw
 wrong, about half of them for the one and half for the other. A place that the checker may not know to be an element is
 asked for by one `if` around its statement, since a loop goes in lanes only where most need no question.
 
-In 6,000 programs it finds these in [counts that close in](../../src/compiler/closings.puck):
+In 6,000 programs it finds these in counts that close in:
 
 | Planted | Found |
 |---|---|

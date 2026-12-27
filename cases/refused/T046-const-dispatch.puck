@@ -1,0 +1,18 @@
+module ConstDispatch
+
+fn bad(a: u64) -> u64 {
+  let table = stack([u8; 256])
+  for i in 0..256 { table[i] = wrap(u8(i ^ 0x5A)) }
+  if a == 0 { return 1 }
+  return u64(table[a & 255]) + (1000 / (a | 1))
+}
+
+const ops: [fn(a: secret u64) -> u64; 1] = [bad]  // says T046
+
+export fn leak(k: secret u64) -> u64 {
+  return ops[0](a = k)
+}
+
+example {
+  leak(k = 5) == 295
+}

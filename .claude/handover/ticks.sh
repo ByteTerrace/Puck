@@ -2,7 +2,7 @@
 # Ticks of three worlds by the old compiler and by the new one in turn: bash ticks.sh <old puckc> <new puckc> <turns>
 # Run it at the root of the checkout whose sources both compile. It prints, in ns, the world's own code and the node, and
 # the states, which have to be the same.
-o=$PWD/out/anew; mkdir -p $o
+o=$PWD/out/counts; mkdir -p $o
 for w in stroll:723600 shoal:723600 cells:72000; do n=${w#*:}; w=${w%:*}
   for t in $(seq $3); do for by in old new; do p=$1; [ $by = new ] && p=$2
     $p run worlds/$w --fresh --ticks $n --seed 7 --out $o/s-$by > $o/hand.txt 2>&1; c=$?

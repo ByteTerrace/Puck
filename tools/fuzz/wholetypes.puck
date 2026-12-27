@@ -87,7 +87,8 @@ export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisi
     let shape = stack(Shape)
     shape = Shape()
     let is_mixed = d.is_so(50)
-    let least = 384 + 64 * d.below(11)
+    // Five to eight words are few enough for registers and more than there are to spare in a loop.
+    let least = if d.is_so(50) then 320 + 64 * d.below(4) else 384 + 64 * d.below(11)
     for _ in 0..most_even {
       if shape.bits >= least { break }
       let of = if is_mixed then evens[d.below(length(evens))] else 1

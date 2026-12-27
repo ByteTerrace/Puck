@@ -1,0 +1,50 @@
+module HandedBypassClean
+
+fn run_void(x: secret u64, do: fn(a: secret u64)) {
+  do(a = x)
+}
+
+// Public function with a secret-dependent loop, branch, division, and table lookup!
+fn bad_work(a: u64) {
+  let table = stack([u8; 256])
+  var acc: u64 = 0
+  if a != 0 {
+    acc = table[a & 255] + (1000 / (a | 1))
+  }
+  let _ = acc
+}
+
+export fn leak(k: secret u64) {
+  run_void(x = k, do = bad_work)  // says T046
+}
+
+// Even better: observe the leaked value via a side-effect on a writable view!
+fn run_write(x: secret u64, do: fn(a: secret u64) -> u64) -> u64 {
+  return do(a = x)
+}
+
+fn leak_val(a: u64) -> u64 {
+  if a == 0 { return 1 }
+  return 1000 / (a | 1)
+}
+
+// Wait: in HandedFunc2, `run_it'leak'block1` failed SEC10 ONLY because it returned `u64` derived from `a`!
+// What if `leak_val` does NOT return `a` — wait: what if `bad_work` calls a function or writes to a cell or loops?
+// Wait: what if we return `0` in `bad_ret` AFTER branching/looping/dividing on `a`?!
+fn leak_side(a: u64) -> u64 {
+  var acc: u64 = 0
+  if a != 0 {
+    acc = 1000 / (a | 1)
+  }
+  let _ = acc
+  return 0
+}
+
+export fn leak_via_ret0(k: secret u64) -> u64 {
+  return run_write(x = k, do = leak_side)  // says T046
+}
+
+example {
+  leak(k = 5)
+  leak_via_ret0(k = 5) == 0
+}

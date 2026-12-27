@@ -1,0 +1,6 @@
+module Rooms
+import Arenas
+fn kept(arena: &Arenas.Arena) -> bool {
+  let own = room([secret u8; 16], &arena.source) else { return false }  // says SEC05
+  return length(own) == 16
+}

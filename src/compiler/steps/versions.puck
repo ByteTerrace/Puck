@@ -1,0 +1,584 @@
+/// Makes the code of a program from its roots: of each function that is reached its version for the types and the
+/// blocks with which it is called. All of it goes into one module of steps ([Pir]), where nothing is left open.
+///
+///     versions.begin(types, others, root, &system)
+///     let _ = versions.asked(home = 0, function = 3, types = 0)
+///     versions.make()
+///
+/// A function that nobody calls has no code. One that leaves a type open has a version for each type that it is called
+/// with, and the walk that proves it runs again for that: with the type known, more is.
+///
+/// A block that a call hands over is a function with a name of its own, as `total'block1` is. The function that is
+/// handed it has a version that calls it by that name, and takes along what it reads and changes ([Invoking]). Whether
+/// the one goes into the other then is for the passes to weigh.
+///
+/// **Many cores.** The work is done in rounds. In a round each version that nobody has made yet is made by one of the
+/// workers ([Workers]), into rows of its own that name what they call. When all of them are done, what they made is put
+/// into the program in the order of the versions, and what they were asked for becomes the versions of the next round,
+/// in the order of the names. A name follows from the version alone ([Keyed]), so any number of threads gives the same
+/// bytes. At the end the functions are put in the order of the source.
+///
+/// Each version costs a look-up by its name, so the whole costs what the functions cost.
+raw module Versions
+import Abilities
+import Core
+import Crews
+import Keyed
+import Lists
+import Lowered
+import Merging
+import Modules
+import Output
+import Pages
+import Pir
+import Sorts
+import Spans
+import Tables
+import Views
+import Types
+import Weaving
+import Workers
+
+const nowhere: u32 = greatest(u32)
+const most_threads: u32 = 256
+
+export struct Versions {
+  o: Output.Output          /// The program.
+  /// The threads, if somebody lends some. Lowering recurses for each construct that stands in another, up to
+  /// `Weaving.most_deep`, which takes more than the stack of `Commands.crew`: lend `Commands.deep_crew`.
+  crew: Crews.Crew
+  by: u64                   // Where memory comes from without them.
+  workers: Lists.List(u64)  // The address of each.
+  all: Lists.List(Workers.Version)
+  done: u32                 // How many of them have code.
+  misses: bool              /// Whether a mistake that was told took a function its code.
+  named: Lists.List(u32)    // Of each symbol one more than the version that has it.
+  rows: Lists.List(u32)     // Of each symbol one more than the function of the program that has it.
+  places: Lists.List(u64)   // Of each function of the program where it comes in the source.
+  handings: Lists.List(Weaving.Handing)
+  lists: Lists.List(Pir.Type)
+  has_table: Lists.List(bool)  // Of each symbol whether the program has a table or a cell of that name.
+  sound: &[Sound]           // Of each module whether code can be made of it,
+  is_whole_: &[bool]        // and the same as the workers read it.
+  noted: &[Workers.Noted]
+  addressed: Lists.List(bool)
+  seconds: Lists.List(bool)
+  is_noted: bool            // Whether what is noted is of the modules that there are.
+}
+
+/// Whether a module and all that it names are without a mistake. What one takes from another that has some is missing,
+/// and nobody tells that again.
+export enum Sound: u8 { unasked = 0 asked = 1 whole = 2 broken = 3 }
+
+// What one round works at.
+struct Round { known: Workers.Known next: u32 end: u32 }
+
+// Where a unit is: of the worker at [worker] the unit [unit].
+struct Found { worker: u64 = 0 unit: u32 = 0 }
+
+// Something that a worker has, to be put in order by its name.
+struct Entry { worker: u64 = 0 nth: u32 = 0 name: [u8] }
+
+/// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
+export positional fn begin(
+  v: &Versions,
+  types: &[Types.Table],
+  others: &[Modules.Shown],
+  root: u32,
+  by: &Pages.System,
+) -> bool {
+  if not v.o.open(types, others, root, &by) { return false }
+  v.by = u64(address(by))
+  v.sound = v.o.room.zeros(length(others))
+  v.is_whole_ = v.o.room.zeros(length(others))
+  v.noted = v.o.room.zeros(length(others))
+  return true
+}
+
+/// Gives back all memory.
+export positional fn close(v: &Versions) {
+  releases(&v)
+  v.o.close()
+}
+
+/// Has the modules be [others], of which more can be read by now than when it began.
+export positional fn sees(v: &Versions, others: &[Modules.Shown]) {
+  v.o.others = others
+  v.is_noted = false
+  if length(v.sound) != length(others) {
+    v.sound = v.o.room.zeros(length(others))
+    v.is_whole_ = v.o.room.zeros(length(others))
+    v.noted = v.o.room.zeros(length(others))
+  }
+}
+
+/// The number of the name [name] in the module.
+export positional fn symbol(v: &Versions, name: [u8]) -> u32 { return v.o.symbol(name) }
+
+/// The row of the function [name] among those of the program, or `none` where it has no code.
+export positional fn row_of(v: &Versions, name: u32) -> u32? {
+  let found = v.rows.get(name) else { return none }
+  if found == 0 { return none }
+  return sat(found - 1)
+}
+
+/// Makes the code of all that was asked for since, as [makes] does, for somebody who runs it. A function that has not
+/// all of its code is taken away, so that a run ends where one calls it.
+export positional fn makes_runs(v: &Versions) {
+  let from = v.done
+  makes(&v)
+  for n in from..max(from, v.all.count) { drops(&v, n) }
+}
+
+positional fn drops(v: &Versions, nth: u32) {
+  let one = v.all.get(nth) else { return }
+  if one.lacks == nowhere { return }
+  if let row = row_of(&v, one.symbol) {
+    if let own = &v.o.m.functions.used()[row] { own.name = 0 }
+    // Nor is it run by whoever has its symbol.
+    let _ = v.rows.set(index = one.symbol, item = 0)
+  }
+}
+
+/// The name of the function [function] of the module [home] for the types [types], which has code from here on.
+export positional fn asked(v: &Versions, home: u32, function: u32, types: u32) -> u32 {
+  notes(&v)
+  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
+  let own = m.functions.get(function) else { return 0 }
+  var there = home
+  var at = function
+  if own.marks & .imported != .none {
+    let found = first_position(for one in v.o.others where one.own == own.home or one.name == own.home) else {
+      return 0
+    }
+    if u32(found) == home { return 0 }
+    there = u32(found)
+    at = own.there
+  }
+  let shown = v.o.others[there] else { return 0 }
+  let other = &shown.module[0] else { return 0 }
+  let f = other.functions.get(at) else { return 0 }
+  let table = &v.o.types[0] else { return 0 }
+  let given = if length(table.run(types)) == 0 then 0 else types
+  let noted = v.noted[there] else { return 0 }
+  v.o.renew()
+  let name = Keyed.name(
+    &v.o,
+    f,
+    Keyed.Says(
+      home = there,
+      function = at,
+      is_second = at < noted.count and (v.seconds.get(i64(noted.at) + i64(at)) else false),
+      given = table.types(given),
+      handed = [],
+      taken = [],
+      threads = [],
+    ),
+  )
+  if (v.named.get(name) else 0) == 0 {
+    adds(&v, Workers.Version(home = there, function = at, given = given, symbol = name))
+  }
+  return name
+}
+
+// Enters the version [one], which there is not yet.
+positional fn adds(v: &Versions, one: Workers.Version) {
+  v.o.room.push(&v.all, one)
+  while v.named.count <= one.symbol bound greatest(u32) {
+    let before = v.named.count
+    v.o.room.push(&v.named, 0)
+    if v.named.count == before { return }
+  }
+  let _ = v.named.set(index = one.symbol, item = v.all.count)
+}
+
+// ---- What the workers read
+
+// Notes of each module whether code can be made of it, which of its functions somebody takes the address of, and which
+// are the second of a name.
+positional fn notes(v: &Versions) {
+  if v.is_noted { return }
+  v.is_noted = true
+  v.addressed.truncate(0)
+  v.seconds.truncate(0)
+  for home in 0..u32(min(length(v.o.others), greatest(u32))) {
+    let whole = is_sound(&v, home)
+    v.is_whole_[home] = whole else { continue }
+    let shown = v.o.others[home] else { continue }
+    let m = &shown.module[0] else { continue }
+    let count = m.functions.count
+    let at = v.addressed.count
+    for _ in 0..count {
+      v.o.room.push(&v.addressed, false)
+      v.o.room.push(&v.seconds, false)
+    }
+    if v.addressed.count != sat(at + count) or v.seconds.count != sat(at + count) { continue }
+    let addressed = v.addressed.used()[u64(at)..] else []
+    let seconds = v.seconds.used()[u64(at)..] else []
+    for one in m.functions.used() {
+      if u64(one.twin) < length(seconds) { seconds[one.twin] = true }
+      if u64(one.next) < length(seconds) { seconds[one.next] = true }
+    }
+    if m.is_raw {
+      for step in m.core.steps.used() {
+        if step.op != .address or step.operands.count != 0 or step.number == 0 { continue }
+        let which = sat(step.number - 1)
+        if u64(which) < length(addressed) { addressed[which] = true }
+      }
+    }
+    v.noted[home] = Workers.Noted(at = at, count = count) else { return }
+  }
+}
+
+/// Whether the module [home] and all that it names are without a mistake.
+export positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
+  let had = v.sound[home] else { return false }
+  if had != .unasked { return had != .broken }
+  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
+  v.sound[home] = .asked else { return false }
+  var is_whole = not m.is_broken and m.stops == 0
+  for one in m.sees.used() {
+    let there = first_position(for it in v.o.others where it.name == one.name) else { continue }
+    if not (is_sound(&v, u32(there)) else false) { is_whole = false }
+  }
+  v.sound[home] = if is_whole then .whole else .broken else { return false }
+  return is_whole
+}
+
+// ---- Rounds
+
+/// Makes the code of all that was asked for, and of all that this calls, puts it in the order of the source and says
+/// what each function does.
+export positional fn make(v: &Versions) {
+  makes(&v)
+  orders(&v)
+  Abilities.settle(&v.o)
+  releases(&v)
+}
+
+// Lets go of the workers, whose code is in the program by now: each keeps what it made of it, and its memory for the
+// steps. Who asks for more after this gets fresh ones.
+positional fn releases(v: &Versions) {
+  for at in v.workers.used() { Workers.close(&worker(at)[0]) }
+  v.workers.truncate(0)
+}
+
+/// Makes the code of all that was asked for since, and of all that this calls.
+export positional fn makes(v: &Versions) {
+  notes(&v)
+  while v.done < v.all.count bound greatest(u32) {
+    let from = v.done
+    v.done = v.all.count
+    round(&v, from, v.done)
+  }
+}
+
+positional fn worker(at: u64) -> &[Workers.Worker] where length(result) == 1 {
+  return view_from_pointer(&[Workers.Worker], ptr(at), 1)
+}
+
+// Where the workers take memory from.
+positional fn system(v: &Versions) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], ptr(if v.crew.by != 0 then v.crew.by else v.by), 1)
+}
+
+// Has [count] workers be there. Returns how many of them are.
+positional fn hires(v: &Versions, count: u32) -> u32 {
+  while v.workers.count < count bound most_threads {
+    let at = v.o.kept.take(size(Workers.Worker))
+    if at == null { break }
+    let made = &view_from_pointer(&[Workers.Worker], at, 1)[0]
+    let by = &system(&v)[0]
+    if not Workers.open(&made, v.o.types, v.o.others, v.o.root, &by) { break }
+    v.o.room.push(&v.workers, u64(at))
+  }
+  return min(count, v.workers.count)
+}
+
+positional fn known(v: &Versions) -> Workers.Known {
+  return Workers.Known(
+    module = u64(address(v.o.m)),
+    all = v.all.used(),
+    handings = v.handings.used(),
+    lists = v.lists.used(),
+    others = v.o.others,
+    is_sound = v.is_whole_,
+    noted = v.noted,
+    addressed = v.addressed.used(),
+    seconds = v.seconds.used(),
+  )
+}
+
+// Takes one version of the round after the other until none is left.
+fn work(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Workers.Worker], given, 1)[0]
+  let r = &view_from_pointer(&[Round], ptr(own.round), 1)[0]
+  while true bound greatest(u32) {
+    let nth = atomic_add(u32, address(r.next), 1)
+    if nth >= r.end { break }
+    Workers.lowers(&own, &r.known, nth)
+  }
+  return 0
+}
+
+// Makes the versions from [from] up to before [end], and puts what comes of them into the program.
+positional fn round(v: &Versions, from: u32, end: u32) {
+  let lent = if v.crew.call == 0 then 1 else v.crew.cores
+  let wanted = max(min(min(lent, sat(end - from)), most_threads), 1)
+  let count = hires(&v, wanted)
+  let at = v.o.kept.take(size(Round))
+  if count == 0 or at == null {
+    v.o.room.mark_short()
+    return
+  }
+  let r = &view_from_pointer(&[Round], at, 1)[0]
+  r.known = known(&v)
+  r.next = from
+  r.end = end
+  let all = stack(Lists.List(u64))
+  for n in 0..count {
+    let own = v.workers.get(n) else { break }
+    worker(own)[0].round = u64(at)
+    v.o.room.push(&all, own)
+  }
+  Crews.try_run(v.crew, address(work), all.used())
+  // What no thread had memory to start for.
+  if r.next < end { let _ = work(given = ptr(v.workers.get(0) else 0)) }
+  merges(&v, from, end)
+}
+
+// Puts what the workers made of the versions from [from] up to before [end] into the program.
+positional fn merges(v: &Versions, from: u32, end: u32) {
+  v.o.renew()
+  tables(&v)
+  let found: &[Found] = v.o.now.zeros(u64(sat(end - from)))
+  // Without the list nothing is merged, and what has no memory here says so where the program's room is asked.
+  if length(found) != u64(sat(end - from)) {
+    v.o.room.mark_short()
+    return
+  }
+  for at in v.workers.used() {
+    let t = &worker(at)[0]
+    if t.o.room.short { v.o.room.mark_short() }
+    for n in 0..t.units.count {
+      let unit = t.units.get(n) else { break }
+      let which = sat(unit.version - from)
+      if unit.version >= from and u64(which) < length(found) { found[which] = Found(worker = at, unit = n) }
+    }
+  }
+  for n in 0..u32(min(length(found), greatest(u32))) {
+    let here = found[n] else { break }
+    if here.worker == 0 { continue }
+    let t = &worker(here.worker)[0]
+    let unit = t.units.get(here.unit) else { continue }
+    let nth = sat(from + n)
+    if let one = &v.all.used()[nth] {
+      one.lacks = unit.lacks
+      one.op = unit.op
+      one.node = unit.node
+      one.unproved = unit.unproved
+    }
+    v.misses = v.misses or unit.lacks != nowhere
+    for k in 0..unit.externals.count {
+      let row = t.o.m.externals.get(i64(unit.externals.at) + i64(k)) else { break }
+      Merging.external(&v.o, &t.o.m, row)
+    }
+    for k in 0..unit.functions.count {
+      let f = t.o.m.functions.get(i64(unit.functions.at) + i64(k)) else { break }
+      let name = Merging.function(&v.o, &t.o.m, f)
+      places(&v, nth, k, name)
+    }
+  }
+  for at in v.workers.used() { Workers.forgets(&worker(at)[0]) }
+  asks(&v)
+}
+
+// Notes where in the source the function [name] comes, the one [nth] of the version [version], and in which row it is.
+positional fn places(v: &Versions, version: u32, nth: u32, name: u32) {
+  let one = v.all.get(version) else { return }
+  // Code that somebody else had comes behind that of all functions.
+  let function: u64 = if one.function == nowhere then 0xffffff else u64(one.function)
+  v.o.room.push(&v.places, (u64(one.home) << 40) | (min(function, 0xffffff) << 16) | u64(min(nth, 0xffff)))
+  while v.rows.count <= name bound greatest(u32) {
+    let before = v.rows.count
+    v.o.room.push(&v.rows, 0)
+    if v.rows.count == before { return }
+  }
+  let _ = v.rows.set(index = name, item = v.o.m.functions.count)
+}
+
+// Whether the program has a table or a cell of the name [name], which it has from here on.
+positional fn takes(v: &Versions, name: u32) -> bool {
+  while v.has_table.count <= name bound greatest(u32) {
+    let before = v.has_table.count
+    v.o.room.push(&v.has_table, false)
+    if v.has_table.count == before { return true }
+  }
+  let had = v.has_table.get(name) else true
+  let _ = v.has_table.set(index = name, item = true)
+  return had
+}
+
+// Puts the tables and cells that are new into the program, in the order of their names.
+positional fn tables(v: &Versions) {
+  let new = stack(Lists.List(Entry))
+  let cells = stack(Lists.List(Entry))
+  for at in v.workers.used() {
+    let t = &worker(at)[0]
+    for n in t.merged_tables..t.o.m.tables.count {
+      let one = t.o.m.tables.get(n) else { break }
+      v.o.now.push(&new, Entry(worker = at, nth = n, name = Pir.text(of = &t.o.m, symbol = one.name)))
+    }
+    t.merged_tables = t.o.m.tables.count
+    for n in t.merged_cells..t.o.m.cells.count {
+      let one = t.o.m.cells.get(n) else { break }
+      v.o.now.push(&cells, Entry(worker = at, nth = n, name = Pir.text(of = &t.o.m, symbol = one)))
+    }
+    t.merged_cells = t.o.m.cells.count
+  }
+  v.o.now.sort(items = &new.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  v.o.now.sort(items = &cells.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  for entry in new.used() {
+    let t = &worker(entry.worker)[0]
+    let one = t.o.m.tables.get(entry.nth) else { continue }
+    let name = v.o.symbol(entry.name)
+    if not takes(&v, name) { Merging.table(&v.o, &t.o.m, one, name) }
+  }
+  for entry in cells.used() {
+    let name = v.o.symbol(entry.name)
+    if not takes(&v, name) { v.o.room.push(&v.o.m.cells, name) }
+  }
+}
+
+// Makes the versions that the workers were asked for, those that there are not yet, in the order of their names.
+positional fn asks(v: &Versions) {
+  let all = stack(Lists.List(Entry))
+  for at in v.workers.used() {
+    let t = &worker(at)[0]
+    for n in t.merged_wants..t.wants.count {
+      let want = t.wants.get(n) else { break }
+      v.o.now.push(&all, Entry(worker = at, nth = n, name = Pir.text(of = &t.o.m, symbol = want.symbol)))
+    }
+    t.merged_wants = t.wants.count
+  }
+  v.o.now.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  for entry in all.used() {
+    let t = &worker(entry.worker)[0]
+    let want = t.wants.get(entry.nth) else { continue }
+    let name = v.o.symbol(entry.name)
+    if (v.named.get(name) else 0) != 0 { continue }
+    var one = want
+    one.symbol = name
+    let from = v.handings.count
+    for k in 0..want.handed.count {
+      var row = t.handed.get(i64(want.handed.at) + i64(k)) else { break }
+      row.symbol = Merging.name(&v.o, &t.o.m, row.symbol)
+      row.taken = v.o.room.put_all(&v.lists, row.taken.each(t.types.used()))
+      v.o.room.push(&v.handings, row)
+    }
+    one.handed = Spans.since(at = from, end = v.handings.count)
+    one.threads = v.o.room.put_all(&v.lists, want.threads.each(t.types.used()))
+    adds(&v, one)
+  }
+}
+
+/// Makes the code of [body], which takes nothing and gives a value of the type [type], as a function of the module
+/// [home] with the name [name], which others can have by now. What it calls is made by who asks next.
+export positional fn code(v: &Versions, home: u32, name: u32, body: &Core.Body, type: u32) {
+  makes(&v)
+  if hires(&v, 1) == 0 {
+    v.o.room.mark_short()
+    return
+  }
+  let nth = v.all.count
+  v.o.room.push(&v.all, Workers.Version(home = home, function = nowhere, symbol = name))
+  v.done = v.all.count
+  let k = stack(known(&v))
+  let t = &worker(v.workers.get(0) else 0)[0]
+  Workers.code(&t, &k, nth, &body, type)
+  merges(&v, nth, sat(nth + 1))
+  drops(&v, nth)
+}
+
+// The worker that makes what is asked for from outside, ready for it, or 0 if there is none.
+positional fn first_worker(v: &Versions) -> u64 {
+  makes(&v)
+  if hires(&v, 1) == 0 {
+    v.o.room.mark_short()
+    return 0
+  }
+  let at = v.workers.get(0) else 0
+  let t = &worker(at)[0]
+  t.o.others = v.o.others
+  t.o.renew()
+  return at
+}
+
+// Puts the table that the worker at [at] has under [made] into the program, and returns its name there.
+positional fn hands_table(v: &Versions, at: u64, made: u32) -> u32 {
+  if made == 0 { return 0 }
+  tables(&v)
+  let t = &worker(at)[0]
+  return v.o.symbol(Pir.text(of = &t.o.m, symbol = made))
+}
+
+/// The name of the table with the bytes of the run [run], which the program has from here on.
+export positional fn text_table(v: &Versions, run: u32) -> u32 {
+  let at = first_worker(&v)
+  if at == 0 { return 0 }
+  let t = &worker(at)[0]
+  return hands_table(&v, at, Tables.text_table(&t.tables, &t.o, run))
+}
+
+/// The same for the table of the constant [row] of the module [home]: all of it for a [column] of 0, or else one of the
+/// numbers of each of its elements.
+export positional fn table(v: &Versions, home: u32, row: u32, column: u32) -> u32 {
+  let at = first_worker(&v)
+  if at == 0 { return 0 }
+  let t = &worker(at)[0]
+  return hands_table(&v, at, Tables.table(&t.tables, &t.o, home, row, column, Pir.Type()))
+}
+
+/// The pieces of a value of [type] in the order in which a function that is made hands them over
+/// ([Weaving.handed_pieces]). They stand until the next thing that is asked here.
+export positional fn handed_pieces(v: &Versions, type: u32) -> [Lowered.Piece] {
+  let at = first_worker(&v)
+  if at == 0 { return [] }
+  let t = &worker(at)[0]
+  t.w.l.types = t.o.types
+  return Weaving.handed_pieces(&t.w.l, type)
+}
+
+// Puts the functions of the program in the order of the source.
+positional fn orders(v: &Versions) {
+  v.o.renew()
+  let all = v.o.m.functions.used()
+  let count = length(all)
+  if count != u64(v.places.count) { return }
+  let keys: &[u64] = v.o.now.zeros(count)
+  let ids: &[u32] = v.o.now.zeros(count)
+  let room: &[u64] = v.o.now.zeros(count)
+  let room_ids: &[u32] = v.o.now.zeros(count)
+  let had: &[Pir.Function] = v.o.now.zeros(count)
+  if length(keys) != count
+      or length(ids) != count
+      or length(room) != count
+      or length(room_ids) != count
+      or length(had) != count {
+    return
+  }
+  let places_ = v.places.used()
+  for k in 0..count {
+    keys[k] = places_[k] else 0
+    ids[k] = wrap(u32(k))
+    had[k] = all[k]
+  }
+  Sorts.sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for k in 0..count {
+    let from = ids[k]
+    all[k] = had[from] else Pir.Function()
+    places_[k] = keys[k] else { break }
+    let name = all[k].name
+    let _ = v.rows.set(index = name, item = wrap(u32(k + 1)))
+  }
+}

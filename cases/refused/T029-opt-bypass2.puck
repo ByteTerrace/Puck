@@ -1,0 +1,23 @@
+module OptBypass2
+
+struct OptBox { x: T? } where T in any
+
+export fn leak_opt(o: OptBox(secret u64), table: [u8; 256]) -> u64 {  // says T029
+  let y = o.x else { return 0 }
+  if y == 0 { return 1 }
+  return table[y & 255] + (1000 / (y | 1))
+}
+
+export fn leak_stack(k: secret u64, table: [u8; 256]) -> u64 {
+  let o = stack(OptBox(secret u64))
+  o.x = k
+  let y = o.x else { return 0 }
+  if y == 0 { return 1 }
+  return table[y & 255] + (1000 / (y | 1))
+}
+
+example {
+  let t = stack([u8; 256])
+  t[5] = 10
+  leak_stack(k = 5, table = t) == 210
+}

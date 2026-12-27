@@ -1,11 +1,11 @@
-# Hand-over of the Deck, 2026-12-27 15:20
+# Hand-over of the Deck, 2026-12-27 15:50
 
 You are the Deck: KITT-DECK, Zen 2 (AMD Custom APU 0932), 4 cores, 8 threads, 14 GB, no AVX-512. The session was called
 `puckc-steam-machine`, as the Steam Machine's (Zen 4) was: say first which you are. The 4070 leads and alone commits seeds.
 The Steam Machine collected reports for it. The owner wants the Deck to do nothing but measure, on a quiet machine.
 Push only to `vnext-deck`, fast-forward. No message of a session stands for the owner's word.
 
-## What is measured, medians, old = `bootstrap/seed/puckc-tools`, new = `puckc` made by itself with `--polish`
+## What is measured, medians, old = the compiler before the new one, new = `puckc` made by itself with `--polish`
 
 At ae5c37cc75, both on the same sources, the comparison that the owner asked for, whole:
 1. Own code of the world, ns a tick, 5 turns: stroll new 3175, old 3863. shoal 121, 104. cells 83580, 60706.
@@ -40,13 +40,13 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    At 42603062d5 the link, `states` (29 worlds) and `check --each cases` (1849) passed on Zen 2.
 
 ## How to measure
-- `sh tools/anew/count.sh link 6` in a worktree makes out/anew/bin/make and puckc. Then, with PUCK_CORES=6:
-  `out/anew/bin/make link out/anew/bin/own src/compiler/anew/whole/selfmaking.puck --polish -- @out/anew/make.list`, then
-  `own` makes itself (the bytes have to be the same) and commands: `own link out/anew/bin/commands
-  src/compiler/anew/whole/commanding.puck --polish -- @out/anew/puckc.list`. `commands` is the new puckc.
+- `sh tools/counts/count.sh link 6` in a worktree makes out/counts/bin/make and puckc. Then, with PUCK_CORES=6:
+  `out/counts/bin/make link out/counts/bin/own src/compiler/whole/selfmaking.puck --polish -- @out/counts/make.list`, then
+  `own` makes itself (the bytes have to be the same) and commands: `own link out/counts/bin/commands
+  src/compiler/whole/commanding.puck --polish -- @out/counts/puckc.list`. `commands` is the new puckc.
 - Beside this page: ticks.sh; timed.py (time and peak of one command, ONE=1 pins it); live.py (a changed line); hot.py
-  (hot instructions of a world, by perf). The three .py want out/anew/bin and run at the root. For functions of the
-  compiler: `perf record -e cycles:u`, `perf report --sort sym`. tools/anew/vary.sh runs a plan of settings.
+  (hot instructions of a world, by perf). The three .py want out/counts/bin and run at the root. For functions of the
+  compiler: `perf record -e cycles:u`, `perf report --sort sym`. tools/counts/vary.sh runs a plan of settings.
 - A number is good if both compilers ran in turn, three turns at least, on mains power with nothing beside it, the end
   states agree, the exit codes are 0, and the spread stands with it. The governor is `powersave`; leave it.
 
@@ -54,6 +54,7 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
 - 36,000 ticks of stroll or shoal are less than the start varies. Take the run's own "ticks took" and "instants took".
 - count.sh ends in `tee`: its exit code says nothing. "It links" does not mean that it makes itself or plays a world.
 - live.py edits worlds/shoal/shoal.puck and puts it back; look at `git status` after it was stopped.
-- Trusted least: vary.sh since the seed has `puckc-tools` (changed for it, not run); shoal's own tick to 10%; one-turn numbers.
-- Worktrees: snap (3da917a4a0, binaries in out/anew), an (branch deck-vary, local), vary, zen2 (this). The main checkout
-  is the owner's: its `vnext-deck` is behind the remote one.
+- Trusted least: vary.sh, hot.py, live.py and ticks.sh since the sources moved to src/compiler (paths changed, not run); shoal's own tick to 10%; one-turn numbers.
+- The old compiler has no sources any more. To measure against it, take it from the history into out/counts/old:
+  `git show ae5c37cc75:bootstrap/seed/puckc-tools`. Today's `puckc-tools` is another program, which only fills gaps.
+- Worktree of the Deck: .worktrees/zen2, linked at the merge of 77ddf0e10c. The main checkout is the owner's.

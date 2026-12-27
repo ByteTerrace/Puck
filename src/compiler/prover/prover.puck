@@ -1,0 +1,693 @@
+/// Walks the core of one function in the order in which it runs, and knows at each step what can be said of its numbers
+/// there ([Relations]) and of what lies in memory ([Contents]). What it finds is in [Proven].
+///
+///     let proof = stack(Proof.Knowledge)
+///     if Prover.open(&proof, &system) { Prover.walk(&proof, body, f, heads, types, false, 0, &facts) }
+///
+/// **Ways.** What a condition says holds in the region behind it. Behind a construct that holds which holds at the end
+/// of each way out of it ([Meetings]).
+///
+/// **Loops.** Of what a loop carries nothing is known at the beginning of a turn but what holds for every turn. Trials
+/// find that ([Recurrences]). With it the loop is walked once more, and that walk counts.
+///
+/// A function is walked alone, and all that is found lies in the memory of its [Proof.Knowledge]: any number of
+/// functions can be walked at once, each with its own.
+///
+/// **What is learned here, and why it is so:**
+/// - [walk]: what a function asks of a call holds, since every caller proves it or takes its `else`.
+/// - [step] on `trust`: whoever had the state before proved what it says of itself.
+/// - [step] on `assume`: the reader writes one for a population alone, that a slot which is taken lies below the number
+///   of slots. `Populations` takes no other: `allocate` proves that, and its `property` tries it for each number of
+///   slots around a word. A number that comes out of kept state and that no function here proves gets a check, and no
+///   `assume`.
+module Prover
+import Bounding
+import Bounds
+import Contents
+import Core
+import Edges
+import Proven
+import Lists
+import Meetings
+import Modules
+import Pages
+import Premises
+import Proof
+import Recurrences
+import Relations
+import Results
+import Rulings
+import Sayings
+import Spans
+import Types
+import Whereabouts
+
+const nowhere: u32 = Core.nowhere
+
+// How many constructs can be open at once. The parser lets nothing stand deeper than 100 in each other.
+const most_deep: u32 = 2400
+
+/// Opens [k] for walks. Returns `false` if the system gives no memory.
+export positional fn open(k: &Proof.Knowledge, by: &Pages.System) -> bool {
+  if not k.arena.open(by = &by, first = 1 << 20) or not k.lasting.open(by = &by, first = 1 << 20) { return false }
+  k.desk.open(&k.lasting.source)
+  return true
+}
+
+/// Gives back what the last walk found, for who walks again much later.
+export positional fn rest(k: &Proof.Knowledge) { k.arena.reset_keeping(to = 0, spare = 0) }
+
+/// Gives back the memory that [open] took, with all that the last walk found.
+export positional fn close(k: &Proof.Knowledge) {
+  k.arena.close()
+  k.lasting.close()
+}
+
+/// Walks the code [body] of the function [f] of a module whose functions say [heads], and fills [to]. What lies in the
+/// memory of one that [is_raw] nobody knows. [given] is the run of types that stand where [f] leaves some open, for a
+/// version of it, or 0. What it finds lies in the memory of [k] and stays until the next walk.
+export positional fn walk(
+  k: &Proof.Knowledge,
+  body: Core.Body,
+  f: Modules.Function,
+  heads: Modules.Heads,
+  types: &[Types.Table],
+  is_raw: bool,
+  given: u32,
+  to: &Proven.Facts,
+) {
+  k.arena.reset(0)
+  k.room.open(&k.arena.source)
+  k.fails = Lists.List(memory = [])
+  k.uses = Lists.List(memory = [])
+  k.opened = Lists.List(memory = [])
+  k.ways = Lists.List(memory = [])
+  k.takens = Lists.List(memory = [])
+  k.trusted = Lists.List(memory = [])
+  k.looked = k.room.zeros(Whereabouts.most_kept_columns)
+  k.products = Lists.List(memory = [])
+  k.rests = Lists.List(memory = [])
+  k.shares = Lists.List(memory = [])
+  k.open_choices = Lists.List(memory = [])
+  k.is_asking = false
+  k.facts = Lists.List(memory = [])
+  k.terms = Lists.List(memory = [])
+  k.ranges = Lists.List(memory = [])
+  k.held = Lists.List(memory = [])
+  k.held_next = 0
+  k.gaps = Lists.List(memory = [])
+  k.met = Lists.List(memory = [])
+  k.question = 0
+  k.moving = Lists.List(memory = [])
+  k.guesses = Lists.List(memory = [])
+  k.parts = Lists.List(memory = [])
+  k.turning = Lists.List(memory = [])
+  k.found = Lists.List(memory = [])
+  k.differs = false
+  k.r.is_checked = k.is_checked
+  k.c.is_checked = k.is_checked
+  k.is_whole = false
+  k.is_cut = false
+  k.is_void = false
+  k.body = body
+  k.f = f
+  k.heads = heads
+  k.given = given
+  k.types = types
+  k.outcomes = k.room.zeros(length(body.steps))
+  k.made = k.room.zeros(length(body.values))
+  k.numbers = k.room.zeros(length(body.values))
+  k.reached = k.room.zeros(length(body.steps))
+  k.uncut = k.room.zeros(length(body.steps))
+  Meetings.finds_leaves(&k)
+  k.turns = k.room.zeros(length(body.steps))
+  k.counted_turns = k.room.zeros(length(body.steps))
+  // What no walk comes by can be any number. Zeros would say that it is 0.
+  for v in 0..length(body.values) { k.made[v] = Bounds.any else { continue } }
+  k.r.begin(k.room, &k.body, types)
+  k.c.begin(types, k.room, length(body.values), is_raw)
+  // Behind the construct that made it, where a script can go on, a number still is one of its type.
+  for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
+    let value = k.body.value(v)
+    k.numbers[v] = Proof.is_number(&k, value.type) else { continue }
+    if Proof.is_number(&k, value.type) and value.unit == 0 and not value.is_loose {
+      k.r.renew(v, Proof.limits(&k, value.type))
+    }
+  }
+  for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
+    let value = k.body.value(v)
+    if value.is == .constant or value.is == .param or value.is == .unset { Results.begins(&k, v) }
+  }
+  if length(body.regions) == 0 {
+    k.is_whole = true
+    shows(&k, &to)
+    return
+  }
+  // What the function asks of a call holds for every one.
+  for claim in f.claims.each(k.heads.claims) {
+    if claim.of_result { continue }
+    let s = stack(Relations.Sum)
+    if Sayings.given_sum(&k, claim, nowhere, &s) { k.r.learn(&s) }
+  }
+  k.is_void = is_void(&k)
+  k.r.is_idle = k.r.is_idle or k.is_void
+  run(&k, 0) else {
+    shows(&k, &to)
+    return
+  }
+  // Of what was not walked nobody knows whether something gets there.
+  if k.is_cut {
+    shows(&k, &to)
+    return
+  }
+  k.is_whole = true
+  counts_turns(&k)
+  holds_all_asked(&k)
+  shows(&k, &to)
+}
+
+/// Whether the step [at] of [body] divides whole numbers with a sign so that cards may differ in what they give: a
+/// remainder of one that can be below zero, or by one that can be zero or below, or a quotient by one that can be -1
+/// and 0. By what [facts] say of the operands there. Of a step that nothing gets to nobody asks.
+export positional fn differs_on_cards(types: &Types.Table, body: &Core.Body, facts: &Proven.Facts, at: u32) -> bool {
+  let own = body.step(at)
+  let is = types.row(own.type).is
+  if (own.op != .divide and own.op != .remainder) or not facts.is_reached(at) { return false }
+  if is.form != .plain or not is.kind.is_integer() or not is.kind.is_signed() { return false }
+  let x = range_there(&types, &body, &facts, at, body.read(own, 0))
+  let y = range_there(&types, &body, &facts, at, body.read(own, 1))
+  if own.op == .remainder { return x.low.near() < 0 or y.low.near() <= 0 }
+  return y.low.near() <= 0 and y.high.near() >= -1
+}
+
+positional fn range_there(
+  types: &Types.Table,
+  body: &Core.Body,
+  facts: &Proven.Facts,
+  at: u32,
+  v: u32,
+) -> Bounds.Range {
+  let own = body.value(v)
+  if own.is == .constant { return Bounds.only(body.numbers[own.of] else Edges.End()) }
+  if let found = facts.range_at(at, v) { return found }
+  return if own.is_loose or own.unit != 0 then Bounds.any else types.limits(own.type)
+}
+
+// Notes how often each loop turns.
+positional fn counts_turns(k: &Proof.Knowledge) {
+  for at in 0..u32(min(length(k.body.steps), greatest(u32) - 1)) {
+    if k.body.step(at).op != .loop { continue }
+    let most = Recurrences.most_turns(&k, at) else { continue }
+    k.turns[at] = most else { continue }
+    k.counted_turns[at] = true else { continue }
+  }
+}
+
+// A check that something gets to and that nobody asked may fail. That is a fault of this walk.
+positional fn holds_all_asked(k: &Proof.Knowledge) {
+  for at in 0..u32(min(length(k.body.steps), greatest(u32) - 1)) {
+    if k.body.step(at).op != .check or not (k.reached[at] else false) { continue }
+    if (k.outcomes[at] else .failed) != .unreached { continue }
+    k.outcomes[at] = .failed else { continue }
+    k.room.push(&k.fails, Proven.Shortfall(step = at, is_hole = true))
+  }
+}
+
+positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
+  to.ranges = k.made
+  to.numbers = k.numbers
+  to.uses = k.uses.used()
+  to.outcomes = k.outcomes
+  to.reached = k.reached
+  to.turns = k.turns
+  to.fails = k.fails.used()
+  to.counted = k.counted_turns
+  to.is_void = k.is_void
+  // A list that did not grow lacks what was to come into it, and that can be the one check that fails.
+  to.is_short = k.room.short or k.r.room.short or k.c.room.short
+  to.is_whole = k.is_whole and not to.is_short
+}
+
+// Whether what the function asks of a call contradicts itself: one of its facts is the opposite of what the others say.
+positional fn is_void(k: &Proof.Knowledge) -> bool {
+  if k.r.is_idle { return true }
+  for claim in k.f.claims.each(k.heads.claims) {
+    if claim.of_result { continue }
+    let s = stack(Relations.Sum)
+    if not Sayings.given_sum(&k, claim, nowhere, &s) { continue }
+    let other = stack(Relations.Sum)
+    Relations.clear(&other)
+    other.put_all(&s, -1)
+    other.more(1)
+    if k.r.proves(&other) { return true }
+  }
+  return false
+}
+
+// Walks the region [region]. What it does not leave ends there.
+positional fn run(k: &Proof.Knowledge, region: u32) depth most_deep bound greatest(u32) {
+  let own = k.body.regions[region] else { return }
+  var at = own.first
+  while at < own.end bound greatest(u32) {
+    at = step(&k, at) else nowhere
+    k.is_cut = k.is_cut or at == nowhere
+  }
+}
+
+// Walks the step [at] with all regions of it, and returns the one behind.
+positional fn step(k: &Proof.Knowledge, at: u32) -> u32 depth most_deep bound greatest(u32) {
+  let own = k.body.step(at)
+  if not k.r.is_idle {
+    let is_end = own.op == .leave and own.to == nowhere
+    if Proof.is_sure(&k) {
+      reach(&k, at)
+      notes_use(&k, at, own)
+      if is_end or not Core.takes_loose(own.op) { holds_types(&k, at, own) }
+      goes_past(&k, own)
+    }
+    Whereabouts.gives_away(&k, own)
+    if mixes(&k, own) {
+      mixed(&k, at, own)
+      return sat(at + 1)
+    }
+  }
+  match own.op {
+    branch { return branch(&k, at, own) else nowhere }
+    choose { return choose(&k, at, own) else nowhere }
+    attempt { return attempt(&k, at, own) else nowhere }
+    loop { return loop_(&k, at, own) else nowhere }
+    call, call_block {
+      if own.region != 0 { return handing(&k, at, own) else nowhere }
+      called(&k, own)
+    }
+    leave { left(&k, at, own) }
+    again { Recurrences.again(&k, own) }
+    answer { Recurrences.again(&k, own) }
+    fault, discard { }
+    check { Rulings.asked(&k, at, own) }
+    assume { Premises.holds(&k, k.body.read(own, 0), true) }
+    trust {
+      let one = Proof.Trusted(spot = Whereabouts.spot_of(&k, k.body.read(own, 0)), type = own.type)
+      if not any(for had in k.trusted.used() { had == one }) { k.room.push(&k.trusted, one) }
+      Whereabouts.told_all(&k, Proof.Holder(spot = one.spot), own.type)
+    }
+    wait { waits(&k) }
+    else { Results.made_by(&k, own) }
+  }
+  return sat(at + 1)
+}
+
+// Whether the step [own] holds two numbers against each other that count in different units, where core brings none
+// such together: only `multiply scale quotient root round` and what begins with `to_` give another unit than they take,
+// and only `fits` and `whole_steps` hold two units against each other.
+positional fn mixes(k: &Proof.Knowledge, own: Core.Step) -> bool {
+  let a = k.body.read(own, 0)
+  match own.op {
+    add, subtract, least, greatest, clamp, remainder, negate, absolute, vector, insert, lane, lane_at, total, wrap,
+        saturate, reveal {
+      return own.count != 0 and any(for v in k.body.reads(own) where own.op != .lane_at or v == a {
+            not is_one_unit(&k, v, own.value)
+          })
+    }
+    select {
+      let all = k.body.reads(own)
+      return any(for v in all[min(1, length(all))..] { not is_one_unit(&k, v, own.value) })
+    }
+    // The bits of a stored number, and of no formula.
+    raw {
+      let type = k.body.value(a).type
+      return Proof.is_number(&k, type) and Proof.unit_of(&k, a) != Proof.step_of(&k, type)
+    }
+    equal, unequal, less, at_most, greater, at_least { return not is_one_unit(&k, a, k.body.read(own, 1)) }
+    check {
+      match own.asks {
+        within, ends_within, ordered, limits, long_enough, same_count {
+          return not is_one_unit(&k, a, k.body.read(own, 1))
+        }
+        else { return false }
+      }
+    }
+    leave {
+      if own.to == nowhere { return false }
+      let to = k.body.step(own.to)
+      return any(for nth in 0..min(to.count, own.operands.count) {
+        not is_one_unit(&k, k.body.read(own, nth), sat(to.value + nth))
+      })
+    }
+    again, answer {
+      // What goes on to the next turn.
+      let to = k.body.step(own.to)
+      let carried = Recurrences.carried_by(&k, to)
+      let before = sat(own.operands.count - carried)
+      let first = Recurrences.begun_with(&k, to.region, carried)
+      return any(for which in 0..carried {
+        not is_one_unit(&k, k.body.read(own, sat(before + which)), sat(first + which))
+      })
+    }
+    loop {
+      // What the first turn begins with. The counter is no operand beside the value that it begins at.
+      let carried = Recurrences.carried_by(&k, own)
+      let first = Recurrences.begun_with(&k, own.region, carried)
+      let counts: u32 = if Recurrences.is_counting(own) then 1 else 0
+      return any(for which in counts..max(counts, carried) {
+        not is_one_unit(&k, k.body.read(own, which), sat(first + which))
+      })
+    }
+    else { return false }
+  }
+}
+
+// Whether [a] and [b] count in one unit, or one of the two is no number.
+positional fn is_one_unit(k: &Proof.Knowledge, a: u32, b: u32) -> bool {
+  if a == nowhere or b == nowhere { return true }
+  if not Proof.is_number(&k, k.body.value(a).type) or not Proof.is_number(&k, k.body.value(b).type) { return true }
+  return Proof.unit_of(&k, a) == Proof.unit_of(&k, b)
+}
+
+// Says that the step [own] at [at] mixes units, and learns nothing from it.
+positional fn mixed(k: &Proof.Knowledge, at: u32, own: Core.Step) {
+  if Proof.is_sure(&k) { k.room.push(&k.fails, Proven.Shortfall(step = at, is_hole = true, is_mixed = true)) }
+  if own.op == .check {
+    Proof.comes(&k, at, .failed)
+    return
+  }
+  if Core.is_end(own.op) {
+    k.r.is_idle = true
+    return
+  }
+  for nth in 0..own.count { Results.begins(&k, sat(own.value + nth)) }
+}
+
+positional fn reach(k: &Proof.Knowledge, at: u32) { k.reached[at] = true else { return } }
+
+// Notes what is known of each operand of the step [own] at [at] that is more than where it was made: a question in
+// front of it can have said so.
+positional fn notes_use(k: &Proof.Knowledge, at: u32, own: Core.Step) {
+  if own.op == .note or own.op == .nothing { return }
+  let all = k.body.reads(own)
+  for nth in 0..min(length(all), 64) {
+    let v = all[nth]
+    if v == nowhere or not (k.numbers[v] else false) or k.body.value(v).is == .constant { continue }
+    var range = Proof.range_of(&k, v)
+    // A card asks that what a remainder divides is not below zero, which its ends alone may not show: in
+    // `a - min(a, 1)` only the one number beside the other does.
+    let not_below = Bounds.from(Edges.End())
+    if own.op == .remainder and nth == 0 and range.low.near() < 0 and Bounding.fits(&k, v, range.meet(not_below)) {
+      range = range.meet(not_below)
+    }
+    if range != (k.made[v] else Bounds.any) {
+      k.room.push(&k.uses, Proven.Use(step = at, value = v, range = range))
+    }
+  }
+}
+
+// Notes each number that the step [own] at [at] takes and that may lie outside of the type that it has there. Some
+// check should have asked for that before, and code is made as if it had: so this is what finds a check that nobody
+// wrote.
+positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
+  let all = k.body.reads(own)
+  for nth in 0..u32(min(length(all), greatest(u32))) {
+    let v = all[nth]
+    let value = k.body.value(v)
+    if value.unit != 0 or not Proof.is_number(&k, value.type) { continue }
+    // What holds nothing yet has zeros, whatever its members say of themselves.
+    let is_empty = value.is == .constant and (own.op == .make or own.op == .variant)
+    if is_empty and Proof.range_of(&k, v) == Bounds.exactly(0) {
+      continue
+    }
+    let due = due_limits(&k, own, nth, value.type)
+    if not value.is_loose and Proof.limits(&k, value.type).within(due) { continue }
+    if Bounding.fits(&k, v, due) or Bounding.by_lanes(&k, v, due) { continue }
+    k.room.push(&k.fails, Proven.Shortfall(step = at, first = Proof.range_of(&k, v), is_hole = true))
+  }
+}
+
+// Notes each quotient and root of `unit64` that the step [own] takes and that may lie past the ends of that. Such a
+// number is stored by itself, so it stops there in the middle of a formula too: only a `sat` around it says so
+// (`spec/arithmetic.md` Â§1).
+positional fn goes_past(k: &Proof.Knowledge, own: Core.Step) {
+  if own.op == .check or own.op == .assume or own.op == .note or own.op == .nothing { return }
+  // What a `sat` or a `wrap` of a fixed-point number becomes.
+  if (own.op == .round or own.op == .round_wrap) and Proof.kind_of(&k, own.type) == .unit64 { return }
+  for v in k.body.reads(own) {
+    let value = k.body.value(v)
+    if not value.is_loose or value.unit != 0 or value.is != .result { continue }
+    let maker = k.body.step(value.of)
+    if (maker.op != .quotient and maker.op != .root) or Proof.kind_of(&k, value.type) != .unit64 { continue }
+    let limits = Proof.limits(&k, value.type)
+    if Bounding.fits(&k, v, limits) or Bounding.by_lanes(&k, v, limits) { continue }
+    if any(for had in k.fails.used() { had.step == value.of and had.is_past }) { continue }
+    k.room.push(&k.fails, Proven.Shortfall(step = value.of, first = Proof.range_of(&k, v), is_past = true))
+  }
+}
+
+// Between which numbers the step [own] needs its operand [nth], which has the type [has].
+positional fn due_limits(k: &Proof.Knowledge, own: Core.Step, nth: u32, has: u32) -> Bounds.Range {
+  // An index is any number that a view can have.
+  if own.op == .element and nth == 1 { return Bounds.full(.u64) }
+  let type = due_type(&k, own, nth, has)
+  return if type == has or Proof.is_number(&k, type) then Proof.limits(&k, type) else Bounds.any
+}
+
+// The type in which the step [own] takes its operand [nth], which has the type [has].
+positional fn due_type(k: &Proof.Knowledge, own: Core.Step, nth: u32, has: u32) -> u32 {
+  let types = &k.types[0] else { return has }
+  match own.op {
+    store, write { return if nth == 1 then own.type else has }
+    make { return types.atoms(own.type)[nth] else has }
+    variant {
+      let first = types.firsts(own.type)[own.number] else { return has }
+      return types.atoms(own.type)[first + nth] else has
+    }
+    leave { return if nth == 0 and k.f.gives != 0 then k.f.gives else has }
+    // `p << 4` works in the type of `p`, though the number may still have that of what it was made of.
+    shift_left { return if nth == 0 then own.type else has }
+    call {
+      let f = Proof.callee(&k, own)
+      var left = nth
+      for one in 0..f.params.count {
+        let type = Proof.param_type(&k, f, one)
+        if Proof.row(&k, type).is.form == .behaviour { continue }
+        if left == 0 { return type }
+        left -= 1
+      }
+      return has
+    }
+    else { return has }
+  }
+}
+
+positional fn branch(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let asked = k.body.read(own, 0)
+  Meetings.begin_open(&k, at)
+  let known = k.r.mark()
+  let held = k.c.mark()
+  var region = own.region
+  var nth: u32 = 0
+  while region != 0 bound greatest(u32) {
+    // Both sides of a choice by a secret run, so its condition teaches nothing there ([Establishing] marks it).
+    if own.op == .branch and own.sort == 0 and asked != nowhere {
+      if Premises.refuted(&k, asked, nth == 0) { k.r.is_idle = true } else { Premises.holds(&k, asked, nth == 0) }
+    }
+    run(&k, region)
+    k.r.go_back(known)
+    k.c.go_back(held)
+    region = (k.body.regions[region] else Core.Region()).beside
+    wrap(nth += 1)
+  }
+  Meetings.closes(&k, at, own)
+  return Proof.behind(&k, at, own)
+}
+
+positional fn attempt(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  Meetings.begin_open(&k, at)
+  let known = k.r.mark()
+  let held = k.c.mark()
+  run(&k, own.region)
+  k.r.go_back(known)
+  k.c.go_back(held)
+  let second = (k.body.regions[own.region] else Core.Region()).beside
+  if second != 0 {
+    k.c.goes_on(held)
+    // What is known there is what every check knew that leads to it.
+    Meetings.failed_ways(&k, at, second)
+    run(&k, second)
+    k.r.go_back(known)
+    k.c.go_back(held)
+  }
+  Meetings.closes(&k, at, own)
+  return Proof.behind(&k, at, own)
+}
+
+positional fn choose(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let asked = k.body.read(own, 0)
+  Meetings.begin_open(&k, at)
+  let known = k.r.mark()
+  let held = k.c.mark()
+  let rows = Spans.Span(at = own.number, count = own.other).of(k.body.ways) else []
+  var region = own.region
+  while region != 0 bound greatest(u32) {
+    Premises.chosen(&k, asked, rows, region)
+    run(&k, region)
+    k.r.go_back(known)
+    k.c.go_back(held)
+    region = (k.body.regions[region] else Core.Region()).beside
+  }
+  Meetings.closes(&k, at, own)
+  return Proof.behind(&k, at, own)
+}
+
+// The step [own] at [at] leaves a construct with what it gives.
+positional fn left(k: &Proof.Knowledge, at: u32, own: Core.Step) {
+  if k.r.is_idle { return }
+  if own.to == nowhere {
+    Rulings.promised(&k, at, own)
+    k.r.is_idle = true
+    return
+  }
+  Meetings.notes(&k, own.to, at, false)
+  k.r.is_idle = true
+}
+
+positional fn called(k: &Proof.Knowledge, own: Core.Step) {
+  Whereabouts.effects(&k, own)
+  if own.count == 0 { return }
+  Results.begins(&k, own.value)
+  if own.op == .call { Sayings.claimed(&k, own, own.value) }
+}
+
+positional fn loop_(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let end = Proof.behind(&k, at, own)
+  Meetings.begin_open(&k, at)
+  if not k.r.is_idle {
+    let over = k.c.over.count
+    Recurrences.touched(&k, sat(at + 1), end)
+    let _ = walks(&k, at, end, own, over)
+  }
+  Meetings.closes(&k, at, own)
+  return end
+}
+
+// Walks the call [own] at [at] with the blocks that it hands over.
+positional fn handing(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let end = Proof.behind(&k, at, own)
+  Meetings.begin_open(&k, at)
+  Whereabouts.effects(&k, own)
+  let over = k.c.over.count
+  Recurrences.touched(&k, sat(at + 1), end)
+  let found = stack(Proof.Found)
+  if not k.r.is_idle { found = walks(&k, at, end, own, over) }
+  let _ = k.opened.pop()
+  for nth in 0..own.count { Results.begins(&k, sat(own.value + nth)) }
+  let gives = sat(own.count - Recurrences.carried_by(&k, own))
+  if gives > 0 and own.op == .call { Sayings.claimed(&k, own, own.value) }
+  // Behind the last run of a block all is as it would be before another one.
+  Recurrences.stands(&k, found, sat(own.value + gives), k.r.new_atom(Proof.any_turns()), false)
+  return end
+}
+
+// Walks turns of the step [own], which stands at [at] and ends before [end]. All that a turn can write was forgotten
+// just now: what ended in memory since there were [over] such rows. Returns what goes on.
+positional fn walks(
+  k: &Proof.Knowledge,
+  at: u32,
+  end: u32,
+  own: Core.Step,
+  over: u32,
+) -> Proof.Found depth most_deep bound greatest(u32) {
+  let known = k.r.mark()
+  let held = k.c.mark()
+  var found = first(for it in k.found.used() where it.step == at) else Proof.Found()
+  if found.step == at {
+    Recurrences.begins_anew(&k, found, over)
+  } else {
+    let first = k.moving.count
+    let guessed = k.guesses.count
+    Recurrences.gathers(&k, own, over)
+    Recurrences.guesses(&k, at, end, own, guessed, first)
+    found = Proof.Found(
+      step = at,
+      moving = Spans.since(at = first, end = k.moving.count),
+      guesses = Spans.since(at = guessed, end = k.guesses.count),
+    )
+    found.is_settled = tries(&k, at, end, own, found, known, held)
+    k.room.push(&k.found, found)
+  }
+  let _ = walked(&k, at, own, found, known, held, false)
+  return found
+}
+
+// Walks a turn in each region of the step [own] at [at], from where [known] and [held] stood. Returns whether some
+// guess of [found] did not hold again.
+positional fn walked(
+  k: &Proof.Knowledge,
+  at: u32,
+  own: Core.Step,
+  found: Proof.Found,
+  known: Relations.Mark,
+  held: Contents.Mark,
+  is_trial: bool,
+) -> bool depth most_deep bound greatest(u32) {
+  var has_moved = false
+  var region = own.region
+  while region != 0 bound greatest(u32) {
+    Recurrences.begin_turn(&k, at, own, region, found, is_trial)
+    run(&k, region)
+    let turning = k.turning.pop() else Proof.Turning(has_moved = true)
+    has_moved = has_moved or turning.has_moved
+    k.r.go_back(known)
+    k.c.go_back(held)
+    region = (k.body.regions[region] else Core.Region()).beside
+  }
+  return has_moved
+}
+
+// Walks trials of the step [own] at [at] until one keeps every guess of [found]. Returns whether one did.
+positional fn tries(
+  k: &Proof.Knowledge,
+  at: u32,
+  end: u32,
+  own: Core.Step,
+  found: Proof.Found,
+  known: Relations.Mark,
+  held: Contents.Mark,
+) -> bool depth most_deep bound greatest(u32) {
+  if found.moving.count == 0 { return true }
+  var is_closer = false
+  let moving = k.moving.count
+  let guessed = k.guesses.count
+  let others = k.found.count
+  for trial in 0..Recurrences.most_trials {
+    let lengths = Recurrences.lengths_of(&k)
+    let digest = if k.is_checked then Recurrences.digest(&k, found) else 0
+    for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+      if let one = &k.moving.used()[nth] {
+        one.next = Bounds.nothing
+        one.most = Edges.least
+        one.least = Edges.most
+        one.is_met = false
+        one.is_open = one.is_open or one.has_moved or trial >= Recurrences.patient
+        one.has_moved = false
+      }
+    }
+    let has_moved = walked(&k, at, own, found, known, held, true)
+    Recurrences.cut(&k, lengths)
+    if k.is_checked and digest != Recurrences.digest(&k, found) { k.differs = true }
+    // What stayed is so. With the numbers as close as that says, more of the other guesses can hold.
+    if not has_moved and (is_closer or not Recurrences.comes_closer(&k, found)) { return true }
+    if not has_moved { is_closer = true }
+    // What was found of the loops in it hangs on the guess that did not hold.
+    k.found.truncate(others)
+    k.moving.truncate(moving)
+    k.guesses.truncate(guessed)
+  }
+  let _ = end
+  // Of what no trial kept nobody reads where the last one put it.
+  for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+    if let one = &k.moving.used()[nth] { one.next = Bounds.nothing }
+  }
+  return false
+}
+
+// Another tick is played behind a `wait`: nothing is as it was, and what goes on was read anew from the state.
+positional fn waits(k: &Proof.Knowledge) { k.c.forgotten() }

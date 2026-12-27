@@ -64,7 +64,7 @@ most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs
 160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
 
 `puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
-stack is the browser's: the code cannot see it, and [`Wasm`](../src/compiler/wasm.puck) counts 8 bytes for each local
+stack is the browser's: the code cannot see it, and `Wasm` counts 8 bytes for each local
 and 160 for each call, which is more than the engines take. The larger of both is held against the [budget](budget.md)
 of the thread. A browser that ends its own stack before that stops the tick with a
 [fault](abi.md#9-a-fault-in-the-code-of-a-world).
@@ -88,9 +88,9 @@ the size.
 
 ## 4. Modules
 
-A module is WebAssembly 3.0 as [`Wasm`](../src/compiler/wasm.puck) writes it, with memory64, table64, several results,
+A module is WebAssembly 3.0 as `Wasm` writes it, with memory64, table64, several results,
 bulk memory, `v128` and atomic instructions. It takes no relaxed instruction, whose result can differ between machines.
-[`WasmRules`](../src/compiler/wasm_rules.puck) is the one table of the instructions, held against the index of the
+`WasmRules` is the one table of the instructions, held against the index of the
 specification.
 A [`switch`](pir.md#312-one-of-many-ways) is a `br_table` in the innermost of as many blocks as it has regions, each region
 behind the end of its block. A call by the number of a function is that too, with a `call` in each region: functions in a
@@ -132,12 +132,12 @@ for browsers with the wide arithmetic of 128 bits. `level` says 2 where `WebAsse
 Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --isa upper` makes
 a program of that form, which other browsers refuse.
 
-`puckc` reads its own modules back ([`WasmReader`](../src/compiler/wasm_reader.puck)): it checks them as a browser does
+`puckc` reads its own modules back (`WasmReader`): it checks them as a browser does
 and makes machine code of them. So `puckc check --platform web` runs every test as WebAssembly too, `puckc states` plays each
 world in both forms, and `puckc run` one with `--platform web` or `--platform web --isa upper`, all without a browser. This says what is
 right and never how long a page takes: that code works on the lanes of a `v128` in registers of 64 bits, where a
 browser has an instruction. Ask the profiler of a browser for a time. What the
-[lines](../src/compiler/wasm_helps.puck) for one instruction of x86 say is held against V8 by
+lines for one instruction of x86 say is held against V8 by
 [`tries.mjs`](../src/host/web/tries.mjs), if somebody asks for it.
 
 ## 5. What a program calls
@@ -178,7 +178,7 @@ number is one that never comes. `~` marks what may let other threads run.
 
 The node draws by [`Cards`](../src/gpu/cards.puck) on each system, and here [`WebCard`](../src/gpu/web/card.puck) is the
 card. If `begin` gives 0, the node says that there is no WebGPU and stops (`NOD36`). The page gives 2 instead, says so
-itself, and the worlds go on without a picture. The card takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
+itself, and the worlds go on without a picture. The card takes the same [frame programs](frame.md) as Vulkan, with shaders in WGSL. It writes
 each frame to memory, and [`card.js`](../src/host/web/card.js) hands it to
 WebGPU. The bind group of a pass has the shown fields at 0 and the words of the kernels at 1. What the pass reads of the
 frame ([24 bytes](frame.md#3-what-a-shader-reads)) are immediates, or the uniform buffer at binding 2 with 256 bytes for

@@ -1,0 +1,9 @@
+module Reveal1
+
+export fn leak(k: secret u8) -> u64 {
+  let buf = stack([secret u8; 16])
+  let shown = reveal(buf)
+  buf[0] = k  // says SEC04
+  if shown[0] == 0 { return 1 }
+  return 2
+}

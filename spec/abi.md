@@ -203,7 +203,7 @@ off        field
 
 Hash the entries below as ASCII including
 the final LF. [HostTables](../src/std/contracts/hosttables.puck) holds these fields, the
-entries and their digest. The [checker](../src/compiler/checker/hosts.puck) and
+entries and their digest. The checker and
 [host](../src/host/host.puck) take them from there. Before calling even `log`,
 compare the digest to `host_interface_hash`, which is that of the compiler. Return 5 on mismatch (`ABI01`).
 

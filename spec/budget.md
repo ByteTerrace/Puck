@@ -6,7 +6,7 @@
 budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 
-The [composer](../src/compiler/composer.puck) refuses a world that exceeds
+The composer refuses a world that exceeds
 `cpu` (`BUD01`) or `gpu` (`BUD02`). It records `bake`, tick and frame targets
 without enforcing them. The [plan](plan.md#3-the-plans-bytes) stores no tick estimate.
 
@@ -38,7 +38,7 @@ has to say of it only tells how well it runs there:
 | Figure | Follows from | Decides |
 |---|---|---|
 | cpu need, gpu need (`BUD01`, `BUD02`) | the layouts and what is declared | yes, when the plan is made |
-| stack (`BUD07`) | the [steps that the source means](../src/compiler/stack_counts.puck), before functions go into each other or a processor has a part in them | yes, when the plan is made |
+| stack (`BUD07`) | the steps that the source means, before functions go into each other or a processor has a part in them | yes, when the plan is made |
 | stack bytes of a [code table](plan.md#the-code-table) | the machine code of one processor, the deepest of its forms | no: it is held against the room that each thread has |
 | tick and frame targets, `bake`, frame ops | what is declared, and the number of passes | no |
 | size of the code | the machine code | no: a node whose `code` pool is full (`BUD04`) can take the world once it has room |
@@ -52,12 +52,12 @@ which says so (`BUD07`), and then the world has no plan there.
 
 ### Reading an estimate
 
-[Stack depth](../src/compiler/linker.puck) follows
+Stack depth follows
 the deepest call chain, including saved registers and return addresses.
 The composer allows 8 MiB for an unresolved system call. Frame recording
 counts five operations per pass.
 
-[Costs](../src/compiler/costs.puck) estimates emitted instructions
+Costs estimates emitted instructions
 with L1 hits, averaged over dispatch alignments. Longest includes rare
 paths and full quotient widths. Usual uses branch and loop estimates.
 See [Cores](../src/compiler/cores.puck)

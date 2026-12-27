@@ -1,0 +1,69 @@
+// A struct that is handed over beside a part of it, or twice, and memory that one call after another renews: right as
+// long as nobody reads what was given back.
+module OnePlaceTwiceRight
+import Arenas
+
+struct Pair { x: [u8] y: [u8] }
+struct Desk { a: Arenas.Arena b: Arenas.Arena p: Pair t: [u8] }
+
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = room([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+
+// What the part shows behind the reset is what was put into the whole since.
+fn put(d: &Desk, s: &Pair) -> [u8] {
+  d.a.reset(0)
+  d.p.x = took(of = &d.a, n = 42)
+  return s.x
+}
+fn swap(p: &Pair, q: &Pair) {
+  let own = p.x
+  p.x = q.x
+  q.x = own
+}
+fn fresh(d: &Desk, c: bool) {
+  d.a.reset(0)
+  d.t = if c then took(of = &d.a, n = 42) else ""
+}
+fn both(d: &Desk) {
+  let own = took(of = &d.a, n = 42)
+  d.p.x = own
+  d.p.y = own
+}
+fn open(d: &Desk, memory: &[u8]) {
+  d.a.over(memory[0..128] else [])
+  d.b.over(memory[128..] else [])
+}
+
+example {
+  let d = stack(Desk)
+  open(d = &d, memory = stack([u8; 256]))
+  d.p = Pair(x = took(of = &d.a, n = 1), y = "")
+  let v = put(d = &d, s = &d.p)
+  (v[0] else 0) == 42
+}
+example {
+  let d = stack(Desk)
+  open(d = &d, memory = stack([u8; 256]))
+  d.p = Pair(x = took(of = &d.a, n = 42), y = "")
+  swap(p = &d.p, q = &d.p)
+  d.b.reset(0)
+  (d.p.x[0] else 0) == 42
+}
+example {
+  let d = stack(Desk)
+  open(d = &d, memory = stack([u8; 256]))
+  for k in 0..4 { fresh(d = &d, c = k != 1) }
+  (d.t[0] else 0) == 42
+}
+example {
+  let d = stack(Desk)
+  open(d = &d, memory = stack([u8; 256]))
+  both(d = &d)
+  d.a.reset(0)
+  both(d = &d)
+  both(d = &d)
+  (d.p.y[0] else 0) == 42
+}

@@ -1,5 +1,5 @@
 import subprocess,time,re,collections,sys
-O='out/anew'; world,ticks,wait=sys.argv[1],sys.argv[2],float(sys.argv[3])
+O='out/counts'; world,ticks,wait=sys.argv[1],sys.argv[2],float(sys.argv[3])
 p=subprocess.Popen(['perf','record','-q','-o',O+'/perf2.data',O+'/'+(sys.argv[4] if len(sys.argv)>4 else 'bin')+'/commands','run','worlds/'+world,'--fresh','--ticks',ticks,'--seed','7','--out',O+'/w-x'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 time.sleep(wait)
 kid=lambda q:[int(x) for x in subprocess.run(['pgrep','-P',str(q)],capture_output=True,text=True).stdout.split()]

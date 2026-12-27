@@ -1,0 +1,10 @@
+module Rel2
+
+export struct Wrap { v: [T] } where T in any
+// A struct that is not open, with a member of the open struct closed by a secret.
+export struct Outer { w: Wrap(secret u8) n: u32 }  // says SEC05
+
+export fn look(o: &Outer, t: [u8; 256]) -> u8 {
+  let k = o.w.v[0] else { return 0 }
+  return t[k]
+}

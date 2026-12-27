@@ -1,0 +1,248 @@
+/// The door to the processor for `check`, which runs code that the compiler has just made in this very process
+/// ([Hosting.Host]). Each call is one of [Faults], so a fault ends the call and not `puckc`. The code runs on a stack of
+/// its own, and another thread ends a call that does not end by itself.
+///
+///     let host = stack(Hosting.Host)
+///     if Trapping.open(&host) { .. }
+///
+/// Each thread that calls has a seat of its own, from 0 to [seats] - 1, which it names in [Hosting.Ended.seat] and
+/// enters once. The cost of a call beside its own is that of a new stack.
+raw module Trapping
+import Bytes
+import Cpu
+import Faults
+import Hosting
+import Os
+import Texts
+
+// How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
+// its looks and asks no clock, so a computer that slept has not used up the time.
+const each_look: u32 = 250
+const most_seconds: u32 = 10
+const most_looks: u32 = most_seconds * 1000 / each_look
+const no_event: u64 = greatest(u64)
+
+const page: u64 = 4096
+// The most that a stack can take, and the addresses behind it that nobody can reach. As many lie below it, of which the
+// system may need some to tell of a fault ([Os.heard_below]).
+const most_stack: u64 = Os.deep_stack
+const behind_stack: u64 = 65536
+const space_bytes: u64 = most_stack + 2 * behind_stack
+// The stack that the handlers of the calling thread have.
+const handler_stack: u64 = 65536
+/// How many threads can call at a time: a seat is also the place of its calls among those of [Faults].
+export const seats: u32 = Faults.ranges
+
+// What all seats share.
+struct Root {
+  opened: u32          // 0 before the first question, then 1 if code can run, and else 2.
+  // What [Faults.watch] reads: while it is 0 a call is behind all others, so that [Os.stop] may end it.
+  event: u64
+  states: ptr          // The [State] of each seat.
+}
+cell root
+
+// A seat.
+struct State {
+  number: u32          // The number of the call, never 0.
+  busy: u32            // Whether it runs.
+  ended: u32           // The number of the call that the other thread wanted to end.
+  handlers: ptr
+  space: ptr           // The addresses for the stack of the calls, or null before the first of them,
+  laid: u64            // and how many bytes of these are that stack now, up to [behind_stack] before their end.
+  // What the other thread saw when it looked last, and how often.
+  seen: u32
+  looks: u32
+}
+
+// Where the [State] of the seat [seat] lies.
+positional fn state_at(seat: u32) -> ptr { return Root(address(root)).states + u64(min(seat, seats - 1)) * size(State) }
+
+fn begin() -> bool {
+  let r = &Root(address(root))
+  r.event = no_event
+  r.states = Os.reserve(bytes = u64(seats) * size(State))
+  let memory = Os.reserve(bytes = Faults.room)
+  if memory == null or r.states == null { return false }
+  Faults.begin(memory = memory)
+  Faults.watch(event = address(r.event))
+  return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
+      and Os.hear_faults()
+      and Os.thread(start = address(look), given = null, stack = 65536)
+}
+
+/// Fills [to] with how code runs here. Returns `false` where none can.
+export positional fn open(to: &Hosting.Host) -> bool {
+  let r = &Root(address(root))
+  if r.opened == 0 { r.opened = if begin() then 1 else 2 }
+  if r.opened != 1 { return false }
+  to = Hosting.Host(
+    place = address(place),
+    release = address(release),
+    call = address(call),
+    enter = address(enter),
+    windows = Os.system == "win",
+  )
+  return true
+}
+
+// What of the leaf 1 is the number of the core that answers, another one each time that the system moves the thread
+// (Intel SDM, Volume 2, CPUID).
+const core_bits: u32 = 0xFF000000
+
+/// How many words [words] has: whether code runs here and for which system, four for each leaf that is asked, and the
+/// two of the registers that the system saves.
+export const answers: u32 = 2 + 4 * asked_leaves + 2
+const asked_leaves: u32 = 5
+
+/// All of the processor and the system that a block can hang on, for who keeps what came of one: whether code runs here
+/// at all, and what the processor answers to code that asks which it is.
+export positional fn words(host: &Hosting.Host, to: &[u32; answers]) {
+  to[0] = if Hosting.is_there(host) then 1 else 0
+  to[1] = if host.windows then 1 else 0
+  if not Cpu.is_there() { return }
+  let first = cpuid(leaf = 0, subleaf = 0)
+  var one = cpuid(leaf = 1, subleaf = 0)
+  one = (one.x, one.y & ~core_bits, one.z, one.w)
+  let extended = cpuid(leaf = 0x80000000, subleaf = 0)
+  let seven = if first.x >= 7 then cpuid(leaf = 7, subleaf = 0) else u32x4(0)
+  let more = if extended.x >= 0x80000001 then cpuid(leaf = 0x80000001, subleaf = 0) else u32x4(0)
+  var at: u32 = 2
+  for leaf in stack([first, one, extended, seven, more]) {
+    for word in stack([leaf.x, leaf.y, leaf.z, leaf.w]) {
+      to[at] = word else { return }
+      wrap(at += 1)
+    }
+  }
+  // Which registers the system saves.
+  let saved = xcr0()
+  to[at] = wrap(u32(saved)) else { return }
+  to[wrap(at + 1)] = wrap(u32(saved >> 32)) else { return }
+}
+
+fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
+  let at = Os.reserve(bytes = count)
+  if at == null { return null }
+  Bytes.copy(to = at, from = bytes, count = count)
+  if executable != 0 and not Os.protect(at = at, bytes = executable, executable = true) {
+    Os.release(at = at)
+    return null
+  }
+  return at
+}
+
+fn release(copy: ptr) { Os.release(at = copy) }
+
+// The calling thread hears faults on a stack of its own, if the system has that.
+fn enter(seat: u32) {
+  let s = &State(state_at(seat))
+  if s.handlers == null { s.handlers = Os.reserve(bytes = handler_stack) }
+  if s.handlers != null { let _ = Os.hear_on(at = s.handlers, bytes = handler_stack) }
+}
+
+// Has the calls have a stack of [needed] bytes, all zeros, and a page more. Nobody can reach what lies behind it or
+// below it. Where the system gives none the calls run on the stack of the thread.
+positional fn lay_stack(s: &State, needed: u64) {
+  if Os.system == "web" or needed == 0 or needed > most_stack - 2 * page { return }
+  if s.space == null { s.space = Os.reserve_space(bytes = space_bytes) }
+  if s.space == null { return }
+  let high = s.space + (space_bytes - behind_stack)
+  let bytes = (needed + 2 * page - 1) / page * page
+  let below = Os.heard_below
+  if s.laid != 0 { Os.decommit_pages(at = ptr(wrap(u64(high) - s.laid - below)), bytes = wrap(s.laid + below)) }
+  s.laid = 0
+  let low = wrap(u64(high) - bytes)
+  if not Os.commit_pages(at = ptr(wrap(low - below)), bytes = bytes + below)
+      or not Os.guard_page(at = ptr(wrap(low - page))) {
+    return
+  }
+  s.laid = bytes
+}
+
+fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
+  let to = &view_from_pointer(&[Hosting.Ended], ended, 1)[0]
+  let seat = min(to.seat, seats - 1)
+  let s = &State(state_at(seat))
+  if to.is_first or to.stack >= s.laid { lay_stack(&s, to.stack) }
+  to.is_first = false
+  let high = if s.laid == 0 then 0 else (u64(s.space) + (space_bytes - behind_stack) else 0)
+  let low = sat(high - s.laid)
+  // The other thread may end the call after the one that it meant. That is then made again.
+  for _ in 0..100 {
+    let number = max(wrap(s.number + 1), 1)
+    atomic_exchange(u32, address(s.number), number)
+    atomic_exchange(u32, address(s.busy), 1)
+    let made: u32? = Faults.run_trial(
+      place = seat,
+      thread = Os.thread_id(),
+      target = target,
+      context = frame,
+      number = number,
+      low = low,
+      high = high,
+    )
+    atomic_exchange(u32, address(s.busy), 0)
+    let fault = &Faults.Call(Faults.last(place = seat))
+    if let there = made { return there }
+    if fault.cause == .thread {
+      if atomic_add(u32, address(s.ended), 0) != number {
+        Os.sleep_ms(milliseconds = 1)
+        continue
+      }
+      to.way = .endless
+      let w = stack(Texts.Writer(to = to.text))
+      w.write("execution exceeded ")
+      w.write_number(most_seconds)
+      w.write(" seconds")
+      to.count = wrap(u32(length(w.shortened())))
+      return 0
+    }
+    to.way = .fault
+    let w = stack(Texts.Writer(to = to.text))
+    if low != 0 and fault.cause == .memory and fault.below < low {
+      w.write("stack overflow")
+      // The page that told of it is one like others now, so the next call gets another stack.
+      to.is_first = true
+    } else {
+      Faults.describe(w = &w, fault = &fault)
+    }
+    to.count = wrap(u32(length(w.shortened())))
+    return 0
+  }
+  to.way = .endless
+  return 0
+}
+
+fn look(given: ptr) -> u32 {
+  while true unbounded {
+    Os.sleep_ms(milliseconds = each_look)
+    look_at()
+  }
+  return 0
+}
+
+fn look_at() {
+  for seat in 0..seats { look_at_seat(seat) }
+}
+
+positional fn look_at_seat(seat: u32) {
+  let r = &Root(address(root))
+  let s = &State(state_at(seat))
+  let number = atomic_add(u32, address(s.number), 0)
+  if number != s.seen or atomic_add(u32, address(s.busy), 0) == 0 {
+    s.seen = number
+    s.looks = 0
+    return
+  }
+  s.looks = sat(s.looks + 1)
+  if s.looks < most_looks { return }
+  let event = address(r.event)
+  atomic_exchange(u32, address(s.ended), number)
+  atomic_exchange(u64, event, 0)
+  while atomic_add(u32, address(s.number), 0) == number and atomic_add(u32, address(s.busy), 0) != 0 unbounded {
+    Os.stop(call = Faults.last(place = min(seat, seats - 1)))
+    Os.sleep_ms(milliseconds = 1)
+  }
+  atomic_exchange(u64, event, no_event)
+  s.looks = 0
+}
