@@ -5,6 +5,7 @@
 module Lending
 import Calling
 import Core
+import Draft
 import Designating
 import Naming
 import Typing
@@ -137,8 +138,17 @@ positional fn changes_local(c: &Writing.Writer, block: u32) -> bool {
     // With a sign, as in `y += 1`, the place is the first part of the sum.
     var to = c.s.first(at)
     if c.s.tree.adds(at) { to = c.s.first(to) }
-    while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere { to = c.s.first(to) }
-    if c.s.kind(to) == .Name and c.draft.find(c.s.name(to, 0)) != nowhere { return true }
+    var is_part = false
+    while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere {
+      to = c.s.first(to)
+      is_part = true
+    }
+    if c.s.kind(to) != .Name { continue }
+    let local = c.draft.find(c.s.name(to, 0))
+    // What is written into a part of what a `let` names changes no value that the code around it holds.
+    if local != nowhere and (not is_part or (c.draft.locals.get(local) else Draft.Local()).changes) {
+      return true
+    }
   }
   return false
 }

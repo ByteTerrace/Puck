@@ -800,14 +800,6 @@ export positional fn needs_width(op: Core.Op) -> bool {
   return op == .bits_or or op == .bits_xor or op == .shift_left
 }
 
-// The type of [op] on a number that is known, [own], and one of the type [other]: that one, or the type that the known
-// number has by itself, as the length of a table does, where that has all of the other.
-positional fn beside_known(c: &Writing.Writer, own: Writing.Found, other: u32) -> u32 {
-  let single = lanes_of(&c, other) == 1 and kind_of(&c, other).is_integer()
-  let all = if own.by != 0 and single then wider(&c, other, own.by) else 0
-  return if all != 0 then all else bare(&c, other)
-}
-
 // The whole number, or the vector of such, that [op] makes.
 positional fn whole(
   c: &Writing.Writer,
@@ -820,9 +812,7 @@ positional fn whole(
 ) -> Writing.Found {
   if op == .shift_left or op == .shift_right { return shifted(&c, op, a, b, node, y) }
   let is_vector = lanes_of(&c, a.type) > 1 or lanes_of(&c, b.type) > 1
-  var type = if a.is == .exact then beside_known(&c, a, b.type)
-      else if b.is == .exact then beside_known(&c, b, a.type)
-      else 0
+  var type = if a.is == .exact then bare(&c, b.type) else if b.is == .exact then bare(&c, a.type) else 0
   if type == 0 {
     let n = lanes_of(&c, a.type)
     let m = lanes_of(&c, b.type)

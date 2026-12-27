@@ -1003,6 +1003,8 @@ positional fn imaged(
     if not PirText.write(to = &text, of = &m, from = &v.o.room.from) { return refuse(&w, sheet.name, no_memory) }
     w.room.push(&w.steps, Image(digest = w.room.copy(sheet.name), bytes = w.room.copy(text.used())))
   }
+  // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).
+  if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
   if order.polishes {
     let did = stack(Polishing.Polish)
     if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
@@ -1064,14 +1066,13 @@ positional fn emitted(
   // Behind the shaders, which keep their calls as they are.
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
   if row.registers
-      and not ByBlock.run(&m, roots.used(), &w.room, &system(&w)[0], &why) {
+      and not ByBlock.run(&m, roots.used(), &v.o.room, &system(&w)[0], &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
   }
   // One step of the branches that ask one number, behind all that changes steps.
-  if row.registers and order.polishes and not Polishing.ways(&m, &w.room, &system(&w)[0]) {
+  if row.registers and order.polishes and not Polishing.ways(&m, &v.o.room, &system(&w)[0]) {
     return refuse(&w, sheet.name, no_memory)
   }
-  if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
   if not row.registers { return web(&w, &origins, &v, &m, names, symbols, &sheet, &told) }
   return linked(&w, &origins, &v, &m, roots.used(), order, &sheet, &told)
 }
@@ -1205,7 +1206,18 @@ positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composing
     let symbol = (m.functions.get(n) else Pir.Function()).name
     if not any(for root in roots { root == symbol }) { continue }
     let name = w.room.copy(Pir.text(of = &m, symbol = symbol))
-    w.room.push(&all, Modimage.Counted(name = name, stack = d.stacks[n] else 0, calls = []))
+    // What it calls in other images, each with what lies above that call.
+    let calls = stack(Lists.List(Modimage.Call))
+    let span = d.outside[n] else Spans.Span()
+    for there in span.each(d.all_outside.used()) {
+      let e = first(for one in m.externals.used() where one.name == there.symbol { one }) else { continue }
+      w.room.push(&calls, Modimage.Call(
+        module = w.room.copy(Pir.text(of = &m, symbol = e.library)),
+        name = w.room.copy(Pir.text(of = &m, symbol = e.symbol)),
+        stack = there.stack,
+      ))
+    }
+    w.room.push(&all, Modimage.Counted(name = name, stack = d.stacks[n] else 0, calls = calls.used()))
   }
   sheet.counted = all.used()
   return not w.room.short

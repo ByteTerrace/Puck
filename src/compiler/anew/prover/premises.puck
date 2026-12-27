@@ -5,6 +5,7 @@
 /// - [holds]: in the region behind a condition it is so, or the walk would not be there.
 /// - [chosen]: an arm runs for its numbers alone, and the last one for those that no other has.
 /// - [from_ways]: a truth value that one way alone can have given says that it was taken.
+/// - [known_as] of `turns_left`: it compares the turns before this one with the `bound` (`Asked.has_turn`).
 module Premises
 import Bounds
 import Core
@@ -85,6 +86,12 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_join
       }
     }
     branch { from_ways(&k, value, step, is_so) else { } }
+    turns_left {
+      // The turn that finds none left is the one behind the last.
+      let turn = Proof.turn_of(&k, step.number)
+      let most = Edges.of(k.body.step(step.number).number)
+      if turn != nowhere { k.r.narrow(turn, if is_so then Bounds.up_to(most.more(-1)) else Bounds.only(most)) }
+    }
     else { }
   }
 }

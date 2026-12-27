@@ -349,6 +349,57 @@ positional fn worked(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32? {
   return p.constant(like.type, out[0..count])
 }
 
+// ---- Two answers
+
+/// What a step with a carry gives: the word, and whether the exact number is another one.
+export struct Carried { word: u32 = nowhere carry: u32 = nowhere }
+
+/// The answers of [op], one with a carry, for [kids]: two words of [type], and for a sum or a difference the carry that
+/// comes in. Long numbers are made of these, so what is known of their upper words is known here.
+export positional fn carried(p: &Pools.Pool, op: Pir.Op, type: Pir.Type, kids: [u32]) -> Carried {
+  let a = p.bare(p.stand(kids[0] else 0))
+  let b = p.bare(p.stand(kids[1] else 0))
+  let is_product = op == .multiply_carry
+  let c = if is_product then p.truth(false) else p.bare(p.stand(kids[2] else 0))
+  let row = stack(Pools.Node)
+  row = Pools.Node()
+  row.op = op
+  row.type = type
+  let all = Pools.full(type)
+  let plain: Pir.Op = if op == .add_carry then .add else if op == .subtract_borrow then .subtract else .multiply
+  let first = exact(plain, p.node(a).range, p.node(b).range)
+  let more = if is_product or op == .add_carry then exact(.add, first, p.node(c).range)
+      else exact(.subtract, first, p.node(c).range)
+  let whole = if is_product then first else more
+  let fits = Pools.within(whole, all)
+  if fits {
+    // Nothing is lost, so it is a step like others, or the carry alone.
+    if p.is_truth(c, false) { return Carried(word = two(&p, plain, .proved, type, a, b), carry = p.truth(false)) }
+    if op == .add_carry and is_zero(&p, a) and is_zero(&p, b) {
+      return Carried(word = choice(&p, c, p.number(type, 1), p.number(type, 0)), carry = p.truth(false))
+    }
+  }
+  if p.is_constant(a) and p.is_constant(b) and p.is_constant(c) {
+    let step = stack(Pir.Step(op = op))
+    let x = stack(Evaluator.Known(type = type, lanes = p.lanes(a)))
+    let y = stack(Evaluator.Known(type = type, lanes = p.lanes(b)))
+    let z = stack(Evaluator.Known(type = bool_type, lanes = p.lanes(c)))
+    let out = stack([u128; 2])
+    if Evaluator.evaluate(step = step, type = type, a = &x, b = &y, c = &z, proved = [], to = &out) == 2 {
+      return Carried(word = p.constant(type, out[0..1]), carry = p.truth(out[1] != 0))
+    }
+  }
+  row.range = if fits then whole else all
+  let own = stack([a, b, c])
+  let made = p.ask(&row, own[0..if is_product then 2 else 3], [])
+  if fits { return Carried(word = made, carry = p.truth(false)) }
+  row = Pools.Node()
+  row.type = bool_type
+  row.number = 1
+  row.range = Pools.full(bool_type)
+  return Carried(word = made, carry = p.ask(&row, [made], []))
+}
+
 // ---- Truth values
 
 // Between which numbers [n] lies here, also by those that it is a sum or another form of.

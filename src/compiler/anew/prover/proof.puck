@@ -369,5 +369,12 @@ export const most_together: u32 = 4
 // Whether what is found now is so, and does not hang on the guess of a trial.
 export positional fn is_sure(k: &Knowledge) -> bool { return all(for one in k.turning.used() { not one.is_trial }) }
 
+// The atom that counts the turns of the loop [step], if that is walked.
+export positional fn turn_of(k: &Knowledge, step: u32) -> u32 {
+  let all = k.turning.used()
+  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == step { all[length(all) - 1 - n].turn })
+      else nowhere
+}
+
 // Any number of turns.
 export fn any_turns() -> Bounds.Range { return Bounds.Range(low = Edges.End(), high = Edges.power(64)) }

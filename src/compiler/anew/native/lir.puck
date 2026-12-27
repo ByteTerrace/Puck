@@ -256,6 +256,46 @@ export positional fn close_loop(c: &Code, number: u32) {
   }
 }
 
+// Whether [op] does no more than give what it defines: it writes no memory, orders nothing and cannot stop the program.
+positional fn only_gives(op: Op) -> bool {
+  match op {
+    step, alu, multiply, negate, invert, shift, rotate, extend, set, select, address, count, absolute, saturate,
+        overflows, wide, carryless, checksum, deposit, gather, fixed_multiply, root, shift_pair, float, float_set,
+        to_float, float_bits, float_root, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get,
+        lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
+        vector_order, mask_compare, mask_choose { return true }
+    label, jump, jcc, compare, moves, params, leave, call, load, store, divide, float_compare, fixed_divide, zero_bytes,
+        atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store { return false }
+  }
+}
+
+/// Leaves out each instruction whose results nothing reads, such as the high words of a number of which only the low
+/// ones are asked. It goes from the last to the first, so that what only such a one reads goes with it.
+export positional fn drop_unread(c: &Code, room: &Supplies.Supply) {
+  let reads: &[u32] = room.zeros(c.regs.count)
+  if room.short { return }
+  for n in 0..c.ins.count {
+    let i = c.ins.used()[n] else { break }
+    for one in c.used(i) {
+      if one.what != .value { continue }
+      let had = reads[one.value] else { continue }
+      reads[one.value] = sat(had + 1) else { continue }
+    }
+  }
+  for back in 0..c.ins.count {
+    let n = wrap(c.ins.count - 1 - back)
+    let i = c.ins.used()[n] else { continue }
+    if i.defines == 0 or not only_gives(i.op) { continue }
+    if any(for one in c.defined(i) { one.what != .value or (reads[one.value] else 1) != 0 }) { continue }
+    for one in c.used(i) {
+      if one.what != .value { continue }
+      let had = reads[one.value] else { continue }
+      reads[one.value] = sat(had - 1) else { continue }
+    }
+    c.ins.used()[n] = Ins(cold = i.cold, statement = i.statement) else { continue }
+  }
+}
+
 /// The operands that [i] defines.
 export positional fn defined(c: &Code, i: Ins) -> [Arg] {
   return c.args.used()[i.first..u64(i.first) + i.defines] else []

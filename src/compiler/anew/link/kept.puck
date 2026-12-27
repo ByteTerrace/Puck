@@ -128,6 +128,8 @@ export positional fn read(room: &Supplies.Supply, text: [u8], made: &Linked.Fres
 
 // Two callers with the same steps, which call two functions that are alike.
 const twins: [u8] = """
+module m
+
 fn @one(%n: u32) -> (u32) effect pure {
   return %n
 }

@@ -325,6 +325,11 @@ export positional fn settle(to: &Read) {
   to.machine.close()
   to.proving.close()
   to.work.close()
+  // What was committed ahead of what the module holds goes back: there are hundreds of modules. A [reset] to the mark
+  // itself gives nothing back, so it goes past the mark by a block first.
+  let mark = to.kept.in_use()
+  let _: &[u8] = to.writer.s.kept.zeros(1)
+  to.kept.reset_keeping(to = mark, spare = 0)
 }
 
 /// Gives back all memory of [to].

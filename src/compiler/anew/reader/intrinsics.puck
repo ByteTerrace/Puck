@@ -473,7 +473,10 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let type = Operators.spread(&c, state.conversion, lanes)
     // A number without a type is one of what it is converted to.
     if of.is == .exact and of.by == 0 { of.by = type }
-    var made = Constructing.cut(&c, of, becomes, type, node, one)
+    // The source says the type, so what a `wrap` lost before is meant.
+    var meant_of = of
+    meant_of.is_cut = false
+    var made = Constructing.cut(&c, meant_of, becomes, type, node, one)
     // What a conversion can lose is cut, and so is what a `wrap` cut before it got here.
     let from = Operators.kind_of(&c, of.type)
     let to = Operators.kind_of(&c, type)
@@ -693,7 +696,15 @@ positional fn length_of(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     return Operators.known_by(c.s.m.exacts.whole(c.s.row(own.type).is.count), long)
   }
   let all = Indexing.shown(&c, own, one)
-  if all.is_there { return Operators.value(&c, all.count, long) }
+  if all.is_there {
+    // The length of a constant, as of a text, is a plain number like that of a table.
+    let at = Typing.ungrouped(&c.s, one)
+    let is_named = c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) == nowhere
+    if is_named and c.s.meaning(c.s.name(at, 0)).means == .constant {
+      if let count = c.draft.constant(all.count) { return Operators.known_by(c.s.m.exacts.of(count), long) }
+    }
+    return Operators.value(&c, all.count, long)
+  }
   c.s.tell(.T001, one, "`length` needs a view, array, table or text\nplaceholder: 0", "", "")
   return c.broken()
 }

@@ -1259,8 +1259,11 @@ positional fn followers(c: &Writing.Writer, state: &Applications.Call, args: u32
       state.is_right = false
       continue
     }
-    let value = stored(&c, found, found.type, node)
-    if value == nowhere or not Calling.can_follow(&c, found.type, node) {
+    let value = if found.is == .exact
+        then Operators.number_in(&c, found, if found.by != 0 then found.by else c.s.plain(.i32), node)
+        else stored(&c, found, found.type, node)
+    let type = if found.is != .exact then found.type else c.draft.type_of(value)
+    if value == nowhere or not Calling.can_follow(&c, type, node) {
       state.is_right = false
       continue
     }

@@ -297,18 +297,9 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     store { store(&w, &g, step, reads[0] else 0, reads[1] else 0, at) }
     stack { set(&g, result, buffer(&w, &g, step, reads, result)) }
     add_carry, subtract_borrow, multiply_carry {
-      let like = stack(Pools.Node)
-      like = Pools.Node()
-      like.op = op
-      like.type = type
-      like.range = Pools.full(type)
-      let made = p.ask(&like, reads, [])
-      set(&g, result, made)
-      like = Pools.Node()
-      like.type = bool_type
-      like.number = 1
-      like.range = Pools.full(bool_type)
-      set(&g, wrap(result + 1), p.ask(&like, [made], []))
+      let both = Folds.carried(&p, op, type, reads)
+      set(&g, result, both.word)
+      set(&g, wrap(result + 1), both.carry)
     }
     nothing, switch, rank, amount, yield, next, leave, branch, loop { w.fails = true }
     load_lanes, processor, enabled_state { item(&w, &g, step, reads, true) }

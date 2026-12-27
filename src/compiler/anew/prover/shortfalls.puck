@@ -206,11 +206,13 @@ positional fn widths(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function
   // A shader works out its numbers in other widths.
   if not facts.is_whole or f.marks & .shades != .none { return }
   let w = stack(Widths.Widths)
+  w.facts = facts
   w.begin(s.work, s.desk.types, body, facts.ranges)
   let steps = body.steps
   for at in 0..length(steps) {
     let own = steps[at]
     if not facts.is_reached(sat(u32(at))) { continue }
+    w.at = sat(u32(at))
     let one = w.refused(own) else { continue }
     if one.why == .formula {
       Misfits.wide(&s, own.node)

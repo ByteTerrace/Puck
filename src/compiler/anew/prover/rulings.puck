@@ -468,22 +468,15 @@ positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
       if kept_sum(&k, own, a, &s) { k.r.learn(&s) }
     }
     turns {
-      let turn = turn_of(&k, own.number)
+      let turn = Proof.turn_of(&k, own.number)
       if turn != nowhere { k.r.narrow(turn, Bounds.up_to(Edges.of(i256(k.body.step(own.number).number) - 1))) }
     }
     else { }
   }
 }
 
-// The atom that counts the turns of the loop [step], if that is walked.
-positional fn turn_of(k: &Proof.Knowledge, step: u32) -> u32 {
-  let all = k.turning.used()
-  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == step { all[length(all) - 1 - n].turn })
-      else nowhere
-}
-
 positional fn in_turns(k: &Proof.Knowledge, own: Core.Step) -> bool {
-  let turn = turn_of(&k, own.number)
+  let turn = Proof.turn_of(&k, own.number)
   if turn == nowhere { return false }
   let s = stack(Relations.Sum)
   Relations.clear(&s)

@@ -580,9 +580,10 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     for name in stack([Relied.populations, Relied.hashes, Relied.views, Relied.memory]) {
       let at = names.modules.get(t.enter_run(name)) else { continue }
       if at == k { continue }
-      // One that the module itself is made into, as the primes are into what hashes, is not taken in: the module would
-      // wait for itself.
-      let waits = closure(&p, &names, at)[k] else false
+      // One that is made of this module, as the primes are of what hashes, or of one that waits for it, is not taken
+      // in: it would be read before what it names.
+      let leads = closure(&p, &names, at)
+      let waits = any(for n in 0..p.units.count { (leads[n] else false) and (p.units.get(n) else Unit()).state == 1 })
       if waits { continue }
       if not plan(&p, &names, at, sat(deep + 1)) { return false }
       need(&p, &needs, at)
