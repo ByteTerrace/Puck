@@ -1,14 +1,21 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done]; what it does lies in a module of its own. What this program has not goes to the one beside it ([Forwarding]).
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Asking, Overwriting, KeptFiles, Formats, LinkChecks
+import Asking
 import Assembling
+import Changing
 import Checkouts
 import CommandLine
 import Expounding
+import Formats
 import Forwarding
 import Lists
+import Moving
+import NameTable
+import Sourcing
 import Os
 import Performing
+import Renaming
 import Reviewing
 import Shell
 import Shipping
@@ -34,6 +41,7 @@ fn command(start: ptr) -> u32 {
   }
   let all = m.arguments() else { return 2 }
   let word = (all[0] else Shell.Path()).text
+  if word == "names" { return names(&m, all) }
   // `help` and the commands that only the other program has, which also knows which words are none.
   if not Forwarding.is_own(word) { return Forwarding.given(&m, all) }
   // Both programs take the same words, by one table, so a wrong one is refused here as there.
@@ -53,5 +61,43 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "compose" { return Assembling.compose(&m, rest) }
   if word == "run" { return Performing.run(&m, rest) }
   if word == "states" { return Witnessing.states(&m, rest) }
+  if word == "ask" { return Asking.ask(&m, rest) }
+  if word == "rename" { return Renaming.rename(&m, rest) }
+  if word == "change" { return Changing.change(&m, rest) }
+  if word == "move" { return Moving.move(&m, rest) }
+  if word == "format" { return Formats.format(&m, rest) }
   return Expounding.explain(&m, rest)
+}
+
+// TEMPORARY: the lines of NameTable for each module.
+positional fn names(m: &Shell.Shell, all: [Shell.Path]) -> u32 {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, all[1..] else [], &sources) { return 2 }
+  let p = stack(Sourcing.Program)
+  if not Sourcing.open(&p, &m.system) { return 3 }
+  for one in sources.used() { Sourcing.add(&p, m.shown(one.path), one.text, one.is_asked, &m.system) }
+  p.skims = true
+  let _ = Sourcing.read(&p, true, Commands.deep_crew(&m), &m.system)
+  let t = &Sourcing.table(&p)[0] else { return 1 }
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if not unit.is_asked or unit.read == 0 or unit.is_interface { continue }
+    let text = first(for one in sources.used() where m.shown(one.path) == unit.path { one.text }) else ""
+    let to = stack(Lists.List(u8))
+    m.room.push_all(&to, m.room.joined(["== ", unit.path, " ", t.run(unit.name), "\n"]))
+    for one in NameTable.lines(unit.names, text, &m.room) {
+      for n in stack([one.start, one.end, u32(u8(one.use))]) {
+        m.room.push_number(&to, n)
+        m.room.push(&to, '\t')
+      }
+      m.room.push_all(&to, if one.declared != 0 then "local" else one.home)
+      m.room.push(&to, '\t')
+      if one.declared != 0 { m.room.push_number(&to, one.declared - 1) } else { m.room.push_all(&to, one.name) }
+      m.room.push(&to, '\t')
+      m.room.push_all(&to, one.member)
+      m.room.push(&to, '\n')
+    }
+    Shell.say(to.used())
+  }
+  return 0
 }

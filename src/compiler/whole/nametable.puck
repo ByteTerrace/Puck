@@ -1,0 +1,569 @@
+/// What each name in a module stands for, for whoever renames, moves or lists what a program declares:
+///
+///     fn step(own: &State) { own.count = next(own.count) }
+///     //                         writes State.count, calls next, reads State.count
+///
+/// Most of it is in the tree and in the declarations: which names are variables, what a module declares, and what
+/// another one has behind its name. What only the reading knows it left at the nodes ([Subjects.Noted]): the type of
+/// what stands in front of a dot, and which function a call has.
+///
+/// It goes over the nodes twice and over the tokens twice, and asks no list from its beginning.
+module NameTable
+import Grammar
+import Growable
+import Lists
+import Maps
+import Modules
+import Subjects
+import Supplies
+import Texts
+import Types
+import Writing
+
+const nowhere: u32 = greatest(u32)
+
+/// How a name is used.
+export enum Use: u8 { none = 0 calls = 1 addresses = 2 reads = 3 writes = 4 types = 5 }
+
+// What the name at a token stands for: [name] of the module [home], which is 0 for this one, or its [member]. All
+// three are runs.
+struct Mark { use: Use = .none lends: bool = false home: u32 = 0 name: u32 = 0 member: u32 = 0 }
+
+struct Work {
+  marks: &[Mark]    // One for each token,
+  locals: &[u32]    // and one more than the byte where the variable is declared that it names, or 0.
+  codes: &[bool]    // Whether that is a parameter that can be called.
+}
+
+positional fn token_of(c: &Writing.Writer, node: u32) -> u32 { return c.s.tree.node(node).first }
+
+/// The last token of [node], such as the name of the member in `x.member`.
+positional fn last(c: &Writing.Writer, node: u32) -> u32 { return sat(c.s.tree.node(node).end - 1) }
+
+positional fn put(w: &Work, at: u32, mark: Mark) { w.marks[at] = mark else { return } }
+
+positional fn is_local(w: &Work, at: u32) -> bool { return (w.locals[at] else 0) != 0 }
+
+// ---- Variables
+
+// Whether a name that stands in [kind] itself, and in none of its parts, is a variable that it declares.
+positional fn declares(kind: Grammar.SyntaxKind) -> bool {
+  return match kind {
+    Let, Var, Bindings, For, Parameter, Handed, Arm, If, While { true }
+    else { false }
+  }
+}
+
+// Finds which tokens name a variable, and where that is declared. Within a function none hides another, but a block in
+// the value of a variable can have one of the same name, since that variable is not there yet.
+positional fn find_locals(c: &Writing.Writer, w: &Work, room: &Supplies.Supply) {
+  let tokens = &c.s.tree.tokens
+  let count = length(w.marks)
+  let begins: &[bool] = room.zeros(count)
+  let is_name: &[bool] = room.zeros(count)
+  let ends: &[u32] = room.zeros(count)
+  var types: u32 = 0
+  for node in 0..sat(u32(length(c.s.tree.nodes))) {
+    let kind = c.s.kind(node)
+    if kind == .Name { is_name[token_of(&c, node)] = true else { continue } }
+    // The names in the type of a function only say what it takes.
+    let is_outside = kind == .ForeignFunction and c.s.child(node, .Block) == nowhere
+    if is_outside or kind == .BehaviourType or kind == .InterfaceFunction { types = max(types, c.s.tree.node(node).next) }
+    if node < types or not declares(kind) { continue }
+    if kind == .Bindings {
+      for one in node..max(node, c.s.tree.node(node).next) {
+        if c.s.kind(one) == .Name { begins[token_of(&c, one)] = true else { break } }
+      }
+    }
+    for nth in 0..nowhere {
+      let at = c.s.tree.own_token_of(id = node, kind = .Name, nth = nth) else { break }
+      let text = tokens.text(at)
+      let is_word = text == "_" or any(for word in Grammar.reserved { word == text })
+      if not is_word { begins[at] = true else { break } }
+      if kind == .Parameter and c.s.child(node, .BehaviourType) != nowhere { w.codes[at] = true else { break } }
+      // Behind the name of one in the head of `rules` can stand `const`.
+      if kind == .Parameter { break }
+    }
+    if kind == .Let or kind == .Var {
+      if let at = c.s.tree.own_token_of(id = node, kind = .Name, nth = 1) {
+        ends[c.s.tree.node(node).end] = at else { continue }
+      }
+    }
+  }
+  // By name where the last variable of it was declared.
+  let declared = stack(Lists.List(Place))
+  var item = c.s.first(c.s.node)
+  var from: u32 = 0
+  for at in token_of(&c, c.s.node)..sat(u32(count)) {
+    while item != nowhere and token_of(&c, item) <= at bound nowhere {
+      from = declared.count
+      item = c.s.after(c.s.node, item)
+    }
+    let again = ends[at] else 0
+    let is_again = begins[again] else false
+    if again != 0 and is_again { declare(&c, &w, &room, &declared, again) }
+    let does_begin = begins[at] else false
+    if does_begin {
+      declare(&c, &w, &room, &declared, at)
+      w.locals[at] = sat(tokens.token(at).start + 1) else { break }
+      continue
+    }
+    let is_one = is_name[at] else false
+    if not is_one { continue }
+    let run = c.s.run(tokens.text(at))
+    let own = declared.used()[from..] else []
+    if let place = last_of(own, run) {
+      w.locals[at] = sat(place.start + 1) else { break }
+      w.codes[at] = place.is_code else { break }
+    }
+  }
+}
+
+struct Place { name: u32 = 0 start: u32 = 0 is_code: bool = false }
+
+positional fn declare(c: &Writing.Writer, w: &Work, room: &Supplies.Supply, to: &Lists.List(Place), at: u32) {
+  let tokens = &c.s.tree.tokens
+  room.push(
+    &to,
+    Place(name = c.s.run(tokens.text(at)), start = tokens.token(at).start, is_code = w.codes[at] else false),
+  )
+}
+
+positional fn last_of(all: [Place], name: u32) -> Place? {
+  var k = length(all)
+  while k > 0 bound nowhere {
+    k -= 1
+    if all[k].name == name { return all[k] }
+  }
+  return none
+}
+
+// ---- What a name stands for
+
+// The name [run] as this module has it, or nothing for what the language has and for what a declaration leaves open.
+positional fn own_item(c: &Writing.Writer, run: u32, is_called: bool) -> Mark {
+  let what = if is_called then c.s.called(run) else c.s.meaning(run)
+  return match what.means {
+    type { Mark(use = .types, name = run) }
+    function, script { Mark(use = .calls, name = run) }
+    constant, input, random, cell, pass { Mark(use = .reads, name = run) }
+    field { Mark(use = .reads, name = c.s.run("state"), member = run) }
+    else { Mark() }
+  }
+}
+
+// What the module [home] has by the name [run].
+positional fn item_of(c: &Writing.Writer, home: u32, run: u32) -> Mark {
+  let m = &c.s.home_of(c.s.module_named(home))[0] else { return Mark(use = .reads, home = home, name = run) }
+  let is_type = any(for one in m.declared.used() { one.name == run })
+  let is_constant = any(for one in m.constants.used() { one.name == run })
+  let is_function = not is_constant and any(for one in m.functions.used() { one.name == run and one.marks & .imported == .none })
+  return Mark(use = if is_type then .types else if is_function then .calls else .reads, home = home, name = run)
+}
+
+// The module that the name [node] stands for, or 0.
+positional fn module_at(c: &Writing.Writer, w: &Work, node: u32) -> u32 {
+  if c.s.kind(node) != .Name or is_local(&w, token_of(&c, node)) { return 0 }
+  let run = c.s.name(node, 0)
+  if c.s.declared(run).means != .nothing or c.s.module_named(run) == nowhere { return 0 }
+  return run
+}
+
+// The member [name] of what has the type [type].
+positional fn member_of(c: &Writing.Writer, type: u32, name: u32) -> Mark {
+  var is = c.s.row(type).is
+  for _ in 0..4 {
+    let leads = is.form == .reference or is.form == .maybe or (is.form == .view and is.marks & .one != .none)
+    if not leads { break }
+    is = c.s.row(is.of).is
+  }
+  // `Box(3)` is one of `Box`.
+  let whole = c.s.text(is.name)
+  let end = first_position(for b in whole where b == '(') else length(whole)
+  let of = if is.form == .owner then c.s.run("State") else c.s.run(whole[0..end] else "")
+  let home = if is.form == .owner then is.name else is.home
+  if is.form != .record and is.form != .choice and is.form != .owner { return Mark() }
+  // What the language gives, such as the two results of `add_carry`, is declared nowhere.
+  if home == 0 or of == 0 { return Mark() }
+  return Mark(use = .reads, home = if home == c.s.m.name then 0 else home, name = of, member = name)
+}
+
+// Marks what the names in expressions and types stand for.
+positional fn mark_all(c: &Writing.Writer, w: &Work) {
+  let whole = c.s.tree.node(c.s.node)
+  for node in c.s.node..max(c.s.node, whole.next) {
+    match c.s.kind(node) {
+      Name {
+        let at = token_of(&c, node)
+        let run = c.s.name(node, 0)
+        if is_callee(&c, node) {
+          // Which function it is says the call. Where that is none the language has it, or a variable.
+          let call = c.s.notes[c.s.tree.parent(node)] else Subjects.Noted()
+          let own = own_item(&c, run, true)
+          if own.use != .calls or call.name != 0 or c.s.called(run).means == .script {
+            // A word of the language is called even where a variable has the name, unless that is code.
+            let is_code = w.codes[at] else false
+            if own.use != .none or (c.s.spoken(run).means != .nothing and not is_code) { w.locals[at] = 0 else { break } }
+            if not is_local(&w, at) { put(&w, at, own) }
+          }
+          continue
+        }
+        let is_marked = (w.marks[at] else Mark()).use != .none
+        if is_marked or is_local(&w, at) { continue }
+        put_open(&c, &w, node, own_item(&c, run, false))
+      }
+      Select { put(&w, last(&c, node), selected(&c, &w, node)) }
+      Dotted {
+        let at = last(&c, node)
+        put(&w, at, member_of(&c, c.s.notes[node].type else 0, c.s.run(c.s.tree.tokens.text(at))))
+      }
+      NamedType { mark_type(&c, &w, node) }
+      Match { mark_arms(&c, &w, node) }
+      List { mark_rows(&c, &w, node) }
+      else {}
+    }
+  }
+}
+
+// The variants in front of the elements of the list [node], where each belongs to one: `[[u8]; Sort] = [food = ".."]`.
+positional fn mark_rows(c: &Writing.Writer, w: &Work, node: u32) {
+  let type = c.s.child(c.s.tree.parent(node), .ArrayType)
+  if type == nowhere { return }
+  let many = c.s.part(type, sat(max(c.s.count(type), 1) - 1))
+  let of = w.marks[last(&c, many)] else Mark()
+  if many == nowhere or of.use != .types { return }
+  var one = c.s.first(node)
+  while one != nowhere bound nowhere {
+    let is_said = c.s.kind(one) == .Argument and c.s.tree.own_token_of(id = one, kind = .Assign, nth = 0) != none
+    if is_said {
+      if let at = c.s.tree.own_token_of(id = one, kind = .Name, nth = 0) {
+        put(&w, at, Mark(use = .reads, home = of.home, name = of.name, member = c.s.run(c.s.tree.tokens.text(at))))
+      }
+    }
+    one = c.s.after(node, one)
+  }
+}
+
+// Has the name [node], which means [own], stand for that, or for what its item leaves open: `N` of `where N in 1..`,
+// which goes as a variable that is declared there.
+positional fn put_open(c: &Writing.Writer, w: &Work, node: u32, own: Mark) {
+  let at = token_of(&c, node)
+  if own.use != .none {
+    put(&w, at, own)
+    return
+  }
+  let text = c.s.tree.tokens.text(at)
+  if (text[0] else 'a') > 'Z' { return }
+  var item = node
+  while c.s.tree.parent(item) != c.s.node bound nowhere {
+    if item == c.s.node or c.s.tree.parent(item) == nowhere { return }
+    item = c.s.tree.parent(item)
+  }
+  for one in item..max(item, c.s.tree.node(item).next) {
+    if c.s.kind(one) != .Where { continue }
+    for nth in 0..8u32 {
+      let there = c.s.tree.own_token_of(id = one, kind = .Name, nth = nth) else { break }
+      if c.s.tree.tokens.text(there) != text { continue }
+      let start = sat(c.s.tree.tokens.token(there).start + 1)
+      w.locals[at] = start else { return }
+      w.locals[there] = start else { return }
+      return
+    }
+  }
+}
+
+positional fn is_callee(c: &Writing.Writer, node: u32) -> bool {
+  let above = c.s.tree.parent(node)
+  return c.s.kind(above) == .Invoke and c.s.first(above) == node
+}
+
+// What the name behind the dot of [node] stands for.
+positional fn selected(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
+  let front = c.s.first(node)
+  let run = c.s.run(c.s.tree.tokens.text(last(&c, node)))
+  let home = module_at(&c, &w, front)
+  if home != 0 { return item_of(&c, home, run) }
+  // A variant of an enum or a function of a type, by the name of that.
+  let led = type_at(&c, &w, front)
+  if led.use == .types {
+    var made = led
+    made.use = .reads
+    made.member = run
+    return made
+  }
+  let type = c.s.notes[front].type else 0
+  if is_callee(&c, node) {
+    let call = c.s.notes[c.s.tree.parent(node)] else Subjects.Noted()
+    if call.name != 0 {
+      let of = if call.home == c.s.m.name then 0 else call.home
+      return Mark(use = .calls, lends = call.changes and c.s.row(type).is.form != .owner, home = of, name = call.name)
+    }
+  }
+  return member_of(&c, type, run)
+}
+
+// The type that the expression [node] names, or nothing if it is none.
+positional fn type_at(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
+  if c.s.kind(node) == .Name {
+    if is_local(&w, token_of(&c, node)) { return Mark() }
+    let one = own_item(&c, c.s.name(node, 0), false)
+    return if one.use == .types then one else Mark()
+  }
+  if c.s.kind(node) != .Select { return Mark() }
+  let home = module_at(&c, &w, c.s.first(node))
+  if home == 0 { return Mark() }
+  let one = item_of(&c, home, c.s.run(c.s.tree.tokens.text(last(&c, node))))
+  return if one.use == .types then one else Mark()
+}
+
+positional fn mark_type(c: &Writing.Writer, w: &Work, node: u32) {
+  let at = token_of(&c, node)
+  let run = c.s.name(node, 0)
+  let is_dotted = c.s.word(node, 1) == "." and c.s.tree.node(node).end > sat(at + 2)
+  let own = c.s.declared(run)
+  if is_dotted and own.means == .nothing and c.s.module_named(run) != nowhere {
+    var one = item_of(&c, run, c.s.name(node, 2))
+    one.use = .types
+    put(&w, sat(at + 2), one)
+    return
+  }
+  // The module alone, for the input that its own state makes.
+  let is_input = c.s.kind(c.s.tree.parent(node)) == .Input and c.s.tree.node(node).end == sat(at + 1)
+  if is_input and own.means == .nothing and c.s.module_named(run) != nowhere {
+    put(&w, at, Mark(use = .types, home = run))
+    return
+  }
+  var one = own_item(&c, run, false)
+  if one.use == .none {
+    if not is_local(&w, at) { put_open(&c, &w, node, one) }
+    return
+  }
+  one.use = .types
+  put(&w, at, one)
+}
+
+// The names of variants in the arms of the `match` [node].
+positional fn mark_arms(c: &Writing.Writer, w: &Work, node: u32) {
+  let type = c.s.notes[c.s.first(node)].type else 0
+  if c.s.row(type).is.form != .choice { return }
+  var arm = c.s.after(node, c.s.first(node))
+  while arm != nowhere bound nowhere {
+    if c.s.kind(arm) == .Arm {
+      var one = c.s.first(arm)
+      while one != nowhere and c.s.kind(one) == .Name bound nowhere {
+        put(&w, token_of(&c, one), member_of(&c, type, c.s.name(one, 0)))
+        w.locals[token_of(&c, one)] = 0 else { return }
+        one = c.s.after(arm, one)
+      }
+    }
+    arm = c.s.after(node, arm)
+  }
+}
+
+// ---- What follows from the places
+
+// Has the last name on the way to the place [node] be written, or its address be taken.
+positional fn turn(c: &Writing.Writer, w: &Work, node: u32, use: Use) {
+  var at = node
+  while at != nowhere bound nowhere {
+    let kind = c.s.kind(at)
+    if kind == .Name or kind == .Select {
+      let token = if kind == .Select then last(&c, at) else token_of(&c, at)
+      if is_local(&w, token) {
+        if let one = &w.marks[token] { if one.use != .writes { one.use = use } }
+        return
+      }
+      if let one = &w.marks[token] {
+        if one.use != .none and one.use != .types {
+          if one.use != .writes { one.use = use }
+          return
+        }
+      }
+    }
+    if kind != .Select and kind != .Element and kind != .Part and kind != .Group { return }
+    at = c.s.first(at)
+  }
+}
+
+// The place that the assignment [node] changes. One with a sign has the sum as its first part, and behind a step there
+// can be an `else`.
+positional fn target(c: &Writing.Writer, node: u32) -> u32 {
+  var at = c.s.first(node)
+  if c.s.kind(at) == .Invoke and (c.s.count(node) == 1 or c.s.kind(c.s.part(node, 1)) == .Block) {
+    at = c.s.first(c.s.first(c.s.part(at, 1)))
+  }
+  return if c.s.kind(at) == .Binary and c.s.count(at) == 2 then c.s.first(at) else at
+}
+
+positional fn follow(c: &Writing.Writer, w: &Work) {
+  let whole = c.s.tree.node(c.s.node)
+  for node in c.s.node..max(c.s.node, whole.next) {
+    match c.s.kind(node) {
+      Assign { turn(&c, &w, target(&c, node), .writes) }
+      Unary { if c.s.word(node, 0) == "&" { turn(&c, &w, c.s.first(node), .addresses) } }
+      Invoke {
+        mark_labels(&c, &w, node)
+        let callee = c.s.first(node)
+        let lends = w.marks[last(&c, callee)].lends else false
+        if lends { turn(&c, &w, c.s.first(callee), .addresses) }
+        if c.s.word(node, 0) == "address" { turn(&c, &w, c.s.first(c.s.first(c.s.part(node, 1))), .addresses) }
+      }
+      Struct { mark_facts(&c, &w, node) }
+      else {}
+    }
+  }
+}
+
+// The names of the members that a struct is made with.
+positional fn mark_labels(c: &Writing.Writer, w: &Work, node: u32) {
+  let callee = w.marks[last(&c, c.s.first(node))] else Mark()
+  if callee.use != .types { return }
+  let all = c.s.part(node, 1)
+  var one = c.s.first(all)
+  while one != nowhere bound nowhere {
+    if let at = c.s.tree.own_token(one) {
+      var made = callee
+      made.use = .writes
+      made.member = c.s.run(c.s.tree.tokens.text(at))
+      put(&w, at, made)
+    }
+    one = c.s.after(all, one)
+  }
+}
+
+// The members that the facts of the struct [node] name.
+positional fn mark_facts(c: &Writing.Writer, w: &Work, node: u32) {
+  let next = c.s.tree.node(node).next
+  let of = c.s.run(c.s.tree.declared(node))
+  for at in node..max(node, next) {
+    if c.s.kind(at) != .Fact { continue }
+    for name in at..max(at, c.s.tree.node(at).next) {
+      if c.s.kind(name) != .Name { continue }
+      let run = c.s.name(name, 0)
+      let is_one = any(for one in node..next where c.s.kind(one) == .Member { c.s.name(one, 0) == run })
+      if is_one { put(&w, token_of(&c, name), Mark(use = .reads, name = of, member = run)) }
+    }
+  }
+}
+
+// ---- What it gives
+
+/// A name in the text of a module, from the byte [start] to [end], and what it stands for: the [member] of [name] in the
+/// module [home], or in its own for nothing. A variable has the byte where it is [declared], and one more, and the
+/// others have 0 there.
+export struct Line {
+  start: u32 = 0
+  end: u32 = 0
+  use: Use = .none
+  declared: u32 = 0
+  home: [u8] = ""
+  name: [u8] = ""
+  member: [u8] = ""
+}
+
+/// Puts what each name in the module of [c] stands for behind [to], as [lines] reads it: what is named, each once, and
+/// then for each name how far it begins behind the last one, its length and its use, and the place of what it names. The
+/// text of the author has [bytes], and what the compiler wrote behind that is nobody's.
+export positional fn write(c: &Writing.Writer, bytes: u32, to: &Lists.List(u8), room: &Supplies.Supply) {
+  let tokens = &c.s.tree.tokens
+  let w = stack(Work)
+  w.marks = room.zeros(length(tokens.kinds))
+  w.locals = room.zeros(length(tokens.kinds))
+  w.codes = room.zeros(length(tokens.kinds))
+  find_locals(&c, &w, &room)
+  mark_all(&c, &w)
+  follow(&c, &w)
+  let whole = c.s.tree.node(c.s.node)
+  let places = stack(Maps.Map(u128, u32))
+  let named = stack(Lists.List(Mark))
+  let rest = stack(Lists.List(u8))
+  var count: u32 = 0
+  var last: u32 = 0
+  for at in whole.first..max(whole.first, whole.end) {
+    let one = w.marks[at] else { break }
+    let place = w.locals[at] else 0
+    if place == 0 and one.use == .none { continue }
+    let token = tokens.token(at)
+    if token.start >= bytes { break }
+    let use = u8(if one.use == .none then Use.reads else one.use)
+    room.push_leb(&rest, sat(token.start - last))
+    room.push_leb(&rest, (u64(sat(token.end - token.start)) << 3) | use)
+    last = token.start
+    wrap(count += 1)
+    if place != 0 {
+      room.push_leb(&rest, 0)
+      room.push_leb(&rest, place)
+      continue
+    }
+    let key = (u128(one.home) << 64) | (u128(one.name) << 32) | one.member
+    let known = places.get(key) else nowhere
+    if known == nowhere {
+      room.push(&named, one)
+      if not Growable.put(into = &places, key = key, value = named.count, from = &room.from) { room.mark_short() }
+    }
+    room.push_leb(&rest, if known == nowhere then named.count else known)
+  }
+  room.push_leb(&to, named.count)
+  for one in named.used() {
+    for run in stack([one.home, one.name, one.member]) {
+      let text = c.s.text(run)
+      room.push_leb(&to, length(text))
+      room.push_all(&to, text)
+    }
+  }
+  room.push_leb(&to, count)
+  room.push_all(&to, rest.used())
+}
+
+struct Named { home: [u8] = "" name: [u8] = "" member: [u8] = "" }
+
+/// Takes a number that [Supplies.push_leb] wrote off the front of [from].
+export positional fn number(from: &Texts.Cursor) -> u64 {
+  var made: u64 = 0
+  for k in 0..10u32 {
+    let byte = from.rest[0] else { return made }
+    from.rest = from.rest[1..]
+    made = made | (u64(byte & 0x7F) << (7 * k))
+    if byte < 0x80 { break }
+  }
+  return made
+}
+
+/// Takes the next [count] bytes off the front of [from], or all that are left.
+export positional fn taken(from: &Texts.Cursor, count: u64) -> [u8] {
+  let made = from.rest[0..min(count, length(from.rest))]
+  from.rest = from.rest[length(made)..]
+  return made
+}
+
+/// What [write] wrote to [bytes], of the module whose text is [text]. The names lie in both.
+export positional fn lines(bytes: [u8], text: [u8], room: &Supplies.Supply) -> [Line] {
+  let from = stack(Texts.Cursor(rest = bytes))
+  // Each takes three bytes at least.
+  let named: &[Named] = room.zeros(min(number(&from), length(bytes)))
+  for k in 0..length(named) {
+    let home = taken(&from, number(&from))
+    let name = taken(&from, number(&from))
+    named[k] = Named(home = home, name = name, member = taken(&from, number(&from)))
+  }
+  let all: &[Line] = room.zeros(min(number(&from), length(bytes)))
+  var last: u32 = 0
+  for k in 0..length(all) {
+    let start = number(&from)
+    last = sat(last + u32(min(start, greatest(u32))))
+    let form = number(&from)
+    var one = Line(start = last, end = sat(last + u32(min(form >> 3, greatest(u32)))))
+    one.use = Use(u32(form & 7)) else .none
+    let place = number(&from)
+    if place == 0 {
+      one.declared = u32(min(number(&from), greatest(u32)))
+      one.member = text[one.start..one.end] else ""
+    } else if let it = named[place - 1] {
+      one.home = it.home
+      one.name = it.name
+      one.member = it.member
+    }
+    all[k] = one
+  }
+  return all
+}

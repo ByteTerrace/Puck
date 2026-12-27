@@ -1,0 +1,1177 @@
+/// `puckc ask`: shows a declaration with its comment, and who uses it, or lists what a module exports. The names come
+/// from [NameBook], so only the files are looked into that have the word, and what a function does and a constant is
+/// worth from a reading of the module that has it, which proves nothing.
+raw module Asking
+import Alterations
+import Checkouts
+import CommandLine
+import Commands
+import Comments
+import Documents
+import Edges
+import Excerpts
+import Grammar
+import Lists
+import Literals
+import Mentions
+import NameBook
+import Paths
+import Shell
+import Sourcing
+import Spans
+import Spellings
+import Symbols
+import Texts
+import Usage
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+// The most matches of which each is told, and the most comments that are said for a word.
+const most_asked: u32 = 12
+const most_told: u32 = 6
+
+// Where the lines of a source begin, or nothing where nobody asked yet.
+struct Lines { starts: [u32] }
+
+// What the module of the page [page] says of [name]: the effect of a function, and what a constant is worth.
+struct Looked { page: u32 = 0 name: [u8] = "" has_effect: bool = false effect: u32 = 0 worth: [u8] = "" }
+
+struct Answer {
+  book: NameBook.Book
+  text: Excerpts.Page
+  lines: &[Lines]   // By the sources.
+  looked: Lists.List(Looked)
+}
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let rest = stack(Lists.List(Shell.Path))
+  var asked: [u8] = ""
+  var is_root = false
+  for one in words {
+    if asked == "" and not is_root and (one.text[0..2] else "") != "--" {
+      asked = one.text
+      continue
+    }
+    is_root = one.text == CommandLine.opt_root.word
+    m.room.push(&rest, one)
+  }
+  if asked == "" { return Usage.tell("ask") }
+  let scope = stack(NameBook.Scope)
+  if not NameBook.read_scope(&m, "ask", rest.used(), &scope) { return CommandLine.invalid }
+  let a = stack(Answer)
+  if not a.book.open(&m, &scope) or not a.text.open(&m.system) { return 1 }
+  a.lines = a.book.now.table.room.zeros(a.book.now.table.sources.count)
+  m.lap("reading the programs")
+  let code = answer(&a, &m, asked)
+  m.lap("telling it")
+  a.flush()
+  a.text.arena.close()
+  a.book.close(&m)
+  return code
+}
+
+// Says what the text has, and empties it.
+positional fn flush(a: &Answer) {
+  Shell.say(a.text.text.used())
+  a.text.text.count = 0
+}
+
+// Puts [text] behind the answer.
+positional fn say(a: &Answer, text: [u8]) { a.text.write(text) }
+
+// Puts [first], [number] and [second] behind the answer.
+positional fn say_count(a: &Answer, first: [u8], number: u64, second: [u8]) {
+  a.text.write(first)
+  a.text.write_number(number)
+  a.text.write(second)
+}
+
+// Puts [text] behind the answer, with [front] before each line but the first.
+positional fn say_lines(a: &Answer, text: [u8], front: [u8]) {
+  var end = length(text)
+  while end > 0 bound greatest(u32) {
+    let c = text[end - 1]
+    if c != '\n' and c != ' ' and c != '\r' { break }
+    end -= 1
+  }
+  var from: u64 = 0
+  for k in 0..end {
+    if text[k] != '\n' { continue }
+    a.say(text[from..k + 1] else "")
+    a.say(front)
+    from = k + 1
+  }
+  a.say(text[from..end])
+}
+
+// The line of the byte [at] in the source [source], from 1.
+positional fn line(a: &Answer, source: u32, at: u32) -> u32 {
+  let own = &a.lines[source] else { return 0 }
+  if length(own.starts) == 0 {
+    own.starts = a.book.now.table.room.line_starts((a.book.now.table.sources.get(source) else Symbols.Source()).text)
+  }
+  return sat(u32(Views.partition_point(items = own.starts, before = (it) { it <= at })))
+}
+
+// Puts the file and the line of the byte [at] of the page [of] behind the answer.
+positional fn say_where(a: &Answer, of: u32, at: u32) {
+  a.say(source(&a, of).path)
+  a.say_count(":", a.line(page(&a, of).source, at), "")
+}
+
+// The bytes of the node [node] of the page [of].
+positional fn span(a: &Answer, of: u32, node: u32) -> Grammar.Span {
+  return a.book.now.table.tree(page(&a, of).source)[0].tree.span(node)
+}
+
+// The text of the bytes from [start] to [end] of the page [of].
+positional fn slice(a: &Answer, of: u32, start: u32, end: u32) -> [u8] {
+  return source(&a, of).text[start..end] else ""
+}
+
+// What the comment of the node [node] of the page [of] says.
+positional fn said(a: &Answer, of: u32, node: u32) -> [u8] {
+  return Documents.said(&a.book.now.table.room, &a.book.now.table.tree(page(&a, of).source)[0].tree, node)
+}
+
+// How [node], an item of the page [of], is declared: its text without `export` and without its block. [values] says
+// how many values a constant may have to be shown with them.
+positional fn signature(a: &Answer, of: u32, node: u32, values: u32) -> [u8] {
+  let tree = &a.book.now.table.tree(page(&a, of).source)[0].tree
+  var whole = tree.span(node)
+  if tree.is_exported(node) { whole.start = tree.tokens.token(tree.node(node).first + 1 else 0).start }
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var last = nowhere
+  while at < end bound nowhere {
+    if tree.kind(at) == .Block { whole.end = tree.span(at).start }
+    last = at
+    at = tree.node(at).next
+  }
+  var head = a.slice(of, whole.start, whole.end)
+  if tree.kind(node) == .Constant and last != nowhere {
+    var count: u32 = 0
+    if tree.kind(last) == .List {
+      at = wrap(last + 1)
+      while at < tree.node(last).next bound nowhere {
+        sat(count += 1)
+        at = tree.node(at).next
+      }
+    }
+    let breaks = count(for c in head where c == '\n')
+    if count > values or breaks > 16 {
+      if let sign = first_position(for c in head where c == '=') { head = head[0..sign] }
+    }
+  }
+  var n = length(head)
+  while n > 0 bound greatest(u32) {
+    let c = head[n - 1]
+    if c != ' ' and c != '\n' and c != '\r' { break }
+    n -= 1
+  }
+  return head[0..n]
+}
+
+positional fn page(a: &Answer, at: u32) -> Symbols.Page {
+  return a.book.now.table.pages.get(at) else Symbols.Page()
+}
+
+positional fn source(a: &Answer, at: u32) -> Symbols.Source {
+  return a.book.now.table.sources.get(page(&a, at).source) else Symbols.Source()
+}
+
+// ---- Finding
+
+positional fn is_standard(a: &Answer, n: Symbols.Name) -> bool {
+  let tree = &a.book.now.table.tree(page(&a, n.page).source)[0].tree
+  return source(&a, n.page).standard and (n.of == "" or n.member != "" or tree.is_exported(n.item))
+}
+
+// The name of [n] with that of its module.
+positional fn text_of(a: &Answer, n: Symbols.Name) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let room = &a.book.now.table.room
+  room.push_all(&all, page(&a, n.page).name)
+  for part in stack([n.of, n.member]) {
+    if part == "" { continue }
+    room.push(&all, '.')
+    room.push_all(&all, part)
+  }
+  return all.used()
+}
+
+// Whether [text] is [asked] or ends with it behind a dot.
+positional fn ends(text: [u8], asked: [u8]) -> bool {
+  if length(asked) > length(text) or not Texts.ends_with(text = text, end = asked) { return false }
+  let before = length(text) - length(asked)
+  return before == 0 or text[before - 1] == '.'
+}
+
+positional fn is_meant(a: &Answer, n: Symbols.Name, asked: [u8]) -> bool {
+  if ends(text_of(&a, n), asked) { return true }
+  if n.of != "state" { return false }
+  var short = n
+  short.of = ""
+  return ends(text_of(&a, short), asked)
+}
+
+// Whether [text] has the word [word], also with an `s` behind it.
+positional fn has_word(text: [u8], word: [u8]) -> bool {
+  for k in 0..length(text) {
+    if not Texts.is_same_word(a = text[k..sat(k + length(word))] else "", b = word) { continue }
+    if Texts.is_name_byte(c = if k == 0 then ' ' else text[k - 1]) { continue }
+    let end = sat(k + length(word))
+    let next = text[end] else ' '
+    if not Texts.is_name_byte(c = next)
+        or ((next | 32) == 's' and not Texts.is_name_byte(c = text[sat(end + 1)] else ' ')) {
+      return true
+    }
+  }
+  return false
+}
+
+// A sentence of the specification that has a word of the language.
+struct Sentence { path: [u8] = "" line: u32 = 0 text: [u8] = "" opens: bool = false alone: bool = false }
+
+// Where a text shows a word as code or as a link, and how many bytes that takes, or 0.
+struct Shown { at: u64 = 0 bytes: u64 = 0 }
+
+positional fn shown_in(text: [u8], word: [u8]) -> Shown {
+  for k in 0..length(text) {
+    let first = text[k]
+    let is_code = first == '`'
+    if not is_code and first != '[' { continue }
+    let from = k + 1
+    if (text[from..sat(from + length(word))] else "") != word { continue }
+    var at = sat(from + length(word))
+    if is_code {
+      let next = text[at] else ' '
+      if next == ' ' or next == '(' {
+        while at < length(text) and text[at] != '`' bound greatest(u32) {
+          let c = text[at]
+          if next == ' ' and at > from + length(word) and not Texts.is_name_byte(c = c) { break }
+          at = sat(at + 1)
+        }
+      }
+      if (text[at] else ' ') == '`' { return Shown(at = k, bytes = sat(sat(at + 1) - k)) }
+    } else {
+      if (text[at] else ' ') == 's' { at = sat(at + 1) }
+      if (text[at] else ' ') == ']' { return Shown(at = k, bytes = sat(sat(at + 1) - k)) }
+    }
+  }
+  return Shown()
+}
+
+// Puts the sentences of the specification that show [word] behind [to].
+positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
+  let home = Checkouts.home(&m)
+  if home == "" or not (Comments.is_word(word) or word == "sum" or word == "all" or word == "any") { return }
+  for name in stack(["/spec/lang.md", "/spec/arithmetic.md"]) {
+    let path = m.room.joined([home, name])
+    let text = m.read(path) else { continue }
+    var at: u64 = 0
+    var begins: u64 = 0
+    var has_begun = false
+    var first: u32 = 1
+    var line: u32 = 1
+    while at <= length(text) bound greatest(u32) {
+      let end = at + Texts.end_of_part(text[at..], '\n')
+      let own = text[at..end]
+      // The table of contents stands before the first chapter.
+      if (own[0..3] else "") == "## " { has_begun = true }
+      if own == "" or own == "\r" {
+        let whole = text[min(begins, at)..at]
+        let head = whole[0] else '|'
+        if has_begun and (whole[0..3] else "") != "```" and head != '|' and head != '-' {
+          put_sentence(&m, whole, path, first, word, &to)
+        }
+        begins = sat(end + 1)
+        first = sat(line + 1)
+      }
+      sat(line += 1)
+      at = sat(end + 1)
+    }
+  }
+}
+
+positional fn put_sentence(m: &Shell.Shell, text: [u8], path: [u8], line: u32, word: [u8], to: &Lists.List(Sentence)) {
+  let there = shown_in(text, word)
+  if there.bytes == 0 { return }
+  var from: u64 = 0
+  for k in 0..min(there.at, length(text)) {
+    let c = text[k]
+    let next = text[k + 1] else 'x'
+    if (c == '.' or c == ':') and (next == ' ' or next == '\n') { from = k + 2 }
+  }
+  var end = sat(there.at + there.bytes)
+  while end < length(text) bound greatest(u32) {
+    if text[end - 1] == '.' and (text[end] == ' ' or text[end] == '\n') { break }
+    end += 1
+  }
+  let made: &[u8] = m.room.zeros(sat(end - from))
+  for k in 0..length(made) {
+    let c = text[sat(from + k)] else ' '
+    made[k] = if c == '\n' or c == '\r' then ' ' else c
+  }
+  let code = text[there.at..sat(there.at + there.bytes)] else ""
+  m.room.push(
+    &to,
+    Sentence(
+      path = m.shown(path),
+      line = sat(line + (Texts.line_of(text, from) - 1)),
+      text = made,
+      opens = there.at <= sat(from + 12),
+      alone = not any(for c in code { c == ' ' }),
+    ),
+  )
+}
+
+// Says two sentences of the specification: rather those that introduce the word, and the word alone.
+positional fn say_described(a: &Answer, m: &Shell.Shell, word: [u8]) -> u32 {
+  let all = stack(Lists.List(Sentence))
+  describe(&m, word, &all)
+  var said: u32 = 0
+  for rank in 0..4u32 {
+    for one in all.used() {
+      let own: u32 = (if one.opens then 0u32 else 2) + (if one.alone then 0u32 else 1)
+      if own != rank or said >= 2 { continue }
+      said += 1
+      a.say(one.path)
+      a.say_count(":", one.line, "  ")
+      a.say(word)
+      a.say("\n  ")
+      a.say(one.text)
+      a.say("\n")
+    }
+  }
+  return said
+}
+
+// The blocks of a module, which have no name of their own.
+positional fn put_blocks(a: &Answer, asked: [u8], to: &Lists.List(Symbols.Name)) {
+  let t = &a.book.now.table
+  for k in 0..t.pages.count {
+    let page = page(&a, k)
+    if page.kind != .Module { continue }
+    let tree = &t.tree(page.source)[0].tree
+    var item = Symbols.next_item(&tree, page.node, nowhere)
+    while item != nowhere bound nowhere {
+      let kind = tree.kind(item)
+      var name: [u8] = ""
+      if kind == .Begin or kind == .Tick or kind == .State or kind == .Migrate or kind == .Entry {
+        name = tree.titled(item)
+      }
+      if kind == .State and ends(asked, "State") { name = "State" }
+      if name != "" { t.room.push(&to, Symbols.Name(page = k, item = item, of = name)) }
+      item = Symbols.next_item(&tree, page.node, item)
+    }
+  }
+}
+
+positional fn is_same_name(x: Symbols.Name, y: Symbols.Name) -> bool {
+  return x.page == y.page and x.of == y.of and x.member == y.member
+}
+
+// All names in the files that have one of [words], or without these in those that were read before.
+positional fn names_with(a: &Answer, m: &Shell.Shell, words: [[u8]]) -> [Symbols.Name] {
+  let marks: &[bool] = if length(words) == 0 then [] else a.book.having(&m, words)
+  let all = stack(Lists.List(Symbols.Name))
+  a.book.now.table.names(to = &all, marks = marks, parameters = false)
+  return all.used()
+}
+
+// Has the files be read whose comments may say something of the word [asked].
+positional fn read_near(a: &Answer, m: &Shell.Shell, asked: [u8]) -> [Symbols.Name] {
+  let t = &a.book.now.table
+  let marks: &[bool] = t.room.zeros(t.sources.count)
+  for k in 0..t.sources.count {
+    let one = t.sources.get(k) else { break }
+    if one.standard { marks[k] = has_word(one.text, asked) else { break } }
+  }
+  NameBook.parse(&m, &a.book.now, marks)
+  return names_with(&a, &m, [])
+}
+
+positional fn last_of(asked: [u8]) -> [u8] {
+  var at = length(asked)
+  while at > 0 bound greatest(u32) {
+    if asked[at - 1] == '.' { break }
+    at -= 1
+  }
+  return asked[at..]
+}
+
+positional fn answer(a: &Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
+  let t = &a.book.now.table
+  let all = stack(Lists.List(Symbols.Name))
+  let last = last_of(asked)
+  t.room.push_all(&all, names_with(&a, &m, stack([last, if last == "State" then "state" else ""])))
+  put_blocks(&a, asked, &all)
+  // What the library exports comes before the declarations of the node, the host and worlds.
+  let found = stack(Lists.List(Symbols.Name))
+  for others in 0..2 {
+    for n in all.used() {
+      if is_meant(&a, n, asked) and is_standard(&a, n) == (others == 0) { t.room.push(&found, n) }
+    }
+  }
+  let is_plain = not any(for c in asked { c == '.' })
+  var told: u32 = 0
+  if is_plain {
+    told = say_described(&a, &m, asked)
+    sat(told += say_modules(&a, asked))
+    let has_standard = any(for n in found.used() { is_standard(&a, n) })
+    if not has_standard { sat(told += say_near(&a, read_near(&a, &m, asked), asked)) }
+  }
+  if found.count == 0 {
+    if told == 0 {
+      let every: &[bool] = t.room.zeros(t.sources.count)
+      Views.fill(to = every, value = true)
+      NameBook.parse(&m, &a.book.now, every)
+      say_none(&a, names_with(&a, &m, []), asked)
+    }
+    return 0
+  }
+  // Two overloads of a shader have one name.
+  let names = stack(Lists.List(Symbols.Name))
+  for n in found.used() {
+    if not any(for had in names.used() { is_same_name(had, n) }) { t.room.push(&names, n) }
+  }
+  for n in names.used() { say_declared(&a, &m, n, found.used(), names.count > most_asked) }
+  a.flush()
+  let items = stack(Lists.List(Symbols.Name))
+  for n in names.used() { if n.of != "" { t.room.push(&items, n) } }
+  if items.count == 0 or names.count > most_asked { return 0 }
+  // Constants that are made of one of these stand for it under other names.
+  let wanted = stack(Lists.List(Symbols.Name))
+  for n in items.used() {
+    put_made_of(&a, &m, n, &wanted)
+    // An `else` takes a variant where nothing names that.
+    if n.member != "" and enum_of(&a, n) != nowhere { t.room.push(&wanted, whole_of(&a, n)) }
+  }
+  m.lap("finding it")
+  let words = stack(Lists.List([u8]))
+  let pages = stack(Lists.List(u32))
+  for n in wanted.used() {
+    let l = stack(Look)
+    look_of(&a, n, &l)
+    t.room.push(&words, l.name)
+    // Of a type and of the state others can name a member alone.
+    if n.member == "" { t.room.push_all(&words, l.members) }
+  }
+  for n in items.used() { t.room.push(&pages, n.page) }
+  if not a.book.gather_whole(&m, words.used(), pages.used()) { return 1 }
+  m.lap("checking who can use it")
+  for n in items.used() {
+    if items.count > 1 {
+      a.say_where(n.page, a.span(n.page, n.item).start)
+      a.say("  ")
+      a.say(text_of(&a, n))
+      a.say("\n")
+    }
+    tell(&a, &m, n)
+  }
+  return 0
+}
+
+positional fn say_modules(a: &Answer, asked: [u8]) -> u32 {
+  if any(for c in asked { c >= 'A' and c <= 'Z' }) { return 0 }
+  for page in a.book.now.table.pages.used() {
+    if (page.kind != .Module and page.kind != .Interface)
+        or page.name == asked
+        or not Texts.is_same_word(a = page.name, b = asked) {
+      continue
+    }
+    a.say("`")
+    a.say(page.name)
+    a.say("` is a module. Run `puckc ask ")
+    a.say(page.name)
+    a.say("` to list its exports.\n")
+    return 1
+  }
+  return 0
+}
+
+// Says the declarations of the library whose comments begin with a sentence that has the word.
+positional fn say_near(a: &Answer, all: [Symbols.Name], asked: [u8]) -> u32 {
+  var said: u32 = 0
+  for items in 0..2 {
+    for n in all {
+      if said >= most_told { return said }
+      if n.member != "" or (n.of == "") != (items == 0) or not is_standard(&a, n) { continue }
+      let words = a.said(n.page, n.item)
+      if not has_word(Documents.first(words), asked) { continue }
+      said += 1
+      a.say_where(n.page, a.span(n.page, n.item).start)
+      a.say("  ")
+      a.say(text_of(&a, n))
+      a.say("\n  ")
+      a.say_lines(words, "  ")
+      a.say("\n")
+    }
+  }
+  return said
+}
+
+positional fn say_none(a: &Answer, all: [Symbols.Name], asked: [u8]) {
+  let dots = count(for c in asked where c == '.')
+  var near: [u8] = ""
+  for n in all {
+    // As many of its last parts as were asked for.
+    let whole = text_of(&a, n)
+    var left = dots
+    var from: u64 = 0
+    var at = length(whole)
+    while at > 0 bound greatest(u32) {
+      if whole[at - 1] == '.' {
+        if left == 0 {
+          from = at
+          break
+        }
+        left -= 1
+      }
+      at -= 1
+    }
+    let end = whole[from..]
+    if Spellings.closer(asked, end, near) { near = end }
+  }
+  a.say("No symbol named `")
+  a.say(asked)
+  a.say("`")
+  if near != "" {
+    a.say("; did you mean `")
+    a.say(near)
+    a.say("`?")
+  }
+  a.say("\n")
+}
+
+// ---- What the sources say
+
+positional fn say_declared(a: &Answer, m: &Shell.Shell, n: Symbols.Name, forms: [Symbols.Name], short: bool) {
+  let t = &a.book.now.table
+  let tree = &t.tree(page(&a, n.page).source)[0].tree
+  a.say_where(n.page, a.span(n.page, n.item).start)
+  a.say("  ")
+  a.say(text_of(&a, n))
+  a.say("\n")
+  if short and n.of != "" { return }
+  for form in forms {
+    if form.item == n.item or not is_same_name(form, n) { continue }
+    a.say("  ")
+    a.say_where(form.page, a.span(form.page, form.item).start)
+    a.say("  shader overload: ")
+    a.say(a.said(form.page, form.item))
+    a.say("\n")
+  }
+  a.say("  ")
+  if n.of == "" {
+    a.say(if page(&a, n.page).kind == .Interface then "interface " else "module ")
+    a.say(page(&a, n.page).name)
+  } else {
+    let whole = a.span(n.page, n.item)
+    var end = whole.end
+    let next = tree.node(n.item).next
+    var at = wrap(n.item + 1)
+    while at < next bound nowhere {
+      if tree.kind(at) == .Block { end = a.span(n.page, at).start }
+      at = tree.node(at).next
+    }
+    a.say_lines(a.slice(n.page, whole.start, end), "\n  ")
+  }
+  a.say("\n")
+  let words = a.said(n.page, n.item)
+  if words != "" {
+    a.say("  ")
+    a.say_lines(words, "  ")
+    a.say("\n")
+  }
+  if n.of == "" { say_module(&a, &m, n.page) }
+}
+
+// Whether others see the item [item] of the module or interface [page].
+positional fn is_seen(tree: &Grammar.Tree, page: u32, item: u32) -> bool {
+  return if tree.kind(page) == .Module then tree.is_exported(item) else tree.kind(item) == .InterfaceFunction
+}
+
+positional fn say_module(a: &Answer, m: &Shell.Shell, at: u32) {
+  let t = &a.book.now.table
+  let page = page(&a, at)
+  let tree = &t.tree(page.source)[0].tree
+  var count: u32 = 0
+  var item = Symbols.next_item(&tree, page.node, nowhere)
+  while item != nowhere bound nowhere {
+    if is_seen(&tree, page.node, item) {
+      sat(count += 1)
+      a.say("  ")
+      a.say_lines(a.signature(at, item, 16), "  ")
+      a.say("\n")
+      let first = Documents.first(a.said(at, item))
+      if first != "" {
+        a.say("    ")
+        a.say(first)
+        a.say("\n")
+      }
+    }
+    item = Symbols.next_item(&tree, page.node, item)
+  }
+  if count == 0 { a.say("  This module has no exports.\n") }
+  say_importing(&a, &m, at)
+  say_module_links(&a, page.name)
+}
+
+// The byte where the page [from] imports the module [name] or has its state as an input, or else names it first, or
+// [nowhere].
+positional fn imports_at(a: &Answer, from: u32, name: [u8]) -> u32 {
+  let page = page(&a, from)
+  let tree = &a.book.now.table.tree(page.source)[0].tree
+  if page.kind == .World or page.kind == .Node {
+    let whole = tree.node(page.node)
+    for k in whole.first..max(whole.first, whole.end) {
+      if tree.tokens.text(k) == name { return tree.tokens.token(k).start }
+    }
+    return nowhere
+  }
+  var item = Symbols.next_item(&tree, page.node, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.kind(item) == .Import and tree.own_name(item, 1) == name { return tree.span(item).start }
+    let type = wrap(item + 1)
+    let is_owner = tree.kind(item) == .Input
+        and tree.kind(type) == .NamedType
+        and tree.node(type).end == wrap(tree.node(type).first + 1)
+        and tree.own_name(type, 0) == name
+    if is_owner { return tree.span(type).start }
+    item = Symbols.next_item(&tree, page.node, item)
+  }
+  let named = Mentions.first_of(&tree, page.node, name, &a.book.now.table.room)
+  return if named == nowhere then nowhere else tree.tokens.token(named).start
+}
+
+// The pages by the paths of their files.
+positional fn by_path(a: &Answer) -> [u32] {
+  let all: &[u32] = a.book.now.table.room.zeros(a.book.now.table.pages.count)
+  for k in 0..length(all) { all[k] = wrap(u32(k)) }
+  // There are few enough of them for the plainest order.
+  for i in 1..length(all) {
+    var j = i
+    while j > 0 bound greatest(u32) {
+      let one = all[j]
+      let before = all[j - 1]
+      if not Views.is_less(a = source(&a, one).path, b = source(&a, before).path) { break }
+      all[j] = before
+      all[j - 1] = one
+      j -= 1
+    }
+  }
+  return all
+}
+
+// Whether a program has both files.
+positional fn is_beside(a: &Answer, one: u32, other: u32) -> bool {
+  for program in a.book.now.table.programs.used() {
+    let files = program.files
+    if any(for x in files { x == one }) and any(for x in files { x == other }) { return true }
+  }
+  return false
+}
+
+positional fn say_importing(a: &Answer, m: &Shell.Shell, of: u32) {
+  let own = page(&a, of)
+  // By source whether its code or its tests may name it.
+  let marks: &[bool] = a.book.now.table.room.zeros(a.book.now.table.sources.count)
+  for k in 0..length(marks) {
+    let facts = a.book.now.facts[k] else { break }
+    let says = any(for name in facts.names { name == own.name }) or any(for name in facts.tests { name == own.name })
+    marks[k] = says or any(for one in facts.pages { one.is_plan })
+  }
+  NameBook.parse(&m, &a.book.now, marks)
+  let all = stack(Lists.List(u32))
+  for k in by_path(&a) {
+    if k == of or not (marks[page(&a, k).source] else false) or imports_at(&a, k, own.name) == nowhere or not is_beside(&a, own.source, page(&a, k).source) {
+      continue
+    }
+    a.book.now.table.room.push(&all, k)
+  }
+  if all.count == 0 {
+    a.say("  Nothing in the loaded programs imports it.\n")
+    return
+  }
+  a.say_count("  Imported by ", all.count, " of the loaded modules, worlds and nodes:\n")
+  for k in all.used() {
+    a.say("    ")
+    a.say_where(k, imports_at(&a, k, own.name))
+    a.say("  ")
+    a.say(page(&a, k).name)
+    a.say("\n")
+  }
+}
+
+positional fn say_module_links(a: &Answer, name: [u8]) {
+  let t = &a.book.now.table
+  var count: u32 = 0
+  for said in 0..2 {
+    if said == 1 {
+      if count == 0 { return }
+      a.say_count("  ", count, if count == 1 then " link in comments, by line:\n" else " links in comments, by line:\n")
+    }
+    for k in 0..t.sources.count {
+      let one = t.sources.get(k) else { break }
+      let text = one.text
+      var is_first = true
+      var last: u32 = 0
+      for at in 0..length(text) {
+        if text[at] != '[' or (text[at + 1..sat(at + 1 + length(name))] else "") != name { continue }
+        if (text[sat(at + 1 + length(name))] else ' ') != ']' { continue }
+        if said == 0 {
+          sat(count += 1)
+          continue
+        }
+        if is_first {
+          a.say("    ")
+          a.say(one.path)
+          a.say(":")
+        }
+        let line = a.line(k, wrap(u32(at)))
+        if line != last { a.say_count(if is_first then "" else " ", line, "") }
+        last = line
+        is_first = false
+      }
+      if not is_first { a.say("\n") }
+    }
+  }
+}
+
+// ---- Who can use it
+
+// How a use of a name in another module looks: an item stands behind the name of its module, a function that can take a
+// type of its module first also behind a value of it, and a member can stand alone.
+struct Look { name: [u8] = "" home: [u8] = "" face: [u8] = "" leads: bool = false members: [[u8]] }
+
+positional fn look_of(a: &Answer, n: Symbols.Name, to: &Look) {
+  let page = page(&a, n.page)
+  let tree = &a.book.now.table.tree(page.source)[0].tree
+  to.name = if n.member != "" then n.member else n.of
+  to.home = page.name
+  to.face = page.implements
+  let members = stack(Lists.List([u8]))
+  if n.member != "" {
+    a.book.now.table.room.push(&members, n.member)
+  } else {
+    var at = wrap(n.item + 1)
+    while at < tree.node(n.item).next bound nowhere {
+      if Symbols.is_member(&tree, at) { a.book.now.table.room.push(&members, tree.own_name(at, 0)) }
+      at = tree.node(at).next
+    }
+  }
+  to.members = members.used()
+  let kind = tree.kind(n.item)
+  to.leads = kind == .Function or kind == .Script or kind == .InterfaceFunction
+}
+
+positional fn is_home(l: &Look, name: [u8]) -> bool {
+  return name == l.home or (l.face != "" and name == l.face) or (l.home == "Host" and name == "host")
+}
+
+// Whether the code between the tokens [first] and [end] looks like a use of it.
+positional fn uses(tree: &Grammar.Tree, l: &Look, first: u32, end: u32) -> bool {
+  let members = l.members
+  for k in first..max(first, end) {
+    if (tree.tokens.kinds[k] else .End) != .Name { continue }
+    let text = tree.tokens.text(k)
+    if text == l.name and k > first and (tree.tokens.kinds[k - 1] else .End) == .Dot {
+      if is_home(&l, tree.tokens.text(sat(k - 2))) { return true }
+      if l.leads and (tree.tokens.kinds[sat(k + 1)] else .End) == .OpenParen { return true }
+    }
+    if any(for one in members { one == text }) { return true }
+  }
+  return false
+}
+
+// Puts [n] behind [to], and the constants that are made of it, of those, and so on.
+positional fn put_made_of(a: &Answer, m: &Shell.Shell, n: Symbols.Name, to: &Lists.List(Symbols.Name)) {
+  let from = to.count
+  a.book.now.table.room.push(&to, n)
+  if n.member != "" { return }
+  var next = from
+  while next < to.count bound greatest(u32) {
+    let one = to.get(next) else { break }
+    next += 1
+    let l = stack(Look)
+    look_of(&a, one, &l)
+    for x in names_with(&a, &m, stack([one.of])) {
+      if x.of == "" or x.member != "" { continue }
+      let tree = &a.book.now.table.tree(page(&a, x.page).source)[0].tree
+      if tree.kind(x.item) != .Constant { continue }
+      let whole = tree.node(x.item)
+      let is_made = if x.page == one.page
+          then x.item != one.item
+              and any(for k in whole.first..max(whole.first, whole.end) { tree.tokens.text(k) == one.of })
+          else uses(&tree, &l, whole.first, whole.end)
+      if is_made and not any(for had in to.used() { is_same_name(had, x) }) { a.book.now.table.room.push(&to, x) }
+    }
+  }
+}
+
+// ---- Who uses it
+
+const use_words: [[u8]] = ["calls", "addresses", "reads", "writes", "types"]
+
+// Says the places of [all], which are of one page: their file, and by the declaration that they stand in their lines.
+positional fn say_places(a: &Answer, all: [Symbols.Reference], first: [u8], apart: [u8]) {
+  let one = all[0] else { return }
+  a.say_where(one.from, one.start)
+  a.say(first)
+  let page = page(&a, one.from)
+  let tree = &a.book.now.table.tree(page.source)[0].tree
+  var item = nowhere
+  var line: u32 = 0
+  for r in all {
+    if r.item != item {
+      if item != nowhere { a.say(apart) }
+      item = r.item
+      line = 0
+      let name = tree.titled(item)
+      a.say(if name == "" then page.name else name)
+    }
+    let own = a.line(page.source, r.start)
+    if own != line { a.say_count(" ", own, "") }
+    line = own
+  }
+}
+
+// The runs of [all] that stand in one page, in the order of the paths, each given to [say].
+positional fn each_page(all: [Symbols.Reference], pages: [u32], say: fn(from: u64, to: u64)) {
+  for page in pages {
+    let first = first_position(for it in all where it.from == page) else { continue }
+    var end = u64(first)
+    while end < length(all) bound greatest(u32) {
+      if all[end].from != page { break }
+      end += 1
+    }
+    say(from = first, to = end)
+  }
+}
+
+// The references of [n] that [use] says, without the names on the way of a link.
+positional fn picked(a: &Answer, n: Symbols.Name, use: Symbols.Use) -> [Symbols.Reference] {
+  let all = stack(Lists.List(Symbols.Reference))
+  let own = stack(n)
+  for r in a.book.now.table.incoming(n.page) {
+    let one = stack(r)
+    if r.use == use and not r.is_way and Symbols.means(&own, &one) { a.book.now.table.room.push(&all, r) }
+  }
+  return all.used()
+}
+
+// Those of [all], which name a function, that stand in a constant and call nothing there: it is an element of that.
+positional fn listed_in(a: &Answer, all: [Symbols.Reference]) -> [Symbols.Reference] {
+  let some = stack(Lists.List(Symbols.Reference))
+  for r in all {
+    let page = page(&a, r.from)
+    let tree = &a.book.now.table.tree(page.source)[0].tree
+    if tree.kind(r.item) != .Constant or Alterations.call_at(&tree, page.node, r.end) != nowhere { continue }
+    a.book.now.table.room.push(&some, r)
+  }
+  return some.used()
+}
+
+positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
+  let t = &a.book.now.table
+  let page = page(&a, n.page)
+  let tree = &t.tree(page.source)[0].tree
+  let kind = tree.kind(n.item)
+  let is_item = n.member == ""
+  if is_item and kind == .Constant {
+    let worth = looked(&a, &m, n.page, n.of).worth
+    let text = a.slice(n.page, a.span(n.page, n.item).start, a.span(n.page, n.item).end)
+    if worth != "" and not Texts.ends_with(text = text, end = m_joined(&a, "= ", worth)) {
+      a.say("  It is worth `")
+      a.say(worth)
+      a.say("`.\n")
+    }
+  }
+  let own = if is_item and is_code(kind) then looked(&a, &m, n.page, n.of) else Looked()
+  if own.has_effect {
+    let does = own.effect
+    a.say("  This function ")
+    a.say(words_for(does))
+    a.say(".\n")
+    say_calls(&a, n)
+  }
+  let pages = by_path(&a)
+  var used: u64 = 0
+  for k in 0..5 { sat(used += length(picked(&a, n, Symbols.Use(k)))) }
+  if used == 0 {
+    a.say("  No references in the loaded programs.\n")
+  } else {
+    a.say_count("  ", used, if used == 1 then " reference, by line:\n" else " references, by line:\n")
+  }
+  for k in 0..6 {
+    let use = Symbols.Use(k)
+    var some = picked(&a, n, use)
+    if use == .calls {
+      let listed = listed_in(&a, some)
+      if length(listed) != 0 {
+        a.say("  stands in constants, and is called through them\n")
+        each_page(listed, pages, (from, to) {
+          a.say("    ")
+          say_places(&a, listed[from..to] else [], "  ", "; ")
+          a.say("\n")
+        })
+        let others = stack(Lists.List(Symbols.Reference))
+        for r in some {
+          if not any(for x in listed { x.start == r.start and x.from == r.from }) { a.book.now.table.room.push(&others, r) }
+        }
+        some = others.used()
+      }
+    }
+    if length(some) == 0 { continue }
+    if use == .links {
+      let count = length(some)
+      a.say_count("  ", count, if count == 1 then " link in comments, by line:\n" else " links in comments, by line:\n")
+    } else {
+      a.say("  ")
+      a.say(use_words[k] else "")
+      a.say("\n")
+    }
+    each_page(some, pages, (from, to) {
+      a.say("    ")
+      say_places(&a, some[from..to] else [], "  ", "; ")
+      a.say("\n")
+    })
+  }
+  if enum_of(&a, n) != nowhere { say_rest(&a, n, pages) }
+  if is_item and kind == .Constant { say_through(&a, &m, n, pages) }
+}
+
+positional fn is_code(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Function or kind == .Begin or kind == .Tick or kind == .Entry or kind == .ForeignFunction
+}
+
+// The node of the enum that [n] is or that has the variant [n], or [nowhere].
+positional fn enum_of(a: &Answer, n: Symbols.Name) -> u32 {
+  let tree = &a.book.now.table.tree(page(&a, n.page).source)[0].tree
+  let whole = if n.member == "" then n.item else tree.parent(n.item)
+  return if tree.kind(whole) == .Enum then whole else nowhere
+}
+
+positional fn whole_of(a: &Answer, n: Symbols.Name) -> Symbols.Name {
+  var whole = n
+  whole.item = enum_of(&a, n)
+  whole.member = ""
+  return whole
+}
+
+// The `else` of a `match` over an enum, which begins at the byte [at] of the page [from] in its item [item], and how many
+// variants it takes.
+struct Rest { from: u32 at: u32 item: u32 takes: u32 }
+
+// Says each `match` whose `else` takes [n], a variant, or some variants of the enum [n].
+positional fn say_rest(a: &Answer, n: Symbols.Name, pages: [u32]) {
+  let t = &a.book.now.table
+  let whole = whole_of(&a, n)
+  let own = &t.tree(page(&a, n.page).source)[0].tree
+  let variants = sat(u32(count(for at in whole.item..own.node(whole.item).next where own.kind(at) == .EnumValue)))
+  let names = picked(&a, whole, .reads)
+  let all = stack(Lists.List(Rest))
+  each_page(names, pages, (from, to) {
+    let here = names[from..to] else []
+    let page = page(&a, (here[0] else Symbols.Reference()).from)
+    let tree = &t.tree(page.source)[0].tree
+    for node in page.node..tree.node(page.node).next {
+      if tree.kind(node) != .Match { continue }
+      var one = Rest(from = 0, at = nowhere, item = 0, takes = variants)
+      var is_named = false
+      // Behind what it asks stand the arms.
+      var part = tree.node(wrap(node + 1)).next
+      while part < tree.node(node).next bound nowhere {
+        if tree.kind(part) == .Otherwise { one.at = tree.span(part).start }
+        for name in part..max(part, tree.node(part).next) {
+          if tree.kind(name) == .Block { break }
+          if tree.kind(name) != .Name { continue }
+          let start = tree.span(name).start
+          let nth = first_position(for r in here where r.start == start) else { continue }
+          one.from = here[nth].from
+          one.item = here[nth].item
+          sat(one.takes -= 1)
+          is_named = is_named or here[nth].member == n.member
+        }
+        part = tree.node(part).next
+      }
+      // The names say over which enum it goes.
+      if one.at != nowhere and one.takes < variants and not is_named { t.room.push(&all, one) }
+    }
+  })
+  if all.count == 0 { return }
+  let says = if n.member != "" then (if all.count == 1 then " takes it" else " take it")
+      else if all.count == 1 then " takes variants"
+      else " take variants"
+  a.say_count("  The `else` of ", all.count, if all.count == 1 then " `match`" else " matches")
+  a.say(says)
+  a.say(":\n")
+  for one in all.used() {
+    a.say("    ")
+    a.say_where(one.from, one.at)
+    a.say("  ")
+    let name = t.tree(page(&a, one.from).source)[0].tree.titled(one.item)
+    a.say(if name == "" then page(&a, one.from).name else name)
+    if n.member == "" {
+      a.say_count("  ", one.takes, "")
+      a.say_count(" of ", variants, "")
+    }
+    a.say("\n")
+  }
+}
+
+positional fn m_joined(a: &Answer, first: [u8], second: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  a.book.now.table.room.push_all(&all, first)
+  a.book.now.table.room.push_all(&all, second)
+  return all.used()
+}
+
+positional fn say_calls(a: &Answer, n: Symbols.Name) {
+  let t = &a.book.now.table
+  let had = stack(Lists.List(Symbols.Name))
+  for k in t.outgoing(n.page) {
+    let r = t.references.get(k) else { break }
+    if r.use != .calls or r.item != n.item or r.is_local { continue }
+    if any(for x in had.used() { x.page == r.to and x.of == r.name }) { continue }
+    a.say(if had.count == 0 then "  Calls: " else ", ")
+    t.room.push(&had, Symbols.Name(page = r.to, of = r.name))
+    if r.to != n.page {
+      a.say(page(&a, r.to).name)
+      a.say(".")
+    }
+    a.say(r.name)
+  }
+  if had.count > 0 { a.say(".\n") }
+}
+
+// A constant that is made of this one stands for it under another name: what uses that uses this one too.
+positional fn say_through(a: &Answer, m: &Shell.Shell, n: Symbols.Name, pages: [u32]) {
+  let t = &a.book.now.table
+  let made = stack(Lists.List(Symbols.Name))
+  t.room.push(&made, n)
+  var next: u32 = 0
+  while next < made.count bound greatest(u32) {
+    let one = made.get(next) else { break }
+    next += 1
+    for r in picked(&a, one, .reads) {
+      let tree = &t.tree(page(&a, r.from).source)[0].tree
+      if tree.kind(r.item) != .Constant { continue }
+      if any(for x in made.used() { x.page == r.from and x.item == r.item }) { continue }
+      t.room.push(&made, Symbols.Name(page = r.from, item = r.item, of = tree.titled(r.item)))
+    }
+  }
+  var count: u64 = 0
+  for said in 0..2 {
+    if said == 1 {
+      if count == 0 { return }
+      a.say_count("  ", count, if count == 1 then " more use" else " more uses")
+      a.say(" through constants that are made of it:\n")
+    }
+    for k in 1..max(made.count, 1) {
+      let one = made.get(k) else { break }
+      let uses = stack(Lists.List(Symbols.Reference))
+      for use in 0..5 {
+        for r in picked(&a, one, Symbols.Use(use)) {
+          let tree = &t.tree(page(&a, r.from).source)[0].tree
+          if tree.kind(r.item) != .Constant { t.room.push(&uses, r) }
+        }
+      }
+      if uses.count == 0 { continue }
+      if said == 0 {
+        sat(count += uses.count)
+        continue
+      }
+      a.say("    ")
+      a.say(text_of(&a, one))
+      let worth = looked(&a, &m, one.page, one.of).worth
+      if worth != "" {
+        a.say(" = ")
+        a.say(worth)
+      }
+      var front: [u8] = "  "
+      each_page(uses.used(), pages, (from, to) {
+        a.say(front)
+        front = "; "
+        say_places(&a, uses.used()[from..to] else [], " ", ", ")
+      })
+      a.say("\n")
+    }
+  }
+}
+
+// ---- What the module says of itself
+
+const floats: u32 = 2
+const node_bits: u32 = 7
+
+// Whether a function with this effect is code of the node.
+positional fn is_node(effect: u32) -> bool { return effect & node_bits == node_bits }
+// Whether it has floating-point numbers.
+positional fn has_floats(effect: u32) -> bool { return effect & floats != 0 }
+// Whether only shaders can run it.
+positional fn is_shader(effect: u32) -> bool { return effect & 10 == 10 }
+
+// What a function with this effect is, in words.
+positional fn words_for(effect: u32) -> [u8] {
+  if is_node(effect) { return "is node code (cannot be called from ticks or shaders)" }
+  if has_floats(effect) { return "has a floating-point effect (cannot be called from ticks)" }
+  return if effect & 1 != 0 then "has a simulation effect (callable from ticks)" else "is pure (callable from ticks)"
+}
+
+
+// What the module of the page [at] says of its function or its constant [name], which is read for that without a proof
+// of what it asks.
+positional fn looked(a: &Answer, m: &Shell.Shell, at: u32, name: [u8]) -> Looked {
+  for had in a.looked.used() { if had.page == at and had.name == name { return had } }
+  let e = &a.book.now
+  let own = page(&a, at)
+  var made = Looked(page = at, name = name)
+  let program = first_position(for one in e.table.programs.used() where any(for k in one.files { k == own.source })) else {
+    return made
+  }
+  let p = stack(Sourcing.Program)
+  if not Sourcing.open(&p, &m.system) { return made }
+  let marks: &[bool] = m.room.zeros(e.table.sources.count)
+  NameBook.mark_needed(&e, program, m.room.copy(stack([own.source])), marks)
+  let units = stack(Lists.List(u32))
+  NameBook.add_all(&m, &e, program, marks, [], &p, &units)
+  var place = nowhere
+  for k in 0..p.units.count {
+    let unit = &p.units.used()[k] else { break }
+    if units.get(k) != own.source or unit.node != own.node { continue }
+    unit.is_along = true
+    place = k
+  }
+  let _ = Sourcing.read(&p, false, Commands.deep_crew(&m), &m.system)
+  if let read = &Sourcing.read_of(&p, place)[0] {
+    let s = &read.writer.s
+    for f in s.m.functions.used() {
+      if f.marks & .imported != .none or f.whole != nowhere or s.text(f.name) != name { continue }
+      made.has_effect = true
+      made.effect = u32(u8(f.effect))
+      break
+    }
+    for c in s.m.constants.used() {
+      if s.text(c.name) != name or c.there != nowhere { continue }
+      let digits = stack(s.m.exacts)
+      if c.holds == .exact and digits.is_whole(c.exact) {
+        made.worth = m.room.joined([digits.end(c.exact).decimal(stack([u8; Edges.most_digits]))])
+        break
+      }
+      let is = s.row(c.type).is
+      if c.holds != .value or c.numbers.count != 1 or is.form != .plain or is.kind.is_float() { break }
+      let value = s.m.numbers.get(c.numbers.at) else { break }
+      let to = stack([u8; Literals.longest_text])
+      made.worth = m.room.joined([Literals.text(bits = wrap(u128(value.bits())), kind = is.kind, to = to)])
+      break
+    }
+  }
+  NameBook.let_go(&p)
+  m.room.push(&a.looked, made)
+  return made
+}

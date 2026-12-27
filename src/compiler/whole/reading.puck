@@ -93,6 +93,8 @@ export struct Given {
   /// name there.
   derived: [Subjects.Derived] = []
   derived_types: [u32] = []
+  notes: bool = false             /// Whether somebody asks what its names stand for ([NameTable]),
+  skims: bool = false             /// and whether nobody asks more of the whole program, not even whether it is right.
   beside: [Subjects.Beside] = []  /// The files beside the source, which its constants can name.
   /// The descriptor of the state that a running world has of this module, which its `migrate` reads, or nothing.
   before: [u8] = []
@@ -129,6 +131,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.derived = given.derived
   c.s.derived_types = given.derived_types
   c.s.beside = given.beside
+  if given.notes { c.s.notes = c.s.kept.zeros(length(given.tree.nodes)) }
   if given.proves and not to.proving.open(&by) { return false }
   c.function = nowhere
   c.fails = nowhere
@@ -164,7 +167,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
-  if not given.is_wrong and c.s.m.stops == 0 {
+  if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let t = &given.types[0] else { return false }
     let tree = &c.s.tree
     if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work) {

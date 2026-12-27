@@ -29,6 +29,7 @@ import Lists
 import Made
 import Maps
 import Modules
+import NameTable
 import Pages
 import Reading
 import Recalling
@@ -79,6 +80,8 @@ export struct Unit {
   secret: &[bool] = []
   stamp: [u8] = ""        /// [Reading.Read.stamp].
   whole: [u8] = ""        /// [Reading.Read.whole].
+  names: [u8] = ""        /// What its names stand for, as [NameTable.write] says it, where [Program.skims] asks that,
+  wrote: [u8] = ""        /// and what was written behind it for its types ([JsonCode]).
   // What was written behind the module so far: the functions, the types that they name, and the constants of those
   // that name files. A reading that begins anew keeps them.
   derived: [Subjects.Derived] = []
@@ -101,6 +104,9 @@ export struct Program {
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   lies: Summaries.Shapes
   befores: Lists.List(Before)
+  /// Whether somebody asks what the names of the asked modules stand for ([Unit.names]), and nothing else: then nothing
+  /// is proved and no checks are run. Said before [read].
+  skims: bool
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
@@ -453,7 +459,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     }
   }
   // `check` judges the comments. A command that only makes a program says nothing of their links.
-  if tests { comments(&p) }
+  if tests and not p.skims { comments(&p) }
   judge(&p)
   return not p.room.short
 }
@@ -904,11 +910,13 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
         types = table(&p),
         others = seen,
         here = k,
-        proves = unit.is_asked,
+        proves = unit.is_asked and not p.skims,
         is_wrong = length(file.mistakes) > 0,
         crew = wave.inner,
         derived = unit.derived,
         derived_types = unit.types,
+        notes = p.skims and unit.is_asked,
+        skims = p.skims,
         beside = beside.used(),
         lies = lies.used(),
         cache = p.cache,
@@ -1048,6 +1056,15 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   if JsonCode.is_wanted(&to.writer) {
     if not written(&p, k, &to) { return false }
     p.again = true
+  } else if p.skims and not to.writer.s.m.is_interface {
+    let lines = stack(Lists.List(u8))
+    let first = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
+    let end = first.tokens.token(sat(first.node(one.node).end - 1)).end
+    NameTable.write(&to.writer, end, &lines, &p.room)
+    if let unit = &p.units.used()[k] {
+      unit.names = lines.used()
+      unit.wrote = if one.parsed == 0 then "" else (tree.tokens.source[end..] else "")
+    }
   }
   Reading.settle(&to, &by)
   return true
@@ -1128,7 +1145,7 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   let t = &table(&p)[0] else { return false }
   let m = &c.s.m
   var is_whole = true
-  if unit.is_asked and not m.is_broken and m.stops == 0 {
+  if unit.is_asked and not p.skims and not m.is_broken and m.stops == 0 {
     is_whole = vets(&p, k, lies, crew, &by)
   }
   let book = &c.s.book

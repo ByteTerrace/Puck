@@ -1113,6 +1113,7 @@ positional fn call(
   want: u32,
 ) -> Writing.Found {
   let args = c.s.part(node, 1)
+  c.s.note_call(node, c.s.m.functions.get(at) else Modules.Function())
   let state = stack(Applications.Call)
   if let ended = Applications.begins(&c, node, at, args, led, led_node, want, &state) {
     if ended.is != .waiting { unread(&c, args) }
@@ -1338,6 +1339,7 @@ export positional fn expression(
 ) -> Writing.Found depth most_deep bound greatest(u32) {
   let sense = Expressing.begins(&c, node, want)
   let found = expressed(&c, node, want)
+  c.s.note(node, found.type)
   c.sense = sense
   return found
 }
@@ -1429,6 +1431,7 @@ export positional fn own_tuple(c: &Writing.Writer, node: u32) -> Writing.Found {
 positional fn made_of(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Writing.Found {
   let kind = c.s.kind(node)
   let held = Settling.inner_of(&c, type)
+  c.s.note(node, held)
   let made = if kind == .Group then lanes(&c, node, type)
       else if kind == .Dotted then variant(&c, node, nowhere, held)
       else listed(&c, node, held, keeps)
@@ -1486,6 +1489,7 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
 
 // A variant with a dot, with the arguments [args] or none.
 positional fn variant(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Writing.Found {
+  c.s.note(node, type)
   let state = stack(Constructing.begins_variant(&c, node, args, type))
   if state.is_done {
     if state.unread { unread(&c, args) }

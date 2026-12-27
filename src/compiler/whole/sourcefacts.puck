@@ -13,8 +13,15 @@ import Lists
 import Pens
 import Supplies
 
-/// A module or an interface, or for [is_plan] a world or a node.
-export struct Page { name: [u8] = "" implements: [u8] = "" is_interface: bool = false is_plan: bool = false }
+/// A module or an interface, or for [is_plan] a world or a node, as [is_world] says. It is the node [node] of the tree.
+export struct Page {
+  name: [u8] = ""
+  implements: [u8] = ""
+  is_interface: bool = false
+  is_plan: bool = false
+  is_world: bool = false
+  node: u32 = 0
+}
 
 export struct Facts {
   pages: [Page] = []
@@ -63,6 +70,8 @@ positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
         implements = room.copy(implements),
         is_interface = kind == .Interface,
         is_plan = kind == .World or kind == .Node,
+        is_world = kind == .World,
+        node = id,
       ))
     }
     if kind == .Example { mark(sorts, whole, 2) }
@@ -129,6 +138,8 @@ export positional fn go(p: &Pens.Pen, facts: &Facts) {
     made.implements = p.string(one.implements)
     made.is_interface = p.flag(one.is_interface)
     made.is_plan = p.flag(one.is_plan)
+    made.is_world = p.flag(one.is_world)
+    made.node = p.word(one.node)
     made
   })
   facts.names = p.strings(facts.names)

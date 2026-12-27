@@ -1,0 +1,98 @@
+/// Edits of the sources that a [Symbols.Table] holds:
+///
+///     edits.list gets each edit
+///     let now = Alterations.applied(&t, &edits, source)
+///
+/// and what they need to find in a tree.
+module Alterations
+import Grammar
+import Lists
+import Splices
+import Symbols
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+/// The bytes [start] to [end] of a source become [text]. [gone] is one that a larger edit took in.
+export struct Edit { source: u32 = 0 start: u32 = 0 end: u32 = 0 text: [u8] = "" gone: bool = false }
+
+/// The edits that wait. Their memory is that of the table.
+export struct Edits { list: Lists.List(Edit) }
+
+/// Whether something of [source] is edited.
+export positional fn is_edited(e: &Edits, source: u32) -> bool {
+  return any(for one in e.list.used() { one.source == source and not one.gone })
+}
+
+/// The bytes [start] to [end] of [source] with the edits that lie in them, which are then no longer waiting.
+export positional fn slice(t: &Symbols.Table, e: &Edits, source: u32, start: u32, end: u32) -> [u8] {
+  let own = stack(Lists.List(Splices.Splice))
+  for k in 0..e.list.count {
+    let one = &e.list.used()[k] else { break }
+    if one.source != source or one.gone or one.start < start or one.end > end { continue }
+    one.gone = true
+    t.room.push(&own, Splices.Splice(start = one.start, end = one.end, text = one.text))
+  }
+  return with_all(&t, source, start, end, &own)
+}
+
+/// The text of [source] as it is with its edits.
+export positional fn applied(t: &Symbols.Table, e: &Edits, source: u32) -> [u8] {
+  let own = stack(Lists.List(Splices.Splice))
+  for one in e.list.used() {
+    if one.source != source or one.gone { continue }
+    t.room.push(&own, Splices.Splice(start = one.start, end = one.end, text = one.text))
+  }
+  return with_all(&t, source, 0, greatest(u32), &own)
+}
+
+// What several edits put at the same place comes in the order of their texts, whoever told of them first.
+positional fn with_all(t: &Symbols.Table, source: u32, start: u32, end: u32, own: &Lists.List(Splices.Splice)) -> [u8] {
+  let text = (t.sources.get(source) else Symbols.Source()).text
+  t.room.sort(items = &own.used(), less = (a, b) { Views.is_less(a = a.text, b = b.text) })
+  return Splices.spliced(&t.room, text, start, min(end, length(text)), own.used())
+}
+
+// ---- Trees
+
+/// The last part of [node], or [nowhere].
+export positional fn last_child(tree: &Grammar.Tree, node: u32) -> u32 {
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var last = nowhere
+  while at < end bound nowhere {
+    last = at
+    at = tree.node(at).next
+  }
+  return last
+}
+
+/// The [nth] part of [node] that has the kind [kind], or [nowhere].
+export positional fn nth_child(tree: &Grammar.Tree, node: u32, kind: Grammar.SyntaxKind, nth: u32) -> u32 {
+  if node == nowhere { return nowhere }
+  let end = tree.node(node).next
+  var at = wrap(node + 1)
+  var left = nth
+  while at < end bound nowhere {
+    if tree.kind(at) == kind {
+      if left == 0 { return at }
+      left -= 1
+    }
+    at = tree.node(at).next
+  }
+  return nowhere
+}
+
+/// The call in [page] whose function ends at the byte [end], or [nowhere].
+export positional fn call_at(tree: &Grammar.Tree, page: u32, end: u32) -> u32 {
+  for at in page..max(page, tree.node(page).next) {
+    if tree.kind(at) == .Invoke and tree.span(wrap(at + 1)).end == end { return at }
+  }
+  return nowhere
+}
+
+/// The value of the argument or the parameter's type [node]: its last part.
+export positional fn value_of(tree: &Grammar.Tree, node: u32) -> u32 {
+  let last = last_child(&tree, node)
+  return if last == nowhere then node else last
+}
