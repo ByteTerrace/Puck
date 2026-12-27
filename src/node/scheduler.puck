@@ -123,7 +123,8 @@ struct Kept {
 // - Another plan, also one that undoes an edit, with all that `migrate` and [catch_up] did for it ([move]). The first tick on
 //   it is hashed too: it runs the `begin` of a module that the plan added, which runs once ([compute]).
 // - A plan whose first tick failed: the state on the plan before is hashed ([fail_tick]).
-// - A world that waits for a switch of the boot schedule: [catch_up] runs code with its surroundings ([end_tick]).
+// - A world that waits for a switch of the boot schedule ([waits]) has just come from a save, or replays alone and says the
+//   state of each tick ([end_tick]).
 // - A world that is over has no state any more ([clear_out]).
 //
 // Players that come and go, ports and data are all in the input. So are the bytes of an answer: the world that gave it can
@@ -3273,7 +3274,6 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   if w.candidate_state() == .moved {
     leave_plan(host, &node, &w)
   } else if w.switches_left() != 0 and (w.tick == w.offer.at or w.waits()) {
-    w.freshen()
     call_worker(host, &node, &w)      // It waits for the worker now, or a switch that came too late is reported.
   }
 }
@@ -3969,6 +3969,8 @@ positional fn move(node: &State, w: &World) {
     w.ahead = wrap(ticks_until(w.time(), b.rate) - w.tick)
   }
   if w.is_unbegun() { w.chain_first(&b) }
+  // Its first tick is hashed as well. But before that comes, a save can be asked for, and a fault of another world holds
+  // every arena against its digests ([restore_states]). No trial has met such an instant.
   w.hash_state(g = &b, t = w.tick, out = w.hash)
   b.state = .running
   w.candidate.left = w.current

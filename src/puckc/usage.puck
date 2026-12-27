@@ -468,8 +468,9 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "                                          Then the same as both forms of WebAssembly, and saves into worlds that `run` plays."
+    "                                          Then the same as both forms of WebAssembly and with each tick played twice, and"
   ),
+  ("states", true, "                                          saves into worlds that `run` plays."),
   (
     "states",
     true,
