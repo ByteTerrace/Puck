@@ -1,8 +1,9 @@
 /// Break 32 panes in 20 seconds. Each win raises the bar by two, up to 44. A loss costs the streak. Steer with the left
 /// stick. Hold a shoulder or west to wind back at double speed, even just after a miss. You have three seconds to spend
-/// each round. Every pane that broke in the time that you take back wears a frame, and breaks again at the same tick,
-/// even if nothing hits it. So let go, catch what you missed, and play beside yourself. North cycles the instruments.
-/// Serving any count other than 24 or staging a special scene gives the full minute and all 128 panes.
+/// each round. Keep any of it until time runs out and it buys extra play instead. Every pane that broke in the time
+/// that you take back wears a frame, and breaks again at the same tick, even if nothing hits it. So let go, catch what
+/// you missed, and play beside yourself. North cycles the instruments. Serving any count other than 24 or staging a
+/// special scene gives the full minute and all 128 panes.
 ///
 /// What it is hard on: contacts, and whether a tick can be undone. Up to 2,048 balls push each other, the bricks and
 /// the paddle. Each round is played to its end and then back to its first tick, which has to give the first state again
@@ -101,7 +102,7 @@ export state {
   /// one thing that time that goes back leaves behind, so [digest] is without it.
   echo: [u32 in 0..=longest; bricks] = 0
   left: u32 in 0..=bricks = bricks
-  // Terms of this round, fixed at launch. A requested scene is for the next round.
+  // A requested scene is for the next round. At the bell unused rewind becomes extra time.
   goal: u32 in 1..=bricks = bricks
   limit: u32 in 1..=longest = longest
   credit: u32 in 0..=reserve = reserve
@@ -587,6 +588,14 @@ tick {
   let most_move = if idle < patience then paddle_speed else easy_speed
   state.steer(to = to, most_move = most_move)
   state.ahead()
+  if clock == 1200
+      and limit == 1200
+      and credit > 0
+      and left > bricks - goal
+      and any(for i in 0..balls { not is_lost(at = at[i]) }) {
+    limit = 1200 + credit
+    credit = 0
+  }
   if is_over(own = &state) { waiting = grace }
 }
 
@@ -746,6 +755,34 @@ example {
     wrap(with_echo += bricks - twice.left)
   }
   with_echo >= plain + 8
+}
+
+// Spent time buys a second approach. Banked time can win a pane that
+// neither approach would have reached by the bell.
+example {
+  for saved in 0u32..2 {
+    let own = stack(State)
+    own.asked = 1
+    own.launch(seed = (1, 2))
+    own.clock = 1199
+    own.limit = 1200
+    own.credit = saved * 16
+    own.goal = 1
+    own.at[0] = (0.95, -0.7)
+    own.way[0] = (0, -speed)
+    own.first_energy = speed * speed * Bounces.scale / 2
+    for _ in 0..grace + 17 {
+      tick(own = &own)
+      if own.is_home { break }
+    }
+    own.wrong == Wrong()
+    own.credit == 0
+    if saved == 0 {
+      own.losses == 1 and own.wins == 0
+    } else {
+      own.wins == 1 and own.losses == 0
+    }
+  }
 }
 
 // The first ball keeps a pane under compression at the promised tick.

@@ -125,7 +125,9 @@ pass score: graphics(screen) {
         else if group == 2 and x == 8 then DotLetters.dots(code = '.')
         else if group == 2 and x < 8 then DotLetters.digit(value = value, place = 8 - x, least = 2)
         else DotLetters.digit(value = value, place = 9 - x, least = 1)
-    let ink: float32x3 = if group == 2 or (group == 1 and seconds <= 5) then amber
+    let overtime = latest(court.limit) > 1200 and latest(court.limit) <= 1200 + Court.reserve
+    let ink: float32x3 = if group == 1 and overtime then mint
+        else if group == 2 or (group == 1 and seconds <= 5) then amber
         else if group == 3 then mint
         else (0.71, 0.85, 1)
     let p = (-14.96 + float32(group) * 8.5 + float32(x) * 0.48, -8.5) + c * (0.2, 0.24)
