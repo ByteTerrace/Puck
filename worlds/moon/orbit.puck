@@ -94,6 +94,35 @@ property(tape: [u8], parts: u32 in 1..=16) {
 
 export fn dock(age: u32) -> fixed64 { return 3600 - fixed64(age) * 550 / 60 }
 
+export enum Approach { safe left right fast sliding high }
+
+/// Equality belongs to the pad, even when its centre is a fraction of a raw step.
+export fn approach(ship: Ship, age: u32 in 0..=duration) -> Approach {
+  let x = exact(of = ship.x, hz = 60)
+  let y = exact(of = ship.y, hz = 60)
+  if y.place > 0 { return .high }
+  let miss = x.place - (3600 * 60 - i128(age) * 550) * 120 * 65536
+  if miss < -6500i128 * 7200 * 65536 { return .left }
+  if miss > 6500i128 * 7200 * 65536 { return .right }
+  if abs(y.speed) > 2200i128 * 60 * 65536 { return .fast }
+  if abs(x.speed + 550i128 * 60 * 65536) > 2000i128 * 60 * 65536 { return .sliding }
+  return .safe
+}
+
+example {
+  let edge = stack(Ship(x = Axis(p = 10100, v = 1450), y = Axis(v = -2200)))
+  approach(ship = edge, age = 0) == .safe
+  edge.x.travel.remainder = 1
+  approach(ship = edge, age = 0) == .right
+  edge.x.travel.remainder = 0
+  edge.x.pull.remainder = 1
+  approach(ship = edge, age = 0) == .sliding
+  edge.y.pull.remainder = -1
+  approach(ship = edge, age = 0) == .fast
+  edge.y.travel.remainder = 1
+  approach(ship = edge, age = 0) == .high
+}
+
 export struct Prediction {
   branch: u32 = 0
   after: u32 = 0
@@ -151,7 +180,8 @@ export fn search(
       let jets: u8 = if i == 0 or j < fire or j >= until_tick then 0 else side | 4
       if not move(ship = &ship, command = jets) { return none }
       work += 1 else { return none }
-      if ship.y.p > 0 and j + 1 < horizon { continue }
+      let airborne = ship.y.p > 0 or (ship.y.p == 0 and ship.y.travel.remainder > 0)
+      if airborne and j + 1 < horizon { continue }
       let at = j + 1
       let burnt = if i == 0 then 0 else min(max(min(at, until_tick) - fire, 0), start.fuel)
       let thrust: i32 = match side { 1 { -3653 } 2 { 3653 } else { 0 } }
@@ -184,7 +214,7 @@ export fn search(
       let cost = abs(ship.x.p - dock(age = age + at))
           + abs(ship.y.v)
           + abs(ship.x.v + 550)
-          + (if ship.y.p > 0 then 100000 + ship.y.p else 0)
+          + (if airborne then 100000 + ship.y.p else 0)
       if i == 0 or cost < best.cost {
         best = Prediction(branch = i, after = at, point = (ship.x.p, ship.y.p), cost = cost)
       }

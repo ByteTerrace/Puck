@@ -25,6 +25,7 @@ export struct Totals {
   missed: u32 = 0
   pickups: u32 = 0
   reversed: u32 = 0
+  best_return: u32 = 0       /// most fuel returned by a manual rescue
 }
 
 export state {
@@ -179,14 +180,18 @@ fn advance(own: &State, command: u8) {
 fn finish(own: &State) {
   let s = own.run.ship
   let miss = s.x.p - Orbit.dock(age = own.run.age)
-  if s.y.p > 0 {
+  let approach = Orbit.approach(ship = s, age = own.run.age)
+  if approach == .high {
     if own.run.age < Orbit.duration { return }
     own.run.result = .timeout
     sat(own.totals.missed += 1)
-  } else if abs(miss) <= 6500 and abs(s.x.v + 550) <= 2000 and abs(s.y.v) <= 2200 {
+  } else if approach == .safe {
     own.run.result = .landed(s.fuel)
     sat(own.totals.landed += 1)
-    if own.run.boarded != none { sat(own.totals.rescued += 1) }
+    if own.run.boarded != none {
+      sat(own.totals.rescued += 1)
+      if own.course == .manual { own.totals.best_return = max(own.totals.best_return, s.fuel) }
+    }
   } else {
     own.run.result = .missed(miss)
     sat(own.totals.missed += 1)
@@ -351,6 +356,19 @@ example {
   own.tape[0] = 2
   tick(own = &own)
   own.wrong.what == .tape and own.wrong.count == 1
+}
+
+example {
+  let own = stack(State)
+  own.launch(_who = 0, course = .manual)
+  own.run.age = Orbit.duration
+  own.run.boarded = 1
+  own.run.ship = Orbit.Ship(x = Orbit.Axis(p = Orbit.dock(age = Orbit.duration)), y = Orbit.Axis(v = -2200))
+  own.finish()
+  own.totals.rescued == 1 and own.totals.best_return == Orbit.tank
+  own.run.ship.y.travel.remainder = 1
+  own.finish()
+  own.totals.missed == 1
 }
 
 world moon {
