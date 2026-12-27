@@ -1,7 +1,11 @@
-/// A walk with a lantern at night, over a square of posts in dark water. Each post has a lamp and a light that goes
-/// around it. Walk up to one and strike when the light is at the top, and the lamp burns. The walker is followed by a
-/// line of others, who do the same later. Once all lamps burn, a new night begins. If nobody plays, the walker finds
-/// the way alone.
+/// Four seconds of morning. The table holds this floor sixty ticks ago. Step onto it and walk beside yourself. The gold
+/// mouth of a lamp opens once a turn. In the past a strike only makes ripples. Step off the edge to return small, slip
+/// under the table and strike the thirteenth light. Hold H or View to come back full size.
+///
+/// Each table is a quarter across. At 1280 wide the nested floors span 320, 80 and 20 pixels. The fourth (5 pixels)
+/// appears at 8 pixels during the zoom. Never go further than the four seconds still in the log. In proof, jade means
+/// agreement and carmine a broken floor. The four marks read from youngest to oldest. A crack needs no view. Try
+/// `stroll.nudge(nth = 2)` on the usual line of twelve, twenty ticks apart.
 ///
 /// The left stick, the cross, WASD, the arrows or a finger on the screen walk, and the right stick looks ahead. The
 /// lowest button, Space or a tap of H strikes. The left trigger or shift goes slowly, a second press of the right
@@ -13,6 +17,8 @@
 /// bit. Nobody in the line copies the walker. Each works out the way again from what the players did then. What always
 /// has to hold, or [State.fault] says what broke first:
 ///
+/// - Each model agrees with a seal of the walker and the lamps at the end of its tick.
+/// - Only a small walker back in the present can light the lamp under the table.
 /// - Each follower stands, moves and looks as the walker did so many ticks ago.
 /// - A command is on, begins and ends in an order that makes sense.
 /// - A light is where the count of the ticks says, although it goes on by itself. Both ways each strike has the same
@@ -26,7 +32,7 @@
 /// Where it gives in, on the Zen 2 of a Steam Deck with nothing else running: a tick that is walked again costs 50 ns,
 /// which are four lanes of springs. A tick of the world takes 0.8 us at rest and 9 us with 128 who follow. With 1,024
 /// runs of up to 60 ticks it goes over 2 ms, and with some 11,000 it would go over the 16.7 ms that there are. The
-/// processor gives in first: a frame costs the card 0.4 ms whatever the dial says.
+/// figures above are for the original walk.
 ///
 /// `hours.replay.txt` plays 80 minutes, over the place where the clock of the input wraps. By its name nothing plays it
 /// unasked, since that takes a while for each form of the code:
@@ -37,6 +43,7 @@ import Bindings
 import Controls
 import Histories
 import Springs
+import Paints
 input told: Bindings.Given
 
 /// How far the input goes back, and how many can follow. The node hashes the whole state after each tick, so all that
@@ -45,8 +52,12 @@ export const past_most: u32 = 256
 export const line_most: u32 = 128
 /// How often a tick can walk again.
 export const again_most: u32 = 65536
-const rows: u32 = 17
-export const lamps: u32 = rows * rows
+const below: u32 = 12
+export const lamps: u32 = 13
+const sites: [fixed64x2] = [
+  (-3.6, -3.2), (-1.25, -3.2), (1.25, -3.2), (3.6, -3.2), (3.6, -1.1), (3.6, 1.1), (3.6, 3.2), (1.8, 3.2), (0, 3.2),
+  (-3.6, 3.2), (-3.6, 1.1), (-3.6, -1.1), (0, 0)
+]
 // A light goes around in 100 ticks, and is at the top for 24 of them. Here a tick has 256 steps.
 const round: u32 = 100 * 256
 const open_for: u32 = 24 * 256
@@ -103,6 +114,9 @@ export struct Wish {
   runs: bool = false
   goes_home: bool = false
   strike: Strike = .none
+  door: u8 = 0   /// 1 enters the model, 2 steps off its edge, 3 goes home.
+  changed: u16 = 0  /// Lamps toggled during this step, including the change of night.
+  seal: u32 = 0
   placed: u16 in 0..=lamps = 0  /// A put replaces this step. One plus the lamp number, or zero for a walk.
 }
 
@@ -119,6 +133,8 @@ export struct Step { wish: Wish = Wish() walker: Walker }
 /// What broke. Only the first one is kept.
 export enum Rule: u8 {
   none = 0
+  model = 8       /// [Fault.at] seconds ago, the walker or a lamp disagreed with the seal.
+  keyhole = 9     /// The lamp under the table changed without a small visitor in the present.
   straggler = 1    /// The follower [Fault.at] is not as the walker was.
   again = 2       /// Walking [Fault.at] ticks again ended elsewhere.
   lanes = 3       /// Two springs of one lane are not one of two.
@@ -135,6 +151,7 @@ export flags Views: u32 {
   places = 1      /// From each follower to where the walker was then: a red line if that is not one place.
   sticks = 2      /// Where the player pushes, in the circle at the lower left, and what is on below it.
   past = 4        /// The last 256 ticks: how fast the walker was, and each strike.
+  proof = 16
   lights = 8      /// The lamp that is nearest, and how long until its light is at the top.
 }
 
@@ -147,7 +164,15 @@ export state {
   was_on: u32 = 0
   near: u32 in 0..lamps = 0                  /// The lamp that is nearest.
   turns: [u32; lamps]                        /// Where each light is, in 1/256 of a tick on its way around.
-  burning: [u64; 5]                          /// A bit for each lamp.
+  depth: u32 in 0..=4 = 0
+  growing: u32 in 0..=42 = 0
+  small: bool = false
+  ripple: u32 in 0..=42 = 0
+  pool: fixed64x2 = (0, 0)
+  // Rebuilt every tick from the hit log for the passes. Never used to advance a lamp.
+  glints: [u32; 5]
+  cracks: u32 = 0
+  burning: [u64; 1]                          /// A bit for each lamp.
   lit: u32 = 0
   nights: u32 = 0
   strikes: u32 = 0
@@ -156,8 +181,8 @@ export state {
   idle: u32 = 0                              /// The lamp burned already, or none was near.
   row: u32 = 0                               /// How many hits there were since the last miss.
   way_walked: fixed64 = 0
-  count: u32 in 0..=line_most = 8
-  gap: u32 in 1..=64 = 24                    /// How many ticks one walks behind the one before.
+  count: u32 in 0..=line_most = 12
+  gap: u32 in 1..=64 = 20                    /// How many ticks one walks behind the one before.
   again_ticks: u32 in 1..past_most = 60
   again_runs: u32 in 0..=again_most = 0
   walked_again: u64 = 0                      /// How many ticks were walked again.
@@ -171,6 +196,7 @@ export state {
 
 begin {
   state.set_table()
+  state.place(8)
   for n in 0..lamps { turns[n] = begins_at(n) }
 }
 
@@ -181,6 +207,7 @@ tick {
     let delay = state.delay_of(n)
     let due = state.before(delay)
     if train[n] != due {
+      if delay % 60 == 0 { cracks = cracks | (1u32 << (delay / 60)) }
       state.blame(rule = .straggler, at = n, is = floor(train[n].pos.x * 65536), due = floor(due.pos.x * 65536))
     }
   }
@@ -197,7 +224,6 @@ tick {
     let on = wrap(turns[n] + 256)
     turns[n] = if on >= round then wrap(on - round) else on
   }
-  near = nearest(of = me.pos)
   var wish = Wish(
     way = clamp(told.way, -1, 1),
     look = clamp(told.way_too, -1, 1),
@@ -206,12 +232,37 @@ tick {
     goes_home = Bindings.is_on(given = told, command = home),
   )
   if quiet > 300 { wish = state.finds_way() }
+  if growing > 0 { growing -= 1 }
+  if ripple > 0 { ripple -= 1 }
   let was = me.pos
   let alone = state.springs_alone(wish)
   me = walked(from = me, wish = wish)
   if alone != me.pace { state.blame(rule = .lanes, at = 0, is = 0, due = 0) }
-  let went = abs(me.pos - was)
+  let reach = max(abs(me.pos.x), abs(me.pos.y))
+  if wish.goes_home and (depth != 0 or small) {
+    wish.door = 3
+    depth = 0
+    growing = 0
+    small = false
+  } else if depth > 0 and reach >= 4 and growing == 0 {
+    wish.door = 2
+    depth = 0
+    small = true
+  } else if not small
+      and depth < 4
+      and reach <= 1
+      and growing == 0
+      and not wish.goes_home
+      and past.count >= (depth + 1) * 60
+      and (wish.way != 0 or quiet > 300) {
+    wish.door = 1
+    depth += 1
+    growing = 42
+  }
+  if wish.door != 0 { me = through(me, wish.door) }
+  let went = if wish.door == 0 then abs(me.pos - was) else fixed64x2(0)
   way_walked = way_walked + went.x + went.y
+  let was_lit = wrap(u32(burning[0]))
   let before = strikes
   let before_hits = hits
   let before_misses = misses
@@ -225,12 +276,24 @@ tick {
     if is_there and not burns_now { state.strike_at(255) }
   }
   if before != strikes {
+    ripple = 42
+    pool = me.pos
     wish.strike = if before_hits != hits then .hit else if before_misses != misses then .miss else .idle
   }
+  state.guard(was_lit)
+  // Record the action, independently of the bits it actually changed. Turning every lamp over
+  // after the last hit starts the next morning, and the same mask undoes that step.
+  if wish.strike == .hit {
+    wish.changed = 1u16 << near
+    if lit == lamps { wish.changed = wish.changed ^ 8191 }
+  }
+  state.audit()
+  let now = wrap(u32(burning[0]))
+  wish.seal = seal(me, now)
   past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
   state.walk_line()
   state.walk_again()
-  state.audit()
+  state.models()
 }
 
 // The camera swings after the walker, and looks ahead where the player wants to.
@@ -239,23 +302,30 @@ fn walked(from: Walker, wish: Wish) -> Walker {
     let at = place_of(wish.placed - 1)
     return Walker(pos = at, eye = Springs.Spring(position = at, target = at))
   }
-  let home_way = clamp(from.pos * -2, -1, 1)
+  let home_way = clamp(((0, 3.2) - from.pos) * 2, -1, 1)
   let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
   let goal = (if wish.goes_home then home_way else wish.way) * speed
   let pace = from.pace.follow(target = goal, frequency_hz = 3, bounce = 0, response = 0, ticks_per_second = 60)
   let pos = clamp(from.pos + pace.position, (-4, -4), (4, 4))
   let ahead = clamp(pos, (-4, -4), (4, 4)) + wish.look * 0.8
-  return Walker(
+  let step = Walker(
     pace = pace,
     pos = pos,
     eye = from.eye.follow(target = ahead, frequency_hz = 0.8, bounce = 0.3, response = 0, ticks_per_second = 60),
   )
+  return through(step, wish.door)
+}
+
+positional fn through(step: Walker, door: u8) -> Walker {
+  if door == 0 { return step }
+  let pos: fixed64x2 = if door == 1 then clamp(step.pos * 4, -3.9, 3.9) else if door == 2 then (0, 2) else (0, 3.2)
+  return Walker(pos = pos, eye = Springs.Spring(position = pos, target = pos))
 }
 
 // The pace once more, each lane by a spring of its own.
 positional fn springs_alone(own: &State, wish: Wish) -> Springs.Spring(2) {
   let was = own.me.pace
-  let home_way = clamp(own.me.pos * -2, -1, 1)
+  let home_way = clamp(((0, 3.2) - own.me.pos) * 2, -1, 1)
   let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
   let goal = (if wish.goes_home then home_way else wish.way) * speed
   let x: Springs.Spring(1) = Springs.Spring(
@@ -282,24 +352,32 @@ positional fn springs_alone(own: &State, wish: Wish) -> Springs.Spring(2) {
 
 // ---- Lamps
 
-positional fn place_of(lamp: u32) -> fixed64x2 {
-  return (fixed64(lamp % rows) * 0.5 - 4, fixed64(min(lamp / rows, rows - 1)) * 0.5 - 4)
-}
+positional fn place_of(lamp: u32) -> fixed64x2 { return sites[min(lamp, below)] }
 
 fn nearest(of: fixed64x2) -> u32 in 0..lamps {
-  let x = u32(clamp(floor((of.x + 4) * 2 + 0.5), 0, 16))
-  let y = u32(clamp(floor((of.y + 4) * 2 + 0.5), 0, 16))
-  return min(y * rows + x, lamps - 1)
+  var best: fixed64 = 100
+  var index: u32 in 0..lamps = 0
+  for i in 0..lamps {
+    let d = abs(of - sites[i])
+    let dist = max(d.x, d.y)
+    if dist < best {
+      best = dist
+      index = i
+    }
+  }
+  return index
 }
 
-// No two neighbors have their light at the top at the same time.
-positional fn begins_at(lamp: u32 in 0..lamps) -> u32 in 0..round { return lamp * 7919 % round }
+// The first lamp closes halfway through a tick so the strike test can straddle its last open step.
+positional fn begins_at(lamp: u32 in 0..lamps) -> u32 in 0..round {
+  return if lamp == 8 then 128 else lamp * 7919 % round
+}
 
 fn is_open(at: u32) -> bool { return at < open_for }
 
 fn is_near(own: &State) -> bool {
   let off = abs(own.me.pos - place_of(own.near))
-  return max(off.x, off.y) < 0.16
+  return own.depth == 0 and (own.near != below or own.small) and max(off.x, off.y) < 0.68
 }
 
 positional fn burns(own: &State, lamp: u32 in 0..lamps) -> bool {
@@ -325,7 +403,7 @@ positional fn strike_at(own: &State, part: u32 in 0..=256) {
   var due: i64 = 0
   for n in 0..lamps {
     let d = abs(own.me.pos - place_of(n))
-    if d.x >= 0.16 or d.y >= 0.16 or own.burns(n) { continue }
+    if own.depth > 0 or (n == below and not own.small) or d.x >= 0.68 or d.y >= 0.68 or own.burns(n) { continue }
     lamp = n
     let phase = own.light_at(n, wrap((own.ticks - 1) * 256 + part))
     due = if phase < open_for then 2 else 1
@@ -364,12 +442,12 @@ positional fn light_at(own: &State, lamp: u32 in 0..lamps, at: u64) -> u32 in 0.
   return u32((at % round + begins_at(lamp)) % round)
 }
 
-// Whoever finds the way alone goes along the rows, there and back, from lamp to lamp.
+// Go round the rim, enter the table, walk back off it and collect the last lamp underneath.
 fn finds_way(own: &State) -> Wish {
+  if own.depth > 0 { return Wish(way = (0, 1)) }
+  if own.small and own.burns(below) { return Wish(goes_home = true) }
   for step in 0..lamps {
-    let y = step / rows
-    let x = if y % 2 == 0 then step % rows else rows - 1 - step % rows
-    let lamp = min(y * rows + x, lamps - 1)
+    let lamp = if step == below then below else (8 + step) % below
     if own.burns(lamp) { continue }
     let gap = place_of(lamp) - own.me.pos
     return Wish(way = clamp(gap * 5, -1, 1))
@@ -440,6 +518,7 @@ property(wishes: [Wish], at: u32 in 0..8) {
   for i in 0u32..24 {
     var wish = if length(wishes) == 0 then Wish() else wishes[i % length(wishes)]
     wish.placed = 0
+    wish.door = wish.door % 4
     own.ticks = wrap(own.ticks + 1)
     own.me = walked(from = own.me, wish = wish)
     own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
@@ -448,10 +527,7 @@ property(wishes: [Wish], at: u32 in 0..8) {
   }
   own.fault == Fault()
   own.train[at & 3].pos.x = own.train[at & 3].pos.x / 2 + 0.25
-  own.ticks = wrap(own.ticks + 1)
-  own.me = walked(from = own.me, wish = Wish())
-  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(walker = own.me))
-  own.walk_line()
+  tick(own = &own, told = Bindings.Given())
   own.fault.rule == .straggler and own.fault.at == at & 3
 }
 
@@ -482,7 +558,7 @@ fn audit(own: &State) {
   let told_of: u32 = wrap(own.hits + own.misses + own.idle)
   if told_of != own.strikes { own.blame(rule = .strikes, at = 0, is = told_of, due = own.strikes) }
   if own.lit == lamps {
-    for i in 0..5 { own.burning[i] = 0 }
+    own.burning[0] = 0
     own.lit = 0
     wrap(own.nights += 1)
   }
@@ -541,13 +617,13 @@ example {
   own.fault.rule == .lit
 }
 
-// Lamp 128 closes exactly halfway through tick 65. The last open step and the first closed one touch.
+// Lamp 8 closes halfway through tick 24. The last open step and the first closed one touch.
 example {
   for part in 127u32..129 {
     let own = stack(State)
-    own.me.pos = place_of(128)
-    own.ticks = 64
-    for n in 0..lamps { own.turns[n] = (begins_at(n) + 64 * 256) % round }
+    own.me.pos = place_of(8)
+    own.ticks = 23
+    for n in 0..lamps { own.turns[n] = (begins_at(n) + 23 * 256) % round }
     tick(own = &own, told = Bindings.Given(began = 16, ended = 16, times = (u64(part) << 32, 0, 0, 0)))
     own.hits == 128 - part and own.misses == part - 127 and own.fault == Fault()
   }
@@ -585,7 +661,7 @@ example {
   r.hear(binds = before, change = Controls.Change(control = 267, value = 1, time = 4))
   r.take(binds = before, from = 0, span = 16000, given = &g)
   let other = stack(State)
-  other.views = .places | .sticks | .past | .lights
+  other.views = .places | .sticks | .past | .lights | .proof
   tick(own = &own, told = g)
   tick(own = &other, told = g)
   own.is_left and own.is_covered and g.way == (1, 0) and g.way_too == (0, -1)
@@ -620,6 +696,7 @@ positional fn form(own: &State, count: u32 in 0..=line_most, gap: u32 in 1..=64)
   own.gap = gap
   for n in 0..count { own.train[n] = own.before(own.delay_of(n)) }
   own.fault = Fault()
+  own.cracks = 0
   return true
 }
 
@@ -652,9 +729,13 @@ export fn put(own: &State, who: asker in 0..askers, lamp: u32 in 0..lamps) -> bo
 
 positional fn place(own: &State, lamp: u32 in 0..lamps) {
   var wish = Wish(placed = u16(lamp + 1))
-  if let latest_step = own.past.last(back = 0) { wish.strike = latest_step.wish.strike }
+  if let latest_step = own.past.last(back = 0) {
+    wish.strike = latest_step.wish.strike
+    wish.changed = latest_step.wish.changed
+  }
   own.me = walked(from = own.me, wish = wish)
   own.near = lamp
+  wish.seal = seal(own.me, wrap(u32(own.burning[0])))
   let _ = own.past.drop_latest()
   own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
 }
@@ -667,84 +748,530 @@ example {
   tick(own = &own, told = Bindings.Given())
   own.place(0)
   tick(own = &own, told = Bindings.Given())
-  own.fault == Fault() and own.train[0].pos == (-4, -4)
+  own.fault == Fault() and own.train[0].pos == sites[0]
 }
 
-// ---- The picture
+// Check the change before clearing a finished night.
+positional fn guard(own: &State, before: u32) {
+  if before & (1 << below) == 0
+      and own.burns(below)
+      and (own.depth != 0 or not own.small or abs(own.me.pos.x) >= 0.68 or abs(own.me.pos.y) >= 0.68) {
+    own.blame(rule = .keyhole, at = below, is = 1, due = 0)
+  }
+}
+
+positional fn seal(w: Walker, mask: u32) -> u32 {
+  var h = mask
+  for p in stack([
+    w.pos, w.pace.position, w.pace.target, w.pace.drift, w.pace.rest, w.eye.position, w.eye.target, w.eye.drift,
+    w.eye.rest
+  ]) {
+    h = wrap((h ^ u32(raw(p.x)) ^ u32(u64(raw(p.x)) >> 32)) * 16777619)
+    h = wrap((h ^ u32(raw(p.y)) ^ u32(u64(raw(p.y)) >> 32)) * 16777619)
+  }
+  return h
+}
+
+// Unstrike lamps backwards, including the last strike of a night. Walk forwards from the preceding step.
+// The line gives a third witness when it has somebody at this age.
+fn models(own: &State) {
+  var mask = wrap(u32(own.burning[0]))
+  own.glints[0] = mask
+  for age in 1..241 {
+    if age >= own.past.count { break }
+    let at = (own.past.next + 256 - age) % 256
+    mask = mask ^ own.past.entries[at].wish.changed
+    if age % 60 != 0 { continue }
+    let depth = min(age / 60, 4)
+    own.glints[depth] = mask
+    let record = &own.past.entries[(at + 255) % 256]
+    let copy = walked(from = own.before(age + 1), wish = record.wish)
+    let hash = seal(copy, own.glints[depth])
+    let n = age / own.gap
+    let wrong = n > 0 and n <= own.count and n * own.gap == age and own.train[min(n - 1, 127)] != record.walker
+    if hash != record.wish.seal or copy != record.walker or wrong {
+      own.cracks = own.cracks | (1u32 << depth)
+      own.blame(rule = .model, at = depth, is = hash, due = record.wish.seal)
+    }
+  }
+}
+
+example {
+  let own = stack(State)
+  own.burning[0] = 1 << below
+  own.guard(0)
+  own.fault.rule == .keyhole
+}
+
+example {
+  let own = stack(State)
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.place(8)
+  tick(own = &own, told = Bindings.Given(began = 16, ended = 16))
+  for i in 0..60 { tick(own = &own, told = Bindings.Given()) }
+  own.glints[1] == 256 and own.fault == Fault()
+  own.past.entries[2].wish.changed = 1
+  own.models()
+  own.fault.rule == .model and own.fault.at == 1
+}
+
+example {
+  let own = stack(State)
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.place(8)
+  for i in 0..62 { tick(own = &own, told = Bindings.Given()) }
+  own.train[2].pos.x = least_step
+  tick(own = &own, told = Bindings.Given())
+  own.cracks == 2 and own.fault.rule == .straggler
+}
+
+// Walk in with a full log, through four copies and off the edge. The visitor can disturb the bird but no lamp.
+// Check the cutaway before and after a strike, and the proof while the ring wraps twice.
+example {
+  let own = stack(State)
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.place(8)
+  own.views = .proof | .lights | .past | .sticks | .places
+  for i in 1..1041 {
+    let up = (i >= 250 and i < 710) or (i >= 945 and i < 1009)
+    let right = i >= 741 and i < 900
+    let way: fixed64x2 = if up then (0, -1) else if right then (1, 0) else (0, 0)
+    let hit: u32 = if i == 207 or i == 720 or i == 1040 then 16 else 0
+    tick(own = &own, told = Bindings.Given(began = hit, ended = hit, way = way))
+    if own.fault.rule != .none { return false }
+    if i == 266 and own.glints[1] != 0 { return false }
+    if i == 267 and own.glints[1] != 256 { return false }
+    if i == 350 and (own.growing != 21 or own.depth != 1) { return false }
+    if i == 720 and (own.depth != 4 or own.ripple == 0 or own.lit != 1) { return false }
+    if i == 935 and (not own.small or own.depth != 0) { return false }
+  }
+  own.burns(below) and own.lit == 2 and own.glints[1] == 256 and own.cracks == 0
+}
+
+// The last hit turns the eleven other visible lights and the hidden one off. The table must retain
+// the previous morning until the last hit arrives.
+example {
+  let own = stack(State)
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.burning[0] = 8191 - 256
+  own.hits = 12
+  own.lit = 12
+  own.strikes = 12
+  own.place(8)
+  tick(own = &own, told = Bindings.Given(began = 16, ended = 16))
+  own.lit == 0 and own.nights == 1
+  for i in 0..59 { tick(own = &own, told = Bindings.Given()) }
+  own.glints[1] == 8191 - 256
+  tick(own = &own, told = Bindings.Given())
+  own.glints[1] == 0 and own.fault == Fault()
+}
+
+// No matching member of the line is needed to catch a single bad position in a model.
+example {
+  let own = stack(State)
+  own.count = 0
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.place(0)
+  for i in 0..60 { tick(own = &own, told = Bindings.Given()) }
+  own.past.entries[0].walker.pos.x = -3.5
+  own.models()
+  own.fault.rule == .model and own.cracks == 2
+}
+
+// ---- Paint
 
 fn length_of(of: float32x2) -> float32 { return sqrt(of.x * of.x + of.y * of.y) }
 const ends: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 
-pass water: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
-  vertex(i: vertex_index) -> (position, at: float32x2) {
-    let end: float32x2 = ends[i]
-    return ((end, 0, 1), end * (screen_size.x / screen_size.y, 1) + shown(me.eye.position))
+const outline: float32x3 = Paints.ink
+const teal: float32x3 = Paints.teal
+const cream: float32x3 = Paints.cream
+const bronze: float32x3 = Paints.brass
+const violet: float32x3 = Paints.violet
+const gold: float32x3 = (1, 0.68, 0.155)
+const gleam: float32x3 = (1, 0.962, 0.754)
+const jade: float32x3 = (0.11, 0.77, 0.53)
+const carmine: float32x3 = (0.91, 0.014, 0.092)
+const crop: float32x4 = (2, 2, 0, 1)
+const room: float32x2 = (5.8, 5.5)
+
+// Scale the whole drawing, including its shadows. The old floor surrounds the next until it fills the screen.
+positional fn lens(level: u32, here: u32, left: u32, width: float32, count: u32, cutaway: bool) -> float32 {
+  if level > 0 and (level * 60 >= count or cutaway) { return 0 }
+  let root = if left > 0 and here > 0 then here - 1 else here
+  if level < root { return 0 }
+  let t = 1 - float32(left) / 42
+  let zoom = if left == 0 then 1 else 1 + 3 * t * t * (3 - 2 * t)
+  let scale = zoom / float32(1u32 << (min(level - root, 4) * 2))
+  return if scale * width < 8 then 0 else scale
+}
+
+positional fn wash(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * t }
+
+positional fn cell(p: float32x2) -> float32x2 { return p - fract(p) }
+positional fn dab(p: float32x2) -> float32 {
+  let a = fract(p * (0.173, 0.317))
+  return fract((a.x + 3.31) * (a.y + 2.94) * (a.x + a.y))
+}
+
+// Broad strokes over a dry broken edge. The grain stays on the pottery when the lens moves.
+positional fn tooth(p: float32x2) -> float32 {
+  let d = p * (8, 29)
+  return dab(cell(d)) * 0.48 + dab(cell(d * (4, 3))) * 0.32 + dab(cell(d * (0.37, 0.19))) * 0.2 - 0.5
+}
+
+positional fn bay(x: float32) -> float32 { return abs(fract(x / 2.25) - 0.5) * 2.25 }
+
+// First ferry. A thin line of sea between the panes, seen again, broken, in the glazed clay.
+positional fn coast(p: float32x2, grain: float32) -> float32x3 {
+  let x = p.x
+  let y = p.y + 5.5
+  let sun = length_of(of = (p - (-2.87, -5.016)) * (1, 0.61))
+  var c = wash((0.34, 0.675, 0.755), (1, 0.804, 0.556), clamp(1 - abs(x + 2.8) * 0.19 + y * 0.27, 0, 1))
+  if sun < 0.24 { c = (1, 1, 0.85) }
+  let hill = abs(fract(x * 0.63) - 0.5) * 0.44 + abs(fract(x * 1.35) - 0.5) * 0.21 + grain * 0.073
+  if y > 0.83 - hill - max(0, x * 0.055) { c = (0.43, 0.415, 0.539) }
+  if y > 0.91 - hill * 0.7 - abs(x) * 0.045 { c = (0.114, 0.284, 0.337) }
+  if y > 0.719 {
+    c = wash((0.094, 0.44, 0.55), (0.59, 0.8, 0.79), 0.5 + grain)
+    if abs(x + 2.87) < 0.3 + grain * 0.9 { c = gleam }
   }
-  fragment(at: float32x2) -> color0 {
-    // WGSL has no remainder of 64 bits. The water jumps once in two years.
-    let time = float32(wrap(u32(latest(ticks))) % 6000) / 60
-    let wave = sin_turns(at.x * 1.3 + time * 0.07 + sin_turns(at.y * 0.9 - time * 0.05) * 0.4)
-    let ripple = sin_turns(at.y * 4 + wave * 0.6 + time * 0.2) * 0.5 + 0.5
-    let to = at - shown(me.pos)
-    let glow = (if latest(is_covered) then 0.08 else 0.5) / (1 + 9 * (to.x * to.x + to.y * to.y))
-    let is_wood = abs(at.x) < 4.2 and abs(at.y) < 4.2
-    let plank = if is_wood then 0.05 + 0.02 * sin_turns(at.y * 8) else 0
-    let base: float32x3 = (0.01 + plank, 0.035 + 0.02 * ripple + plank * 0.7, 0.06 + 0.03 * ripple + plank * 0.4)
-    return (base * 0.4 + (1, 0.62, 0.28) * glow * 0.8 * (0.7 + 0.3 * ripple), 1)
+  // Reflected slivers of sunlight and two sails on the horizon.
+  let sail = x - 2.84
+  if y < 0.77 and y > 0.288 and sail >= 0 and sail < (y - 0.288) * 0.38 { c = gleam }
+  if y < 0.77 and y > 0.44 and sail <= -0.022 and sail > -(y - 0.4) * 0.51 { c = cream }
+  if abs(sail) + (y - 0.77) * 1.1 < 0.24 and y > 0.77 and y < 0.847 { c = teal }
+  let post = bay(x)
+  if post < 0.108 { c = if post < 0.065 then teal else outline }
+  if abs(post - 0.096) < 0.012 { c = bronze }
+  if abs(y - 0.59) < 0.023 { c = outline }
+  if abs(y - 0.57) < 0.009 { c = cream }
+  if y > 0.926 { c = if y < 0.99 then cream else if y < 1.11 then teal else outline }
+  return c
+}
+
+positional fn clay(p: float32x2, grain: float32) -> float32x3 {
+  let q = p + (grain * 0.021, grain * 0.016)
+  if q.y < -4.32 { return coast((p.x + grain * 0.009, p.y + grain * 0.012), grain) }
+  let tile = q * (1.12, 1.07)
+  let edge = abs(fract(tile) - (0.5, 0.5))
+  let seam = max(edge.x, edge.y)
+  let tint = dab(cell(tile))
+  let red = wash((0.355, 0.068, 0.041), (0.617, 0.17, 0.075), tint)
+  let h = q.y + 4.32
+  let bar = bay(q.x - h * 0.46)
+  let beam = smoothstep(0.082, 0.142, bar) * (1 - smoothstep(7.6, 7.73, h - q.x * 0.32))
+  let light = 1 - smoothstep(4.4, 5.1, abs(q.x))
+  var c = wash(violet, red, 0.45 + 0.18 * light)
+  c += (0.362, 0.153, 0.065) * (0.26 + tint * 0.68) * beam * light
+  let pane = bay(q.x + grain * 0.18 + (tint - 0.5) * 0.072)
+  let shine = smoothstep(0.09, 0.17, pane) * (1 - smoothstep(0, 8, h))
+  let sky = wash((0.42, 0.545, 0.72), gleam, 1 - smoothstep(0.22, 1.4, abs(q.x + 2.87)))
+  if abs(q.y + 2.63 + grain * 0.22) > 0.075 { c = wash(c, sky, shine * (0.29 + 0.23 * grain)) }
+  if seam > 0.489 { c *= 0.66 }
+  if seam > 0.474 and seam < 0.482 { c += (0.091, 0.056, 0.029) }
+  let rim = max(abs(q.x), q.y)
+  if rim > 4.28 {
+    c = if rim < 4.31 then outline else if rim < 4.4 then cream else if rim < 4.43 then bronze else c * 0.68
+    if rim > 5.05 { c = if rim < 5.1 then outline else if rim < 5.16 then bronze else teal * (0.62 + 0.28 * tint) }
+    if abs(rim - 4.77) + min(edge.x, edge.y) < 0.14 { c = bronze }
+    if rim > 5.35 and rim < 5.4 { c = (0.042, 0.24, 0.26) }
+    if rim > 5.61 { c *= 0.48 }
+  }
+  return c
+}
+
+// A lacquered apron, two feet and a step with brass nosing. A child can see underneath.
+positional fn bench(p: float32x2, c: float32x3, cutaway: bool, waiting: bool, proof: bool, bad: bool) -> float32x3 {
+  let x = abs(p.x)
+  let y = p.y
+  var body = c
+  let cast = abs(p.x - clamp(y + 1.1, 0, 2.95) * 0.29)
+  if cast < 1.57 and y > -1.2 and y < 2.16 { body = wash(c, violet, 0.64) }
+  if abs(x - 1.255) < 0.145 and y > 1.57 and y < 1.97 {
+    body = if y > 1.84 then bronze else if x > 1.25 then outline else teal
+  }
+  if cutaway {
+    if abs(y) < 1.47 and x < 1.59 { body = wash(body, violet, 0.63) }
+    if (abs(x - 1.48) < 0.066 and abs(y) < 1.52) or (x < 1.48 and abs(y + 1.42) < 0.066) { body = teal }
+    if abs(x - 1.25) < 0.154 and abs(abs(y) - 1.21) < 0.274 { body = if abs(y) > 1.31 then bronze else teal }
+    if abs(x - 0.16) < 0.016 and y > -0.11 and y < 2.1 { body = bronze }
+    if x < 0.116 and y > 0 and y < 2.1 and abs(fract((y - x) * 2.4) - 0.5) < 0.1 { body = gold }
+    return body
+  }
+  let r = max(x - 1.45, abs(y) - 1.375)
+  if x < 1.6 and y > 1.39 and y < 1.76 {
+    body = if y < 1.64 then teal else outline
+    if abs(y - 1.61) < 0.017 or abs(x - 1.39) < 0.018 { body = bronze }
+    if x < 0.44 { body = if fract(y * 8) < 0.31 then bronze else cream }
+  }
+  if r < 0.175 {
+    body = if r > 0.15 then outline else if r > 0.09 then bronze else if r > 0.01 then cream else teal
+    if proof and r > 0 { body = if bad then carmine else jade }
+    if r < 0 and waiting {
+      body = wash(teal, outline, 0.37)
+      let dial = length_of(of = (x, y * 0.61))
+      if abs(dial - 0.61) < 0.023 or abs(dial - 0.51) < 0.011 { body = bronze }
+      if (x < 0.027 and y < 0 and y > -0.68) or (abs(y - p.x) < 0.045 and y > 0 and y < 0.32) { body = cream }
+      if dial < 0.09 { body = gold }
+    }
+  }
+  return body
+}
+
+pass floors: graphics(screen, clear = (0.026, 0.017, 0.045, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, level: u32) {
+    let k = u32(n)
+    let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
+    if z == 0 { return (crop, (0, 0), k) }
+    let size: float32 = if k == 0 or (k == latest(depth) and latest(growing) == 0) then 1.12 else 1
+    let p = ends[i] * room * size
+    return (((p * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, k)
+  }
+  fragment(p: float32x2, level: u32) -> color0 {
+    let g = tooth(p)
+    let cut = latest(small)
+    let bad = (latest(cracks) >> (min(level, 4) + 1)) & 1 != 0
+    let proof = u32(latest(views)) & 16 != 0
+    let floor_ink = clay(p, g)
+    let waiting = latest(past.count) <= (level + 1) * 60
+    let c = bench(p + (g * 0.009, g * 0.012), floor_ink, cut, waiting, proof, bad)
+    return (c * (1 + g * 0.195), 1)
+  }
+  draw 6, instances = 5
+}
+
+// A lamp is a shuttered brass sun. Its hand sweeps through the gold cap, the whole face then opens.
+// Offsetting the stand leaves a space beside it for the walker.
+pass lamps_on_clay: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, turn: float32, flags: u32) {
+    let k = u32(n / 13)
+    let j = u32(n % 13)
+    let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
+    if z == 0 or (j == 12 and not latest(small) and (latest(glints[k]) & 4096) == 0) { return (crop, (0, 0), 0, 0) }
+    let site: float32x2 = sites[j]
+    let p = ends[i] * (0.54, 0.94) + (0.17, 0.054)
+    let pos = (if j == 12 and not latest(small) then (0, 2.15) else site + (0.40, 0)) + p
+    let turn = wrap(u32(latest(turns[j]) + 102400 - k * 15360)) % 25600
+    let lit = (latest(glints[k]) >> j) & 1
+    let close = abs(site - shown(me.pos))
+    let by = k == latest(depth) and close.x < 0.68 and close.y < 0.68
+    let step = (latest(past.next) + 255 - k * 60) % 256
+    let hit = u32(latest(past.entries[step].wish.changed)) == 1u32 << j
+    let flags = lit + (if by then 2u32 else 0) + (if hit then 4u32 else 0)
+    return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, float32(turn) / 25600, flags)
+  }
+  fragment(p: float32x2, turn: float32, flags: u32) -> color0 {
+    let lit = flags & 1 != 0
+    let nearby = flags & 2 != 0
+    let open = turn < 0.24
+    let g = tooth(p)
+    let q = p + (g * 0.016, g * 0.026)
+    let x = abs(q.x)
+    let y = q.y
+    let face = (q.x, (y + 0.42) * 0.61)
+    let r = length_of(of = face)
+    let foot = length_of(of = (q.x, y * 1.56))
+    let ray = abs(q.x - y * 0.48)
+    var c = violet
+    if flags & 4 != 0 and abs(r - 0.328) < 0.031 { return (gleam, 1) }
+    if ray < 0.09 and y > 0 and y < 0.81 {
+      c = violet
+    } else if length_of(of = (q.x - 0.39, (y - 0.8) * 0.9)) < 0.156 {
+      c = violet
+    } else if foot < 0.216 {
+      c = outline
+    } else if x < 0.06 and y < 0 and y > -0.38 {
+      c = outline
+    } else if r > 0.19 {
+      if nearby and abs(r - 0.235) < 0.014 {
+        c = gleam
+      } else if lit and abs(r - 0.27) < 0.045 and abs(face.x * face.y) < 0.011 {
+        c = gold
+      } else {
+        discard
+      }
+    }
+    if foot < 0.186 { c = if y < 0 then bronze else teal }
+    if foot < 0.155 and y < 0.04 { c = cream }
+    if x < 0.036 and y < 0 and y > -0.4 { c = if q.x < 0 then gold else bronze }
+    if r < 0.19 {
+      c = if r > 0.17 then outline else if r > 0.132 then bronze else teal
+      if lit {
+        c = if r < 0.115 then gleam else gold
+      } else {
+        if open and r < 0.118 { c = gold }
+        if r > 0.127 and face.y < -x * 1.06 { c = gleam }
+        let hand = (sin_turns(turn - 0.12), -cos_turns(turn - 0.12))
+        if length_of(of = face - hand * 0.124) < 0.045 { c = if open then outline else cream }
+        if r < 0.031 { c = if open then gleam else bronze }
+      }
+    }
+    if flags & 4 != 0 and r < 0.26 { c = gleam }
+    let a: float32 = if y > 0.14 and foot > 0.216 then 0.66 else 1
+    return (c * (1 + g * 0.16) * a, a)
+  }
+  draw 6, instances = 65
+}
+
+// At the bottom, the keeper of the alarm is sound asleep on it. A knock wakes him.
+pass keeper: graphics(screen) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let z = lens(4, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
+    let p = ends[i] * (1.5, 1.32)
+    return (((p * z - shown(me.eye.position) * 0.06) / room, 0, 1), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let awake = latest(depth) == 4 and latest(ripple) > 0
+    let g = tooth(p)
+    let q = p + (g * 0.02, g * 0.03)
+    let h = q + (0.49, if awake then 0.61 else 0.24)
+    let lid = length_of(of = (h.x, h.y * 0.6))
+    let body = length_of(of = (q.x - 0.195, (q.y - 0.287) * 1.23))
+    let wing = length_of(of = (q.x - 0.433, (q.y - 0.23) * 1.69))
+    let clock = length_of(of = (q.x, (q.y - 0.86) * 0.83))
+    let eye = length_of(of = (h.x + 0.125, (h.y + 0.066) * 0.6))
+    let mouth = h.x + 0.834
+    let beak = abs(h.y - 0.17 + mouth * 0.13)
+    var c = teal
+    if clock < 0.417 { c = if clock > 0.378 then bronze else if clock > 0.32 then gold else cream }
+    if abs(q.x) < 0.024 and q.y > 0.59 and q.y < 0.93 { c = outline }
+    if abs(q.x + q.y - 0.86) < 0.04 and q.y > 0.83 and q.y < 1.02 { c = outline }
+    let tail = q.x > 0.7 and q.x < 1.26 and abs(q.y + q.x * 0.68 - 0.6) < 0.305 - (q.x - 0.7) * 0.51
+    if tail { c = outline }
+    if body < 0.88 { c = if body > 0.847 then outline else if q.y > 0.66 then cream else gleam }
+    if wing < 0.553 { c = if wing > 0.51 then outline else (0.29, 0.46, 0.52) }
+    if wing < 0.48 and q.x > 0.41 and fract(q.x * 6 + q.y * 2) < 0.19 { c = teal }
+    if lid < 0.437 { c = if lid > 0.402 then outline else gleam }
+    if eye < 0.061 and (awake or h.y > -0.044) { c = outline }
+    if mouth > 0 and mouth < 0.575 and beak < mouth * 0.31 + 0.049 {
+      c = if beak > mouth * 0.31 + 0.021 then outline else if h.y > 0.094 then bronze else gold
+      if awake and beak < (0.575 - mouth) * 0.32 { c = outline }
+    }
+    if not awake and q.x > 0.18 and q.y < -0.25 {
+      let z = fract((q.x - 0.18, -q.y - 0.25) * 1.7) - (0.5, 0.5)
+      if abs(q.x + q.y) < 0.36 and abs(z.x) < 0.33 and abs(z.y) < 0.32 and (abs(z.y) > 0.23 or abs(z.x - z.y) < 0.064) {
+        c = gold
+      }
+    }
+    return (c * (1 + g * 0.13), 1)
   }
   draw 6
 }
 
-// A lamp, its glow, and the light that goes around it. The mark at the top turns gold while the light is there.
-pass posts: graphics(screen, blend = add) {
-  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, turn: float32, burn: float32, open: float32) {
-    let post: float32x2 = (float32(n % 17) * 0.5 - 4, float32(n / 17) * 0.5 - 4)
-    let end: float32x2 = ends[i]
-    let to = (post + end * 0.24 - shown(me.eye.position)) / (screen_size.x / screen_size.y, 1)
-    let turned = latest(turns[n])
-    let burn = float32((latest(burning[n / 64]) >> (u32(n) % 64)) & 1)
-    return ((to, 0, 1), end, float32(turned) / 25600, burn, if turned < 6144 then 1 else 0)
+// The visitor wears vermilion. His earlier selves wear sea green. The train leaves a trail of little soles.
+pass travellers: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: u32, gait: float32) {
+    let j = u32(n)
+    let live = j == 132
+    let print = j < 128
+    let k = if live or print then latest(depth) else j - 127
+    let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
+    if z == 0 or (print and (j >= latest(count) or k > 0)) { return (crop, (0, 0), 0, 0) }
+    let step = (latest(past.next) + 255 - min(k, 4) * 60) % 256
+    let was: float32x2 = (
+      float32(latest(past.entries[step].walker.pos.x)),
+      float32(latest(past.entries[step].walker.pos.y))
+    )
+    let now = shown(me.pos)
+    let where_ = if print then shown(train[min(j, 127)].pos) else if live then now else was
+    if print {
+      let q = ends[i]
+      let pos = where_ + q * (0.032, 0.07) + (if j % 2 == 0 then -0.045 else 0.045, 0)
+      return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), q, 3, 0)
+    }
+    let stride = sin_turns(float32(wrap(u32(latest(ticks))) % 27) / 27)
+        * min(1, length_of(of = shown(me.pace.position)) * 35)
+    let kind = if not live and k == latest(depth) then 1u32 else if live and latest(is_covered) then 2u32 else 0u32
+    let p = ends[i] * (0.74, 1.55) + (0.211, 0.12)
+    let pos = where_ + p * (if latest(small) then 0.42 else 1)
+    return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, kind, stride)
   }
-  fragment(at: float32x2, turn: float32, burn: float32, open: float32) -> color0 {
-    let far = length_of(of = at)
-    let core = clamp(1 - (far - 0.12) * 20, 0, 1)
-    let glow = burn * clamp(1 - far, 0, 1) * 0.6
-    // The middle of the time at the top is the top.
-    let hand: float32x2 = (sin_turns(turn - 0.12), -cos_turns(turn - 0.12))
-    let spot = clamp(1 - (length_of(of = at - hand * 0.62) - 0.08) * 16, 0, 1) * (1 - burn)
-    let ring = clamp(1 - abs(far - 0.62) * 26, 0, 1) * (1 - burn) * (if at.y < -0.45 then 0.5 else 0.08)
-    let gold: float32x3 = (1, 0.7, 0.2)
-    let ink = (0.12, 0.3, 0.26) * core * (1 - burn)
-        + gold * (core * burn + glow + ring + spot * open)
-        + (0.35, 0.6, 0.7) * spot * (1 - open)
-    return (ink, 1)
+  fragment(p: float32x2, kind: u32, gait: float32) -> color0 {
+    if kind == 3 {
+      if length_of(of = p) > 1 { discard }
+      return (cream, 1)
+    }
+    let g = tooth(p)
+    let q = p + (0.009, 0.016) * g
+    let x = q.x
+    let y = (q.y + abs(gait) * 0.057) * 0.6
+    let side = abs(x)
+    let back = abs(x - y * 0.86)
+    let dark: float32x3 = if kind == 0 then (0.54, 0.034, 0.008) else teal
+    let bright: float32x3 = if kind == 0 then (1, 0.136, 0.006) else (0.069, 0.41, 0.404)
+    let head = length_of(of = (x, y + 0.483))
+    let hat = length_of(of = (x + 0.017, (y + 0.59) * 1.27))
+    let brim = length_of(of = (x, (y + 0.547 + x * 0.106) * 4.6))
+    let pom = length_of(of = (x + 0.08, y + 0.782))
+    let boot = length_of(of = (side - 0.096, (y + 0.044 + (if x > 0 then gait else -gait) * 0.056) * 0.7))
+    let hem = 0.234 + (y + 0.15) * 0.38 - side
+    var c = violet
+    if y > -0.07 and y < 0.68 and back < 0.127 + y * 0.2 {
+      c = violet
+    } else if length_of(of = (x - 0.66, y - 0.73)) < 0.233 {
+      c = violet
+    } else if boot < 0.07 {
+      c = outline
+    } else if hem > -0.018 and y < -0.115 and y > -0.45 {
+      c = outline
+    } else if head > 0.196 and (hat > 0.239 or y >= -0.55) and brim > 0.295 and pom > 0.064 {
+      discard
+    }
+    if boot < 0.07 { c = outline }
+    if hem > -0.018 and y < -0.115 and y > -0.45 {
+      c = if hem < 0 or y > -0.137 then outline else if x > 0.047 then dark else bright
+      if abs(x + y * 1.4 + 0.35) < 0.021 { c = gold }
+    }
+    if head < 0.196 { c = if head < 0.176 then outline else teal }
+    if abs(side - 0.065) < 0.019 and abs(y + 0.439) < 0.034 { c = gleam }
+    if hat < 0.239 and y < -0.55 { c = if hat > 0.223 then outline else if x > 0.095 then dark else bright }
+    if brim < 0.295 { c = if brim > 0.26 then outline else dark }
+    if pom < 0.064 { c = if pom > 0.052 then outline else gold }
+    let alpha: float32 = if y > 0.08 then 0.74 else 1
+    return (c * (1 + g * 0.2) * alpha, alpha)
   }
-  draw 6, instances = 289
+  draw 6, instances = 133
 }
 
-// The walker and all that follow, the farther behind the fainter.
-pass walkers: graphics(screen, blend = add) {
-  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, ink: float32x3) {
-    if u32(n) > latest(count) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
-    let nth = if n == 0 then 0 else u32(n) - 1
-    let is_me = n == 0
-    let pos = if is_me then shown(me.pos) else shown(train[nth].pos)
-    let end: float32x2 = ends[i]
-    let part = float32(nth) / max(float32(latest(count)), 1)
-    let size: float32 = if is_me then 0.13 else 0.085
-    let ink: float32x3 = if is_me then (1, 0.62, 0.2)
-        else (0.25 + 0.3 * part, 0.55 - 0.25 * part, 0.8) * (0.9 - 0.7 * part)
-    return (((pos + end * size - shown(me.eye.position)) / (screen_size.x / screen_size.y, 1), 0, 1), end, ink)
+// A strike in an older world leaves an expanding hollow ring. A broken table splits even without proof.
+pass evidence: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, part: u32) {
+    let k = u32(n % 4) + 1
+    let bad = (latest(cracks) >> k) & 1 != 0
+    let ok = u32(latest(views)) & 16 != 0
+    let p = ends[i]
+    if n < 4 {
+      if not ok { return (crop, p, 0) }
+      let pos = (-0.09 + float32(n) * 0.06, 0.952) + p * (0.025, 0.021)
+      return ((pos, 0, 1), p, if latest(past.count) <= k * 60 then 0 else if bad then 2 else 1)
+    }
+    if n == 8 {
+      if latest(ripple) == 0 or latest(depth) == 0 { return (crop, p, 0) }
+      let z = lens(latest(depth), latest(depth), latest(growing), screen_size.x, latest(past.count), false)
+      let size = 1.6 - float32(latest(ripple)) * 0.032
+      let pos = (shown(pool) + p * size * (1, 1.38)) * z
+      return (((pos - shown(me.eye.position) * 0.06) / room, 0, 1), p, 4)
+    }
+    if not bad { return (crop, p, 0) }
+    let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
+    return (((p * room * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, 3)
   }
-  fragment(at: float32x2, ink: float32x3) -> color0 {
-    let far = length_of(of = at)
-    let body = clamp(1 - (far - 0.4) * 12, 0, 1)
-    let glow = clamp(1 - far, 0, 1)
-    return (ink * (body + glow * glow * 0.8), 1)
+  fragment(p: float32x2, part: u32) -> color0 {
+    if part == 4 {
+      let r = length_of(of = p)
+      if abs(r - 0.79) > 0.026 and abs(r - 0.96) > 0.013 { discard }
+      return (jade, 1)
+    }
+    if part == 3 {
+      let vein = p.x - p.y * 0.4 + abs(fract(p.y * 1.75) - 0.5) * 0.32 + abs(fract(p.y * 5.6) - 0.5) * 0.12
+      if abs(vein) > 0.045 { discard }
+      return (if vein < 0.012 then outline else carmine, 1)
+    }
+    return (if part == 0 then violet else if part == 1 then jade else carmine, 1)
   }
-  draw 6, instances = 129
+  draw 6, instances = 9
 }
-
 // The views. Each is a run of instances: 256 bars of the past, 128 places, then the stick, the commands and the lamp.
 pass laid_over: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
@@ -784,7 +1311,7 @@ pass laid_over: graphics(screen, blend = over) {
       let off = length_of(of = due - is)
       let size: float32 = if off > 0 then 0.06 else 0.02
       let ink: float32x4 = if off > 0 then (1, 0.1, 0.1, 1) else (0.5, 1, 0.6, 0.8)
-      return (((due + end * size - shown(me.eye.position)) / (wide, 1), 0, 1), ink)
+      return (((due + end * size - shown(me.eye.position) * 0.06) / (5.8, 5.5), 0, 1), ink)
     }
     if n < 387 {
       if looks & 2 == 0 { return (hidden, none_at) }
@@ -803,10 +1330,10 @@ pass laid_over: graphics(screen, blend = over) {
     }
     if looks & 8 == 0 { return (hidden, none_at) }
     let lamp = latest(near)
-    let post: float32x2 = (float32(lamp % 17) * 0.5 - 4, float32(lamp / 17) * 0.5 - 4)
+    let post: float32x2 = sites[lamp]
     let left = 1 - float32(latest(turns[lamp])) / 25600
     let bar: float32x2 = (end.x * 0.2 * left, end.y * 0.012 - 0.28)
-    return (((post + bar - shown(me.eye.position)) / (wide, 1), 0, 1), (1, 1, 1, 0.9))
+    return (((post + bar - shown(me.eye.position) * 0.06) / (5.8, 5.5), 0, 1), (1, 1, 1, 0.9))
   }
   fragment(ink: float32x4) -> color0 { (ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w) }
   draw 6, instances = 398
@@ -823,5 +1350,5 @@ world stroll {
   export look = Stroll.look_at
   export nudge = Stroll.nudge
   export put = Stroll.put
-  budget { cpu 4 MiB, gpu 4 MiB }
+  budget { cpu 5 MiB, gpu 4 MiB }
 }
