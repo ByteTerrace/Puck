@@ -111,7 +111,8 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
       return "the run after it makes another plan than the last save gave"
     }
   }
-  return if one.damaged == "" then "" else go_back(&m, &c, folder, root, store.root, one.damaged)
+  return if one.damaged == "" then ""
+      else go_back(&m, &c, folder, root, store.root, one.damaged, one.file[0..sat(length(one.file) - 5)])
 }
 
 const waits = "; waiting up to 15 seconds for it"
@@ -119,7 +120,15 @@ const waits = "; waiting up to 15 seconds for it"
 // Lets the two worlds in [folder] go on once more, which have two saves each. The newer one of the world [damaged] is
 // damaged, and another program holds its file until the node has asked for it. So the node hears of the damage late, and
 // both worlds have to go back to the save before (`spec/input.md` §4). Returns what went wrong, or nothing.
-positional fn go_back(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], store: [u8], damaged: [u8]) -> [u8] {
+positional fn go_back(
+  m: &Shell.Shell,
+  c: &Child,
+  folder: [u8],
+  root: [u8],
+  store: [u8],
+  damaged: [u8],
+  other: [u8],
+) -> [u8] {
   let room: &[u64] = m.room.zeros(size(Installs.World) / 8 + 1)
   let entry = &Installs.World(address(room))
   if not Saves.find(&m, store, damaged, "", &entry) { return "the store has no save of its worlds" }
@@ -151,7 +160,15 @@ positional fn go_back(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], stor
   // The end can come before the first tick. Then the damaged save is still the last one, which `run` says with 1.
   if not is_ended or c.code > 1 { return "it does not end well after a damaged save" }
   let said = (m.read(log) else "")[length(before)..] else ""
-  if count_of(said, m.room.joined([" is newer than the save of world ", damaged, "; "])) != 1 {
+  // The other one says so once, and so do those that they began, each for itself.
+  let back = m.room.joined([" is newer than the save of world ", damaged, "; "])
+  var backs: u64 = 0
+  let lines = stack(Texts.Cursor(rest = said))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.nth_part(line, ' ', 1) == other and count_of(line, back) != 0 { sat(backs += 1) }
+  }
+  if backs != 1 {
     return m.room.joined(["the save of ", damaged, " is damaged, and the other world does not go back with it"])
   }
   return ""
