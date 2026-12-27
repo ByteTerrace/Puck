@@ -277,8 +277,9 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
       for i in 0..some { out[10 - some + i] = front[i] }
       if not c.send(out[10 - some..10 + long]) { return }
     }
-    let is_there = Os.poll(s = c.socket, sends = false, milliseconds = 2) else { return }
-    if not is_there { continue }
+    // Either end wakes it. The time only has it see that the program is to end.
+    let come = Os.poll_all(stack([c.socket, datagrams]), 200) else { return }
+    if come & 1 == 0 { continue }
     let got = Os.receive(s = c.socket, to = &room[count..])
     if got == 0 or (got < 0 and not Os.unfinished()) { return }
     if got > 0 { count = min(sat(count + u64(got)), most) }
