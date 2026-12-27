@@ -72,6 +72,7 @@ export struct Mistake {
   name: Run = Run()
   edits: Run = Run()
   code: Code
+  is_softened: bool = false   /// Whether whoever told it says that it is only a remark ([soften]).
 }
 
 /// One edit: the bytes of the source that it replaces, and the text that takes their place.
@@ -171,6 +172,16 @@ export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8],
   b.b = second
   b.more(start, end, say)
 }
+
+/// Has the mistake that was told last be a remark, for a code that stands for a mistake elsewhere: `T032` is one for
+/// a `T?` that is used unopened, and a remark for an `else` that nothing needs.
+export positional fn soften(b: &Book) {
+  let mistakes = b.mistakes.used()
+  if b.told and length(mistakes) != 0 { mistakes[length(mistakes) - 1].is_softened = true }
+}
+
+/// Whether [one] is only a remark: by its code, or since it was told as one.
+export positional fn remarks(one: Mistake) -> bool { return one.is_softened or is_remark(one.code) }
 
 /// Adds the parts that [say] has to the mistake that was told last, an edit in the place of the bytes `start..end`.
 export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
