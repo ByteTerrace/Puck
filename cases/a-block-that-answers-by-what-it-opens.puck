@@ -1,0 +1,33 @@
+/// A block answers with what an `if let` gives, and the call that this opens writes into a buffer around the block too.
+module Openings
+struct Answer { code: u32 = 0 value: u64 = 0 }
+
+fn split(line: [u16], from: u64, to: &[u16; 64], next: &[u64; 1]) -> [u16]? {
+  if from >= length(line) { return none }
+  to[0] = line[from]
+  next[0] = from + 2
+  return to[0..1]
+}
+
+fn with_room(does: fn(at: &[u16; 64]) -> Answer) -> Answer {
+  let room = stack([u16; 64])
+  return does(at = room)
+}
+
+export fn argument(line: [u16], from: u64) -> u64 {
+  let next = stack([0u64])
+  let own = with_room(does = (at) {
+    if let word = split(line = line, from = from, to = at, next = next) {
+      Answer(value = length(word))
+    } else {
+      Answer(code = 9)
+    }
+  })
+  return if own.code == 0 then next[0] else 77
+}
+
+example {
+  argument(line = [1, 2, 3], from = 0) == 2
+  argument(line = [1, 2, 3], from = 2) == 4
+  argument(line = [1, 2, 3], from = 3) == 77
+}

@@ -162,6 +162,7 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
   t.o.others = k.others
   renews(&t)
   begins(&t, nth)
+  t.w.l.c.unit = one.home
   let shown = k.others[one.home] else { return }
   let m = &shown.module[0] else { return }
   let f = stack(Modules.Function)
@@ -186,6 +187,7 @@ export positional fn code(t: &Worker, k: &Known, nth: u32, body: &Core.Body, typ
   t.o.others = k.others
   renews(&t)
   begins(&t, nth)
+  t.w.l.c.unit = one.home
   let shown = k.others[one.home] else { return }
   let m = &shown.module[0] else { return }
   let f = stack(Modules.Function(state = .known, gives = type, cycle = 0))

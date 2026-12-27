@@ -137,18 +137,26 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   m.system.secret = hashes[if m.most == 1 then 1 else 0]
   for name in names {
     let system: Systems.System = if Texts.ends_with(text = name, end = ".exe") then .windows else .linux
-    let places = stack(Lists.List(Shell.Path))
-    Systems.paths(&m, home, folders, &places)
-    let paths = stack(Lists.List(Shell.Path))
-    let own = Rooting.files(&m, m.room.joined([home, root]), places.used()) else { return CommandLine.failed }
-    m.room.push_all(&paths, own)
-    Systems.paths(&m, home, m.room.joined([beside, " src/host/", Systems.name_of(system), "/*"]), &paths)
-    let bytes = linked(&m, paths.used(), system)
+    let bytes = program(&m, home, system)
     if bytes == "" { return CommandLine.failed }
     let path = m.room.joined([to, name])
     if not m.write(path, bytes, true) { return Checkouts.cannot(&m, "write", path) }
   }
   return 0
+}
+
+/// This compiler as a program of [system], made of the checkout at [home], or nothing once it said why there is none.
+export positional fn program(m: &Shell.Shell, home: [u8], system: Systems.System) -> [u8] {
+  let places = stack(Lists.List(Shell.Path))
+  Systems.paths(&m, home, folders, &places)
+  let paths = stack(Lists.List(Shell.Path))
+  let own = Rooting.files(&m, m.room.joined([home, root]), places.used()) else { return "" }
+  m.room.push_all(&paths, own)
+  // The host of a page is a program of its own, and has a folder there.
+  let more: [u8] = if system == .web then " src/host/web/os.puck src/host/web/sampler.puck"
+      else m.room.joined([" src/host/", Systems.name_of(system), "/*"])
+  Systems.paths(&m, home, m.room.joined([beside, more]), &paths)
+  return linked(&m, paths.used(), system)
 }
 
 // The program of the files [paths] for [system], or nothing once it said why there is none.
@@ -162,7 +170,7 @@ positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.Syste
   }
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let order = stack(Making.Order(
-    target = .x64,
+    target = if system == .web then .web else .x64,
     windows = system == .windows,
     polishes = true,
     crew = Commands.deep_crew(&m),

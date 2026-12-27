@@ -1,0 +1,1141 @@
+/// What the names in the sources of some programs stand for, for the commands that ask that of all of them, such as
+/// `rename` and `ask`:
+///
+///     if not NameBook.open(&b, &m, &scope) { return }
+///     if not NameBook.gather(&b, &m, &b.now, ["price"]) { return }
+///     for one in b.now.table.incoming(page) { .. }        // where that has the name `price`
+///     for one in b.open_places.used() { .. }              // and what nobody can say of
+///     NameBook.close(&b, &m)
+///
+/// A program is all sources of some paths, or a root file and the folders in which its modules are looked up, with what
+/// they need of the library. An [Edition] is the programs with one text for each source: [Book.now] with those of the
+/// files, and another one with those that a refactoring wants to write ([edited]).
+///
+/// Only the sources that have the word are looked into. What their names stand for the reader says ([NameTable]), which
+/// proves nothing for that, and it stays in the store of the next command by a stamp: the compiler, the text of the
+/// source, and what each module declares that it leads to. The body of a function in another module says nothing of
+/// that, so it is not in the stamp.
+///
+/// A module with a mistake is read as any other. All that the reader could tell of its names counts, and what it could
+/// not stands in [Book.open_places].
+raw module NameBook
+import Arenas
+import Assembling
+import CacheDigests
+import Carrying
+import Checkouts
+import CommandLine
+import Commands
+import Crews
+import Files
+import Grammar
+import KeptFiles
+import Lists
+import NameTable
+import Names
+import OwnCode
+import Pages
+import Paths
+import Pens
+import ResultCaches
+import Shell
+import SourceFacts
+import Sourcing
+import Spans
+import Symbols
+import Systems
+import Texts
+import Usage
+import Verdicts
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+// The file of the store, in the folder of the cache, and the form of what is in it.
+const file: [u8] = "/names"
+const form: u32 = 1
+
+/// The programs that the words of a command name. With [root], [paths] are the folders for its modules. Without, they
+/// are the program, with `--and` between several.
+export struct Scope { root: [u8] = "" paths: Lists.List(Shell.Path) }
+
+/// What is known of the names of a source in one program.
+export struct Known {
+  is_read: bool = false
+  /// Whether nothing is wrong with it nor with what it needs. Only names are read, so a proof can fail all the same.
+  is_right: bool = false
+  mistakes: u32 = 0          /// How many mistakes it has itself, and
+  said: [[u8]] = []          /// their words.
+  by: u32 = nowhere          /// The source with the mistake, if one is in the way.
+  pages: [[NameTable.Line]] = []  /// The names of each of its pages, and
+  json: [u8] = ""                 /// the words that its types have in JSON, each with a blank behind it.
+}
+
+/// That a source of a program has a page of a name, or one that implements that. [nth] is its place in the program.
+export struct Home { name: u32 = 0 source: u32 = 0 nth: u32 = 0 is_own: bool = false }
+
+/// What a program knows of its files.
+export struct Group {
+  names: Names.Names         // The names of its pages,
+  homes: Lists.List(Home)    // and by them who has each.
+  ways: Lists.List(u32)      // The sources that others lead to,
+  leads: &[Spans.Span]       // and by source which of these it does.
+  relied: Lists.List(u32)    // Those that the language calls by itself.
+  parts: &[u128]             // By source what a stamp has of it for others, or 0 before somebody asked.
+}
+
+/// The programs with one text for each source. It is large and stays where it is while it is open.
+export struct Edition {
+  table: Symbols.Table
+  facts: &[SourceFacts.Facts]  /// By the sources of the table.
+  groups: &[Group]             // By its programs.
+  known: &[Known]              // By program and then by source.
+}
+
+/// A place that has one of the words and of which nobody can say now what it stands for.
+export struct Open {
+  page: u32 = 0
+  token: u32 = 0
+  is_dotted: bool = false      /// Whether a dot stands in front of it,
+  is_called: bool = false      /// a `(` behind it,
+  is_label: bool = false       /// or the value that it names for a call.
+}
+
+/// It is large and stays where it is while it is open.
+export struct Book {
+  arena: Arenas.Arena          // The memory of [files].
+  files: KeptFiles.Store
+  store: ResultCaches.Cache
+  facts: Verdicts.Book
+  front: [u8]                  // What all stamps have in common.
+  now: Edition                 /// The programs as they are.
+  numbers: Lists.List(u32)     /// For each source of the table its number in [KeptFiles.Store.files].
+  marks: [bool]                /// The sources that [gather] looked at last.
+  whole: [u32]                 // The pages of which every name counts,
+  words: Lists.List([u8])      // what was gathered,
+  open_places: Lists.List(Open)       /// and what of that nobody can say.
+  read: u32                    // How many sources were read and not known.
+}
+
+// ---- The words of a command
+
+/// Takes the words of the command [command] apart: `--root` with a file, and paths with `--and` between programs.
+/// Returns `false` once it said which option there is not.
+export positional fn read_scope(m: &Shell.Shell, command: [u8], words: [Shell.Path], to: &Scope) -> bool {
+  var at: u64 = 0
+  while at < length(words) bound Views.most {
+    let word = words[at].text
+    at += 1
+    if word == CommandLine.opt_root.word {
+      to.root = (words[at] else Shell.Path()).text
+      at = sat(at + 1)
+      if to.root != "" { continue }
+    } else if word == CommandLine.opt_and.word or (word[0..2] else "") != "--" {
+      m.room.push(&to.paths, Shell.Path(text = word))
+      continue
+    }
+    let _ = Usage.unknown(command = command, option = word)
+    return false
+  }
+  return true
+}
+
+// The paths of a program.
+struct Listed { files: [Shell.Path] = [] }
+
+// The launcher, by its files.
+const launcher: [u8] = "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win"
+
+// Puts the paths of the programs that [words] name behind [to], or of all that the checkout has. Returns `false` once
+// it said why not.
+positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Listed)) -> bool {
+  if length(words) > 0 {
+    let paths = stack(Lists.List(Shell.Path))
+    for k in 0..sat(length(words) + 1) {
+      let word = (words[k] else Shell.Path(text = "--and"))
+      if word.text != CommandLine.opt_and.word {
+        m.room.push(&paths, word)
+        continue
+      }
+      if paths.count > 0 { m.room.push(&to, Listed(files = m.room.copy(paths.used()))) }
+      paths.count = 0
+    }
+    return true
+  }
+  let root = Checkouts.home(&m)
+  if root == "" {
+    let _ = Checkouts.refuse(first = "outside of a checkout this needs a path", second = "", third = "")
+    return false
+  }
+  let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
+  if Shell.is_folder(m.room.joined([root, "/src/node"])) {
+    // The nodes of all systems lie together. The last one is the compiler.
+    for nth in 0..6 {
+      let paths = stack(Lists.List(Shell.Path))
+      if nth == 0 { Systems.node(&m, root, &paths) }
+      if nth == 1 { Systems.host(&m, root, .windows, &paths) }
+      if nth == 2 { Systems.host(&m, root, .linux, &paths) }
+      if nth == 3 { Systems.host(&m, root, .web, &paths) }
+      if nth == 4 { Systems.paths(&m, root, launcher, &paths) }
+      if nth == 5 { Systems.compiler(&m, root, .windows, &paths) } else { m.room.push(&paths, library) }
+      m.room.push(&to, Listed(files = paths.used()))
+    }
+  } else {
+    // A page has the library and the worlds alone.
+    m.room.push(&to, Listed(files = m.room.copy(stack([library]))))
+  }
+  let worlds = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([root, "/worlds"]), true, &worlds) { return false }
+  let sorted = &worlds.used()
+  m.sort_paths(&sorted)
+  for k in 0..length(sorted) { m.room.push(&to, Listed(files = sorted[k..k + 1])) }
+  return true
+}
+
+// ---- Opening
+
+fn no_memory() -> bool {
+  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  return false
+}
+
+// Puts the numbers of the sources at [paths] behind [to]. Returns `false` once it said which is not there.
+positional fn list_files(b: &Book, m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(u32)) -> bool {
+  for one in paths {
+    let path = m.whole(one.text)
+    if Shell.is_folder(path) {
+      if not b.files.list(&m, path, &to) { return false }
+    } else if Shell.is_file(path) {
+      m.room.push(&to, b.files.number(path))
+    } else {
+      let _ = Checkouts.refuse(first = "path not found: `", second = one.text, third = "`")
+      return false
+    }
+  }
+  return true
+}
+
+// Who has the modules of a program that is put together: by name the first file of a list of them.
+struct Shelf { names: Names.Names files: Lists.List(u32) }
+
+positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
+  for at in files {
+    for page in (b.facts.facts[at] else SourceFacts.Facts()).pages {
+      if page.is_plan or to.names.find(page.name) != none { continue }
+      let _ = to.names.number(page.name, &m.room.from)
+      m.room.push(&to.files, at)
+    }
+  }
+}
+
+positional fn on_shelf(s: &Shelf, name: [u8]) -> u32? { return s.files.get(s.names.find(name) else nowhere) }
+
+// A program that is put together.
+struct Gathering {
+  own: Shelf
+  is_rooted: bool
+  done: Names.Names
+  is_in: &[bool]
+  files: Lists.List(u32)
+}
+
+positional fn bring(m: &Shell.Shell, g: &Gathering, at: u32) {
+  let is_had = g.is_in[at] else true
+  if is_had { return }
+  g.is_in[at] = true else { return }
+  m.room.push(&g.files, at)
+}
+
+// Has the program have who has the module or the interface [name].
+positional fn ask_for(b: &Book, m: &Shell.Shell, g: &Gathering, library: &Shelf, name: [u8]) {
+  if g.done.find(name) != none { return }
+  let _ = g.done.number(name, &m.room.from)
+  let there = on_shelf(&g.own, name) else {
+    if let std = on_shelf(&library, name) { bring(&m, &g, std) }
+    return
+  }
+  bring(&m, &g, there)
+  if not g.is_rooted { return }
+  // Of who implements an interface the first one is meant.
+  let pages = (b.facts.facts[there] else SourceFacts.Facts()).pages
+  if not any(for one in pages { one.is_interface and one.name == name }) { return }
+  for at in g.own.files.used() {
+    if any(for one in (b.facts.facts[at] else SourceFacts.Facts()).pages { one.implements == name }) {
+      bring(&m, &g, at)
+      return
+    }
+  }
+}
+
+positional fn begin(b: &Book, m: &Shell.Shell) -> bool {
+  if not b.arena.open(by = &m.system, first = 1 << 26) { return false }
+  b.files.room.open(&b.arena.source)
+  b.files.begin_round()
+  return true
+}
+
+/// Reads the programs that [scope] names, or all of the checkout if it names none. Returns `false` once it said why
+/// not.
+export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
+  if not begin(&b, &m) { return no_memory() }
+  // By their numbers in the store of files: those that each program was asked for, and those in which it looks.
+  let first = stack(Lists.List([u32]))
+  let beside = stack(Lists.List(u32))
+  if scope.root != "" {
+    let own = stack(Lists.List(u32))
+    if not list_files(&b, &m, m.room.copy(stack([Shell.Path(text = scope.root)])), &own) { return false }
+    if not list_files(&b, &m, scope.paths.used(), &beside) { return false }
+    m.room.push(&first, m.room.copy(own.used()))
+  } else {
+    let all = stack(Lists.List(Listed))
+    if not programs(&m, scope.paths.used(), &all) { return false }
+    for one in all.used() {
+      let own = stack(Lists.List(u32))
+      if not list_files(&b, &m, one.files, &own) { return false }
+      m.room.push(&first, m.room.copy(own.used()))
+    }
+  }
+  let std = stack(Lists.List(u32))
+  let home = Checkouts.home(&m)
+  let front = m.room.joined([home, "/src/std"])
+  if home != "" and not b.files.list(&m, front, &std) { return false }
+  let every: &[u32] = m.room.zeros(b.files.files.count)
+  for k in 0..length(every) { every[k] = wrap(u32(k)) }
+  b.files.look(&m, every)
+  m.lap("reading the files")
+  let sources = stack(Lists.List(Assembling.Source))
+  for one in b.files.files.used() { m.room.push(&sources, Assembling.Source(path = one.path, text = one.text)) }
+  Verdicts.open(&m, &b.facts, m.room.copy(sources.used()), [], false)
+  open_store(&b, &m)
+  m.lap("finding what they lead to")
+  let library = stack(Shelf)
+  put_shelf(&b, &m, &library, std.used())
+  let whole = stack(Lists.List([u32]))
+  for own in first.used() {
+    let g = stack(Gathering)
+    g.is_rooted = scope.root != ""
+    g.is_in = m.room.zeros(length(every))
+    put_shelf(&b, &m, &g.own, own)
+    put_shelf(&b, &m, &g.own, beside.used())
+    for at in own { bring(&m, &g, at) }
+    for nth in 0..Sourcing.relied_count { ask_for(&b, &m, &g, &library, Sourcing.relied(nth)) }
+    var next: u32 = 0
+    while next < g.files.count bound nowhere {
+      let facts = b.facts.facts[(g.files.get(next) else nowhere)] else SourceFacts.Facts()
+      for name in facts.names { ask_for(&b, &m, &g, &library, name) }
+      for name in facts.tests { ask_for(&b, &m, &g, &library, name) }
+      wrap(next += 1)
+    }
+    m.room.push(&whole, m.room.copy(g.files.used()))
+  }
+  let is_open = list_sources(&b, &m, whole.used(), m.room.joined([front, "/"]))
+  m.lap("listing their modules")
+  return (is_open and not m.lacks()) or no_memory()
+}
+
+// Has [Book.now] have the files of the programs [all], each once.
+positional fn list_sources(b: &Book, m: &Shell.Shell, all: [[u32]], front: [u8]) -> bool {
+  let e = &b.now
+  let t = &e.table
+  if not t.open(by = &m.system) { return false }
+  let places: &[u32] = m.room.zeros(b.files.files.count)
+  for files in all {
+    let own = stack(Lists.List(u32))
+    for at in files {
+      let known = places[at] else { continue }
+      if known == 0 {
+        let one = b.files.files.get(at) else { continue }
+        let read = b.facts.trees[at] else 0
+        if read != 0 {
+          t.owns(read)
+          b.facts.trees[at] = 0 else { break }
+        }
+        t.room.push(
+          &t.sources,
+          Symbols.Source(
+            path = m.shown(one.path),
+            text = one.text,
+            standard = Texts.starts_with(text = one.path, front = front),
+            file = read,
+          ),
+        )
+        t.room.push(&b.numbers, at)
+        places[at] = t.sources.count else { break }
+      }
+      t.room.push(&own, sat(places[at] - 1))
+    }
+    t.room.push(&t.programs, Symbols.Program(files = own.used()))
+  }
+  e.facts = t.room.zeros(t.sources.count)
+  for k in 0..length(e.facts) {
+    e.facts[k] = b.facts.facts[(b.numbers.get(k) else nowhere)] else SourceFacts.Facts() else { break }
+  }
+  list_pages(&e)
+  connect(&e)
+  return not t.room.short
+}
+
+// Lists the pages of the sources of [e] by their facts.
+positional fn list_pages(e: &Edition) {
+  let t = &e.table
+  for k in 0..t.sources.count {
+    let from = t.pages.count
+    for page in (e.facts[k] else SourceFacts.Facts()).pages {
+      let kind: Grammar.SyntaxKind = if page.is_interface then .Interface
+          else if not page.is_plan then .Module
+          else if page.is_world then .World
+          else .Node
+      t.room.push(
+        &t.pages,
+        Symbols.Page(name = page.name, source = k, node = page.node, kind = kind, implements = page.implements),
+      )
+    }
+    if let one = &t.sources.used()[k] { one.pages = Spans.between(at = from, end = t.pages.count) }
+  }
+}
+
+// Finds by the facts which source of each program leads to which.
+positional fn connect(e: &Edition) {
+  let t = &e.table
+  e.groups = t.room.zeros(t.programs.count)
+  e.known = t.room.zeros(u64(t.programs.count) * t.sources.count)
+  for k in 0..t.programs.count {
+    let g = &e.groups[k] else { break }
+    let files = (t.programs.get(k) else Symbols.Program()).files
+    g.leads = t.room.zeros(t.sources.count)
+    g.parts = t.room.zeros(t.sources.count)
+    for nth in 0..length(files) {
+      let at = files[nth]
+      for page in (e.facts[at] else SourceFacts.Facts()).pages {
+        let place = sat(u32(nth))
+        let name = g.names.number(page.name, &t.room.from)
+        t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
+        if page.implements == "" { continue }
+        t.room.push(&g.homes, Home(name = g.names.number(page.implements, &t.room.from), source = at, nth = place))
+      }
+    }
+    t.room.sort(items = &g.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.nth < b.nth) })
+    for at in files {
+      let facts = e.facts[at] else { continue }
+      let from = g.ways.count
+      for names in stack([facts.names, facts.tests]) {
+        for name in names {
+          for home in homes_of(&g, name) { if home.source != at { t.room.push(&g.ways, home.source) } }
+        }
+      }
+      g.leads[at] = Spans.between(at = from, end = g.ways.count) else { continue }
+    }
+    for nth in 0..Sourcing.relied_count {
+      for home in homes_of(&g, Sourcing.relied(nth)) { t.room.push(&g.relied, home.source) }
+    }
+  }
+}
+
+// Who has the name [name] in a program, in the order of its files.
+positional fn homes_of(g: &Group, name: [u8]) -> [Home] {
+  let run = g.names.find(name) else { return [] }
+  let from = Views.partition_point(items = g.homes.used(), before = (it) { it.name < run })
+  let end = Views.partition_point(items = g.homes.used(), before = (it) { it.name <= run })
+  return g.homes.used()[from..end] else []
+}
+
+/// Has [to], which is not open, be [Book.now] with the texts [texts], where one that is no text has as its file 0: the
+/// trees go with it, and who gave them closes them. Returns `false` if the system gives no memory.
+export positional fn edited(b: &Book, m: &Shell.Shell, texts: [Symbols.Source], to: &Edition) -> bool {
+  let of = &b.now
+  let t = &to.table
+  if not t.open(by = &m.system) { return false }
+  t.room.push_all(&t.sources, of.table.sources.used())
+  t.room.push_all(&t.programs, of.table.programs.used())
+  to.facts = t.room.copy(of.facts)
+  for k in 0..length(texts) {
+    if texts[k].file == 0 { continue }
+    let one = &t.sources.used()[k] else { break }
+    one.text = texts[k].text
+    one.file = texts[k].file
+    to.facts[k] = SourceFacts.of_file(one.file, &t.room) else { break }
+  }
+  list_pages(&to)
+  connect(&to)
+  return not t.room.short
+}
+
+/// Gives back what [b] has, and keeps what was found out for the next command.
+export positional fn close(b: &Book, m: &Shell.Shell) {
+  if m.reports_cache {
+    Shell.warn(m.room.joined(["cache: ", m.room.decimal(b.read), " files read for their names\n"]))
+  }
+  if b.store.is_open {
+    Verdicts.give(&m, &b.store, file)
+    b.store.close()
+  }
+  Verdicts.close(&m, &b.facts)
+  close_edition(&b.now)
+  b.arena.close()
+}
+
+/// Gives back what [edited] took.
+export positional fn close_edition(e: &Edition) { e.table.close() }
+
+// ---- The store
+
+positional fn open_store(b: &Book, m: &Shell.Shell) {
+  let own = OwnCode.digest_of(OwnCode.program, "")
+  let home = Checkouts.home(&m)
+  let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
+  b.front = m.room.copy(own)
+  if own == "" or folder == "" or not b.store.open(by = &m.system) { return }
+  b.store.folder = b.store.room.copy(folder)
+  let _ = b.store.read(m.read_cached(m.room.joined([folder, file])) else "", false)
+}
+
+// Marks the sources [first] of the program [g] and all that these lead to.
+positional fn spread(e: &Edition, g: &Group, first: [u32], marks: &[bool]) {
+  let open = stack(Lists.List(u32))
+  e.table.room.push_all(&open, first)
+  while open.count > 0 bound nowhere {
+    let at = open.pop() else { break }
+    let is_had = marks[at] else true
+    if is_had { continue }
+    marks[at] = true else { continue }
+    e.table.room.push_all(&open, ((g.leads[at] else Spans.Span()).view(g.ways.used()) else []))
+  }
+}
+
+// What a stamp has of the source [at] for those that lead to it: what it declares, and how many before it have the names
+// of its pages, since of two the first is meant.
+positional fn part(e: &Edition, g: &Group, at: u32) -> u128 {
+  let had = g.parts[at] else 0
+  if had != 0 { return had }
+  let facts = e.facts[at] else { return 0 }
+  let room = &e.table.room
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.digest(facts.heads)
+  for page in facts.pages {
+    var before: u32 = 0
+    for home in homes_of(&g, page.name) {
+      if home.source == at { break }
+      if home.is_own { wrap(before += 1) }
+    }
+    let _ = p.word(before)
+  }
+  let digest = CacheDigests.digest(&room, p.text.used())
+  let bytes = digest[0..size(u128)] else { return 0 }
+  let made = max(load(u128, bytes), 1)
+  g.parts[at] = made else { return made }
+  return made
+}
+
+// The stamp of the source [at] in the program [g] of [e], or nothing without memory.
+positional fn stamp(b: &Book, e: &Edition, g: &Group, at: u32) -> [u8] {
+  let room = &e.table.room
+  let marks: &[bool] = room.zeros(e.table.sources.count)
+  spread(&e, &g, stack([at]), marks)
+  spread(&e, &g, g.relied.used(), marks)
+  var all: u128 = 0
+  for k in 0..length(marks) { if marks[k] and k != at { wrap(all += part(&e, &g, wrap(u32(k)))) } }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.string("names")
+  let _ = p.word(form)
+  let _ = p.digest(b.front)
+  let _ = p.digest(CacheDigests.digest(&room, (e.table.sources.get(at) else Symbols.Source()).text))
+  let _ = p.long(wrap(u64(all)))
+  let _ = p.long(wrap(u64(all >> 64)))
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
+}
+
+// ---- Reading
+
+// A source whose tree is asked for.
+struct Unread { at: u32 = 0 text: [u8] = "" by: u64 = 0 file: u64 = 0 }
+
+fn parse_one(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Unread], given, 1)[0]
+  own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(ptr(own.by))))
+  return 0
+}
+
+/// Reads the trees of the sources of [e] that [marks] has, on the cores of the command.
+export positional fn parse(m: &Shell.Shell, e: &Edition, marks: [bool]) {
+  let t = &e.table
+  let unread = stack(Lists.List(Unread))
+  for k in 0..t.sources.count {
+    let one = t.sources.get(k) else { break }
+    let is_marked = marks[k] else false
+    if is_marked and one.file == 0 {
+      m.room.push(&unread, Unread(at = k, text = one.text, by = u64(address(m.system))))
+    }
+  }
+  let given = stack(Lists.List(u64))
+  for k in 0..unread.count { if let one = &unread.used()[k] { m.room.push(&given, u64(address(one))) } }
+  Crews.run(Commands.crew(&m), address(parse_one), given.used())
+  for one in unread.used() {
+    if one.file == 0 { continue }
+    t.owns(one.file)
+    if let to = &t.sources.used()[one.at] { to.file = one.file }
+  }
+}
+
+positional fn known_at(e: &Edition, program: u32, at: u32) -> &[Known] where length(result) <= 1 {
+  let place = u64(program) * e.table.sources.count + at
+  return &e.known[place..place + 1] else []
+}
+
+/// What is known of the names of the source [at] in the program [program].
+export positional fn known_of(e: &Edition, program: u32, at: u32) -> Known {
+  let all = known_at(&e, program, at)
+  let one = &all[0] else { return Known() }
+  return one
+}
+
+// Has [to] know what [bytes] says of the source [at].
+positional fn take_in(e: &Edition, at: u32, bytes: [u8], to: &Known) {
+  let source = e.table.sources.get(at) else { return }
+  let all: &[[NameTable.Line]] = e.table.room.zeros(source.pages.count)
+  let from = stack(Texts.Cursor(rest = bytes))
+  for k in 0..length(all) {
+    let own = NameTable.taken(&from, NameTable.number(&from))
+    all[k] = NameTable.lines(own, source.text, &e.table.room)
+  }
+  to.pages = all
+  to.json = from.rest
+}
+
+// Puts the names in quotes in [text], which was written for the types of a module, behind [to], each once.
+positional fn put_quoted(e: &Edition, text: [u8], to: &Lists.List(u8)) {
+  let had = stack(Names.Names)
+  var at: u64 = 0
+  while at < length(text) bound Views.most {
+    let c = text[at]
+    at += 1
+    if c != '"' { continue }
+    let rest = text[at..]
+    let end = first_position(for b in rest where not Texts.is_name_byte(c = b)) else length(rest)
+    let word = rest[0..end] else ""
+    at = sat(at + end)
+    if word == "" or had.find(word) != none { continue }
+    let _ = had.number(word, &e.table.room.from)
+    e.table.room.push_all(&to, word)
+    e.table.room.push(&to, ' ')
+  }
+}
+
+/// Finds what the names stand for in the sources of [e] that [marks] has, in each program with them. Returns `false` if
+/// the system gives no memory.
+export positional fn learn(b: &Book, m: &Shell.Shell, e: &Edition, marks: [bool]) -> bool {
+  let t = &e.table
+  for program in 0..t.programs.count {
+    let g = &e.groups[program] else { break }
+    let left = stack(Lists.List(u32))
+    for at in (t.programs.get(program) else Symbols.Program()).files {
+      let is_marked = marks[at] else false
+      let to = &known_at(&e, program, at)[0] else { continue }
+      if not is_marked or to.is_read { continue }
+      let key = if m.verifies_cache then "" else stamp(&b, &e, &g, at)
+      if let had = b.store.find(key) {
+        to.is_read = true
+        to.is_right = true
+        take_in(&e, at, Verdicts.bytes_of(&t.room, had), &to)
+        continue
+      }
+      m.room.push(&left, at)
+    }
+    if left.count != 0 and not read_all(&b, &m, &e, program, left.used(), Commands.deep_crew(&m)) { return false }
+  }
+  return not t.room.short and not m.lacks()
+}
+
+// Whether [one] says something against a program, and not of a comment.
+positional fn is_mistake(one: Sourcing.Told) -> bool { return not Sourcing.is_remark(one.said) }
+
+// Reads the names of the sources [asked] of the program [program], with all that they need.
+positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, asked: [u32], crew: Crews.Crew) -> bool {
+  let t = &e.table
+  let g = &e.groups[program] else { return true }
+  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
+  let p = stack(Sourcing.Program)
+  if not Sourcing.open(&p, &by) { return false }
+  p.skims = true
+  let marks: &[bool] = m.room.zeros(t.sources.count)
+  spread(&e, &g, asked, marks)
+  spread(&e, &g, g.relied.used(), marks)
+  let is_asked: &[bool] = m.room.zeros(t.sources.count)
+  for at in asked { is_asked[at] = true else { break } }
+  let units = stack(Lists.List(u32))
+  add_all(&m, &e, program, marks, is_asked, &p, &units)
+  let is_whole = Sourcing.read(&p, true, crew, &by)
+  sat(b.read += u32(min(length(asked), nowhere)))
+  for at in asked {
+    let to = &known_at(&e, program, at)[0] else { continue }
+    let source = t.sources.get(at) else { continue }
+    to.is_read = true
+    to.is_right = length(t.tree(at)[0].mistakes) == 0
+    let said = stack(Lists.List([u8]))
+    for one in p.told.used() {
+      if one.path != source.path or not is_mistake(one) { continue }
+      sat(to.mistakes += 1)
+      t.room.push(&said, t.room.copy(one.shown))
+    }
+    to.said = said.used()
+    if to.mistakes != 0 { to.is_right = false }
+    let bytes = stack(Lists.List(u8))
+    let json = stack(Lists.List(u8))
+    for page in source.pages.at..source.pages.end() {
+      let own = t.pages.get(page) else { break }
+      var names: [u8] = ""
+      for k in 0..p.units.count {
+        let unit = p.units.get(k) else { break }
+        if units.get(k) != at or unit.node != own.node { continue }
+        names = unit.names
+        put_quoted(&e, unit.wrote, &json)
+        if not Sourcing.is_sound(&p, k) { to.is_right = false }
+      }
+      t.room.push_leb(&bytes, length(names))
+      t.room.push_all(&bytes, names)
+    }
+    t.room.push_all(&bytes, json.used())
+    take_in(&e, at, bytes.used(), &to)
+    if to.mistakes == 0 and not to.is_right {
+      to.by = who_is_wrong(&p, &e, &g, at)
+    } else if not to.is_right {
+      to.by = at
+    }
+    if to.is_right { keep(&b, &m, &e, &g, at, bytes.used()) }
+  }
+  let_go(&p)
+  return is_whole
+}
+
+// The first source with a mistake that the source [at] leads to, or [nowhere].
+positional fn who_is_wrong(p: &Sourcing.Program, e: &Edition, g: &Group, at: u32) -> u32 {
+  let marks: &[bool] = e.table.room.zeros(e.table.sources.count)
+  spread(&e, &g, stack([at]), marks)
+  for k in 0..e.table.sources.count {
+    let is_marked = marks[k] else false
+    let path = (e.table.sources.get(k) else Symbols.Source()).path
+    if is_marked and k != at and any(for one in p.faulty.used() { one == path }) { return k }
+  }
+  return nowhere
+}
+
+// Has the store say what [bytes] says of the source [at].
+positional fn keep(b: &Book, m: &Shell.Shell, e: &Edition, g: &Group, at: u32, bytes: [u8]) {
+  let key = stamp(&b, &e, &g, at)
+  let words = Verdicts.words_of(&e.table.room, bytes)
+  if m.verifies_cache {
+    if let had = b.store.find(key) {
+      if had != words {
+        let path = (e.table.sources.get(at) else Symbols.Source()).path
+        Shell.warn(m.room.joined(["puckc: the cache is wrong about the names in `", path, "`\n"]))
+        b.store.drop(key)
+      }
+    }
+  }
+  b.store.put(key, words)
+}
+
+/// Hands the sources of the program [program] to [p]: whole those that [marks] has, of which [asked] says which are
+/// compiled, and of the others the names of their modules. The trees stay those of [e], so [let_go] has to close [p].
+/// [units] gets for each unit the source.
+export positional fn add_all(
+  m: &Shell.Shell,
+  e: &Edition,
+  program: u32,
+  marks: [bool],
+  asked: [bool],
+  p: &Sourcing.Program,
+  units: &Lists.List(u32),
+) {
+  let t = &e.table
+  parse(&m, &e, marks)
+  for at in (t.programs.get(program) else Symbols.Program()).files {
+    let source = t.sources.get(at) else { continue }
+    let facts = e.facts[at] else { continue }
+    let is_marked = marks[at] else false
+    if is_marked and source.file != 0 {
+      Sourcing.add_read(&p, source.path, source.file, asked[at] else false)
+      for name in facts.beside {
+        let folder = Paths.folder_of(m.whole(source.path))
+        if let bytes = m.read(if folder == "" then name else m.room.joined([folder, "/", name])) {
+          Sourcing.put_beside(&p, source.path, name, bytes, true)
+        } else {
+          Sourcing.put_beside(&p, source.path, name, "", false)
+        }
+      }
+    } else {
+      for page in facts.pages { if not page.is_plan { Sourcing.add_name(&p, page.name, page.is_interface) } }
+    }
+    while units.count < p.units.count bound nowhere { m.room.push(&units, at) }
+  }
+}
+
+/// Closes [p], whose trees are those of an [Edition].
+export positional fn let_go(p: &Sourcing.Program) {
+  for k in 0..p.units.count { if let unit = &p.units.used()[k] { unit.file = 0 } }
+  Sourcing.close(&p)
+}
+
+/// Marks what the sources [first] of the program [program] need, with them.
+export positional fn mark_needed(e: &Edition, program: u32, first: [u32], marks: &[bool]) {
+  let g = &e.groups[program] else { return }
+  spread(&e, &g, first, marks)
+  spread(&e, &g, g.relied.used(), marks)
+}
+
+/// Marks what the links in the comments of the sources [first] lead to, with what that needs.
+export positional fn mark_linked(e: &Edition, program: u32, first: [u32], marks: &[bool]) {
+  let g = &e.groups[program] else { return }
+  let homes = stack(Lists.List(u32))
+  for at in first {
+    for name in (e.facts[at] else SourceFacts.Facts()).links {
+      for home in homes_of(&g, name) { e.table.room.push(&homes, home.source) }
+    }
+  }
+  spread(&e, &g, homes.used(), marks)
+}
+
+// ---- Gathering
+
+/// Whether the source [at] of [t] has one of [words] somewhere.
+export positional fn has_word(t: &Symbols.Table, at: u32, words: [[u8]]) -> bool {
+  let text = (t.sources.get(at) else Symbols.Source()).text
+  return any(for one in words { one != "" and Texts.find_word(text = text, word = one, from = 0) != none })
+}
+
+/// By source whether it has one of [words]. Their trees are there from here on.
+export positional fn having(b: &Book, m: &Shell.Shell, words: [[u8]]) -> &[bool] {
+  let marks: &[bool] = b.now.table.room.zeros(b.now.table.sources.count)
+  for k in 0..length(marks) { marks[k] = has_word(&b.now.table, wrap(u32(k)), words) }
+  parse(&m, &b.now, marks)
+  return marks
+}
+
+/// Finds what each place stands for that has one of [words], also in the links of comments. What was gathered before
+/// stays. Returns `false` if the system gives no memory.
+export positional fn gather(b: &Book, m: &Shell.Shell, words: [[u8]]) -> bool {
+  let before = b.words.count
+  for one in words {
+    if one == "" or any(for had in b.words.used() { had == one }) { continue }
+    b.now.table.room.push(&b.words, one)
+  }
+  if b.words.count == before { return true }
+  return gather_in(&b, &m, having(&b, &m, b.words.used()))
+}
+
+/// Does [gather], and finds beside that what every name in the pages [pages] stands for.
+export positional fn gather_whole(b: &Book, m: &Shell.Shell, words: [[u8]], pages: [u32]) -> bool {
+  b.whole = pages
+  return gather(&b, &m, words)
+}
+
+/// Finds what every name in the pages [pages] stands for, and beside that what [gather] would.
+export positional fn gather_all(b: &Book, m: &Shell.Shell, pages: [u32], words: [[u8]]) -> bool {
+  let marks = having(&b, &m, words)
+  for at in pages { marks[(b.now.table.pages.get(at) else Symbols.Page()).source] = true else { continue } }
+  b.words.count = 0
+  return gather_in(&b, &m, marks)
+}
+
+positional fn gather_in(b: &Book, m: &Shell.Shell, marks: [bool]) -> bool {
+  let e = &b.now
+  let t = &e.table
+  b.marks = marks
+  parse(&m, &e, marks)
+  m.lap("reading the trees")
+  if not learn(&b, &m, &e, marks) { return no_memory() }
+  m.lap("finding what the names stand for")
+  t.references.count = 0
+  b.open_places.count = 0
+  let linked: &[bool] = m.room.zeros(t.sources.count)
+  for program in 0..t.programs.count {
+    for at in (t.programs.get(program) else Symbols.Program()).files {
+      let is_marked = marks[at] else false
+      if not is_marked { continue }
+      let source = t.sources.get(at) else { continue }
+      let had = known_of(&e, program, at)
+      for nth in 0..source.pages.count {
+        let page: u32 = wrap(source.pages.at + nth)
+        let own = t.pages.get(page) else { break }
+        if own.kind != .Module and own.kind != .Interface { continue }
+        let lines = had.pages[nth] else []
+        take_lines(&b, program, page, lines)
+        if not had.is_right { list_open(&b, page, lines) }
+      }
+      if link_homes(&b, &m, program, at) { linked[at] = true else { continue } }
+    }
+  }
+  t.settle(linked)
+  m.lap("putting them in order")
+  return not t.room.short and not m.room.short
+}
+
+/// The pages that [gather] looked at last.
+export positional fn asked_pages(b: &Book) -> [u32] {
+  let all = stack(Lists.List(u32))
+  let t = &b.now.table
+  for k in 0..t.pages.count {
+    let is_marked = b.marks[(t.pages.get(k) else Symbols.Page()).source] else false
+    if is_marked { t.room.push(&all, k) }
+  }
+  return all.used()
+}
+
+/// The page with the mistake for which nobody can say all of the page [at]: itself or one that it needs, or
+/// [Grammar.nowhere] if nothing is wrong.
+export positional fn blocker(b: &Book, at: u32) -> u32 {
+  let t = &b.now.table
+  let own = t.pages.get(at) else { return nowhere }
+  for program in 0..t.programs.count {
+    let one = known_of(&b.now, program, own.source)
+    if not one.is_read or one.is_right { continue }
+    if one.by == own.source or one.by == nowhere { return at }
+    return (t.sources.get(one.by) else Symbols.Source()).pages.at
+  }
+  return nowhere
+}
+
+positional fn is_asked(b: &Book, text: [u8]) -> bool { return any(for one in b.words.used() { one == text }) }
+
+// The name in front of the dot that stands in front of the byte [at] of [text], or nothing.
+positional fn word_before(text: [u8], at: u32) -> [u8] {
+  if at == 0 or (text[at - 1] else ' ') != '.' { return "" }
+  var from = at - 1
+  while from > 0 bound nowhere {
+    if not Texts.is_name_byte(c = text[from - 1] else ' ') { break }
+    from -= 1
+  }
+  return text[from..at - 1] else ""
+}
+
+/// How the use of a [NameTable.Line] is told.
+export positional fn use_of(use: NameTable.Use) -> Symbols.Use {
+  return match use {
+    calls { .calls }
+    addresses { .addresses }
+    none, reads { .reads }
+    writes { .writes }
+    types { .types }
+  }
+}
+
+// Puts what [lines] says of the page [page] behind the references, as far as it has one of the words, or all if there
+// are none.
+positional fn take_lines(b: &Book, program: u32, page: u32, lines: [NameTable.Line]) {
+  let t = &b.now.table
+  let own = t.pages.get(page) else { return }
+  let text = t.text_of(page)
+  let takes_all = b.words.count == 0 or any(for one in b.whole { one == page })
+  let tree = &t.tree(own.source)[0].tree
+  var item = Symbols.next_item(&tree, own.node, nowhere)
+  var next = Symbols.next_item(&tree, own.node, item)
+  for line in lines {
+    let word = text[line.start..line.end] else ""
+    if not takes_all and not is_asked(&b, word) and not is_asked(&b, word_before(text, line.start)) { continue }
+    while next != nowhere and tree.span(next).start <= line.start bound nowhere {
+      item = next
+      next = Symbols.next_item(&tree, own.node, item)
+    }
+    var one = Symbols.Reference(
+      from = page,
+      to = page,
+      start = line.start,
+      end = line.end,
+      use = use_of(line.use),
+      item = item,
+      name = line.name,
+      member = line.member,
+    )
+    if line.declared != 0 {
+      one.is_local = true
+      one.declared = line.declared - 1
+      t.room.push(&t.references, one)
+    } else if line.home == "" {
+      t.room.push(&t.references, one)
+    } else {
+      for to in pages_named(&b.now, program, line.home) {
+        one.to = to
+        t.room.push(&t.references, one)
+      }
+    }
+  }
+}
+
+/// The pages of the program [program] that others call [name], in the order of its files.
+export positional fn pages_named(e: &Edition, program: u32, name: [u8]) -> [u32] {
+  let g = &e.groups[program] else { return [] }
+  let own = if name == "host" then "Host" else name
+  let all = stack(Lists.List(u32))
+  for home in homes_of(&g, own) {
+    let pages = (e.table.sources.get(home.source) else Symbols.Source()).pages
+    for k in pages.at..pages.end() {
+      let page = e.table.pages.get(k) else { break }
+      if page.name != own and page.implements != own { continue }
+      if not any(for had in all.used() { had == k }) { e.table.room.push(&all, k) }
+    }
+  }
+  return all.used()
+}
+
+// Has [Book.open_places] say which names of the page [page], in which something is wrong, [lines] says nothing of.
+positional fn list_open(b: &Book, page: u32, lines: [NameTable.Line]) {
+  let t = &b.now.table
+  let own = t.pages.get(page) else { return }
+  let tree = &t.tree(own.source)[0].tree
+  let kinds = tree.tokens.kinds
+  var item = Symbols.next_item(&tree, own.node, nowhere)
+  while item != nowhere bound nowhere {
+    let whole = tree.node(item)
+    for k in whole.first..max(whole.first, whole.end) {
+      if (kinds[k] else .End) != .Name or not is_asked(&b, tree.tokens.text(k)) { continue }
+      let start = tree.tokens.token(k).start
+      let place = Views.partition_point(items = lines, before = (it) { it.start < start })
+      let is_known = (lines[place] else NameTable.Line(start = nowhere)).start == start
+      if is_known or is_head(&tree, item, k) { continue }
+      if any(for had in b.open_places.used() { had.page == page and had.token == k }) { continue }
+      t.room.push(
+        &b.open_places,
+        Open(
+          page = page,
+          token = k,
+          is_dotted = k > 0 and (kinds[k - 1] else .End) == .Dot,
+          is_called = (kinds[k + 1] else .End) == .OpenParen,
+          is_label = is_label(&tree, k),
+        ),
+      )
+    }
+    item = Symbols.next_item(&tree, own.node, item)
+  }
+}
+
+/// Whether the token [k] is what the item [item], a member or a parameter of it is called.
+export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
+  if tree.name_token(item) == k { return true }
+  for at in item..max(item, tree.node(item).next) {
+    let one = tree.node(at)
+    if k < one.first or k >= one.end { continue }
+    if Symbols.is_member(&tree, at) and tree.own_token_of(id = at, kind = .Name, nth = 0) == k { return true }
+  }
+  return false
+}
+
+/// Whether the token [k] says for which parameter or member a value is.
+export positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
+  let before = if k == 0 then Grammar.nowhere else k - 1
+  let front = tree.tokens.kinds[before] else .End
+  return (tree.tokens.kinds[k + 1] else .End) == .Assign and (front == .OpenParen or front == .Comma)
+}
+
+// Reads the trees that the links of the source [at] with one of the words lead into, and returns whether it has such. A
+// link with three names goes on through the type of the second, which can be of another module.
+positional fn link_homes(b: &Book, m: &Shell.Shell, program: u32, at: u32) -> bool {
+  let e = &b.now
+  let g = &e.groups[program] else { return false }
+  let text = (e.table.sources.get(at) else Symbols.Source()).text
+  let marks: &[bool] = m.room.zeros(e.table.sources.count)
+  var is_one = false
+  for k in 0..length(text) {
+    if text[k] != '[' { continue }
+    var from = k + 1
+    var names: u32 = 0
+    var has = b.words.count == 0
+    var first: [u8] = ""
+    while from < length(text) bound 64 {
+      var end = from
+      while end < length(text) and Texts.is_name_byte(c = text[end]) bound 4096 { end += 1 }
+      let word = text[from..end]
+      if word == "" { break }
+      if names == 0 { first = word }
+      wrap(names += 1)
+      has = has or is_asked(&b, word)
+      let next = text[end] else ' '
+      if next == '.' {
+        from = end + 1
+        continue
+      }
+      if next == ']' and has {
+        is_one = true
+        for home in homes_of(&g, first) {
+          marks[home.source] = true else { break }
+          if names < 3 { continue }
+          for other in ((g.leads[home.source] else Spans.Span()).view(g.ways.used()) else []) {
+            marks[other] = true else { break }
+          }
+        }
+      }
+      break
+    }
+  }
+  if is_one { parse(&m, &e, marks) }
+  return is_one
+}
+
+// ---- What the declarations are
+
+/// The item of the page [page] that is called [name], or [Grammar.nowhere].
+export positional fn item_of(t: &Symbols.Table, page: u32, name: [u8]) -> u32 {
+  let own = t.pages.get(page) else { return nowhere }
+  let tree = &t.tree(own.source)[0].tree
+  var item = Symbols.next_item(&tree, own.node, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.kind(item) != .Import and tree.titled(item) == name { return item }
+    item = Symbols.next_item(&tree, own.node, item)
+  }
+  return nowhere
+}
+
+// ---- After an edit
+
+/// Has the store know what the names stand for in the sources of [to] whose text is that of [Book.now], now that others
+/// that they lead to declare something else: what they stood for, once [all] have their new names. What was edited it
+/// knows from its own reading.
+export positional fn carry(b: &Book, m: &Shell.Shell, to: &Edition, texts: [Symbols.Source], all: [Carrying.Renamed]) {
+  if not b.store.is_open { return }
+  let t = &to.table
+  let changed = stack(Lists.List(u32))
+  for k in 0..length(texts) { if texts[k].file != 0 { m.room.push(&changed, wrap(u32(k))) } }
+  for program in 0..t.programs.count {
+    let files = (t.programs.get(program) else Symbols.Program()).files
+    if not any(for at in changed.used() { any(for one in files { one == at }) }) { continue }
+    let was = &b.now.groups[program] else { break }
+    let g = &to.groups[program] else { break }
+    // Who leads to a source that was edited.
+    let near: &[bool] = m.room.zeros(t.sources.count)
+    for at in changed.used() { near[at] = true else { break } }
+    var grows = true
+    while grows bound nowhere {
+      grows = false
+      for at in files {
+        let is_near = near[at] else true
+        if is_near { continue }
+        if any(for other in ((g.leads[at] else Spans.Span()).view(g.ways.used()) else []) { near[other] else false }) {
+          near[at] = true else { continue }
+          grows = true
+        }
+      }
+    }
+    for at in files {
+      let is_near = near[at] else false
+      if not is_near or (texts[at] else Symbols.Source()).file != 0 { continue }
+      let words = b.store.find(stamp(&b, &b.now, &was, at)) else { continue }
+      let bytes = turned_in(&to, at, Verdicts.bytes_of(&t.room, words), all)
+      b.store.put(stamp(&b, &to, &g, at), Verdicts.words_of(&t.room, bytes))
+    }
+  }
+}
+
+positional fn turned_in(e: &Edition, at: u32, bytes: [u8], all: [Carrying.Renamed]) -> [u8] {
+  let source = e.table.sources.get(at) else { return bytes }
+  let made = stack(Lists.List(u8))
+  let from = stack(Texts.Cursor(rest = bytes))
+  for k in source.pages.at..source.pages.end() {
+    let own = NameTable.taken(&from, NameTable.number(&from))
+    let page = (e.table.pages.get(k) else Symbols.Page()).name
+    let now = Carrying.rewritten(own, page, all, &e.table.room)
+    e.table.room.push_leb(&made, length(now))
+    e.table.room.push_all(&made, now)
+  }
+  e.table.room.push_all(&made, from.rest)
+  return made.used()
+}

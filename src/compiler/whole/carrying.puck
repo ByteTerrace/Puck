@@ -1,0 +1,308 @@
+/// Whether the names of a program stand for the same things after a refactoring: what they stood for before it, with
+/// the new names, is held against what the reader says of the new texts.
+///
+///     let same = Carrying.turned(all, "Shop", line)       // what a line says once [all] have their new names
+///     let other = Carrying.first_other(..)                // the first name that stands for something else
+///     let other = Carrying.changed(..)                    // the first item that names something else
+module Carrying
+import Arenas
+import Grammar
+import Lists
+import NameTable
+import Supplies
+import Symbols
+import Texts
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+/// Something that has the name [now] and had [was]: a declaration [of] the module [home], or with [member] that one of
+/// the declaration, or the module itself if [is_module]. A variable has none of these. With [to] the declaration lies
+/// in that module now.
+export struct Renamed {
+  home: [u8] = ""
+  of: [u8] = ""
+  member: [u8] = ""
+  was: [u8] = ""
+  now: [u8] = ""
+  is_module: bool = false
+  to: [u8] = ""
+}
+
+/// What [line], which stands in the module [own], says once [all] have their new names.
+export positional fn turned(all: [Renamed], own: [u8], line: NameTable.Line) -> NameTable.Line {
+  if line.declared != 0 { return line }
+  let home = if line.home == "" then own else line.home
+  var made = line
+  for one in all {
+    if one.home != home { continue }
+    if one.is_module {
+      if line.home != "" { made.home = one.now }
+      continue
+    }
+    if one.of == "" { continue }
+    if one.member == "" {
+      if one.was != line.name { continue }
+      made.name = one.now
+      if one.to != "" { made.home = one.to }
+      continue
+    }
+    let is_state = one.of == "state" and line.name == "State"
+    if (one.of == line.name or is_state) and one.member == line.member { made.member = one.now }
+  }
+  return made
+}
+
+/// What [NameTable.write] wrote to [bytes] of the module [own], once [all] have their new names.
+export positional fn rewritten(bytes: [u8], own: [u8], all: [Renamed], room: &Supplies.Supply) -> [u8] {
+  if length(bytes) == 0 { return bytes }
+  let from = stack(Texts.Cursor(rest = bytes))
+  let made = stack(Lists.List(u8))
+  let count = min(NameTable.number(&from), length(bytes))
+  room.push_leb(&made, count)
+  for _ in 0..count {
+    let home = NameTable.taken(&from, NameTable.number(&from))
+    let name = NameTable.taken(&from, NameTable.number(&from))
+    let member = NameTable.taken(&from, NameTable.number(&from))
+    let one = turned(all, own, NameTable.Line(home = home, name = name, member = member))
+    for text in stack([one.home, one.name, one.member]) {
+      room.push_leb(&made, length(text))
+      room.push_all(&made, text)
+    }
+  }
+  room.push_all(&made, from.rest)
+  return made.used()
+}
+
+// A token that is a name, and where it begins.
+struct Word { token: u32 = 0 start: u32 = 0 }
+
+positional fn words_of(room: &Supplies.Supply, tree: &Grammar.Tree, page: u32) -> [Word] {
+  let kinds = tree.tokens.kinds
+  let whole = tree.node(page)
+  let all = stack(Lists.List(Word))
+  for k in whole.first..max(whole.first, whole.end) {
+    if (kinds[k] else .End) == .Name { room.push(&all, Word(token = k, start = tree.tokens.token(k).start)) }
+  }
+  return all.used()
+}
+
+// The place in [all] of the word that begins at the byte [start].
+positional fn place_of(all: [Word], start: u32) -> u64? {
+  let at = Views.partition_point(items = all, before = (it) { it.start < start })
+  let one = all[at] else { return none }
+  if one.start != start { return none }
+  return at
+}
+
+/// A page of an edition: its tree, its node there, its name, and what its names stand for.
+export struct Side { tree: Grammar.Tree node: u32 name: [u8] lines: [NameTable.Line] }
+
+/// The byte in [now] of the first name that stands for something else there than in [was] with the new names of [all],
+/// or none if all are the same. Beside those names the two have the same words in the same order, but for the old names
+/// that a save or a library still has: ` from price` and ` as "price"`.
+export positional fn first_other(room: &Supplies.Supply, was: &Side, now: &Side, all: [Renamed]) -> u32? {
+  let before = words_of(&room, &was.tree, was.node)
+  let after = words_of(&room, &now.tree, now.node)
+  // For each word of the old text its place among the new ones.
+  let places: &[u32] = room.zeros(length(before))
+  var next: u64 = 0
+  for k in 0..length(before) {
+    let first = was.tree.tokens.text(before[k].token)
+    while next < length(after) bound nowhere {
+      let second = now.tree.tokens.text(after[next].token)
+      if first == second or any(for one in all { one.was == first and one.now == second }) { break }
+      let is_left = second == "from" or second == "as" or any(for one in all { one.was == second })
+      if not is_left { return after[next].start }
+      next += 1
+    }
+    if next >= length(after) { return (after[sat(length(after) - 1)] else Word()).start }
+    places[k] = clamp(next) else { break }
+    next += 1
+  }
+  // What is left at the end can only be such names too.
+  for k in next..max(next, length(after)) {
+    let text = now.tree.tokens.text((after[k] else Word()).token)
+    if text != "from" and text != "as" and not any(for one in all { one.was == text }) {
+      return (after[k] else Word()).start
+    }
+  }
+  for k in 0..max(length(was.lines), length(now.lines)) {
+    let there = now.lines[k] else {
+      let gone = place_of(before, (was.lines[k] else NameTable.Line()).start) else { return 0 }
+      return (after[(places[gone] else 0)] else Word()).start
+    }
+    let line = was.lines[k] else { return there.start }
+    let place = place_of(before, line.start) else { return there.start }
+    let start = (after[(places[place] else 0)] else Word()).start
+    if there.start != start { return min(there.start, start) }
+    if (line.declared == 0) != (there.declared == 0) or line.use != there.use { return there.start }
+    if line.declared != 0 {
+      let declared = place_of(before, line.declared - 1) else { return there.start }
+      if (after[(places[declared] else 0)] else Word()).start != there.declared - 1 { return there.start }
+      continue
+    }
+    let same = turned(all, was.name, line)
+    if same.home != there.home or same.name != there.name or same.member != there.member { return there.start }
+  }
+  return none
+}
+
+/// The name of the item of [side] in which the byte [start] stands, with that of the page.
+export positional fn told(room: &Supplies.Supply, side: &Side, start: u32) -> [u8] {
+  var item = Symbols.next_item(&side.tree, side.node, nowhere)
+  while item != nowhere bound nowhere {
+    let span = side.tree.span(item)
+    if start >= span.start and start < span.end {
+      let name = side.tree.titled(item)
+      return if name == "" then side.name else room.joined([side.name, ".", name])
+    }
+    item = Symbols.next_item(&side.tree, side.node, item)
+  }
+  return side.name
+}
+
+// ---- What moved
+
+// What an item names: for each name a text that says the use, the module, the name and the member.
+struct Item { name: [u8] = "" says: Lists.List([u8]) }
+
+// Puts the items of [side] behind [to], each under the module that [all] says it is in now. What has no name, such as a
+// block of tests, goes along with what stands before it, so all of those are one item under [blocks].
+positional fn put_items(room: &Supplies.Supply, side: &Side, all: [Renamed], blocks: [u8], to: &Lists.List(Item)) {
+  var item = Symbols.next_item(&side.tree, side.node, nowhere)
+  var next: u64 = 0
+  while item != nowhere bound nowhere {
+    let title = side.tree.titled(item)
+    let is_moved = first(for one in all where one.home == side.name and one.of == title { one.to }) else side.name
+    let name: [u8] = if title == "" then blocks else room.joined([is_moved, ".", title])
+    var at = first_position(for one in to.used() where one.name == name) else nowhere
+    if at == nowhere {
+      let made = stack(Item)
+      made.name = name
+      room.push(&to, made)
+      at = to.count - 1 else 0
+    }
+    let own = &to.used()[at] else { return }
+    let span = side.tree.span(item)
+    while next < length(side.lines) bound nowhere {
+      let line = side.lines[next] else { break }
+      if line.start >= span.end { break }
+      next += 1
+      if line.start < span.start { continue }
+      room.push(&own.says, said(&room, side.name, line, all))
+    }
+    item = Symbols.next_item(&side.tree, side.node, item)
+  }
+}
+
+positional fn said(room: &Supplies.Supply, own: [u8], line: NameTable.Line, all: [Renamed]) -> [u8] {
+  let use = room.decimal(u32(u8(line.use)))
+  if line.declared != 0 { return room.joined([use, " ", line.member]) }
+  let now = turned(all, own, line)
+  // The module itself in front of what it declares is the same as nothing there.
+  let home = if now.home == "" then own else now.home
+  return room.joined([use, " ", home, ".", now.name, ".", now.member])
+}
+
+/// The first item that names something else in [now] than in [was] once [all] lie where they are now, or nothing. A
+/// call `x.f()` can have become `M.f(x)`, so the order does not count. The pages of [blocks] have their blocks of tests
+/// together, since those go with what stands before them.
+export positional fn changed(
+  room: &Supplies.Supply,
+  was: &[Side],
+  now: &[Side],
+  all: [Renamed],
+  blocks: [[u8]],
+) -> [u8] {
+  let before = stack(Lists.List(Item))
+  let after = stack(Lists.List(Item))
+  for k in 0..length(was) {
+    let one = &was[k]
+    let shared = any(for name in blocks { name == one.name })
+    let own = room.joined([if shared then "" else one.name, "."])
+    put_items(&room, &one, all, own, &before)
+    if let there = &now[k] { put_items(&room, &there, [], own, &after) }
+  }
+  for k in 0..before.count {
+    let one = &before.used()[k] else { break }
+    let at = first_position(for other in after.used() where other.name == one.name) else {
+      // An item without names says nothing.
+      if one.says.count == 0 { continue }
+      return one.name
+    }
+    let other = &after.used()[at] else { break }
+    room.sort(items = &one.says.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+    room.sort(items = &other.says.used(), less = (a, b) { Views.is_less(a = a, b = b) })
+    if one.says.count != other.says.count { return one.name }
+    for n in 0..one.says.count { if (one.says.get(n) else "") != (other.says.get(n) else "") { return one.name } }
+  }
+  for one in after.used() {
+    if one.says.count != 0 and not any(for had in before.used() { had.name == one.name }) { return one.name }
+  }
+  return ""
+}
+
+// ---- Examples
+
+// What [first_other] and [told] say of the module in [was] with the names [before] and the one in [now] with [after]: nothing if all
+// is the same, or the item that is not.
+positional fn told_of(was: [u8], before: [NameTable.Line], now: [u8], after: [NameTable.Line], all: [Renamed]) -> [u8] {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let first = stack(Grammar.Parsed)
+  let second = stack(Grammar.Parsed)
+  if not Grammar.read(source = was, to = &first, from = &arena.source) { return "?" }
+  if not Grammar.read(source = now, to = &second, from = &arena.source) { return "?" }
+  let a = stack(Side(tree = first.tree, node = first.tree.child(0, .Module), name = "Shop", lines = before))
+  let b = stack(Side(tree = second.tree, node = second.tree.child(0, .Module), name = "Shop", lines = after))
+  let at = first_other(&room, &a, &b, all) else { return "" }
+  return if told(&room, &b, at) == "Shop.price" then "Shop.price" else "something"
+}
+
+const shop: [u8] = "module Shop\nfn price(of: u32) -> u32 { return of }\n"
+
+example {
+  let own = stack([
+    NameTable.Line(start = 21, end = 23, use = .reads, declared = 22),
+    NameTable.Line(start = 46, end = 48, use = .reads, declared = 22)
+  ])
+  // A function, and what lies behind its name.
+  let fee: [u8] = "module Shop\nfn fee(of: u32) -> u32 { return of }\n"
+  let moved = stack([
+    NameTable.Line(start = 19, end = 21, use = .reads, declared = 20),
+    NameTable.Line(start = 44, end = 46, use = .reads, declared = 20)
+  ])
+  let renamed: [Renamed] = [Renamed(home = "Shop", of = "price", was = "price", now = "fee")]
+  told_of(shop, own, fee, moved, renamed) == ""
+  // Without that name nobody can say what the other word is.
+  told_of(shop, own, fee, moved, []) == "something"
+  // A variable, where the lines were broken anew.
+  let it = stack([
+    NameTable.Line(start = 22, end = 24, use = .reads, declared = 23),
+    NameTable.Line(start = 49, end = 51, use = .reads, declared = 23)
+  ])
+  let broken: [u8] = "module Shop\n\nfn price(it: u32) -> u32 {\n  return it\n}\n"
+  told_of(shop, own, broken, it, [Renamed(was = "of", now = "it")]) == ""
+  // The same words, of which one stands for something else now.
+  let other = stack([own[0], NameTable.Line(start = 46, end = 48, use = .reads, name = "of")])
+  told_of(shop, own, shop, other, []) == "Shop.price"
+  told_of(shop, own, shop, own[0..1], []) == "Shop.price"
+}
+
+example {
+  let line = NameTable.Line(use = .reads, home = "Box", name = "Thing", member = "cost")
+  // A declaration takes its members along, and the same name of another module stays.
+  let all: [Renamed] = [
+    Renamed(home = "Box", of = "Thing", was = "Thing", now = "Good"),
+    Renamed(home = "Lid", of = "Thing", was = "Thing", now = "Bad"),
+    Renamed(home = "Box", of = "Thing", member = "cost", was = "cost", now = "price")
+  ]
+  let now = turned(all, "Shop", line)
+  now.home == "Box" and now.name == "Good" and now.member == "price"
+  // One that lies elsewhere now, and a module with another name.
+  turned([Renamed(home = "Box", of = "Thing", was = "Thing", now = "Thing", to = "Lid")], "Shop", line).home == "Lid"
+  turned([Renamed(home = "Box", was = "Box", now = "Case", is_module = true)], "Shop", line).home == "Case"
+}

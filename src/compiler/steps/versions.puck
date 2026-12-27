@@ -47,7 +47,7 @@ export struct Versions {
   /// The threads, if somebody lends some. Lowering recurses for each construct that stands in another, up to
   /// `Weaving.most_deep`, which takes more than the stack of `Commands.crew`: lend `Commands.deep_crew`.
   crew: Crews.Crew
-  tells: bool               /// Whether each step says in its mark the node of the source, times 4. Set it before [make].
+  tells: bool               /// Whether each step says where it comes from ([Edited.place_of]). Set it before [make].
   by: u64                   // Where memory comes from without them.
   workers: Lists.List(u64)  // The address of each.
   all: Lists.List(Workers.Version)

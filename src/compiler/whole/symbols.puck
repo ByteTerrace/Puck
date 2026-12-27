@@ -1,0 +1,337 @@
+/// What several programs declare, and every place that names it, for whoever asks for a name, renames or moves it. A
+/// file that several programs have is one [Source], with one [Page] for each module in it. [NameBook] fills it:
+///
+///     table.open(by = &by)
+///     .. sources, pages, programs and references ..
+///     table.settle(marks)
+///     for one in table.incoming(page) { ... }
+///     table.close()
+///
+/// A source gets its tree once somebody asks for that ([tree]), since most commands look into few of them. The module
+/// is raw because trees lie at addresses.
+raw module Symbols
+import Arenas
+import Comments
+import Files
+import Grammar
+import Lists
+import Pages
+import Sorts
+import Spans
+import Supplies
+import Texts
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+/// A file of the programs.
+export struct Source {
+  path: [u8] = ""            /// The one that messages show.
+  text: [u8] = ""
+  standard: bool = false     /// Whether it is of the standard library.
+  file: u64 = 0              /// The address of its [Files.File], or 0 before somebody asked for its tree.
+  pages: Spans.Span = Spans.Span()  /// In [Table.pages].
+}
+
+/// A program: its files, by their places in [Table.sources].
+export struct Program { files: [u32] = [] }
+
+/// A module, an interface, a world or a node.
+export struct Page {
+  name: [u8] = ""
+  source: u32 = 0            /// In [Table.sources].
+  node: u32 = 0              /// In the tree of that.
+  kind: Grammar.SyntaxKind = .Module
+  implements: [u8] = ""      /// The interface that it implements, or nothing.
+}
+
+/// How a name is used. The first five have the order of [NameTable.Use].
+export enum Use: u8 { calls = 0 addresses = 1 reads = 2 writes = 3 types = 4 links = 5 }
+
+/// A place that names something: the bytes [start] to [end] of the page [from], and what they stand for.
+export struct Reference {
+  from: u32 = 0              /// In [Table.pages], as [to].
+  to: u32 = 0
+  start: u32 = 0
+  end: u32 = 0
+  use: Use = .calls
+  is_local: bool = false     /// Whether it is a variable or a parameter of [from].
+  is_way: bool = false       /// Whether it is a name in a link before the last one.
+  item: u32 = 0              /// The item of [from] that it stands in, a node.
+  declared: u32 = 0          /// The byte where a variable is declared.
+  name: [u8] = ""            /// The declaration in [to], `state` for that block, or nothing for the module itself.
+  member: [u8] = ""          /// The member of that, or what a variable is called.
+}
+
+/// All that the programs declare and name. It is large and stays where it is while it is open.
+export struct Table {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  by: ptr                            /// The [Pages.System] that all of it comes from.
+  sources: Lists.List(Source)
+  programs: Lists.List(Program)
+  pages: Lists.List(Page)
+  references: Lists.List(Reference)  /// By [Reference.to] and then by [Reference.from] and place, after [settle].
+  leaving: [u32]                     /// The places in [references] by [Reference.from] and then by place.
+  opened: Lists.List(u64)            // The addresses of the trees that were read here.
+}
+
+/// Something with a name: a module, an item [of] it, a [member] of that, or a parameter of it.
+export struct Name {
+  page: u32 = 0
+  item: u32 = 0              /// The node.
+  of: [u8] = ""
+  member: [u8] = ""
+  is_parameter: bool = false
+}
+
+/// Opens [t] with memory from [by]. Returns `false` if the system gives none.
+export fn open(t: &Table, by: &Pages.System) -> bool {
+  t.by = address(by)
+  if not t.arena.open(by = &by, first = 1 << 26) { return false }
+  t.room.open(&t.arena.source)
+  return true
+}
+
+/// Gives back all memory of [t], with the trees that it read.
+export fn close(t: &Table) {
+  for at in t.opened.used() { view_from_pointer(&[Files.File], ptr(at), 1)[0].arena.close() }
+  t.arena.close()
+}
+
+// ---- Reading
+
+/// Has [t] close the tree at the address [file], which somebody read for it.
+export positional fn owns(t: &Table, file: u64) { t.room.push(&t.opened, file) }
+
+/// The tree of the source [at], which is read if nobody did.
+export positional fn tree(t: &Table, at: u32) -> &[Files.File] where length(result) == 1 {
+  let own = &t.sources.used()[at] else { return view_from_pointer(&[Files.File], null, 1) }
+  if own.file == 0 {
+    own.file = u64(Files.read(source = own.text, asked = .tree, by = &Pages.System(t.by)))
+    if own.file != 0 { t.owns(own.file) }
+  }
+  return view_from_pointer(&[Files.File], ptr(own.file), 1)
+}
+
+/// Whether the tree of the source of the page [at] is there.
+export positional fn is_open(t: &Table, at: u32) -> bool {
+  return (t.sources.get((t.pages.get(at) else Page()).source) else Source()).file != 0
+}
+
+/// The text of the source of the page [at].
+export positional fn text_of(t: &Table, at: u32) -> [u8] {
+  return (t.sources.get((t.pages.get(at) else Page()).source) else Source()).text
+}
+
+// ---- Items
+
+/// The item of [page] behind [item], or the first one for [nowhere], and [nowhere] behind the last one. Those of a
+/// `foreign` block stand for it.
+export positional fn next_item(tree: &Grammar.Tree, page: u32, item: u32) -> u32 {
+  let end = tree.node(page).next
+  var at = if item == nowhere then wrap(page + 1) else tree.node(item).next
+  if at < end and tree.kind(at) == .Foreign { at = wrap(at + 1) }
+  return if at < end then at else nowhere
+}
+
+/// Whether [node] is a member of a struct, an enum or `state`.
+export positional fn is_member(tree: &Grammar.Tree, node: u32) -> bool {
+  let kind = tree.kind(node)
+  return kind == .Field or kind == .Member or kind == .EnumValue
+}
+
+/// Puts all that has a name behind [to], in the sources that [marks] has, or in all if it says nothing, as far as trees
+/// are there: the modules and interfaces, their items with a name, the members of these and, if [parameters], those of
+/// functions.
+export fn names(t: &Table, to: &Lists.List(Name), marks: [bool], parameters: bool) {
+  for k in 0..t.pages.count {
+    let page = t.pages.get(k) else { break }
+    if (page.kind != .Module and page.kind != .Interface) or not t.is_open(k) { continue }
+    if length(marks) != 0 and not (marks[page.source] else false) { continue }
+    let tree = &t.tree(page.source)[0].tree
+    t.room.push(&to, Name(page = k, item = page.node))
+    var item = next_item(&tree, page.node, nowhere)
+    while item != nowhere bound nowhere {
+      let kind = tree.kind(item)
+      let of = tree.titled(item)
+      if kind != .Import and tree.name_token(item) != none { t.room.push(&to, Name(page = k, item = item, of = of)) }
+      let has_members = kind == .State or kind == .Struct or kind == .Enum
+      var at = wrap(item + 1)
+      let end = tree.node(item).next
+      while at < end bound nowhere {
+        if has_members and is_member(&tree, at) {
+          t.room.push(&to, Name(page = k, item = at, of = of, member = tree.own_name(at, 0)))
+        }
+        if parameters and tree.kind(at) == .Parameters {
+          var one = wrap(at + 1)
+          while one < tree.node(at).next bound nowhere {
+            let name = tree.own_name(one, 0)
+            if tree.kind(one) == .Parameter {
+              t.room.push(&to, Name(page = k, item = one, of = of, member = name, is_parameter = true))
+            }
+            one = tree.node(one).next
+          }
+        }
+        at = tree.node(at).next
+      }
+      item = next_item(&tree, page.node, item)
+    }
+  }
+}
+
+/// Whether [r], which leads to the page of [n], names it or a part of it.
+export positional fn means(n: &Name, r: &Reference) -> bool {
+  if r.to != n.page or r.is_local or n.is_parameter { return false }
+  if n.of == "" { return true }
+  return (r.name == n.of or (r.name == "State" and n.of == "state")) and (n.member == "" or r.member == n.member)
+}
+
+// ---- Links
+
+// The modules and interfaces that a link in a file of [program] can name, its own first.
+positional fn tops(t: &Table, program: Program) -> [Comments.Top] {
+  let all = stack(Lists.List(Comments.Top))
+  let own = program.files
+  for others in 0..2 {
+    for one in t.pages.used() {
+      if one.kind != .Module and one.kind != .Interface { continue }
+      if (t.sources.get(one.source) else Source()).file == 0 { continue }
+      let is_own = any(for at in own { at == one.source })
+      if is_own != (others == 0) or any(for had in all.used() { had.name == one.name }) { continue }
+      let file = (t.sources.get(one.source) else Source()).file
+      t.room.push(&all, Comments.Top(name = one.name, file = file, node = one.node))
+    }
+  }
+  return all.used()
+}
+
+positional fn page_at(t: &Table, file: u64, node: u32) -> u32 {
+  for k in 0..t.pages.count {
+    let one = t.pages.get(k) else { break }
+    if one.node == node and (t.sources.get(one.source) else Source()).file == file { return k }
+  }
+  return nowhere
+}
+
+positional fn follow(t: &Table, marks: [bool]) {
+  let done: &[bool] = t.room.zeros(t.sources.count)
+  for program in t.programs.used() {
+    let near = tops(&t, program)
+    for source in program.files {
+      let is_done = done[source] else true
+      let is_marked = marks[source] else false
+      if is_done or not is_marked { continue }
+      done[source] = true else { continue }
+      let from = t.sources.get(source) else { continue }
+      let tree = &t.tree(source)[0].tree
+      var page = from.pages.at
+      var item = nowhere
+      for one in Comments.links(room = &t.room, file = from.file, tops = near) {
+        while page + 1 < from.pages.end() bound nowhere {
+          if tree.span((t.pages.get(page) else Page()).node).end > one.start { break }
+          page += 1
+          item = nowhere
+        }
+        let node = (t.pages.get(page) else Page()).node
+        // A comment above an item belongs to it.
+        while item == nowhere or tree.span(item).end < one.start bound nowhere {
+          let next = next_item(&tree, node, item)
+          if next == nowhere { break }
+          item = next
+        }
+        put_link(&t, page, if item == nowhere then node else item, one)
+      }
+    }
+  }
+}
+
+positional fn put_link(t: &Table, from: u32, item: u32, link: Comments.Linked) {
+  let to = page_at(&t, link.file, link.top)
+  let page = t.pages.get(to) else { return }
+  let tree = &t.tree(page.source)[0].tree
+  var one = Reference(from = from, to = to, start = link.start, end = link.end, use = .links, item = item)
+  one.is_way = not link.last
+  let kind = tree.kind(link.item)
+  if kind == .Parameter {
+    one.is_local = true
+    one.declared = tree.span(link.item).start
+    one.member = tree.own_name(link.item, 0)
+  } else if is_member(&tree, link.item) {
+    one.member = tree.own_name(link.item, 0)
+    var at = next_item(&tree, page.node, nowhere)
+    while at != nowhere bound nowhere {
+      if at < link.item and link.item < tree.node(at).next { one.name = tree.titled(at) }
+      at = next_item(&tree, page.node, at)
+    }
+  } else if link.item != link.top {
+    one.name = if kind == .State then "State" else tree.titled(link.item)
+  }
+  t.room.push(&t.references, one)
+  // What names an interface leads to each module that implements it too.
+  if page.kind != .Interface or one.is_local { return }
+  for k in 0..t.pages.count {
+    if (t.pages.get(k) else Page()).implements != page.name { continue }
+    one.to = k
+    t.room.push(&t.references, one)
+  }
+}
+
+// ---- The order
+
+positional fn is_before(all: [Reference], a: u32, b: u32) -> bool {
+  let x = all[a] else { return false }
+  let y = all[b] else { return false }
+  if x.to != y.to { return x.to < y.to }
+  if x.from != y.from { return x.from < y.from }
+  return if x.start != y.start then x.start < y.start else u8(x.use) < u8(y.use)
+}
+
+positional fn leaves_before(all: [Reference], a: u32, b: u32) -> bool {
+  let x = all[a] else { return false }
+  let y = all[b] else { return false }
+  return if x.from != y.from then x.from < y.from else if x.start != y.start then x.start < y.start else a < b
+}
+
+/// Puts the references in order, each once, with those of the links in the comments of the sources that [marks] has.
+export positional fn settle(t: &Table, marks: [bool]) {
+  follow(&t, marks)
+  let order: &[u32] = t.room.zeros(t.references.count)
+  let spare: &[u32] = t.room.zeros(length(order))
+  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  let all = t.references.used()
+  if length(order) > length(spare) { t.room.mark_short() return }
+  Sorts.sort(items = &order, room = &spare, less = (a, b) { is_before(all, a, b) })
+  let kept = stack(Lists.List(Reference))
+  for k in order {
+    let one = all[k] else { break }
+    if let last = kept.get(kept.count - 1) {
+      let is_same = last.to == one.to and last.from == one.from and last.start == one.start and last.use == one.use
+      if is_same and last.name == one.name and last.member == one.member { continue }
+    }
+    t.room.push(&kept, one)
+  }
+  t.references = kept
+  let now = kept.used()
+  let leaving = &order[0..kept.count] else { return }
+  for k in 0..length(leaving) { leaving[k] = wrap(u32(k)) }
+  if length(leaving) > length(spare) { t.room.mark_short() return }
+  Sorts.sort(items = &leaving, room = &spare, less = (a, b) { leaves_before(now, a, b) })
+  t.leaving = leaving
+}
+
+/// The references to what the page [to] declares, by page and place.
+export positional fn incoming(t: &Table, to: u32) -> [Reference] {
+  let all = t.references.used()
+  let first = Views.partition_point(items = all, before = (it) { it.to < to })
+  let last = Views.partition_point(items = all, before = (it) { it.to <= to })
+  return all[first..last] else all[0..0]
+}
+
+/// The references that stand in the page [from], by their place, as numbers of [Table.references].
+export positional fn outgoing(t: &Table, from: u32) -> [u32] {
+  let all = t.references.used()
+  let first = Views.partition_point(items = t.leaving, before = (it) { (all[it] else Reference()).from < from })
+  let last = Views.partition_point(items = t.leaving, before = (it) { (all[it] else Reference()).from <= from })
+  return t.leaving[first..last] else t.leaving[0..0]
+}
