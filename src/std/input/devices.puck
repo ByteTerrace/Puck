@@ -201,6 +201,8 @@ export struct Keys {
   // What a finger does as a stick.
   tapped_at: u32
   taps: bool
+  first_tap: u32
+  second_at: u32
   tap_pressed: bool
   second: bool
   second_with_mouse: bool
@@ -687,7 +689,11 @@ positional fn touch(state: &Connected, event: &Event) {
   let at = keys.contacts.touched(&event) else { return }
   let one = &keys.contacts.all[at]
   keys.here = true
-  if phase == u16(Phase.begin) { keys.began_touch(one.sort) }
+  if phase == u16(Phase.begin) {
+    let was = keys.second
+    keys.began_touch(one.sort)
+    if not was and keys.second { keys.second_at = event.time }
+  }
   if one.sort == .mouse { return }
   slot.uses(.touch)
   if one.began and not one.is_told and not one.ended {
@@ -714,6 +720,7 @@ positional fn touch(state: &Connected, event: &Event) {
       and wrap(event.time - one.since) < tap_time
       and x * x + y * y < tap_reach * tap_reach {
     keys.taps = true
+    if not keys.tap_pressed { keys.first_tap = event.time }
     keys.tap_pressed = true
     keys.tapped_at = event.time
   }
@@ -1187,7 +1194,9 @@ export fn given_of(
     for nth in 0u32..2 {
       let one = Gamepads.Buttons(1u32 << nth)
       let control = Controls.first_button + nth
-      if finger.pressed & one != .none { tells(&reader, binds, control, 1, now) }
+      if finger.pressed & one != .none {
+        tells(&reader, binds, control, 1, if nth == 0 then state.keys.first_tap else state.keys.second_at)
+      }
       if (finger.buttons | slot.buttons) & one == .none { tells(&reader, binds, control, 0, now) }
     }
   }
@@ -1773,4 +1782,16 @@ example {
   after.blurred and after.down == 0
   t.state.rest(player = 0, now = 32000)
   not t.state.devices_of(player = 0, now = 48000, moves = false).blurred
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.contact, contact_code(sort = .finger, id = 0, phase = .begin), 0, 0, 1)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .begin), 0, 0, 4)
+  t.says(.contact, contact_code(sort = .finger, id = 0, phase = .end), 0, 0, 8)
+  not t.takes()
+  let binds = stack([Bindings.Bind(control = 256, command = 4), Bindings.Bind(control = 257, command = 5)])
+  let given = t.state.given_of(reader = stack(Bindings.Reader), binds = binds, player = 0, now = 16000)
+  Bindings.began_at(given = given, command = 4) == 0.5 and Bindings.began_at(given = given, command = 5) == 0.25
 }
