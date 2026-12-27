@@ -28,6 +28,8 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
   was given, are used as long as they hold.
 - A refusal that `hears` understands gets a new grant, twice at most. These do not count as tries, so a request is sent
   at most `tries` + 2 times.
+- `Credentials.anonymous` puts nothing on a request, for what is public. The empty credential is a mistake, and is told
+  as one.
 - A chain asks its members in their order. `unavailable` passes to the next one. Every other failure ends the chain. The
   member that gave a grant puts it on the request and hears the answer. The reason names each member asked.
   With `sticks`, as the usual chains of Azure and AWS have it, the first member that gave a grant is the only one that is
@@ -40,7 +42,8 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | TLS | that of the system, with its checks, always. No option turns it off. |
 | Without TLS | only to loopback and to the fixed addresses of metadata services ([`Trusted`](../src/std/net/trusted.puck)) |
 | Tried again | no connection, a broken answer, silence, and 408, 429, 500, 502, 503, 504 |
-| Tries, pause | 4, and 0.8 s doubled each time, a fifth more or less; or `Retry-After` up to 60 s |
+| Tries, pause | 4, and 0.8 s doubled each time up to 60 s, a fifth more or less, and never less than `Retry-After`. If that is more than 60 s there is no other try, and the reason says it |
+| Once | a write with a condition: only after a 429 or a 503, since behind a lost answer it would meet itself |
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
 | Agent | `http-client/1.0`, unless the program sets another one. In a page it is that of the browser |
 

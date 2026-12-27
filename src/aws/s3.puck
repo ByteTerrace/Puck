@@ -175,6 +175,13 @@ positional fn put_body(j: &Jobs.Job, s: &Service, q: &Sent, bytes: [u8]) {
 positional fn put_conditions(j: &Jobs.Job, q: &Sent, how: &Storage.How) {
   put_header(&j, &q, "If-Match", how.if_match)
   put_header(&j, &q, "If-None-Match", how.if_none_match)
+  let method = q.request.message.method
+  // A second try behind a lost answer would meet the object that the first one wrote, and call it somebody else's.
+  q.request.is_once = (how.if_match != "" or how.if_none_match != "") and method != "GET" and method != "HEAD"
+}
+
+positional fn kind_of(how: &Storage.How) -> [u8] {
+  return if how.kind == "" then "application/octet-stream" else how.kind
 }
 
 positional fn put_metadata(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
@@ -253,13 +260,13 @@ positional fn put(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let q = stack(Sent)
   prepare(&j, &s, &q, "putting an object", "PUT", address_of(&j, &s, c.name, ""))
   put_body(&j, &s, &q, c.bytes)
-  put_header(&j, &q, "Content-Type", if c.how.kind == "" then "application/octet-stream" else c.how.kind)
+  put_header(&j, &q, "Content-Type", kind_of(&c.how))
   put_conditions(&j, &q, &c.how)
   if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
   let t = &Storage.thing_of(&c)[0]
   describe(&j, &q.response, &t)
   t.size = length(c.bytes)
-  t.kind = c.how.kind
+  t.kind = kind_of(&c.how)
   t.metadata = c.how.metadata
   return true
 }
@@ -418,7 +425,7 @@ positional fn begin(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   if not is_named(&j, &c) { return false }
   let q = stack(Sent)
   prepare(&j, &s, &q, "beginning an upload", "POST", address_of(&j, &s, c.name, "uploads="))
-  put_header(&j, &q, "Content-Type", if c.how.kind == "" then "application/octet-stream" else c.how.kind)
+  put_header(&j, &q, "Content-Type", kind_of(&c.how))
   put_header(&j, &q, "x-amz-checksum-algorithm", "CRC64NVME")
   put_header(&j, &q, "x-amz-checksum-type", "FULL_OBJECT")
   if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
@@ -466,7 +473,7 @@ positional fn finish(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   describe(&j, &q.response, &t)
   t.etag = d.text_of(0, "ETag")
   t.size = c.size
-  t.kind = c.how.kind
+  t.kind = kind_of(&c.how)
   t.metadata = c.how.metadata
   return true
 }
