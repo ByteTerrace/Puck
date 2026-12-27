@@ -1,0 +1,248 @@
+/// Panes of glass that are cut along straight lines, in whole numbers. A pane is convex, and its corners go around it
+/// one way. A cut puts the two places where the line meets the rim on whole numbers, so the halves have a little more
+/// or less than the pane had: that is the dust, and with it nothing is ever lost.
+module Glass
+import Integers
+
+/// How many corners a pane can have. A cut gives each half at most one more than the pane had.
+export const corners_most: u32 = 10
+/// How far the sheet reaches from its middle, and how far a line can.
+export const half: i32 = 12288
+export const reach: i32 = 65536
+/// Twice the area of the whole sheet, and the least that a pane has: 1/16,384 of that.
+export const sheet: i64 = 8 * i64(half) * half
+export const least: i64 = sheet / 16384
+
+/// A pane. Its corners lie where they lay in the sheet, wherever the pane is now.
+export struct Pane {
+  count: u32 in 0..=corners_most = 0
+  twice: i64 in 0..=2 * sheet = 0                        /// Twice its area.
+  low: i16x2 in -half..=half = i16x2(0)
+  high: i16x2 in -half..=half = i16x2(0)
+  middle: i16x2 in -half..=half = i16x2(0)     /// The mean of its corners, which lies in it.
+  corners: [i16x2 in -half..=half; corners_most]
+}
+
+/// What came of a cut.
+export enum How: u8 {
+  missed = 0      /// The line does not go across the whole pane.
+  parted = 1
+  thin = 2        /// One half would have less than [least].
+  bent = 3        /// Rounding would give a half a corner that goes in.
+  crowded = 4     /// One half would have too many corners.
+}
+export struct Cut { how: How = .missed dust: i64 = 0 }
+
+// Twice the area of the triangle a, b, c: positive if c lies on the side to which corners go around.
+positional fn cross(a: i32x2 in -reach..=reach, b: i32x2 in -reach..=reach, c: i32x2 in -reach..=reach) -> i64 {
+  return (i64(b.x) - a.x) * (i64(c.y) - a.y) - (i64(b.y) - a.y) * (i64(c.x) - a.x)
+}
+
+positional fn corner(of: Pane, i: u32) -> i32x2 in -half..=half {
+  let n = of.count
+  let at = if i < n and i < corners_most then of.corners[i] else of.corners[0]
+  return (at.x, at.y)
+}
+// The corner behind the corner [i].
+positional fn next(of: Pane, i: u32) -> i32x2 in -half..=half {
+  return if i + 1 < of.count then corner(of, i + 1) else corner(of, 0)
+}
+
+/// Makes [pane] the whole sheet.
+export fn make_whole(pane: &Pane) {
+  pane.count = 4
+  pane.corners[0] = (-half, -half)
+  pane.corners[1] = (half, -half)
+  pane.corners[2] = (half, half)
+  pane.corners[3] = (-half, half)
+  let _ = pane.settle()
+}
+
+/// Twice the area of [of], counted anew from its corners.
+export fn twice_area(of: Pane) -> i64 {
+  var all: i64 = 0
+  for i in 0..of.count {
+    let a = corner(of, i)
+    let b = next(of, i)
+    all += i64(a.x) * b.y - i64(b.x) * a.y
+  }
+  return all
+}
+
+/// Whether [of] has three corners or more, no corner goes in, and it goes around once.
+export fn is_convex(of: Pane) -> bool {
+  if of.count < 3 { return false }
+  for i in 0..of.count {
+    let a = corner(of, i)
+    let b = next(of, i)
+    let c = if i + 2 < of.count then corner(of, i + 2) else corner(of, i + 2 - of.count)
+    if (a == b) or cross(a, b, c) < 0 { return false }
+  }
+  // All corners lie on one side of what goes from the first one to each other one, so it does not go around twice.
+  for i in 1..of.count { if cross(corner(of, 0), corner(of, i), next(of, i)) < 0 { return false } }
+  return true
+}
+
+// Works out what follows from the corners.
+fn settle(pane: &Pane) -> bool {
+  var low: i32x2 in -half..=half = corner(pane, 0)
+  var high: i32x2 in -half..=half = low
+  var across: i64 = 0
+  var along: i64 = 0
+  for i in 0..pane.count {
+    let at = corner(pane, i)
+    low = min(low, at)
+    high = max(high, at)
+    across += at.x
+    along += at.y
+  }
+  let n = max(i64(pane.count), 1)
+  pane.low = (i16(low.x), i16(low.y))
+  pane.high = (i16(high.x), i16(high.y))
+  pane.middle = (clamp(across / n, -half, half), clamp(along / n, -half, half))
+  pane.twice = clamp(twice_area(of = pane), 0, 2 * sheet)
+  return is_convex(of = pane)
+}
+
+// Puts a corner behind the others, unless it is where the last one is. Returns `false` if there is no room.
+positional fn push(pane: &Pane, at: i32x2 in -half..=half) -> bool {
+  let n = pane.count
+  if n > 0 and (corner(pane, n - 1) == at) { return true }
+  if n >= corners_most { return false }
+  pane.corners[n] = (i16(at.x), i16(at.y))
+  pane.count = n + 1
+  return true
+}
+// Takes away a last corner that lies where the first one is.
+positional fn close(pane: &Pane) {
+  if pane.count > 1 and (corner(pane, pane.count - 1) == corner(pane, 0)) { sat(pane.count -= 1) }
+}
+
+// The whole place nearest to where the way from a to b is [part] of [whole] done.
+positional fn between(
+  a: i32x2 in -half..=half,
+  b: i32x2 in -half..=half,
+  part: i64 in 0..=0x1000000000,
+  whole: i64 in 1..=0x2000000000,
+) -> i32x2 in -half..=half {
+  let x = Integers.nearest_divide(a = (i64(b.x) - a.x) * part, b = whole)
+  let y = Integers.nearest_divide(a = (i64(b.y) - a.y) * part, b = whole)
+  return (clamp(a.x + x, -half, half), clamp(a.y + y, -half, half))
+}
+
+/// Cuts [pane] along the line from [from] to [to], which have to lie on both sides of it. If it parts, [pane] keeps one
+/// half and [other] gets the other one. Otherwise nothing changes.
+export fn cut(pane: &Pane, other: &Pane, from: i32x2 in -reach..=reach, to: i32x2 in -reach..=reach) -> Cut {
+  let sides = stack([i64 in -0x1000000000..=0x1000000000; corners_most])
+  var has_left = false
+  var has_right = false
+  for i in 0..pane.count {
+    let side = cross(from, to, corner(pane, i))
+    sides[i] = clamp(side, -0x1000000000, 0x1000000000)
+    has_left = has_left or side > 0
+    has_right = has_right or side < 0
+  }
+  if not has_left or not has_right { return Cut() }
+  let one = stack(Pane)
+  let two = stack(Pane)
+  let way_x = i64(to.x) - from.x
+  let way_y = i64(to.y) - from.y
+  let far = way_x * way_x + way_y * way_y
+  var has_room = true
+  for i in 0..pane.count {
+    let here = sides[i]
+    let there = if i + 1 < pane.count then sides[i + 1] else sides[0]
+    let a = corner(pane, i)
+    var meets = here == 0
+    var at: i32x2 in -half..=half = a
+    if here >= 0 { has_room = push(&one, a) and has_room }
+    if here <= 0 { has_room = push(&two, a) and has_room }
+    if (here > 0 and there < 0) or (here < 0 and there > 0) {
+      // The same place for both halves, and also for whoever goes around the other way.
+      at = between(a, next(pane, i), abs(here), max(abs(here) + abs(there), 1))
+      has_room = push(&one, at) and has_room
+      has_room = push(&two, at) and has_room
+      meets = true
+    }
+    if meets {
+      let along = (i64(at.x) - from.x) * way_x + (i64(at.y) - from.y) * way_y
+      if along < 0 or along > far { return Cut() }
+    }
+  }
+  if not has_room { return Cut(how = .crowded) }
+  close(&one)
+  close(&two)
+  let is_one = one.settle()
+  let is_two = two.settle()
+  if one.twice < least or two.twice < least { return Cut(how = .thin) }
+  if not is_one or not is_two { return Cut(how = .bent) }
+  let dust = pane.twice - one.twice - two.twice
+  pane = one
+  other = two
+  return Cut(how = .parted, dust = dust)
+}
+
+/// Whether [at] lies in [of], and so deep that no edge is nearer than [margin]. With a margin below zero also what lies
+/// so far outside of an edge.
+export fn holds(of: Pane, at: i32x2 in -reach..=reach, margin: i32 in -64..=64) -> bool {
+  for i in 0..of.count {
+    let a = corner(of, i)
+    let b = next(of, i)
+    let side = cross(a, b, at)
+    let x = i64(b.x) - a.x
+    let y = i64(b.y) - a.y
+    let limit = (x * x + y * y) * margin * margin
+    let is_far = i128(side) * side > limit
+    let is_in = if margin >= 0 then side > 0 and is_far else side >= 0 or not is_far
+    if not is_in { return false }
+  }
+  return of.count >= 3
+}
+
+// A cut through the middle, one through two corners, one along the rim and one that ends within.
+example {
+  let a = stack(Pane)
+  let b = stack(Pane)
+  make_whole(pane = &a)
+  a.twice == sheet and is_convex(of = a) and a.middle == 0
+  cut(pane = &a, other = &b, from = (0, -20000), to = (0, 20000)) == Cut(how = .parted, dust = 0)
+  a.twice == sheet / 2 and b.twice == sheet / 2 and a.count == 4 and b.count == 4
+  make_whole(pane = &a)
+  cut(pane = &a, other = &b, from = (-20000, -20000), to = (20000, 20000)) == Cut(how = .parted, dust = 0)
+  a.count == 3 and b.count == 3 and a.twice == b.twice
+  make_whole(pane = &a)
+  cut(pane = &a, other = &b, from = (-20000, half), to = (20000, half)).how == .missed
+  cut(pane = &a, other = &b, from = (-20000, 0), to = (5, 0)).how == .missed
+  cut(pane = &a, other = &b, from = (-20000, half - 1), to = (20000, half - 1)).how == .thin
+  a.twice == sheet
+}
+
+// Whatever the lines are: nothing is lost, every pane stays convex and within the sheet, and no place lies deep in two.
+property(lines: [i32x4 in -20000..=20000], at: i32x2 in -half..=half) {
+  let panes = stack([Pane; 64])
+  make_whole(pane = &panes[0])
+  var count: u32 in 1..=64 = 1
+  var dust: i64 = 0
+  for line in lines {
+    for i in 0..count {
+      if count >= 64 { break }
+      let to = &panes[count]
+      let own = &panes[i] else { break }
+      let came = cut(pane = &own, other = &to, from = (line.x, line.y), to = (line.z, line.w))
+      if came.how != .parted { continue }
+      sat(dust += came.dust)
+      count += 1
+    }
+  }
+  var twice: i64 = dust
+  var deep: u32 = 0
+  var near: u32 = 0
+  for i in 0..count {
+    let own = &panes[i]
+    is_convex(of = own) and own.twice >= least and own.twice == twice_area(of = own)
+    sat(twice += own.twice)
+    if holds(of = own, at = at, margin = 8) { sat(deep += 1) }
+    if holds(of = own, at = at, margin = -8) { sat(near += 1) }
+  }
+  twice == sheet and deep <= 1 and near >= 1
+}
