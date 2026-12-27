@@ -166,12 +166,6 @@ export positional fn words_in(l: &Lowered, v: u32) -> u32 in 0..=Widths.most_wor
   return 0
 }
 
-/// Whether the number [v] stands as one piece for each lane: a vector whose numbers its type does not hold.
-export positional fn is_laned(l: &Lowered, v: u32) -> bool {
-  let class = l.class(v)
-  return class.lanes > 1 and class != l.plain(l.body.value(v).type)
-}
-
 // ---- Steps
 
 /// A value of [type] that nothing gives yet.
@@ -460,13 +454,7 @@ export positional fn long_lane(l: &Lowered, v: u32, nth: u32, words: u32) -> [u3
 }
 
 /// The lane [nth] of the number [v] as one number, where its lanes are no longer than that.
-export positional fn lane_in(l: &Lowered, v: u32, nth: u32) -> u32 {
-  if l.is_laned(v) and l.body.value(v).is != .constant {
-    let run = l.run_of(v)
-    return run[nth] else l.lane(l.one(v), nth)
-  }
-  return l.lane(l.one(v), nth)
-}
+export positional fn lane_in(l: &Lowered, v: u32, nth: u32) -> u32 { return l.lane(l.one(v), nth) }
 
 // ---- Values
 
@@ -476,8 +464,11 @@ export positional fn as_type(l: &Lowered, v: u32, to: Pir.Type) -> u32 {
   let value = l.body.value(v)
   if value.is == .constant { return l.number(to, l.body.numbers[value.of] else Edges.End()) }
   if value.is == .unset { return l.zero(to) }
-  if l.words_in(v) > 0 { return l.narrowed(l.run_of(v), to) }
-  return l.into(l.one(v), to)
+  let words = l.words_in(v)
+  if words == 0 { return l.into(l.one(v), to) }
+  let lanes = stack(Lists.List(u32))
+  for k in 0..max(to.lanes, 1) { l.c.room.push(&lanes, l.narrowed(l.long_lane(v, k, words), Pir.lane(of = to))) }
+  return l.vector(lanes.used(), to)
 }
 
 /// The value [v], one number, in the type that it has ([class]).

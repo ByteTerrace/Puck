@@ -996,10 +996,6 @@ positional fn hands(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
   }
   let class = w.l.class(as_)
   if class.kind != .none and class.kind.bytes() < 32 {
-    if w.l.is_laned(as_) {
-      for k in 0..class.lanes { w.l.c.room.push(&to, lane_as(&w.l, v, k, w.l.unit(as_), Pir.lane(of = class))) }
-      return
-    }
     w.l.c.room.push(&to, Counting.in_steps(&w.l, v, w.l.unit(as_), class))
     return
   }
@@ -1021,12 +1017,6 @@ positional fn hands(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
     if is_marked(&w, atom) { hands_atom(&w, w.l.atom(v, one.nth), atom, &to) }
     atom = one.next
   }
-}
-
-// The lane [lane] of [v] as one number of [type], in steps of which [unit] are the number 1.
-positional fn lane_as(l: &Lowered.Lowered, v: u32, lane: u32, unit: Edges.End, type: Pir.Type) -> u32 {
-  if l.unit(v) == unit and l.words_in(v) == 0 { return l.into(l.lane_in(v, lane), type) }
-  return l.narrowed(Counting.words_of(&l, v, lane, unit, 4), type)
 }
 
 // The same for an atom, which is a number or a place.
@@ -1064,11 +1054,7 @@ positional fn held_as(w: &Lowering, v: u32, to: &Lists.List(Pir.Type)) {
     return
   }
   if class.kind != .none {
-    if w.l.is_laned(v) {
-      for _ in 0..class.lanes { w.l.c.room.push(&to, Pir.lane(of = class)) }
-    } else {
-      w.l.c.room.push(&to, class)
-    }
+    w.l.c.room.push(&to, class)
     return
   }
   if is_whole(&w, v) {
@@ -1102,7 +1088,7 @@ positional fn holds(w: &Lowering, v: u32, values: [u32], from: u32) -> u32 {
     return end
   }
   let class = w.l.class(v)
-  if (class.kind != .none and not w.l.is_laned(v) and class.kind.bytes() < 32) {
+  if class.kind != .none and class.kind.bytes() < 32 {
     w.l.set(v, own[0] else nowhere)
     return end
   }

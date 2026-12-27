@@ -103,7 +103,12 @@ positional fn hull(l: &Lowered.Lowered, a: u32, b: u32) -> Bounds.Range { return
 // The least type that has every number of [range], beside those of [like].
 positional fn holding(l: &Lowered.Lowered, range: Bounds.Range, like: u32) -> Pir.Type {
   let own = l.plain(l.body.value(like).type)
-  return Pir.vector(kind = l.kind_in(range, own.kind), lanes = max(own.lanes, 1))
+  return Pir.vector(kind = l.kind_in(range, meant(own.kind)), lanes = max(own.lanes, 1))
+}
+
+// The type to begin with where one of up to 128 bits has all numbers, for some that were meant as [kind].
+positional fn meant(kind: Kinds.Kind) -> Kinds.Kind {
+  return if kind.is_fixed() or kind.bytes() == 32 then .i64 else kind
 }
 
 /// The number [v] in steps of which [unit] are the number 1, in [type]: its low bits, if that does not have it.
@@ -715,11 +720,6 @@ positional fn carried(l: &Lowered.Lowered, own: Core.Step) {
 positional fn wrapped(l: &Lowered.Lowered, v: u32, a: u32) -> u32 {
   let type = l.class(v)
   if type.kind.is_fixed() { return l.stored(low_steps(&l, a, type), type) }
-  if type.lanes > 1 and l.is_laned(a) {
-    let lanes = stack(Lists.List(u32))
-    for k in 0..type.lanes { l.c.room.push(&lanes, l.into(l.lane_in(a, k), Pir.lane(of = type))) }
-    return l.vector(lanes.used(), type)
-  }
   return l.as_type(a, type)
 }
 
@@ -731,7 +731,6 @@ positional fn low_steps(l: &Lowered.Lowered, a: u32, type: Pir.Type) -> u32 {
 // The nearest number of its type. A sum, a difference or a product of two numbers of it is one step.
 positional fn saturated(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let type = l.class(own.value)
-  let ends = l.range(own.value)
   let maker = l.body.maker(a)
   if l.range(a).within(Bounds.full(type.kind)) and l.range(a).within(limits(&l, own.type)) { return l.as_type(a, type) }
   let is_whole = limits(&l, own.type) == Bounds.full(type.kind)
@@ -743,14 +742,7 @@ positional fn saturated(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
       return l.both(maker.op.machine(), .saturate, p, l.as_type(y, broad(&l, y, type)))
     }
   }
-  let _ = ends
-  let all = limits(&l, own.type)
-  if l.is_laned(a) {
-    let lanes = stack(Lists.List(u32))
-    for k in 0..type.lanes { l.c.room.push(&lanes, near(&l, l.lane_in(a, k), Pir.lane(of = type), all)) }
-    return l.vector(lanes.used(), type)
-  }
-  return near(&l, l.one(a), type, all)
+  return near(&l, l.one(a), type, limits(&l, own.type))
 }
 
 positional fn limits(l: &Lowered.Lowered, type: u32) -> Bounds.Range {
@@ -1093,7 +1085,7 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   let q = l.unit(b)
   let lanes = max(l.class(a).lanes, l.class(b).lanes)
   let is_long = l.words_in(a) > 0 or l.words_in(b) > 0
-  if l.class(a) == l.class(b) and p == q and not l.is_laned(a) and not is_long {
+  if l.class(a) == l.class(b) and p == q and not is_long {
     return if lanes <= 1 then l.both(op, .proved, l.one(a), l.one(b)) else by_lanes(&l, op, l.one(a), l.one(b), lanes)
   }
   // Both in steps that either has.
@@ -1109,7 +1101,7 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
     }
     return l.vector(found.used(), Pir.vector(kind = .bool, lanes = lanes))
   }
-  let kind = l.kind_in(range, if x.kind.is_fixed() then .i64 else x.kind)
+  let kind = l.kind_in(range, meant(x.kind))
   let type = Pir.vector(kind = kind, lanes = lanes)
   if lanes > 1 {
     let found = stack(Lists.List(u32))
@@ -1136,20 +1128,21 @@ positional fn by_lanes(l: &Lowered.Lowered, op: Pir.Op, x: u32, y: u32, lanes: u
 export positional fn beside(l: &Lowered.Lowered, op: Pir.Op, v: u32, lane: u32, number: Edges.End) -> u32 {
   let range = l.range(v).join(Bounds.only(number))
   let has = l.words_in(v)
-  if has == 0 {
-    let own = if l.class(v).lanes <= 1 then l.one(v) else l.lane_in(v, lane)
-    let x = if l.c.type(own).kind.is_fixed() then l.steps_of(own) else own
-    let kind = l.kind_in(range, l.c.type(x).kind)
+  // Where one of the two can be below zero there is a bit less for what lies above that.
+  let is_signed = range.low.near() < 0
+  let words = max(has, if is_signed and not range.high.is_within(Bounds.full(.i256).high) then 5 else 4)
+  if has > 0 {
+    return LongNumbers.compared(&l, op, l.long_lane(v, lane, words), l.number_words(number, words), is_signed)
+  }
+  let own = l.lane_in(v, lane)
+  let x = if l.c.type(own).kind.is_fixed() then l.steps_of(own) else own
+  if let kind = Widths.kind_for(range, l.c.type(x).kind) {
     if kind.bytes() < 32 {
       let type = Pir.single(kind = kind)
       return l.both(op, .proved, l.into(x, type), l.number(type, number))
     }
-    return LongNumbers.compared(&l, op, l.widened(x, 4), l.number_words(number, 4), range.low.near() < 0)
   }
-  // One that can be below zero has a bit less for what lies above that.
-  let is_signed = range.low.near() < 0
-  let words = max(has, if is_signed and not number.is_within(Bounds.full(.i256).high) then 5 else 4)
-  return LongNumbers.compared(&l, op, l.long_lane(v, lane, words), l.number_words(number, words), is_signed)
+  return LongNumbers.compared(&l, op, l.widened(x, words), l.number_words(number, words), is_signed)
 }
 
 // Two values of several numbers are the same if all of these are.
