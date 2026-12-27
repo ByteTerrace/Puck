@@ -82,16 +82,15 @@ fn strike(
 }
 
 tick {
-  let chord = game.notes / 16 % 4
-  if game.sung < Cars.kinds {
-    let kind = Cars.Kind(game.sung)
-    let four = tunes[game.sung]
+  let chord = game.tune.notes / 16 % 4
+  if let kind = game.tune.sung {
+    let four = tunes[u32(kind)]
     let pitch: u32 in 1..=4000 = clamp(match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }, 1, 4000)
     // The cars stand from left to right as they do on the screen.
-    let bar = max(game.count, 1)
-    let pan: i32 in -16..=16 = clamp(12 - i32(game.note * 24 / bar))
+    let bar = max(game.train.count, 1)
+    let pan: i32 in -16..=16 = clamp(12 - i32(game.tune.note * 24 / bar))
     // With pipes in the train every other note comes once more, an octave higher.
-    if kind != .pipes and any(for i in 0..game.count where game.cars[game.order[i]].kind == .pipes) {
+    if kind != .pipes and any(for i in 0..game.train.count where game.train.cars[game.train.order[i]].kind == .pipes) {
       strike(
         own = &state,
         pitch = min(pitch * 2, 4000),
@@ -145,8 +144,9 @@ tick {
   }
 
   sat(since += 1)
-  if game.said_at == game.ticks {
-    match game.said {
+  for e in 0..Millipede.events_most {
+    if game.events[e].at != game.ticks { continue }
+    match game.events[e].what {
       coupled {
         clank = 4096
         thud = 3000
@@ -184,10 +184,10 @@ tick {
     strike(own = &state, pitch = climbs, level = 2200, dies = 700, second = 1400, times = 3, bend = 0, pan = 0)
   }
 
-  pace = clamp(round(abs(game.cars[game.order[0]].speed)))
-  let asked: i32 in 0..=4096 = clamp(round(abs(game.pull) * 4096))
+  pace = clamp(round(abs(game.train.cars[game.train.order[0]].speed)))
+  let asked: i32 in 0..=4096 = clamp(round(abs(game.train.pull) * 4096))
   revs = clamp(revs + (asked - revs) / 12)
-  let kettles = count(for i in 0..game.count where game.cars[game.order[i]].kind == .kettle)
+  let kettles = count(for i in 0..game.train.count where game.train.cars[game.train.order[i]].kind == .kettle)
   let low = 34 + u32(pace) * 3 + min(kettles, 4) * 4
   for i in 0..samples {
     bits = wrap(bits * 1664525 + 1013904223)

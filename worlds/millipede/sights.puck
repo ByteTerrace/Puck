@@ -1,22 +1,27 @@
 /// The picture: dunes in two values, a train of plain solids with lines of ink, and a planet with rings that never
 /// sets.
 ///
-/// All places are relative to [Millipede.State.focus], so the numbers stay small wherever on the moon the train is. The
+/// All places are relative to [Camera.Camera.focus], so the numbers stay small wherever on the moon the train is. The
 /// land is a net of [levels] squares around that, each twice as coarse as the one within it. Towards its rim a square
 /// takes the heights of the next one, so there is no seam and nothing jumps while the train drives.
 module Sights
+import Camera
 import Cameras
 import Cars
 import Cels
+import Convoy
 import DotLetters
 import Dunes
+import Land
 import Lattices
 import Paints
 import Shapes
+import Trail
+import Words
 
 input game: Millipede
 
-const cars = Millipede.most
+const cars = Convoy.most
 const float_rate: float32 = 60
 
 positional fn kind_of(w: float32) -> u32 in 0..Cars.kinds {
@@ -28,34 +33,38 @@ positional fn kind_of(w: float32) -> u32 in 0..Cars.kinds {
 
 // 0 what is in the middle of the picture and how far the camera is, 1 its turn and tilt, the time in seconds and how much
 // night there is, 2 the way to the light and how much dusk there is, 3 where the middle is on the moon, how much the
-// ground shakes and how wide the picture is, 4 how many ticks passed.
+// ground shakes and how wide the picture is, 4 how many ticks passed, how
+// bright the aurora is, and how bright the car that plays.
 pass eye: compute(5) {
   kernel(i: element_index) -> float32x4 {
-    // The land comes again, so the floats need not know how far it is from where the train began. As [Millipede.State.home] jumps, it cannot
+    // The land comes again, so the floats need not know how far it is from where the train began. As [Camera.Camera.home] jumps, it cannot
     // be drawn between two ticks: so this goes back from the last tick by the part of a step that is not over.
-    let part_of = shown(game.odd)
-    let left = if latest(game.odd) == 1 then 1 - part_of else part_of
+    let part_of = shown(game.camera.odd)
+    let left = if latest(game.camera.odd) == 1 then 1 - part_of else part_of
     let focus: float32x2 = (
-      float32(latest(game.focus.x) - latest(game.home.x)) - float32(latest(game.focus_step.x)) * left,
-      float32(latest(game.focus.y) - latest(game.home.y)) - float32(latest(game.focus_step.y)) * left
+      float32(latest(game.camera.focus.x) - latest(game.camera.home.x))
+          - float32(latest(game.camera.focus_step.x)) * left,
+      float32(latest(game.camera.focus.y) - latest(game.camera.home.y))
+          - float32(latest(game.camera.focus_step.y)) * left
     )
     let time = float32(shown(game.ticks) % 1048576) / float_rate
-    let turn = shown(game.turn)
-    let tilt = shown(game.tilt)
-    let far = shown(game.far)
-    let shake = shown(game.shake)
+    let turn = shown(game.camera.turn)
+    let tilt = shown(game.camera.tilt)
+    let far = shown(game.camera.far)
+    let shake = shown(game.camera.shake)
     // Five minutes are a day, of which two thirds are light. It begins in the morning.
     let hour = fract(time / 300 + 0.1)
     let is_day = hour < 0.68
     let part = if is_day then hour / 0.68 else (hour - 0.68) / 0.32
     let high = sin_turns(part * 0.5)
-    let night = if is_day then 0 else smoothstep(0, 0.12, part) * (1 - smoothstep(0.88, 1, part))
+    let dark = shown(game.land.dark)
+    let night = max(if is_day then 0 else smoothstep(0, 0.12, part) * (1 - smoothstep(0.88, 1, part)), dark)
     if i == 0 {
-      let lift: float32x3 = (0, 0, shown(game.focus_high) + sin_turns(time * 9) * shake * 0.4)
+      let lift: float32x3 = (0, 0, shown(game.camera.focus_high) + sin_turns(time * 9) * shake * 0.4)
       // The camera stays above the ground.
       let v = Cameras.view(spot = lift, turn = turn, tilt = tilt, far = far, field = 0.5, screen = (1, 1))
       let at = Cameras.place(v)
-      let floor = Dunes.ground(latest(game.seed), focus + (at.x, at.y)) + 1.2
+      let floor = Dunes.ground(latest(game.train.seed), focus + (at.x, at.y)) + 1.2
       return (0, 0, lift.z + max(floor - at.z, 0), far)
     }
     if i == 1 { return (turn, tilt, time, night) }
@@ -68,7 +77,12 @@ pass eye: compute(5) {
       return (cos_turns(bearing) * flat, sin_turns(bearing) * flat, tall, dusk)
     }
     if i == 3 { return (focus, shake, screen_size.x / max(screen_size.y, 1)) }
-    return (float32(latest(game.ticks) % 1048576), 0, 0, 0)
+    // How bright the aurora is, and how bright the car that plays.
+    var beat: float32 = 0
+    for k in 0..latest(game.train.count) {
+      if k < Convoy.longest { beat = max(beat, shown(game.train.cars[latest(game.train.order[k])].lit)) }
+    }
+    return (float32(latest(game.ticks) % 1048576), shown(game.land.aurora) * night, beat, 0)
   }
 }
 
@@ -110,26 +124,32 @@ const lamp_at = cars * 3
 pass bodies: compute(cars * 3 + 2) {
   kernel(i: element_index) -> float32x4 {
     let is_lamp = i >= lamp_at
-    let last = max(latest(game.count), 1) - 1
-    let c = if is_lamp then latest(game.order[if latest(game.is_ahead) then 0 else min(last, Millipede.longest - 1)])
+    let last = max(latest(game.train.count), 1) - 1
+    let c = if is_lamp
+        then latest(game.train.order[if latest(game.train.is_ahead) then 0 else min(last, Convoy.longest - 1)])
         else min(u32(i) / 3, cars - 1)
-    let at = shown(game.cars[c].at - game.focus)
-    let way = Shapes.unit2(shown(game.cars[c].way))
-    let on = Shapes.unit3((way.x, way.y, shown(game.cars[c].pitch)))
+    let at = shown(game.train.cars[c].at - game.camera.focus)
+    let way = Shapes.unit2(shown(game.train.cars[c].way))
+    let on = Shapes.unit3((way.x, way.y, shown(game.train.cars[c].pitch)))
     if is_lamp {
-      let is_back = latest(game.cars[c].is_turned) == latest(game.is_ahead)
+      let is_back = latest(game.train.cars[c].is_turned) == latest(game.train.is_ahead)
       let out = if is_back then -on else on
       if i > lamp_at { return (out, 0) }
-      return ((at.x, at.y, shown(game.cars[c].high) + 0.8) + out * 4.6, 0)
+      return ((at.x, at.y, shown(game.train.cars[c].high) + 0.8) + out * 4.6, 0)
     }
     let k = u32(i) % 3
     if k == 0 {
       let is_near = abs(at.x) < 1500 and abs(at.y) < 1500
-      return (at.x, at.y, shown(game.cars[c].high), if is_near then float32(u32(latest(game.cars[c].kind))) else -1)
+      return (
+        at.x,
+        at.y,
+        shown(game.train.cars[c].high),
+        if is_near then float32(u32(latest(game.train.cars[c].kind))) else -1
+      )
     }
-    if k == 1 { return (on, shown(game.cars[c].lit)) }
-    let side = Shapes.unit3((-way.y, way.x, shown(game.cars[c].roll)))
-    return (Shapes.unit3(Shapes.cross3(on, side)), if latest(game.cars[c].is_coupled) then 1 else 0)
+    if k == 1 { return (on, shown(game.train.cars[c].lit)) }
+    let side = Shapes.unit3((-way.y, way.x, shown(game.train.cars[c].roll)))
+    return (Shapes.unit3(Shapes.cross3(on, side)), if latest(game.train.cars[c].is_coupled) then 1 else 0)
   }
 }
 
@@ -139,14 +159,14 @@ pass rolls: compute(cars * 12) {
   kernel(i: element_index) -> float32x4 {
     let c = min(u32(i) / 12, cars - 1)
     let k = u32(i) % 12 / 2
-    let count: u32 = if latest(game.cars[c].kind) == .head then 6 else 4
+    let count: u32 = if latest(game.train.cars[c].kind) == .head then 6 else 4
     if k >= count { return (0, 0, -10000, 0) }
-    let at = shown(game.cars[c].wheels[k].at - game.focus)
+    let at = shown(game.train.cars[c].wheels[k].at - game.camera.focus)
     if i % 2 == 0 {
-      return (at.x, at.y, shown(game.cars[c].wheels[k].hub), fract(shown(game.cars[c].wheels[k].spin)))
+      return (at.x, at.y, shown(game.train.cars[c].wheels[k].hub), fract(shown(game.train.cars[c].wheels[k].spin)))
     }
-    let way = Shapes.unit2(shown(game.cars[c].wheels[k].way))
-    return (way.x, way.y, shown(game.cars[c].wheels[k].load), 0)
+    let way = Shapes.unit2(shown(game.train.cars[c].wheels[k].way))
+    return (way.x, way.y, shown(game.train.cars[c].wheels[k].load), 0)
   }
 }
 
@@ -154,7 +174,7 @@ pass rolls: compute(cars * 12) {
 // two cars. Each has two ends with a radius.
 const bars_each = 3
 const bars_wheels = cars * 6 * bars_each
-const links: u32 = Millipede.longest * 3
+const links: u32 = Convoy.longest * 3
 const bars: u32 = bars_wheels + links
 pass limbs: compute(bars * 2) {
   kernel(i: element_index) -> float32x4 {
@@ -189,11 +209,11 @@ pass limbs: compute(bars * 2) {
     }
     let m = n - bars_wheels
     let k = m / 3
-    if k + 1 >= latest(game.count) or k + 1 >= Millipede.longest { return (0, 0, 0, 0) }
-    let a = latest(game.order[k])
-    let b = latest(game.order[k + 1])
-    let from = coupler_end(bodies[a * 3], bodies[a * 3 + 1], latest(game.cars[a].is_turned), true)
-    let to = coupler_end(bodies[b * 3], bodies[b * 3 + 1], latest(game.cars[b].is_turned), false)
+    if k + 1 >= latest(game.train.count) or k + 1 >= Convoy.longest { return (0, 0, 0, 0) }
+    let a = latest(game.train.order[k])
+    let b = latest(game.train.order[k + 1])
+    let from = coupler_end(bodies[a * 3], bodies[a * 3 + 1], latest(game.train.cars[a].is_turned), true)
+    let to = coupler_end(bodies[b * 3], bodies[b * 3 + 1], latest(game.train.cars[b].is_turned), false)
     let middle = (from + to) * 0.5
     let part = m % 3
     if part == 0 { return if is_end then (middle, 0.2) else (from, 0.26) }
@@ -249,7 +269,7 @@ pass net: compute(points) {
     let k = u32(i) % (row * row)
     let focus: float32x2 = (eye[3].x, eye[3].y)
     let at = corner_of(level, focus) + (float32(k % row), float32(k / row)) * step_of(level)
-    let seed = latest(game.seed)
+    let seed = latest(game.train.seed)
     let high = Dunes.ground(seed, at)
     let sun = eye[2]
     let from = max(Dunes.hills(seed, at), high - 1)
@@ -263,6 +283,8 @@ pass net: compute(points) {
     (high, lit)
   }
 }
+
+positional fn floor_of(x: float32) -> float32 { return x - fract(x) }
 
 pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
@@ -288,6 +310,31 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       let cell = q - fract(q)
       let word = Lattices.hash2(seed = 5, x = sat(floor(cell.x)), y = sat(floor(cell.y)))
       if word % 64 == 0 and Shapes.long2(fract(q) - (0.5, 0.5)) < 0.13 { c = Cels.mix(c, (0.9, 0.95, 0.85), night) }
+    }
+    // The aurora: curtains of light, one behind the other. Each has the colours of what the arches wanted, in the order in
+    // which they stand, once around the sky. They wave slowly, and jump with the tune.
+    if eye[4].y > 0.01 and way.z > 0 {
+      let (time, beat) = (eye[1].z, eye[4].z)
+      for k in 0..3u32 {
+        let far = float32(k)
+        let a = fract(turn + far * 0.31 + time * 0.0011 * (far + 1))
+        let wave = sin_turns(a * 3 + time * 0.017) * 0.05 + sin_turns(a * 8 - time * 0.023 + far * 0.4) * 0.025
+        let foot = 0.13 + far * 0.13 + wave
+        let up = (way.z - foot) / (0.3 + beat * 0.1)
+        if up < 0 or up > 1 { continue }
+        let fold = sin_turns(a * 46 + sin_turns(a * 5 + time * 0.03) * 1.4) * 0.5 + 0.5
+        // In steps, as all light here.
+        let bright = (1 - up) * (1 - up) * (0.35 + 0.65 * fold)
+        let flat = (floor_of(bright * 6) + 0.4) / 6
+        let asked = a * float32(Land.arches_most * 3)
+        let whole: u32 = sat(floor(asked))
+        let n = min(whole, Land.arches_most * 3 - 1)
+        let next = (n + 1) % (Land.arches_most * 3)
+        let ink = Cars.colour(latest(game.land.arches[n / 3].wants[n % 3]))
+        let other = Cars.colour(latest(game.land.arches[next / 3].wants[next % 3]))
+        let glow = Cels.mix(ink, other, smoothstep(0.6, 1, fract(asked))) * 0.8 + (0.02, 0.16, 0.12)
+        c = c + glow * (eye[4].y * flat * (0.75 + beat * 0.5) * (if up < 0.05 then 1.5 else 1))
+      }
     }
     // The sun.
     let near = Shapes.dot3(way, hour.sun)
@@ -498,17 +545,19 @@ positional fn lamps(at: float32x3, normal: float32x3, a: float32x4, b: float32x4
 // Where the train has gone.
 pass tracks: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, skin: float32x2, age: float32) {
-    let k = min(u32(n), Millipede.ruts_most - 1)
-    let last = (k + Millipede.ruts_most - 1) % Millipede.ruts_most
+    let k = min(u32(n), Trail.ruts_most - 1)
+    let last = (k + Trail.ruts_most - 1) % Trail.ruts_most
     // The oldest one has no way to the newest.
-    if latest(game.ruts[k].is_new) or k == latest(game.rut) { return (Shapes.none_at, (0, 0, 0), (0, 0), 0) }
-    let a = shown(game.ruts[last].at - game.focus)
-    let b = shown(game.ruts[k].at - game.focus)
-    if k == (latest(game.rut) + Millipede.ruts_most - 1) % Millipede.ruts_most and Shapes.long2(b - a) > 6 {
+    if latest(game.trail.ruts[k].is_new) or k == latest(game.trail.rut) {
       return (Shapes.none_at, (0, 0, 0), (0, 0), 0)
     }
-    let wa = Shapes.unit2(shown(game.ruts[last].way))
-    let wb = Shapes.unit2(shown(game.ruts[k].way))
+    let a = shown(game.trail.ruts[last].at - game.camera.focus)
+    let b = shown(game.trail.ruts[k].at - game.camera.focus)
+    if k == (latest(game.trail.rut) + Trail.ruts_most - 1) % Trail.ruts_most and Shapes.long2(b - a) > 6 {
+      return (Shapes.none_at, (0, 0, 0), (0, 0), 0)
+    }
+    let wa = Shapes.unit2(shown(game.trail.ruts[last].way))
+    let wb = Shapes.unit2(shown(game.trail.ruts[k].way))
     let is_right = i >= 12
     let half = u32(i) % 12 / 6
     let q: u32x2 = match u32(i) % 6 { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
@@ -516,14 +565,14 @@ pass tracks: graphics(screen, depth) {
     let way = if q.x == 1 then wb else wa
     let p = (if q.x == 1 then b else a) + (-way.y, way.x) * aside
     let focus: float32x2 = (eye[3].x, eye[3].y)
-    let at: float32x3 = (p.x, p.y, Dunes.ground(latest(game.seed), p + focus) + 0.05)
+    let at: float32x3 = (p.x, p.y, Dunes.ground(latest(game.train.seed), p + focus) + 0.05)
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
-    let since = (latest(game.rut) + Millipede.ruts_most - k) % Millipede.ruts_most
+    let since = (latest(game.trail.rut) + Trail.ruts_most - k) % Trail.ruts_most
     (
       Shapes.nearer(Cameras.project(v, at), 0.004),
       at,
       (float32(k) + float32(q.x), float32(half) + float32(q.y) - 1),
-      float32(since) / float32(Millipede.ruts_most)
+      float32(since) / float32(Trail.ruts_most)
     )
   }
   fragment(at: float32x3, skin: float32x2, age: float32) -> color0 {
@@ -536,7 +585,7 @@ pass tracks: graphics(screen, depth) {
     let paint: float32x3 = if is_deep then (0.42, 0.15, 0.06) else (0.62, 0.24, 0.07)
     (seen(hour, paint, 0.75, at, eye_at), 1)
   }
-  draw 24, instances = Millipede.ruts_most
+  draw 24, instances = Trail.ruts_most
 }
 
 // The boulders around the middle: where each is, and its radius, or 0.
@@ -546,11 +595,11 @@ pass stones: compute(strewn * strewn) {
     let focus: float32x2 = (eye[3].x, eye[3].y)
     let q = focus / 8
     let cell = q - fract(q) + ((float32(u32(i) % 44), float32(u32(i) / 44)) - (22, 22))
-    let word = Dunes.stone_word(latest(game.seed), sat(floor(cell.x + 0.5)), sat(floor(cell.y + 0.5)))
+    let word = Dunes.stone_word(latest(game.train.seed), sat(floor(cell.x + 0.5)), sat(floor(cell.y + 0.5)))
     if word == 0 { return (0, 0, 0, 0) }
     let stone: float32x4 = Dunes.stone_of(word)
     let at = cell * 8 + (stone.x, stone.y)
-    (at - focus, Dunes.ground(latest(game.seed), at), stone.z)
+    (at - focus, Dunes.ground(latest(game.train.seed), at), stone.z)
   }
 }
 
@@ -689,13 +738,13 @@ positional fn listening(
   kind: u32,
   is_in: bool,
   scent: float32x2,
-  scent_kind: u32,
+  is_scented: bool,
   on: float32x3,
   side_of: float32x3,
   time: float32,
 ) -> float32 {
   if kind == 0 or kind == 8 { return 0 }
-  if not is_in or scent_kind == 10 { return fract(time * 0.05) }
+  if not is_in or not is_scented { return fract(time * 0.05) }
   let way = Shapes.unit2(scent)
   return angle_turns((way.x * on.x + way.y * on.y, way.x * side_of.x + way.y * side_of.y))
 }
@@ -737,8 +786,16 @@ pass rounds: graphics(screen, depth) {
     var middle = Cars.rounds[g].at + corner.middle
     var faces = corner.faces
     if Cars.rounds[g].moves == Cars.listens {
-      let scent: float32x2 = (float32(latest(game.scent.x)), float32(latest(game.scent.y)))
-      let turn = listening(kind, bodies[c * 3 + 2].w > 0, scent, latest(game.scent_kind), p.on, p.side, eye[1].z)
+      let scent: float32x2 = (float32(latest(game.land.scent.x)), float32(latest(game.land.scent.y)))
+      let turn = listening(
+        kind,
+        bodies[c * 3 + 2].w > 0,
+        scent,
+        latest(game.land.scented) != .nothing,
+        p.on,
+        p.side,
+        eye[1].z,
+      )
       there = around(there, turn)
       normal = around(normal, turn)
       middle = around(middle, turn)
@@ -768,7 +825,7 @@ pass rounds: graphics(screen, depth) {
     if paint == Cars.water {
       // The water ends at a plane that leans as the water does. What one sees behind that is its surface.
       let k = min(car, cars - 1)
-      let lean: float32x2 = shown(game.cars[k].swash)
+      let lean: float32x2 = shown(game.train.cars[k].swash)
       let level = 2.45
           + inside.x * lean.x * 0.55
           + inside.y * lean.y * 0.8
@@ -856,7 +913,7 @@ pass arms: graphics(screen, depth) {
     if nth >= bars_wheels {
       // The coupler that would be let go blinks.
       let k = (nth - bars_wheels) / 3
-      let is_picked = latest(game.pick) == k + 1 and latest(game.picked) > 0 and fract(eye[1].z * 2.5) < 0.6
+      let is_picked = latest(game.train.pick) == k + 1 and latest(game.train.picked) > 0 and fract(eye[1].z * 2.5) < 0.6
       paint = if is_picked then 3 else if (nth - bars_wheels) % 3 == 2 then 2 else 0
     }
     (Cameras.project(v, c.at), c.at, c.normal, if ink then 100u32 else paint)
@@ -904,16 +961,16 @@ pass gates: graphics(screen, depth) {
     i: vertex_index,
     n: instance_index,
   ) -> (position, at: float32x3, normal: float32x3, inside: float32x3, paint: u32, kind: u32, state_of: u32) {
-    let count = Millipede.arches_most * arch_parts
+    let count = Land.arches_most * arch_parts
     let ink = u32(n) >= count
     let nth = if ink then u32(n) - count else u32(n)
-    let g = min(nth / arch_parts, Millipede.arches_most - 1)
+    let g = min(nth / arch_parts, Land.arches_most - 1)
     let block = block_of(nth % arch_parts)
-    let off = shown(game.arches[g].at - game.focus)
+    let off = shown(game.land.arches[g].at - game.camera.focus)
     if abs(off.x) > 1700 or abs(off.y) > 1700 { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), (0, 0, 0), 0, 0, 0) }
-    let way = Shapes.unit2(shown(game.arches[g].way))
+    let way = Shapes.unit2(shown(game.land.arches[g].way))
     let p = Shapes.Pose(
-      at = (off.x, off.y, shown(game.arches[g].high)),
+      at = (off.x, off.y, shown(game.land.arches[g].high)),
       on = (way.x, way.y, 0),
       side = (-way.y, way.x, 0),
       up = (0, 0, 1),
@@ -929,10 +986,10 @@ pass gates: graphics(screen, depth) {
       return (Shapes.none_at, (0, 0, 0), (0, 0, 0), (0, 0, 0), 0, 0, 0)
     }
     let plate = if block.paint >= 30 and block.paint < 33 then block.paint - 30 else 0
-    let kind = latest(game.arches[g].wants[min(plate, 2)])
-    let is_open = latest(game.arches[g].opened) != 0
+    let kind = latest(game.land.arches[g].wants[min(plate, 2)])
+    let is_open = latest(game.land.arches[g].is_open)
     // A plate that has its car shines.
-    let state_of: u32 = if is_open or latest(game.arches[g].got) > plate then 1 else 0
+    let state_of: u32 = if is_open or latest(game.land.arches[g].got) > plate then 1 else 0
     (Cameras.project(v, at), at, out, c.at, if ink then 100u32 else block.paint, kind, state_of)
   }
   fragment(at: float32x3, normal: float32x3, inside: float32x3, paint: u32, kind: u32, state_of: u32) -> color0 {
@@ -950,7 +1007,7 @@ pass gates: graphics(screen, depth) {
       let q: float32x2 = ((u + 0.95) / 0.95, (0.55 - inside.z) / 1.1)
       if q.x >= 0 and q.x < 2 and away > 0.05 {
         let k: u32 = sat(floor(q.x))
-        let letter = DotLetters.dots(code = letter_of(kind, k))
+        let letter = DotLetters.dots(code = u32(shown(Words.kinds[min(kind, Cars.kinds - 1)][k & 7])))
         let part: float32x2 = (fract(q.x) * 1.2, q.y)
         if DotLetters.is_lit(dots = letter, at = part) { c = if state_of == 1 then Paints.ink else Paints.cream }
       }
@@ -964,48 +1021,23 @@ pass gates: graphics(screen, depth) {
     }
     (seen(hour, base, light, at, eye_at), 1)
   }
-  draw Shapes.box_corners, instances = Millipede.arches_most * arch_parts * 2
-}
-
-// ---- Names
-
-// Seven letters for each kind.
-positional fn letter_of(kind: u32, k: u32) -> u32 {
-  let word: u32x2 = match kind {
-    0 { (0x48454144, 0x20202020) }
-    1 { (0x4B455454, 0x4C452020) }
-    2 { (0x4645524E, 0x45525920) }
-    3 { (0x534C4F53, 0x48202020) }
-    4 { (0x45415220, 0x20202020) }
-    5 { (0x50495045, 0x53202020) }
-    6 { (0x4C414D50, 0x20202020) }
-    7 { (0x464C4541, 0x20202020) }
-    8 { (0x42554E4B, 0x53202020) }
-    9 { (0x41524348, 0x20202020) }
-    20 { (0x4C455420, 0x474F2020) }
-    21 { (0x4F50454E, 0x21202020) }
-    22 { (0x414C4C20, 0x41424F41) }
-    23 { (0x4F544845, 0x5220454E) }
-    else { (0x4F555443, 0x48212020) }
-  }
-  let part = if k < 4 then word.x else word.y
-  return (part >> ((3 - k % 4) * 8)) & 255
+  draw Shapes.box_corners, instances = Land.arches_most * arch_parts * 2
 }
 
 // ---- What grows and waits
 
 pass flowers: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, p: float32x2, looks: u32) {
-    let k = min(u32(n), Millipede.blooms_most - 1)
-    let born = latest(game.blooms[k].born)
+    let k = min(u32(n), Trail.blooms_most - 1)
+    let born = latest(game.trail.blooms[k].born)
     let now = latest(game.ticks)
     if born == 0 or born >= now { return (Shapes.none_at, (0, 0, 0), (0, 0), 0) }
-    let off = shown(game.blooms[k].at - game.focus)
+    let off = shown(game.trail.blooms[k].at - game.camera.focus)
     if abs(off.x) > 400 or abs(off.y) > 400 { return (Shapes.none_at, (0, 0, 0), (0, 0), 0) }
     let age = float32(sat(now - born)) / float_rate
     // It shoots up, a little too far, and sways.
     let grown = 1 - exp(-age * 5) * cos_turns(min(age, 3) * 1.6)
-    let looks = latest(game.blooms[k].looks)
+    let looks = latest(game.trail.blooms[k].looks)
     let tall = (0.75 + float32(looks & 15) * 0.055) * grown
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
     let q = Shapes.flat(u32(i))
@@ -1013,7 +1045,7 @@ pass flowers: graphics(screen, depth) {
     let there: float32x3 = (
       off.x + v.right.x * (q.x * 0.6 * tall + sway),
       off.y + v.right.y * (q.x * 0.6 * tall + sway),
-      shown(game.blooms[k].high) + (q.y + 0.94) * 0.5 * tall * 1.2
+      shown(game.trail.blooms[k].high) + (q.y + 0.94) * 0.5 * tall * 1.2
     )
     (Cameras.project(v, there), there, q, looks)
   }
@@ -1045,24 +1077,24 @@ pass flowers: graphics(screen, depth) {
     // They glow by night.
     (seen(hour, c, 1, at, eye_at) + c * (0.55 * eye[1].w), 1)
   }
-  draw 6, instances = Millipede.blooms_most
+  draw 6, instances = Trail.blooms_most
 }
 
 // Round, with two eyes and two short legs: they wait, wave when a train comes near, and sit on the roof of their bunks.
 pass folk: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, p: float32x2, look: float32x3) {
-    let k = min(u32(n), Millipede.drifters_most - 1)
+    let k = min(u32(n), Land.drifters_most - 1)
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
-    let c = latest(game.drifters[k].car)
-    let home = shown(game.drifters[k].at - game.focus)
-    var foot: float32x3 = (home.x, home.y, shown(game.drifters[k].high))
+    let c = latest(game.land.drifters[k].car)
+    let home = shown(game.land.drifters[k].at - game.camera.focus)
+    var foot: float32x3 = (home.x, home.y, shown(game.land.drifters[k].high))
     var glad: float32 = clamp(1 - (Shapes.long2(home - (bodies[0].x, bodies[0].y)) - 20) / 60, 0, 1)
-    if c < cars {
+    if latest(game.land.drifters[k].is_aboard) {
       let p = Shapes.pose_of(bodies[c * 3], bodies[c * 3 + 1], bodies[c * 3 + 2])
-      let bed = float32(latest(game.drifters[k].bed))
+      let bed = float32(latest(game.land.drifters[k].bed))
       let seat = Shapes.placed(p, (-2.9 + bed * 0.86, 0.1, 4.25))
       // One long jump up to the bed.
-      let t = clamp(float32(sat(latest(game.ticks) - latest(game.drifters[k].since))) / 50, 0, 1)
+      let t = clamp(float32(sat(latest(game.ticks) - latest(game.land.drifters[k].since))) / 50, 0, 1)
       foot = foot + (seat - foot) * t + (0, 0, 14 * t * (1 - t))
       glad = 0.25 + bodies[c * 3 + 1].w
     }
@@ -1112,7 +1144,7 @@ pass folk: graphics(screen, depth) {
     let light: float32 = if p.x * 0.5 + p.y > -0.18 then 1 else 0
     (seen(hour, c, light, at, eye_at), 1)
   }
-  draw 6, instances = Millipede.drifters_most
+  draw 6, instances = Land.drifters_most
 }
 
 // ---- What one sees through
@@ -1162,26 +1194,26 @@ pass panes: graphics(screen, depth, blend = over) {
 
 pass clouds: graphics(screen, depth, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, p: float32x2, look: float32x3) {
-    let k = min(u32(n), Millipede.puffs_most - 1)
-    let kind = latest(game.puffs[k].kind)
+    let k = min(u32(n), Trail.puffs_most - 1)
+    let kind = latest(game.trail.puffs[k].kind)
     let life: float32 = if kind == .dust then 1.7 else if kind == .steam then 2.4 else 1.8
-    let age = float32(sat(latest(game.ticks) - latest(game.puffs[k].born))) / float_rate / life
+    let age = float32(sat(latest(game.ticks) - latest(game.trail.puffs[k].born))) / float_rate / life
     if kind == .none or age >= 1 { return (Shapes.none_at, (0, 0, 0), (0, 0), (0, 0, 0)) }
     let from: float32x3 = (
-      shown(game.puffs[k].at.x - game.focus.x),
-      shown(game.puffs[k].at.y - game.focus.y),
-      float32(latest(game.puffs[k].at.z))
+      shown(game.trail.puffs[k].at.x - game.camera.focus.x),
+      shown(game.trail.puffs[k].at.y - game.camera.focus.y),
+      float32(latest(game.trail.puffs[k].at.z))
     )
     let way: float32x3 = (
-      float32(latest(game.puffs[k].way.x)),
-      float32(latest(game.puffs[k].way.y)),
-      float32(latest(game.puffs[k].way.z))
+      float32(latest(game.trail.puffs[k].way.x)),
+      float32(latest(game.trail.puffs[k].way.y)),
+      float32(latest(game.trail.puffs[k].way.z))
     )
     let time = age * life
     // The air holds dust and steam back, and sparks fall.
     let gone = if kind == .spark then time else (1 - exp(-time * 1.8)) / 1.8
     let fall = if kind == .spark then time * time * 3.4 else if kind == .steam then -time * 0.5 else 0
-    let size = float32(latest(game.puffs[k].size))
+    let size = float32(latest(game.trail.puffs[k].size))
         * (if kind == .spark then 1 - age else (0.45 + 1.3 * sqrt(age)) * (1 - age * age * age))
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
     let q = Shapes.flat(u32(i))
@@ -1211,11 +1243,11 @@ pass clouds: graphics(screen, depth, blend = over) {
     let much = (if look.x == 0 then 0.6 else 0.86) * (1 - look.y * look.y)
     (seen(hour, base, light, at, eye_at) * much, much)
   }
-  draw 6, instances = Millipede.puffs_most
+  draw 6, instances = Trail.puffs_most
 }
 
 // Pillars of light: 0 over what the train has scented, then one for each open arch; and the beams of the lighthouses.
-const shafts: u32 = 1 + Millipede.arches_most
+const shafts: u32 = 1 + Land.arches_most
 pass beams: graphics(screen, depth, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
@@ -1226,20 +1258,22 @@ pass beams: graphics(screen, depth, blend = add) {
       var ink: float32x3 = (0, 0, 0)
       var wide: float32 = 1
       if n == 0 {
-        let kind = latest(game.scent_kind)
-        if kind == 10 { return (Shapes.none_at, (0, 0), (0, 0, 0)) }
+        let scented = latest(game.land.scented)
+        let kind = u32(latest(game.land.scent_kind))
+        if scented == .nothing { return (Shapes.none_at, (0, 0), (0, 0, 0)) }
         // It goes from where the head is, as the middle of the picture may not be there.
-        at = (bodies[0].x, bodies[0].y) + (float32(latest(game.scent.x)), float32(latest(game.scent.y)))
-        ink = (if kind == 9 then (0.9, 0.8, 0.5) else Cars.colour(kind)) * (0.3 + 0.12 * sin_turns(eye[1].z * 0.8))
+        at = (bodies[0].x, bodies[0].y) + (float32(latest(game.land.scent.x)), float32(latest(game.land.scent.y)))
+        ink = (if scented == .arch then (0.9, 0.8, 0.5) else Cars.colour(kind))
+            * (0.3 + 0.12 * sin_turns(eye[1].z * 0.8))
         wide = 0.9 + Shapes.long2(at) * 0.004
       } else {
-        let g = min(u32(n) - 1, Millipede.arches_most - 1)
-        if latest(game.arches[g].opened) == 0 { return (Shapes.none_at, (0, 0), (0, 0, 0)) }
-        at = shown(game.arches[g].at - game.focus)
+        let g = min(u32(n) - 1, Land.arches_most - 1)
+        if not latest(game.land.arches[g].is_open) { return (Shapes.none_at, (0, 0), (0, 0, 0)) }
+        at = shown(game.land.arches[g].at - game.camera.focus)
         ink = (0.42, 0.36, 0.16)
         wide = 4
       }
-      let ground = Dunes.ground(latest(game.seed), at + (eye[3].x, eye[3].y))
+      let ground = Dunes.ground(latest(game.train.seed), at + (eye[3].x, eye[3].y))
       let there: float32x3 = (at.x + v.right.x * q.x * wide, at.y + v.right.y * q.x * wide, ground + (q.y + 1) * 90)
       return (Cameras.project(v, there), q, ink * (1 - 0.35 * (1 - night)))
     }
@@ -1262,109 +1296,4 @@ pass beams: graphics(screen, depth, blend = add) {
     (ink * core * end * end, 0)
   }
   draw 6, instances = shafts + cars * 2
-}
-
-// ---- What is laid over the picture
-
-// The train from its front to its back, as tiles that jump with their notes. In front of them goes an arrow to what was
-// scented, above them the word for what happened last, and beside them the arches that are open.
-const letters: u32 = 8
-pass signs: graphics(screen, blend = over) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, what: u32) {
-    let q = Shapes.flat(u32(i))
-    let shape = screen_size.y / max(screen_size.x, 1)
-    let count = latest(game.count)
-    let k = u32(n)
-    var at: float32x2 = (0, 0)
-    var half: float32x2 = (0.03, 0.03)
-    var ink: float32x3 = (0, 0, 0)
-    var what: u32 = 0
-    if k < Millipede.longest {
-      if k >= count { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
-      let c = latest(game.order[k])
-      let kind = u32(latest(game.cars[c].kind))
-      let shine = shown(game.cars[c].lit)
-      // The end that leads is on the right.
-      let place = if latest(game.is_ahead) then count - 1 - k else k
-      at = ((float32(place) - float32(count - 1) * 0.5) * 0.088, 0.9 - shine * 0.03)
-      half = (0.036, 0.027 + shine * 0.012)
-      ink = Cars.colour(kind) * (0.85 + shine) + float32x3(shine * 0.35)
-      what = if kind == 0 then 1 else 2
-    } else if k == Millipede.longest {
-      // Which coupler is chosen.
-      let pick = latest(game.pick)
-      if pick == 0 or latest(game.picked) == 0 { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
-      let place = if latest(game.is_ahead) then float32(count) - float32(pick) - 0.5 else float32(pick) - 0.5
-      at = ((place - float32(count - 1) * 0.5) * 0.088, 0.845)
-      half = (0.014, 0.018)
-      ink = (1, 0.85, 0.45)
-      what = 3
-    } else if k == Millipede.longest + 1 {
-      let kind = latest(game.scent_kind)
-      if kind == 10 { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
-      let v = Shapes.view_of(eye[0], eye[1], screen_size)
-      let way = Shapes.unit2((float32(latest(game.scent.x)), float32(latest(game.scent.y))))
-      let on = way.x * v.right.y - way.y * v.right.x
-      let across = way.x * v.right.x + way.y * v.right.y
-      let ink_of = if kind == 9 then (0.95, 0.85, 0.55) else Cars.colour(kind) * 1.2
-      let r: float32x2 = (q.x * 0.045, q.y * 0.045)
-      let turned: float32x2 = (across * r.y + on * r.x, on * r.y - across * r.x)
-      return (((turned.x) * shape, -0.86 - turned.y, 0, 1), q, ink_of, 4)
-    } else if k < Millipede.longest + 2 + letters {
-      let nth = k - Millipede.longest - 2
-      let age = float32(sat(latest(game.ticks) - latest(game.said_at))) / float_rate
-      let said = latest(game.said)
-      if age > 2.2 or said == .nothing or said == .hopped { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
-      let word: u32 = if said == .coupled then latest(game.said_kind)
-          else if said == .parted then 20
-          else if said == .opened then 21
-          else if said == .boarded then 22
-          else if said == .turned then 23
-          else 24
-      let letter = letter_of(word, nth)
-      if letter == 32 { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
-      let jump = max(1 - age * 5 + float32(nth) * 0.25, 0)
-      at = ((float32(nth) - 3.5) * 0.085, 0.72 + jump * 0.06)
-      half = (0.036, 0.043)
-      ink = if said == .coupled then Cars.colour(latest(game.said_kind)) * 1.5 + (0.1, 0.1, 0.1) else Paints.cream
-      what = 1000 + (letter & 255)
-    } else {
-      let nth = k - Millipede.longest - 2 - letters
-      at = (float32(nth) * 0.05 - 0.175, -0.955)
-      half = (0.016, 0.016)
-      ink = if nth < latest(game.open) then (1, 0.78, 0.3) else (0.16, 0.1, 0.2)
-      what = 5
-    }
-    (((at.x + q.x * half.x) * shape * (if what == 5 then 1 else 1), at.y + q.y * half.y, 0, 1), q, ink, what)
-  }
-  fragment(p: float32x2, ink: float32x3, what: u32) -> color0 {
-    if what >= 1000 {
-      let at = (p + (1, 1)) * 0.5
-      let dots = DotLetters.dots(code = what - 1000)
-      if DotLetters.is_lit(dots = dots, at = at) { return (ink, 1) }
-      if DotLetters.is_lit(dots = dots, at = at - (0.07, 0.08)) { return (Paints.ink, 1) }
-      discard
-    }
-    if what == 4 {
-      // An arrow: up is on.
-      if p.y < -0.8 + abs(p.x) * 0.5 or abs(p.x) > (1 - p.y) * 0.42 { discard }
-      let is_rim = p.y < -0.62 + abs(p.x) * 0.5 or abs(p.x) > (1 - p.y) * 0.42 - 0.13
-      return (if is_rim then Paints.ink else ink, 1)
-    }
-    if what == 3 {
-      if abs(p.x) > (1 - p.y) * 0.5 { discard }
-      return (ink, 1)
-    }
-    if what == 5 {
-      let r = Shapes.long2(p)
-      if r > 1 { discard }
-      return (if r > 0.7 then Paints.ink else ink, 1)
-    }
-    // A tile with its corners cut off. That of the head has a nose.
-    let q = abs(p)
-    if q.x + q.y > 1.72 or (what == 1 and p.x + q.y * 0.45 > 1) { discard }
-    let is_rim = max(q.x, q.y) > 0.83 or q.x + q.y > 1.55 or (what == 1 and p.x + q.y * 0.45 > 0.83)
-    (if is_rim then Paints.ink else ink, 1)
-  }
-  draw 6, instances = Millipede.longest + 2 + letters + Millipede.arches_most
 }
