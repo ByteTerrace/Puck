@@ -4,10 +4,10 @@
 ///     console-trials <folder> <puckc> [<part>...] [--window]
 ///
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
-/// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about a minute. The parts are
-/// `messages`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`, `replay` and `loss`.
-/// Without a part it tries all of them. With folders of their own, some can run beside others, but not `channels`
-/// beside `loss`.
+/// `out/run/boats+cellar+scales+tide+voyage`. With `--window` it opens windows for the pictures. It takes about a
+/// minute. The parts are `messages`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`,
+/// `replay` and `loss`. Without a part it tries all of them. With folders of their own, some can run beside others, but
+/// not `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
@@ -318,7 +318,7 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "stop", is_done(stopped) and member(stopped, "/code") == "0", stopped)
   let pastures = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\"")
   // All rows of this function belong to places of the pasture on the left.
-  let full = lines(&m, &t, "west.arrive(height = 4.0) warden.wrongs")
+  let full = lines(&m, &t, "west.arrive(body = Dogs.Body(at = (20.5, 4.0))) warden.wrongs")
   let is_in = is_done(full) and member(full, "/lines/0/value") == "true"
   expect(&m, &b, "a function whose askers are all taken", is_in, m.room.joined([pastures, full]))
   let sheep = "west.enter(sheep = Meadow.Sheep(at = (1.0, 4.0), pace = (0.5, 0.0), mark = 7, hop = 0))"
@@ -624,10 +624,12 @@ positional fn harbor(m: &Program.Program, b: &Bench, out: [u8], more: [u8]) -> [
 const typed_lines: [[u8]] = [
   "Boats.hold",
   "step(30)",
-  "Boats",
+  // Two runs that nobody records begin their voyages and cellars when they get to it, so only what hangs on none of
+  // these is the same in both.
+  "Gulls",
   "tide.water",
   "resume at(40, tide.cast(size = 20)) pause",
-  "Boats.hold Tide.fish",
+  "Boats.height Tide.water",
   "tide.cast(size = 0)",
   "nothing.here",
   "wait(until = 3)",
@@ -694,7 +696,7 @@ positional fn try_replay(m: &Program.Program, b: &Bench) {
     let recording = behind(tape, " ticks as ")
     chains[k] = recording
     if k == 1 { continue }
-    let store = m.room.joined([b.folder, "/", out, "/run/boats+tide"])
+    let store = m.room.joined([b.folder, "/", out, "/run/boats+cellar+scales+tide+voyage"])
     let to: &[u8] = m.room.zeros(1 << 16)
     let used = replay(&m, &b, store, recording, &to)
     expect(
@@ -794,7 +796,7 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   let _ = close(&next)
   let _ = close(&first)
   // The worlds of another puckc: what lies in the store says that they speak an older version.
-  let path = "out/run/boats+tide/console"
+  let path = "out/run/boats+cellar+scales+tide+voyage/console"
   let notice = read(&m, &b, path)
   let front = m.room.joined(["puck-console ", m.room.decimal(Consoles.version), "\n"])
   let rest_of = notice[length(front)..] else ""

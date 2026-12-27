@@ -1,0 +1,79 @@
+/// A ship in a bottle, and all of its sea. Each question to [sail] begins a world of its own, which is gone with its
+/// answer: how many fish the ship brings home.
+///
+/// Some find a bottle on their way, with a ship in it. Then that one sails first, in a world inside of this one, and
+/// may find another bottle.
+module Voyage
+import Tide
+
+input net: Tide.haul
+input overboard: Tide.sink
+input smaller: sail
+
+/// How many bottles can be in each other.
+export const deepest: u32 = 3
+const casts: u32 = 3
+
+export state {
+  aboard: u32 = 0
+  heard: u32 = 0             // answers of the sea,
+  found: u32 = 0             // of the ship in the bottle,
+  sunk: u32 = 0              // and of the sea about what fell into it
+  waits: u32 = 0             // ticks since the net was asked for
+  waited: u32 = 0            // how long the net before took
+}
+
+/// Sails to where the fish are, casts three nets, and comes back. [leaks] loses one fish on the way without a word,
+/// which nobody but the scales can see.
+export script sail(
+  who: asker in 0..1,
+  place: u32 in 0..Tide.nets_most,
+  trip: u32,
+  depth: u32 in 0..deepest,
+  leaks: bool,
+) -> u32 {
+  wait 15 ticks
+  for nth in 0..casts {
+    waits = 0
+    let _ = net.ask(place = place, trip = trip, size = trip % 5 + 1 + nth % casts, waited = waited)
+    wait until heard > nth
+    waited = waits
+    wait 5 ticks
+  }
+  if depth < deepest - 1 and (trip >> depth) % 3 != 0 {
+    let _ = smaller.ask(place = min(place + 1, Tide.nets_most - 1), trip = trip, depth = depth + 1, leaks = false)
+    wait until found > 0
+  }
+  if leaks { sat(aboard -= 1) }
+  if trip % 13 == 5 {
+    // The storm takes the ship, and the fish are home already.
+    let _ = overboard.ask(place = place, trip = trip, count = aboard)
+    wait until sunk > 0
+    aboard = 0
+  }
+  wait 15 ticks
+  return aboard
+}
+
+tick {
+  sat(waits += 1)
+  if let caught = net.answer {
+    sat(aboard += caught)
+    sat(heard += 1)
+  }
+  if let brought = smaller.answer {
+    sat(aboard += brought)
+    sat(found += 1)
+  }
+  if overboard.answer != none { sat(sunk += 1) }
+}
+
+world voyage {
+  rate 30
+  port net from tide.haul
+  port overboard from tide.sink
+  port smaller from new voyage.sail
+  Voyage(net = net, overboard = overboard, smaller = smaller)
+  export sail = Voyage.sail
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

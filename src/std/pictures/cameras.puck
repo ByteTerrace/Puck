@@ -1,0 +1,149 @@
+/// A camera that follows a body over ground. It lags like a hand that holds it, looks where the body goes, and turns
+/// behind it by itself as long as nobody turns it.
+///
+/// A tick calls [follow], so the camera is part of the state: the stick pushes along what the player sees ([along]),
+/// and that has to be the same on every machine. A pass makes a [View] of it and calls [project].
+///
+/// The ground has two numbers, x to the east and y to the south, and height is the third. A game seen from above at a
+/// slant is the same camera with a steep tilt, a far place and a narrow field.
+module Cameras
+import Headings
+import Springs
+
+/// What kind of camera it is. Lengths are those of the world, turns are parts of a full one.
+export struct Style {
+  tilt: fixed64 in 0..=0.24 = 0.035          /// How far it looks down at rest,
+  tilt_least: fixed64 in 0..=0.24 = 0.01     /// and between what the player can change that.
+  tilt_most: fixed64 in 0..=0.24 = 0.14
+  ahead: fixed64 in 0..=4 = 0.25             /// It looks where the body will be in so many seconds.
+  quick: fixed64 in 0.01..=16 = 1.6          /// How often in a second its spring would swing.
+  hand: fixed64 in 0..=4 = 0.45              /// Turns in a second with the stick pushed all the way.
+  behind: fixed64 in 0..=4 = 0.06            /// Turns for each length that the body goes sideways, or 0 to stay.
+}
+
+/// Where it looks, and from which side.
+export struct Camera {
+  spot: Springs.Spring(2)      /// the place on the ground in the middle
+  /// 0 looks north, and a quarter looks east. It never wraps, so what is shown between two ticks is right.
+  turn: fixed64 = 0
+  tilt: fixed64 in 0..=0.24 = 0.035
+}
+
+/// The camera that looks at [at] with nothing left to catch up.
+export fn begun(at: fixed64x2, turn: fixed64, style: Style) -> Camera {
+  return Camera(spot = Springs.Spring(position = at, target = at), turn = turn, tilt = style.tilt)
+}
+
+// What lies to the right in the picture.
+fn right_of(turn: fixed64) -> unit64x2 {
+  let part: fixed64 in 0..1 = from_raw(raw(turn) & greatest(u16))
+  return Headings.from_angle(turns = unit64(part))
+}
+
+/// Where on the ground a push of the stick goes (+x right, +y towards the player).
+export positional fn along(c: Camera, push: fixed64x2 in -1..=1) -> fixed64x2 {
+  let right = right_of(turn = c.turn)
+  return (right.x * push.x - right.y * push.y, right.y * push.x + right.x * push.y)
+}
+
+/// One tick on, behind a body at [at] that goes [way] in a second, while the player pushes [look].
+export fn follow(
+  c: Camera,
+  style: Style,
+  at: fixed64x2 in -65536..=65536,
+  way: fixed64x2 in -256..=256,
+  look: fixed64x2 in -1..=1,
+  ticks_per_second: u32 in 1..=240,
+) -> Camera {
+  let right = right_of(turn = c.turn)
+  let aside = clamp(right.x * way.x + right.y * way.y, -256, 256)
+  let turned = if look.x != 0 then look.x * style.hand else aside * style.behind
+  let nodded = c.tilt + look.y * style.hand / 2 / ticks_per_second
+  return Camera(
+    spot = c.spot.follow(
+      target = at + way * style.ahead,
+      frequency_hz = style.quick,
+      bounce = 0,
+      response = 0,
+      ticks_per_second = ticks_per_second,
+    ),
+    turn = c.turn + turned / ticks_per_second,
+    tilt = max(style.tilt_least, min(clamp(nodded, 0, 0.24), style.tilt_most)),
+  )
+}
+
+/// The same camera, seen from a place that lies [by] away: for a body that goes over to another world.
+export fn moved(c: Camera, by: fixed64x2 in -65536..=65536) -> Camera {
+  var there = c
+  there.spot.position = there.spot.position + by
+  there.spot.target = there.spot.target + by
+  return there
+}
+
+example {
+  let north = begun(at = (0, 0), turn = 0, style = Style())
+  let east = begun(at = (0, 0), turn = 0.25, style = Style())
+  // Away from the player is north, and with a quarter of a turn it is east.
+  along(north, (0, -1)) == (0, -1) and along(north, (1, 0)) == (1, 0)
+  abs(along(east, (0, -1)).x - 1) < 0.001 and abs(along(east, (1, 0)).y - 1) < 0.001
+}
+
+// It comes to rest over a body that rests, and gets behind one that runs.
+example {
+  var c = begun(at = (0, 0), turn = 0, style = Style())
+  for _ in 0..240 {
+    c = follow(c = c, style = Style(), at = (3, 2), way = (0, 0), look = (0, 0), ticks_per_second = 60)
+  }
+  abs(c.spot.position.x - 3) < 0.01 and abs(c.spot.position.y - 2) < 0.01 and c.turn == 0
+  for _ in 0..1200 {
+    c = follow(c = c, style = Style(), at = (3, 2), way = (2, 0), look = (0, 0), ticks_per_second = 60)
+  }
+  abs(c.turn - 0.25) < 0.01
+}
+
+/// A camera as a pass needs it.
+export struct View {
+  spot: float32x3       /// what is in the middle: x, y and height
+  right: float32x2      /// the ground to the right, which is a cosine and a sine
+  down: float32x2       /// the cosine and the sine of the tilt
+  far: float32          /// how far it stands from the spot
+  zoom: float32x2       /// what a length across and up at the distance 1 is on the screen
+}
+
+/// How near something can be and still be seen.
+export const near: float32 = 0.05
+
+/// The view of a camera at [spot], for a screen of this size. [field] is half of what it sees up and down, at the
+/// distance 1.
+export fn view(spot: float32x3, turn: float32, tilt: float32, far: float32, field: float32, screen: float32x2) -> View {
+  return View(
+    spot = spot,
+    right = (cos_turns(turn), sin_turns(turn)),
+    down = (cos_turns(tilt), sin_turns(tilt)),
+    far = far,
+    zoom = (screen.y / max(screen.x, 1) / field, 1 / field),
+  )
+}
+
+/// Where a point of the world is on the screen. What is near has the greater depth, as the passes test it.
+export positional fn project(v: View, at: float32x3) -> float32x4 {
+  let p = at - v.spot
+  let across = p.x * v.right.x + p.y * v.right.y
+  let on = p.x * v.right.y - p.y * v.right.x
+  let up = on * v.down.y + p.z * v.down.x
+  return (across * v.zoom.x, -up * v.zoom.y, near, v.far + on * v.down.x - p.z * v.down.y)
+}
+
+/// Where in the world the camera is.
+export positional fn place(v: View) -> float32x3 {
+  let back = v.far * v.down.x
+  return v.spot + (-v.right.y * back, v.right.x * back, v.far * v.down.y)
+}
+
+/// Which way one looks through the place [at] of the screen, from -1 to 1. Not of length 1.
+export positional fn ray(v: View, at: float32x2) -> float32x3 {
+  let across = at.x / v.zoom.x
+  let up = -at.y / v.zoom.y
+  let on = v.down.x + up * v.down.y
+  return (v.right.x * across + v.right.y * on, v.right.y * across - v.right.x * on, up * v.down.x - v.down.y)
+}

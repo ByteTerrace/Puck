@@ -204,6 +204,7 @@ Which of two neighbours to take:
   any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
+- [Cameras](pictures/cameras.puck) follow a body over ground, as state that a tick keeps, and project places for passes.
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
 - [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
 - [Cels](pictures/cels.puck) paints with them by ten rules, so that every game looks like the work of one hand: two values
