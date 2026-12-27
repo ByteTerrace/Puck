@@ -176,6 +176,8 @@ export struct Checking {
   has_rows: bool            /// Whether a population of the module has members with scripts.
   row_of_choice: u32        /// The variable with the row that a way of the choice that is written leads into, or none.
   can_restart: bool         /// Whether something can begin the script anew while it runs.
+  entry_names: u32          /// How many names a script has before those that the state keeps.
+  older: u32                /// The type of the state before, which `migrate` reads, or 0 where nobody knows it.
   unknown: u32              /// The type of what has a mistake.
 }
 

@@ -1561,8 +1561,11 @@ positional fn joined(c: &Checking.Checking, node: u32, is_and: bool) -> Checking
 positional fn compared(c: &Checking.Checking, op: Core.Op, x: u32, y: u32, node: u32) -> Checking.Found {
   // `x == none` asks whether something is there.
   if is_none(&c, y) or is_none(&c, x) { return is_missing(&c, op, if is_none(&c, y) then x else y, node) }
-  let first = side(&c, x)
-  let second = side(&c, y)
+  // What waits for a type has that of the other side, and a `fixed64` says so to products beside it.
+  let of_y = if Calling.waits(&c, x) and not Calling.waits(&c, y) then Calling.hint(&c, y) else formula_in(&c, Calling.hint(&c, y))
+  let first = side(&c, x, of_y)
+  let has = if first.is == .value or first.is == .place then Operators.bare(&c, first.type) else 0
+  let second = side(&c, y, if Calling.waits(&c, y) and has != 0 then has else formula_in(&c, first.type))
   if first.is == .broken or second.is == .broken { return c.broken() }
   let a = beside(&c, if first.is == .constant then Constants.value_of(&c, first, x) else first, second, 0, x)
   let b = beside(&c, if second.is == .constant then Constants.value_of(&c, second, y) else second, a, 0, y)
@@ -1581,8 +1584,8 @@ positional fn compared(c: &Checking.Checking, op: Core.Op, x: u32, y: u32, node:
 }
 
 // One side of a comparison. What holds an array is compared where it lies.
-positional fn side(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let found = expression(&c, node, 0)
+positional fn side(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
+  let found = expression(&c, node, want)
   return if found.is == .place and c.row(found.type).traits & .in_place == .none then read(&c, found, node) else found
 }
 
@@ -1637,6 +1640,11 @@ export struct Way { found: Checking.Found = Checking.Found() node: u32 = nowhere
 // if something in another one waits for a type.
 positional fn hinted(c: &Checking.Checking, nodes: [u32], want: u32) -> u32 {
   if want != 0 { return want }
+  for one in nodes {
+    // Products beside a `fixed64` are of that.
+    let type = formula_in(&c, Calling.hint(&c, one))
+    if type != 0 and Operators.lanes_of(&c, type) == 1 { return type }
+  }
   var waits = false
   var misses = false
   for one in nodes {
@@ -1700,7 +1708,7 @@ positional fn lent(c: &Checking.Checking, found: Checking.Found) -> Checking.Fou
 
 // Leaves the construct [at] with [found], which [node] gave there.
 positional fn way_out(c: &Checking.Checking, at: u32, found: Checking.Found, want: u32, node: u32) -> Way {
-  var own = read(&c, settled(&c, found, want, node), node)
+  var own = read(&c, settled(&c, if want == 0 then lanes_made(&c, found) else found, want, node), node)
   if c.draft.is_dead { return Way(found = own, node = node) }
   let is_maybe = c.row(want).is.form == .maybe
   if not is_maybe { own = asked(&c, own, node) }
@@ -1850,7 +1858,8 @@ positional fn instead(c: &Checking.Checking, node: u32, want: u32) -> Checking.F
   let d = &c.draft
   let x = c.first(node)
   let y = c.part(node, 1)
-  let due = hinted(&c, stack([x, y]), want)
+  var due = hinted(&c, stack([x, y]), want)
+  if want == 0 and c.row(due).is.form == .maybe and not is_none(&c, Typing.ungrouped(&c, y)) { due = c.row(due).is.of }
   let fails = c.fails
   let rows = begin_rows(&c)
   let at = d.begin_way(Core.Step(op = .attempt, flags = .choice, node = node), [])
@@ -2121,7 +2130,9 @@ positional fn bound_to(
 ) -> Checking.Found {
   let d = &c.draft
   if other == nowhere {
+    c.is_discarded = is_dropped and c.kind(part) == .Invoke
     let found = expression(&c, part, type)
+    c.is_discarded = false
     if is_dropped { return found }
     return if type != 0 then as_stored(&c, found, type, part) else found
   }
@@ -3245,6 +3256,7 @@ positional fn name_turn(c: &Checking.Checking, over: Range, parts: Each, at: u32
   if not over.is_right {
     local.stands = .nothing
     local.type = c.unknown
+    if parts.second != nowhere and c.tree.tokens.text(parts.second) != "_" { let _ = declare(&c, local, parts.second) }
   } else if over.over == .table {
     let own = Constants.element(&c, over.found, parts.from, i)
     local.type = own.type
@@ -3784,6 +3796,10 @@ positional fn call_alone(c: &Checking.Checking, node: u32) {
   let d = &c.draft
   let part = c.first(node)
   let other = c.part(node, 1)
+  if other == nowhere and c.is_test {
+    alone(&c, node)
+    return
+  }
   if other == nowhere {
     dropped(&c, expression(&c, part, 0), part, node)
     return
@@ -4099,7 +4115,7 @@ positional fn call_made(
     for k in 0..length(taken) {
       let type = c.param_of(f, k).type
       let own = taken[k].found
-      if own.is == .value or own.is == .place { t.reads(&c, type, own.type, if own.is == .place then 3 else 2) }
+      if own.is == .value or own.is == .place { t.reads(&c, type, counted_type(&c, own), if own.is == .place then 3 else 2) }
       Calling.reads_list(&c, &t, type, own)
     }
     if is_right { read_blocks(&c, f, taken, &t) }
@@ -4133,6 +4149,17 @@ positional fn call_made(
   result.can_drop = own.marks & .extra != .none
   result.is_asked = own.claims.count > 0
   return result
+}
+
+// The type of [found], with how many elements it shows where that is known.
+positional fn counted_type(c: &Checking.Checking, found: Checking.Found) -> u32 {
+  var is = c.row(found.type).is
+  if found.is != .value or is.form != .view or is.marks & .sized != .none { return found.type }
+  let count = c.draft.constant(c.draft.atom(found.value, 1)) else { return found.type }
+  if count.near() < 1 or count.near() > greatest(u32) { return found.type }
+  is.marks = is.marks | .sized
+  is.count = clamp(count.near(), 1, greatest(u32))
+  return c.typed(is)
 }
 
 // Puts the call [step] of the function [f] with the arguments [taken], and walks the blocks that it hands over. Returns what it
@@ -5331,6 +5358,16 @@ positional fn of_lanes(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, 
     let _ = expression(&c, one, 0)
     return c.broken()
   }
+  if own.way != .sum and c.kind(one) == .Binary and c.own(one) == (if own.way == .all then "==" else "!=") {
+    c.tell(
+      .T043,
+      node,
+      if own.way == .all then "`==` already compares every lane\nhelp: Leave out `all`.\nfix: ({a})"
+          else "`!=` holds if any lane differs\nhelp: Leave out `any`.\nfix: ({a})",
+      c.tree.text_of(one),
+      "",
+    )
+  }
   c.in_lanes = own.way != .sum
   let found = settled(&c, value(&c, one, if own.way == .sum then want else 0), want, one)
   c.in_lanes = false
@@ -5357,8 +5394,16 @@ positional fn of_lanes(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, 
 
 // The state before, which `migrate` reads as `old`.
 positional fn earlier(c: &Checking.Checking, node: u32) -> Checking.Found {
-  Naming.unknown_name(&c, c.first(node), "old")
-  return c.broken()
+  let role = (c.m.functions.get(c.function) else Modules.Function()).role
+  if role != .migrate {
+    Naming.unknown_name(&c, c.first(node), "old")
+    return c.broken()
+  }
+  // Without the state before nobody knows its fields, and nothing is told of them.
+  if c.older == 0 { return c.broken() }
+  let d = &c.draft
+  let there = d.pure(Core.Step(op = .state, type = d.place_type(c.older, false), number = 1), [])
+  return member(&c, place(&c, there, c.older, false), node)
 }
 
 // ---- Scripts
@@ -5452,6 +5497,7 @@ export positional fn script(c: &Checking.Checking, at: u32, node: u32) {
   c.can_restart = Scripting.starts_over(&c, own)
   let there = Stirring.member_of(&c, Scripting.whose(&c, own), own.field)
   c.script_at = there.value
+  c.entry_names = d.locals.count
   let _ = d.put(Core.Step(op = .goes_on, node = own.node), stack([Stirring.tag(&c, there)]))
   let held = kept_there(&c, there, Waiting.begins)
   for k in 0..f.params.count {
@@ -5570,7 +5616,8 @@ positional fn wait(c: &Checking.Checking, node: u32) {
     }
     wrap(part += 1)
   }
-  for k in 0..d.locals.count {
+  // What names the struct is there each time.
+  for k in c.entry_names..max(c.entry_names, d.locals.count) {
     let local = d.locals.get(k) else { break }
     let is_kept = any(for it in kept.used() { it == k or it == local.of })
     if local.is_gone or local.stands != .value or local.atoms != 0 or is_kept or local.value == nowhere { continue }

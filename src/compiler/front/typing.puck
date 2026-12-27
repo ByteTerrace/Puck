@@ -108,6 +108,12 @@ positional fn array(
 ) -> u32 depth Checking.most_nested bound greatest(u32) {
   let of = nested_said(&c, c.part(node, 0), .element) else c.unknown
   if is_population(&c, node) { return population(&c, node, of, at) }
+  let by = if at == .element or at == .constant then type_by_name(&c, c.part(node, 1)) else 0
+  if c.row(by).is.form == .choice and c.is_known(of) {
+    // A row of a table with an element for each variant.
+    let many = u32(min(length(c.parts(by)), 1 << 16))
+    return c.typed(Types.Type(form = .array, of = of, count = many, given = c.list_of([by])))
+  }
   let count = counted(&c, c.part(node, 1), most_of(&c, of))
   if count == 0 or not c.is_known(of) { return c.unknown }
   let lies = at == .member or at == .field or at == .element or at == .input or at == .constant or at == .said
@@ -1161,6 +1167,11 @@ positional fn amount_by(
   loose: bool,
 ) -> u32 depth Checking.most_nested bound greatest(u32) {
   let inner = ungrouped(&c, node)
+  // A version for each number has that in place of the name.
+  if c.kind(inner) == .Name or c.kind(inner) == .NamedType {
+    let what = c.meaning(c.name(inner, 0))
+    if what.means == .lanes { return Amounts.number(&c, what.at) }
+  }
   if not names_open(&c, inner) {
     let made = constant(&c, inner, .u32) else { return 0 }
     let r = &c.m.exacts
@@ -1495,6 +1506,13 @@ positional fn type_by_name(c: &Checking.Checking, node: u32) -> u32 {
     let type = (m.declared.get(what.at) else Modules.Declared()).type
     // One with a mistake is one all the same.
     return if type == 0 then c.unknown else type
+  }
+  if what.means == .function or what.means == .script {
+    // A question to another world, where a test makes one.
+    let m = &c.home_of(what.home)[0] else { return 0 }
+    let at = if what.means == .script then (m.scripts.get(what.at) else Modules.Script()).function else what.at
+    let f = m.functions.get(at) else { return 0 }
+    return if f.asker != 0 or (what.means == .script and f.marks & .exported != .none) then asked(&c, node, what) else 0
   }
   if words == 1 { if let vector = vector_named(&c, c.word(node, 0)) { return vector } }
   return 0

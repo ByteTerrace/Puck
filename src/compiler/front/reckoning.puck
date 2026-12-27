@@ -152,6 +152,14 @@ positional fn element(
   let is = c.row(of).is
   let inner = Typing.ungrouped(&c, node)
   if is.form != .array { return value(&c, node, of, &to) }
+  if is.given != 0 {
+    // A row with an element for each variant of an enum.
+    let row = stack(Modules.Constant())
+    let by = c.types_in(is.given)[0] else 0
+    if not (by_variants(&c, &row, is.of, by, inner) else false) { return false }
+    c.work.push_all(&to, row.numbers.of(c.m.numbers.used()) else [])
+    return true
+  }
   if c.kind(inner) == .List { return listed(&c, inner, of, &to) else false }
   if c.kind(inner) == .Text and c.row(is.of).is.kind == .u8 {
     let bytes = c.tree.tokens.value(c.tree.node(inner).first)
@@ -424,10 +432,16 @@ positional fn array(c: &Checking.Checking, own: &Modules.Constant, type: u32, no
     )
     return false
   }
-  return by_variants(&c, &own, of, by, inner)
+  return by_variants(&c, &own, of, by, inner) else false
 }
 
-positional fn by_variants(c: &Checking.Checking, own: &Modules.Constant, of: u32, by: u32, node: u32) -> bool {
+positional fn by_variants(
+  c: &Checking.Checking,
+  own: &Modules.Constant,
+  of: u32,
+  by: u32,
+  node: u32,
+) -> bool depth Checking.most_nested bound greatest(u32) {
   let parts = c.parts(by)
   let count = u32(min(length(parts), 1 << 16))
   let is_named = c.kind(node) == .List

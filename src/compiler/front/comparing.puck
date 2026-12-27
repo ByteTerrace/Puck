@@ -336,6 +336,12 @@ positional fn shown(c: &Checking.Checking, found: Checking.Found) -> Shown {
   return Shown(address = d.pure(step, stack([found.value, d.number(long, 0)])), count = count, of = is.of)
 }
 
+// Whether the type of [found] says how many elements it shows.
+positional fn says_length(c: &Checking.Checking, found: Checking.Found) -> bool {
+  let is = c.row(found.type).is
+  return is.form == .array or is.marks & .sized != .none
+}
+
 positional fn views(
   c: &Checking.Checking,
   op: Core.Op,
@@ -361,8 +367,10 @@ positional fn views(
   }
   if c.row(one.of).traits & .open != .none { c.compares(one.of, node) }
   // Two lengths that are known and not the same are no question.
+  let says = says_length(&c, a) or says_length(&c, b)
   if let p = d.constant(one.count) {
     if let q = d.constant(two.count) {
+      if p != q and not says { return truth(&c, bool_of(&c, op != .equal)) }
       if p != q {
         c.book.number = clamp(q.near(), 0, greatest(u32))
         c.tell(

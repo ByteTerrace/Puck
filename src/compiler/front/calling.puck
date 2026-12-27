@@ -644,6 +644,17 @@ export positional fn differs(c: &Checking.Checking, f: Modules.Function, nth: u6
   return false
 }
 
+// Whether [to] is a view that only reads secrets, and [given] one of the same numbers that are none.
+positional fn reads_as_secret(c: &Checking.Checking, to: u32, given: u32) -> bool {
+  let is = c.row(to).is
+  let has = c.row(given).is
+  if is.form != .view or is.marks & .writes != .none or (has.form != .view and has.form != .array) { return false }
+  let x = c.row(is.of).is
+  let y = c.row(has.of).is
+  let is_plain = x.form == .plain and y.form == .plain
+  return is_plain and x.kind == y.kind and x.lanes == y.lanes and x.marks & .secret != .none and y.marks & .secret == .none
+}
+
 // Whether what has the type [given] can stand where [to] does, whatever the limits of its numbers are.
 positional fn takes(c: &Checking.Checking, to: u32, given: u32) -> bool {
   var a = to
@@ -683,7 +694,10 @@ positional fn chosen(c: &Checking.Checking, at: u32, all: [u32], heards: [Heard]
     let own = heards[nth]
     if own.type == 0 or not differs(&c, f, nth) { continue }
     is_told = true
-    let fit = those(&c, all, (one) { takes(&c, c.param_of(one, nth).type, own.type) })
+    let same = those(&c, all, (one) { takes(&c, c.param_of(one, nth).type, own.type) })
+    // Public numbers can be read as secret ones where nothing takes them as they are.
+    let fit = if left.all & same != 0 then same
+        else those(&c, all, (one) { reads_as_secret(&c, c.param_of(one, nth).type, own.type) })
     let is = c.row(own.type).is
     let is_single = is.form == .plain and is.lanes == 1 and is.kind.is_integer()
     if left.all & fit != 0 { left.all = left.all & fit } else {
@@ -1652,6 +1666,22 @@ export positional fn waits(c: &Checking.Checking, node: u32) -> bool {
     Dotted, List { return true }
     Group { return c.count(one) > 1 and hint(&c, one) == 0 }
     Invoke { return c.kind(c.first(one)) == .Dotted }
+    Binary, Conditional { return waits_below(&c, one) else false }
+    else { return false }
+  }
+}
+
+// Whether each value in [node] that says a type waits for one: `.read | .run`, or `if c then .left else .right`.
+positional fn waits_below(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c, node)
+  match c.kind(one) {
+    Dotted { return true }
+    Binary {
+      let sign = c.own(one)
+      if sign != "|" and sign != "&" and sign != "^" { return false }
+      return (waits_below(&c, c.first(one)) else false) and (waits_below(&c, c.part(one, 1)) else false)
+    }
+    Conditional { return (waits_below(&c, c.part(one, 1)) else false) and (waits_below(&c, c.part(one, 2)) else false) }
     else { return false }
   }
 }

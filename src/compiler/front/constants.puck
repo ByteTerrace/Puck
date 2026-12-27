@@ -110,7 +110,9 @@ export positional fn count_of(c: &Checking.Checking, found: Checking.Found) -> u
 
 /// The enum whose variants are the numbers of the elements of the table [found], or 0.
 export positional fn by_of(c: &Checking.Checking, found: Checking.Found) -> u32 {
-  return if found.value == nowhere then row_of(&c, found).by else 0
+  if found.value == nowhere { return row_of(&c, found).by }
+  let given = c.types_in(c.row(found.type).is.given)
+  return given[0] else 0
 }
 
 /// The element [nth] of the table [found], in the place [node] of the source.

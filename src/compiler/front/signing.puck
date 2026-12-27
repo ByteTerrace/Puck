@@ -351,7 +351,7 @@ positional fn result(c: &Checking.Checking, f: &Modules.Function, node: u32) {
     f.state = .broken
     return
   }
-  if f.marks & .exported == .none { return }
+  if f.marks & .exported == .none or f.role == .script { return }
   shown(&c, f.gives, node)
   // The state can change while somebody else has the view.
   let of = if row.is.form == .maybe then c.row(row.is.of) else row

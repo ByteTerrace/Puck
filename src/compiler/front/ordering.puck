@@ -115,6 +115,11 @@ positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.L
     // One after another, so that what is open is only what leads here.
     let needs = stack(Named)
     let script = c.m.scripts.get(one.script) else Modules.Script()
+    if one.item.sort == .head and is_whose(&c, one.item.at, one.at) {
+      // The struct whose script it is has that as a member, and does not wait for what names it here.
+      if let own = &open_ones.used()[last] { own.at = sat(own.at + 1) }
+      continue
+    }
     if one.script == nowhere or Waiting.hangs_on(&c, script, one.at) { named_by(&c, one.item, one.at, &needs) }
     var next = nowhere
     for k in 0..needs.count {
@@ -127,6 +132,14 @@ positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.L
       if let own = &open_ones.used()[last] { own.at = sat(own.at + 1) }
     }
   }
+}
+
+// Whether [node] stands in a parameter of the script that the function [at] is which says whose it is.
+positional fn is_whose(c: &Checking.Checking, at: u32, node: u32) -> bool {
+  if (c.m.functions.get(at) else Modules.Function()).role != .script { return false }
+  let own = first(for one in c.m.scripts.used() where one.function == at) else { return false }
+  let is_led = own.led != nowhere and own.led <= node and node < c.tree.node(own.led).next
+  return is_led or (own.named != nowhere and own.named <= node and node < c.tree.node(own.named).next)
 }
 
 // What goes on behind [one], a type: the text of its next script, or `none`.

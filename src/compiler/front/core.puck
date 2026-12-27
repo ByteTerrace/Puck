@@ -117,7 +117,9 @@ export enum Op {
   text               /// The place of the bytes [Step.number] among the texts.
   table              /// The place of the constant [Step.number], whose elements can be shown.
   cell               /// The place of a cell.
-  state              /// The place of the state of the module, where `tick` and `begin` run.
+  /// The place of the state of the module, where `tick` and `begin` run. In `migrate` it is that of the state before for
+  /// a [Step.number] of 1.
+  state
   input              /// The place of the input [Step.number], or that number itself if the world gives one.
   holder             /// The place of the struct [Step.other] whose member [Step.number] lies at a place.
   clock              /// The number of the tick that is played.
