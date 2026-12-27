@@ -1,0 +1,38 @@
+module OptStructPlaces
+
+export struct OptBox { x: T? } where T in any
+export struct ViewBox { v: [T] } where T in any
+export struct BesideBox { pub_arr: [u8; 4] k: T } where T in any
+
+export enum E {
+  Empty
+  Held(OptBox(secret u64))  // says SEC05
+}
+
+state {
+  saved: OptBox(secret u64)  // says SEC05
+}
+
+const zero_box: OptBox(secret u64) = OptBox(x = none)  // says T015
+
+export fn leak_opt(o: OptBox(secret u64), table: [u8; 256]) -> u64 {
+  let y = o.x else { return 0 }
+  if y == 0 { return 1 }
+  return u64(table[y & 255]) + (1000 / (y | 1))
+}
+
+export fn read_beside(b: &BesideBox(secret u8), i: u64 in 0..4) -> u8 {
+  // pub_arr is a public array inside a struct with secret members!
+  // Reading b.pub_arr[i] at a variable index: is it treated as secret or public?
+  return b.pub_arr[i]
+}
+
+export fn hold_view_in_struct(v: [secret u8]) -> u64 {
+  let w = ViewBox(v = v)
+  return length(w.v)
+}
+
+property(o: OptBox(secret u64), table: [u8; 256]) {
+  let r = leak_opt(o = o, table = table)
+  r >= 0
+}

@@ -7,6 +7,7 @@ import Checkouts
 import CommandLine
 import Commands
 import Comments
+import Crews
 import Documents
 import Edges
 import Excerpts
@@ -15,6 +16,7 @@ import Lists
 import Literals
 import Mentions
 import NameBook
+import Pages
 import Paths
 import Shell
 import Sourcing
@@ -886,7 +888,7 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
   let kind = tree.kind(n.item)
   let is_item = n.member == ""
   if is_item and kind == .Constant {
-    let worth = looked(&a, &m, n.page, n.of).worth
+    let worth = looked(&a, &m, Commands.deep_crew(&m), n.page, n.of).worth
     let text = a.slice(n.page, a.span(n.page, n.item).start, a.span(n.page, n.item).end)
     if worth != "" and not Texts.ends_with(text = text, end = m_joined(&a, "= ", worth)) {
       a.say("  It is worth `")
@@ -894,7 +896,7 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
       a.say("`.\n")
     }
   }
-  let own = if is_item and is_code(kind) then looked(&a, &m, n.page, n.of) else Looked()
+  let own = if is_item and is_code(kind) then looked(&a, &m, Commands.deep_crew(&m), n.page, n.of) else Looked()
   if own.has_effect {
     let does = own.effect
     a.say("  This function ")
@@ -1093,7 +1095,7 @@ positional fn say_through(a: &Answer, m: &Shell.Shell, n: Symbols.Name, pages: [
       }
       a.say("    ")
       a.say(text_of(&a, one))
-      let worth = looked(&a, &m, one.page, one.of).worth
+      let worth = looked(&a, &m, Commands.deep_crew(&m), one.page, one.of).worth
       if worth != "" {
         a.say(" = ")
         a.say(worth)
@@ -1130,7 +1132,7 @@ positional fn words_for(effect: u32) -> [u8] {
 
 // What the module of the page [at] says of its function or its constant [name], which is read for that without a proof
 // of what it asks.
-positional fn looked(a: &Answer, m: &Shell.Shell, at: u32, name: [u8]) -> Looked {
+positional fn looked(a: &Answer, m: &Shell.Shell, crew: Crews.Crew, at: u32, name: [u8]) -> Looked {
   for had in a.looked.used() { if had.page == at and had.name == name { return had } }
   let e = &a.book.now
   let own = page(&a, at)
@@ -1140,8 +1142,9 @@ positional fn looked(a: &Answer, m: &Shell.Shell, at: u32, name: [u8]) -> Looked
   })) else {
     return made
   }
+  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
   let p = stack(Sourcing.Program)
-  if not Sourcing.open(&p, &m.system) { return made }
+  if not Sourcing.open(&p, &by) { return made }
   let marks: &[bool] = m.room.zeros(e.table.sources.count)
   NameBook.mark_needed(&e, program, m.room.copy(stack([own.source])), marks)
   let units = stack(Lists.List(u32))
@@ -1153,7 +1156,7 @@ positional fn looked(a: &Answer, m: &Shell.Shell, at: u32, name: [u8]) -> Looked
     unit.is_along = true
     place = k
   }
-  let _ = Sourcing.read(&p, false, Commands.deep_crew(&m), &m.system)
+  let _ = Sourcing.read(&p, false, crew, &by)
   if let read = &Sourcing.read_of(&p, place)[0] {
     let s = &read.writer.s
     for f in s.m.functions.used() {

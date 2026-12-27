@@ -118,7 +118,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     wrap(n += one.length)
   }
   if high != 0 { return none }
-  return to[0..n] else none
+  return to[0..n]
 }
 
 // Names in ASCII.
@@ -271,7 +271,7 @@ export fn to_name(units: [u16], to: &[u8]) -> [u8]? {
     for i in 0..one.length { there[i] = one.byte(i) }
     n += one.length
   }
-  return to[0..n] else none
+  return to[0..n]
 }
 
 const lone_half: [u8] = [0xED, 0xA0, 0xBD]

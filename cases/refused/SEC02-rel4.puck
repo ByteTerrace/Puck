@@ -1,0 +1,8 @@
+module Rel4
+
+export struct Box { x: T } where T in any
+
+// Control: an open struct with a plain secret member keeps its secret.
+export fn look(b: Box(secret u64), t: [u8; 256]) -> u8 {
+  return t[b.x & 255]  // says SEC02
+}

@@ -642,7 +642,7 @@ export positional fn learn(b: &Book, m: &Shell.Shell, e: &Edition, marks: [bool]
       }
       m.room.push(&left, at)
     }
-    if left.count != 0 and not read_all(&b, &m, &e, program, left.used()) { return false }
+    if left.count != 0 and not read_all(&b, &m, &e, program, left.used(), Commands.deep_crew(&m)) { return false }
   }
   return not t.room.short and not m.lacks()
 }
@@ -651,11 +651,19 @@ export positional fn learn(b: &Book, m: &Shell.Shell, e: &Edition, marks: [bool]
 positional fn is_mistake(one: Sourcing.Told) -> bool { return not Sourcing.is_remark(one.said) }
 
 // Reads the names of the sources [asked] of the program [program], with all that they need.
-positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, asked: [u32]) -> bool {
+positional fn read_all(
+  b: &Book,
+  m: &Shell.Shell,
+  e: &Edition,
+  program: u32,
+  asked: [u32],
+  crew: Crews.Crew,
+) -> bool {
   let t = &e.table
   let g = &e.groups[program] else { return true }
+  let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
   let p = stack(Sourcing.Program)
-  if not Sourcing.open(&p, &m.system) { return false }
+  if not Sourcing.open(&p, &by) { return false }
   p.skims = true
   let marks: &[bool] = m.room.zeros(t.sources.count)
   spread(&e, &g, asked, marks)
@@ -664,7 +672,7 @@ positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, ask
   for at in asked { is_asked[at] = true else { break } }
   let units = stack(Lists.List(u32))
   add_all(&m, &e, program, marks, is_asked, &p, &units)
-  let is_whole = Sourcing.read(&p, true, Commands.deep_crew(&m), &m.system)
+  let is_whole = Sourcing.read(&p, true, crew, &by)
   sat(b.read += u32(min(length(asked), nowhere)))
   for at in asked {
     let to = &known_at(&e, program, at)[0] else { continue }

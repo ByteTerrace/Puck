@@ -27,6 +27,8 @@ const page: u64 = 4096
 // system may need some to tell of a fault ([Os.heard_below]).
 const most_stack: u64 = Os.deep_stack
 const behind_stack: u64 = 65536
+// What an instruction that runs alone takes of the stack beside: the system tells of each there.
+const step_stack: u64 = 65536
 const space_bytes: u64 = most_stack + 2 * behind_stack
 // The stack that the handlers of the calling thread have.
 const handler_stack: u64 = 65536
@@ -84,6 +86,30 @@ export positional fn open(to: &Hosting.Host) -> bool {
     windows = Os.system == "win",
   )
   return true
+}
+
+// Leaves 7 below the stack pointer and gives back what is there two instructions later.
+const probe: [u8] = [
+  0xC7, 0x44, 0x24, 0xC0, 7, 0, 0, 0,         // `mov dword [rsp - 64], 7`
+  0x90,                                       // nop
+  0x8B, 0x44, 0x24, 0xC0,                     // `mov eax, [rsp - 64]`
+  0xC3                                        // ret
+]
+
+/// Whether the memory below the stack is overwritten here where instructions run one at a time ([Hosting.Ended.steps]).
+/// Where a system keeps something else there nothing would be, and every check would pass.
+export fn can_scribble() -> bool {
+  let code = place(bytes = address(probe), count = length(probe), executable = length(probe))
+  if code == null { return false }
+  enter(seat = 0)
+  let ended = stack(Hosting.Ended)
+  ended.text = stack([u8; 240])
+  ended.stack = page
+  ended.is_first = true
+  ended.steps = 1000
+  let found = call(target = code, frame = null, ended = address(ended))
+  release(copy = code)
+  return ended.way == .returned and found != 7
 }
 
 // What of the leaf 1 is the number of the core that answers, another one each time that the system moves the thread
@@ -163,7 +189,8 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let to = &view_from_pointer(&[Hosting.Ended], ended, 1)[0]
   let seat = min(to.seat, seats - 1)
   let s = &State(state_at(seat))
-  if to.is_first or to.stack >= s.laid { lay_stack(&s, to.stack) }
+  let needed = if to.steps == 0 or to.stack == 0 then to.stack else sat(to.stack + step_stack)
+  if to.is_first or needed >= s.laid { lay_stack(&s, needed) }
   to.is_first = false
   let high = if s.laid == 0 then 0 else (u64(s.space) + (space_bytes - behind_stack) else 0)
   let low = sat(high - s.laid)
@@ -172,6 +199,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     let number = max(wrap(s.number + 1), 1)
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
+    let is_stepped = to.steps != 0 and Faults.step(place = seat, count = to.steps)
     let made: u32? = Faults.run_trial(
       place = seat,
       thread = Os.thread_id(),
@@ -183,6 +211,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     )
     atomic_exchange(u32, address(s.busy), 0)
     let fault = &Faults.Call(Faults.last(place = seat))
+    to.is_cut = is_stepped and made != none and fault.left == 0
     if let there = made { return there }
     if fault.cause == .thread {
       if atomic_add(u32, address(s.ended), 0) != number {

@@ -409,7 +409,9 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
 }
 
 positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
-  let names = stack(Names)
+  // It leads to memory of [p], so it lies there too.
+  let rows: &[Names] = p.room.zeros(1)
+  let names = &rows[0] else { return false }
   names.reads_tests = tests
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }

@@ -281,7 +281,7 @@ const tallied: [u8; 6] = [for s in 0..6 {
   }]
 const counts: [u32; most_symbols] = [for b in 0..most_symbols {
     let word = pack_symbol(table = tally, symbols = 2, shifts = tallied, width = .narrow, symbol = min(b, 1)) else 0
-    wrap(u32(word))
+    u32(word)
   }]
 const ones: [u8] = [1, 1, 0, 1, 1, 1, 0, 1, 1]
 const shared: [u8] = [0, 0, 5, 10, 15, 20]

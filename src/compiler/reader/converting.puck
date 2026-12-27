@@ -140,6 +140,8 @@ positional fn single(c: &Writing.Writer, found: Writing.Found, type: u32, x: u32
   }
   if to.is_float() {
     if from == to { return found.value }
+    // A processor converts a stored number, so a sum has to fit the type that it is worked out in.
+    if from.is_integer() { Operators.fits(&c, found.value, Operators.bare(&c, found.type), x) }
     let own = if from.is_fixed() then Operators.rounded(&c, found.value, Operators.bare(&c, found.type), x)
         else found.value
     return d.pure(Core.Step(op = .to_float, type = type), stack([own]))

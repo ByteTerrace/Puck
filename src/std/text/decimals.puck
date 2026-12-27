@@ -58,7 +58,7 @@ export positional fn read(text: [u8], from: u64) -> Decimal {
     own.digits = part.digits
     own.end = part.end
     own.power = -i32(min(part.end - behind, u64(far)))
-    count = sat(count + (part.end - behind))
+    count = count + (part.end - behind)
   }
   let last = own.end
   if (text[last] else 0) | 0x20 == 'e' {
@@ -207,7 +207,7 @@ fn digits_in(n: u64) -> u32 in 0..=20 { return count(for ten in tens where n >= 
 // 10 to the power of each number that a `u64` holds it for.
 const tens: [u64; 20] = [for i in 0..20 {
     var n: u64 = 1
-    for _ in 0..i { n = wrap(n * 10) }
+    for _ in 0..i { n = n * 10 }
     n
   }]
 

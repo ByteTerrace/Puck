@@ -160,6 +160,7 @@ export struct Lifetimes {
   g: Grounds.Grounds      /// The places,
   sets: SetPools.Pool     /// the sets of them,
   maps: SharedMaps.Nodes  /// and what lies in them.
+  owned: u32 = SharedMaps.none_owned  // Behind this only the state at hand has the nodes ([own_all]).
   from: WhereFrom.Known   // Which sources the memory of a view can be from.
   refers: Lists.List(u32)  /// Of each reference the type of what is around it,
   names: Lists.List(u32)  /// and of one to a member of a population the slot of that.
@@ -243,8 +244,13 @@ positional fn hold(l: &Lifetimes, s: &State, k: u32, what: u32, is_all: bool) {
   if k == outer { return }
   let value = wrap(what << 1) | u32(is_all)
   if value != 0 { Grounds.meet(&l.g, k) }
-  s.holds = SharedMaps.put(&l.maps, s.holds, k, value)
+  s.holds = SharedMaps.put(&l.maps, s.holds, k, value, l.owned)
 }
+
+// Says that no other state shares what is written from here on, until [share_all] does or a state is copied.
+positional fn own_all(l: &Lifetimes) { l.owned = SharedMaps.count(&l.maps) }
+
+positional fn share_all(l: &Lifetimes) { l.owned = SharedMaps.none_owned }
 
 // The next place from [from] on that has something in [s].
 positional fn next_held(l: &Lifetimes, s: &State, from: u32) -> u32? {
@@ -519,6 +525,7 @@ positional fn choose(l: &Lifetimes, types: &Types.Table, v: u32) {
   }
   l.now.pick = by
   l.before = l.now
+  if l.owned != SharedMaps.none_owned { own_all(&l) }
   l.picks = all
 }
 
@@ -795,12 +802,14 @@ positional fn join(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes,
   }
   // All is found before anything is written.
   var at = from
+  own_all(&l)
   while at < l.desk.count bound greatest(u32) {
     let value = noted(&l, at + 1)
     hold(&l, &a, noted(&l, at), value >> 1, value & 1 != 0)
     is_new = true
     at = sat(at + 2)
   }
+  share_all(&l)
   l.desk.truncate(from)
   if a.pick != b.pick { a.pick = nowhere }
   let sets = &l.sets
@@ -2942,66 +2951,50 @@ positional fn puts(
       typed(&l, noted(&l, what + k), shown)
     }
   }
+  own_all(&l)
   for is_behind in 0..2 {
-    for k in 0..count {
+    var k: u32 = 0
+    while k < count bound greatest(u32) {
       let one = Summaries.said(all[k])
+      let first = k
+      k = sat(k + 1)
       if not is_put(one, which, side) or one.what.rest & Summaries.result != 0 { continue }
       if is_deeper(one.what) != (is_behind == 1) { continue }
-      let its = noted(&l, what + k)
-      let of = Summaries.Entry(outer = one.what.outer, rest = one.what.rest & ~(Summaries.sure | which))
-      let raw_to = meant(&l, &types, &m, f, at, step, of, 0)
-      let to_param = m.params.get(sat(i64(f.params.at) + Summaries.param(one.what))) else Modules.Param()
-      let to_row = types.row(to_param.type)
-      let is_ptr_to = one.what.rest & Summaries.outside == 0 and to_row.is.form == .plain and to_row.is.kind == .ptr
-      let there = if is_ptr_to then raw_to else showing(&l, &types, raw_to)
-      if not is_deeper(one.what) { choose(&l, &types, argument(&l, &types, &m, f, step, Summaries.param(one.what))) }
-      if Summaries.is_empty(one) {
-        if one.what.rest & Summaries.sure != 0 {
-          if l.now.pick != nowhere and one.what.rest & Summaries.shown == 0 {
-            put_by_choice(&l, &types, &lies, there, empty)
-          } else {
-            put_in(&l, &types, there, empty)
-          }
-        }
-        continue
-      }
-      let is_number = is_by_address(&types, &m, f, one.by, false) or is_by_address(&types, &m, f, one.what, true)
-      if its == empty { continue }
-      if not is_number and escapes(&l, its, there) {
-        fault(
-          &l,
-          Fault(
-            why = .kept,
-            at = at,
-            callee = step.number,
-            param = Summaries.param(one.by),
-            into = Summaries.param(one.what),
-            has_into = one.what.rest & Summaries.outside == 0,
-            is_shown = one.by.rest & Summaries.shown != 0,
-          ),
-        )
-      }
-      add(&l, &types, &m, f, at, step, all, there, one, ended, its, &begins, &lies)
+      while k < count and is_of(Summaries.said(all[k]), one.what, which, side) bound greatest(u32) { k = sat(k + 1) }
+      put_group(&l, &types, &m, f, at, step, all, Group(first = first, end = k, what = what), ended, &begins, &lies)
     }
   }
+  share_all(&l)
   // What the function gives.
   if gives {
+    // All sentences about the result are taken together, and so are those about each member of it.
+    let from = l.desk.count
     for k in 0..count {
       let one = Summaries.said(all[k])
       if not is_put(one, which, side) or one.what.rest & Summaries.result == 0 or Summaries.is_empty(one) { continue }
       let its = noted(&l, what + k)
       typed(&l, its, shown_type(&types, Abodes.type_at(&types, type, one.what.outer)))
-      flow(&l, step.value, its, empty)
-      var atom = value_of(&l, step.value).first
-      while atom != nowhere bound greatest(u32) {
-        let own = value_of(&l, atom)
-        let way = atom_path(&types, type, own.nth)
-        if Summaries.leads(&types, own.type) and Abodes.along(way, one.what.outer) != .apart {
+      push_members(&l, its)
+    }
+    flow(&l, step.value, gathered(&l, from), empty)
+    var atom = value_of(&l, step.value).first
+    while atom != nowhere bound greatest(u32) {
+      let own = value_of(&l, atom)
+      let way = atom_path(&types, type, own.nth)
+      if Summaries.leads(&types, own.type) {
+        var is_said = false
+        for k in 0..count {
+          let one = Summaries.said(all[k])
+          if not is_put(one, which, side) or one.what.rest & Summaries.result == 0 or Summaries.is_empty(one) { continue }
+          if Abodes.along(way, one.what.outer) == .apart { continue }
           let more = Abodes.rest(way, Abodes.steps(one.what.outer))
-          flow_atom(&l, atom, if more == 0 then its else meant(&l, &types, &m, f, at, step, one.by, more))
+          is_said = true
+          push_members(&l, if more == 0 then noted(&l, what + k) else meant(&l, &types, &m, f, at, step, one.by, more))
         }
-        atom = own.next
+        let its = gathered(&l, from)
+        if is_said { flow_atom(&l, atom, its) }
       }
+      atom = own.next
     }
   }
   l.desk.truncate(what)
@@ -3067,9 +3060,29 @@ positional fn is_put(one: Summaries.Said, which: u64, side: u64) -> bool {
       and (one.by.rest & Summaries.side == side or one.what.rest & Summaries.outside != 0)
 }
 
-// Adds [what], which the sentence [one] of a callee means, at the places [there]: each member of a value of several where
-// it goes, as it was in [begins].
-positional fn add(
+// Puts the members of [set] on the desk, for [gathered].
+positional fn push_members(l: &Lifetimes, set: u32) {
+  for n in 0..size(&l, set) { l.room.push(&l.desk, member(&l, set, n)) }
+}
+
+// The sentences of a callee from [first] to before [end], which speak of one place. What each of them means stands on the
+// desk from [what] on, by its number.
+struct Group { first: u32 = 0 end: u32 = 0 what: u32 = 0 }
+
+// Whether [one] puts something at the place [what].
+positional fn is_of(one: Summaries.Said, what: Summaries.Entry, which: u64, side: u64) -> bool {
+  return one.what.outer == what.outer and one.what.rest == what.rest and is_put(one, which, side)
+}
+
+// Whether what [by] means is found anew for each member where it is a value of several: it lies somewhere, or a block
+// gives it.
+positional fn is_by_member(by: Summaries.Entry) -> bool {
+  return by.rest & Summaries.shown != 0 or by.rest & 0xF == Summaries.given
+}
+
+// Puts what the sentences of [group] mean at the place that they speak of, all at once: each member of a value of
+// several where it goes, as it was in [begins].
+positional fn put_group(
   l: &Lifetimes,
   types: &Types.Table,
   m: &Modules.Module,
@@ -3077,42 +3090,76 @@ positional fn add(
   at: u32,
   step: Core.Step,
   all: [Modules.Kept],
-  there: u32,
-  one: Summaries.Said,
+  group: Group,
   ended: Ended,
-  what: u32,
   begins: &State,
   facts: &Summaries.Shapes,
 ) {
-  let by = one.by
+  let what = Summaries.said(all[group.first] else Modules.Kept()).what
+  let flags = Summaries.sure | Summaries.only | Summaries.failing
+  let of = Summaries.Entry(outer = what.outer, rest = what.rest & ~flags)
+  let raw_to = meant(&l, &types, &m, f, at, step, of, 0)
+  let to_param = m.params.get(sat(i64(f.params.at) + Summaries.param(what))) else Modules.Param()
+  let to_row = types.row(to_param.type)
+  let is_ptr_to = what.rest & Summaries.outside == 0 and to_row.is.form == .plain and to_row.is.kind == .ptr
+  let there = if is_ptr_to then raw_to else showing(&l, &types, raw_to)
+  if not is_deeper(what) { choose(&l, &types, argument(&l, &types, &m, f, step, Summaries.param(what))) }
+  let is_no_place = is_by_address(&types, &m, f, what, true)
+  var is_all = false
+  for k in group.first..group.end {
+    let one = Summaries.said(all[k] else Modules.Kept())
+    let its = noted(&l, group.what + k)
+    if Summaries.is_empty(one) { is_all = what.rest & Summaries.sure != 0 }
+    if its == empty or is_no_place or not escapes(&l, its, there) or is_by_address(&types, &m, f, one.by, false) { continue }
+    fault(
+      &l,
+      Fault(
+        why = .kept,
+        at = at,
+        callee = step.number,
+        param = Summaries.param(one.by),
+        into = Summaries.param(what),
+        has_into = what.rest & Summaries.outside == 0,
+        is_shown = one.by.rest & Summaries.shown != 0,
+      ),
+    )
+  }
+  if is_all and l.now.pick != nowhere and what.rest & Summaries.shown == 0 {
+    put_by_choice(&l, &types, &facts, there, empty)
+    is_all = false
+  }
+  let is_sure = is_all and is_single(there) and is_one(&l, first_of(&l, there))
+  let from = l.desk.count
   for nth in 0..size(&l, there) {
-    let k = member(&l, there, nth)
-    if k == outer { continue }
-    let type = Abodes.type_at(&types, base_of(&l, k).type, abode(&l, k).path)
-    let count = if by.rest & Summaries.shown == 0 and by.rest & 0xF != Summaries.given then 0u32
-        else parts_of(&types, type)
-    if count == 0 {
-      typed(&l, what, shown_type(&types, type))
-      put_at(&l, &types, k, what, false)
-      continue
+    let c = member(&l, there, nth)
+    if c == outer { continue }
+    let place = abode(&l, c)
+    let type = Abodes.type_at(&types, base_of(&l, c).type, place.path)
+    let count = parts_of(&types, type)
+    for k in group.first..group.end {
+      if count != 0 and is_by_member(Summaries.said(all[k] else Modules.Kept()).by) { continue }
+      let its = noted(&l, group.what + k)
+      if count == 0 { typed(&l, its, shown_type(&types, type)) }
+      push_members(&l, its)
     }
+    let whole = gathered(&l, from)
+    if is_sure or whole != empty { put_at(&l, &types, c, whole, is_sure) }
     let atoms = types.atoms(type)
-    let now = stack(State)
-    now = l.now
-    let holds = frame(&l, count)
-    l.now.holds = begins.holds
     for n in 0..count {
       if not Summaries.leads(&types, atoms[n] else 0) { continue }
-      note(&l, holds + n, meant(&l, &types, &m, f, at, step, by, atom_path(&types, type, n)))
-    }
-    l.now = now
-    for n in 0..count {
-      if noted(&l, holds + n) == empty { continue }
       let path = atom_path(&types, type, n)
-      let its = still_there(&l, &types, &facts, all, one, ended, noted(&l, holds + n))
-      put_at(&l, &types, within(&l, abode(&l, k).base, Abodes.joined(abode(&l, k).path, path)), its, false)
+      for k in group.first..group.end {
+        let one = Summaries.said(all[k] else Modules.Kept())
+        if noted(&l, group.what + k) == empty or not is_by_member(one.by) { continue }
+        let holds = l.now.holds
+        l.now.holds = begins.holds
+        let its = meant(&l, &types, &m, f, at, step, one.by, path)
+        l.now.holds = holds
+        push_members(&l, still_there(&l, &types, &facts, all, one, ended, its))
+      }
+      let its = gathered(&l, from)
+      if its != empty { put_at(&l, &types, within(&l, place.base, Abodes.joined(place.path, path)), its, false) }
     }
-    l.desk.truncate(holds)
   }
 }
 
@@ -3900,6 +3947,7 @@ positional fn turns_again(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
     note(&l, to + k, there)
   }
   let made = l.desk.count
+  own_all(&l)
   for k in 1..max(count, 1) { if noted(&l, to + k) != 0 { l.room.push(&l.desk, k) } }
   let those = gathered(&l, made)
   if those != empty { grow_old(&l, &types, step, head, those, to, count) }
@@ -3930,6 +3978,7 @@ positional fn turns_again(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
   }
   l.desk.truncate(from)
   widen(&l, head)
+  share_all(&l)
   if sum_of(&l, head.params.at, head.params.count) != was { l.changed = true }
   l.now.pick = nowhere
   let slot = sat((l.slot_of[step.to] else 0) + 1)

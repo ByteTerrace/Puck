@@ -25,7 +25,7 @@ enum Sort: u8 {
   other = 0   // Not of these commands.
   own = 1     // It says which compiler made it ([CacheDigests.put_front]).
   object = 2  // What a plan takes, or a plan: the same from any compiler that makes it, and named by all its bytes.
-  proved = 3  // The lines with `=>` that hold and the modules that passed ([SessionCache]), and the rules ([Proving]).
+  proved = 3  // The sources that passed ([Verdicts]), and what a run is made of ([Standing]). The last three are older.
   draft = 4   // What a command began to write.
 }
 
@@ -41,7 +41,7 @@ positional fn is_hex(text: [u8]) -> bool {
   return all(for c in text { Texts.is_lower_hex(c = c) })
 }
 
-const proved: [[u8]] = ["lines", "trials", "wholes", "rules", "lock"]
+const proved: [[u8]] = ["verdicts", "run.newpack", "rules", "lock", "lines", "trials", "wholes"]
 
 // Which file one with the [name] is.
 positional fn sort_of(name: [u8]) -> Sort {
@@ -64,7 +64,7 @@ positional fn named(name: [u8]) -> Sort {
 }
 
 example {
-  sort_of("lines") == .proved and sort_of("trials") == .proved and sort_of("wholes") == .proved
+  sort_of("verdicts") == .proved and sort_of("run.newpack") == .proved and sort_of("trials") == .proved and sort_of("wholes") == .proved
   sort_of("rules") == .proved and sort_of("lock") == .proved
   sort_of("lines.123.new") == .draft and sort_of("trials.5.new") == .draft
   sort_of("notes.txt") == .other
@@ -116,7 +116,7 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not m.list(folder, false, &files) { return 1 }
   let rows = stack(Lists.List(Row))
   let known = stack(Lists.List([u8]))
-  m.room.push(&known, Commands.own_digest(&m))
+  m.room.push(&known, Commands.own_digest())
   let days = stack([Count; most_days + 1])
   let total = stack(Count)
   var others: u64 = 0
@@ -221,11 +221,11 @@ positional fn put(m: &Shell.Shell, rows: &Lists.List(Row), row: Row, bytes: u64,
 }
 
 positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
-  let own = Commands.own_digest(&m)
+  let own = Commands.own_digest()
   for row in rows {
     let what = if row.sort == .own then compiler_name(&m, row.compiler, own)
         else if row.sort == .object then "images, shaders, layouts and plans"
-        else if row.sort == .proved then "lines with `=>` and rules that are proved, and blocks that passed"
+        else if row.sort == .proved then "sources that passed, and what runs are made of"
         else "drafts of files that nobody ended"
     say_line(&m, row.all, m.room.joined([what, ", ", day_name(&m, row.last / day)]))
   }

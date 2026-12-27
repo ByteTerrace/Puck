@@ -1,0 +1,23 @@
+module WrapMemoryBypass
+
+struct Wrap { v: [T] } where T in any
+
+fn read_back(w: &Wrap(secret u8), table: [u8; 256]) -> u64 {
+  let b = w.v[0] else 0
+  if b == 0 { return 1 }  // says SEC01
+  return u64(table[b]) + (1000 / (u64(b) | 1))
+}
+
+export fn leak(s: [secret u8], table: [u8; 256]) -> u64 {
+  let w = stack(Wrap(secret u8))
+  w.v = s
+  return read_back(w = &w, table = table)
+}
+
+example {
+  let key = stack([secret u8; 16])
+  let table = stack([u8; 256])
+  key[0] = 5
+  table[5] = 10
+  leak(s = key, table = table) == 210
+}

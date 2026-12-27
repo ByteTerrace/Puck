@@ -7,6 +7,7 @@ import Checkouts
 import Commands
 import Crews
 import Examining
+import FileEdits
 import Files
 import Grammar
 import Growable
@@ -18,7 +19,6 @@ import Making
 import Mentions
 import NameBook
 import NameTable
-import Overwriting
 import Pages
 import Paths
 import Shell
@@ -539,9 +539,9 @@ positional fn what_of(said: [u8]) -> [u8] {
 // Says what the parser finds wrong with the new text of the source [at].
 positional fn say_mistakes(w: &Work, m: &Shell.Shell, at: u32) {
   let p = stack(Sourcing.Program)
-  if not Sourcing.open(&p, &m.system) { return }
+  if not Sourcing.open(&p, &Pages.System(address(m.system))) { return }
   let one = w.after.table.sources.get(at) else Symbols.Source()
-  Sourcing.add(&p, one.path, one.text, true, &m.system)
+  Sourcing.add(&p, one.path, one.text, true, &Pages.System(address(m.system)))
   Sourcing.settle(&p)
   Shell.say(p.messages.used())
   Sourcing.close(&p)
@@ -695,21 +695,21 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
 /// is known of the names in all other files goes with it. Returns `false` once it said what is in the way: a file
 /// outside of where the command may write, or one that somebody wrote since it was read.
 export positional fn save(w: &Work, m: &Shell.Shell, renamed: [Carrying.Renamed]) -> bool {
-  let all = stack(Lists.List(Overwriting.Rewrite))
+  let all = stack(Lists.List(FileEdits.Rewrite))
   var is_inside = true
   for k in 0..w.names.now.table.sources.count {
     if not is_edited(&w, k) { continue }
     let one = w.names.now.table.sources.get(k) else { break }
     let next = &w.next[k] else { break }
     let known = (w.names.files.files.get(w.names.numbers.get(k) else nowhere) else KeptFiles.Kept()).version
-    m.room.push(&all, Overwriting.Rewrite(path = one.path, was = one.text, now = next.text, known = known))
+    m.room.push(&all, FileEdits.Rewrite(path = one.path, was = one.text, now = next.text, known = known))
     if m.may_write(one.path) { continue }
     if is_inside { say("No files changed: these lie outside of `", m.within, "`, where alone this may write:") }
     is_inside = false
     say("  ", one.path, "")
   }
   if not is_inside { return false }
-  let came = Overwriting.write(&m, &all.used())
+  let came = FileEdits.write(&m, &all.used())
   if came.wrong == "" {
     w.names.carry(&m, &w.after, w.next, renamed)
     return true

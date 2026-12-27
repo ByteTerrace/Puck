@@ -125,7 +125,7 @@ export fn chance(a: [i64], b: [i64]) -> unit64 in 0..=1 {
   var term = always
   var middle: u128 = 0
   for k in 1..n {
-    middle = sat(middle + term)
+    middle = middle + term
     term = ((min(term, always) * min(inside, always)) >> unit_bits) * (2 * k - 1) / (2 * k)
   }
   let area = sat(min(middle, 1u128 << bits(u64)) * min(root, always)) >> unit_bits

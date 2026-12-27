@@ -594,7 +594,7 @@ fn give_large(of: &Heap, bytes: u64) -> ptr {
 /// allocation fails.
 export fn take(of: &Heap, bytes: u64) -> ptr {
   // Up to [short] bytes the class index is `last` / [aligned], so most requests finish here.
-  let last = wrap(bytes - 1)
+  let last = bytes - 1
   if last < short {
     let page = &Page(of.first[last / aligned])
     let block = page.free

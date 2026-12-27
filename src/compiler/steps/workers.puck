@@ -148,11 +148,19 @@ positional fn program_name(k: &Known, symbol: u32) -> [u8] {
   return Pir.text(of = &m, symbol = symbol)
 }
 
+// Has the room of the function before be free, with nothing left that leads there.
+positional fn renews(t: &Worker) {
+  t.w.handings = []
+  t.w.taken = []
+  t.w.threads_ = []
+  t.o.renew()
+}
+
 /// Makes the code of the version [nth], which is one of a function.
 export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
   let one = k.all[nth] else { return }
   t.o.others = k.others
-  t.o.renew()
+  renews(&t)
   begins(&t, nth)
   let shown = k.others[one.home] else { return }
   let m = &shown.module[0] else { return }
@@ -176,7 +184,7 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
 export positional fn code(t: &Worker, k: &Known, nth: u32, body: &Core.Body, type: u32) {
   let one = k.all[nth] else { return }
   t.o.others = k.others
-  t.o.renew()
+  renews(&t)
   begins(&t, nth)
   let shown = k.others[one.home] else { return }
   let m = &shown.module[0] else { return }

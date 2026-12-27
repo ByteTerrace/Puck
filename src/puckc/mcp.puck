@@ -390,10 +390,8 @@ const parameters: [Parameter] = [
   ),
   (.check, "links", .truth, false, CommandLine.opt_links.says, "", 0),
   (.check, "fix", .truth, false, CommandLine.opt_fix.says, "", 0),
-  (.check, "trace", .truth, false, CommandLine.opt_trace.says, "", 0),
   (.check, "each", .truth, false, CommandLine.opt_each.says, "", 0),
   (.check, "passes", .truth, false, CommandLine.opt_passes.says, "", 0),
-  (.check, "invited", .truth, false, CommandLine.opt_invited.says, "", 0),
   (.check, "scribble", .truth, false, CommandLine.opt_scribble.says, "", 0),
   (
     .check,

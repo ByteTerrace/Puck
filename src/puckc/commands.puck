@@ -1,41 +1,16 @@
-/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, what it has of the build cache, and
-/// threads that share its work. The module is raw because threads take and give addresses.
+/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work. The module is raw because threads take and give addresses.
 raw module Commands
 import Crews
 import Os
 import OwnCode
-import ResultCaches
 import Shell
 
 foreign puck { fn work(start: ptr) -> u32 }
 
-/// What a command has from its start to its end beside its [Shell], which knows where this is ([begin]).
-export struct Caches {
-  own: [u8]                    // What [own_digest] gives.
-  lines: ResultCaches.Cache    /// What is known of lines with `=>`, of the blocks of modules by their code, and of
-  trials: ResultCaches.Cache   /// modules by their texts. Each is read once for the folder of the cache
-  wholes: ResultCaches.Cache   /// ([SessionCache]).
-}
-
-/// Has [m] know of [caches], which is empty and stays where it is as long as the command lives. Which compiler this is
-/// stands in the program itself ([OwnCode.program]). Its file is not asked: `puckc seed` can put another one there
-/// while this one starts.
-export positional fn begin(m: &Shell.Shell, caches: &Caches) {
-  m.caches = address(caches)
-  caches.own = OwnCode.digest_of(OwnCode.program, "")
-  if caches.own == "" and m.reports_cache { Shell.warn(unknown) }
-}
-
-const unknown: [u8] = "this puckc has no cache: the one that linked it puts no digest into a program\n"
-
-/// What [begin] gave [m].
-export positional fn caches_of(m: &Shell.Shell) -> &[Caches] where length(result) == 1 {
-  return view_from_pointer(&[Caches], m.caches, 1)
-}
-
-/// The digest of the program that runs, which says which compiler this is. It is empty if a compiler linked it that
-/// puts no digest there. Then nothing is cached: nobody could say who made it.
-export positional fn own_digest(m: &Shell.Shell) -> [u8] { return caches_of(&m)[0].own }
+/// The digest of the program that runs, which says which compiler this is ([OwnCode.program]). Its file is not asked:
+/// `puckc seed` can put another one there while this one starts. It is empty if a compiler linked it that puts no digest
+/// there. Then nothing is cached: nobody could say who made it.
+export fn own_digest() -> [u8] { return OwnCode.digest_of(OwnCode.program, "") }
 
 // ---- Threads
 

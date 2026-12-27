@@ -1,0 +1,22 @@
+module WrapBypass
+
+struct Wrap { v: [T] } where T in any
+
+fn leak_from_wrap(w: Wrap(secret u8), table: [u8; 256]) -> u8 {
+  let b = w.v[0] else 0
+  if b == 0 { return 1 }  // says SEC01
+  return table[b]
+}
+
+export fn entry_leak(v: [secret u8], table: [u8; 256]) -> u8 {
+  let w = Wrap(v = v)
+  return leak_from_wrap(w = w, table = table)  // says SEC04
+}
+
+example {
+  let s = stack([secret u8; 1])
+  let t = stack([u8; 256])
+  s[0] = 5
+  t[5] = 42
+  entry_leak(v = s, table = t) == 42
+}

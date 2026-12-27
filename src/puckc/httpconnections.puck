@@ -298,6 +298,15 @@ example {
 /// The value of the header [name], without the blanks around it.
 export positional fn header(h: &Head, name: [u8]) -> [u8]? { return HttpMessages.field(h.fields, name) }
 
+/// Whether the other end closes the connection behind the message of [h].
+export positional fn ends_connection(h: &Head) -> bool { return HttpMessages.closes_connection(h.fields) }
+
+example {
+  let head = stack(Head)
+  read("GET /a HTTP/1.1\r\nConnection: x\r\nConnection: y, close\r\n\r\n", &head) == .none and head.ends_connection()
+  read("GET /a HTTP/1.1\r\nConnection: Upgrade\r\n\r\n", &head) == .none and not head.ends_connection()
+}
+
 /// Whether [h] has the header [name] with the value [value], in small or capital letters.
 export positional fn header_is(h: &Head, name: [u8], value: [u8]) -> bool {
   let own = h.header(name) else { return false }

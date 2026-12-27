@@ -258,7 +258,11 @@ positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
   let sides = c.draft.reads(step)
   let a = sides[0] else nowhere
   let b = sides[1] else nowhere
-  if c.draft.maker(behind(&c, a)).op != .load or c.draft.maker(behind(&c, b)).op != .load { return false }
+  let from_a = c.draft.maker(behind(&c, a))
+  let from_b = c.draft.maker(behind(&c, b))
+  if from_a.op != .load or from_b.op != .load { return false }
+  // Both have to be of one tick, since the words of one snapshot are taken from each other.
+  if moment_of(&c, from_a) != moment_of(&c, from_b) { return false }
   let x = c.s.row(c.draft.type_of(a)).is
   let y = c.s.row(c.draft.type_of(b)).is
   return x.kind == y.kind and x.lanes == y.lanes
@@ -268,6 +272,12 @@ positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
 export positional fn is_of_table(c: &Writing.Writer, whole: u32) -> bool {
   let from = behind(&c, whole)
   return c.draft.maker(from).op == .look_up or c.draft.value(from).is == .constant
+}
+
+// Which snapshot the load [step] reads, or 0 for what is no snapshot.
+positional fn moment_of(c: &Writing.Writer, step: Core.Step) -> u8 {
+  let from = root(&c, c.draft.reads(step)[0] else nowhere)
+  return if from.op == .sample then from.sort else 0
 }
 
 // The value that [at] was taken out of, or [at] itself: a lane, a member or an element of what a place or a table

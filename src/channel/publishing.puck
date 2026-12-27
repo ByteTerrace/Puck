@@ -87,7 +87,7 @@ positional fn read_answer(p: &Publisher, m: &Program.Program, method: [u8], to: 
   if method != "HEAD" and count > 0 {
     to.body = p.connection.read_body(&m.room, count) else { return false }
   }
-  if h.header_is("Connection", "close") { p.connection.close() }
+  if h.ends_connection() { p.connection.close() }
   return true
 }
 
