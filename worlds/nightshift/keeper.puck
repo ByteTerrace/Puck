@@ -229,6 +229,7 @@ world nightshift {
   export flock = Shift.flock
   export reset = Shift.reset
   export fault = Watch.fault
+  export unseen = Watch.unseen
   export last = Watch.last
   export sample = Watch.sample
   budget { cpu 6 MiB, gpu 3 MiB }

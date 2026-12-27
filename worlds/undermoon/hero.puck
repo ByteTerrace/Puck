@@ -79,6 +79,15 @@ export struct Body {
   downs: [bool; grace] = false
 }
 
+/// Puts her down at [at], where she stands and has forgotten what was.
+export fn placed(own: &Body, at: fixed64x2) {
+  own.now = Motion(at = at, stands = true)
+  own.eased = (0, 0)
+  own.still = 0
+  own.early = 0
+  own.since = 0
+}
+
 /// How tall she is now.
 export fn height(of: Motion) -> fixed64 { return if of.is_low then low else tall }
 
@@ -287,11 +296,6 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
 
 // ---- Tried
 
-fn at_rest(own: &Body, at: fixed64x2) {
-  own.now.at = at
-  own.now.stands = true
-}
-
 // Runs and jumps in the tick [when], and holds on.
 fn runs(own: &Body, tick: u32, when: u32, blocks: [Block]) {
   moved(own = &own, wish = Wish(way = 1, jump = tick >= when, jumped = tick == when), blocks = blocks)
@@ -303,7 +307,7 @@ example {
   let pit = stack([Block(lo = (-50, -2), hi = (0, 0)), Block(lo = (4, -9), hi = (40, 1.2))])
   // How many ticks she stands before she runs off.
   let own = stack(Body)
-  at_rest(own = &own, at = (-3, 0))
+  placed(own = &own, at = (-3, 0))
   var last: u32 = 0
   for t in 0u32..200 {
     runs(own = &own, tick = t, when = 999, blocks = pit)
@@ -313,8 +317,8 @@ example {
   for late in 0u32..=grace {
     let one = stack(Body)
     let other = stack(Body)
-    at_rest(own = &one, at = (-3, 0))
-    at_rest(own = &other, at = (-3, 0))
+    placed(own = &one, at = (-3, 0))
+    placed(own = &other, at = (-3, 0))
     for t in 0u32..120 {
       runs(own = &one, tick = t, when = last, blocks = pit)
       runs(own = &other, tick = t, when = last + late, blocks = pit)
@@ -324,7 +328,7 @@ example {
   }
   // One later than that falls.
   let far = stack(Body)
-  at_rest(own = &far, at = (-3, 0))
+  placed(own = &far, at = (-3, 0))
   for t in 0u32..120 { runs(own = &far, tick = t, when = last + grace + 1, blocks = pit) }
   far.now.at.y < 0
 }
@@ -401,7 +405,7 @@ property(seed: u64) {
 property(seed: u64) {
   let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
   let own = stack(Body)
-  at_rest(own = &own, at = (0, 0))
+  placed(own = &own, at = (0, 0))
   var wish = Wish()
   var top: fixed64 = 0
   for t in 0u32..300 {
@@ -431,7 +435,7 @@ fn duck(own: &Body, ticks: u32, way: fixed64 in -1..=1, blocks: [Block]) {
 example {
   let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
   let own = stack(Body)
-  at_rest(own = &own, at = (0, 0))
+  placed(own = &own, at = (0, 0))
   act(own = &own, ticks = 3, way = 1, blocks = floor)
   own.now.v.x < pace and pose(of = own.now) == .run
   act(own = &own, ticks = 1, way = 1, blocks = floor)
@@ -453,7 +457,7 @@ example {
   let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
   for held in 0..2 {
     let own = stack(Body)
-    at_rest(own = &own, at = (0, 0))
+    placed(own = &own, at = (0, 0))
     var top: fixed64 = 0
     for t in 0u32..60 {
       let on = t == 0 or held == 1
@@ -499,7 +503,7 @@ example {
 example {
   let floors = stack([Block(lo = (-5, -1), hi = (5, 0)), Block(lo = (-5, 1.8), hi = (5, 2), is_slat = true)])
   let own = stack(Body)
-  at_rest(own = &own, at = (0, 0))
+  placed(own = &own, at = (0, 0))
   jump(own = &own, ticks = 50, way = 0, blocks = floors)
   own.now.stands and own.now.at.y == 2
   duck(own = &own, ticks = 5, way = 0, blocks = floors)
@@ -516,7 +520,7 @@ example {
 example {
   let low_way = stack([Block(lo = (-9, -1), hi = (9, 0)), Block(lo = (1, 1.2), hi = (3, 4))])
   let own = stack(Body)
-  at_rest(own = &own, at = (0, 0))
+  placed(own = &own, at = (0, 0))
   act(own = &own, ticks = 30, way = 1, blocks = low_way)
   own.now.at.x == 1 - half and own.now.v.x == 0 and own.now.wall == 0
   duck(own = &own, ticks = 20, way = 1, blocks = low_way)
@@ -533,7 +537,7 @@ example {
     let high: fixed64 = step + by * 0.05
     let steps = stack([Block(lo = (-9, -1), hi = (9, 0)), Block(lo = (1, 0), hi = (9, high))])
     let own = stack(Body)
-    at_rest(own = &own, at = (0, 0))
+    placed(own = &own, at = (0, 0))
     var most: fixed64 = 0
     for _ in 0..20 {
       act(own = &own, ticks = 1, way = 1, blocks = steps)
@@ -557,7 +561,7 @@ example {
       let x = if side == 0 then half - by else -9 - half + by
       let roof = stack([Block(lo = (-9, -1), hi = (9, 0)), Block(lo = (x, 2.5), hi = (x + 9, 3))])
       let own = stack(Body)
-      at_rest(own = &own, at = (0, 0))
+      placed(own = &own, at = (0, 0))
       var top: fixed64 = 0
       for t in 0u32..40 {
         moved(own = &own, wish = Wish(jump = true, jumped = t == 0), blocks = roof)

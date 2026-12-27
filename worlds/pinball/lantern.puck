@@ -40,6 +40,9 @@ export state {
   /// How many promises came true, and whether one did not.
   came_true: u32 = 0
   broke: bool = false
+  /// And where the body was that it was wrong about.
+  wrong_x: fixed64 = 0
+  wrong_y: fixed64 = 0
 }
 
 /// Lays [view] over the picture. Some of them show one [item].
@@ -72,9 +75,12 @@ tick {
   }
   active = next
   serving = not game.now.live or any(for b in game.now.bodies[0..game.now.count] { b.serving })
-  turned = (turned + (if game.lead < game.ahead then 46 else 7)) % 1024
+  // A toy that was wrong stands still.
+  if not umpire.is_broken { turned = (turned + (if game.lead < game.ahead then 46 else 7)) % 1024 }
   came_true = umpire.true_ones
   broke = umpire.is_broken
+  wrong_x = umpire.broken_at.x
+  wrong_y = umpire.broken_at.y
 }
 
 // Filling the glasses first must not give them the lights meant for the two balls.
@@ -658,54 +664,94 @@ pass glass: graphics(screen, blend = over) {
 
 // ---- The next second, as beads on a string
 
-// The thread from bead to bead, which says in which order they come.
+// ---- The strings. Each has the colour of its ball, large and full where it is near in time, small and pale where it is
+// far. When a hand cuts one, the old way stays for a moment in one piece and goes pale, and then its beads fall. The new
+// one shows after that, so that the eye has one thing at a time.
+const beads = Eclipse.farthest / Eclipse.bead_every
+const stays: float32 = 10
+
+// How long ago a hand cut a future that was worth a look, or very long.
+fn since_cut(now: u32, parted: u32, lost: u32) -> float32 {
+  return if lost > Eclipse.bead_every * 2 then float32(now - min(parted, now)) else 1000
+}
+
+// The colour of a ball's string, by day and in the dark.
+fn string_ink(gold: u32, ball: i32 in 0..Eclipse.strings, far: float32) -> float32x3 {
+  let ink = if (gold >> u32(ball)) & 1 != 0 then tangerine else cobalt
+  return mixed(a = ink, b = white, share = min(far, 1) * 0.75)
+}
+
 pass thread: graphics(screen, blend = over) {
-  vertex(i: vertex_index, n: instance_index) -> (position, side: float32) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, share: float32) {
     // The first piece of each comes from the ball itself.
+    let is_old = n >= beads * Eclipse.strings
     let k = n % beads - 1
     let ball = (n / beads) % Eclipse.strings
     let now = shown(game.now.ticks)
-    let every = u32(Eclipse.bead_every)
-    let next: u32 = wrap((now / every + u32(k + 1) + 1) * every)
-    let first: u32 = wrap(next - every)
-    let a_slot = first % Eclipse.promised
-    let b_slot = next % Eclipse.promised
-    if wrap(next - now) > shown(game.lead)
-        or (k >= 0 and u32(ball) >= latest(game.promises[a_slot].count))
-        or u32(ball) >= latest(game.promises[b_slot].count) {
-      return ((2, 2, 0, 1), 0)
+    let since = since_cut(now = now, parted = shown(game.parted), lost = shown(game.lost))
+    let nowhere: float32x4 = (2, 2, 0, 1)
+    var a: float32x2 = (0, 0)
+    var b: float32x2 = (0, 0)
+    var ink = violet
+    if is_old {
+      if since >= stays { return (nowhere, plum, 0) }
+      let next = k + 1
+      if u32(ball) >= latest(game.dropped[next].count) { return (nowhere, plum, 0) }
+      if k < 0 and u32(ball) >= shown(game.cut.count) { return (nowhere, plum, 0) }
+      if k >= 0 and u32(ball) >= latest(game.dropped[max(k, 0)].count) { return (nowhere, plum, 0) }
+      let from = if k < 0 then latest(game.cut.ids[ball]) else latest(game.dropped[max(k, 0)].ids[ball])
+      if from != latest(game.dropped[next].ids[ball]) { return (nowhere, plum, 0) }
+      ink = string_ink(gold = latest(game.dropped[next].gold), ball = ball, far = since / stays)
+      let p = if k < 0 then latest(game.cut.balls[ball]) else latest(game.dropped[max(k, 0)].balls[ball])
+      let q = latest(game.dropped[next].balls[ball])
+      a = (float32(p.x), float32(p.y))
+      b = (float32(q.x), float32(q.y))
+    } else {
+      if since < stays { return (nowhere, plum, 0) }
+      let every = u32(Eclipse.bead_every)
+      let next: u32 = wrap((now / every + u32(k + 1) + 1) * every)
+      let a_slot = wrap(next - every) % Eclipse.promised
+      let b_slot = next % Eclipse.promised
+      if wrap(next - now) > shown(game.lead)
+          or (k >= 0 and u32(ball) >= latest(game.promises[a_slot].beads.count))
+          or u32(ball) >= latest(game.promises[b_slot].beads.count) {
+        return (nowhere, plum, 0)
+      }
+      if k < 0 and u32(ball) >= shown(game.here.count) { return (nowhere, plum, 0) }
+      let from = if k < 0 then latest(game.here.ids[ball]) else latest(game.promises[a_slot].beads.ids[ball])
+      if from != latest(game.promises[b_slot].beads.ids[ball]) { return (nowhere, plum, 0) }
+      ink = string_ink(gold = latest(game.promises[b_slot].beads.gold), ball = ball, far = 0)
+      let p = if k < 0 then latest(game.here.balls[ball]) else latest(game.promises[a_slot].beads.balls[ball])
+      let q = latest(game.promises[b_slot].beads.balls[ball])
+      a = (float32(p.x), float32(p.y))
+      b = (float32(q.x), float32(q.y))
     }
-    if k < 0 and u32(ball) >= shown(game.here.count) { return ((2, 2, 0, 1), 0) }
-    let p = if k < 0 then latest(game.here.balls[ball]) else latest(game.promises[a_slot].balls[ball])
-    let q = latest(game.promises[b_slot].balls[ball])
-    let a: float32x2 = (float32(p.x), float32(p.y))
-    let d = (float32(q.x), float32(q.y)) - a
+    let d = b - a
     let long = length2(p = d)
     // Who left the hole, or came to the table meanwhile, did not fly there.
-    if long > 18 or long < 0.01 { return ((2, 2, 0, 1), 0) }
-    let at = a + d * (square[i].x * 0.5 + 0.5) + (-d.y, d.x) / long * (square[i].y * 0.11)
-    (position_of(p = at * toy_scale + toy_at, size = screen_size), square[i].y)
+    if long > 18 or long < 0.01 { return (nowhere, plum, 0) }
+    let at = a + d * (square[i].x * 0.5 + 0.5) + (-d.y, d.x) / long * (square[i].y * 0.135)
+    let share: float32 = if is_old then 1 - since / stays * 0.6 else 1
+    (position_of(p = at * toy_scale + toy_at, size = screen_size), ink, share)
   }
-  fragment(side: float32) -> color0 {
-    // In the dark it is chalk, like the letters.
+  fragment(ink: float32x3, share: float32) -> color0 {
     let dark = darkness(left = float32(shown(game.now.time_left)))
-    (mixed(a = plum, b = white * 0.6, share = dark) * 0.7, 0.7)
+    (mixed(a = ink * 0.62, b = ink + white * 0.24, share = dark) * 0.84 * share, 0.84 * share)
   }
-  draw 6, instances = beads * Eclipse.strings
+  draw 6, instances = beads * Eclipse.strings * 2
 }
 
 // Where the balls are now, as open rings, and for a moment where a hand cut the string.
 pass marks: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, share: float32) {
     let ball = n % Eclipse.strings
-    let now = shown(game.now.ticks)
-    let since = float32(now - min(shown(game.parted), now))
+    let since = since_cut(now = shown(game.now.ticks), parted = shown(game.parted), lost = shown(game.lost))
     let is_cut = n >= Eclipse.strings
-    let is_there = if is_cut then u32(ball) < shown(game.cut.count) and since < 24 and shown(game.lost) > 8
+    let is_there = if is_cut then u32(ball) < shown(game.cut.count) and since < 24
         else u32(ball) < shown(game.here.count)
     if not is_there { return ((2, 2, 0, 1), (0, 0), 0) }
     let p = if is_cut then latest(game.cut.balls[ball]) else latest(game.here.balls[ball])
-    let size: float32 = if is_cut then 0.7 + since * 0.07 else 0.62
+    let size: float32 = if is_cut then 1.1 + since * 0.05 else 0.62
     let at = (float32(p.x), float32(p.y)) * toy_scale + toy_at + square[i] * size
     (position_of(p = at, size = screen_size), square[i], if is_cut then 1 - since / 24 else -1)
   }
@@ -724,62 +770,82 @@ pass marks: graphics(screen, blend = over) {
   draw 6, instances = Eclipse.strings * 2
 }
 
-// A bead for every fourth tick that is promised, on the toy. When a hand moves, the string is cut there: its beads fall
-// off the toy, and new ones come behind the ball.
-const beads = Eclipse.farthest / Eclipse.bead_every
+// A bead for every fourth tick that is promised, on the toy, and those of the way that will not be.
 pass string: graphics(screen, blend = over) {
-  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x3) {
-    let falls = n >= beads * Eclipse.strings
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x3, share: float32) {
+    let is_old = n >= beads * Eclipse.strings
     let k = n % beads
     let ball = (n / beads) % Eclipse.strings
     let now = shown(game.now.ticks)
+    let since = since_cut(now = now, parted = shown(game.parted), lost = shown(game.lost))
     var at: float32x2 = (400, 400)
-    // Those that fall are violet, and pale in the dark.
-    let dark = darkness(left = float32(shown(game.now.time_left)))
-    var ink = mixed(a = violet, b = (0.62, 0.5, 0.95), share = dark)
+    var ink = violet
     var size: float32 = 0.26
-    if falls {
-      let since = float32(now - min(shown(game.parted), now))
-      if u32(ball) < latest(game.dropped[k].count) and since < 70 {
+    var share: float32 = 1
+    if is_old {
+      if u32(ball) < latest(game.dropped[k].count) and since < 60 {
         let p = latest(game.dropped[k].balls[ball])
         at = (float32(p.x), float32(p.y)) * toy_scale + toy_at
-        let swing = dust(p = (float32(k) * 3.7, float32(ball) * 5.1 + 2)) - 0.5
+        ink = mixed(a = violet, b = white, share = 0.55)
+        share = clamp(1.15 - since / 40, 0, 1)
         // Each lets go a little later than the one before it.
-        let t = max(since - float32(k) * 0.7, 0)
-        at += (swing * 0.16 * t, 0.013 * t * t - 0.09 * t)
+        let t = max(since - stays - float32(k) * 0.7, 0)
+        at += ((dust(p = (float32(k) * 3.7, float32(ball) * 5.1 + 2)) - 0.5) * 0.16 * t, 0.013 * t * t - 0.05 * t)
       }
-    } else {
+    } else if since >= stays {
       let every = u32(Eclipse.bead_every)
       let tick_of: u32 = wrap((now / every + u32(k) + 1) * every)
       let slot = tick_of % Eclipse.promised
-      if wrap(tick_of - now) <= shown(game.lead) and u32(ball) < latest(game.promises[slot].count) {
-        let p = latest(game.promises[slot].balls[ball])
+      if wrap(tick_of - now) <= shown(game.lead) and u32(ball) < latest(game.promises[slot].beads.count) {
+        let p = latest(game.promises[slot].beads.balls[ball])
         at = (float32(p.x), float32(p.y)) * toy_scale + toy_at
         let far = float32(wrap(tick_of - now)) / 60
-        ink = if far < 0.34 then tomato else if far < 0.67 then sunflower else leaf
-        size = 0.3 - 0.06 * min(far, 1)
+        ink = string_ink(gold = latest(game.promises[slot].beads.gold), ball = ball, far = far)
+        size = 0.42 - 0.24 * min(far, 1)
       }
     }
-    (position_of(p = at + square[i] * (size + 0.1), size = screen_size), square[i] * (size + 0.1) / size, ink)
+    (position_of(p = at + square[i] * (size + 0.1), size = screen_size), square[i] * (size + 0.1) / size, ink, share)
   }
-  fragment(q: float32x2, ink: float32x3) -> color0 {
+  fragment(q: float32x2, ink: float32x3, share: float32) -> color0 {
     let r = length2(p = q)
     if r > 1.33 { discard }
     let dark = darkness(left = float32(shown(game.now.time_left)))
-    var c = if r > 1 then plum else ink
-    if length2(p = q + (0.3, 0.35)) < 0.3 { c = white }
-    (dimmed(ink = c, dark = dark * 0.4), 1)
+    let c = if length2(p = q + (0.3, 0.35)) < 0.3 then white else if r > 1 then plum else ink
+    (dimmed(ink = c, dark = dark * 0.3) * share, share)
   }
   draw 6, instances = beads * Eclipse.strings * 2
 }
 
+// What the toy said was not true: it cracks through the body that it was wrong about, and stays so until a new scene.
+positional fn crack(at: float32x2, through: float32x2) -> float32x4 {
+  let p = at + (2, 0) - through
+  // A saw with teeth of different length, which is nothing at the body itself.
+  let row = p.y / 3.1
+  let tooth = row - fract(row)
+  let left = (dust(p = (tooth, 4)) - 0.5) * 5 * min(abs(tooth), 1)
+  let right = (dust(p = (tooth + 1, 4)) - 0.5) * 5 * min(abs(tooth + 1), 1)
+  let line = left + (right - left) * (row - tooth) + p.y * 0.16
+  let gap = abs(p.x - line)
+  let ring = abs(length2(p = p) - 2.2)
+  if ring < 0.35 { return (tomato, 1) }
+  if gap < 0.42 { return (plum * 0.5, 1) }
+  if gap < 0.95 { return (tomato, 1) }
+  return (0, 0, 0, 0)
+}
+
 // The key in the side of the toy. It turns as long as the toy runs, and whirls while it catches up.
 pass key: graphics(screen, blend = over) {
-  vertex(i: vertex_index) -> (position, p: float32x2) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, cracks: u32) {
+    if n == 1 {
+      let q = square[i] * (23, 28)
+      if not shown(broke) { return ((2, 2, 0, 1), q, 1) }
+      return (position_of(p = (q + (2, 0)) * toy_scale + toy_at, size = screen_size), q, 1)
+    }
     let p = square[i] * (3, 2.6)
-    (position_of(p = toy_at + (14.6, 4) + p, size = screen_size), p)
+    (position_of(p = toy_at + (14.6, 4) + p, size = screen_size), p, 0)
   }
-  fragment(p: float32x2) -> color0 {
+  fragment(p: float32x2, cracks: u32) -> color0 {
+    if cracks == 1 { return crack(p, (shown(wrong_x), shown(wrong_y))) }
     let dark = darkness(left = float32(shown(game.now.time_left)))
     let flat = cos_turns(float32(shown(turned)) / 1024)
     let q: float32x2 = (p.x - 0.5, p.y / max(abs(flat), 0.16))
@@ -790,7 +856,7 @@ pass key: graphics(screen, blend = over) {
     let c = if edge > 0 then plum else if flat > 0 then sunflower else tangerine
     (dimmed(ink = c, dark = dark), 1)
   }
-  draw 6
+  draw 6, instances = 2
 }
 
 // Lines and bars over the picture, one for each instance.
@@ -801,7 +867,9 @@ pass overlay: graphics(screen, blend = over) {
     var b: float32x2 = (200, 200)
     var ink: float32x3 = (1, 1, 1)
     var half: float32 = 0.11
-    if (which == .ways or which == .normals) and n < Eclipse.ways and u32(n) < latest(game.now.told.legs) {
+    if (which == .ways or which == .normals)
+        and n < Eclipse.ways
+        and u32(n) < Eclipse.kept(told = latest(game.now.told)) {
       let leg = latest(game.legs[min(n, Eclipse.ways - 1)])
       if shown(item) != 0 and shown(item) != u32(leg.who) + 1 {
         return ((2, 2, 0, 1), ink, square[i], 0)
@@ -889,7 +957,7 @@ const lines: [Line] = [
   Line(37.9, 20.6, 0.18, plum),
   Line(37.9, 24.4, 0.27, cobalt)
 ]
-// Each line's own label, and then what some of them say at times.
+// Each line's own label, and what some of them say at times, which counts on from there.
 const labels: [[u8; label_width]] = [
   "  ECLIPSE   ",
   "   SCORE    ",
@@ -905,12 +973,21 @@ const labels: [[u8; label_width]] = [
   " NEXT SECOND",
   " CAME TRUE  ",
   "  00000000  ",
+]
+const others: [[u8; label_width]] = [
   " MULTIBALL  ",
   "  JACKPOT   ",
   " BOTH AWAKE ",
   " GAME OVER  ",
   "   LAUNCH   ",
-  " BROKEN WORD",
+  " NOT TRUE   ",
+  "A HAND MOVED",
+  " HOLD SPACE ",
+  " HOLD CROSS ",
+  "   HOLD B   ",
+  "   MIRROR   ",
+  "IN 000 TICKS",
+  " OLD FUTURE ",
 ]
 const powers: [u32] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
 
@@ -925,26 +1002,54 @@ pass cabinet: graphics(screen) {
     if row == 6 { label = if paired then 14 else if shown(game.now.lamps) == Eclipse.both_lit then 16 else 6 }
     if row == 7 and paired { label = 15 }
     if row == 10 { label = if shown(game.now.stock) == 0 then 17 else if playing then 18 else 10 }
-    if row == 12 and shown(broke) { label = 19 }
+    let since = since_cut(now = shown(game.now.ticks), parted = shown(game.parted), lost = shown(game.lost))
+    if row == 11 {
+      if since < stays {
+        label = 26
+      } else if shown(game.ahead) == 0 {
+        label = 24
+      } else if shown(game.lead) != 60 {
+        label = 25
+      }
+    }
+    if row == 12 {
+      if shown(broke) { label = 19 } else if since < 30 { label = 20 }
+    }
+    // The lowest button is named as on what the player has in hand.
+    if row == 9 {
+      label = match latest(game.hand) {
+        none, keys, touch { 21 }
+        dualsense { 22 }
+        switch_pro { 23 }
+        else { 9 }
+      }
+    }
     // While a player's ball is out there is nothing to say below.
     let y = if row == 10 and playing and shown(game.now.live) then 80 else line.y
-    var code = shown(labels[min(label, length(labels) - 1)][col])
+    var code = if label < length(labels) then shown(labels[min(label, length(labels) - 1)][col])
+        else shown(others[clamp(label - length(labels), 0, length(others) - 1)][col])
     if (row == 2 or row == 4 or row == 13) and col >= 2 and col < 10 {
       let value = if row == 2 then shown(game.now.score)
           else if row == 4 then shown(game.now.best)
           else shown(came_true)
       code = '0' + (value / powers[col - 2]) % 10
     }
+    if label == 25 and col >= 3 and col <= 5 {
+      code = '0' + (shown(game.lead) / powers[col + 2]) % 10
+    }
     // What the next shot into the hole is worth, in four digits.
     if row == 8 {
       let value: u32 = if paired then Eclipse.jackpot_points else Eclipse.eclipse_points
       code = if col >= 4 and col < 8 then '0' + (value / powers[col]) % 10 else ' '
     }
+    // In the dark the letters are chalk, but what is wrong stays red.
+    let dark = darkness(left = float32(shown(game.now.time_left)))
+    let ink = if shown(broke) and row >= 11 then tomato else mixed(a = line.ink, b = white * 0.8, share = dark * 0.85)
     let digit = if code >= 'A' then code - 'A' + 10 else if code >= '0' then code - '0' else 0
     let mask = if code == ' ' then 0u32 else glyphs[min(digit, length(glyphs) - 1)]
     let local = square[i]
     let p = (line.x + (float32(col) - 5.5) * line.scale * 6, y) + local * (2.5, 3.0) * line.scale
-    (position_of(p = p, size = screen_size), local, mask, line.ink)
+    (position_of(p = p, size = screen_size), local, mask, ink)
   }
   fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
     let uv = (local + (1, 1)) * (2.5, 3.0)
@@ -952,16 +1057,16 @@ pass cabinet: graphics(screen) {
     let y: u32 = sat(floor(uv.y))
     let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
     if ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) == 0 { discard }
-    // In the dark the letters are chalk.
-    (mixed(a = ink, b = white * 0.8, share = darkness(left = float32(shown(game.now.time_left))) * 0.85), 1)
+    (ink, 1)
   }
   draw 6, instances = length(lines) * label_width
 }
 
 world pinball {
   rate 60
-  seat gamepad
-  Eclipse(gamepads = gamepad)
+  seat told
+  Eclipse(told = told)
+  export commands = Eclipse.commands
   Umpire(game = Eclipse)
   Lantern(game = Eclipse, umpire = Umpire)
   export shower = Eclipse.shower

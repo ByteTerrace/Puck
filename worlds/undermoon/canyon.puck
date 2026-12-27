@@ -1,0 +1,101 @@
+/// The canyon as a body meets it, and as a light does. A lane goes along it at depth 0, in metres. Behind the lane
+/// stand the columns, and far behind these the light. What the picture shows of both is laid out of these same numbers.
+module Canyon
+import Layers
+import Hero
+
+/// A column behind the lane, from below the picture up to [top]. It throws a shadow onto the lane.
+export struct Column {
+  left: fixed64 in -128..=128
+  right: fixed64 in -128..=128
+  top: fixed64 in -128..=128
+}
+
+/// How far behind the lane the columns and the light are.
+export const column_depth: fixed64 = 12
+export const light_depth: fixed64 = 40
+export const share: fixed64 in 0..=0.75 = Layers.share(light = light_depth, caster = column_depth, receiver = 0)
+
+export const start: fixed64x2 = (2, 0)
+/// Where the dial stands that ends a way through.
+export const dial: fixed64 = 94
+
+export const blocks: [Hero.Block] = [
+  Hero.Block(lo = (-14, -14), hi = (-8, 20)),
+  Hero.Block(lo = (-8, -14), hi = (14, 0)),
+  Hero.Block(lo = (17, -14), hi = (34, 0)),
+  Hero.Block(lo = (26, 0), hi = (29, 1.25)),
+  Hero.Block(lo = (34, -14), hi = (43, 2.25)),
+  Hero.Block(lo = (45, 2), hi = (47.5, 2.25), is_slat = true),
+  Hero.Block(lo = (49.5, -14), hi = (66, 0)),
+  Hero.Block(lo = (54, 2.25), hi = (58, 2.5), is_slat = true),
+  Hero.Block(lo = (60, 4.5), hi = (64, 4.75), is_slat = true),
+  Hero.Block(lo = (66, -14), hi = (72, 2.75)),
+  Hero.Block(lo = (75.5, -14), hi = (100, 0)),
+  Hero.Block(lo = (83, 0), hi = (85, 1.25)),
+  Hero.Block(lo = (100, -14), hi = (106, 20))
+]
+
+export const columns: u32 = 11
+
+/// The column [k], for the rules and for the card.
+export fn column(k: u32 in 0..columns) -> Column {
+  return match k {
+    0 { Column(left = -8, right = -4.5, top = 13) }
+    1 { Column(left = 3, right = 6, top = 15) }
+    2 { Column(left = 13, right = 16.5, top = 9) }
+    3 { Column(left = 23, right = 25.5, top = 17) }
+    4 { Column(left = 33, right = 36, top = 11) }
+    5 { Column(left = 42, right = 46, top = 16) }
+    6 { Column(left = 54, right = 56.5, top = 9) }
+    7 { Column(left = 63, right = 66, top = 17) }
+    8 { Column(left = 73, right = 75.5, top = 12) }
+    9 { Column(left = 82, right = 86, top = 15) }
+    10 { Column(left = 93, right = 96, top = 17) }
+  }
+}
+
+/// How many blocks can be near.
+export const near_most: u32 = 8
+
+/// Lists the blocks that a body at [at] can come to within a second.
+export fn near(at: fixed64x2 in -256..=256, to: &[Hero.Block; near_most]) -> u32 in 0..=near_most {
+  var n: u32 in 0..=near_most = 0
+  for b in blocks {
+    if b.hi.x < at.x - 9 or b.lo.x > at.x + 9 or n == near_most { continue }
+    to[n] = b
+    n += 1
+  }
+  return n
+}
+
+/// Whether a column stands between the light and a place of the lane.
+export fn is_shaded(at: fixed64x2 in -256..=256, light: fixed64x2 in -256..=256) -> bool {
+  let on = Layers.crossing(at = at, light = light, share = share)
+  for k in 0..columns {
+    let c = column(k = k)
+    if on.x > c.left and on.x < c.right and on.y < c.top { return true }
+  }
+  return false
+}
+
+/// The same, by the shadows that the columns throw onto the lane.
+export fn is_under(at: fixed64x2 in -256..=256, light: fixed64x2 in -256..=256) -> bool {
+  for k in 0..columns {
+    let c = column(k = k)
+    let left = Layers.thrown(from = (c.left, c.top), light = light, share = share)
+    let right = Layers.thrown(from = (c.right, c.top), light = light, share = share)
+    if at.x > left.x and at.x < right.x and at.y < left.y { return true }
+  }
+  return false
+}
+
+// Whoever asks the light and whoever asks the shadow hear the same, but for a hair at the edge.
+property(x: fixed64 in -10..=100, y: fixed64 in -4..=12, l: fixed64 in -10..=100) {
+  let a = is_shaded(at = (x, y), light = (l, 14))
+  if a == is_under(at = (x, y), light = (l, 14)) { return true }
+  a != is_shaded(at = (x + 0.001, y), light = (l, 14))
+      or a != is_shaded(at = (x - 0.001, y), light = (l, 14))
+      or a != is_shaded(at = (x, y + 0.001), light = (l, 14))
+      or a != is_shaded(at = (x, y - 0.001), light = (l, 14))
+}

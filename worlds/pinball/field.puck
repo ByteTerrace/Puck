@@ -135,6 +135,14 @@ export fn cast(
   )
 }
 
+/// The rubber of a flipper at a share of the tick. Each point of it goes straight, as [cast] has it.
+export fn rubber_at(bat: Bat, share: unit64 in 0..=1) -> Cushions.Rail {
+  let from = bat.was.point_to_parent((long, 0, 0))
+  let to = bat.now.point_to_parent((long, 0, 0))
+  let tip = from + (to - from) * share
+  return Cushions.Rail(clamp((bat.was.position.x, bat.was.position.y)), clamp((tip.x, tip.y)), rubber_radius)
+}
+
 /// Cancels a stroke. Leave the rubber at the exact position of the last tick and release spring tension.
 export fn brake(bat: Bat) -> Bat {
   let tip = bat.was.point_to_parent((long, 0, 0))
