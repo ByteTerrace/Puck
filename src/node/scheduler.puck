@@ -3969,6 +3969,8 @@ positional fn move(node: &State, w: &World) {
     w.ahead = wrap(ticks_until(w.time(), b.rate) - w.tick)
   }
   if w.is_unbegun() { w.chain_first(&b) }
+  // Its first tick is hashed as well. But before that comes, a save can be asked for, and a fault of another world holds
+  // every arena against its digests ([restore_states]). No trial has met such an instant.
   w.hash_state(g = &b, t = w.tick, out = w.hash)
   b.state = .running
   w.candidate.left = w.current
