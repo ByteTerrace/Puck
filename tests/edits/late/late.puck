@@ -1,0 +1,51 @@
+/// A world with a state of some pages, which the node hashes only now and then. The console trials edit a copy: they
+/// add [Late], take it out again, change the units of `Bulk.level` and add [Late] a second time. Soon after that it
+/// fails. The `begin` and the `migrate` run once, so a node that runs the last ticks again must not begin before them.
+module Bulk
+
+const cells: u32 = 16384
+
+random dice
+
+export state {
+  cells_of: [u32; cells] = 0
+  ticks: u32 = 0
+  level: u32 = 5
+}
+// migrate { tenths = wrap(old.level * 10) }
+
+tick {
+  wrap(ticks += 1)
+  for i in 0..64 { cells_of[random_at(dice, i) % cells] = ticks }
+}
+
+/// What the edits add.
+module Late
+
+const last: u32 = 30
+
+state { given: u32 = 0 ticks: u32 = 0 }
+
+begin { given = 7 }
+
+tick {
+  sat(ticks += 1)
+  if ticks > last {
+    var rounds: u32 = 0
+    while rounds < 50 + ticks bound 50 { sat(rounds += 1) }
+  }
+}
+
+world aged {
+  rate 60
+  Bulk()
+  // Late()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}
+
+// Its neighbour, which has no `Late`. It must not be blamed or changed as `aged` fails.
+world stands {
+  rate 60
+  Bulk()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

@@ -27,6 +27,7 @@ const parts: [[u8]] = [
   "steps",
   "rows",
   "edits",
+  "late",
   "looks",
   "sessions",
   "channels",
@@ -56,6 +57,7 @@ fn command(start: ptr) -> u32 {
   if is_wanted(all, "steps") { try_steps(&m, &b) }
   if is_wanted(all, "rows") { try_rows(&m, &b) }
   if is_wanted(all, "edits") { try_edits(&m, &b) }
+  if is_wanted(all, "late") { try_late(&m, &b) }
   if is_wanted(all, "looks") { try_looks(&m, &b) }
   if is_wanted(all, "sessions") { try_sessions(&m, &b) }
   if is_wanted(all, "channels") { try_channels(&m, &b) }
@@ -434,6 +436,101 @@ positional fn try_edits(m: &Shell.Shell, b: &Bench) {
     let _ = close(&t)
   }
 }
+
+// Writes the file [path] with [to] in the place of [from], and asks [line] until the answer says [value]. Returns the last
+// answer.
+struct Change { from: [u8] to: [u8] line: [u8] value: [u8] }
+
+positional fn changed(m: &Shell.Shell, t: &Talk, path: [u8], by: Change) -> [u8] {
+  let text = m.read(path) else ""
+  let at = Texts.find(text = text, part = by.from) else { return "the text to change is not there" }
+  let rest = text[at + length(by.from)..]
+  if not m.write(path, m.room.joined([text[0..at], by.to, rest]), false) { return "cannot write" }
+  let began = Os.now_ns()
+  var said: [u8] = ""
+  while not has(said, by.value) and sat(Os.now_ns() - began) < 10000000000 bound 2000 {
+    Os.sleep_ms(milliseconds = 20)
+    put(&m, &t, by.line)
+    said = line_of(&m, &t)
+  }
+  return said
+}
+
+// Edits that change a state by more than its ticks (`tests/edits/late`), and a fault soon after them.
+const steps_of_late: [Change] = [
+  Change(from = "  // Late()", to = "  Late()", line = "aged.Late.given", value = "\"value\":7"),
+  Change(from = "  Late()", to = "  // Late()", line = "aged.Late.given", value = "refused"),
+  Change(
+    from = "  level: u32 = 5\n}\n// migrate",
+    to = "  tenths: u32 = 0\n  retired level\n}\nmigrate",
+    line = "aged.Bulk.tenths",
+    value = "\"value\":50",
+  ),
+  Change(from = "  // Late()", to = "  Late()", line = "aged.Late.ticks", value = "\"value\":30")
+]
+
+// The node keeps ticks and runs them again after a fault. That comes to the same state wherever a state changes otherwise.
+positional fn try_late(m: &Shell.Shell, b: &Bench) {
+  for more in stack(["", "--twice\0"]) {
+    let folder = m.room.joined([b.folder, "/edited/late", if more == "" then "" else "-twice"])
+    let path = m.room.joined([folder, "/late.puck"])
+    let _ = m.write(path, m.read("tests/edits/late/late.puck") else "", false)
+    let out = m.room.joined([folder, "-out"])
+    let t = stack(Talk)
+    let _ = begin(
+      &m,
+      &b,
+      &t,
+      m.room.joined(["run\0", folder, "\0--headless\0--console\0--json\0--fresh\0--out\0", out, "\0", more]),
+    )
+    put(&m, &t, "wait 20")
+    let _ = line_of(&m, &t)
+    for step in steps_of_late {
+      let said = changed(&m, &t, path, step)
+      expect(
+        &m,
+        &b,
+        m.room.joined(["late: ", step.line, " after an edit ", (more[0..7] else "")]),
+        has(said, step.value),
+        said,
+      )
+    }
+    put(&m, &t, "wait 20")
+    let _ = line_of(&m, &t)
+    put(&m, &t, "aged.Late.given aged.Late.ticks aged.Bulk.tenths")
+    let end = line_of(&m, &t)
+    let is_right = member(end, "/lines/0/value") == "7"
+        and member(end, "/lines/1/value") == "30"
+        and member(end, "/lines/2/value") == "50"
+    expect(&m, &b, m.room.joined(["late: a fault gives back what `begin` wrote ", (more[0..7] else "")]), is_right, end)
+    put(&m, &t, "quit")
+    let _ = close(&t)
+    let told = m.read(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])) else ""
+    let is_quiet = has(told, "failed") and not has(told, "NOD31") and not has(told, "NOD39")
+    expect(&m, &b, m.room.joined(["late: nobody else is blamed ", (more[0..7] else "")]), is_quiet, told)
+  }
+  // Players that go over from world to world, worlds that a question starts and that rest, and a save that goes on.
+  for one in twice {
+    let t = stack(Talk)
+    let _ = begin(&m, &b, &t, m.room.joined(["run\0", one.words, "--twice\0--out\0", b.folder, "/", one.out, "\0"]))
+    while not t.is_over unbounded { let _ = line_of(&m, &t) }
+    let code = close(&t)
+    let told = m.read(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])) else ""
+    expect(&m, &b, m.room.joined(["late: each tick twice: ", one.says]), code == 0 and not has(told, "NOD39"), told)
+  }
+}
+
+struct Twice { words: [u8] out: [u8] says: [u8] }
+
+const twice: [Twice] = [
+  Twice(
+    words = "worlds/meadow\0--headless\0--fresh\0--replay\0worlds/meadow/round.replay\0",
+    out = "twice-meadow",
+    says = "players go over",
+  ),
+  Twice(words = "tests/rows/rooms.puck\0--seed\07\0--ticks\0300\0--fresh\0", out = "twice-rooms", says = "worlds rest"),
+  Twice(words = "tests/rows/rooms.puck\0--seed\07\0--ticks\0300\0", out = "twice-rooms", says = "a save goes on")
+]
 
 // What the sheep are coloured by changes nothing for them.
 positional fn try_looks(m: &Shell.Shell, b: &Bench) {

@@ -391,6 +391,10 @@ The node backs up changed pages using [state digests](layout.md#9-the-state-hash
 Of an arena of 16 KiB or more it does so only after some ticks, up to 64, and
 keeps their sealed inputs. After a fault it goes back to that state and runs
 those ticks once more, and the [chain](input.md#3-the-chain) proves the inputs.
+Only a tick that follows from its state and input alone waits like that: the
+first tick, the first one on another plan, and each change of a state by anything
+else than a tick are hashed at once. `puckc run --twice` runs every few ticks once
+more and stops a world that comes to another state (`NOD39`).
 On a fault it checks every live arena and restores changed pages.
 `NOD31` reports an unexpected write to another world or damage to both
 the state and its backup. In the latter case the damaged world must
