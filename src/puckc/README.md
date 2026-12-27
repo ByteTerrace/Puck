@@ -285,6 +285,26 @@ row up to that many seconds, of which it takes fewer once the intervals are narr
 processor on one that has code of its own. `--json` prints a line of JSON for each row: `bytes` are those of the function
 alone, and `reached_bytes` those with all that it calls. The `isa` field identifies baseline, upper or both. Loop results include the number of `layouts`.
 
+### The machines that measure
+
+| | Steam Deck OLED | Steam Machine | Surface Laptop 5 |
+|---|---|---|---|
+| Says of itself | Galileo, family 23, model 145 | Fremont, family 25, model 124 | i7-1255U, family 6, model 154 |
+| Measures | Zen 2, ISA 1 | Zen 4, both ISAs | nothing |
+| Fast cores | 4 of Zen 2, up to 3.5 GHz | 2 of Zen 4, up to 4.8 GHz | 2 performance cores, up to 4.7 GHz |
+| Their threads | 0 to 7, in pairs 0-1, 2-3, 4-5, 6-7 | 0 and 6, 4 and 10 | 0 and 1, 2 and 3 |
+| Slow cores | none | 4 of Zen 4c, 3.54 GHz as measured | 8 efficient cores, up to 3.5 GHz |
+| Their threads | | 1 and 7, 2 and 8, 3 and 9, 5 and 11 | 4 to 11 |
+| Clock without boost | 2.8 GHz | 3.2 GHz | |
+| Power | 4 to 15 W for the whole chip | 30 W for the processor | 15 W, up to 55 W |
+| Last cache | 4 MB | 16 MB | 12 MB |
+
+Linux gives one highest clock for all threads of the Steam Machine. There only `acpi_cppc/highest_perf` tells the kinds
+apart: 196 for Zen 4 and 144 for Zen 4c. Clocks, power and kinds are those of [Valve](https://www.steamdeck.com/en/tech/deck),
+of [a review of the Steam Machine](https://www.club386.com/steam-machine-review/) and of
+[Intel](https://www.intel.com/content/www/us/en/products/sku/226259/intel-core-i71255u-processor-12m-cache-up-to-4-70-ghz/specifications.html).
+Threads and caches are what each system says.
+
 ## Where the time goes
 
 `puckc profile` looks about every millisecond where each thread of a run is, and tells how often it met
