@@ -50,7 +50,7 @@ const commands: [[u8]; By] = [check = "check", compose = "compose", measure = "m
 export positional fn word_of(by: By) -> [u8] { return commands[by] }
 
 // What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
-struct Expected {
+export struct Expected {
   source: u32 = 0
   line: u32 = 0
   code: [u8] = ""

@@ -44,13 +44,13 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   // Where no code can run here the blocks run in the interpreter alone.
-  let _ = Trapping.open(&host)
+  let coded = Trapping.open(&host)
   let told = stack(Examining.Told)
   let is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
   Shell.say(h.program.messages.used())
   Making.close(&h)
   if not is_right or not holds_worlds(&m, sources.used()) { return wrong }
-  praise(told)
+  praise(told, coded)
   return 0
 }
 
@@ -71,17 +71,29 @@ positional fn holds_worlds(m: &Shell.Shell, sources: [Assembling.Source]) -> boo
   return is_right
 }
 
-positional fn praise(told: Examining.Told) {
+// Says how much ran, and where. [coded] is whether this processor ran the blocks as machine code too.
+positional fn praise(told: Examining.Told, coded: bool) {
   Shell.say("All checks passed.")
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
     return
   }
-  Shell.say(" Ran ")
-  Shell.say_number(told.examples)
-  Shell.say(" `example`, ")
-  Shell.say_number(told.properties)
-  Shell.say(" `property` and ")
-  Shell.say_number(told.identities)
-  Shell.say(" `identity` blocks.\n")
+  if told.examples > 0 {
+    Shell.say(" Ran ")
+    count_of(told.examples, "example", "examples")
+  }
+  if told.properties > 0 or told.identities > 0 {
+    Shell.say(if told.examples > 0 then ", tried " else " Tried ")
+    if told.properties > 0 { count_of(told.properties, "`property` test", "`property` tests") }
+    if told.properties > 0 and told.identities > 0 { Shell.say(" and ") }
+    if told.identities > 0 { count_of(told.identities, "`identity`", "`identity` blocks") }
+  }
+  Shell.say(if coded then ". All ran in the interpreter and as machine code of this processor.\n"
+      else ". They ran in the interpreter alone.\n")
+}
+
+positional fn count_of(number: u32, one: [u8], many: [u8]) {
+  Shell.say_number(number)
+  Shell.say(" ")
+  Shell.say(if number == 1 then one else many)
 }

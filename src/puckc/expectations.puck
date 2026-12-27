@@ -1,0 +1,2 @@
+/// What a case says of itself (`cases/README.md`) and how what a check said is held against it. It knows no compiler.
+raw module Expectations
