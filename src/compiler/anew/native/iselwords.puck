@@ -1,6 +1,7 @@
 /// Chooses the instructions for whole and fixed-point numbers of up to 64 bits (`spec/arithmetic.md` §2 and §3): one
 /// leaf in, one leaf out. Each is a few instructions whose number does not hang on how much the function does.
 module IselWords
+import Integers
 import Kinds
 import Leaves
 import Lir
@@ -127,6 +128,36 @@ positional fn fixed_product(
   return fixed_ends(&s, made, kind)
 }
 
+// [x], a signed number in all 8 bytes, divided by the constant [d], which is not 0, rounded toward zero. It takes no
+// division: the time of `idiv` and `sdiv` hangs on the number that is divided, which may be a secret, and a product is
+// faster for any number. (Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994.)
+positional fn by_constant(s: &Leaves.Work, x: Lir.Arg, d: i64) -> Lir.Arg? {
+  let bits: u64 = wrap(d)
+  let c: u64 = if d < 0 then wrap(0 - bits) else bits
+  var q = x
+  if c != 1 and c & wrap(c - 1) == 0 {
+    // A number below 0 is made greater by c - 1 first, so that the shift rounds toward zero.
+    let k = popcount(wrap(c - 1))
+    let sign = s.shifted(2, 8, x, Lir.number(63))
+    let bias = s.shifted(1, 8, sign, Lir.number(u64(sat(64 - k))))
+    q = s.shifted(2, 8, s.alu(0, 8, x, bias), Lir.number(u64(k)))
+  } else if c != 1 {
+    let found = Integers.inverse_of(u128(max(c, 2)), u128(most), 64) else { return none }
+    let factor: u64 = wrap(found.factor)
+    let low = s.code.word(&s.room)
+    let high = s.code.word(&s.room)
+    s.put(Lir.Ins(op = .wide, signed = true), [low, high], [x, Lir.number(factor)])
+    // With a sign the factor was taken for 2^64 less than it is.
+    var top = high
+    if factor > most { top = s.alu(0, 8, top, x) }
+    top = s.shifted(2, 8, top, Lir.number(u64(found.shift)))
+    // It is one less than the quotient for a number below 0.
+    q = s.alu(0, 8, top, s.shifted(1, 8, x, Lir.number(63)))
+  }
+  if d < 0 { q = s.alu(5, 8, Lir.number(0), q) }
+  return q
+}
+
 positional fn quotient(
   s: &Leaves.Work,
   op: Pir.Op,
@@ -140,6 +171,19 @@ positional fn quotient(
     let bits: i64 = i64(kind.fraction())
     let ins = Lir.Ins(op = .fixed_divide, number = bits)
     return fixed_ends(&s, s.make(ins, [x, y]), kind)
+  }
+  if kind.is_signed() and b.what == .number {
+    // The constant with its sign, whatever stands above the bytes of its kind.
+    let up: u32 = sat(64 - 8 * min(kind.bytes(), 8))
+    let raised: i64 = wrap(b.number << (up & 63))
+    let d = raised >> (up & 63)
+    if d != 0 {
+      let x = s.whole(a, kind)
+      if let q = by_constant(&s, x, d) {
+        if op == .divide { return q }
+        return s.alu(5, 8, x, s.make(Lir.Ins(op = .multiply), [q, Lir.number(wrap(d))]))
+      }
+    }
   }
   let first = s.code.word(&s.room)
   let rest = s.code.word(&s.room)
@@ -326,11 +370,10 @@ export positional fn converted(s: &Leaves.Work, op: Pir.Op, from: Kinds.Kind, to
     // No quotient lies halfway, since 32767 is odd: half of it on the side of the number rounds it.
     let side = s.shifted(2, 8, up, Lir.number(63))
     let half = s.alu(5, 8, s.alu(6, 8, side, Lir.number(16383)), side)
-    let first = s.code.word(&s.room)
-    let rest = s.code.word(&s.room)
-    let ins = Lir.Ins(op = .divide, signed = true)
-    s.put(ins, [first, rest], [s.alu(0, 8, up, half), Lir.number(32767)])
-    return first
+    let sum = s.alu(0, 8, up, half)
+    if let q = by_constant(&s, sum, 32767) { return q }
+    s.refuse(.kind)
+    return sum
   }
   let x = s.whole(a, if from == .fixed32 then .i32 else .i64)
   let had = from.fraction()

@@ -9,6 +9,7 @@
 raw module Sealing
 import ArmReading
 import Core
+import Desks
 import Emitted
 import Lastcheck
 import Linker
@@ -16,6 +17,7 @@ import Lists
 import Maps
 import Modules
 import Notes
+import Opens
 import Pages
 import Pir
 import Promising
@@ -34,8 +36,11 @@ export struct Origins {
   by_symbol: &[u32] = []   // One more than the number of its version, or 0.
 }
 
-// A function of the sources.
-struct Origin { home: u32 = 0 function: u32 = 0 }
+// A function of the sources, and what stands in this version of it for the types that it leaves open.
+struct Origin { home: u32 = 0 function: u32 = 0 given: u32 = 0 }
+
+// The types of the parameters of one version, in order, and of its result or 0.
+struct Signed { params: [u32] = [] gives: u32 = 0 }
 
 /// Notes where the functions of [v] come from, in room from [room].
 export positional fn origins(o: &Origins, v: &Versions.Versions, room: &Supplies.Supply) {
@@ -66,7 +71,7 @@ positional fn origin(o: &Origins, v: &Versions.Versions, symbol: u32) -> Origin?
   let found = o.by_symbol[symbol] else { return none }
   if found == 0 { return none }
   let one = v.all.get(found - 1) else { return none }
-  return Origin(home = one.home, function = one.function)
+  return Origin(home = one.home, function = one.function, given = one.given)
 }
 
 positional fn module_of(p: &Sourcing.Program, home: u32) -> &[Modules.Module] {
@@ -74,11 +79,29 @@ positional fn module_of(p: &Sourcing.Program, home: u32) -> &[Modules.Module] {
   return one.module
 }
 
-// Whether the declaration of the function takes or gives a secret, or something that leads to one.
-positional fn declares(types: &Types.Table, m: &Modules.Module, at: u32) -> bool {
-  let f = m.functions.get(at) else { return false }
-  if types.row(f.gives).traits & .hides != .none { return true }
-  return any(for param in f.params.each(m.params.used()) { types.row(param.type).traits & .hides != .none })
+// What the function at [at] of [m] takes and gives as the version with [given] has it. A version of a function that
+// leaves a type open may hide where the declaration says nothing of it, so the declared types alone are not asked.
+positional fn signed(p: &Sourcing.Program, m: &Modules.Module, at: u32, given: u32) -> Signed {
+  let f = m.functions.get(at) else { return Signed() }
+  let params: &[u32] = p.room.zeros(f.params.count)
+  for k in 0..f.params.count {
+    let param = m.params.get(sat(i64(f.params.at) + k)) else { break }
+    params[k] = param.type else { break }
+  }
+  if given == 0 { return Signed(params = params, gives = f.gives) }
+  let desk = stack(Desks.Desk)
+  desk.types = Sourcing.table(&p)
+  desk.unknown = 0
+  desk.room.open(&p.room.from)
+  let with = desk.types_in(given)
+  for k in 0..length(params) { params[k] = Opens.closed(&desk, params[k] else 0, with, nowhere) else { break } }
+  return Signed(params = params, gives = if f.gives == 0 then 0 else Opens.closed(&desk, f.gives, with, nowhere))
+}
+
+// Whether that takes or gives a secret, or something that leads to one.
+positional fn declares(types: &Types.Table, of: Signed) -> bool {
+  if types.row(of.gives).traits & .hides != .none { return true }
+  return any(for type in of.params { types.row(type).traits & .hides != .none })
 }
 
 // Whether the function at [at] takes, gives or holds a secret. An imported one is asked in its own module.
@@ -87,7 +110,7 @@ positional fn hides(p: &Sourcing.Program, from: Origin) -> bool {
   var home = from.home
   var at = from.function
   let m = &module_of(&p, home)[0] else { return true }
-  if declares(&types, &m, at) { return true }
+  if declares(&types, signed(&p, &m, at, from.given)) { return true }
   let f = m.functions.get(at) else { return false }
   if f.marks & .imported != .none {
     let found = first_position(for one in p.shown.used() where one.own == f.home or one.name == f.home) else {
@@ -106,16 +129,45 @@ export positional fn is_secret(p: &Sourcing.Program, o: &Origins, v: &Versions.V
   return hides(&p, from)
 }
 
-/// Says to [maker] what the function [at] of [m] takes and gives. An `example` takes the address of the report of the
-/// program that runs it and gives the number of a line, both public, whatever the row of its function says.
-export positional fn takes(maker: &Promising.Maker, types: &Types.Table, m: &Modules.Module, at: u32) {
-  let f = m.functions.get(at) else { return }
+/// Says to [maker] what the version that the symbol [symbol] of the steps is takes and gives, of the function [at] of
+/// [m]. An `example` takes the address of the report of the program that runs it and gives the number of a line, both
+/// public, whatever the row of its function says.
+export positional fn takes(
+  maker: &Promising.Maker,
+  p: &Sourcing.Program,
+  o: &Origins,
+  v: &Versions.Versions,
+  symbol: u32,
+) {
+  let from = origin(&o, &v, symbol) else { return }
+  let types = &Sourcing.table(&p)[0] else { return }
+  let m = &module_of(&p, from.home)[0] else { return }
+  let f = m.functions.get(from.function) else { return }
   if f.role != .test {
-    maker.takes(&types, &m, at)
+    let of = signed(&p, &m, from.function, from.given)
+    maker.takes_types(&types, of.params, of.gives)
     return
   }
   // The number comes back in the first register of results, which must not hold a secret.
   maker.promise.results = Lastcheck.bit(0)
+}
+
+/// Says to [maker] what the version that [symbol] is takes and gives to who calls it, behind which the code is at
+/// [next]. What nothing is declared of stays untold, and a call of it is refused.
+export positional fn calls(
+  maker: &Promising.Maker,
+  p: &Sourcing.Program,
+  o: &Origins,
+  v: &Versions.Versions,
+  symbol: u32,
+  next: u32,
+) {
+  let to = origin(&o, &v, symbol) else { return }
+  let types = &Sourcing.table(&p)[0] else { return }
+  let m = &module_of(&p, to.home)[0] else { return }
+  let f = m.functions.get(to.function) else { return }
+  let of = signed(&p, &m, to.function, to.given)
+  maker.calls_types(&types, of.params, of.gives, f.role == .foreign, next)
 }
 
 positional fn refuse(p: &Sourcing.Program, name: [u8], what: [u8]) -> bool {
@@ -159,11 +211,7 @@ positional fn call(
 ) {
   // A routine of the compiler says itself what it takes ([Promising.routine]).
   if maker.routine(Pir.text(of = &m, symbol = symbol), next) { return }
-  // What nothing is declared of stays untold, and a call of it is refused.
-  let to = origin(&o, &v, symbol) else { return }
-  let types = &Sourcing.table(&p)[0] else { return }
-  let other = &module_of(&p, to.home)[0] else { return }
-  maker.calls(&types, &other, to.function, next)
+  calls(&maker, &p, &o, &v, symbol, next)
 }
 
 /// Checks each function of [linked], x86-64 code of the steps [m]. Returns `false`, and tells why in the messages of
@@ -176,7 +224,6 @@ export positional fn x64(
   linked: &Linker.Linked,
   room: &Supplies.Supply,
 ) -> bool {
-  let types = &Sourcing.table(&p)[0] else { return false }
   let text = linked.text.used()
   for k in 0..linked.functions.count {
     let placed = linked.functions.get(k) else { break }
@@ -194,10 +241,9 @@ export positional fn x64(
       if x.called and x.sort == .function and is_secret(&p, &o, &v, x.symbol) { checked = true }
     }
     if not checked { continue }
-    let home = &module_of(&p, from.home)[0] else { return false }
     let maker = stack(Promising.Maker)
     Promising.begin(&maker, false, &room)
-    takes(&maker, &types, &home, from.function)
+    takes(&maker, &p, &o, &v, piece.name)
     for x in piece.fixups {
       if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, x.next) }
     }
@@ -227,7 +273,6 @@ export positional fn arm(
   made: &Emitted.Code,
   room: &Supplies.Supply,
 ) -> bool {
-  let types = &Sourcing.table(&p)[0] else { return false }
   let name = Pir.text(of = &m, symbol = symbol)
   let marked = any(for x in made.told.used() { x.mark == .secrets })
   let from = origin(&o, &v, symbol) else {
@@ -237,10 +282,9 @@ export positional fn arm(
   var checked = marked or hides(&p, from)
   for x in made.references.used() { if x.called and is_secret(&p, &o, &v, x.symbol) { checked = true } }
   if not checked { return true }
-  let home = &module_of(&p, from.home)[0] else { return false }
   let maker = stack(Promising.Maker)
   Promising.begin(&maker, true, &room)
-  takes(&maker, &types, &home, from.function)
+  takes(&maker, &p, &o, &v, symbol)
   // Each instruction has 4 bytes, so the next one stands 4 behind a call.
   for x in made.references.used() { if x.called { call(&p, &o, &v, &m, &maker, x.symbol, sat(x.at + 4)) } }
   for x in made.told.used() {

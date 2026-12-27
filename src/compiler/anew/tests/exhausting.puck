@@ -1,0 +1,133 @@
+/// All the inputs that there are, where they are few: how many, the one at a place among them, and the one behind
+/// that. The last number turns fastest, and those that facts name turn behind all others.
+module Exhausting
+import Domains
+import Emptied
+import Lists
+import Satisfying
+import Spans
+import Supplies
+import Views
+
+/// How many inputs there are, or 0 if that is more than [most]. Where facts name what is not always there these count
+/// too that do not hold, for which [nth] makes none.
+export positional fn whole(i: &Domains.Inputs, most: u64) -> u64 {
+  if any(for one in i.items.used() { one.many }) { return 0 }
+  let all = ways(&i, Domains.nowhere, 0, most) else { return 0 }
+  if all > most { return 0 }
+  return if i.filters then all else Satisfying.with_facts(&i, all, most)
+}
+
+/// The same where these are all that there can be anywhere, so that what holds for each of them always holds.
+export positional fn every(i: &Domains.Inputs, most: u64) -> u64 {
+  if any(for one in i.leaves.used() { one.points }) or any(for one in i.items.used() { one.partial }) { return 0 }
+  return whole(&i, most)
+}
+
+// How many values the items have together that are there where the number of the item [tag] is [named], or that are
+// always there where that is [nowhere]. More than [most] are [most] and one.
+positional fn ways(
+  i: &Domains.Inputs,
+  tag: u32,
+  named: u256,
+  most: u64,
+) -> u64 depth Domains.deepest bound Domains.nowhere {
+  var all: u64 = 1
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    if not Domains.stands_by(one, tag, named) or Domains.is_walked(&i, one) { continue }
+    all = sat(all * ways_of(&i, k, one, most))
+    if all > most { return sat(most + 1) }
+  }
+  return all
+}
+
+// The same for the item [one] at [at] with all that is there by its number.
+positional fn ways_of(i: &Domains.Inputs, at: u32, one: Domains.Item, most: u64) -> u64 {
+  if not one.chooses { return if one.span >= most then sat(most + 1) else wrap(u64(one.span) + 1) }
+  var all: u64 = 0
+  for nth in 0..Domains.choices(one) {
+    all = sat(all + (ways(&i, at, Domains.choice(&i, one, nth), most) else greatest(u64)))
+    if all > most { return sat(most + 1) }
+  }
+  return all
+}
+
+/// Makes the input at [place] among all that there are ([whole]). The last number turns fastest, and those that facts
+/// name turn behind all others. Returns `false` where the facts do not allow that one.
+export positional fn nth(i: &Domains.Inputs, r: &Supplies.Supply, place: u64, to: &Domains.Input) -> bool {
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
+  let own = i.own
+  for k in 0..length(own) { own[k] = 0 }
+  let left = put_ways(&i, Domains.nowhere, 0, place) else 0
+  if i.tied.count > 0 and not i.filters {
+    Satisfying.walk_to(&i, left)
+    for at in i.tied.used() { own[at] = i.walk[at] else 0 else { break } }
+  }
+  for n in own {
+    r.push(&to.runs, Spans.Span(at = to.numbers.count, count = 1))
+    r.push(&to.numbers, n)
+  }
+  return not i.filters or Satisfying.allows(&i, &to)
+}
+
+// Has [Inputs.own] be the values at [place] among those that [ways] counts, and returns what is left of that for
+// others.
+positional fn put_ways(
+  i: &Domains.Inputs,
+  tag: u32,
+  named: u256,
+  place: u64,
+) -> u64 depth Domains.deepest bound Domains.nowhere {
+  let most = greatest(u64) - 1
+  var left = place
+  for back in 0..i.items.count {
+    let at: u32 = sat(i.items.count - sat(back + 1))
+    let one = i.items.get(at) else { break }
+    if not Domains.stands_by(one, tag, named) or Domains.is_walked(&i, one) { continue }
+    let many = max(ways_of(&i, at, one, most), 1)
+    var digit = left % many
+    left /= many
+    if not one.chooses {
+      i.own[at] = if one.closed then Domains.known(&i, one, wrap(u32(digit))) else wrap(one.low + digit) else { break }
+      continue
+    }
+    for n in 0..Domains.choices(one) {
+      let number = Domains.choice(&i, one, n)
+      let each = ways(&i, at, number, most) else 0
+      if digit < each {
+        i.own[at] = number else { break }
+        let _ = put_ways(&i, at, number, digit)
+        break
+      }
+      digit -= each
+    }
+  }
+  return left
+}
+
+/// Writes into [frame], which holds the input at [place] among all that there are, the one behind that. This way each
+/// of many costs little. It can do so where [Inputs.turns] says so.
+export positional fn turn(i: &Domains.Inputs, place: u64, frame: &[u8]) {
+  var left = place
+  let items = i.items.used()
+  for back in 1..=length(items) {
+    let one = items[length(items) - back]
+    if one.facts != 0 { continue }
+    let spread: u64 = wrap(u64(one.span))
+    let many: u64 = max(u64(sat(spread + 1)), 1)
+    let digit = left % many
+    left /= many
+    let next = if digit + 1 >= many then 0 else digit + 1
+    let value: u256 = if one.closed then Domains.known(&i, one, wrap(u32(next))) else wrap(one.low + next)
+    Views.write_number(&frame, one.at, one.kind.bytes(), value)
+    if next != 0 { return }
+  }
+  if i.tied.count == 0 { return }
+  Satisfying.walk_to(&i, sat(left + 1))
+  for at in i.tied.used() {
+    let one = i.items.get(at) else { break }
+    Views.write_number(&frame, one.at, one.kind.bytes(), i.walk[at] else 0)
+  }
+}

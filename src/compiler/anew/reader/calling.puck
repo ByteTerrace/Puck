@@ -953,7 +953,13 @@ export positional fn decided(
     return false
   }
   for k in 0..length(opens) {
-    let given = t.given[k] else 0
+    var given = t.given[k] else 0
+    // A struct that lies somewhere is that struct as data.
+    let is_data = c.s.row(opens[k]).is.marks & .data != .none
+    if is_data and given != 0 and c.s.row(given).is.form == .reference {
+      given = c.s.row(given).is.of
+      t.given[k] = given else { return false }
+    }
     if given == 0 {
       no_place(&c, node, opens[k], f.gives, taken)
       return false
@@ -1009,6 +1015,8 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
     c.s.tell(.R015, node, "`{a}` cannot be {c}: its declaration allows {d}", name, "")
     return false
   }
+  // Which types are data is what writes their JSON says ([JsonCode.stand_in]).
+  if is.marks & .data != .none { return true }
   let traits = c.s.row(given).traits
   if traits & .stands == .none {
     c.s.tell(

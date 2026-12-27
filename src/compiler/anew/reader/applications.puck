@@ -19,6 +19,7 @@ import Opens
 import Operators
 import Shading
 import Stirring
+import Typing
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -147,7 +148,9 @@ export positional fn loads(c: &Writing.Writer, call: &Call, nth: u32, found: Wri
   let is = c.s.row(type).is
   if is.form == .behaviour { return false }
   let shows = is.form == .reference or (is.form == .view and c.s.row(found.type).is.form == .array)
-  return found.is == .place and not shows
+  // A struct that lies in memory is data where it lies.
+  let is_data = is.form == .open and is.marks & .data != .none and c.s.row(found.type).traits & .in_place != .none
+  return found.is == .place and not shows and not is_data
 }
 
 /// The type that the arguments of the versions give one that still waits for the parameter [nth], or 0.
@@ -213,7 +216,10 @@ export positional fn chooses(c: &Writing.Writer, call: &Call) -> Writing.Found? 
 export positional fn due(c: &Writing.Writer, call: &Call, nth: u32) -> u32 {
   let own = named(&c, &call)
   let one = call.taken[nth] else { return 0 }
-  let type = Opens.closed(&c.s.desk, c.s.param_of(own, nth).type, c.s.types_in(call.given), call.node)
+  let said = c.s.param_of(own, nth).type
+  var type = Opens.closed(&c.s.desk, said, c.s.types_in(call.given), call.node)
+  // What the compiler writes for a struct with an array takes its place, as a function that says it does.
+  if c.s.row(said).is.form == .open { type = Typing.in_place(&c.s, type) }
   return if one.value != nowhere or c.s.row(type).is.form == .behaviour then 0 else type
 }
 

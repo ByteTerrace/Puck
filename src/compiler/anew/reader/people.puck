@@ -83,6 +83,33 @@ export positional fn at_slot(c: &Writing.Writer, at: Writing.Found, slot: u32) -
   return Writing.Found(is = .place, type = of, value = element_of(&c, at, .members, slot), writes = at.writes)
 }
 
+/// `shown(flock[i])` in a shader, which names the slot [slot] and no member: it may hold none, so somebody has to say
+/// what happens then.
+export positional fn shown_slot(c: &Writing.Writer, at: Writing.Found, slot: u32, node: u32) -> Writing.Found {
+  let d = &c.draft
+  let of = c.s.row(at.type).is.of
+  if slot == nowhere { return Writing.Found(is = .broken, type = of) }
+  if c.moment == .none {
+    c.s.tell(
+      .E005,
+      node,
+      "A shader cannot read `{a}` directly\nhelp: Read a snapshot with `shown` or `latest`.\nsuggestion: shown({a})",
+      c.s.tree.text_of(node),
+      "",
+    )
+    return Writing.Found(is = .broken, type = of)
+  }
+  if c.fails == nowhere {
+    may_be_gone(&c, node)
+    return Writing.Found(is = .broken, type = of)
+  }
+  let count = max(c.s.row(at.type).is.count, 1)
+  let _ = d.check(.within, stack([slot, d.number(c.s.plain(.u64), count)]), at.type, node, c.fails)
+  let step = Core.Step(op = .sample, sort = u8(Modules.Reads.present), type = c.s.plain(.bool))
+  let _ = d.check(.given, stack([d.pure(step, stack([at.value, slot]))]), at.type, node, c.fails)
+  return at_slot(&c, at, slot)
+}
+
 /// The place of the word [nth] with a bit for each slot that is taken.
 export positional fn row_word(c: &Writing.Writer, at: Writing.Found, nth: u32) -> u32 {
   return element_of(&c, at, .rows, nth)

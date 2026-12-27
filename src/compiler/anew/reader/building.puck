@@ -194,8 +194,8 @@ export positional fn cut(
   return one
 }
 
-// `sat` answers for the one operation that it goes around, and `wrap` keeps the low bits alone. So what goes into a
-// sum that `sat` holds has to fit, and so does what loses its sign in either.
+// `sat` answers for the one operation that it goes around, and `wrap` keeps the low bits alone. So a product that
+// goes into what `sat` holds has to fit, and so does one that loses its sign in either.
 positional fn asks_inner(c: &Writing.Writer, at: u32, op: Core.Op, node: u32) {
   let d = &c.draft
   let own = d.maker(at)
@@ -207,14 +207,12 @@ positional fn asks_inner(c: &Writing.Writer, at: u32, op: Core.Op, node: u32) {
   for one in stack([first, second]) {
     if one == nowhere { continue }
     // A sum turns what is taken from it around, so what the source wrote stands behind that.
-    var at = one
-    if d.maker(one).op == .negate { at = d.reads(d.maker(one))[0] else nowhere }
-    if at == nowhere or d.constant(at) != none or not d.is_loose(at) { continue }
-    // Only an operation inside is asked about. A number that stands in a variable was asked about when it went there.
-    let inner = d.maker(at).op
-    if inner == .add or inner == .subtract or inner == .multiply or inner == .absolute {
-      Operators.fits(&c, at, Operators.bare(&c, d.type_of(at)), node)
-    }
+    var what = one
+    if d.maker(one).op == .negate { what = d.reads(d.maker(one))[0] else nowhere }
+    if what == nowhere or d.constant(what) != none or not d.is_loose(what) { continue }
+    // Only a product inside is asked about. A sum is exact as far as it goes, and is not held in the order of the
+    // source, which moves its numbers to the end.
+    if d.maker(what).op == .multiply { Operators.fits(&c, what, Operators.bare(&c, d.type_of(what)), node) }
   }
 }
 

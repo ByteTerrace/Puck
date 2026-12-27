@@ -511,20 +511,15 @@ export positional fn all(c: &Writing.Writer) {
   lay_out(&c, &read)
 }
 
-// The step that makes the place from which all members and elements on the way are taken, and the number of the
-// member nearest to it, or `nowhere`.
-struct Root { step: Core.Step member: u32 }
-
-positional fn root(b: &Core.Body, at: u32) -> Root {
+// The step that makes the place from which all members and elements on the way are taken, through a snapshot.
+positional fn root(b: &Core.Body, at: u32) -> Core.Step {
   var step = b.maker(at)
-  var member = nowhere
   while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole
       or step.op == .sample bound nowhere {
     if step.op == .sample and step.sort == u8(Modules.Reads.computed) { break }
-    if step.op == .member { member = step.number }
     step = b.maker(b.read(step, 0))
   }
-  return Root(step = step, member = member)
+  return step
 }
 
 // Whether the place [at] is one that a snapshot has.
@@ -545,11 +540,15 @@ positional fn walk(c: &Writing.Writer, at: u32, read: &Lists.List(Modules.Snappe
   var frame = false
   for step in body.steps {
     if step.op == .sample {
-      if step.sort == u8(Modules.Reads.screen) { frame = true }
-      if step.sort >= u8(Modules.Reads.between) and step.sort <= u8(Modules.Reads.before) {
-        frame = true
-        let from = root(&body, body.read(step, 0))
-        note(&c, from.step, from.member, step.node, &read)
+      // Any read of a snapshot needs the offsets that the frame pushes.
+      if step.sort != u8(Modules.Reads.computed) and step.sort != u8(Modules.Reads.corner) { frame = true }
+      continue
+    }
+    if step.op == .member {
+      // The members that are taken of a whole state are those that the layout has.
+      let base = body.maker(body.read(step, 0))
+      if base.op == .sample and base.sort >= u8(Modules.Reads.between) and base.sort <= u8(Modules.Reads.before) {
+        note(&c, body.maker(body.read(base, 0)), step.number, step.node, &read)
       }
       continue
     }
@@ -557,7 +556,7 @@ positional fn walk(c: &Writing.Writer, at: u32, read: &Lists.List(Modules.Snappe
     let writes = step.op == .store or step.op == .copy or step.op == .fill or step.op == .move_elements
         or step.op == .erase or step.op == .begin
     if not reads and not writes { continue }
-    let from = root(&body, body.read(step, 0)).step
+    let from = root(&body, body.read(step, 0))
     if from.op != .state and from.op != .input { continue }
     if reads and is_sampled(&body, body.read(step, 0)) { continue }
     c.s.tell(
@@ -584,7 +583,7 @@ positional fn note(
   if from.op == .input {
     input = from.number
     let own = c.s.m.inputs.get(input) else { return }
-    state = if own.is_owner then c.s.row(own.type).is.of else 0
+    state = if own.is_owner then own.type else 0
   }
   let part = c.s.parts(state)[member] else Types.Part()
   if state == 0 or member == nowhere {

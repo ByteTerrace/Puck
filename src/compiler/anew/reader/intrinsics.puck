@@ -208,6 +208,7 @@ export struct Invoked {
   is_wrong: bool = false    /// Whether a part was wrong.
   made: Writing.Found = Writing.Found()
   sense: Writing.Sense = Writing.Sense()  /// What stood around a part that has a sense of its own.
+  outer: Modules.Reads = .none  /// The snapshot that was read around a `shown(..)`.
   conversion: u32 = 0       /// Of a `wrap` or a `sat` around a conversion the type of that,
   converted: u32 = nowhere  /// and the node of what is converted.
   number: u32 = nowhere     /// A number that was made before the parts that follow: a source, or what `stack` makes.
@@ -253,7 +254,7 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
     address { begins_address(&c, &state) }
     load, store, share, swap_if, claim, keep { begins_addressed(&c, &state) }
     snapshot {
-      Shading.begins_shown(&c, c.s.word(node, 0))
+      state.outer = Shading.begins_shown(&c, c.s.word(node, 0))
       takes_parts(&c, &state, c.s.count(args))
     }
     shade, corner { takes_parts(&c, &state, c.s.count(args)) }
@@ -1122,7 +1123,9 @@ positional fn shaded(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     if came.is == .broken { is_right = false }
   }
   if not is_right { return c.broken() }
-  return Shading.made(&c, state.node, Builtins.row(state.at), state.found)
+  let made = Shading.made(&c, state.node, Builtins.row(state.at), state.found)
+  if Builtins.row(state.at).does == .snapshot { Shading.ends_shown(&c, state.outer) }
+  return made
 }
 
 // ---- Of all lanes

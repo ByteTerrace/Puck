@@ -89,7 +89,7 @@ export positional fn close(l: &Linker) {
 /// Has [link] make code on the cores of [crew].
 export positional fn lend(l: &Linker, crew: Crews.Crew) {
   l.crew = crew
-  l.hands = l.room.zeros(min(max(crew.cores, 1), most_hands))
+  l.hands = Waves.hands(&l.room, min(max(crew.cores, 1), most_hands))
 }
 
 // ---- One function
@@ -321,6 +321,13 @@ positional fn slot(l: &Linker, m: &Pir.Module, r: &Reached, name: u32) {
   l.want(&r, l.joined(&m, "out win64 ", rest))
 }
 
+// The code of the function [name] that an earlier link made, for the wide target or the other one.
+positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
+  let there = if wide then Linked.entry(&l.wide_at, name) else Linked.entry(&l.low_at, name)
+  if there == 0 { return none }
+  return if wide then l.wide.get(there - 1) else l.low.get(there - 1)
+}
+
 // Takes all that waits, wave by wave: what one wave calls is the next.
 positional fn gather(
   l: &Linker,
@@ -341,8 +348,9 @@ positional fn gather(
       var asked = Asked(name = name)
       let low = l.low_at.get(name) else 0
       // What the low program has serves the wide one too where the targets give the same code.
-      let is_wide = wide and l.goal.wide != l.goal.which and not (l.plain[name] else false)
-          and (low == 0 or (l.low.get(low - 1) else Linked.Piece()).differs)
+      var may_differ = low == 0
+      if low != 0 { if let earlier = l.low.get(low - 1) { may_differ = earlier.differs } }
+      let is_wide = wide and l.goal.wide != l.goal.which and not (l.plain[name] else false) and may_differ
       let there = if is_wide then Linked.entry(&l.wide_at, name) else low
       if there == 0 {
         asked = l.ask(&m, name, is_wide, &cache)
@@ -359,18 +367,13 @@ positional fn gather(
     var taken: u32 = 0
     for k in 0..length(wave) {
       var one = wave[k]
-      var made = Linked.Piece()
-      if one.row == nowhere {
-        let there = if one.wide then Linked.entry(&l.wide_at, one.name) else Linked.entry(&l.low_at, one.name)
-        if one.wide {
-          made = l.wide.get(there - 1) else { return false }
-        } else {
-          made = l.low.get(there - 1) else { return false }
-        }
-      } else {
+      let is_new = one.row != nowhere
+      if is_new {
         one = fresh.get(taken) else { return false }
-        taken += 1
-        made = l.piece(&m, one, &cache, &told) else { return false }
+        sat(taken += 1)
+      }
+      let made = (if is_new then l.piece(&m, one, &cache, &told) else l.had(one.name, one.wide)) else { return false }
+      if is_new {
         if one.wide {
           enter(&l.room, &l.wide_at, one.name, wrap(l.room.put(&l.wide, made) + 1))
         } else {
@@ -392,6 +395,16 @@ positional fn gather(
 
 // ---- Their order
 
+// Whether the piece [a] of [pieces] lies in front of [b].
+positional fn lies_before(pieces: [Linked.Piece], texts: [u8], spans: [Spans.Span], a: u32, b: u32) -> bool {
+  let x = pieces[a] else { return false }
+  let y = pieces[b] else { return false }
+  let xr: u32 = if x.row == 0 then nowhere else x.row
+  let yr: u32 = if y.row == 0 then nowhere else y.row
+  if xr != yr { return xr < yr }
+  return Views.is_less(a = name_in(texts, spans, x.name), b = name_in(texts, spans, y.name))
+}
+
 // The pieces of [r] in the order in which they lie: those of the module in its order, and behind them what the linker
 // wrote, by name.
 positional fn ordered(l: &Linker, m: &Pir.Module, r: &Reached) -> [Linked.Piece] {
@@ -401,16 +414,9 @@ positional fn ordered(l: &Linker, m: &Pir.Module, r: &Reached) -> [Linked.Piece]
   let pieces = r.pieces.used()
   let texts = m.text.used()
   let spans = m.symbols.used()
-  l.room.sort(items = order, less = (a, b) {
-    let x = pieces[a] else { return false }
-    let y = pieces[b] else { return false }
-    let xr: u32 = if x.row == 0 then nowhere else x.row
-    let yr: u32 = if y.row == 0 then nowhere else y.row
-    if xr != yr { return xr < yr }
-    return Views.is_less(a = name_in(texts, spans, x.name), b = name_in(texts, spans, y.name))
-  })
+  l.room.sort(items = order, less = (a, b) { lies_before(pieces, texts, spans, a, b) })
   let made = stack(Lists.List(Linked.Piece))
-  for k in order { l.room.push(&made, pieces[k] else Linked.Piece()) }
+  for k in order { if let one = pieces[k] { l.room.push(&made, one) } }
   return made.used()
 }
 
@@ -481,7 +487,7 @@ positional fn callees_first(l: &Linker, p: &Plan) -> [u32] {
       let at = way.get(way.count - 1) else { break }
       let was = state[at] else 0
       if was != 0 {
-        way.truncate(way.count - 1)
+        way.truncate(sat(way.count - 1))
         if was == 1 {
           state[at] = 2 else { break }
           l.room.push(&made, at)
@@ -617,7 +623,7 @@ positional fn lay_out(
     told.write("EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
     return false
   }
-  let reach = u64(Targets.reach(to.which))
+  let reach: u64 = clamp(Targets.reach(to.which))
   let stretch: u64 = if total <= reach then nowhere else max(reach / 4, 1 << 16)
   l.room.reserve(&to.text, total + total / 8)
   let inside = stack(Lists.List(Linked.Fixup))

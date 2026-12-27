@@ -178,6 +178,17 @@ positional fn reference(
     return view(&s, node, nested_said(&s, s.part(inner, 0), .element) else s.desk.unknown, true)
   }
   if s.kind(inner) == .ArrayType and not is_population(&s, inner) {
+    // Elements that lie in a place cannot lie elsewhere too.
+    if at == .member or at == .field or at == .element or at == .input or at == .constant {
+      s.tell(
+        .T026,
+        node,
+        "This place cannot keep a fixed-length view\nhelp: Store a view without a length.\nplaceholder: &[{a}]",
+        told(&s, nested_said(&s, s.part(inner, 0), .element) else s.desk.unknown),
+        "",
+      )
+      return s.desk.unknown
+    }
     return array(&s, inner, at, true) else s.desk.unknown
   }
   let of = nested_said(&s, inner, .said) else s.desk.unknown

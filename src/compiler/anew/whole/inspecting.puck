@@ -9,7 +9,6 @@ import ArmReading
 import Lastcheck
 import Linked
 import Lists
-import Modules
 import Pir
 import Promising
 import Sealing
@@ -29,11 +28,6 @@ positional fn origin(o: &Sealing.Origins, v: &Versions.Versions, symbol: u32) ->
   return Origin(home = one.home, function = one.function)
 }
 
-positional fn module_of(p: &Sourcing.Program, home: u32) -> &[Modules.Module] {
-  let one = p.shown.get(home) else { return [] }
-  return one.module
-}
-
 // Says to [maker] what a call to the symbol [symbol] takes and gives, behind which the code is at [next].
 positional fn call(
   p: &Sourcing.Program,
@@ -46,11 +40,7 @@ positional fn call(
 ) {
   // A routine of the compiler says itself what it takes ([Promising.routine]).
   if maker.routine(Pir.text(of = &m, symbol = symbol), next) { return }
-  // What nothing is declared of stays untold, and a call of it is refused.
-  let to = origin(&o, &v, symbol) else { return }
-  let types = &Sourcing.table(&p)[0] else { return }
-  let other = &module_of(&p, to.home)[0] else { return }
-  maker.calls(&types, &other, to.function, next)
+  Sealing.calls(&maker, &p, &o, &v, symbol, next)
 }
 
 positional fn refuse(p: &Sourcing.Program, name: [u8], what: [u8]) -> bool {
@@ -92,7 +82,6 @@ export positional fn linked(
   code: &Linked.Program,
   room: &Supplies.Supply,
 ) -> bool {
-  let types = &Sourcing.table(&p)[0] else { return false }
   let is_arm = Targets.row(code.which).chip == .arm64
   let text = code.text.used()
   for k in 0..code.functions.count {
@@ -111,10 +100,9 @@ export positional fn linked(
       if x.called and x.sort == .function and Sealing.is_secret(&p, &o, &v, x.symbol) { checked = true }
     }
     if not checked { continue }
-    let home = &module_of(&p, from.home)[0] else { return false }
     let maker = stack(Promising.Maker)
     Promising.begin(&maker, is_arm, &room)
-    Sealing.takes(&maker, &types, &home, from.function)
+    Sealing.takes(&maker, &p, &o, &v, piece.name)
     for x in piece.fixups {
       // A distance of ARM64 counts from its instruction, which has 4 bytes.
       let next = if is_arm then sat(x.at + 4) else x.next

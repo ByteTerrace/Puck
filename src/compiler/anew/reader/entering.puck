@@ -6,6 +6,7 @@ module Entering
 import Core
 import Drawing
 import Families
+import Filed
 import JsonCode
 import Modules
 import Naming
@@ -38,7 +39,10 @@ positional fn enter(c: &Writing.Writer, node: u32) {
       declared(&c, node, if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice)
     }
     State { state(&c, node) }
-    Constant { constant(&c, node) }
+    Constant {
+      // One whose value a file has is written again behind the module, and says nothing from then on.
+      if not Filed.is_written(&c, c.s.node, node) { constant(&c, node) }
+    }
     Function, InterfaceFunction { function(&c, node) }
     Foreign {
       if c.s.child(node, .ForeignFunction) == nowhere { Rooms.needs_raw(&c.s, node, "A `foreign` declaration") }

@@ -93,6 +93,13 @@ export positional fn add(h: &Making, path: [u8], text: [u8], is_asked: bool) {
   Sourcing.add(&h.program, path, text, is_asked, &system(&h)[0])
 }
 
+/// Takes a file that lies beside the source at [path], which a constant of that can name. Its [text] has to stay until
+/// [close].
+export positional fn add_beside(h: &Making, path: [u8], name: [u8], text: [u8], is_there: bool) {
+  h.room.push_all(&h.texts, text)
+  Sourcing.put_beside(&h.program, path, name, text, is_there)
+}
+
 // Reads the sources and makes the code of what [order] asks of them into the versions, which are found right.
 positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writer) -> bool {
   let by = &system(&h)[0]

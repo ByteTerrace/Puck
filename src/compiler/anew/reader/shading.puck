@@ -1,8 +1,9 @@
 /// What only shaders have: values as a snapshot shows them, arithmetic of floating-point numbers, and corners. A
 /// function that uses it is one of shaders alone, and so is each that calls such a one. Nobody has to say so.
 ///
-/// A read of a snapshot is a [Core.Op.sample] step on the place that a tick would read, so that members and elements
-/// are found behind it as anywhere. What is loaded there has the stored type, and becomes one that shaders have.
+/// Inside `shown(..)` and its like the state and each input are the places of a [Core.Op.sample] step, so that members,
+/// elements and scripts are found behind them as anywhere. What is loaded there has the stored type, and becomes one
+/// that shaders have.
 ///
 /// Each read costs a walk back over the members and elements of its place.
 module Shading
@@ -132,19 +133,35 @@ export positional fn results(c: &Writing.Writer, node: u32, at: u32) -> Writing.
 
 // ---- What a snapshot shows
 
-/// Begins `shown(..)` or one of its like, whose word is [word]: whatever is loaded before [shown] is read from a
-/// snapshot.
-export positional fn begins_shown(c: &Writing.Writer, word: [u8]) {
-  if not c.shades { return }
-  c.moment = if word == "latest" then .latest
+/// Begins `shown(..)` or one of its like, whose word is [word]: until [ends_shown] the state is that of a snapshot.
+/// Returns what stood around.
+export positional fn begins_shown(c: &Writing.Writer, word: [u8]) -> Modules.Reads {
+  let outer = c.moment
+  if not c.shades { return outer }
+  let moment: Modules.Reads = if word == "latest" then .latest
       else if word == "shown_now" then .now
       else if word == "shown_before" then .before
       else .between
+  turn_to(&c, moment)
+  return outer
+}
+
+/// Ends it, where [outer] is what [begins_shown] gave.
+export positional fn ends_shown(c: &Writing.Writer, outer: Modules.Reads) {
+  if c.shades { turn_to(&c, outer) }
+}
+
+// Has the state be that of the snapshot [moment], or the state itself for none.
+positional fn turn_to(c: &Writing.Writer, moment: Modules.Reads) {
+  c.moment = moment
+  if c.s.m.state == 0 { return }
+  let step = c.draft.maker(c.state)
+  let own = if step.op == .sample then (c.draft.reads(step)[0] else nowhere) else c.state
+  c.state = if moment == .none then own else sampled(&c, own, moment)
 }
 
 positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Writing.Found {
   let moment = c.moment
-  c.moment = .none
   let one = found[0] else { return c.broken() }
   if not c.shades {
     c.s.tell(
@@ -157,12 +174,27 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
     return c.broken()
   }
   if one.is == .broken { return one }
-  if one.is != .place { return converted(&c, one, moment, node) }
+  if one.is != .place {
+    // Only a difference is taken on the words that a snapshot has; all else would be worked out on what was converted.
+    if one.is == .value and Operators.kind_of(&c, one.type).is_fixed() {
+      let op = c.draft.maker(one.value).op
+      if op != .subtract and op != .load {
+        c.s.tell(
+          .E007,
+          node,
+          "Cannot interpolate the difference {a}\nhelp: Subtract two matching `fixed64` state fields inside `shown`.\nplaceholder: 0",
+          c.s.tree.text_of(node),
+          "",
+        )
+        return c.broken()
+      }
+    }
+    return converted(&c, one, moment, node)
+  }
   // What no tick changes is the same in every snapshot.
-  let from = root(&c, one.value).op
-  if from != .state and from != .input { return one }
+  if root(&c, one.value).op != .sample { return one }
   // The name of a `let` stands for the place, so that each member is read where it is used.
-  return Writing.Found(is = .place, type = one.type, value = sampled(&c, one.value, moment), is_made = true)
+  return Writing.Found(is = .place, type = one.type, value = one.value, is_made = true)
 }
 
 // The place [at] as the snapshot [moment] has it.
@@ -205,11 +237,6 @@ export positional fn read(c: &Writing.Writer, found: Writing.Found, node: u32) -
     return converted(&c, value, moment, node)
   }
   if from.op == .state or from.op == .input {
-    if c.moment != .none {
-      var own = found
-      own.value = sampled(&c, found.value, c.moment)
-      return Operators.loaded(&c, own)
-    }
     c.s.tell(
       .E005,
       node,
@@ -221,6 +248,15 @@ export positional fn read(c: &Writing.Writer, found: Writing.Found, node: u32) -
   }
   let value = Operators.loaded(&c, found)
   return if from.op == .table and c.moment == .none then converted(&c, value, .between, node) else value
+}
+
+/// What [value], which was taken out of [of], is in a shader: what `latest` read keeps its numbers of 64 bits.
+export positional fn payload(c: &Writing.Writer, of: u32, value: Writing.Found, node: u32) -> Writing.Found {
+  let load = c.draft.maker(of)
+  if c.moment != .none or load.op != .load { return value }
+  let from = root(&c, c.draft.reads(load)[0] else nowhere)
+  if from.op != .sample { return value }
+  return converted(&c, value, if from.sort == u8(Modules.Reads.latest) then .latest else .between, node)
 }
 
 /// The [value] in a type that shaders have: a fixed-point number becomes a `float32`, and a short whole number an `i32`

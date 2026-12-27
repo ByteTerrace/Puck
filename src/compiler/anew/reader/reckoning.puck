@@ -9,6 +9,7 @@ import Constants
 import Core
 import Desks
 import Dispatching
+import Filed
 import Draft
 import Edges
 import Lists
@@ -383,6 +384,12 @@ export positional fn constant(
   begin(&c)
   let row = stack(own)
   row.state = .broken
+  if Filed.is_one(&c, own.node) {
+    // The next reading has it as a constant like any other ([Filed]).
+    Filed.constant(&c, own.node)
+    let _ = c.s.m.constants.set(index = at, item = row)
+    return
+  }
   let type = if own.is_said then c.s.first(own.node) else nowhere
   let part = c.s.part(own.node, sat(c.s.count(own.node) - 1))
   let is_known = if part == nowhere or part == type then false

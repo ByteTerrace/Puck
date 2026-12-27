@@ -39,6 +39,14 @@ export struct Hand {
   is_open: bool
 }
 
+/// Room for what [count] cores work with, or none. An arena has no all-zero value by its type, though its bytes are.
+export positional fn hands(room: &Supplies.Supply, count: u32) -> &[Hand] {
+  let many = min(count, most_cores)
+  let words: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
+  let fits = u64(length(words)) * 8 >= u64(many) * size(Hand)
+  return view_from_pointer(&[Hand], address(words), if fits then many else 0)
+}
+
 // What the cores share and none of them writes, but for the jobs that each takes and the counter.
 struct Shared {
   m: ptr

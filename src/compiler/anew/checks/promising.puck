@@ -35,6 +35,7 @@ export struct Maker {
   stretches: Lists.List(Lastcheck.Stretch)
   shaped: Lists.List(u64)                /// By shape less 1 the type, and in the low bit whether it repeats.
   called: Lists.List(Lastcheck.Called)
+  flats: Lists.List(Lastcheck.Flat)
   buffered: &[u64] = []
   is_arm: bool = false
   promise: Lastcheck.Promise
@@ -46,10 +47,10 @@ export positional fn begin(p: &Maker, is_arm: bool, room: &Supplies.Supply) {
   p.stretches = Lists.List(memory = [])
   p.shaped = Lists.List(memory = [])
   p.called = Lists.List(memory = [])
+  p.flats = Lists.List(memory = [])
   p.is_arm = is_arm
   p.buffered = p.room.zeros(64)
-  let fresh = stack(Lastcheck.Promise)
-  p.promise = fresh
+  p.promise = Lastcheck.Promise()
   p.promise.stack_register = if is_arm then 31 else 4
   p.promise.slot_base = if is_arm then 0 else 1
 }
@@ -207,38 +208,53 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, to: &Laid) {
   }
 }
 
-// The words of all parameters and of the result of the function [f], as the convention of its module has them. Returns
-// whether the result goes to memory of whoever calls.
+// The words of all parameters and of a result, as the convention of a module has them: of parameters with the types
+// [params] in their order, and of a result of the type [result_type], or 0 for none.
 positional fn signature(
   p: &Maker,
   types: &Types.Table,
-  m: &Modules.Module,
-  f: Modules.Function,
+  params: [u32],
+  result_type: u32,
   takes: &Lists.List(Word),
   gives: &Lists.List(Word),
 ) {
   let result = stack(Lists.List(Word))
-  if f.gives != 0 { words(&p, &types, f.gives, &result) }
-  let is_maybe = f.gives != 0 and types.row(f.gives).is.form == .maybe
+  if result_type != 0 { words(&p, &types, result_type, &result) }
+  let is_maybe = result_type != 0 and types.row(result_type).is.form == .maybe
   // Whether it is there stands behind all else.
   let skip: u32 = if is_maybe and result.count > 1 then 1 else 0
   for k in skip..result.count { if let one = result.get(k) { p.room.push(&gives, one) } }
   if skip == 1 { if let one = result.get(0) { p.room.push(&gives, one) } }
-  for k in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + k)) else { continue }
-    if types.row(param.type).is.form == .behaviour { continue }
+  for type in params {
+    if types.row(type).is.form == .behaviour { continue }
     let own = stack(Lists.List(Word))
-    words(&p, &types, param.type, &own)
+    words(&p, &types, type, &own)
     p.room.push_all(&takes, own.used())
   }
 }
 
-/// Says what the function [of] of [m] takes and gives.
+// Puts the declared types of the parameters of [f] behind [to].
+positional fn declared_types(p: &Maker, m: &Modules.Module, f: Modules.Function, to: &Lists.List(u32)) {
+  for k in 0..f.params.count {
+    let param = m.params.get(sat(i64(f.params.at) + k)) else { continue }
+    p.room.push(&to, param.type)
+  }
+}
+
+/// Says what the function [of] of [m] takes and gives, as declared.
 export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {
   let f = m.functions.get(of) else { return }
+  let params = stack(Lists.List(u32))
+  declared_types(&p, &m, f, &params)
+  takes_types(&p, &types, params.used(), f.gives)
+}
+
+/// The same by the types themselves: of each parameter in order, and of the result or 0. A version of an open function
+/// has its closed types here.
+export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], gives: u32) {
   let taken = stack(Lists.List(Word))
   let given = stack(Lists.List(Word))
-  signature(&p, &types, &m, f, &taken, &given)
+  signature(&p, &types, params, gives, &taken, &given)
   let into = stack(Laid)
   lies(&p, taken.used(), false, &into)
   p.promise.secret = into.secret
@@ -268,15 +284,28 @@ positional fn preserved(is_arm: bool) -> u128 {
 /// Says that the instruction behind which the code is at [next] calls the function [callee] of [m].
 export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, callee: u32, next: u32) {
   let f = m.functions.get(callee) else { return }
+  let params = stack(Lists.List(u32))
+  declared_types(&p, &m, f, &params)
+  calls_types(&p, &types, params.used(), f.gives, f.role == .foreign, next)
+}
+
+/// The same by the types themselves ([takes_types]). Code outside takes no secret and gives none, whatever a
+/// declaration says of it: [is_outside] says that the callee is such code.
+export positional fn calls_types(
+  p: &Maker,
+  types: &Types.Table,
+  params: [u32],
+  gives: u32,
+  is_outside: bool,
+  next: u32,
+) {
   let taken = stack(Lists.List(Word))
   let given = stack(Lists.List(Word))
-  signature(&p, &types, &m, f, &taken, &given)
+  signature(&p, &types, params, gives, &taken, &given)
   let into = stack(Laid)
   lies(&p, taken.used(), false, &into)
   let out = stack(Laid)
   lies(&p, given.used(), true, &out)
-  // Code outside takes no secret and gives none, whatever a declaration says of it.
-  let is_outside = f.role == .foreign
   let one = stack(Lastcheck.Called)
   one.next = next
   one.hands = into.hands
@@ -288,7 +317,10 @@ export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, c
   one.kills = ~preserved(p.is_arm)
   one.slot_leads = if is_outside then 0 else into.slot_leads
   one.spoils = into.spoils
-  one.flat = into.flat
+  for k in 0..128 {
+    if into.flat[k] == 0 { continue }
+    p.room.push(&p.flats, Lastcheck.Flat(next = next, hand = wrap(u8(k)), shape = into.flat[k]))
+  }
   for k in 0..128 {
     if out.shapes[k] == 0 { continue }
     one.has_result = true
@@ -381,5 +413,6 @@ export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
 export positional fn ends(p: &Maker) {
   p.promise.stretches = p.stretches.used()
   p.promise.calls = p.called.used()
+  p.promise.flats = p.flats.used()
   p.promise.buffers = p.buffered
 }

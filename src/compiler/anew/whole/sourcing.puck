@@ -72,11 +72,22 @@ export struct Program {
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   lies: Lists.List(Summaries.Lies)
   befores: Lists.List(Before)
+  beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
   /// What is wrong, a line for each: `file:line:column: CODE: message`.
   messages: Lists.List(u8)
   wrong: u32               /// How many of them are more than remarks.
+}
+
+/// A file beside the source at [path].
+export struct Neighbour { path: [u8] = "" file: Subjects.Beside = Subjects.Beside() }
+
+/// Takes a file that lies beside the source at [path], or that such a source names and is not there. Its [text] has to
+/// stay as long as the program.
+export positional fn put_beside(p: &Program, path: [u8], name: [u8], text: [u8], is_there: bool) {
+  let file = Subjects.Beside(name = p.room.copy(name), text = text, is_there = is_there)
+  p.room.push(&p.beside, Neighbour(path = p.room.copy(path), file = file))
 }
 
 /// Returns `false` if the system gives no memory.
@@ -290,6 +301,10 @@ positional fn read_unit(
   // the reading before told goes with it.
   var derived: [Subjects.Derived] = []
   var types: [u32] = []
+  // The constants that readings wrote for those that name files, which stay behind the module.
+  let filed = stack(Lists.List(u8))
+  let beside = stack(Lists.List(Subjects.Beside))
+  for one in p.beside.used() { if one.path == unit.path { p.room.push(&beside, one.file) } }
   while true bound most_readings {
     let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
     if u64(place) == 0 {
@@ -314,6 +329,7 @@ positional fn read_unit(
       crew = crew,
       derived = derived,
       derived_types = types,
+      beside = beside.used(),
       lies = view_from_pointer(&[Lists.List(Summaries.Lies)], address(p.lies), 1),
       cache = p.cache,
       imported = imported.used(),
@@ -322,6 +338,10 @@ positional fn read_unit(
     let c = &to.writer
     if is_whole and JsonCode.is_wanted(&c) {
       let w = stack(JsonCode.Work)
+      // The constants that name files gave their types names first.
+      if c.s.named.count == 0 { c.s.kept.push_all(&w.types, types) }
+      c.s.kept.push_all(&w.types, c.s.named.used())
+      for one in c.s.filed.used() { p.room.push_all(&filed, one) }
       let functions = JsonCode.write(&w, &c)
       let kept: &[Subjects.Derived] = p.room.zeros(length(functions))
       for n in 0..length(kept) {
@@ -336,7 +356,7 @@ positional fn read_unit(
       let last = file_tree.tokens.token(sat(file_tree.node(unit.node).end - 1)).end
       let front = source[0..last] else source
       let rest = source[last..] else ""
-      let joined = p.room.joined([front, "\n", w.text.used(), "\n", rest])
+      let joined = p.room.joined([front, "\n", filed.used(), w.text.used(), "\n", rest])
       Reading.close(&to)
       let made = p.kept.take(size(Grammar.Parsed))
       if made == null { return false }

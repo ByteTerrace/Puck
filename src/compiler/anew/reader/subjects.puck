@@ -69,7 +69,14 @@ export struct Subject {
   derived: [Derived]             /// The functions for types that the reading before this one asked for, and that stand
   wants: Lists.List(Derived)     /// behind the module now, and those that this one still asks for.
   derived_types: [u32]           /// The types that have a name in what was written.
+  beside: [Beside]               /// The files beside the source, which its constants can name,
+  filed: Lists.List([u8])        /// the constants that were written for those of this reading ([Filed]),
+  named: Lists.List(u32)         /// and the types that have a name then, those of [derived_types] first.
 }
+
+/// A file that lies beside a source, by the name that a `file(..)` in that gives. One that is named and not there has
+/// no [text] and is not [is_there].
+export struct Beside { name: [u8] = "" text: [u8] = "" is_there: bool = false }
 
 // ---- The tree
 

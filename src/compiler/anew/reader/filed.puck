@@ -20,6 +20,7 @@ import Json
 import JsonCode
 import JsonRooms
 import Modules
+import Subjects
 import Texts
 import Types
 import Typing
@@ -28,9 +29,18 @@ import Writing
 
 const nowhere: u32 = Writing.nowhere
 
-/// A file that lies beside a source, by the name that a `file(..)` in that gives. One that is named and not there has
-/// no [text] and is not [is_there].
-export struct Beside { name: [u8] = "" text: [u8] = "" is_there: bool = false }
+/// Writes the constant [node] behind the module, and notes it, or tells why that cannot be. The reading after this
+/// one finds it there.
+export positional fn constant(c: &Writing.Writer, node: u32) {
+  let w = stack(JsonCode.Work)
+  // The types that have a name keep their numbers, over all that is written and all readings.
+  if c.s.named.count == 0 { c.s.kept.push_all(&c.s.named, c.s.derived_types) }
+  c.s.kept.push_all(&w.types, c.s.named.used())
+  if not write(&w, &c, node) { return }
+  c.s.named.clear()
+  c.s.kept.push_all(&c.s.named, w.types.used())
+  c.s.kept.push(&c.s.filed, w.text.used())
+}
 
 /// Whether the item [node] is a constant whose value comes from such a text.
 export positional fn is_one(c: &Writing.Writer, node: u32) -> bool {
@@ -70,7 +80,7 @@ struct Named { text: [u8] = "" }
 
 // The text that the call [node] of `file` or the text [node] is, or `none` once it is told why there is none. [name]
 // gets the name of the file.
-positional fn text_of(c: &Writing.Writer, node: u32, files: [Beside], name: &Named) -> [u8]? {
+positional fn text_of(c: &Writing.Writer, node: u32, files: [Subjects.Beside], name: &Named) -> [u8]? {
   if c.s.kind(node) == .Text { return c.s.tree.tokens.value(c.s.tree.node(node).first) }
   let first = c.s.first(c.s.first(c.s.part(node, 1)))
   if not is_file(&c, node) or c.s.count(c.s.part(node, 1)) != 1 or c.s.kind(first) != .Text {
@@ -94,15 +104,16 @@ positional fn text_of(c: &Writing.Writer, node: u32, files: [Beside], name: &Nam
   return none
 }
 
-/// Writes the declaration [node] again behind what [w] has, with its value in Puck. Returns `false` once it is told why
-/// that cannot be.
-export positional fn write(w: &JsonCode.Work, c: &Writing.Writer, node: u32, files: [Beside]) -> bool {
+// Writes the declaration [node] again behind what [w] has, with its value in Puck. Returns `false` once it is told why
+// that cannot be.
+positional fn write(w: &JsonCode.Work, c: &Writing.Writer, node: u32) -> bool {
+  let files = c.s.beside
   let value = c.s.part(node, 1)
   let head = c.s.tree.tokens.source[c.s.tree.span(node).start..c.s.tree.span(value).start] else ""
   let name = stack(Named)
   if is_file(&c, value) {
     let found = text_of(&c, value, files, &name) else { return false }
-    w.put(&c, [head, c.quoted(found), "\n"])
+    w.put(&c, [head, JsonCode.quoted(&c, found), "\n"])
     return true
   }
   let inner = c.s.first(c.s.first(c.s.part(value, 1)))
@@ -224,8 +235,8 @@ positional fn by_names(
   while not r.is_end(here) bound greatest(u32) {
     let own = read_name(&c, &r, here)
     if own.end == 0 { return 0 }
-    let nth = first_position(for one in all where c.called(one) == own.text) else {
-      return r.unknown(own.text, here, own.end, c.names_of(by))
+    let nth = first_position(for one in all where JsonCode.called(&c, one) == own.text) else {
+      return r.unknown(own.text, here, own.end, JsonCode.names_of(&c, by))
     }
     let is_seen = seen[nth] else true
     if is_seen { return r.again(own.text, here) }
@@ -239,7 +250,7 @@ positional fn by_names(
   }
   if let nth = first_position(for one in seen where not one) {
     let _ = r.stop(.missing, here)
-    return r.stop_in(c.called(all[nth] else Types.Part()), "")
+    return r.stop_in(JsonCode.called(&c, all[nth] else Types.Part()), "")
   }
   w.put(&c, ["]"])
   return r.out_of(here)
@@ -256,7 +267,7 @@ positional fn a_text(w: &JsonCode.Work, c: &Writing.Writer, r: &Json.Reader, at:
   r.used = 0
   let own = r.read_text(at)
   if own.end == 0 { return r.stop_in(name, "a text") }
-  w.put(&c, [c.quoted(own.text)])
+  w.put(&c, [JsonCode.quoted(&c, own.text)])
   return own.end
 }
 
@@ -287,7 +298,7 @@ positional fn a_value(
     word {
       let own = r.read_text(at)
       if own.end == 0 { return r.stop_in(name, wants) }
-      let one = first(for one in c.s.parts(type) where c.called(one) == own.text) else {
+      let one = first(for one in c.s.parts(type) where JsonCode.called(&c, one) == own.text) else {
         return r.outside(at, name, wants)
       }
       w.put(&c, [".", c.s.text(one.name)])
@@ -301,7 +312,7 @@ positional fn a_value(
       while not r.is_end(here) bound greatest(u32) {
         let own = r.read_text(here)
         if own.end == 0 { return r.stop_in(name, wants) }
-        let one = first(for one in c.s.parts(type) where c.called(one) == own.text) else {
+        let one = first(for one in c.s.parts(type) where JsonCode.called(&c, one) == own.text) else {
           return r.outside(here, name, wants)
         }
         bits = bits | wrap(u64(Types.number_of(.i256, c.s.text(one.number)).near()))
@@ -316,7 +327,7 @@ positional fn a_value(
         w.put(&c, ["none"])
         return at + 4 else 0
       }
-      return a_value(&w, &c, &r, at, c.inner(type), name)
+      return a_value(&w, &c, &r, at, JsonCode.inner(&c, type), name)
     }
     perhaps {
       if r.is_null(at) {
@@ -324,7 +335,7 @@ positional fn a_value(
         return at + 4 else 0
       }
       w.put(&c, [w.type_name(&c, type), "(of = ["])
-      let end = a_value(&w, &c, &r, at, c.given(type, 0), name)
+      let end = a_value(&w, &c, &r, at, JsonCode.given(&c, type, 0), name)
       w.put(&c, ["])"])
       return end
     }
@@ -399,7 +410,7 @@ positional fn a_number(
   let to = stack([u8; Texts.longest_number])
   if is.kind == .float32 {
     let bits = Decimals.bits_of(r.text, own, Decimals.single) else { return r.outside(at, name, wants) }
-    w.put(&c, [c.plain_decimal(Decimals.shortest_of(bits, Decimals.single), own.is_negative)])
+    w.put(&c, [JsonCode.plain_decimal(&c, Decimals.shortest_of(bits, Decimals.single), own.is_negative)])
     return own.end
   }
   if is.kind == .fixed64 {
@@ -434,7 +445,7 @@ positional fn a_struct(
     w.put(&c, [w.type_name(&c, type), "("])
     for k in 0..length(all) {
       if r.is_end(here) {
-        if any(for i in k..length(all) { not c.may_lack(all[i]) }) {
+        if any(for i in k..length(all) { not JsonCode.may_lack(&c, all[i]) }) {
           return r.outside(at, name, "more elements")
         }
         break
@@ -458,8 +469,8 @@ positional fn a_struct(
     let own = read_name(&c, &r, here)
     if own.end == 0 { return 0 }
     if tag == 0 or own.text != c.s.text(tag) {
-      let nth = first_position(for one in all where c.called(one) == own.text) else {
-        return r.unknown(own.text, here, own.end, c.names_of(type))
+      let nth = first_position(for one in all where JsonCode.called(&c, one) == own.text) else {
+        return r.unknown(own.text, here, own.end, JsonCode.names_of(&c, type))
       }
       let is_seen = has[nth] else true
       if is_seen { return r.again(own.text, here) }
@@ -475,10 +486,10 @@ positional fn a_struct(
   w.put(&c, [w.type_name(&c, type), "("])
   var is_first = true
   for k in 0..length(all) {
-    let own = c.called(all[k])
+    let own = JsonCode.called(&c, all[k])
     let is_there = has[k] else false
     if not is_there {
-      if c.may_lack(all[k]) { continue }
+      if JsonCode.may_lack(&c, all[k]) { continue }
       let _ = r.stop(.missing, here)
       return r.stop_in(own, "a value")
     }
@@ -505,7 +516,9 @@ positional fn a_variant(
   if tag != 0 {
     let own = r.tag_of(at, c.s.text(tag))
     if own.end == 0 { return r.stop_in(name, wants) }
-    let one = first(for one in all where c.called(one) == own.text) else { return r.outside(at, name, wants) }
+    let one = first(for one in all where JsonCode.called(&c, one) == own.text) else {
+      return r.outside(at, name, wants)
+    }
     w.put(&c, [".", c.s.text(one.name)])
     if one.type == 0 { return r.only_tag(at, c.s.text(tag)) }
     w.put(&c, ["("])
@@ -516,7 +529,7 @@ positional fn a_variant(
   if (r.text[at] else 0) == '"' {
     let own = r.read_text(at)
     if own.end == 0 { return r.stop_in(name, wants) }
-    let one = first(for one in all where one.type == 0 and c.called(one) == own.text) else {
+    let one = first(for one in all where one.type == 0 and JsonCode.called(&c, one) == own.text) else {
       return r.outside(at, name, wants)
     }
     w.put(&c, [".", c.s.text(one.name)])
@@ -527,7 +540,7 @@ positional fn a_variant(
   if r.is_end(here) { return r.outside(at, name, wants) }
   let own = read_name(&c, &r, here)
   if own.end == 0 { return 0 }
-  let one = first(for one in all where one.type != 0 and c.called(one) == own.text) else {
+  let one = first(for one in all where one.type != 0 and JsonCode.called(&c, one) == own.text) else {
     return r.outside(at, name, wants)
   }
   w.put(&c, [".", c.s.text(one.name), "("])

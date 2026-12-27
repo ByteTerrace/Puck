@@ -133,7 +133,12 @@ export positional fn input(c: &Writing.Writer, at: u32) -> Writing.Found {
   if own.is_number {
     return Operators.value(&c, d.pure(Core.Step(op = .input, type = own.type, number = at), []), own.type)
   }
-  let there = d.pure(Core.Step(op = .input, type = d.place_type(own.type, false), number = at), [])
+  var there = d.pure(Core.Step(op = .input, type = d.place_type(own.type, false), number = at), [])
+  // Inside `shown(..)` it is that of a snapshot.
+  if c.moment != .none {
+    let step = Core.Step(op = .sample, sort = u8(c.moment), type = d.type_of(there))
+    there = d.pure(step, stack([there]))
+  }
   var found = Settling.place(&c, there, own.type, false)
   found.is_owned = own.is_owner
   if own.shows == 0 { return found }

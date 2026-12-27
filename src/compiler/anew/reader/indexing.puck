@@ -4,6 +4,7 @@ import Constants
 import Core
 import Dotting
 import Operators
+import People
 import Settling
 import Types
 import Typing
@@ -88,7 +89,8 @@ export positional fn counted_by(c: &Writing.Writer, found: Writing.Found) -> u32
   if found.is == .broken { return 0 }
   if found.is == .constant { return Constants.by_of(&c, found) }
   let is = c.s.row(found.type).is
-  if is.form == .population { return Typing.names_of(&c.s, found.type) }
+  // A shader names a member by its slot, a number.
+  if is.form == .population { return if c.shades then 0 else Typing.names_of(&c.s, found.type) }
   return (if is.form == .array then c.s.types_in(is.given)[0] else 0) else 0
 }
 
@@ -101,7 +103,9 @@ export positional fn element(c: &Writing.Writer, node: u32, given: Writing.Found
   if found.is == .broken { return found }
   if found.is == .constant { return Constants.element(&c, found, node, which) }
   let is = c.s.row(found.type).is
-  if is.form == .population { return Dotting.member_named(&c, found, node, which) }
+  if is.form == .population {
+    return if c.shades then People.shown_slot(&c, found, which, node) else Dotting.member_named(&c, found, node, which)
+  }
   if is.form == .plain and is.lanes > 1 { return lane_named(&c, Settling.load(&c, found, base), node, which) }
   let all = shown(&c, found, base)
   if not all.is_there {

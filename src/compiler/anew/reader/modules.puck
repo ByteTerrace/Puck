@@ -274,6 +274,9 @@ export enum Reads: u8 {
   computed = 5         /// The place of the whole array of what the kernel of the pass [Core.Step.number] wrote.
   screen = 6           /// The width and height of the screen in pixels, a value without operand.
   corner = 7           /// The corner of a triangle that the operand numbers, a value.
+  /// Whether a member lives in the slot that the second operand numbers of the population at the first one, which is a
+  /// place of a snapshot. For `between` the same one lives there in both ticks, or it is shown as the later one has it.
+  present = 8
 }
 
 /// A pass over the pixels of a screen or the elements of a buffer.

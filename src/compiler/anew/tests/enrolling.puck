@@ -1,0 +1,515 @@
+/// Lists what a test takes ([Domains.Inputs]): for each parameter the numbers that are drawn for it, where each lies in
+/// the frame, the registers that carry it to the function, and what the facts say of the numbers. It also gives each
+/// number those that are tried more often than others: the ends, and what the code names.
+///
+/// The registers of a value are its pieces, in the order in which `spec/abi.md` §1 hands them over, as the steps do.
+/// Each parameter is walked once, so the cost goes with the numbers that it has.
+module Enrolling
+import Domains
+import Kinds
+import Emptied
+import Lists
+import Modules
+import Pir
+import Satisfying
+import Spans
+import Supplies
+import Types
+import Views
+
+// Each parameter begins so many bytes apart, and nothing lies right beside another thing, so that an access that leaves
+// one is seen.
+const slot: u32 = 64
+
+/// Lists what the test [f] of the module [m] takes, which is all of its parameters but the last, its report.
+/// The numbers in [named] are those of its code. Returns why one cannot be drawn, or nothing.
+export positional fn list(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  t: &Types.Table,
+  m: &Modules.Module,
+  f: u32,
+  named: [u256],
+) -> [u8] {
+  i.bytes = aligned(Domains.report_bytes + slot, slot)
+  let own = m.functions.get(f) else { return "there is no such test" }
+  let count: u32 = max(own.params.count, 1) - 1
+  let firsts: &[u32] = if own.claims.count == 0 then [] else r.zeros(u64(count))
+  Emptied.empty(&i.atoms, true)
+  for k in 0..count {
+    let param = m.params.get(wrap(own.params.at + k)) else { break }
+    if k < length(firsts) { firsts[k] = i.atoms.count }
+    let is = t.row(param.type).is
+    let of = t.row(is.of).is
+    if is.form == .behaviour { return "a function cannot be drawn" }
+    if is.form == .reference and of.form == .population { return "a population cannot be drawn yet" }
+    let before = i.items.count
+    take(&i, &r, &t, param.type, Domains.nowhere, true)
+    for nth in before..i.items.count { if let one = &i.items.used()[nth] { one.owner = k } }
+  }
+  // What the test itself asks of them.
+  for k in 0..own.claims.count {
+    let one = m.claims.get(wrap(own.claims.at + k)) else { break }
+    if one.of_result { continue }
+    let from = i.names.count
+    var plus = one.plus
+    for term in one.terms.each(m.terms.used()) {
+      if term.of == Modules.amount {
+        plus = sat(plus + amount(&t, term.atom, term.times))
+        continue
+      }
+      let first = firsts[term.of] else { continue }
+      name(&i, &r, &i.items, first, term.atom, term.lane, term.times)
+    }
+    fact(&i, &r, from, plus)
+  }
+  if i.facts.count > 0 {
+    Satisfying.tighten(&i, &i.items.used())
+    Satisfying.tighten(&i, &i.inner.used())
+    for k in 0..i.items.count { if (i.items.get(k) else Domains.Item()).facts != 0 { r.push(&i.tied, k) } }
+    i.walk = r.zeros(i.items.count)
+    i.values = r.zeros(i.items.count)
+  }
+  know_all(&i, &r, &i.items.used(), named, false)
+  know_all(&i, &r, &i.inner.used(), named, true)
+  i.own = r.zeros(i.items.count)
+  i.filters = any(for at in i.tied.used() { Domains.is_loose(i.items.get(at) else Domains.Item()) })
+  i.turns = not i.filters and not any(for one in i.items.used() { one.chooses })
+  return ""
+}
+
+// ---- Where things lie
+
+positional fn aligned(at: u32, to: u32) -> u32 {
+  let step = max(to, 1)
+  return sat(sat(at + (step - 1)) / step * step)
+}
+
+positional fn take_room(i: &Domains.Inputs, bytes: u32) -> u32 {
+  let at = i.bytes
+  i.bytes = aligned(sat(sat(at + max(bytes, 1)) + slot), slot)
+  return at
+}
+
+positional fn stride(t: &Types.Table, type: u32) -> u32 {
+  let one = Types.extent(t.row(type)) else { return 0 }
+  return one.stride()
+}
+
+// Which number the variant [nth], which is [part], has.
+positional fn number_of_variant(t: &Types.Table, is: Types.Type, part: Types.Part, nth: u64) -> u256 {
+  if is.marks & .numbered == .none { return nth }
+  return Types.number_of(.i256, t.run(part.number)).bits()
+}
+
+// A number of [kind] that can be any that the type [type] allows.
+positional fn spot(t: &Types.Table, type: u32, kind: Kinds.Kind, at: u32, tag: u32, named: u256) -> Domains.Item {
+  let limits = t.limits(type)
+  return Domains.Item(
+    type = type,
+    kind = kind,
+    at = at,
+    tag = tag,
+    named = named,
+    low = limits.low.bits(),
+    span = limits.high.minus(limits.low).bits(),
+  )
+}
+
+// Notes in [Inputs.atoms] that the next number that a value is made of is the item [item].
+positional fn atom(i: &Domains.Inputs, r: &Supplies.Supply, item: u32) { r.push(&i.atoms, item) }
+
+// Whether something is there, which [own] says of what lies behind it.
+positional fn flag(type: u32, at: u32, tag: u32, named: u256) -> Domains.Item {
+  return Domains.Item(type = type, kind = .bool, at = at, tag = tag, named = named, span = 1, chooses = true)
+}
+
+// Lists the numbers of a value of [type] that lies at [at] as it does in memory, as items of [to].
+positional fn spots(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  t: &Types.Table,
+  to: &Lists.List(Domains.Item),
+  type: u32,
+  at: u32,
+  tag: u32,
+  named: u256,
+) depth Domains.deepest bound Domains.nowhere {
+  let row = t.row(type)
+  let is = row.is
+  if is.form == .record {
+    if is.marks & .names != .none {
+      // The name of nobody, or of the first who had a place in a population that a block fills: the slot, the
+      // generation and the number of the population.
+      for k: u32 in 0..3 {
+        atom(&i, &r, to.count)
+        let kind: Kinds.Kind = if k == 2 then .u64 else .u32
+        var one = spot(&t, type, kind, sat(at + 4 * k), tag, named)
+        one.low = 0
+        one.span = if k == 0 then sat(is.count - 1) else if k == 1 then 1 else 0
+        one.partial = true
+        r.push(&to, one)
+      }
+      return
+    }
+    let parts = t.parts(is.parts)
+    let offsets = t.types(row.offsets)
+    let firsts: &[u32] = if is.facts == 0 then [] else r.zeros(length(parts))
+    for k in 0..length(parts) {
+      if k < length(firsts) { firsts[k] = i.atoms.count }
+      spots(&i, &r, &t, &to, parts[k].type, sat(at + (offsets[k] else 0)), tag, named)
+    }
+    if is.facts != 0 { note(&i, &r, &t, &to, is.facts, firsts) }
+    return
+  }
+  if is.form == .array or (is.form == .view and is.marks & .sized != .none) {
+    let each = stride(&t, is.of)
+    let before = i.atoms.count
+    for k in 0..is.count { spots(&i, &r, &t, &to, is.of, sat(at + sat(k * each)), tag, named) }
+    // What lies in memory alone is one, and no fact names into it.
+    i.atoms.truncate(before)
+    atom(&i, &r, Domains.nowhere)
+    return
+  }
+  if is.form == .view {
+    // A view in memory is empty, so its address and its length count nothing.
+    atom(&i, &r, Domains.nowhere)
+    atom(&i, &r, Domains.nowhere)
+    return
+  }
+  if is.form == .choice {
+    let own = to.count
+    atom(&i, &r, own)
+    let holds = row.traits & .holds != .none
+    var one = spot(&t, type, if is.kind == .none then .u8 else is.kind, at, tag, named)
+    let parts = t.parts(is.parts)
+    if is.marks & .set == .none {
+      one.closed = true
+      one.chooses = holds
+      one.known.at = i.known.count
+      for k in 0..length(parts) { r.push(&i.known, number_of_variant(&t, is, parts[k], k)) }
+      one.known.count = wrap(i.known.count - one.known.at)
+      one.span = sat(one.known.count - 1)
+      one.low = 0
+    }
+    r.push(&to, one)
+    if holds {
+      for k in 0..length(parts) {
+        let part = parts[k]
+        if part.type == 0 { continue }
+        spots(&i, &r, &t, &to, part.type, sat(at + row.room), own, number_of_variant(&t, is, part, k))
+      }
+    }
+    return
+  }
+  if is.form == .maybe {
+    let own = to.count
+    atom(&i, &r, own)
+    r.push(&to, flag(type, at, tag, named))
+    spots(&i, &r, &t, &to, is.of, sat(at + row.room), own, 1)
+    return
+  }
+  atom(&i, &r, to.count)
+  let bytes = is.kind.bytes()
+  for k in 0..u32(max(is.lanes, 1)) { r.push(&to, spot(&t, type, is.kind, sat(at + k * bytes), tag, named)) }
+}
+
+// Puts behind the leaves what a value of [type] that lies at [at] is where it is handed over, whose first number is the
+// item [item].
+positional fn pieces(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  t: &Types.Table,
+  type: u32,
+  at: u32,
+  item: u32,
+) depth Domains.deepest bound Domains.nowhere {
+  let row = t.row(type)
+  let is = row.is
+  if is.form == .record {
+    let parts = t.parts(is.parts)
+    let offsets = t.types(row.offsets)
+    for k in 0..length(parts) { pieces(&i, &r, &t, parts[k].type, sat(at + (offsets[k] else 0)), item) }
+    return
+  }
+  if is.form == .view {
+    leaf(&i, &r, Pir.single(kind = .ptr), at, item)
+    if is.marks & .sized == .none { leaf(&i, &r, Pir.single(kind = .u64), sat(at + 8), item) }
+    return
+  }
+  if is.form == .maybe {
+    leaf(&i, &r, Pir.single(kind = .bool), at, item)
+    pieces(&i, &r, &t, is.of, sat(at + row.room), item)
+    return
+  }
+  if is.form == .choice and row.traits & .holds != .none {
+    if row.bytes <= 8 {
+      let kind: Kinds.Kind = if row.bytes == 1 then .u8
+          else if row.bytes == 2 then .u16
+          else if row.bytes == 4 then .u32
+          else .u64
+      leaf(&i, &r, Pir.single(kind = kind), at, item)
+    } else {
+      for k in 0..row.bytes / 8 { leaf(&i, &r, Pir.single(kind = .u64), sat(at + 8 * k), item) }
+    }
+    return
+  }
+  if is.form == .reference {
+    leaf(&i, &r, Pir.single(kind = .ptr), at, item)
+    return
+  }
+  if is.kind.bytes() == 32 {
+    for k in 0..4u32 { leaf(&i, &r, Pir.single(kind = .u64), sat(at + 8 * k), item) }
+    return
+  }
+  leaf(&i, &r, Pir.vector(kind = is.kind, lanes = wrap(u8(max(is.lanes, 1)))), at, item)
+}
+
+positional fn leaf(i: &Domains.Inputs, r: &Supplies.Supply, type: Pir.Type, at: u32, item: u32) {
+  r.push(&i.leaves, Domains.Leaf(type = type, at = at, item = item))
+}
+
+// Takes a parameter or a member of one of [type] apart. One that [is_top] is a whole parameter. It is there only where
+// the item [tag] says so, if that is one.
+positional fn take(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  t: &Types.Table,
+  type: u32,
+  tag: u32,
+  is_top: bool,
+) depth Domains.deepest bound Domains.nowhere {
+  let row = t.row(type)
+  let is = row.is
+  let named: u256 = if tag == Domains.nowhere then 0 else 1
+  if is.form == .record and is.marks & .names == .none and row.traits & .in_place == .none {
+    let parts = t.parts(is.parts)
+    let firsts: &[u32] = if is.facts == 0 then [] else r.zeros(length(parts))
+    for k in 0..length(parts) {
+      if k < length(firsts) { firsts[k] = i.atoms.count }
+      take(&i, &r, &t, parts[k].type, tag, false)
+    }
+    if is.facts != 0 { note(&i, &r, &t, &i.items, is.facts, firsts) }
+    return
+  }
+  if is.form == .maybe {
+    let own = i.items.count
+    atom(&i, &r, own)
+    let at = take_room(&i, 1)
+    r.push(&i.items, flag(type, at, tag, named))
+    // As a whole parameter what it holds comes first, and in a struct whether it is there.
+    if not is_top { leaf(&i, &r, Pir.single(kind = .bool), at, own) }
+    take(&i, &r, &t, is.of, own, false)
+    if is_top { leaf(&i, &r, Pir.single(kind = .bool), at, own) }
+    return
+  }
+  if is.form == .reference or (is.form == .view and is.marks & .sized != .none) {
+    // A struct can be copied with the bytes behind its last member.
+    let bytes = sat((if is.form == .view then is.count else 1) * stride(&t, is.of))
+    let at = take_room(&i, bytes)
+    r.push(&i.leaves, Domains.Leaf(
+      type = Pir.single(kind = .ptr),
+      at = at,
+      points = true,
+      item = i.items.count,
+      bytes = bytes,
+    ))
+    let before = i.atoms.count
+    spots(&i, &r, &t, &i.items, if is.form == .view then type else is.of, at, tag, named)
+    i.atoms.truncate(before)
+    atom(&i, &r, Domains.nowhere)
+    return
+  }
+  if is.form == .view {
+    let each = stride(&t, is.of)
+    let bytes = sat(Domains.longest * each)
+    let at = take_room(&i, bytes)
+    let length_at = take_room(&i, 8)
+    let own = i.items.count
+    r.push(&i.leaves, Domains.Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = own, bytes = bytes))
+    leaf(&i, &r, Pir.single(kind = .u64), length_at, own)
+    let before = i.atoms.count
+    let first = i.inner.count
+    spots(&i, &r, &t, &i.inner, is.of, 0, Domains.nowhere, 0)
+    let element = Spans.since(at = first, end = i.inner.count)
+    i.atoms.truncate(before)
+    // No fact names an address. The length is what the item counts.
+    atom(&i, &r, Domains.nowhere)
+    atom(&i, &r, own)
+    r.push(&i.items, Domains.Item(
+      many = true,
+      type = type,
+      at = at,
+      tag = tag,
+      named = named,
+      span = Domains.longest,
+      element = element,
+      length_at = length_at,
+      stride = each,
+    ))
+    return
+  }
+  let at = take_room(&i, row.bytes)
+  let item = i.items.count
+  pieces(&i, &r, &t, type, at, item)
+  spots(&i, &r, &t, &i.items, type, at, tag, named)
+}
+
+// ---- Facts
+
+// The most that a number that is left open can add to a sum, where it counts [times].
+positional fn amount(t: &Types.Table, type: u32, times: i256) -> i256 {
+  let ends = t.limits(type)
+  return sat(times * (if times > 0 then ends.high else ends.low).near())
+}
+
+// Notes that the number [atom_] of those that begin at [first] counts [times] in the fact that is made, or the lane
+// [lane] of it, from 1.
+positional fn name(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  to: &Lists.List(Domains.Item),
+  first: u32,
+  atom_: u32,
+  lane: u32,
+  times: i256,
+) {
+  // One that nothing was listed for counts nothing.
+  let found = i.atoms.get(sat(first + atom_)) else { return }
+  if found == Domains.nowhere { return }
+  let item: u32 = sat(found + (max(lane, 1) - 1))
+  let was = &to.used()[item] else { return }
+  r.push(&i.names, Domains.Name(item = item, times = clamp(times), fact = i.facts.count, next = was.facts))
+  was.facts = i.names.count
+}
+
+// Makes the fact whose names began at [from].
+positional fn fact(i: &Domains.Inputs, r: &Supplies.Supply, from: u32, plus: i256) {
+  r.push(&i.facts, Domains.Fact(names = Spans.since(at = from, end = i.names.count), plus = clamp(plus)))
+}
+
+// Notes what the struct whose facts are [facts] says of the items [to]. Its member `k` begins with the number at
+// [firsts] of it in [Inputs.atoms]. A fact is read as [Types.Type.facts] has it.
+positional fn note(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  t: &Types.Table,
+  to: &Lists.List(Domains.Item),
+  facts: u32,
+  firsts: [u32],
+) {
+  for one in t.parts(facts) {
+    let bytes = t.run(one.start)
+    let numbers: u32 = wrap(u32(length(bytes) / 32))
+    let from = i.names.count
+    var plus = number_at(bytes, 0)
+    for k in 0..(max(numbers, 1) - 1) / 4 {
+      let of: u32 = clamp(number_at(bytes, 1 + 4 * k))
+      let atom_: u32 = clamp(number_at(bytes, 2 + 4 * k))
+      let lane: u32 = clamp(number_at(bytes, 3 + 4 * k))
+      let times = number_at(bytes, 4 + 4 * k)
+      if of == Modules.amount {
+        plus = sat(plus + amount(&t, atom_, times))
+        continue
+      }
+      let first = firsts[of] else { continue }
+      name(&i, &r, &to, first, atom_, lane, times)
+    }
+    fact(&i, &r, from, plus)
+  }
+}
+
+positional fn number_at(bytes: [u8], nth: u32) -> i256 {
+  return wrap(i256(Views.read_number(bytes, sat(32 * nth), 32, 0u256)))
+}
+
+// ---- What is tried more often
+
+// Gives [one] the numbers that are tried more often than others: of a view these are lengths. [before] is the item in
+// front of it, with which it shares them if it is of the same type.
+positional fn know(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  one: &Domains.Item,
+  before: Domains.Item,
+  named: [u256],
+  is_element: bool,
+) {
+  if one.closed { return }
+  if one.many == before.many
+      and one.type == before.type
+      and one.low == before.low
+      and one.span == before.span
+      and one.kind == before.kind {
+    one.known = before.known
+    one.names = before.names
+    return
+  }
+  let first = i.known.count
+  let is_small = not is_element and not one.many and one.span < Domains.cases
+  if is_small { for k in 0..Domains.cases { if k <= one.span { r.push(&i.known, wrap(one.low + k)) } } }
+  if not is_small and not is_element and not one.many { know_ends(&i, &r, &one, first) }
+  if not is_small {
+    for n in named {
+      put_known(&i, &r, &one, first, n)
+      put_known(&i, &r, &one, first, wrap(n - 1))
+      put_known(&i, &r, &one, first, wrap(n + 1))
+    }
+  }
+  one.known = Spans.since(at = first, end = i.known.count)
+  let from = i.known.count
+  for n in named {
+    // The corners have these.
+    let is_end = n == one.low or n == wrap(one.low + one.span) or wrap(n + 1) <= 2
+    if not is_end and i.known.count - from < Domains.most_names { put_known(&i, &r, &one, from, n) }
+  }
+  one.names = Spans.since(at = from, end = i.known.count)
+}
+
+// Puts the numbers near the ends of [one] and near 0 and one behind the others from [first] on.
+positional fn know_ends(i: &Domains.Inputs, r: &Supplies.Supply, one: &Domains.Item, first: u32) {
+  let u = Domains.unit(one.kind)
+  for k: u32 in 0..4 {
+    let n = wrap(u * k)
+    put_known(&i, &r, &one, first, n)
+    put_known(&i, &r, &one, first, wrap(0u256 - n))
+  }
+  put_known(&i, &r, &one, first, 1)
+  put_known(&i, &r, &one, first, ~0u256)
+  put_known(&i, &r, &one, first, u / 2)
+  put_known(&i, &r, &one, first, u / 4)
+  put_known(&i, &r, &one, first, one.low)
+  put_known(&i, &r, &one, first, wrap(one.low + 1))
+  put_known(&i, &r, &one, first, wrap(one.low + one.span))
+  put_known(&i, &r, &one, first, wrap(wrap(one.low + one.span) - 1))
+  // A wide number is worked out word by word: what one hands to the next shows beside a power of two.
+  if one.kind.bytes() > 8 {
+    for k in 1..min(8 * one.kind.bytes(), 256) {
+      let n = 1u256 << k
+      put_known(&i, &r, &one, first, n)
+      put_known(&i, &r, &one, first, wrap(n - 1))
+      put_known(&i, &r, &one, first, wrap(n + 1))
+      put_known(&i, &r, &one, first, wrap(0u256 - n))
+    }
+  }
+}
+
+positional fn put_known(i: &Domains.Inputs, r: &Supplies.Supply, one: &Domains.Item, first: u32, n: u256) {
+  if wrap(n - one.low) > one.span { return }
+  for k in first..i.known.count { if (i.known.used()[k] else 0) == n { return } }
+  r.push(&i.known, n)
+}
+
+positional fn know_all(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  all: &[Domains.Item],
+  named: [u256],
+  is_element: bool,
+) {
+  var before = Domains.Item(kind = .bool, span = greatest(u256))
+  for k in 0..length(all) {
+    know(&i, &r, &all[k], before, named, is_element)
+    before = all[k]
+  }
+}

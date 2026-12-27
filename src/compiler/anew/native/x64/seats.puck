@@ -87,7 +87,12 @@ export positional fn spot(w: &Work, a: Lir.Arg) -> Notes.Spot {
 }
 
 /// Moves one value from a place to another. It leaves the flags alone.
-export positional fn move(w: &Work, to: Notes.Spot, from: Notes.Spot) { w.n.move(to, from, r11, false) }
+export positional fn move(w: &Work, to: Notes.Spot, from: Notes.Spot) {
+  // A vector goes from one slot to another by a vector register: no instruction takes it through a general one.
+  // Not by xmm14, where a value of a ring can wait ([move_all]).
+  let through = if Notes.is_vector_slot(to) and Notes.is_vector_slot(from) then xmm15 else r11
+  w.n.move(to, from, through, false)
+}
 
 /// Reads [a] into the register [to].
 export positional fn get(w: &Work, to: u8, a: Lir.Arg) { w.move(Notes.register(to), w.spot(a)) }

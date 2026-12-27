@@ -441,7 +441,9 @@ export positional fn opened(c: &Writing.Writer, found: Writing.Found, node: u32)
   let _ = d.check(.given, stack([d.atom(found.value, 0)]), found.type, node, c.fails)
   let all = stack(Lists.List(u32))
   for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, sat(u32(k) + 1))) }
-  return Operators.value(&c, d.make(of, all.used()), of)
+  let made = Operators.value(&c, d.make(of, all.used()), of)
+  // What a snapshot showed as a `T?` is read in the stored types, and a number of it becomes a shader's here.
+  return if c.shades and c.s.row(of).is.form == .plain then Shading.payload(&c, found.value, made, node) else made
 }
 
 /// Notes that an `else` stands behind [node], in the construct [at]. If nothing there can fail, it is told ([Proving]).

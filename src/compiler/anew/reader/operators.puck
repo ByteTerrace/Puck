@@ -796,6 +796,9 @@ positional fn whole(
     apart(&c, a.type, b.type, node)
     return c.broken()
   }
+  if op == .subtract or op == .divide or op == .remainder {
+    if not runs_on_four(&c, type, node) { return c.broken() }
+  }
   widens(&c, a, type, node)
   widens(&c, b, type, y)
   let is_free = c.sense.is_free and not needs_width(op)
@@ -877,6 +880,14 @@ export positional fn operand(c: &Writing.Writer, found: Writing.Found, type: u32
   return found.value
 }
 
+// Whether an operation that no processor has for four lanes of 64 bits can run on [type]; where not, it is told. A
+// shader works on each lane by itself.
+positional fn runs_on_four(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  if c.shades or lanes_of(&c, type) != 4 or kind_of(&c, type) != .u64 { return true }
+  c.s.tell(.T034, node, "This operation cannot run on four `u64` lanes at once", "", "")
+  return false
+}
+
 positional fn shifted(
   c: &Writing.Writer,
   op: Core.Op,
@@ -903,6 +914,8 @@ positional fn shifted(
   let first = if own_lanes == 1 and lanes > 1 then d.pure(Core.Step(op = .vector, type = type), all[0..min(lanes, 4)])
       else single
   let number = d.constant(count) else Edges.of(-1)
+  // By one number for all lanes, which is written, a processor can do it.
+  if (d.constant(count) == none or lanes > 1) and not runs_on_four(&c, type, node) { return c.broken() }
   // One number is shifted down exactly, also by more bits than its type has. Lanes work in their width.
   let is_far = op == .shift_right and lanes == 1 and own_lanes == 1
   let is_known = number.near() >= 0 and number.near() < (if is_far then 256 else bits)

@@ -169,7 +169,11 @@ positional fn given_to(
   }
   let t = Lettings.tries(&c, node)
   let tried = whole(&c, part, type)
-  let found = if type != 0 then as_stored(&c, tried, type, part) else opened_there(&c, tried, part)
+  // `&v[0]` of a `T?` is the place of what it holds, as in an `if let`.
+  let is_place = tried.is == .place and c.s.kind(part) == .Unary and c.s.own(part) == "&"
+  let found = if is_place then Branches.opened_place(&c, tried, part)
+      else if type != 0 then as_stored(&c, tried, type, part)
+      else opened_there(&c, tried, part)
   Lettings.turns(&c, t, found)
   block(&c, other)
   return Lettings.ends(&c, t, part, other, found)
@@ -696,6 +700,10 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
   block(&c, other)
   Standalones.ends(&c, at)
   if found.is == .value and not is_maybe { Standalones.dropped(&c, found, node) }
+  // An `else` says what happens where there is none, and not what becomes of what there is.
+  if is_maybe and not found.can_drop and Invocations.route(&c, part, 0).means == .function {
+    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Ask whether it is `none`.", "", "")
+  }
 }
 
 // A line of an `identity`: both sides have the same value where its condition holds.

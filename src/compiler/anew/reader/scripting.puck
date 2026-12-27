@@ -367,6 +367,7 @@ export positional fn set(c: &Writing.Writer, script: Writing.Found, starts: bool
 
 /// How many ticks the [script] still waits.
 export positional fn ticks_left(c: &Writing.Writer, script: Writing.Found) -> u32 {
+  if c.shades { return shown_left(&c, script) }
   let d = &c.draft
   let long = c.s.plain(.u64)
   let now = clock(&c)
@@ -374,6 +375,30 @@ export positional fn ticks_left(c: &Writing.Writer, script: Writing.Found) -> u3
   let last = d.pure(Core.Step(op = .greatest, type = long), stack([Stirring.due(&c, script), now]))
   let left = d.subtract(last, now, long)
   return d.pure(Core.Step(op = .least, type = long), stack([left, d.number(long, greatest(u32))]))
+}
+
+// The same for a pass. No shader knows the tick, so the state has the lower half of the last one, and a wait lasts
+// less than half of what that goes round in: the difference of the lower halves says how far ahead the script is due.
+positional fn shown_left(c: &Writing.Writer, script: Writing.Found) -> u32 {
+  let d = &c.draft
+  let word = c.s.plain(.u32)
+  let signed = c.s.plain(.i32)
+  let truth = c.s.plain(.bool)
+  let name = c.s.run(Modules.clock_name)
+  let at = first_position(for one in c.s.parts(c.s.m.state) where one.name == name) else { return d.number(word, 0) }
+  let state = Writing.Found(is = .place, type = c.s.m.state, value = c.state)
+  let clock_at = Stirring.member_of(&c, state, sat(u32(at))).value
+  let now = d.work(Core.Step(op = .load, type = word), stack([clock_at]))
+  // The lower word of the tick at which it goes on stands first.
+  let due_at = Stirring.member_of(&c, script, Waiting.due).value
+  let due = d.work(Core.Step(op = .load, type = word), stack([due_at]))
+  let apart = d.subtract(due, now, c.s.plain(.i64))
+  let ahead = d.pure(Core.Step(op = .wrap, type = signed), stack([apart]))
+  let is_ahead = d.pure(Core.Step(op = .greater, type = truth), stack([ahead, d.number(signed, 0)]))
+  // A script that stopped has no tick to wait for.
+  let both = d.pure(Core.Step(op = .bits_and, type = truth), stack([is_running(&c, script), is_ahead]))
+  let count = d.pure(Core.Step(op = .wrap, type = word), stack([ahead]))
+  return d.pure(Core.Step(op = .select, type = word), stack([both, count, d.number(word, 0)]))
 }
 
 // ---- Going on

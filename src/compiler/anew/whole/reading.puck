@@ -82,6 +82,7 @@ export struct Given {
   /// name there.
   derived: [Subjects.Derived] = []
   derived_types: [u32] = []
+  beside: [Subjects.Beside] = []  /// The files beside the source, which its constants can name.
   /// The descriptor of the state that a running world has of this module, which its `migrate` reads, or nothing.
   before: [u8] = []
   /// What is known of where views lie, for all modules of the program ([Auditing.summaries]), one list or none.
@@ -107,6 +108,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.proves = given.proves
   c.s.derived = given.derived
   c.s.derived_types = given.derived_types
+  c.s.beside = given.beside
   if given.proves and not to.proving.open(&by) { return false }
   c.function = nowhere
   c.fails = nowhere
