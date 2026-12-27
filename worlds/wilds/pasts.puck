@@ -33,7 +33,7 @@ export struct Past {
   bits: u32 = 0
   /// The number of the oldest step that is kept, which is how many were forgotten.
   first: u32 = 0
-  // How many bits each step pushed in all lanes, in a ring.
+  // Each step has a count and a check on how it was shared among lanes.
   costs: [u32; most_steps]
   // What each lane had at the beginning of each block of steps, in a ring. The first block can have begun later.
   tails: [[u32; lanes]; blocks]
@@ -79,14 +79,20 @@ fn fullest(own: Past) -> u32 {
   return most
 }
 
+// The low 23 bits count the bits pushed. Weight the high nine by lane so trading one bit between lanes
+// changes the result. Larger transfers can cancel. At most 128 * 32768 bits fit.
+positional fn cost(bits: u32, lane: u32) -> u32 {
+  return wrap(bits + ((bits * lane) << 23))
+}
+
 /// Ends a step. The oldest are forgotten until all that is kept fits.
 export fn close(own: &Past) {
-  var cost: u32 = 0
+  var total: u32 = 0
   for i in 0..lanes {
-    wrap(cost += own.lanes[i].used - own.lanes[i].before)
+    wrap(total += cost(wrap(own.lanes[i].used - own.lanes[i].before), u32(i)))
     own.lanes[i].before = own.lanes[i].used
   }
-  own.costs[wrap(own.first + own.kept) & (most_steps - 1)] = cost
+  own.costs[wrap(own.first + own.kept) & (most_steps - 1)] = total
   own.kept = min(most_steps, own.kept + 1)
   let next: u32 = wrap(own.first + own.kept)
   if next % block == 0 {
@@ -125,15 +131,61 @@ export fn open(own: &Past) {
   if own.kept == 0 { return }
   own.kept = own.kept - 1
 }
-/// Ends the way back of a step, and says whether it took just as many bits as the step had pushed.
+/// Ends the way back of a step, and says whether it took just as many bits as the step had pushed, by [cost].
 export fn closed_back(own: &Past) -> bool {
+  let step: u32 = wrap(own.first + own.kept)
   var took: u32 = 0
   for i in 0..lanes {
-    wrap(took += own.lanes[i].before - own.lanes[i].used)
+    wrap(took += cost(wrap(own.lanes[i].before - own.lanes[i].used), u32(i)))
     own.lanes[i].before = own.lanes[i].used
   }
   own.bits = own.fullest()
-  return took == own.costs[wrap(own.first + own.kept) & (most_steps - 1)]
+  if took != own.costs[step & (most_steps - 1)] { return false }
+  // At a block boundary we have each position exactly, even when several mistakes cancel in the sum.
+  if step % block == 0 or own.kept == 0 {
+    let at = block_of(step)
+    for i in 0..lanes { if own.lanes[i].used != own.tails[at][i] { return false } }
+  }
+  return true
+}
+
+// Both lanes still have bits below this step. The total is right even when one took a bit from the other.
+example {
+  let own = stack(Past)
+  for _ in 0..2 {
+    push(&own.lanes[2], 0, 2)
+    push(&own.lanes[3], 0, 2)
+    own.close()
+  }
+  own.open()
+  pop(&own.lanes[2], 1) == 0
+  pop(&own.lanes[3], 3) == 0
+  not own.closed_back()
+}
+
+// One bit each way, on opposite sides of the middle lane. Both sums agree.
+example {
+  let own = stack(Past)
+  own.first = 7
+  own.forget_all()
+  for i in 0..3 { push(&own.lanes[i], 0, 2) }
+  own.close()
+  own.open()
+  pop(&own.lanes[0], 1) == 0
+  pop(&own.lanes[1], 4) == 0
+  pop(&own.lanes[2], 1) == 0
+  not own.closed_back()
+}
+
+// Delay the mark by one step and the first bit after the boundary belongs to neither block.
+example {
+  let own = stack(Past)
+  for _ in 0..block { own.close() }
+  push(&own.lanes[4], 1, 1)
+  own.close()
+  own.open()
+  pop(&own.lanes[4], 1) == 1
+  own.closed_back()
 }
 
 // Any numbers of any length come back in the other order, also over the end of the ring.
