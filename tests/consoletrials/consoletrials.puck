@@ -473,7 +473,7 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
   }
 }
 
-// Writes the file [path] with [to] in the place of [from], and asks [line] until the answer says [value]. Returns the last
+// Writes a file with one text in the place of another, and asks a line until the answer says a value. Returns the last
 // answer.
 struct Change { from: [u8] to: [u8] line: [u8] value: [u8] }
 
