@@ -142,7 +142,7 @@ pass wings: compute(Moths.count) {
       return (p.x, p.y, v.x, v.y)
     }
     let beat = sin_turns(float32(shown(shift.age)) / 6 + float32(n) * 0.41)
-    return (p.x, p.y, 0.14 + beat * 0.05, float32(n) * 0.31 + beat * 0.06)
+    return (p.x, p.y, 0.212 + beat * 0.052, float32(n) * 0.31 + beat * 0.06)
   }
 }
 
@@ -321,6 +321,18 @@ pass paving: graphics(screen, depth) {
       let was = shown_before(keeper.pos)
       c += ruby * spot(p - was, 0.82)
     }
+    if mode_now == .play and shown(keeper.heat) < 300 {
+      let cold = 1 - float32(shown(keeper.heat)) / 300
+      let glass = abs(p / (18.5, 10.5) - (1, 1))
+      let d = 1 - max(glass.x, glass.y) + 0.04
+      let facet = fract(p.x * 2.61 + p.y * 1.5)
+      let b = fract(p.x * 2.61 - p.y * 1.5)
+      let vein = 1 - smoothstep(0.014, 0.096, min(abs(facet - b), abs(facet - 0.5), abs(b - 0.5)))
+      let breath = cos_turns(float32(shown(shift.age)) / 42)
+      let edge = cold * (0.36 + 0.05 * breath + glass.x * glass.y * 0.35 + 0.06 * rain)
+      let amount = (1 - smoothstep(0, max(0.001, edge), d)) * (0.21 + 0.31 * rain + 0.41 * vein)
+      c = c * (1 - amount) + (moon + float32x3(0.29 * vein)) * amount
+    }
     (c, 1)
   }
   draw 6
@@ -410,7 +422,8 @@ pass sockets: graphics(screen, depth) {
 pass walkers: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, bug: u32) {
     if n < 6 { return (place(shown(beetles.bugs[n].pos) + square[i] * 0.47, screen_size, 0.65), square[i], 1) }
-    (place(shown(keeper.pos) + square[i] * 0.6, screen_size, 0.8), square[i], 0)
+    let tremor = (1 - smoothstep(0, 250, float32(shown(keeper.heat)))) * sin_turns(float32(shown(shift.age)) * 0.37)
+    (place(shown(keeper.pos) + (tremor * 0.054, 0) + square[i] * 0.6, screen_size, 0.8), square[i], 0)
   }
   fragment(q: float32x2, bug: u32) -> color0 {
     if bug != 0 {
@@ -424,10 +437,16 @@ pass walkers: graphics(screen, depth) {
     let l = length2(q)
     if l > 0.98 { discard }
     let rim = if shown(house.refused) then ruby else if shown(keeper.shield) then ice else moon
-    let eyes = spot((abs(q.x) - 0.18, q.y + 0.04), 0.085)
+    let cold = 1 - smoothstep(0, 310, float32(shown(keeper.heat)))
+    let eyes = spot((abs(q.x) - 0.18, (q.y + 0.04) * (1 + cold * 1.9)), 0.092)
     let coat = spot(q, 0.73) - spot(q + (0, 0.08), 0.47)
     let feet = spot((abs(q.x) - 0.29, q.y - 0.63), 0.15)
-    (rim * (0.085 + coat + smoothstep(0.85, 0.97, l)) + float32x3(eyes + feet) + honey * spot(q + (0, 0.68), 0.19), 1)
+    (
+      rim * (0.085 + coat + smoothstep(0.85, 0.97, l))
+          + float32x3(eyes + feet)
+          + (honey * (1 - cold) + moon * cold) * spot(q + (0, 0.68), 0.19),
+      1
+    )
   }
   draw 6, instances = 7
 }
@@ -441,15 +460,25 @@ pass flight: graphics(screen, depth) {
       let p = (l.x, l.y) + (v.x, v.y) * ((square[i].x + 1) * 0.44) + (-v.y, v.x) * square[i].y * 0.05
       return (place(p, screen_size, 0.49), square[i])
     }
-    let p = square[i] * (l.z, 0.107) * max(0.4, 8 / sqrt(float32(shown(moths.active))))
+    let span = clamp(8 / sqrt(float32(shown(moths.active))), 0.46, 1)
+    let p = square[i] * (l.z, 0.18) * span
     let t = (cos_turns(l.w), sin_turns(l.w))
     let shift_by = (t.x * p.x - t.y * p.y, t.y * p.x + t.x * p.y)
-    (place((l.x, l.y) + shift_by, screen_size, 0.49), square[i])
+    (place((l.x, l.y) + shift_by, screen_size, 0.56), square[i])
   }
   fragment(q: float32x2) -> color0 {
     if shown(mode) == .speeds { return (ice, 1) }
-    if abs(q.y + 0.27 * abs(q.x)) > 0.24 + 0.67 * abs(q.x) { discard }
-    ((1, 0.77 + 0.18 * abs(q.x), 0.47 + 0.45 * abs(q.x)), 1)
+    // Fold a pair of scalloped wings around the dark body. Keep an ink edge even in the lamp core.
+    let x = abs(q.x)
+    let fore = length2(((x - 0.49) * 1.14, (q.y + 0.54 * x - 0.04) * 1.06)) - 0.54
+    let hind = length2(((x - 0.35) * 1.11, q.y - 0.32)) - 0.41
+    let wing = min(fore, hind)
+    let body = length2((q.x * 3.75, q.y)) - 0.57
+    if min(wing, body) > 0.024 { discard }
+    let edge = 1 - smoothstep(-0.21, -0.07, wing)
+    let silk: float32x3 = if fore < hind then (1, 0.97, 0.82) else (0.48, 0.94, 1)
+    let ink: float32x3 = (0.026, 0.014, 0.058)
+    (ink + silk * (edge * smoothstep(-0.17, 0.04, body)), 1)
   }
   draw 6, instances = Moths.count
 }
