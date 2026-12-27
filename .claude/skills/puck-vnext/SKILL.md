@@ -72,7 +72,8 @@ For pictures, start it with a window. Without MCP, send the same
 For a run that ends on its own, use `--ticks`. Use a separate `--out` to protect an existing save.
 
 Use [puckc why](../../../src/puckc/README.md#asking-why) for a stopped world or an unexpected
-field value. Add `--against` to find the first difference. For player input, give it the replay.
+field value. Add `--against` to find the first difference, and leave the field out to have every
+field that differs named. For player input, give it the replay.
 Use `puckc replay` to turn a run made with `--record` into a readable test.
 
 ## Performance
