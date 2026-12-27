@@ -4,6 +4,10 @@
 ///     let options = stack(AzureBlobs.Options)
 ///     let is_open = AzureBlobs.open(&j, &box, "https://<account>.blob.core.windows.net", "saves", &who, &options)
 ///
+/// What opens a container is a principal with a role ([Entra], [ManagedIdentities]), a link that somebody handed over
+/// ([BlobLinks.sas]), or nothing where it is public ([Credentials.anonymous]). The key of an account is left out on
+/// purpose: take a principal, or a link by one.
+///
 /// The endpoint can have any name: that of the account, or one of Azure Front Door or another network before it. The
 /// program vouches for it, and the credential goes there and nowhere else. For a name that is not the account's own:
 ///
@@ -12,7 +16,7 @@
 ///   Then, and for a container that everybody may read, take [Credentials.anonymous].
 /// - A signature in the address is made for the account and holds under the other name as well. In the rules of the
 ///   cache it needs "Use Query String", else whoever has none gets what somebody else has fetched.
-/// - [Storage.link] by a principal has to know the account: say it in [Options.account].
+/// - [Storage.link] has to know the account: say it in [Options.account].
 ///
 /// A write takes the place of a blob with its metadata and index tags, and a note that of its metadata alone. What a
 /// container does beside that, the service does by itself: with versions kept, an old one stays behind each write and
@@ -24,8 +28,8 @@
 /// written. So an upload also fails if somebody else writes the same name meanwhile (`InvalidBlockList`).
 raw module AzureBlobs
 import Admissions
-import AzureSignatures
 import Base64
+import BlobLinks
 import Crcs
 import Credentials
 import Dates
@@ -71,9 +75,11 @@ positional fn is_container(name: [u8]) -> bool {
 }
 
 // Whether the service takes [name] for that name. It drops the dots at the end of each part between slashes, takes a `\`
-// for a `/`, and follows `..` out of the container, also with percent signs. What else it does not take it refuses.
+// for a `/`, and follows `..` out of the container, also with percent signs. A byte that is no letter it refuses, and here
+// it could end a line of what a link signs. What else it does not take it says itself.
 positional fn is_blob(name: [u8]) -> bool {
   return name != ""
+      and not any(for c in name { c < ' ' or c == 127 })
       and not Texts.ends_with(text = name, end = ".")
       and Texts.find(text = name, part = "./") == none
       and Texts.find(text = name, part = "\\") == none
@@ -88,7 +94,9 @@ example {
   for good in stack(["folder/é + 100%", "a//b", "a/", "/a", "a/%2e%2e/b", ".hidden", "a/.b/..c", " a "]) {
     is_blob(good)
   }
-  for bad in stack(["", ".", "..", "./x", "../open/x", "a/../b", "x/./b", "a.", "a./b", "a\\b"]) { not is_blob(bad) }
+  for bad in stack(["", ".", "..", "./x", "../open/x", "a/../b", "x/./b", "a.", "a./b", "a\\b", "a\nb"]) {
+    not is_blob(bad)
+  }
 }
 
 positional fn is_here(host: [u8]) -> bool {
@@ -158,8 +166,7 @@ struct Service {
 
 /// What the address of an endpoint may leave open.
 export struct Options {
-  /// The name of the storage account, for the links of a principal. Else that of a host of Azure's own, and with the
-  /// key of an account always that of the key.
+  /// The name of the storage account, for links. Else that of a host of Azure's own.
   account: [u8] = ""
 }
 
@@ -195,12 +202,7 @@ export positional fn open(
       ["`", container, "` is no name of a container: it has 3 to 63 small letters, digits and single `-` between them"],
     )
   }
-  let signer = AzureSignatures.account_of(&who)
-  if signer != "" and options.account != "" and signer != options.account {
-    return j.fail(.wrong, ["the key is that of the account `", signer, "` and not of `", options.account, "`"])
-  }
-  let account = if signer != "" then signer
-      else if options.account != "" then options.account
+  let account = if options.account != "" then options.account
       else if is_here(url.host) then Texts.nth_part(url.path, '/', 1)
       else known
   let room = &j.base_of()[0].room
@@ -296,7 +298,7 @@ positional fn prepare(j: &Jobs.Job, q: &Sent, what: [u8], method: [u8], url: [u8
   q.request.message.url = url
   q.request.message.body = body
   q.request.message.sends_zero_length = method == "PUT" or method == "POST"
-  put_header(&j, &q, "x-ms-version", AzureSignatures.version)
+  put_header(&j, &q, "x-ms-version", BlobLinks.version)
 }
 
 positional fn put_header(j: &Jobs.Job, q: &Sent, name: [u8], value: [u8]) {
@@ -418,7 +420,7 @@ positional fn is_named(j: &Jobs.Job, name: [u8]) -> bool {
         .wrong,
         [
           "`", name,
-          "` is no name of a blob: the service takes one with a `\\`, or with a dot at its end or before a `/`, for another one"
+          "` is no name of a blob here: it is empty, or has a line break, a `\\`, or a dot at its end or before a `/`, for which the service takes another one"
         ],
       )
 }
@@ -646,7 +648,7 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   if c.name != "" and wanted.may & .list != Storage.May(0) {
     return j.fail(.wrong, ["a link: only one for all of the container can list it"])
   }
-  let terms = stack(AzureSignatures.Sas(
+  let terms = stack(BlobLinks.Terms(
     blob = c.name,
     permissions = letters(&j, wanted.may),
     expiry = if wanted.seconds == 0 then 0 else sat(j.now() + wanted.seconds),
@@ -660,23 +662,28 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
 
 /// Returns the address of the blob or the container that [terms] say, signed by the principal of [box] (a user
 /// delegation SAS), for what [Storage.link] has no word for: a start, whom the service takes for the one who asks
-/// ([AzureSignatures.Sas.authorized_object_id]), or the only user who may take it. The account and the container are
-/// those of [box]. Without an expiry it holds for an hour, and at most seven days. An empty secret once the job says
-/// why not.
-export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &AzureSignatures.Sas) -> Secrets.Secret {
+/// ([BlobLinks.Terms.authorized_object_id]), or the only user who may take it. The account and the container are those
+/// of [box]. Without an expiry it holds for an hour, and at most seven days. An empty secret once the job says why not.
+export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &BlobLinks.Terms) -> Secrets.Secret {
   j.clear()
   let s = &service_of(&j, &box)[0] else { return Secrets.Secret() }
-  if AzureSignatures.account_of(&s.who) != "" {
-    let _ = j.fail(.wrong, ["a link by a delegation: a principal has to sign it, and this container has a key"])
-    return Secrets.Secret()
-  }
   return signed_address(&j, &s, &stack(terms))
 }
 
 // Fills in what [t] leaves open, signs it for the account, and returns its address at the endpoint.
-positional fn signed_address(j: &Jobs.Job, s: &Service, t: &AzureSignatures.Sas) -> Secrets.Secret {
+positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> Secrets.Secret {
   let now = j.now()
-  let is_delegated = AzureSignatures.account_of(&s.who) == ""
+  // Every principal has a token, which goes as it is. A link and nobody have something else, and neither can sign.
+  if s.who.applies != 0 {
+    let _ = j.fail(
+      .wrong,
+      [
+        "a link is signed by a principal, and this container is open by `", s.who.name,
+        "`: open it with the credential of a user, an application or a managed identity"
+      ],
+    )
+    return Secrets.Secret()
+  }
   t.account = s.account
   t.container = s.container
   t.is_open = Texts.starts_with(text = s.origin, front = "http:")
@@ -689,10 +696,10 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &AzureSignatures.Sas)
     return Secrets.Secret()
   }
   if t.blob != "" and not is_named(&j, t.blob) { return Secrets.Secret() }
-  if not AzureSignatures.check(&j, &t, now, is_delegated) { return Secrets.Secret() }
-  let d = stack(AzureSignatures.UserDelegationKey)
-  if is_delegated and not delegation(&j, &s, now, t.expiry, &d) { return Secrets.Secret() }
-  let pairs = AzureSignatures.sign_sas(&j, &t, &d, &s.who)
+  if not BlobLinks.check(&j, &t, now) { return Secrets.Secret() }
+  let d = stack(BlobLinks.DelegationKey)
+  if not delegation(&j, &s, now, t.expiry, &d) { return Secrets.Secret() }
+  let pairs = BlobLinks.sign(&j, &t, &d)
   if not Secrets.is_there(pairs) { return Secrets.Secret() }
   let url = address_of(&j, &s, t.blob, Secrets.reveal(pairs))
   if j.room.short {
@@ -704,13 +711,7 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &AzureSignatures.Sas)
 
 // Gets the key of a user delegation for this account, a kept one if that holds until [until]. The role of the principal
 // has to allow `generateUserDelegationKey` on the account, which is more than a role on a container.
-positional fn delegation(
-  j: &Jobs.Job,
-  s: &Service,
-  now: u64,
-  until: u64,
-  d: &AzureSignatures.UserDelegationKey,
-) -> bool {
+positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &BlobLinks.DelegationKey) -> bool {
   // The settings of a credential tell it from every other one of this base. A chain has no key that does.
   let name = Credentials.name_of(
     &stack(Credentials.Credential(name = "the key of a delegation")),
@@ -721,8 +722,8 @@ positional fn delegation(
   let is_kept = Credentials.recall(&j, name, &kept) and kept.expires >= until
   if not is_kept {
     // The clocks of the two need not agree. Where all seven days are wanted there is no room for that.
-    let start = max(sat(now - 300), sat(until - AzureSignatures.week))
-    let end = min(sat(start + AzureSignatures.week), Dates.seconds_end - 1)
+    let start = max(sat(now - 300), sat(until - BlobLinks.week))
+    let end = min(sat(start + BlobLinks.week), Dates.seconds_end - 1)
     kept.expires = end
     let body = stack(Lists.List(u8))
     let to = stack([u8; Dates.longest])
@@ -738,7 +739,7 @@ positional fn delegation(
   }
   let answer = stack(Xml.Document)
   let is_read = answer.read(Secrets.reveal(kept.value), &j.room)
-  d = AzureSignatures.UserDelegationKey(
+  d = BlobLinks.DelegationKey(
     object = answer.text_of(0, "SignedOid"),
     tenant = answer.text_of(0, "SignedTid"),
     start = answer.text_of(0, "SignedStart"),

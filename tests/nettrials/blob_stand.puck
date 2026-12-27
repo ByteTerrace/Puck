@@ -1,5 +1,5 @@
-/// A stand-in for Blob Storage and for a key vault. It lets a request in by a token, by the key of the account or by a
-/// signature in the address, each worked out here a second time from what came over the wire.
+/// A stand-in for Blob Storage and for a key vault. It lets a request in by a token or by a signature in the address,
+/// which is worked out here a second time from what came over the wire.
 raw module BlobStand
 import Dates
 import EntraStand
@@ -17,9 +17,6 @@ import Xml
 
 /// The account. As with other stand-ins on one machine it is the first part of the path.
 export const account: [u8] = "madeup"
-
-/// Its key: Base64 of a sentence that says what it is.
-export const account_key: [u8] = "dGhpcyBpcyBub3QgdGhlIGtleSBvZiBhbnkgYWNjb3VudCwgYnV0IG9uZSBmb3IgdHJpYWxz"
 
 /// The principal that may touch the container `mine` only, as with a condition on its role.
 export const limited: [u8] = "limited@example.com"
@@ -263,19 +260,6 @@ positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
   if Stands.header(&t, "x-ms-version") == "" {
     return Stands.refuse_xml(&t, 400, "MissingRequiredHeader", "x-ms-version")
   }
-  if Texts.starts_with(text = shown, front = "SharedKey ") {
-    let wanted = j.room.joined(["SharedKey ", account, ":", sign(&t, account_key, signed_text(&t))])
-    if shown == wanted {
-      Stands.tally(&t, "shared key")
-      return true
-    }
-    return Stands.refuse_xml(
-      &t,
-      403,
-      "AuthenticationFailed",
-      "The MAC signature found in the HTTP request is not the same as any computed signature.",
-    )
-  }
   let d = stack(JsonTrees.Tree)
   let token = Stands.bearer(&t)
   if token == "" and shown == "" and a.box == open_to_all and does == "r" {
@@ -349,69 +333,13 @@ positional fn sign(t: &Stands.Talk, key: [u8], text: [u8]) -> [u8] {
   return Stands.base64(&t, made)
 }
 
-// "Authorize with Shared Key": the text of a request, from what came over the wire.
-positional fn signed_text(t: &Stands.Talk) -> [u8] {
-  let j = &Stands.job_of(&t)[0]
-  let all = stack(Lists.List(u8))
-  let size = Stands.header(&t, "Content-Length")
-  for part in stack([
-    t.method,
-    "\n",
-    Stands.header(&t, "Content-Encoding"),
-    "\n",
-    Stands.header(&t, "Content-Language"),
-    "\n",
-    if size == "0" then "" else size,
-    "\n",
-    Stands.header(&t, "Content-MD5"),
-    "\n",
-    Stands.header(&t, "Content-Type"),
-    "\n",
-    Stands.header(&t, "Date"),
-    "\n",
-    Stands.header(&t, "If-Modified-Since"),
-    "\n",
-    Stands.header(&t, "If-Match"),
-    "\n",
-    Stands.header(&t, "If-None-Match"),
-    "\n",
-    Stands.header(&t, "If-Unmodified-Since"),
-    "\n",
-    Stands.header(&t, "Range"),
-    "\n"
-  ]) {
-    j.room.push_all(&all, part)
-  }
-  let own = stack(Lists.List(Http.Header))
-  for one in ThingStand.headers_of(&t, "x-ms-") {
-    // The real service sorts by a language: `_` stands ahead of the digits, and a name ahead of all that go on from it.
-    let rank = j.room.copy(one.name)
-    for i in 0..length(rank) { if rank[i] == '_' { rank[i] = '-' } }
-    j.room.push(&own, Http.Header(name = rank, value = j.room.joined([one.name, ":", one.value, "\n"])))
-  }
-  j.room.sort(items = &own.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
-  for one in own.used() { j.room.push_all(&all, one.value) }
-  for part in stack(["/", account, t.path]) { j.room.push_all(&all, part) }
-  let pairs = stack(Lists.List([u8]))
-  let r = stack(Texts.Cursor(rest = t.query))
-  while r.rest != "" bound 1000 {
-    let pair = r.read_part('&')
-    let name = Texts.nth_part(pair, '=', 0)
-    j.room.push(&pairs, j.room.joined(["\n", decoded(&t, name), ":", decoded(&t, pair[length(name) + 1..] else "")]))
-  }
-  j.room.sort(items = &pairs.used(), less = (a, b) { Views.is_less(a = a, b = b) })
-  for one in pairs.used() { j.room.push_all(&all, one) }
-  return all.used()
-}
-
-// "Create a service SAS" and "Create a user delegation SAS": which lines are signed.
+// "Create a user delegation SAS": which lines are signed.
 positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
   let kind = Stands.asked(&t, "sr")
   let place = if kind == "c" then j.room.joined(["/blob/", account, "/", a.box])
       else j.room.joined(["/blob/", account, "/", a.box, "/", a.name])
-  let is_delegated = Stands.asked(&t, "skoid") != ""
   let order = stack(Texts.Cursor(rest = "racwdxyltfmeopi"))
   for c in Stands.asked(&t, "sp") {
     let _ = order.read_until(c) else {
@@ -431,13 +359,8 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   ]) {
     j.room.push_all(&all, part)
   }
-  if is_delegated {
-    for name in stack(["skoid", "sktid", "skt", "ske", "sks", "skv", "saoid", "suoid", "scid", "skdutid", "sduoid"]) {
-      j.room.push_all(&all, Stands.asked(&t, name))
-      j.room.push(&all, '\n')
-    }
-  } else {
-    j.room.push_all(&all, Stands.asked(&t, "si"))
+  for name in stack(["skoid", "sktid", "skt", "ske", "sks", "skv", "saoid", "suoid", "scid", "skdutid", "sduoid"]) {
+    j.room.push_all(&all, Stands.asked(&t, name))
     j.room.push(&all, '\n')
   }
   for part in stack([
@@ -465,7 +388,7 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   ]) {
     j.room.push_all(&all, part)
   }
-  let key = if is_delegated then key_for(&t, Stands.asked(&t, "skoid"), Stands.asked(&t, "ske")) else account_key
+  let key = key_for(&t, Stands.asked(&t, "skoid"), Stands.asked(&t, "ske"))
   if Stands.asked(&t, "sig") != sign(&t, key, all.used()) {
     return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature did not match.")
   }
@@ -482,7 +405,7 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   }
   let now = Stands.now(&t)
   let until = Dates.read_rfc3339(text = Stands.asked(&t, "se")) else 0
-  if until <= now or (is_delegated and until > (Dates.read_rfc3339(text = Stands.asked(&t, "ske")) else 0)) {
+  if until <= now or until > (Dates.read_rfc3339(text = Stands.asked(&t, "ske")) else 0) {
     return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature not valid in the specified time frame.")
   }
   let from = Stands.asked(&t, "sip")
@@ -502,7 +425,7 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
       "This request is not authorized to perform this operation using this permission.",
     )
   }
-  Stands.tally(&t, if is_delegated then "by delegation" else "by signature")
+  Stands.tally(&t, "by delegation")
   return true
 }
 

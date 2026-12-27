@@ -1,8 +1,7 @@
 /// The published examples of signatures, worked out with [Hmac] in a linked program: the suite of Signature Version 4,
-/// the examples in the documents of S3, RFC 4231, and the text that Shared Key signs.
+/// the examples in the documents of S3, RFC 4231.
 raw module VectorTrials
 import AwsCredentials
-import AzureSignatures
 import Credentials
 import Http
 import Hmac
@@ -22,7 +21,6 @@ export positional fn all(r: &TrialRuns.Run) {
   macs(&r, &j)
   suite(&r, &j)
   buckets(&r, &j)
-  shared_key(&r, &j)
   TrialRuns.end_job(&j)
 }
 
@@ -259,61 +257,6 @@ positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
         end = "0;chunk-signature=2ca2aba2005185cf7159c6277faf83795951dd77a3a99e6e65d5c9f85863f992\r\nx-amz-checksum-crc32c:sOO8/Q==\r\nx-amz-trailer-signature:d81f82fc3505edab99d459891051a732e8730629a2e4a59689829ca17fe2e435\r\n\r\n",
       )
   TrialRuns.hold(&r, "S3: the documented body with a signed trailer", is_same, "")
-}
-
-// The examples of "Authorize with Shared Key".
-positional fn shared_key(r: &TrialRuns.Run, j: &Jobs.Job) {
-  let url = stack(Urls.Url)
-  let headers = stack([
-    Http.Header(name = "x-ms-version", value = "2015-02-21"),
-    Http.Header(name = "x-ms-date", value = "Fri, 26 Jun 2015 23:39:12 GMT")
-  ])
-  let _ = Urls.read(
-    text = "https://myaccount.blob.core.windows.net/mycontainer?comp=metadata&restype=container&timeout=20",
-    to = &url,
-  )
-  let first = AzureSignatures.string_to_sign(&j, "myaccount", "GET", &url, headers, 0)
-  let is_first = first == "GET\n\n\n\n\n\n\n\n\n\n\n\nx-ms-date:Fri, 26 Jun 2015 23:39:12 GMT\nx-ms-version:2015-02-21\n/myaccount/mycontainer\ncomp:metadata\nrestype:container\ntimeout:20"
-  let _ = Urls.read(
-    text = "https://myaccount.blob.core.windows.net/mycontainer?restype=container&comp=list&include=snapshots&include=metadata&include=uncommittedblobs",
-    to = &url,
-  )
-  let second = AzureSignatures.string_to_sign(&j, "myaccount", "GET", &url, headers, 0)
-  let is_second = Texts.ends_with(
-    text = second,
-    end = "\n/myaccount/mycontainer\ncomp:list\ninclude:metadata,snapshots,uncommittedblobs\nrestype:container",
-  )
-  TrialRuns.hold(&r, "Blob Storage: the documented texts that Shared Key signs", is_first and is_second, first)
-  let fields = stack([
-    Http.Header(name = "X-Ms-Meta-Note", value = " a  b \"two  spaces\"  "),
-    Http.Header(name = "x-ms-date", value = "today"),
-    Http.Header(name = "Date", value = "ignored"),
-    Http.Header(name = "x-ms-empty", value = "")
-  ])
-  let _ = Urls.read(text = "https://myaccount.blob.core.windows.net/x%2Fy?B=z&%61=%2B&b=a", to = &url)
-  let actual = AzureSignatures.string_to_sign(&j, "myaccount", "PUT", &url, fields, 12)
-  TrialRuns.hold(
-    &r,
-    "Shared Key keeps the escaped path and the blanks of a value, and decodes the pairs of the query",
-    actual == "PUT\n\n\n12\n\n\n\n\n\n\n\n\nx-ms-date:today\nx-ms-empty:\nx-ms-meta-note:a  b \"two  spaces\"\n/myaccount/x%2Fy\na:+\nb:a,z",
-    "",
-  )
-  // The document names the lines of a signature in an address, and gives no example of one with its key.
-  let terms = stack(AzureSignatures.Sas(
-    account = "myaccount",
-    container = "sascontainer",
-    blob = "blob1.txt",
-    permissions = "rw",
-    start = 1684890835,
-    expiry = 1684919635,
-    addresses = "198.51.100.10-198.51.100.20",
-  ))
-  let text = AzureSignatures.service_string_to_sign(&j, &terms)
-  let lines = j.room.joined([
-    "rw\n2023-05-24T01:13:55Z\n2023-05-24T09:13:55Z\n/blob/myaccount/sascontainer/blob1.txt\n\n198.51.100.10-198.51.100.20\nhttps\n",
-    AzureSignatures.version, "\nb\n\n\n\n\n\n\n"
-  ])
-  TrialRuns.hold(&r, "Blob Storage: the lines of the documented address with a signature", text == lines, text)
 }
 
 positional fn address_example(r: &TrialRuns.Run, j: &Jobs.Job) {

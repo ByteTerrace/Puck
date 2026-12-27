@@ -2,9 +2,9 @@
 raw module AzureTrials
 import AzureBlobs
 import AzureChains
-import AzureSignatures
 import AwsTrials
 import AzureTools
+import BlobLinks
 import Admissions
 import Base64
 import BlobStand
@@ -878,12 +878,6 @@ positional fn boxes(r: &TrialRuns.Run) {
     TrialRuns.hold(&r, "one user delegation key for all links", keys == 1 and links >= 2, "")
     delegated(&r, &j, &box)
     StorageTrials.large(&r, &j, &box, .blobs, if r.is_small then 32 << 20 else 256 << 20)
-  } else {
-    TrialRuns.works(&r, &j, "open a container", false)
-  }
-  if AzureSignatures.shared_key(&j, &who, BlobStand.account, Secrets.lying(BlobStand.account_key))
-      and open(&r, &j, &box, "keys", &who) {
-    StorageTrials.all(&r, &j, &box, .blobs, "Blob Storage by the key of the account, with links by it")
     let how = stack(Storage.How)
     let thing = stack(Storage.Thing)
     TrialRuns.works(
@@ -911,7 +905,7 @@ positional fn boxes(r: &TrialRuns.Run) {
     let _ = Storage.put(&j, &box, "from", "0123456789", &how, &thing)
     let part: &[u8] = j.room.zeros(4)
     let got = Storage.get(&j, &box, "from", 3, &part, &how, &thing) else 0
-    TrialRuns.works(&r, &j, "a range by the key", got == 4 and StorageTrials.is_text(part, 4, "3456"))
+    TrialRuns.works(&r, &j, "a range", got == 4 and StorageTrials.is_text(part, 4, "3456"))
     let large: &[u8] = j.room.zeros(9 << 20)
     let _ = TrialRuns.tell(&r, .blobs, "lose?times=3")
     let is_joined = Storage.upload(&j, &box, "in parts", large, &how, &thing)
@@ -925,8 +919,8 @@ positional fn boxes(r: &TrialRuns.Run) {
     let guest = stack(Credentials.Credential)
     let own = stack(Storage.Box)
     let page = stack(Storage.Page(things = Lists.List(memory = [])))
-    let is_in = AzureSignatures.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)))
-        and open(&r, &j, &own, "keys", &guest)
+    let is_in = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)))
+        and open(&r, &j, &own, "tokens", &guest)
         and Storage.list(&j, &own, &page)
     TrialRuns.works(&r, &j, "a signature that was handed over", is_in and page.things.count > 0)
     TrialRuns.fails(
@@ -938,7 +932,7 @@ positional fn boxes(r: &TrialRuns.Run) {
       "AuthorizationPermissionMismatch",
     )
   } else {
-    TrialRuns.works(&r, &j, "open a container with a key", false)
+    TrialRuns.works(&r, &j, "open a container", false)
   }
   TrialRuns.end_job(&j)
   other_names(&r)
@@ -950,7 +944,6 @@ positional fn other_names(r: &TrialRuns.Run) {
   let j = &TrialRuns.new_job(&r)[0] else { return }
   let app = stack(Entra.App)
   let who = stack(Credentials.Credential)
-  let key = stack(Credentials.Credential)
   let nobody = stack(Credentials.Credential)
   let box = stack(Storage.Box)
   let thing = stack(Storage.Thing)
@@ -981,27 +974,15 @@ positional fn other_names(r: &TrialRuns.Run) {
         and HttpRequests.send(&j, &request, &response)
         and response.status == 200,
   )
-  let is_open = AzureSignatures.shared_key(&j, &key, BlobStand.account, Secrets.lying(BlobStand.account_key))
-      and AzureBlobs.open(&j, &box, place, "keys-elsewhere", &key, &none_said)
-      and Storage.make(&j, &box)
-      and Storage.put(&j, &box, "a b/ü.txt", "0123456789", &how, &thing)
-  let count = Storage.get(&j, &box, "a b/ü.txt", 3, &to[0..4], &how, &thing) else 0
-  TrialRuns.works(&r, &j, "by a key, signed for the account of the key", is_open and count == 4)
   let all = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list, seconds = 600)))
   let page = stack(Storage.Page(things = Lists.List(memory = [])))
   let guest = stack(Credentials.Credential)
-  let is_listed = AzureSignatures.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)))
-      and AzureBlobs.open(&j, &box, place, "keys-elsewhere", &guest, &none_said)
+  let is_listed = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)))
+      and AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &guest, &said)
       and Storage.list(&j, &box, &page)
   TrialRuns.works(&r, &j, "by a signature", is_listed and page.things.count == 1)
-  TrialRuns.fails(
-    &r,
-    &j,
-    "a key of another account than the one that is said",
-    AzureBlobs.open(&j, &box, place, "keys", &key, &stack(AzureBlobs.Options(account = "another"))),
-    .wrong,
-    "another",
-  )
+  let second = Storage.link(&j, &box, "public.txt", &hour)
+  TrialRuns.fails(&r, &j, "a link by a link", Secrets.is_there(second), .wrong, "signed by a principal")
   Credentials.anonymous(&nobody)
   let is_public = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &nobody, &none_said)
   let got = Storage.get(&j, &box, "public.txt", 0, &to, &how, &thing) else 0
@@ -1013,6 +994,8 @@ positional fn other_names(r: &TrialRuns.Run) {
   )
   let is_put = Storage.put(&j, &box, "public.txt", "x", &how, &thing)
   TrialRuns.fails(&r, &j, "and nothing else", is_put, .refused, "NoAuthenticationInformation")
+  let mine = Storage.link(&j, &box, "public.txt", &hour)
+  TrialRuns.fails(&r, &j, "a link by nobody", Secrets.is_there(mine), .wrong, "signed by a principal")
   let empty = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &stack(Credentials.Credential), &none_said)
       and Storage.look(&j, &box, "public.txt", &how, &thing)
   TrialRuns.fails(&r, &j, "a credential that nobody set up", empty, .wrong, "no credential")
@@ -1044,7 +1027,7 @@ positional fn other_names(r: &TrialRuns.Run) {
 }
 
 positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
-  let terms = stack(AzureSignatures.Sas(
+  let terms = stack(BlobLinks.Terms(
     blob = "plain",
     permissions = "r",
     addresses = "127.0.0.1-127.0.0.9",
@@ -1364,8 +1347,6 @@ positional fn forbidden(r: &TrialRuns.Run) {
     .unsupported,
     "no page",
   )
-  let is_key = AzureSignatures.shared_key(&j, &who, BlobStand.account, Secrets.lying(BlobStand.account_key))
-  TrialRuns.fails(&r, &j, "the key of an account", is_key, .unsupported, "every visitor could read")
   TrialRuns.fails(&r, &j, "a managed identity", ManagedIdentities.system_assigned(&j, &who), .unsupported, "page")
   TrialRuns.fails(
     &r,

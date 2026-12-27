@@ -69,7 +69,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' = {
   properties: {
     accessTier: 'Hot'
     allowBlobPublicAccess: false
-    // Shared Key is tried against a stand-in. A real account takes tokens alone.
+    // Nothing here goes in by the key of the account.
     allowSharedKeyAccess: false
     defaultToOAuthAuthentication: true
     minimumTlsVersion: 'TLS1_2'

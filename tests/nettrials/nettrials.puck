@@ -4,7 +4,7 @@
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
 ///                                     ends with the page, with 0 if all held
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureChains, AzureSignatures, AzureTools, AzureTrials, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials
+raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureChains, AzureTools, AzureTrials, BlobLinks, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials
 import AwsTrials
 import AzureTrials
 import BlobStand
@@ -136,8 +136,8 @@ entry(start: ptr) -> u32 {
     names = Lists.List(memory = []),
   ))
   for text in stack([
-    EntraStand.app_secret, "a wrong word that must not be shown", CloudStand.key_secret, BlobStand.account_key,
-    "made/up+", "made-up-refresh-", EntraStand.word, CloudStand.word
+    EntraStand.app_secret, "a wrong word that must not be shown", CloudStand.key_secret, "made/up+", "made-up-refresh-",
+    EntraStand.word, CloudStand.word
   ]) {
     base.room.push(&r.spoken, text)
   }
