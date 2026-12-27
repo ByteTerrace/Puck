@@ -805,12 +805,7 @@ positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &Bl
 // more.
 positional fn learn_clock(j: &Jobs.Job, response: &HttpRequests.Response, least: u32) {
   let theirs = Dates.read_http(text = HttpRequests.header(&response, "Date")) else { return }
-  let off = i64(min(theirs, 1 << 40)) - i64(min(j.now(), 1 << 40))
-  if off > -i64(least) and off < i64(least) { return }
-  let b = &j.base_of()[0]
-  b.lock()
-  b.ahead = sat(b.ahead + off)
-  b.unlock()
+  j.base_of()[0].learn_clock(theirs, least)
 }
 
 /// Opens the container that [link] leads into, with what the link lets do. Returns the name of the blob or the folder
