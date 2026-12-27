@@ -171,8 +171,15 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
     mode = 0x180
   }
   let own = at_path(path = path, does = (name) { numbered(descriptor = c_open(name, 0xC1 | ends_with_us, mode)) })
-  if like == "" or own.code != 0 { return own }
-  let code = told(c_fchmod(fd = fd(of = own.value), mode = kept))
+  if own.code != 0 { return own }
+  var code: u32 = 0
+  if like != "" { code = told(c_fchmod(fd = fd(of = own.value), mode = kept)) }
+  if like == "" and rights == .private {
+    // A disk without rights, as FAT, takes the mode without a word and lets everybody in.
+    let status = stack(Status)
+    code = look(folder = fd(of = own.value), name = "\0", flags = no_path, to = &status)
+    if code == 0 and status.mode & 0x3F != 0 { code = not_supported }
+  }
   if code == 0 { return own }
   let _ = close(file = own.value)
   let _ = remove(path = path)

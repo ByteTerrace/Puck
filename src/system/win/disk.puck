@@ -19,6 +19,16 @@ foreign win64 "kernel32.dll" {
   fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
   fn GetFileInformationByHandleEx(file: ptr, kind: i32, information: ptr, size: u32) -> i32
   fn SetFileInformationByHandle(file: ptr, kind: i32, information: ptr, size: u32) -> i32
+  fn GetVolumeInformationByHandleW(
+    file: ptr,
+    name: ptr,
+    name_size: u32,
+    serial: ptr,
+    longest: ptr,
+    flags: ptr,
+    kind: ptr,
+    kind_size: u32,
+  ) -> i32
   fn GetFileAttributesW(path: ptr) -> u32
   fn DeleteFileW(path: ptr) -> i32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
@@ -249,7 +259,23 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
     }
     let own = created(path = path, security = security)
     let _ = LocalFree(at = load(ptr, security + 8))
-    return own
+    if own.code != 0 { return own }
+    // A disk without rights, as FAT, takes the list without a word and lets everybody in (FILE_PERSISTENT_ACLS).
+    let flags = stack([0u32])
+    let code = told(GetVolumeInformationByHandleW(
+      file = ptr(own.value),
+      name = null,
+      name_size = 0,
+      serial = null,
+      longest = null,
+      flags = address(flags),
+      kind = null,
+      kind_size = 0,
+    ))
+    if code == 0 and flags[0] & 8 != 0 { return own }
+    let _ = close(file = own.value)
+    let _ = remove(path = path)
+    return Services.Answer(code = if code == 0 then 50 else code)
   }
   let heap = GetProcessHeap()
   let list = HeapAlloc(heap = heap, flags = 0, bytes = rights_bytes)
