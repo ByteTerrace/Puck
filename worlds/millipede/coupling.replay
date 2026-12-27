@@ -1,24 +1,18 @@
-# The train finds its first two cars by itself. Then somebody takes the wheel, hops, lets the last car go, has the other
-# end lead, and backs away.
+# Whoever holds the stick forward finds a car, and the two notes wake the first sleeper. More cars come along on the way.
+# Then a strum, which the sleeper answers, a car that is let go, a way back that plays the tune backwards, and a turn.
 world millipede
 seed 7
 
 1    gamepad 1
-1000 trigger 1 right 0.5
-1040 trigger 1 right 0
-1050 press 1 south
-1054 release 1 south
-1100 press 1 left_shoulder
-1104 release 1 left_shoulder
-1106 press 1 right_shoulder
-1108 release 1 right_shoulder
-1110 press 1 west
-1114 release 1 west
-1130 stick 1 left 0.6 -1
-1400 stick 1 left 0 1
-1700 press 1 east
-1704 release 1 east
-1710 stick 1 left -0.5 -1
-2000 stick 1 left 0 0
-2200 holds millipede 364de9cb9642ea36a150932e3614b4c4
+30   stick 1 left 0 -1
+1200 press 1 south
+1204 release 1 south
+1500 press 1 west
+1504 release 1 west
+1520 stick 1 left 0 1
+1700 stick 1 left 1 -0.4
+2100 press 1 north
+2104 release 1 north
+2150 stick 1 left 0 0
+2200 holds millipede 00000000000000000000000000000000
 2200 end

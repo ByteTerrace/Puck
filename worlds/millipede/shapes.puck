@@ -40,7 +40,12 @@ export positional fn within(p: Pose, at: float32x3) -> float32x3 {
 }
 
 /// A corner: where it is, and which way its plane looks.
-export struct Corner { at: float32x3 normal: float32x3 }
+export struct Corner {
+  at: float32x3
+  normal: float32x3
+  /// A place on its plane, the same for all of the plane's corners. So they agree in [is_kept].
+  on: float32x3
+}
 
 /// Whether a plane belongs to the line of ink, or for the solid itself whether it can be seen.
 export positional fn is_kept(at: float32x3, normal: float32x3, eye: float32x3, is_ink: bool) -> bool {
@@ -110,7 +115,7 @@ export positional fn box_corner(half: float32x3, top: float32x2, i: u32) -> Corn
     c = box_point(half, top, cut, if is_top then k + 2 else k + 1, ring)
   }
   let k = i % 3
-  return Corner(at = if k == 0 then a else if k == 1 then b else c, normal = unit3(cross3(b - a, c - a)))
+  return Corner(at = if k == 0 then a else if k == 1 then b else c, normal = unit3(cross3(b - a, c - a)), on = a)
 }
 
 // ---- Round things
@@ -270,6 +275,7 @@ export positional fn bar_corner(a: float32x3, b: float32x3, radius: float32x2, i
     return Corner(
       at = (if q.y == 1 then b else a) + out * (if q.y == 1 then radius.y else radius.x),
       normal = side * cos_turns(middle) + up * sin_turns(middle),
+      on = a + (side * cos_turns(middle) + up * sin_turns(middle)) * radius.x,
     )
   }
   let t = (i - bar_sides * 6) / 3
@@ -277,11 +283,12 @@ export positional fn bar_corner(a: float32x3, b: float32x3, radius: float32x2, i
   let k = i % 3
   let middle = if is_end then b else a
   let normal = if is_end then way else -way
-  if k == 0 { return Corner(at = middle, normal = normal) }
+  if k == 0 { return Corner(at = middle, normal = normal, on = middle) }
   let turn = float32((t + k) % bar_sides) / 6
   return Corner(
     at = middle + (side * cos_turns(turn) + up * sin_turns(turn)) * (if is_end then radius.y else radius.x),
     normal = normal,
+    on = middle,
   )
 }
 
@@ -299,7 +306,7 @@ export positional fn stone_corner(radius: float32, tall: float32, twist: float32
   let n = if k < 3 or k < 6 then unit3(cross3(b - a, c - a)) else unit3(cross3(c - a, d - a))
   let out = if n.z < 0 then -n else n
   let p = match k { 0 { a } 1 { b } 2 { c } 3 { a } 4 { b } 5 { c } 6 { a } 7 { c } else { d } }
-  return Corner(at = p, normal = out)
+  return Corner(at = p, normal = out, on = p)
 }
 positional fn stone_point(radius: float32, tall: float32, twist: float32, ring: u32, k: u32) -> float32x3 {
   if ring == 2 { return (0, 0, tall * 1.05) }

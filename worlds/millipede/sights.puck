@@ -790,7 +790,7 @@ pass boulders: graphics(screen, depth) {
     let tall = 0.25 + (s.w - 0.7) * 0.5
     let c = Shapes.stone_corner(s.w + more, tall + more, fract(s.w * 17), u32(i))
     let at = c.at + (s.x, s.y, s.z)
-    if deep < 0 or not Shapes.is_kept(at, c.normal, Cameras.place(v), ink) {
+    if deep < 0 or not Shapes.is_kept(c.on + (s.x, s.y, s.z), c.normal, Cameras.place(v), ink) {
       return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0)
     }
     (Cameras.project(v, at), at, c.normal, if ink then 1u32 else 0)
@@ -884,14 +884,16 @@ pass hulls: graphics(screen, depth) {
     let corner = Shapes.box_corner(half, top, u32(i))
     var there = corner.at
     var normal = corner.normal
+    var on = corner.on
     if moves == Cars.turns {
       let turn = eye[1].z * 0.16
       there = around(there, turn)
       normal = around(normal, turn)
+      on = around(on, turn)
     }
     let at = Shapes.placed(p, middle + there)
     let out = Shapes.turned(p, normal)
-    if not Shapes.is_kept(at, out, Cameras.place(v), ink) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0, 0, 0) }
+    if not Shapes.is_kept(Shapes.placed(p, middle + on), out, Cameras.place(v), ink) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0, 0, 0) }
     (Cameras.project(v, at), at, out, shine, if ink then 100u32 else paint, kind)
   }
   fragment(at: float32x3, normal: float32x3, shine: float32, paint: u32, kind: u32) -> color0 {
@@ -1083,7 +1085,7 @@ pass arms: graphics(screen, depth) {
     if deep < -3 or (ink and deep > 160) or deep > 500 { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
     let more = if ink then Shapes.ink_at(max(deep, 0)) else 0
     let c = Shapes.bar_corner((a.x, a.y, a.z), (b.x, b.y, b.z), (a.w + more, b.w + more), u32(i))
-    if not Shapes.is_kept(c.at, c.normal, Cameras.place(v), ink) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
+    if not Shapes.is_kept(c.on, c.normal, Cameras.place(v), ink) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
     var paint: u32 = if nth % 3 == 0 then 0 else if nth % 3 == 1 then 1 else 0
     if nth >= bars_wheels {
       paint = if (nth - bars_wheels) % 3 == 2 then 2 else 0
@@ -1178,7 +1180,7 @@ pass sleepers: graphics(screen, depth) {
     let inside = here + out * more
     let at = Shapes.placed(p, inside)
     let facing = Shapes.turned(p, normal)
-    if not Shapes.is_kept(at, facing, Cameras.place(v), ink) {
+    if not Shapes.is_kept(Shapes.placed(p, a), facing, Cameras.place(v), ink) {
       return (Shapes.none_at, (0, 0, 0), (0, 0, 0), (0, 0, 0), 0, 0)
     }
     (Cameras.project(v, at), at, facing, inside, g, if ink then 1u32 else 0)
@@ -1289,7 +1291,7 @@ pass legs: graphics(screen, depth) {
       c = if of % 2 == 0 then Shapes.bar_corner(root, bow, (0.45, 0.55) + float32x2(more), u32(i))
           else Shapes.bar_corner(bow, end, (0.55, 2.1 + nods * 0.3) + float32x2(more), u32(i))
     }
-    if not Shapes.is_kept(c.at, c.normal, Cameras.place(v), ink) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
+    if not Shapes.is_kept(c.on, c.normal, Cameras.place(v), ink) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
     (Cameras.project(v, c.at), c.at, c.normal, if ink then 1u32 else 0)
   }
   fragment(at: float32x3, normal: float32x3, is_ink: u32) -> color0 {
@@ -1331,7 +1333,9 @@ pass leans: compute(reeds * 2) {
       lean = lean + off / far * (much * 0.9)
       near = max(near, much + shown(game.train.cars[c].lit) * (1 - far / 26))
     }
-    (lean, clamp(near, 0, 1), 0)
+    // Beside a long train it does not lie down.
+    let much = Shapes.long2(lean)
+    (lean * (min(much, 0.55) / max(much, 0.01)), clamp(near, 0, 1), 0)
   }
 }
 
@@ -1374,7 +1378,7 @@ pass groves: graphics(screen, depth) {
     let size = 0.6 + foot.w * 0.022
     let c = if piece == 0 then Shapes.bar_corner((foot.x, foot.y, foot.z), top, (0.85, 0.42) + float32x2(more), u32(i))
         else Shapes.bar_corner(top + up * (h.x * size - more), top + up * (h.y * size + more), (h.z, h.w) * size + float32x2(more), u32(i))
-    if not Shapes.is_kept(c.at, c.normal, Cameras.place(v), ink) {
+    if not Shapes.is_kept(c.on, c.normal, Cameras.place(v), ink) {
       return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0, 0)
     }
     let is_awake = latest(game.land.sleepers[g].is_awake)
