@@ -215,6 +215,8 @@ positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) 
     moves[k] = Seats.Move(to = at_place(place.number, place.in_register, Seats.rbp, 16), from = Seats.spot(&w, u))
   }
   w.move_all(moves)
+  // Nothing behind the return gives them back, and the caller may have a value there.
+  w.give_back()
   // Code of others can be slow while the upper halves hold something.
   if outside and w.n.vexed { Seats.bare(&w, the_zeroupper) }
   exit(&w)

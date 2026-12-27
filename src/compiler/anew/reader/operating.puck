@@ -399,6 +399,17 @@ export positional fn wants_left(c: &Writing.Writer, state: &Sum) -> u32 {
   return for_each_lane(&c, x, state.due_x)
 }
 
+// A choice between written vectors whose lanes say no type, in a product where [first] still waits, has the lanes of
+// the place, or else of the single number beside it, which is [other] or 0.
+positional fn written_choice(c: &Writing.Writer, state: &Sum, first: Writing.Found, other: u32) -> u32 {
+  if state.op != .multiply or first.node == nowhere or not chooses_written(&c, first.node) { return 0 }
+  if Calling.hint(&c, first.node) != 0 { return 0 }
+  let lanes = Calling.lanes_in(&c, first.node)
+  if Operators.lanes_of(&c, state.want) == lanes { return state.want }
+  if other == 0 or Operators.lanes_of(&c, other) > 1 or Operators.kind_of(&c, other) == .none { return 0 }
+  return Operators.spread(&c, other, lanes)
+}
+
 /// The type as which the left side, which gave [first], is read once more before the right one, or 0. It comes before
 /// what stands behind the sign, so the type of that is asked for by its look.
 export positional fn again_left(c: &Writing.Writer, state: &Sum, first: Writing.Found) -> u32 {
@@ -408,6 +419,8 @@ export positional fn again_left(c: &Writing.Writer, state: &Sum, first: Writing.
   // The count of a shift says nothing of what is shifted.
   let is_shift = op == .shift_left or op == .shift_right
   let look = if is_shift then state.want else Calling.hint(&c, y)
+  let chosen = written_choice(&c, &state, first, look)
+  if chosen != 0 { return chosen }
   if Settling.is_number_node(&c, first.node) and look != 0 and Operators.kind_of(&c, look) != .none {
     let is_single = Operators.lanes_of(&c, look) < 2 or Calling.lanes_in(&c, first.node) == 1
     return if is_single then lane_beside(&c, first.node, look) else Operators.bare(&c, look)
@@ -451,6 +464,9 @@ export positional fn wants_right(c: &Writing.Writer, state: &Sum, first: Writing
 
 /// The type as which the right side, which gave [second], is read once more, or 0.
 export positional fn again_right(c: &Writing.Writer, state: &Sum, second: Writing.Found) -> u32 {
+  let other = if state.first.is == .value or state.first.is == .place then state.first.type else 0
+  let chosen = if second.is == .waiting then written_choice(&c, &state, second, other) else 0
+  if chosen != 0 { return chosen }
   let due = due_beside(&c, state.op, state.first.type, state.want)
   return beside_due(&c, second, state.first, state.want, due)
 }
