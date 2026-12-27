@@ -47,7 +47,7 @@ export struct Hollow {
 
 export const hollow: Hollow = Hollow(left = 72, right = 88, top = 0)
 
-export const columns: u32 = 13
+export const columns: u32 = 14
 
 /// The column [k], for the rules and for the card.
 export fn column(k: u32 in 0..columns) -> Column {
@@ -65,6 +65,7 @@ export fn column(k: u32 in 0..columns) -> Column {
     10 { Column(left = 94, right = 97, top = 17) }
     11 { Column(left = 104, right = 107.5, top = 13) }
     12 { Column(left = 114, right = 118, top = 16) }
+    13 { Column(left = 8.5, right = 10.5, top = 12) }
   }
 }
 

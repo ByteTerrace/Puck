@@ -46,15 +46,17 @@ input told: Bindings.Given
 export const height: fixed64 = 14
 export const sight: fixed64 = 14
 /// How much it has to see of somebody, in ticks, to catch them.
-export const patience: u32 = 45
+export const patience: u32 = 120
+// Where the light begins: who stands at the start is in a shadow, and it walks away.
+const dawn: fixed64 = 12
 /// How long the picture holds after somebody was caught.
 export const held: u32 = 40
 
 /// All that a tick changes, but for the hands: whoever has a copy can play it on.
 export struct Game {
   hero: Hero.Body = Hero.Body(at = Canyon.start)
-  light: fixed64 in -64..=128 = 30
-  goes: fixed64 in -16..=16 = 5         /// metres in a second
+  light: fixed64 in -64..=128 = dawn
+  goes: fixed64 in -16..=16 = -4         /// metres in a second
   seen: u32 in 0..=patience = 0         /// how much the light has seen
   bare: u32 in 0..=3 = 0                /// how much of the hero is in the light now: feet, chest and head
   rest: u32 in 0..=held = 0             /// ticks until it goes on after somebody was caught
@@ -84,8 +86,8 @@ fn again(own: &Game) {
   own.hero = Hero.Body(at = Canyon.start)
   own.seen = 0
   own.bare = 0
-  own.light = 30
-  own.goes = min(5 + fixed64(min(own.rounds, 6)) / 2, 8)
+  own.light = dawn
+  own.goes = -min(4 + fixed64(min(own.rounds, 8)) / 2, 8)
 }
 
 // How fast a shadow goes while the light goes with a speed of 1: the other way.
@@ -128,7 +130,7 @@ export fn advance(own: &Game, wish: Hero.Wish) {
   own.bare = (if own.is_lit(up = 0.2) then 1 else 0)
       + (if own.is_lit(up = clamp(top / 2)) then 1 else 0)
       + (if own.is_lit(up = clamp(top - 0.2)) then 1 else 0)
-  if own.bare == 0 { sat(own.seen -= 1) } else { own.seen = min(own.seen + own.bare, patience) }
+  if own.bare == 0 { sat(own.seen -= 2) } else { own.seen = min(own.seen + own.bare, patience) }
   if own.seen == patience {
     sat(own.caught += 1)
     own.rest = held
