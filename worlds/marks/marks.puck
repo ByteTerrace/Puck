@@ -33,7 +33,14 @@ const deals_of_a_ticket: u32 = 4096
 // So many ticks a town that is done, or that failed, is shown.
 const rest: u32 = 300
 const patience: u32 = 600
-// With eight kinds there are seven degrees of freedom: chance goes over this once in some 10^17 times.
+// Pearson statistic, seven degrees of freedom only when all kinds have mass.
+// The first reported integer is 101. For an exact transfer of d draws between the two
+// weight-five bins in N = 28m draws, chi-square is 2*d*d/(5m). Thus the first alarm
+// has d = ceil(sqrt(252.5*m)). At N = 280,000 it takes 1,590 draws (0.568 percentage
+// points). At 28,000,000 it takes 15,891 (0.0568 points). A 0.1 point shift in
+// each of these bins reaches 101 at about 9.02 million draws in one unchanged table.
+// These are noiseless boundaries. Actual first crossings vary. A new deal of weights,
+// ticket or roll starts a new sample. Small biases can escape every short run.
 const most_odd: u64 = 100
 
 /// What can turn out wrong.
@@ -125,7 +132,9 @@ property(weights: u32x4 in 0..=9, more: u32x4 in 0..=9, words: u32x2) {
 
 // How far the columns are from the weights, in parts of 2^32 of a column times [total]: at most a part for each column.
 fn is_table_right(table: [Weights.Column; Press.kinds], weights: [u32; Press.kinds]) -> bool {
+  if sum(for w in weights { u64(w) }) != total { return false }
   for kind in 0..Press.kinds {
+    if table[kind].other >= Press.kinds { return false }
     var parts: u64 = 0
     for k in 0..Press.kinds {
       let own: u64 = if table[k].other == k then 1 << 32 else table[k].keeps
@@ -145,8 +154,13 @@ fn weigh(own: &State) {
       or not is_table_right(table = own.table, weights = own.weights) {
     own.note(what = .weights, number = own.melted, expected = total, got = 0)
   }
+  own.restart_counts()
+}
+
+fn restart_counts(own: &State) {
   own.seen = 0
   own.drawn = 0
+  own.odd = 0
 }
 
 fn row_worth(own: &State) -> i32 {
@@ -224,6 +238,10 @@ fn open(own: &State) {
 
 // Chi-square of what the draws came to, rounded down.
 fn count_odds(own: &State) {
+  let counted = sum(for n in own.seen { u128(n) })
+  if counted != own.drawn {
+    own.note(what = .odds, number = Press.kinds + 1, expected = own.drawn, got = u64(counted) else greatest(u64))
+  }
   if own.drawn == 0 { return }
   var odd: u64 = 0
   for kind in 0..Press.kinds {
@@ -233,8 +251,9 @@ fn count_odds(own: &State) {
       if got != 0 { own.note(what = .odds, number = kind, expected = 0, got = own.seen[kind]) }
       continue
     }
-    // Counts that are off by more than 2^40 are wrong whatever they are divided by.
-    let off: u64 in 0..=1 << 40 = clamp(max(due, got) - min(due, got))
+    // Even at 2^64 draws, (2^50)^2 / (28^2 * 2^64) exceeds the alarm.
+    // Keep enough headroom in u128 for the square and ten fractional bits.
+    let off: u64 in 0..=1 << 50 = clamp(max(due, got) - min(due, got))
     let part = u64(u128(off * u128(off)) * 1024 / (due * total)) else greatest(u64)
     sat(odd += part)
   }
@@ -333,7 +352,7 @@ tick {
     state.note(what = .draws, number = ticks % slots, expected = again.words.x, got = words.x)
   }
   // The table has to be that of the weights of now, however often they moved.
-  if ticks % 64 == 0 and not is_table_right(table = table, weights = weights) {
+  if not is_table_right(table = table, weights = weights) {
     state.note(what = .weights, number = melted, expected = total, got = sum(for w in weights { u64(w) }))
   }
   // One row a tick, both ways.
@@ -346,11 +365,15 @@ tick {
     state.note(what = .sheets, number = row, expected = dealt, got = u64(stamped) + melted + slots)
   }
   // As many draws more as somebody wants.
+  if drawn > greatest(u64) - u64(draws) {
+    state.note(what = .odds, number = Press.kinds + 1, expected = greatest(u64), got = drawn)
+    state.restart_counts()
+  }
   for j in 0..draws {
     let kind = Weights.pick(from = table, draw = (random_at(dice, 2 * j), random_at(dice, 2 * j + 1)))
-    wrap(seen[kind] += 1)
+    sat(seen[kind] += 1)
   }
-  wrap(drawn += draws)
+  sat(drawn += draws)
   state.count_odds()
 }
 
@@ -365,8 +388,10 @@ fn offer(own: &State, index: u64 in 0..1 << 46, words: u32x2) -> Offer {
 
 /// Has so many draws more in each tick, and counts them from now on.
 export fn roll(own: &State, _who: asker in 0..8, draws: u32 in 0..=most_draws) -> u64 {
+  let previous = own.drawn
   own.draws = draws
-  return own.drawn
+  own.restart_counts()
+  return previous
 }
 
 /// Opens a ticket by its number, with the same town and the same strips each time.
@@ -394,6 +419,64 @@ example {
   tick(own = &own)
   own.ticket == 1 and own.offers[0] == first and own.wanted[0] == skyline
   own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.weights[0] = 4 + (1 << 29)
+  not is_table_right(table = own.table, weights = own.weights)
+  own.weights = greatest(u32)
+  own.weigh()
+  own.wrong.what == .weights
+  own.weights = 0
+  not Weights.build(columns = own.table, weights = own.weights)
+  own.weights[7] = total
+  own.weigh()
+  is_table_right(table = own.table, weights = own.weights)
+  for i in 0..Press.kinds {
+    Weights.pick(from = own.table, draw = (0, i << 29)) == 7
+    Weights.pick(from = own.table, draw = (greatest(u32), (i << 29) | 0x1fffffff)) == 7
+  }
+  own.wrong = Wrong()
+  own.drawn = 1
+  own.seen[0] = 1
+  own.count_odds()
+  own.wrong.what == .odds and own.wrong.number == 0
+}
+
+example {
+  let own = stack(State)
+  own.drawn = 280000
+  for i in 0..Press.kinds { own.seen[i] = u64(first_weights[i]) * 10000 }
+  sat(own.seen[1] += 1589)
+  sat(own.seen[2] -= 1589)
+  own.count_odds()
+  own.wrong == Wrong() and own.odd == 100
+  sat(own.seen[1] += 1)
+  sat(own.seen[2] -= 1)
+  own.count_odds()
+  own.wrong.what == .odds and own.wrong.got == 101
+  roll(own = &own, _who = 0, draws = 1) == 280000
+  own.drawn == 0 and own.odd == 0
+  tick(own = &own)
+  own.drawn == 1
+}
+
+example {
+  let own = stack(State)
+  own.drawn = 28u64 << 59
+  for i in 0..Press.kinds { own.seen[i] = u64(first_weights[i]) << 59 }
+  sat(own.seen[1] += 1 << 42)
+  sat(own.seen[2] -= 1 << 42)
+  own.count_odds()
+  own.wrong.what == .odds
+  own.wrong = Wrong()
+  own.restart_counts()
+  own.drawn = 280000
+  for i in 0..Press.kinds { own.seen[i] = u64(first_weights[i]) * 10000 }
+  sat(own.seen[1] += 1)
+  own.count_odds()
+  own.wrong.what == .odds and own.wrong.got == 280001
 }
 
 world marks {
