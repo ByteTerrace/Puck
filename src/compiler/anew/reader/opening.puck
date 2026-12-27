@@ -154,6 +154,8 @@ export positional fn versions(s: &Subjects.Subject, node: u32, alone: Kinds.Kind
     }
     part = s.after(node, part)
   }
+  // Where the list is wrong, which was told, the name stands for no type, so that nothing is told of what names it.
+  if has_types and types.count == 0 { s.work.push(&types, s.desk.unknown) }
   if not has_types and not has_lanes { return [] }
   if not has_types { s.work.push(&types, if alone == .none then 0 else s.plain(alone)) }
   if not has_lanes { lanes = Families.Lanes(low = 0, high = 0) }
@@ -189,13 +191,20 @@ export positional fn is_said(s: &Subjects.Subject, node: u32, name: [u8]) -> boo
   while part != nowhere bound nowhere {
     let kind = s.kind(part)
     if kind == .Parameters {
-      if any(for k in 0..s.count(part) { Families.is_in(&s, s.first(s.part(part, k)), name) }) { return true }
-    } else if Typing.is_type(kind) and Families.is_in(&s, part, name) {
+      if any(for k in 0..s.count(part) { Families.is_in(&s, unranged(&s, s.first(s.part(part, k))), name) }) {
+        return true
+      }
+    } else if Typing.is_type(kind) and Families.is_in(&s, unranged(&s, part), name) {
       return true
     }
     part = s.after(node, part)
   }
   return false
+}
+
+// The type [node] without its limits: those alone do not say what a name in them stands for, since a call has none.
+positional fn unranged(s: &Subjects.Subject, node: u32) -> u32 {
+  return if s.kind(node) == .RangedType then s.first(node) else node
 }
 
 positional fn listed(s: &Subjects.Subject, node: u32, part: u32, group: [u8], to: &Lists.List(u32)) {

@@ -212,6 +212,8 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
   // What no tick changes is the same in every snapshot. A name stands for a place in a constant table too, whose
   // members a shader reads one by one, each in its own type.
   let from = root(&c, one.value).op
+  // A row of a table of rows is many values.
+  if from == .table and c.s.row(one.type).is.form == .array { return no_snapshot(&c, node) }
   if from != .sample and from != .table { return one }
   // The name of a `let` stands for the place, so that each member is read where it is used.
   return Writing.Found(is = .place, type = one.type, value = one.value, is_made = true)

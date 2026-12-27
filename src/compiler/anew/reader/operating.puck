@@ -272,14 +272,19 @@ export positional fn wants_borrowed(c: &Writing.Writer, want: u32) -> u32 {
 /// reference: only what holds arrays is always in its place.
 export positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
   if not c.plays { return false }
-  var at = node
-  while c.s.kind(at) == .Select or (c.s.kind(at) == .Group and c.s.count(at) == 1) bound nowhere { at = c.s.first(at) }
-  if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { return false }
-  let what = c.s.meaning(c.s.name(at, 0))
+  let what = root_of(&c, node)
   let type = if what.means == .field then (c.s.parts(c.s.m.state)[what.at] else Types.Part()).type
       else if what.means == .input then (c.s.m.inputs.get(what.at) else Modules.Input()).type
       else 0
   return type != 0 and c.s.row(type).traits & .in_place == .none
+}
+
+/// What the name means from which [node] takes members, where it is none that the code declares.
+export positional fn root_of(c: &Writing.Writer, node: u32) -> Modules.Meaning {
+  var at = node
+  while c.s.kind(at) == .Select or (c.s.kind(at) == .Group and c.s.count(at) == 1) bound nowhere { at = c.s.first(at) }
+  if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { return Modules.Meaning() }
+  return c.s.meaning(c.s.name(at, 0))
 }
 
 /// Tells that no reference leads to what [node] takes or stands before.
@@ -627,7 +632,10 @@ export positional fn wants_second(c: &Writing.Writer, state: &Compared, first: W
   state.first = side(&c, first, state.x)
   let has = if state.first.is == .value or state.first.is == .place then Operators.bare(&c, state.first.type) else 0
   c.sense.exact_lanes = state.first.is == .value and state.first.is_formula and c.s.kind(state.y) == .Group
-  return if Calling.waits(&c, state.y) and has != 0 then has else formula_in(&c, state.first.type)
+  // An enum is said to the other side also where that needs no word, so that a qualifier there is known to be one too
+  // many.
+  let says = Calling.waits(&c, state.y) or c.s.row(has).is.form == .choice
+  return if says and has != 0 then has else formula_in(&c, state.first.type)
 }
 
 /// The type as which the side that gave [own] is read once more beside [other], or 0.

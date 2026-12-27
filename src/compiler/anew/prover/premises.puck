@@ -17,10 +17,14 @@ import Results
 
 const nowhere: u32 = Core.nowhere
 
+// How deep conditions stand in each other, two calls for each `and` of a long row of them.
+const most_joined: u32 = 512
+
 // Learns that the truth value [v] is [is_so].
 export positional fn holds(k: &Proof.Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so) else { return } }
 
-positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth 64 bound greatest(u32) {
+// What is said deeper in the condition than is looked is not learned: less is known then, and nothing that is not so.
+positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth most_joined bound greatest(u32) {
   if v == nowhere or k.r.is_idle { return }
   k.r.narrow(v, Bounds.exactly(if is_so then 1 else 0))
   Meetings.took(&k, v)
@@ -32,16 +36,20 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth 64 bound 
   let a = k.body.read(step, 0)
   let b = k.body.read(step, 1)
   match step.op {
-    complement { known_as(&k, a, not is_so) }
+    complement { known_as(&k, a, not is_so) else { } }
     bits_and, bits_or {
       // Both hold, or neither does. Of one that is not so the other says it once the first is known.
       if (step.op == .bits_and) == is_so {
-        known_as(&k, a, is_so)
-        known_as(&k, b, is_so)
+        known_as(&k, a, is_so) else { }
+        known_as(&k, b, is_so) else { }
         return
       }
       let other = Bounds.exactly(if is_so then 0 else 1)
-      if k.r.range(a) == other { known_as(&k, b, is_so) } else if k.r.range(b) == other { known_as(&k, a, is_so) }
+      if k.r.range(a) == other {
+        known_as(&k, b, is_so) else { }
+      } else if k.r.range(b) == other {
+        known_as(&k, a, is_so) else { }
+      }
     }
     equal, unequal, less, at_most, greater, at_least {
       let op = if is_so then step.op else step.op.opposite()
@@ -49,8 +57,8 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth 64 bound 
         // Two truth values.
         let one = k.r.range(a)
         let other = k.r.range(b)
-        if other.is_one() { known_as(&k, a, (other.low.near() == 1) == (op == .equal)) }
-        if one.is_one() { known_as(&k, b, (one.low.near() == 1) == (op == .equal)) }
+        if other.is_one() { known_as(&k, a, (other.low.near() == 1) == (op == .equal)) else { } }
+        if one.is_one() { known_as(&k, b, (one.low.near() == 1) == (op == .equal)) else { } }
         return
       }
       relates(&k, op, a, b)
@@ -69,14 +77,14 @@ positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth 64 bound 
       let not_so = Bounds.exactly(if is_so then 0 else 1)
       let c = k.body.read(step, 2)
       if k.r.range(b) == not_so {
-        known_as(&k, a, false)
-        known_as(&k, c, is_so)
+        known_as(&k, a, false) else { }
+        known_as(&k, c, is_so) else { }
       } else if k.r.range(c) == not_so {
-        known_as(&k, a, true)
-        known_as(&k, b, is_so)
+        known_as(&k, a, true) else { }
+        known_as(&k, b, is_so) else { }
       }
     }
-    branch { from_ways(&k, value, step, is_so) }
+    branch { from_ways(&k, value, step, is_so) else { } }
     else { }
   }
 }
@@ -250,9 +258,12 @@ positional fn each_lane(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
 }
 
 // Learns that the result [value] of a construct is [is_so]: if one way alone gives that, that way was taken.
-positional fn from_ways(k: &Proof.Knowledge, value: Core.Value, own: Core.Step, is_so: bool) depth 64 bound greatest(
-  u32,
-) {
+positional fn from_ways(
+  k: &Proof.Knowledge,
+  value: Core.Value,
+  own: Core.Step,
+  is_so: bool,
+) depth most_joined bound greatest(u32) {
   var way = nowhere
   var given = nowhere
   var region = own.region
@@ -281,8 +292,8 @@ positional fn from_ways(k: &Proof.Knowledge, value: Core.Value, own: Core.Step, 
     k.r.is_idle = true
     return
   }
-  known_as(&k, k.body.read(own, 0), way == 0)
-  known_as(&k, given, is_so)
+  known_as(&k, k.body.read(own, 0), way == 0) else { }
+  known_as(&k, given, is_so) else { }
 }
 
 // Whether the truth value [v] cannot be [is_so] by how two numbers are to each other here. Their ranges say it where it

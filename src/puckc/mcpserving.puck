@@ -8,6 +8,7 @@
 /// programs take addresses.
 raw module McpServing
 import Base64
+import Checkouts
 import Consoles
 import Consoling
 import InputLines
@@ -22,7 +23,6 @@ import Paths
 import Shell
 import Texts
 import Views
-import Workspace
 
 const second: u64 = 1000000000
 // How long a message may be, and how many calls can wait at once.
@@ -100,7 +100,7 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     w.seconds = u32(min(Texts.parse_u64(text = (words[k + 1] else Shell.Path()).text) else 0, 1000000))
   }
   if length(words) != (if w.seconds == 0 then 0 else 2) {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "mcp takes `--tool-timeout` with the seconds that its client waits for a tool, and nothing else",
       second = "",
       third = "",
@@ -108,9 +108,9 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   // Nothing but messages may go to standard output.
   Shell.turn_aside()
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "mcp needs the checkout, whose worlds it runs", second = "", third = "")
+    return Checkouts.refuse(first = "mcp needs the checkout, whose worlds it runs", second = "", third = "")
   }
   if not Consoling.new_id(&w.session) { return 1 }
   let own = m.room.hex(w.session)
@@ -272,7 +272,7 @@ positional fn drop_place(at: ptr) {
 positional fn roots(m: &Shell.Shell, w: &Work) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   // A folder that cannot be read has been said, and the stores of the others can be told of.
-  let _ = m.list(m.room.joined([Workspace.home(&m), "/out/run"]), true, &all)
+  let _ = m.list(m.room.joined([Checkouts.home(&m), "/out/run"]), true, &all)
   for k in 0..runs_most { if w.runs[k].is_there { let _ = m.list(m.room.joined([w.runs[k].out, "/run"]), true, &all) } }
   let open = stack(Lists.List(Shell.Path))
   for one in all.used() {
@@ -589,7 +589,7 @@ positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], o
   let seed = Mcp.text_given(&m.room, of, "seed")
   if seed != "" { m.room.push_all(&words, m.room.joined(["--seed\0", seed, "\0"])) }
   // Each run has a store of its own, but the compiler takes what any of them made.
-  if m.shared == "" { m.room.push_all(&words, m.room.joined(["--cache-at\0", Workspace.home(&m), "/out/mcp/cache\0"])) }
+  if m.shared == "" { m.room.push_all(&words, m.room.joined(["--cache-at\0", Checkouts.home(&m), "/out/mcp/cache\0"])) }
   m.room.push_all(&words, m.held())
   return words.used()
 }

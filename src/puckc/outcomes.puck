@@ -11,6 +11,7 @@
 /// states pinball` plays that world and its replays alone.
 raw module Outcomes
 import Arenas
+import Checkouts
 import Coverage
 import Followed
 import Lists
@@ -24,7 +25,6 @@ import Supplies
 import Texts
 import Usage
 import Watched
-import Workspace
 import Wrongs
 
 // Ten minutes at 60 ticks a second.
@@ -55,20 +55,20 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push(&names, Shell.Path(text = Paths.name_of(word.text)))
     }
   }
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
+    return Checkouts.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
   }
   // What a world ends with stays while all else that its run took is given back.
   let kept_arena = stack(Arenas.Arena)
   let wrong = stack(Wrongs.Wrong)
   if not kept_arena.open(by = &m.system, first = 1 << 20) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   wrong.kept.open(&kept_arena.source)
   if only_one {
     if names.count != 0 {
-      return Workspace.refuse(first = "--one asks about all worlds together", second = "", third = "")
+      return Checkouts.refuse(first = "--one asks about all worlds together", second = "", third = "")
     }
     let has_plans = OneWorld.has_plans(&m, &wrong, home)
     let is_one = OneWorld.holds(&m, &wrong, home) and has_plans
@@ -92,7 +92,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   for one in names.used() {
     if any(for folder in folders.used() { Paths.name_of(folder.text) == one.text }) { continue }
-    return Workspace.refuse(first = "no folder of worlds/ with sources is called `", second = one.text, third = "`")
+    return Checkouts.refuse(first = "no folder of worlds/ with sources is called `", second = one.text, third = "`")
   }
   let whole = names.count == 0
   if whole and not OneWorld.has_plans(&m, &wrong, home) {
@@ -180,7 +180,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push(&all, '\n')
     }
     is_kept = m.write(file, all.used(), false)
-    if not is_kept { let _ = Workspace.cannot(&m, "write", file) }
+    if not is_kept { let _ = Checkouts.cannot(&m, "write", file) }
   }
   let is_good = is_whole and apart == 0 and is_one and leaves_nothing and takes_saves and replays_hold
   wrong.say_again()
@@ -260,7 +260,7 @@ positional fn play_replay(
   let text = m.read(file) else ""
   let now = with_states(&m, text, native)
   if now == text { return true }
-  if keep { return m.write(file, now, false) or Workspace.cannot(&m, "write", file) == 0 }
+  if keep { return m.write(file, now, false) or Checkouts.cannot(&m, "write", file) == 0 }
   let _ = wrong.add(&m, [m.shown(file), " does not say yet what its worlds hold: `puckc states --keep` writes it"])
   return false
 }
@@ -338,7 +338,7 @@ positional fn play(
 
 // Whoever asks for the end with Ctrl+C means all the worlds, and one that ended early is no finding.
 positional fn ended() -> u32 {
-  return Workspace.refuse(first = "ended as asked, before every world was compared", second = "", third = "")
+  return Checkouts.refuse(first = "ended as asked, before every world was compared", second = "", third = "")
 }
 
 // What `puckc run` is given for the world in [folder], with its store under [out].

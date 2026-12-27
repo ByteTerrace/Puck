@@ -11,6 +11,7 @@ raw module Profiling
 import Arenas
 import Builds
 import Bytes
+import Checkouts
 import CodeMaps
 import Columns
 import Commands
@@ -240,7 +241,7 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], o: &Options) ->
       o.has_seconds = true
       at = sat(at + 1)
       if o.seconds == 0 or o.seconds > 86400 {
-        let _ = Workspace.refuse(
+        let _ = Checkouts.refuse(
           first = "`--seconds` takes a number from 1 to 86400, not `",
           second = next,
           third = "`",
@@ -255,7 +256,7 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], o: &Options) ->
     }
   }
   if o.paths.count > 0 { return true }
-  let _ = Workspace.refuse(first = "name first the files or folders of a world or a program", second = "", third = "")
+  let _ = Checkouts.refuse(first = "name first the files or folders of a world or a program", second = "", third = "")
   return false
 }
 
@@ -266,7 +267,7 @@ export positional fn profile(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let l = stack(Look)
   l.shell = address(m)
   if not l.arena.open(by = &m.system, first = 1 << 26) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   l.room.open(&l.arena.source)
   l.names = l.room.zeros(Sampler.most_threads)
@@ -295,7 +296,7 @@ struct Played {
 }
 
 positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
-  if o.has_given { return Workspace.refuse(first = "a world takes no words behind `--`", second = "", third = "") }
+  if o.has_given { return Checkouts.refuse(first = "a world takes no words behind `--`", second = "", third = "") }
   let file = Running.host_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
   let has_end = any(for one in o.words.used() { one.text == "--ticks" or one.text == "--frames" })
@@ -408,7 +409,7 @@ positional fn answer_worlds(m: &Shell.Shell, s: &Sessions.Session, r: Running.Ru
   let b = stack(Builds.Build)
   if b.open(&m, r.out, r.objects) {
     b.asked = asked
-    b.through = r.through
+    b.through = Running.images_of(r.through)
     for k in 0..s.parts.count {
       if (s.parts.get(k) else Sessions.Part()).sort != .world { continue }
       if not b.gather(&s, k, stack(Builds.Parts)) { Shell.warn(b.told.used()) }
@@ -427,13 +428,13 @@ struct Program { session: Sessions.Session work: Programs.Work name: [u8] is_ope
 positional fn make(p: &Program, m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], out: [u8]) -> [u8] {
   let s = &p.session
   if not s.open(by = &m.system) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
   p.is_open = true
   if not SessionSources.give(&m, &l, &s, paths) { return "" }
   if not SessionCache.check(&m, &s, out) or m.lacks() {
-    let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return ""
   }
   SessionCache.put(&m, &s, out)
@@ -463,7 +464,7 @@ positional fn make(p: &Program, m: &Shell.Shell, l: &Workspace.Library, paths: [
     cache = stack(BuildCaches.Cache),
     told = &told,
   ) else {
-    let _ = Workspace.refuse(first = told.shortened(), second = "", third = "")
+    let _ = Checkouts.refuse(first = told.shortened(), second = "", third = "")
     return ""
   }
   return m.room.copy(file)
@@ -500,7 +501,7 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look, library: &Workspace.
   if file == "" { return 1 }
   l.own = m.room.joined([program.name, Shell.suffix])
   let path = m.whole(m.room.joined(["out/profile/", l.own]))
-  if not m.write(path, file, true) { return Workspace.cannot(&m, "write", path) }
+  if not m.write(path, file, true) { return Checkouts.cannot(&m, "write", path) }
   let c = stack(Child)
   c.path = address(m.room.joined([path, "\0"]))
   c.arguments = o.given.used()
@@ -511,11 +512,11 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look, library: &Workspace.
     c.to = Os.open_append(path = address(m.room.joined([said, "\0"])))
   }
   if not Os.thread(start = address(follow), given = address(c), stack = 1 << 20) {
-    return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
+    return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
   while atomic_add(u32, address(c.process), 0) == 0 and atomic_add(u32, address(c.done), 0) == 0 unbounded { pause() }
   let process = atomic_add(u32, address(c.process), 0)
-  if process == 0 { return Workspace.refuse(first = "cannot start `", second = path, third = "`") }
+  if process == 0 { return Checkouts.refuse(first = "cannot start `", second = path, third = "`") }
   let began = Os.now_ns()
   begin_look(given = address(l), process = process)
   var is_ended = false
@@ -547,7 +548,7 @@ positional fn start(m: &Shell.Shell, o: &Options, l: &Look, library: &Workspace.
 positional fn has_looked(l: &Look) -> bool {
   if l.is_open and l.samples.count > 0 { return true }
   let why = Sampler.refusal(t = &l.target)
-  let _ = Workspace.refuse(
+  let _ = Checkouts.refuse(
     first = "nobody could look at the run",
     second = if why == "" then "" else ": ",
     third = if why == "" then ", which was over too soon" else why,
@@ -596,7 +597,7 @@ positional fn begin(w: &Work, m: &Shell.Shell, o: &Options, l: &Look) -> bool {
   w.asked.function = o.function
   w.asked.total = l.samples.count
   if w.asked.page.open(&m.system) { return true }
-  let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   return false
 }
 

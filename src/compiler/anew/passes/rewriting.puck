@@ -14,6 +14,7 @@
 ///
 /// The cost is a visit for each step, and for each load or store a look at up to [most_held] places.
 module Rewriting
+import Evaluator
 import Folds
 import Lists
 import Pir
@@ -138,8 +139,8 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
     let made = p.given(value.type, 0, nowhere)
     if let one = &p.nodes.used()[made] { if value.type.kind == .ptr { one.root = .given } }
     if let param = body.params[k] { if param.ends.is_said { p.limit(made, ends_of(value.type, param.ends)) } }
-    if let to = &nodes[k] { to = made }
-    if let to = &g.now[v] { to = made }
+    Pools.note(&nodes, k, made)
+    Pools.note(&g.now, v, made)
   }
   if let all = &p.regions.used()[0] { all.params = p.room.put_all(&p.kids, nodes) }
   let ends = through(&w, &g, 0)
@@ -175,7 +176,7 @@ positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
 
 positional fn node_of(g: &Frame, v: u32) -> u32 { return g.now[v] else nowhere }
 
-positional fn set(g: &Frame, v: u32, n: u32) { if let one = &g.now[v] { one = n } }
+positional fn set(g: &Frame, v: u32, n: u32) { Pools.note(&g.now, v, n) }
 
 // The nodes of the operands of [step].
 positional fn nodes(w: &Walker, g: &Frame, step: Pir.Step) -> &[u32] {
@@ -238,7 +239,7 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     set(&g, result, p.constant(type, step.extra.of(g.body.numbers) else []))
     return
   }
-  let reads = nodes(&w, &g, step)
+  let reads: &[u32] = nodes(&w, &g, step)
   if w.fails { return }
   match op {
     prove {
@@ -274,6 +275,7 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     }
     reveal { item(&w, &g, step, reads, false) }
     call, call_pointer, split {
+      if op == .call { shows(&w, step, reads) }
       item(&w, &g, step, reads, false)
       if op != .call or (w.writes[step.symbol] else true) { forgets(&w) }
       p.bars()
@@ -283,6 +285,22 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       p.bars()
     }
     else { set(&g, result, floating(&w, &g, step, type, reads)) }
+  }
+}
+
+// A call shows in writing what the function rests on that it calls.
+positional fn shows(w: &Walker, step: Pir.Step, reads: &[u32]) {
+  let p = &w.p
+  let m = &p.module[0] else { return }
+  let f = m.functions.get(i64((w.callees[step.symbol] else Callee()).row) - 1) else { return }
+  for k in 0..length(reads) {
+    let param = m.params.get(i64(f.params.at) + k) else { return }
+    if param.ends.is_said { reads[k] = Folds.written(&p, reads[k]) }
+  }
+  for k in 0..length(reads) {
+    let param = m.params.get(i64(f.params.at) + k) else { return }
+    if let top = reads[param.top.of] { reads[k] = Folds.below(&p, reads[k], top, param.top.less) }
+    if let top = reads[param.second_top.of] { reads[k] = Folds.below(&p, reads[k], top, param.second_top.less) }
   }
 }
 
@@ -336,6 +354,8 @@ positional fn tabled(w: &Walker, symbol: u32, at: i64, type: Pir.Type) -> u32? {
 // Puts [step] at the end of the region that the walk is in. It is gone if [gives_only] and nobody reads what it gives.
 positional fn item(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], gives_only: bool) {
   let p = &w.p
+  // What a function leaves open is known by now.
+  if step.extra.count != 0 { w.fails = true }
   let row = stack(Pools.Item)
   row = Pools.Item(step = step, gives_only = gives_only)
   let count = step.results.count
@@ -467,8 +487,9 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   let r = in_front(&w, place.base, by, Scouting.bytes_of(type))
   let row = stack(Pools.Item)
   row = Pools.Item(step = step, gives_only = true)
-  row.step.number = by
-  let made = p.put(&row, [place.base], r)
+  // A step takes only bytes behind an address, and none in front.
+  row.step.number = max(by, 0)
+  let made = p.put(&row, [if by < 0 then Folds.behind(&p, place.base, by) else place.base], r)
   let value = p.given(type, r, made)
   if let one = &p.items.used()[made] { one.gives = p.room.put_all(&p.kids, [value]) }
   hold(&w, place.base, by, type, value, nowhere)
@@ -502,8 +523,8 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   drops(&w, Scouting.Write(base = place.base, at = by, bytes = bytes))
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)
-  row.step.number = by
-  let made = p.put(&row, [plain, place.base], p.here)
+  row.step.number = max(by, 0)
+  let made = p.put(&row, [plain, if by < 0 then Folds.behind(&p, place.base, by) else place.base], p.here)
   let root = p.node(place.base)
   // A buffer that nobody reads, and that no address leads to, does nothing.
   if root.root == .buffer and root.slot != nowhere {
@@ -554,17 +575,16 @@ positional fn cell_at(w: &Walker, g: &Frame, at: u32) -> u32? {
 }
 
 positional fn set_cell(w: &Walker, cell: u32, value: u32) {
-  let now = &w.cells.used()[cell] else { return }
+  let now = w.cells.get(cell) else { return }
   w.p.room.push(&w.was, Was(cell = cell, value = now))
-  now = value
+  let _ = w.cells.set(index = cell, item = value)
 }
 
 // Whether [cell] is met for the first time in the question [w.stamp].
 positional fn is_new(w: &Walker, cell: u32) -> bool {
-  let one = &w.stamps.used()[cell] else { return false }
+  let one = w.stamps.get(cell) else { return false }
   if one == w.stamp { return false }
-  one = w.stamp
-  return true
+  return w.stamps.set(index = cell, item = w.stamp)
 }
 
 // Takes back what was put into cells since [to], and puts what they were at the end of that behind [kept].
@@ -576,7 +596,7 @@ positional fn undoes(w: &Walker, to: u32, kept: &Lists.List(Was)) {
   }
   while w.was.count > to bound greatest(u32) {
     let one = w.was.pop() else { return }
-    if let now = &w.cells.used()[one.cell] { now = one.value }
+    Pools.note(&w.cells.used(), one.cell, one.value)
   }
 }
 
@@ -825,7 +845,7 @@ positional fn meet(
     }
     all[k] = n
     let place = places.get(k) else { break }
-    if let to_ = &made[place] { to_ = n }
+    Pools.note(&made, place, n)
   }
   if let item = &p.items.used()[own] { item.gives = p.room.put_all(&p.kids, all) }
   if let region = &p.regions.used()[one] { region.ends = p.room.put_all(&p.kids, sides.used()) }
@@ -977,6 +997,20 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     p.room.push(&reads, start)
     if let by = counts(&w, &g, step.region, v, next, until) { limits(&w, &g, step.region, n, start, by) }
   }
+  // What the prover says of what goes round stands at the beginning of the turn.
+  for k in region.first..region.end {
+    let one = g.body.steps[k] else { break }
+    if one.op != .prove { break }
+    let v = Pir.reads(of = &g.body, step = one)[0] else { break }
+    if v < region.params.at or v - region.params.at >= region.params.count { break }
+    let said = one.extra.of(g.body.numbers) else []
+    let n = node_of(&g, v)
+    let low: i128 = Evaluator.number(p.type(n).kind, said[0] else 0) else { break }
+    let high: i128 = Evaluator.number(p.type(n).kind, said[1] else 0) else { break }
+    // One that no turn changes stands outside, where this need not hold.
+    if p.node(n).early != made or not p.node(n).range.is_known { continue }
+    p.limit(n, Pools.Range(is_known = true, low = low, high = high))
+  }
   for cell in cells.used() {
     let start = w.cells.get(cell) else 0
     let n = p.given(w.types.get(cell) else Pir.Type(), made, nowhere)
@@ -1019,7 +1053,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   let gives_: &[u32] = p.room.zeros(next.count)
   for k in 0..next.count {
     let n = next.get(k) else { break }
-    if let one = &gives_[k] { one = p.given(p.type(n), p.here, own) }
+    Pools.note(&gives_, k, p.given(p.type(n), p.here, own))
   }
   if let one = &p.items.used()[own] { one.gives = p.room.put_all(&p.kids, gives_) }
   if let one = &p.regions.used()[made] {

@@ -396,11 +396,13 @@ positional fn shift_by(w: &ArmPlaces.Work, member: u8, size: u8, d: u32, n: u32,
 }
 
 // The address that a load or a store names: a register and a number of bytes above it. The register may be `x16`.
-struct Reach { base: u32 disp: i64 }
+// [buffer] is the number and 1 of the buffer of the frame that it is made from, or 0.
+struct Reach { base: u32 disp: i64 buffer: u32 }
 
 positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Reach {
   var from: u32 = x16
   var past: i64 = disp
+  let buffer: u32 = if base.what == .buffer then sat(base.value + 1) else 0
   if base.what == .buffer {
     let start = w.frame.buffers[base.value] else 0
     from = fp
@@ -417,7 +419,7 @@ positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8
     w.m.i(add_r, "fdnms", [1, x16, from, which, shift])
     from = x16
   }
-  return Reach(base = from, disp = past)
+  return Reach(base = from, disp = past, buffer = buffer)
 }
 
 positional fn ldar_row(bytes: u32, stores: bool) -> u16 {
@@ -442,7 +444,9 @@ positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   if count == 0 { return }
   if count > 1 or i.order != 0 {
     // The first definition may take the register that the address is in.
+    w.m.named = named.buffer
     w.m.add_number(x16, from, past)
+    w.m.named = 0
     from = x16
     past = 0
   }
@@ -456,7 +460,9 @@ positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
         w.m.i(ldar_row(each, false), "dn", [x14, from])
         w.move(ArmPlaces.vector(v, 8), ArmPlaces.general(x14))
       } else {
+        w.m.named = named.buffer
         w.m.read_vector(v, from, at, min(max(each, 4), 16))
+        w.m.named = 0
       }
       w.close_vector(d, v)
     } else {
@@ -465,7 +471,9 @@ positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
         w.m.i(ldar_row(each, false), "dn", [r, from])
         if i.signed and each < 8 { extended(&w, r, r, each, true, 8) }
       } else {
+        w.m.named = named.buffer
         w.m.read(r, from, at, each, i.signed)
+        w.m.named = 0
       }
       w.close(d, r)
     }
@@ -479,7 +487,9 @@ positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let count: u32 = if i.uses > 2 then i.uses - 2 else 0
   if count == 0 { return }
   if i.order != 0 {
+    w.m.named = named.buffer
     w.m.add_number(x16, from, past)
+    w.m.named = 0
     from = x16
     past = 0
   }
@@ -493,11 +503,19 @@ positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
         w.move(ArmPlaces.general(x14), ArmPlaces.vector(v, 8))
         w.m.i(ldar_row(each, true), "dn", [x14, from])
       } else {
+        w.m.named = named.buffer
         w.m.write_vector(v, from, at, min(max(each, 4), 16))
+        w.m.named = 0
       }
     } else {
       let r = w.read(value, x14)
-      if i.order != 0 { w.m.i(ldar_row(each, true), "dn", [r, from]) } else { w.m.write(r, from, at, each) }
+      if i.order != 0 {
+        w.m.i(ldar_row(each, true), "dn", [r, from])
+      } else {
+        w.m.named = named.buffer
+        w.m.write(r, from, at, each)
+        w.m.named = 0
+      }
     }
   }
 }
@@ -506,7 +524,9 @@ positional fn reaches_address(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
   let d = def(&s, i, 0)
   let r = w.open(d, x14)
+  w.m.named = named.buffer
   w.m.add_number(r, named.base, named.disp)
+  w.m.named = 0
   w.close(d, r)
 }
 
@@ -1309,6 +1329,10 @@ positional fn tell(w: &ArmPlaces.Work, s: &Leaves.Work, out: &Emitted.Code) {
     let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
     w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
   }
+  for one in w.m.names.used() {
+    let at = w.m.n.places[one.at] else { continue }
+    w.m.n.room.push(&out.told, Emitted.Told(at = at, mark = .reaches, number = one.buffer))
+  }
   // Which bytes of a buffer are secret, where its type says so.
   for one in s.hidden.used() {
     let number = (u64(one.buffer) << 48) | (u64(one.from & 0xFFFFFF) << 24) | (one.to & 0xFFFFFF)
@@ -1331,6 +1355,7 @@ export positional fn encode(
   let w = stack(ArmPlaces.Work)
   var ran = false
   let fits = w.m.n.room.run(from = &from, work = () {
+    w.m.tells = s.hides
     let cold = emit_all(&w, &s, &homes)
     keep(&w, u64(w.frame.size), cold, &from, &out)
     if out.fault == .none { tell(&w, &s, &out) }

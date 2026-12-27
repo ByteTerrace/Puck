@@ -5,6 +5,7 @@
 raw module Editing
 import Arenas
 import Builds
+import Checkouts
 import Columns
 import Excerpts
 import Lists
@@ -96,9 +97,9 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   // Each kind once.
   if o.count == 0 { o.count = wrap(u32(length(Varied.names))) }
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "edits needs the checkout, of which it builds a program", second = "", third = "")
+    return Checkouts.refuse(first = "edits needs the checkout, of which it builds a program", second = "", third = "")
   }
   if paths.count == 0 { m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/worlds/nightshift"]))) }
   let t = stack(Test)
@@ -129,7 +130,7 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 }
 
 fn no_memory() -> u32 {
-  return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
 }
 
 positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -> u32 {
@@ -139,7 +140,7 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
   if not save(&m, &t, files, .next, &saved) or not save(&m, &t, files, .full, &base) { return no_memory() }
   if base.said != "" {
     Shell.say(base.said)
-    return Workspace.refuse(first = "edits begins with a program that can be made", second = "", third = "")
+    return Checkouts.refuse(first = "edits begins with a program that can be made", second = "", third = "")
   }
   compare(&m, &t, "the first save", &saved, &base)
   Shell.say("edit          modules     functions   images      shaders     (made/different) \n")

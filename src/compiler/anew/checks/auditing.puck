@@ -4,7 +4,7 @@
 /// The summaries come first, once for a module, callees before callers and a cycle of calls as one. Behind that each
 /// function stands alone, and any number of them can be checked at once.
 ///
-///     let lies = stack(Lists.List(Summaries.Lies))
+///     let lies = stack(Summaries.Shapes)
 ///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena.source) { return }
 ///     for k in 0..m.functions.count {
 ///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source) { return }
@@ -18,7 +18,6 @@ import Effects
 import Grammar
 import LifetimeTells
 import Lifetimes
-import Lists
 import Memory
 import Modules
 import Revealed
@@ -133,7 +132,7 @@ positional fn keeps(
   m: &Modules.Module,
   others: &[Modules.Shown],
   at: u32,
-  facts: &Lists.List(Summaries.Lies),
+  facts: &Summaries.Shapes,
   keep: &Supplies.Supply,
   from: &Memory.Source,
 ) -> bool {
@@ -142,11 +141,11 @@ positional fn keeps(
   let body = stack(Core.Body)
   if not Core.show(&m.core, f.code, &body) { return false }
   let l = stack(Lifetimes.Lifetimes)
-  let had = facts.count
+  let had = facts.rows.count
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
   let reveals = Revealed.of_params(&types, &m, others, &body)
   let is_new = publish(&types, &m, at, &l, reveals, &keep)
-  return is_new or facts.count != had
+  return is_new or facts.rows.count != had
 }
 
 /// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
@@ -157,7 +156,7 @@ export positional fn summaries(
   others: &[Modules.Shown],
   tree: &Grammar.Tree,
   keep: &Supplies.Supply,
-  facts: &Lists.List(Summaries.Lies),
+  facts: &Summaries.Shapes,
   book: &Said.Book,
   from: &Memory.Source,
 ) -> bool {
@@ -206,7 +205,7 @@ export positional fn function(
   others: &[Modules.Shown],
   at: u32,
   tree: &Grammar.Tree,
-  facts: &Lists.List(Summaries.Lies),
+  facts: &Summaries.Shapes,
   keep: &Supplies.Supply,
   book: &Said.Book,
   from: &Memory.Source,

@@ -41,9 +41,10 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
   if not waits { return 0 }
   for one in nodes {
     let type = Calling.hint(&c, one)
-    // A view that one way shows says nothing of the others: whether all say as much of their length is asked where
-    // they meet.
-    if c.s.row(type).is.form == .view { return 0 }
+    // A view that says its length, or that can be written, says nothing of the others: whether all say as much is
+    // asked where they meet.
+    let is = c.s.row(type).is
+    if is.form == .view and is.marks & (.sized | .writes) != .none { return 0 }
     if type != 0 { return if misses and c.s.row(type).is.form != .maybe then Typing.optional(&c.s, type) else type }
   }
   return 0

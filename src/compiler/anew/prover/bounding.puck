@@ -68,11 +68,11 @@ export positional fn amount_atom(k: &Proof.Knowledge, type: u32, given: u32) -> 
     // by * q <= a <= by * q + by - 1
     let s = stack(Relations.Sum)
     Relations.clear(&s)
-    put_amount_in(&k, &s, parts[0], 0, -1)
+    put_amount_in(&k, &s, parts[0], 0, -1) else { s.is_far = true }
     s.put(atom, by.count)
     k.r.learn(&s)
     Relations.clear(&s)
-    put_amount_in(&k, &s, parts[0], 0, 1)
+    put_amount_in(&k, &s, parts[0], 0, 1) else { s.is_far = true }
     s.put(atom, -i256(by.count))
     s.more(1 - i256(by.count))
     k.r.learn(&s)
@@ -81,7 +81,7 @@ export positional fn amount_atom(k: &Proof.Knowledge, type: u32, given: u32) -> 
     for part in parts {
       let s = stack(Relations.Sum)
       Relations.clear(&s)
-      put_amount_in(&k, &s, part, 0, if op == .least then -1 else 1)
+      put_amount_in(&k, &s, part, 0, if op == .least then -1 else 1) else { s.is_far = true }
       s.put(atom, if op == .least then 1 else -1)
       k.r.learn(&s)
     }
@@ -124,7 +124,7 @@ positional fn put_amount_in(
   times: i256,
 ) depth 32 bound 4096 {
   if let own = opened_by(&k, given, type) {
-    put_amount_in(&k, &s, own, 0, times)
+    put_amount_in(&k, &s, own, 0, times) else { s.is_far = true }
     return
   }
   let is = Proof.row(&k, type).is
@@ -141,8 +141,8 @@ positional fn put_amount_in(
   let op = Pir.Op(wrap(u8(is.lanes))) else .nothing
   let less = Relations.opposite(times)
   if is.form == .measure and (op == .add or op == .subtract) and length(parts) == 2 {
-    put_amount_in(&k, &s, parts[0], given, times)
-    put_amount_in(&k, &s, parts[1], given, if op == .add then times else less)
+    put_amount_in(&k, &s, parts[0], given, times) else { s.is_far = true }
+    put_amount_in(&k, &s, parts[1], given, if op == .add then times else less) else { s.is_far = true }
     return
   }
   if is.form == .measure and op == .multiply and length(parts) == 2 {
@@ -153,11 +153,15 @@ positional fn put_amount_in(
         s.is_far = true
         return
       }
-      put_amount_in(&k, &s, parts[1 - nth], given, made)
+      put_amount_in(&k, &s, parts[1 - nth], given, made) else { s.is_far = true }
       return
     }
   }
-  s.put(k.r.root(amount_atom(&k, type, given)), times)
+  let atom = amount_atom(&k, type, given) else {
+    s.is_far = true
+    return
+  }
+  s.put(k.r.root(atom), times)
 }
 
 // Whether [a] is at most [b], two numbers that can count in different steps.

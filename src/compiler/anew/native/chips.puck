@@ -32,6 +32,9 @@ export struct Row {
   vector_arguments: u8 = 8     /// How many vector registers, from [vector_base] on, take and give words.
   survive: u128 = 0            /// By bit the registers that hold what they held when a call returns.
   stack_register: u8 = 0       /// The stack pointer.
+  /// By bit the register that has where a function returns to, as it is called and behind its return, or none where that
+  /// lies on the stack. It says nothing of what a function works on.
+  link: u128 = 0
   slot_base: u32 = 0           /// The words between the stack pointer of the entry and the first word passed on it.
   frame_under: i64 in 0..=64 = 0         /// How far under the stack pointer of the entry the encoder counts the frame from.
   call_bytes: u32 = 0          /// The bytes from a reference of a call to the next instruction, or 0 where it says.
@@ -102,9 +105,11 @@ export const rows: [Row] = [
     reach = 1 << 27,
     arguments = [0, 1, 2, 3, 4, 5, 6, 7],
     gives = [0, 1, 2, 3, 4, 5, 6, 7],
-    // x19 to x29 and the stack pointer, and v8 to v15.
-    survive = 0x0000FF00BFF80000,
+    // x19 to x29 and the stack pointer. No vector register does, as [changed] says: only code of others keeps the low
+    // halves of v8 to v15, and the thunks see to that.
+    survive = 0xBFF80000,
     stack_register = 31,
+    link = 1u128 << 30,
     call_bytes = 4,
   )
 ]

@@ -119,76 +119,15 @@ export positional fn is_one(path: u128) -> bool {
   return true
 }
 
-/// The first four steps of [path] in a byte each, without any value of a function, or 0 where that cannot say it.
-export positional fn packed(path: u128) -> u32 {
-  var made: u32 = 0
-  for k in 0..4u32 {
-    let one = step(path, k)
-    if one == 0 { break }
-    let byte = if one < 0xC0 then one
-        else if one == through then 0xFDu32
-        else if one < numbered then too_great
-        else if one - numbered < 0x3D then one - numbered + 0xC0
-        else if is_element(one) then 0xFF
-        else 0xFE
-    if byte == too_great { return 0 }
-    made = made | (byte << (k * 8))
-  }
-  return if steps(path) > 4 then 0 else made
-}
-
-/// The path that [packed] made this of.
-export positional fn unpacked(of: u32) -> u128 {
+/// [path] as it holds in each function: an element by a value is any one.
+export positional fn general(path: u128) -> u128 {
   var made: u128 = 0
-  for k in 0..4u32 {
-    let byte = (of >> (k * 8)) & 0xFF
-    if byte == 0 { break }
-    let one = if byte < 0xC0 then byte
-        else if byte == 0xFF then any_element
-        else if byte == 0xFE then held
-        else if byte == 0xFD then through
-        else numbered + (byte - 0xC0)
-    made = pushed(made, one)
-  }
-  return made
-}
-
-/// All eight steps of [path] in a byte each, without any value of a function, or 0 where that cannot say it.
-export positional fn packed_all(path: u128) -> u64 {
-  var made: u64 = 0
-  for k in 0..8u32 {
+  for k in 0..steps(path) {
     let one = step(path, k)
-    if one == 0 { break }
-    let byte = if one < 0xC0 then one
-        else if one == through then 0xFDu32
-        else if one < numbered then too_great
-        else if one - numbered < 0x3D then one - numbered + 0xC0
-        else if is_element(one) then 0xFF
-        else 0xFE
-    if byte == too_great { return 0 }
-    made = made | (u64(byte) << (k * 8))
+    made = pushed(made, if one >= by_value or (one >= any_element and one < held) then any_element else one)
   }
   return made
 }
-
-/// The path that [packed_all] made this of, split into low and high words.
-export positional fn unpacked_all(lo: u32, hi: u32) -> u128 {
-  let whole = u64(lo) | (u64(hi) << 32)
-  var made: u128 = 0
-  for k in 0..8u32 {
-    let byte = u32((whole >> (k * 8)) & 0xFF)
-    if byte == 0 { break }
-    let one = if byte < 0xC0 then byte
-        else if byte == 0xFF then any_element
-        else if byte == 0xFE then held
-        else if byte == 0xFD then through
-        else numbered + (byte - 0xC0)
-    made = pushed(made, one)
-  }
-  return made
-}
-
-const too_great: u32 = 0x100
 
 /// How two paths lie to each other as far as both go: not at all, maybe along each other, or surely.
 export enum Along: u8 { apart = 0 maybe = 1 sure = 2 }

@@ -322,7 +322,7 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
 // The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider
 // type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
 positional fn cut_at(k: &Proof.Knowledge, v: u32, wide: u32) -> u32 {
-  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type)) else v
+  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type)) else k.body.value(v).of
 }
 
 positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) -> u32 depth 64 bound 4096 {
@@ -348,18 +348,20 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     bits_and {
       // What one side has no bits for the other can lose.
       let b = k.body.read(step, 1)
-      if from.low.near() >= 0 and cut_in(&k, a, wide, kind) == nowhere { return nowhere }
+      if from.low.near() >= 0 and (cut_in(&k, a, wide, kind) else own.of) == nowhere { return nowhere }
       let other = k.made[b] else Bounds.any
-      if other.low.near() >= 0 and cut_in(&k, b, wide, kind) == nowhere { return nowhere }
+      if other.low.near() >= 0 and (cut_in(&k, b, wide, kind) else own.of) == nowhere { return nowhere }
     }
     // Of these the parts were asked to be numbers of their type, or are none of it.
     shift_right, shift_left, divide, remainder, add, subtract, multiply, negate, absolute, least, greatest, clamp { }
     bits_or, bits_xor, select { }
+    // One by 1 stands in each way of a choice (`Draft.held_open`), and is the number that it takes.
+    scale { }
     branch, choose, attempt {
       for at in own.of..Proof.behind(&k, own.of, step) {
         let way = k.body.step(at)
         if way.op != .leave or way.to != own.of or not (k.reached[at] else false) { continue }
-        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind)
+        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind) else own.of
         if found != nowhere { return found }
       }
       return nowhere
@@ -367,7 +369,7 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     else { return nowhere }
   }
   for one in k.body.reads(step) {
-    let found = cut_in(&k, one, wide, kind)
+    let found = cut_in(&k, one, wide, kind) else own.of
     if found != nowhere { return found }
   }
   return nowhere

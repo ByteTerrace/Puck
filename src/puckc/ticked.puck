@@ -5,6 +5,7 @@ import Answers
 import Boards
 import BuildCaches
 import CallTimes
+import Checkouts
 import Grains
 import Lists
 import Measured
@@ -17,7 +18,6 @@ import Shell
 import Supplies
 import Texts
 import Workloads
-import Workspace
 
 // The ticks that each world plays: ten seconds of those with sixty in one.
 const ticks: u64 = 600
@@ -47,7 +47,7 @@ export positional fn run(
   silent: &Lists.List(Boards.Line),
 ) -> bool {
   let folders = stack(Lists.List(Shell.Path))
-  if not m.list(m.room.joined([Workspace.home(&m), "/worlds"]), true, &folders) { return false }
+  if not m.list(m.room.joined([Checkouts.home(&m), "/worlds"]), true, &folders) { return false }
   let words = stack(Lists.List(Shell.Path))
   for one in folders.used() {
     if words.count > 0 { m.room.push(&words, Shell.Path(text = "--and")) }

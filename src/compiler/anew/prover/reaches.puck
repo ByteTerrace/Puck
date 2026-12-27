@@ -142,7 +142,7 @@ positional fn part(
   // `a + (b - a) * t` has one `a`, though the sum takes that in steps of the product.
   if step.op == .scale {
     let from = known.body.read(step, 0)
-    if is_one_number(&known, types, step, from, v) { return part(&r, &known, types, &room, from) }
+    if is_one_number(&known, types, step, from, v) { return part(&r, &known, types, &room, from) else too_far(&r) }
   }
   let op: Polynomials.Op = match step.op {
     add { .add }
@@ -180,13 +180,13 @@ positional fn part(
   }
   let reads = known.body.reads(step)
   let from: u64 = if op == .select then 1 else 0
-  var a = part(&r, &known, types, &room, reads[from] else nowhere)
+  var a = part(&r, &known, types, &room, reads[from] else nowhere) else too_far(&r)
   if op == .negate or op == .absolute { return put(&r, Polynomials.Node(op = op, a = a, b = a)) }
   let others = reads[min(from + 1, length(reads))..]
   // Two choices between the same two numbers are one only if their conditions are, so each choice has its own name.
   let name: u32 = if op == .select then v else 0
   for other in others {
-    let b = part(&r, &known, types, &room, other)
+    let b = part(&r, &known, types, &room, other) else too_far(&r)
     a = put(&r, Polynomials.Node(op = op, name = name, a = a, b = b))
   }
   return a

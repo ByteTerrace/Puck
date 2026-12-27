@@ -13,6 +13,7 @@
 raw module Cases
 import Building
 import Builds
+import Checkouts
 import Commands
 import Lists
 import Excerpts
@@ -723,9 +724,9 @@ export positional fn mend(
 
 // The files under [paths], each a program of its own.
 positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> bool {
-  let missing = Workspace.list(&m, paths, &to) else { return false }
+  let missing = Checkouts.list(&m, paths, &to) else { return false }
   if missing == "" { return true }
-  let _ = Workspace.refuse(first = "path not found: `", second = missing, third = "`")
+  let _ = Checkouts.refuse(first = "path not found: `", second = missing, third = "`")
   return false
 }
 
@@ -885,7 +886,7 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     let by = by_of(&m, Workspace.text_at(&m, &l, one.text) else "")
     s.makes = by == .compose
     if not is_open or not recall(&m, &l, &s, one.text, said_out) or not try_all(&m, &s, true, &told) {
-      return Workspace.refuse(first = "the system gives no memory to check `", second = one.text, third = "`")
+      return Checkouts.refuse(first = "the system gives no memory to check `", second = one.text, third = "`")
     }
     let went = go_on(&m, &s, by, said_out)
     let at = named_source(&s)
@@ -893,7 +894,7 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     let made = spoken(&m, &s, at, if went then by else .check)
     if made != text {
       if not m.write(one.text, made, false) {
-        return Workspace.cannot(&m, "write", one.text)
+        return Checkouts.cannot(&m, "write", one.text)
       }
       if not json {
         Shell.say("wrote what the check says into ")

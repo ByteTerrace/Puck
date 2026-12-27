@@ -618,6 +618,11 @@ positional fn declared(
   let opens = s.types_in(own.opens)
   let given = given_count(&s, node)
   if own.lanes != 0 and given == 1 { return in_family(&s, node, s.first(node), own) }
+  if own.lanes != 0 and given == 0 {
+    s.tell(.T040, node, "Give `{a}` one of its declared lane counts\nhelp: Write it as a number.", s.text(own.name), "")
+    s.book.more(s.tree.span(node).start, s.tree.span(node).end, "\nplaceholder: {a}(2)")
+    return s.desk.unknown
+  }
   if length(opens) == 0 and given == 0 { return own.type }
   if length(opens) == 0 {
     s.tell(.T040, node, "`{a}` has no lane parameter\nplaceholder: {a}", s.text(own.name), "")

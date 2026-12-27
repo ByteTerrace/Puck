@@ -10,6 +10,7 @@ import Answers
 import Arenas
 import Backend
 import BuildCaches
+import Checkouts
 import Columns
 import Interpreter
 import Linker
@@ -30,7 +31,6 @@ import Symbols
 import Texts
 import Uses
 import Views
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 const one: u64 = 1 << 20              // Once for each call of a function, in the counts of [flatten].
@@ -79,7 +79,7 @@ export positional fn say(a: &Answers.Answer, c: &Often.Counts, m: &Shell.Shell, 
     upper = false,
   )
   if not l.open(target = target, by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   c.keeps = true
   if not Often.open(&c, &m, &a.table) { return 1 }

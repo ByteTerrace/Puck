@@ -3,6 +3,7 @@
 raw module Prices
 import Boards
 import CallTimes
+import Checkouts
 import Codes
 import Columns
 import Decided
@@ -58,7 +59,7 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   if is_upper and not weaves {
-    let _ = Workspace.refuse(
+    let _ = Checkouts.refuse(
       first = "--upper requires --weave or ask --code (puckc prices targets Zen 2).",
       second = "",
       third = "",
@@ -70,9 +71,9 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return compare(&m, named.used()[0] else "", named.used()[1] else "", share)
   }
   if (named.count > 0 and not weaves) or (keeps and weaves) { return Usage.tell("prices") }
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "prices needs the checkout, whose standard library it prices",
       second = "",
       third = "",
@@ -82,14 +83,14 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Workspace.open_library(&m, &library)
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = m.room.joined([home, "/src/std"]))
   if not SessionSources.give(&m, &library, &s, paths) { return 2 }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
-    return Workspace.refuse(first = "the system gives no memory to check the standard library", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the standard library", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   let p = stack(Excerpts.Page)
@@ -106,10 +107,10 @@ positional fn compare(m: &Shell.Shell, was: [u8], now: [u8], share: u64) -> u32 
   let boards = stack([Lists.List(Boards.Line); 2])
   for k in 0..2 {
     let path = if k == 0 then was else now
-    let text = m.read(path) else { return Workspace.cannot(&m, "read", path) }
+    let text = m.read(path) else { return Checkouts.cannot(&m, "read", path) }
     Boards.read(&m.room, text, &boards[k])
     if boards[k].count == 0 {
-      return Workspace.refuse(first = "`", second = path, third = "` is no board: it has no line with a time")
+      return Checkouts.refuse(first = "`", second = path, third = "` is no board: it has no line with a time")
     }
     Boards.sort(&m.room, &boards[k])
   }
@@ -178,13 +179,13 @@ positional fn say(
   Shell.say(p.text.used()[text..] else "")
   for one in refusals.used() { Shell.warn(one) }
   if not is_made {
-    return Workspace.refuse(first = "not every world was made, so this is no whole list", second = "", third = "")
+    return Checkouts.refuse(first = "not every world was made, so this is no whole list", second = "", third = "")
   }
   if refusals.count > 0 { return 1 }
   if keeps {
     let to = m.room.joined([home, board])
     if not m.write(to, p.text.used()[0..text] else "", false) {
-      return Workspace.cannot(&m, "write", to)
+      return Checkouts.cannot(&m, "write", to)
     }
   }
   return 0

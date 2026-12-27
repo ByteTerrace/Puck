@@ -527,8 +527,12 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
   if is.form != .record {
     return Call(made = Designating.no_value(&c, c.s.first(node), Modules.Meaning(means = .type)))
   }
-  if c.s.count(args) == 1 and not Calling.is_named_argument(&c, c.s.first(args)) and is.marks & .positional == .none {
-    return Call(what = .address, type = own.type)
+  if c.s.count(args) == 1 and not Calling.is_named_argument(&c, c.s.first(args)) {
+    // One whose members go by their order is meant by a pointer alone, which none of them is in front.
+    let by_order = is.marks & .positional != .none
+    if not by_order or (c.s.m.is_raw and c.s.row(Calling.hint(&c, c.s.first(c.s.first(args)))).is.kind == .ptr) {
+      return Call(what = .address, type = own.type)
+    }
   }
   var type = own.type
   if own.opens != 0 {

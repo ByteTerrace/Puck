@@ -1,6 +1,7 @@
 /// `puckc prices --weave --each`: the decisions of the inliner for each `workload`, one at a time ([Weavings]), with
 /// what the price model says of either side. `puckc measure --decisions` reads the same lines of JSON.
 module Decided
+import Checkouts
 import Columns
 import Commands
 import Excerpts
@@ -129,14 +130,14 @@ export positional fn list(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         is_there = true
         m.room.push(&paths, Shell.Path(text = volume.path))
       }
-      if not is_there { return Workspace.refuse(first = "there is no module `", second = one, third = "`") }
+      if not is_there { return Checkouts.refuse(first = "there is no module `", second = one, third = "`") }
       m.room.push(&asks, Asked(module = one))
     }
   }
   if asks.count == 0 {
-    let home = Workspace.home(&m)
+    let home = Checkouts.home(&m)
     if home == "" {
-      return Workspace.refuse(first = "name the modules or paths outside of the checkout", second = "", third = "")
+      return Checkouts.refuse(first = "name the modules or paths outside of the checkout", second = "", third = "")
     }
     let all = m.room.joined([home, "/src/std"])
     m.room.push(&paths, Shell.Path(text = all))
@@ -144,17 +145,17 @@ export positional fn list(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
-    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   let files = stack(Lists.List(Shell.Path))
   for ask in asks.used() {
-    if ask.path != "" { let _ = Workspace.list(&m, stack([Shell.Path(text = ask.path)]), &files) }
+    if ask.path != "" { let _ = Checkouts.list(&m, stack([Shell.Path(text = ask.path)]), &files) }
   }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return 1 }

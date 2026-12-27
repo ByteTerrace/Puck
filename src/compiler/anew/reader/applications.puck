@@ -75,7 +75,8 @@ export positional fn begins(
   Lending.call(&c, node, args, if leads == 1 then led_node else nowhere)
   // A method on a field of `tick` changes it through a reference. What lies in memory, as an input does, is read there.
   if leads == 1 and c.s.row(c.s.param_of(f, 0).type).is.form == .reference
-      and led.is != .place and Operating.is_value_field(&c, led_node) {
+      and Operating.is_value_field(&c, led_node)
+      and (led.is != .place or Operating.root_of(&c, led_node).means != .input) {
     let _ = Operating.no_reference(&c, node)
     return c.broken()
   }
@@ -121,7 +122,13 @@ export positional fn wants(c: &Writing.Writer, call: &Call, nth: u32) -> Argumen
   let said = is_said(&c, f, nth)
   // The ends of a `clamp(x)` are known with the type of its parameter.
   if not said and Calling.is_clamp(&c, one.node) { return Argument() }
-  return Argument(is_read = true, node = one.node, want = if said then type else 0)
+  var want = if said then type else 0
+  // A tuple is a struct where the others say that the open type is one, and a vector else.
+  if not said and one.node != nowhere and c.s.kind(Typing.ungrouped(&c.s, one.node)) == .Group {
+    let other = Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
+    if c.s.row(other).is.form == .record { want = other }
+  }
+  return Argument(is_read = true, node = one.node, want = want)
 }
 
 /// Takes [found], which was read for the parameter [nth] or stands in front of the dot. Returns the type that it has to

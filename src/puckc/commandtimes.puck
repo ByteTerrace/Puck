@@ -10,6 +10,7 @@
 /// of the compiler, and how far the others lie from it says how much to believe of that. With `--against` each run has
 /// both compilers in turn, and [Judging] says of which differences chance is no explanation.
 raw module CommandTimes
+import Checkouts
 import Columns
 import Judging
 import Lists
@@ -18,7 +19,6 @@ import Shell
 import Systems
 import Texts
 import Usage
-import Workspace
 
 // What is timed: what a table calls it, the group that a command line names it by, how many processes it gets, or 0
 // for as many as it takes, and whether it finds what the one before it kept.
@@ -75,9 +75,9 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return Usage.unknown(command = "times", option = word)
     }
   }
-  w.home = Workspace.home(&m)
+  w.home = Checkouts.home(&m)
   if w.home == "" {
-    return Workspace.refuse(first = "times needs the checkout, whose sources it builds", second = "", third = "")
+    return Checkouts.refuse(first = "times needs the checkout, whose sources it builds", second = "", third = "")
   }
   w.folder = m.room.joined([w.home, "/out/times"])
   let all = not any(for one in asked { one })
@@ -100,11 +100,11 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   m.room.push(&w.programs, m.own_path())
   if other != "" {
     let path = m.whole(other)
-    if not Shell.is_file(path) { return Workspace.cannot(&m, "read", other) }
+    if not Shell.is_file(path) { return Checkouts.cannot(&m, "read", other) }
     m.room.push(&w.programs, path)
   }
   if other != "" and w.runs < 2 {
-    return Workspace.refuse(first = "two compilers are compared by 2 runs or more", second = "", third = "")
+    return Checkouts.refuse(first = "two compilers are compared by 2 runs or more", second = "", third = "")
   }
   w.took = m.room.zeros(place(&w, w.runs, 0, 0))
   if not m.clear(w.folder) { return 1 }
@@ -125,7 +125,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let judged = stack(Lists.List(Shell.Path))
   for program in 0..2 {
     let path = m.room.joined([w.folder, if program == 0 then "/first.json" else "/second.json"])
-    if not m.write(path, lines_of(&m, &w, program), false) { return Workspace.cannot(&m, "write", path) }
+    if not m.write(path, lines_of(&m, &w, program), false) { return Checkouts.cannot(&m, "write", path) }
     m.room.push(&judged, Shell.Path(text = if program == 0 then "--judge" else "--against"))
     m.room.push(&judged, Shell.Path(text = path))
   }
@@ -177,7 +177,7 @@ positional fn time(m: &Shell.Shell, w: &Work, run: u32, program: u32, at: u32) -
     return true
   }
   Shell.warn(m.read(said) else "")
-  let _ = Workspace.refuse(
+  let _ = Checkouts.refuse(
     first = m.room.joined(["`", row.name, "` by `", path, "` ended with ", m.room.decimal(code)]),
     second = ", so it has no time",
     third = "",

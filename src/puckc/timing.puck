@@ -3,6 +3,7 @@
 /// as other work on the computer only makes one longer.
 raw module Timing
 import Builds
+import Checkouts
 import Columns
 import CommandTimes
 import Commands
@@ -81,15 +82,15 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     let number = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else 0
     if word != "--runs" or number == 0 or number > 1000 {
-      let _ = Workspace.refuse(first = "times takes `--keep` and `--runs <n>`, not `", second = word, third = "`")
+      let _ = Checkouts.refuse(first = "times takes `--keep` and `--runs <n>`, not `", second = word, third = "`")
       return 2
     }
     runs = u32(number)
     at += 1
   }
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "times needs the checkout, of which it builds the programs",
       second = "",
       third = "",
@@ -141,7 +142,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if not is_built {
         let last = if keep then "` was not built, so spec/times.txt stays as it is"
             else "` was not built, so it has no time"
-        return Workspace.refuse(first = "`", second = job.name, third = last)
+        return Checkouts.refuse(first = "`", second = job.name, third = last)
       }
     }
     if not m.clear(out) { return 1 }
@@ -177,7 +178,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   if keep {
-    if not m.write(file, written.used(), false) { return Workspace.cannot(&m, "write", file) }
+    if not m.write(file, written.used(), false) { return Checkouts.cannot(&m, "write", file) }
     return 0
   }
   Shell.say_number(slower)
@@ -226,7 +227,7 @@ positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) -> bo
       )
     }
     if to.count == had {
-      let _ = Workspace.refuse(
+      let _ = Checkouts.refuse(
         first = "there is no `",
         second = one.program,
         third = m.room.joined(["` for `", one.name, "`"]),
@@ -259,7 +260,7 @@ positional fn build(
   let l = stack(Workspace.Library)
   let b = stack(Builds.Build)
   if not s.open(by = &m.system) or not b.open(&m, out, m.room.joined([out, "/o"])) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
   Workspace.open_library(&m, &l)
@@ -268,7 +269,7 @@ positional fn build(
     let text = Workspace.text_at(&m, &l, job.file) else ""
     let edited = with_edit(&m, text, job.was, job.now)
     if edited == "" {
-      let _ = Workspace.refuse(first = "the text that `", second = job.name, third = "` changes is not there once")
+      let _ = Checkouts.refuse(first = "the text that `", second = job.name, third = "` changes is not there once")
       return false
     }
     Workspace.replace(&l, job.file, edited)
@@ -277,7 +278,7 @@ positional fn build(
   let read = Shell.now()
   s.makes = true
   if not SessionCache.check(&m, &s, out) {
-    let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return false
   }
   let checked = Shell.now()

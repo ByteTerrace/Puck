@@ -48,6 +48,7 @@ export struct Maker {
   buffered: &[u64] = []
   started: &[u64] = []
   laid: Lists.List(Laying)               /// The buffers in their order,
+  homes: Lists.List(Lastcheck.Home)
   shown: &[u64] = []                     /// and by byte of the frame whether a type calls it public there.
   frozen: [u64; 4] = 0                   /// The shapes of memory that is only read, a bit each.
   cpu: Chips.Row             /// The processor whose code is checked.
@@ -70,6 +71,7 @@ export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) 
   p.called = Lists.List(memory = [])
   p.reaches = Lists.List(memory = [])
   p.laid = Lists.List(memory = [])
+  p.homes = Lists.List(memory = [])
   p.shown = []
   p.cpu = Chips.row(chip)
   p.buffered = p.room.zeros(64)
@@ -214,7 +216,6 @@ struct Laid {
   reaches: Lists.List(Lastcheck.Reach)
   slot_leads: u64 = 0
   slot_fills: u64 = 0
-  spoils: bool = false
 }
 
 // The general register of the word [nth] of those that a function takes or, with [is_result], gives, or 128 where it
@@ -264,10 +265,7 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, before: u32, to: &La
       if word.shape != 0 {
         to.slot_leads = to.slot_leads | own
         if slot < 64 { to.slot_shapes[slot] = word.shape }
-        if word.is_filled {
-          to.spoils = true
-          to.slot_fills = to.slot_fills | own
-        }
+        if word.is_filled { to.slot_fills = to.slot_fills | own }
       }
       slot = sat(slot + 1)
     }
@@ -360,6 +358,10 @@ positional fn declared_types(p: &Maker, m: &Modules.Module, f: Modules.Function,
   }
 }
 
+// The registers that no function leaves a number of its own in: the stack pointer, and the one that has where it
+// returns to.
+positional fn own_registers(p: &Maker) -> u128 { return p.cpu.link | Lastcheck.bit(u32(p.cpu.stack_register)) }
+
 /// Says what the function [of] of [m] takes and gives, as declared.
 export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {
   let f = m.functions.get(of) else { return }
@@ -383,7 +385,7 @@ export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], 
   let out = stack(Laid)
   p.promise.slot_end = lies(&p, given.used(), true, slots, &out)
   // What a caller keeps in the registers that it need not hand over is its own.
-  p.promise.junk = ~p.cpu.survive & ~into.hands & ~Lastcheck.flag_bit & ~Lastcheck.bit(u32(p.cpu.stack_register))
+  p.promise.junk = ~p.cpu.survive & ~into.hands & ~Lastcheck.flag_bit & ~own_registers(&p)
   p.promise.results = out.hands
   p.promise.gives = out.secret
   p.promise.result_leads = out.leads
@@ -433,9 +435,8 @@ export positional fn calls_types(
   // holds some. What stands in the flags behind it says something of a secret only where it is handed one.
   let has_secrets = into.secret | into.leads | out.secret != 0 or into.secret_slots | into.slot_leads != 0
   let public = if has_secrets then out.hands else out.hands | Lastcheck.flag_bit
-  one.leaves = if is_outside then 0 else one.kills & ~public
+  one.leaves = if is_outside then 0 else one.kills & ~public & ~own_registers(&p)
   one.slot_leads = if is_outside then 0 else into.slot_leads
-  one.spoils = into.spoils
   for had in into.reaches.used() {
     var reach = had
     reach.next = next
@@ -478,7 +479,7 @@ export positional fn reveals(p: &Maker, next: u32) {
   one.leads = Lastcheck.bit(first)
   one.kills = ~p.cpu.survive
   // It is public behind the call in the register of the result alone.
-  one.leaves = one.kills & ~Lastcheck.flag_bit & ~Lastcheck.bit(general(&p, 0, true))
+  one.leaves = one.kills & ~Lastcheck.flag_bit & ~Lastcheck.bit(general(&p, 0, true)) & ~own_registers(&p)
   p.room.push(&p.called, one)
 }
 
@@ -541,6 +542,13 @@ export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   }
 }
 
+/// Says that the instruction at the byte [at] names memory of the buffer [nth] of those told before. Of a buffer that
+/// was not told nothing is said.
+export positional fn names(p: &Maker, at: u32, nth: u32) {
+  let one = p.laid.get(nth) else { return }
+  p.room.push(&p.homes, Lastcheck.Home(at = at, from = one.at, to = sat(one.at + one.bytes)))
+}
+
 /// Says that the type which a source gave to the buffer [nth] of those told before hides its bytes `from..to`, and none
 /// that nobody says. Whoever made the code says it, but it only makes the check stricter: no secret goes to the rest of
 /// that buffer.
@@ -574,6 +582,7 @@ export positional fn ends(p: &Maker) {
   p.promise.stretches = p.stretches.used()
   p.promise.calls = p.called.used()
   p.promise.reaches = p.reaches.used()
+  p.promise.homes = p.homes.used()
   p.promise.shown = p.shown
   p.promise.buffers = p.buffered
   p.promise.starts = p.started

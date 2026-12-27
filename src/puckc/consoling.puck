@@ -8,10 +8,10 @@ raw module Consoling
 import Arenas
 import Askings
 import Blueprints
-import Building
 import ConsoleLines
 import Consoles
 import Descriptions
+import Holdings
 import Json
 import JsonRooms
 import Lists
@@ -21,8 +21,8 @@ import Pens
 import Pictures
 import Readers
 import Said
-import Sessions
 import Shell
+import Stores
 import Supplies
 import Texts
 import Valued
@@ -37,7 +37,7 @@ export struct Place {
 export const sources_name: [u8] = "/sources"
 
 // What a world of [Place] is: the text of its plan, read, and that of each layout which it names.
-struct World { standing: Consoles.Standing plan: Blueprints.Plan layouts: [Sessions.Layout] }
+struct World { standing: Consoles.Standing plan: Blueprints.Plan layouts: [Holdings.Layout] }
 
 /// An answer, as a channel hands it on. The [operation] is its id in hexadecimal digits.
 export struct Answer {
@@ -141,10 +141,10 @@ positional fn worlds_of(m: &Shell.Shell, p: &Place, to: &Lists.List(World)) -> [
   let why = standings(&m, &p, &all)
   if why != "" { return why }
   for one in all.used() {
-    let layouts = stack(Lists.List(Sessions.Layout))
+    let layouts = stack(Lists.List(Holdings.Layout))
     let folder = objects_of(&m.room, p.root)
     let digest = m.room.hex(one.plan)
-    if Building.read_plan(&m, digest, folder, &layouts) != "" {
+    if Stores.read_plan(&m, digest, folder, &layouts) != "" {
       return "the plans of the worlds are not in the store of the node"
     }
     let pen = stack(Pens.Pen)
@@ -156,7 +156,7 @@ positional fn worlds_of(m: &Shell.Shell, p: &Place, to: &Lists.List(World)) -> [
   return ""
 }
 
-positional fn layout_text(of: [Sessions.Layout], name: [u8]) -> [u8] {
+positional fn layout_text(of: [Holdings.Layout], name: [u8]) -> [u8] {
   return first(for one in of where one.name == name { one.text }) else ""
 }
 

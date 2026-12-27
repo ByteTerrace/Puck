@@ -32,6 +32,7 @@ export struct Spot {
   number: u64 = 0
   symbol: u32 = 0
   bytes: u32 = 8       /// How many count: 8, or 16 for a whole vector.
+  buffer: u32 = 0      /// Of the address of a buffer the number of that and 1.
 }
 
 /// One of many moves that happen at once.
@@ -105,7 +106,7 @@ export positional fn spot(w: &Work, a: Lir.Arg) -> Spot {
   if a.what == .number { return Spot(at = .number, number = a.number) }
   if a.what == .buffer {
     let from = w.frame.buffers[a.value] else 0
-    return Spot(at = .frame_address, off = sat(i64(from) + a.past))
+    return Spot(at = .frame_address, off = sat(i64(from) + a.past), buffer = sat(a.value + 1))
   }
   if a.what == .symbol { return Spot(at = .symbol, off = a.past, symbol = a.value) }
   if a.what == .contents { return Spot(at = .contents, symbol = a.value) }
@@ -125,7 +126,11 @@ positional fn into_general(w: &Work, r: u32, from: Spot) {
     vector { w.m.by_name("fmov Xd,Dn", "dn", [r, from.reg]) }
     memory { w.m.read(r, from.reg, from.off, 8, false) }
     number { w.m.set_number(r, from.number) }
-    frame_address { w.m.add_number(r, fp, from.off) }
+    frame_address {
+      w.m.named = from.buffer
+      w.m.add_number(r, fp, from.off)
+      w.m.named = 0
+    }
     symbol { w.m.address_of(r, from.symbol, wrap(i32(from.off & 0x7FFFFFFF))) }
     contents {
       w.m.n.link(word_of("adrp Xd,Ai*", "d", [r]), .page, from.symbol, 0)

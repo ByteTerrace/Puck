@@ -6,6 +6,7 @@ import BuildCaches
 import Builds
 import CacheDigests
 import Checkout
+import Checkouts
 import Commands
 import Files
 import Grammar
@@ -27,7 +28,7 @@ import Texts
 import Workspace
 
 positional fn refuse_words() -> u32 {
-  let _ = Workspace.refuse(
+  let _ = Checkouts.refuse(
     first = "link takes a path and --platform windows, --platform linux or --platform web",
     second = "",
     third = "",
@@ -81,7 +82,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     } else if word == "--version-text" {
       who.text = next
     } else {
-      let _ = Workspace.refuse(first = "unknown option `", second = word, third = "` for `link`")
+      let _ = Checkouts.refuse(first = "unknown option `", second = word, third = "` for `link`")
       return 2
     }
   }
@@ -100,7 +101,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let folder = Paths.folder_of(out)
   let b = stack(Builds.Build)
   if not b.open(&m, folder, "") {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   // Wherever it goes, a program of this name comes out the same.
   let name = m.room.joined([Systems.word_of(system), if upper then " upper " else " ", Paths.name_of(out)])
@@ -129,14 +130,14 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     if length(own) == 0 { return 1 }
     place = u64(address(own))
   } else if not plain.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   } else if not SessionSources.give_files(&m, &library, &plain, files.used(), named) {
     return 2
   }
   let s = &view_from_pointer(&[Sessions.Session], ptr(place), 1)[0]
   tell(&m, &s, "reading")
   if not SessionCache.check(&m, &s, folder) or m.lacks() {
-    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   SessionCache.put(&m, &s, folder)
   SessionCache.say_counts(&m, &s)
@@ -157,7 +158,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let file = program(&m, &s, &b, name, main, system, window, upper, &who)
   if file == "" { return 1 }
   if cached != "" and cached != file {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "`",
       second = out,
       third = "` as it was cached is not what is made now. Something reads what its key leaves out",
@@ -179,10 +180,10 @@ positional fn add_services(
   system: Systems.System,
   paths: &Lists.List(Shell.Path),
 ) {
-  let root = Workspace.home(&m)
+  let root = Checkouts.home(&m)
   let files = stack(Lists.List(Shell.Path))
   // [SessionSources.gather] says which path names nothing.
-  let missing = Workspace.list(&m, paths.used(), &files) else { return }
+  let missing = Checkouts.list(&m, paths.used(), &files) else { return }
   if root == "" or missing != "" { return }
   let there = stack(Lists.List(Shell.Path))
   Systems.services(&m, root, system, &there)
@@ -271,7 +272,7 @@ positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shel
 
 // Writes the program [file] to [out], and says so. Returns the exit code.
 positional fn put(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 {
-  if not m.write(out, file, true) { return Workspace.cannot(&m, "write", out) }
+  if not m.write(out, file, true) { return Checkouts.cannot(&m, "write", out) }
   Shell.say(out)
   Shell.say("\n")
   return 0
@@ -346,7 +347,7 @@ export positional fn entry_of(s: &Sessions.Session) -> u32 {
     let one = s.parts.get(k) else { break }
     if not one.has_entry { continue }
     if main != 0xFFFFFFFF {
-      let _ = Workspace.refuse(
+      let _ = Checkouts.refuse(
         first = "more than one module has an `entry`: name the paths of one program",
         second = "",
         third = "",
@@ -356,7 +357,7 @@ export positional fn entry_of(s: &Sessions.Session) -> u32 {
     main = k
   }
   if main == 0xFFFFFFFF {
-    let _ = Workspace.refuse(first = "no module of these paths has an `entry`", second = "", third = "")
+    let _ = Checkouts.refuse(first = "no module of these paths has an `entry`", second = "", third = "")
   }
   return main
 }
@@ -418,7 +419,7 @@ export positional fn program(
   }
   let w = stack(Programs.Work)
   if not w.open(system = Builds.program_system(system), by = &m.system) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
   if upper { w.require_upper() }
@@ -435,7 +436,7 @@ export positional fn program(
   let name_of_main = m.room.copy(first.name)
   if not s.hand_over(reached.used(), &w.merge) {
     w.close()
-    let _ = Workspace.refuse(
+    let _ = Checkouts.refuse(
       first = "the system gives no memory for the code, or a fault of puckc left some of it in memory of others",
       second = "",
       third = "",
@@ -475,13 +476,13 @@ export positional fn program(
       Shell.warn(w.own_code.used())
     }
   } else {
-    let _ = Workspace.refuse(first = if m.lacks() then no_memory else told.shortened(), second = "", third = "")
+    let _ = Checkouts.refuse(first = if m.lacks() then no_memory else told.shortened(), second = "", third = "")
     if w.linker.endless != "" { say_place(&m, sources.used(), name_of_main, w.linker.endless) }
   }
   SessionCache.take_prices(&m, w.linker.asked.used())
   w.close()
   if made != "" and m.lacks() {
-    let _ = Workspace.refuse(first = no_memory, second = "", third = "")
+    let _ = Checkouts.refuse(first = no_memory, second = "", third = "")
     return ""
   }
   if made != "" {

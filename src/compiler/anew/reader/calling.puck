@@ -290,6 +290,16 @@ export positional fn members_given(
   }
   // What is built where it lies begins there as the types of its members say.
   let is_there = c.s.row(type).traits & .in_place != .none or type == c.s.m.state
+  if is_there and type != c.s.m.state and c.s.row(type).traits & .open != .none {
+    c.s.tell(
+      .T049,
+      node,
+      "How the arrays of this struct begin depends on a type left open\nhelp: Set its members one by one, or make the struct in the caller.",
+      "",
+      "",
+    )
+    return false
+  }
   for k in 0..length(parts) {
     if (taken[k] else Writing.Taken()).node != nowhere or begins(&c, parts[k]) { continue }
     let row = c.s.row(parts[k].type)

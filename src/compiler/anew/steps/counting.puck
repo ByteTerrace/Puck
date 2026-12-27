@@ -1081,7 +1081,12 @@ positional fn counted_in(l: &Lowered.Lowered, x: u32, type: Pir.Type) -> u32 {
 
 positional fn bits(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let type = l.class(own.value)
-  let from = l.plain(l.body.value(a).type)
+  var from = l.plain(l.body.value(a).type)
+  // A number that was narrowed without a step still has its wide type, of which PIR has no value: the bits are those of
+  // the whole number as wide as the other side.
+  if from.kind.bytes() > 16 {
+    from = Pir.vector(kind = if type.kind == .fixed32 then .i32 else .i64, lanes = from.lanes)
+  }
   if from.kind.is_fixed() or type.kind.is_fixed() { return l.into(l.as_type(a, from), type) }
   if from.lanes == 1 and (from.kind.is_float() or type.kind.is_float()) {
     return l.of_one(.raw, l.as_type(a, if from.kind.is_float() then from else Pir.single(kind = .u32)), type)

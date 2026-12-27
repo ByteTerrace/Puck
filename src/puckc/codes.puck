@@ -2,6 +2,7 @@
 raw module Codes
 import Boards
 import CachedModules
+import Checkouts
 import Columns
 import Cores
 import Excerpts
@@ -23,7 +24,6 @@ import Sha256
 import Shell
 import Symbols
 import Texts
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 // The longest formula that is written out beside the name of a constant.
@@ -59,7 +59,7 @@ export positional fn worlds_line(s: &Sessions.Session, part: u32, name: [u8]) ->
 
 /// The text of `spec/prices.txt`, or nothing.
 export positional fn board_text(m: &Shell.Shell) -> [u8] {
-  let root = Workspace.home(&m)
+  let root = Checkouts.home(&m)
   return if root == "" then "" else (m.read(m.room.joined([root, "/spec/prices.txt"])) else "")
 }
 

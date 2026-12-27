@@ -1,10 +1,11 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Attacking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, FramePrograms, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, CacheFiles, CachedModules, CachedTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, ShaderLinks, Shell, SessionCache, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying, PresentBuffers, CodeMaps, CommandTimes, Profiling, Sampler, Watched, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, TrialPasses, Askings, Consoling, Descriptions, InputLines, LineChannel, McpServing, Nodes, Pictures, Stills, Letters, Worktrees, SharedWords, Wrongs, Partings, Takers
+raw module Puckc takes Checkouts, SessionSources, Stores, Alone, Alterations, Answers, Arenas, Arrows, Asking, Attacking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, FramePrograms, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, CacheFiles, CachedModules, CachedTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, ShaderLinks, Shell, SessionCache, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying, PresentBuffers, CodeMaps, CommandTimes, Profiling, Sampler, Watched, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, TrialPasses, Askings, Consoling, Descriptions, InputLines, LineChannel, McpServing, Nodes, Pictures, Stills, Letters, Worktrees, SharedWords, Wrongs, Partings, Takers
 import Attacking
 import Asking
 import Building
 import CacheFiles
 import Changing
+import Checkouts
 import Checks
 import Commands
 import Cpu
@@ -40,7 +41,6 @@ import Usage
 import Using
 import WebPages
 import Why
-import Workspace
 import Worktrees
 
 entry(start: ptr) -> u32 {
@@ -107,7 +107,7 @@ positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(She
       continue
     }
     if next == "" {
-      let _ = Workspace.refuse(first = "`--cache-at` takes a folder", second = "", third = "")
+      let _ = Checkouts.refuse(first = "`--cache-at` takes a folder", second = "", third = "")
       return false
     }
     folder = next
@@ -115,7 +115,7 @@ positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(She
   if folder != "" {
     m.shared = m.whole(folder)
     if length(m.shared) > Shell.longest {
-      let _ = Workspace.refuse(first = "the path of the folder of `--cache-at` is too long", second = "", third = "")
+      let _ = Checkouts.refuse(first = "the path of the folder of `--cache-at` is too long", second = "", third = "")
       return false
     }
   }

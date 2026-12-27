@@ -2,6 +2,7 @@
 /// command name, with `--and` between them, or all that the checkout has.
 raw module Checkout
 import Checker
+import Checkouts
 import Commands
 import Lists
 import Messages
@@ -35,7 +36,7 @@ export positional fn open(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
 /// Opens [t] and reads the programs [all] into it. Returns `false` once it said why not.
 export positional fn read(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Table, all: [Listed]) -> bool {
   if not t.open(by = &m.system) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
   for program in all {
@@ -43,7 +44,7 @@ export positional fn read(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
     for one in program.files {
       let text = Workspace.text_at(&m, &l, one.text) else ""
       if not t.give(path = m.shown(one.text), text = text, standard = Workspace.is_standard(&l, one.text)) {
-        let _ = Workspace.refuse(
+        let _ = Checkouts.refuse(
           first = "the system gives no memory to read `",
           second = m.shown(one.text),
           third = "`",
@@ -54,7 +55,7 @@ export positional fn read(m: &Shell.Shell, l: &Workspace.Library, t: &Symbols.Ta
   }
   if let wrong = t.read(Commands.crew(&m)) {
     let path = (t.sources.get(wrong) else Symbols.Source()).path
-    let _ = Workspace.refuse(first = "the system gives no memory to read `", second = path, third = "`")
+    let _ = Checkouts.refuse(first = "the system gives no memory to read `", second = path, third = "`")
     return false
   }
   return true
@@ -80,9 +81,9 @@ export positional fn list(
     }
     return true
   }
-  let root = Workspace.home(&m)
+  let root = Checkouts.home(&m)
   if root == "" {
-    let _ = Workspace.refuse(first = "outside of a checkout this needs a path", second = "", third = "")
+    let _ = Checkouts.refuse(first = "outside of a checkout this needs a path", second = "", third = "")
     return false
   }
   let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
@@ -147,7 +148,7 @@ export positional fn check_cached(m: &Shell.Shell, t: &Symbols.Table, program: u
 
 positional fn is_right(m: &Shell.Shell, made: &[Sessions.Session]) -> bool {
   let s = &made[0] else {
-    let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory to check this", second = "", third = "")
     return false
   }
   if not Symbols.is_wrong(&s) { return true }

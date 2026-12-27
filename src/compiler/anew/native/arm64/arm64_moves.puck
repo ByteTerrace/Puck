@@ -15,11 +15,17 @@ import Unwinding
 /// only once all is assembled.
 export struct Mark { from: u32 at: u32 stands: u8 part: u8 ends: bool }
 
+/// An instruction that names memory of the buffer [buffer] of the frame, or its address, at a label.
+export struct Naming { at: u32 buffer: u32 }
+
 /// The sequences that are noted.
 export struct Work {
   steps: Lists.List(Unwinding.Step)  /// How the frames are made,
   marks: Lists.List(Mark)            /// and where how much of one stands.
   full: u8                           /// The steps of the whole frame of a function,
+  tells: bool                        /// Whether it is noted what names a buffer, for the last check for secrets,
+  named: u32                         /// the buffer and 1 that the next instructions name, or 0,
+  names: Lists.List(Naming)          /// and all that did.
   returned: bool                     /// and whether it was given back and the code behind has it still.
   n: Arm64Assembler.Notes
   wrong: bool          /// Whether an instruction was asked for that the table does not have.
@@ -215,17 +221,30 @@ export positional fn set_number(w: &Work, d: u32, value: u64) {
   if not begun { w.i(if turned then movn else movz, "fdih", [1, d, 0, 0]) }
 }
 
+// Notes that the instruction which comes next names the buffer that is said.
+positional fn names_it(w: &Work) {
+  if w.tells and w.named != 0 { w.n.room.push(&w.names, Naming(at = w.here(), buffer = sat(w.named - 1))) }
+}
+
 /// Has [d] hold [n] and [value] more. Either may be the stack pointer.
 export positional fn add_number(w: &Work, d: u32, n: u32, value: i64) {
   let size: u64 = wrap(u64(abs(value)))
   let row = if value < 0 then sub_i else add_i
   if size < 4096 {
-    if size != 0 or d != n { w.i(row, "fdni", [1, d, n, wrap(u32(size))]) }
+    if size != 0 or d != n {
+      w.names_it()
+      w.i(row, "fdni", [1, d, n, wrap(u32(size))])
+    }
   } else if size < 1 << 24 {
+    if size & 0xFFF == 0 { w.names_it() }
     w.i(row, "fdnih", [1, d, n, wrap(u32(size >> 12)), 1])
-    if size & 0xFFF != 0 { w.i(row, "fdni", [1, d, d, wrap(u32(size & 0xFFF))]) }
+    if size & 0xFFF != 0 {
+      w.names_it()
+      w.i(row, "fdni", [1, d, d, wrap(u32(size & 0xFFF))])
+    }
   } else {
     w.set_number(by, size)
+    w.names_it()
     w.i(if value < 0 then sub_e else add_e, "fdnmo", [1, d, n, by, 3])
   }
 }
@@ -235,13 +254,18 @@ positional fn log(bytes: u32) -> u32 in 0..=4 { return clamp(tzcnt(max(bytes, 1)
 // Reads or writes at [base] and [past] bytes with the rows [far], which count the place in [bytes], or [near].
 positional fn reach(w: &Work, far: u16, near: u16, r: u32, base: u32, past: i64, bytes: u32) {
   let size: i64 = max(bytes, 1)
-  if past >= 0 and past % size == 0 and past / size < 4096 {
-    w.i(far, "dni", [r, base, wrap(u32(past / size))])
-  } else if past >= -256 and past < 256 {
-    w.i(near, "dni", [r, base, wrap(u32(wrap(u64(past)) & 0x1FF))])
-  } else {
+  let is_far = past >= 0 and past % size == 0 and past / size < 4096
+  if not is_far and (past < -256 or past >= 256) {
     w.add_number(at, base, past)
+    w.names_it()
     w.i(far, "dni", [r, at, 0])
+    return
+  }
+  w.names_it()
+  if is_far {
+    w.i(far, "dni", [r, base, wrap(u32(past / size))])
+  } else {
+    w.i(near, "dni", [r, base, wrap(u32(wrap(u64(past)) & 0x1FF))])
   }
 }
 

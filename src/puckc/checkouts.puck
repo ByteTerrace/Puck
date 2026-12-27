@@ -1,6 +1,67 @@
-/// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on.
-/// It knows no compiler.
+/// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on. It
+/// knows no compiler.
 raw module Checkouts
 import Lists
 import Paths
 import Shell
+
+/// The folder of the checkout that holds the source of the engine, or nothing: the nearest above the folder that the
+/// command runs in, or above the program.
+export positional fn home(m: &Shell.Shell) -> [u8] {
+  if let there = above(&m, m.here) { return there }
+  if let there = above(&m, Paths.folder_of(m.own_path())) { return there }
+  return ""
+}
+
+const sign: [u8] = "/src/std/memory/memory.puck"
+
+positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
+  var at = from
+  for _ in 0..64 {
+    if Shell.is_file(m.room.joined([at, sign])) { return at }
+    if at == "" { break }
+    at = Paths.folder_of(at)
+  }
+  return none
+}
+
+/// Puts the paths of the sources that [paths] name behind [to], from the root on and each once. Returns the first path
+/// that names nothing, or an empty one, or `none` once it said which folder cannot be read.
+export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> [u8]? {
+  let all = stack(Lists.List(Shell.Path))
+  var is_whole = true
+  for one in paths {
+    let path = m.whole(one.text)
+    if Shell.is_folder(path) {
+      is_whole = m.list_all(path, ".puck", &all) and is_whole
+    } else if Shell.is_file(path) {
+      m.room.push(&all, Shell.Path(text = path))
+    } else {
+      return one.text
+    }
+  }
+  for one in all.used() {
+    if any(for other in to.used() { other.text == one.text }) { continue }
+    m.room.push(&to, one)
+  }
+  if not is_whole { return none }
+  return ""
+}
+
+/// Says that the command cannot go on, and why. Returns the exit code of that.
+export fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
+  Shell.warn("puckc: ")
+  Shell.warn(first)
+  Shell.warn(second)
+  Shell.warn(third)
+  Shell.warn("\n")
+  return 1
+}
+
+/// Says that the command cannot `read` or `write` the file at [path], as [what] says, and why ([Shell.why]). Returns
+/// the exit code of that.
+export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
+  let why = m.why()
+  for text in stack(["puckc: cannot ", what, " `", path, "`: ", why, "\n"]) { Shell.warn(text) }
+  return 1
+}

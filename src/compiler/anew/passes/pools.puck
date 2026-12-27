@@ -208,6 +208,9 @@ export positional fn acts(p: &Pool) {
   }
 }
 
+/// Puts [item] into [to] at the place [at], if that has it.
+export positional fn note(to: &[T], at: u64, item: T) where T in any { to[at] = item else { return } }
+
 // ---- Values
 
 positional fn mixed(hash: u64, by: u64) -> u64 { return wrap((hash ^ by) * 0x9e3779b97f4a7c15) ^ (hash >> 29) }
@@ -259,7 +262,7 @@ export positional fn ask(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) ->
   row.seen = like.range
   row.next = wrap((p.heads[h % mask] else 0) - 1)
   let made = p.room.put(&p.nodes, row)
-  if let place = &p.heads[h % mask] { place = wrap(made + 1) }
+  note(&p.heads, h % mask, wrap(made + 1))
   p.held = sat(p.held + 1)
   return made
 }
@@ -292,9 +295,9 @@ positional fn widen(p: &Pool) {
     let one = &p.nodes.used()[n] else { break }
     if one.op == .nothing and one.kids.count == 0 { continue }
     let h = hash_of(&p, &one, p.listed(one.kids), one.extra.of(p.numbers.used()) else [])
-    let place = &heads[h % length(heads)] else { continue }
-    one.next = wrap(place - 1)
-    place = n + 1
+    let at = h % length(heads)
+    one.next = wrap(heads[at] - 1)
+    heads[at] = n + 1
   }
   p.heads = heads
 }

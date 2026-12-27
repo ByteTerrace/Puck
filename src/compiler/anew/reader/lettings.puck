@@ -155,7 +155,13 @@ export positional fn names(
       and c.s.row(own.type).is.marks & .asks == .none
   // A `var` of a number that a shader shows is a copy of it, which it can change.
   let is_copied = changes and is_made and not is_borrowed and c.s.row(own.type).is.form == .plain
-  if own.is == .place and not is_copied and (is_borrowed or is_made or stays) {
+  // What lies in memory and is named there, `let seat = seats[0]`, is no value to give a name: the source says `&`.
+  let kind = c.s.kind(part)
+  // A member of a population that is found by its name is the exception: a name for it names that member.
+  let is_named = any(for one in c.named.used() where one.there == own.value)
+  let is_taken = stays and not is_made and not is_named and c.s.kind(node) == .Let and type == 0
+      and (kind == .Select or kind == .Element or kind == .Part)
+  if own.is == .place and not is_copied and (is_borrowed or is_made or (stays and not is_taken)) {
     if changes {
       c.s.tell(
         .T026,

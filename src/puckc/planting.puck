@@ -1,5 +1,6 @@
 /// `puckc plant`: plants simple mistakes in functions and tells which of them no `property` and no `example` notices.
 raw module Planting
+import Checkouts
 import Commands
 import Excerpts
 import Grammar
@@ -69,10 +70,10 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let path = (s.sources.get(one.source) else Sessions.Source()).path
     let _ = Messages.say(&m, &s)
     let why = " does not pass `puckc check`, so no mistake can be told from those it has"
-    return Workspace.refuse(first = "", second = path, third = why)
+    return Checkouts.refuse(first = "", second = path, third = why)
   }
   if s.stops.count > 0 {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "the checker stops, so no mistake can be told: ",
       second = s.stops.used(),
       third = "",
@@ -109,13 +110,13 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if silent == files {
     if files != 1 {
-      return Workspace.refuse(first = "none of these has a `property` or an `example`", second = "", third = "")
+      return Checkouts.refuse(first = "none of these has a `property` or an `example`", second = "", third = "")
     }
     let path = (quiet.get(0) else Shell.Path()).text
-    return Workspace.refuse(first = "", second = path, third = " has no `property` and no `example`")
+    return Checkouts.refuse(first = "", second = path, third = " has no `property` and no `example`")
   }
   if options.only != "" and not matched {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "no function or constant to plant in named `",
       second = options.only,
       third = "`. To select a module, give its file as the path.",
@@ -132,7 +133,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 }
 
 fn no_memory() -> u32 {
-  return Workspace.refuse(first = "the system gives no memory for this", second = "", third = "")
+  return Checkouts.refuse(first = "the system gives no memory for this", second = "", third = "")
 }
 
 // Whether the module at [at] is one that the caller named.

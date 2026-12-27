@@ -169,13 +169,13 @@ positional fn adds(
     // One that keeps the number is that number.
     let x = range_of(&s, &body, &facts, at, a)
     if not x.within(s.limits(own.type)) { return part(&to, value, by) }
-    return adds(&s, &body, &facts, at, a, by, &to)
+    return adds(&s, &body, &facts, at, a, by, &to) else false
   }
-  if step.op == .negate { return adds(&s, &body, &facts, at, a, sat(0 - by), &to) }
+  if step.op == .negate { return adds(&s, &body, &facts, at, a, sat(0 - by), &to) else false }
   let b = body.read(step, 1)
   if step.op == .add or step.op == .subtract {
-    if not adds(&s, &body, &facts, at, a, by, &to) { return false }
-    return adds(&s, &body, &facts, at, b, if step.op == .add then by else sat(0 - by), &to)
+    if not (adds(&s, &body, &facts, at, a, by, &to) else false) { return false }
+    return adds(&s, &body, &facts, at, b, if step.op == .add then by else sat(0 - by), &to) else false
   }
   if (step.op != .multiply and step.op != .shift_left) or b == nowhere { return part(&to, value, by) }
   let x = range_of(&s, &body, &facts, at, a)
@@ -187,10 +187,10 @@ positional fn adds(
     let limits = s.limits(own.type)
     let is_low = x.low.times(Edges.of(factor)).is_below(limits.low)
     if is_low or limits.high.is_below(x.high.times(Edges.of(factor))) { return part(&to, value, by) }
-    return adds(&s, &body, &facts, at, a, sat(by * factor), &to)
+    return adds(&s, &body, &facts, at, a, sat(by * factor), &to) else false
   }
-  if y.is_one() { return adds(&s, &body, &facts, at, a, sat(by * y.low.near()), &to) }
-  if x.is_one() { return adds(&s, &body, &facts, at, b, sat(by * x.low.near()), &to) }
+  if y.is_one() { return adds(&s, &body, &facts, at, a, sat(by * y.low.near()), &to) else false }
+  if x.is_one() { return adds(&s, &body, &facts, at, b, sat(by * x.low.near()), &to) else false }
   return part(&to, value, by)
 }
 

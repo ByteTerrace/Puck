@@ -3,6 +3,7 @@
 raw module WebPages
 import Builds
 import CacheDigests
+import Checkouts
 import Images
 import Linking
 import Lists
@@ -29,9 +30,9 @@ const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/da
 
 /// Does the command with these arguments and returns its exit code.
 export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "page needs the checkout, whose sources the page has", second = "", third = "")
+    return Checkouts.refuse(first = "page needs the checkout, whose sources the page has", second = "", third = "")
   }
   var out = m.room.joined([home, "/out/page"])
   var port: u32 = 8080
@@ -57,18 +58,18 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     } else if word == "--port" and next != "" {
       port = Texts.parse_u64(text = next) else 0
       if port == 0 or port > 65535 {
-        return Workspace.refuse(first = "`--port` takes a number from 1 to 65535", second = "", third = "")
+        return Checkouts.refuse(first = "`--port` takes a number from 1 to 65535", second = "", third = "")
       }
       serves = true
       at = sat(at + 1)
     } else if (word[0] else '-') != '-' {
       let folder = m.whole(word)
       if not Shell.is_folder(folder) {
-        return Workspace.refuse(first = "there is no folder `", second = word, third = "`")
+        return Checkouts.refuse(first = "there is no folder `", second = word, third = "`")
       }
       m.room.push(&more, Shell.Path(text = folder))
     } else {
-      return Workspace.refuse(first = "page does not take `", second = word, third = "`; see `puckc help page`")
+      return Checkouts.refuse(first = "page does not take `", second = word, third = "`; see `puckc help page`")
     }
   }
   if makes {
@@ -96,7 +97,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   if host == "" or not put(&m, m.room.joined([out, "/host.wasm"]), host) { return 1 }
   for name in own_files {
     let from = m.room.joined([home, "/src/host/web", name])
-    let text = m.read(from) else { return Workspace.cannot(&m, "read", from) }
+    let text = m.read(from) else { return Checkouts.cannot(&m, "read", from) }
     if not put(&m, m.room.joined([out, name]), text) { return 1 }
   }
   // The worlds are apart, as the page shows them before anybody needs the rest.
@@ -123,7 +124,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   let made = stack(Lists.List(Shell.Path))
   if not m.list(objects, false, &made) { return 1 }
   for one in made.used() {
-    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+    let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
     add(&m.room, &all, m.room.joined([Running.shipped, "/objects/", Paths.name_of(one.text)]), text)
   }
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
@@ -156,14 +157,14 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
     for file in own.used() {
       let rest = file.text[length(root)..] else ""
       if not any(for name in of_store { Texts.starts_with(text = rest, front = name) }) { continue }
-      let text = m.read(file.text) else { return Workspace.cannot(&m, "read", file.text) }
+      let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) }
       add(&m.room, &bundle, m.room.joined([folder, rest]), text)
     }
     // The replays of the worlds lie beside their store, by their names.
     let replays = stack(Lists.List(Shell.Path))
     if not m.list_all(one.text, ".replay", &replays) { return 1 }
     for file in replays.used() {
-      let text = m.read(file.text) else { return Workspace.cannot(&m, "read", file.text) }
+      let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) }
       add(&m.room, &bundle, m.room.joined([folder, "/replays/", Paths.name_of(file.text)]), text)
     }
     let name = Paths.name_of(one.text)
@@ -206,7 +207,7 @@ positional fn add_folder(m: &Shell.Shell, folder: [u8], name: [u8], end: [u8], t
 positional fn add_files(m: &Shell.Shell, files: [Shell.Path], folder: [u8], name: [u8], to: &Lists.List(u8)) -> bool {
   for one in files {
     let text = m.read(one.text) else {
-      let _ = Workspace.cannot(&m, "read", one.text)
+      let _ = Checkouts.cannot(&m, "read", one.text)
       return false
     }
     let rest = one.text[length(folder)..] else ""
@@ -227,7 +228,7 @@ positional fn add(room: &Supplies.Supply, to: &Lists.List(u8), path: [u8], text:
 positional fn put(m: &Shell.Shell, path: [u8], bytes: [u8]) -> bool {
   Shell.make_folders(path)
   if not m.write(path, bytes, false) {
-    let _ = Workspace.cannot(&m, "write", path)
+    let _ = Checkouts.cannot(&m, "write", path)
     return false
   }
   Shell.say(path)
@@ -246,7 +247,7 @@ positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
   Workspace.open_library(&m, &l)
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
   if not SessionSources.give(&m, &l, &s, paths.used()) { return "" }
@@ -260,13 +261,13 @@ positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
   if lines == "" {
     SessionCache.hold_lines(&m, &s)
     if not s.check() {
-      let _ = Workspace.refuse(first = "the system gives no memory to check the library", second = "", third = "")
+      let _ = Checkouts.refuse(first = "the system gives no memory to check the library", second = "", third = "")
       return ""
     }
     if Messages.say(&m, &s) { return "" }
     let path = m.room.joined([work, "/lines"])
     if not SessionCache.write_lines(&m, path) {
-      let _ = Workspace.cannot(&m, "write", path)
+      let _ = Checkouts.cannot(&m, "write", path)
       return ""
     }
     lines = m.read(path) else ""

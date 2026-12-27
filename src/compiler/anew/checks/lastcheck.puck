@@ -85,6 +85,9 @@ export struct Seen {
   is_sparse: bool = false  /// Whether it can leave some of the bytes that it stores to as they were.
   is_wide: bool = false   /// Whether it works on more than the 16 low bytes of vector registers.
   keeps_wide: bool = false  /// Whether it leaves what lies above those in the registers that it writes.
+  has_home: bool = false  /// Whether whoever made the code says of which buffer it names memory ([Promise.homes]),
+  home_from: i64 = 0      /// where that begins, from the stack pointer of the entry on,
+  home_to: i64 = 0        /// and where it ends.
 }
 
 /// Secret bytes behind an address of the shape [shape]: from [from] up to [to], again each [every] bytes if that is
@@ -102,7 +105,6 @@ export struct Called {
   slots: u64 = 0          /// The words of operands above the stack pointer that must be public, a bit each.
   slot_takes: u64 = 0     /// Those that may be secret.
   slot_leads: u64 = 0     /// Those of them that may lead to secret memory.
-  spoils: bool = false    /// Whether it writes behind an address that lies above the stack pointer.
   gives: u128 = 0         /// The registers that come back with a secret,
   kills: u128 = 0         /// and all that do not stay as they were.
   leaves: u128 = 0        /// Those of them in which it may leave a secret that is none of its results.
@@ -128,6 +130,11 @@ export struct Reach {
   is_flat: bool = false    /// and whether no address lies among them, so that it reaches no more from there.
 }
 
+/// The buffer of the frame of which the instruction at [at] names memory, as whoever made the code says. It lies at
+/// `from..to` from the stack pointer of the entry on. The check believes it only where the bytes agree, since the offset
+/// alone does not say it: `b[i - 1]` begins in front of `b`.
+export struct Home { at: u32 = 0 from: i64 = 0 to: i64 = 0 }
+
 /// What the declaration of a function comes to.
 export struct Promise {
   secret: u128 = 0        /// The registers that come in with a secret.
@@ -141,6 +148,7 @@ export struct Promise {
   slots: u64 = 0          /// The words of operands above the return address that come in with a secret, a bit each.
   calls: [Called] = []
   reaches: [Reach] = []   /// What the calls reach, where that is known.
+  homes: [Home] = []
   is_unknown: bool = false  /// Whether the code does not go by the declared types, so that nothing holds.
   junk: u128 = 0          /// The registers in which a caller may have left anything.
   slot_end: u32 = 64      /// How many words above the return address are operands and results.
@@ -196,6 +204,7 @@ struct Kept {
   word: u32 = 0           // One more than the word that it lies in, or 0.
   shape: u8 = 0
   varies: bool = false    // Whether it leads behind [at] somewhere.
+  is_own: bool = false    // As [State.own] says of a register.
   at: i64 = 0
 }
 
@@ -210,6 +219,9 @@ struct State {
   // it: one without VEX writes the 16 low bytes alone.
   short: u128 = 0
   varies: u128 = 0        // Of each register whether it leads somewhere behind [at] that is not known.
+  // Of each register with an address in the frame whether that was made from the buffer in which [at] lies. Then it leads
+  // nowhere else, whatever is added to it (`spec/secrets.md` §3.2).
+  own: u128 = 0
   shape: [u8; 128]
   at: [i64; 128]
   bytes: [u64; 512]       // Of the frame, a bit for each byte that may hold a secret.
@@ -246,7 +258,7 @@ positional fn joined(promise: &Promise, to: &State, from: &State) -> bool {
     var one = Kept()
     if let found = place_of(&from, mine.word) { one = from.kept[found] }
     let made = both(&promise, mine, one)
-    if made.shape == mine.shape and made.varies == mine.varies { continue }
+    if made.shape == mine.shape and made.varies == mine.varies and made.is_own == mine.is_own { continue }
     to.kept[k] = made
     is_more = true
   }
@@ -266,9 +278,14 @@ positional fn joined(promise: &Promise, to: &State, from: &State) -> bool {
     let is_same = to.at[k] == from.at[k]
     var made = met(mine, other)
     if mine == number and other == number and not is_same { made = 0 }
-    if mine == framed and other == framed and not is_same and not was_loose
-        and not is_one_buffer(&promise, to.at[k], from.at[k]) {
+    if mine == framed and other == framed and not is_same and not is_one_buffer(&promise, to.at[k], from.at[k]) {
       made = either
+    }
+    let had = to.own & own != 0
+    let is_own = (mine != framed or had) and (other != framed or from.own & own != 0)
+    if made == framed and is_own != had {
+      to.own = to.own ^ own
+      is_more = true
     }
     if made != mine {
       to.shape[k] = made
@@ -299,10 +316,10 @@ positional fn both(promise: &Promise, a: Kept, b: Kept) -> Kept {
     return made
   }
   made.shape = met(a.shape, b.shape)
-  if a.at != b.at and a.shape == framed and b.shape == framed and not a.varies
-      and not is_one_buffer(&promise, a.at, b.at) {
+  if a.at != b.at and a.shape == framed and b.shape == framed and not is_one_buffer(&promise, a.at, b.at) {
     made.shape = either
   }
+  made.is_own = (a.shape != framed or a.is_own) and (b.shape != framed or b.is_own)
   if a.varies or b.varies or a.at != b.at or a.shape != b.shape { made.varies = true }
   return made
 }
@@ -402,16 +419,20 @@ positional fn holds_secret(promise: &Promise, s: &State, from: i64, is_loose: bo
 }
 
 // What a load of [count] bytes from a place of the frame that nobody knows may find: a secret if some buffer holds one,
-// and an address that lies in one of them. One of secret memory counts as a secret itself.
-positional fn anywhere(promise: &Promise, s: &State, count: u32) -> Loaded {
+// and an address that lies in one of them. One of secret memory counts as a secret itself. Where [is_own] it lies in the
+// buffer of the address [at].
+positional fn anywhere(promise: &Promise, s: &State, count: u32, at: i64, is_own: bool) -> Loaded {
   var made = Loaded(is_loose = true)
   let has_buffers = any(for one in promise.buffers { one != 0 })
-  made.secret = if has_buffers then is_kept(&promise, &s) else any(for one in s.bytes { one != 0 })
+  made.secret = if is_own then holds_secret(&promise, &s, at, true)
+      else if has_buffers then is_kept(&promise, &s)
+      else any(for one in s.bytes { one != 0 })
   if count < 8 { return made }
   var shape = s.stray
   for k in 0..128 {
     let one = s.kept[k]
     if one.word == 0 or not is_buffer(&promise, sat(one.word - 1)) { continue }
+    if is_own and first_word(&promise, sat(one.word - 1)) != first_word(&promise, byte_of(at) / 8) { continue }
     shape = if shape == 0 then blurred(one.shape) else met(shape, blurred(one.shape))
   }
   made.shape = shape
@@ -446,10 +467,11 @@ positional fn led(s: &State, of: u128) -> Led {
 }
 
 // Where a memory operand or a sum of a base and an index leads: the shape of the address, and the bytes from there.
-struct Way { shape: u8 = 0 at: i64 = 0 is_loose: bool = false }
+struct Way { shape: u8 = 0 at: i64 = 0 is_loose: bool = false is_own: bool = false }
 
-positional fn way(s: &State, i: &Seen) -> Way {
+positional fn way(promise: &Promise, s: &State, i: &Seen) -> Way {
   var made = Way(is_loose = i.has_index)
+  var had_own = false
   var first: u8 = 0
   var second: u8 = 0
   let base = i.base
@@ -469,6 +491,7 @@ positional fn way(s: &State, i: &Seen) -> Way {
       made.is_loose = false
     }
     if s.varies & bit(base) != 0 { made.is_loose = true }
+    had_own = s.own & bit(base) != 0
   } else if is_address(second) {
     made.shape = second
     made.at = b
@@ -476,9 +499,30 @@ positional fn way(s: &State, i: &Seen) -> Way {
       made.at = if i.has_base then sat(a + b) else b
       made.is_loose = s.varies & bit(index) != 0
     }
+    had_own = s.own & bit(index) != 0
   }
+  let start = if is_address(first) then a else b
   made.at = sat(made.at + i.offset)
+  if made.shape != framed { return made }
+  // Which buffer the address is made from.
+  let is_there = i.has_home and made.at >= i.home_from and made.at < i.home_to
+  let stays = is_one_buffer(&promise, start, made.at) and is_buffer(&promise, byte_of(start) / 8)
+  if had_own and (not i.has_home or (start >= i.home_from and start < i.home_to)) {
+    made.is_own = stays or made.is_loose
+    // Wherever it leads, it is in that buffer.
+    if made.is_loose and not stays { made.at = start }
+    if not made.is_own and not is_end(&promise, start, made.at) { made.shape = either }
+  } else if i.has_home {
+    made.is_own = is_there
+    // Only the end of a buffer is named beside what lies in it.
+    if not is_there and (made.is_loose or made.at != i.home_to) { made.shape = either }
+  }
   return made
+}
+
+// Whether [at] is the end of the buffer in which [start] lies.
+positional fn is_end(promise: &Promise, start: i64, at: i64) -> bool {
+  return byte_of(at) % 8 == 0 and is_one_buffer(&promise, start, sat(at - 8))
 }
 
 // Whether some and whether all of a run of bytes are secret.
@@ -676,13 +720,33 @@ positional fn agrees(promise: &Promise, reach: Reach, shape: u8, from: i64, is_l
 }
 
 // What an instruction loads: whether it is secret, and the address that was put away there.
-struct Loaded { secret: bool = false shape: u8 = 0 at: i64 = 0 is_loose: bool = false }
+struct Loaded { secret: bool = false shape: u8 = 0 at: i64 = 0 is_loose: bool = false is_own: bool = false }
+
+// Whether what lies behind the address [from] of the frame may be secret. [is_own] says whether that was made from the
+// buffer that [from] lies in. Where that is not known and it leads somewhere behind, any buffer may be meant.
+positional fn leads_to_secret(promise: &Promise, s: &State, from: i64, is_loose: bool, is_own: bool) -> bool {
+  if is_loose and not is_own and is_kept(&promise, &s) { return true }
+  return holds_secret(&promise, &s, from, is_loose)
+}
+
+// Whether the type of the buffer in which the address [from] lies lets some byte of it be a secret.
+positional fn may_hide_some(promise: &Promise, from: i64) -> bool {
+  if length(promise.shown) == 0 { return true }
+  var word = first_word(&promise, byte_of(from) / 8)
+  let begin = word
+  while word < most_words bound greatest(u32) {
+    if not is_buffer(&promise, word) or (word != begin and begins_at(&promise, word)) { return false }
+    if ((promise.shown[word / 8] else 0) >> (8 * (word % 8))) & 0xFF != 0xFF { return true }
+    word = sat(word + 1)
+  }
+  return false
+}
 
 // The memory that the instruction [i] touches. [reads] says whether what it reads in registers is secret.
 positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: &Finding, at: u32) -> Loaded {
   var made = Loaded()
   let is_secret = i.stores and reads
-  let to = way(&s, &i)
+  let to = way(&promise, &s, &i)
   // One or two bytes of an address lead nowhere.
   let carried = if i.stores and not i.is_low then led(&s, i.reads) else Led()
   // Nobody can follow an access of which it is not said how wide it is.
@@ -697,7 +761,7 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
   let by = carried.by
   if is_local(carried.shape) and not is_local(to.shape) {
     if by < 128 and carried.shape == framed {
-      is_leading = holds_secret(&promise, &s, s.at[by], s.varies & bit(by) != 0)
+      is_leading = leads_to_secret(&promise, &s, s.at[by], s.varies & bit(by) != 0, s.own & bit(by) != 0)
     } else {
       is_leading = is_kept(&promise, &s)
     }
@@ -724,7 +788,13 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
   if to.shape == either and (is_secret or is_leading) { found = Finding(at = at, why = .stored) }
   let first = if to.is_loose or to.shape == either then most_bytes else byte_of(to.at)
   if first >= most_bytes {
-    if is_secret and not spoil(&promise, &s) { found = Finding(at = at, why = .stored) }
+    if is_secret and to.is_own {
+      if not may_hide_some(&promise, to.at) or not spoil_from(&promise, &s, to.at, true) {
+        found = Finding(at = at, why = .stored)
+      }
+    } else if is_secret and not spoil(&promise, &s) {
+      found = Finding(at = at, why = .stored)
+    }
     if carried.shape != 0 {
       let stray = blurred(carried.shape)
       s.stray = if s.stray == 0 then stray else met(s.stray, stray)
@@ -733,10 +803,10 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
       for k in 0..128 {
         let one = s.kept[k]
         if one.word == 0 or not is_buffer(&promise, sat(one.word - 1)) { continue }
-        s.kept[k] = Kept(word = one.word, shape = blurred(one.shape), varies = true, at = one.at)
+        s.kept[k] = Kept(word = one.word, shape = blurred(one.shape), varies = true, is_own = one.is_own, at = one.at)
       }
     }
-    if i.loads { made = anywhere(&promise, &s, count) }
+    if i.loads { made = anywhere(&promise, &s, count, to.at, to.is_own) }
     return made
   }
   let had_secret = any_secret(&s, first, count)
@@ -751,6 +821,7 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
       if let k = place_of(&s, sat(word + 1)) { one = s.kept[k] }
       made.shape = if is_seen then met(made.shape, one.shape) else one.shape
       made.at = one.at
+      made.is_own = one.is_own
       if one.varies { made.is_loose = true }
       is_seen = true
     }
@@ -758,10 +829,12 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
     if not is_word and is_address(made.shape) {
       made.shape = blurred(made.shape)
       made.is_loose = true
+      made.is_own = false
     }
     if count >= 8 and s.stray != 0 and is_buffer(&promise, low) {
       made.shape = met(blurred(made.shape), s.stray)
       made.is_loose = true
+      made.is_own = false
       if made.shape == mixed { made.secret = true }
     }
   }
@@ -775,9 +848,11 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
       var shape = blurred(carried.shape)
       var from: i64 = 0
       var is_loose = true
+      var is_own = false
       if is_word and not i.loads and not i.is_sparse and by < 128 {
         shape = carried.shape
         from = s.at[by]
+        is_own = s.own & bit(by) != 0
         is_loose = s.varies & bit(by) != 0
       }
       let begin = sat(word * 8)
@@ -797,7 +872,10 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
           }
         }
       }
-      if shape != 0 { let _ = put_away(&s, Kept(word = sat(word + 1), shape = shape, varies = is_loose, at = from)) }
+      if shape != 0 {
+        let kept = Kept(word = sat(word + 1), shape = shape, varies = is_loose, is_own = is_own, at = from)
+        let _ = put_away(&s, kept)
+      }
     }
   }
   return made
@@ -819,6 +897,7 @@ struct Handed {
   shape: u8 = 0
   from: i64 = 0
   is_loose: bool = false
+  is_own: bool = false       // As [State.own] says of it.
   is_led: bool = false       // Whether the callee knows that it leads to secret memory,
   is_filled: bool = false    // and whether it may write there.
 }
@@ -847,7 +926,7 @@ positional fn is_fit(promise: &Promise, s: &State, one: Handed, reach: Reach) ->
       let first = byte_of(one.from)
       return first < most_bytes and not any_secret(&s, first, wrap(u32(min(reach.bytes, i64(most_bytes)))))
     }
-    return not holds_secret(&promise, &s, one.from, one.is_loose)
+    return not leads_to_secret(&promise, &s, one.from, one.is_loose, one.is_own)
   }
   if not one.is_filled { return true }
   // Secrets are written into known buffers alone, whose words are erased, and not where they call themselves public.
@@ -858,6 +937,22 @@ positional fn is_fit(promise: &Promise, s: &State, one: Handed, reach: Reach) ->
     x.shape != reach.shape or x.is_behind
         or may_hide(&promise, sat(one.from + x.from), sat(one.from + x.to))
   })
+}
+
+// What lies behind the address [what] once a callee had it, which [reach] says what of it reaches. An address of secret
+// memory that comes back, if [is_lent], may be one that went there, so all of the buffer behind that counts as secret
+// from then on.
+positional fn reached(promise: &Promise, s: &State, what: Handed, reach: Reach, is_lent: bool) {
+  if not what.is_filled and not is_lent { return }
+  if what.shape == framed {
+    if what.is_filled { filled(&promise, &s, reach, what.from, what.is_loose) }
+    let is_known = not what.is_loose or what.is_own
+    if (not is_lent or spoil_from(&promise, &s, what.from, true)) and is_known { return }
+  } else if what.shape != mixed and what.shape != either {
+    return
+  }
+  // One of several addresses, of which one may be a buffer.
+  let _ = spoil(&promise, &s)
 }
 
 positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, next: u32) {
@@ -881,6 +976,7 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
       shape = s.shape[k],
       from = s.at[k],
       is_loose = s.varies & bit(k) != 0,
+      is_own = s.own & bit(k) != 0,
       is_led = one.leads & bit(k) != 0,
       is_filled = one.fills & bit(k) != 0,
     )
@@ -908,25 +1004,40 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
       shape = lies.shape,
       from = lies.at,
       is_loose = lies.varies,
+      is_own = lies.is_own,
       is_led = one.slot_leads & own != 0,
       is_filled = one.slot_fills & own != 0,
     )
     if not is_fit(&promise, &s, what, reach_of(&promise, next, 128 + k)) { found = Finding(at = at, why = .handed) }
   }
-  // What it may write of secrets. An address of secret memory that comes back may be one that went there, so all of
-  // the buffer behind that counts as secret from then on.
-  let is_lent = one.has_result
+  // What it may write of secrets.
   for k: u32 in 0..128 {
     if one.leads & bit(k) == 0 or one.is_erase { continue }
-    let is_filled = one.fills & bit(k) != 0
-    let shape = s.shape[k]
-    let is_loose = s.varies & bit(k) != 0
-    if shape == framed and is_filled { filled(&promise, &s, reach_of(&promise, next, k), s.at[k], is_loose) }
-    if shape == framed and is_lent and not spoil_from(&promise, &s, s.at[k], true) { let _ = spoil(&promise, &s) }
-    // One of several addresses, of which one may be a buffer.
-    if (shape == mixed or shape == either) and (is_filled or is_lent) { let _ = spoil(&promise, &s) }
+    let what = Handed(
+      shape = s.shape[k],
+      from = s.at[k],
+      is_loose = s.varies & bit(k) != 0,
+      is_own = s.own & bit(k) != 0,
+      is_led = true,
+      is_filled = one.fills & bit(k) != 0,
+    )
+    reached(&promise, &s, what, reach_of(&promise, next, k), one.has_result)
   }
-  if one.spoils or (is_lent and one.slot_leads != 0) { let _ = spoil(&promise, &s) }
+  for k: u32 in 0..64 {
+    let own = 1u64 << k
+    if (one.slot_leads | one.slot_fills) & own == 0 { continue }
+    let j = place_of(&s, sat(sat(top + sat(k * 8)) / 8 + 1)) else { continue }
+    let lies = s.kept[j]
+    let what = Handed(
+      shape = lies.shape,
+      from = lies.at,
+      is_loose = lies.varies,
+      is_own = lies.is_own,
+      is_led = true,
+      is_filled = one.slot_fills & own != 0,
+    )
+    reached(&promise, &s, what, reach_of(&promise, next, 128 + k), one.has_result)
+  }
   if one.is_erase {
     let to = one.to
     let count = one.count
@@ -1014,14 +1125,16 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
   var shape: u8 = 0
   var from: i64 = 0
   var is_loose = false
+  var is_own = false
   let own = i.base
   let data = if i.is_low then 0 else i.reads & ~flag_bit
   if i.is_number {
     shape = number
     from = i.value
   } else if i.is_moving {
-    let to = way(&s, &i)
+    let to = way(&promise, &s, &i)
     shape = to.shape
+    is_own = to.is_own
     from = to.at
     is_loose = to.is_loose
     if shape == 0 and i.has_base and not i.has_index and (s.shape[own] else 0) == number {
@@ -1034,8 +1147,10 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     shape = loaded.shape
     from = loaded.at
     is_loose = true
+    is_own = not i.loads or loaded.is_own
     for k in 0..127 {
       if data & bit(k) == 0 { continue }
+      if s.shape[k] == framed and s.own & bit(k) == 0 { is_own = false }
       let before = shape
       let other = s.shape[k]
       shape = if is_seen then met(before, other) else other
@@ -1053,7 +1168,9 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     shape = if i.loads then loaded.shape else 0
     from = loaded.at
     is_loose = loaded.is_loose
+    is_own = loaded.is_own
     if lead.shape != 0 {
+      is_own = lead.by < 128 and s.own & bit(lead.by) != 0 and not is_address(shape)
       from = lead.at
       shape = if is_address(shape) then met(blurred(shape), lead.shape) else lead.shape
       // Out of several places of the frame none is known.
@@ -1079,6 +1196,7 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
       s.shape[k] = if k == 127 then 0 else shape
       s.at[k] = from
       s.varies = if is_loose then s.varies | bit(k) else s.varies & ~bit(k)
+      s.own = if is_own then s.own | bit(k) else s.own & ~bit(k)
     }
   }
   if i.has_bump {
@@ -1149,9 +1267,17 @@ export positional fn check(
   let starts: &[u32] = supply.zeros(sat(u64(length) + 1))
   // By byte how many jumps lead there.
   let leads: &[u32] = supply.zeros(length)
+  // By byte one more than the home of the instruction there, or that behind the last where two are said of one.
+  let homes: &[u32] = if length(promise.homes) == 0 then [] else supply.zeros(length)
   if supply.short {
     found = Finding(why = .unknown)
     return false
+  }
+  var nth: u32 = 0
+  for one in promise.homes {
+    nth = sat(nth + 1)
+    let had = homes[one.at] else { continue }
+    homes[one.at] = if had == 0 then nth else greatest(u32)
   }
   var count: u32 = 1
   begins[0] = 1 else { return false }
@@ -1210,6 +1336,11 @@ export positional fn check(
     at = starts[block] else { break }
     while at < length bound greatest(u32) {
       i = read(at = at)
+      if let home = promise.homes[sat((homes[at] else 0) - 1)] {
+        i.has_home = (homes[at] else 0) != 0
+        i.home_from = home.from
+        i.home_to = home.to
+      }
       if i.length == 0 { found = Finding(at = at, why = .unknown) } else { step(&promise, &s, &i, &found, at) }
       let next = sat(at + i.length)
       let is_end = i.flows == .back or i.flows == .stops or i.flows == .jump

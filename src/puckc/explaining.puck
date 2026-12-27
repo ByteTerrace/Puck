@@ -9,6 +9,7 @@
 /// folder to all that.
 raw module Explaining
 import Cases
+import Checkouts
 import Columns
 import Each
 import Excerpts
@@ -35,7 +36,7 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if length(words) > 1 { return Usage.tell("explain") }
   let all = entries(&m)
   let asked = (words[0] else Shell.Path()).text
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   let folder = if home == "" then "" else m.room.joined([home, "/explain"])
   if asked == "" {
     for one in all { say_entry(one) }
@@ -43,7 +44,7 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return 0
   }
   if asked == "--check" {
-    if folder == "" { return Workspace.refuse(first = apart, second = "", third = "") }
+    if folder == "" { return Checkouts.refuse(first = apart, second = "", third = "") }
     return check(&m, all, folder)
   }
   if Texts.starts_with(text = asked, front = "--") { return Usage.unknown(command = "explain", option = asked) }
@@ -144,7 +145,7 @@ positional fn line_at(text: [u8], line: u32) -> [u8] {
 positional fn look(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [u8], out: [u8], to: &Looked) -> bool {
   let path = path_of(&m, folder, one, "")
   let text = m.read(path) else {
-    let _ = Workspace.cannot(&m, "read", path)
+    let _ = Checkouts.cannot(&m, "read", path)
     return false
   }
   to.whole = text
@@ -160,7 +161,7 @@ positional fn look(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
   if not s.open(by = &m.system) or not SessionSources.give(&m, &l, &s, paths) { return false }
   s.makes = to.by == .compose
   if not Cases.recall(&m, &l, &s, path, out) or not Cases.try_all(&m, &s, true, &told) {
-    let _ = Workspace.refuse(first = "cannot check `", second = path, third = "`")
+    let _ = Checkouts.refuse(first = "cannot check `", second = path, third = "`")
     return false
   }
   let _ = Cases.go_on(&m, &s, to.by, out)
@@ -232,7 +233,7 @@ positional fn say_program(p: &Excerpts.Page, text: [u8]) {
 positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [u8]) -> u32 {
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let it = stack(Looked)
   if not look(&m, &l, one, folder, out_of, &it) { return 2 }

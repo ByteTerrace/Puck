@@ -8,6 +8,7 @@
 module Scouting
 import Lists
 import Pir
+import Pools
 import Supplies
 
 const nowhere: u32 = Pir.nowhere
@@ -100,7 +101,7 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, wr
   if op == .constant { return }
   if op == .stack {
     let made = room.put(&s.buffers, Buffer(value = result, step = at, bytes = step.number, is_whole = step.shape != 0))
-    if let which = &s.buffer_of[result] { which = wrap(made + 1) }
+    Pools.note(&s.buffer_of, result, wrap(made + 1))
     return
   }
   if op == .offset or op == .index {
@@ -115,7 +116,7 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, wr
       if step.shape != 0 { from.is_fixed = false }
       from.at = wrap(from.at + nth * step.number)
     }
-    if let to = &s.origins[result] { to = from }
+    Pools.note(&s.origins, result, from)
     return
   }
   if op == .load {
@@ -187,7 +188,7 @@ positional fn parts(s: &Scout, room: &Supplies.Supply) {
       room.push(&s.cells, Cell(buffer = one.buffer, at = one.at, type = one.type))
     }
     last = one
-    if let cell = &s.cell_of[one.step] { cell = s.cells.count }
+    Pools.note(&s.cell_of, one.step, s.cells.count)
   }
   for one in s.accesses.used() {
     let cell = s.cell_of[one.step] else { continue }

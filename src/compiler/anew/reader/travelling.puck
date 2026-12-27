@@ -29,7 +29,7 @@ export positional fn all(c: &Writing.Writer, node: u32) {
       takes_block = takes_block or c.s.row(type).is.form == .behaviour
     }
     // A raw module that keeps nothing hands what is open to the raw modules that call it, and no block.
-    let is_right = if is_cut_off then not is_open and not takes_block else not takes_block
+    let is_right = if is_cut_off then not is_open and not takes_block else is_open or not takes_block
     if is_right { continue }
     let why: [u8] = if c.s.m.is_raw and not is_open then "this module is `raw`"
         else if c.s.m.implements != 0 then "this module implements an interface"

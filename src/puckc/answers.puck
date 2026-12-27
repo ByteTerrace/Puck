@@ -3,6 +3,7 @@
 raw module Answers
 import CachedModules
 import Checkout
+import Checkouts
 import Documents
 import Excerpts
 import Grammar
@@ -47,7 +48,7 @@ export positional fn begin(a: &Answer, m: &Shell.Shell) -> bool {
   a.faces = a.table.room.zeros(a.table.pages.count)
   a.lines = a.table.room.zeros(a.table.sources.count)
   if a.text.open(&m.system) and not a.table.room.short { return true }
-  let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   return false
 }
 

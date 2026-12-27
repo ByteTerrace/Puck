@@ -29,6 +29,9 @@ export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32
     own[k] = if claims then n else p.bare(n)
   }
   if let made = worked(&p, &like, own[0..count]) { return made }
+  // What the step rests on stands in front of it in writing, for whoever reads the steps again.
+  if op == .divide or op == .remainder or op == .lookup or op == .root { own[0] = written(&p, own[0]) }
+  if op == .divide or op == .remainder or op.within(.shift_left, .rotate_right) { own[1] = written(&p, own[1]) }
   let row = stack(Pools.Node)
   row = like
   let a = own[0]
@@ -521,8 +524,9 @@ positional fn beside(p: &Pools.Pool, type: Pir.Type, base: u32, more: i128, mode
     let cut: i128 = Evaluator.number(type.kind, Evaluator.bits(type.kind, more)) else 0
     return if cut == 0 then base else two(&p, .add, .wrap, type, base, p.number(type, cut))
   }
-  let back: i128 = -more else { return none }
-  if back < 0 or back > all.high { return none }
+  if more < -(1 << 64) or more > 0 { return none }
+  let back = -more
+  if back > all.high { return none }
   // Written as it is and not by [summed], which would come here again.
   let like = stack(Pools.Node)
   like = Pools.Node()
@@ -553,6 +557,8 @@ positional fn smaller(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32, fits: Po
     return nowhere
   }
   if divides and y.low <= 0 { return nowhere }
+  // A number of 64 bits is shifted by less than that.
+  if (op == .shift_left or op == .shift_right) and (y.low < 0 or y.high > 63) { return nowhere }
   let first = in_kind(&p, a, kind, false) else { return nowhere }
   var second = in_kind(&p, b, kind, false) else { return nowhere }
   if needs_claim(op) and not p.is_constant(second) {
@@ -560,6 +566,34 @@ positional fn smaller(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32, fits: Po
   }
   let small = two(&p, op, .proved, Pir.single(kind = kind), first, second)
   return one(&p, if widens(kind, row.type.kind) then .convert else .wrap, row.type, small)
+}
+
+/// [n] with a claim of what is known of it, if that is more than its type says.
+export positional fn written(p: &Pools.Pool, n: u32) -> u32 {
+  let one = p.node(n)
+  let kind = one.type.kind
+  if one.op == .constant or one.op == .prove or not one.range.is_known or kind == .bool { return n }
+  if one.range == Pools.full(one.type) { return n }
+  return claimed(&p, n, Evaluator.bits(kind, one.range.low), Evaluator.bits(kind, one.range.high), false)
+}
+
+/// [n] with the claim that it and [less] more are at most [top].
+export positional fn below(p: &Pools.Pool, n: u32, top: u32, less: i64) -> u32 {
+  let one = p.node(n)
+  if one.op == .prove and one.kids.count == 2 and one.number >= less and p.bare(p.kid(n, 1)) == p.bare(top) { return n }
+  let own = one.range
+  let other = p.node(top).range
+  if own.is_known and other.is_known and sat(own.high + less) <= other.low { return n }
+  if not own.is_known { return n }
+  let kind = one.type.kind
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .prove
+  like.type = one.type
+  like.is_pinned = true
+  like.number = less
+  like.range = own
+  return p.ask(&like, [n, top], [Evaluator.bits(kind, own.low), Evaluator.bits(kind, own.high)])
 }
 
 /// The claim that [n] lies between two numbers, also where that is known: a division asks for it in writing.
@@ -674,7 +708,7 @@ export struct Place { base: u32 = nowhere at: i64 = 0 }
 /// The address [n] without what is known of it, as so many bytes behind another.
 export positional fn place(p: &Pools.Pool, n: u32) -> Place {
   var found = Place(base = p.stand(n))
-  while p.node(found.base).op == .offset and p.node(found.base).kids.count == 1 bound 64 {
+  while p.node(found.base).op == .offset bound 64 {
     let by = p.node(found.base).number
     found = Place(base = p.stand(p.kid(found.base, 0)), at = wrap(found.at + by))
   }

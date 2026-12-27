@@ -3,12 +3,12 @@
 /// is raw because each connection has a thread.
 raw module PageServing
 import CacheDigests
+import Checkouts
 import HttpConnections
 import DatagramServing
 import Os
 import Shell
 import Texts
-import Workspace
 
 // What every connection finds: the arguments of the program, and the folder of the page.
 struct Server { start: ptr folder: ptr count: u64 datagrams: bool }
@@ -33,7 +33,7 @@ export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535
   own.count = length(folder)
   own.datagrams = datagrams
   let door = HttpConnections.listen(localhost, port) else {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "cannot listen on 127.0.0.1:",
       second = m.room.decimal(port),
       third = ", which another program may do; name another `--port`",

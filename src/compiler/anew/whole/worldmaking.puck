@@ -537,7 +537,7 @@ positional fn given_numbers(
         if let place = &rate[0] { place = Edges.of(work.world.plan.rate) }
         change.values = rate
       } else {
-        for arg in work.arguments(&tree, one.at) {
+        for arg in work.given_by(one.at) {
           if tree.own_name(arg, 0) != own { continue }
           change.said = tree.text_of(wrap(arg + 1))
           let face = &known[one.module].face else { continue }

@@ -15,6 +15,7 @@ import BuildCaches
 import Builds
 import CacheDigests
 import Checkout
+import Checkouts
 import Codes
 import Commands
 import Crews
@@ -83,7 +84,7 @@ export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let b = stack(Builds.Build)
   let folder = Paths.folder_of(out)
   if not b.open(&m, folder, "") {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let r = stack(Run)
   r.begin(&m, &library, &b, programs.used(), out)
@@ -123,7 +124,7 @@ export positional fn begin(
   r.name = m.whole(out)
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
-  let _ = p.strings([r.name, Workspace.home(&m)])
+  let _ = p.strings([r.name, Checkouts.home(&m)])
   let _ = p.digest(b.own)
   // What the board says of the worlds stands on the pages too.
   let _ = p.long_text(Codes.board_text(&m))
@@ -179,7 +180,7 @@ export positional fn read(r: &Run, l: &Workspace.Library) -> bool {
   r.cache.verifies = b.verifies
   let is_open = not b.has_cache() or r.cache.open(by = &m.system)
   if not is_open or not r.j.coded.open(&m, &r.cache) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
   if b.has_cache() { r.pack = b.take_pack(&r.cache, "reference", r.name) }
@@ -201,7 +202,7 @@ export positional fn read_one(
   if not r.read(&l) { return [] }
   let made = r.a.table.begin_check(0, [], .signatures)
   let s = &made[0] else {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return []
   }
   for k in 0..s.sources.count { if let one = &s.sources.used()[k] { one.named = k < count } }
@@ -230,7 +231,7 @@ export positional fn take(r: &Run, program: u32) -> bool {
   let session = (r.a.table.programs.get(program) else Symbols.Program()).session
   shell_of(&r)[0].lap("checking")
   if session == 0 or not Referring.make_code(&r.a, &r.j, session) {
-    let _ = Workspace.refuse(first = "the system gives no memory for the code of the pages", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory for the code of the pages", second = "", third = "")
     return false
   }
   return r.is_verified(r.j.coded.differs, "", r.j.coded.differs)
@@ -374,7 +375,7 @@ export positional fn write(r: &Run) -> bool {
     return false
   }
   if a.table.room.short or room.short or m.lacks() {
-    let _ = Workspace.refuse(first = "the system gives no memory for the pages", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory for the pages", second = "", third = "")
     return false
   }
   r.remove_old(last.used())
@@ -400,7 +401,7 @@ export positional fn write(r: &Run) -> bool {
 // Whether what was cached is what was made now, which it says if not.
 positional fn is_verified(r: &Run, was: [u8], now: [u8], file: [u8]) -> bool {
   if was == "" or was == now { return true }
-  let _ = Workspace.refuse(
+  let _ = Checkouts.refuse(
     first = "`",
     second = file,
     third = "` as it was cached is not what is made now. Something reads what its key leaves out",
@@ -442,7 +443,7 @@ positional fn put(r: &Run, file: [u8], text: [u8]) -> bool {
   let m = &shell_of(&r)[0]
   let path = m.room.joined([r.out, "/", file])
   if not m.replace(path, text) {
-    let _ = Workspace.cannot(&m, "write", path)
+    let _ = Checkouts.cannot(&m, "write", path)
     return false
   }
   return true

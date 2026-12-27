@@ -1,12 +1,12 @@
 /// `puckc format`: writes sources as they should be written.
 raw module Formats
+import Checkouts
 import Excerpts
 import Files
 import Lists
 import Said
 import Shell
 import Usage
-import Workspace
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -23,9 +23,9 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if paths.count == 0 { return Usage.tell("format") }
   let files = stack(Lists.List(Shell.Path))
-  let missing = Workspace.list(&m, paths.used(), &files) else { return 1 }
+  let missing = Checkouts.list(&m, paths.used(), &files) else { return 1 }
   if missing != "" {
-    let _ = Workspace.refuse(first = "path not found: `", second = missing, third = "`")
+    let _ = Checkouts.refuse(first = "path not found: `", second = missing, third = "`")
     return 2
   }
   var is_wrong = false
@@ -33,11 +33,11 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for one in files.used() {
     let shown = m.shown(one.text)
     let text = m.read(one.text) else {
-      return Workspace.cannot(&m, "read", shown)
+      return Checkouts.cannot(&m, "read", shown)
     }
     let at = Files.read(source = text, asked = .text, by = &m.system)
     if u64(at) == 0 {
-      return Workspace.refuse(first = "the system gives no memory to read `", second = shown, third = "`")
+      return Checkouts.refuse(first = "the system gives no memory to read `", second = shown, third = "`")
     }
     let file = &view_from_pointer(&[Files.File], at, 1)[0]
     if length(file.mistakes) > 0 {
@@ -63,7 +63,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       Shell.say(shown)
       Shell.say("\n")
       if writes and not m.write(one.text, file.text, false) {
-        return Workspace.cannot(&m, "write", shown)
+        return Checkouts.cannot(&m, "write", shown)
       }
     }
     file.arena.close()

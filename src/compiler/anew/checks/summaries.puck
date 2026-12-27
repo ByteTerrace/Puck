@@ -4,7 +4,9 @@
 /// It is a list of sentences ([Said]), each about places as a caller sees them ([Entry]): what is put where, what is
 /// given back, and what is read. The first says whether anybody read the code of the function at all.
 module Summaries
+import Lists
 import Modules
+import Supplies
 import Types
 
 /// A place that a caller knows: a parameter, the way from it in [outer], four steps of [Abodes], and with [shown] what
@@ -111,9 +113,15 @@ export positional fn reveals(m: &Modules.Module, others: &[Modules.Shown], at: u
 }
 
 /// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source in
-/// its member [source]. So whoever gives that back ends what the other shows. Both are ways as [Abodes.packed_all] has
-/// them (low words in [view]/[source], high words in [view_hi]/[source_hi]).
-export struct Lies { type: u32 = 0 view: u32 = 0 source: u32 = 0 view_hi: u32 = 0 source_hi: u32 = 0 how: How = .taken }
+/// its member [source]. So whoever gives that back ends what the other shows. Both are ways as [Abodes.general] has
+/// them.
+export struct Lies {
+  type: u32 = 0
+  how: How = .taken
+  view: u128 = 0
+  source: u128 = 0
+  next: u32 = 0     /// One more than the number of the next of the same type, or 0.
+}
 
 /// What a [Lies] says of the member [Lies.view].
 export enum How: u8 {
@@ -121,4 +129,38 @@ export enum How: u8 {
   shows = 1    /// It shows what lies at the member [Lies.source].
   copy = 2     /// It is, or holds, a copy of the source at [Lies.source].
   kin = 3      /// Its block and that at [Lies.source] grew from each other.
+}
+
+/// All that is known of that, for each type one chain: it is asked for every view that a function finds in a struct.
+export struct Shapes {
+  rows: Lists.List(Lies)
+  heads: Lists.List(u32)  /// Of each type one more than the number of the first, or 0.
+}
+
+/// The first row of [type], as [row] takes it, or 0.
+export positional fn first(of: &Shapes, type: u32) -> u32 { return of.heads.get(type) else 0 }
+
+/// The row [nth], counted from 1. [Lies.next] is the one behind it.
+export positional fn row(of: &Shapes, nth: u32) -> Lies { return of.rows.get(i64(nth) - 1) else Lies() }
+
+/// Adds [made], in memory of [room], if it is not there.
+export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
+  let head = to.first(made.type)
+  var nth = head
+  while nth != 0 bound greatest(u32) {
+    let had = to.row(nth)
+    if had.view == made.view and had.source == made.source and had.how == made.how { return }
+    nth = had.next
+  }
+  while to.heads.count <= made.type bound greatest(u32) { room.push(&to.heads, 0) }
+  var one = made
+  one.next = head
+  room.push(&to.rows, one)
+  to.heads.used()[made.type] = to.rows.count else { return }
+}
+
+/// Has [to], which holds nothing, hold what [of] does, in memory of [room].
+export positional fn copy(to: &Shapes, of: &Shapes, room: &Supplies.Supply) {
+  room.push_all(&to.rows, of.rows.used())
+  room.push_all(&to.heads, of.heads.used())
 }

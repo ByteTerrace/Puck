@@ -4,6 +4,7 @@
 /// intermediate code ([Piecing]).
 raw module Using
 import Answers
+import Checkouts
 import Columns
 import Lists
 import Numbered
@@ -16,7 +17,6 @@ import Symbols
 import Usage
 import Uses
 import Views
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 const kinds: [[u8]] = ["functions", "constants", "tables", "numbers", "pieces"]
@@ -44,13 +44,13 @@ export positional fn uses(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     } else {
       if one.text != "--and" and not Shell.is_file(one.text) and not Shell.is_folder(one.text) {
         let last = "` is neither a path nor one of `functions`, `constants`, `tables`, `numbers`, `pieces`"
-        return Workspace.refuse(first = "`", second = one.text, third = last)
+        return Checkouts.refuse(first = "`", second = one.text, third = last)
       }
       m.room.push(&paths, one)
     }
   }
   if is_upper and what != "numbers" {
-    let _ = Workspace.refuse(first = "--upper goes with `uses numbers`", second = "", third = "")
+    let _ = Checkouts.refuse(first = "--upper goes with `uses numbers`", second = "", third = "")
     return 2
   }
   let a = stack(Answers.Answer)

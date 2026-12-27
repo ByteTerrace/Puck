@@ -6,6 +6,7 @@
 raw module Askings
 import Blueprints
 import Builds
+import Checkouts
 import ConsoleLines
 import Identities
 import Layouts
@@ -41,7 +42,7 @@ export struct Ask {
 /// Writes to [path] that the worlds of a store are those of [paths].
 export positional fn note_sources(m: &Shell.Shell, path: [u8], paths: [Shell.Path]) -> bool {
   let to = stack(Lists.List(u8))
-  m.room.push_all(&to, m.room.joined(["home ", Workspace.home(&m), "\n"]))
+  m.room.push_all(&to, m.room.joined(["home ", Checkouts.home(&m), "\n"]))
   for one in paths { m.room.push_all(&to, m.room.joined(["path ", m.whole(one.text), "\n"])) }
   return m.write(path, to.used(), false)
 }
@@ -51,7 +52,7 @@ export positional fn note_sources(m: &Shell.Shell, path: [u8], paths: [Shell.Pat
 export positional fn sources(m: &Shell.Shell, path: [u8], to: &Lists.List(Shell.Path)) -> bool {
   let r = stack(Texts.Cursor(rest = m.read(path) else ""))
   if not r.consume_prefix("home ") { return false }
-  if r.read_part('\n') != Workspace.home(&m) { return false }
+  if r.read_part('\n') != Checkouts.home(&m) { return false }
   while r.rest != "" bound 4096 {
     if not r.consume_prefix("path ") { return false }
     m.room.push(&to, Shell.Path(text = r.read_part('\n')))
@@ -89,7 +90,7 @@ export positional fn check(
 }
 
 // Where commands of this checkout keep what they made.
-positional fn out_of(m: &Shell.Shell) -> [u8] { return m.room.joined([Workspace.home(&m), "/out"]) }
+positional fn out_of(m: &Shell.Shell) -> [u8] { return m.room.joined([Checkouts.home(&m), "/out"]) }
 
 // The name of the source that asks. No file of the checkout has it.
 const place: [u8] = "console.puck"

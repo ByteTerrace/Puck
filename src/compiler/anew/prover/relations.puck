@@ -526,6 +526,8 @@ positional fn by_ratio(s: &Sum, times: i256, whole: Edges.End, part: Edges.End) 
   return if by.times(part) != whole then 0 else scaled(&s, times, by)
 }
 
+// Adds [value] as the sum that it is. A part that stands deeper than is looked counts as a number of its own: less is
+// known of the whole then, and nothing that is not so.
 positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256) depth most_deep bound 4096 {
   if times == 0 or s.is_far { return }
   let own = r.body.value(value)
@@ -549,15 +551,16 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       if one == 0 or other == 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        gather(&r, &s, first, lane, one)
-        gather(&r, &s, second, lane, if step.op == .add then other else opposite(other))
+        gather(&r, &s, first, lane, one) else { atomic(&r, &s, first, lane, one) }
+        let more = if step.op == .add then other else opposite(other)
+        gather(&r, &s, second, lane, more) else { atomic(&r, &s, second, lane, more) }
       }
     }
     scale {
       // Where the factor divides without a rest it is that multiple, as with a factor over itself, which changes
       // nothing. One that divides is a number of its own, beside which the walk notes what the two are to each other.
       if let by = whole_factor(&r, step) {
-        gather(&r, &s, first, lane, scaled(&s, times, by))
+        gather(&r, &s, first, lane, scaled(&s, times, by)) else { atomic(&r, &s, first, lane, scaled(&s, times, by)) }
       } else {
         atomic(&r, &s, value, lane, times)
       }
@@ -565,14 +568,18 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
     round {
       // A number that falls on whole steps of the type and lies in it is stored as it is, as a whole one of 47 bits.
       if let by = kept_factor(&r, step, value, first) {
-        gather(&r, &s, first, lane, scaled(&s, times, by))
+        gather(&r, &s, first, lane, scaled(&s, times, by)) else { atomic(&r, &s, first, lane, scaled(&s, times, by)) }
       } else {
         atomic(&r, &s, value, lane, times)
       }
     }
     negate {
       let one = weighed(&r, value, first, times)
-      if one == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, first, lane, opposite(one)) }
+      if one == 0 {
+        atomic(&r, &s, value, lane, times)
+      } else {
+        gather(&r, &s, first, lane, opposite(one)) else { atomic(&r, &s, first, lane, opposite(one)) }
+      }
     }
     multiply {
       let is_first = known(&r, second, lane) == none
@@ -588,7 +595,7 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       if one == 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        gather(&r, &s, part, lane, scaled(&s, one, by))
+        gather(&r, &s, part, lane, scaled(&s, one, by)) else { atomic(&r, &s, part, lane, scaled(&s, one, by)) }
       }
     }
     shift_left {
@@ -597,7 +604,8 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       if by < 0 or by > 200 or lane != 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        gather(&r, &s, first, lane, scaled(&s, times, Edges.power(sat(u32(by)))))
+        let more = scaled(&s, times, Edges.power(sat(u32(by))))
+        gather(&r, &s, first, lane, more) else { atomic(&r, &s, first, lane, more) }
       }
     }
     lane {
@@ -605,13 +613,17 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       if lane != 0 or one == 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        gather(&r, &s, first, sat(step.number + 1), one)
+        gather(&r, &s, first, sat(step.number + 1), one) else { atomic(&r, &s, first, sat(step.number + 1), one) }
       }
     }
     vector {
       let part = if lane == 0 then nowhere else r.body.read(step, lane - 1)
       let one = weighed(&r, value, part, times)
-      if one == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, part, 0, one) }
+      if one == 0 {
+        atomic(&r, &s, value, lane, times)
+      } else {
+        gather(&r, &s, part, 0, one) else { atomic(&r, &s, part, 0, one) }
+      }
     }
     insert {
       let is_new = lane != 0 and step.number == lane - 1
@@ -620,7 +632,8 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       if one == 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        gather(&r, &s, part, if is_new then 0 else lane, one)
+        let at = if is_new then 0 else lane
+        gather(&r, &s, part, at, one) else { atomic(&r, &s, part, at, one) }
       }
     }
     total {
@@ -631,7 +644,7 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       if lanes == 0 or lanes > most_lanes or lane != 0 or one == 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        for k in 1..=lanes { gather(&r, &s, first, k, one) }
+        for k in 1..=lanes { gather(&r, &s, first, k, one) else { atomic(&r, &s, first, k, one) } }
       }
     }
     else { atomic(&r, &s, value, lane, times) }

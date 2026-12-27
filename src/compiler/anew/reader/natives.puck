@@ -160,7 +160,12 @@ positional fn clamped(c: &Writing.Writer, taken: [Writing.Taken], node: u32, wan
     // A fixed-point type stops at its own ends without a word, so only a range that is declared has any here.
     let is_bare = kind.is_fixed() and is.low == 0 and is.by == 0
     if kind == .none or kind == .bool or kind == .ptr or kind.is_float() or is_bare { return no_ends(&c, node, at) }
-    return within_place(&c, x, want, node, at)
+    // A conversion says one type for all lanes of a vector.
+    let lanes = Operators.lanes_of(&c, x.type)
+    let each = if x.is == .value and lanes > 1 and is.lanes <= 1 and kind.is_integer()
+        then Operators.spread(&c, want, lanes)
+        else want
+    return within_place(&c, x, each, node, at)
   }
   let low = found_at(&c, taken, 1)
   let high = found_at(&c, taken, 2)

@@ -4,13 +4,13 @@
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
 raw module CacheFiles
 import CacheDigests
+import Checkouts
 import Commands
 import Lists
 import Shell
 import Texts
 import Usage
 import Views
-import Workspace
 
 // The name of a file is a digest in hexadecimal digits.
 const name_bytes: u64 = 64
@@ -103,13 +103,13 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     at += 1
   }
   if o.removes and not o.has_days {
-    let _ = Workspace.refuse(first = "`--remove` needs `--older <days>`, which says what", second = "", third = "")
+    let _ = Checkouts.refuse(first = "`--remove` needs `--older <days>`, which says what", second = "", third = "")
     return 2
   }
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or not Shell.is_folder(folder) {
-    return Workspace.refuse(first = "there is no cache at `", second = folder, third = "`")
+    return Checkouts.refuse(first = "there is no cache at `", second = folder, third = "`")
   }
   let files = stack(Lists.List(Shell.Path))
   if not m.list(folder, false, &files) { return 1 }

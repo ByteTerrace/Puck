@@ -7,6 +7,7 @@ raw module Why
 import Blueprints
 import Builds
 import CachedModules
+import Checkouts
 import Fingerprints
 import Identities
 import Installs
@@ -64,7 +65,7 @@ struct Program {
 
 // Says that the command cannot go on, and why.
 positional fn refuse(m: &Shell.Shell, parts: [[u8]]) -> bool {
-  let _ = Workspace.refuse(first = m.room.joined(parts), second = "", third = "")
+  let _ = Checkouts.refuse(first = m.room.joined(parts), second = "", third = "")
   return false
 }
 
@@ -412,7 +413,7 @@ positional fn find(m: &Shell.Shell, h: &Replays.History, field: [u8], to: &Locat
 positional fn read_tape(m: &Shell.Shell, o: &Options, path: [u8], to: &Identities.Identity) -> [u8] {
   let tape = o.tape
   var bytes = m.read(tape) else {
-    let _ = Workspace.cannot(&m, "read", tape)
+    let _ = Checkouts.cannot(&m, "read", tape)
     return ""
   }
   if not ReplayFiles.is_text(bytes) and o.given.count != 0 {

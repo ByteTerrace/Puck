@@ -528,13 +528,14 @@ positional fn unsaid(
   }
   let made = Bodies.named_value(&c, found, node)
   if made.is != .value { return false }
-  // A text stays where it is, and a name alone does not say that the constant is another one of the same.
-  if c.s.row(made.type).is.form == .view and (c.s.kind(inner) == .Name or c.s.kind(inner) == .Select) {
+  // A text stays where it is, and a name of this module alone does not say that the constant is another one of the
+  // same.
+  if c.s.row(made.type).is.form == .view and c.s.kind(inner) == .Name {
     c.s.tell(
       .T011,
       inner,
-      "A value of `{a}` stays in memory\nhelp: Say the type of the constant.\nplaceholder: {}[..]",
-      Typing.told(&c.s, made.type),
+      "`{a}` names a table\nhelp: Choose an element or pass a view.\nplaceholder: {a}[..]",
+      c.s.tree.text_of(inner),
       "",
     )
     return false

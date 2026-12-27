@@ -4,12 +4,12 @@
 /// The worlds play as `run` plays them, so each hand goes the whole way of a real one, from the reports of a gamepad to
 /// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
 raw module Attacking
+import Checkouts
 import Hands
 import Lists
 import Running
 import Shell
 import Texts
-import Workspace
 
 struct Asked {
   path: [u8] = ""
@@ -83,7 +83,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
       Shell.say(text)
       return 0
     }
-    return if m.write(o.out, text, false) then 0 else Workspace.cannot(&m, "write", o.out)
+    return if m.write(o.out, text, false) then 0 else Checkouts.cannot(&m, "write", o.out)
   }
   let folder = if o.out != "" then o.out else m.room.joined(["out/hand/", o.plan.world])
   let still = m.room.joined([folder, "/still"])
@@ -113,7 +113,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     o.plan.seed = wrap(first_seed + nth)
     let text = written(&m, &room, o.plan) else { return too_long() }
     let name = m.room.joined([folder, "/", Hands.name_of(o.plan.mood), "-", m.room.decimal(o.plan.seed), ".replay"])
-    if not m.write(name, text, false) { return Workspace.cannot(&m, "write", name) }
+    if not m.write(name, text, false) { return Checkouts.cannot(&m, "write", name) }
     let seed = m.room.copy(Hands.seed_of(o.plan.seed, digits))
     let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, ["--replay", name], stack(Lists.List(u8)))
         else "  It did not come to its end.\n"

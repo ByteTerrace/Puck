@@ -3,6 +3,7 @@
 raw module Refactors
 import Alterations
 import Checkout
+import Checkouts
 import Commands
 import Files
 import Grammar
@@ -444,7 +445,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
   let t = &w.table
   let after = &w.after
   if not after.open(by = &m.system) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     w.errors = 1
     return false
   }
@@ -459,7 +460,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
   }
   if after.read(Commands.crew(&m)) != none {
     w.errors = 1
-    return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
+    return Checkouts.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
   }
   for p in 0..t.programs.count {
     let files = Spans.each(span = (t.programs.get(p) else Symbols.Program()).files, items = t.members.used())
@@ -475,7 +476,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
     let made = Checkout.checked(&m, &after, p, marks, .signatures)
     if length(made) == 0 {
       w.errors = 1
-      return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
+      return Checkouts.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
     }
     // The blocks of tests of what is edited are tried too.
     let told = stack(Tried.Told)
@@ -506,7 +507,7 @@ export positional fn save(w: &Work, m: &Shell.Shell) -> bool {
     if not Alterations.is_edited(&w.edits, k) { continue }
     let path = (w.table.sources.get(k) else Symbols.Source()).path
     if m.write(path, (w.next[k] else Shell.Path()).text, false) { continue }
-    let _ = Workspace.cannot(&m, "write", path)
+    let _ = Checkouts.cannot(&m, "write", path)
     return false
   }
   return true

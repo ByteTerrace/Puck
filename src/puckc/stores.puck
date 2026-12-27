@@ -1,0 +1,72 @@
+/// The store in which worlds play, as an installed game has one (`spec/release.md` §4): its release, the worlds and
+/// their saves, the host that runs them, and what a run says at its end. It takes plans, their digests, the code tables
+/// and the folder of the objects, and knows no compiler, so that `puckc` as it is and the one that is written anew make
+/// and play a store by the same code.
+raw module Stores
+
+/// The first file that a save with the plan of this digest, as text, needs and that is missing or damaged in [folder],
+/// or nothing.
+export positional fn lacking(m: &Shell.Shell, digest: [u8], folder: [u8]) -> [u8] {
+  return read_plan(&m, digest, folder, stack(Lists.List(Holdings.Layout)))
+}
+
+/// Reads the layouts of a plan into [layouts]. Returns what [lacking] does.
+export positional fn read_plan(
+  m: &Shell.Shell,
+  digest: [u8],
+  folder: [u8],
+  layouts: &Lists.List(Holdings.Layout),
+) -> [u8] {
+  let text = object(&m, folder, digest) else { return digest }
+  let plan = stack(Blueprints.Plan)
+  let p = stack(Pens.Pen)
+  p.read(text, &m.room.from)
+  if not Blueprints.pass(&p, &plan) { return digest }
+  let names = stack(Lists.List([u8]))
+  let blocks = plan.blocks
+  let seats = plan.seats
+  let ports = plan.ports
+  let exports = plan.exports
+  let asks = plan.asks
+  let answers = plan.answers
+  for one in blocks { m.room.push(&names, one.layout) }
+  for one in seats { m.room.push(&names, one.layout) }
+  for one in ports { m.room.push(&names, one.layout) }
+  for one in exports { m.room.push(&names, one.layout) }
+  for one in asks {
+    m.room.push(&names, one.question)
+    m.room.push(&names, one.answer)
+  }
+  for one in answers {
+    m.room.push(&names, one.question)
+    m.room.push(&names, one.answer)
+  }
+  for name in names.used() {
+    if any(for x in layouts.used() { x.name == name }) or not any(for c in name { c != 0 }) { continue }
+    let bytes = object(&m, folder, m.room.hex(name)) else { return m.room.hex(name) }
+    m.room.push(&layouts, Holdings.Layout(name = name, text = bytes))
+  }
+  return ""
+}
+
+// The bytes of the file that is named by [digest], if they are those.
+export positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
+  let bytes = m.read(m.room.joined([folder, "/", digest])) else { return none }
+  if m.room.hex(Images.digest(&m.room, bytes)) != digest { return none }
+  return bytes
+}
+
+/// Writes that the plan with the digest [digest] is the one of [world] from now on.
+export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8]) -> bool {
+  let path = m.room.joined([out, "/w/", world])
+  if m.write(path, m.room.joined([m.room.hex(digest), "\n"]), false) { return true }
+  let _ = Checkouts.cannot(&m, "write", path)
+  return false
+}
+import Blueprints
+import Checkouts
+import Holdings
+import Images
+import Lists
+import Pens
+import Shell

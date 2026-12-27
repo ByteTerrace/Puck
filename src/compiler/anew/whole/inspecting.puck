@@ -322,6 +322,8 @@ export positional fn linked(
     let above = cpu.frame_under
     for x in piece.told {
       if x.mark == .buffer { maker.buffers(sat(-i64(x.number >> 32) - above), i64(x.number & 0xFFFFFFFF)) }
+      // The encoder of x86-64 has one byte for the number, and the last one stands for all behind it.
+      if x.mark == .reaches and x.number < 253 { maker.names(x.at, wrap(u32(x.number))) }
       if x.mark == .hidden {
         maker.hidden(wrap(u32(x.number >> 48)), i64((x.number >> 24) & 0xFFFFFF), i64(x.number & 0xFFFFFF))
       }

@@ -7,6 +7,7 @@ raw module Finding
 import Alone
 import Answers
 import CachedModules
+import Checkouts
 import Columns
 import Edited
 import Facts
@@ -21,7 +22,6 @@ import Texts
 import Usage
 import Values
 import Views
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
@@ -66,7 +66,7 @@ export positional fn find(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if question == "" { return Usage.tell("find") }
   let terms = stack(Lists.List(Rules.Term))
   if let wrong = Rules.read(text = question, to = &terms, from = &m.room.from) {
-    let _ = Workspace.refuse(first = "cannot read `", second = question, third = "`")
+    let _ = Checkouts.refuse(first = "cannot read `", second = question, third = "`")
     return 2
   }
   let a = stack(Answers.Answer)
@@ -75,7 +75,7 @@ export positional fn find(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not Often.count_all(&c, &m, &a.table) { return 1 }
   let spots = stack(Lists.List(Spot))
   if not look(&a, &c, &m, &terms, paths.count > 0, &spots) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   tell(&a, &c, &m, &spots, question, upper, most)
   a.flush()

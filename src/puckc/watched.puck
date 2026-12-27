@@ -8,6 +8,7 @@
 /// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
 raw module Watched
 import CacheDigests
+import Checkouts
 import Identities
 import Lists
 import Os
@@ -17,7 +18,6 @@ import Running
 import Shell
 import Systems
 import Texts
-import Workspace
 import Wrongs
 
 const seed: [u8] = "7"
@@ -240,7 +240,7 @@ positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told:
 
 // What the command of `puckc` with these words says, each of which has a zero behind it.
 positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
-  let log = m.room.joined([Workspace.home(&m), "/out/watched/said.txt"])
+  let log = m.room.joined([Checkouts.home(&m), "/out/watched/said.txt"])
   Shell.remove(log)
   let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
   let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)
