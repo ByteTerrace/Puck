@@ -51,6 +51,9 @@ export struct Order {
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports ([library]).
   shaders: bool = false          /// Whether the shaders of the stages are made, as tables in the steps.
+  /// Whether what is wrong in one module leaves the others to be made, those that do not name it. [steps] alone asks
+  /// that, since a program has all of its modules or none.
+  keeps_on: bool = false
   /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they
   /// have the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
   crew: Crews.Crew = Crews.Crew()
@@ -110,8 +113,11 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if Targets.row(order.target).upper { Sourcing.needs(&p, Guarding.asker) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples, order.crew, &by) { return false }
-  if p.wrong > 0 { return false }
-  let root = root_of(&h) else { return refuse(&h, "no module was asked for") }
+  if p.wrong > 0 and not order.keeps_on { return false }
+  let root = root_of(&h) else {
+    // Where every module has something wrong, that is told.
+    return if p.wrong > 0 then false else refuse(&h, "no module was asked for")
+  }
   asked.root = root
   let types = Sourcing.table(&p)
   if not h.versions.begin(types, p.shown.used(), root, &by) { return refuse(&h, no_memory) }
@@ -145,9 +151,10 @@ export positional fn steps(h: &Making, order: Order) -> bool {
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   if not order.examples { return true }
+  let before = h.program.wrong
   if put_behind(&h, order, asked, &told) { return true }
   // What [Trying] could not draw it has told already.
-  if h.program.wrong > 0 { return false }
+  if h.program.wrong > before { return false }
   return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
 }
 
@@ -267,7 +274,7 @@ positional fn root_of(h: &Making) -> u32? {
   var last: u32 = nowhere
   for k in 0..p.units.count {
     let unit = p.units.get(k) else { break }
-    if not unit.is_asked or unit.read == 0 { continue }
+    if not unit.is_asked or not Sourcing.is_sound(&p, k) { continue }
     last = k
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
     if entry_of(&m) != none { return k }
@@ -291,7 +298,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
   if order.examples {
     for k in 0..p.units.count {
       let unit = p.units.get(k) else { break }
-      if not unit.is_asked { continue }
+      if not unit.is_asked or not Sourcing.is_sound(&p, k) { continue }
       let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
       for test in m.tests.used() {
         // Each has a function of [Trying] around it, which calls its own.

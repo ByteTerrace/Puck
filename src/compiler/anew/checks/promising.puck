@@ -245,8 +245,15 @@ positional fn signature(
   gives: &Lists.List(Word),
 ) {
   let result = stack(Lists.List(Word))
-  if result_type != 0 { words(&p, &types, result_type, &result) }
-  let is_maybe = result_type != 0 and types.row(result_type).is.form == .maybe
+  // A view that may be missing goes as a view: its count says whether it is there, and no flag stands beside it.
+  var given_type = result_type
+  if result_type != 0 and types.row(result_type).is.form == .maybe {
+    let of = types.row(result_type).is.of
+    let view = types.row(of).is
+    if view.form == .view and view.marks & .sized == .none { given_type = of }
+  }
+  if given_type != 0 { words(&p, &types, given_type, &result) }
+  let is_maybe = given_type != 0 and types.row(given_type).is.form == .maybe
   // Whether it is there stands behind all else.
   let skip: u32 = if is_maybe and result.count > 1 then 1 else 0
   for k in skip..result.count { if let one = result.get(k) { p.room.push(&gives, one) } }

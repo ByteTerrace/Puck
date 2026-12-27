@@ -207,7 +207,11 @@ positional fn bind(c: &Writing.Writer, node: u32) {
   }
   let is_dropped = c.s.tree.tokens.text(token) == "_"
   let found = given_to(&c, node, part, c.s.after(node, part), type, is_dropped)
-  if is_dropped { return }
+  if is_dropped {
+    // What still waits for a type has not run: the calls in a tuple that is thrown away are made all the same.
+    if found.is == .waiting { let _ = nameable(&c, found, part) }
+    return
+  }
   let is_sum = Lettings.is_sum(&c, part)
   // All of an array, as `row.v[..]`, is that array, and no `var` without a type can go on from it to a part.
   if changes and type == 0 and c.s.kind(part) == .Part and c.s.part(part, 1) == nowhere

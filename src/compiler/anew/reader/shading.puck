@@ -205,8 +205,10 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
     }
     return converted(&c, one, moment, node)
   }
-  // What no tick changes is the same in every snapshot.
-  if root(&c, one.value).op != .sample { return one }
+  // What no tick changes is the same in every snapshot. A name stands for a place in a constant table too, whose
+  // members a shader reads one by one, each in its own type.
+  let from = root(&c, one.value).op
+  if from != .sample and from != .table { return one }
   // The name of a `let` stands for the place, so that each member is read where it is used.
   return Writing.Found(is = .place, type = one.type, value = one.value, is_made = true)
 }
@@ -217,15 +219,24 @@ positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
   let made = c.draft.value(one.value).is
   if made == .param or made == .carried { return false }
   if not Operators.kind_of(&c, one.type).is_fixed() { return true }
-  let step = c.draft.maker(one.value)
+  let step = c.draft.maker(behind_lanes(&c, one.value))
   if step.op != .subtract { return step.op == .load or step.op == .nothing }
   let sides = c.draft.reads(step)
   let a = sides[0] else nowhere
   let b = sides[1] else nowhere
-  if c.draft.maker(a).op != .load or c.draft.maker(b).op != .load { return false }
+  if c.draft.maker(behind_lanes(&c, a)).op != .load or c.draft.maker(behind_lanes(&c, b)).op != .load { return false }
   let x = c.s.row(c.draft.type_of(a)).is
   let y = c.s.row(c.draft.type_of(b)).is
   return x.kind == y.kind and x.lanes == y.lanes
+}
+
+// The value that [at] is a lane of, or [at] itself. A lane of what a place holds is what a place holds.
+positional fn behind_lanes(c: &Writing.Writer, at: u32) -> u32 {
+  var value = at
+  while c.draft.maker(value).op == .lane bound nowhere {
+    value = c.draft.reads(c.draft.maker(value))[0] else nowhere
+  }
+  return value
 }
 
 // The place [at] as the snapshot [moment] has it.

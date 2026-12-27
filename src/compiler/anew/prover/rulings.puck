@@ -163,8 +163,9 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
     divides {
       let x = Proof.range_of(&k, a)
       let y = Proof.range_of(&k, b)
-      let is_least_one = x.low == Bounds.full(Proof.kind_of(&k, own.type)).low
-      return not is_least_one or y.low.near() > -1 or y.high.near() < -1
+      // A sum in front of the sign can lie past the least number, and be that too.
+      let can_be_least = x.low.is_within(Bounds.full(Proof.kind_of(&k, own.type)).low)
+      return not can_be_least or y.low.near() > -1 or y.high.near() < -1
     }
     shifts { return Bounding.fits(&k, a, shift_ends(&k, own)) }
     positive { return Bounding.is_least(&k, a, 0) }

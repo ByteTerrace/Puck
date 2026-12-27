@@ -138,12 +138,11 @@ positional fn part(
     )
   }
   let step = known.body.maker(v)
-  // One that changes no unit is its operand, so a name that stands behind it is still that name.
+  // One that only counts in other steps is the same number, so a name that stands behind it is still that name:
+  // `a + (b - a) * t` has one `a`, though the sum takes that in steps of the product.
   if step.op == .scale {
     let from = known.body.read(step, 0)
-    if from != nowhere and unit_of(&known, types, from) == unit_of(&known, types, v) {
-      return part(&r, &known, types, &room, from)
-    }
+    if is_one_number(&known, types, step, from, v) { return part(&r, &known, types, &room, from) }
   }
   let op: Polynomials.Op = match step.op {
     add { .add }
@@ -164,12 +163,14 @@ positional fn part(
     let high = whole(&r, near.high) else { return too_far(&r) }
     let under = whole(&r, unit_of(&known, types, v)) else { return too_far(&r) }
     r.reads += 1 else { return too_far(&r) }
-    if not any(for had in r.names.used() { had == v }) { room.push(&r.names, v) }
+    // What was read from one place twice is one name.
+    let name = known.root(v)
+    if not any(for had in r.names.used() { had == name }) { room.push(&r.names, name) }
     return put(
       &r,
       Polynomials.Node(
         op = .read,
-        name = v,
+        name = name,
         lanes = lanes,
         over = one,
         under = under,
@@ -187,6 +188,23 @@ positional fn part(
     a = put(&r, Polynomials.Node(op = op, a = a, b = b))
   }
   return a
+}
+
+// Whether the scaling [step] of [from] gives a value [v] that stands for the same number: it counts so many times as
+// many steps as there are more of them to 1.
+positional fn is_one_number(
+  known: &Relations.Relations,
+  types: &[Types.Table],
+  step: Core.Step,
+  from: u32,
+  v: u32,
+) -> bool {
+  if from == nowhere { return false }
+  let factor = known.body.numbers[step.number] else { return false }
+  let divisor = known.body.numbers[step.other] else { return false }
+  let one = factor.times(unit_of(&known, types, from))
+  let other = divisor.times(unit_of(&known, types, v))
+  return not one.is_far() and one == other and Edges.End().is_below(one)
 }
 
 // Puts [node] behind the others and works out what is known of it.

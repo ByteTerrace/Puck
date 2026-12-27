@@ -225,15 +225,17 @@ export positional fn fits_type(k: &Proof.Knowledge, v: u32, type: u32) -> bool {
   let x = Proof.range_of(&k, v)
   let has = Proof.unit_of(&k, v)
   let due = Proof.step_of(&k, type)
-  // A formula counts other steps than the type that it goes to.
+  // A formula counts other steps than the type that it goes to. The limits say nothing of an end that is left open.
   if has != due {
-    return limits.low.is_ratio_within(due, x.low, has) and x.high.is_ratio_within(has, limits.high, due)
+    return not is_open
+        and limits.low.is_ratio_within(due, x.low, has)
+        and x.high.is_ratio_within(has, limits.high, due)
   }
   if not is_open and x.within(limits) { return true }
   for side in 0..2 {
     let s = stack(Relations.Sum)
     let _ = past(&k, v, type, side == 0, &s)
-    if s.is_far or not k.r.proves(&s) { return by_lanes(&k, v, limits) }
+    if s.is_far or not k.r.proves(&s) { return not is_open and by_lanes(&k, v, limits) }
   }
   return true
 }

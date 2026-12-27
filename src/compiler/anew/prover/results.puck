@@ -114,6 +114,7 @@ positional fn x_range(k: &Proof.Knowledge, v: u32) -> Bounds.Range {
 
 // Has the public value [v] be the secret one [a].
 positional fn revealed(k: &Proof.Knowledge, v: u32, a: u32) {
+  if Proof.is_number(&k, k.body.value(v).type) and Proof.unit_of(&k, v) != Proof.unit_of(&k, a) { return }
   if Proof.is_number(&k, k.body.value(v).type) {
     k.r.join(v, a)
     return

@@ -91,7 +91,9 @@ positional fn opened(c: &Writing.Writer, item: Item) -> Open {
   let is_function = item.sort == .head or item.sort == .body
   let from = if item.sort == .body then block else node + 1
   // The signature ends where the block begins, which stands last.
-  let until = if is_function and item.sort == .head and block != nowhere then block else end
+  // A function of one line can be a formula, which types ask: what that line names is part of its head.
+  let is_head = is_function and item.sort == .head and block != nowhere and not is_line(&c, node)
+  let until = if is_head then block else end
   // A state of scripts alone declares nothing.
   if item.sort == .type and c.s.kind(node) == .Script { return Open(item = item) }
   return if from == nowhere then Open(item = item) else Open(item = item, at = from, end = until)
@@ -189,6 +191,8 @@ positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
   }
   if kind != .Name and kind != .NamedType { return }
   let text = c.s.word(node, 0)
+  // In the line of a formula a parameter can have the name of a declaration.
+  if item.sort == .head and kind == .Name and is_parameter(&c, node_of(&c, item), node, text) { return }
   // Nobody calls a constant: behind the name of one a call is one of the language, as `least(i64)` in `const least`.
   let around = c.s.tree.parent(node)
   let is_callee = kind == .Name and c.s.kind(around) == .Invoke and c.s.first(around) == node
@@ -233,6 +237,30 @@ positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
     all.put(Item(sort = if runs(&c, node) then .body else .head, at = what.at))
   }
   if what.means == .function and item.sort == .body { all.put(Item(sort = .body, at = what.at)) }
+  // The formula of a line that calls another function is made of the formula of that one.
+  if what.means == .function and item.sort == .head and what.at != item.at {
+    let own = node_of(&c, item)
+    let block = c.s.child(own, .Block)
+    if block != nowhere and node > block and node < c.s.tree.node(own).next {
+      all.put(Item(sort = .head, at = what.at))
+    }
+  }
+}
+
+// Whether [at] stands in the block of the function [node] and [text] is one of its parameters.
+positional fn is_parameter(c: &Writing.Writer, node: u32, at: u32, text: [u8]) -> bool {
+  let block = c.s.child(node, .Block)
+  let all = c.s.child(node, .Parameters)
+  if block == nowhere or all == nowhere or at < block { return false }
+  return any(for k in 0..c.s.count(all) { c.s.word(c.s.part(all, k), 0) == text })
+}
+
+// Whether the function [node] is nothing but one `return` of a value, and counts no calls.
+positional fn is_line(c: &Writing.Writer, node: u32) -> bool {
+  let block = c.s.child(node, .Block)
+  if c.s.kind(node) != .Function or block == nowhere or c.s.count(block) != 1 { return false }
+  if c.s.child(node, .Depth) != nowhere or c.s.child(node, .Where) != nowhere { return false }
+  return c.s.kind(c.s.first(block)) == .Return and c.s.count(c.s.first(block)) == 1
 }
 
 // What runs for a constant needs the body of each method that it calls, as in `loads[i].grown(5, 4)`. No type is known

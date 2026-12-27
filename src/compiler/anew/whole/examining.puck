@@ -7,7 +7,7 @@
 ///     h.close()
 ///
 /// All modules are read once, in one program, on the cores of the crew, so the same files give the same messages on any
-/// number of them. Each block runs in the interpreter, by itself, with cells that are zeros, so one that faults stops
+/// number of them. A module in which something is wrong, and all that name it, run no block, and the others do. Each block runs in the interpreter, by itself, with cells that are zeros, so one that faults stops
 /// no other. What a block would do as machine code is not tried here: whoever links the program gets the last check for
 /// secrets of its code.
 ///
@@ -33,6 +33,9 @@ const first_bytes: u64 = 1 << 26
 // Where the report of a block lies for the interpreter, and its bytes.
 const report_at: u64 = 4096
 const report_bytes: u32 = 4096
+
+// So many steps a block may take, so that one that never ends is told of and not waited for.
+const most_steps: u64 = 1 << 31
 
 // A cell of the interpreter has so many bytes.
 const cell_bytes: u32 = 64
@@ -65,7 +68,7 @@ export positional fn add(m: &Shell.Shell, h: &Making.Making, path: [u8], text: [
 /// Checks all asked modules of [h] and runs their blocks. Returns `false`, with what is wrong in the messages of
 /// [Making.program], if something does not hold.
 export positional fn check(h: &Making.Making, crew: Crews.Crew, told: &Told, by: &Pages.System) -> bool {
-  if not Making.steps(&h, Making.Order(examples = true, crew = crew)) { return false }
+  if not Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew)) { return false }
   let working = stack(Arenas.Arena)
   if not working.open(by = &by, first = first_bytes) {
     Sourcing.complain(&h.program, "puckc", "the system gives no memory to run the blocks")
@@ -113,7 +116,7 @@ positional fn run_all(h: &Making.Making, working: &Arenas.Arena, told: &Told) {
       else {}
     }
     let name: [u8] = room.joined(["'asks.", room.decimal(k)])
-    let row = rows[Pir.find(of = &m, name = name) else 0] else 0
+    let row = rows[(Pir.find(of = &m, name = name) else 0)] else 0
     if row == 0 {
       Sourcing.complain(&h.program, "puckc", "a fault of puckc: a block has no function")
       return
@@ -123,7 +126,7 @@ positional fn run_all(h: &Making.Making, working: &Arenas.Arena, told: &Told) {
     let kept = Trying.read(kept_of(&r, &room, &m, cells, k))
     if is_done and kept.what == 0 { continue }
     told.failed = sat(told.failed + 1)
-    tell(&h, &room, one, kept, is_done)
+    tell(&h, &room, one, kept, stop)
     // What stopped in the middle left calls open.
     if not is_done { Interpreter.unwind(&r, 0) }
   }
@@ -132,7 +135,7 @@ positional fn run_all(h: &Making.Making, working: &Arenas.Arena, told: &Told) {
 // Runs the function in row [row] on cells that are zeros, to its end or to what stops it.
 positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32) -> Interpreter.Stop {
   Interpreter.clear_cells(&r)
-  r.left = greatest(u64) >> 1
+  r.left = most_steps
   let arguments = Interpreter.arguments(&r, 1, &room.from) else { return .full }
   arguments[0] = report_at else { return .full }
   var stop = Interpreter.enter(&r, row, &room.from)
@@ -152,7 +155,7 @@ positional fn kept_of(
   Trying.cell_names(&room, nth, &names)
   let all = stack(Lists.List(u8))
   for name in names.used() {
-    let number = cells[Pir.find(of = &m, name = name) else 0] else 0
+    let number = cells[(Pir.find(of = &m, name = name) else 0)] else 0
     if number == 0 { continue }
     let from = u64(number - 1) * u64(cell_bytes)
     let bytes = r.cells[from..from + u64(cell_bytes)] else { continue }
@@ -162,7 +165,7 @@ positional fn kept_of(
 }
 
 // Says which block did not hold, and for which input.
-positional fn tell(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block, kept: Trying.Kept, is_done: bool) {
+positional fn tell(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block, kept: Trying.Kept, stop: Interpreter.Stop) {
   let word: [u8] = match one.test.sort {
     property { "the `property`" }
     identity { "the `identity`" }
@@ -171,7 +174,9 @@ positional fn tell(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block,
   let text = stack(Lists.List(u8))
   room.push_all(&text, word)
   var line: u32 = 1
-  if not is_done {
+  if stop == .tired {
+    room.push_all(&text, " takes more steps than are tried")
+  } else if stop != .done {
     room.push_all(&text, " stopped in the interpreter before its end")
   } else if one.test.sort != .example and kept.input == Trying.no_input {
     room.push_all(&text, if kept.what == Trying.too_few

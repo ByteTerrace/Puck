@@ -558,6 +558,14 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
         atomic(&r, &s, value, lane, times)
       }
     }
+    round {
+      // A number that falls on whole steps of the type and lies in it is stored as it is, as a whole one of 47 bits.
+      if let by = kept_factor(&r, step, value, first) {
+        gather(&r, &s, first, lane, scaled(&s, times, by))
+      } else {
+        atomic(&r, &s, value, lane, times)
+      }
+    }
     negate {
       let one = weighed(&r, value, first, times)
       if one == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, first, lane, opposite(one)) }
@@ -634,6 +642,23 @@ export positional fn whole_factor(r: &Relations, step: Core.Step) -> Edges.End? 
   let by = factor.quotient(divisor)
   if by.times(divisor) != factor { return none }
   return by
+}
+
+// How many steps of the stored number [value], which the step [step] rounds, each step of the formula [first] is, or
+// `none` where one can fall between two or past the ends of the type.
+positional fn kept_factor(r: &Relations, step: Core.Step, value: u32, first: u32) -> Edges.End? {
+  let types = &r.types[0] else { return none }
+  if first == nowhere { return none }
+  let from = types.row(r.body.value(first).type).is
+  if from.form != .plain or from.kind.is_float() { return none }
+  let whole = unit_of(&r, value)
+  let part = unit_of(&r, first)
+  if whole.is_far() or part.is_far() or not Edges.End().is_below(part) { return none }
+  let by = whole.quotient(part)
+  if by.times(part) != whole { return none }
+  let range = r.range(first)
+  let there = Bounds.Range(low = range.low.times(by), high = range.high.times(by))
+  return if there.within(types.limits(step.type)) then by else none
 }
 
 // The number [times] of a sum turned around ([Sum.is_far]).

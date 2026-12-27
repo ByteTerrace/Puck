@@ -29,7 +29,12 @@ export positional fn made(
   let x = (taken[0] else Writing.Taken(node = node)).node
   // Between numbers the exact one counts, and all others work in the width of a type.
   let is_exact = own.does == .extreme or own.does == .clamp or own.does == .absolute or own.does == .root
-  if is_exact { return made_of(&c, node, own, taken, want, x) }
+  if is_exact {
+    if not c.sense.unplaced or own.does == .root { return made_of(&c, node, own, taken, want, x) }
+    // A `wrap` whose width no place says cuts sums, and not what these take.
+    for one in taken { if one.found.is == .value { let _ = held(&c, one.found, one.found.type, one.node) } }
+    return made_of(&c, node, own, taken, want, x)
+  }
   let all = stack(Lists.List(Writing.Taken))
   for one in taken {
     var it = one

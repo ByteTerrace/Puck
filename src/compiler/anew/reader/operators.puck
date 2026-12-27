@@ -789,7 +789,14 @@ positional fn whole(
         type = bare(&c, other)
       }
     }
-    if type == 0 and is_exact { type = together(&c, one, other) }
+    if type == 0 and is_exact {
+      type = together(&c, one, other)
+      // The lesser or greater of the two is picked in that one type, so each has to be a number of it.
+      if type != 0 and (op == .least or op == .greatest) {
+        if a.is == .value { fits(&c, a.value, type, node) }
+        if b.is == .value { fits(&c, b.value, type, y) }
+      }
+    }
     if type == 0 and c.in_fact and is_whole(&c, one) and is_whole(&c, other) { type = c.s.plain(.i256) }
   }
   if type == 0 {
@@ -1008,7 +1015,9 @@ positional fn fixed(
   let from = d.unit(one)
   let to = d.unit(other)
   if op == .divide {
-    if let number = d.constant(other) {
+    // A `let` divisor is a variable one, also where its number is known.
+    let known: Edges.End? = if is_of_constants(&c, y) then d.constant(other) else none
+    if let number = known {
       // One that a place would store as zero divides nothing either.
       let steps = c.s.m.exacts.divide(c.s.m.exacts.of(number), c.s.m.exacts.of(to))
       let is_nothing = b.is != .exact and c.draft.constant(constant(&c, steps, bare(&c, type))) == Edges.End()
@@ -1043,6 +1052,14 @@ positional fn fixed(
   let was_free = (a.is_free or not kind_of(&c, a.type).is_fixed()) and (b.is_free or not kind_of(&c, b.type).is_fixed())
   found.is_free = kind_of(&c, type) == .unit64 and (was_free or (op == .multiply and is_mixed))
   return found
+}
+
+// Whether the expression [node] names no local of the function.
+positional fn is_of_constants(c: &Writing.Writer, node: u32) -> bool {
+  for at in node..max(node, c.s.tree.node(node).next) {
+    if c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) != nowhere { return false }
+  }
+  return true
 }
 
 /// The type [type] with numbers of [kind] in place of its own.

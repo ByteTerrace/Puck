@@ -205,13 +205,18 @@ positional fn function(c: &Writing.Writer, node: u32) {
     )
     return
   }
-  let row = Modules.Function(
+  var row = Modules.Function(
     name = name,
     node = node,
     home = c.s.m.name,
     marks = marks_of(&c, node) | (if c.s.m.is_interface then .exported else .none),
     role = if c.s.kind(node) == .InterfaceFunction then .asked else .plain,
   )
+  // An interface says of each function whether only a node may have it.
+  if row.role == .asked {
+    let last = c.s.tree.tokens.text(sat(c.s.tree.node(node).end - 1))
+    row.effect = if last == "pure" then .sim else .node
+  }
   let had = c.s.declared(name)
   if had.means == .function and is_second(&c, had.at, node) {
     let at = c.s.kept.put(&c.s.m.functions, row)

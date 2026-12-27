@@ -11,6 +11,7 @@ module Testing
 import Writing
 import Core
 import Kinds
+import Operators
 import Texts
 
 const nowhere: u32 = Core.nowhere
@@ -116,10 +117,18 @@ positional fn sides(c: &Writing.Writer, asked: u32) {
 // other stays what it is.
 positional fn open(c: &Writing.Writer, value: u32) -> u32 {
   let d = &c.draft
-  var is = c.s.row(d.type_of(value)).is
+  // The report needs no range of the type.
+  let base = Operators.bare(&c, d.type_of(value))
+  var is = c.s.row(base).is
   is.marks = is.marks & ~(.secret | .follows)
   let type = c.s.typed(is)
-  return d.work(Core.Step(op = .reveal, type = type, node = d.node), stack([value]))
+  // A formula counts finer steps than its type has, and `reveal` takes a stored number.
+  var stored = value
+  if is.kind.is_fixed() and d.value(value).unit != 0 {
+    stored = if d.constant(value) != none then Operators.rounded(&c, value, base, d.node)
+        else d.pure(Core.Step(op = .round, type = base), stack([value]))
+  }
+  return d.work(Core.Step(op = .reveal, type = type, node = d.node), stack([stored]))
 }
 
 // The number [value] as one of 256 bits.

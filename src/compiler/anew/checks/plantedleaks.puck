@@ -17,8 +17,7 @@ positional fn found_in(chip: Chips.Chip, code: [u8], p: &Lastcheck.Promise) -> L
   arena.over(stack([u8; 262144]))
   let found = stack(Lastcheck.Finding)
   let count = u32(min(length(code), 4096))
-  let read = (at) { Promising.instruction(chip, code, at) }
-  let holds = Lastcheck.check(&p, count, read, &found, &arena.source)
+  let holds = Lastcheck.check(&p, count, (at) { Promising.instruction(chip, code, at) }, &found, &arena.source)
   return if holds then .nothing else found.why
 }
 

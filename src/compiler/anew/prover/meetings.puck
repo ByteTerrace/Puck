@@ -809,7 +809,8 @@ export positional fn failed_ways(k: &Proof.Knowledge, at: u32, region: u32) {
     for way in ways_since(&k, one.ways.at) {
       if not is_way(way, at, true) { continue }
       let given = k.body.operands[u64(k.body.step(way.step).extra) + nth] else nowhere
-      all = all.join(if given == nowhere then Bounds.any else range_in(&k, way, given).meet(summed(&k, way, given)))
+      let is_alike = given != nowhere and Proof.unit_of(&k, given) == Proof.unit_of(&k, v)
+      all = all.join(if is_alike then range_in(&k, way, given).meet(summed(&k, way, given)) else Bounds.any)
     }
     if Proof.is_number(&k, k.body.value(v).type) { k.r.narrow(v, all) }
   }

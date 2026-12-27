@@ -41,6 +41,14 @@ positional fn counts_by_name(c: &Writing.Writer, node: u32) {
   if node == nowhere or c.s.kind(node) != .Invoke or Typing.names_open(&c.s, node) { return }
   let callee = c.s.first(node)
   if c.s.kind(callee) != .Name or c.s.called(c.s.name(callee, 0)).means != .function { return }
+  // A length can be a call with numbers that are left open or with constants, so only one with numbers as they are
+  // written is told.
+  let args = c.s.part(node, 1)
+  for k in 0..c.s.count(args) {
+    let arg = c.s.part(args, k)
+    let value = c.s.part(arg, sat(c.s.count(arg) - 1))
+    if c.s.kind(value) != .Number { return }
+  }
   c.s.tell(
     .R013,
     node,

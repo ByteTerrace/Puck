@@ -209,7 +209,7 @@ export positional fn summaries(
       if not is_round(&order, group) { break }
     }
   }
-  effects.check(&types, &m, &tree, &book)
+  effects.check(&types, &m, others, &tree, &book)
   return not keep.short
 }
 

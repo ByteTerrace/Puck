@@ -77,7 +77,11 @@ export positional fn failed(
   let is_told_already = any(for one in facts.fails where not one.is_hole {
     not Core.may_end(body.step(one.step)) and body.step(one.step).asks != .falls
   })
-  if is_told_already { return }
+  if is_told_already {
+    // Code is made as if each of them held, so where no message came of one the compiler stops.
+    s.missed(f.node)
+    return
+  }
   for one in facts.fails {
     if not one.is_hole { continue }
     let say = if one.is_mixed then "a step holds two numbers of different units against each other: step "
@@ -183,7 +187,8 @@ positional fn follows(
   if own.asks != .fits { return false }
   let whole = s.tree.span(own.node)
   for had in facts.fails {
-    if not had.is_never or had.step >= one.step { continue }
+    // Only what is told there says it here as well.
+    if not had.is_never or had.is_hole or had.step >= one.step or Core.may_end(body.step(had.step)) { continue }
     let part = s.tree.span(body.step(had.step).node)
     let is_less = part.start > whole.start or part.end < whole.end
     if part.start >= whole.start and part.end <= whole.end and is_less { return true }

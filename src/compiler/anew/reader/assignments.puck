@@ -9,6 +9,7 @@ import Edges
 import Keeping
 import Lists
 import Naming
+import Operators
 import People
 import Settling
 import Stirring
@@ -58,7 +59,8 @@ export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8]) -> 
     let nth = lane_of_name(name)
     if nth >= is.lanes { return Target() }
     own.lane = nth
-    own.type = c.s.typed(Types.Type(form = .plain, kind = is.kind, lanes = 1))
+    // What the vector declares holds for each of its lanes.
+    own.type = Operators.lane_of(&c, base.type)
     return own
   }
   return Target()

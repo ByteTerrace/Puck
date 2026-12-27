@@ -13,6 +13,7 @@
 raw module Sourcing
 import Arenas
 import BuildCaches
+import Comments
 import Core
 import Crews
 import Files
@@ -78,6 +79,8 @@ export struct Program {
   /// What is wrong, a line for each: `file:line:column: CODE: message`.
   messages: Lists.List(u8)
   wrong: u32               /// How many of them are more than remarks.
+  faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
+  sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
 }
 
 /// A file beside the source at [path].
@@ -272,7 +275,43 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
       return false
     }
   }
+  comments(&p)
+  judge(&p)
   return not p.room.short
+}
+
+// Tells what is wrong with the comments of each file that was given to be compiled. A link can name any module of the
+// program, so all are known by now. Modules of one file stand one behind the other.
+positional fn comments(p: &Program) {
+  let t = &table(&p)[0] else { return }
+  let tops: &[Comments.Top] = p.room.zeros(p.units.count)
+  for k in 0..p.units.count {
+    let one = p.units.get(k) else { break }
+    tops[k] = Comments.Top(name = t.run(one.name), file = one.file, node = one.node) else { break }
+  }
+  var last: u64 = 0
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if not unit.is_asked or unit.file == 0 or unit.file == last { continue }
+    last = unit.file
+    let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
+    let book = stack(Said.Book)
+    Comments.check(room = &p.room, file = unit.file, tops = tops, book = &book)
+    for one in book.mistakes.used() {
+      let wrong = p.wrong
+      say(&p, unit.path, file.tree.tokens.source, one, book.words.used())
+      // Where `///` may stand is only remarked on.
+      if one.code == .D001 { p.wrong = wrong }
+    }
+  }
+}
+
+// Whether something of the module [node] calls what has the name [word].
+positional fn calls(tree: &Grammar.Tree, node: u32, word: [u8]) -> bool {
+  let whole = tree.node(node)
+  return any(for k in whole.first..max(whole.first, whole.end) {
+    tree.tokens.text(k) == word and tree.tokens.token(wrap(k + 1)).kind == .OpenParen
+  })
 }
 
 // Reads the module [k] behind all that it names.
@@ -297,6 +336,9 @@ positional fn read_unit(
     for name in stack([Relied.populations, Relied.hashes, Relied.views, Relied.memory]) {
       let at = names.modules.get(t.enter_run(name)) else { continue }
       if at == k { continue }
+      // What hashes is what all of hashing is made with: one that never hashes must not wait for it, or it can depend on
+      // itself.
+      if name == Relied.hashes and not calls(&tree, unit.node, "hash") { continue }
       if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
       p.room.push_all(&imported, (p.units.get(at) else Unit()).stamp)
     }
@@ -526,6 +568,7 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
     p.room.push_all(&p.messages, t.run(m.stops))
     p.room.push(&p.messages, '\n')
     p.wrong = sat(p.wrong + 1)
+    p.room.push(&p.faulty, unit.path)
   }
   return is_whole
 }
@@ -555,8 +598,29 @@ positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, word
     p.room.push_all(&p.messages, (words[one.note.start..] else "")[0..one.note.length] else "")
   }
   p.room.push(&p.messages, '\n')
-  if not Said.is_remark(one.code) { p.wrong = sat(p.wrong + 1) }
+  if Said.is_remark(one.code) { return }
+  p.wrong = sat(p.wrong + 1)
+  // What the comments of a source lack takes nothing from its code.
+  if one.code != .D001 { p.room.push(&p.faulty, path) }
 }
+
+// Works out which units are right, each behind those that it names.
+positional fn judge(p: &Program) {
+  p.sound = p.room.zeros(p.units.count)
+  for n in 0..p.order.count {
+    let k = p.order.get(n) else { break }
+    let unit = p.units.get(k) else { continue }
+    var is_right = unit.read != 0 and not any(for one in p.faulty.used() { one == unit.path })
+    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    for seen in m.sees.used() {
+      if seen.at != nowhere and seen.at != k and not is_sound(&p, seen.at) { is_right = false }
+    }
+    p.sound[k] = is_right else { continue }
+  }
+}
+
+/// Whether nothing is wrong in the unit [k] nor in what it names, behind [read].
+export positional fn is_sound(p: &Program, k: u32) -> bool { return p.sound[k] else false }
 
 /// Puts a line `[where]: [what]` behind the messages, which counts as a mistake.
 export positional fn complain(p: &Program, at: [u8], what: [u8]) {

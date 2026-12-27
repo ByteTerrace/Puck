@@ -78,6 +78,9 @@ export struct Sense {
   /// and nothing between that and here but sums, products and choices, which take the low bits of a number for all of
   /// it. The greater of two hangs on all of both.
   is_low: bool = false
+  /// Whether that `wrap` has no single number that its place says. What `min`, `max`, `clamp` and `abs` take in it has
+  /// to be of its type.
+  unplaced: bool = false
   /// Whether two types of which neither has all numbers of the other go together: what they make is worked out exactly,
   /// and its range is asked where it goes.
   meets: bool = false
