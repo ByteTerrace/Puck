@@ -206,8 +206,10 @@ positional fn portray(own: &State) {
         marks = marks | is_striking
       }
       if own.armies.life[c][i] < 60 { marks = marks | is_hurt }
-      // The one hop back of somebody who has cold feet.
-      marks = marks | (u32(own.armies.hop[c][i]) << hop_from)
+      // The one hop back of somebody who has cold feet. Whoever has won dances.
+      let dance = if own.over > 60 and own.armies.keeps[c].life > 0 then (own.ticks + i * 11) % 24 else 0
+      let hop = if dance != 0 then (if dance < 7 then dance else 0) else u32(own.armies.hop[c][i])
+      marks = marks | ((hop & 7) << hop_from)
       own.scene.bodies[k] = Body(at = own.armies.at[c][i], way = own.armies.way[c][i], marks = marks)
     }
     // Soldiers do not go back with the tide. Who drowned in water that has not come yet stands there as a husk, until
@@ -263,7 +265,9 @@ tick {
   let step = Slants.pushed(clamp(push.x, -1, 1), clamp(-push.y, -1, 1)) * 0.32
   hand = clamp(hand + step, 8, across - 8)
   let high = ground_under(&state, hand)
-  let to = Slants.seen(hand, high * 0.5)
+  // Whoever plays sees the keep that fell, wherever the hand is.
+  let fell = if armies.keeps[1].life <= 0 then 1 else 0
+  let to = if over != 0 then Slants.seen(armies.keeps[fell].at, 5) else Slants.seen(hand, high * 0.5)
   eye = eye + (to - eye) / 24
   let was_wide = gathers
   gathers = if Bindings.is_on(given = told, command = gather) then clamp(gathers + 0.22, 1.5, 14) else 0
@@ -845,32 +849,78 @@ pass crowd: graphics(screen, depth) {
   draw 6, instances = 2 * crowd_most
 }
 
+// The dragonfly, seen from above. Its wings are open by [beat], and 1 is as wide as they go.
+positional fn dragonfly(q: float32x2, beat: float32, body: float32x3, wing: float32x3) -> Drawn {
+  let x = abs(q.x)
+  let one = oval((x, q.y - x * 0.2), (1.05 * beat, 0.52), (0.95 * beat, 0.2))
+  let two = oval((x, q.y + x * 0.22), (0.95 * beat, 0.2), (0.85 * beat, 0.19))
+  let long = min(beside(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12), far(q - (0, 0.98)) - 0.24)
+  return if long < 0 then Drawn(off = long, paint = body, light = 0)
+      else Drawn(off = min(long, min(one, two)), paint = wing, light = 1)
+}
+
+// When a keep falls its amber cracks from above for so many ticks. Then it stands open, and who was in it flies away.
+const cracks_for = 80
+// How far a crack runs to the side at a height.
+positional fn crack_at(y: float32) -> float32 { return (abs(fract(y * 0.62) - 0.5) - 0.25) * 1.5 + y * 0.05 }
+
 // The hearts of both keeps: amber as high as a house, with a dragonfly in it that has been there for ever. It goes dark
-// from above as the keep loses its life.
+// from above as the keep loses its life. The last two are the dragonflies that are free.
 pass hearts: graphics(screen, depth) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, life: float32, nth: u32) {
-    let keep = latest(scene.keeps[n])
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, life: float32, open: float32, nth: u32) {
+    let keep = latest(scene.keeps[n & 1])
+    let since = float32(latest(over))
+    let open = if keep.life > 0 then 0 else since
+    if n >= 2 and open < cracks_for { return ((2, 2, 0, 1), (0, 0), 0, 0, 0) }
     let at: float32x2 = (float32(keep.at.x), float32(keep.at.y))
     let high = lie[(Lattices.whole(at.y) & last) * across + (Lattices.whole(at.x) & last)].x
     let c = corner(i)
-    let p: float32x2 = (c.x * 8 - 4, c.y * 8.6 - 0.6)
     let view = view_at(shown(eye))
+    // It climbs in wider and wider rounds.
+    let t = max(0, open - cracks_for) / 60
+    let round = sin_turns(t * 0.31) * min(t * 1.9, 9)
+    let climbs = if n < 2 then 0 else 3 + t * (0.7 + t * 0.32)
+    let p: float32x2 = if n < 2 then (c.x * 16 - 8, c.y * 8.6 - 0.6) else (c.x * 6 - 3, c.y * 6 - 3)
+    let aside = if n < 2 then p.x else p.x + round
     let stands = Slants.placed(view = view, at = at, height = high, across = 400, screen = screen_size)
-    let up = Slants.placed(view = view, at = at, height = high + p.y / 0.866, across = 400, screen = screen_size)
+    let up = Slants.placed(
+      view = view,
+      at = at,
+      height = high + (p.y + climbs) / 0.866,
+      across = 400,
+      screen = screen_size,
+    )
     return (
-      (stands.x + p.x / half_seen * screen_size.y / screen_size.x, up.y, up.z, 1),
+      (stands.x + aside / half_seen * screen_size.y / screen_size.x, up.y, if n < 2 then up.z else 0.999, 1),
       p,
       float32(max(0, keep.life)) / 1800,
+      open,
       u32(n)
     )
   }
-  fragment(p: float32x2, life: float32, nth: u32) -> color0 {
+  fragment(p: float32x2, life: float32, open: float32, nth: u32) -> color0 {
     let pixel = half_seen * 2 / screen_size.y
-    let tear = Cels.torn(p * 2.2)
+    if nth >= 2 {
+      // Whoever lives has a line of light.
+      let lean = cos_turns((open - cracks_for) / 60 * 0.31) * 0.09
+      let q: float32x2 = (p.x * cos_turns(lean) + p.y * sin_turns(lean), p.y * cos_turns(lean) - p.x * sin_turns(lean))
+      let beat = 0.72 + abs(fract(open / 9) - 0.5) * 0.56
+      let free = dragonfly(q, beat, (0.02, 0.09, 0.16), Cels.kingfisher * 1.3)
+      let light = Cels.line(0.09, pixel) * 1.3
+      if free.off > light { discard }
+      return (if free.off > 0 then living_light else free.paint, 1)
+    }
+    // Both halves lean away from each other and sink into the salt.
+    let apart = clamp((open - cracks_for) / 34, 0, 1)
+    let fall = apart * apart * 2.1
+    let half: float32 = if p.x < crack_at(p.y) then -1 else 1
+    let on: float32x2 = (p.x - half * fall * (0.35 + max(0, p.y) * 0.24), p.y + fall * 0.55)
+    if fall > 0 and (on.x - crack_at(on.y)) * half < 0 { discard }
+    let tear = Cels.torn(on * 2.2)
     // Five planes cut the stone.
     let side: float32 = if nth == 0 then 1 else -1
-    let x = p.x * side
-    let y = p.y
+    let x = on.x * side
+    let y = on.y
     let off = max(
       max(max(-y - 0.2, x * 0.93 + y * 0.18 - 2.5), -x * 0.96 + y * 0.12 - 2.4),
       max(x * 0.55 + y * 0.83 - 5.6, -x * 0.72 + y * 0.69 - 4.7),
@@ -882,20 +932,22 @@ pass hearts: graphics(screen, depth) {
     let within = far((x + 0.1, (y - 3.1) * 0.9)) / 3.2
     let heat = Cels.glow(within, tear)
     let face: float32x3 = if is_left then (1, 0.5, 0.05) else (0.72, 0.2, 0.02)
-    var paint = Cels.mix(face, (1, 0.74, 0.22), heat)
-    // The dragonfly.
+    let stone = Cels.mix(face, (1, 0.74, 0.22), heat)
     let q: float32x2 = (x * 0.94 + (y - 3) * 0.34, (y - 3) * 0.94 - x * 0.34)
-    let body = beside(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12)
-    let wing_a = oval((abs(q.x), q.y - abs(q.x) * 0.2), (1.05, 0.52), (0.95, 0.2))
-    let wing_b = oval((abs(q.x), q.y + abs(q.x) * 0.22), (0.95, 0.2), (0.85, 0.19))
-    if min(wing_a, wing_b) < 0 {
-      paint = if min(wing_a, wing_b) > -0.05 then (0.45, 0.12, 0.02) else (1, 0.86, 0.45)
-    }
-    if body < 0 or far(q - (0, 0.98)) < 0.24 { paint = (0.3, 0.07, 0.03) }
+    let caught = dragonfly(q, 1, (0.3, 0.07, 0.03), (1, 0.86, 0.45))
     let is_dead = y + tear * 0.2 > life * 7.2 - 0.3
+    if open > 0 {
+      let split = abs(on.x - crack_at(on.y))
+      let is_cracked = y > 7 - open / cracks_for * 7.6
+      if is_cracked and split < 0.1 + 0.12 * min(1, open / cracks_for) { return (living_light, 1) }
+      // What is left of it once it is out is its mould.
+      if apart > 0 and caught.off < 0 { return (Paints.ink, 1) }
+    }
+    let rimmed = if caught.off < 0 and caught.off > -0.05 and caught.light > 0 then (0.45, 0.12, 0.02) else caught.paint
+    let paint = if caught.off < 0 then rimmed else stone
     return (if is_dead then Cels.shaded(day, paint * (0.5, 0.45, 0.6)) else paint, 1)
   }
-  draw 6, instances = 2
+  draw 6, instances = 4
 }
 
 // The ring of the hand, on whatever lies there, and one that closes where it has just sent somebody.

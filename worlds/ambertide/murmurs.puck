@@ -95,6 +95,15 @@ tick {
       begin(own = &state, voice = Voice(waits = i * 3600, pace = notes[4 - i] * (hertz / 2), level = 2400000))
     }
   }
+  // The amber opens, and what was in it goes up.
+  if coast.over == 80 {
+    for i in 0..5 {
+      begin(
+        own = &state,
+        voice = Voice(waits = i * 2200, pace = notes[i] * 2 * hertz, level = 1500000, pan = i32(i) - 2),
+      )
+    }
+  }
   fallen = fell
   drowned = sank
   sent_at = coast.sent_at
