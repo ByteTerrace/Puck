@@ -8,6 +8,9 @@
 /// Caught in the red, stand quite still. After a third of a second the light takes you for a stone, and goes on. But it
 /// does not forget what it has seen, the moon sinks, and whoever stirs is somebody again.
 ///
+/// The next night is hers ([Small]). One goes as she does, with the lantern that swings below her, and the small one
+/// brings her the other egg from the near end. It walks only in a shadow inside of her light, so look beside it.
+///
 /// A shadow holds. Over the hollow the shadow of a column is a raft, and it goes against the light: so wait until the
 /// light comes, and it builds the way over.
 ///
@@ -26,6 +29,7 @@ import Canyon
 import Controls
 import GamepadModels
 import Hero
+import Small
 
 const walk = 0
 const jump = 1
@@ -48,8 +52,8 @@ const usual: [Bindings.Bind] = [
 input told: Bindings.Given
 
 /// How high above the lane the light goes, and how far to each side of itself it can see.
-export const height: fixed64 = 14
-export const sight: fixed64 = 14
+export const height: fixed64 = Small.height
+export const sight: fixed64 = Small.sight
 /// How much it has to see of somebody, in ticks, to catch them.
 export const patience: u32 = 120
 /// After how many ticks without a stir the light takes somebody for a stone.
@@ -93,6 +97,13 @@ export state {
   quiet: u32 = 1000000
   plan: Plan
   fault: Fault
+  /// Whether this night is hers. Then [now] is what the picture shows of [hers].
+  is_hers: bool = false
+  hers: Small.Night
+  /// Where she is. In a night of the hero the lantern hangs straight down from her.
+  her: fixed64 = dawn
+  is_hers_next: bool = true             /// whether the morning that comes leads to a night of hers
+  homes: u32 = 0                        /// how often she got her egg from the small one
 }
 
 begin {
@@ -269,13 +280,58 @@ fn best(own: Game) -> Plan {
 
 fn play(own: &State, wish: Hero.Wish) { own.now.advance(wish = wish) }
 
+// ---- Her night
+
+fn begin_hers(own: &State) {
+  own.hers = Small.Night()
+  own.hers.begun()
+  own.is_hers = true
+  own.now.moon = night
+}
+
+/// Begins a night of hers, or one of the hero.
+export fn turn(own: &State, who: asker in 0..8, hers: bool) -> bool {
+  own.now.found = 0
+  own.now.rest = 0
+  if hers {
+    own.begin_hers()
+  } else {
+    own.is_hers = false
+    own.now.anew()
+  }
+  return true
+}
+
+fn play_hers(own: &State, way: fixed64 in -1..=1) {
+  own.hers.advance(way = way)
+  own.her = own.hers.her
+  sat(own.now.ticks += 1)
+  own.now.hero = own.hers.body
+  own.now.light = clamp(own.hers.light)
+  if way != 0 { own.now.goes = if way < 0 then -1 else 1 }
+  let is_red = not own.hers.is_calm() and abs(own.hers.body.now.at.x - own.hers.light) < sight
+  own.now.bare = if is_red then 3 else 0
+  own.now.seen = if is_red then (Small.courage - own.hers.brave) * (patience / Small.courage) else 0
+  if own.hers.is_home {
+    sat(own.homes += 1)
+    own.is_hers_next = false
+    own.is_hers = false
+    own.now.seen = 0
+    own.now.bare = 0
+    own.now.found = morning
+  }
+}
+
 tick {
   let is_new = told.on != 0 or told.began != 0 or abs(told.way.x) > 0
   if told.took != .none { hand = told.took }
   sat(quiet += 1)
   if is_new { quiet = 0 }
   var wish = Hero.Wish()
-  if quiet < 600 {
+  let was_hers = is_hers
+  if is_hers {
+    state.play_hers(way = if quiet < 600 then clamp(told.way.x) else hers.tended())
+  } else if quiet < 600 {
     wish = Hero.Wish(
       way = clamp(told.way.x),
       jump = Bindings.is_on(given = told, command = jump),
@@ -288,13 +344,23 @@ tick {
     wish = wish_of(plan = plan, at = plan.ticks)
     plan.ticks = min(plan.ticks + 1, 96)
   }
-  state.play(wish = wish)
+  if not was_hers {
+    let is_morning = now.found != 0
+    state.play(wish = wish)
+    if is_morning and now.found == 0 {
+      if is_hers_next { state.begin_hers() }
+      is_hers_next = true
+    }
+    her = now.light
+  }
   // The picture goes a little ahead of where one looks.
   let to: fixed64x2 = (
     now.hero.now.at.x + (if now.hero.now.faces < 0 then -3 else 3),
     5 + max(now.hero.now.at.y - 3, 0) / 2
   )
-  view = clamp(view + (to - view) / 20)
+  // In her night it holds the small one and the light.
+  let aside: fixed64 = if is_hers then clamp((hers.light - hers.body.now.at.x) * 0.3, -5, 5) else 0
+  view = clamp(view + (to + (aside, 0) - view) / 20)
 
   if fault.rule == .none {
     for b in Canyon.blocks {
@@ -323,6 +389,7 @@ world undermoon {
   seat told
   Undermoon(told = told)
   export commands = Undermoon.commands
+  export turn = Undermoon.turn
   Moonlight(game = Undermoon)
   budget { cpu 8 MiB, gpu 8 MiB }
 }

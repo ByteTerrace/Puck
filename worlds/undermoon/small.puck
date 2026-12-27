@@ -11,10 +11,12 @@ export const height: fixed64 = 14
 export const sight: fixed64 = 14
 /// For how many ticks the small one goes on where it should not, and how many of shade it needs to get up again.
 export const courage: u32 = 20
-/// How fast it walks, as a part of what the hero can.
-export const pace: fixed64 = 0.5
+// How fast it walks and hops, as a part of what the hero can. While it walks a metre, the light that keeps it in the
+// same shadow goes back by 1 / 0.3 - 1 metres, and [stride] has to be enough for that.
+const pace: fixed64 = 0.4
+const leap: fixed64 = 0.65
 /// How fast she goes, in metres a second.
-export const stride: fixed64 = 5
+export const stride: fixed64 = 8
 // The lantern hangs from her: how hard it is drawn below her, and what the air takes of its swing.
 const pull: fixed64 = 9
 const drag: fixed64 = 1.2
@@ -57,11 +59,36 @@ fn arrives(own: &Night, hops: bool, blocks: [Hero.Block]) -> bool {
   there = own.body
   let from = own.body.now.at
   for t in 0u32..70 {
-    there.moved(wish = Hero.Wish(way = pace, jump = hops, jumped = hops and t == 0), blocks = blocks)
+    there.moved(
+      wish = Hero.Wish(way = if hops then leap else pace, jump = hops, jumped = hops and t == 0),
+      blocks = blocks,
+    )
     if there.now.at.y < from.y - 5 { return false }
     if t > 3 and there.now.stands { return there.now.at.x > from.x + 0.3 }
   }
   return false
+}
+
+/// Which way she goes if nobody plays. Of the places from which her light would shade the small one she takes the
+/// rightmost: that is the shadow of the column that is furthest on, and so the one that goes with it for longest.
+export fn tended(own: &Night) -> fixed64 in -1..=1 {
+  let at = own.body.now.at + (0.5, 1)
+  var aim = own.her
+  var last: fixed64 = -1000
+  var is_in = false
+  // From the right, half a metre at a time, to the first shade and through it.
+  for k in 0..56 {
+    let l = at.x + 13.5 - fixed64(k) / 2
+    let is = l >= 0 and l <= 116 and Canyon.is_shaded(at = clamp(at), light = (clamp(l), height))
+    if is {
+      if not is_in { last = l }
+      is_in = true
+      aim = (last + l) / 2
+    } else if is_in {
+      break
+    }
+  }
+  return clamp((aim - own.her) * 0.7 - own.swing * 0.05)
 }
 
 /// One tick, in which she goes [way].
@@ -106,7 +133,7 @@ export fn advance(own: &Night, way: fixed64 in -1..=1) {
 
   var wish = Hero.Wish()
   if not own.body.now.stands {
-    wish = Hero.Wish(way = pace, jump = own.is_hopping)
+    wish = Hero.Wish(way = if own.is_hopping then leap else pace, jump = own.is_hopping)
   } else {
     own.is_hopping = false
     if not own.is_curled {
@@ -125,7 +152,7 @@ export fn advance(own: &Night, way: fixed64 in -1..=1) {
       } else if not is_stopped and own.arrives(hops = false, blocks = blocks[0..n]) {
         wish.way = pace
       } else if own.arrives(hops = true, blocks = blocks[0..n]) {
-        wish = Hero.Wish(way = pace, jump = true, jumped = true)
+        wish = Hero.Wish(way = leap, jump = true, jumped = true)
         own.is_hopping = true
       }
     }
@@ -159,7 +186,7 @@ example {
     dark.advance(way = 0)
   }
   red.is_curled and red.body.now.stands and red.body.now.at.x < 22
-  not shade.is_curled and shade.body.now.at.x > 5
+  not shade.is_curled and shade.body.now.at.x > 4
   dark.is_curled and dark.body.now.at.x < 4
 }
 

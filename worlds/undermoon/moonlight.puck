@@ -115,20 +115,22 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     let bow = dawn * 7
     let e = Layers.behind(view = view, on = on, depth = light_far, screen = screen_size)
         - (light, float32(Undermoon.height))
+    // The lantern swings below her.
+    let hangs = float32(shown(game.her)) - light
     let far = sqrt(e.x * e.x + (e.y + bow) * (e.y + bow))
     let glow = 1 / (1 + far * far * 0.05)
     ink = ink + (danger * (0.35 + anger * 0.6) * (1 - dawn) + pale * 0.5 * dawn) * glow
     let ahead: float32 = if latest(game.now.goes) < 0 then -1 else 1
-    let back: float32x2 = (0, 4.6 - bow)
-    var limb: float32 = 100
+    let back: float32x2 = (hangs, 4.6 - bow)
+    var limb = capsule(p = e, a = back, b = (0, 1.5 - bow), r = 0.22)
     for k in 0..6 {
       let home = (float32(k) - 2.5) * 5.2
-      let u = fract((light + home) / 11 + float32(k) * 0.5)
+      let u = fract((light + hangs + home) / 11 + float32(k) * 0.5)
       let is_up = u > 0.7
       let rel = if is_up then ((u - 0.7) / 0.3 - 0.5) * 7.7 else (0.35 - u) * 11
       let lift = if is_up then Angles.sin(turns = (u - 0.7) / 0.6) * 4 else 0
-      let foot: float32x2 = (home * 1.25 + rel, -32 + lift)
-      let knee: float32x2 = (foot.x * 0.62, 12.5 - abs(home) * 0.32 + lift * 0.5 - bow * 0.35)
+      let foot: float32x2 = (hangs + home * 1.25 + rel, -32 + lift)
+      let knee: float32x2 = (hangs + (foot.x - hangs) * 0.62, 12.5 - abs(home) * 0.32 + lift * 0.5 - bow * 0.35)
       let shin = (e.y - foot.y) / (knee.y - foot.y)
       limb = min(limb, capsule(p = e, a = back, b = knee, r = 0.3))
       limb = min(limb, capsule(p = e, a = knee, b = foot, r = 0.12 + 0.26 * clamp(shin, 0, 1)))
@@ -349,18 +351,23 @@ fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
   return sqrt(q.x * q.x + q.y * q.y) - r
 }
 
-// The one who plays, and the egg.
+// The one who plays, the egg, and in her night the one that the small one carries.
 pass figures: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, n: u32) {
     let hero = (float32(shown(game.now.hero.now.at.x)), float32(shown(game.now.hero.now.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
     let p = corners[i] * 2.4
-    let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2) else hero + (0, 1)
+    if n == 2 and not shown(game.is_hers) { return ((2, 2, 0, 1), p, 2) }
+    let ahead: float32 = if shown(game.now.hero.now.faces) < 0 then -0.42 else 0.42
+    let low: float32 = if shown(game.hers.is_curled) then 0.55 else 1.05
+    let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2)
+        else if n == 2 then hero + (ahead, low)
+        else hero + (0, 1)
     (
       (
         Layers.seen(
           view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y)))),
-          at = at + p,
+          at = at + p * (if n == 2 then float32(0.62) else 1),
           depth = 0,
           screen = screen_size,
         ),
@@ -372,8 +379,8 @@ pass figures: graphics(screen, blend = over) {
     )
   }
   fragment(p: float32x2, n: u32) -> color0 {
-    if n == 0 {
-      let y = p.y + 0.62
+    if n != 1 {
+      let y = if n == 0 then p.y + 0.62 else p.y
       let r = sqrt(p.x * p.x * (1 + y * 0.22) + y * y * 0.62) - 0.46
       if r > 0.05 { discard }
       let spots = rough(at = p * 3.1 + (0.4, 0.2))
@@ -383,7 +390,9 @@ pass figures: graphics(screen, blend = over) {
     }
     let v: float32x2 = (float32(latest(game.now.hero.now.v.x)), float32(latest(game.now.hero.now.v.y)))
     let is_left = latest(game.now.hero.now.faces) < 0
-    let low = if latest(game.now.hero.now.is_low) then float32(0.55) else 1
+    let low = if latest(game.now.hero.now.is_low) or (latest(game.is_hers) and latest(game.hers.is_curled))
+        then float32(0.55)
+        else 1
     let q: float32x2 = (if is_left then -p.x else p.x, (p.y + 1) / low)
     let speed = abs(v.x) / 7.5
     let step = Angles.sin(turns = float32(shown(game.now.hero.now.at.x)) * 0.36)
@@ -449,7 +458,7 @@ pass figures: graphics(screen, blend = over) {
     if latest(game.now.rest) > 0 { ink = (0.018, 0.012, 0.035) }
     return (ink * cover, cover)
   }
-  draw 6, instances = 2
+  draw 6, instances = 3
 }
 
 // What stands before the lane, nearly black.
@@ -468,7 +477,8 @@ pass before: graphics(screen, blend = over) {
     let flutes = rough(at = (p.x * 1.6, p.y * 0.25)) * 0.35
     let column = width + flutes - abs(p.x - middle)
     let lip = -0.6 + rough(at = (p.x * 0.23, 0.4)) * 1.6 + rough(at = (p.x * 1.1, 0.8)) * 0.4 - p.y
-    let d = max(column, lip)
+    // In her night nothing may hide the lantern, which is what one moves.
+    let d = if shown(game.is_hers) then lip else max(column, lip)
     let cover = clamp(d * 14 + 0.5, 0, 1)
     if cover <= 0 { discard }
     // It never hides the one who plays: there it is torn open.
