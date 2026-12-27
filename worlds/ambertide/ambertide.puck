@@ -516,6 +516,15 @@ positional fn hour_of(within: float32) -> Cels.Hour { return if within > 0 then 
 
 positional fn view_at(eye: float32x2) -> Slants.View { return Slants.View(eye = eye, half = half_seen) }
 
+// How far the ground goes down at the border of the map, in the picture only: the sea is deep there at any tide, so it
+// goes on into the open sea without an end that one could see. Nobody walks so far out.
+const shelf_wide: float32 = 12
+positional fn shelf(at: float32x2) -> float32 {
+  let inside = min(min(at.x, last - at.x), min(at.y, last - at.y))
+  let t = clamp(1 - (inside + Cels.torn(at * 0.17) * 2.2) / shelf_wide, 0, 1)
+  return t * t * 3.6
+}
+
 // The land for the picture: its height in cells, how steep it goes up along x and along y, and by how much the sun would
 // have to be higher to get there.
 pass lie: compute(across * across) {
@@ -542,7 +551,7 @@ pass lie: compute(across * across) {
       }
       over = max(over, high - here - gone * day.sun.z / flat)
     }
-    return (here, (east - west) * 0.5, (north - south) * 0.5, over)
+    return (here - shelf((float32(x), float32(y))), (east - west) * 0.5, (north - south) * 0.5, over)
   }
 }
 
@@ -553,7 +562,9 @@ pass wet: compute(across * across) {
     let (x, y) = (i & last, (i >> 7) & last)
     let ground = latest(scene.ground[y][x])
     let water = latest(scene.water[y][x])
-    if water > 60 { return float32(wrap(i32(ground + water))) * unit }
+    let level = float32(Tides.level(latest(scene.steps))) * unit
+    let most_high: float32 = if shelf((float32(x), float32(y))) > 0.1 then level else 1000
+    if water > 60 { return min(float32(wrap(i32(ground + water))) * unit, most_high) }
     var sum_of: float32 = 0
     var count: float32 = 0
     for k in 0..9 {
@@ -565,7 +576,7 @@ pass wet: compute(across * across) {
       }
     }
     let here = float32(ground) * unit
-    return if count > 0 then min(sum_of / count, here - 0.01) else here - 0.4
+    return min(if count > 0 then min(sum_of / count, here - 0.01) else here - 0.4, most_high)
   }
 }
 
@@ -600,8 +611,8 @@ positional fn land_paint(s: Spot, track: float32) -> float32x3 {
   let edge = Cellular.border(on = Lattices.Lattice(seed = 11), cell = (0, 0), at = s.at / 3.4)
   let ridge = 1 - Cels.held(edge + s.tear * 0.03, 0.05, s.pixel / 3.4)
   let low = Cels.held(0.62 - s.height + s.tear * 0.05, 0, 0.02)
-  let salt = Cels.mix((0.8, 0.74, 0.8), (0.66, 0.47, 0.55), low)
-  let crust = Cels.mix(salt, (0.95, 0.9, 0.84), ridge * (1 - low * 0.6))
+  let salt = Cels.mix((0.69, 0.61, 0.69), (0.58, 0.41, 0.5), low)
+  let crust = Cels.mix(salt, (0.82, 0.75, 0.74), ridge * (1 - low * 0.6))
   if track > 0 and s.dusk > 0 { return living_light }
   return Cels.lit(hour, Cels.mix(crust, (0.2, 0.12, 0.24), track), light)
 }
@@ -627,25 +638,25 @@ positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float3
   let hour = hour_of(s.dusk)
   // The crust at the shore, and lines that run in to it, or out while the tide goes back.
   let crest = depth + s.tear * 0.045
+  // How far the shore is, in cells: on flat salt the water is thin for a long way, and only its edge is foam.
+  let away = depth / max(far(s.slope), 0.05) + s.tear * 0.22
+  let foam: float32x3 = if s.dusk > 0 then living_light * (0.75, 0.8, 0.95) else Cels.lit(hour, (0.97, 0.92, 0.82), 1)
   // Amber burns on the shore as long as it goes back.
-  let wide = 0.07 + rewound * 0.09
-  if crest < wide {
-    return if crest >= 0.07 then Cels.amber
-        else if s.dusk > 0 then living_light * (0.75, 0.8, 0.95)
-        else Cels.lit(hour, (0.97, 0.92, 0.82), 1)
-  }
+  if rewound > 0 and crest < 0.07 + rewound * 0.09 { return if away < 0.3 then foam else Cels.amber }
+  if away < 0.3 { return foam }
   let run = fract(crest * 2.2 + clock)
-  let line: float32 = if crest < 0.62 and run < 0.07 and s.tear > -0.35 then 1 else 0
+  // A pool is as deep everywhere, and a line would fill all of it at once.
+  let line: float32 = if far(s.slope) > 0.1 and away < 2.6 and run < 0.07 and s.tear > -0.35 then 1 else 0
   let deep = Cels.held(depth + s.tear * 0.05, 0.75, 0.01)
   let middle = Cels.held(depth + s.tear * 0.05, 0.3, 0.01)
-  let water = Cels.mix(Cels.mix((0.16, 0.45, 0.43), (0.045, 0.27, 0.28), middle), Paints.teal, deep)
+  let water = Cels.mix(Cels.mix((0.1, 0.36, 0.35), (0.04, 0.24, 0.255), middle), Paints.teal, deep)
   let glint: float32 = if s.tear > 0.78 then 0.12 else 0
   let open = 1 - Cels.held(s.over + s.tear * 0.07, 0.03, s.pixel)
   let shown_sea = Cels.mix(water, (0.85, 0.9, 0.8), glint)
   return Cels.mix(
     Cels.lit(hour, shown_sea, 0.35 + 0.65 * open),
     Cels.mix(if s.dusk > 0 then living_light * 0.5 else (0.93, 0.89, 0.78), Cels.amber, rewound * 2),
-    line * 0.75,
+    line * 0.6,
   )
 }
 
@@ -699,7 +710,7 @@ pass water: graphics(screen, depth) {
   vertex(
     i: vertex_index,
     n: instance_index,
-  ) -> (position, at: float32x2, surface: float32, height: float32, over: float32) {
+  ) -> (position, at: float32x2, surface: float32, height: float32, slope: float32x2, over: float32) {
     let c = corner(i)
     let view = view_at(shown(eye))
     if n == cells_drawn {
@@ -710,6 +721,7 @@ pass water: graphics(screen, depth) {
         at,
         level,
         -3,
+        (0, 0),
         -4
       )
     }
@@ -722,17 +734,18 @@ pass water: graphics(screen, depth) {
       at,
       surface,
       it.x,
+      (it.y, it.z),
       it.w
     )
   }
-  fragment(at: float32x2, surface: float32, height: float32, over: float32) -> color0 {
+  fragment(at: float32x2, surface: float32, height: float32, slope: float32x2, over: float32) -> color0 {
     let depth = surface - height
     if depth < 0 { discard }
     let on = Slants.seen(at, surface)
     let spot = Spot(
       at = at,
       height = surface,
-      slope = (0, 0),
+      slope = slope,
       over = over,
       tear = Cels.torn(on * strokes),
       pixel = half_seen * 2 / screen_size.y,
@@ -1105,7 +1118,9 @@ pass clock: graphics(screen) {
 
 // How many stand on each side, beside the strip, and what the hand can do, below. Each letter is a square of its own.
 const digits_most = 8
-const letters_from = 6
+const letters_from = 8
+// The figure of a soldier beside the number of its army.
+const is_figure: u32 = 0x40000000
 // Beside the 30 dots of a letter, since a blank has none.
 const is_letter: u32 = 0x80000000
 pass words: graphics(screen) {
@@ -1123,6 +1138,16 @@ pass words: graphics(screen) {
         return ((p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1), c, 0, Paints.ink)
       }
       let side: float32 = if n & 1 == 0 then -1 else 1
+      if n >= 6 {
+        let mid = side * 0.42 * screen_size.x / dot / 2 + side * 47
+        let p: float32x2 = (mid + (c.x * 2 - 1) * 14, 2.5 + c.y * 23.3)
+        return (
+          (p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1),
+          ((c.x * 2 - 1) * -side * 1.38, 1.98 - c.y * 2.3),
+          is_figure | u32(n & 1),
+          Paints.cream
+        )
+      }
       if n >= 4 {
         if latest(scene.labels) & (if n == 4 then 1 else 2) == 0 { return (nowhere, (0, 0), 0, (0, 0, 0)) }
         let p: float32x2 = (side * 0.21 * screen_size.x / dot + (c.x * 2 - 1) * 70, 35 + c.y * 11)
@@ -1177,7 +1202,15 @@ pass words: graphics(screen) {
     )
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
-    if bits & is_letter != 0 and not DotLetters.is_lit(dots = bits, at = at) { discard }
+    if bits & is_letter != 0 {
+      if not DotLetters.is_lit(dots = bits, at = at) { discard }
+      return (ink, 1)
+    }
+    if bits & is_figure != 0 {
+      let one = if bits & 1 == 0 then strider(at, 0.1, 0, 0) else beetle(at, 0.1, 0, 0)
+      if one.off > 0.06 { discard }
+      return (if one.off > 0 then Paints.ink else one.paint, 1)
+    }
     return (ink, 1)
   }
   draw 6, instances = letters_from + digits_most + 4 * line_most
