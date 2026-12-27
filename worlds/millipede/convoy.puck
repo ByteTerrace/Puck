@@ -493,6 +493,8 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
     if other == c or train.cars[other].mood == .coupled { continue }
     let gap = at - train.cars[other].at
     if abs(gap.x) > 13 or abs(gap.y) > 13 { continue }
+    // Of two that come, the one that is nearer to the tail does not make room.
+    if train.cars[other].mood == .comes and Flat.long(off) < Flat.long(goal - train.cars[other].at) { continue }
     let much = 13 - Flat.long(gap)
     if much > 0 { wants = wants + (Flat.unit(gap) + Flat.right(Flat.unit(gap)) * 0.3) * (much * 2) }
   }
