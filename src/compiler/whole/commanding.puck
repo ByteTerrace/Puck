@@ -1,17 +1,22 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done]; what it does lies in a module of its own. What this program has not goes to the one beside it ([Forwarding]).
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Asking, KeptFiles, Formats
+import Asking
 import Assembling
 import Attacking
 import CacheFiles
+import Changing
 import Checkouts
 import CommandLine
 import Expounding
+import Formats
 import Forwarding
 import Lists
 import McpServing
+import Moving
 import Os
 import Performing
+import Renaming
 import Reviewing
 import Profiling
 import Replaying
@@ -23,6 +28,9 @@ import WebPages
 import Why
 import Witnessing
 import Worktrees
+
+// The commands that keep something for the next one.
+const keeping: [[u8]] = ["check", "run", "states", "ask", "rename", "change", "move"]
 
 entry(start: ptr) -> u32 {
   let missing = Os.lacking()
@@ -51,7 +59,8 @@ fn command(start: ptr) -> u32 {
   if lacks != "" { return Forwarding.by_old(&m, word, lacks) }
   let rest = stack(Lists.List(Shell.Path))
   if not Checkouts.put_rest(&m, all, &rest) { return CommandLine.invalid }
-  if m.reports_cache and word != "check" and word != "run" and word != "states" {
+  let takes_nothing = not any(for one in keeping { one == word })
+  if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
   return done(&m, word, rest.used())
@@ -71,6 +80,11 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "page" { return WebPages.page(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "profile" { return Profiling.profile(&m, rest) }
+  if word == "ask" { return Asking.ask(&m, rest) }
+  if word == "rename" { return Renaming.rename(&m, rest) }
+  if word == "change" { return Changing.change(&m, rest) }
+  if word == "move" { return Moving.move(&m, rest) }
+  if word == "format" { return Formats.format(&m, rest) }
   if word == "mcp" { return McpServing.serve(&m, rest) }
   if word == "cache" { return CacheFiles.cache(&m, rest) }
   if word == "worktree" { return Worktrees.worktree(&m, rest) }

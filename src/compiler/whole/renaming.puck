@@ -1,0 +1,867 @@
+/// `puckc rename`: gives declarations, parameters and variables another name in code and in the links of comments.
+/// Nothing is written if anything but names would change, which the reader says of the new texts ([Refactors.is_same]).
+raw module Renaming
+import CommandLine
+import Alterations
+import Carrying
+import Checkouts
+import Grammar
+import LinkChecks
+import Lists
+import NameBook
+import Paths
+import Refactors
+import Shell
+import Symbols
+import Texts
+import Usage
+
+const nowhere: u32 = Grammar.nowhere
+
+// Something that gets the name [now]. A variable is not among the names of the table: [start] is the byte where it is
+// declared.
+struct Wish { name: Symbols.Name now: [u8] = "" was: [u8] = "" start: u32 = nowhere }
+
+struct Asked { name: [u8] = "" now: [u8] = "" }
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn rename(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let asked = (words[0] else Shell.Path()).text
+  let now = (words[1] else Shell.Path()).text
+  if asked == "" or now == "" { return Usage.tell("rename") }
+  let scope = stack(NameBook.Scope)
+  if not NameBook.read_scope(&m, "rename", words[2..] else [], &scope) { return CommandLine.invalid }
+  let w = stack(Refactors.Work)
+  if not w.open(&m, &scope) { return 1 }
+  let code = renamed(&w, &m, asked, now)
+  w.close(&m)
+  return code
+}
+
+positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8]) -> u32 {
+  let t = &w.names.now.table
+  let wanted = stack(Lists.List(Asked))
+  if (now[0] else ' ') == '@' {
+    let text = m.read(now[1..] else "") else {
+      return Checkouts.cannot(&m, "read", now[1..] else "")
+    }
+    list_wanted(&w, text, &wanted)
+  } else {
+    t.room.push(&wanted, Asked(name = asked, now = now))
+  }
+  // What a word can stand for and what has the new name already lies in the sources that have either.
+  let first = stack(Lists.List([u8]))
+  for one in wanted.used() {
+    let there = spot(&w, one.name)
+    let last = if there.page == nowhere then Refactors.last_word(one.name) else there.word
+    for word in stack([last, one.now]) { t.room.push(&first, word) }
+  }
+  let near = w.names.having(&m, first.used())
+  let every = stack(Lists.List(Symbols.Name))
+  t.names(to = &every, marks = near, parameters = true)
+  m.lap("listing their names")
+  let todo = stack(Lists.List(Wish))
+  var done: u32 = 0
+  var failed: u32 = 0
+  for one in wanted.used() {
+    let answer = prepare(&w, &m, every.used(), one, &todo)
+    if answer == .done { sat(done += 1) }
+    if answer == .failed or (answer == .present and wanted.count > 1) { sat(failed += 1) }
+  }
+  if failed > 0 or done == 0 {
+    if wanted.count > 1 {
+      Refactors.say("No files changed: ", w.names.now.table.room.decimal(failed), " names were not found or not clear")
+    }
+    return if failed > 0 then 1 else 0
+  }
+  let leader = todo.get(0) else Wish()
+  let what = if wanted.count > 1 then w.names.now.table.room.joined([w.names.now.table.room.decimal(done), " names"])
+      else w.names.now.table.room.joined([name_of(&w, leader), " -> ", leader.now])
+  let asks = todo.count
+  var next: u32 = 0
+  while next < todo.count bound greatest(u32) {
+    // What an earlier one brought in can need other words.
+    let words = stack(Lists.List([u8]))
+    for one in todo.used() {
+      t.room.push(&words, one.was)
+      t.room.push(&words, one.name.of)
+    }
+    if not w.names.gather(&m, words.used()) { return no_memory() }
+    let one = todo.get(next) else { break }
+    next += 1
+    put_name(&w, every.used(), one, &todo)
+  }
+  m.lap("finding the places")
+  if not is_readable(&w, todo.used()) { return 1 }
+  put_comments(&w, every.used(), todo.used()[0..asks] else [])
+  m.lap("reading the comments")
+  let _ = w.finish(&m) else { return 1 }
+  m.lap("laying out the new texts")
+  let renamed = renamed_in(&w, todo.used())
+  let nows = stack(Lists.List([u8]))
+  for one in todo.used() { t.room.push(&nows, one.now) }
+  if not w.is_same(&m, renamed, nows.used(), what) { return 1 }
+  m.lap("making sure")
+  look_at_json(&w, todo.used())
+  // Once the files are written nobody knows any more what was wrong with them.
+  let left = left_open(&w, todo.used())
+  if not w.save(&m, renamed) or not rename_files(&w, &m, todo.used()) { return 1 }
+  m.lap("writing the files")
+  w.say_done(what, "")
+  Shell.say(left)
+  look_at_pages(&w, &m, todo.used()[0..asks] else [])
+  m.lap("looking at documents")
+  return 0
+}
+
+fn no_memory() -> u32 { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
+
+// What each of [all] changes in what the names of the programs stand for.
+positional fn renamed_in(w: &Refactors.Work, all: [Wish]) -> [Carrying.Renamed] {
+  let made = stack(Lists.List(Carrying.Renamed))
+  for one in all {
+    let n = one.name
+    let page = page(&w, n.page)
+    let is_far = one.start == nowhere and not n.is_parameter
+    // Others call a module by the interface that it implements.
+    for home in stack([page.name, page.implements]) {
+      if home == "" { continue }
+      w.names.now.table.room.push(
+        &made,
+        Carrying.Renamed(
+          home = home,
+          of = if is_far then n.of else "",
+          member = if is_far then n.member else "",
+          was = one.was,
+          now = one.now,
+          is_module = is_far and n.of == "" and home == page.name,
+        ),
+      )
+    }
+  }
+  return made.used()
+}
+
+// ---- Whether it stays the same
+
+// The item of the page [at] that has the byte [start], or [nowhere].
+positional fn item_at(w: &Refactors.Work, at: u32, start: u32) -> u32 {
+  let tree = &w.tree(at)[0].tree
+  let node = page(&w, at).node
+  var item = Symbols.next_item(&tree, node, nowhere)
+  while item != nowhere bound nowhere {
+    let span = tree.span(item)
+    if start >= span.start and start < span.end { return item }
+    item = Symbols.next_item(&tree, node, item)
+  }
+  return nowhere
+}
+
+positional fn declared_at(w: &Refactors.Work, one: Wish) -> u32 {
+  return if one.start == nowhere then head(&w, one.name).start else one.start
+}
+
+// Whether what declares [all] can be read as it stands now. Else it says what cannot.
+positional fn is_readable(w: &Refactors.Work, all: [Wish]) -> bool {
+  for one in all {
+    let start = declared_at(&w, one)
+    let item = item_at(&w, one.name.page, start)
+    if item == nowhere { continue }
+    let file = &w.tree(one.name.page)[0]
+    let span = file.tree.span(item)
+    let mistakes = file.mistakes
+    if not any(for m in mistakes { m.start >= span.start and m.start <= span.end }) { continue }
+    Refactors.say(
+      "No files changed: ",
+      w.line(one.name.page, start),
+      " has a mistake, so nobody can say what it declares",
+    )
+    return false
+  }
+  return true
+}
+
+// Notes the modules whose types read or write a member that is renamed as JSON, which goes by its name.
+positional fn look_at_json(w: &Refactors.Work, all: [Wish]) {
+  let e = &w.names.now
+  for one in all {
+    if one.name.member == "" or one.name.is_parameter or one.start != nowhere { continue }
+    for program in 0..e.table.programs.count {
+      for at in (e.table.programs.get(program) else Symbols.Program()).files {
+        if not Texts.has_word(e.known_of(program, at).json, one.was) { continue }
+        let page = (e.table.sources.get(at) else Symbols.Source()).pages.at
+        w.look_at(page, 0, e.table.room.joined(["`", one.was, "` can be a name in the JSON of this module"]))
+      }
+    }
+  }
+}
+
+// ---- What stays open
+
+// Whether the place [at] can stand for one of [all].
+positional fn may_be(w: &Refactors.Work, at: NameBook.Open, all: [Wish]) -> bool {
+  let tree = &w.tree(at.page)[0].tree
+  let text = tree.tokens.text(at.token)
+  for one in all {
+    let n = one.name
+    if text != one.was or one.start != nowhere or n.of == "" { continue }
+    let is_near = at.page == n.page
+    if n.member != "" and not n.is_parameter { return true }
+    if n.is_parameter and (is_near or at.is_label) { return true }
+    if not n.is_parameter and ((is_near and not at.is_label) or (at.is_dotted and at.is_called)) { return true }
+  }
+  return false
+}
+
+// Which places nobody can tell anything of now.
+positional fn left_open(w: &Refactors.Work, all: [Wish]) -> [u8] {
+  let room = &w.names.now.table.room
+  let lines = stack(Lists.List(Shell.Path))
+  let said = stack(Lists.List(u8))
+  for one in w.names.open_places.used() {
+    if not may_be(&w, one, all) { continue }
+    let start = w.tree(one.page)[0].tree.tokens.token(one.token).start
+    // The name of an argument can go with the function that is called.
+    let source = page(&w, one.page).source
+    if any(for edit in w.edits.list.used() { edit.source == source and edit.start == start and not edit.gone }) {
+      continue
+    }
+    let line = w.line(one.page, start)
+    if any(for had in lines.used() { had.text == line }) { continue }
+    if lines.count == 0 { room.push_all(&said, "Left as they are, since nobody can say now what they stand for:\n") }
+    room.push(&lines, Shell.Path(text = line))
+    room.push_all(&said, room.joined(["  ", line, w.why_not(one.page), "\n"]))
+  }
+  return said.used()
+}
+
+// Reads a list of names, each with its new one behind it in the line.
+positional fn list_wanted(w: &Refactors.Work, text: [u8], to: &Lists.List(Asked)) {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    let rest = stack(Texts.Cursor(rest = line))
+    rest.rest = Texts.trimmed(rest.read_part('#'))
+    if rest.rest == "" { continue }
+    let name = rest.read_part(' ')
+    let now = Texts.trimmed(rest.rest)
+    if now == "" or any(for c in now where c == ' ') {
+      Refactors.say("`", line, "` is not a name and its new name")
+      continue
+    }
+    w.names.now.table.room.push(&to, Asked(name = name, now = now))
+  }
+}
+
+positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
+  return w.names.now.table.pages.get(at) else Symbols.Page()
+}
+
+positional fn text_of(w: &Refactors.Work, n: Symbols.Name) -> [u8] {
+  let own = stack(n)
+  return w.text_of(&own)
+}
+
+positional fn is_meant(w: &Refactors.Work, n: Symbols.Name, asked: [u8]) -> bool {
+  let own = stack(n)
+  return w.is_meant(&own, asked)
+}
+
+// ---- Finding
+
+enum Answer { done failed present }
+
+// A place that the author names as `File.puck:12:7`.
+struct Spot { page: u32 = nowhere at: u32 = 0 word: [u8] = "" }
+
+// The place that [asked] names, if it is one.
+positional fn spot(w: &Refactors.Work, asked: [u8]) -> Spot {
+  var first = length(asked)
+  var second = length(asked)
+  for k in 0..length(asked) {
+    if asked[k] != ':' { continue }
+    first = second
+    second = k
+  }
+  let file = asked[0..first]
+  if first >= second or not Texts.ends_with(text = file, end = ".puck") { return Spot() }
+  let line = Texts.parse_u64(text = asked[first + 1..second]) else 0
+  let column = Texts.parse_u64(text = asked[second + 1..] else "") else 0
+  let path: &[u8] = w.names.now.table.room.zeros(length(file))
+  for k in 0..length(path) {
+    let c = file[k] else ' '
+    path[k] = if c == '\\' then '/' else c
+  }
+  for k in 0..w.names.now.table.pages.count {
+    let source = w.names.now.table.sources.get(page(&w, k).source) else { continue }
+    if not Texts.ends_with(text = source.path, end = path) { continue }
+    let tree = &w.tree(k)[0].tree
+    let node = tree.node(page(&w, k).node)
+    for i in node.first..max(node.first, node.end) {
+      let one = tree.tokens.token(i)
+      if one.kind != .Name { continue }
+      let place = Texts.position(source.text, one.start)
+      if place.line == line and place.column == column {
+        return Spot(page = k, at = one.start, word = tree.tokens.text(i))
+      }
+      if place.line > line { break }
+    }
+  }
+  return Spot()
+}
+
+// The bytes of the name of [n] where it is declared.
+positional fn head(w: &Refactors.Work, n: Symbols.Name) -> Grammar.Span {
+  let tree = &w.tree(n.page)[0].tree
+  var token: u32? = none
+  if n.of == "" {
+    token = tree.own_token_of(id = n.item, kind = .Name, nth = 1)
+  } else if n.member != "" {
+    token = tree.own_token_of(id = n.item, kind = .Name, nth = 0)
+  } else {
+    token = tree.name_token(n.item)
+  }
+  let at = token else { return Grammar.Span(0, 0) }
+  let one = tree.tokens.token(at)
+  return Grammar.Span(one.start, one.end)
+}
+
+positional fn find_spot(w: &Refactors.Work, every: [Symbols.Name], there: Spot, to: &Lists.List(Wish)) {
+  let room = &w.names.now.table.room
+  var declared = there.at
+  let all = w.names.now.table.references.used()
+  for k in w.names.now.table.outgoing(there.page) {
+    let r = all[k] else { continue }
+    if r.start == there.at and r.is_local { declared = r.declared }
+  }
+  for n in every {
+    if n.page == there.page and head(&w, n).start == declared {
+      room.push(&to, Wish(name = n, was = there.word))
+      return
+    }
+  }
+  for k in w.names.now.table.outgoing(there.page) {
+    let r = stack(all[k] else Symbols.Reference())
+    if r.is_local {
+      if r.declared != declared { continue }
+      let name = Symbols.Name(page = there.page, item = nowhere, member = there.word)
+      room.push(&to, Wish(name = name, was = there.word, start = declared))
+      return
+    }
+    if r.start != there.at { continue }
+    for one in every {
+      let n = stack(one)
+      if (n.of == "") != (r.name == "") or not Symbols.means(&n, &r) or last_of(&w, one) != there.word { continue }
+      room.push(&to, Wish(name = one, was = there.word))
+      return
+    }
+  }
+}
+
+positional fn last_of(w: &Refactors.Work, n: Symbols.Name) -> [u8] {
+  if n.member != "" { return n.member }
+  return if n.of != "" then n.of else page(&w, n.page).name
+}
+
+positional fn name_of(w: &Refactors.Work, one: Wish) -> [u8] {
+  return if one.start == nowhere then text_of(&w, one.name)
+      else w.names.now.table.room.joined([page(&w, one.name.page).name, ": ", one.was])
+}
+
+positional fn is_name(text: [u8]) -> bool {
+  let first = text[0] else { return false }
+  if Texts.is_digit(c = first) { return false }
+  return all(for c in text { Texts.is_name_byte(c = c) })
+}
+
+positional fn is_plain(asked: [u8]) -> bool { return not any(for c in asked { c == '.' }) }
+
+// Finds what one line asks for, and puts it behind [to] with all that has to have the same name.
+positional fn prepare(
+  w: &Refactors.Work,
+  m: &Shell.Shell,
+  every: [Symbols.Name],
+  asked: Asked,
+  to: &Lists.List(Wish),
+) -> Answer {
+  let room = &w.names.now.table.room
+  let found = stack(Lists.List(Wish))
+  let there = spot(&w, asked.name)
+  // What can be meant ends with the last word of it.
+  let near = stack(Lists.List(Symbols.Name))
+  let last = Refactors.last_word(asked.name)
+  for n in every { if last_of(&w, n) == last { room.push(&near, n) } }
+  if there.page != nowhere {
+    if not w.names.gather_all(&m, stack([there.page]), stack([there.word])) { return .failed }
+    find_spot(&w, every, there, &found)
+  } else {
+    // A whole name comes before the end of a longer one: a module has no other name than that of `Contacts.Near`.
+    let is_whole = any(for n in near.used() { text_of(&w, n) == asked.name })
+    // A parameter needs the name of its function, unless nothing else has the name.
+    for parameters in 0..2 {
+      if parameters == 1 and found.count > 0 and is_plain(asked.name) { break }
+      for n in near.used() {
+        if is_whole and text_of(&w, n) != asked.name { continue }
+        if n.is_parameter == (parameters == 1) and is_meant(&w, n, asked.name) {
+          room.push(&found, Wish(name = n, was = last_of(&w, n)))
+        }
+      }
+    }
+  }
+  if found.count == 0 and there.page == nowhere {
+    let next = w.names.now.table.room.joined([(asked.name[0..length(asked.name) - length(last)] else ""), asked.now])
+    if any(for n in every { is_meant(&w, n, next) }) {
+      Refactors.say(
+        "`",
+        asked.name,
+        w.names.now.table.room.joined(["` is not present; `", next, "` already exists, so no files changed"]),
+      )
+      return .present
+    }
+  }
+  let first = found.get(0) else {
+    Refactors.say("No declaration matches `", asked.name, "`")
+    return .failed
+  }
+  // The overload of a shader has the same name.
+  let is_clear = all(for one in found.used() {
+    one.name.page == first.name.page and text_of(&w, one.name) == text_of(&w, first.name)
+  })
+  if not is_clear {
+    Refactors.say("`", asked.name, "` matches more than one declaration:")
+    for one in found.used() {
+      Refactors.say(
+        "  ",
+        text_of(&w, one.name),
+        w.names.now.table.room.joined([" (", w.line(one.name.page, head(&w, one.name).start), ")"]),
+      )
+    }
+    return .failed
+  }
+  if not is_name(asked.now) {
+    Refactors.say(
+      "`",
+      asked.now,
+      "` must be a single identifier; use `puckc move` to move declarations between modules",
+    )
+    return .failed
+  }
+  let is_member = first.name.member != "" and not first.name.is_parameter and first.start == nowhere
+  if is_member and is_saved(&w, first.name) and is_migrated(&w, first.name) {
+    Refactors.say(
+      "Rename canceled. Changing `",
+      text_of(&w, first.name),
+      "` would alter a `migrate` block and could rerun it on upgraded saves. Keep the migration unchanged while older saves still need it.",
+    )
+    return .failed
+  }
+  for one in found.used() {
+    var next = one
+    next.now = asked.now
+    room.push(&to, next)
+  }
+  // An interface and the modules that implement it have the same names.
+  if first.name.of == "" or first.name.member != "" { return .done }
+  let own = page(&w, first.name.page)
+  for n in every {
+    let page = page(&w, n.page)
+    if n.page == first.name.page or n.of != first.name.of or n.member != "" { continue }
+    let is_also = (page.implements != "" and (page.implements == own.name or page.implements == own.implements))
+        or (own.implements != "" and page.name == own.implements)
+    if is_also { room.push(&to, Wish(name = n, now = asked.now, was = n.of)) }
+  }
+  return .done
+}
+
+// Whether a `migrate` names [n].
+positional fn is_migrated(w: &Refactors.Work, n: Symbols.Name) -> bool {
+  let own = stack(n)
+  for one in w.names.now.table.incoming(n.page) {
+    let r = stack(one)
+    if Symbols.means(&own, &r) and w.tree(r.from)[0].tree.kind(r.item) == .Migrate { return true }
+  }
+  return false
+}
+
+// ---- What a save holds
+
+// The name of the module that the instance [node] is of, or with [key] what the instance is called.
+positional fn module_of(tree: &Grammar.Tree, node: u32, key: bool) -> [u8] {
+  let is_named = tree.own_token_of(id = node, kind = .Colon, nth = 0) != none
+  return tree.own_name(node, if is_named and not key then 1 else 0)
+}
+
+struct Held { page: u32 = 0 name: [u8] = "" }
+
+// What has the place of the script [n]: the struct that its first parameter leads to, or the state.
+positional fn home_of_script(w: &Refactors.Work, n: Symbols.Name) -> Symbols.Name {
+  let type = w.first_type(n.page, n.item)
+  var made = n
+  made.of = if (type[0] else ' ') == '&' then (type[1..] else "") else "state"
+  return made
+}
+
+// Whether [n], a member, belongs to the state of a module that a world plays, or to a type in one.
+positional fn is_saved(w: &Refactors.Work, n: Symbols.Name) -> bool {
+  let t = &w.names.now.table
+  let open = stack(Lists.List(Held))
+  for k in 0..t.pages.count {
+    if page(&w, k).kind != .World { continue }
+    let tree = &w.tree(k)[0].tree
+    for node in page(&w, k).node..max(page(&w, k).node, tree.node(page(&w, k).node).next) {
+      if tree.kind(node) != .Instance { continue }
+      let name = module_of(&tree, node, false)
+      for p in 0..t.pages.count { if page(&w, p).name == name { hold(&w, &open, p, "state") } }
+    }
+  }
+  var next: u32 = 0
+  while next < open.count bound greatest(u32) {
+    let one = open.get(next) else { break }
+    next += 1
+    if one.page == n.page and one.name == n.of { return true }
+    let tree = &w.tree(one.page)[0].tree
+    var item = Symbols.next_item(&tree, page(&w, one.page).node, nowhere)
+    while item != nowhere bound nowhere {
+      if tree.titled(item) == one.name {
+        for node in item..max(item, tree.node(item).next) {
+          if tree.kind(node) != .NamedType { continue }
+          let first = tree.node(node).first
+          let is_far = tree.tokens.token(wrap(first + 1)).kind == .Dot
+          let home = if is_far then tree.tokens.text(first) else page(&w, one.page).name
+          let name = tree.tokens.text(if is_far then wrap(first + 2) else first)
+          for p in 0..t.pages.count { if page(&w, p).name == home { hold(&w, &open, p, name) } }
+        }
+      }
+      item = Symbols.next_item(&tree, page(&w, one.page).node, item)
+    }
+  }
+  return false
+}
+
+positional fn hold(w: &Refactors.Work, to: &Lists.List(Held), page: u32, name: [u8]) {
+  if any(for one in to.used() { one.page == page and one.name == name }) { return }
+  w.names.now.table.room.push(&to, Held(page = page, name = name))
+}
+
+// Puts the name that a save has, [was], behind the item [node], which gets another.
+positional fn put_lineage(w: &Refactors.Work, page: u32, node: u32, was: [u8]) {
+  let tree = &w.tree(page)[0].tree
+  let there = tree.child(node, .Lineage)
+  var end = tree.span(if there == nowhere then node else there).end
+  if there == nowhere and tree.kind(node) == .Script {
+    // It stands in front of what a script asks for and of its block.
+    let fact = tree.child(node, .Fact)
+    let behind = tree.node(if fact == nowhere then tree.child(node, .Block) else fact)
+    end = tree.tokens.token(sat(behind.first - 1)).end
+  }
+  w.put(page, end, end, w.names.now.table.room.joined([if there == nowhere then " from " else ", ", was]))
+}
+
+// ---- Edits
+
+// Has the argument that is called [was] in the call whose function ends at [end] be called [now].
+positional fn put_argument(w: &Refactors.Work, page: u32, end: u32, was: [u8], now: [u8]) {
+  let tree = &w.tree(page)[0].tree
+  let call = Alterations.call_at(&tree, page(&w, page).node, end)
+  if call == nowhere { return }
+  let given = tree.child(call, .Arguments)
+  if given == nowhere { return }
+  var at = wrap(given + 1)
+  while at < tree.node(given).next bound nowhere {
+    if tree.kind(at) == .Argument and tree.own_token_of(id = at, kind = .Assign, nth = 0) != none {
+      if let token = tree.own_token_of(id = at, kind = .Name, nth = 0) {
+        let one = tree.tokens.token(token)
+        if tree.tokens.text(token) == was { w.put(page, one.start, one.end, now) }
+      }
+    }
+    at = tree.node(at).next
+  }
+}
+
+positional fn put_token(w: &Refactors.Work, page: u32, node: u32, nth: u32, was: [u8], now: [u8]) -> bool {
+  let tree = &w.tree(page)[0].tree
+  let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return false }
+  if tree.tokens.text(token) != was { return false }
+  let one = tree.tokens.token(token)
+  w.put(page, one.start, one.end, now)
+  return true
+}
+
+// The `Instance.name` that the export [node] of a world gives, or [nowhere].
+positional fn exported(tree: &Grammar.Tree, node: u32) -> u32 {
+  if tree.kind(node) != .Export { return nowhere }
+  let one = tree.child(node, .Select)
+  return if one != nowhere and tree.kind(wrap(one + 1)) == .Name then one else nowhere
+}
+
+// The module of the instance [name] of the world or node [world].
+positional fn played(tree: &Grammar.Tree, world: u32, name: [u8]) -> [u8] {
+  for node in world..max(world, tree.node(world).next) {
+    if tree.kind(node) == .Instance and module_of(&tree, node, true) == name { return module_of(&tree, node, false) }
+  }
+  return ""
+}
+
+positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to: &Lists.List(Wish)) {
+  let n = stack(one.name)
+  if n.is_parameter or one.start != nowhere {
+    put_local(&w, every, one, &to)
+    return
+  }
+  let was = one.was
+  let now = one.now
+  let own = head(&w, one.name)
+  w.put(n.page, own.start, own.end, now)
+  for each in w.names.now.table.incoming(n.page) {
+    let r = stack(each)
+    if not Symbols.means(&n, &r) { continue }
+    if n.of != "" {
+      if w.slice(r.from, r.start, r.end) == was { w.put(r.from, r.start, r.end, now) }
+    } else if r.use == .links {
+      if r.name == "" { w.put(r.from, r.start, r.end, now) }
+    } else {
+      let start = sat(sat(r.start - length(was)) - 1)
+      if r.from != n.page
+          and w.slice(r.from, start, sat(r.start - 1)) == was
+          and w.slice(r.from, sat(r.start - 1), r.start) == "." {
+        w.put(r.from, start, sat(r.start - 1), now)
+      }
+    }
+  }
+  if n.member != "" {
+    // Where the struct is made, the name of the member is a label.
+    for r in w.names.now.table.incoming(n.page) { if r.name == n.of { put_argument(&w, r.from, r.end, was, now) } }
+  }
+  if n.of == "" { put_module(&w, every, was, now) }
+  let tree = &w.tree(n.page)[0].tree
+  let kind = tree.kind(n.item)
+  let is_state = n.member != "" and n.of == "state"
+  for k in 0..w.names.now.table.pages.count {
+    let page = page(&w, k)
+    if (page.kind != .World and page.kind != .Node) or n.of == "" { continue }
+    if not NameBook.has_word(&w.names.now.table, page.source, stack([was])) { continue }
+    let world = &w.tree(k)[0].tree
+    for node in page.node..max(page.node, world.node(page.node).next) {
+      let gives = exported(&world, node)
+      if gives != nowhere and (n.member == "" or is_state) {
+        let instance = world.text_of(wrap(gives + 1))
+        if played(&world, page.node, instance) == page(&w, n.page).name {
+          let _ = put_token(&w, k, gives, 0, was, now)
+        }
+      }
+      if kind == .Input and world.kind(node) == .Instance and module_of(&world, node, false) == page(&w, n.page).name {
+        let given = world.child(node, .Arguments)
+        if given == nowhere { continue }
+        for a in given..max(given, world.node(given).next) {
+          if world.kind(a) == .Argument { let _ = put_token(&w, k, a, 0, was, now) }
+        }
+      }
+    }
+  }
+  if n.member != "" and is_saved(&w, one.name) {
+    put_lineage(&w, n.page, n.item, was)
+  } else if n.member == "" and (kind == .Random or (kind == .Script and is_saved(&w, home_of_script(&w, n)))) {
+    // What a source draws hangs on its oldest name, and a save has under its name where a script stands.
+    put_lineage(&w, n.page, n.item, was)
+  } else if kind == .ForeignFunction {
+    // The library of the system goes on having it under its own name.
+    let whole = tree.span(n.item)
+    var block = nowhere
+    for k in 0..n.item { if tree.kind(k) == .Foreign and tree.node(k).next > n.item { block = k } }
+    let has_as = any(for k in tree.node(n.item).first..max(tree.node(n.item).first, tree.node(n.item).end) {
+      tree.tokens.text(k) == "as"
+    })
+    if not has_as and block != nowhere and tree.own_token_of(id = block, kind = .String, nth = 0) != none {
+      w.put(n.page, whole.end, whole.end, w.names.now.table.room.joined([" as \"", was, "\""]))
+    }
+  }
+}
+
+positional fn put_local(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to: &Lists.List(Wish)) {
+  let n = one.name
+  let own = if one.start == nowhere then head(&w, n) else Grammar.Span(one.start, sat(one.start + u32(length(one.was))))
+  w.put(n.page, own.start, own.end, one.now)
+  let all = w.names.now.table.references.used()
+  for k in w.names.now.table.outgoing(n.page) {
+    let r = all[k] else { continue }
+    if r.is_local and r.declared == own.start { w.put(n.page, r.start, r.end, one.now) }
+  }
+  if not n.is_parameter { return }
+  for r in w.names.now.table.incoming(n.page) {
+    if r.is_local { continue }
+    if r.name == n.of and r.use == .calls { put_argument(&w, r.from, r.end, one.was, one.now) }
+    // What an input asks for is a member of its question, which has the name of the function.
+    if r.name == n.of and r.member == one.was { w.put(r.from, r.start, r.end, one.now) }
+  }
+  // The key of a world has one name, in its head and in each function that it exports.
+  for k in 0..w.names.now.table.pages.count {
+    let page = page(&w, k)
+    if page.kind != .World { continue }
+    if not NameBook.has_word(&w.names.now.table, page.source, stack([one.was])) { continue }
+    let tree = &w.tree(k)[0].tree
+    let given = stack(Lists.List(Held))
+    for node in page.node..max(page.node, tree.node(page.node).next) {
+      let gives = exported(&tree, node)
+      if gives == nowhere { continue }
+      let module = played(&tree, page.node, tree.text_of(wrap(gives + 1)))
+      for p in 0..w.names.now.table.pages.count {
+        if page(&w, p).name == module { hold(&w, &given, p, tree.own_name(gives, 0)) }
+      }
+    }
+    if not any(for x in given.used() { x.page == n.page and x.name == n.of }) { continue }
+    if not put_token(&w, k, page.node, 3, one.was, one.now) { continue }
+    for other in every {
+      if not other.is_parameter or other.member != one.was or other.item == n.item { continue }
+      if any(for x in given.used() { x.page == other.page and x.name == other.of }) {
+        w.names.now.table.room.push(&to, Wish(name = other, now = one.now, was = one.was))
+      }
+    }
+  }
+}
+
+// Has all that names the module [was] beside its code name [now]: imports, types that are only it, worlds and nodes.
+positional fn put_module(w: &Refactors.Work, every: [Symbols.Name], was: [u8], now: [u8]) {
+  for k in 0..w.names.now.table.pages.count {
+    let page = page(&w, k)
+    if not NameBook.has_word(&w.names.now.table, page.source, stack([was])) { continue }
+    let tree = &w.tree(k)[0].tree
+    let is_world = page.kind == .World
+    let has_own = any(for n in every { n.page == k and n.of == was and n.member == "" })
+    for node in page.node..max(page.node, tree.node(page.node).next) {
+      let kind = tree.kind(node)
+      if node == page.node {
+        if tree.own_name(node, 2) == "implements" { let _ = put_token(&w, k, node, 3, was, now) }
+      } else if kind == .Import {
+        let _ = put_token(&w, k, node, 1, was, now)
+      } else if kind == .Takes {
+        let whole = tree.node(node)
+        for i in whole.first..max(whole.first, whole.end) {
+          let one = tree.tokens.token(i)
+          if one.kind == .Name and tree.tokens.text(i) == was { w.put(k, one.start, one.end, now) }
+        }
+      } else if kind == .Input or kind == .Parameter {
+        // An input or a parameter that is an instance of it, and not of a type that the module here has by that name.
+        if has_own { continue }
+        let type = tree.child(node, .NamedType)
+        if type != nowhere and tree.text_of(type) == was {
+          let span = tree.span(type)
+          w.put(k, span.start, span.end, now)
+        }
+      } else if kind == .Instance {
+        if module_of(&tree, node, false) != was { continue }
+        let is_named = tree.own_token_of(id = node, kind = .Colon, nth = 0) != none
+        let _ = put_token(&w, k, node, if is_named then 1 else 0, was, now)
+        // Without a name of its own it is saved under that of its module.
+        if is_named or not is_world { continue }
+        put_lineage(&w, k, node, was)
+        for at in page.node..max(page.node, tree.node(page.node).next) {
+          let gives = exported(&tree, at)
+          let value = if gives != nowhere then wrap(gives + 1)
+              else if tree.kind(at) == .Argument then Alterations.value_of(&tree, at)
+              else nowhere
+          if value == nowhere or tree.text_of(value) != was { continue }
+          let span = tree.span(value)
+          w.put(k, span.start, span.end, now)
+        }
+      }
+    }
+  }
+}
+
+// ---- Files
+
+positional fn file_of(w: &Refactors.Work, module: [u8]) -> [u8] {
+  let made: &[u8] = w.names.now.table.room.zeros(length(module))
+  for k in 0..length(made) {
+    let c = module[k] else ' '
+    made[k] = Texts.lowercase(c = c)
+  }
+  return w.names.now.table.room.joined([made, ".puck"])
+}
+
+// Has the file of a module that is alone in it, under its name, get the new one.
+positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> bool {
+  for one in all {
+    if one.name.of != "" or one.name.member != "" { continue }
+    let source = page(&w, one.name.page).source
+    let from = &w.names.now.table.sources.used()[source] else { continue }
+    if from.pages.count != 1 or Paths.name_of(from.path) != file_of(&w, one.was) { continue }
+    let folder = from.path[0..length(from.path) - length(Paths.name_of(from.path))] else ""
+    let to = w.names.now.table.room.joined([folder, file_of(&w, one.now)])
+    if to == from.path { continue }
+    if Shell.is_file(to) {
+      Refactors.say("`", to, "` already exists, so the file keeps its name")
+      continue
+    }
+    if not m.write(to, (w.next[source] else Symbols.Source()).text, false) {
+      let _ = Checkouts.cannot(&m, "write", to)
+      return false
+    }
+    Shell.remove(from.path)
+    Refactors.say(w.names.now.table.room.joined(["renamed ", from.path, " to "]), to, "")
+    // What is said of it from here on names the file that is there now.
+    let front = w.names.now.table.room.joined([from.path, ":"])
+    for k in 0..w.look.count {
+      let said = &w.look.used()[k] else { break }
+      if not Texts.starts_with(text = said.text, front = front) { continue }
+      said.text = w.names.now.table.room.joined([to, ":", (said.text[length(front)..] else "")])
+    }
+    from.path = to
+  }
+  return true
+}
+
+// Has comments call the modules and what they declare by the new names, where they say both.
+positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish]) {
+  for one in all {
+    if one.name.member != "" or one.name.is_parameter or one.start != nowhere { continue }
+    let module = page(&w, one.name.page).name
+    let names = stack(Lists.List(Refactors.Said))
+    if one.name.of != "" {
+      w.names.now.table.room.push(&names, Refactors.Said(was = one.was, now = one.now))
+      w.put_comments(module, module, names.used())
+      w.look_at_comments(one.name.page, names.used())
+      continue
+    }
+    for n in every {
+      if n.page != one.name.page or n.of == "" or n.member != "" or n.is_parameter { continue }
+      w.names.now.table.room.push(&names, Refactors.Said(was = n.of, now = n.of))
+    }
+    w.put_comments(one.was, one.now, names.used())
+  }
+}
+
+// Says which lines of the documentation have an old name.
+positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
+  let home = Checkouts.home(&m)
+  if home == "" { return }
+  let pages = stack(Lists.List(Shell.Path))
+  if not LinkChecks.list_checkout(&m, home, ".md", &pages) { return }
+  for page in pages.used() {
+    let text = m.read(page.text) else { continue }
+    let lines = stack(Texts.Cursor(rest = text))
+    var line: u32 = 0
+    while lines.rest != "" bound greatest(u32) {
+      let own = lines.read_part('\n')
+      sat(line += 1)
+      let is_one = any(for one in all { is_named(&w, own, one) })
+      if is_one {
+        Refactors.say(
+          "  look at ",
+          m.shown(page.text),
+          w.names.now.table.room.joined([":", w.names.now.table.room.decimal(line)]),
+        )
+      }
+    }
+  }
+}
+
+positional fn is_named(w: &Refactors.Work, line: [u8], one: Wish) -> bool {
+  if one.name.member != "" or one.start != nowhere { return false }
+  if one.name.of == "" { return Refactors.says(line, one.was, "`[") or has_word(line, file_of(&w, one.was)) }
+  return has_word(line, text_of(&w, one.name)) or Refactors.says(line, one.was, "`")
+}
+
+positional fn has_word(line: [u8], word: [u8]) -> bool {
+  return Texts.find_word(text = line, word = word, from = 0) != none
+}
