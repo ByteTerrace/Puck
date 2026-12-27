@@ -1,7 +1,8 @@
 /// A moth in a mech suit hauls the sea up behind an army that runs at her, on threads of silk, and lets it go.
 ///
 /// Hold A, and the wall of water grows. The longer it is held the more it takes with it, and the nearer they are. The
-/// stick moves her along the shore: the wall stands highest where she looks.
+/// stick moves her along the shore: the wall stands highest where she looks. A tap of A beats her wings and throws back
+/// whoever is close. When her last light goes out they carry her to the sea.
 module Undertow
 import Gamepads
 import Random
@@ -17,6 +18,11 @@ export const tallest: fixed64 = 46
 const wide = 24
 const hang_for = 30
 const drain_for = 170
+/// When they have gathered under her, and when it is over.
+export const gathered = 130
+export const dark_for = 470
+/// How long her wings rest after a beat.
+export const beat_for = 80
 
 export enum Phase {
   rest        /// The sea lies far out.
@@ -24,6 +30,7 @@ export enum Phase {
   hang        /// She let go. Nothing moves yet.
   fall        /// It comes.
   drain       /// It runs back over the sand.
+  dark        /// Her last light went out, and they have her.
 }
 
 export enum Mood {
@@ -31,6 +38,7 @@ export enum Mood {
   marches
   looks       /// It heard something behind it.
   runs
+  tossed      /// Her wings threw it back, and it will come again.
   swept
 }
 
@@ -71,11 +79,36 @@ export state {
   hurt_at: u32 = 0
   idle: u32 = 1000000
   let_go_at: u32 = 0
+  beat_at: u32 = 0
+  /// How far out to the sea they have carried her.
+  carried: fixed64 = 0
 }
 
 fn enter(own: &State, phase: Phase) {
   own.phase = phase
   own.since = 0
+}
+
+// They have her. Whoever is missing in the first ranks comes running.
+fn go_dark(own: &State) {
+  own.lights = 0
+  own.carried = 0
+  own.enter(phase = .dark)
+  for i in 0..48 {
+    if own.army[i].mood != .gone and own.army[i].mood != .swept { continue }
+    own.army[i] = Soldier(at = (own.x + (fixed64(i % 12) - 5.5) * 1.9, -24 - fixed64(i / 12) * 1.6), mood = .runs)
+  }
+}
+
+/// Begins with the army of a round, and with so many lights. With none they have her at once.
+export fn dare(own: &State, _who: asker in 0..8, round: u32 in 1..=100, lights: u32 in 0..=5) -> bool {
+  for i in 0..most { own.army[i].mood = .gone }
+  own.living = 0
+  own.round = round - 1
+  own.lights = lights
+  own.enter(phase = .rest)
+  if lights == 0 { own.go_dark() }
+  return true
 }
 
 tick {
@@ -112,7 +145,6 @@ tick {
     height = height + (1.2 - height) * 0.05
     curl = clamp(curl * 0.9)
     if living == 0 and since > 50 {
-      lights = if lights == 0 then 5 else lights
       caught = 0
       // The next army comes out of the sea in ranks.
       wrap(round += 1)
@@ -128,7 +160,7 @@ tick {
       }
       living = count
     }
-    if pulls { state.enter(phase = .haul) }
+    if pulls and living > 0 { state.enter(phase = .haul) }
   } else if phase == .haul {
     pull = clamp(pull + 0.0052)
     let gone = pull * pull * (3 - 2 * pull)
@@ -137,8 +169,9 @@ tick {
     height = 1.2 + (tallest - 1.2) * gone
     curl = clamp(0.35 * gone)
     shake = max(shake, clamp(pull * pull * pull * 0.3, 0, 1))
-    if not pulls or lights == 0 {
+    if not pulls {
       if pull < 0.12 {
+        if beat_at == 0 or wrap(ticks - beat_at) > beat_for { beat_at = ticks }
         state.enter(phase = .rest)
       } else {
         held = pull
@@ -166,7 +199,7 @@ tick {
       wrap(total += caught)
       state.enter(phase = .drain)
     }
-  } else {
+  } else if phase == .drain {
     // What is left of the wall goes flat, and the sheet of foam runs back.
     let part = fixed64(min(since, drain_for)) / drain_for
     pull = clamp(pull * 0.94)
@@ -179,10 +212,26 @@ tick {
       height = 0
       state.enter(phase = .rest)
     }
+  } else {
+    pull = clamp(pull * 0.95)
+    height = height + (1.2 - height) * 0.04
+    front = front + (shore - front) * 0.04
+    flood = front
+    curl = clamp(curl * 0.95)
+    if since > gathered { carried = max(carried - 0.06, -40) }
+    if since > dark_for or (since > 200 and Gamepads.is_pressed(gamepad = pad, some = .south)) {
+      for i in 0..most { army[i].mood = .gone }
+      round = 0
+      lights = 5
+      caught = 0
+      state.enter(phase = .rest)
+    }
   }
 
   // The army.
   let is_coming = phase == .fall
+  let beats = beat_at == ticks
+  var is_out = false
   var struck: u32 = 0
   living = 0
   for i in 0..most {
@@ -210,7 +259,17 @@ tick {
       }
       runs {
         let turn = if ((one.since + i * 13) / 22) & 1 == 0 then fixed64(1) else -1
-        one.way = ((x - one.at.x) * 0.003 + turn * 0.05, 0.15)
+        // Close to her they swing in.
+        let pulled: fixed64 = if one.at.y > -18 then 0.03 else 0.003
+        one.way = (clamp((x - one.at.x) * pulled, -0.24, 0.24) + turn * 0.05, 0.15)
+      }
+      tossed {
+        one.rise -= 0.016
+        one.up = max(one.up + one.rise, 0)
+        if one.up == 0 {
+          one.mood = .runs
+          one.since = 0
+        }
       }
       swept {
         one.rise -= 0.016
@@ -225,21 +284,35 @@ tick {
       }
     }
     if phase == .hang and one.mood != .swept { one.way = (0, 0) }
+    if phase == .dark and one.mood != .swept {
+      // Twelve abreast, and the first ranks hold her up.
+      one.mood = .marches
+      one.up = 0
+      let place: fixed64x2 = (x + (fixed64(i % 12) - 5.5) * 0.95, carried + 1.5 - fixed64(i / 12) * 1.15)
+      one.way = clamp((place - one.at) * 0.07, -0.24, 0.24)
+    }
     one.at = one.at + one.way
-    if one.mood != .swept {
+    if one.mood != .swept and phase != .dark {
+      if beats and one.at.y > -13 and one.at.y < 3 and abs(one.at.x - x) < 9 {
+        one.mood = .tossed
+        one.since = 0
+        one.way = ((one.at.x - x) * 0.02 + off * 0.1, -0.3 - (13 + clamp(one.at.y, -13, 0)) * 0.012)
+        one.rise = 0.22 + off * 0.12
+      }
       if is_coming and one.at.y < front + 1.6 and abs(one.at.x - x) < wide {
         one.mood = .swept
         one.since = 0
         one.way = (off * 0.5 + clamp((one.at.x - x) * 0.012, -0.2, 0.2), pace * (0.75 + off * 0.5))
         one.rise = 0.2 + held * 0.22 + off * 0.2
         wrap(struck += 1)
-      } else if abs(one.at.x - x) < 1 and one.at.y > -1.1 and one.at.y < 1 {
+      } else if one.mood != .tossed and abs(one.at.x - x) < 1 and one.at.y > -1.1 and one.at.y < 1 {
         // It got to her, and one of her lights goes out.
         one.mood = .swept
         one.since = 0
         one.way = (off * 0.4, -0.35)
         one.rise = 0.3
         sat(lights -= 1)
+        if lights == 0 { is_out = true }
         hurt_at = ticks
         stop = 6
         shake = 1
@@ -251,6 +324,7 @@ tick {
     if one.mood != .gone { sat(living += 1) }
     army[i] = one
   }
+  if is_out { state.go_dark() }
   if struck > 0 {
     // The first of them stops the world for a moment, and so does every great crowd.
     if caught == 0 { stop = 7 } else if struck > 14 { stop = 2 }
@@ -271,6 +345,29 @@ example {
   own.round >= 1 and own.lights >= 4
 }
 
+// Whoever never lets go is carried off.
+example {
+  let own = stack(State)
+  let pad = Gamepads.Gamepad(buttons = .south)
+  var was_dark = false
+  for _ in 0..2600 {
+    tick(own = &own, pad = pad)
+    if own.phase == .dark { was_dark = true }
+  }
+  was_dark
+}
+
+// A tap throws back whoever is close, and costs no light.
+example {
+  let own = stack(State)
+  own.idle = 0
+  own.living = 1
+  own.army[0] = Soldier(at = (0, -5), mood = .runs)
+  tick(own = &own, pad = Gamepads.Gamepad(buttons = .south))
+  for _ in 0..30 { tick(own = &own, pad = Gamepads.Gamepad()) }
+  own.army[0].at.y < -10 and own.lights == 5
+}
+
 world undertow {
   rate 60
   seat gamepad
@@ -279,5 +376,6 @@ world undertow {
   Roar(game = Undertow)
   export sound = Roar.sound
   export report = Undertow.report
+  export dare = Undertow.dare
   budget { cpu 1 MiB, gpu 24 MiB }
 }
