@@ -915,6 +915,8 @@ pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
     let haze = Basin.air(s, toward)
     if way.z < far_range { c = Basin.mix((0.16, 0.08, 0.22), haze, 0.62) * (1 - 0.6 * s.night) }
     if way.z < near_range { c = Basin.mix((0.09, 0.04, 0.14), haze, 0.36) * (1 - 0.5 * s.night) }
+    // No land lies so low. Whoever sees this looks through a tear into the rock, and that is dark.
+    if way.z < -0.07 { c = Basin.seen(Basin.cast, s, 0, 0) }
     (c, 1)
   }
   draw 3
@@ -974,8 +976,9 @@ pass land: graphics(screen, depth) {
     let torn = Basin.tear((at.x, at.y) * 1.7)
     let is_lit = lit + torn * 0.25 > 0.5 and Basin.dot3(normal, s.way) > (if normal.z < 0.72 then 0.42 else 0.02)
     let is_rock = normal.z < 0.72 or at.z > 3.6
-    // Rock in front of the shepherd is torn open there.
-    if deep < v.far - 0.12 and at.z > v.spot.z - 0.5 {
+    // Rock in front of the shepherd is torn open there, and the ground never is: it only counts from a third of a length
+    // above what is under the middle of the picture.
+    if deep < v.far - 0.12 and at.z > v.spot.z - 0.2 {
       let on = Cameras.project(v, at)
       let off: float32x2 = (on.x / max(on.w, 0.01) * screen_size.x / screen_size.y, on.y / max(on.w, 0.01) - 0.2)
       if Basin.long2(off) + Basin.tear(off * 1.5) * 0.22 < 0.95 { discard }
