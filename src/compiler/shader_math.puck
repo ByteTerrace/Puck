@@ -3,9 +3,12 @@
 ///
 /// Shaders lays such a function in the place of a step, which it finds by the name: that of the step in the text of PIR
 /// and the kind that it works on, as in [mul_fixed64], and for a conversion both kinds, as in [narrow_i128_u64]. A step
-/// on a kind with a sign takes the function for the kind without one where it has none of its own. A fixed-point number
+/// whose bits are the same with a sign and without one has one function for both, as [sub_u128]. A fixed-point number
 /// comes as its bits in an `i64`, and one of 128 bits as a `u64x2`, the low word first. The least `i64` is no
 /// `fixed64`, and Shaders holds what comes back above it.
+///
+/// ShaderSteps says which steps need one, ShaderLinks puts them beside the code of a shader, and ShaderTrials holds
+/// each against its step as the shader has it.
 module ShaderMath
 
 const most: i64 = greatest(i64)
@@ -94,6 +97,68 @@ example {
   shl_u128(a, (65, 0)) == (0, 10) and shl_u128(a, (0, 0)) == a and shr_u128(a, (1, 0)) == (2 + (1 << 63), 0)
   shr_i128(neg_u128(a), (64, 0)) == neg_u128((2, 0)) and abs_i128(neg_u128(a)) == a
   lt_i128(neg_u128(a), a) and gt_u128(neg_u128(a), a)
+}
+
+export positional fn add_sat_u128(a: u64x2, b: u64x2) -> u64x2 {
+  let sum = add_u128(a, b)
+  return if lt_u128(sum, a) then (greatest(u64), greatest(u64)) else sum
+}
+
+export positional fn sub_sat_u128(a: u64x2, b: u64x2) -> u64x2 {
+  return if lt_u128(a, b) then (0, 0) else sub_u128(a, b)
+}
+
+export positional fn add_sat_i128(a: u64x2, b: u64x2) -> u64x2 {
+  let sum = add_u128(a, b)
+  return stopped_pair((a.y ^ sum.y) & (b.y ^ sum.y), a, sum)
+}
+
+export positional fn sub_sat_i128(a: u64x2, b: u64x2) -> u64x2 {
+  let left = sub_u128(a, b)
+  return stopped_pair((a.y ^ left.y) & (a.y ^ b.y), a, left)
+}
+
+// [made], or the end on the side of [a] where the highest bit of [over] is set.
+positional fn stopped_pair(over: u64, a: u64x2, made: u64x2) -> u64x2 {
+  let end: u64x2 = if is_negative(a) then (0, 1 << 63) else (greatest(u64), u64(most))
+  return if over >> 63 != 0 then end else made
+}
+
+// A quotient and what is left.
+positional struct Divided { quotient: u64x2 rest: u64x2 }
+
+// Where the divisor is one word, the high word of the quotient comes from the instruction. Else it is zero. The low one
+// comes bit by bit.
+positional fn divided_pair(a: u64x2, b: u64x2) -> Divided {
+  let is_short = b.y == 0
+  let d: u64 in 1..=greatest(u64) = max(b.x, 1)
+  let high = a.y / d
+  var rest: u64x2 = (if is_short then wrap(a.y - high * d) else a.y, 0)
+  var low = a.x
+  for _ in 0..64 {
+    rest = (wrap(rest.x << 1) | (low >> 63), wrap(rest.y << 1) | (rest.x >> 63))
+    let takes = not lt_u128(rest, b)
+    low = wrap(low << 1) | one_if(takes)
+    rest = if takes then sub_u128(rest, b) else rest
+  }
+  return ((low, if is_short then high else 0), rest)
+}
+
+export positional fn div_u128(a: u64x2, b: u64x2) -> u64x2 { return divided_pair(a, b).quotient }
+
+/// Of numbers with a sign too: a shader takes no remainder of one below zero.
+export positional fn rem_u128(a: u64x2, b: u64x2) -> u64x2 { return divided_pair(a, b).rest }
+
+export positional fn div_i128(a: u64x2, b: u64x2) -> u64x2 {
+  let quotient = div_u128(abs_i128(a), abs_i128(b))
+  return if (a.y ^ b.y) >> 63 != 0 then neg_u128(quotient) else quotient
+}
+
+example {
+  div_u128((7, 5), (2, 0)) == ((1 << 63) + 3, 2) and rem_u128((7, 5), (2, 0)) == (1, 0)
+  div_u128((0, 9), (0, 2)) == (4, 0) and rem_u128((3, 9), (0, 2)) == (3, 1)
+  div_i128(neg_u128((7, 0)), (2, 0)) == neg_u128((3, 0)) and div_i128((0, 1 << 63), (1, 0)) == (0, 1 << 63)
+  add_sat_i128((5, u64(most)), (0, 1)) == (greatest(u64), u64(most)) and sub_sat_u128((5, 0), (6, 0)) == (0, 0)
 }
 
 // ---- results that stop at the ends of 64 bits
@@ -190,18 +255,38 @@ export positional fn div_unit64(a: i64, b: i64) -> i64 { return divided(a, b, 62
 
 positional fn size(a: i64) -> u64 { return wrap(if a < 0 then wrap(0 - a) else a) }
 
+// The number with the words [low] and [high] by [d], which is more than [high], and what is left: a bit of the quotient in
+// each turn, which goes in where one of the number goes out.
+positional fn divided_word(high: u64, low: u64, d: u64) -> u64x2 {
+  var bits = low
+  var left = high
+  for _ in 0..64 {
+    let rest: u64 = wrap(left << 1) | (bits >> 63)
+    let takes = left >> 63 != 0 or rest >= d
+    bits = wrap(bits << 1) | one_if(takes)
+    left = if takes then wrap(rest - d) else rest
+  }
+  return (bits, left)
+}
+
+/// WGSL has no numbers of 64 bits, so these are for that alone.
+export positional fn div_u64(a: u64, b: u64) -> u64 { return divided_word(0, a, b).x }
+
+/// Of numbers with a sign too: a shader takes no remainder of one below zero.
+export positional fn rem_u64(a: u64, b: u64) -> u64 { return divided_word(0, a, b).y }
+
+export positional fn div_i64(a: i64, b: i64) -> i64 {
+  let quotient = div_u64(size(a), size(b))
+  return wrap(if a ^ b < 0 then wrap(0 - quotient) else quotient)
+}
+
 // The quotient with [s] more bits, to the nearest, and between two to the even one: a bit of it in each turn.
 positional fn divided(a: i64, b: i64, s: u64 in 16..=62) -> i64 {
   let d = size(b)
-  var low: u64 = wrap(size(a) << s)
-  var high = size(a) >> (64 - s)
-  let over = high >= d
-  for _ in 0..64 {
-    let rest: u64 = wrap(high << 1) | (low >> 63)
-    let takes = rest >= d
-    low = wrap(low << 1) | one_if(takes)
-    high = if takes then wrap(rest - d) else rest
-  }
+  let first = size(a) >> (64 - s)
+  let over = first >= d
+  let made = divided_word(first, wrap(size(a) << s), d)
+  let (low, high) = (made.x, made.y)
   let other: u64 = wrap(d - high)
   let more = if high == other then low & 1 else one_if(high > other)
   let is_below = a ^ b < 0
@@ -252,6 +337,7 @@ example {
   div_fixed64(-(7 << 16), 2 << 16) == -(7 << 15)
       and div_fixed64(most, 1) == most
       and div_unit64(1 << 62, 3 << 61) == 0x2AAAAAAAAAAAAAAB
+  div_i64(-7, 2) == -3 and div_i64(least, 1) == least and rem_u64(greatest(u64), 10) == 5
   round_fixed64_i64(5 << 15) == 2 and round_fixed64_i64(-(7 << 15)) == -4 and floor_fixed64_i64(-1) == -1
   convert_i64_unit64(1) == 1 << 62 and convert_i64_unit64(-2) == least and convert_i64_unit64(2) == most
 }
@@ -297,6 +383,8 @@ positional fn near_root(a: u64x2) -> i64 {
   let rest = sub_u128(a, product(root.x, root.x))
   return wrap(min(root.x + one_if(lt_u128(root, rest)), u64(most)))
 }
+
+export positional fn sqrt_u128(a: u64x2) -> i64 { return near_root(a) }
 
 export positional fn popcount_u64(a: u64) -> u64 { return popcount(low_half(a)) + popcount(high_half(a)) }
 

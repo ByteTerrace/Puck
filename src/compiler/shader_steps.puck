@@ -1,0 +1,119 @@
+/// What does each step of PIR in a shader: instructions, or a function of ShaderMath, or nothing. Shaders lays the code
+/// by it, and the checker refuses by it what no shader can run, so that both say the same.
+module ShaderSteps
+import Kinds
+import Pir
+
+/// Who does a step.
+export enum Does: u8 {
+  nothing = 0          /// Nobody: a shader that needs it is refused.
+  card = 1             /// Shaders have an instruction for it, or ShaderCode lays a few.
+  math = 2             /// A function of ShaderMath.
+}
+
+/// Who does [step] on operands of the types [a] and [b], of which the second is that of the first where there is no
+/// other, for a result of the type [to]. What is not named here is done by nobody.
+export positional fn does(step: Pir.Step, a: Pir.Type, b: Pir.Type, to: Pir.Type) -> Does {
+  let op = step.op
+  let kind = a.kind
+  let bits = 8 * kind.bytes()
+  // Whoever leaves a type open asks again once there is one.
+  if kind == .open or to.kind == .open { return .card }
+  if is_apart(op) { return .card }
+  if op.within(.shade_root, .shade_nearest) { return if kind == .float32 then .card else .nothing }
+  if op.within(.convert, .raw) { return converted(op, a, to) }
+  let is_number = kind == .float32 or ((bits == 32 or bits == 64 or bits == 128) and kind.is_integer())
+  let is_fixed = kind == .fixed64 or kind == .unit64
+  if op.within(.bits_and, .bits_xor) or op == .complement or op == .equal or op == .unequal {
+    let is_logic = op != .equal and op != .unequal
+    if kind == .bool { return .card }
+    if bits == 128 and not is_logic { return .math }
+    return if kind.is_integer() or (not is_logic and (is_number or is_fixed)) then .card else .nothing
+  }
+  if not is_number and not is_fixed { return .nothing }
+  if op == .multiply_wide { return if bits == 64 then .card else .nothing }
+  if op.has_carry() { return if bits < 128 and kind.is_integer() then .card else .nothing }
+  if op == .add or op == .subtract or op == .multiply {
+    if bits == 128 { return if step.mode == .saturate and op == .multiply then .nothing else .math }
+    let stops = step.mode == .saturate or (is_fixed and step.mode != .wrap)
+    return if stops and bits == 64 then .math else .card
+  }
+  if op == .divide { return if is_fixed or bits == 128 then .math else .card }
+  if op == .remainder { return if is_fixed or kind.is_float() then .nothing else if bits == 128 then .math else .card }
+  if op == .negate or op == .absolute { return if kind == .unit64 or bits == 128 then .math else .card }
+  if op.is_comparison() or op == .least or op == .greatest or op == .clamp {
+    return if bits == 128 then .math else .card
+  }
+  if op == .root { return if kind.is_float() then .card else if is_fixed or kind == .u128 then .math else .nothing }
+  if not kind.is_integer() { return .nothing }
+  if op == .shift_left or op == .shift_right { return if bits == 128 then .math else .card }
+  let is_bare = kind == .u32 or kind == .u64
+  if op == .rotate_left or op == .rotate_right or op == .swap_bytes { return if is_bare then .math else .nothing }
+  if op == .whole_root { return if kind == .u64 then .math else .nothing }
+  if op.within(.count_ones, .trailing_zeros) {
+    return if not is_bare then .nothing else if bits == 64 then .math else .card
+  }
+  return .nothing
+}
+
+// Whether [op] is of the way that the code goes, or takes values as they are.
+positional fn is_apart(op: Pir.Op) -> bool {
+  return op == .constant
+      or op == .prove
+      or op == .select
+      or op.within(.vector, .insert)
+      or op.within(.push, .computed)
+      or op == .call
+      or op == .branch
+      or op == .loop
+      or op.within(.yield, .leave)
+}
+
+// The same as [does] for a conversion.
+positional fn converted(op: Pir.Op, a: Pir.Type, to: Pir.Type) -> Does {
+  let from = a.kind
+  let kind = to.kind
+  let bits = max(from.bytes(), kind.bytes()) * 8
+  let is_known = is_shaded(from) and is_shaded(kind)
+  if not is_known { return .nothing }
+  if op == .wrap or op == .raw { return .card }
+  if from.is_float() { return .nothing }
+  if kind.is_float() { return if from.bytes() == 16 then .math else .card }
+  if from.is_fixed() or kind.is_fixed() { return .math }
+  // What gets more bits is there, and what does not fit is held by its ends where the words of the card do.
+  return if op == .narrow and from.bytes() == 16 then .math else if bits <= 128 then .card else .nothing
+}
+
+positional fn is_shaded(kind: Kinds.Kind) -> bool {
+  let bytes = kind.bytes()
+  return kind == .float32
+      or kind == .fixed64
+      or kind == .unit64
+      or (kind.is_integer() and (bytes == 4 or bytes == 8 or bytes == 16))
+}
+
+/// Says in the words of a message what no shader has: [step] on numbers of [kind].
+export positional fn why(step: Pir.Step, kind: Kinds.Kind) -> [u8] {
+  let op = step.op
+  return if op == .hash_values then "`hash`"
+      else if op == .rank then "`rank`"
+      else if op == .lookup then "a table"
+      else if op == .reveal then "`reveal`"
+      else if op == .deposit or op == .gather then "`deposit` and `extract` in the function body"
+      else if op.within(.convert, .raw) then "a conversion between numbers of its types in the function body"
+      else if kind.is_fixed() then "this operation on fixed-point numbers in the function body"
+      else "this operation on integers in the function body"
+}
+
+example {
+  let long = Pir.single(kind = .i64)
+  let wide = Pir.single(kind = .i128)
+  let fixed = Pir.single(kind = .fixed64)
+  does(Pir.Step(op = .add), long, long, long) == .card
+  does(Pir.Step(op = .add, mode = .saturate), long, long, long) == .math
+  does(Pir.Step(op = .add), fixed, fixed, fixed) == .math and does(Pir.Step(op = .add), wide, wide, wide) == .math
+  does(Pir.Step(op = .multiply, mode = .saturate), wide, wide, wide) == .nothing
+  does(Pir.Step(op = .wrap), wide, wide, long) == .card and does(Pir.Step(op = .narrow), wide, wide, long) == .math
+  does(Pir.Step(op = .floor), fixed, fixed, long) == .math
+      and does(Pir.Step(op = .hash_values), long, long, long) == .nothing
+}

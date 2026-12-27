@@ -18,6 +18,9 @@ import Supplies
 
 const nowhere: u32 = ShaderCode.nowhere
 
+// What is said of a way to a block that there is not.
+const astray: [u8] = "goes on where there is no code. That is a fault of puckc."
+
 // The functions on 64 bits, and those that they call.
 const longs: [u8] = """
 fn add64(a: vec2u, b: vec2u) -> vec2u { let x = a.x + b.x; return vec2u(x, a.y + b.y + select(0u, 1u, x < a.x)); }
@@ -55,6 +58,7 @@ fn less64(a: vec2u, b: vec2u) -> bool { return a.y < b.y || (a.y == b.y && a.x <
 fn less64s(a: vec2u, b: vec2u) -> bool {
   return less64(vec2u(a.x, a.y ^ 0x80000000u), vec2u(b.x, b.y ^ 0x80000000u));
 }
+fn abs64(a: vec2u) -> vec2u { return select(a, sub64(vec2u(), a), a.y >= 0x80000000u); }
 fn real64(a: vec2u) -> f32 { return f32(a.y) * 4294967296.0 + f32(a.x); }
 fn real64s(a: vec2u) -> f32 { if a.y >= 0x80000000u { return -real64(sub64(vec2u(), a)); } return real64(a); }
 """
@@ -83,7 +87,7 @@ positional fn say(w: &Writer, text: [u8]) { w.supply.push_all(&w.out, text) }
 positional fn say_number(w: &Writer, n: u64) { w.supply.push_number(&w.out, n) }
 
 positional fn sort_of(type: Pir.Type) -> Sort {
-  let below = ShaderCode.signed(type) or ShaderCode.fixed(type)
+  let below = ShaderCode.signed(type)
   if type.kind == .bool { return .truth }
   if ShaderCode.floating(type) { return .real }
   if ShaderCode.width(type) >= 64 { return if below then .long_signed else .long }
@@ -177,13 +181,26 @@ const functions: [Function] = [
   (.find_i_lsb, "firstTrailingBit"), (.find_u_msb, "firstLeadingBit"), (.n_clamp, "clamp")
 ]
 
+// Says that WGSL cannot do [n] on numbers of [sort].
+positional fn lacks(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, sort: Sort) {
+  let number = w.supply.decimal(u16(n.math))
+  let name = if n.what == .math then w.supply.joined(["function ", number, " of GLSL.std.450"])
+      else Spirv.name(number = u16(n.code))
+  let bits: [u8] = if is_long(sort) then "` on 64 bits, which WGSL does not have." else "`, which WGSL does not have."
+  g.refuse(w.supply.joined(["takes the step `", name, bits]))
+}
+
 positional fn math(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u32) {
   let sort = sort_of(g.type_of(n.arguments.x))
   let a = n.arguments
   if is_long(sort) {
+    if n.math == .s_abs {
+      around(&w, &g, n, k, "abs64")
+      return
+    }
     let is_least = n.math == .u_min or n.math == .s_min
     if not is_least and n.math != .u_max and n.math != .s_max {
-      g.refuse("takes a function of 64 bits that WGSL does not have.")
+      lacks(&w, &g, n, sort)
       return
     }
     // select(b, a, a < b), and turned for the greater one.
@@ -209,7 +226,7 @@ positional fn math(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u32)
     say(&w, ")")
     return
   }
-  g.refuse("takes a function that WGSL does not have.")
+  lacks(&w, &g, n, sort)
 }
 
 // Writes [text] around lane [k] of the first argument.
@@ -337,7 +354,7 @@ positional fn between(w: &Writer, g: &ShaderCode.Graph, n: ShaderCode.Node, k: u
     say(&w, ")")
     return
   }
-  g.refuse("takes a step that WGSL does not have.")
+  lacks(&w, &g, n, from)
 }
 
 // ---- What a stage takes and gives
@@ -403,8 +420,8 @@ positional fn input(w: &Writer, p: ShaderWords.Port, nth: u32, k: u32) {
 }
 
 // Reads lane [k] of a member of the push block, by its word.
-positional fn pushed(w: &Writer, o: &ShaderWords.Outside, nth: u32, k: u32) {
-  let member = o.members.get(nth) else { return }
+positional fn pushed(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, nth: u32, k: u32) {
+  let member = o.members.get(nth) else { g.refuse("reads a member that its push block does not have.") return }
   let sort = sort_of(member.type)
   say(&w, "bitcast<")
   say(&w, name_of(sort))
@@ -427,6 +444,7 @@ positional fn give(w: &Writer, g: &ShaderCode.Graph, v: u32, k: u32) {
 
 positional fn node(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, n: ShaderCode.Node) {
   if n.what == .nothing { return }
+  g.mark = n.mark
   let own = n.literal else 0
   if n.what == .store_word {
     say(&w, "computed[")
@@ -437,7 +455,7 @@ positional fn node(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, n:
     return
   }
   if n.what == .store_output {
-    let p = o.outputs.get(own) else { return }
+    let p = o.outputs.get(own) else { g.refuse("gives a result that its stage does not have.") return }
     let is_position = is_built_in(p, .position)
     say(&w, "out.o")
     say_number(&w, own)
@@ -460,14 +478,17 @@ positional fn node(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, n:
     match n.what {
       compute { compute(&w, &g, n, k) }
       math { math(&w, &g, n, k) }
-      load_input { input(&w, o.inputs.get(own) else ShaderWords.Port(Pir.Type(), nowhere), own, k) }
-      load_push { pushed(&w, &o, own, k) }
+      load_input {
+        let p = o.inputs.get(own) else { g.refuse("takes an input that its stage does not have.") return }
+        input(&w, p, own, k)
+      }
+      load_push { pushed(&w, &g, &o, own, k) }
       load_shown, load_computed {
         say(&w, if n.what == .load_shown then "shown[" else "computed[")
         lane(&w, &g, n.arguments.x, 0)
         say(&w, "]")
       }
-      else { }
+      else { lacks(&w, &g, n, .unsigned) }
     }
     say(&w, ";\n")
   }
@@ -475,7 +496,7 @@ positional fn node(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, n:
 
 // Gives the phis of the block [to] what they have when it is reached from [from]. All is read before any is written.
 positional fn arrive(w: &Writer, g: &ShaderCode.Graph, from: u32, to: u32) {
-  let block = g.blocks.get(to) else { return }
+  let block = g.blocks.get(to) else { g.refuse(astray) return }
   if block.phis.count == 0 { return }
   let first = w.names
   for is_second in stack([false, true]) {
@@ -516,7 +537,7 @@ positional fn go_on(w: &Writer, g: &ShaderCode.Graph, from: u32, to: u32) {
 }
 
 positional fn block(w: &Writer, g: &ShaderCode.Graph, o: &ShaderWords.Outside, number: u32) {
-  let b = g.blocks.get(number) else { return }
+  let b = g.blocks.get(number) else { g.refuse(astray) return }
   for n in b.nodes.each(g.nodes.used()) { node(&w, &g, &o, n) }
   if b.exit == .leave {
     say(&w, if o.stage == .compute then "return;\n" else "return out;\n")

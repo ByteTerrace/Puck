@@ -432,7 +432,7 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "puckc states [--keep|--one]               Play every world of the checkout for ten minutes of its time, as fast as it computes,"
+    "puckc states [<world>...] [--keep] | --one Play every world of the checkout for ten minutes of its time, as fast as it computes,"
   ),
   (
     "states",
@@ -449,6 +449,12 @@ const lines: [Line] = [
     true,
     "                                          Each *.replay beside a world plays too, and has to come to the states that it says."
   ),
+  (
+    "states",
+    true,
+    "                                          With names, as in `puckc states pinball`, only those play, with their replays."
+  ),
+  ("states", true, "                                          What was wrong stands once more at the end."),
   (
     "states",
     true,

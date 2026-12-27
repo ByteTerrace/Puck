@@ -65,6 +65,7 @@ fn command(start: ptr) -> u32 {
   if is_wanted(all, "loss") { try_loss(&m, &b) }
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
+    try_early_picture(&m, &b)
     try_results(&m, &b)
     try_shader(&m, &b, "short", "ShortSteps", 36)
     try_shader(&m, &b, "long", "LongSteps", 33)
@@ -764,6 +765,38 @@ positional fn try_pictures(m: &Shell.Shell, b: &Bench) {
     let _ = close(&t)
   }
   expect(&m, &b, "a picture: the same tick shows the same", names[0] != "" and names[0] == names[1], names[1])
+}
+
+// A world that tests depth and shows the same in each tick.
+const steady: [u8] = """
+module Steady
+state { red: u32 = 1 }
+pass draw: graphics(screen, depth, clear = (1, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
+  fragment -> color0 { (float32(shown(red)), 0, 0, 1) }
+  draw 3
+}
+world steady { rate 60 Steady() budget { cpu 64 KiB, gpu 1 MiB } }
+"""
+
+// A picture that is asked for before the first frame is the same as a later one. Nobody knows yet then whether the world
+// needs a depth image, and a picture without one was black.
+positional fn try_early_picture(m: &Shell.Shell, b: &Bench) {
+  let path = m.room.joined([b.folder, "/steady.puck"])
+  let is_written = m.write(path, steady, false)
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let run = call(&m, &t, "start", m.room.joined(["\"path\":\"", path, "\",\"window\":true"]))
+  let names = stack([[u8]; 2])
+  for k in 0..2 {
+    if k == 1 { let _ = lines(&m, &t, "wait 60") }
+    let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{}}")
+    let file = member(all, "/result/structuredContent/lines/0/value/file")
+    names[k] = file[sat(length(file) - 14)..]
+  }
+  let said = m.room.joined([run, names[0], " ", names[1]])
+  expect(&m, &b, "a picture before the first frame", is_written and names[0] != "" and names[0] == names[1], said)
+  let _ = close(&t)
 }
 
 // A world of three compute passes, one of them too large to be told, with a graphics pass between them. Its tick counts
