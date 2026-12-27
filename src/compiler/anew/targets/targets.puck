@@ -121,7 +121,8 @@ export positional fn compile(
   let lives = stack(LiveRanges.Lives)
   LiveRanges.find(&s.code, s.chip, &s.room, &lives)
   let homes = stack(Allot.Homes)
-  if not s.room.short { Allot.choose(&s.code, &lives, s.chip, &s.room, Allot.Pieces(under = [], framed = [], stores = []), &homes) }
+  let whole = Allot.Pieces(under = [], framed = [], stores = [])
+  if not s.room.short { Allot.choose(&s.code, &lives, s.chip, &s.room, whole, &homes) }
   if s.room.short {
     s.refuse(.room)
     return
