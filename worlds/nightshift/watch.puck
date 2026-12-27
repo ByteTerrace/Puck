@@ -1,7 +1,7 @@
 /// Checks the shift after the last transfer. Readers can still see the first failure after a new shift.
 ///
 /// Watch keeps what it judges by. It works out the sockets, the light, the keeper's warmth and where each moth has to
-/// be from its own copy of the tick before, and takes nobody's word for what they did.
+/// be from its own copy of the tick before. Steering takes the neighbours' contribution from Moths.
 module Watch
 import Flocks
 import Histories
@@ -161,25 +161,46 @@ example {
   warmed(heat = 800, burned = true, bitten = false, glow = 0, guards = false) == 899
 }
 
-// Whether [to] is where a moth at [from] comes with [velocity]: along both axes, or along one of them not at all where a
-// wall is in the way.
-fn follows(walls: [[bool; w]; h], from: fixed64x2, to: fixed64x2, velocity: fixed64x2) -> bool {
+// The hatch is itself a steering tick. Give it a starting point just as for any other flight.
+fn nursery(own: &State, scene: Shift.Scene, seed: u32, active: u32 in 1..=Moths.count) {
+  own.turns = 0
+  for k in 0..Moths.ears { own.headings[k] = (0, 0, 0) }
+  for i in 0..active {
+    let draw = Lattices.hash2(seed = seed, x = i, y = 79)
+    let x: fixed64 = 1.5 + (i % 3) * 12 + Random.below(draw = draw, n = 11)
+    let y: fixed64 = (if i % 6 < 3 then 3.5 else 13.5) + (if draw % 2 == 0 then 0 else 4)
+    own.was_places[i] = pack(p = if scene == .knot then (6.5, 5.5) else (x, y))
+  }
+}
+
+example {
+  let own = stack(State)
+  own.nursery(scene = .knot, seed = 7, active = 6)
+  unpack(p = own.was_places[5]) == (6.5, 5.5)
+  own.nursery(scene = .rounds, seed = 7, active = 6)
+  let p = unpack(p = own.was_places[5])
+  p.x >= 25.5 and p.x <= 35.5 and (p.y == 13.5 or p.y == 17.5)
+}
+
+// Slide along the unblocked axes in walking order.
+fn landing(walls: [[bool; w]; h], from: fixed64x2, velocity: fixed64x2) -> fixed64x2 {
   let goal = from + velocity / 30
   let across = Greenhouse.tile(at = (goal.x, from.y))
   let x = if walls[across.y][across.x] then from.x else goal.x
   let along = Greenhouse.tile(at = (x, goal.y))
   let y = if walls[along.y][along.x] then from.y else goal.y
-  return to.x == x and to.y == y
+  return (x, y)
 }
 
 example {
   let walls = stack([[bool; w]; h])
   let from: fixed64x2 = (4.5, 4.99)
-  follows(walls = walls, from = from, to = from + (0.05, 0.05), velocity = (1.5, 1.5))
-  not follows(walls = walls, from = from, to = from, velocity = (1.5, 1.5))
-  not follows(walls = walls, from = from, to = from + (1, 0), velocity = (0, 0))
+  let p = landing(walls = walls, from = from, velocity = (1.5, 1.5))
+  let step: fixed64 = 0.05
+  p == from + (step, step) and p != from
+  landing(walls = walls, from = from, velocity = (0, 0)) == from
   walls[5][4] = true
-  follows(walls = walls, from = from, to = from + (0.05, 0), velocity = (1.5, 1.5))
+  landing(walls = walls, from = from, velocity = (1.5, 1.5)) == from + (step, 0)
 }
 
 // How a tick that was played has to leave the shift.
@@ -369,7 +390,10 @@ fn patrol(own: &State, bugs: [Beetle.Patrol; 6], seed: u32, age: u32, from: fixe
     own.track[i] = end
     if end == low or end == low + 8 { own.down[i] = end == low }
     let b = bugs[i]
-    if b.was != (x, y) or b.pos != (x, end) or b.south != own.down[i] {
+    if b.south != own.down[i] {
+      own.report(kind = .patrol, a = i, b = age, got = if b.south then 1 else 0, need = if own.down[i] then 1 else 0)
+    }
+    if b.was != (x, y) or b.pos != (x, end) {
       let wrong = if b.was != (x, y) then b.was else b.pos
       own.report(
         kind = .patrol,
@@ -576,7 +600,14 @@ tick {
     let hit = state.patrol(bugs = beetles.bugs[..], seed = shift.seed, age = shift.age, from = from, to = keeper.pos)
     if not begins {
       if keeper.from_pos != from or (stunned > 0 and keeper.pos != from) {
-        state.report(kind = .bite, a = shift.age, b = stunned, got = raw(keeper.pos.x), need = raw(from.x))
+        let wrong = if keeper.from_pos != from then keeper.from_pos else keeper.pos
+        state.report(
+          kind = .bite,
+          a = shift.age,
+          b = stunned,
+          got = raw(if wrong.x != from.x then wrong.x else wrong.y),
+          need = raw(if wrong.x != from.x then from.x else from.y),
+        )
       }
       is_bitten = state.bitten(hit = hit, shield = keeper.shield)
       let breaks = is_bitten and bag > 0
@@ -682,40 +713,34 @@ tick {
     if shift.phase != result {
       state.report(kind = .ending, a = shift.age, b = safe, got = u32(shift.phase), need = u32(result))
     }
-    // The moths of the first tick hatched in it, wherever they are.
-    for i in 0..(if ticks == 0 then 0 else moths.active) {
+  } else if runs_out {
+    if shift.phase != .lost {
+      state.report(kind = .ending, a = shift.age, b = safe, got = u32(shift.phase), need = u32(Shift.Phase.lost))
+    }
+  }
+  if begins or ticks == 0 { state.nursery(scene = shift.scene, seed = shift.seed, active = moths.active) }
+  if is_played {
+    for i in 0..moths.active {
       let v: fixed64x2 = (moths.velocity[i].x, moths.velocity[i].y)
       let p: fixed64x2 = (moths.swarm[i].position.x, moths.swarm[i].position.y)
       if any(abs(v) > fastest) {
         state.report(kind = .motion, a = i, b = 0, got = raw(max(abs(v.x), abs(v.y))), need = raw(fastest))
       }
       let start = unpack(p = was_places[i])
-      if not follows(walls = house.walls[..], from = start, to = p, velocity = v) {
-        let across = Greenhouse.tile(at = (start.x + v.x / 30, start.y))
-        let x = if house.walls[across.y][across.x] then start.x else start.x + v.x / 30
-        let along = Greenhouse.tile(at = (x, start.y + v.y / 30))
-        let y = if house.walls[along.y][along.x] then start.y else start.y + v.y / 30
-        if p.x != x {
-          state.report(kind = .motion, a = i, b = 1, got = raw(p.x), need = raw(x))
-        } else {
-          state.report(kind = .motion, a = i, b = 2, got = raw(p.y), need = raw(y))
-        }
+      let want = landing(walls = house.walls[..], from = start, velocity = v)
+      if p.x != want.x {
+        state.report(kind = .motion, a = i, b = 1, got = raw(p.x), need = raw(want.x))
+      } else if p.y != want.y {
+        state.report(kind = .motion, a = i, b = 2, got = raw(p.y), need = raw(want.y))
       }
     }
-  } else if runs_out {
-    if shift.phase != .lost {
-      state.report(kind = .ending, a = shift.age, b = safe, got = u32(shift.phase), need = u32(Shift.Phase.lost))
-    }
-  }
-  if begins { turns = 0 }
-  if is_played {
     let blocks = (moths.active + Moths.ears - 1) / Moths.ears
     if turns == 0 or shift.age % shift.interval_ticks == 0 {
       let first = turns % blocks * Moths.ears
       let seed = Lattices.hash2(seed = shift.seed, x = shift.age, y = 87)
       for k in 0..Moths.ears {
         let i = first + k
-        if i >= moths.active or turns == 0 { break }
+        if i >= moths.active { break }
         let goal = aim(
           p = unpack(p = was_places[i]),
           glow = light.glow[..],
