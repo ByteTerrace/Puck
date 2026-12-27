@@ -1,7 +1,7 @@
 /// A sheet of glass, up to four players, and all their fingers: draw a line and let go, and the glass parts along it.
 /// Cut it into as many equal shares as there are lights at the top. Shares that are nearly fair turn gold. Whoever has
 /// no touchscreen moves the orange cursor with a stick or the arrows, and holds the lowest button or the space bar for
-/// a line. If nobody plays, the world cuts by itself.
+/// a line. E, the top button or a right click deals another sheet. Until somebody plays, the world cuts by itself.
 ///
 /// What it stresses: many touches at once and strokes that begin and end within one tick, exact geometry, and a number
 /// of panes that grows until a tick or a frame is too long. What always has to hold, or [State.fault] says what broke
@@ -103,6 +103,9 @@ export state {
   lost: u32 = 0                                    /// How many lines ended because their touch was gone.
   spread: fixed64 in 0..=1 = 0                     /// How far the panes lie apart.
   settles: u32 in 0..=120 = 0                      /// For how many ticks the panes still move.
+  manual: bool = false                             /// Somebody has taken over from the demonstration.
+  demo: bool = false                               /// The sheet belongs to the demonstration.
+  tracking: bool = false                           /// There may be unfinished strokes from the last tick.
   quiet: u32 = 0                                   /// For how many ticks nobody has played.
   storm_panes: u32 in 0..=panes_most = 0
   rays: u32 in 0..=2048 = 0                        /// Refracted bands drawn over the sheet.
@@ -126,7 +129,9 @@ tick {
   var is_down = false
   var cursor_here = false
   var is_played = false
-  for t in 0..tracks_most { tracks[t].is_seen = false }
+  if tracking {
+    for t in 0..tracks_most { tracks[t].is_seen = false }
+  }
   for k in 0..4 {
     let devices = players[k] else { continue }
     push = clamp(push + pushed(devices = devices), -1, 1)
@@ -137,6 +142,18 @@ tick {
       is_down = space or (holds_line(devices = devices) and (track.is_on or devices.gamepad.pressed & .south != .none))
       if is_down { track.id = u8(k) }
     }
+    let again = devices.gamepad.pressed & .north != .none or devices.clicked & 2 != 0
+    if storm_strokes == 0 and (again or (not manual and (push != 0 or is_down or devices.touches.x != 0))) {
+      if demo { shares = 2 }
+      if again or demo {
+        if not demo and phase != .cutting and fair >= 80 { shares = if shares >= 24 then 2 else shares + 1 }
+        state.renew()
+        state.turn_to(.cutting)
+      }
+      manual = true
+      demo = false
+      is_played = true
+    }
     let touches = state.follow(player = k, devices = devices)
     is_played = is_played or touches
   }
@@ -145,9 +162,9 @@ tick {
   vel = vel * drag + push * accel - clamp(vel, (-unit, -unit), (unit, unit))
   pos = clamp(pos + vel, (-1, -1), (1, 1))
   if is_down or cursor_here { state.steer(is_down) }
-  is_played = is_played or is_down or push != 0
-  quiet = if is_played then 0 else sat(quiet + 1)
-  state.let_go()
+  if tracking { state.let_go() }
+  tracking = is_played or is_down
+  quiet = if tracking or push != 0 then 0 else sat(quiet + 1)
 
   if storm_strokes != 0 {
     for s in 0..storm_strokes {
@@ -158,9 +175,14 @@ tick {
       let line = across(one = random_at(sea, 2 * s), two = random_at(sea, 2 * s + 1))
       state.cut_all(from = line.from, to = line.to)
     }
-  } else if quiet > 300 and phase == .cutting and ticks % 45 == 0 {
+  } else if not manual and quiet > 300 and phase == .cutting and ticks % 45 == 0 {
+    demo = true
     let line = across(one = random_at(sea, 2 * strokes_most), two = random_at(sea, 2 * strokes_most + 1))
-    state.cut_all(from = line.from, to = line.to)
+    if shares == 2 and count == 1 {
+      state.cut_all(from = (0, -units), to = (0, units))
+    } else {
+      state.cut_all(from = line.from, to = line.to)
+    }
   }
   if storm_strokes == 0 { state.go_on() }
   if not is_held { state.settle() }
@@ -372,7 +394,7 @@ fn go_on(own: &State) {
       own.fair = if own.count == own.shares
           then u32(clamp(clamp(smallest, 0, Glass.sheet) * 100 / max(largest, 1), 0, 100))
           else 0
-      if own.fair >= 80 { wrap(own.won += 1) }
+      if own.fair >= 80 and not own.demo { wrap(own.won += 1) }
       own.turn_to(.judged)
       own.spread = 0.3
     }
@@ -385,7 +407,7 @@ fn go_on(own: &State) {
       if for_ticks < 60 { return }
       let is_fair = own.fair >= 80
       own.renew()
-      own.shares = if not is_fair and own.quiet < 300 then own.shares
+      own.shares = if not is_fair and not own.demo then own.shares
           else if own.shares >= 24 then 2
           else own.shares + 1
       own.turn_to(.cutting)
@@ -575,6 +597,39 @@ example {
   }
 }
 
+// Thinking for five seconds between cuts must not give the next stroke to the demonstration.
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  seats[0] = PlayerDevices.State(touches = (finger(0, false, true, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.ticks = 314
+  own.quiet = 312
+  seats[0] = none
+  tick(own = &own, players = seats)
+  own.lines_drawn == 0
+}
+
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  own.ticks = 314
+  own.quiet = 314
+  tick(own = &own, players = seats)
+  own.demo and own.fair == 100 and own.won == 0
+  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.manual and not own.demo and own.count == 1 and own.tracks[0].armed
+  seats[0] = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.won == 1 and own.phase == .judged
+  seats[0] = PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .north))
+  tick(own = &own, players = seats)
+  own.shares == 3 and own.phase == .cutting and own.count == 1
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
@@ -593,6 +648,7 @@ export fn storm(
 }
 
 fn drive(own: &State, panes: u32 in 0..=panes_most, strokes: u32 in 0..=strokes_most) {
+  own.demo = false
   own.storm_panes = panes
   own.storm_strokes = strokes
   own.rays = (strokes + 1) / 2
@@ -633,12 +689,16 @@ export fn stroke(
   from: i32x2 in -units..=units,
   to: i32x2 in -units..=units,
 ) -> u32 {
+  own.manual = true
+  own.demo = false
   own.cut_all(from = from, to = to)
   return own.count
 }
 
 /// Begins with a new sheet in the situation [scene]. Returns how many panes it has.
 export fn arrange(own: &State, who: asker in 0..askers, scene: Scene) -> u32 {
+  own.manual = true
+  own.demo = false
   own.storm_strokes = 0
   own.rays = 0
   own.renew()
