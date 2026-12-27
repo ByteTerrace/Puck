@@ -761,6 +761,8 @@ world court {
   Court(player = gamepad)
   Window(court = Court)
   Lens(court = Court, player = gamepad)
+  Glass(court = Court)
+  export sound = Glass.sound
   export serve = Court.serve
   export turn = Court.turn
   export stage = Court.stage
