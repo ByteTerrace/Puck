@@ -117,7 +117,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let system = Systems.named(platform) else { return refuse_words() }
   if paths.count == 0 { return refuse_words() }
   if not is_named(&who) {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "what `link` says of a program needs its name too: `--product <name>`",
       second = "",
       third = "",
