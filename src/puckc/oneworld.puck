@@ -41,11 +41,16 @@ const source = "/stroll.puck"
 const was = "frequency_hz = 0.8"
 const now = "frequency_hz = 0.9"
 
-/// Tries it with the worlds of the checkout at [home]. Says what is not one, and returns whether all is.
+/// Composes the worlds of the checkout at [home] together for each system. Says what is wrong with that or differs, and
+/// returns whether nothing is. [holds] needs what this makes.
+export positional fn has_plans(m: &Shell.Shell, home: [u8]) -> bool {
+  return same_plans(&m, home, m.room.joined([home, "/out/one"]))
+}
+
+/// Tries the rest with the worlds of the checkout at [home]. Says what is not one, and returns whether all is.
 export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
   let out = m.room.joined([home, "/out/one"])
-  var is_good = same_plans(&m, home, out)
-  is_good = same_refusals(&m, home, out) and is_good
+  var is_good = same_refusals(&m, home, out)
   is_good = same_by_seed(&m, home, out) and is_good
   is_good = are_told_apart(&m, home, m.room.joined([out, "/edits"])) and is_good
   for name in played {
