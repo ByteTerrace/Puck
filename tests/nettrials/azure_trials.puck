@@ -8,6 +8,8 @@ import Admissions
 import BlobStand
 import Credentials
 import Entra
+import EntraApps
+import EntraDevice
 import EntraStand
 import Http
 import HttpRequests
@@ -68,43 +70,60 @@ positional fn gets_in(r: &TrialRuns.Run, j: &Jobs.Job, who: &Credentials.Credent
   return Storage.get(&j, &box, "hello", 0, &to, &how, &thing) == 5
 }
 
-// ---- What an application proves itself with
+// ---- Who stands for an application
 
 positional fn applications(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "applications")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let options = stack(Entra.Options)
-  make_app(&r, &j, &app)
-  let is_app = Entra.client_credentials(&j, &who, &app, &options) and gets_in(&r, &j, &who)
-  TrialRuns.works(&r, &j, "an application whose proof is the identity of the machine", is_app)
-  let empty = stack(Entra.App)
-  Entra.public_app(&empty, EntraStand.tenant, EntraStand.public_client)
   TrialRuns.fails(
     &r,
     &j,
-    "client credentials require a proof",
-    Entra.client_credentials(&j, &stack(Credentials.Credential), &empty, &options),
+    "an application that nobody made",
+    Entra.client_credentials(&j, &who, &app, &options),
     .wrong,
-    "public client",
+    "empty",
   )
+  make_app(&r, &j, &app)
+  let is_app = Entra.client_credentials(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  TrialRuns.works(&r, &j, "one that trusts the identity of the machine", is_app)
   let tokens = TrialRuns.count(&r, "tokens")
-  let _ = gets_in(&r, &j, &who)
-  TrialRuns.hold(&r, "its token is kept", TrialRuns.count(&r, "tokens") == tokens, "")
+  let again = stack(Credentials.Credential)
+  let is_kept = Entra.client_credentials(&j, &again, &app, &options) and gets_in(&r, &j, &again)
+  TrialRuns.works(
+    &r,
+    &j,
+    "its token is kept, for another credential too",
+    is_kept and TrialRuns.count(&r, "tokens") == tokens,
+  )
+  let _ = TrialRuns.tell(&r, .entra, "fail?status=503&times=2")
+  Credentials.forget_all(&j)
+  TrialRuns.works(&r, &j, "the authority is asked again while it is busy", gets_in(&r, &j, &who))
 
   // The machine has this identity, and the application trusts another one.
   let stranger = stack(Credentials.Credential)
-  let _ = ManagedIdentities.system_assigned(&j, &stranger)
-  Entra.app_with_federated_credential(
-    &app,
-    EntraStand.tenant,
-    EntraStand.app,
-    &stranger,
-    AzureChains.token_exchange_scope(""),
+  let is_in = ManagedIdentities.system_assigned(&j, &stranger)
+      and EntraApps.with_federated_credential(
+        &j,
+        &app,
+        EntraStand.tenant,
+        EntraStand.app,
+        &stranger,
+        EntraApps.exchange_scope(""),
+      )
+      and Entra.client_credentials(&j, &who, &app, &options)
+      and gets_in(&r, &j, &who)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "one that does not trust it, in the words of the authority",
+    is_in,
+    .refused,
+    "AADSTS70021: No matching federated identity record found",
   )
-  let is_in = Entra.client_credentials(&j, &who, &app, &options) and gets_in(&r, &j, &who)
-  TrialRuns.fails(&r, &j, "an identity that has no federation", is_in, .refused, "AADSTS70021")
+  authorities(&r, &j)
 
   if r.folder != "" {
     // The token of a pod, which its host writes to a file.
@@ -112,34 +131,60 @@ positional fn applications(r: &TrialRuns.Run) {
     TrialRuns.set(&j, "AZURE_TENANT_ID", EntraStand.tenant)
     TrialRuns.set(&j, "AZURE_CLIENT_ID", EntraStand.app)
     TrialRuns.set(&j, "AZURE_FEDERATED_TOKEN_FILE", path)
-    let is_pod = AzureChains.workload(&j, &who, "", "", &options) and gets_in(&r, &j, &who)
+    let is_pod = EntraApps.of_workload(&j, &app)
+        and Entra.client_credentials(&j, &who, &app, &options)
+        and gets_in(&r, &j, &who)
     TrialRuns.works(&r, &j, "workload identity: the token in a file", is_pod)
     let _ = TrialRuns.write(&r, "pod.token", pod_token(&r, "a stranger"))
     Credentials.forget_all(&j)
     TrialRuns.fails(
       &r,
       &j,
-      "the file is read anew, and this token is that of somebody without a federation",
+      "the file is read anew, and has the token of somebody else now",
       gets_in(&r, &j, &who),
       .refused,
       "AADSTS70021",
     )
+    let _ = TrialRuns.write(&r, "pod.token", " \n")
+    TrialRuns.fails(&r, &j, "or none", gets_in(&r, &j, &who), .wrong, "there is no token in")
     let _ = TrialRuns.write(&r, "pod.token", pod_token(&r, "pod"))
   }
   TrialRuns.end_job(&j)
 }
 
-// Makes [app] the application of the stand-in, proved by the identity of the machine of [j].
-positional fn make_app(r: &TrialRuns.Run, j: &Jobs.Job, app: &Entra.App) {
+// The authority is the word of the program.
+positional fn authorities(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let app = stack(EntraApps.App)
+  let who = stack(Credentials.Credential)
+  make_app(&r, &j, &app)
+  for host in stack([
+    "https://login.partner.microsoftonline.cn/",
+    "https://example.ciamlogin.com",
+    "https://signin.example.com:8443",
+    "signin.example.com",
+    "http://localhost:81",
+  ]) {
+    let options = stack(Entra.Options(authority = host))
+    TrialRuns.works(&r, &j, host, Entra.client_credentials(&j, &who, &app, &options))
+  }
+  for host in stack([
+    "https://example.org/a-path?secret=short",
+    "http://signin.example.com",
+    "http://169.254.169.254",
+    "https://a@b.example",
+    "https://b.example#short",
+  ]) {
+    let options = stack(Entra.Options(authority = host))
+    let is_made = Entra.client_credentials(&j, &who, &app, &options)
+    TrialRuns.fails(&r, &j, host, is_made, .wrong, "has to be `https://<host>`")
+    TrialRuns.hold(&r, "is not repeated", Texts.find(text = j.reason(), part = "short") == none, "")
+  }
+}
+
+// Makes [app] the application of the stand-in, for which the identity of the machine of [j] stands.
+positional fn make_app(r: &TrialRuns.Run, j: &Jobs.Job, app: &EntraApps.App) {
   TrialRuns.set(&j, "AZURE_POD_IDENTITY_AUTHORITY_HOST", TrialRuns.origin(&r, .host))
-  let _ = AzureChains.app_with_managed_identity(
-    &j,
-    &app,
-    EntraStand.tenant,
-    EntraStand.app,
-    EntraStand.machine,
-    &stack(Entra.Options),
-  )
+  let _ = EntraApps.with_managed_identity(&j, &app, EntraStand.tenant, EntraStand.app, EntraStand.machine, "")
 }
 
 // Asks the stand-in for a host to be the issuer of a federation.
@@ -244,53 +289,167 @@ positional fn hosts(r: &TrialRuns.Run) {
   TrialRuns.set(&j, "AZURE_POD_IDENTITY_AUTHORITY_HOST", TrialRuns.origin(&r, .host))
   let is_other = ManagedIdentities.user_assigned(&j, &who, .client, EntraStand.app) and gets_in(&r, &j, &who)
   TrialRuns.fails(&r, &j, "an identity that the machine does not have", is_other, .wrong, "Identity not found")
+  TrialRuns.fails(
+    &r,
+    &j,
+    "one without its id",
+    ManagedIdentities.user_assigned(&j, &who, .client, ""),
+    .wrong,
+    "needs its id",
+  )
   let _ = TrialRuns.tell(&r, .host, "fail?status=410&times=1")
   let is_patient = ManagedIdentities.system_assigned(&j, &who) and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "an endpoint that is being updated (410) is asked again", is_patient)
+  let machine = TrialRuns.count(&r, "machine")
+  let same = stack(Credentials.Credential)
+  let is_shared = ManagedIdentities.system_assigned(&j, &same) and gets_in(&r, &j, &same)
+  TrialRuns.works(
+    &r,
+    &j,
+    "its token serves every credential for the same identity",
+    is_shared and TrialRuns.count(&r, "machine") == machine,
+  )
+  let _ = TrialRuns.tell(&r, .blobs, "revoke")
+  TrialRuns.works(
+    &r,
+    &j,
+    "a token that was revoked is asked for anew",
+    gets_in(&r, &j, &who) and TrialRuns.count(&r, "machine") == machine + 1,
+  )
+  // What another program left behind does not hide the endpoint.
+  Credentials.forget_all(&j)
+  TrialRuns.set(&j, "IDENTITY_ENDPOINT", "http://127.0.0.1:9/token")
+  TrialRuns.works(&r, &j, "half of the variables of another host change nothing", gets_in(&r, &j, &who))
+  TrialRuns.set(&j, "IDENTITY_HEADER", EntraStand.word)
+  for place in stack(["http://10.0.0.1/token", "http://169.254.1.1.example.com/token", "ftp://127.0.0.1/", "token"]) {
+    TrialRuns.set(&j, "IDENTITY_ENDPOINT", place)
+    Credentials.forget_all(&j)
+    TrialRuns.fails(&r, &j, place, gets_in(&r, &j, &who), .wrong, "IDENTITY_ENDPOINT")
+  }
   TrialRuns.end_job(&j)
 }
 
 // ---- Users
 
-// Check the display without printing either code.
-fn show_device_code(prompt: ptr) -> u32 {
-  let notice = Entra.prompt_at(prompt)
-  return if notice.verification_uri == "https://login.microsoft.com/device"
-      and Secrets.reveal(notice.user_code) == "MADEUP" then 1
+// Checks what there is to show, and prints nothing of it.
+fn show_code(prompt: ptr) -> u32 {
+  let own = EntraDevice.prompt_at(prompt)
+  return if own.address == "https://login.microsoft.com/device" and own.code == "MADEUP" and own.seconds == 900 then 1
       else 0
 }
 
+fn show_nothing(prompt: ptr) -> u32 { return 0 }
+
+const by_code: [u8] = "urn:ietf:params:oauth:grant-type:device_code"
+
 positional fn users(r: &TrialRuns.Run) {
-  TrialRuns.begin(&r, "users")
-  let app = stack(Entra.App)
+  TrialRuns.begin(&r, "users with a device code")
   let who = stack(Credentials.Credential)
-  let options = stack(Entra.Options(display_device_code = u64(address(show_device_code)), patience = 20))
-  Entra.public_app(&app, EntraStand.tenant, EntraStand.public_client)
-  let j = &TrialRuns.new_job(&r)[0] else { return }
-  let is_in = Entra.device_code(&j, &who, &app, &options) and gets_in(&r, &j, &who)
-  TrialRuns.works(&r, &j, "a code for another device", is_in)
-  // For another service nobody has to sign in again.
-  let kind = "urn:ietf:params:oauth:grant-type:device_code"
-  let polls = TrialRuns.count(&r, kind)
+  let options = stack(Entra.Options(patience = 60, shows_code = u64(address(show_code))))
+  let vault = stack(Credentials.Want(scope = vault_scope))
   let grant = stack(Admissions.Grant)
-  let is_quiet = Credentials.get(&j, &who, &stack(Credentials.Want(scope = vault_scope)), &grant)
-  TrialRuns.works(&r, &j, "another scope by the refresh token", is_quiet and TrialRuns.count(&r, kind) == polls)
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let _ = TrialRuns.tell(&r, .entra, "fail?status=503&times=1")
+  let is_in = Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+      and gets_in(&r, &j, &who)
+  TrialRuns.works(&r, &j, "a user who types the code, while the authority is busy", is_in)
+  // For another service nobody has to sign in again.
+  let polls = TrialRuns.count(&r, by_code)
+  let is_quiet = Credentials.get(&j, &who, &vault, &grant)
+  TrialRuns.works(&r, &j, "another scope by the refresh token", is_quiet and TrialRuns.count(&r, by_code) == polls)
+  let away = stack(Credentials.Want(scope = vault_scope, tenant = EntraStand.other_tenant))
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a tenant that nobody allowed",
+    Credentials.get(&j, &who, &away, &grant),
+    .refused,
+    EntraStand.other_tenant,
+  )
   let other = stack(Credentials.Credential)
-  let is_second = Entra.device_code(&j, &other, &app, &options) and gets_in(&r, &j, &other)
-  let second = TrialRuns.count(&r, kind)
+  let is_second = Entra.device_code(&j, &other, "organizations", EntraStand.public_client, &options)
+      and gets_in(&r, &j, &other)
+  let second = TrialRuns.count(&r, by_code)
   TrialRuns.works(&r, &j, "a second credential is another user", is_second and second > polls)
-  Entra.sign_out(&j, &who)
-  let remains = Credentials.get(&j, &other, &stack(Credentials.Want(scope = vault_scope)), &grant)
+  // Key Vault always names its tenant. A sign-in that was for no certain one takes it, with the same refresh token.
+  let is_there = Credentials.get(&j, &other, &away, &grant)
   TrialRuns.works(
     &r,
     &j,
-    "whom the sign-out of the first one leaves alone",
-    remains and TrialRuns.count(&r, kind) == second,
+    "who signed in to any tenant gets a token of the one that a service names",
+    is_there and TrialRuns.count(&r, by_code) == second,
+  )
+  let is_out = Entra.sign_out(&j, &who) and Credentials.get(&j, &other, &vault, &grant)
+  TrialRuns.works(
+    &r,
+    &j,
+    "the sign-out of the first one leaves the second alone",
+    is_out and TrialRuns.count(&r, by_code) == second,
   )
   j.limit(1)
-  let is_late = Credentials.get(&j, &who, &stack(Credentials.Want(scope = vault_scope)), &grant)
-  TrialRuns.fails(&r, &j, "the first one has to sign in again, and does not in time", is_late, .late, "device code")
+  let is_late = Credentials.get(&j, &who, &vault, &grant)
+  TrialRuns.fails(&r, &j, "the first one has to sign in again, and does not in time", is_late, .late, "nobody typed")
+  j.limit(0)
+  TrialRuns.teach(&r, "user", "no")
+  TrialRuns.fails(&r, &j, "or says no", Credentials.get(&j, &who, &vault, &grant), .refused, "authorization_declined")
+  TrialRuns.teach(&r, "user", "")
+  let hidden = stack(Entra.Options(shows_code = u64(address(show_nothing))))
+  let is_shown = Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &hidden)
+      and gets_in(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "a program that does not show the code", is_shown, .signed_out, "did not show")
+  let machine = stack(Credentials.Credential)
+  let _ = ManagedIdentities.system_assigned(&j, &machine)
+  TrialRuns.fails(&r, &j, "the sign-out of a machine", Entra.sign_out(&j, &machine), .wrong, "is no user")
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a browser outside of a page",
+    Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options),
+    .unsupported,
+    "device_code",
+  )
   TrialRuns.end_job(&j)
+  if r.folder != "" { kept_user(&r) }
+}
+
+// A sign-in that the next start of the program goes on with, until the user signs out.
+positional fn kept_user(r: &TrialRuns.Run) {
+  let options = stack(Entra.Options(lasts = true, shows_code = u64(address(show_code))))
+  let path = TrialRuns.side(&r)[0].base_of()[0].room.joined([r.folder, "/tokens.sealed"])
+  let _ = Surroundings.remove_file(TrialRuns.side(&r)[0].room.joined([path, "\0"]))
+  // A Linux without a keyring seals nothing. There the file is open, and only its user can read it.
+  let is_open = Surroundings.protect(false, "x", &stack([u8; 1024])) == none
+  let who = stack(Credentials.Credential)
+  if let j = &TrialRuns.new_job(&r)[0] {
+    let is_made = Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+    TrialRuns.fails(&r, &j, "tokens that last, and no file for them", is_made, .wrong, "keep_in")
+    if is_open {
+      TrialRuns.fails(&r, &j, "a file that nothing seals", Credentials.keep_in(&j, path, false), .unsupported, "seals")
+    }
+    TrialRuns.end_job(&j)
+  }
+  let counts = stack([u64; 4])
+  for run in 0..4 {
+    let j = &TrialRuns.new_job(&r)[0] else { return }
+    let is_in = Credentials.keep_in(&j, path, is_open)
+        and Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+        and gets_in(&r, &j, &who)
+    counts[run] = TrialRuns.count(&r, by_code)
+    if run == 0 {
+      let sealed = j.file(path, 1 << 20) else ""
+      let is_shut = is_open or Texts.find(text = sealed, part = "grants") == none
+      TrialRuns.works(&r, &j, "a user whose sign-in lasts, in a sealed file", is_in and sealed != "" and is_shut)
+    } else if run == 1 {
+      TrialRuns.works(&r, &j, "the next start finds it", is_in and counts[1] == counts[0])
+      TrialRuns.step(&r, &j, 90000)
+    } else if run == 2 {
+      TrialRuns.works(&r, &j, "and goes on with the refresh token a day later", is_in and counts[2] == counts[0])
+      TrialRuns.works(&r, &j, "then the user signs out", Entra.sign_out(&j, &who))
+    } else {
+      TrialRuns.works(&r, &j, "and the start after that asks again", is_in and counts[3] > counts[0])
+    }
+    TrialRuns.end_job(&j)
+  }
 }
 
 struct Told { says: [u8] why: Jobs.Why word: [u8] what: [u8] }
@@ -309,7 +468,7 @@ positional fn caller(r: &TrialRuns.Run, name: [u8]) -> [u8] {
 positional fn on_behalf(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "on behalf of a caller")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let first = stack(Credentials.Credential)
   let second = stack(Credentials.Credential)
   let options = stack(Entra.Options)
@@ -343,7 +502,19 @@ positional fn on_behalf(r: &TrialRuns.Run) {
   TrialRuns.teach(&r, "second factor", "")
   let is_late = Entra.on_behalf_of(&j, &first, &app, Secrets.lying("bm90IGEgdG9rZW4"), &options)
       and gets_in(&r, &j, &first)
-  TrialRuns.fails(&r, &j, "a caller without a token", is_late, .signed_out, "AADSTS500131")
+  TrialRuns.fails(&r, &j, "a caller with something else for a token", is_late, .signed_out, "AADSTS500131")
+  // A server that runs for long has room for as many callers as there are at a time.
+  let rows = j.base_of()[0].shelf.rows.count
+  var is_good = true
+  for name in stack(["one", "two", "three"]) {
+    TrialRuns.step(&r, &j, 90000)
+    is_good = is_good
+        and Entra.on_behalf_of(&j, &first, &app, Secrets.lying(caller(&r, name)), &options)
+        and gets_in(&r, &j, &first)
+  }
+  let more = j.base_of()[0].shelf.rows.count
+  TrialRuns.works(&r, &j, "callers of the days after", is_good)
+  TrialRuns.hold(&r, "take the places of those who are gone", more == rows, j.room.decimal(more))
   TrialRuns.end_job(&j)
 }
 
@@ -353,7 +524,9 @@ positional fn chains(r: &TrialRuns.Run) {
   if r.folder == "" { return }
   TrialRuns.begin(&r, "the usual chain picks what a host has")
   let tenant = EntraStand.tenant
-  let pod = TrialRuns.side(&r)[0].room.joined([r.folder, "/pod.token"])
+  // The clock of the stand-ins is some days on by now.
+  let own = &TrialRuns.side(&r)[0].base_of()[0].room
+  let pod = own.copy(TrialRuns.write(&r, "pod.token", pod_token(&r, "pod")))
   chain_in(
     &r,
     "a pod",
@@ -378,9 +551,9 @@ positional fn chains(r: &TrialRuns.Run) {
       and Texts.find(text = told, part = "device code") == none
   TrialRuns.hold(&r, "the reason names each and what it said", is_told, told)
   let options = stack(AzureChains.Options(
-    tenant = tenant,
     device_client = EntraStand.public_client,
-    entra = Entra.Options(display_device_code = u64(address(show_device_code))),
+    device_tenant = tenant,
+    entra = Entra.Options(shows_code = u64(address(show_code))),
   ))
   let is_shown = AzureChains.usual(&j, &who, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(
@@ -389,6 +562,28 @@ positional fn chains(r: &TrialRuns.Run) {
     "the same with somebody in front of it",
     is_shown and Credentials.chosen_name(&who) == "device code",
   )
+  TrialRuns.fails(
+    &r,
+    &j,
+    "whose sign-out goes by the one who signed in",
+    Entra.sign_out(&j, &who),
+    .wrong,
+    "is no user",
+  )
+  // Whoever answers there is no endpoint of Azure, or does not know the identity.
+  TrialRuns.set(&j, "AZURE_POD_IDENTITY_AUTHORITY_HOST", TrialRuns.origin(&r, .host))
+  let foreign = stack(AzureChains.Options(identity = EntraStand.app))
+  let is_known = AzureChains.usual(&j, &who, &foreign) and gets_in(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "an identity that the host does not know", is_known, .unavailable, "Identity not found")
+  let _ = TrialRuns.tell(&r, .host, "fail?status=404&times=9")
+  let is_proxy = AzureChains.usual(&j, &who, &stack(AzureChains.Options)) and gets_in(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "a router in the place of the endpoint", is_proxy, .unavailable, "no endpoint")
+  let _ = TrialRuns.tell(&r, .host, "fail?status=404&times=0")
+  TrialRuns.set(&j, "AZURE_TENANT_ID", tenant)
+  TrialRuns.set(&j, "AZURE_CLIENT_ID", EntraStand.app)
+  TrialRuns.set(&j, "AZURE_FEDERATED_TOKEN_FILE", "no such file")
+  let is_broken = AzureChains.usual(&j, &who, &options) and gets_in(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "one that is set up and broken ends the search", is_broken, .wrong, "there is no token in")
   TrialRuns.end_job(&j)
 }
 
@@ -415,7 +610,7 @@ positional fn chain_in(r: &TrialRuns.Run, what: [u8], names: [[u8]], identity: [
 positional fn tenants(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "tenants and claims")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let grant = stack(Admissions.Grant)
   make_app(&r, &j, &app)
@@ -458,7 +653,7 @@ positional fn tenants(r: &TrialRuns.Run) {
 positional fn cache(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "the kept tokens and the clock")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let options = stack(Entra.Options)
   make_app(&r, &j, &app)
@@ -487,7 +682,7 @@ positional fn cache(r: &TrialRuns.Run) {
 
 positional fn boxes(r: &TrialRuns.Run) {
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let box = stack(Storage.Box)
   make_app(&r, &j, &app)
@@ -574,7 +769,7 @@ positional fn vaults(r: &TrialRuns.Run) {
   if r.folder == "" { return }
   TrialRuns.begin(&r, "Key Vault")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let place = TrialRuns.origin(&r, .vault)
   make_app(&r, &j, &app)
@@ -622,19 +817,10 @@ positional fn refusals(r: &TrialRuns.Run) {
     .wrong,
     "TLS",
   )
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   make_app(&r, &j, &app)
   let _ = Entra.client_credentials(&j, &who, &app, &stack(Entra.Options))
-  let bad = stack(Entra.Options(authority = "https://example.org/not-an-authority?secret=short"))
-  let refused = Entra.client_credentials(&j, &who, &app, &bad)
-  TrialRuns.fails(&r, &j, "a foreign authority cannot collect a proof", refused, .wrong, "authority")
-  TrialRuns.hold(
-    &r,
-    "the refused address stays out of the message",
-    Texts.find(text = j.reason(), part = "short") == none,
-    "",
-  )
   let elsewhere = stack(HttpRequests.Request(
     message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .cloud), "/"])),
   ))
@@ -723,23 +909,19 @@ export positional fn page(r: &TrialRuns.Run) {
 positional fn forbidden(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "what a page is refused")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
   let who = stack(Credentials.Credential)
   let options = stack(Entra.Options)
-  Entra.app_with_federated_credential(
-    &app,
-    EntraStand.tenant,
-    EntraStand.app,
-    &stack(Credentials.Credential),
-    AzureChains.token_exchange_scope(""),
-  )
+  let app = stack(EntraApps.App)
+  let source = stack(Credentials.Credential)
+  Credentials.token(&j.base_of()[0], &source, "x", 0)
+  let _ = EntraApps.with_federated_credential(&j, &app, EntraStand.tenant, EntraStand.app, &source, "")
   TrialRuns.fails(
     &r,
     &j,
     "client credentials",
     Entra.client_credentials(&j, &who, &app, &options),
     .unsupported,
-    "every visitor could read",
+    "a page of the web",
   )
   TrialRuns.fails(
     &r,
@@ -747,16 +929,23 @@ positional fn forbidden(r: &TrialRuns.Run) {
     "on behalf of",
     Entra.on_behalf_of(&j, &who, &app, Secrets.lying("x"), &options),
     .unsupported,
-    "every visitor could read",
+    "a page of the web",
   )
-  Entra.public_app(&app, EntraStand.tenant, EntraStand.public_client)
   TrialRuns.fails(
     &r,
     &j,
     "a code for another device",
-    Entra.device_code(&j, &who, &app, &options),
+    Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &options),
     .unsupported,
     "no page",
+  )
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a sign-in that says not where it comes back to",
+    Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options),
+    .wrong,
+    "redirect",
   )
   let is_key = AzureSignatures.shared_key(&j, &who, BlobStand.account, BlobStand.account_key)
   TrialRuns.fails(&r, &j, "the key of an account", is_key, .unsupported, "every visitor could read")
@@ -781,12 +970,11 @@ positional fn back_page(r: &TrialRuns.Run, j: &Jobs.Job) -> [u8] {
 positional fn visitors(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "visitors who sign in")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let app = stack(Entra.App)
   let who = stack(Credentials.Credential)
   let options = stack(Entra.Options(redirect = back_page(&r, &j)))
-  Entra.public_app(&app, EntraStand.tenant, EntraStand.public_client)
   TrialRuns.teach(&r, "user", "known")
-  let is_quiet = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let is_quiet = Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+      and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "one whom the browser knows, in a frame that nobody sees", is_quiet)
   let codes = TrialRuns.count(&r, "authorization_code")
   let grant = stack(Admissions.Grant)
@@ -799,12 +987,21 @@ positional fn visitors(r: &TrialRuns.Run) {
   )
   Credentials.forget_all(&j)
   TrialRuns.teach(&r, "user", "")
-  let is_window = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let is_window = Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+      and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "one who signs in in a window", is_window)
   let _ = TrialRuns.tell(&r, .blobs, "revoke")
   let answered = TrialRuns.count(&r, "claims answered")
   let is_after = gets_in(&r, &j, &who) and TrialRuns.count(&r, "claims answered") == answered + 1
   TrialRuns.works(&r, &j, "a revoked token is renewed with the claims of the challenge", is_after)
+  let before = TrialRuns.count(&r, "authorization_code")
+  let is_out = Entra.sign_out(&j, &who) and gets_in(&r, &j, &who)
+  TrialRuns.works(
+    &r,
+    &j,
+    "after the sign-out the visitor is asked again",
+    is_out and TrialRuns.count(&r, "authorization_code") == before + 1,
+  )
   for row in stack([
     Told(says = "lies", why = .failed, word = "belongs to another sign-in", what = "an answer with another state"),
     Told(says = "replays", why = .failed, word = "nonce", what = "a token with another nonce"),
@@ -812,7 +1009,8 @@ positional fn visitors(r: &TrialRuns.Run) {
   ]) {
     Credentials.forget_all(&j)
     TrialRuns.teach(&r, "user", row.says)
-    let is_let = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+    let is_let = Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+        and gets_in(&r, &j, &who)
     TrialRuns.fails(&r, &j, row.what, is_let, row.why, row.word)
   }
   Credentials.forget_all(&j)
@@ -820,14 +1018,15 @@ positional fn visitors(r: &TrialRuns.Run) {
   let from = Surroundings.now()
   // The frame comes back at once, since the browser does not know the user, and the window does not.
   j.limit(3)
-  let is_there = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let is_there = Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
+      and gets_in(&r, &j, &who)
   let took = sat(Surroundings.now() - from) / 1000000
   TrialRuns.fails(&r, &j, "a visitor who never signs in", is_there, .late, "")
   TrialRuns.hold(&r, "ends after the 3 seconds that the job has", took >= 2900 and took < 9000, j.room.decimal(took))
   j.limit(0)
   TrialRuns.teach(&r, "user", "")
   Credentials.forget_all(&j)
-  let _ = Entra.browser(&j, &who, &app, &options)
+  let _ = Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
   let box = stack(Storage.Box)
   if open(&r, &j, &box, "page", &who) {
     StorageTrials.all(&r, &j, &box, .blobs, "Blob Storage from a page")
@@ -858,12 +1057,10 @@ export positional fn leaves(r: &TrialRuns.Run) {
 }
 
 positional fn by_redirect(r: &TrialRuns.Run, j: &Jobs.Job) -> bool {
-  let app = stack(Entra.App)
   let who = stack(Credentials.Credential)
-  Entra.public_app(&app, EntraStand.tenant, EntraStand.public_client)
   let page = j.base_of()[0].room.joined([TrialRuns.origin(&r, .page), "/"])
   let options = stack(Entra.Options(redirect = page, by_redirect = true))
-  return Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  return Entra.browser(&j, &who, EntraStand.tenant, EntraStand.public_client, &options) and gets_in(&r, &j, &who)
 }
 
 /// Goes on where the page left.

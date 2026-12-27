@@ -4,7 +4,7 @@
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
 ///                                     ends with the page, with 0 if all held
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureChains, AzureSignatures, AzureTrials, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials
+raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureSignatures, AzureTrials, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraApps, EntraDevice, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials
 import AwsTrials
 import AzureTrials
 import BlobStand

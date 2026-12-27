@@ -260,6 +260,11 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
       let _ = Stands.refuse_grant(&t, 400, "expired_token", "AADSTS70020: The code is over.")
       return
     }
+    let says = &Stands.count_of(&s, "user")
+    if length(says) > 0 and says[0].text == "no" {
+      let _ = Stands.refuse_grant(&t, 400, "authorization_declined", "AADSTS70018: The user declined.")
+      return
+    }
     if own[0].polls < 2 {
       own[0].polls = min(own[0].polls + 1, 2)
       if own[0].polls == 1 {
@@ -466,6 +471,8 @@ positional fn machine_token(t: &Stands.Talk, version: [u8], resource: [u8], clie
 positional fn arc(t: &Stands.Talk) {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
+  // Before the other one, since a new name moves them all.
+  let lies = &Stands.count_of(&s, "arc lies")
   let known = &Stands.count_of(&s, "key of arc")
   let shown = Stands.header(&t, "Authorization")
   if length(known) == 0 { return }
@@ -473,7 +480,6 @@ positional fn arc(t: &Stands.Talk) {
     let number = j.room.decimal(Stands.next(&t))
     let path = j.room.joined([s.folder, "\\AzureConnectedMachineAgent\\Tokens\\", number, ".key"])
     let key = j.room.joined(["made-up-key-", number])
-    let lies = &Stands.count_of(&s, "arc lies")
     known[0].text = Stands.keep(&s, key)
     let _ = Surroundings.keep_file(j.room.joined([path, "\0"]), key)
     let named = if length(lies) > 0 and lies[0].text != "" then lies[0].text else path

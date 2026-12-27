@@ -24,6 +24,7 @@ import AzureChains
 import AzureSignatures
 import Credentials
 import Entra
+import EntraApps
 import Http
 import HttpRequests
 import Jobs
@@ -282,18 +283,18 @@ positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
 positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
   if not is_set(&r, &j, "PUCK_LIVE_CALLER") { return }
   TrialRuns.begin(&r, "on behalf of a caller")
-  let app = stack(Entra.App)
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let grant = stack(Admissions.Grant)
   let options = stack(Entra.Options)
   let want = stack(Credentials.Want(scope = j.variable("PUCK_LIVE_SCOPE")))
-  let is_in = AzureChains.app_with_managed_identity(
+  let is_in = EntraApps.with_managed_identity(
     &j,
     &app,
     j.variable("PUCK_LIVE_TENANT"),
     j.variable("PUCK_LIVE_CLIENT"),
     j.variable("PUCK_LIVE_IDENTITY"),
-    &options,
+    "",
   )
       and Entra.on_behalf_of(&j, &who, &app, Secrets.lying(j.variable("PUCK_LIVE_CALLER")), &options)
       and Credentials.get(&j, &who, &want, &grant)

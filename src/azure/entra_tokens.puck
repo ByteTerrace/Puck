@@ -1,0 +1,244 @@
+/// The token endpoint of Entra ID: what every grant sends there and reads from it, for the ways to sign in of [Entra],
+/// [EntraBrowser] and [EntraDevice]. A program has no need of it.
+///
+/// The names of the parameters are those of RFC 6749 and of "OAuth 2.0 and OpenID Connect protocols" of the platform.
+/// The endpoints are asked for as its documents write them, without a request that looks up where they are, so the
+/// authority itself says that a tenant is wrong.
+module EntraTokens
+import Admissions
+import Credentials
+import EntraApps
+import EntraTenants
+import Http
+import HttpRequests
+import Jobs
+import JsonTrees
+import Jwts
+import Lists
+import Secrets
+import Texts
+import Urls
+
+/// By which grant a credential gets its tokens.
+export enum Way { client_credentials on_behalf_of browser device_code }
+
+/// The settings of a credential. They lie in the memory of the base, and in that of the job for one on behalf of a
+/// caller.
+export struct Setup {
+  way: Way
+  name: [u8]                       /// What messages call the credential.
+  key: [u8]                        /// That of the credential.
+  app: EntraApps.App
+  authority: [u8]
+  allowed: [[u8]]
+  has_cae: bool
+  lasts: bool
+  caller: Secrets.Secret           /// The token of the caller.
+  redirect: [u8]
+  hint: [u8]
+  by_redirect: bool
+  patience: u32
+  shows_code: u64                  /// The address of the function that shows a device code, or 0.
+}
+
+const response_bytes: u64 = 1 << 20
+const usual_tries: u32 = 4                 // That of [HttpRequests.Request].
+const token_path: [u8] = "/oauth2/v2.0/token"
+
+/// Puts `name=value` behind [form], encoded (RFC 6749, appendix B).
+export positional fn put(j: &Jobs.Job, form: &Lists.List(u8), name: [u8], value: [u8]) {
+  if form.count > 0 { j.room.push(&form, '&') }
+  j.room.push_all(&form, name)
+  j.room.push(&form, '=')
+  let one = stack([u8; 3])
+  for c in value { j.room.push_all(&form, Urls.encoded(c, false, &one)) }
+}
+
+/// Puts the claims of [want] behind [form], if there are any to ask for. Returns `false` if they are none.
+export positional fn put_claims(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, form: &Lists.List(u8)) -> bool {
+  if want.claims != "" and not EntraTenants.is_claims(&j, want.claims) {
+    return j.fail(.wrong, [s.name, ": the claims that are asked for have to be an object of JSON"])
+  }
+  let claims = EntraTenants.claims_with(&j, want.claims, s.has_cae)
+  if claims != "" { put(&j, &form, "claims", claims) }
+  return true
+}
+
+/// Returns the scopes of a user for [scope]: who it is, and that the program may go on without them.
+export positional fn user_scope(j: &Jobs.Job, scope: [u8]) -> [u8] {
+  return j.room.joined([scope, " openid profile offline_access"])
+}
+
+/// Returns the tenant that [want] is for, as [EntraTenants.tenant_for] does.
+export positional fn tenant_of(j: &Jobs.Job, s: &Setup, want: &Credentials.Want) -> [u8]? {
+  return EntraTenants.tenant_for(&j, s.name, s.app.tenant, s.allowed, &want)
+}
+
+/// Posts [form] to [url]. It goes again as [HttpRequests] says, [tries] times at most.
+export positional fn post(
+  j: &Jobs.Job,
+  url: [u8],
+  form: &Lists.List(u8),
+  tries: u32,
+  response: &HttpRequests.Response,
+) -> bool {
+  if j.room.short { return j.short() }
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "POST", url = url, body = form.used(), sends_zero_length = true),
+    headers = j.room.copy(stack([
+      Http.Header(name = "Content-Type", value = "application/x-www-form-urlencoded"),
+      Http.Header(name = "Accept", value = "application/json")
+    ])),
+    most = response_bytes,
+    tries = tries,
+  ))
+  return HttpRequests.send(&j, &request, &response)
+}
+
+/// Asks for the grant that [form] describes, together with who the application is, for [scope] if that is not empty. A
+/// [nonce] has to come back in the token that says who signed in.
+export positional fn ask(
+  j: &Jobs.Job,
+  s: &Setup,
+  want: &Credentials.Want,
+  form: &Lists.List(u8),
+  scope: [u8],
+  nonce: [u8],
+  to: &Admissions.Grant,
+) -> bool {
+  return ask_at_most(&j, &s, &want, &form, scope, nonce, usual_tries, &to)
+}
+
+/// Like [ask], with a limit for the tries, for somebody who has a pace of their own.
+export positional fn ask_at_most(
+  j: &Jobs.Job,
+  s: &Setup,
+  want: &Credentials.Want,
+  form: &Lists.List(u8),
+  scope: [u8],
+  nonce: [u8],
+  tries: u32,
+  to: &Admissions.Grant,
+) -> bool {
+  let tenant = tenant_of(&j, &s, &want) else { return false }
+  put(&j, &form, "client_id", s.app.client)
+  if scope != "" { put(&j, &form, "scope", scope) }
+  if not put_claims(&j, &s, &want, &form) { return false }
+  if s.app.source.gives != 0 {
+    let proof = stack(Admissions.Grant)
+    let wanted = stack(Credentials.Want(scope = s.app.scope, is_chained = want.is_chained))
+    if not Credentials.get(&j, &s.app.source, &wanted, &proof) { return false }
+    put(&j, &form, "client_assertion_type", "urn:ietf:params:oauth:client-assertion-type:jwt-bearer")
+    put(&j, &form, "client_assertion", Secrets.reveal(proof.value))
+  }
+  let response = stack(HttpRequests.Response)
+  if not post(&j, j.room.joined([s.authority, "/", tenant, token_path]), &form, tries, &response) { return false }
+  if response.status != 200 { return refuse(&j, &s, &response) }
+  return read_token(&j, &s, nonce, &response, &to)
+}
+
+/// Says why the authority said no in [response] (RFC 6749, section 5.2), with its own words. They tell what is wrong
+/// and by which number support finds the request. The claims that it wants of a user are for [Jobs.wanted_claims].
+export positional fn refuse(j: &Jobs.Job, s: &Setup, response: &HttpRequests.Response) -> bool {
+  let d = stack(JsonTrees.Tree)
+  let is_read = d.read_from(response.body, &j.room)
+  let code = if is_read then d.text_of("error") else ""
+  let text = if is_read then d.text_of("error_description") else "that is not the answer of an authority"
+  let _ = HttpRequests.fail_with_status(&j, &response, s.name, code, text)
+  j.why = why_of(code, j.why)
+  let claims = if is_read then d.text_of("claims") else ""
+  if claims != "" { j.want_claims(claims) }
+  return false
+}
+
+/// Returns why somebody gets no token who is told [code], or [other] if it says no more than the status.
+export positional fn why_of(code: [u8], other: Jobs.Why) -> Jobs.Why {
+  if any(for one in stack([
+    "invalid_grant",
+    "interaction_required",
+    "login_required",
+    "consent_required",
+    "expired_token",
+  ]) {
+    one == code
+  }) {
+    return .signed_out
+  }
+  if any(for one in stack(["invalid_client", "unauthorized_client", "access_denied", "authorization_declined"]) {
+    one == code
+  }) {
+    return .refused
+  }
+  return if code == "temporarily_unavailable" then .busy else other
+}
+
+positional fn read_token(
+  j: &Jobs.Job,
+  s: &Setup,
+  nonce: [u8],
+  response: &HttpRequests.Response,
+  to: &Admissions.Grant,
+) -> bool {
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(response.body, &j.room) or d.text_of("access_token") == "" {
+    return j.fail(.failed, [s.name, ": the token endpoint answered without a token"])
+  }
+  if not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
+    return j.fail(.failed, [s.name, ": the token endpoint gave a token of another kind than `Bearer`"])
+  }
+  let proof = d.text_of("id_token")
+  if nonce != "" and not has_nonce(&j, proof, nonce) {
+    return j.fail(.failed, [s.name, ": the answer is not that of this sign-in, since its nonce is another one"])
+  }
+  let life = d.amount_of("expires_in") else 0
+  if life == 0 { return j.fail(.failed, [s.name, ": the token endpoint did not say how long the token holds"]) }
+  let now = j.now()
+  to.value = Secrets.lying(d.text_of("access_token"))
+  to.proof = Secrets.lying(proof)
+  to.expires = sat(now + life)
+  let early = d.amount_of("refresh_in") else 0
+  if early > 0 and early < life { to.refresh_at = sat(now + early) }
+  let refresh = d.text_of("refresh_token")
+  if refresh != "" and is_for_user(s.way) {
+    let next = stack(Admissions.Grant)
+    next.value = Secrets.lying(refresh)
+    Credentials.remember_for(&j, &stack(refresh_of(&s)), refresh_name(&s), &next)
+  }
+  return true
+}
+
+positional fn has_nonce(j: &Jobs.Job, proof: [u8], nonce: [u8]) -> bool {
+  let claims = stack(JsonTrees.Tree)
+  return Jwts.claims(&j, proof, &claims) and Secrets.same(claims.text_of("nonce"), nonce)
+}
+
+/// Whether a user signs in by [way], and the program goes on with their refresh token.
+export positional fn is_for_user(way: Way) -> bool { return way == .browser or way == .device_code }
+
+// It has the key of the credential, so that [Credentials.forget_for] takes both.
+positional fn refresh_of(s: &Setup) -> Credentials.Credential {
+  return Credentials.Credential(name = "refresh token", key = s.key, lasts = s.lasts)
+}
+
+// A refresh token is of a user and a client, and of no scope and no tenant ("Refresh tokens in the Microsoft identity
+// platform"). So there is one for each sign-in.
+positional fn refresh_name(s: &Setup) -> Admissions.Name {
+  return Credentials.name_of(&stack(refresh_of(&s)), &stack(Credentials.Want), "")
+}
+
+/// Goes on with the refresh token of an earlier sign-in. Returns `none` if there is none or it does not do, and then
+/// somebody has to sign in again.
+export positional fn go_on(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admissions.Grant) -> bool? {
+  let refresh = stack(Admissions.Grant)
+  if not Credentials.recall(&j, refresh_name(&s), &refresh) { return none }
+  let form = stack(Lists.List(u8))
+  put(&j, &form, "grant_type", "refresh_token")
+  put(&j, &form, "refresh_token", Secrets.reveal(refresh.value))
+  if ask(&j, &s, &want, &form, user_scope(&j, want.scope), "", &to) { return true }
+  if j.why != .signed_out { return false }
+  // Neither a service that wants more of the user nor another tenant ends the sign-in for the others.
+  if Jobs.code(&j) == "invalid_grant" and j.wanted_claims() == "" and want.tenant == "" {
+    Credentials.forget(&j, refresh_name(&s))
+  }
+  return none
+}

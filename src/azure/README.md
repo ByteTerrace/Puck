@@ -21,24 +21,29 @@ Three whole programs: [a file from a server](../../examples/guide/upload/upload.
 
 | For | Take |
 |---|---|
-| a server on Azure, as itself | `AzureChains.usual`, or `ManagedIdentities.user_assigned` by the client id |
-| a server on Azure, as an application | `AzureChains.app_with_managed_identity` and `Entra.client_credentials` |
-| a server that calls others for its caller | the same application and `Entra.on_behalf_of` |
+| a server on Azure, as itself | `AzureChains.usual`, or `ManagedIdentities.user_assigned` with the client id |
+| a server on Azure, as an application | `EntraApps.with_managed_identity`, or `EntraApps.of_workload` in a pod, then `Entra.client_credentials` |
+| a server that calls others for its caller | the same application, then `Entra.on_behalf_of` |
 | a page | `Entra.browser` |
-| a program with a user in front of it | `Entra.device_code` |
+| any other program with a user in front of it | `Entra.device_code` |
 
-There is no secret and no certificate of an application here. One proves itself by a federated credential: the managed
-identity of the host, or the workload identity of its pod. So an application, and what goes on for a caller, runs
-where one of the two is. At a desk take a device code, or the stand-ins of the [trials](../../tests/nettrials/README.md).
+An application proves itself by a federated credential: it trusts the managed identity of a host or the workload identity
+of a pod. There is no secret and no certificate. So on behalf of a caller, and as an application, a program runs where
+one of the two is. Somebody at a desk takes a device code, or the stand-ins of the
+[trials](../../tests/nettrials/README.md).
 
 `AzureChains.usual` asks the workload identity, then the managed identity, and last a user by a device code, if the
 program hands over a way to show it. One that the host does not have is passed over. Any other failure ends the search.
-The one that worked is the only one asked from then on, and if none did the failure says why, one after the other.
+The one that worked is the only one asked from then on. If none did, the failure says why, one after the other.
 
-`Entra.Options.display_device_code` takes the address of a function that shows the code of a device sign-in. It takes one
-`ptr`, reads `Entra.prompt_at` and returns `1u32` to go on or `0u32` to give up. Make a credential for each user. End
-their requests before the sign-out.
-The credential asks for tokens in its own tenant. Another one that a service names has to be in `allowed_tenants`.
+- `Entra.Options.shows_code` is the address of a function that shows the code. It reads it with
+  `EntraDevice.prompt_at`. Without one the program says it on its console.
+- Each user has a credential of their own. `Entra.sign_out` forgets that one user. End their requests before.
+- `Entra.Options.lasts` with `Credentials.keep_in` keeps a user signed in for the next start of the program.
+- A service can name a tenant for its tokens. A credential with a tenant of its own asks another one only if
+  `allowed_tenants` has it.
+- Any `https` host can be the authority: `EntraTenants` has the names for the public cloud, the US government and
+  China. A proof goes to that host alone.
 
 ## Links
 

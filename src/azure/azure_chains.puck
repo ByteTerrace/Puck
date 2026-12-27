@@ -1,102 +1,55 @@
-/// The sign-ins of a program that runs in Azure, in the order in which a host can have them.
+/// The sign-in of a program that runs in Azure, whatever host it has there.
 ///
 ///     let who = stack(Credentials.Credential)
-///     if not AzureChains.usual(&j, &who, &options) { return false }
-///
-/// The module is raw because a credential has the addresses of its functions.
-raw module AzureChains
+///     if not AzureChains.usual(&j, &who, &stack(AzureChains.Options)) { return false }
+module AzureChains
 import Credentials
 import Entra
+import EntraApps
 import Jobs
 import ManagedIdentities
 import Surroundings
 
-/// The identity of a pod of Kubernetes: the token in the file `AZURE_FEDERATED_TOKEN_FILE` for `AZURE_CLIENT_ID` in
-/// `AZURE_TENANT_ID`. An empty [client] and [tenant] are those of the variables.
-export positional fn workload(
-  j: &Jobs.Job,
-  to: &Credentials.Credential,
-  tenant: [u8],
-  client: [u8],
-  options: &Entra.Options,
-) -> bool {
-  j.clear()
-  let own_tenant = if tenant != "" then tenant else j.variable("AZURE_TENANT_ID")
-  let own_client = if client != "" then client else j.variable("AZURE_CLIENT_ID")
-  let path = j.variable("AZURE_FEDERATED_TOKEN_FILE")
-  if own_tenant == "" or own_client == "" or path == "" {
-    Credentials.absent(
-      &j.base_of()[0],
-      &to,
-      "workload identity",
-      "`AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` are not all set",
-    )
-    return true
-  }
-  let app = stack(Entra.App)
-  Entra.app_with_federated_token_file(&app, own_tenant, own_client, path)
-  if not Entra.client_credentials(&j, &to, &app, &options) { return false }
-  to.name = "workload identity"
-  return true
-}
-
-/// Which tokens a federation is asked with, by the authority host of the cloud (`api://AzureADTokenExchange`).
-export positional fn token_exchange_scope(authority: [u8]) -> [u8] {
-  if authority == Entra.government_authority { return "api://AzureADTokenExchangeUSGov/.default" }
-  if authority == Entra.china_authority { return "api://AzureADTokenExchangeChina/.default" }
-  return "api://AzureADTokenExchange/.default"
-}
-
-/// The application [client] of [tenant], proved by the user-assigned identity [managed_client] of this machine, which
-/// has a federation with it. So a service has no secret at all, also for [Entra.on_behalf_of]: this fills [app] for
-/// that.
-export positional fn app_with_managed_identity(
-  j: &Jobs.Job,
-  app: &Entra.App,
-  tenant: [u8],
-  client: [u8],
-  managed_client: [u8],
-  options: &Entra.Options,
-) -> bool {
-  let machine = stack(Credentials.Credential)
-  if managed_client == "" { return j.fail(.wrong, ["federation requires a user-assigned managed identity client id"]) }
-  if not ManagedIdentities.user_assigned(&j, &machine, .client, managed_client) { return false }
-  let authority = Entra.authority_of(&j, &options)
-  if authority == "" { return false }
-  Entra.app_with_federated_credential(&app, tenant, client, &machine, token_exchange_scope(authority))
-  return true
-}
-
 /// How the chain is made.
 export struct Options {
-  identity: [u8] = ""        /// The client id of a user-assigned identity, or else the one of the host itself.
-  tenant: [u8] = ""          /// Of the device code.
-  device_client: [u8] = ""   /// The public client of the device code, which stands at the end if it can be shown.
+  /// The client id of a user-assigned identity, or empty for the one of the host itself. A host that has only the first
+  /// kind needs it.
+  identity: [u8] = ""
+  device_client: [u8] = ""             /// The public client of the device code.
+  device_tenant: [u8] = ""             /// Its tenant, or else `organizations`.
   entra: Entra.Options
 }
 
-/// Makes [to] the chain: workload identity, managed identity, and a device code if the options have a client and a
-/// display for it.
+/// Makes [to] ask, in this order: the workload identity of the pod, the managed identity of the host, and a user by a
+/// device code. That last one is there only if the program has a way to show the code ([Entra.Options.shows_code]) and
+/// a [Options.device_client]: no server waits for somebody who is not there.
+///
+/// One that this host does not have is passed over. Any other failure ends the search, since that one is set up here
+/// and has to be mended. The first that gave a token is the only one that is asked from then on. If none did, the
+/// failure names each in this order, and why it does not do.
 export positional fn usual(j: &Jobs.Job, to: &Credentials.Credential, options: &Options) -> bool {
   j.clear()
   if Surroundings.is_page() {
-    return j.fail(
-      .unsupported,
-      ["the usual chain of Azure: a page has neither variables nor a machine. Sign the user in, with `Entra.browser`"],
-    )
+    return j.fail(.unsupported, ["the usual chain of Azure: a page has no host with an identity. Take `Entra.browser`"])
   }
+  let b = &j.base_of()[0]
   let members = stack([Credentials.Credential; 3])
-  if not workload(&j, &members[0], "", "", &options.entra) { return false }
+  let app = stack(EntraApps.App)
+  if EntraApps.of_workload(&j, &app) {
+    if not Entra.client_credentials(&j, &members[0], &app, &options.entra) { return false }
+    members[0].name = "workload identity"
+  } else {
+    if j.why != .unavailable { return false }
+    Credentials.absent(&b, &members[0], "workload identity", j.reason())
+  }
   let is_made = if options.identity == "" then ManagedIdentities.system_assigned(&j, &members[1])
       else ManagedIdentities.user_assigned(&j, &members[1], .client, options.identity)
   if not is_made { return false }
-  let has_code = options.device_client != "" and options.entra.display_device_code != 0
-  if has_code {
-    let app = stack(Entra.App)
-    Entra.public_app(&app, if options.tenant != "" then options.tenant else "organizations", options.device_client)
-    if not Entra.device_code(&j, &members[2], &app, &options.entra) { return false }
+  let has_code = options.device_client != "" and options.entra.shows_code != 0
+  let tenant = if options.device_tenant != "" then options.device_tenant else "organizations"
+  if has_code and not Entra.device_code(&j, &members[2], tenant, options.device_client, &options.entra) {
+    return false
   }
-  let b = &j.base_of()[0]
   Credentials.chain(&b, &to, "the usual chain of Azure", members[0..if has_code then 3 else 2], true)
   return not b.room.short or j.short()
 }
