@@ -218,7 +218,8 @@ tick {
   let gait_is = gait_now()
   if gait != gait_is {
     gait = gait_is
-    state.starts_anew()
+    let agrees = state.would_walk_so()
+    if not agrees { state.starts_anew() }
   }
   // Check before the next step can hide a difference by clamping at an edge or putting both on a post.
   for n in 0..count {
@@ -317,8 +318,8 @@ tick {
 }
 
 // Whoever saves an edit of how one walks changes what the log says: a step of a second ago would end elsewhere today,
-// and the proof would accuse everybody. So the floor tries its own gait in each tick, and starts the four seconds anew
-// if it is another one.
+// and the proof would accuse everybody. So the floor tries its own gait in each tick. If it is another one, and a step
+// of the log would end elsewhere by it, the four seconds start anew.
 fn gait_now() -> u32 {
   var h: u32 = 0
   var one = Walker()
@@ -332,6 +333,15 @@ fn gait_now() -> u32 {
     h = seal(one, h)
   }
   return h
+}
+
+fn would_walk_so(own: &State) -> bool {
+  for back in 0..past_most {
+    if back + 1 >= own.past.count { return true }
+    let step = own.past.last(back = back) else { return true }
+    if walked(from = own.before(back + 1), wish = step.wish) != step.walker { return false }
+  }
+  return true
 }
 
 fn starts_anew(own: &State) {
@@ -906,11 +916,13 @@ example {
 // while the line sets out again.
 example {
   let own = stack(State)
-  own.gait = 1
   own.count = 6
   for i in 0..400 {
-    if i == 200 { own.gait = 1 }
+    // Another gait that every step of the log agrees with, and one that a step does not agree with.
+    if i == 100 or i == 200 { own.gait = 1 }
+    if i == 200 { own.past.entries[150].walker.pace.position.x += least_step }
     tick(own = &own, told = Bindings.Given(way = if i / 20 % 2 == 0 then (0.5, 1) else (-1, -1)))
+    if i == 100 and own.past.count != 102 { return false }      // The `begin` puts one before the ticks.
     if i == 200 and (own.past.count != 1 or own.depth != 0) { return false }
     if own.fault != Fault() or own.cracks != 0 { return false }
   }
