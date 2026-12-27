@@ -19,9 +19,11 @@
 /// - That no water and no soil is ever lost. The ticks hold themselves to that, and to a second, plain way for a row of
 ///   each phase. `health` keeps the first fault with its seed until `forgive`.
 ///
-/// Three lessons are built in. Rain that fell on a full cell was once taken from the sky and thrown away, so each
-/// amount is what arrived and not what was sent. A check that compared nothing held always, so checks count what they
-/// looked at. And a view that showed each thing for one tick showed nothing, so what is wrong stays.
+/// Four lessons are built in. Rain that fell on a full cell was once taken from the sky and thrown away, so each amount
+/// is what arrived and not what was sent. A check that compared nothing held always, so checks count what they looked
+/// at. And a view that showed each thing for one tick showed nothing, so what is wrong stays. Last, water that levels
+/// out forgives a wrong drop, and the way back does not: it makes small differences large. Try `spoil(what = .water)`,
+/// a second later `hold_back(on = true)`, and within four more the sea around the flag comes apart into a checkerboard.
 ///
 /// The dial is `turn(pace)`. At rest it is 64, one phase a tick. On Zen 4 (AMD 1772, seed 7, without a window) a phase
 /// took about 65 us going on and 72 us going back in batches. At 60 Hz the tick has 16.7 ms. Going on it took 15.5 ms
@@ -1484,7 +1486,7 @@ positional fn land_colour(
 }
 
 // The floor below: the same land out of blocks of wood, in the light of one lamp. A [ring] of light goes through it each
-// time that the digest of the land was compared, and where it was another one the floor [is_torn].
+// time that the digest of the land was compared, and where it was another one the ring is red, and the rim with it ([is_torn]).
 positional fn toys(
   at: float32x2,
   from_lamp: float32,
@@ -1507,9 +1509,7 @@ positional fn toys(
   let edge = max(abs(u), abs(v))
   let stud = far((u, v))
   let lit: float32 = if u < v then 0.07 else -0.07
-  // The joints are red as long as the last digest on the way back was another one.
-  let block: float32x3 = if edge > 0.44 and is_torn then (0.9, 0.08, 0.06)
-      else if edge > 0.465 then wood * 0.6
+  let block: float32x3 = if edge > 0.465 then wood * 0.6
       else if edge > 0.37 then wood * (1 + lit * 2)
       else if stud < 0.22 then wood * 1.12
       else if stud < 0.27 then wood * (0.86 + lit)
@@ -1517,9 +1517,11 @@ positional fn toys(
   let is_shaded = (beside.ground >> 13) > step
   let wet = if it.water > 100 and it.water <= 1500 then hue(block, (0.2, 0.55, 0.85), 0.6) else block
   let lamp: float32 = clamp(1.15 - from_lamp / 62, 0.16, 1) * (if is_shaded then 0.72 else 1)
-  if edge > 0.44 and is_torn { return block }
   let glow = clamp(1 - abs(from_lamp - ring) / 3.5, 0, 1)
-  return hue(wet * lamp, if is_torn then (0.9, 0.08, 0.06) else (1, 0.96, 0.8), glow * 0.75)
+  // Where it was not the same, the dark at the rim of the lamp is red.
+  let red: float32x3 = (0.75, 0.05, 0.04)
+  let lit_floor = if is_torn then hue(wet * lamp, red, (1 - min(1, lamp)) * 0.85) else wet * lamp
+  return hue(lit_floor, if is_torn then red else (1, 0.96, 0.8), glow * 0.75)
 }
 
 // The map as a view shows it. The card's step is another one where [is_off], and [is_row] is the row that the tick made
@@ -1796,7 +1798,8 @@ positional fn one_of(i: i32, a: float32x2, b: float32x2, c: float32x2, d: float3
 
 // The leaves; the chests, a dark box and what it is made of; a flag where the first fault was; and the boat from above: its
 // wake, a dark hull, a deck and the sail.
-const boat_parts = 7
+const boat_parts = 11
+const feet = 4
 const flag_parts = 2
 const chests_from = most_leaves
 const flag_from = chests_from + 2 * most_chests
@@ -1835,7 +1838,8 @@ pass afloat: graphics(screen) {
       return (placed(at, point, is_land, eye, screen_size), if n == flag_from then plum else (0.9, 0.08, 0.06))
     }
     // Between two ticks, but not on the long way across the map from 127 to 0.
-    let part = n - boat_from
+    // First its feet: over dry land the crew carries it, and one sees them walk.
+    let part = n - boat_from - feet
     let place = latest(boat.at)
     let next: float32x2 = (float32(place.x), float32(place.y))
     let smooth = shown(boat.at)
@@ -1844,7 +1848,21 @@ pass afloat: graphics(screen) {
     let long: float32x2 = (float32(to.x) + 0.0001, float32(to.y))
     let ahead = long / far(long)
     let aside: float32x2 = (-ahead.y, ahead.x)
+    let is_dry = latest(water[cell_of(place.y)][cell_of(place.x)]) < draught
+    if part < 0 {
+      if not is_dry { return (nowhere, (0, 0, 0)) }
+      let foot = part + feet
+      let is_left = foot & 1 == 0
+      let is_ahead = ((foot >> 1) ^ foot ^ i32(latest(ticks) >> 3)) & 1 == 0
+      let point = (
+        if is_left then -1.15 else 1.15,
+        (if foot < 2 then 0.45 else -1.1) + (if is_ahead then 0.3 else -0.3)
+      )
+          + square * (0.38, 0.27)
+      return (placed(at, aside * point.x + ahead * point.y, is_land, eye, screen_size), (0.98, 0.5, 0.12))
+    }
     if part < 2 {
+      if is_dry { return (nowhere, (0, 0, 0)) }
       let way = latest(boat.way)
       let fast = far((float32(way.x), float32(way.y)))
       let side: float32 = if part == 0 then 1 else -1
@@ -1860,8 +1878,8 @@ pass afloat: graphics(screen) {
       return (placed(at, aside * point.x + ahead * point.y, is_land, eye, screen_size), (0.97, 0.95, 0.87))
     }
     let is_deck = part == 4 or part == 5
-    let size: float32 = if is_deck then 0.86 else 1.3
-    let point = if part == 6 then one_of(i, (-1.95, 0.1), (1.95, 0.1), (-1, 0.95), (1, 0.95))
+    let size: float32 = if is_deck then 0.7 else 1.05
+    let point = if part == 6 then one_of(i, (-1.6, 0.1), (1.6, 0.1), (-0.8, 0.8), (0.8, 0.8))
         else if part & 1 == 0 then one_of(i, (-0.9, 0.7), (0.9, 0.7), (-0.62, -1.7), (0.62, -1.7)) * size
         else one_of(i, (-0.9, 0.7), (0.9, 0.7), (0, 2.5), (0, 2.5)) * size
     let ink = if part == 6 then (0.99, 0.96, 0.88) else if is_deck then (0.98, 0.5, 0.12) else plum
@@ -1917,7 +1935,9 @@ pass sky_seen: graphics(screen, blend = over) {
 // larger and of its metal once it was found, and while the time goes back a dial around the boat with a bead for each
 // [stride] of the past that is left, and a hole where one is gone.
 const beads = most_stops
-const beads_from = 1 + most_chests
+const beads_from = 1 + 2 * most_chests
+const arrows_from = beads_from + beads
+const arrows = 4
 pass told: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let nowhere: float32x4 = (2, 2, 0, 1)
@@ -1929,17 +1949,32 @@ pass told: graphics(screen) {
       let gold = latest(finds[3])
       let silver = wrap(gold + latest(finds[2]))
       let copper = wrap(silver + latest(finds[1]))
-      let nth = u32(n - 1)
-      let ink = if nth < gold then (0.93, 0.68, 0.12)
-          else if nth < silver then (0.55, 0.6, 0.68)
-          else if nth < copper then (0.72, 0.3, 0.18)
-          else (0.8, 0.71, 0.56)
-      let size: float32x2 = if nth < copper then (0.019, 0.019) else (0.009, 0.009)
+      // As they lie on the land: a dark box, and in it what it is made of. One that nobody has found is a pale place.
+      let nth = u32(n - 1) / 2
+      let is_box = (n - 1) & 1 == 0
+      let is_found = nth < copper
+      let ink = if not is_found then (if is_box then (0.8, 0.71, 0.56) else (0.93, 0.87, 0.73))
+          else if is_box then (0.25, 0.13, 0.2)
+          else if nth < gold then (0.99, 0.83, 0.3)
+          else if nth < silver then (0.88, 0.9, 0.94)
+          else (0.8, 0.36, 0.22)
+      let size: float32x2 = if is_box then (0.021, 0.017) else (0.015, 0.0095)
       let at: float32x2 = (0.05 * (float32(nth) - 11.5), 0)
       return (((at + corner * size) * narrow + (0, -0.945), 0, 1), ink)
     }
     let under_seen = float32(shown(under))
     if under_seen <= 0.02 { return (nowhere, (0, 0, 0)) }
+    if n >= arrows_from {
+      // Two heads of an arrow to the left, as every recorder has them, on a dark edge. They pull once in 32 phases.
+      let nth = n - arrows_from
+      let is_edge = nth < 2
+      let half: float32 = if is_edge then 0.062 else 0.044
+      let pull = float32(latest(steps) & 31) / 31 * 0.02
+      let middle: float32x2 = (-1.6 + 0.085 * float32(nth & 1) + pull, -0.86)
+      let point = one_of(i, (-half * 1.1, 0), (half * 0.75, -half), (half * 0.75, half), (half * 0.75, half))
+      let ink: float32x3 = if is_edge then (0.25, 0.13, 0.2) else (0.98, 0.95, 0.87)
+      return (((middle + point * under_seen) * narrow, 0, 1), ink)
+    }
     let nth = n - beads_from
     let ship: float32x2 = (float32(latest(boat.at.x)), float32(latest(boat.at.y)))
     let to: float32x2 = Angles.sincos(turns = 0.5 - float32(nth) / beads)
@@ -1954,7 +1989,7 @@ pass told: graphics(screen) {
     return (placed(ship, place, true, eye_seen(latest(eye), shown(eye)), screen_size), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = beads_from + beads
+  draw 6, instances = arrows_from + arrows
 }
 
 world wilds {
