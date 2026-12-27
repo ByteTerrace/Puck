@@ -3,7 +3,7 @@
 /// A pasture has places of its own, from 0 to [size]. The pass behind its right side is [pass] long, and there the
 /// places of the next one begin. The land is one function of the way round the ring, so nobody sees where one world
 /// ends. A length is about 4 metres.
-module Land
+module Highland
 
 /// The grass of one pasture.
 export const size: fixed64x2 = (16, 9)

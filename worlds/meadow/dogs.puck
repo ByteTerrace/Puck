@@ -10,7 +10,7 @@
 module Dogs
 import Cameras
 import Gamepads
-import Land
+import Highland
 
 /// How many players there can be on a pasture.
 export const most: u32 = 4
@@ -82,10 +82,10 @@ fn fresh(at: fixed64x2 in -4..=20) -> Body {
 export fn arrive(own: &State, who: asker in 0..most, body: Body) -> bool {
   if own.at[who] != none { return false }
   // The question took a tick to come, and the answer takes one to go back.
-  let there = Land.kept(at = body.at - (Land.size.x + Land.pass, 0))
+  let there = Highland.kept(at = body.at - (Highland.size.x + Highland.pass, 0))
   own.bodies[who] = body
   own.bodies[who].at = there
-  own.bodies[who].camera = Cameras.moved(c = body.camera, by = (-(Land.size.x + Land.pass), 0))
+  own.bodies[who].camera = Cameras.moved(c = body.camera, by = (-(Highland.size.x + Highland.pass), 0))
   own.at[who] = there
   own.alone[who] = 0
   own.waited[who] = 0
@@ -103,7 +103,7 @@ fn run(
   rate: u32 in 1..=240,
 ) -> Body {
   var b = body
-  let is_down = body.up <= Land.floor_at(at = body.at)
+  let is_down = body.up <= Highland.floor_at(at = body.at)
   let hard = max(sqrt(push.x * push.x + push.y * push.y), 1)
   let wish = if is_going then body.way else Cameras.along(body.camera, clamp(push / hard, -1, 1)) * top
   let change: fixed64 = (if is_down then grip else float) / rate
@@ -112,22 +112,22 @@ fn run(
   if speed > 0.2 { b.face = b.way }
 
   // Whoever runs at a wall vaults it without being told.
-  let soon = Land.floor_at(at = body.at + b.way / 5)
+  let soon = Highland.floor_at(at = body.at + b.way / 5)
   if is_down and (leaps or (soon > body.up and speed > top / 2)) { b.rise = leap }
   b.up = clamp(body.up + b.rise / rate, 0, 4)
 
-  let next = Land.kept(at = body.at + b.way / rate)
-  if Land.floor_at(at = next) <= b.up + 0.05 {
+  let next = Highland.kept(at = body.at + b.way / rate)
+  if Highland.floor_at(at = next) <= b.up + 0.05 {
     b.at = next
   } else {
-    let beside = Land.kept(at = (body.at.x, next.y))
-    let along = Land.kept(at = (next.x, body.at.y))
-    b.at = if Land.floor_at(at = beside) <= b.up then beside
-        else if Land.floor_at(at = along) <= b.up then along
+    let beside = Highland.kept(at = (body.at.x, next.y))
+    let along = Highland.kept(at = (next.x, body.at.y))
+    b.at = if Highland.floor_at(at = beside) <= b.up then beside
+        else if Highland.floor_at(at = along) <= b.up then along
         else body.at
   }
   if is_going { b.at.x = min(b.at.x, halfway) }
-  let ground = Land.floor_at(at = b.at)
+  let ground = Highland.floor_at(at = b.at)
   if b.up <= ground and b.rise <= 0 {
     b.up = ground
     b.rise = 0
@@ -214,7 +214,7 @@ tick {
       let long = max(sqrt(face.x * face.x + face.y * face.y), 0.01)
       crooks[k] = Crook(at = bodies[k].at, way = clamp(face / long * thrown, -16, 16), left = flight)
     } else if crooks[k].left > 0 {
-      crooks[k] = fly(crook = crooks[k], home = Land.kept(at = bodies[k].at), rate = rate)
+      crooks[k] = fly(crook = crooks[k], home = Highland.kept(at = bodies[k].at), rate = rate)
     }
     hit[k] = if crooks[k].left > 0 then crooks[k].at else none
     if is_going {
@@ -222,7 +222,7 @@ tick {
       if bodies[k].at.x == halfway { sat(stood += 1) }
       continue
     }
-    if bodies[k].at.x > Land.size.x and bodies[k].way.x > 0 { let _ = onward[k].ask(body = bodies[k]) }
+    if bodies[k].at.x > Highland.size.x and bodies[k].way.x > 0 { let _ = onward[k].ask(body = bodies[k]) }
   }
 }
 

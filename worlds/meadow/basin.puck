@@ -208,7 +208,7 @@ export const shepherd_tall: float32 = 0.46
 export positional fn hop_at(at: float32x2) -> float32 {
   var high: float32 = 0
   for k in 0..3u32 {
-    let e = Land.edges(k)
+    let e = Highland.edges(k)
     let low: float32x2 = (e.x, e.y)
     let top: float32x2 = (e.z, e.w)
     let q = abs(at - (low + top) / 2) - (top - low) / 2
@@ -239,13 +239,13 @@ export positional fn run_at(k: u32) -> Run {
         else Run(from = (x, 5.6), to = (x, 9), tall = 0.2)
   }
   let w = min(k - rims, 2)
-  let e = Land.edges(w)
+  let e = Highland.edges(w)
   let low: float32x2 = (e.x, e.y)
   let high: float32x2 = (e.z, e.w)
   let half = (high - low) / 2
   return if half.x > half.y
-      then Run(from = (low.x, low.y + half.y), to = (high.x, low.y + half.y), tall = Land.wall_tall)
-      else Run(from = (low.x + half.x, low.y), to = (low.x + half.x, high.y), tall = Land.wall_tall)
+      then Run(from = (low.x, low.y + half.y), to = (high.x, low.y + half.y), tall = Highland.wall_tall)
+      else Run(from = (low.x + half.x, low.y), to = (low.x + half.x, high.y), tall = Highland.wall_tall)
 }
 
 // The corners of a box, two planes for each side: the lanes are -1 or 1.
