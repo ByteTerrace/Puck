@@ -138,6 +138,8 @@ Which of two neighbours to take:
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
   [Findings](trials/findings.puck) is what a compute pass found that checked a tick, for `capture` to tell.
+  A picture for debugging has to say its verdict beside its data: two people took two equal boards of 64 squares in
+  `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
@@ -151,6 +153,8 @@ Which of two neighbours to take:
   one, and what is found by its number is an array.
 - For what happened last, a [history](collections/histories.puck) in a state: `Histories.History(Summary, 256)` keeps the
   last 256 entries, and finds one by its tick.
+- For what should be the same twice, a [loom](collections/looms.puck): `Looms.Loom(64, 256)` lays the second time of a
+  tick over the first. What does not vanish names the tick, the word and the bit, as after a rewind or a correction.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
@@ -198,6 +202,7 @@ Which of two neighbours to take:
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
+- [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and

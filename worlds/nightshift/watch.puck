@@ -1,6 +1,12 @@
 /// Checks the shift after the last transfer. Readers can still see the first failure after a new shift.
+///
+/// Watch keeps what it judges by. It works out the sockets, the light, the keeper's warmth and where each moth has to
+/// be from its own copy of the tick before. Steering takes the neighbours' contribution from Moths.
 module Watch
+import Flocks
 import Histories
+import Lattices
+import Random
 input house: Greenhouse
 input shift: Shift
 input stores: Stores
@@ -8,13 +14,34 @@ input lamps: Lamps
 input light: Light
 input keeper: Keeper
 input moths: Moths
+input beetles: Beetle
 
 const w = Greenhouse.width
 const h = Greenhouse.height
 const area = Greenhouse.area
 
 /// The rule which failed first.
-export enum Kind { clear cells heat flight plane trapped shelter grid wall }
+export enum Kind {
+  clear
+  cells
+  heat       /// The light in a tile.
+  flight
+  plane
+  trapped
+  shelter
+  grid
+  wall
+  fuel       /// The cells in a socket, with the surge that was due.
+  depot
+  shutter
+  patrol
+  bite
+  warmth     /// The keeper's heat.
+  motion     /// A moth that is not where its heading takes it.
+  deaf       /// A moth flying against its steering.
+  score
+  ending     /// A shift that ended, or went on, against the rules.
+}
 /// Values for wall contacts are in raw steps.
 export struct Fault {
   tick_number: u32 = 0
@@ -39,6 +66,23 @@ export struct Entry {
   burning: u32 = 0
   pos: fixed64x2 = (0, 0)
 }
+// A tile and two fractions keep every raw step, including one step short of a wall.
+export struct Place { tile: u16 x: u16 y: u16 }
+
+fn pack(p: fixed64x2) -> Place {
+  let at = Greenhouse.tile(at = p)
+  return Place(tile = at.y * w + at.x, x = raw(p.x) & 65535, y = raw(p.y) & 65535)
+}
+
+fn unpack(p: Place) -> fixed64x2 {
+  return (fixed64(p.tile % w) + from_raw(i64(p.x)), fixed64(p.tile / w) + from_raw(i64(p.y)))
+}
+
+example {
+  let p: fixed64x2 = (36 - from_raw(1), 19 + from_raw(1))
+  unpack(p = pack(p = p)) == p and size(Place) == 6
+}
+
 export state {
   fault: Fault
   last: Entry
@@ -48,12 +92,134 @@ export state {
   distance: [[u8; area]; 6]
   sight: [u32; area]
   built: bool = false
+  /// The tick before, as it was at its end.
+  was_fuel: [u8 in 0..=2; 6]
+  was_heat: u32 in 0..=warmest = warmest
+  was_used: u32 = 0
+  held: bool = false
+  crates: [u32 in 0..=5; 3] = [5, 5, 5]
+  refills: u32 = 0
+  was_broken: u32 = 0
+  was_rounds: u32 = 0
+  won: u32 = 0
+  lost: u32 = 0
+  record: u32 = 18001
+  quota: u32 = 128
+  resting: bool = false
+  open: [bool; 2]
+  move: [bool; 2]
+  pressed: bool = false
+  was_age: u32 = 0
+  track: [fixed64; 6]
+  down: [bool; 6]
+  carry: [i32 in -29..=29; 6]
+  stunned: u32 in 0..=30 = 0
+  was_places: [Place; Moths.count]
+  /// For each lamp a bit for each of the last twelve waves: whether it burned then.
+  past: [u32; 6]
+  /// Velocities of the next group before it steers.
+  headings: [fixed64x3; Moths.ears]
+  turns: u32 = 0
+}
+
+const warmest = 900
+const fastest: fixed64 = 1.5
+
+// Lets a surge strike. The first lamp that burns, counted from a drawn one, loses a cell.
+fn strike(fuel: &[u8 in 0..=2; 6], first: u32 in 0..6) {
+  for i in 0..6 {
+    let j = (first + i) % 6
+    if fuel[j] == 2 { fuel[j] = 1 break }
+  }
+}
+
+example {
+  let fuel = stack([u8 in 0..=2; 6])
+  for i in 0..6 { fuel[i] = if i == 1 or i == 4 then 2 else i % 2 }
+  strike(fuel = &fuel, first = 2)
+  fuel[4] == 1 and fuel[1] == 2 and fuel[3] == 1
+}
+
+// The keeper's heat after a tick: a burned cell first, then a bite, and then the tile and the shield.
+fn warmed(
+  heat: u32 in 0..=warmest,
+  burned: bool,
+  bitten: bool,
+  glow: u32 in 0..=Light.power,
+  guards: bool,
+) -> u32 in 0..=warmest {
+  let fed = min(heat + (if burned then 450 else 0), warmest)
+  let hurt = if bitten then max(fed - 180, 0) else fed
+  if guards { return max(hurt - 2, 0) }
+  return if glow >= 4 then min(hurt + 6, warmest) else max(hurt - 1, 0)
+}
+
+example {
+  warmed(heat = 500, burned = false, bitten = false, glow = 3, guards = false) == 499
+  warmed(heat = 500, burned = false, bitten = false, glow = 4, guards = false) == 506
+  warmed(heat = 500, burned = false, bitten = true, glow = 12, guards = true) == 318
+  warmed(heat = 800, burned = true, bitten = false, glow = 0, guards = false) == 899
+}
+
+// The hatch is itself a steering tick. Give it a starting point just as for any other flight.
+fn nursery(own: &State, scene: Shift.Scene, seed: u32, active: u32 in 1..=Moths.count) {
+  own.turns = 0
+  for k in 0..Moths.ears { own.headings[k] = (0, 0, 0) }
+  for i in 0..active {
+    let draw = Lattices.hash2(seed = seed, x = i, y = 79)
+    let x: fixed64 = 1.5 + (i % 3) * 12 + Random.below(draw = draw, n = 11)
+    let y: fixed64 = (if i % 6 < 3 then 3.5 else 13.5) + (if draw % 2 == 0 then 0 else 4)
+    own.was_places[i] = pack(p = if scene == .knot then (6.5, 5.5) else (x, y))
+  }
+}
+
+example {
+  let own = stack(State)
+  own.nursery(scene = .knot, seed = 7, active = 6)
+  unpack(p = own.was_places[5]) == (6.5, 5.5)
+  own.nursery(scene = .rounds, seed = 7, active = 6)
+  let p = unpack(p = own.was_places[5])
+  p.x >= 25.5 and p.x <= 35.5 and (p.y == 13.5 or p.y == 17.5)
+}
+
+// Slide along the unblocked axes in walking order.
+fn landing(walls: [[bool; w]; h], from: fixed64x2, velocity: fixed64x2) -> fixed64x2 {
+  let goal = from + velocity / 30
+  let across = Greenhouse.tile(at = (goal.x, from.y))
+  let x = if walls[across.y][across.x] then from.x else goal.x
+  let along = Greenhouse.tile(at = (x, goal.y))
+  let y = if walls[along.y][along.x] then from.y else goal.y
+  return (x, y)
+}
+
+example {
+  let walls = stack([[bool; w]; h])
+  let from: fixed64x2 = (4.5, 4.99)
+  let p = landing(walls = walls, from = from, velocity = (1.5, 1.5))
+  let step: fixed64 = 0.05
+  p == from + (step, step) and p != from
+  landing(walls = walls, from = from, velocity = (0, 0)) == from
+  walls[5][4] = true
+  landing(walls = walls, from = from, velocity = (1.5, 1.5)) == from + (step, 0)
+}
+
+// How a tick that was played has to leave the shift.
+fn outcome(heat: u32, is_out: bool, lit: u32, safe: u32, active: u32, target: u32) -> Shift.Phase {
+  if heat == 0 { return .lost }
+  return if is_out and lit == 6 and u64(safe) * 256 >= u64(target) * active then .won else .working
+}
+
+example {
+  outcome(heat = 1, is_out = true, lit = 6, safe = 32, active = 64, target = 128) == .won
+  outcome(heat = 1, is_out = true, lit = 5, safe = 64, active = 64, target = 128) == .working
+  outcome(heat = 1, is_out = true, lit = 6, safe = 31, active = 64, target = 128) == .working
+  outcome(heat = 1, is_out = false, lit = 6, safe = 64, active = 64, target = 128) == .working
+  outcome(heat = 0, is_out = true, lit = 6, safe = 64, active = 64, target = 128) == .lost
 }
 
 /// Reads a sample by tick, starting at one.
 export fn sample(own: &State, who: asker in 0..8, number: u32) -> Entry? {
-  let back = own.history.back_of(number) else { return none }
-  return if own.history.tick_of(back) == number then own.history.last(back) else none
+  return own.history.of_tick(number)
 }
 
 fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
@@ -67,6 +233,207 @@ fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
       permitted = need,
     )
   }
+}
+
+fn blade(own: &State, i: u32 in 0..2, begins: bool, played: bool, raised: bool, upper: bool, lower: bool) -> bool {
+  let was = own.open[i]
+  let now = not begins and (was != (played and own.move[i]))
+  own.open[i] = now
+  own.move[i] = false
+  if raised != now or upper != now or lower == now {
+    own.report(kind = .shutter, a = i, b = 0, got = bits_of(raised, upper, lower), need = bits_of(now, now, not now))
+  }
+  return was != now
+}
+
+positional fn bits_of(a: bool, b: bool, c: bool) -> i64 in 0..=7 {
+  return (if a then 4 else 0) + (if b then 2 else 0) + (if c then 1 else 0)
+}
+
+fn blocked(at: fixed64x2, x: i32, y: i32, swarm: [SpatialGrid.Point]) -> bool {
+  if all(abs(at - (x + 0.5, y + 0.5)) <= 0.5 + Greenhouse.radius) { return true }
+  return any(for m in swarm { floor(m.position.x) == x and floor(m.position.y) == y })
+}
+
+example {
+  let own = stack(State)
+  let swarm = stack([SpatialGrid.Point; 1])
+  swarm[0].position = (15, 3, 0)
+  blocked(at = (2, 5), x = 15, y = 3, swarm = swarm)
+  not blocked(at = (2, 5), x = 15, y = 5, swarm = swarm)
+  own.move[0] = true
+  own.blade(i = 0, begins = false, played = true, raised = true, upper = false, lower = false)
+  own.fault.kind == .shutter and own.fault.permitted == 6
+}
+
+struct Score {
+  age: u32
+  rounds: u32
+  wins: u32
+  losses: u32
+  best: u32?
+  target: u32
+}
+
+fn score(own: &State, actual: Score, due: Shift.Phase) {
+  if due != .working {
+    sat(own.was_rounds += 1)
+    if due == .won {
+      sat(own.won += 1)
+      own.record = min(own.record, actual.age)
+    } else {
+      sat(own.lost += 1)
+    }
+  }
+  let best = actual.best else 18001
+  if actual.rounds != own.was_rounds {
+    own.report(kind = .score, a = 0, b = actual.age, got = actual.rounds, need = own.was_rounds)
+  }
+  if actual.wins != own.won { own.report(kind = .score, a = 1, b = actual.age, got = actual.wins, need = own.won) }
+  if actual.losses != own.lost {
+    own.report(kind = .score, a = 2, b = actual.age, got = actual.losses, need = own.lost)
+  }
+  if best != own.record { own.report(kind = .score, a = 3, b = actual.age, got = best, need = own.record) }
+  if actual.target != own.quota {
+    own.report(kind = .score, a = 4, b = actual.age, got = actual.target, need = own.quota)
+  }
+}
+
+example {
+  let own = stack(State)
+  var actual = Score(age = 931, rounds = 1, wins = 1, losses = 0, best = 931, target = 128)
+  own.score(actual = actual, due = .won)
+  own.record == 931 and own.won == 1 and own.fault.kind == .clear
+  actual.best = 930
+  own.score(actual = actual, due = .working)
+  own.fault.kind == .score and own.fault.subject == 3
+  own.fault = Fault()
+  actual.best = 931
+  actual.target = 136
+  own.score(actual = actual, due = .working)
+  own.fault.kind == .score and own.fault.subject == 4
+  own.fault = Fault()
+  actual.wins = 2
+  own.score(actual = actual, due = .working)
+  own.fault.kind == .score and own.fault.subject == 1
+}
+
+// The three depots refill before the walk, even during a blackout with ten times as many surges.
+fn supply(
+  own: &State,
+  age: u32,
+  at: fixed64x2,
+  carrying: u32 in 0..=4,
+  stock: [u8 in 0..=5; 3],
+  credits: u32,
+) -> u32 in 0..=4 {
+  var bag: u32 in 0..=4 = carrying
+  if age == 0 { own.refills = 0 }
+  for i in 0..3 {
+    var n: u32 in 0..=5 = if age == 0 then 5 else own.crates[i]
+    if age % 900 == 0 and n < 5 { n += 1 sat(own.refills += 1) }
+    let crate = Stores.depots[i]
+    if age > 0 and bag < 4 and all(abs(at - crate) <= 1) and Greenhouse.reaches(at = at, crate = crate) {
+      let taken = min(n, 4 - bag)
+      n -= taken
+      bag += taken
+    }
+    own.crates[i] = n
+    if n != stock[i] { own.report(kind = .depot, a = i, b = age, got = stock[i], need = n) }
+  }
+  if credits != own.refills { own.report(kind = .depot, a = 3, b = age, got = credits, need = own.refills) }
+  return bag
+}
+
+example {
+  let own = stack(State)
+  let stock = stack([u8 in 0..=5; 3])
+  stock[0] = 1
+  stock[1] = 5
+  stock[2] = 5
+  own.supply(age = 1, at = (2.5, 5.5), carrying = 0, stock = stock, credits = 0) == 4
+  own.fault.kind == .clear
+  own.supply(age = 900, at = (8, 5), carrying = 4, stock = stock, credits = 0) == 4
+  own.fault.kind == .depot and own.fault.subject == 0 and own.fault.permitted == 2
+}
+
+fn deliver(own: &State, i: u32 in 0..6, before: u32 in 0..=2, got: u32, available: u32 in 0..=4) -> u32 in 0..=2 {
+  let taken = min(available, 2 - before)
+  let need = before + taken
+  if got != need { own.report(kind = .fuel, a = i, b = available, got = got, need = need) }
+  own.was_fuel[i] = need
+  return taken
+}
+
+example {
+  let own = stack(State)
+  own.deliver(i = 2, before = 1, got = 1, available = 4) == 1
+  own.fault.kind == .fuel and own.fault.permitted == 2
+}
+
+// Count raw travel independently of Rates and of the patrol's stored direction.
+fn patrol(own: &State, bugs: [Beetle.Patrol; 6], seed: u32, age: u32, from: fixed64x2, to: fixed64x2) -> bool {
+  var hit = false
+  for i in 0..6 {
+    let x: fixed64 = 10.5 + (i % 3) * 12
+    let low: fixed64 = if i < 3 then 1.5 else 11.5
+    if age <= 1 {
+      let draw = Lattices.hash2(seed = seed, x = i, y = 75)
+      own.track[i] = low + Random.below(draw = draw, n = 9)
+      own.down[i] = draw % 2 == 0
+      own.carry[i] = 0
+    }
+    let y = own.track[i]
+    let travel = own.carry[i] + (if own.down[i] then 131072 else -131072)
+    own.carry[i] = travel % 30
+    let end = clamp(y + from_raw(i64(travel / 30)), low, low + 8)
+    own.track[i] = end
+    if end == low or end == low + 8 { own.down[i] = end == low }
+    let b = bugs[i]
+    if b.south != own.down[i] {
+      own.report(kind = .patrol, a = i, b = age, got = if b.south then 1 else 0, need = if own.down[i] then 1 else 0)
+    }
+    if b.was != (x, y) or b.pos != (x, end) {
+      let wrong = if b.was != (x, y) then b.was else b.pos
+      own.report(
+        kind = .patrol,
+        a = i,
+        b = age,
+        got = raw(if wrong.x != x then wrong.x else wrong.y),
+        need = raw(if wrong.x != x then x else if b.was != (x, y) then y else end),
+      )
+    }
+    if abs(from.x - x) <= 1 and abs(from.y - y) <= 1 {
+      hit = hit or Greenhouse.bitten(at = clamp(from), to = clamp(to), bug = (x, clamp(end)), was = (x, clamp(y)))
+    }
+  }
+  return hit
+}
+
+example {
+  let own = stack(State)
+  let bugs = stack([Beetle.Patrol; 6])
+  not own.patrol(bugs = bugs, seed = 7, age = 1, from = (2, 5), to = (2, 5))
+  own.fault.kind == .patrol
+  let p: fixed64x2 = (10.5, own.track[0])
+  own.patrol(bugs = bugs, seed = 7, age = 2, from = p, to = p)
+}
+
+// A new bite cannot land while the keeper is stunned. The script resumes after the thirtieth tick.
+fn bitten(own: &State, hit: bool, shield: bool) -> bool {
+  if own.stunned > 0 { own.stunned -= 1 return false }
+  if not hit or shield { return false }
+  own.stunned = 30
+  return true
+}
+
+example {
+  let own = stack(State)
+  not own.bitten(hit = false, shield = false)
+  not own.bitten(hit = true, shield = true)
+  own.bitten(hit = true, shield = false)
+  for i in 0..30 { not own.bitten(hit = true, shield = false) }
+  own.bitten(hit = true, shield = false)
 }
 
 // A breadth-first walk from a socket, independent of Light's local recurrence.
@@ -124,7 +491,164 @@ example {
   not visible(walls = walls, a = a, b = b) and not visible(walls = walls, a = b, b = a)
 }
 
+// Reconstruct the goal independently. Equal headings can be correct even for many successive turns.
+fn aim(p: fixed64x2, glow: [[u8 in 0..=Light.power; w]; h], draw: u32) -> fixed64x3 {
+  let t = Greenhouse.tile(at = p)
+  let power = glow[t.y][t.x]
+  if power == 0 {
+    let pick = Random.below(draw = draw, n = 441)
+    return (fixed64(pick % 21) - 10, fixed64(pick / 21) - 10, 0)
+  }
+  if power == 12 { return (t.y + 0.5 - p.y, p.x - (t.x + 0.5), 0) }
+  let x = clamp(t.x, 1, w - 2)
+  let y = clamp(t.y, 1, h - 2)
+  return (i32(glow[y][x + 1]) - glow[y][x - 1], i32(glow[y + 1][x]) - glow[y - 1][x], 0)
+}
+
+fn hear(own: &State, i: u32, previous: fixed64x3, goal: fixed64x3, pull: fixed64x3, got: fixed64x3) {
+  let want = Flocks.blend(
+    preference = pull,
+    velocity = previous,
+    goal = goal,
+    plane = (0, 0, 1),
+    goal_weight = 0.45,
+    inertia = 0.4,
+  )
+      * 1.5
+  if want != got {
+    let x = want.x != got.x
+    own.report(
+      kind = .deaf,
+      a = i,
+      b = if x then 0 else 1,
+      got = raw(if x then got.x else got.y),
+      need = raw(if x then want.x else want.y),
+    )
+  }
+}
+
+example {
+  let own = stack(State)
+  let glow = stack([[u8 in 0..=Light.power; w]; h])
+  glow[5][5] = 11
+  glow[5][6] = 12
+  let toward = aim(p = (5.5, 5.5), glow = glow, draw = 0)
+  aim(p = (6.75, 5.5), glow = glow, draw = 0) == (0, 0.25, 0)
+  own.hear(i = 3, previous = (0, 0, 0), goal = toward, pull = (0, 0, 0), got = (0, 0, 0))
+  own.fault.kind == .deaf and own.fault.subject == 3 and own.fault.permitted > 0
+}
+
 tick {
+  let begins = shift.age == 0
+  // The keeper can end a shift in a tick that all have played. The clock ends it before anybody has.
+  if shift.fresh {
+    was_rounds = 0
+    won = 0
+    lost = 0
+    record = 18001
+  }
+  if begins { quota = 128 + min(won, 10) * 8 }
+  let runs_out = not begins and not resting and was_age == 18000
+  let is_played = begins or (not runs_out and not resting)
+  var result: Shift.Phase = if runs_out then .lost else .working
+  // Check the move requested last tick before deciding whether the new request is safe.
+  var changed = false
+  for i in 0..2 {
+    let x = 15 + 6 * i
+    let y = 3 + 10 * i
+    let moved = state.blade(
+      i = i,
+      begins = begins,
+      played = is_played,
+      raised = house.open[i],
+      upper = house.walls[y][x],
+      lower = house.walls[y + 2][x],
+    )
+    changed = changed or moved
+  }
+  let swing = is_played
+      and not begins
+      and (if keeper.manual then keeper.swinging else was_rounds % 2 == 0 and (shift.age == 2 or shift.age == 560))
+  var refused = false
+  if swing and not pressed {
+    let south = if keeper.manual then keeper.pos.y > 10 else shift.age == 560
+    let i = if south then 1 else 0
+    let y = 3 + 10 * i + (if open[i] then 2 else 0)
+    refused = blocked(at = keeper.pos, x = 15 + 6 * i, y = y, swarm = moths.swarm[0..moths.active])
+    move[i] = not refused
+  }
+  pressed = swing
+  if changed != house.changed or refused != house.refused or move[0] != house.queued[0] or move[1] != house.queued[1] {
+    state.report(
+      kind = .shutter,
+      a = shift.age,
+      b = 1,
+      got = bits_of(house.refused, house.queued[0], house.queued[1]) + (if house.changed then 8 else 0),
+      need = bits_of(refused, move[0], move[1]) + (if changed then 8 else 0),
+    )
+  }
+  var is_bitten = false
+  var bag: u32 in 0..=4 = if begins then 0 else min(last.pack, 4)
+  let burned = is_played and not begins and keeper.burns and not held and was_heat < warmest and bag > 0
+  let used: u32 = if begins then 0 else sat(was_used + (if burned then 1 else 0))
+  if keeper.used != used { state.report(kind = .cells, a = shift.age, b = bag, got = keeper.used, need = used) }
+  if burned { bag = max(bag - 1, 0) }
+  held = keeper.burns
+  if begins { stunned = 0 }
+  if is_played {
+    let from: fixed64x2 = if begins or ticks == 0 then (2.5, 5.5) else last.pos
+    let hit = state.patrol(bugs = beetles.bugs[..], seed = shift.seed, age = shift.age, from = from, to = keeper.pos)
+    if not begins {
+      if keeper.from_pos != from or (stunned > 0 and keeper.pos != from) {
+        let wrong = if keeper.from_pos != from then keeper.from_pos else keeper.pos
+        state.report(
+          kind = .bite,
+          a = shift.age,
+          b = stunned,
+          got = raw(if wrong.x != from.x then wrong.x else wrong.y),
+          need = raw(if wrong.x != from.x then from.x else from.y),
+        )
+      }
+      is_bitten = state.bitten(hit = hit, shield = keeper.shield)
+      let breaks = is_bitten and bag > 0
+      if breaks { bag = max(bag - 1, 0) }
+      let due: u32 = sat(was_broken + (if breaks then 1 else 0))
+      if keeper.broken != due {
+        state.report(kind = .bite, a = shift.age, b = stunned, got = keeper.broken, need = due)
+      }
+    }
+  }
+  if is_played {
+    bag = state.supply(
+      age = shift.age,
+      at = keeper.pos,
+      carrying = bag,
+      stock = stores.stock[..],
+      credits = stores.credits,
+    )
+  }
+  let every: u32 = if shift.scene == .blackout then 90 else Shift.interval
+  let fuel = stack([u8 in 0..=2; 6])
+  for i in 0..6 { fuel[i] = was_fuel[i] }
+  if begins {
+    for i in 0..6 { fuel[i] = if i * 2 < shift.initial then 2 else 0 }
+  } else if is_played and shift.age % every == 0 {
+    let draw = Lattices.hash2(seed = shift.seed, x = i32(shift.age), y = 91)
+    strike(fuel = &fuel, first = Random.below(draw = draw, n = 6))
+  }
+  // Light goes out from the sockets as they were before the keeper fed one.
+  if begins or house.changed { for i in 0..6 { past[i] = 0 } }
+  if is_played and shift.age % 3 == 0 {
+    for i in 0..6 { past[i] = ((past[i] << 1) & 4095) | (if fuel[i] == 2 then 1 else 0) }
+  }
+  let feet = Greenhouse.tile(at = keeper.pos)
+  for i in 0..6 {
+    let socket = Lamps.tile(i = i)
+    let is_fed = feet.x == socket.x and feet.y == socket.y and is_played and not begins
+    let given = state.deliver(i = i, before = fuel[i], got = lamps.fuel[i], available = if is_fed then bag else 0)
+    bag = max(bag - given, 0)
+  }
+  if bag != keeper.bag { state.report(kind = .cells, a = feet.x, b = feet.y, got = keeper.bag, need = bag) }
   if not built or house.changed {
     for i in 0..6 { distances(walls = house.walls[..], start = Lamps.tile(i = i), out = &distance[i]) }
     for j in 0..area {
@@ -141,7 +665,7 @@ tick {
   for y in 0..h {
     if shift.phase == .working and not house.changed and shift.age != 0 and y % 3 != shift.age % 3 { continue }
     for x in 0..w {
-      let want = expected(distance = distance[..], past = light.past[..], j = y * w + x)
+      let want = expected(distance = distance[..], past = past[..], j = y * w + x)
       let got = light.glow[y][x]
       if want != got { state.report(kind = .heat, a = x, b = y, got = got, need = want) }
     }
@@ -172,7 +696,87 @@ tick {
     if light.glow[t.y][t.x] >= 6 { sat(safe += 1) }
   }
   if safe != moths.safe { state.report(kind = .shelter, a = 0, b = 0, got = moths.safe, need = safe) }
-  let t = Greenhouse.tile(at = keeper.pos)
+  if is_played and not begins {
+    let glow = light.glow[feet.y][feet.x]
+    let calm = warmed(heat = was_heat, burned = burned, bitten = is_bitten, glow = glow, guards = keeper.shield)
+    if keeper.heat != calm {
+      state.report(kind = .warmth, a = feet.x, b = feet.y, got = keeper.heat, need = calm)
+    }
+    result = outcome(
+      heat = keeper.heat,
+      is_out = feet.x == 2 and feet.y == 15,
+      lit = count(for n in lamps.fuel where n == 2),
+      safe = safe,
+      active = moths.active,
+      target = quota,
+    )
+    if shift.phase != result {
+      state.report(kind = .ending, a = shift.age, b = safe, got = u32(shift.phase), need = u32(result))
+    }
+  } else if runs_out {
+    if shift.phase != .lost {
+      state.report(kind = .ending, a = shift.age, b = safe, got = u32(shift.phase), need = u32(Shift.Phase.lost))
+    }
+  }
+  if begins or ticks == 0 { state.nursery(scene = shift.scene, seed = shift.seed, active = moths.active) }
+  if is_played {
+    for i in 0..moths.active {
+      let v: fixed64x2 = (moths.velocity[i].x, moths.velocity[i].y)
+      let p: fixed64x2 = (moths.swarm[i].position.x, moths.swarm[i].position.y)
+      if any(abs(v) > fastest) {
+        state.report(kind = .motion, a = i, b = 0, got = raw(max(abs(v.x), abs(v.y))), need = raw(fastest))
+      }
+      let start = unpack(p = was_places[i])
+      let want = landing(walls = house.walls[..], from = start, velocity = v)
+      if p.x != want.x {
+        state.report(kind = .motion, a = i, b = 1, got = raw(p.x), need = raw(want.x))
+      } else if p.y != want.y {
+        state.report(kind = .motion, a = i, b = 2, got = raw(p.y), need = raw(want.y))
+      }
+    }
+    let blocks = (moths.active + Moths.ears - 1) / Moths.ears
+    if turns == 0 or shift.age % shift.interval_ticks == 0 {
+      let first = turns % blocks * Moths.ears
+      let seed = Lattices.hash2(seed = shift.seed, x = shift.age, y = 87)
+      for k in 0..Moths.ears {
+        let i = first + k
+        if i >= moths.active { break }
+        let goal = aim(
+          p = unpack(p = was_places[i]),
+          glow = light.glow[..],
+          draw = Lattices.hash2(seed = seed, x = i, y = 0),
+        )
+        state.hear(i = i, previous = headings[k], goal = goal, pull = moths.pull[k], got = moths.velocity[i])
+      }
+      sat(turns += 1)
+    }
+    if turns != moths.turns {
+      state.report(kind = .deaf, a = moths.active, b = shift.age, got = moths.turns, need = turns)
+    }
+    let next = turns % blocks * Moths.ears
+    for k in 0..Moths.ears {
+      if next + k >= moths.active { break }
+      headings[k] = moths.velocity[next + k]
+    }
+  }
+  for i in 0..moths.active { was_places[i] = pack(p = (moths.swarm[i].position.x, moths.swarm[i].position.y)) }
+  was_heat = keeper.heat
+  was_used = keeper.used
+  was_broken = keeper.broken
+  state.score(
+    actual = Score(
+      age = shift.age,
+      rounds = shift.rounds,
+      wins = shift.wins,
+      losses = shift.losses,
+      best = shift.best,
+      target = shift.target,
+    ),
+    due = result,
+  )
+  resting = shift.phase != .working
+  was_age = shift.age
+  let t = feet
   for y in max(t.y - 1, 0)..=min(t.y + 1, h - 1) {
     for x in max(t.x - 1, 0)..=min(t.x + 1, w - 1) {
       if not house.walls[y][x] { continue }

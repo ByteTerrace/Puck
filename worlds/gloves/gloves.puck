@@ -36,7 +36,7 @@ import Texts
 import TextInput
 import Utf8
 import Ledger
-import BlockLetters
+import DotLetters
 import Histories
 
 input players: [PlayerDevices.State?; 4]
@@ -794,10 +794,10 @@ pass lettering: graphics(screen) {
       }
     }
     let xy = (x, y) + p * (2.5, 5.333) * scale
-    return ((xy, 0, 1), p, ink, BlockLetters.dots(code))
+    return ((xy, 0, 1), p, ink, DotLetters.dots(code = code))
   }
   fragment(p: float32x2, ink: float32x3, mask: u32) -> color0 {
-    if not BlockLetters.is_lit(mask, p) { discard }
+    if not DotLetters.is_lit(dots = mask, at = (p + (1, 1)) * 0.5) { discard }
     return (ink, 1)
   }
   draw 6, instances = 280
