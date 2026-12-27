@@ -119,7 +119,8 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
     let from = k.ranges.count
     for at in one.known.log..max(one.known.log, k.r.log.count) {
       let it = k.r.log.get(at) else { break }
-      if it.what == .use or Proof.was_there(&k, it.atom, one) != (pass == 0) or is_met(&k, it.atom) { continue }
+      if it.what == .use or it.what == .stop { continue }
+      if Proof.was_there(&k, it.atom, one) != (pass == 0) or is_met(&k, it.atom) { continue }
       let other = k.r.same.get(it.atom) else it.atom
       if pass == 0 {
         k.room.push(&k.ranges, Proof.Narrowed(atom = it.atom, range = k.r.range(it.atom)))

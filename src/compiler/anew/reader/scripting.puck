@@ -69,9 +69,12 @@ export positional fn members(c: &Writing.Writer, of: u32, node: u32, parts: &Lis
           c.s.text(part.name),
           c.s.tree.declared(node),
         )
+      } else {
+        is_right = false
       }
-      is_right = false
-      continue
+      // The script is read all the same, so it keeps a place, under a name that no source can write. Its struct
+      // stands, so that what the script says of it is read.
+      part.name = c.s.run(c.s.kept.joined(["'", c.s.text(part.name)]))
     }
     // It begins as one that does not run.
     let zeros: &[Edges.End] = c.work.zeros(Constants.atoms_in(&c, part.type))

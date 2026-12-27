@@ -10,7 +10,8 @@
 ///
 /// What nobody has read yet can have an atom too, so that what a struct says of its members is known of the ones that
 /// lie there. A module that works with addresses knows only of room that its functions made and gave to nobody: any
-/// other thread can write the rest.
+/// other thread can write the rest. What this one read or wrote there last is noted all the same ([seen]), for the one
+/// question whether a write of it keeps what a struct says.
 ///
 /// What lies at a spot is asked at every load: `last` leads to the row that holds. A write looks at all rows that hold,
 /// of which a function has some hundred, and at none that ended: a word of `live` says of 64 rows which do.
@@ -342,9 +343,15 @@ positional fn is_own(c: &Contents, at: u32) -> bool {
   return is == .amount or is == .constant or (is == .room and not (c.lent.get(root) else true))
 }
 
+/// Whether another thread can write what lies at the spot [at].
+export positional fn is_shared(c: &Contents, at: u32) -> bool { return c.is_raw and not c.is_own(at) }
+
 /// The atom that lies at the spot [at], or [Core.nowhere] where nobody knows one.
-export positional fn known(c: &Contents, at: u32) -> u32 {
-  if c.is_raw and not c.is_own(at) { return nowhere }
+export positional fn known(c: &Contents, at: u32) -> u32 { return if c.is_shared(at) then nowhere else c.seen(at) }
+
+/// The atom that this function read from the spot [at] or wrote to it last, unless it wrote something since that can lie
+/// there, or [Core.nowhere]. Where the spot [is_shared] another one can lie there by now.
+export positional fn seen(c: &Contents, at: u32) -> u32 {
   var row = c.last.get(at) else nowhere
   while row != nowhere bound greatest(u32) {
     let one = c.held.get(row) else { break }
@@ -356,7 +363,12 @@ export positional fn known(c: &Contents, at: u32) -> u32 {
 
 /// Notes that the atom [atom] lies at the spot [at].
 export positional fn hold(c: &Contents, at: u32, atom: u32) {
-  if atom == nowhere or (c.is_raw and not c.is_own(at)) { return }
+  if atom == nowhere { return }
+  // Each read of what others can write gives another number, and the last one counts.
+  if c.is_shared(at) {
+    let last = c.last.get(at) else nowhere
+    if last != nowhere and c.is_live(last) { c.ends(last) }
+  }
   let row = c.room.put(&c.held, Held(spot = at, atom = atom, before = c.last.get(at) else nowhere))
   let _ = c.last.set(index = at, item = row)
   if row / BitWords.word_bits >= c.live.count { c.room.push(&c.live, 0) }

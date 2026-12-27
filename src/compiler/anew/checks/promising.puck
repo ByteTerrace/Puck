@@ -51,6 +51,7 @@ export struct Maker {
   started: &[u64] = []
   laid: Lists.List(Laying)               /// The buffers in their order,
   homes: Lists.List(Lastcheck.Home)
+  turns: Lists.List(Lastcheck.Turn)
   shown: &[u64] = []                     /// and by byte of the frame whether a type calls it public there.
   frozen: [u64; 4] = 0                   /// The shapes of memory that is only read, a bit each.
   cpu: Chips.Row             /// The processor whose code is checked.
@@ -75,6 +76,7 @@ export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) 
   p.reaches = Lists.List(memory = [])
   p.laid = Lists.List(memory = [])
   p.homes = Lists.List(memory = [])
+  p.turns = Lists.List(memory = [])
   p.shown = []
   p.cpu = Chips.row(chip)
   p.buffered = p.room.zeros(Lastcheck.word_rows)
@@ -673,6 +675,24 @@ export positional fn names(p: &Maker, at: u32, nth: u32) {
   p.room.push(&p.homes, Lastcheck.Home(at = at, from = one.at, to = sat(one.at + one.bytes)))
 }
 
+// The bytes of one distance in a table.
+const each_distance: u32 = 4
+
+/// Says that the jump at the byte [at] of [code] goes through a table of [count] distances of [each] bytes, which
+/// begins at the byte [lies]. What does not do so in the one way that the check knows is told of no place, and so
+/// refused. Where it goes is read from the table itself.
+export positional fn goes_through(p: &Maker, chip: Chips.Chip, code: [u8], at: u32, lies: u32, count: u32, each: u32) {
+  if chip != .x64 or each != each_distance or count == 0 { return }
+  let from = X64Reading.by_table(code, at, lies) else { return }
+  let table = code[lies..sat(u64(lies) + sat(u64(count) * each_distance))] else { return }
+  for k in 0..count {
+    let back = load(u32, table[sat(u64(k) * each_distance)..]) else { return }
+    // One that leads nowhere in the code is told as a place behind it, where the check follows nobody.
+    let to = lies - back else greatest(u32)
+    p.room.push(&p.turns, Lastcheck.Turn(from = from, at = at, to = to))
+  }
+}
+
 /// Says that the type which a source gave to the buffer [nth] of those told before hides its bytes `from..to`, and none
 /// that nobody says. Whoever made the code says it, but it only makes the check stricter: no secret goes to the rest of
 /// that buffer.
@@ -707,6 +727,7 @@ export positional fn ends(p: &Maker) {
   p.promise.calls = p.called.used()
   p.promise.reaches = p.reaches.used()
   p.promise.homes = p.homes.used()
+  p.promise.turns = p.turns.used()
   p.promise.shown = p.shown
   p.promise.buffers = p.buffered
   p.promise.starts = p.started

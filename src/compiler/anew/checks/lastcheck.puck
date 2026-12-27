@@ -76,6 +76,7 @@ export enum Flows: u8 {
   stops = 5     /// Nowhere: a trap.
   away = 6      /// Where a register or memory says.
   unknown = 7   /// The bytes are no instruction.
+  ways = 8      /// To the places that [Promise.turns] has of it.
 }
 
 /// What a processor says of one instruction.
@@ -174,6 +175,10 @@ export struct Reach {
 /// offset alone does not say it: `b[i - 1]` begins in front of `b`.
 export struct Home { at: u32 = 0 from: i64 = 0 to: i64 = 0 }
 
+/// One of the places to which the jump at [at] goes through a table of the function. The instructions that work out
+/// where begin at [from], and run one behind the other or not at all.
+export struct Turn { from: u32 = 0 at: u32 = 0 to: u32 = 0 }
+
 /// What the functions that ran before may have left of secrets where the frame lies.
 export enum Stale: u8 {
   nothing = 0     /// Nothing, as nobody says how the frame is laid out.
@@ -195,6 +200,7 @@ export struct Promise {
   calls: [Called] = []
   reaches: [Reach] = []   /// What the calls reach, where that is known.
   homes: [Home] = []
+  turns: [Turn] = []      /// Where the jumps through tables go.
   link: u128 = 0          /// The register that has where the function returns to, or none if that lies on the stack.
   stale: Stale = .nothing  /// What counts as a secret in the frame before the function writes there.
   /// Whether the processor promises the same time only in the mode [even_time], so that no secret is worked on before
@@ -1894,6 +1900,24 @@ export positional fn check(
     }
     at = next
   }
+  for one in promise.turns {
+    let had = begins[one.to] else {
+      found = Finding(at = one.at, why = .through)
+      return false
+    }
+    leads[one.to] = sat(leads[one.to] + 1) else { return false }
+    if had != 0 { continue }
+    starts[count] = one.to else { return false }
+    wrap(count += 1)
+    begins[one.to] = count else { return false }
+  }
+  // Nobody comes in between what works out such a place and the jump.
+  for one in promise.turns {
+    if any(for k in sat(one.from + 1)..=one.at { (begins[k] else 1) != 0 }) {
+      found = Finding(at = one.at, why = .through)
+      return false
+    }
+  }
   let states = room([State; count], &from) else {
     found = Finding(why = .unknown)
     return false
@@ -1926,9 +1950,10 @@ export positional fn check(
         i.home_from = home.from
         i.home_to = home.to
       }
+      if i.flows == .away and any(for one in promise.turns { one.at == at }) { i.flows = .ways }
       if i.length == 0 { found = Finding(at = at, why = .unknown) } else { step(&promise, &s, &i, &found, at) }
       let next = sat(at + i.length)
-      let is_end = i.flows == .back or i.flows == .stops or i.flows == .jump
+      let is_end = i.flows == .back or i.flows == .stops or i.flows == .jump or i.flows == .ways
       // Code that runs on past its end goes where nobody follows.
       if not is_end and next >= length and found.why == .nothing { found = Finding(at = at, why = .through) }
       if found.why != .nothing { return false }
@@ -1969,6 +1994,17 @@ export positional fn check(
           wrap(waiting += 1)
         }
         break
+      }
+      if i.flows == .ways {
+        for one in promise.turns {
+          if one.at != at { continue }
+          let to = sat((begins[one.to] else 0) - 1)
+          let there = &states[to] else { return false }
+          if not joined(&promise, &there, &s) or (waits[to] else true) { continue }
+          waits[to] = true else { return false }
+          queue[waiting] = to else { return false }
+          wrap(waiting += 1)
+        }
       }
       if is_end { break }
       at = next

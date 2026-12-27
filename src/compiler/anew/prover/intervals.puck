@@ -31,7 +31,12 @@ export positional fn gathered(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Ran
 export positional fn bits_counted(op: Core.Op, x: Bounds.Range, width: i256 in 0..=256) -> Bounds.Range {
   let all = Bounds.between(0, width)
   let is_some = x.excludes_zero()
-  if op == .trailing_zeros { return if is_some then Bounds.between(0, max(width, 1) - 1) else all }
+  if op == .trailing_zeros {
+    if not is_some { return all }
+    // Below the highest bit of a number that is above zero stand no more of them.
+    let is_above = x.low.near() >= 0 and not x.high.is_far()
+    return Bounds.between(0, max(if is_above then min(bits_in(x.high), width) else width, 1) - 1)
+  }
   if x.low.near() < 0 or x.high.is_far() {
     return if is_some and op == .leading_zeros then Bounds.between(0, max(width, 1) - 1) else all
   }

@@ -195,11 +195,14 @@ positional fn ask(
   if what.what != .function { return asked }
   asked.row = wrap(what.row + 1)
   if not cache.is_open { return asked }
-  var f = m.functions.get(what.row) else { return asked }
-  f.name = 0
+  // With its name, by which what is known of its steps is found. The name is no part of the key.
+  let f = m.functions.get(what.row) else { return asked }
   l.see(&m)
   let which = l.target_of(name, wide)
-  asked.key = l.room.copy(Kept.key_of(&l.keys, &m, l.names, f, l.goal, which))
+  l.scratch.reset(0)
+  let passing = stack(Supplies.Supply)
+  passing.open(&l.scratch.source)
+  asked.key = l.room.copy(Kept.key_of(&l.keys, &m, l.names, f, l.goal, which, &passing))
   if asked.key != "" { asked.there = cache.find(asked.key) }
   return asked
 }

@@ -107,6 +107,7 @@ export positional fn bodies(
   by: &Pages.System,
   cache: &[BuildCaches.Cache],
   of: [u8],
+  turn: Recalling.Turn,
 ) -> bool {
   if c.s.m.functions.count > most {
     c.s.stop(c.s.node, "Too many functions in this module to check in parallel")
@@ -120,7 +121,7 @@ export positional fn bodies(
   let known: &[bool] = c.s.kept.zeros(count)
   if length(found) < count or length(hands) < many or length(known) < count { return false }
   // What the store has is put in place before any core begins.
-  for k in 0..count { if Establishing.recalls(&c, cache, of, k) { known[k] = true } }
+  for k in 0..count { if Establishing.recalls(&c, cache, of, k, turn) { known[k] = true } }
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
@@ -151,7 +152,11 @@ export positional fn bodies(
     let from = c.loose.count
     for loose in one.loose { c.s.kept.push(&c.loose, loose) }
     if length(of) != 0 and length(one.mistakes) == 0 and Establishing.is_proved(&c, k) {
-      if let store = &cache[0] { Recalling.keep_proof(&c, &store, of, k, from) }
+      if let store = &cache[0] {
+        Recalling.take(turn)
+        Recalling.keep_proof(&c, &store, of, k, from)
+        Recalling.give_up(turn)
+      }
     }
   }
   for k in 0..length(hands) {

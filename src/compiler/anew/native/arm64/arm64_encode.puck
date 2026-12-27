@@ -934,9 +934,13 @@ positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.close(d, x14)
 }
 
-// Counter 0 is `PMCCNTR_EL0` and counter 3 + n is `PMEVCNTR<n>_EL0` (Arm ARM D24.5.2, D24.5.8). What x86-64 has as 1
-// and 2 is not there (`spec/arm64.md` §4). A read of a counter can be done early unless `isb` stands around it
-// (D12.2.1).
+// The number by which `mrs` names CNTVCT_EL0, S3_3_C14_C0_2.
+const time_counter: u32 = 0x5F02
+
+// Counter 0 is `CNTVCT_EL0`, the count of the system's timer: it goes on whatever a core does, and a program may read it
+// without the kernel's leave (Arm ARM D12.2). Counter 3 + n is `PMEVCNTR<n>_EL0` (D24.5.8), which the system has to
+// allow. What x86-64 has as 1 and 2 is not there (`spec/pir.md` §3.6). A read can be done early unless `isb` stands
+// around it (D12.2.1).
 positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   // Counters 1 and 2 are not there, and `cpuid` here says so to whoever asks before reading one (`spec/pir.md` §3.6).
   // Whoever reads one all the same stops, as on a processor of x86-64 that has no `rdpru`.
@@ -950,7 +954,7 @@ positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     return
   }
   let n: u32 = wrap(u32(max(i.number, 3) - 3))
-  let counter: u32 = if i.number == 0 then 0x5CE8 else 0x5F00 | ((8 + (n >> 3)) << 3) | (n & 7)
+  let counter: u32 = if i.number == 0 then time_counter else 0x5F00 | ((8 + (n >> 3)) << 3) | (n & 7)
   w.m.by_name("isb -", "", [])
   w.m.by_name("mrs Xd,%i", "di", [x14, counter])
   w.m.by_name("isb -", "", [])

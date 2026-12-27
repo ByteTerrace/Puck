@@ -738,6 +738,13 @@ export positional fn stored(
     let at = Dispatching.entry(&c, found.at, type, node)
     return if at == nowhere then nowhere else c.draft.number(type, at)
   }
+  // Of an array or a struct that is of another type, that is what is wrong, and not that it cannot be copied.
+  if found.is == .place and (is.form == .array or is.form == .record) {
+    if c.s.row(found.type).traits & .in_place != .none and not goes_to(&c, found.type, type) {
+      Operators.mismatch(&c, found, type, node)
+      return nowhere
+    }
+  }
   var own = load(&c, found, node)
   if own.is == .broken { return nowhere }
   if own.is == .value and not c.is_constant and c.s.row(own.type).traits & .entries != .none {

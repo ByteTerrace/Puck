@@ -59,14 +59,24 @@ export positional fn constants(p: &Provers, c: &Writing.Writer) {
 
 /// Proves what the bodies of the functions ask, all but the tests. What the store [cache] has of a function, under the
 /// stamp [of] of its module, is not proved again, and what is new goes there ([Recalling]).
-export positional fn bodies(p: &Provers, c: &Writing.Writer, cache: &[BuildCaches.Cache], of: [u8]) {
+export positional fn bodies(
+  p: &Provers,
+  c: &Writing.Writer,
+  cache: &[BuildCaches.Cache],
+  of: [u8],
+  turn: Recalling.Turn,
+) {
   for k in 0..c.s.m.functions.count {
-    if recalls(&c, cache, of, k) { continue }
+    if recalls(&c, cache, of, k, turn) { continue }
     let told = c.s.book.mistakes.count
     let from = c.loose.count
     function(&p, &c, k, false)
     if not p.is_open or c.s.book.mistakes.count != told or not is_proved(&c, k) { continue }
-    if let store = &cache[0] { Recalling.keep_proof(&c, &store, of, k, from) }
+    if let store = &cache[0] {
+      Recalling.take(turn)
+      Recalling.keep_proof(&c, &store, of, k, from)
+      Recalling.give_up(turn)
+    }
   }
 }
 
@@ -77,9 +87,20 @@ export positional fn is_proved(c: &Writing.Writer, at: u32) -> bool {
 }
 
 /// Does for the function [at] what its proof would, if the store has that.
-export positional fn recalls(c: &Writing.Writer, cache: &[BuildCaches.Cache], of: [u8], at: u32) -> bool {
+export positional fn recalls(
+  c: &Writing.Writer,
+  cache: &[BuildCaches.Cache],
+  of: [u8],
+  at: u32,
+  turn: Recalling.Turn,
+) -> bool {
   if length(of) == 0 or not is_proved(&c, at) { return false }
-  if let store = &cache[0] { return Recalling.proof(&c, &store, of, at) }
+  if let store = &cache[0] {
+    Recalling.take(turn)
+    let had = Recalling.proof(&c, &store, of, at)
+    Recalling.give_up(turn)
+    return had
+  }
   return false
 }
 

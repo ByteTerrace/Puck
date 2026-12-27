@@ -12,6 +12,7 @@
 module Recalling
 import BuildCaches
 import Core
+import Crews
 import Lists
 import Modules
 import Sha256
@@ -20,6 +21,14 @@ import Views
 import Writing
 
 const nowhere: u32 = Core.nowhere
+
+/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a
+/// gate nobody else is there.
+export struct Turn { crew: Crews.Crew = Crews.Crew() gate: &[Crews.Gate] = [] }
+
+export positional fn take(t: Turn) { if let gate = &t.gate[0] { Crews.hold(t.crew, &gate) } }
+
+export positional fn give_up(t: Turn) { if let gate = &t.gate[0] { Crews.let_go(t.crew, &gate) } }
 
 // Puts the sha-256 of [bytes] behind [to].
 positional fn digest(c: &Writing.Writer, to: &Lists.List(u8), bytes: [u8]) {
@@ -112,7 +121,8 @@ export positional fn key(c: &Writing.Writer, what: [u8], of: [u8], at: u32) -> [
   }
   put(&c, &all, nth)
   digest(&c, &all, source[span.start..span.end] else "")
-  return all.used()
+  // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
+  return hashed(&c, all.used())
 }
 
 /// Keeps what the walk of the function [at] left behind: how often its loops turn, and the calls that it noted in

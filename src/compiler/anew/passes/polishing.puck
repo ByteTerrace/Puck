@@ -29,14 +29,19 @@ export struct Order {
   most: u32 = 12               /// Up to how many steps they go in everywhere.
   leaf: u32 = 80               /// The same in loops, for one without loops and calls.
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
-  /// Three rules that are off until what one of them does wrong is found: calls that give what they gave, loads in
-  /// front of loops from bytes that can always be read, and what two ways know of memory.
+  /// Three rules that are right as far as they were tried and off until a program shows that they gain: calls that give
+  /// what they gave are not made again, loads from bytes that can always be read stand in front of loops, and what two
+  /// ways know of memory is known behind them.
   says: bool = false
   fronts: bool = false
   joins: bool = false
   /// The symbols of the functions that somebody calls from outside. What none of them reaches is left out. Without any
   /// all functions stay.
   roots: [u32] = []
+  /// Whether the new code takes the place of the old one. Then a copy of the module has no code any more
+  /// ([forgets_code]), and who wants to know something of the old code has to ask before: how many secrets a function
+  /// erased, say.
+  writes_over: bool = false
   crew: Crews.Crew = Crews.Crew()   /// The threads, none for one function after the other. Each needs a deep stack.
   again: u32 = 0               /// How often the walks run once more over each function, to see what they missed.
 }
@@ -71,22 +76,26 @@ struct Desk {
   left: u32                     // How many are not done yet.
 }
 
-// What one thread works with. What it made lies in [kept].
+// What one thread works with. What it made lies in [kept], and what the first walk of a function gave to the second one
+// in [half], which is empty again behind the function.
 struct Hand {
   desk: ptr
   work: Arenas.Arena
+  half: Arenas.Arena
   kept: Arenas.Arena
   is_open: bool
   is_short: bool
   told: Polish
 }
 
-// The most threads, and the most functions of a program.
+// The most threads. With more cores the others stay idle.
 const most_hands: u32 = 256
-const most: u32 = 1 << 24
 
-/// Does so with all functions of [m], whose lists grow in memory of [rows], on as many threads as [Order.crew] lends.
-/// Returns `false` if there is no memory, and then [m] is not to be used.
+/// Does so with all functions of [m] on as many threads as [Order.crew] lends. Returns `false` if there is no memory,
+/// and then [m] is not to be used.
+///
+/// The lists of [m] get their memory from [rows]. With [Order.writes_over] the new code takes the place of the old one
+/// in them, since both at once are the most memory that the compiler ever has.
 ///
 /// A function is worked on once those that it calls are done, so what comes of it hangs on them alone and on nobody's
 /// time. All of it is put into [m] in the order of the functions.
@@ -162,6 +171,7 @@ positional fn works(
     let hand = &hands[k]
     if not hand.is_open { continue }
     hand.work.close()
+    hand.half.close()
     hand.kept.close()
   }
   return fits
@@ -220,7 +230,8 @@ fn work(given: ptr) -> u32 {
   let d = &view_from_pointer(&[Desk], h.desk, 1)[0]
   if not h.is_open {
     let by = &d.by[0] else { return 0 }
-    if not h.work.open(by = &by, first = first_bytes) or not h.kept.open(by = &by, first = first_bytes) { return 0 }
+    let has_both = h.work.open(by = &by, first = first_bytes) and h.half.open(by = &by, first = first_bytes)
+    if not has_both or not h.kept.open(by = &by, first = first_bytes) { return 0 }
     h.is_open = true
   }
   let crew = d.order.crew
@@ -235,6 +246,7 @@ fn work(given: ptr) -> u32 {
     Crews.let_go(crew, &d.gate)
     function(&d, &h, row)
     h.work.reset(to = 0)
+    h.half.reset(to = 0)
     Crews.hold(crew, &d.gate)
     for one in Spans.each(span = d.calls[row] else Spans.Span(), items = d.callers) {
       let left: u32 = sat((d.waits[one] else 1) - 1)
@@ -278,6 +290,37 @@ positional fn joins(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, notes: &Su
       notes.push(&open, row - 1)
     }
   }
+  // What stays as it was lies in the lists that are written anew. It is little: functions with secrets and of shaders.
+  let whole = stack(Pir.Body)
+  var sizes = Sizes()
+  for k in 0..count {
+    if not (is_met[k] else false) { continue }
+    let body = &d.bodies[k] else { break }
+    if not (d.is_new[k] else false) {
+      whole = body
+      copies(&notes, whole, &body)
+    }
+    sat(sizes.steps += length(body.steps))
+    sat(sizes.values += length(body.values))
+    sat(sizes.regions += length(body.regions))
+    sat(sizes.operands += length(body.operands))
+    sat(sizes.numbers += length(body.numbers))
+    sat(sizes.names += length(body.names))
+  }
+  if notes.short { return }
+  if not d.order.writes_over { forgets_code(&m) }
+  m.steps.clear()
+  m.values.clear()
+  m.regions.clear()
+  m.operands.clear()
+  m.numbers.clear()
+  m.names.clear()
+  rows.reserve(&m.steps, sizes.steps)
+  rows.reserve(&m.values, sizes.values)
+  rows.reserve(&m.regions, sizes.regions)
+  rows.reserve(&m.operands, sizes.operands)
+  rows.reserve(&m.numbers, sizes.numbers)
+  rows.reserve(&m.names, sizes.names)
   // The list may be that of another module too, which still has all of them.
   let all = m.functions.used()
   m.functions = Lists.List(memory = [])
@@ -285,9 +328,31 @@ positional fn joins(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, notes: &Su
     if not (is_met[k] else false) { continue }
     let f = all[k] else { break }
     rows.push(&m.functions, f)
-    if not (d.is_new[k] else false) { continue }
     if let body = &d.bodies[k] { takes(&m, &rows, sat(m.functions.count - 1), &body) }
   }
+}
+
+// How many rows of each kind the new code has.
+struct Sizes { steps: u64 = 0 values: u64 = 0 regions: u64 = 0 operands: u64 = 0 numbers: u64 = 0 names: u64 = 0 }
+
+// Has [to] be the code [from] in memory of [room]. What else [to] has stays.
+positional fn copies(room: &Supplies.Supply, from: Pir.Body, to: &Pir.Body) {
+  to.steps = room.copy(from.steps)
+  to.values = room.copy(from.values)
+  to.regions = room.copy(from.regions)
+  to.operands = room.copy(from.operands)
+  to.numbers = room.copy(from.numbers)
+  to.names = room.copy(from.names)
+}
+
+/// Has [m], a copy of a module that went through [run], have no code: what it showed is not there any more.
+export positional fn forgets_code(m: &Pir.Module) {
+  m.steps = Lists.List(memory = [])
+  m.values = Lists.List(memory = [])
+  m.regions = Lists.List(memory = [])
+  m.operands = Lists.List(memory = [])
+  m.numbers = Lists.List(memory = [])
+  m.names = Lists.List(memory = [])
 }
 
 // Reads the rules of the operators, and finds those of each operation: the ones whose left side begins with it, or with
@@ -401,10 +466,19 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
     // What a buffer of a function that went in opened is found by the second round.
     for round in 0..2 + min(d.order.again, 6) {
       let had = length(body.steps)
-      let did = goes(&d, &h, f, &body)
+      // Behind the first round comes another one if a call went in.
+      let did = goes(&d, &h, f, &body, round > 0 or d.order.again != 0)
       h.work.reset(to = 0)
       if did == .failed {
         h.told.left = sat(h.told.left + 1)
+        // What the first round made of it would go with [Hand.half].
+        if round > 0 {
+          let kept = stack(Supplies.Supply)
+          kept.open(&h.kept.source)
+          let made = stack(body)
+          copies(&kept, made, &body)
+          if kept.short { h.is_short = true }
+        }
         break
       }
       Pools.note(&d.is_new, at, true)
@@ -425,7 +499,8 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
 enum Did: u8 { failed = 0 done = 1 more = 2 }
 
 // Walks through [f], whose code is [body], and has that be what comes of it. Where that fails it stays what it was.
-positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body) -> Did {
+// That stays if [is_last] or if no call went in, and else only until the function is done.
+positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last: bool) -> Did {
   let w = stack(Rewriting.Walker)
   w.p.room.open(&h.work.source)
   w.p.table = d.tables
@@ -441,7 +516,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body) -> Did 
   let to = stack(Pourings.Rows)
   if not Pourings.pour(&w.p, &body, &to) { return .failed }
   let kept = stack(Supplies.Supply)
-  kept.open(&h.kept.source)
+  kept.open(if is_last or not w.took then &h.kept.source else &h.half.source)
   let made = stack(body)
   made.steps = kept.copy(to.steps.used())
   made.values = kept.copy(to.values.used())

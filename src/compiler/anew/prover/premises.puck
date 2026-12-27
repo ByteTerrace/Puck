@@ -150,6 +150,7 @@ positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
     else { }
   }
   quotients(&k, a, b)
+  k.r.free_stops()
   asks_again(&k)
 }
 

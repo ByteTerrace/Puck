@@ -1,0 +1,109 @@
+/// The codes of the messages as `explain` of both compilers lists and shows them: a row for each case of a code, and a
+/// program with its lines numbered.
+module Codebook
+import Columns
+import Excerpts
+import Lists
+import Said
+import Shell
+import Texts
+import Views
+
+/// A case of a code, or a code that has none: the name of its program, such as `T011.stack`, and its rule.
+export struct Entry { key: [u8] = "" code: [u8] = "" says: [u8] = "" }
+
+const longest: u64 = 120   // Past so many bytes a line of a program is cut where it is shown.
+
+/// What is said where there is no checkout with the programs.
+export const apart: [u8] = "The programs that show it lie in the folder `explain` of a checkout, and puckc runs outside of one here."
+
+/// Says that [wanted] is no code. Returns the exit code.
+export positional fn unknown(wanted: [u8]) -> u32 {
+  Shell.say("Unknown diagnostic code `")
+  Shell.say(wanted)
+  let letters = wanted[0..3] else ""
+  if length(wanted) == 5 and not any(for c in letters { c < 'A' or c > 'Z' }) {
+    Shell.say("`. One of three letters and two digits refuses a file and is told of in the specification of its format, not here.\n")
+  } else {
+    Shell.say("`. Run `puckc explain` to list all codes.\n")
+  }
+  return 1
+}
+
+/// Says a case and its rule in a line.
+export positional fn say_entry(one: Entry) {
+  Shell.say(one.key)
+  Shell.say("  ")
+  Shell.say(one.says)
+  Shell.say("\n")
+}
+
+/// [text] in capitals.
+export positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(length(text))
+  for k in 0..length(made) {
+    let c = text[k] else ' '
+    made[k] = if c >= 'a' and c <= 'z' then c - 32 else c
+  }
+  return made
+}
+
+/// All codes by their names, each with its cases in the order of its rule.
+export positional fn entries(m: &Shell.Shell) -> [Entry] {
+  let order: &[u32] = m.room.zeros(Said.codes)
+  for k in 0..length(order) { order[k] = k }
+  m.room.sort(items = &order, less = (a, b) { Views.is_less(a = name_at(a), b = name_at(b)) })
+  let all = stack(Lists.List(Entry))
+  for k in order {
+    if k >= Said.codes { break }
+    let code = name_at(k)
+    let rule = stack(Texts.Cursor(rest = Said.rule_of(Said.Code(k))))
+    if Texts.find(text = rule.rest, part = "\n") == none {
+      m.room.push(&all, Entry(key = code, code = code, says = rule.rest))
+      continue
+    }
+    while rule.rest != "" bound greatest(u32) {
+      let own = stack(Texts.Cursor(rest = rule.read_part('\n')))
+      let case = own.read_until(':') else { break }
+      m.room.push(&all, Entry(key = m.room.joined([code, ".", case]), code = code, says = Texts.trimmed(own.rest)))
+    }
+  }
+  return all.used()
+}
+
+positional fn name_at(k: u32) -> [u8] { return if k < Said.codes then Said.name_of(Said.Code(k)) else "" }
+
+/// The line number [line] of [text], from 1, without the blanks around it.
+export positional fn line_at(text: [u8], line: u32) -> [u8] {
+  let r = stack(Texts.Cursor(rest = text))
+  for _ in 1..max(line, 1) { let _ = r.read_part('\n') }
+  return Texts.trimmed(r.read_part('\n'))
+}
+
+/// Whether [text] has the line [line], blanks around it aside.
+export positional fn has_line(text: [u8], line: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  while r.rest != "" bound greatest(u32) { if Texts.trimmed(r.read_part('\n')) == line { return true } }
+  return false
+}
+
+/// Puts [text] on the page [p] with the numbers of its lines.
+export positional fn say_program(p: &Excerpts.Page, text: [u8]) {
+  let r = stack(Texts.Cursor(rest = text))
+  var row: u64 = 0
+  while length(r.rest) > 0 bound greatest(u32) {
+    let line = r.read_part('\n')
+    sat(row += 1)
+    Columns.put_right(&p.room, &p.text, p.room.decimal(row), 5)
+    p.write(" | ")
+    if length(line) > longest {
+      p.write(line[0..80])
+      p.write("... (")
+      p.write_number(length(line) - 80)
+      p.write(" more bytes)")
+    } else {
+      p.write(line)
+    }
+    p.write("\n")
+  }
+}

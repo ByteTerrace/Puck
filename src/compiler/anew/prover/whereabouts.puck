@@ -226,12 +226,9 @@ export positional fn loaded(k: &Proof.Knowledge, own: Core.Step, a: u32) {
   if Proof.is_number(&k, value.type) or Proof.row(&k, value.type).is.form == .reference {
     met(&k, v, spot)
     // An element of a table is one of its numbers.
-    let inner = k.c.show(spot)
-    let whole = k.c.show(inner.of)
-    if inner.is == .element and whole.is == .constant and whole.plus == 1 {
-      let by = if inner.index == nowhere then Bounds.exactly(inner.plus)
-          else Proof.range_there(&k, inner.index).plus(inner.plus)
-      looked_up(&k, v, whole.nth, by)
+    let table = table_of(&k, spot)
+    if k.c.show(table).is == .constant and k.c.show(table).plus == 1 {
+      looked_up(&k, v, k.c.show(table).nth, row_in(&k, spot))
     }
     return
   }
@@ -241,6 +238,33 @@ export positional fn loaded(k: &Proof.Knowledge, own: Core.Step, a: u32) {
     met(&k, atom, k.c.leaf(spot, value.type, one.nth))
     atom = one.next
   }
+}
+
+// The spot of the array that the element at [spot] is in, or an element of an element of it.
+positional fn table_of(k: &Proof.Knowledge, spot: u32) -> u32 {
+  var at = spot
+  for _ in 0..most_deep {
+    if k.c.show(at).is != .element { break }
+    at = k.c.show(at).of
+  }
+  return at
+}
+
+// Which of the innermost elements of that array the element at [spot] is, counted through all of its rows.
+positional fn row_in(k: &Proof.Knowledge, spot: u32) -> Bounds.Range {
+  var all = Bounds.exactly(0)
+  var stride: i256 = 1               // How many of these an element here has.
+  var at = spot
+  for _ in 0..most_deep {
+    let one = k.c.show(at)
+    if one.is != .element { break }
+    let nth = if one.index == nowhere then Bounds.exactly(one.plus)
+        else Proof.range_there(&k, one.index).plus(one.plus)
+    all = Bounds.result(.add, all, Bounds.result(.multiply, nth, Bounds.exactly(stride)))
+    at = one.of
+    stride = stride * max(i256(Proof.row(&k, k.c.show(at).type).is.count), 1) else { return Bounds.any }
+  }
+  return all
 }
 
 positional fn met(k: &Proof.Knowledge, v: u32, spot: u32) {
@@ -392,7 +416,8 @@ positional fn facts_at(k: &Proof.Knowledge, spot: u32) {
     at = own.of
     let whole = k.c.show(at)
     let is = types.row(whole.type).is
-    if is.facts == 0 or is.marks & .state != .none { continue }
+    // What it said of numbers that another thread can write hangs on nothing that is read later.
+    if is.facts == 0 or is.marks & .state != .none or k.c.is_shared(at) { continue }
     // Once while nothing of it is written.
     let mark = k.c.spot(Contents.Spot(is = .atom, of = at, nth = nowhere, type = whole.type))
     if k.c.known(mark) != nowhere { continue }
@@ -427,7 +452,7 @@ export positional fn fact_sum(
       Bounding.put_amount(&k, &s, atom, is.given, times)
     } else if own.spot != nowhere {
       let part = parts[which] else { return false }
-      let there = content(&k, k.c.leaf(k.c.member(own.spot, which, part.type), part.type, atom))
+      let there = content(&k, k.c.leaf(k.c.member(own.spot, which, part.type), part.type, atom), own.as_seen)
       if there < length(k.body.values) { k.r.add(&s, there, lane, times) } else { s.put(k.r.root(there), times) }
     } else {
       let number = sat(own.first + sat((firsts[which] else 0) + atom))
@@ -460,9 +485,9 @@ positional fn word_in(bytes: [u8], nth: u64) -> i256 {
   return Types.number_of(.i256, bytes[32 * min(nth, 1 << 40)..][0..32] else "").near()
 }
 
-// The atom that lies at [spot]. One that nobody read yet gets one.
-positional fn content(k: &Proof.Knowledge, spot: u32) -> u32 {
-  let had = k.c.known(spot)
+// The atom that lies at [spot], or that this function saw there with [as_seen]. One that nobody read yet gets one.
+positional fn content(k: &Proof.Knowledge, spot: u32, as_seen: bool) -> u32 {
+  let had = if as_seen then k.c.seen(spot) else k.c.known(spot)
   if had != nowhere { return had }
   let type = k.c.show(spot).type
   var range = if Proof.is_number(&k, type) then Proof.limits(&k, type) else Bounds.any

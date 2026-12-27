@@ -120,13 +120,21 @@ export struct Fact {
 export struct Use { fact: u32 = 0 next: u32 = nowhere term: u32 = 0 is_up: bool = false }
 
 /// What changed.
-export enum What { range same use lanes }
+export enum What { range same use lanes stop }
 
-/// What to put back.
-export struct Undo { what: What = .range atom: u32 = 0 range: Bounds.Range = Bounds.Range() other: u32 = 0 }
+/// What to put back. Of a stop [Undo.atom] is its place in [Relations.stops], and [above] and [below] are what it had.
+export struct Undo {
+  what: What = .range
+  atom: u32 = 0
+  range: Bounds.Range = Bounds.Range()
+  other: u32 = 0
+  above: bool = false
+  below: bool = false
+}
 
-/// That a value is a number held to [ends].
-export struct Stop { value: u32 = nowhere ends: Bounds.Range = Bounds.Range() }
+/// That a value is a number held to [ends], and whether it is known here that it lies [above] the lower one and [below]
+/// the upper one, so that it was not held there.
+export struct Stop { value: u32 = nowhere ends: Bounds.Range = Bounds.Range() above: bool = false below: bool = false }
 
 /// Where a walk stood: how much was known then.
 export struct Mark {
@@ -217,7 +225,8 @@ export positional fn mark(r: &Relations) -> Mark {
 // What all rows say of the first [atoms] atoms. Every write to them goes into [Relations.log], so [go_back] finds each
 // as it was at the mark. These rows are none of them, and why that is right:
 //
-// - [Relations.stops] says what the step that makes a value does with any number, which no way changes.
+// - [Relations.stops] says what the step that makes a value does with any number, which no way changes. What a way
+//   knows of its ends goes into the log as well.
 // - [Relations.met], with what belongs to it, [Relations.left] and [Relations.is_shallow] hold for one proof, and each
 //   begins without them.
 // - Atoms that came later stay, since what a way knew of them is needed behind its construct. No row of those that were
@@ -260,6 +269,12 @@ export positional fn go_back(r: &Relations, to: Mark) {
       same { let _ = r.same.set(index = one.atom, item = one.other) }
       use { let _ = r.uses_of.set(index = one.atom, item = one.other) }
       lanes { let _ = r.lanes.set(index = one.atom, item = one.other) }
+      stop {
+        var own = r.stops.get(one.atom) else { break }
+        own.above = one.above
+        own.below = one.below
+        let _ = r.stops.set(index = one.atom, item = own)
+      }
     }
   }
   r.facts.truncate(to.facts)
@@ -1108,6 +1123,36 @@ export positional fn held_to(r: &Relations, value: u32, ends: Bounds.Range) {
     if (r.stops.get(k) else Stop()).value == value { return }
   }
   r.room.push(&r.stops, Stop(value = value, ends = ends))
+}
+
+// How many numbers that are held to ends are asked whether they still can be at one, the last ones.
+const most_freed: u32 = 16
+
+/// Knows of each number that is held to the ends of its type how it is beside the number that was held, where it lies
+/// closer than such an end: it was not held up or down there. A comparison can have said that of a part of it.
+///
+///     let last = sat(n - 4)
+///     if at < last { }        // `last` is above 0, so `n` is at least 5
+export positional fn free_stops(r: &Relations) {
+  let count = r.stops.count
+  for nth in 1..=min(count, most_freed) {
+    if r.is_idle { return }
+    let at = count - nth
+    let one = r.stops.get(at) else { return }
+    let range = r.range(one.value)
+    let of = r.body.read(r.body.maker(one.value), 0)
+    if of == nowhere or unit_of(&r, of) != unit_of(&r, one.value) { continue }
+    let above = one.ends.low.is_below(range.low)
+    let below = range.high.is_below(one.ends.high)
+    // Each side is learned once.
+    let is_new = (above and not one.above) or (below and not one.below)
+    if not is_new { continue }
+    r.room.push(&r.log, Undo(what = .stop, atom = at, above = one.above, below = one.below))
+    let now = Stop(value = one.value, ends = one.ends, above = one.above or above, below = one.below or below)
+    let _ = r.stops.set(index = at, item = now)
+    if above and not one.above { learn_less(&r, one.value, 0, of) }
+    if below and not one.below { learn_less(&r, of, 0, one.value) }
+  }
 }
 
 // How great [s] is at most where the term [own] is the number that the step [step] holds to the ends of its type: that

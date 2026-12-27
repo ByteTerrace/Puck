@@ -313,8 +313,9 @@ export positional fn same(k: &Knowledge, v: u32, a: u32) {
   k.r.learn_less(a, 0, v)
 }
 
-// Where the members of a struct are: the atoms of a value from [first] on, or a spot.
-export struct Holder { value: u32 = nowhere first: u32 = 0 spot: u32 = nowhere }
+// Where the members of a struct are: the atoms of a value from [first] on, or a spot. With [as_seen] what this function
+// saw or wrote there last counts, also where another thread can write ([Contents.seen]).
+export struct Holder { value: u32 = nowhere first: u32 = 0 spot: u32 = nowhere as_seen: bool = false }
 
 // The truth value that [v] is, or the flag of one that may be none, or [nowhere].
 export positional fn truth_of(k: &Knowledge, v: u32) -> u32 {

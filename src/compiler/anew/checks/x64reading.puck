@@ -178,6 +178,72 @@ export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
   return if fill(code, at, &made) then made else Lastcheck.Seen()
 }
 
+// How many bytes a distance in a table has.
+const each_distance: u8 = 4
+// The instructions of a jump through a table: the address of the table, the distance, the difference and the jump.
+const steps_by_table: u32 = 4
+
+/// Where the four instructions begin that end with the jump at [jump] and take it through the table that begins at the
+/// byte [lies] of [code], or none if they do anything else:
+///
+///     lea t, [rip + table]; mov d, [t + k * 4]; sub t, d; jmp t
+///
+/// So it goes as far back from the table as one of its entries says. The number k is said to be one of the entries, as
+/// each index is said to stay in its array (`spec/secrets.md` §3.2).
+export positional fn by_table(code: [u8], jump: u32, lies: u32) -> u32? {
+  // The places of the last four, the oldest one first.
+  var first: u32 = 0
+  var second: u32 = 0
+  var third: u32 = 0
+  var count: u32 = 0
+  var at: u32 = 0
+  while at <= jump bound greatest(u32) {
+    let i = Instructions.read(code, at) else { return none }
+    count = sat(count + 1)
+    if at == jump { break }
+    first = second
+    second = third
+    third = at
+    at = i.next
+  }
+  if count < steps_by_table or at != jump { return none }
+  let a = Instructions.read(code, first) else { return none }
+  let b = Instructions.read(code, second) else { return none }
+  let c = Instructions.read(code, third) else { return none }
+  let d = Instructions.read(code, jump) else { return none }
+  let table = a.reg & last_general
+  let distance = b.reg & last_general
+  let is_place = name_of(a) == address_of
+      and a.memory
+      and a.base == nowhere
+      and a.index == nowhere
+      and a.disp == lies
+      and a.wide
+  let is_distance = name_of(b) == move
+      and b.memory
+      and not b.stores
+      and b.size == each_distance
+      and b.base == table
+      and b.index != nowhere
+      and b.scale == each_distance
+      and b.disp == 0
+      and distance != table
+  let r = Instructions.rows[c.row] else { return none }
+  let is_difference = name_of(c) == family
+      and c.member == with_subtract
+      and not c.memory
+      and c.size == 8
+      and general(operand(r, c, 0), c) == table
+      and general(operand(r, c, 1), c) == distance
+  let is_jump = Instructions.is_way(of = d) and not d.memory and d.rm & last_general == table
+  return if is_place and is_distance and is_difference and is_jump then first else none
+}
+
+positional fn name_of(i: Instructions.Step) -> u128 {
+  let r = Instructions.rows[i.row] else { return 0 }
+  return r.name
+}
+
 positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   if has_two_prefixes(code, at) { return false }
   let i = Instructions.read(code, at) else { return false }

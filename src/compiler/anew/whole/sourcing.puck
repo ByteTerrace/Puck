@@ -143,6 +143,7 @@ struct Wave {
   inner: Crews.Crew      // What a module reads its bodies and proves on.
   by: ptr
   gate: Crews.Gate
+  store: Crews.Gate      // Whose turn it is at the store of results.
   left: u32
   failed: bool
 }
@@ -584,14 +585,13 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
       let waits = closure(&p, &names, at)[k] else false
       if waits { continue }
       if not plan(&p, &names, at, sat(deep + 1)) { return false }
-      if (p.units.get(at) else Unit()).state != 1 { p.room.push(&needs, at) }
+      need(&p, &needs, at)
     }
   }
   let relied = needs.count
   let declared = stack(Maps.Map(u32, u32))
   declarations(&p, &t, &tree, unit.node, &declared)
   // What tests alone name can use this module, so it is read later.
-  var is_alone = false
   var id = unit.node
   while id < end bound greatest(u32) {
     if tree.kind(id) == .Example {
@@ -605,30 +605,20 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
     if at == k and unit.is_asked and is_link {
       // What names itself is not read further, since its calls would only be told of again.
       cycle(&p, k, id, at)
-      is_alone = true
-      break
+      unit.state = 3
+      return true
     }
     if at != nowhere and at != k {
       if unit.is_asked and (p.units.get(at) else Unit()).state == 1 {
         cycle(&p, k, id, at)
       }
       if not plan(&p, &names, at, sat(deep + 1)) { return false }
-      // One that is at what it names waits for this one, so this one does not wait for it.
-      if (p.units.get(at) else Unit()).state != 1 and not any(for had in needs.used() { had == at }) {
-        p.room.push(&needs, at)
-      }
+      need(&p, &needs, at)
     }
     id += 1
   }
-  unit.state = if is_alone then 3 else 2
-  if is_alone { return true }
-  let sees: &[bool] = p.room.zeros(p.units.count)
-  for one in needs.used() {
-    sees[one] = true else { continue }
-    if let had = first(for job in p.jobs.used() where job.unit == one { job.sees }) {
-      for j in 0..length(had) { if had[j] { sees[j] = true else { break } } }
-    }
-  }
+  unit.state = 2
+  let sees = seen_by(&p, needs.used())
   p.room.push(&p.order, k)
   p.room.push(&p.jobs, Job(
     unit = k,
@@ -640,12 +630,31 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   return not p.room.short
 }
 
+// Has [needs] take the unit [at] once. One that is at what it names waits for the unit under way, which so does not
+// wait for it.
+positional fn need(p: &Program, needs: &Lists.List(u32), at: u32) {
+  if (p.units.get(at) else Unit()).state == 1 { return }
+  for had in needs.used() { if had == at { return } }
+  p.room.push(&needs, at)
+}
+
+// By unit whether it is one of [needs], or one that those see.
+positional fn seen_by(p: &Program, needs: [u32]) -> [bool] {
+  let sees: &[bool] = p.room.zeros(p.units.count)
+  for one in needs {
+    sees[one] = true else { continue }
+    for job in p.jobs.used() {
+      if job.unit != one { continue }
+      for j in 0..length(job.sees) { if job.sees[j] { sees[j] = true else { break } } }
+    }
+  }
+  return sees
+}
+
 // Reads the jobs that are not read yet, on the threads of [crew].
 positional fn run(p: &Program, names: &Names, crew: Crews.Crew, by: &Pages.System) -> bool {
   if p.done >= p.jobs.count { return true }
-  // The store of results is one that threads cannot share.
-  let is_shared = not any(for one in p.cache { one.is_open })
-  let many = if is_shared then min(max(crew.cores, 1), most_readers) else 1
+  let many = min(max(crew.cores, 1), most_readers)
   if length(p.readers) == 0 {
     let words: &[u64] = p.room.zeros(u64(most_readers) * (size(Reader) / 8 + 1))
     let fits = u64(length(words)) * 8 >= u64(most_readers) * size(Reader)
@@ -803,6 +812,10 @@ positional fn read_one(
       beside = beside.used(),
       lies = view_from_pointer(&[Summaries.Shapes], address(reader.lies), 1),
       cache = p.cache,
+      turn = Recalling.Turn(
+        crew = wave.crew,
+        gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1),
+      ),
       imported = imported.used(),
       before = before,
     ), &by)

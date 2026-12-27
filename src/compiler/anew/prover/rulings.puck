@@ -400,7 +400,8 @@ positional fn kept_sum(k: &Proof.Knowledge, own: Core.Step, v: u32, s: &Relation
   let one = types.parts(types.row(own.type).is.facts)[own.number] else { return false }
   let is_place = Proof.row(&k, k.body.value(v).type).is.form == .reference
   var holder = Proof.Holder(value = v)
-  if is_place { holder = Proof.Holder(spot = Whereabouts.spot_of(&k, v)) }
+  // The check stands behind the write that it is for, and asks of what was written, whoever writes there next.
+  if is_place { holder = Proof.Holder(spot = Whereabouts.spot_of(&k, v), as_seen = true) }
   return Whereabouts.fact_sum(&k, one, holder, own.type, &s)
 }
 

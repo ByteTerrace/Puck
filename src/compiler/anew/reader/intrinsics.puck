@@ -504,11 +504,22 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   }
   let says_type = is_number
       and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
-  // As one way of a choice a `wrap` does not take the width of a wider place: it works in that of its operands.
-  let is_wider = c.way_placed == node and found.is == .value
-      and Operators.kind_of(&c, found.type).is_integer() and Operators.kind_of(&c, want).is_integer()
-      and Operators.kind_of(&c, found.type).bytes() < Operators.kind_of(&c, want).bytes()
-  return Constructing.cut(&c, found, becomes, if says_type and not is_wider then want else 0, node, one)
+  let is_own = is_own_width(&c, node, found, want)
+  return Constructing.cut(&c, found, becomes, if says_type and not is_own then want else 0, node, one)
+}
+
+// Whether the `wrap` [node], one way of a choice, works in the width of its operand [found] and not in that of the
+// place [want]. No way takes the width of a wider place. A way of an `if` takes that of no place: what it gives has to
+// fit where the choice goes.
+positional fn is_own_width(c: &Writing.Writer, node: u32, found: Writing.Found, want: u32) -> bool {
+  if c.way_placed != node or found.is != .value { return false }
+  let from = Operators.kind_of(&c, found.type)
+  let to = Operators.kind_of(&c, want)
+  if not from.is_integer() or not to.is_integer() { return false }
+  if from.bytes() < to.bytes() { return true }
+  var above = c.s.tree.parent(node)
+  while above != 0 and c.s.kind(above) == .Group bound nowhere { above = c.s.tree.parent(above) }
+  return c.s.kind(above) == .Conditional and not Bounds.full(from).within(Bounds.full(to))
 }
 
 // ---- Arguments that are values

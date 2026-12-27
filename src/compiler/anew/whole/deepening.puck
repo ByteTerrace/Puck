@@ -23,7 +23,7 @@ export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), libc: [u8]
   room.push_all(&to, "\nfn @deep'begin(%start: ptr) -> (u32) effect node {\n")
   room.push_all(&to, "  %stack = const i32 3\n  %both = stack 16\n")
   room.push_all(&to, "  %got = call @deep'limit(%stack, %both) -> (i32)\n")
-  room.push_all(&to, "  %most = load u64, %both + 8\n  store %both + 0, %most\n")
+  room.push_all(&to, "  %most = load u64, %both + 8\n  store %most, %both + 0\n")
   room.push_all(&to, "  %set = call @deep'raise(%stack, %both) -> (i32)\n")
   room.push_all(&to, room.joined(["  %made = call @", behind, "(%start) -> (u32)\n  return %made\n}\n"]))
 }

@@ -41,7 +41,12 @@ export struct Origins {
   // By symbol whether it has to do with a secret, once that was asked: 1 if not, 2 if so. A program asks at each call,
   // and the answer takes its types.
   answered: &[u8] = []
+  /// How many secrets each function erases and reveals as it came from the source, by its symbol there.
+  counted: &[Secretive] = []
 }
+
+/// What of a function no pass may leave out or add.
+export struct Secretive { is_there: bool = false erases: u64 = 0 reveals: u64 = 0 }
 
 // A function of the sources, and what stands in this version of it for the types that it leaves open.
 struct Origin { home: u32 = 0 function: u32 = 0 given: u32 = 0 }
@@ -58,6 +63,20 @@ export positional fn origins(o: &Origins, v: &Versions.Versions, room: &Supplies
     let one = all[k] else { break }
     if one.function == nowhere { continue }
     o.by_symbol[one.symbol] = sat(k + 1) else { continue }
+  }
+}
+
+/// Counts in the steps of [v] what no pass may leave out or add. It comes before the passes, which end these steps.
+export positional fn counted(o: &Origins, v: &Versions.Versions, room: &Supplies.Supply) {
+  let own = &v.o.m
+  o.counted = room.zeros(own.symbols.count)
+  for f in own.functions.used() {
+    let of = &o.counted[f.name] else { continue }
+    of.is_there = true
+    for one in f.steps.each(own.steps.used()) {
+      if one.op == .erase { sat(of.erases += 1) }
+      if one.op == .reveal { sat(of.reveals += 1) }
+    }
   }
 }
 
@@ -280,14 +299,10 @@ positional fn call(
   calls(&maker, &p, &o, &v, &m, symbol, next)
 }
 
-// How many steps [op] the function [name] had as it came from the source, or none if no source has it.
-positional fn wanted(v: &Versions.Versions, name: [u8], op: Pir.Op) -> u64? {
-  let own = &v.o.m
-  let symbol = Pir.find(of = &own, name = name) else { return none }
-  for f in own.functions.used() {
-    if f.name == symbol { return count(for one in f.steps.each(own.steps.used()) where one.op == op) }
-  }
-  return none
+// What the function [name] had as it came from the source, or nothing if no source has it.
+positional fn wanted(o: &Origins, v: &Versions.Versions, name: [u8]) -> Secretive {
+  let symbol = Pir.find(of = &v.o.m, name = name) else { return Secretive() }
+  return o.counted[symbol] else Secretive()
 }
 
 // How often [piece] calls the routine [name] of the compiler.
@@ -329,14 +344,13 @@ export positional fn linked(
     count_words(&maker, &m, piece.name)
     takes(&maker, &p, &o, &v, piece.name)
     // Bytes of a caller that stay as they were look like any others, so what a pass has left out is counted.
-    if calls_of(&m, piece, Routines.erase) < (wanted(&v, name, .erase) else 0) {
+    let source = wanted(&o, &v, name)
+    if calls_of(&m, piece, Routines.erase) < source.erases {
       return refuse(&p, name, "SEC20 the code leaves out an `erase` of the source")
     }
     // What a `reveal` gives is public whatever it is handed, so there are no more of them than the source has.
-    if let most = wanted(&v, name, .reveal) {
-      if calls_of(&m, piece, Routines.reveal) > most {
-        return refuse(&p, name, "SEC20 the code has a `reveal` that the source does not have")
-      }
+    if source.is_there and calls_of(&m, piece, Routines.reveal) > source.reveals {
+      return refuse(&p, name, "SEC20 the code has a `reveal` that the source does not have")
     }
     for x in piece.fixups {
       // Where a distance counts from its instruction, the next one stands that many bytes behind it.
@@ -355,10 +369,18 @@ export positional fn linked(
     }
     // A function with secrets erases all of its buffers, and another one leaves in them what was there.
     maker.promise.stale = if marked then .all else .words
-    maker.ends()
-    let count = Linked.code_bytes(piece)
+    let whole = Linked.code_bytes(piece)
     let at = u64(placed.offset)
-    let bytes = text[at..at + count] else { return refuse(&p, name, "SEC20 the code does not lie in the program") }
+    let bytes = text[at..at + whole] else { return refuse(&p, name, "SEC20 the code does not lie in the program") }
+    // The tables of jumps lie behind the code. Whoever would run on into one is refused, as behind any other end.
+    var count = whole
+    for x in piece.told {
+      if x.mark != .ways { continue }
+      let of = Notes.ways_at(x.number)
+      count = min(count, of.at)
+      maker.goes_through(chip, bytes, x.at, of.at, of.count, of.each)
+    }
+    maker.ends()
     let found = stack(Lastcheck.Finding)
     if not Lastcheck.check(
       &maker.promise,

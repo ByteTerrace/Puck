@@ -90,7 +90,8 @@ export struct Given {
   before: [u8] = []
   /// What is known of where views lie, for all modules of the program ([Auditing.summaries]), one list or none.
   lies: &[Summaries.Shapes] = []
-  cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none.
+  cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none,
+  turn: Recalling.Turn = Recalling.Turn()  /// and how its turn is taken where modules are read side by side.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
 }
 
@@ -153,9 +154,9 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   }
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
-    if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp) { return false }
+    if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp, given.turn) { return false }
   } else {
-    Establishing.bodies(&to.proving, &c, given.cache, to.stamp)
+    Establishing.bodies(&to.proving, &c, given.cache, to.stamp, given.turn)
   }
   Shading.all(&c)
   Cycles.all(&c)

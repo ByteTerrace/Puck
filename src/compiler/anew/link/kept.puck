@@ -10,16 +10,21 @@ module Kept
 import CachedCode
 import Emitted
 import Linked
+import Lists
 import Notes
 import Pens
 import Pir
 import Selection
+import Sha256
 import Supplies
 import Targets
 import Unwinding
 
-/// The key of the code of [f] of [m] for the target [which] of [goal], or nothing for a function that has none. It can
-/// be read until the next key is taken. [names] says what the symbols of [m] are.
+/// The key of the code of [f] of [m] for the target [which] of [goal], in memory of [room], or nothing for a function
+/// that has none. [names] says what the symbols of [m] are.
+///
+/// What is kept names everything by text, so the key has the name of the function and of all that it names beside what
+/// [CachedCode.Keys.key_of] has: two functions with the same steps that call others share no code.
 export positional fn key_of(
   keys: &CachedCode.Keys,
   m: &Pir.Module,
@@ -27,6 +32,7 @@ export positional fn key_of(
   f: Pir.Function,
   goal: Linked.Goal,
   which: Targets.Which,
+  room: &Supplies.Supply,
 ) -> [u8] {
   let target = stack([
     u32(u8(which)),
@@ -35,7 +41,23 @@ export positional fn key_of(
     if goal.returns then 1 else 0,
     if goal.wider then 1 else 0
   ])
-  return keys.key_of(&m, names, f, target)
+  let shape = keys.key_of(&m, names, f, target)
+  if length(shape) == 0 { return "" }
+  let all = stack(Lists.List(u8))
+  room.push_all(&all, shape)
+  named(&m, f.name, &all, &room)
+  for symbol in keys.steps.names.met.used() { named(&m, symbol, &all, &room) }
+  let digest = stack([u8; 32])
+  Sha256.hash(data = all.used(), out = &digest)
+  return room.copy(digest)
+}
+
+// Puts the name of [symbol] behind [to], with its length in front.
+positional fn named(m: &Pir.Module, symbol: u32, to: &Lists.List(u8), room: &Supplies.Supply) {
+  let name = Pir.text(of = &m, symbol = symbol)
+  room.push_number(&to, length(name))
+  room.push(&to, ' ')
+  room.push_all(&to, name)
 }
 
 // Writes [it], or reads one.
