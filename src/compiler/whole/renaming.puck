@@ -220,7 +220,13 @@ positional fn left_open(w: &Refactors.Work, all: [Wish]) -> [u8] {
   let said = stack(Lists.List(u8))
   for one in w.names.open_places.used() {
     if not may_be(&w, one, all) { continue }
-    let line = w.line(one.page, w.tree(one.page)[0].tree.tokens.token(one.token).start)
+    let start = w.tree(one.page)[0].tree.tokens.token(one.token).start
+    // The name of an argument can go with the function that is called.
+    let source = page(&w, one.page).source
+    if any(for edit in w.edits.list.used() { edit.source == source and edit.start == start and not edit.gone }) {
+      continue
+    }
+    let line = w.line(one.page, start)
     if any(for had in lines.used() { had.text == line }) { continue }
     if lines.count == 0 { room.push_all(&said, "Left as they are, since nobody can say now what they stand for:\n") }
     room.push(&lines, Shell.Path(text = line))

@@ -1058,7 +1058,7 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
   if JsonCode.is_wanted(&to.writer) {
     if not written(&p, k, &to) { return false }
     p.again = true
-  } else if p.skims and not to.writer.s.m.is_interface {
+  } else if p.skims {
     let lines = stack(Lists.List(u8))
     let first = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
     let end = first.tokens.token(sat(first.node(one.node).end - 1)).end

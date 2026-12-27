@@ -439,8 +439,8 @@ positional fn homes_of(g: &Group, name: [u8]) -> [Home] {
   return g.homes.used()[from..end] else []
 }
 
-/// Has [to], which is not open, be [of] with the texts [texts], where one that is no text has as its file 0: the trees
-/// go with it, and who gave them closes them. Returns `false` if the system gives no memory.
+/// Has [to], which is not open, be [Book.now] with the texts [texts], where one that is no text has as its file 0: the
+/// trees go with it, and who gave them closes them. Returns `false` if the system gives no memory.
 export positional fn edited(b: &Book, m: &Shell.Shell, texts: [Symbols.Source], to: &Edition) -> bool {
   let of = &b.now
   let t = &to.table
@@ -651,14 +651,7 @@ export positional fn learn(b: &Book, m: &Shell.Shell, e: &Edition, marks: [bool]
 positional fn is_mistake(one: Sourcing.Told) -> bool { return not Sourcing.is_remark(one.said) }
 
 // Reads the names of the sources [asked] of the program [program], with all that they need.
-positional fn read_all(
-  b: &Book,
-  m: &Shell.Shell,
-  e: &Edition,
-  program: u32,
-  asked: [u32],
-  crew: Crews.Crew,
-) -> bool {
+positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, asked: [u32], crew: Crews.Crew) -> bool {
   let t = &e.table
   let g = &e.groups[program] else { return true }
   let by = &view_from_pointer(&[Pages.System], e.table.by, 1)[0]
