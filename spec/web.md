@@ -166,6 +166,10 @@ number is one that never comes. `~` marks what may let other threads run.
 | `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over from the beginning, where what lies behind stays. 2 and 3 make a file that is not there. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
+| `disk_kind`, `disk_open`, `disk_size`, `disk_read`, `disk_write`, `disk_close`, `disk_move`, `disk_remove`, `disk_make`, `disk_unmake`, `disk_list`, `disk_next` | the same files for [`src/system`](../src/system/web/disk.puck). Each gives an `i64`, which below 0 is a number of Linux for why it is refused. A path comes as an address and a count of bytes, and has to be UTF-8. |
+| `~disk_store(path, count) -> i64`, `~disk_store_file(file) -> i64` | waits until the browser has kept all that changed before (§11), or says why not |
+| `word_at(nth, to, room) -> i64`, `variable_at(name, count, to, room) -> i64` | a word of the command or a variable, as many bytes as it has, also if there is less room |
+| `heap_of_system() -> i64` | as `heap`, for a program that takes its memory by `src/system`. One that asks for both is stopped. |
 | `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
 
 ## 6. The picture
@@ -262,6 +266,12 @@ at one moment, and the [saves](release.md) hold as on a disk. The file `link` th
 took of a link for that world, with its name and its words. It keeps the edited sources under `/worlds` and what the
 compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files
 at a time: a second one that is open plays, but keeps no saves and no edits, and says so.
+
+A program that asks for a [stored](system.md#writing-a-file) file waits until a transaction with the durability `strict`
+is complete, which has all that changed since the last such one. `Files.keeper` of
+[`system.js`](../src/host/web/system.js) does that: a function that gets the paths with their bytes, or null for one that
+is gone, and the path that somebody waits for, and resolves to 0 or to a number of Linux. Without one, as for a command of
+`puckc` in its worker, the program hears that the page cannot promise it.
 
 ## 12. Browsers
 

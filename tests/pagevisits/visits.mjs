@@ -95,6 +95,9 @@ const seeds = async () => {
   holds('a seed asks nothing where there is no save', !await visit('&seed=7'));
   const first = await played();
   await sleep(1000);
+  // A thread that fails says so in the log, while the world plays on.
+  const said = /\w*Error: .*/.exec(await log())?.[0];
+  holds(`no thread of the page fails${said ? `: ${said}` : ''}`, !said);
   const asked = await visit('&seed=8');
   holds('a seed asks before it takes the place of a save', asked.includes('seed 8') && !(await log()).includes('world caller'));
   if (!asked) return;

@@ -1,0 +1,57 @@
+/// Streams made of memory ([Services.Streams]), for examples. The number of a stream is the address of a [Pipe]. None
+/// of them is there by itself.
+raw module Streams
+import Services
+import Views
+
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write)
+
+/// What goes through a stream.
+export struct Pipe {
+  bytes: &[u8] = []
+  count: u32 = 0           /// How many of them were written or can be read.
+  at: u32 = 0              /// How many were read.
+  at_once: u32 in 1.. = 3  /// The most that one call takes or gives.
+  refuses_at: u32 = 0      /// The call, from 1 on, that is refused with [code], and all behind it.
+  code: u32 = 0
+  calls: u32 = 0
+}
+
+/// The number of [pipe], which has to stay where it is.
+export positional fn number_of(pipe: &Pipe) -> u64 { return u64(address(pipe)) }
+
+export fn standard(which: Services.Standard) -> u64 { return 0 }
+
+fn pipe_of(stream: u64) -> &[Pipe] { return view_from_pointer(&[Pipe], ptr(stream), if stream == 0 then 0 else 1) }
+
+fn met(pipe: &Pipe) -> u32 {
+  sat(pipe.calls += 1)
+  return if pipe.refuses_at != 0 and pipe.calls >= pipe.refuses_at then pipe.code else 0
+}
+
+export fn read(stream: u64, to: &[u8]) -> Services.Answer {
+  let all = &pipe_of(stream = stream)
+  if length(all) == 0 { return Services.Answer(code = 9) }
+  let own = &all[0]
+  let code = met(pipe = &own)
+  if code != 0 { return Services.Answer(code = code) }
+  let all_of: [u8] = own.bytes[..]
+  let rest = all_of[own.at..min(own.count, length(all_of))] else ""
+  let some = min(length(rest), length(to), own.at_once)
+  Views.copy(to = to, from = rest[0..some])
+  own.at = sat(own.at + u32(min(some, own.at_once)))
+  return Services.Answer(value = some)
+}
+
+export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
+  let all = &pipe_of(stream = stream)
+  if length(all) == 0 { return Services.Answer(code = 9) }
+  let own = &all[0]
+  let code = met(pipe = &own)
+  if code != 0 { return Services.Answer(code = code) }
+  let some = min(length(bytes), own.at_once)
+  let to = &own.bytes[own.count..] else { return Services.Answer(code = 28) }
+  Views.copy(to = to, from = bytes[0..some]) else { return Services.Answer(code = 28) }
+  own.count = sat(own.count + u32(min(some, own.at_once)))
+  return Services.Answer(value = some)
+}

@@ -1,0 +1,105 @@
+/// Texts for who started the program, and what he sends.
+///
+/// Whoever says something to a person need not look whether it arrives: [write] notes the first text that was lost, and
+/// `Program.end` then makes 1 of an exit code of 0. So nobody takes half a table for a whole one, as on a full disk
+/// under `> table.txt`. The bytes of a product, which another program goes on with, go by [send], whose answer has to
+/// be taken.
+///
+/// On Linux a program ends by a signal when it writes to a pipe that nobody reads any more, as behind `| head`.
+raw module Console
+import Services
+import Startup
+import Streams
+import SystemErrors
+import Texts
+
+// The first text that was lost. [state] is 0 for none, 1 while somebody notes it, and then 2.
+struct Lost { state: u32 kind: u32 code: u32 which: u32 }
+cell lost
+
+/// Writes [text] to standard output. Returns `false` if not all of it arrived.
+export positional fn write(text: [u8]) -> bool extra { return said(.output, text) }
+
+/// Writes [text] to standard error, for what went wrong and for what is no part of the answer.
+export positional fn write_error(text: [u8]) -> bool extra { return said(.error, text) }
+
+/// Writes [number] to standard output in digits.
+export positional fn write_number(number: u64) -> bool extra {
+  return said(.output, Texts.decimal(number, stack([u8; Texts.longest_number])))
+}
+
+positional fn said(which: Services.Standard, text: [u8]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  if send_to(Streams.standard(which = which), text, name_of(which), &why) { return true }
+  let own = &Lost(address(lost))
+  if atomic_compare_exchange(u32, at = address(own.state), expected = 0, value = 1) == 0 {
+    own.kind = u32(why.kind)
+    own.code = why.code
+    own.which = u32(which)
+    store_release(u32, address(own.state), 2)
+  }
+  return false
+}
+
+/// Writes all of [bytes] to standard output, as they are. If it returns `false`, some of them can have arrived.
+export positional fn send(bytes: [u8], why: &SystemErrors.Failure) -> bool {
+  return send_to(Streams.standard(which = .output), bytes, name_of(.output), &why)
+}
+
+/// Reads what comes on standard input into [to]. Returns how many bytes came, and 0 at the end. It waits for the first
+/// ones and not for more.
+export positional fn read(to: &[u8], why: &SystemErrors.Failure) -> u64? {
+  return read_from(Streams.standard(which = .input), &to, name_of(.input), &why)
+}
+
+/// Whether a text of [write], [write_error] or [write_number] did not arrive, and in [why] the first of them.
+export positional fn has_lost(why: &SystemErrors.Failure) -> bool {
+  let own = &Lost(address(lost))
+  if load_acquire(u32, address(own.state)) != 2 { return false }
+  why = SystemErrors.Failure(
+    kind = SystemErrors.Kind(own.kind) else .other,
+    code = own.code,
+    is_windows = Startup.rules() == .windows,
+    left = .unknown,
+    path = name_of(Services.Standard(own.which) else .output),
+  )
+  return true
+}
+
+positional fn name_of(which: Services.Standard) -> [u8] {
+  return match which { input { "standard input" } output { "standard output" } error { "standard error" } }
+}
+
+positional fn refused(why: &SystemErrors.Failure, code: u32, name: [u8]) -> bool {
+  let is_windows = Startup.rules() == .windows
+  // Without a stream nobody was asked.
+  let kind: SystemErrors.Kind = if code == 0 then .closed else SystemErrors.kind_of(code, is_windows)
+  why = SystemErrors.Failure(kind = kind, code = code, is_windows = is_windows, left = .unknown, path = name)
+  return false
+}
+
+/// Does what [send] does for the stream with the number [stream], which [why] then calls [name].
+export positional fn send_to(stream: u64, bytes: [u8], name: [u8], why: &SystemErrors.Failure) -> bool {
+  if stream == 0 { return bytes == "" or refused(&why, 0, name) }
+  var rest = bytes
+  while rest != "" unbounded {
+    let one = Streams.write(stream = stream, bytes = rest)
+    if one.code != 0 and SystemErrors.kind_of(one.code, Startup.rules() == .windows) == .broken_off { continue }
+    if one.code != 0 or one.value == 0 { return refused(&why, one.code, name) }
+    rest = rest[one.value..] else ""
+  }
+  return true
+}
+
+/// Does what [read] does for the stream with the number [stream]. Without one there is nothing to read.
+export positional fn read_from(stream: u64, to: &[u8], name: [u8], why: &SystemErrors.Failure) -> u64? {
+  if stream == 0 { return 0 }
+  while true unbounded {
+    let one = Streams.read(stream = stream, to = &to)
+    if one.code == 0 { return one.value }
+    if SystemErrors.kind_of(one.code, Startup.rules() == .windows) == .broken_off { continue }
+    let _ = refused(&why, one.code, name)
+    break
+  }
+  return none
+}

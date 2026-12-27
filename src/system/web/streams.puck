@@ -1,0 +1,17 @@
+/// What a program in a page of the web says ([Services.Streams]). The page shows it as text, and a program there reads
+/// nothing.
+raw module Streams
+import Services
+
+foreign sysv "page" { fn say(kind: u32, text: ptr, count: u64) }
+
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write)
+
+export fn standard(which: Services.Standard) -> u64 { return u64(which) }
+
+export fn read(stream: u64, to: &[u8]) -> Services.Answer { return Services.Answer(code = 9) }
+
+export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
+  say(kind = if stream == u64(Services.Standard.error) then 2 else 1, text = address(bytes), count = length(bytes))
+  return Services.Answer(value = length(bytes))
+}

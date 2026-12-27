@@ -1,19 +1,15 @@
-/// Where a request may go without TLS: to this machine, and to the addresses at which a machine asks the platform that
-/// it runs on who it is. Nothing else, whatever an option, a variable or an answer says.
+/// Where a request may go without TLS: to this machine, and to the address at which a machine asks the platform that it
+/// runs on who it is. Nothing else, whatever an option, a variable or an answer says.
 module Trusted
 import Texts
 import Urls
 
-// Addresses of one link (RFC 3927) and of one network (RFC 4193), at which only the platform itself answers.
+// The last one is an address of one link (RFC 3927), at which only the platform itself answers.
 const near: [[u8]] = [
   "127.0.0.1",
   "::1",
   "localhost",
   "169.254.169.254",
-  "169.254.170.2",
-  "169.254.170.23",
-  "fd00:ec2::254",
-  "fd00:ec2::23",
 ]
 
 /// Returns whether [host] is one of those.
@@ -31,7 +27,7 @@ example {
   let at = stack(Urls.Url)
   Urls.read(text = "https://example.com/", to = &at) and may_go(&at)
   Urls.read(text = "http://127.0.0.1:81/", to = &at) and may_go(&at)
-  Urls.read(text = "http://[fd00:ec2::254]/", to = &at) and may_go(&at)
+  Urls.read(text = "http://[::1]/", to = &at) and may_go(&at)
   Urls.read(text = "http://example.com/", to = &at) and not may_go(&at)
   Urls.read(text = "http://127.0.0.1.example.com/", to = &at) and not may_go(&at)
   Urls.read(text = "ftp://127.0.0.1/", to = &at) and not may_go(&at)

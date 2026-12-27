@@ -3,8 +3,9 @@
 `import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
-Keep calls of the host and the OS outside this tree. `Os.open_memory` of
-[the host](../host/win/os.puck) supplies system function addresses to [Pages](memory/pages.puck).
+Keep calls of the host and the OS outside this tree: [`src/system`](../system/README.md) has files, arguments and output.
+Its `Startup.open_memory`, and `Os.open_memory` of [the host](../host/win/os.puck), supply system function addresses to
+[Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
@@ -57,8 +58,8 @@ Which of two neighbours to take:
   set, such as a line of a log, and says whether anything is missing.
   [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
-  apart and makes one from the root on, and [SystemErrors](text/systemerrors.puck) puts into words why a system did
-  not take one.
+  apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
+  says of the numbers of both what a program may do about them, and puts them into words.
 - [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
@@ -188,13 +189,14 @@ Which of two neighbours to take:
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
-  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
-  [AWS](../aws/README.md) have sections of their own.
+  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) has a
+  section of its own.
   Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
   be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
   any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
+- [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and

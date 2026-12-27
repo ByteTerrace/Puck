@@ -100,6 +100,12 @@ export positional fn compiler(m: &Shell.Shell, root: [u8], system: Programs.Syst
   paths(&m, root, all[system].compiler, &to)
 }
 
+/// Puts the files of `src/system` behind [to], with those of [system] below them and of no other.
+export positional fn services(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
+  paths(&m, root, "src/system/*", &to)
+  paths(&m, root, m.room.joined(["src/system/", all[system].name, "/*"]), &to)
+}
+
 /// Puts the paths in [line], with a blank between them, behind [to], each below [root]. `*` stands for all files right
 /// in a folder, and `!` takes one of them out again. Of a folder that cannot be read it says so, and a program without
 /// the modules in there does not pass the check.

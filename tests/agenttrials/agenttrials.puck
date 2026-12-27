@@ -16,35 +16,77 @@
 ///     end <code>     end with <code>
 ///
 /// It takes about two and a half minutes, since a run is lost only after two.
-raw module AgentTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Processes, Shell
+raw module AgentTrials takes AgentTrials, Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads
 import Children
+import Console
+import Environment
+import FileSystem
 import Json
 import Lists
 import Os
 import Paths
 import Processes
-import Shell
+import Program
+import SystemErrors
 import Texts
+import Threads
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+
+// ---- Files
+
+// What the file at [path] holds, or nothing if it cannot be read, as when nobody has written it yet.
+positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
+  return FileSystem.read(path, 1 << 30, &m.room, stack(SystemErrors.Failure)) else ""
+}
+
+// Writes a file with the folders on its way, and says so if it cannot: then nothing behind it holds.
+positional fn write(m: &Program.Program, path: [u8], text: [u8], how: FileSystem.How) {
+  let why = stack(SystemErrors.Failure)
+  if FileSystem.write(path, text, .visible, how, &why) { return }
+  for part in stack([why.path, ": ", SystemErrors.said_of(&why, stack([u8; SystemErrors.longest])), "\n"]) {
+    Console.write_error(part)
+  }
+}
+
+positional fn is_file(path: [u8]) -> bool {
+  return (FileSystem.kind_of(path, stack(SystemErrors.Failure)) else .absent) == .file
+}
+
+// [path] from the root on, since the runs stand in other folders.
+positional fn whole(m: &Program.Program, path: [u8]) -> [u8] {
+  let here = m.environment.working_folder(&m.room, stack(SystemErrors.Failure)) else ""
+  let to: &[u8] = m.room.zeros(sat(length(here) + length(path) + 2))
+  return Paths.whole(path = path, here = here, to = &to) else ""
+}
+
+positional fn own_path(m: &Program.Program) -> [u8] {
+  return m.environment.own_path(&m.room, stack(SystemErrors.Failure)) else ""
+}
 
 fn command(start: ptr) -> u32 {
-  let m = stack(Shell.Shell)
-  if not m.open(start = start) { return 2 }
-  let all = m.arguments() else { return 2 }
-  let name = Paths.name_of(m.own_path())
-  let first = (all[0] else Shell.Path()).text
+  let m = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not m.open(start, &why) { return m.end(2) }
+  let given = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &given, &why) { return m.end(2) }
+  return m.end(done(&m, given.used()))
+}
+
+positional fn done(m: &Program.Program, all: [Environment.Argument]) -> u32 {
+  let name = Paths.name_of(own_path(&m))
+  let first = (all[0] else Environment.Argument()).text
   if first == "--sleep" {
-    let _ = m.write("child.txt", m.room.decimal(Children.own_process()), false)
+    write(&m, "child.txt", m.room.decimal(Children.own_process()), FileSystem.How())
     Os.sleep_ms(milliseconds = 600000)
     return 0
   }
   for one in names { if name == m.room.joined([one, Os.suffix]) { return play(&m, all) } }
   if length(all) != 2 {
-    Shell.warn("agent-trials <folder> <puck-agents>\n")
+    Console.write_error("agent-trials <folder> <puck-agents>\n")
     return 2
   }
-  return try_all(&m, m.whole(first), m.whole(all[1].text))
+  return try_all(&m, whole(&m, first), whole(&m, all[1].text))
 }
 
 const names: [[u8]] = ["claude", "codex", "agy"]
@@ -54,7 +96,7 @@ const names: [[u8]] = ["claude", "codex", "agy"]
 struct Input { rest: Lists.List(u8) from: u32 line: [u8] is_over: bool }
 
 // Reads the next line of standard input. Returns `false` at the end.
-positional fn next_line(m: &Shell.Shell, i: &Input) -> bool {
+positional fn next_line(m: &Program.Program, i: &Input) -> bool {
   while true unbounded {
     let all: [u8] = i.rest.used()[i.from..] else ""
     let end = first_position(for c in all where c == '\n') else greatest(u32)
@@ -80,13 +122,13 @@ fn start_child(given: ptr) -> u32 {
   return 0
 }
 
-positional fn play(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
+positional fn play(m: &Program.Program, given: [Environment.Argument]) -> u32 {
   var script: [u8] = ""
   for nth in 1..=9 {
     let path = m.room.joined(["script-", m.room.decimal(nth), ".txt"])
-    if not Shell.is_file(path) { continue }
-    script = m.read(path) else ""
-    Shell.remove(path)
+    if not is_file(path) { continue }
+    script = read(&m, path)
+    let _ = FileSystem.remove(path, stack(SystemErrors.Failure))
     break
   }
   let i = stack(Input)
@@ -99,29 +141,29 @@ positional fn play(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
       let all = stack(Lists.List(u8))
       for one in given { m.room.push_all(&all, m.room.joined([one.text, " "])) }
       if Texts.find(text = all.used(), part = own) == none {
-        Shell.warn(m.room.joined(["no `", own, "` in the arguments\n"]))
+        Console.write_error(m.room.joined(["no `", own, "` in the arguments\n"]))
         return 9
       }
     }
     if word == "read" {
       while next_line(&m, &i) unbounded { if Texts.find(text = i.line, part = own) != none { break } }
       if Texts.find(text = i.line, part = own) == none {
-        Shell.warn(m.room.joined(["no line with `", own, "` came\n"]))
+        Console.write_error(m.room.joined(["no line with `", own, "` came\n"]))
         return 9
       }
     }
     if word == "say" {
       let v = Json.look(i.line)
       let one = filled(&m, own, "$id", v.member("id").written_as())
-      Shell.say(m.room.joined([filled(&m, one, "$uuid", v.member("uuid").written_as()), "\n"]))
+      Console.write(m.room.joined([filled(&m, one, "$uuid", v.member("uuid").written_as()), "\n"]))
     }
-    if word == "warn" { Shell.warn(m.room.joined([own, "\n"])) }
+    if word == "warn" { Console.write_error(m.room.joined([own, "\n"])) }
     let number = Texts.parse_u64(text = own) else 0
     if word == "wait" { Os.sleep_ms(milliseconds = wrap(u32(number))) }
     if word == "child" {
-      let _ = Os.thread(start = address(start_child), given = null, stack = 1 << 20)
+      let _ = Threads.start(work = address(start_child), given = null, stack = 1 << 20)
       for _ in 0..200 {
-        if Shell.is_file("child.txt") { break }
+        if is_file("child.txt") { break }
         Os.sleep_ms(milliseconds = 20)
       }
     }
@@ -133,7 +175,7 @@ positional fn play(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
 }
 
 // [text] with [by] in the place of [part].
-positional fn filled(m: &Shell.Shell, text: [u8], part: [u8], by: [u8]) -> [u8] {
+positional fn filled(m: &Program.Program, text: [u8], part: [u8], by: [u8]) -> [u8] {
   let at = Texts.find(text = text, part = part) else { return text }
   return m.room.joined([text[0..at], by, text[at + length(part)..]])
 }
@@ -240,7 +282,7 @@ struct Bench {
 struct Said { code: u32 = greatest(u32) text: [u8] = "" }
 
 // Runs `puck-agents` with [words] in the worktree [at], with the stand-ins in front of all other programs.
-positional fn ask(m: &Shell.Shell, b: &Bench, at: [u8], words: [[u8]]) -> Said {
+positional fn ask(m: &Program.Program, b: &Bench, at: [u8], words: [[u8]]) -> Said {
   let all = m.room.joined(words)
   let line = if Os.system == "win"
       then m.room.joined([
@@ -255,7 +297,7 @@ positional fn ask(m: &Shell.Shell, b: &Bench, at: [u8], words: [[u8]]) -> Said {
 }
 
 // The script that has [parts] behind each other.
-positional fn script(m: &Shell.Shell, parts: [[u8]]) -> [u8] {
+positional fn script(m: &Program.Program, parts: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
   for one in parts {
     m.room.push_all(&all, one)
@@ -265,47 +307,48 @@ positional fn script(m: &Shell.Shell, parts: [[u8]]) -> [u8] {
 }
 
 // Notes whether [is_so] holds of [name].
-positional fn expect(m: &Shell.Shell, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
+positional fn expect(m: &Program.Program, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
   if is_so {
-    Shell.say(m.room.joined(["ok     ", name, "\n"]))
+    Console.write(m.room.joined(["ok     ", name, "\n"]))
     return
   }
   sat(b.wrong += 1)
-  Shell.say(m.room.joined(["WRONG  ", name, "\n       ", said, "\n"]))
+  Console.write(m.room.joined(["WRONG  ", name, "\n       ", said, "\n"]))
 }
 
 // Makes the worktree [name], whose stand-in plays [scripts], one after the other.
-positional fn prepare(m: &Shell.Shell, b: &Bench, name: [u8], scripts: [[u8]]) {
-  let _ = m.write(
+positional fn prepare(m: &Program.Program, b: &Bench, name: [u8], scripts: [[u8]]) {
+  write(
+    &m,
     m.room.joined([b.folder, "/", name, "/.git"]),
     m.room.joined(["gitdir: ../main/.git/worktrees/", name, "\n"]),
-    false,
+    FileSystem.How(),
   )
   let git = m.room.joined([b.folder, "/main/.git/worktrees/", name])
-  let _ = m.write(m.room.joined([git, "/commondir"]), "../..\n", false)
-  let _ = m.write(m.room.joined([git, "/HEAD"]), "ref: refs/heads/one\n", false)
+  write(&m, m.room.joined([git, "/commondir"]), "../..\n", FileSystem.How())
+  write(&m, m.room.joined([git, "/HEAD"]), "ref: refs/heads/one\n", FileSystem.How())
   for k in 0..length(scripts) {
     let path = m.room.joined([b.folder, "/", name, "/script-", m.room.decimal(k + 1), ".txt"])
-    let _ = m.write(path, scripts[k], false)
+    write(&m, path, scripts[k], FileSystem.How())
   }
 }
 
-positional fn text_of(m: &Shell.Shell, said: Said, name: [u8]) -> [u8] {
+positional fn text_of(m: &Program.Program, said: Said, name: [u8]) -> [u8] {
   return Json.look(said.text).member(name).text_of(m.room.zeros(length(said.text))) else ""
 }
 
 positional fn number_of(said: Said, name: [u8]) -> u64 { return Json.look(said.text).at_pointer(name).whole() else 0 }
 
-positional fn is_state(m: &Shell.Shell, said: Said, code: u32, state: [u8]) -> bool {
+positional fn is_state(m: &Program.Program, said: Said, code: u32, state: [u8]) -> bool {
   return said.code == code and text_of(&m, said, "state") == state
 }
 
-positional fn record(m: &Shell.Shell, b: &Bench, id: [u8], name: [u8]) -> [u8] {
-  return m.read(m.room.joined([b.folder, "/main/.claude/agents/", id, "/", name])) else ""
+positional fn record(m: &Program.Program, b: &Bench, id: [u8], name: [u8]) -> [u8] {
+  return read(&m, m.room.joined([b.folder, "/main/.claude/agents/", id, "/", name]))
 }
 
 // Waits until the run [id] has a file [name] with [part] in it.
-positional fn comes(m: &Shell.Shell, b: &Bench, id: [u8], name: [u8], part: [u8]) -> bool {
+positional fn comes(m: &Program.Program, b: &Bench, id: [u8], name: [u8], part: [u8]) -> bool {
   for _ in 0..200 {
     if Texts.find(text = record(&m, &b, id, name), part = part) != none { return true }
     Os.sleep_ms(milliseconds = 50)
@@ -315,7 +358,7 @@ positional fn comes(m: &Shell.Shell, b: &Bench, id: [u8], name: [u8], part: [u8]
 
 // The whole way with the CLI [cli]: a turn that a message steers, one that goes on with the session, and a message that
 // its turn did not take.
-positional fn try_cli(m: &Shell.Shell, b: &Bench, cli: [u8], first: [u8], second: [u8], third: [u8]) {
+positional fn try_cli(m: &Program.Program, b: &Bench, cli: [u8], first: [u8], second: [u8], third: [u8]) {
   let name = cli
   prepare(&m, &b, name, [first, second, third])
   let start = ask(&m, &b, name, ["start --json --cli ", cli, " --name ", name, " --prompt \"say pear\""])
@@ -351,35 +394,40 @@ positional fn try_cli(m: &Shell.Shell, b: &Bench, cli: [u8], first: [u8], second
   expect(&m, &b, m.room.joined([cli, ": a message goes on with the session"]), is_same, again.text)
 }
 
-struct Pair { bench: ptr shell: ptr text: [u8] done: u32 }
+struct Pair { bench: ptr program: ptr text: [u8] done: u32 }
 
 // One of two callers at once. It has memory of its own.
 fn call(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Pair], given, 1)[0]
   let b = &view_from_pointer(&[Bench], own.bench, 1)[0]
-  let m = stack(Shell.Shell)
-  if m.open(start = view_from_pointer(&[Shell.Shell], own.shell, 1)[0].start) {
+  let m = stack(Program.Program)
+  let start = view_from_pointer(&[Program.Program], own.program, 1)[0].environment.start
+  if m.open(start, stack(SystemErrors.Failure)) {
     let _ = ask(&m, &b, "main", ["send two --prompt \"plum ", own.text, "\""])
   }
   atomic_exchange(u32, address(own.done), 1)
   return 0
 }
 
-positional fn try_all(m: &Shell.Shell, folder: [u8], agents: [u8]) -> u32 {
+positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   let b = stack(Bench)
   b.folder = folder
   b.agents = agents
-  if Shell.is_folder(m.room.joined([folder, "/main"])) {
-    Shell.warn("that folder has the trials of another run. Name a new one\n")
+  if (FileSystem.kind_of(m.room.joined([folder, "/main"]), stack(SystemErrors.Failure)) else .other) != .absent {
+    Console.write_error("that folder has the trials of another run. Name a new one\n")
     return 2
   }
-  let own = m.read(m.own_path()) else { return 2 }
-  for one in names { let _ = m.write(m.room.joined([folder, "/bin/", one, Os.suffix]), own, true) }
-  let _ = m.write(m.room.joined([folder, "/main/.git/HEAD"]), "ref: refs/heads/one\n", false)
-  let _ = m.write(
+  let own = read(&m, own_path(&m))
+  if own == "" { return 2 }
+  for one in names {
+    write(&m, m.room.joined([folder, "/bin/", one, Os.suffix]), own, FileSystem.How(rights = .program))
+  }
+  write(&m, m.room.joined([folder, "/main/.git/HEAD"]), "ref: refs/heads/one\n", FileSystem.How())
+  write(
+    &m,
     m.room.joined([folder, "/main/.git/refs/heads/one"]),
     "0123456789abcdef0123456789abcdef01234567\n",
-    false,
+    FileSystem.How(),
   )
 
   // Those that take long go on beside the others.
@@ -431,7 +479,7 @@ positional fn try_all(m: &Shell.Shell, folder: [u8], agents: [u8]) -> u32 {
   let _ = ask(&m, &b, "stopped", ["start --cli claude --name stopped --prompt pear"])
   var child: u32 = 0
   for _ in 0..200 {
-    child = u32(Texts.parse_u64(text = m.read(m.room.joined([folder, "/stopped/child.txt"])) else "") else 0) else 0
+    child = u32(Texts.parse_u64(text = read(&m, m.room.joined([folder, "/stopped/child.txt"]))) else 0) else 0
     if child != 0 { break }
     Os.sleep_ms(milliseconds = 50)
   }
@@ -459,9 +507,9 @@ positional fn try_all(m: &Shell.Shell, folder: [u8], agents: [u8]) -> u32 {
   let pairs = stack([Pair; 2])
   for k in 0..2 {
     pairs[k].bench = address(b)
-    pairs[k].shell = address(m)
+    pairs[k].program = address(m)
     pairs[k].text = if k == 0 then "one" else "other"
-    if not Os.thread(start = address(call), given = address(pairs[k]), stack = 1 << 22) { pairs[k].done = 1 }
+    if Threads.start(work = address(call), given = address(pairs[k]), stack = 1 << 22) != 0 { pairs[k].done = 1 }
   }
   for k in 0..2 { while atomic_add(u32, address(pairs[k].done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = 10) } }
   let two = ask(&m, &b, "two", ["wait two --json"])
@@ -508,7 +556,7 @@ positional fn try_all(m: &Shell.Shell, folder: [u8], agents: [u8]) -> u32 {
       and text_of(&m, lingers, "error") == ""
       and Texts.find(text = text_of(&m, lingers, "note"), part = "still ran") != none
   expect(&m, &b, "a CLI that lingers behind its end is ended", is_ended, lingers.text)
-  let rest = u32(Texts.parse_u64(text = m.read(m.room.joined([folder, "/lingers/child.txt"])) else "") else 0) else 0
+  let rest = u32(Texts.parse_u64(text = read(&m, m.room.joined([folder, "/lingers/child.txt"]))) else 0) else 0
   expect(&m, &b, "and so is what it started", rest != 0 and Children.started_at(rest) == none, "")
   let lost = ask(&m, &b, "main", ["wait lost --json"])
   expect(&m, &b, "a run whose supervisor was killed is lost", is_state(&m, lost, 1, "lost"), lost.text)
@@ -516,9 +564,9 @@ positional fn try_all(m: &Shell.Shell, folder: [u8], agents: [u8]) -> u32 {
   expect(&m, &b, "nothing runs any more", count_of(running) == 0 and running.code == 0, running.text)
 
   if b.wrong == 0 {
-    Shell.say("All of it holds.\n")
+    Console.write("All of it holds.\n")
   } else {
-    Shell.say(m.room.joined([m.room.decimal(b.wrong), " do not hold.\n"]))
+    Console.write(m.room.joined([m.room.decimal(b.wrong), " do not hold.\n"]))
   }
   return if b.wrong == 0 then 0 else 1
 }
