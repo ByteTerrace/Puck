@@ -1,0 +1,48 @@
+/// Behind a loop its condition is false. The code asks it already at the end of a turn, where the loop may go on, and
+/// what is known behind the loop is no claim there.
+module ALoopIsLeftAtItsLimit
+fn counted(i: u32) -> u32 {
+  var j = i
+  while j <= 6 bound 9 else { return 99 } { wrap(j += 1) }
+  return j
+}
+example { counted(i = 0) == 7 }
+example { counted(i = 6) == 7 }
+example { counted(i = 7) == 7 }
+example { counted(i = 200) == 200 }
+
+fn cut_short(i: u32) -> u32 {
+  var j = i
+  while j <= 6 bound 3 else { return 99 } { wrap(j += 1) }
+  return j
+}
+example { cut_short(i = 0) == 99 }
+example { cut_short(i = 3) == 99 }
+example { cut_short(i = 4) == 7 }
+example { cut_short(i = 5) == 7 }
+
+fn within(i: u32, turns: u32 in 0..=4) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..turns {
+    var j = i
+    while j < 20 bound 30 else { return 0 } { wrap(j += 3) }
+    sum = wrap(sum * 100 + j)
+  }
+  return sum
+}
+example { within(i = 0, turns = 2) == 2121 }
+example { within(i = 5, turns = 3) == 202020 }
+
+fn falls(from: i32, by: i32 in 1..=9) -> i32 {
+  var left = from
+  while left > 0 bound 50 else { return 1 } { wrap(left -= by) }
+  return left
+}
+example { falls(from = 40, by = 7) == -2 }
+example { falls(from = 100, by = 1) == 1 }
+
+property(i: u32 in 0..=9, by: i32 in 1..=9) {
+  counted(i = i) == max(i, 7)
+  cut_short(i = i) == (if i < 4 then 99 else max(i, 7))
+  falls(from = i32(i), by = by) == -((by - i32(i) % by) % by)
+}

@@ -661,11 +661,18 @@ export positional fn holds(w: &Loom, v: u32, values: [u32], from: u32) -> u32 {
   return end
 }
 
-// Has what the construct [at] gives be [values].
+// Has what the construct [at] gives be [values], and says what is known of it behind that.
 export positional fn binds(w: &Loom, at: u32, values: [u32]) {
+  binds_early(&w, at, values)
+  let own = w.l.body.step(at)
+  if own.op == .loop { for nth in 0..own.count { says(&w, sat(own.value + nth)) } }
+}
+
+// Has what the construct [at] gives be [values], in steps that run also where the way goes elsewhere. So they say nothing
+// of what holds behind it.
+export positional fn binds_early(w: &Loom, at: u32, values: [u32]) {
   let own = w.l.body.step(at)
   let next = binds_all(&w, Spans.Span(at = own.value, count = own.count), values)
-  if own.op == .loop { for nth in 0..own.count { says(&w, sat(own.value + nth)) } }
   if next >= length(values) { return }
   let all = stack(Lists.List(u32))
   w.l.c.room.push_all(&all, brought_by(&w, at))
