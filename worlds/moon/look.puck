@@ -4,7 +4,7 @@ import Orbit
 input flight: Flight
 input pad_input: Gamepads.Gamepad
 // What the world beside this one found, which flies the same tape at another rate.
-input echo: u32?
+input twin: u32?
 
 const samples: u32 = 120
 // Up to 48 fading plume grains can coincide with the 40 at touchdown.
@@ -36,7 +36,7 @@ export fn lens(own: &State, _who: asker in 0..8, mode: u32 in 0..=3) -> bool {
 
 random grit
 tick {
-  if let faults = echo { is_apart = faults != 0 }
+  if let faults = twin { is_apart = faults != 0 }
   if pad_input.is_pressed(.right_shoulder) or pad_input.is_pressed(.left_shoulder) { mode = (mode + 1) % 4 }
   let ship = flight.run.ship
   let time = flight.run.age

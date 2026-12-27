@@ -1,6 +1,6 @@
 # Fly to pickup, take the stick, rewind during the burn and land beside the first track.
 world moon
-world echo
+world twin
 seed 7
 
 1 gamepad 1
@@ -15,5 +15,5 @@ seed 7
 906 holds moon fd26c06fe5b39b544871ff1244d0aaad
 907 release 1 south
 949 holds moon
-949 holds echo
+949 holds twin
 950 end

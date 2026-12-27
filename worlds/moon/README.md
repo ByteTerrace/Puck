@@ -37,10 +37,10 @@ independently of the lens. Return to `moon.dial(branches = 1, horizon = 30)` for
 Lens 3 shows the previous path and samples the command tape every five ticks.
 Cyan includes a side jet, amber is lift alone. Lens 0 closes the instruments.
 
-`echo` is a second world that flies the tape at 240 ticks a second and compares its place with the lander's to the last
-remainder. `echo.report` counts how often. Since thrust stays the same within a tick, no rate may come to anything else.
+`twin` is a second world that flies the tape at 240 ticks a second and compares its place with the lander's to the last
+remainder. `twin.report` counts how often. Since thrust stays the same within a tick, no rate may come to anything else.
 
-A bright pink lamp means `moon.wrong` or `echo.report` has a first fault. The count keeps rising on
+A bright pink lamp means `moon.wrong` or `twin.report` has a first fault. The count keeps rising on
 further failures. For motion checks numbers 0 and 1 are the real x and y axes.
 Forecast branch i uses 2+2i and 3+2i. Tape fuel and free-fall checks give the command index.
 `moon.digest` covers Flight. The whole-world hash also covers Look and console answer rows.

@@ -1,9 +1,10 @@
 /// The same flight once more in a world of its own that ticks four times as often. From the tape of the buttons alone
 /// it has to come to the same place at each tick of the lander, to the last remainder.
 ///
-/// It keeps no more than what it has flown. Whatever takes the flight elsewhere, such as two seconds taken back, a save
-/// or an edit, has it fly the tape from the launch on, faster than the flight goes.
-module Echo
+/// Its name comes after `moon`, since players begin in the first world. It keeps no more than what it has flown.
+/// Whatever takes the flight elsewhere, such as two seconds taken back, a save or an edit, has it fly the tape from the
+/// launch on, faster than the flight goes.
+module Twin
 import Orbit
 
 /// What came of it: how often both were held against each other, and the first thing that was not the same.
@@ -90,12 +91,12 @@ tick {
   faults = sat(u32(report.wrong.count))
 }
 
-world echo {
+world twin {
   rate 240
   port beat from moon.beat
   port tape from moon.tape
-  Echo(beat = beat, tape = tape)
-  export report = Echo.report
-  export faults = Echo.faults
+  Twin(beat = beat, tape = tape)
+  export report = Twin.report
+  export faults = Twin.faults
   budget { cpu 128 KiB, gpu 0 }
 }

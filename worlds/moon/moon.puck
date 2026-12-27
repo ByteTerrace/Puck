@@ -312,8 +312,8 @@ world moon {
   rate 60
   seat gamepad
   Flight(pad = gamepad)
-  port echo from echo.faults
-  Look(flight = Flight, pad_input = gamepad, echo = echo)
+  port twin from twin.faults
+  Look(flight = Flight, pad_input = gamepad, twin = twin)
   export launch = Flight.launch
   export dial = Flight.dial
   export lens = Look.lens
