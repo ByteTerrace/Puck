@@ -71,9 +71,10 @@ export struct Entry { path: [u8] = "" kind: Services.Kind = .absent }
 
 /// A file that is open. Close it once, also after a failure.
 export struct File {
-  number: u64 = 0
+  number: u64 = 0       /// For a program that is to read or write it (`Children`).
   path: [u8] = ""
   is_new: bool = false  // Whether its name may not lie on the disk yet.
+  is_lock: bool = false
 }
 
 // ---- Refusals
@@ -550,6 +551,34 @@ export positional fn open(f: &File, path: [u8], use: Services.Use, why: &SystemE
   return true
 }
 
+/// Opens the file at [path] as [f] for nobody else who locks it, in this program and in others, and makes it if none is
+/// there. It waits up to so many [milliseconds] for who has it, and then says `held`. [close] gives it back, and so
+/// does the end of this program, whatever ends it.
+///
+/// Put nothing into such a file: on Windows and on some shares nobody else can read it meanwhile, and on Linux
+/// everybody can write to it. Programs on several machines keep each other out if the server of the disk has locks
+/// ("NFS clients support flock() locks by emulating them as fcntl(2) byte-range locks on the entire file",
+/// [flock](https://man7.org/linux/man-pages/man2/flock.2.html)). One that says that it has none is refused with
+/// `not_supported`, and so is a page.
+export positional fn lock(f: &File, path: [u8], milliseconds: u32, why: &SystemErrors.Failure) -> bool {
+  f = File()
+  if not may_name(path, &why) { return false }
+  let until = sat(Startup.now() + u64(milliseconds) * 1000000)
+  while true unbounded {
+    let there = Disk.kind_of(path = path, follows = false)
+    if there.code == 0 and there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
+    let own = Disk.lock(path = path)
+    if own.code == 0 {
+      f = File(number = own.value, path = path, is_lock = true)
+      return true
+    }
+    if is_broken_off(own.code) { continue }
+    if kind_from(own.code) != .held or Startup.now() >= until { return refused(&why, own.code, path) }
+    Startup.pause(milliseconds = pause)
+  }
+  return false
+}
+
 /// Returns how many bytes [f] has now.
 export positional fn size_of(f: &File, why: &SystemErrors.Failure) -> u64? {
   let own = Disk.size_of(file = f.number)
@@ -616,7 +645,7 @@ export positional fn close(f: &File, why: &SystemErrors.Failure) -> bool {
   let own = f
   f = File()
   if own.number == 0 { return true }
-  let code = Disk.close(file = own.number)
+  let code = if own.is_lock then Disk.unlock(file = own.number) else Disk.close(file = own.number)
   if code == 0 { return true }
   let _ = refused(&why, code, own.path)
   why.left = .unknown

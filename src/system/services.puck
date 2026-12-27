@@ -80,6 +80,11 @@ export struct Disk {
   close_folder: fn(folder: u64) -> u32
   /// Refuses what this user cannot run.
   may_run: fn(path: [u8]) -> u32
+  /// Opens a file for nobody else who asks the same, and makes it if none is there. If somebody has it, this is refused
+  /// at once. The end of the process gives it back too.
+  lock: fn(path: [u8]) -> Answer
+  /// Gives back and closes what [lock] opened.
+  unlock: fn(file: u64) -> u32
 }
 
 /// A word of the command line: how many bytes it has, and from where to ask for the one behind it. Behind the last one
@@ -103,7 +108,7 @@ export struct Startup {
   /// Fills all of [to] with bytes that nobody can guess.
   random: fn(to: &[u8]) -> u32
   pause: fn(milliseconds: u32)
-  /// The nanoseconds of a clock that only goes forward.
+  /// The nanoseconds of a clock that only goes forward, also while the machine sleeps.
   now: fn() -> u64
   /// The seconds since 1970 by the clock of the machine.
   seconds: fn() -> u64
@@ -120,6 +125,8 @@ export struct Streams {
   read: fn(stream: u64, to: &[u8]) -> Answer
   /// Writes the first of [bytes], as text where a person reads it. The [Answer.value] is how many.
   write: fn(stream: u64, bytes: [u8]) -> Answer
+  /// Has what goes to [which] go to [stream] from now on, for all of this process.
+  replace: fn(which: Standard, stream: u64) -> u32
 }
 
 /// Threads. A machine without a system has none, so `FileSystem` does without them.
@@ -130,4 +137,68 @@ export struct Threads {
   /// limit. It can come back early, so ask the word again. Returns `false` if the time was over.
   wait: fn(at: ptr, expected: u32, time: u64) -> bool
   wake: fn(at: ptr, count: u32)
+}
+
+/// For a stream of [Launch]: a pipe, whose other end this process gets. Output and errors share one.
+export const piped: u64 = greatest(u64)
+
+/// What a program is started with. Its three streams are numbers of files or streams of this process, [piped], or 0 for
+/// nothing.
+export struct Launch {
+  path: [u8] = ""
+  words: [[u8]] = []
+  /// The folder that it stands in, or nothing for that of this program. [path] is meant from the latter in both cases.
+  folder: [u8] = ""
+  input: u64 = 0
+  output: u64 = 0
+  errors: u64 = 0
+  /// Whether it stays at the console of this program. Else it has none.
+  shares_console: bool = false
+  /// Whether what it starts can go on when it has ended ([Processes.let_go]).
+  is_loose: bool = false
+}
+
+/// A program that runs, and all that it started. What the last three mean only the system knows.
+export struct Running {
+  process: u32 = 0
+  began: u64 = 0
+  input: u64 = 0         /// The end of a pipe that it reads, or 0. This and [output] are for [Processes.close].
+  output: u64 = 0        /// The end of the one that it writes to, or 0.
+  handle: u64 = 0
+  group: u64 = 0
+  keeper: u32 = 0
+}
+
+/// How a program ended, once it has. The [signal] is 0 where none ended it.
+export struct Ended { is_over: bool = false code: u32 = 0 signal: u32 = 0 }
+
+/// Other programs.
+export struct Processes {
+  /// Starts a program with nothing of this one but the streams that [what] names. All below it ends with [end_all], and
+  /// with this process however that ends. Behind a good start [let_go] has to come once.
+  start: fn(what: &Launch, to: &Running) -> u32
+  /// Waits up to so many milliseconds, or without a limit for the greatest number. It tells the end once.
+  wait: fn(running: &Running, milliseconds: u32) -> Ended
+  /// Ends all of it and waits until all are gone. [wait] can still tell how it ended.
+  end_all: fn(running: &Running) -> u32
+  /// Gives back what a program took that has ended, but for the pipes. What it left goes on.
+  let_go: fn(running: &Running)
+  /// Starts a program that goes on when this one ends, without a pipe. The [Answer.value] is 1 if nothing can end it
+  /// with this one.
+  detach: fn(what: &Launch, to: &Running) -> Answer
+  /// The number of this process.
+  own: fn() -> u32
+  /// When the process with this number began, in a unit of the system. It is refused with a number for `absent` if none
+  /// runs. Another process that got the number later began at another time.
+  began: fn(process: u32) -> Answer
+  /// Ends the process with this number, and nothing below it, if it is the one that [began] then.
+  end_one: fn(process: u32, began: u64) -> u32
+  /// Waits until [Running.output] has something to read or its end, which gives 1. It gives 2 if the program ended
+  /// before that, and 0 if the time is over.
+  ready: fn(running: &Running, milliseconds: u32) -> Answer
+  /// As [Streams.read] and [Streams.write]. If nobody reads the pipe any more this is refused, and nothing else
+  /// happens.
+  read: fn(pipe: u64, to: &[u8]) -> Answer
+  write: fn(pipe: u64, bytes: [u8]) -> Answer
+  close: fn(pipe: u64)
 }

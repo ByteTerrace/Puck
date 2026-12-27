@@ -8,10 +8,24 @@
 ///   whom the one before asked, to one at most who asks nobody.
 /// - There are as many more places in the books than sheep as were taken and not heard of (`miscounted`): the sum of
 ///   `come` less that of `gone`. The same must be so of the sums of the weights, which finds two that changed places.
-/// - No pasture disagrees with itself (`astray`).
+/// - Those that came out of a gate are what went in: with the same way, place and number of gates (`altered`). That is
+///   compared only in a look in which nobody is between two pastures. `unweighed` counts the others.
+/// - All are in the barn by the end of the night, if nobody kept them out (`late`).
+/// - No pasture disagrees with itself (`astray`), and nobody in it goes further in a tick than one can run (`leapt`).
+///   Each pasture follows 16 of its sheep through a tick, others each time, and says in `unseen` how many it did not.
 ///
 /// It once said `fine` while sheep waited for ever at a gate that an edit had taken from them: none was lost and none
-/// was there twice. So [Meadow] itself compares those who wait with the questions that are open.
+/// was there twice. So [Meadow] itself compares those who wait with the questions that are open. It also said `fine` of
+/// sheep that came out of a gate mirrored, and of a flock that stood still for ever, which is why there are `altered`
+/// and `late`.
+///
+/// It does not see what begins and ends between two looks, which are a tenth of a second apart, and nobody at all while
+/// a pasture shows nothing: `blind` counts these ticks. What it cannot see itself it has from the books.
+///
+/// Its window shows every sheep by its number, all at one instant: the four fields are those that were born in the
+/// west, the east, the moor and the fell, clockwise, and the colour says whose each one is now. They begin as four
+/// plain cloths and mix from day to day. A sheep in two books at once is white, a lost one a black hole, and the one
+/// that something is wrong with is red and large.
 ///
 /// The module changes nothing, and nobody asks it anything that a pasture could hear of. In its world there is also the
 /// `Shepherd`, who gives orders.
@@ -27,7 +41,10 @@ export enum Verdict {
   doubled
   miscounted
   misweighed
+  altered
+  late
   astray
+  leapt      /// a sheep went further in a tick than one can run
   blind      /// a pasture has not begun or has stopped, so nobody can say anything
 }
 
@@ -36,6 +53,7 @@ export struct Look {
   verdict: Verdict = .fine
   mark: u32 = 0           /// the first sheep that it is about, if it is [Verdict.lost] or [Verdict.doubled]
   number: u64 = 0         /// which look this is
+  wrongs: u32 = 0         /// how many looks found something until now, this one too: `fine` alone is no good news
   copies: u32 = 0         /// sheep in two books at once, on their way
   grazing: u32 = 0
   asleep: u32 = 0
@@ -62,8 +80,12 @@ export state {
   wrongs: u32 = 0                 // and how many did
   looks: u32 = 0
   blind: u32 = 0                  // ticks in which a pasture had nothing to show
+  unweighed: u32 = 0              // looks since somebody was last between two pastures in none of them
+  gap: u64 = 0                    // what all that came were more than all that went, when that was compared last
   most_copies: u32 = 0
+  wanted: u32 = 0                 // 1 + the sheep that something is wrong with now, or the greatest for none in particular
   log: Histories.History(Look, 256)      // the latest looks
+  whose: [[u64; Meadow.words]; pastures] = 0      // who knew each sheep at the last look
   books: [Meadow.Ledger; pastures]
 }
 
@@ -127,8 +149,12 @@ export fn judged(of: Shown) -> Look {
     look.verdict = .miscounted
   } else if wrap(here_sum - (come_sum - gone_sum)) != Meadow.whole_sum {
     look.verdict = .misweighed
+  } else if any(for p in 0..pastures { of.books[p].late != 0 }) {
+    look.verdict = .late
   } else if astray != 0 {
     look.verdict = .astray
+  } else if any(for p in 0..pastures { of.books[p].leapt != 0 }) {
+    look.verdict = .leapt
   }
   return look
 }
@@ -184,15 +210,34 @@ tick {
   if seen < pastures {
     sat(blind += 1)
     now = Look(verdict = .blind, number = looks)
+    wanted = 0
     return
   }
   var look = judged(of = shown)
   wrap(looks += 1)
   look.number = looks
+  if look.copies != 0 {
+    sat(unweighed += 1)
+  } else {
+    unweighed = 0
+    var now_gap: u64 = 0
+    for p in 0..pastures { wrap(now_gap += shown.books[p].come_as - shown.books[p].gone_as) }
+    // Said once for each, since it is never mended: the sheep walks on as what it is now.
+    if look.verdict == .fine and now_gap != gap { look.verdict = .altered }
+    gap = now_gap
+  }
   if look.verdict != .fine {
     if wrongs == 0 { first_wrong = look }
     sat(wrongs += 1)
   }
+  look.wrongs = wrongs
+  wanted = match look.verdict {
+    fine { 0 }
+    lost { sat(look.mark + 1) }
+    doubled { sat(look.mark + 1) }
+    else { greatest(u32) }
+  }
+  whose = shown.here
   most_copies = max(most_copies, look.copies)
   now = look
   log.add(tick = looks, entry = look)
@@ -258,6 +303,48 @@ example {
   judged(of = shown) == Look(verdict = .misweighed, copies = 1)
 }
 
+// ---- The picture
+
+// The west, the east, the moor and the fell.
+const inks: [float32x3; pastures] = [(0.3, 0.42, 0.14), (0.05, 0.36, 0.38), (0.82, 0.55, 0.18), (0.42, 0.3, 0.52)]
+const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+const across: u32 = 64
+const down: u32 = 32
+
+pass cloth: graphics(screen, clear = (0.1, 0.08, 0.1, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    // The one in question comes once more, last and so over all others.
+    let is_wanted = n == Meadow.marks
+    let asked = latest(wanted)
+    if is_wanted and (asked == 0 or asked > Meadow.marks) { return ((2, 2, 0, 1), (0, 0, 0)) }
+    let mark = if is_wanted then sat(asked - 1) % Meadow.marks else u32(n) % Meadow.marks
+    var ink: float32x3 = (0, 0, 0)
+    var known: u32 = 0
+    for p in 0..pastures {
+      let one = latest(whose[p][mark / 64])
+      if (one >> (mark % 64)) & 1 != 0 {
+        ink = inks[p]
+        known += 1
+      }
+    }
+    if known > 1 { ink = (1, 1, 1) }
+    if is_wanted { ink = (1, 0.1, 0.05) }
+    // The fields stand around a cross, as the pastures lie in their ring.
+    let field = mark / (across * down)
+    let place = mark % (across * down)
+    let is_east = field == 1 or field == 2
+    let is_low = field >= 2
+    let x = float32(place % across) - (if is_east then -1.5 else float32(across) + 0.5)
+    let y = float32(place / across) - (if is_low then -1.5 else float32(down) + 0.5)
+    let step = min(1.9 / 132, 1.9 / 68 * screen_size.y / screen_size.x)
+    let half: float32 = if is_wanted then 1.6 else 0.42
+    let at = ((x, y) + corners[i] * half) * step
+    ((at.x, at.y * screen_size.x / screen_size.y, 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = Meadow.marks + 1
+}
+
 world warden {
   rate 10
   port west_order from west.order
@@ -295,5 +382,7 @@ world warden {
   export now = Warden.now
   export first_wrong = Warden.first_wrong
   export wrongs = Warden.wrongs
+  export unweighed = Warden.unweighed
+  export wanted = Warden.wanted
   budget { cpu 1 MiB, gpu 1 MiB }
 }

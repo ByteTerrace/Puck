@@ -117,7 +117,9 @@ export struct Watcher {
   stopped: ptr         /// a `fn(given: ptr)` for when it is about to be ended, or has ended by itself,
   ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the [Run].
   seconds: u64         /// After how many seconds the run is ended, or 0 for one that ends by itself.
-  quiet: bool          /// Whether neither this command nor the host says anything of the run.
+  /// Whether neither this command nor the host says anything of the run. `state.txt` has what the worlds held at its
+  /// end.
+  quiet: bool
 }
 
 /// What a run was made of, for [Watcher.ended].
@@ -1503,7 +1505,7 @@ positional fn play_in(
     return if is_whole then 0 else 1
   }
   if p.code != 0 { return p.code }
-  if o.headless and not o.quiet and not say_all(&m, &p, played, known.used(), log, &told) { return 1 }
+  if o.headless and not say_all(&m, &p, played, known.used(), log, &told, not o.quiet) { return 1 }
   return if is_whole then 0 else 1
 }
 
@@ -1832,7 +1834,7 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
   }
 }
 
-// Says what each world holds in its last save, and writes all of it to `state.txt`.
+// Writes what each world holds in its last save to `state.txt`, and says it if [shows].
 positional fn say_all(
   m: &Shell.Shell,
   p: &Play,
@@ -1840,6 +1842,7 @@ positional fn say_all(
   worlds: [Builds.World],
   log: [u8],
   told: &Lists.List(u8),
+  shows: bool,
 ) -> bool {
   let whole = stack(Lists.List(u8))
   var is_good = true
@@ -1855,11 +1858,13 @@ positional fn say_all(
         else m.room.copy(entry.newer)
     let c = &checkpoint(&m, p.root, digest)[0] else {
       if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
+        if not shows { continue }
         Shell.say(name.text)
         Shell.say(" starts with a question, so it has no save of its own\n")
         continue
       }
       if Views.is_zero(of = entry.newer) and never_ticked(&m, log, name.text) {
+        if not shows { continue }
         Shell.say(name.text)
         Shell.say(" never ticked, so it has no save\n")
         continue
@@ -1884,7 +1889,7 @@ positional fn say_all(
     }
     let running = &s.running.used()[0] else { continue }
     let arena = Holdings.arena_of(bytes)
-    let _ = Holdings.say(&m, &running.plan, running.layouts, arena, &whole, true)
+    let _ = Holdings.say(&m, &running.plan, running.layouts, arena, &whole, shows)
     let id = stack([u8; 32])
     c.identity.world_id(id)
     let from = told.count
@@ -1895,12 +1900,14 @@ positional fn say_all(
     m.room.push_all(&told, m.room.hex(c.state))
     m.room.push_all(&told, ", holds ")
     m.room.push_all(&told, m.room.hex(Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
-    Shell.say(told.used()[from..] else "")
+    if shows { Shell.say(told.used()[from..] else "") }
     m.room.push(&told, '\n')
     let rules = stack([u8; 32])
     PlanDigests.rules(plan = running.text, out = rules)
     let is_true = Holdings.fingerprint(&m, id, c.tick, rules, arena) == c.state
-    Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
+    if shows or not is_true {
+      Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
+    }
     if not is_true { is_good = false }
     s.close()
   }

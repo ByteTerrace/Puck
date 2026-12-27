@@ -2,8 +2,10 @@
 /// time later, as if a word had been said twice or a machine had come back from an old save. The east has seen that
 /// sheep with that many gates, so it has to refuse each copy as `doubled`: `fooled` stays 0.
 ///
-/// `forge` shows that the alarm works: a copy that claims more gates than its sheep has is taken, since no pasture
-/// alone can know better, and the warden then has to say `doubled`.
+/// `forge` makes a double that is believed: with the number of another sheep, and more gates than that has gone
+/// through. A pasture where the honest one is not takes it in, since no pasture alone can know better, and the warden
+/// then has to say `doubled`. It leads others astray until somebody strikes it, and may be known by what it cannot
+/// forge: its shadow, its trace on the grass, and the time, for it goes by the clock of the place where it was made.
 module Rustler
 import Meadow
 
@@ -17,10 +19,10 @@ export state {
   fooled: u32 = 0                 // copies that were taken, or refused for another reason
   forges: u32 = 0                 // how many more believable lies are to be taken
   is_forged: bool = false         // the copy at the gate is one
+  forged: u32 = 0                 // how many were offered
 }
 
-/// Has copies claim more gates than their sheep has gone through, until [count] of them were taken. The east refuses
-/// one while its sheep is there.
+/// Sends black sheep to the east until [count] of them were taken. The east refuses one while its sheep is there.
 export fn forge(own: &State, who: asker in 0..2, count: u32) { own.forges = count }
 
 tick {
@@ -31,16 +33,32 @@ tick {
   if let one = memory.answer {
     if one.word == .taken and one.gate == .right and one.asked != 0 { copy = one }
   }
-  if gate.waits or memory.waits { return }
+  if gate.waits { return }
+  if forges > 0 {
+    // Any number, until one is not known there. Each claims more than all before.
+    wrap(forged += 1)
+    is_forged = true
+    let mark = wrap(forged * 2531) % Meadow.marks
+    let _ = gate.ask(
+      sheep = Meadow.Sheep(
+        at = (16, 4.5),
+        pace = (0.5, 0),
+        mark = mark,
+        hop = sat(Meadow.lied + forged),
+        is_double = true,
+      ),
+    )
+    return
+  }
+  if memory.waits { return }
   let one = copy else {
     tries = (tries + 1) % 64
     let _ = memory.ask(back = tries)
     return
   }
   copy = none
-  is_forged = forges > 0
-  let hop: u32 = if is_forged then sat(one.hop + 1000) else one.hop
-  if gate.ask(sheep = Meadow.Sheep(at = (0, 4.5), pace = (0.5, 0), mark = one.mark, hop = hop)) {
+  is_forged = false
+  if gate.ask(sheep = Meadow.Sheep(at = (16, 4.5), pace = (0.5, 0), mark = one.mark, hop = one.hop, is_double = true)) {
     wrap(offered += 1)
   }
 }
