@@ -86,7 +86,7 @@ export struct Link {
 }
 
 /// A part that is there.
-export struct Part { number: u32 = 0 id: [u8] = "" etag: [u8] = "" sum: [u8] = "" }
+export struct Part { number: u32 = 0 id: [u8] = "" }
 
 /// What a service does.
 export enum Act: u32 {
@@ -221,12 +221,7 @@ export positional fn list(j: &Jobs.Job, box: &Box, page: &Page) -> bool {
 export positional fn remove(j: &Jobs.Job, box: &Box, name: [u8], how: &How) -> bool {
   let call = stack(Call)
   new_call(&call, name, &how, &stack(Thing))
-  return does(&j, &box, .remove, &call) or (j.why == .absent and not is_no_container(&j))
-}
-
-positional fn is_no_container(j: &Jobs.Job) -> bool {
-  let code = Jobs.code(&j)
-  return code == "ContainerNotFound" or code == "NoSuchBucket"
+  return does(&j, &box, .remove, &call) or (j.why == .absent and Jobs.code(&j) != "ContainerNotFound")
 }
 
 /// Has the thing [name] carry [How.metadata] in place of what it carried.
@@ -361,8 +356,6 @@ positional fn up(w: &Work, j: &Jobs.Job, number: u32) -> bool {
   if let part = &w.parts[number] {
     part.number = sat(number + 1)
     part.id = b.room.copy(call.part.id)
-    part.etag = b.room.copy(call.part.etag)
-    part.sum = b.room.copy(call.part.sum)
   }
   b.unlock()
   return true
