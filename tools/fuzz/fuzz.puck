@@ -306,7 +306,7 @@ positional fn done(m: &Shell.Shell, wish: &Wish) -> u32 {
   if not desk.arena.open(by = &m.system, first = 1 << 24) { return 2 }
   let first = if wish.only == nowhere then 0 else wish.only
   let end = if wish.only == nowhere then wish.count else sat(wish.only + 1)
-  clear(&m, wish.out)
+  if not clear(&m, wish.out) { return 1 }
   Shell.make_folders(m.room.joined([wish.out, "/"]))
   // The digest of the digests of all programs in their order: one number that tells whether two systems made the same.
   let digests = stack(Lists.List(u8))
@@ -335,12 +335,14 @@ positional fn done(m: &Shell.Shell, wish: &Wish) -> u32 {
   return judged(&m, &wish, first, end)
 }
 
-// Takes away the programs of an earlier run in [folder], so that nobody takes them for those of this one.
-positional fn clear(m: &Shell.Shell, folder: [u8]) {
-  if not Shell.is_folder(folder) { return }
+// Takes away the programs of an earlier run in [folder], so that nobody takes them for those of this one. Returns `false`
+// once it said why one stays.
+positional fn clear(m: &Shell.Shell, folder: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  m.list(folder, false, &files)
-  for file in files.used() { if Texts.ends_with(text = file.text, end = ".puck") { Shell.remove(file.text) } }
+  if not m.list(folder, false, &files) { return false }
+  let gone = stack(Lists.List(Shell.Path))
+  for file in files.used() { if Texts.ends_with(text = file.text, end = ".puck") { m.room.push(&gone, file) } }
+  return m.remove_files(gone.used())
 }
 
 positional fn tell(path: [u8], verdict: &Verdicts.Verdict) {

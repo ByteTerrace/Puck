@@ -143,7 +143,7 @@ positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8]) -> 
 // The store of the run in [out].
 positional fn store_of(m: &Shell.Shell, out: [u8]) -> [u8] {
   let stores = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([out, "/run"]), true, &stores)
+  if not m.list(m.room.joined([out, "/run"]), true, &stores) { return "" }
   return (stores.get(0) else Shell.Path()).text
 }
 
@@ -160,7 +160,7 @@ positional fn given(m: &Shell.Shell, from: [u8], to: [u8]) -> Named {
   }
   for folder in stack(["/objects", "/rules", "/code"]) {
     let files = stack(Lists.List(Shell.Path))
-    m.list_all(m.room.joined([from, folder]), "", &files)
+    if not m.list_all(m.room.joined([from, folder]), "", &files) { return Named() }
     for file in files.used() {
       let bytes = m.read(file.text) else ""
       let path = m.room.joined([to, (file.text[length(from)..] else "")])
@@ -292,7 +292,7 @@ positional fn long_log(m: &Shell.Shell) -> [u8] {
 // The files of [store] with the digests of what they hold, but for the log and the one that was moved aside.
 positional fn held(m: &Shell.Shell, store: [u8]) -> [u8] {
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(store, "", &files)
+  if not m.list_all(store, "", &files) { return "" }
   let all = stack(Lists.List(u8))
   for file in files.used() {
     if Texts.ends_with(text = file.text, end = "/log.txt") { continue }
