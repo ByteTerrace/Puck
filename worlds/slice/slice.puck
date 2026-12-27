@@ -1,5 +1,6 @@
 /// A sheet of glass, up to four players, and all their fingers: draw a line and let go, and the glass parts along it.
-/// Cut it into as many equal shares as there are lights at the top. Shares that are nearly fair turn gold. Whoever has
+/// Cut it into as many equal shares as there are lights at the top. Gold rims mark near shares as you play. Win when
+/// the smallest is at least 80 percent of the largest and there are exactly as many as asked for. Whoever has
 /// no touchscreen moves the orange cursor with a stick or the arrows, and holds the lowest button or the space bar for
 /// a line. E, the top button or a right click deals another sheet. Until somebody plays, the world cuts by itself.
 ///
@@ -396,7 +397,7 @@ fn go_on(own: &State) {
           else 0
       if own.fair >= 80 and not own.demo { wrap(own.won += 1) }
       own.turn_to(.judged)
-      own.spread = 0.3
+      own.spread = 0.16
     }
     judged {
       if for_ticks < 150 { return }
@@ -630,6 +631,16 @@ example {
   own.shares == 3 and own.phase == .cutting and own.count == 1
 }
 
+// After judging, even narrow outer pieces must leave the score and the row of lights clear.
+example {
+  let own = stack(State)
+  own.cut_all(from = (-units, -12000), to = (units, -12000))
+  own.go_on()
+  own.settles = 1
+  own.settle()
+  for i in 0..2 { own.pieces[i].at.y > -2100 and own.pieces[i].at.y < 2100 }
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
@@ -763,13 +774,38 @@ fn hue(turns: float32) -> float32x3 {
 }
 fn long(of: float32x2) -> float32 { return sqrt(of.x * of.x + of.y * of.y) }
 
+// The picture stays on the pieces. Water breaks the reflection of the sun into narrow ribbons.
+fn coast(p: float32x2) -> float32x3 {
+  let sun = (p - (0.34, -0.35)) * (1.77778, 1)
+  let d = long(of = sun)
+  let sky = clamp(p.y + 1, 0, 1)
+  var ink: float32x3 = (0.016, 0.055, 0.20) + (0.94, 0.29, 0.17) * sky * sky
+  ink += (0.34, 0.15, 0.04) * clamp(1 - d, 0, 1)
+  if d < 0.255 { ink = (1, 0.82, 0.37) }
+  let far = 0.08 - abs(p.x + 0.04) * 0.29 + 0.046 * sin_turns(p.x * 2.5) + 0.018 * sin_turns(p.x * 7)
+  if p.y > far { ink = (0.16, 0.09, 0.24) }
+  let close = 0.29 - abs(p.x - 0.18) * 0.45 + 0.04 * sin_turns(p.x * 4)
+  if p.y > close { ink = (0.018, 0.064, 0.15) }
+  if p.y > 0.09 {
+    let band = p.y * 27 - fract(p.y * 27)
+    let wave = sin_turns(band * 0.41 + p.x * 1.8) * 0.04 + sin_turns(p.x * 4.5 + band * 0.13) * 0.02
+    let water = 1 - p.y + wave * 3
+    ink = (0.006, 0.032, 0.095) + (0.008, 0.38, 0.40) * water * water
+    let glint = abs(p.x - 0.34 + wave)
+    if glint < 0.15 + wave - p.y * 0.11 and fract(p.y * 27 + wave) < 0.48 {
+      ink = (1, 0.57, 0.18) * (1 - 0.72 * p.y)
+    }
+  }
+  return ink
+}
+
 // Each pane is a fan of triangles around its first corner. Of each point the fragment knows how far the rim is.
-pass panes: graphics(screen, clear = (0.03, 0.035, 0.06, 1)) {
-  vertex(i: vertex_index, n: instance_index) -> (position, rim: float32x3, ink: float32x3) {
-    if u32(n) >= latest(count) { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0)) }
+pass panes: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, rim: float32x3, ink: float32x3, uv: float32x2, gold: float32) {
+    if u32(n) >= latest(count) { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0), (0, 0), 0) }
     let corners = latest(pieces[n].pane.count)
     let turn = u32(i) / 3
-    if turn + 2 >= corners { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0)) }
+    if turn + 2 >= corners { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0), (0, 0), 0) }
     let k = u32(i) % 3
     let a: float32x2 = (float32(latest(pieces[n].pane.corners[0].x)), float32(latest(pieces[n].pane.corners[0].y)))
     let nb = min(turn + 1, 9)
@@ -789,20 +825,20 @@ pass panes: graphics(screen, clear = (0.03, 0.035, 0.06, 1)) {
     // The next stroke tests this snapshot. Interpolation would show a different edge to the player.
     let moved: float32x2 = (float32(latest(pieces[n].at.x)), float32(latest(pieces[n].at.y)))
     let share = float32(latest(pieces[n].pane.twice)) * float32(latest(shares)) / float32(1207959552)
-    let is_fair = share > 0.85 and share < 1.15
-    let glass = hue(turns = float32((latest(pieces[n].stroke) % 32) * 7 % 32) / 32 + float32(n % 5) * 0.03) * 0.75
+    let is_fair = if u32(latest(phase)) != 0 then latest(fair) >= 80 else share > 0.85 and share < 1.15
     let looks = u32(latest(views))
     let ink: float32x3 = if looks & 1 != 0 then hue(turns = 0.66 - float32(corners - 3) * 0.094)
-        else if looks & 2 != 0 then float32x3(1 / (1 + float32(wrap(latest(ticks) - latest(pieces[n].born))) * 0.02))
-        else if is_fair then (0.95, 0.72, 0.18)
-        else glass
-    return (((corner_at + moved) / 16384, 0, 1), rim, ink)
+        else float32x3(1 / (1 + float32(wrap(latest(ticks) - latest(pieces[n].born))) * 0.02))
+    let gold: float32 = if looks & 3 != 0 then -1 else if is_fair then 1 else 0
+    return (((corner_at + moved) / 16384, 0, 1), rim, ink, corner_at / 12288, gold)
   }
-  fragment(rim: float32x3, ink: float32x3) -> color0 {
+  fragment(rim: float32x3, ink: float32x3, uv: float32x2, gold: float32) -> color0 {
     let near = min(rim.x, min(rim.y, rim.z))
-    let lead = clamp(near / 60 - 0.4, 0, 1)
-    let shine = 1 + 0.35 * clamp(1 - near / 500, 0, 1)
-    return (ink * shine * lead + (0.02, 0.02, 0.03) * (1 - lead), 1)
+    let lead = clamp(near / 42 - 0.35, 0, 1)
+    let shine = clamp(1 - near / 240, 0, 1)
+    let edge: float32x3 = if gold > 0 then (1, 0.66, 0.06) else (0.24, 0.63, 0.74)
+    let body = if gold < 0 then ink else coast(p = uv)
+    return ((body + edge * shine * shine) * lead, 1)
   }
   draw 24, instances = 4096
 }
@@ -847,28 +883,104 @@ pass lines: graphics(screen, blend = over) {
   draw 6, instances = 49
 }
 
-// The cursor of whoever plays with a stick.
+// A ring with an open centre leaves the point of the cut visible.
 pass draw: graphics(screen) {
-  vertex(i: vertex_index) -> position {
-    (corner(i) * 0.05 + (float32(latest(pos.x)), float32(latest(pos.y))), 0, 1)
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let at: float32x2 = (float32(latest(pos.x)), float32(latest(pos.y)))
+    return ((at + p * 30 / screen_size, 0, 1), p)
   }
-  fragment -> color0 { (1, 0.6, 0.1, 1) }
-  draw 3
+  fragment(p: float32x2) -> color0 {
+    let d = long(of = p)
+    if d < 0.40 or (d > 0.77 and min(abs(p.x), abs(p.y)) > 0.075) { discard }
+    if d > 0.48 and d < 0.68 { return (1, 0.64, 0.08, 1) }
+    if d > 0.77 { return (1, 1, 1, 1) }
+    return (0.02, 0.012, 0.04, 1)
+  }
+  draw 6
 }
 
-// A light for each share that is asked for. As many burn as there are panes, and all are gold after a fair sheet.
+// A light for each share. As many burn as there are panes.
 pass lights: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let all = latest(shares)
-    if u32(n) >= all { return ((2, 2, 0, 1), (0, 0, 0)) }
-    let x = (float32(n) - (float32(all) - 1) / 2) * 0.05
+    if u32(n) >= all or latest(storm_strokes) != 0 { return ((2, 2, 0, 1), (0, 0, 0)) }
+    let x = (float32(n) - (float32(all) - 1) / 2) * 0.038
     let is_lit = u32(n) < latest(count)
     let is_gold = u32(latest(phase)) != 0 and latest(fair) >= 80
-    let ink: float32x3 = if is_gold then (1, 0.75, 0.2) else if is_lit then (0.6, 0.85, 1) else (0.14, 0.16, 0.22)
-    return (((x, -0.93, 0, 1)) + (corner(i) * 0.018, 0, 0), ink)
+    let ink: float32x3 = if is_gold then (1, 0.75, 0.2) else if is_lit then (0.6, 0.85, 1) else (0.09, 0.16, 0.22)
+    let p: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    return ((x + p.x * 0.015, -0.893 + p.y * 0.008, 0, 1), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 3, instances = 24
+  draw 6, instances = 24
+}
+
+const glyph_width = 5
+const glyph_height = 6
+// The rows of each glyph from the top, one bit for each dot, the leftmost first. Digits come before capitals.
+const glyphs: [u32] = [
+  0x1d19d72e, 0x08c2108e, 0x1d10889f, 0x3c17062e, 0x04654be2, 0x3f0f043e, 0x0f0f462e, 0x3e111108, 0x1d17462e,
+  0x1d18bc3e, 0x1d18fe31, 0x3d1f463e, 0x1f08420f, 0x3d18c63e, 0x3f0f421f, 0x3f0f4210, 0x1f085e2f, 0x231fc631,
+  0x1c42108e, 0x0e210a4c, 0x232a6292, 0x2108421f, 0x23bac631, 0x239ace31, 0x1d18c62e, 0x3d18fa10, 0x1d18d64d,
+  0x3d18fa51, 0x1f07043e, 0x3e421084, 0x2318c62e, 0x2318c544, 0x2318d6aa, 0x22a21151, 0x23151084, 0x3e11111f
+]
+const labels: [[u8; 20]] = [
+  "     SEA GLASS      ",
+  "CUT 02 EQUAL PIECES ",
+  "      WINS 000      ",
+  " DRAG EDGE TO EDGE  ",
+  "  FAIR 000   NEXT   ",
+  "  FAIR 000   RETRY  ",
+  "DEMO   DRAG TO PLAY ",
+  "     PANES 0000     ",
+  "       STORM        ",
+  "  TOO MANY   RETRY  ",
+  "       FAULT        ",
+]
+const powers: [u32] = [1000, 100, 10, 1]
+pass signs: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
+    let row = n / 20
+    let col = n % 20
+    let storming = latest(storm_strokes) != 0
+    var label = row
+    if row == 1 and storming { label = 7 }
+    if row == 3 {
+      if storming { label = 8 }
+      else if latest(demo) { label = 6 }
+      else if u32(latest(phase)) != 0 {
+        label = if latest(count) > latest(shares) then 9 else if latest(fair) >= 80 then 4 else 5
+      }
+      if u32(latest(fault.rule)) != 0 { label = 10 }
+    }
+    var code = shown(labels[min(label, length(labels) - 1)][col])
+    if code == '0' {
+      let value = if label == 1 then latest(shares) else if label == 2 then latest(won)
+          else if label == 7 then latest(count) else latest(fair)
+      let last = if label == 1 then 5 else if label == 2 then 13 else if label == 7 then 14 else 9
+      code = '0' + (value / powers[clamp(3 + col - last, 0, 3)]) % 10
+    }
+    let digit = if code >= 'A' then code - 'A' + 10 else if code >= '0' then code - '0' else 0
+    let mask = if code == ' ' then 0u32 else glyphs[min(digit, length(glyphs) - 1)]
+    let local: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let centre: float32 = if row == 0 then -0.6 else if row == 2 then 0.6 else 0
+    let y: float32 = if row == 3 then 0.94 else -0.94
+    let scale: float32 = if row == 0 or row == 2 then 0.0038 else 0.005
+    let p = (centre + (float32(col) - 9.5) * scale * 6, y) + local * (2.5, 5.3) * scale
+    let ink: float32x3 = if label == 10 or label == 5 or label == 9 then (1, 0.27, 0.14)
+        else if row == 0 or label == 4 then (1, 0.65, 0.18) else (0.59, 0.92, 1)
+    ((p, 0, 1), local, mask, ink)
+  }
+  fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
+    let uv = (local + (1, 1)) * (2.5, 3.0)
+    let x: u32 = sat(floor(uv.x))
+    let y: u32 = sat(floor(uv.y))
+    let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
+    if ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) == 0 { discard }
+    (ink * (0.8 + 0.2 * smoothstep(0.02, 0.2, fract(uv.y))), 1)
+  }
+  draw 6, instances = 80
 }
 
 // The view of the last 256 ticks at the lower edge, the newest at the right: the panes as a part of the most that the
