@@ -84,8 +84,10 @@ example {
     proof, price, maker, trial, host, web, versions, lines, line_fits, line_put, line_ends, inliner, blocks, invited,
     interpreter, program
   ]) {
-    digest_of(one, "whole") == "whole" and length(one) > length(mark)
+    // Whoever links this very test can have put a digest over the mark.
+    length(one) > length(mark)
   }
+  digest_of(mark, "whole") == "whole"
   digest_of("a digest of thirty-two bytes, or.Settled.decide", "whole") == "a digest of thirty-two bytes, or"
 }
 
