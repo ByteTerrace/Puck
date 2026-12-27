@@ -774,8 +774,10 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     is_all(&state, c.broken())
     return
   }
-  let is_call = kind == .Invoke and Calling.makes(&c, one) != 0
-  if is_call { type = Calling.makes(&c, one) }
+  // A struct whose lane count its arguments say is a value like any other: the place has no type to ask of them.
+  let named = if kind == .Invoke then Calling.makes(&c, one) else 0
+  let is_call = named != 0 and (kind != .Invoke or Typing.declared_by(&c.s, one).lanes == 0)
+  if is_call { type = named }
   if type == 0 or is_call {
     state.number = if is_call then 3 else 4
     state.due = type

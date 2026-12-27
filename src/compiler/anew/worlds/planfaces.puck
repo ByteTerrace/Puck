@@ -68,6 +68,8 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
     let pen = stack(Pens.Pen)
     pen.write(&s.kept.from)
     if not Interfaces.pass(&pen, &measured) { return false }
+    // The row of the reader that this type was written from, whose parts have the values.
+    let own = s.listed(s.row(f.numbers.get(i) else 0).is.parts)
     if holds {
       let ways: &[Interfaces.Variant] = s.kept.zeros(length(of.variants))
       for k in 0..min(length(ways), length(of.variants)) {
@@ -76,7 +78,10 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
           let held = measured.types[way.type - 1] else { return false }
           // A variant that says nothing begins as its type does.
           let said = if length(way.lanes) == 0 then held.start else way.lanes
-          way.lanes = as_many(&s, said, Interfaces.lanes(held.parts))
+          let part = own[k] else Types.Part()
+          way.lanes = if length(way.lanes) != 0 and is_tagged(&s, part.type)
+              then worded(&s, part, held.parts, 1, 1)
+              else as_many(&s, said, Interfaces.lanes(held.parts))
           if of.marks == Interfaces.is_optional { way.begins = held.begins }
         }
         ways[k] = way
@@ -91,20 +96,65 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
         // One value for all elements of an array, or one for each.
         var at = one.type
         var times: u32 = 1
+        var elements: u32 = 1
         for _ in 0..Views.most {
           let part = measured.types[at] else { return false }
           if part.form != .array { break }
           if one.begins == 2 { sat(times *= part.count) }
+          sat(elements *= part.count)
           at = part.of
         }
         let element = measured.types[at] else { return false }
-        one.lanes = as_many(&s, one.lanes, sat(times * Interfaces.lanes(element.parts)))
+        let part = own[k] else Types.Part()
+        one.lanes = if is_tagged(&s, part.type)
+            then worded(&s, part, element.parts, times, elements)
+            else as_many(&s, one.lanes, sat(times * Interfaces.lanes(element.parts)))
       }
       members[k] = one
     }
     all[i].members = members
   }
   return true
+}
+
+// Whether something in [type] has a tag beside what it holds: an enum with payloads or a `T?`. The reader has a number
+// of such a value for the tag and for each number of each variant, and an interface has the words that it takes in
+// memory.
+positional fn is_tagged(s: &Subjects.Subject, type: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  let row = s.row(type)
+  if row.is.form == .maybe or (row.is.form == .choice and row.traits & .holds != .none) { return true }
+  if row.is.form == .array { return is_tagged(&s, row.is.of) else false }
+  return row.is.form == .record and any(for one in s.listed(row.is.parts) { is_tagged(&s, one.type) else false })
+}
+
+// The numbers [parts] of the first [times] of the [elements] that the value of [of] begins with, read from the bytes.
+positional fn worded(
+  s: &Subjects.Subject,
+  of: Types.Part,
+  parts: [Interfaces.Part],
+  times: u32,
+  elements: u32,
+) -> [Interfaces.Lane] {
+  let image = begun(&s, of.type, of.start)
+  let stride = length(image) / max(elements, 1)
+  let all: &[Interfaces.Lane] = s.kept.zeros(u64(times) * Interfaces.lanes(parts))
+  var at: u64 = 0
+  for nth in 0..times {
+    for part in parts {
+      for lane in 0..part.lanes {
+        let from = sat(sat(u64(nth) * stride) + sat(part.at + sat(u64(lane) * part.bytes)))
+        var low: u64 = 0
+        var high: u64 = 0
+        for k in 0..min(part.bytes, size(u128)) {
+          let byte = u64(image[sat(from + k)] else 0)
+          if k < size(u64) { low = low | (byte << (8 * k)) } else { high = high | (byte << (8 * (k - size(u64)))) }
+        }
+        if let to = &all[at] { to = Interfaces.Lane(low = low, high = high) }
+        wrap(at += 1)
+      }
+    }
+  }
+  return all
 }
 
 // [said], or as many zeros as are wanted if it says nothing else than zero.

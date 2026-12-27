@@ -40,15 +40,28 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
   }
   if not waits { return 0 }
   for one in nodes {
+    // A number says no type to the others: where all are numbers, [type_of_numbers] finds the one that holds all.
+    if Calling.bare_of(&c, one) != .no { continue }
     // A `sat` of a rounded number has no width of its own, so it says none to the others.
     let type = if Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, one)) then 0 else Calling.hint(&c, one)
     // A view that says its length, or that can be written, says nothing of the others: whether all say as much is
     // asked where they meet.
+    // Nothing but `[]` waiting, a view that can be written says its type all the same: there is nothing to write.
     let is = c.s.row(type).is
-    if is.form == .view and is.marks & (.sized | .writes) != .none { return 0 }
+    if is.form == .view and is.marks & .sized != .none { return 0 }
+    if is.form == .view and is.marks & .writes != .none and not lists_alone(&c, nodes) { return 0 }
     if type != 0 { return if misses and c.s.row(type).is.form != .maybe then Typing.optional(&c.s, type) else type }
   }
   return 0
+}
+
+// Whether nothing of the ways [nodes] waits for a type but `[]`.
+positional fn lists_alone(c: &Writing.Writer, nodes: [u32]) -> bool {
+  for node in nodes {
+    let at = Typing.ungrouped(&c.s, node)
+    if Calling.waits(&c, node) and (c.s.kind(at) != .List or c.s.count(at) != 0) { return false }
+  }
+  return true
 }
 
 /// Has the way [node] of a choice be all of what a place takes if the whole choice is that.
@@ -397,6 +410,12 @@ export positional fn meeting(c: &Writing.Writer, a: u32, b: u32, node: u32) -> u
 /// The type of a choice of which each way is a number without one.
 export positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32, node: u32) -> u32 {
   let kind = Operators.kind_of(&c, want)
+  // A number that has a type by itself, as the greatest one of a type, says it where what is wanted does not hold it,
+  // as the `i32` of a `let` without a type. A place that cannot take that type says so itself.
+  let said = own_of_numbers(&c, ways)
+  if said != 0 and kind.is_integer() and not holds_numbers(&c, ways, Operators.kind_of(&c, want)) {
+    return Operators.bare(&c, said)
+  }
   // Beside lanes, as in `u32x4(if a then 1 else 2)`, a single number is one of a lane.
   if kind != .none and kind != .bool and kind != .ptr {
     let lanes = Operators.lanes_of(&c, want)
@@ -417,14 +436,35 @@ export positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32,
     return 0
   }
   let _ = node
-  // A number that has a type by itself, as the greatest one of a type, says it: the widest, so that none is cut.
-  var said: u32 = 0
+  return if said != 0 then Operators.bare(&c, said) else c.s.plain(.i32)
+}
+
+// Whether each of the ways [ways] that is a number lies in the range of [kind].
+positional fn holds_numbers(c: &Writing.Writer, ways: [Way], kind: Kinds.Kind) -> bool {
+  for one in ways {
+    if one.left == nowhere or one.found.is != .exact { continue }
+    let end = c.s.m.exacts.end(one.found.exact)
+    if end.is_far() or not Bounds.only(end).within(Bounds.full(kind)) { return false }
+  }
+  return true
+}
+
+// The type that the numbers among the ways [ways] have by themselves: the widest that holds them all, or the widest of
+// all where none does, or 0 if none of them has one. So none is cut to the type of another.
+positional fn own_of_numbers(c: &Writing.Writer, ways: [Way]) -> u32 {
+  var best: u32 = 0
+  var is_holding = false
   for one in ways {
     if one.left == nowhere or one.found.by == 0 { continue }
-    let by = Operators.kind_of(&c, one.found.by)
-    if said == 0 or by.width() > Operators.kind_of(&c, said).width() { said = one.found.by }
+    let kind = Operators.kind_of(&c, one.found.by)
+    let holds = holds_numbers(&c, ways, kind)
+    if best == 0 or (holds and not is_holding)
+        or (holds == is_holding and kind.width() > Operators.kind_of(&c, best).width()) {
+      best = one.found.by
+      is_holding = holds
+    }
   }
-  return if said != 0 then Operators.bare(&c, said) else c.s.plain(.i32)
+  return best
 }
 
 export positional fn open_type(c: &Writing.Writer, found: Writing.Found) -> u32 {

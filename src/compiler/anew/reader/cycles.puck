@@ -15,6 +15,7 @@ module Cycles
 import Writing
 import Core
 import Desks
+import Edges
 import Graphs
 import Lists
 import Modules
@@ -34,19 +35,88 @@ const endless: u64 = greatest(u64)
 // That the step [step] of the function [from] calls [to], or [hands] it to another one, which calls it.
 struct Call { from: u32 = 0 to: u32 = 0 step: u32 = 0 hands: bool = false }
 
+// What is found once of all cycles, so that holding one of them to what it states costs its own functions and calls
+// and no walk over the module.
+struct Found {
+  calls: [Call]        // All calls, in the order of the callers.
+  members: Graphs.Graph  // From the number of a cycle to its functions,
+  within: Graphs.Graph   // and to the calls in [calls] that stay on it.
+  inward: Graphs.Graph   // From each function to those of its cycle that it calls.
+  inner: [u32]         // Of each function the number of those that call each other without a call that is counted,
+  deep: [u32]          // and of each of those numbers the most calls of them that can be open at once ([deepest]).
+  open: [u64]          // Of each cycle [opened].
+  is_free: &[bool]     // Room for [in_all], of each function: all `false` between two cycles.
+}
+
 /// Finds the cycles of calls of the module, whose functions are written, and holds each to what its functions state.
+/// Costs the functions and calls of the module, and of each function on a cycle its code.
 export positional fn all(c: &Writing.Writer) {
   let calls = stack(Lists.List(Call))
   for k in 0..c.s.m.functions.count { note(&c, k, &calls) }
-  let numbers = parts(&c, calls.used(), 0)
+  let numbers = parts(&c, calls.used(), false)
   var count: u32 = 0
   for k in 0..c.s.m.functions.count {
     let own = &c.s.m.functions.used()[k] else { break }
     own.cycle = numbers[k] else 0
     count = max(count, own.cycle)
   }
-  for cycle in 1..=count { hold(&c, cycle, calls.used()) }
+  if count != 0 {
+    let found = stack(Found)
+    if group(&c, calls.used(), count, &found) {
+      for cycle in 1..=count { hold(&c, cycle, &found) }
+    }
+  }
   selves(&c, calls.used())
+}
+
+// Fills [found] for the [count] cycles of [calls].
+positional fn group(c: &Writing.Writer, calls: [Call], count: u32, found: &Found) -> bool {
+  let functions = c.s.m.functions.count
+  found.calls = calls
+  let of_members = stack(Lists.List(Graphs.Edge))
+  for k in 0..functions {
+    let cycle = at(&c, k).cycle
+    if cycle != 0 { c.work.push(&of_members, Graphs.Edge(from = cycle, to = k)) }
+  }
+  let of_calls = stack(Lists.List(Graphs.Edge))
+  let kept = stack(Lists.List(Call))
+  let inward = stack(Lists.List(Graphs.Edge))
+  for k in 0..length(calls) {
+    let one = calls[k]
+    let cycle = at(&c, one.from).cycle
+    if cycle == 0 or at(&c, one.to).cycle != cycle { continue }
+    c.work.push(&of_calls, Graphs.Edge(from = cycle, to = sat(u32(k))))
+    c.work.push(&kept, one)
+    c.work.push(&inward, Graphs.Edge(from = one.from, to = one.to))
+  }
+  // A graph drops an edge to a number that is no vertex: each of these is one.
+  let most = max(functions, sat(u32(length(calls))))
+  let is_grouped = found.members.join(edges = of_members.used(), count = sat(functions + 1), from = &c.work.from)
+      and found.within.join(edges = of_calls.used(), count = sat(most + 1), from = &c.work.from)
+      and found.inward.join(edges = inward.used(), count = functions, from = &c.work.from)
+  found.inner = parts(&c, kept.used(), true)
+  let deep: &[u32] = c.work.zeros(sat(functions + 1))
+  let chooses: &[bool] = c.work.zeros(sat(functions + 1))
+  if not is_grouped or c.work.short {
+    c.work.mark_short()
+    return false
+  }
+  for k in 0..functions {
+    let part = found.inner[k] else 0
+    if part == 0 { continue }
+    let own = at(&c, k)
+    deep[part] = max(deep[part], own.depth) else { continue }
+    if own.chooses != nowhere { chooses[part] = true else { continue } }
+  }
+  // Between two of them that make it smaller there can be one that only chooses the function of a constant.
+  for part in 1..=functions {
+    let is_chosen = chooses[part] else false
+    if is_chosen { deep[part] = sat(deep[part] * 2) else { continue } }
+  }
+  found.deep = deep
+  found.is_free = c.work.zeros(functions)
+  found.open = opened(&c, count, kept.used(), &found)
+  return not c.work.short
 }
 
 // A function that is reached from a script, and the step of the script's own code that leads there.
@@ -218,16 +288,15 @@ positional fn handed_by(c: &Writing.Writer, body: Core.Body, own: Core.Step) -> 
   return Spans.Span(at = own.extra, count = count).each(body.handed)
 }
 
-// Gives each function that lies on a cycle of [calls] the number of it, from 1 on, and each other one 0. Of the cycle
-// with the number [of], if that is not 0, only the functions count that state no number: those with one number call each
-// other without a call between that is counted.
-positional fn parts(c: &Writing.Writer, calls: [Call], of: u32) -> [u32] {
+// Gives each function that lies on a cycle of [calls] the number of it, from 1 on, and each other one 0. If it is
+// about those [uncounted], only the functions count that state no number: those with one number call each other
+// without a call between that is counted. The calls then stay each on one cycle.
+positional fn parts(c: &Writing.Writer, calls: [Call], uncounted: bool) -> [u32] {
   let numbers: &[u32] = c.work.zeros(c.s.m.functions.count)
   let edges = stack(Lists.List(Graphs.Edge))
   for one in calls {
-    if is_part(&c, one.from, of) and is_part(&c, one.to, of) {
-      c.work.push(&edges, Graphs.Edge(from = one.from, to = one.to))
-    }
+    if uncounted and (Modules.counts(at(&c, one.from)) or Modules.counts(at(&c, one.to))) { continue }
+    c.work.push(&edges, Graphs.Edge(from = one.from, to = one.to))
   }
   let from = &c.work.from
   let graph = stack(Graphs.Graph)
@@ -237,47 +306,39 @@ positional fn parts(c: &Writing.Writer, calls: [Call], of: u32) -> [u32] {
   return numbers
 }
 
-positional fn is_part(c: &Writing.Writer, number: u32, of: u32) -> bool {
-  let own = at(&c, number)
-  return of == 0 or (own.cycle == of and not Modules.counts(own))
-}
-
 // ---- What a cycle states
 
 // Holds the functions of the cycle [cycle], which reach each other, to the numbers and depths that they state, and notes
 // what is counted of it.
-positional fn hold(c: &Writing.Writer, cycle: u32, calls: [Call]) {
-  let count = c.s.m.functions.count
+positional fn hold(c: &Writing.Writer, cycle: u32, found: &Found) {
   let own = stack(Modules.Cycle)
-  let numbers = parts(&c, calls, cycle)
-  for k in 0..count {
+  let members = found.members.leads(cycle)
+  for k in members {
     let f = at(&c, k)
-    if f.cycle != cycle { continue }
     if Modules.counts(f) and own.depth == 0 { own.depth = f.depth }
     if own.total == 0 { own.total = f.most_calls }
   }
   let told = c.s.book.mistakes.count
   var counted: u32 = 0
   var bounded: u32 = 0
-  var members: u32 = 0
+  var all: u32 = 0
   var first = nowhere
-  for k in 0..count {
+  for k in members {
     let f = at(&c, k)
-    if f.cycle != cycle { continue }
     first = min(first, k)
     // They are counted together.
     let is_other = Modules.counts(f) and (f.depth != own.depth or f.most_calls != own.total)
     if is_other or (f.most_calls != 0 and f.most_calls != own.total) { differ(&c, f, own) }
-    wrap(members += 1)
+    wrap(all += 1)
     if Modules.counts(f) { wrap(counted += 1) }
     if f.most_calls != 0 { wrap(bounded += 1) }
   }
-  for one in calls {
+  for nth in found.within.leads(cycle) {
     if c.s.book.mistakes.count != told { return }
-    if at(&c, one.from).cycle == cycle and at(&c, one.to).cycle == cycle { held(&c, one, numbers) }
+    held(&c, found.calls[nth] else Call(), found.inner)
   }
   if c.s.book.mistakes.count != told { return }
-  if any(for k in 0..count { at(&c, k).cycle == cycle and deepest(&c, numbers, numbers[k] else 0) > most_open }) {
+  if any(for k in members { deepest(&found, k) > most_open }) {
     c.s.tell(
       .E017,
       at(&c, first).node,
@@ -287,13 +348,7 @@ positional fn hold(c: &Writing.Writer, cycle: u32, calls: [Call]) {
     )
     return
   }
-  own.most = in_all(
-    &c,
-    cycle,
-    calls,
-    numbers,
-    Shares(counted = counted, bounded = bounded, members = members, own = own),
-  )
+  own.most = in_all(&c, cycle, &found, Shares(counted = counted, bounded = bounded, members = all, own = own))
   if bounded == 0 and own.most > greatest(u32) {
     endless_calls(&c, at(&c, first))
     return
@@ -301,12 +356,11 @@ positional fn hold(c: &Writing.Writer, cycle: u32, calls: [Call]) {
   // A bound that is no greater than the depth ends the calls first.
   if own.total != 0 and own.total <= own.depth { own.depth = 0 }
   c.s.kept.push(&c.s.m.cycles, own)
-  for k in 0..count {
+  for k in members {
     let f = &c.s.m.functions.used()[k] else { break }
-    if f.cycle != cycle { continue }
-    f.most_open = if Modules.counts(f) then f.depth else deepest(&c, numbers, numbers[k] else 0)
-    if Modules.counts(f) and own.depth != 0 { f.too_deep = past(&c, k, calls, own, false) }
-    if f.most_calls != 0 { f.too_many = past(&c, k, calls, own, true) }
+    f.most_open = if Modules.counts(f) then f.depth else deepest(&found, k)
+    if Modules.counts(f) and own.depth != 0 { f.too_deep = past(&c, k, &found.inward, own, false) }
+    if f.most_calls != 0 { f.too_many = past(&c, k, &found.inward, own, true) }
   }
 }
 
@@ -348,18 +402,11 @@ positional fn is_in_block(body: &Core.Body, at: u32) -> bool {
   })
 }
 
-// The most calls of the functions of the part [part] that can be open at once, by the greatest depth of them, or 0 for
-// none. Between two of them that make it smaller there can be one that only chooses the function of a constant.
-positional fn deepest(c: &Writing.Writer, numbers: [u32], part: u32) -> u32 {
-  var most: u32 = 0
-  var chooses = false
-  for k in 0..c.s.m.functions.count {
-    if part == 0 or (numbers[k] else 0) != part { continue }
-    let own = at(&c, k)
-    most = max(most, own.depth)
-    chooses = chooses or own.chooses != nowhere
-  }
-  return if chooses then sat(most * 2) else most
+// The most calls that can be open at once of those that the function [of] calls in a circle with without a counted
+// call, by the greatest depth of them, or 0 if there are none.
+positional fn deepest(found: &Found, of: u32) -> u32 {
+  let part = found.inner[of] else 0
+  return found.deep[part] else 0
 }
 
 // ---- How many calls there are in all
@@ -368,24 +415,20 @@ positional fn deepest(c: &Writing.Writer, numbers: [u32], part: u32) -> u32 {
 struct Shares { counted: u32 = 0 bounded: u32 = 0 members: u32 = 0 own: Modules.Cycle = Modules.Cycle() }
 
 // To how many calls of the cycle [cycle] one from outside leads at most.
-positional fn in_all(c: &Writing.Writer, cycle: u32, calls: [Call], numbers: [u32], of: Shares) -> u64 {
+positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) -> u64 {
   // Those that say how many they are count apart.
-  let is_free: &[bool] = c.work.zeros(c.s.m.functions.count)
-  for k in 0..length(is_free) {
-    let own = at(&c, u32(k))
-    is_free[k] = own.cycle == cycle and own.most_calls == 0
-  }
+  let members = found.members.leads(cycle)
+  for k in members { found.is_free[k] = at(&c, k).most_calls == 0 else { continue } }
   var each: u64 = 0
-  for k in 0..length(is_free) {
-    if at(&c, u32(k)).cycle == cycle { each = max(each, made(&c, u32(k), is_free)) }
-  }
-  let open = opened(&c, cycle, calls, numbers)
+  for k in members { each = max(each, made(&c, k, found.is_free)) }
+  for k in members { found.is_free[k] = false else { continue } }
+  let open = found.open[cycle] else 0
   let levels: u64 = if of.counted == 0 then open
       else if of.counted == of.members then of.own.depth
       else sat(open * (u64(of.own.depth) + 1))
   // What only chooses a function makes one call for each that it gets, so every other level has no more than the last.
   let chooses = of.counted == 0
-      and any(for k in 0..length(is_free) { at(&c, u32(k)).cycle == cycle and at(&c, u32(k)).chooses != nowhere })
+      and any(for k in members { at(&c, k).chooses != nowhere })
   // One call makes at most [each] more, each of those as many again, and so on for each level.
   var all: u64 = if each == 1 then levels else 0
   var many: u64 = 1
@@ -401,36 +444,55 @@ positional fn in_all(c: &Writing.Writer, cycle: u32, calls: [Call], numbers: [u3
   return if of.bounded == of.members then u64(of.own.total) else sat(all * (u64(of.own.total) + 1))
 }
 
-// The most calls that can be open at once from one counted call to the next, of all functions of the cycle [cycle].
-positional fn opened(c: &Writing.Writer, cycle: u32, calls: [Call], numbers: [u32]) -> u64 {
-  // Those of each function from its own on. A function of a part leads wherever another of it does.
-  let ways: &[u64] = c.work.zeros(c.s.m.functions.count)
-  var most: u64 = 0
-  var changed = true
-  while changed bound nowhere {
-    changed = false
-    for k in 0..c.s.m.functions.count {
-      if at(&c, k).cycle != cycle { continue }
-      let part = numbers[k] else 0
-      var further: u64 = 0
-      for one in calls {
-        if one.from != k and (part == 0 or (numbers[one.from] else 0) != part) { continue }
-        let to = at(&c, one.to)
-        if to.cycle != cycle or Modules.counts(to) or (part != 0 and (numbers[one.to] else 0) == part) { continue }
-        further = max(further, ways[one.to] else 0)
-      }
-      let way = sat(further + (if part == 0 then 1u32 else deepest(&c, numbers, part)))
-      if way == (ways[k] else way) { continue }
-      ways[k] = way else { break }
-      most = max(most, way)
-      changed = true
-    }
+// Of each of the [count] cycles the most calls that can be open at once from one counted call to the next. Those that
+// call each other without a counted one are one vertex, behind the functions; what is left of the [calls] has no
+// circle, so each vertex is worked out once, behind what it leads to.
+positional fn opened(c: &Writing.Writer, count: u32, calls: [Call], found: &Found) -> [u64] {
+  let functions = c.s.m.functions.count
+  let vertices = sat(functions * 2)
+  let edges = stack(Lists.List(Graphs.Edge))
+  for one in calls {
+    if Modules.counts(at(&c, one.to)) { continue }
+    let from = vertex(&found, one.from, functions)
+    let to = vertex(&found, one.to, functions)
+    if from != to { c.work.push(&edges, Graphs.Edge(from = from, to = to)) }
+  }
+  let ways: &[u64] = c.work.zeros(vertices)
+  let most: &[u64] = c.work.zeros(u64(count) + 1)
+  let graph = stack(Graphs.Graph)
+  let sorted = graph.join(edges = edges.used(), count = vertices, from = &c.work.from)
+  if c.work.short or not sorted {
+    c.work.mark_short()
+    return most
+  }
+  let order = graph.order(&c.work.from) else {
+    c.work.mark_short()
+    return most
+  }
+  for v in order {
+    var further: u64 = 0
+    for to in graph.leads(v) { further = max(further, ways[to] else 0) }
+    // A vertex behind the functions is the part with its number, any other the function, which counts 1.
+    let weight: u32 = if v < functions then 1u32 else (found.deep[sat(v - functions + 1)] else 0)
+    ways[v] = sat(further + weight) else { continue }
+  }
+  for k in 0..functions {
+    let cycle = at(&c, k).cycle
+    if cycle == 0 { continue }
+    most[cycle] = max(most[cycle], ways[vertex(&found, k, functions)] else 0) else { continue }
   }
   return most
 }
 
-// A way that leaves the construct [to], or the function, with so many [calls] behind it.
-struct Gone { to: u32 = nowhere fails: bool = false calls: u64 = 0 }
+// The vertex of [opened] that stands for the function [of], of so many [functions].
+positional fn vertex(found: &Found, of: u32, functions: u32) -> u32 {
+  let part = found.inner[of] else 0
+  return if part == 0 then of else sat(functions + wrap(part - 1))
+}
+
+// A way that leaves the construct [to], or the function, with so many [calls] behind it. One that goes [again] does
+// not leave the loop [to]: it begins the next turn.
+struct Gone { to: u32 = nowhere fails: bool = false again: bool = false calls: u64 = 0 }
 
 // The code whose ways are walked, and what is counted there.
 struct Ways {
@@ -499,7 +561,7 @@ positional fn through(
       }
       call_block { if step.number == w.param { sat(now += 1) } }
       leave, again, answer {
-        c.work.push(&w.gone, Gone(to = step.to, calls = now))
+        c.work.push(&w.gone, Gone(to = step.to, again = step.op == .again, calls = now))
         return Come()
       }
       fault { return Come() }
@@ -533,12 +595,10 @@ positional fn through(
       loop {
         let from = w.gone.count
         let _ = through(&c, &w, step.region, 0) else { return Come(goes_on = true, calls = endless) }
-        // All ways of a turn end in one that is noted.
+        // Only a way that goes again is behind the next turn: one that leaves has its calls once.
         var most: u64 = 0
-        for one in since(&w, from) { most = max(most, one.calls) }
-        let turns: u64 = if step.flags & .limited != .none then u64(step.number) + 1
-            else if step.other == 0 then endless
-            else step.other
+        for one in since(&w, from) { if one.again and one.to == at { most = max(most, one.calls) } }
+        let turns: u64 = turns_of(&w, step)
         let base = sat(now + (if most == 0 then 0 else sat(sat(turns - 1) * most)))
         let turn = since(&w, from)
         for k in 0..length(turn) { sat(turn[k].calls += base) }
@@ -551,6 +611,24 @@ positional fn through(
     at = behind
   }
   return Come(goes_on = true, calls = now)
+}
+
+// How often the region of the loop [own] runs at most: once more than it has turns, for the one that finds none left.
+positional fn turns_of(w: &Ways, own: Core.Step) -> u64 {
+  if own.flags & .limited != .none { return u64(own.number) + 1 }
+  if own.flags & .counts == .none { return endless }
+  let reads = w.body.reads(own)
+  let from = constant_at(&w, reads[0] else nowhere) else { return endless }
+  let until = constant_at(&w, reads[sat(length(reads) - 1)] else nowhere) else { return endless }
+  return sat(u64(clamp(sat(until - from), 0, greatest(u32))) + 1)
+}
+
+// The number that the value [at] is, if it is a constant.
+positional fn constant_at(w: &Ways, at: u32) -> i256? {
+  if at == nowhere { return none }
+  let one = w.body.value(at)
+  if one.is != .constant { return none }
+  return (w.body.numbers[one.of] else Edges.End()).near()
 }
 
 // How much of what is counted runs by what the call [own] at [at] hands over.
@@ -605,7 +683,7 @@ positional fn comes(w: &Ways, at: u32, from: u32) -> Come {
       wrap(kept += 1)
       continue
     }
-    if one.fails { continue }
+    if one.fails or one.again { continue }
     made.goes_on = true
     made.calls = max(made.calls, one.calls)
   }
@@ -624,21 +702,12 @@ positional fn gone_to(w: &Ways, at: u32, from: u32) -> u64 {
 
 // The run with what is said where a call of the function [of] is past its depth, or past the most calls [in_all]: the
 // shortest way from it back to itself, and the number that it states.
-positional fn past(c: &Writing.Writer, of: u32, calls: [Call], cycle: Modules.Cycle, in_all: bool) -> u32 {
+positional fn past(c: &Writing.Writer, of: u32, inward: &Graphs.Graph, cycle: Modules.Cycle, in_all: bool) -> u32 {
   let f = at(&c, of)
   let to = stack(Lists.List(u8))
   c.work.push_all(&to, c.s.text(c.s.m.name))
   c.work.push_all(&to, ": ")
-  let edges = stack(Lists.List(Graphs.Edge))
-  for one in calls {
-    if at(&c, one.from).cycle == f.cycle and at(&c, one.to).cycle == f.cycle {
-      c.work.push(&edges, Graphs.Edge(from = one.from, to = one.to))
-    }
-  }
-  let from = &c.work.from
-  let graph = stack(Graphs.Graph)
-  if not graph.join(edges = edges.used(), count = c.s.m.functions.count, from = &from) { c.work.mark_short() }
-  let way = graph.way(start = of, goal = of, from = &from) else []
+  let way = inward.way(start = of, goal = of, from = &c.work.from) else []
   for k in 0..length(way) {
     if k != 0 { c.work.push_all(&to, " -> ") }
     c.work.push_all(&to, name_of(&c, at(&c, way[k])))

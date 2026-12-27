@@ -347,11 +347,11 @@ positional fn spelled(w: &Weaving.Loom, run: u32, index: u32, v: u32) {
     return
   }
   let type = l.class(v)
-  var found = l.constant(type, u32(bytes[length(bytes) - 1] else 0))
+  var found = l.constant(type, u32(bytes[length(bytes) - 1]))
   for j in 1..length(bytes) {
     let i = length(bytes) - 1 - j
     let is_it = l.both(.equal, .proved, index, l.constant(l.c.type(index), u32(clamp(i, 0, most_chosen))))
-    found = l.chosen(is_it, l.constant(type, u32(bytes[i] else 0)), found)
+    found = l.chosen(is_it, l.constant(type, u32(bytes[i])), found)
   }
   l.set(v, found)
 }

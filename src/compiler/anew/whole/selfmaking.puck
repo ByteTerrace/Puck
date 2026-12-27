@@ -18,6 +18,7 @@ import Examining
 import Hosting
 import Lists
 import Making
+import OwnCode
 import Modimage
 import Pir
 import PirText
@@ -46,10 +47,12 @@ fn command(start: ptr) -> u32 {
   if not Making.open(&h, &m.system) { return 3 }
   // What is kept from one build to the next, for whoever names a folder for it.
   let folder = m.variable("PUCK_CACHE_AT")
-  let kept: [u8] = if folder == "" then "" else m.room.joined([folder, "/", cache_pack])
+  // Nobody could say who made a result of a program that has no digest of itself, so it keeps none.
+  let own: [u8] = if folder == "" then "" else OwnCode.digest_of(OwnCode.program, "")
+  let kept: [u8] = if length(own) == 0 then "" else m.room.joined([folder, "/", cache_pack])
   if kept != "" {
     if not BuildCaches.open(s = &h.cache, by = &m.system) { return 3 }
-    h.cache.compiler = m.room.copy(Commands.own_digest(&m))
+    h.cache.compiler = m.room.copy(own)
     let _ = BuildCaches.begin(&h.cache, cache_pack)
     if let had = m.read(kept) { BuildCaches.read(&h.cache, had) }
   }

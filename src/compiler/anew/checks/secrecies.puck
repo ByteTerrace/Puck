@@ -414,8 +414,11 @@ positional fn made_by(
       let from = b.read(step, 0)
       let place = held(&s, &b, from)
       var made = Held(shows = SecretShapes.behind(&types, type, given))
-      if place.shows != 0 {
-        made.mask = if place.every then all else SecretShapes.declared(&types, place.shows, given)
+      // Which member of a mixed row is read nobody can tell later, also of one that is public by its type.
+      if place.every {
+        made.mask = all
+      } else if place.shows != 0 {
+        made.mask = SecretShapes.declared(&types, place.shows, given)
       }
       if place.mask != 0 { made.mask = all }
       return made
@@ -457,7 +460,7 @@ positional fn made_by(
       var made = Held()
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
-        if own.mask != 0 or own.shows != 0 { made.mask = 1 }
+        if own.mask != 0 or own.shows != 0 or own.every { made.mask = 1 }
       }
       return made
     }

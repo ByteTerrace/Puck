@@ -485,7 +485,7 @@ positional fn sum(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   if type.kind.is_float() or type.kind == .bool {
     return l.give(
       Pir.Step(op = own.op.machine()),
-      stack([l.as_type(a, broad(&l, a, type)), l.as_type(b, broad(&l, b, type))]),
+      stack([widened(&l, l.as_type(a, broad(&l, a, type)), type), l.as_type(b, broad(&l, b, type))]),
       type,
     )
   }
@@ -563,7 +563,8 @@ export positional fn claimed(l: &Lowered.Lowered, x: u32, range: Bounds.Range, i
 positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let result = l.class(own.value)
   if result.kind.is_float() {
-    return l.both(own.op.machine(), .proved, l.as_type(a, result), l.as_type(b, broad(&l, b, result)))
+    let up = widened(&l, l.as_type(a, broad(&l, a, result)), result)
+    return l.both(own.op.machine(), .proved, up, l.as_type(b, broad(&l, b, result)))
   }
   let by = l.range_here(b)
   let all = hull(&l, a, b)
@@ -608,7 +609,8 @@ positional fn left_of(l: &Lowered.Lowered, x: u32, y: u32) -> u32 {
 positional fn extreme(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let result = l.class(own.value)
   if result.kind.is_float() {
-    return l.both(own.op.machine(), .proved, l.as_type(a, result), l.as_type(b, broad(&l, b, result)))
+    let up = widened(&l, l.as_type(a, broad(&l, a, result)), result)
+    return l.both(own.op.machine(), .proved, up, l.as_type(b, broad(&l, b, result)))
   }
   if is_stored(&l, own, result) {
     return l.both(

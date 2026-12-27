@@ -922,6 +922,19 @@ positional fn filled(promise: &Promise, s: &State, reach: Reach, from: i64, is_l
       if one.from < reach.bytes { is_many = true }
       continue
     }
+    // Of many things from a known place on it is the same bytes of each, to the end of the buffer.
+    if one.every > 0 and not is_loose {
+      let room = room_of(&promise, from)
+      let end = sat(i64(room.from) + room.bytes)
+      var at = sat(i64(begin) + one.from)
+      while at < end bound most_bytes {
+        let count = clamp(min(sat(one.to - one.from), sat(end - at)), 0, i64(most_bytes))
+        if at >= 0 { mark(&s, wrap(u32(at)), wrap(u32(count)), true) }
+        at = sat(at + one.every)
+      }
+      is_many = is_many or room.bytes == 0
+      continue
+    }
     is_many = is_many or one.every != 0
     let first = byte_of(sat(from + one.from)) else {
       s.has_far = true

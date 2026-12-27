@@ -8,8 +8,10 @@
 /// a struct holds decides ([reads]), then the values, which have to agree, then what the place asks for.
 module Opens
 import Amounts
+import Bounds
 import Core
 import Desks
+import Kinds
 import Types
 import Views
 
@@ -181,6 +183,14 @@ positional fn nested_reads(
       t.given[to.count] = desk.typed(is) else { return }
       return
     }
+    // Of two values of whole numbers one of whose types has all of the other's, the type is that one.
+    if had != 0 and had != type and sure == 2 and (t.sure[to.count] else 0) == sure {
+      let wide = wider_whole(&desk, had, type)
+      if wide != 0 {
+        t.given[to.count] = wide else { return }
+        return
+      }
+    }
     t.note(to.count, type, sure)
     return
   }
@@ -221,6 +231,16 @@ positional fn nested_reads(
       }
     }
   }
+}
+
+// Which of the types [a] and [b] of single whole numbers has all numbers of the other, or 0 if neither does.
+positional fn wider_whole(desk: &Desks.Desk, a: u32, b: u32) -> u32 {
+  let x = desk.row(a).is
+  let y = desk.row(b).is
+  if x.form != .plain or y.form != .plain or x.lanes != 1 or y.lanes != 1 or x.low != 0 or y.low != 0 { return 0 }
+  if not x.kind.is_integer() or not y.kind.is_integer() { return 0 }
+  if Bounds.full(x.kind).within(Bounds.full(y.kind)) { return b }
+  return if Bounds.full(y.kind).within(Bounds.full(x.kind)) then a else 0
 }
 
 // Reads what the number [said] says of [takes], where that is a number left open.

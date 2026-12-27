@@ -89,7 +89,8 @@ positional fn goes(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, v
   let has = types_of_view(&w, &types, type_of(&w, v))
   if has == 0 and known.shows == 0 { return }
   let want = SecretShapes.behind(&types, to, w.given)
-  if not SecretShapes.covers(&types, want, known.shows) {
+  // What counts as secret for where it lies in a mixed row is shown by no view that calls it public.
+  if (known.every and want == 0) or not SecretShapes.covers(&types, want, known.shows) {
     find(&w, at, .shown)
   } else if SecretShapes.writes(&types, to) and not SecretShapes.covers(&types, known.shows, want) {
     find(&w, at, .written)
@@ -492,7 +493,9 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
     }
     copy, move_elements {
       if hidden(&w, step, 0) or hidden(&w, step, 1) or hidden(&w, step, 2) { find(&w, at, .address) }
-      if not SecretShapes.covers(&types, shows(&w, step, 0), shows(&w, step, 1)) { find(&w, at, .stored) }
+      let from = w.body.read(step, 1)
+      let is_mixed = from != nowhere and Secrecies.held(&w.s, &w.body, from).every and shows(&w, step, 0) == 0
+      if is_mixed or not SecretShapes.covers(&types, shows(&w, step, 0), shows(&w, step, 1)) { find(&w, at, .stored) }
     }
     fill {
       if hidden(&w, step, 0) or hidden(&w, step, 2) { find(&w, at, .address) }

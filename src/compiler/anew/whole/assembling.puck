@@ -40,6 +40,7 @@ export struct Asked {
   /// Whether this fills the store of a run: nothing is said of a plan, and `w` says only what the node has taken, which
   /// the run writes.
   is_store: bool = false
+  through: Worldmaking.Through = .nothing  /// Whether the images of a world go through WebAssembly.
 }
 
 /// A world or a node of the asked sources.
@@ -306,6 +307,7 @@ export positional fn made(
     target = if asked.is_web then .web else .x64_wide,
     windows = asked.is_windows,
     crew = Commands.deep_crew(&m),
+    through = asked.through,
   ))
   resume(&m, one.name, &asked, folder, &order)
   let is_made = Worldmaking.compose(&w, one.name, order)

@@ -363,7 +363,7 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
     tables[i.label] = Assembler.Table(ways = ways, arms = count, is_long = true) else { break }
   }
   var behind: u64 = 0
-  for one in tables { behind = sat(behind + Assembler.bytes_of(one) + 4) }
+  for one in tables { behind = sat(behind + sat(u64(Assembler.bytes_of(one)) + 4)) }
   let code: &[u8] = s.room.zeros(sat(64 * u64(length(notes)) + 64 + behind))
   if s.room.short or w.n.supply.short {
     out.fault = .room
@@ -431,7 +431,8 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
   // Which jump goes through which table, for who reads the bytes.
   for k in 1..length(notes) {
     let one = notes[k]
-    if one.what != .jump or one.row != Notes.table_way or u64(wrap(one.number)) & 0xFFFFFFFF != 0 { continue }
+    let bits: u64 = wrap(one.number)
+    if one.what != .jump or one.row != Notes.table_way or bits & 0xFFFFFFFF != 0 { continue }
     let to = tables[one.disp] else { continue }
     let jump = placed[sat(u64(k) - 1)] else { continue }
     let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))

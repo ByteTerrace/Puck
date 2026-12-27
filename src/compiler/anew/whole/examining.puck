@@ -258,6 +258,14 @@ positional fn kept_of(
   return all.used()
 }
 
+// The words of what a block says that does not hold. `{a}` stands for what is noted of it.
+const failed_example: [u8] = "Example failed"
+const noted_example: [u8] = "Example failed\nnote: {a}"
+const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
+const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
+const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
+const scarce_inputs: [u8] = "Too few inputs were found that these types allow\nnote: {a}\nhelp: Take the numbers by themselves and make the struct of them in the block. With `else { return true }` it passes over those that the `where` refuses."
+
 // Says which block did not hold, and for which input. [how] says how it did not come to its end, or nothing, and
 // [where_] by what it was run, or nothing for the interpreter.
 positional fn tell(
@@ -268,28 +276,34 @@ positional fn tell(
   how: [u8],
   where_: [u8],
 ) {
-  let word: [u8] = match one.test.sort {
-    property { "the `property`" }
-    identity { "the `identity`" }
-    else { "the `example`" }
+  let note = stack(Lists.List(u8))
+  var text: [u8] = match one.test.sort {
+    property { failed_property }
+    identity { failed_identity }
+    else { failed_example }
   }
-  let text = stack(Lists.List(u8))
-  room.push_all(&text, word)
   var line: u32 = 1
   if how != "" {
-    room.push_all(&text, how)
+    room.push_all(&note, "The block")
+    room.push_all(&note, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {
-    room.push_all(&text, if kept.what == Trying.too_few
-      then " lacks enough generated inputs"
-      else " has too few inputs that satisfy its conditions")
+    text = if one.test.sort == .identity then idle_identity else scarce_inputs
+    room.push_all(&note, if kept.what == Trying.too_few
+      then "fewer inputs were drawn than it takes"
+      else "too few of the inputs satisfy its conditions")
   } else {
-    room.push_all(&text, " fails")
-    room.push_all(&text, where_)
     line = kept.what
     if kept.input != Trying.no_input {
-      room.push_all(&text, " for ")
-      let _ = Trying.told(&room, &h.program, &h.versions, one, kept.input, &text)
+      room.push(&note, '`')
+      let _ = Trying.told(&room, &h.program, &h.versions, one, kept.input, &note)
+      room.push(&note, '`')
+    }
+    if where_ != "" {
+      room.push_all(&note, if note.count == 0 then "It fails" else ",")
+      room.push_all(&note, where_)
     }
   }
-  Sourcing.failed(&h.program, one.version.home, one.test.node, line, text.used())
+  if one.test.sort == .example and note.count != 0 { text = noted_example }
+  Sourcing.failed(&h.program, one.version.home, one.test.node, line, text, note.used())
 }
+

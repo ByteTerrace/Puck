@@ -123,7 +123,7 @@ positional fn fails(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
       return
     }
     nonzero {
-      k.r.narrow(a, Bounds.exactly(0))
+      if not stands_for_lanes(&k, a) { k.r.narrow(a, Bounds.exactly(0)) }
       return
     }
     claim {
@@ -140,11 +140,18 @@ positional fn fails(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
     positive { k.r.add(&s, a, 0, -1) }
     else { return }
   }
+  if any(for term in s.used() { stands_for_lanes(&k, term.atom) }) { return }
   let back = stack(Relations.Sum)
   Relations.clear(&back)
   back.put_all(&s, -1)
   back.more(1)
   k.r.learn(&back)
+}
+
+// Whether [atom] is a whole vector, so that what a sum says of it holds in each lane. That it does not hold in each lane
+// says of no lane that it fails there.
+positional fn stands_for_lanes(k: &Proof.Knowledge, atom: u32) -> bool {
+  return atom < length(k.body.values) and Proof.row(&k, k.body.value(atom).type).is.lanes > 1
 }
 
 positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bool {

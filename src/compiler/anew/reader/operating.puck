@@ -379,7 +379,9 @@ export positional fn wants_left(c: &Writing.Writer, state: &Sum) -> u32 {
   let y = c.s.part(state.node, 1)
   // A place of `fixed64` says so to a product of a `unit64` and a bare number, and so does one that stands beside it.
   let is_told = is_formula_type(&c, state.want)
-  state.due_x = if not is_told then due_beside(&c, op, Calling.hint(&c, y), 0)
+  // Flags or an enum that are due say which one a variant on either side is of.
+  state.due_x = if c.s.row(state.want).is.form == .choice then state.want
+      else if not is_told then due_beside(&c, op, Calling.hint(&c, y), 0)
       else if is_own_factor(&c, op, x, state.want) then 0
       else state.want
   let is_low = state.sense.is_low and op != .divide and op != .remainder and op != .shift_right
@@ -409,11 +411,9 @@ export positional fn again_left(c: &Writing.Writer, state: &Sum, first: Writing.
     let other = Writing.Found(is = .value, type = look)
     return beside_due(&c, first, other, state.want, due_beside(&c, op, look, state.want))
   }
-  // Nothing behind it will say a type, so the place does, before what stands behind it runs. An enum or flags that
-  // are due say which one a variant is of, whatever stands behind.
-  let is_named = c.s.row(state.want).is.form == .choice
-  if state.want != 0 and (is_named or Calling.bare_of(&c, y) != .no) {
-    let due = if is_named then state.want else due_beside(&c, op, 0, state.want)
+  // Nothing behind it will say a type, so the place does, before what stands behind it runs.
+  if state.want != 0 and Calling.bare_of(&c, y) != .no {
+    let due = due_beside(&c, op, 0, state.want)
     return beside_due(&c, first, Writing.Found(is = .nothing), state.want, due)
   }
   return 0

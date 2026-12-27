@@ -347,6 +347,9 @@ positional fn save(
   }
   if calls.count == 0 { return }
   to.saved = room.zeros(c.ins.count)
+  // By register where its value waits, and how many bytes there are: at any call one value has a register.
+  let slots: &[u32] = room.zeros(registers)
+  let sizes: &[u8] = room.zeros(registers)
   if room.short { return }
   let segments = lives.segments.used()
   for v in 0..c.regs.count {
@@ -354,7 +357,7 @@ positional fn save(
     let home = to.of[v] else { continue }
     if not home.in_register or (row.changed >> (home.register & 63)) & 1 == 0 { continue }
     let bytes = max((c.regs.used()[v] else Lir.Reg()).bytes, 8)
-    var slot = Lir.none_such
+    var is_placed = false
     var at = lives.first[v] else { continue }
     while at != 0 bound greatest(u32) {
       let one = segments[at - 1] else { break }
@@ -370,10 +373,16 @@ positional fn save(
       for k in low..calls.count {
         let n = calls.used()[k] else { break }
         if u64(n) * LiveRanges.points + 3 > u64(one.to) { break }
-        if slot == Lir.none_such {
-          slot = to.slots
-          to.slots = sat(to.slots + u32(bytes))
+        let register = home.register & 63
+        if not is_placed {
+          if (sizes[register] else 0) < bytes {
+            slots[register] = to.slots else { continue }
+            sizes[register] = bytes else { continue }
+            to.slots = sat(to.slots + u32(bytes))
+          }
+          is_placed = true
         }
+        let slot = slots[register] else { continue }
         let next = to.saved[n] else { continue }
         let made = room.put(&to.saves, Save(register = home.register, bytes = bytes, slot = slot, next = next))
         to.saved[n] = wrap(made + 1) else { continue }

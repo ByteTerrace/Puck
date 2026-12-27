@@ -207,7 +207,9 @@ positional fn ordered(
         else ends[k].value
     if values[k] == nowhere { return }
   }
-  let _ = c.draft.check(.limits, values, all.type, node, c.fails)
+  // An `else` answers for one number: whole lanes are proved.
+  let fails = if Operators.lanes_of(&c, all.type) > 1 then nowhere else c.fails
+  let _ = c.draft.check(.limits, values, all.type, node, fails)
 }
 
 // `clamp(x)`: the nearest number that the type [want] of the place has.

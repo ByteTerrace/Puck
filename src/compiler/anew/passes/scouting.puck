@@ -44,6 +44,35 @@ export struct Change { step: u32 = 0 cell: u32 = 0 }
 /// A read or a write of a buffer at a fixed place.
 export struct Access { buffer: u32 = 0 at: i64 = 0 type: Pir.Type = Pir.Type() step: u32 = 0 is_write: bool = false }
 
+/// What is known of a function by its symbol.
+export struct Callee {
+  row: u32 = 0                 /// Its row in the module, and one more, or 0 for what is none.
+  table: u32 = 0               /// The same for a table.
+  size: u32 = 0                /// How many steps it has that take time, once it is done.
+  calls: u32 = 0               /// How many calls of it there are.
+  has_loops: bool = false
+  has_calls: bool = false
+  has_buffers: bool = false
+  stays: bool = false          /// Whether it never goes into another: a secret, a depth or a system hangs on it.
+  is_done: bool = false        /// Whether it has been worked on. What follows is known then, and all may be before.
+  reads: bool = false          /// Whether it reads memory of others.
+  /// Whether it writes there other than [touches] say, or does more than give numbers.
+  goes_beyond: bool = false
+  touches: [Touch] = []        /// What it writes behind its parameters.
+  keeps: u64 = 0               /// A bit for each parameter whose address may be kept or given back.
+}
+
+/// Bytes that a function writes, so far behind its parameter [param]. For 0 [bytes] the place behind that is not known.
+export struct Touch { param: u32 = 0 at: i64 = 0 bytes: u32 = 0 }
+
+/// Of how many parameters it is noted whether they are kept. The others are.
+export const most_noted: u32 = 64
+
+/// Whether the function [one] may keep its parameter [nth].
+export positional fn is_kept(one: Callee, nth: u64) -> bool {
+  return not one.is_done or nth >= most_noted or (one.keeps >> (nth & (most_noted - 1))) & 1 != 0
+}
+
 /// What was found. All of it lies in the memory of the function that is worked on.
 export struct Scout {
   origins: &[Origin]           /// Of each value.
@@ -54,14 +83,19 @@ export struct Scout {
   writes: Lists.List(Write)    /// In the order of the steps, as [changes].
   changes: Lists.List(Change)
   accesses: Lists.List(Access)
+  reads: bool                  /// Whether memory is read that is no own buffer and no table,
+  goes_beyond: bool            /// and whether something is done that no [Write] says.
+  keeps: u64                   /// As [Callee.keeps], of the function itself.
 }
 
 /// The bytes that a value of [type] takes in memory.
 export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=8160 { return type.kind.bytes() * max(u32(type.lanes), 1) }
 
-/// Looks through [b]. [writes] says of a function by its symbol whether a call of it can write to memory.
-/// Of code for nodes [is_node] says so.
-export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, writes: [bool], is_node: bool) {
+/// Looks through [b], which calls some of the functions [known], by their symbols. Of code for nodes [is_node] says so.
+export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known: [Callee], is_node: bool) {
+  s.reads = false
+  s.goes_beyond = false
+  s.keeps = 0
   s.buffers = Lists.List(memory = [])
   s.cells = Lists.List(memory = [])
   s.writes = Lists.List(memory = [])
@@ -72,7 +106,7 @@ export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, writ
   s.origins = origins
   s.buffer_of = room.zeros(length(b.values))
   s.cell_of = room.zeros(length(b.steps))
-  for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), writes, is_node) }
+  for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), known, is_node) }
   parts(&s, &room)
 }
 
@@ -86,8 +120,10 @@ positional fn number_of(b: &Pir.Body, v: u32) -> i64? {
 }
 
 // Has the buffer that [v] leads to, if one does, be known to more than loads and stores.
-positional fn escapes(s: &Scout, v: u32) {
+positional fn escapes(s: &Scout, b: &Pir.Body, v: u32) {
   let from = s.origins[v] else { return }
+  // The first values are the parameters.
+  if from.base < min(length(b.params), most_noted) { s.keeps = s.keeps | (1u64 << (from.base & (most_noted - 1))) }
   let which = s.buffer_of[from.base] else { return }
   if which == 0 { return }
   if let one = &s.buffers.used()[which - 1] {
@@ -97,7 +133,7 @@ positional fn escapes(s: &Scout, v: u32) {
   }
 }
 
-positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, writes: [bool], is_node: bool) {
+positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, known: [Callee], is_node: bool) {
   let step = b.steps[at] else { return }
   let reads = Pir.reads(of = &b, step = step)
   let result = step.results.at
@@ -129,13 +165,14 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, wr
     let value = b.values[result] else { return }
     touches(&s, &room, address, step, value.type, at)
     let from = s.origins[address] else { return }
+    if (s.buffer_of[from.base] else 0) == 0 and not is_table(&b, from.base, known) { s.reads = true }
     if is_ordered { room.push(&s.writes, Write(step = at, base = from.base, is_ordered = true)) }
     return
   }
   if op == .store {
     let value = reads[0] else { return }
     let address = reads[1] else { return }
-    escapes(&s, value)
+    escapes(&s, &b, value)
     let type = (b.values[value] else Pir.Value()).type
     touches(&s, &room, address, step, type, at)
     let from = s.origins[address] else { return }
@@ -144,10 +181,58 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, wr
     room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = bytes, is_ordered = is_ordered))
     return
   }
-  for v in reads { escapes(&s, v) }
+  if op == .call {
+    called(&s, &room, &b, at, reads, known[step.symbol] else Callee())
+    return
+  }
+  for v in reads { escapes(&s, &b, v) }
   let is_write = op == .store_lanes or op.within(.keep_stores, .exchange_if) or op == .call_pointer or op == .split
-      or op == .pause or (op == .call and (writes[step.symbol] else true))
+      or op == .pause
   if is_write { room.push(&s.writes, Write(step = at)) }
+  if is_write or op == .load_lanes or op == .processor or op == .enabled_state or op == .reveal { s.goes_beyond = true }
+}
+
+// Whether [v] is the address of a table.
+positional fn is_table(b: &Pir.Body, v: u32, known: [Callee]) -> bool {
+  let value = b.values[v] else { return false }
+  let step = b.steps[value.step] else { return false }
+  return step.op == .address and (known[step.symbol] else Callee()).table != 0
+}
+
+// Notes what a call of [one] with [reads] writes and which of these it may keep.
+positional fn called(
+  s: &Scout,
+  room: &Supplies.Supply,
+  b: &Pir.Body,
+  at: u32,
+  reads: [u32],
+  one: Callee,
+) {
+  for k in 0..length(reads) {
+    if is_kept(one, k) {
+      escapes(&s, &b, reads[k])
+      continue
+    }
+    // A buffer that is handed over for the call stays private, but it is no row of values any more.
+    let from = s.origins[reads[k]] else { continue }
+    let which = s.buffer_of[from.base] else { continue }
+    if which == 0 { continue }
+    if let own = &s.buffers.used()[which - 1] {
+      own.is_whole = true
+      own.is_read = true
+    }
+  }
+  if not one.is_done or one.reads { s.reads = true }
+  if not one.is_done or one.goes_beyond {
+    s.goes_beyond = true
+    room.push(&s.writes, Write(step = at))
+  }
+  for touch in one.touches {
+    let v = reads[touch.param] else { continue }
+    let from = s.origins[v] else { continue }
+    let place: i64 = wrap(from.at + touch.at)
+    room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = if from.is_fixed then touch.bytes else 0))
+  }
 }
 
 // Notes a load or a store at [address].

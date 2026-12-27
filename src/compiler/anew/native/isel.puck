@@ -783,17 +783,17 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
   if last != fallback { s.room.push(&runs, Run(start = wrap(u32(length(list))), goes = fallback)) }
   let size = Leaves.size_of(kind)
   if s.chip == .x64 and runs.count >= runs_for_table and length(list) <= Pir.most_ways {
-    let at = s.leaf(k, 0)
-    s.code.compare(&s.room, size, at, Lir.number(length(list)))
+    let which = s.leaf(k, 0)
+    s.code.compare(&s.room, size, which, Lir.number(length(list)))
     s.code.jump_if(&s.room, .above_or_equal, fallback)
     let first_way = s.code.ways.count
     for j in 0..length(list) {
       let way = list[j] else { break }
       s.room.push(&s.code.ways, labels.used()[way] else fallback)
     }
-    let ins = Lir.Ins(op = .table, number = i64(length(list)), disp = wrap(i32(first_way)), label = s.code.tables)
+    let ins = Lir.Ins(op = .table, label = s.code.tables, disp = wrap(i32(first_way)), number = i64(length(list)))
     wrap(s.code.tables += 1)
-    s.put(ins, [], [at])
+    s.put(ins, [], [which])
   } else {
     w.search(s.leaf(k, 0), size, runs.used())
   }

@@ -8,12 +8,13 @@ import Lists
 import Modules
 import Pages
 import Pir
+import Reserves
 import Sha256
 import Supplies
 import Types
 
 export struct Output {
-  kept: Arenas.Arena
+  kept: Reserves.Reserve    /// Its lists grow in turns. A long one has a range of addresses to itself and leaves nothing behind.
   room: Supplies.Supply     /// What lasts as long as the program.
   work: Arenas.Arena
   now: Supplies.Supply      /// What lasts as long as one function.
@@ -24,6 +25,8 @@ export struct Output {
 }
 
 const first_bytes: u64 = 1 << 24
+// The addresses that a long list gets at least. One that outgrows them moves to a longer range.
+const long_list_bytes: u64 = 1 << 26
 
 /// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
 export positional fn open(
@@ -33,7 +36,7 @@ export positional fn open(
   root: u32,
   by: &Pages.System,
 ) -> bool {
-  if not o.kept.open(by = &by, first = first_bytes) { return false }
+  if not o.kept.open(by = &by, long = long_list_bytes) { return false }
   if not o.work.open(by = &by, first = first_bytes) { return false }
   o.room.open(&o.kept.source)
   o.now.open(&o.work.source)

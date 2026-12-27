@@ -2,6 +2,7 @@
 /// it. What an argument is worth has [Bodies] worked out, so nothing here looks at an expression but for its type.
 module Calling
 import Amounts
+import Bounds
 import Builtins
 import Writing
 import Constants
@@ -866,9 +867,15 @@ export positional fn version(c: &Writing.Writer, node: u32, at: u32, taken: [Wri
       return nowhere
     }
     // Arguments that stand for one open type agree, and only a number without a type goes where the others say.
+    // One of whole numbers that the other's type has all of goes there.
     if let other = says_it_too(&c, at, first, left.wrong, taken) {
-      Operators.apart(&c, other, left.type, (taken[left.wrong] else Writing.Taken()).node)
-      return nowhere
+      let wide = Operators.kind_of(&c, other)
+      let narrow = Operators.kind_of(&c, left.type)
+      let is_held = wide.is_integer() and narrow.is_integer() and Bounds.full(narrow).within(Bounds.full(wide))
+      if not is_held {
+        Operators.apart(&c, other, left.type, (taken[left.wrong] else Writing.Taken()).node)
+        return nowhere
+      }
     }
     return first
   }

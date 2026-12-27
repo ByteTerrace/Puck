@@ -118,7 +118,9 @@ positional fn worlds(
   if not Assembling.gather(&m, paths, &sources) { return false }
   let names = stack(Lists.List(Assembling.Named))
   if not Assembling.worlds_of(&m, sources.used(), &names) { return false }
+  // The node keeps the code of this processor, as the old compiler builds it.
   let asked = stack(Assembling.Asked(out = p.root, is_windows = Systems.own == .windows, is_store = true))
+  asked.through = if p.through == .web then .web else if p.through == .wide then .wide else .nothing
   for one in names.used() {
     if one.is_node { continue }
     let planned = stack(Assembling.Planned)

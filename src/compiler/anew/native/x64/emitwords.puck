@@ -124,7 +124,15 @@ positional fn memory_flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let which = w.held(c.used(i)[0] else Lir.Arg(), Seats.r10)
   w.n.reach_table(i.label)
-  w.n.add(Assembler.Note(row = the_lea.row, size = 8, a = Seats.r11, b = Assembler.memory, count = 2))
+  w.n.add(Assembler.Note(
+    row = the_lea.row,
+    size = 8,
+    a = Seats.r11,
+    b = Assembler.memory,
+    count = 2,
+    base = Instructions.no_register,
+    index = Instructions.no_register,
+  ))
   w.memory(the_mov, 4, Seats.r10, Seats.Mem(base = Seats.r11, index = which, scale = 4))
   w.pair(alu_row(5), 8, Seats.r11, Seats.r10)
   w.one(the_jmp, 8, Seats.r11)

@@ -194,7 +194,7 @@ positional fn verified(h: &Making, told: &Texts.Writer) -> bool {
 
 // Makes one step of the branches that ask one number ([Polishing.ways]), behind all that changes steps.
 positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
-  if not Polishing.ways(&h.steps, &h.room, &system(h)[0]) { return refuse(&h, no_memory) }
+  if not Polishing.ways(&h.steps, &h.room, &system(&h)[0]) { return refuse(&h, no_memory) }
   return verified(&h, &told)
 }
 
@@ -649,7 +649,7 @@ export positional fn halves(h: &Making, names: &Lists.List(u8)) -> u32 {
       let f = own.functions.get(k) else { continue }
       let why = Summaries.gaps(f.keeps.of(own.kept.used()) else [])
       let number = h.room.decimal(u64(u8(why)))
-      h.room.push_all(names, h.room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
+      h.room.push_all(&names, h.room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
     }
   }
   return count
