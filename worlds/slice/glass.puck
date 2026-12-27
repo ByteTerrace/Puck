@@ -72,14 +72,20 @@ export fn twice_area(of: Pane) -> i64 {
 /// Whether [of] has three corners or more, no corner goes in, and it goes around once.
 export fn is_convex(of: Pane) -> bool {
   if of.count < 3 { return false }
+  // Each directed edge supports the whole polygon. Distinct vertices rule out a second trip around it.
   for i in 0..of.count {
     let a = corner(of, i)
     let b = next(of, i)
-    let c = if i + 2 < of.count then corner(of, i + 2) else corner(of, i + 2 - of.count)
-    if (a == b) or cross(a, b, c) < 0 { return false }
+    var inside = false
+    for j in 0..of.count {
+      if j == i { continue }
+      let c = corner(of, j)
+      let side = cross(a, b, c)
+      if (a == c) or side < 0 { return false }
+      inside = inside or side > 0
+    }
+    if not inside { return false }
   }
-  // All corners lie on one side of what goes from the first one to each other one, so it does not go around twice.
-  for i in 1..of.count { if cross(corner(of, 0), corner(of, i), next(of, i)) < 0 { return false } }
   return true
 }
 
@@ -245,4 +251,16 @@ property(lines: [i32x4 in -20000..=20000], at: i32x2 in -half..=half) {
     if holds(of = own, at = at, margin = -8) { sat(near += 1) }
   }
   twice == sheet and deep <= 1 and near >= 1
+}
+
+// All local turns and all triangles from the first corner can be positive on a second trip around the rim.
+example {
+  let pane = stack(Pane)
+  make_whole(pane = &pane)
+  for i in 0..4 { pane.corners[i + 4] = pane.corners[i] }
+  pane.count = 8
+  not is_convex(of = pane)
+  pane.count = 3
+  pane.corners[2] = (0, -half)
+  not is_convex(of = pane)
 }
