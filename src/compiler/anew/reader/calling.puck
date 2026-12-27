@@ -677,11 +677,15 @@ export positional fn heard(c: &Writing.Writer, found: Writing.Found) -> Heard {
   return Heard(lanes = lanes_in(&c, found.node), has_point = decimal_in(&c, found.node) != nowhere)
 }
 
+/// The most versions that a function can have, each a bit of [Left.all]: its `where` can list 12 types of whole numbers,
+/// 3 of others and 10 secret ones, each with up to 4 lanes, and a twin for `float32` adds 4. More would end the run.
+export const most_versions: u32 = 128
+
 // The versions of the function [at], in the order in which its `where` lists them.
 positional fn versions_of(c: &Writing.Writer, at: u32) -> [u32] {
   let all = stack(Lists.List(u32))
   var one = (c.s.m.functions.get(at) else Modules.Function()).first
-  while one != nowhere bound 64 {
+  while one != nowhere bound most_versions {
     c.work.push(&all, one)
     one = (c.s.m.functions.get(one) else Modules.Function()).next
   }
@@ -700,7 +704,7 @@ positional fn decides(c: &Writing.Writer, f: Modules.Function, nth: u64) -> bool
 positional fn apart(c: &Writing.Writer, f: Modules.Function, nth: u64, sure: u8) -> bool {
   var type: u32 = 0
   var at = f.first
-  while at != nowhere bound 64 {
+  while at != nowhere bound most_versions {
     let own = c.s.m.functions.get(at) else { return false }
     let same = c.s.row(Opens.bare(&c.s.desk, c.s.param_of(own, nth).type, sure)).same
     if type != 0 and same != type { return true }
@@ -752,7 +756,7 @@ positional fn takes(c: &Writing.Writer, to: u32, given: u32) -> bool {
 }
 
 // Which of [all] are left by what is known, and the first argument that none of them takes.
-struct Left { all: u64 = 0 wrong: u32 = nowhere type: u32 = 0 }
+struct Left { all: u128 = 0 wrong: u32 = nowhere type: u32 = 0 }
 
 // Leaves those of the versions [all] of [f] that take the types which [heards] say: the sums among them, or all others.
 // Returns whether one says any.
@@ -798,7 +802,8 @@ positional fn by_types(
 positional fn chosen(c: &Writing.Writer, at: u32, all: [u32], heards: [Heard], want: u32) -> Left {
   let f = c.s.m.functions.get(at) else { return Left() }
   let is_exact = is_exact_here(&c)
-  let left = stack(Left(all = (1 << min(length(all), 63)) - 1))
+  let count = min(length(all), most_versions)
+  let left = stack(Left(all = if count == most_versions then greatest(u128) else (1u128 << count) - 1))
   // Which parameters say it, one after another: those with a type before numbers without one.
   var is_told = by_types(&c, f, all, heards, false, &left)
   for nth in 0..length(heards) {
@@ -837,12 +842,12 @@ positional fn chosen(c: &Writing.Writer, at: u32, all: [u32], heards: [Heard], w
   return left
 }
 
-positional fn is_one(all: u64) -> bool { return all & wrap(all - 1) == 0 }
+positional fn is_one(all: u128) -> bool { return all & wrap(all - 1) == 0 }
 
 // A bit for each of the functions [all] that [fit].
-positional fn those(c: &Writing.Writer, all: [u32], fit: fn(it: Modules.Function) -> bool) -> u64 {
-  var made: u64 = 0
-  for k in 0..min(length(all), 63) {
+positional fn those(c: &Writing.Writer, all: [u32], fit: fn(it: Modules.Function) -> bool) -> u128 {
+  var made: u128 = 0
+  for k in 0..min(length(all), most_versions) {
     let own = c.s.m.functions.get(all[k]) else { break }
     if fit(it = own) { made = made | (1 << k) }
   }
@@ -912,7 +917,7 @@ export positional fn version(c: &Writing.Writer, node: u32, at: u32, taken: [Wri
   if not is_one(left.all) {
     // A test speaks of the version that it is for.
     let tested = first_position(for one in all where c.is_test and one == c.test.of) else nowhere
-    if tested < 64 and (left.all >> tested) & 1 != 0 { return c.test.of }
+    if tested < most_versions and (left.all >> tested) & 1 != 0 { return c.test.of }
     unsettled(&c, node, at, first, left, taken)
     return nowhere
   }
@@ -1300,7 +1305,7 @@ export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
   // Its versions come along.
   var one = own.first
   var last = nowhere
-  while one != nowhere bound 64 {
+  while one != nowhere bound most_versions {
     let row = m.functions.get(one) else { break }
     let next = brought(&c, &m, row, one, made)
     if last == nowhere {

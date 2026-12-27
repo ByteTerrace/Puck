@@ -8,6 +8,7 @@
 module Tests
 import Amounts
 import Bodies
+import Calling
 import Core
 import Crowding
 import Desks
@@ -98,7 +99,7 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
     return
   }
   var at = f.first
-  while at != nowhere bound 64 {
+  while at != nowhere bound Calling.most_versions {
     let one = c.s.m.functions.get(at) else { break }
     if one.marks & .floats == .none and one.state != .broken { made(&c, &own, node, sort, at) }
     at = one.next
