@@ -53,6 +53,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   }
   let every = stack(Lists.List(Symbols.Name))
   t.names(to = &every, parameters = true)
+  m.lap("listing their names")
   let todo = stack(Lists.List(Wish))
   var done: u32 = 0
   var failed: u32 = 0
@@ -84,16 +85,22 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
     next += 1
     put_name(&w, every.used(), one, &todo)
   }
+  m.lap("finding the places")
   if not is_readable(&w, todo.used()) { return 1 }
   put_comments(&w, every.used(), todo.used()[0..asks] else [])
+  m.lap("reading the comments")
   let _ = w.finish(&m)
+  m.lap("laying out the new texts")
   let why = check_needed(&w, every.used(), todo.used())
   if why != "" and not is_checked(&w, &m, todo.used(), what, why) { return 1 }
+  m.lap("making sure")
   look_at_json(&w, todo.used())
   if not w.save(&m) or not rename_files(&w, &m, todo.used()) { return 1 }
+  m.lap("writing the files")
   w.say_done(what, "")
   say_open(&w, &m, todo.used())
   look_at_pages(&w, &m, todo.used()[0..asks] else [])
+  m.lap("looking at documents")
   return 0
 }
 

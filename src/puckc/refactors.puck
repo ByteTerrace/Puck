@@ -60,7 +60,10 @@ export positional fn open(w: &Work, m: &Shell.Shell, scope: &Scopes.Scope) -> bo
       m.room.push(&programs, one)
     }
   }
-  return w.names.open(&m, &kept, programs.used()) or no_memory()
+  m.lap("finding the programs")
+  if not w.names.open(&m, &kept, programs.used()) { return no_memory() }
+  m.lap("listing their modules")
+  return true
 }
 
 fn no_memory() -> bool {

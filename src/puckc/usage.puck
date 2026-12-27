@@ -988,6 +988,11 @@ const lines: [Line] = [
     false,
     "                                          its branch. --hook reads a Claude Code worktree event on standard input."
   ),
+  (
+    "attend",
+    true,
+    "puckc attend [--from <pipe>]              Do one command after the other for `puckc mcp`, which starts this itself."
+  ),
   ("mcp", false, "puckc mcp [--tool-timeout <seconds>]"),
   (
     "mcp",

@@ -1,0 +1,102 @@
+/// `puckc attend`: does one command after the other in the same process for [McpWorkers], in one folder. So files,
+/// programs and what their names stand for stay known from one to the next, and only what changed is looked at again.
+///
+/// A request is a [Request] and then the words, each with a NUL behind it. What the command says goes to standard
+/// output, and behind it an [end_mark]. It ends when nobody has the other end of the pipe any more. The module is raw
+/// because it reads from a pipe that it was given by number.
+raw module Attending
+import Asking
+import Changing
+import Consoles
+import KeptPrograms
+import Lists
+import Moving
+import Os
+import Renaming
+import Shell
+import Supplies
+import Texts
+import Usage
+import Views
+import Workspace
+
+/// The most bytes that the words of a request have: as many as those of a command line.
+export const most_words: u32 = 32768
+
+/// What stands in front of the words of a request.
+export struct Request { id: [u8; Consoles.id_bytes] bytes: u32 }
+const request_bytes: u64 = Consoles.id_bytes + size(u32)
+
+/// The request [id] for the command with these [words], as it goes into the pipe.
+export positional fn request(r: &Supplies.Supply, id: [u8; Consoles.id_bytes], words: [u8]) -> [u8] {
+  let bytes = stack([u8; 4])
+  store(u32, &bytes, clamp(length(words)))
+  return r.joined([id, bytes, words])
+}
+
+/// What stands behind all that the command [id] said, in front of its exit code and a line end. Nothing else says a NUL.
+export positional fn end_mark(r: &Supplies.Supply, id: [u8; Consoles.id_bytes]) -> [u8] {
+  return r.joined(["\0", r.hex(id), " "])
+}
+
+/// The commands that gain from what stays known.
+const known: [[u8]] = ["rename", "change", "move", "ask"]
+
+/// Whether the command [words] can be done here.
+export positional fn takes(words: [[u8]]) -> bool {
+  let first = words[0] else ""
+  return any(for one in known { one == first })
+}
+
+/// Does the command with the words behind its name.
+export positional fn attend(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let first = (words[0] else Shell.Path()).text
+  if first != "" and (first != "--from" or length(words) != 2) { return Usage.tell("attend") }
+  let given = Texts.parse_u64(text = (words[1] else Shell.Path()).text) else 0
+  let from = if first == "" then Os.input() else given
+  let at = Os.reserve(bytes = size(KeptPrograms.Store) + most_words)
+  if at == null { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  let kept = &view_from_pointer(&[KeptPrograms.Store], at, 1)[0]
+  if not kept.open(&m) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  m.kept = at
+  let room = view_from_pointer(&[u8], at + size(KeptPrograms.Store), most_words)
+  let front = stack([u8; request_bytes])
+  while is_filled(from, front) unbounded {
+    let bytes = load(u32, front[Consoles.id_bytes..Consoles.id_bytes + 4])
+    let said = &room[0..bytes] else { return 1 }
+    if not is_filled(from, &said) { return 1 }
+    let mark = m.arena.mark()
+    m.last = Shell.now()
+    let code = done(&m, said)
+    let id = stack([u8; Consoles.id_bytes])
+    Views.copy(to = id, from = front[0..Consoles.id_bytes])
+    Shell.say(m.room.joined([end_mark(&m.room, id), m.room.decimal(code), "\n"]))
+    m.arena.reset(mark)
+  }
+  return 0
+}
+
+// Reads as many bytes as [to] has. Returns `false` if the pipe ends before.
+positional fn is_filled(from: u64, to: &[u8]) -> bool {
+  var at: u64 = 0
+  while at < length(to) bound Views.most {
+    let rest = &to[at..] else { return false }
+    let got = Os.read(file = from, to = &rest) else 0
+    if got == 0 { return false }
+    at = sat(at + got)
+  }
+  return true
+}
+
+positional fn done(m: &Shell.Shell, said: [u8]) -> u32 {
+  let words = stack(Lists.List(Shell.Path))
+  let rest = stack(Texts.Cursor(rest = said))
+  while rest.rest != "" bound most_words { m.room.push(&words, Shell.Path(text = rest.read_part('\0'))) }
+  let word = (words.get(0) else Shell.Path()).text
+  let others = words.used()[1..] else []
+  if word == "rename" { return Renaming.rename(&m, others) }
+  if word == "change" { return Changing.change(&m, others) }
+  if word == "move" { return Moving.move(&m, others) }
+  if word == "ask" { return Asking.ask(&m, others) }
+  return Usage.tell(word)
+}
