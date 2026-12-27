@@ -10,20 +10,22 @@ seed 7
 # Halfway through the first zoom, then all the way in.
 350 holds stroll 1d25fc2ecf1ae0136662fcaa70ca16b1
 397 holds stroll d43ff3f5e59b3005ed7ba49bc087c066
+660 key d down
+676 key d up
 710 key w up
-710 holds stroll dc9e92dea0d632bc3db0364653a04a47
+710 holds stroll b80ed6cbfd31622f89f29321a914c8d2
 # Strike at the end of history. Only the bird wakes.
 720 key space
-726 holds stroll 85cda71c269e75a511c8b65c945e0671
+726 holds stroll f8c478921d794841bd8afb3da5a95a17
 # Step off the right edge. Back under the table, strike the thirteenth lamp.
 741 key d down
 900 key d up
-935 holds stroll d34785af68518f41fdb26c5d024b42f7
+935 holds stroll 113ef062f4d9081e6fd6b112afe52350
 945 key w down
 1009 key w up
 1040 key space
-1040 holds stroll e475cbae5beb7fcc491602e4ada81bee
+1040 holds stroll 197b7133255454f3878af890a350270e
 1060 key h down
 1090 key h up
-1100 holds stroll 7ef47835ac49e0698c2886f83e991ec6
+1100 holds stroll 3e2af5efd025a498d308b65a9c06c051
 1100 end
