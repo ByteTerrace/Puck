@@ -18,13 +18,11 @@
 module Wilds
 import BlueNoise
 import Flows
-import Fnv
 import Gamepads
 import Histories
 import Land
 import Lattices
 import Noise
-import Octaves
 import Pcg32
 import Perlin
 import Probes
@@ -47,17 +45,15 @@ const most_probes = 64
 // So many steps can a tick make at most, 64 times as much for [turn].
 const most_steps = 4096
 
-/// What the picture shows of the map instead of its colours. From `noises` on it is a kind of noise, by [Probes.names].
+/// What the picture shows of the map instead of its colours. From `value` on it is a kind of noise, by [Probes.names].
 export enum View: u32 {
   land = 0
-  water = 1      /// How much water lies in a cell, a step of colour for each doubling.
+  water = 1      /// How much water lies in a cell, with fourth-root shading up to one hill.
   flow = 2       /// Where it goes: the hue is the direction, the light how much.
   soil = 3       /// Red where soil was taken since the beginning, blue where it was left.
   slope = 4      /// How steep the ground is.
   changed = 5    /// What the last step changed: red has less water, blue more.
-  /// Red cells are those where the card comes to another step than the tick. The bright row is the one that
-  card = 6
-  /// the tick made twice.
+  card = 6       /// Red where the card disagrees. The bright row is the one the tick checked twice.
   grid = 7       /// The cells, with the water in blue.
   value = 8
   perlin = 9
@@ -113,7 +109,8 @@ export struct Boat {
   at: fixed64x2 = (0, 0)
   way: fixed64x2 = (0, 0)
   heading: fixed64x2 = (0, 1)
-  blocked: u32 = 0     // ticks since it last had free water in front
+  blocked: u32 = 0     // consecutive pushes that moved it less than 0.01 cell
+  seeking: u32 = 0     // consecutive ticks under its own helm without a find
   rests: u32 = 0       // ticks until its crew does something again
 }
 
@@ -159,6 +156,7 @@ export state {
   probes: [Probe; most_probes]
   luck: [Pcg32.Stream; 1]
   row: i32 in 0..across = 0      /// The row that the last tick with a step made twice.
+  pending: [bool; 6]
   health: Health = Health()
   view: View = .land
   graph: bool = false            /// Whether the last 256 ticks stand over the small pictures.
@@ -190,9 +188,14 @@ fn make(own: &State, seed: u32) {
   own.seed = seed
   own.ticks = 0
   own.steps = 0
+  own.credit = 0
+  own.idle = 600
+  own.row = 0
+  own.order_at = (0, 0)
   own.sky = 0
   own.sack = 0
   own.health = Health()
+  for i in 0..6 { own.pending[i] = false }
   own.recent.clear()
   own.order = .nothing
   own.put = 0
@@ -246,6 +249,19 @@ fn make(own: &State, seed: u32) {
   for i in 0..most_probes { probe(&own, i) }
 }
 
+example {
+  let own = stack(State)
+  own.credit = 63
+  own.idle = 0
+  own.row = last
+  own.order_at = (last, last)
+  own.view = .grid
+  own.pace = 1
+  own.again(who = 1, seed = 7) == 7
+  own.credit == 0 and own.idle == 600 and own.row == 0 and own.order_at == (0, 0)
+  own.view == .grid and own.pace == 1
+}
+
 // The height that the seed gives a cell, in 1/65536 of a hill.
 positional fn made_height(on: Lattices.Lattice, x: i32, y: i32) -> i32 in -highest..=highest {
   return clamp(raw(Land.height(on, (fixed64(x) / hill, fixed64(y) / hill))))
@@ -291,6 +307,42 @@ begin { make(own = &state, seed = random_at(draws, 0)) }
 
 // ---- One step of the land
 
+// A level dry bed for examples, in place of the island that begin made.
+positional fn flat(own: &State) {
+  for y in 0..across {
+    own.ground[y] = 0
+    own.water[y] = 0
+  }
+  own.was_ground = own.ground
+  own.was_water = own.water
+  own.made = own.ground
+  own.all_water = 0
+  own.all_soil = 0
+  own.boat = Boat()
+}
+
+// Keep the surface at or below highest, so even the lowest bed can hold the water.
+// Each higher neighbour can add at most 1/8 of the head difference in water and
+// 1/128 of that in soil. Together the four cannot raise the surface past the limit.
+positional fn room(own: &State, x: i32 in 0..across, y: i32 in 0..across) -> i32 in 0..=deepest {
+  return max(0, highest - own.ground[y][x] - own.water[y][x])
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.ground[last][last] = -highest
+  own.water[last][last] = deepest - 1
+  own.rain(who = 0, x = 0, y = 0)
+  obey(&own)
+  own.water[last][last] == deepest
+  wrap(Rivers.whole_water(own.water) + own.sky) == deepest - 1
+  own.dam(who = 1, x = last, y = last)
+  obey(&own)
+  own.ground[last][last] == -highest
+  wrap(Rivers.whole_ground(own.ground) + own.sack) == -highest
+}
+
 // What the air does before a step: it takes water up from one row, the clouds take that over the sea and let it fall over
 // the hills. In that row the land also rises or sinks a little towards where it was, or the rain would level it in time.
 positional fn weather(own: &State) {
@@ -299,7 +351,7 @@ positional fn weather(own: &State) {
     let up = min(own.water[y][x], 60)
     own.water[y][x] = clamp(own.water[y][x] - up)
     wrap(own.sky += up)
-    let rises = (own.made[y][x] - own.ground[y][x]) >> 7
+    let rises = min(room(&own, x, y), (own.made[y][x] - own.ground[y][x]) >> 7)
     own.ground[y][x] = clamp(own.ground[y][x] + rises)
     wrap(own.sack -= rises)
   }
@@ -316,7 +368,7 @@ positional fn weather(own: &State) {
       for dx in -5..=5 {
         if dx * dx + dy * dy > 27 { continue }
         let (x, ry) = ((cx + dx) & last, (cy + dy) & last)
-        let falls = clamp(own.ground[ry][x] >> 12, 0, min(own.clouds[i].load, 12))
+        let falls = clamp(own.ground[ry][x] >> 12, 0, min(room(&own, x, ry), min(own.clouds[i].load, 12)))
         own.water[ry][x] = clamp(own.water[ry][x] + falls)
         own.clouds[i].load = clamp(own.clouds[i].load - falls)
       }
@@ -334,8 +386,9 @@ positional fn obey(own: &State) {
         for dx in -4..=4 {
           if dx * dx + dy * dy > 17 { continue }
           let (x, y) = ((cx + dx) & last, (cy + dy) & last)
-          own.water[y][x] = clamp(own.water[y][x] + 700)
-          wrap(own.sky -= 700)
+          let falls = min(room(&own, x, y), 700)
+          own.water[y][x] = clamp(own.water[y][x] + falls)
+          wrap(own.sky -= falls)
         }
       }
     }
@@ -346,7 +399,7 @@ positional fn obey(own: &State) {
           let (x, y) = ((cx + dx) & last, (cy + dy) & last)
           let much = if dx == 0 and dy == 0 then 7000 else if dx == 0 or dy == 0 then 3000 else 0
           let is = own.ground[y][x]
-          let goes = if is_dam then clamp(50000 - is, 0, much) else -clamp(is - dug, 0, much)
+          let goes = if is_dam then min(room(&own, x, y), clamp(50000 - is, 0, much)) else -clamp(is - dug, 0, much)
           own.ground[y][x] = clamp(is + goes)
           wrap(own.sack -= goes)
         }
@@ -388,7 +441,8 @@ positional fn judge(own: &State) {
   for i in 0..most_clouds { wrap(loads += own.clouds[i].load) }
   note(&own, .water, 0, own.all_water, wrap(Rivers.whole_water(own.water) + loads))
   note(&own, .soil, 0, own.all_soil, wrap(Rivers.whole_ground(own.ground) + own.sack))
-  own.row = i32(wrap(own.steps * 37) & last)
+  // Count checks, since a tick can advance by a whole multiple of the number of rows.
+  own.row = (own.row + 37) & last
   if let it = Rivers.differs(
     y = own.row,
     ground = own.ground,
@@ -405,6 +459,18 @@ positional fn judge(own: &State) {
       if is_water then it.made.water else it.made.ground,
     )
   }
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.steps = most_steps
+  judge(&own)
+  own.steps = most_steps * 2
+  own.water[74][0] = 1
+  own.all_water = 1
+  judge(&own)
+  own.health.first == .row and own.health.place == 74 * across
 }
 
 // ---- The boat
@@ -459,10 +525,15 @@ positional fn to_chest(own: &State) -> fixed64x2? {
 
 // Steers the boat of nobody: towards the nearest chest, with a canal where no water goes, and with rain where it lies dry.
 positional fn sail(own: &State) -> fixed64x2 in -1..=1 {
-  let way = to_chest(&own) else { return (0, 0) }
+  let way = to_chest(&own) else {
+    own.boat.seeking = 0
+    return (0, 0)
+  }
+  sat(own.boat.seeking += 1)
   let far = sqrt(way.x * way.x + way.y * way.y)
   if far < 0.01 { return (0, 0) }
   let push: fixed64x2 in -1..=1 = (clamp(way.x / far), clamp(way.y / far))
+  if own.boat.seeking > patience { return push }
   own.boat.rests = sat(own.boat.rests - 1)
   if own.boat.rests == 0 and own.order == .nothing {
     if not floats(&own, own.boat.at) {
@@ -491,6 +562,11 @@ positional fn ask_for(own: &State, order: Order, at: fixed64x2) {
   own.order_at = (cell_of(place.x), cell_of(place.y))
 }
 
+// Even a boat sliding along the same bank can keep clearing blocked. After
+// twenty seconds without a find the crew carries it straight to the nearest
+// chest. It walks faster than any chest drifts, even across a corner.
+const patience = 1200
+
 positional fn move(own: &State, push: fixed64x2 in -1..=1) {
   let drift = current(&own, cell_of(own.boat.at.x), cell_of(own.boat.at.y))
   own.boat.way = clamp(own.boat.way * 0.95 + push * 0.006 + drift * 0.01, -0.3, 0.3)
@@ -499,12 +575,17 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1) {
   }
   let was = own.boat.at
   let next = around2(was + own.boat.way)
-  // Each of both directions for itself, so that it slides along a shore.
-  if floats(&own, (next.x, was.y)) or not floats(&own, was) { own.boat.at.x = next.x } else { own.boat.way.x = 0 }
-  if floats(&own, (own.boat.at.x, next.y)) or not floats(&own, was) {
-    own.boat.at.y = next.y
+  if own.boat.seeking > patience {
+    own.boat.way = push * 0.1
+    own.boat.at = around2(was + own.boat.way)
   } else {
-    own.boat.way.y = 0
+    // Each of both directions for itself, so that it slides along a shore.
+    if floats(&own, (next.x, was.y)) or not floats(&own, was) { own.boat.at.x = next.x } else { own.boat.way.x = 0 }
+    if floats(&own, (own.boat.at.x, next.y)) or not floats(&own, was) {
+      own.boat.at.y = next.y
+    } else {
+      own.boat.way.y = 0
+    }
   }
   let went = abs(shorter(own.boat.at.x - was.x)) + abs(shorter(own.boat.at.y - was.y))
   own.boat.blocked = if went < 0.01 and push != (0, 0) then sat(own.boat.blocked + 1) else 0
@@ -514,28 +595,74 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1) {
     let to = own.chests[i].at - own.boat.at
     if abs(shorter(to.x)) > 1.6 or abs(shorter(to.y)) > 1.6 { continue }
     let what = match own.chests[i].holds { nothing { 0 } copper { 1 } silver { 2 } gold { 3 } }
+    own.boat.seeking = 0
     sat(own.finds[what] += 1)
     own.chests[i].holds = .nothing
   }
 }
 
+// Surrounded by dry dams with the water stopped and a player order waiting.
+example {
+  let own = stack(State)
+  flat(&own)
+  own.pace = 0
+  own.water[0][0] = draught
+  for i in 0..most_chests { own.chests[i] = Chest() }
+  own.chests[0] = Chest(at = (124, 124), holds = .gold)
+  own.dam(who = 0, x = last, y = last)
+  obey(&own)
+  own.dig(who = 1, x = 4, y = 4)
+  for i in 0..patience + 80 {
+    let push = sail(&own)
+    move(&own, push)
+    if i == patience - 1 { own.boat.blocked > 1000 }
+  }
+  own.finds[3] == 1 and own.order == .dig
+}
+
 // ---- The tick
+
+// One order may wait for the next step. A held button repeats when there is room.
+// A tap counts even if released between ticks. Dam wins over dig, dig over rain.
+positional fn steer(own: &State, pad: Gamepads.Gamepad) {
+  let buttons = pad.buttons | pad.pressed
+  let action: Order = if buttons & .north != .none then .dam
+      else if buttons & .east != .none then .dig
+      else if buttons & .south != .none then .rain
+      else .nothing
+  own.idle = if pad.push != (0, 0) or action != .nothing then 0 else sat(own.idle + 1)
+  if action != .nothing and own.order == .nothing {
+    ask_for(&own, action, if action == .rain then own.boat.at else own.boat.at + own.boat.heading * 1.4)
+  }
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.pace = 0
+  steer(&own, Gamepads.Gamepad(pressed = .west))
+  own.idle == 601
+  steer(&own, Gamepads.Gamepad(pressed = .south))
+  own.order == .rain
+  steer(&own, Gamepads.Gamepad(buttons = .north))
+  own.idle == 0 and own.order == .rain
+  obey(&own)
+  own.water[last][last] == 700
+  obey(&own)
+  own.water[last][last] == 700
+  own.dam(who = 1, x = 0, y = last)
+  not own.dig(who = 0, x = last, y = 0)
+  obey(&own)
+  own.ground[last][0] == 7000 and own.ground[0][0] == 3000
+}
 
 input helm: Gamepads.Gamepad
 
 tick {
   wrap(ticks += 1)
   let on = Land.ground(seed)
-  // Who holds the helm.
-  let is_touched = helm.push != (0, 0) or helm.pressed != .none
-  idle = if is_touched then 0 else sat(idle + 1)
-  if Gamepads.is_pressed(gamepad = helm, some = .west) { view = View((u32(view) + 1) & 7) }
-  if order == .nothing {
-    let front = boat.at + boat.heading * 1.4
-    if Gamepads.is_down(gamepad = helm, some = .south) { ask_for(&state, .rain, boat.at) }
-    if Gamepads.is_down(gamepad = helm, some = .east) { ask_for(&state, .dig, front) }
-    if Gamepads.is_down(gamepad = helm, some = .north) { ask_for(&state, .dam, front) }
-  }
+  if Gamepads.is_pressed(gamepad = helm, some = .west) { view = View((u32(view) + 1) & 15) }
+  steer(&state, helm)
 
   // The land.
   let owed = credit + pace
@@ -544,7 +671,8 @@ tick {
   for _ in 0..count bound most_steps {
     advance(&state)
   }
-  if count != 0 { judge(&state) }
+  let broken = break_step(&state)
+  if broken or count != 0 { judge(&state) }
 
   // Whatever drifts on it, or over it.
   if pace != 0 {
@@ -575,10 +703,11 @@ tick {
     if luck[0].next_below(256) == 0 { hide(&state) }
   }
   var push: fixed64x2 in -1..=1 = (helm.push.x, -helm.push.y)
-  if idle >= 600 { push = sail(&state) }
+  if idle >= 600 { push = sail(&state) } else { boat.seeking = 0 }
   move(&state, push)
   for i in 0..8 { probe(&state, i32((ticks & 7) * 8) + i) }
 
+  break_picture(&state)
   var moment = Moment(speed = clamp(raw(abs(boat.way.x) + abs(boat.way.y))))
   for i in 0..most_clouds { moment.aloft = sat(moment.aloft + clouds[i].load) }
   if count == 0 {
@@ -649,37 +778,84 @@ positional fn asked(own: &State, order: Order, x: i32, y: i32) -> bool {
 
 /// Breaks one thing, to see that it is found and by whom.
 export fn spoil(own: &State, who: asker in 0..2, what: Spoil) -> Spoil {
-  let (x, y) = (i32(own.ticks & last), i32((own.ticks >> 3) & last))
-  match what {
-    nothing { }
-    water { own.water[y][x] = clamp(own.water[y][x] + 1) }
-    soil { own.ground[y][x] = clamp(own.ground[y][x] - 1) }
-    before { own.was_water[y][x] = clamp(own.was_water[y][x] + 9) }
-    probe { own.probes[own.ticks & 63].product = from_raw(raw(own.probes[own.ticks & 63].product) ^ 1) }
-    made { own.made[y][x] = clamp(own.made[y][x] + 2000) }
-  }
+  if what != .nothing { own.pending[u32(what)] = true }
   return what
 }
 
-/// The digest of all that is simulated. The view is no part of it, so it is the same whatever somebody looks at.
+// Questions come before the tick. Spoil its result, after even the last of many
+// steps and the probe refresh, so a capture of this tick sees the fault.
+positional fn break_step(own: &State) -> bool {
+  let (x, y) = (i32(own.ticks & last), i32((own.ticks >> 3) & last))
+  let wet = own.pending[u32(Spoil.water)]
+  let soil = own.pending[u32(Spoil.soil)]
+  if wet { own.water[y][x] = if own.water[y][x] == deepest then deepest - 1 else clamp(own.water[y][x] + 1) }
+  if soil { own.ground[y][x] = if own.ground[y][x] == -highest then 1 - highest else clamp(own.ground[y][x] - 1) }
+  return wet or soil
+}
+
+positional fn break_picture(own: &State) {
+  let x = i32(own.ticks & last)
+  let y = i32(own.ticks & 15) * rows_made
+  if own.pending[u32(Spoil.before)] {
+    own.was_water[y][x] = if own.was_water[y][x] > deepest - 8 then deepest - 8 else clamp(own.was_water[y][x] + 8)
+  }
+  if own.pending[u32(Spoil.probe)] {
+    let i = own.ticks & 63
+    own.probes[i].product = from_raw(raw(own.probes[i].product) ^ 1)
+  }
+  if own.pending[u32(Spoil.made)] { own.made[y][x] = clamp(own.made[y][x] + 2000) }
+  for i in 0..6 { own.pending[i] = false }
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.spoil(who = 0, what = .before) == .before
+  own.spoil(who = 1, what = .made) == .made
+  advance(&own)
+  own.ticks = 15
+  break_picture(&own)
+  own.was_water[120][15] == 8 and own.made[120][15] == 2000
+  break_picture(&own)
+  own.was_water[120][15] == 8 and own.made[120][15] == 2000
+}
+
+/// The digest of the simulation, excluding pictures, history and checks.
 export fn digest(own: &State, who: asker in 0..2) -> u64 {
-  var all = Fnv.start
+  var all = hash(own.seed)
+  all = hash(own.ticks, hash(own.steps, hash(own.pace, hash(own.credit, all))))
   for y in 0..across {
     for x in 0..across {
-      all = Fnv.word(hash = all, word = (u64(wrap(u32(own.ground[y][x]))) << 32) | wrap(u32(own.water[y][x])))
+      all = hash(own.made[y][x], all)
+      all = hash(own.ground[y][x], all)
+      all = hash(own.water[y][x], all)
     }
   }
-  for i in 0..most_clouds {
-    all = Fnv.word(hash = all, word = wrap(u64(raw(own.clouds[i].at.x)) + u64(own.clouds[i].load)))
-  }
-  for i in 0..most_leaves {
-    all = Fnv.word(hash = all, word = wrap(u64(raw(own.leaves[i].at.x) ^ raw(own.leaves[i].at.y))))
-  }
-  for i in 0..most_trees { all = Fnv.word(hash = all, word = wrap(u64(raw(own.trees[i].size)))) }
-  all = Fnv.word(hash = all, word = wrap(u64(raw(own.boat.at.x))))
-  all = Fnv.word(hash = all, word = wrap(u64(raw(own.boat.at.y))))
-  all = Fnv.word(hash = all, word = own.luck[0].state)
-  return Fnv.word(hash = all, word = wrap(u64(own.sky)))
+  all = hash(own.sky, hash(own.sack, all))
+  for i in 0..most_clouds { all = hash(own.clouds[i], all) }
+  all = hash(own.tree_count, all)
+  for i in 0..most_trees { all = hash(own.trees[i], all) }
+  for i in 0..most_leaves { all = hash(own.leaves[i], all) }
+  all = hash(own.put, all)
+  for i in 0..4 { all = hash(own.finds[i], all) }
+  for i in 0..most_chests { all = hash(own.chests[i], all) }
+  all = hash(own.idle, all)
+  all = hash(own.boat, all)
+  all = hash(own.luck[0], all)
+  for i in 0..6 { all = hash(own.pending[i], all) }
+  all = hash(own.order, all)
+  return if own.order == .nothing then all else hash(own.order_at, all)
+}
+
+example {
+  let own = stack(State)
+  let before = own.digest(who = 0)
+  own.clouds[0].at.y += 1
+  own.digest(who = 1) != before
+  own.clouds[0].at.y -= 1
+  own.digest(who = 0) == before
+  own.rain(who = 1, x = 0, y = 0)
+  own.digest(who = 0) != before
 }
 
 // Whatever somebody does to any land, nothing is lost, and what is broken is found: [Spoil.before], the probes and the
@@ -711,12 +887,16 @@ example {
     own.digest(who = 0) == was
   }
   let _ = own.spoil(who = 0, what = .water)
+  break_step(&own)
+  break_picture(&own)
   judge(&own)
   own.health.first == .water and own.health.expected + 1 == own.health.found
+  own.water[0][0] = clamp(own.water[0][0] - 1)
   own.health = Health()
   let _ = own.spoil(who = 0, what = .soil)
+  break_step(&own)
   judge(&own)
-  own.health.faults >= 2
+  own.health.first == .soil and own.health.expected - 1 == own.health.found
 }
 
 // ---- The card works it out again
@@ -756,22 +936,36 @@ pass again_made: compute(across * across) {
   }
 }
 
-// How many cells of a row are not what the tick has, and the first of them.
+// Count matches too. A row that never ran must not look like 128 matches.
+positional fn compare(cells: u32x4, x: u32, same_ground: bool, same_water: bool) -> u32x4 {
+  if same_ground and same_water { return (wrap(cells.x + 1), cells.y, cells.z, cells.w) }
+  return (
+    cells.x,
+    wrap(cells.y + 1),
+    min(cells.z, x),
+    cells.w | (if same_ground then 0 else 1) | (if same_water then 0 else 2)
+  )
+}
+
+example {
+  let row: u32x4 = (0, 0, no_cell, 0)
+  let one = compare(row, 0, true, false)
+  one == (0, 1, 0, 2)
+  compare(compare(one, 1, true, true), last, false, true) == (1, 2, 0, 3)
+}
+
 pass rows: compute(across) {
-  kernel(y: element_index) -> u32x2 {
-    var count: u32 = 0
-    var first = no_cell
+  kernel(y: element_index) -> u32x4 {
+    var row: u32x4 = (0, 0, no_cell, 0)
     for x in 0..across {
       let it = again_made[(y & last) * across + x]
-      if it.x == latest(ground[y & last][x]) and it.y == latest(water[y & last][x]) { continue }
-      if first == no_cell { first = u32(x) }
-      count = wrap(count + 1)
+      row = compare(row, u32(x), it.x == latest(ground[y & last][x]), it.y == latest(water[y & last][x]))
     }
-    return (count, first)
+    return row
   }
 }
 
-// How far the picture has the land of eight rows from where the tick has it, in 1/65536 of a hill: in 16 pictures all.
+// Land error in 1/65536 of a hill. Eight rows per tick cover the map over 16 consecutive ticks.
 const rows_made = 8
 pass land_again: compute(rows_made * across) {
   kernel(i: element_index) -> float32 {
@@ -800,29 +994,34 @@ pass probes_again: compute(most_probes) {
 /// What a capture tells of all that, as `Wilds.verdict` (`spec/console.md` §4).
 export enum Verdict: u32 {
   tick = 0
-  cells = 1          /// How many cells the card looked at, all of them,
+  cells = 1          /// How many comparisons the rows reported (expect 16,384),
   cells_off = 2      /// how many of them differ from the step of the tick,
   first_cell = 3     /// and the first of these, a row behind the other. Without any it is 4,294,967,295.
   exact_off = 4      /// How many probes have another hash or another product.
-  first_exact = 5
+  first_exact = 5    /// First differing probe, or 4,294,967,295.
   land_off = 6       /// How far the land of the picture is from that of the tick, at most, in 1/65536 of a hill,
-  land_cell = 7      /// and where, among the eight rows that this picture looks at.
+  land_cell = 7      /// and its map index (y * 128 + x), or 4,294,967,295 for zero error before rounding.
   noise_off = 8      /// The same for each kind of noise, in the order of `Probes.names`: 8 numbers.
+  fields_off = 16    /// Across all mismatches, bit 0 means ground and bit 1 means water.
 }
-pass verdict: compute(16) {
+pass verdict: compute(17) {
   kernel(i: element_index) -> u32 {
     var count: u32 = 0
     var first = no_cell
     var worst: float32 = 0
     if i == 0 { return latest(ticks) }
-    if i == 1 { return across * across }
-    if i <= 3 {
+    if i <= 3 or i == 16 {
+      var checked: u32 = 0
+      var fields: u32 = 0
       for y in 0..across {
-        if rows[y].x == 0 { continue }
-        if first == no_cell { first = wrap(u32(y * across) + rows[y].y) }
-        count = wrap(count + rows[y].x)
+        let row = rows[y]
+        checked = wrap(checked + row.x + row.y)
+        if row.y == 0 { continue }
+        if first == no_cell { first = wrap(u32(y * across) + row.z) }
+        count = wrap(count + row.y)
+        fields = fields | row.w
       }
-      return if i == 2 then count else first
+      return if i == 1 then checked else if i == 2 then count else if i == 3 then first else fields
     }
     if i <= 5 {
       for k in 0..most_probes {
@@ -990,30 +1189,14 @@ positional fn sample(on: Lattices.Lattice, nth: u32, at: float32x2) -> float32x3
     return hue((0.95, 0.35, 0.08), (0.12, 0.1, 0.1), far * 12)
   }
   if nth == 5 {
-    let crest = Octaves.sum(
-      on = on,
-      cell = (0, 0),
-      at = at,
-      count = 5,
-      gain = 0.5,
-      of = (grid, base, p) { Octaves.ridge(Perlin.value(on = grid, cell = base, at = p)) },
-    )
+    let crest = Probes.value(on, 5, at)
     return hue((0.1, 0.1, 0.16), (0.9, 0.95, 1), crest * crest)
   }
   if nth == 6 {
-    let bent = Flows.bent(on = on, cell = (0, 0), at = at, by = 0.8, of = Simplex.value)
-    let cloud = Octaves.sum(
-      on = on,
-      cell = (0, 0),
-      at = bent,
-      count = 5,
-      gain = 0.5,
-      of = (grid, base, p) { Octaves.billow(Perlin.value(on = grid, cell = base, at = p)) },
-    )
+    let cloud = Probes.value(on, 6, at)
     return hue((0.2, 0.4, 0.75), (1, 1, 1), cloud * 2.2 - 0.1)
   }
-  let worn = Octaves.worn(on = on, cell = (0, 0), at = at, count = 6, gain = 0.5, of = Perlin.value_and_gradient)
-  return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Octaves.terraced(height = worn * 1.2 + 0.5, count = 8))
+  return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Probes.value(on, 7, at))
 }
 
 // The corner [i] of two triangles, (0, 1, 2) and (2, 1, 3), that make a square.
@@ -1104,9 +1287,11 @@ pass pictures: graphics(screen) {
 }
 
 // The most that each number of [Moment] was, and what it is now.
+// Example: turn(pace = 0), again(seed = 7), capture gives (0, 0) for each
+// of the first three pairs. Only the graph needs a nonzero denominator.
 pass mosts: compute(4) {
   kernel(i: element_index) -> i32x2 {
-    var most: i32 = 1
+    var most: i32 = 0
     for k in 0..256 { most = max(most, number_of(latest(recent.entries[k]), i)) }
     return (most, number_of(latest(recent.entries[(latest(recent.next) + 255) % 256]), i))
   }
@@ -1127,7 +1312,7 @@ pass graphs: graphics(screen, blend = over) {
     let back = clamp(sat(floor((1 - at.x) * 256)), 0, 255)
     let band = clamp(sat(floor(at.y * 4)), 0, 3)
     let moment = latest(recent.entries[(latest(recent.next) + 255 - u32(back)) % 256])
-    let high = float32(number_of(moment, band)) / float32(mosts[band].x)
+    let high = float32(number_of(moment, band)) / float32(max(1, mosts[band].x))
     let ink = if band == 0 then (0.3, 0.65, 1)
         else if band == 1 then (0.95, 0.95, 1)
         else if band == 2 then (0.35, 0.9, 0.4)
@@ -1172,7 +1357,9 @@ pass afloat: graphics(screen) {
     }
     // A hull, and a sail that is a little smaller.
     let is_sail = n == most_leaves + most_chests + 1
-    let at = shown(boat.at)
+    // Interpolation from 127 to 0 would take the long way across the map.
+    let place = latest(boat.at)
+    let at: float32x2 = (float32(place.x), float32(place.y))
     let to = latest(boat.heading)
     let long: float32x2 = (float32(to.x) + 0.0001, float32(to.y))
     let ahead = long / far(long)

@@ -19,6 +19,30 @@ seed 7
 400  stick 1 left 0 0
 420  press 1 west
 424  release 1 west
-600  holds wilds 4ded47cc9e8a8a7099cbf97ee24c60a8
-1500 holds wilds 56190ebe9a26eac9e48d19e867f3da7a
+600  holds wilds de61ac471d572274311f1217f2b2b51f
+1000 press 1 west
+1001 release 1 west
+1010 press 1 west
+1011 release 1 west
+1020 press 1 west
+1021 release 1 west
+1030 press 1 west
+1031 release 1 west
+1040 press 1 west
+1041 release 1 west
+1050 press 1 west
+1051 release 1 west
+1060 press 1 west
+1061 release 1 west
+1070 press 1 west
+1071 release 1 west
+1080 press 1 west
+1081 release 1 west
+1090 press 1 west
+1091 release 1 west
+1100 press 1 west
+1101 release 1 west
+1110 press 1 west
+1111 release 1 west
+1500 holds wilds cc6d41daa8f198df3804161146692eb3
 1500 end
