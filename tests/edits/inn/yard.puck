@@ -1,0 +1,22 @@
+/// Asks each tick to come into the full [Inn].
+module Yard
+import Inn
+
+const mark: u32 = 1
+
+input door: Inn.enter
+
+export state { marked: u32 = 0 turned: u32 = 0 }
+
+tick {
+  marked = mark
+  if let is_in = door.answer { if not is_in { sat(turned += 1) } }
+  let _ = door.ask(n = 1)
+}
+
+world yard {
+  rate 60
+  port door from inn.enter
+  Yard(door = door)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

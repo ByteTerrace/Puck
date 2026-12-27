@@ -14,7 +14,6 @@ import Sessions
 import Shell
 import Supplies
 import Texts
-import Twice
 import Usage
 import Varied
 import Views
@@ -120,13 +119,12 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let standard = Workspace.is_standard(&t.library, path)
     t.room.push(&files, Varied.File(path = path, text = text, named = k < count, standard = standard))
   }
-  Twice.clear(&m, t.out)
+  if not m.clear(t.out) { return 1 }
   let code = run(&m, &t, o, files.used())
   t.first.close()
   t.second.close()
   t.arena.close()
-  Twice.clear(&m, t.out)
-  return code
+  return if m.clear(t.out) then code else max(code, 1)
 }
 
 fn no_memory() -> u32 {

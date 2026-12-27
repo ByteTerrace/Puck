@@ -13,3 +13,11 @@ A third word is the path of Chrome. It says what held, and ends with 1 if someth
 [`caller`](caller/caller.puck) and [`reader`](reader/reader.puck) are there for these visits alone. One visit has the
 browser give up a step that writes a save. Others give the same file to the page and to `puckc run`, and compare what both
 note of it.
+
+[`inputs.mjs`](inputs.mjs) takes the listeners out of the [page](../../src/host/web/page.js) and plays events to them
+that a browser sends: a gamepad that leaves while its motors run, and a composition whose last input is told twice. It
+needs neither a page that is made nor a browser, says nothing if all holds, and throws what does not.
+
+```
+node tests/pagevisits/inputs.mjs
+```

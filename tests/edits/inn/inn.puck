@@ -1,0 +1,21 @@
+/// A world with one place, which the player of this machine has, so that whoever asks to come in is refused at once,
+/// each tick anew. That must not keep an edit away: `console-trials` saves another `mark` in the yard while they play.
+module Inn
+import Gamepads
+
+input gamepads: [Gamepads.Gamepad?; 1]
+
+export state { came: u32 = 0 }
+
+export fn enter(own: &State, who: asker in 0..1, n: u32) -> bool {
+  sat(own.came += n)
+  return true
+}
+
+world inn {
+  rate 60
+  seat gamepads from enter
+  Inn(gamepads = gamepads)
+  export enter = Inn.enter
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

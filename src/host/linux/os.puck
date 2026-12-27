@@ -27,6 +27,7 @@ foreign sysv "libc.so.6" {
   fn sys_getcwd(buffer: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
   fn sys_getenv(name: ptr) -> ptr as "getenv" version "GLIBC_2.2.5"
   fn sys_closedir(directory: ptr) as "closedir" version "GLIBC_2.2.5"
+  fn sys_dirfd(directory: ptr) -> i32 as "dirfd" version "GLIBC_2.2.5"
   fn sys_mkdir(path: ptr, mode: u32) -> i32 as "mkdir" version "GLIBC_2.2.5"
   fn sys_rmdir(path: ptr) -> i32 as "rmdir" version "GLIBC_2.2.5"
   fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
@@ -177,6 +178,9 @@ export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(pa
 /// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`, mode 0644). Returns `0` on failure.
 export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
 
+/// Does [open_over] for a file that is there (without `O_CREAT`). It creates none.
+export fn open_present(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80002)) }
+
 /// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails and for a directory, which
 /// [last_error] then says. Linux opens a directory for reading and gives it a size, which can be more than any memory
 /// has.
@@ -315,38 +319,88 @@ export fn remove(path: ptr) -> bool { return sys_unlink(path = path) == 0 }
 
 foreign puck { fn visit_file(given: ptr, name: ptr) }
 
-// Calls [does] with the name of each entry in [path] and whether it is a directory. Returns `false` if the names could
-// not all be read. A directory that is not there has none.
-fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
+// What an entry of a directory is. A [link] leads to a directory somewhere else. One to a file or to nothing counts as a
+// [file]: whoever deletes it deletes the link.
+enum Entry { file directory link }
+
+const at_here: i32 = -100      // AT_FDCWD
+const no_follow: i32 = 0x100   // AT_SYMLINK_NOFOLLOW
+
+// The kind of the file [name] below [directory], as the upper bits of its mode, or `none` if statx does not say.
+positional fn mode_of(directory: i32, name: ptr, flags: i32) -> u32? {
+  let told = stack(256)
+  // With STATX_TYPE the mode lies at 28.
+  if sys_syscall(332, directory, name, flags, 1, told) != 0 { return none }
+  return u32(load(u16, told + 28)) & 0xF000
+}
+
+// What the dirent at [found] of [directory] is, or `none` if the system does not say. Its d_type lies at 18 and its
+// d_name at 19.
+positional fn sort_of(directory: ptr, found: ptr) -> Entry? {
+  let own = sys_dirfd(directory = directory)
+  let type = load(u8, found + 18)
+  var mode = u32(type) << 12      // Both have the same numbers.
+  // DT_UNKNOWN: some file systems leave the question to whoever asks.
+  if type == 0 { mode = mode_of(own, found + 19, no_follow) else { return none } }
+  if mode == 0x4000 { return .directory }
+  if mode != 0xA000 { return .file }
+  return if (mode_of(own, found + 19, 0) else 0) == 0x4000 then .link else .file
+}
+
+// Calls [does] with the name of each entry in [path] and what it is. Returns `false` if the names could not all be read,
+// and [last_error] then says why. A directory that is not there has none.
+fn each_entry(path: ptr, does: fn(name: ptr, sort: Entry)) -> bool {
   let directory = sys_opendir(path = path)
   if directory == null { return absent() }
+  var refused: i32 = 0
   // Only errno, which nothing resets, tells an error from the end.
   while true unbounded {
     store(i32, sys_errno(), 0)
-    let found = sys_readdir(directory = directory)      // Linux dirent: d_type at 18 (DT_DIR = 4), d_name at 19.
+    let found = sys_readdir(directory = directory)
     if found == null { break }
-    does(name = found + 19, is_directory = load(u8, found + 18) == 4)
+    let sort = sort_of(directory, found) else {
+      // One that is gone since is none.
+      if not absent() { refused = errno() }
+      continue
+    }
+    does(name = found + 19, sort = sort)
   }
-  let whole = errno() == 0
+  let code = if errno() != 0 then errno() else refused
   sys_closedir(directory = directory)
-  return whole
+  store(i32, sys_errno(), code)
+  return code == 0
 }
 
-/// Calls [visit] with [given] and the name of each entry in [path] that is not a directory. [visit] may delete the
-/// file. Returns `false` if the names could not all be read. A directory that is not there has none.
+/// Calls [visit] with [given] and the name of each entry in [path] that is no directory and leads to none. [visit] may
+/// delete the file. Returns `false` if the names could not all be read, and [last_error] then says why. A directory
+/// that is not there has none.
 export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
-  return each_entry(path = path, does = (name, is_directory) {
-    if not is_directory { visit_file(at = visit, given = given, name = name) }
+  return each_entry(path = path, does = (name, sort) {
+    if sort == .file { visit_file(at = visit, given = given, name = name) }
   })
 }
 
-/// Calls [visit] with [given] and the name of each directory in [path], but for `.` and `..`. Returns as [each_file]
-/// does.
+/// Calls [visit] with [given] and the name of each directory in [path], but for `.` and `..`, and for what [each_link]
+/// gives. Returns as [each_file] does.
 export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
-  return each_entry(path = path, does = (name, is_directory) {
+  return each_entry(path = path, does = (name, sort) {
     let text = Bytes.borrow_c_string(p = name)
-    if is_directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
+    if sort == .directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
   })
+}
+
+/// Calls [visit] with [given] and the name of each symbolic link in [path] that leads to a directory. Returns as
+/// [each_file] does.
+export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, sort) {
+    if sort == .link { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Whether [path] itself is a symbolic link. Returns `none` if the system does not say.
+export fn is_link(path: ptr) -> bool? {
+  let mode = mode_of(at_here, path, no_follow) else { return if absent() then false else none }
+  return mode == 0xA000
 }
 
 /// Whether [path] is a directory.
