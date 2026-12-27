@@ -172,11 +172,7 @@ positional fn array(
   return s.typed(own)
 }
 
-positional fn reference(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn reference(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let inner = s.part(node, 0)
   if s.kind(inner) == .ViewType {
     return view(&s, node, nested_said(&s, s.part(inner, 0), .element) else s.desk.unknown, true)
@@ -211,13 +207,7 @@ positional fn reference(
   let is = s.row(of).is
   let is_data = is.form == .open and is.marks & .data != .none
   if is.form != .record and is.form != .population and not is_data {
-    s.tell(
-      .T026,
-      node,
-      "`{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}",
-      told(&s, of),
-      "",
-    )
+    s.tell(.T026, node, "`{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}", told(&s, of), "")
     return s.desk.unknown
   }
   return s.typed(Types.Type(form = .reference, marks = .writes, of = of))
@@ -227,13 +217,7 @@ positional fn reference(
 
 positional fn population(s: &Subjects.Subject, node: u32, of: u32, at: Place) -> u32 {
   if at != .field and at != .member and at != .local {
-    s.tell(
-      .T048,
-      node,
-      "A population cannot start here\nhelp: Name an existing population.\nplaceholder: u32",
-      "",
-      "",
-    )
+    s.tell(.T048, node, "A population cannot start here\nhelp: Name an existing population.\nplaceholder: u32", "", "")
     return s.desk.unknown
   }
   let sign = s.tree.tokens.text(wrap(s.tree.node(s.part(node, 0)).end + 1))
@@ -389,11 +373,7 @@ positional fn no_secret(s: &Subjects.Subject, node: u32, say: [u8]) -> u32 {
 }
 
 // The type that [node] says is a secret: `secret u8`, or `secret_as(B, u32)`, which is one if a `B` is.
-positional fn secret(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn secret(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let follows = s.count(node) == 2
   let of = nested_said(&s, s.part(node, if follows then 1 else 0), .said) else s.desk.unknown
   if not s.is_known(of) { return s.desk.unknown }
@@ -403,13 +383,7 @@ positional fn secret(
       and is.kind.bytes() <= 16
       and is.marks & .follows == .none
   if not can {
-    s.tell(
-      .SEC05,
-      node,
-      "This type cannot be secret\nhelp: Use `bool` or integers up to 128 bits per lane.",
-      "",
-      "",
-    )
+    s.tell(.SEC05, node, "This type cannot be secret\nhelp: Use `bool` or integers up to 128 bits per lane.", "", "")
     return s.desk.unknown
   }
   if at == .field or at == .constant or at == .payload or at == .input { return no_secret(&s, node, no_place) }
@@ -444,11 +418,7 @@ export positional fn keeps(s: &Subjects.Subject, type: u32, node: u32, at: Place
 // ---- Functions as types
 
 // The type `fn(a: T) -> R`: of a parameter, or of a function in a constant.
-positional fn behaviour(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn behaviour(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let all = s.child(node, .Parameters)
   let last = s.part(node, max(s.count(node), 1) - 1)
   let is_entry = at == .member or at == .element or at == .constant
@@ -588,24 +558,12 @@ export positional fn asked(s: &Subjects.Subject, node: u32, there: Meant) -> u32
   let at = if there.means == .script then script.function else there.at
   let f = m.functions.get(at) else { return s.desk.unknown }
   if there.means == .script and f.marks & .exported == .none {
-    s.tell(
-      .T036,
-      node,
-      "Script `{}` is private\nhelp: Export the script to let other worlds call it.",
-      "",
-      "",
-    )
+    s.tell(.T036, node, "Script `{}` is private\nhelp: Export the script to let other worlds call it.", "", "")
     return s.desk.unknown
   }
   let made = Enquiring.record_of(&s, there.home, at)
   if made != 0 { return made }
-  s.tell(
-    .T036,
-    node,
-    "Other worlds cannot call this function without an `asker` parameter\nplaceholder: ",
-    "",
-    "",
-  )
+  s.tell(.T036, node, "Other worlds cannot call this function without an `asker` parameter\nplaceholder: ", "", "")
   return s.desk.unknown
 }
 
@@ -1011,11 +969,7 @@ positional fn nearest_in(s: &Subjects.Subject, at: u32, text: [u8]) -> [u8] {
 
 // ---- Ranges
 
-positional fn ranged(
-  s: &Subjects.Subject,
-  node: u32,
-  at: Place,
-) -> u32 depth Desks.most_nested bound greatest(u32) {
+positional fn ranged(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
   let of = nested_said(&s, s.part(node, 0), if at == .result then .said else at) else s.desk.unknown
   if not s.is_known(of) { return s.desk.unknown }
   var own = s.row(of).is
@@ -1155,13 +1109,7 @@ export positional fn shown_range(s: &Subjects.Subject, kind: Kinds.Kind, all: Bo
 positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32 {
   let sides = sides_of(&s, node)
   if of.lanes != 1 or not of.kind.is_integer() or sides.low == nowhere or sides.high == nowhere {
-    s.tell(
-      .R013,
-      node,
-      "This range needs two integer bounds\nhelp: Write both, as in `u32 in 0..N`.",
-      "",
-      "",
-    )
+    s.tell(.R013, node, "This range needs two integer bounds\nhelp: Write both, as in `u32 in 0..N`.", "", "")
     return s.desk.unknown
   }
   let low = amount(&s, sides.low)
@@ -1172,13 +1120,7 @@ positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32
   let from = Amounts.ends(&s.desk, low)
   let to = if high == 0 then Bounds.exactly(0) else Amounts.ends(&s.desk, high)
   if high == 0 or not from.high.is_within(to.low) {
-    s.tell(
-      .R015,
-      node,
-      "This range can be empty\nhelp: Restrict the parameter, as in `where N in 1..=64`.",
-      "",
-      "",
-    )
+    s.tell(.R015, node, "This range can be empty\nhelp: Restrict the parameter, as in `where N in 1..=64`.", "", "")
     return s.desk.unknown
   }
   if not from.join(to).within(Bounds.full(of.kind)) {
@@ -1254,8 +1196,7 @@ export positional fn no_code(s: &Subjects.Subject, node: u32) {
 positional fn waits_for_code(s: &Subjects.Subject, node: u32) -> bool {
   for at in node..max(node, s.tree.node(node).next) {
     // A query is a call with a loop among its arguments.
-    let is_query = s.kind(at) == .Invoke
-        and any(for k in at..max(at, s.tree.node(at).next) { s.kind(k) == .For })
+    let is_query = s.kind(at) == .Invoke and any(for k in at..max(at, s.tree.node(at).next) { s.kind(k) == .For })
     if s.kind(at) != .Match and not is_query { continue }
     no_code(&s, at)
     return true
@@ -1437,6 +1378,26 @@ export positional fn quiet_constant(s: &Subjects.Subject, node: u32) -> Constant
     let kind = s.kind(at)
     let is_name = kind == .Name and s.meaning(s.name(at, 0)).means == .constant
     if kind != .Number and kind != .Group and kind != .Unary and kind != .Binary and not is_name { return none }
+  }
+  return constant(&s, node, .none)
+}
+
+/// As [quiet_constant], and constants of other modules, as in `2 * Disk.max_path`, are numbers too. The other modules
+/// have to be read up to the values of their constants.
+export positional fn quiet_constant_of_all(s: &Subjects.Subject, node: u32) -> Constant? {
+  if node == nowhere { return none }
+  var at = node
+  while at < s.tree.node(node).next bound greatest(u32) {
+    let kind = s.kind(at)
+    // Of `Disk.max_path` the three words are asked at once, and what stands in it is passed by.
+    if kind == .Name or kind == .Select {
+      let words: u32 = wrap(s.tree.node(at).end - s.tree.node(at).first)
+      if meant(&s, at, words).means != .constant { return none }
+      at = s.tree.node(at).next
+      continue
+    }
+    if kind != .Number and kind != .Group and kind != .Unary and kind != .Binary { return none }
+    at += 1
   }
   return constant(&s, node, .none)
 }
@@ -1693,11 +1654,7 @@ export positional fn told(s: &Subjects.Subject, type: u32) -> [u8] {
   return to.used()
 }
 
-positional fn write(
-  s: &Subjects.Subject,
-  to: &Lists.List(u8),
-  type: u32,
-) depth Desks.most_nested bound greatest(u32) {
+positional fn write(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) depth Desks.most_nested bound greatest(u32) {
   let is = s.row(type).is
   let put = &to
   match is.form {
