@@ -6,11 +6,13 @@
 /// through. A pasture where the honest one is not takes it in, since no pasture alone can know better, and the warden
 /// then has to say `doubled`. It leads others astray until somebody strikes it, and may be known by what it cannot
 /// forge: its shadow, its trace on the grass, and the time, for it goes by the clock of the place where it was made.
+/// While somebody plays in the east and has had peace for a while, it forges one by itself.
 module Rustler
 import Meadow
 
 input memory: Meadow.crossing
 input gate: Meadow.enter
+input peace: Meadow.is_calm
 
 export state {
   copy: Meadow.Crossing?          // what it remembers and has not offered yet
@@ -33,6 +35,7 @@ tick {
   if let one = memory.answer {
     if one.word == .taken and one.gate == .right and one.asked != 0 { copy = one }
   }
+  if let is_calm = peace.answer { if is_calm { forges = max(forges, 1) } }
   if gate.waits { return }
   if forges > 0 {
     // Any number, until one is not known there. Each claims more than all before.
@@ -50,6 +53,7 @@ tick {
     )
     return
   }
+  if not peace.waits { let _ = peace.ask() }
   if memory.waits { return }
   let one = copy else {
     tries = (tries + 1) % 64
@@ -67,7 +71,8 @@ world rustler {
   rate 2
   port memory from west.crossing
   port gate from east.enter
-  Rustler(memory = memory, gate = gate)
+  port peace from east.is_calm
+  Rustler(memory = memory, gate = gate, peace = peace)
   export forge = Rustler.forge
   export fooled = Rustler.fooled
   budget { cpu 64 KiB, gpu 1 MiB }

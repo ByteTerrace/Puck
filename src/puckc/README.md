@@ -588,7 +588,8 @@ is: `calm`, `eager` or `frantic` ([Hands](../std/trials/hands.puck)). With `--wa
 with `--seeds` of them, from their reports through the drivers and the seat, and names each after which that field is
 not what it is without anybody. `--world a+b` names the worlds of a folder that has several, which `--watch` finds by
 itself. So give a world one field with its first fault. The replays of these stay in `out/hand`, and the command leaves
-with 1:
+with 1. The devices go to the first world of a folder by its name, as in a window. The last lines say in how many ticks
+which world got something new from them, and where none did, the command says that nobody played and leaves with 2:
 
     puckc hand worlds/stroll --watch Stroll.fault --mood eager --seeds 40
     puckc run worlds/stroll --fresh --replay out/hand/stroll/eager-23.replay
