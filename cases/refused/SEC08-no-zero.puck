@@ -1,0 +1,16 @@
+// Zeros that somebody reads as a value have to be one: a range, a `where` and a member that is a struct can each say no.
+module Erased
+struct Ranged { a: u32 in 1..9 = 1 b: u32 = 2 }
+struct Joined { a: u32 = 0 b: u32 = 1 } where a < b
+struct Around { of: Ranged = Ranged() c: u32 = 0 }
+struct Right { a: u32 in 0..9 = 1 b: u32 = 2 } where a <= b
+fn ranged(v: &[Ranged]) {
+  erase(&v)  // says SEC08
+}
+fn joined(v: &[Joined]) {
+  erase(&v)  // says SEC08
+}
+fn around(v: &[Around]) {
+  erase(&v)  // says SEC08
+}
+fn right(v: &[Right]) { erase(&v) }

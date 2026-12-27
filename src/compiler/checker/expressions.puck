@@ -5052,6 +5052,7 @@ positional fn erased(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   let all = seen_in(&c, found, from, first)
   if not c.goes_on() { return Checking.Found() }
   if not Records.is_bitwise(&c, all.of) { return TellSecrets.takes(&c, node, "erase") }
+  if c.row(all.of).traits & .has_zero == .none { return TellSecrets.no_zero(&c, node, all.of) }
   let bytes = Operators.held(&c, Addresses.size(&c, all.length, all.of))
   let at = Operators.held(&c, all.at)
   let _ = c.draft.code.append(Pir.Step(op = .erase), [at.value, bytes.value], c.draft.code.no_values(), c.draft.region)
