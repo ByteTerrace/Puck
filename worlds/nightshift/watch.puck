@@ -32,6 +32,7 @@ export enum Kind {
   wall
   fuel       /// The cells in a socket, with the surge that was due.
   depot
+  shutter
   patrol
   bite
   warmth     /// The keeper's heat.
@@ -104,6 +105,9 @@ export state {
   record: u32 = 18001
   quota: u32 = 128
   resting: bool = false
+  open: [bool; 2]
+  move: [bool; 2]
+  pressed: bool = false
   was_age: u32 = 0
   track: [fixed64; 6]
   down: [bool; 6]
@@ -212,6 +216,37 @@ fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
       permitted = need,
     )
   }
+}
+
+fn blade(own: &State, i: u32 in 0..2, begins: bool, played: bool, raised: bool, upper: bool, lower: bool) -> bool {
+  let was = own.open[i]
+  let now = not begins and (was != (played and own.move[i]))
+  own.open[i] = now
+  own.move[i] = false
+  if raised != now or upper != now or lower == now {
+    own.report(kind = .shutter, a = i, b = 0, got = bits_of(raised, upper, lower), need = bits_of(now, now, not now))
+  }
+  return was != now
+}
+
+positional fn bits_of(a: bool, b: bool, c: bool) -> i64 in 0..=7 {
+  return (if a then 4 else 0) + (if b then 2 else 0) + (if c then 1 else 0)
+}
+
+fn blocked(at: fixed64x2, x: i32, y: i32, swarm: [SpatialGrid.Point]) -> bool {
+  if all(abs(at - (x + 0.5, y + 0.5)) <= 0.5 + Greenhouse.radius) { return true }
+  return any(for m in swarm { floor(m.position.x) == x and floor(m.position.y) == y })
+}
+
+example {
+  let own = stack(State)
+  let swarm = stack([SpatialGrid.Point; 1])
+  swarm[0].position = (15, 3, 0)
+  blocked(at = (2, 5), x = 15, y = 3, swarm = swarm)
+  not blocked(at = (2, 5), x = 15, y = 5, swarm = swarm)
+  own.move[0] = true
+  own.blade(i = 0, begins = false, played = true, raised = true, upper = false, lower = false)
+  own.fault.kind == .shutter and own.fault.permitted == 6
 }
 
 struct Score {
@@ -481,6 +516,42 @@ tick {
   let runs_out = not begins and not resting and was_age == 18000
   let is_played = begins or (not runs_out and not resting)
   var result: Shift.Phase = if runs_out then .lost else .working
+  // Check the move requested last tick before deciding whether the new request is safe.
+  var changed = false
+  for i in 0..2 {
+    let x = 15 + 6 * i
+    let y = 3 + 10 * i
+    let moved = state.blade(
+      i = i,
+      begins = begins,
+      played = is_played,
+      raised = house.open[i],
+      upper = house.walls[y][x],
+      lower = house.walls[y + 2][x],
+    )
+    changed = changed or moved
+  }
+  let swing = is_played
+      and not begins
+      and (if keeper.manual then keeper.swinging else was_rounds % 2 == 0 and (shift.age == 2 or shift.age == 560))
+  var refused = false
+  if swing and not pressed {
+    let south = if keeper.manual then keeper.pos.y > 10 else shift.age == 560
+    let i = if south then 1 else 0
+    let y = 3 + 10 * i + (if open[i] then 2 else 0)
+    refused = blocked(at = keeper.pos, x = 15 + 6 * i, y = y, swarm = moths.swarm[0..moths.active])
+    move[i] = not refused
+  }
+  pressed = swing
+  if changed != house.changed or refused != house.refused or move[0] != house.queued[0] or move[1] != house.queued[1] {
+    state.report(
+      kind = .shutter,
+      a = shift.age,
+      b = 1,
+      got = bits_of(house.refused, house.queued[0], house.queued[1]) + (if house.changed then 8 else 0),
+      need = bits_of(refused, move[0], move[1]) + (if changed then 8 else 0),
+    )
+  }
   var is_bitten = false
   var bag: u32 in 0..=4 = if begins then 0 else min(last.pack, 4)
   let burned = is_played and not begins and keeper.burns and not held and was_heat < warmest and bag > 0
