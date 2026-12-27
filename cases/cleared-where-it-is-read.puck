@@ -1,0 +1,93 @@
+/// A buffer of the frame holds zeros wherever nobody wrote to it, also where its first bytes are written before anybody
+/// reads it, where only one way uses it, and where a loop goes on with what its last turn left there. Each function here
+/// runs behind one that leaves other numbers in the same place of the stack.
+module ClearedWhereItIsRead
+
+struct Mixed { small: u8 long: u64 half: u16 }
+
+// These call themselves, so they stay functions of their own.
+fn sum(of: [u32], deep: u32 in 0..=2) -> u32 depth deep + 1 {
+  if deep > 0 { return sum(of = of, deep = deep - 1) }
+  var all: u32 = 0
+  for one in of { all = wrap(all + one) }
+  return all
+}
+fn spoil(to: &[u32], deep: u32 in 0..=2) depth deep + 1 {
+  if deep > 0 {
+    spoil(to = to, deep = deep - 1)
+    return
+  }
+  for k in 0..length(to) { to[k] = 0xFFFFFFFF }
+}
+fn spoiled() { spoil(to = stack([u32; 900]), deep = 1) }
+
+fn partly(n: u32) -> u32 {
+  let room = stack([u32; 7])
+  room[0] = n
+  room[1] = 2
+  room[3] = 4
+  room[4] = 5
+  room[5] = 6
+  room[6] = 7
+  return sum(of = room, deep = 1)
+}
+fn on_one_way(n: u32) -> u32 {
+  let room = stack([u32; 300])
+  if n < 5 { return n }
+  room[n % 300] = 7
+  return sum(of = room, deep = 1)
+}
+fn in_turns(n: u32 in 0..=9) -> u32 {
+  let room = stack([u32; 4])
+  var all: u32 = 0
+  for k in 0..n {
+    room[0] = k
+    room[2] = 1
+    all = wrap(all + sum(of = room, deep = 1))
+    room[1] = wrap(room[1] + 1)
+  }
+  return all
+}
+fn anew(n: u32 in 0..=9) -> u32 {
+  var all: u32 = 0
+  for k in 0..n {
+    let room = stack([u32; 4])
+    room[k % 4] = 3
+    all = wrap(all + sum(of = room, deep = 1))
+  }
+  return all
+}
+fn is_mixed(a: &Mixed, b: &Mixed, deep: u32 in 0..=2) -> bool depth deep + 1 {
+  if deep > 0 { return is_mixed(a = &a, b = &b, deep = deep - 1) }
+  return a.small == b.small and a.long == b.long and a.half == b.half
+}
+fn members(n: u8) -> bool {
+  let one = stack(Mixed)
+  one.long = 9
+  one.small = n
+  let two = stack(Mixed)
+  two.long = 9
+  two.small = n
+  return is_mixed(a = &one, b = &two, deep = 1)
+}
+
+example {
+  spoiled()
+  partly(n = 1) == 25
+}
+example {
+  spoiled()
+  on_one_way(n = 6) == 7 and on_one_way(n = 3) == 3
+}
+example {
+  spoiled()
+  in_turns(n = 4) == (0 + 1 + 2 + 3) + 4 + (0 + 1 + 2 + 3)
+}
+example {
+  spoiled()
+  anew(n = 5) == 15
+}
+example {
+  spoiled()
+  members(n = 3)
+}

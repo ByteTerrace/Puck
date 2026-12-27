@@ -594,8 +594,10 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   // processor nothing.
   let is_asked = (by.low.near() <= -1 and by.high.near() >= -1) or own.op == .remainder
   // What has no sign in the source is not below zero, also where it was narrowed without a step and stands in a type
-  // with a sign, whose range does not say so.
-  let held = if l.plain(own.type).kind.is_signed() then l.range(a) else l.range(a).meet(Bounds.from(Edges.End()))
+  // with a sign, whose range does not say so. Numbers of two types go together under the type of one of them, so that
+  // type alone does not say that a number has no sign: the number must not be one that can be below zero.
+  let is_bare = not l.plain(own.type).kind.is_signed() and not l.widths.has_sign(a)
+  let held = if is_bare then l.range(a).meet(Bounds.from(Edges.End())) else l.range(a)
   let near = if is_asked then proved(&l, x, held) else x
   return l.into(l.both(own.op.machine(), .proved, near, y), result)
 }
