@@ -97,7 +97,7 @@ export positional fn on(a: Cell, b: Cell) -> Pair {
   return all
 }
 
-positional fn half_back(is_soil: bool, a: Cell, b: Cell, lane: &Pasts.Lane) -> Pair {
+positional fn half_back(is_soil: bool, a: Cell, b: Cell, lane: &Pasts.Lane(N)) -> Pair where N in 1..=Pasts.most_words {
   let h = half(is_soil, a, b)
   let end = if is_soil then a.ground else a.water
   // The less there is between two numbers the less is between what goes from them, so this closes in on one that fits.
@@ -113,7 +113,7 @@ positional fn half_back(is_soil: bool, a: Cell, b: Cell, lane: &Pasts.Lane) -> P
 }
 
 /// The pair before the phase that led to it. It takes the bits of that out of [lane].
-export positional fn back(a: Cell, b: Cell, lane: &Pasts.Lane) -> Pair {
+export positional fn back(a: Cell, b: Cell, lane: &Pasts.Lane(N)) -> Pair where N in 1..=Pasts.most_words {
   let dry = half_back(true, a, b, &lane)
   return half_back(false, dry.a, dry.b, &lane)
 }
@@ -138,7 +138,7 @@ export positional fn drawn(word: u32, more: u32) -> Cell {
 // A pair comes back from anywhere, a hundred pairs for each input. Neither loses anything, and no surface rises above
 // both.
 property(seed: u32) {
-  let lane = stack(Pasts.Lane)
+  let lane = stack(Pasts.Lane(512))
   let first = stack([Pair; 100])
   let after = stack([Pair; 100])
   var is_right = true
@@ -173,16 +173,18 @@ export const phases = 4
 positional fn is_down(phase: u32 in 0..phases) -> bool { return phase & 1 != 0 }
 positional fn from(phase: u32 in 0..phases) -> i32 in 0..=1 { return i32(phase >> 1) }
 
-/// Takes one phase of a step, there or [is_back]. [was_ground] and [was_water] are what the phase finds.
+/// Takes one phase of a step, there or [is_back]. [was_ground] and [was_water] are what the phase finds. On rock the
+/// water takes no soil along, and the past has less to remember.
 export fn go(
   ground: &[[i32 in -highest..=highest; across]; across],
   water: &[[i32 in 0..=deepest; across]; across],
-  past: &Pasts.Past,
+  past: &Pasts.Past(N),
   was_ground: [[i32 in -highest..=highest; across]; across],
   was_water: [[i32 in 0..=deepest; across]; across],
   phase: u32 in 0..phases,
   is_back: bool,
-) {
+  takes_soil: bool,
+) where N in 1..=Pasts.most_words {
   if not is_down(phase) {
     for y in 0..across {
       turn_row(
@@ -193,6 +195,7 @@ export fn go(
         was_water = was_water[y],
         from = from(phase),
         is_back = is_back,
+        takes_soil = takes_soil,
       )
     }
     return
@@ -210,6 +213,7 @@ export fn go(
       ground_below = was_ground[below],
       water_below = was_water[below],
       is_back = is_back,
+      takes_soil = takes_soil,
     )
   }
   // What both have together stays.
@@ -250,7 +254,7 @@ fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32;
 }
 
 // One phase of [n] pairs, there. The bits of each pair are those that [on] says.
-fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, lane: &Pasts.Lane) {
+fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.Lane(N)) where N in 1..=Pasts.most_words {
   let less = stack([i32; most_pairs])
   let goes = stack([i32; most_pairs])
   let more = stack([i32; most_pairs])
@@ -269,6 +273,10 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, lane: &Pasts.Lane) {
   for i in 0..n {
     p.wa[i] = wrap(p.wa[i] - goes[i])
     p.wb[i] = wrap(p.wb[i] + goes[i])
+  }
+  if not takes_soil {
+    for i in 0..n { if marks[i] != 0 { Pasts.push(&lane, marks[i] & 1, 1) } }
+    return
   }
   all_soils(p = p, n = n, by = -1, goes = &less)
   all_soils(p = p, n = n, by = 0, goes = &goes)
@@ -296,8 +304,8 @@ fn all_half_back(
   n: u32 in 0..=most_pairs,
   low: i32 in -highest..=0,
   high: i32 in 0..=deepest,
-  lane: &Pasts.Lane,
-) {
+  lane: &Pasts.Lane(N),
+) where N in 1..=Pasts.most_words {
   let ends = stack([i32; most_pairs])
   let wholes = stack([i32; most_pairs])
   let goes = stack([i32; most_pairs])
@@ -343,20 +351,23 @@ fn all_half_back(
     b[i] = wrap(b[i] - by)
   }
 }
-fn all_back(p: &Pairs, n: u32 in 0..=most_pairs, lane: &Pasts.Lane) {
-  all_half_back(p = &p, is_soil = true, n = n, low = -highest, high = highest, lane = &lane)
+fn all_back(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.Lane(N)) where N in 1..=Pasts.most_words {
+  if takes_soil {
+    all_half_back(p = &p, is_soil = true, n = n, low = -highest, high = highest, lane = &lane)
+  }
   all_half_back(p = &p, is_soil = false, n = n, low = 0, high = deepest, lane = &lane)
 }
 
 fn turn_row(
   ground: &[i32 in -highest..=highest; across],
   water: &[i32 in 0..=deepest; across],
-  lane: &Pasts.Lane,
+  lane: &Pasts.Lane(N),
   was_ground: [i32 in -highest..=highest; across],
   was_water: [i32 in 0..=deepest; across],
   from: i32 in 0..=1,
   is_back: bool,
-) {
+  takes_soil: bool,
+) where N in 1..=Pasts.most_words {
   let p = stack(Pairs)
   for k in 0..across / 2 {
     let x = i32(k) * 2 + from
@@ -366,7 +377,11 @@ fn turn_row(
     p.gb[k] = was_ground[next]
     p.wb[k] = was_water[next]
   }
-  if is_back { all_back(p = &p, n = across / 2, lane = &lane) } else { all_on(p = &p, n = across / 2, lane = &lane) }
+  if is_back {
+    all_back(p = &p, n = across / 2, takes_soil = takes_soil, lane = &lane)
+  } else {
+    all_on(p = &p, n = across / 2, takes_soil = takes_soil, lane = &lane)
+  }
   for k in 0..across / 2 {
     let x = i32(k) * 2 + from
     let next = (x + 1) & last
@@ -380,13 +395,14 @@ fn turn_down(
   is_first: bool,
   ground: &[i32 in -highest..=highest; across],
   water: &[i32 in 0..=deepest; across],
-  lane: &Pasts.Lane,
+  lane: &Pasts.Lane(N),
   was_ground: [i32 in -highest..=highest; across],
   was_water: [i32 in 0..=deepest; across],
   ground_below: [i32 in -highest..=highest; across],
   water_below: [i32 in 0..=deepest; across],
   is_back: bool,
-) {
+  takes_soil: bool,
+) where N in 1..=Pasts.most_words {
   if not is_first { return }
   let p = stack(Pairs)
   for x in 0..across {
@@ -395,7 +411,11 @@ fn turn_down(
     p.gb[x] = ground_below[x]
     p.wb[x] = water_below[x]
   }
-  if is_back { all_back(p = &p, n = across, lane = &lane) } else { all_on(p = &p, n = across, lane = &lane) }
+  if is_back {
+    all_back(p = &p, n = across, takes_soil = takes_soil, lane = &lane)
+  } else {
+    all_on(p = &p, n = across, takes_soil = takes_soil, lane = &lane)
+  }
   for x in 0..across {
     ground[x] = clamp(p.ga[x])
     water[x] = clamp(p.wa[x])
@@ -406,8 +426,8 @@ fn turn_down(
 property(seed: u32) {
   let p = stack(Pairs)
   let ours = stack([Pair; most_pairs])
-  let lane = stack(Pasts.Lane)
-  let plain = stack(Pasts.Lane)
+  let lane = stack(Pasts.Lane(512))
+  let plain = stack(Pasts.Lane(512))
   for i in 0..most_pairs {
     let word = Lattices.hash2(seed = seed, x = i, y = 0)
     let a = drawn(word, Lattices.hash2(seed = seed, x = i, y = 1))
@@ -432,7 +452,7 @@ property(seed: u32) {
   before.wa = p.wa
   before.gb = p.gb
   before.wb = p.wb
-  all_on(p = &p, n = most_pairs, lane = &lane)
+  all_on(p = &p, n = most_pairs, takes_soil = true, lane = &lane)
   var is_same = lane.used == plain.used
   for i in 0..most_pairs {
     if p.ga[i] != ours[i].a.ground or p.wa[i] != ours[i].a.water { is_same = false }
@@ -440,7 +460,7 @@ property(seed: u32) {
   }
   for i in 0..8 { if lane.words[i] != plain.words[i] { is_same = false } }
   is_same
-  all_back(p = &p, n = most_pairs, lane = &lane)
+  all_back(p = &p, n = most_pairs, takes_soil = true, lane = &lane)
   p == before
   lane.used == 0
 }
@@ -507,9 +527,9 @@ struct Grids {
   was_water: [[i32 in 0..=deepest; across]; across]
   first_ground: [[i32 in -highest..=highest; across]; across]
   first_water: [[i32 in 0..=deepest; across]; across]
-  past: Pasts.Past
+  past: Pasts.Past(512)
 }
-fn step(s: &Grids, phase: u32 in 0..phases, is_back: bool) {
+fn step(s: &Grids, phase: u32 in 0..phases, is_back: bool, takes_soil: bool) {
   s.was_ground = s.ground
   s.was_water = s.water
   go(
@@ -520,6 +540,7 @@ fn step(s: &Grids, phase: u32 in 0..phases, is_back: bool) {
     was_water = s.was_water,
     phase = phase,
     is_back = is_back,
+    takes_soil = takes_soil,
   )
 }
 
@@ -538,7 +559,7 @@ property(seed: u32, rough: u32 in 0..=16, wet: u32 in 0..=16, y: i32 in 0..acros
   s.first_water = s.water
   var is_same = true
   for phase in 0..phases {
-    s.step(phase = phase, is_back = false)
+    s.step(phase = phase, is_back = false, takes_soil = true)
     s.past.close()
     if let _ = differs(
       y = y,
@@ -562,10 +583,38 @@ property(seed: u32, rough: u32 in 0..=16, wet: u32 in 0..=16, y: i32 in 0..acros
   s.water[y][5] = clamp(s.water[y][5] - 1)
   for k in 0..phases {
     s.past.open()
-    s.step(phase = phases - 1 - k, is_back = true)
+    s.step(phase = phases - 1 - k, is_back = true, takes_soil = true)
     if not s.past.closed_back() { is_same = false }
   }
   is_same and s.past.kept == 0
+  for v in 0..across { if s.ground[v] != s.first_ground[v] or s.water[v] != s.first_water[v] { is_same = false } }
+  is_same
+}
+
+// Over rock the ground stays as it is, the water runs as [flow] says, and all of it comes back.
+property(seed: u32) {
+  let s = stack(Grids)
+  for v in 0..across {
+    for u in 0..across {
+      let word = Lattices.hash2(seed = seed, x = u, y = v)
+      s.ground[v][u] = i32(word & 0x3FFF)
+      s.water[v][u] = i32((word >> 16) & 0x1FFF)
+    }
+  }
+  s.first_ground = s.ground
+  s.first_water = s.water
+  let beside = partner(5, 9, 0)
+  let gives = flow(
+    Cell(ground = s.ground[9][beside.x], water = s.water[9][beside.x]),
+    Cell(ground = s.ground[9][5], water = s.water[9][5]),
+  )
+  s.step(phase = 0, is_back = false, takes_soil = false)
+  s.water[9][5] == s.first_water[9][5] + gives
+  for phase in 1..phases { s.step(phase = phase, is_back = false, takes_soil = false) }
+  var is_same = true
+  for v in 0..across { if s.ground[v] != s.first_ground[v] { is_same = false } }
+  whole_water(s.water) == whole_water(s.first_water)
+  for k in 0..phases { s.step(phase = phases - 1 - k, is_back = true, takes_soil = false) }
   for v in 0..across { if s.ground[v] != s.first_ground[v] or s.water[v] != s.first_water[v] { is_same = false } }
   is_same
 }

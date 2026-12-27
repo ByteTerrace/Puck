@@ -15,13 +15,13 @@ export const most_dry = 60
 export const most_rain = 12
 
 /// Dries a cell, and gives what it has then.
-export positional fn dried(water: i32 in 0.., lane: &Pasts.Lane) -> i32 in 0.. {
+export positional fn dried(water: i32 in 0.., lane: &Pasts.Lane(512)) -> i32 in 0.. {
   let up = min(water, most_dry)
   if up == water { Pasts.push(&lane, wrap(u32(up)), 6) }
   return water - up
 }
 /// What it had before. No cell has more than [most].
-export positional fn wetted(water: i32 in 0.., most: i32 in 0.., lane: &Pasts.Lane) -> i32 in 0.. {
+export positional fn wetted(water: i32 in 0.., most: i32 in 0.., lane: &Pasts.Lane(512)) -> i32 in 0.. {
   if water == 0 { return min(most, i32(Pasts.pop(&lane, 6) & 63)) }
   return min(most, sat(water + most_dry))
 }
@@ -30,7 +30,7 @@ export positional fn wetted(water: i32 in 0.., most: i32 in 0.., lane: &Pasts.La
 positional fn nearer(ground: i32, made: i32) -> i32 { return wrap(ground + (wrap(made - ground) >> 7)) }
 
 /// Ground that rises or sinks towards [made], and no higher than [most].
-export positional fn healed(ground: i32, made: i32, most: i32, lane: &Pasts.Lane) -> i32 {
+export positional fn healed(ground: i32, made: i32, most: i32, lane: &Pasts.Lane(512)) -> i32 {
   let to = nearer(ground, made)
   if to >= most {
     Pasts.push(&lane, wrap(u32(ground)), 32)
@@ -40,7 +40,7 @@ export positional fn healed(ground: i32, made: i32, most: i32, lane: &Pasts.Lane
   if is_upper or nearer(wrap(ground + 1), made) == to { Pasts.push(&lane, if is_upper then 1 else 0, 1) }
   return to
 }
-export positional fn worn(ground: i32, made: i32, most: i32, lane: &Pasts.Lane) -> i32 {
+export positional fn worn(ground: i32, made: i32, most: i32, lane: &Pasts.Lane(512)) -> i32 {
   if ground >= most { return wrap(i32(Pasts.pop(&lane, 32))) }
   var x = ground
   for _ in 0..64 {
@@ -59,7 +59,7 @@ export positional fn falls(
   ground: i32,
   room: i32 in 0..,
   load: i32 in 0..=most_load,
-  lane: &Pasts.Lane,
+  lane: &Pasts.Lane(512),
 ) -> i32 in 0..=most_rain {
   let wanted = clamp(ground >> 12, 0, most_rain)
   if wanted == 0 { return 0 }
@@ -72,7 +72,7 @@ export positional fn fell(
   ground: i32,
   room: i32 in 0..,
   load: i32 in 0..=most_load,
-  lane: &Pasts.Lane,
+  lane: &Pasts.Lane(512),
 ) -> i32 in 0..=most_rain {
   let wanted = clamp(ground >> 12, 0, most_rain)
   if wanted == 0 { return 0 }
@@ -83,7 +83,7 @@ export positional fn fell(
 // What a cloud leaves in the sky, if it is not full.
 positional fn left(sky: i64) -> i64 { return wrap(sky - max(0, sky >> 6)) }
 /// How much a cloud with [load] takes out of the [sky] over the sea.
-export positional fn takes(sky: i64, load: i32 in 0..=most_load, lane: &Pasts.Lane) -> i32 in 0..=most_load {
+export positional fn takes(sky: i64, load: i32 in 0..=most_load, lane: &Pasts.Lane(512)) -> i32 in 0..=most_load {
   let wanted = max(0, sky >> 6)
   if wanted >= most_load - load {
     Pasts.push(&lane, wrap(u32(most_load - load)), 22)
@@ -95,7 +95,7 @@ export positional fn takes(sky: i64, load: i32 in 0..=most_load, lane: &Pasts.La
   return clamp(wanted)
 }
 /// How much it took, from what the sky and the cloud have now.
-export positional fn took(sky: i64, load: i32 in 0..=most_load, lane: &Pasts.Lane) -> i32 in 0..=most_load {
+export positional fn took(sky: i64, load: i32 in 0..=most_load, lane: &Pasts.Lane(512)) -> i32 in 0..=most_load {
   if load == most_load { return clamp(i32(Pasts.pop(&lane, 22) & 0x3FFFFF), 0, most_load) }
   var x = sky
   for _ in 0..64 {
@@ -140,7 +140,7 @@ property(
   near: i32 in -300..=300,
   lid: i32 in 0..=3,
 ) {
-  let lane = stack(Pasts.Lane)
+  let lane = stack(Pasts.Lane(512))
   let wet = dried(water, &lane)
   wetted(wet, 1 << 28, &lane) == water
   let dry = dried(few, &lane)
@@ -161,7 +161,7 @@ property(
   sky: i64 in -5000000..=200000000,
   many: i32 in 0..=most_load,
 ) {
-  let lane = stack(Pasts.Lane)
+  let lane = stack(Pasts.Lane(512))
   let much = falls(ground, room, load, &lane)
   much <= room and much <= load
   fell(ground, max(0, room - much), max(0, load - much), &lane) == much

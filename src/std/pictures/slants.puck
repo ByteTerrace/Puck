@@ -1,0 +1,67 @@
+/// A land seen from a slant, without a vanishing point: a step to the right on the land is as long everywhere, so a
+/// thousand soldiers can be read as one can read a map. One looks along the diagonal of the grid, so a cell is a lozenge,
+/// twice as wide as it is high.
+///
+/// A place has x and y in cells and a height in the same measure. On the picture u goes to the right and v up, in cells
+/// too. [seen] goes there, and [under] back to the land for a height that one knows.
+module Slants
+
+// Half of the square root of 2, how much of a step along x or y goes to the right.
+const half_root: fixed64 = 0.70710678
+/// How much of a step away goes up the picture, and how much of a height does: the sine and the cosine of 30 degrees.
+export const rise: fixed64 = 0.5
+export const lift: fixed64 = 0.8660254
+
+/// What looks at the land.
+export struct View {
+  eye: float32x2 = (0, 0)     /// the place of the picture in the middle of the screen, as [seen] says it
+  half: float32 = 20          /// half of the height of the picture
+}
+
+/// Where a place stands in the picture.
+export positional fn seen(at: Tx2, height: T) -> Tx2 where T in fixed64, float32 {
+  return ((at.x - at.y) * T(half_root), (at.x + at.y) * T(half_root * rise) + height * T(lift))
+}
+
+/// The place on the land that has this [height] and is seen there.
+export positional fn under(on: Tx2, height: T) -> Tx2 where T in fixed64, float32 {
+  let across = on.x * T(half_root)
+  let away = (on.y - height * T(lift)) * T(half_root / rise)
+  return (away + across, away - across)
+}
+
+/// Where a push on a stick goes on the land: right is right and up is away, as far on the picture whichever way it is.
+export positional fn pushed(right: fixed64 in -4..=4, up: fixed64 in -4..=4) -> fixed64x2 { return under((right, up), 0) }
+
+/// The place for a vertex, with its depth: what is nearer covers what is farther, for [across] cells at most.
+export fn placed(view: View, at: float32x2, height: float32, across: float32, screen: float32x2) -> float32x4 {
+  let on = (seen(at, height) - view.eye) / view.half
+  let away = (at.x + at.y) * float32(half_root * lift) - height * float32(rise)
+  return (on.x * screen.y / screen.x, -on.y, 0.5 - away / (across * 4), 1)
+}
+
+/// How much of a cell one pixel shows.
+export fn pixel(view: View, screen: float32x2) -> float32 { return view.half * 2 / screen.y }
+
+property(x: fixed64 in -500..=500, y: fixed64 in -500..=500, height: fixed64 in -20..=20) {
+  all(abs(under(seen((x, y), height), height) - (x, y)) < 0.02)
+}
+
+// Higher is up, away is up and half as far, and nothing goes aside with its height.
+example {
+  seen((0fixed64, 0), 2).x == 0
+  seen((0fixed64, 0), 2).y > seen((0fixed64, 0), 1).y
+  seen((3fixed64, 3), 0).x == 0
+  abs(seen((3fixed64, -3), 0).x - 2 * seen((3fixed64, 3), 0).y) < 0.001
+  pushed(1, 0).x > 0 and pushed(1, 0).y < 0
+}
+
+// One who stands on a hill is before the hill, and one behind it is not.
+example {
+  let view = View()
+  let screen: float32x2 = (1280, 720)
+  let hill = placed(view = view, at = (10, 10), height = 2, across = 128, screen = screen)
+  let before = placed(view = view, at = (9, 9), height = 0, across = 128, screen = screen)
+  let behind = placed(view = view, at = (14, 14), height = 0, across = 128, screen = screen)
+  before.z > behind.z and hill.z > behind.z
+}

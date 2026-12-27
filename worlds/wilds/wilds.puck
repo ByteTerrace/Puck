@@ -177,7 +177,7 @@ export state {
   now_water: [[i32 in 0..=deepest; across]; across]
   phase: u32 in 0..Rivers.phases = 0   /// Which phase that was,
   is_back: bool = false                /// and whether it was taken back.
-  past: Pasts.Past
+  past: Pasts.Past(512)
   owed_back: u32 = 0     /// Phases that somebody asked to take back.
   is_held: bool = false  /// Whether somebody holds the time back.
   stops: [u64; most_stops]
@@ -606,6 +606,7 @@ positional fn turn_land(own: &State, is_back: bool) {
     was_water = own.was_water,
     phase = own.phase,
     is_back = is_back,
+    takes_soil = true,
   )
   own.now_ground = own.ground
   own.now_water = own.water
