@@ -143,7 +143,7 @@ fn push_all(
   touched: &[bool; bricks],
 ) -> Pushed {
   let n = own.balls
-  let spheres = stack([BroadPhase.BoundingSphere; most])
+  let spheres = stack([BroadPhase.BoundingSphere; n])
   var all = Pushed()
   for i in 0..n {
     push[i] = (0, 0)
@@ -180,7 +180,7 @@ fn push_all(
     push[i] = by
     all.outer += by
   }
-  let inner = own.pair_up(spheres = spheres[0..n], push = &push)
+  let inner = own.pair_up(spheres = spheres, push = &push)
   return Pushed(outer = all.outer, stored = all.stored + inner.stored, touches = inner.touches)
 }
 
@@ -192,13 +192,16 @@ fn pair_up(
   let n = length(spheres)
   let grid = stack(BroadPhase.Grid(
     balls = spheres,
-    sweep = stack([u64; most])[0..n],
-    cells = stack([u64; most])[0..n],
-    members = stack([u32; most])[0..n],
+    sweep = stack([u64; n]),
+    cells = stack([u64; n]),
+    members = stack([u32; n]),
   ))
-  let pairs = stack([BroadPhase.Pair; most_pairs])
+  // Avoid clearing room for the largest stress case eight times per tick
+  // on an ordinary serve. Allow every pair up to the stress cap.
+  let room = min(most_pairs, n * (n + 1) / 2)
+  let pairs = stack([BroadPhase.Pair; room])
   let all = stack(Pushed)
-  if not grid.build(least = 0.5, again = false, room = stack([u64; most])[0..n], room_ids = stack([u32; most])[0..n]) {
+  if not grid.build(least = 0.5, again = false, room = stack([u64; n]), room_ids = stack([u32; n])) {
     own.note(what = .crowded, number = 0)
     return all
   }
@@ -221,7 +224,7 @@ fn pair_up(
   // Compare identities, including duplicates, not just how many pushes were nonzero.
   let one = u32(own.clock % n) else 0
   let seen = stack(BitSets.Set(most))
-  for p in pairs[0..min(found.count, most_pairs)] {
+  for p in pairs[0..min(found.count, room)] {
     let a = min(p.first, p.second)
     let b = max(p.first, p.second)
     if b >= n or a >= n or a == b or not spheres[a].active or not spheres[b].active {
@@ -521,7 +524,10 @@ tick {
     sat(owed -= 1)
     return
   }
-  if holds and credit > 0 and clock > 0 {
+  if holds and credit > 0 {
+    // Stay on the first frame until release. Alternating ticks zero and
+    // one here used to drain the reserve without travelling anywhere.
+    if clock == 0 { return }
     waiting = 0
     for _ in 0..2 {
       if credit == 0 or clock == 0 { break }
@@ -777,6 +783,28 @@ example {
   own.wrong.what == .overflow and own.wrong.clock == 1 and own.wrong.times == 1
   own.behind()
   own.digest() == own.marks[0] and own.wrong.times == 1
+}
+
+// Miss the final catch, wind to the serve, hold there and try again by hand.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.idle = 0
+  own.at[0] = (3.5, 5)
+  own.way[0] = (0, speed)
+  own.first_energy = speed * speed * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  for _ in 0..90 {
+    tick(own = &own)
+    if own.waiting != 0 { break }
+  }
+  own.waiting == grace and is_lost(at = own.at[0])
+  let spent = own.clock
+  for _ in 0..60 { tick(own = &own, player = Gamepads.Gamepad(buttons = .west)) }
+  own.clock == 0 and own.credit + spent == reserve and own.digest() == own.marks[0]
+  for _ in 0..17 { tick(own = &own, player = Gamepads.Gamepad(push = (1, 0))) }
+  for _ in 0..20 { tick(own = &own) }
+  own.way[0].y < 0 and own.waiting == 0 and own.losses == 0 and own.wrong == Wrong()
 }
 
 world court {
