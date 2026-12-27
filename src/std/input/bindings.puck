@@ -218,8 +218,8 @@ fn release(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u3
       held { r.end(binds = binds, i = i) }
       double { r.end(binds = binds, i = i) }
       hold {
-        // The time can have come between two ticks.
-        if row.waits and is_own { r.come_due(binds = binds, i = i, now = time) }
+        // The time can have come between two ticks, whichever control of the chord goes up.
+        if row.waits { r.come_due(binds = binds, i = i, now = time) }
         row.waits = false
         r.end(binds = binds, i = i)
       }
@@ -553,6 +553,25 @@ example {
   t.does(256, false, 800)
   t.ticks()
   t.is(on = 0, began = 0, ended = 1 << 8)
+}
+
+// A hold of a chord whose time came counts, also if another control of the chord goes up first in the same tick, and does
+// not if that goes up before.
+example {
+  let binds: [Bind] = [Bind(control = 30, with = 29, after = 1, how = .hold)]
+  let r = stack(Reader)
+  let given = stack(Given)
+  r.hear(binds = binds, change = Controls.Change(control = 29, value = 1, time = 0))
+  r.hear(binds = binds, change = Controls.Change(control = 30, value = 1, time = 1))
+  r.hear(binds = binds, change = Controls.Change(control = 29, time = 1002))
+  r.take(binds = binds, from = 0, span = 16000, given = &given)
+  given.on == 0 and given.began == 1 and given.ended == 1
+  r.hear(binds = binds, change = Controls.Change(control = 30, time = 16000))
+  r.hear(binds = binds, change = Controls.Change(control = 29, value = 1, time = 17000))
+  r.hear(binds = binds, change = Controls.Change(control = 30, value = 1, time = 17001))
+  r.hear(binds = binds, change = Controls.Change(control = 29, time = 18000))
+  r.take(binds = binds, from = 16000, span = 16000, given = &given)
+  given.on == 0 and given.began == 0 and given.ended == 0
 }
 
 // Two presses are no two taps. One alone counts as soon as no second can come.

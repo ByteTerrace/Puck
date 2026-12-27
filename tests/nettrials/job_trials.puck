@@ -1,0 +1,155 @@
+/// The trials of what several jobs share, and of files that do not say how large they are.
+raw module JobTrials
+import Jobs
+import Storage
+import Surroundings
+import TrialRuns
+
+/// The trials of this module.
+export positional fn all(r: &TrialRuns.Run) {
+  settings(&r)
+  clock(&r)
+  if r.folder != "" { sizes(&r) }
+}
+
+const lanes: u32 = 4
+const names: u32 = 500
+
+// What the threads of a trial share: the base, how many have begun, and how many are at work.
+struct Race { base: ptr begun: u32 = 0 running: u32 = 0 }
+cell race
+
+// Has [lanes] threads do [task] at the same time, on the base of [j].
+positional fn together(j: &Jobs.Job, task: ptr) -> bool {
+  let all = &Race(address(race))
+  all = Race(base = j.base, running = lanes)
+  for k in 0..lanes {
+    if not Surroundings.thread(task, address(all), 1 << 20) { return false }
+  }
+  for _ in 0..10000 {
+    if atomic_add(u32, address(all.running), 0) == 0 { return true }
+    Surroundings.sleep(1)
+  }
+  return false
+}
+
+// The number of this thread, once all have begun.
+positional fn number_in(all: &Race) -> u32 {
+  let own = atomic_add(u32, address(all.begun), 1)
+  while atomic_add(u32, address(all.begun), 0) < lanes unbounded { }
+  return own
+}
+
+positional fn name_of(number: u32, k: u32, to: &[u8; 8]) -> [u8] {
+  to[0] = 'a' + u8(number % 26)
+  for i in 0..4u32 {
+    var digits = k
+    for _ in 0..i { digits /= 10 }
+    to[4 - i] = '0' + u8(digits % 10)
+  }
+  return to[0..5]
+}
+
+fn sets(given: ptr) -> u32 {
+  let all = &Race(given)
+  let b = &view_from_pointer(&[Jobs.Base], all.base, 1)[0]
+  let own = number_in(&all)
+  for k in 0..names {
+    let name = name_of(own, k, stack([u8; 8]))
+    Jobs.set(&b, name, name)
+  }
+  atomic_add(u32, address(all.running), greatest(u32))
+  return 0
+}
+
+positional fn settings(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "what jobs share")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let is_over = together(&j, address(sets))
+  var good: u32 = 0
+  for own in 0..lanes {
+    for k in 0..names {
+      let name = name_of(own, k, stack([u8; 8]))
+      if j.setting(name) == name { good = sat(good + 1) }
+    }
+  }
+  TrialRuns.hold(&r, "settings of several threads are all there", is_over and good == lanes * names, "")
+  TrialRuns.end_job(&j)
+}
+
+const here: u64 = 1000000000
+const off: u64 = 100
+
+// The clock of the machine, which stands still. The first who asks waits for a second one, but not for long: so two
+// that may read it at the same time do.
+fn stands() -> u64 {
+  let all = &Race(address(race))
+  atomic_add(u32, address(all.begun), 1)
+  for _ in 0..100 {
+    if atomic_add(u32, address(all.begun), 0) >= 2 * lanes { break }
+    Surroundings.sleep(1)
+  }
+  return here
+}
+
+fn learns(given: ptr) -> u32 {
+  let all = &Race(given)
+  let b = &view_from_pointer(&[Jobs.Base], all.base, 1)[0]
+  let _ = number_in(&all)
+  b.learn_clock(here + off, 5)
+  atomic_add(u32, address(all.running), greatest(u32))
+  return 0
+}
+
+positional fn clock(r: &TrialRuns.Run) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let b = &j.base_of()[0]
+  b.ahead = 0
+  let before = Surroundings.swap(.seconds, address(stands))
+  let is_over = together(&j, address(learns))
+  let _ = Surroundings.swap(.seconds, before)
+  TrialRuns.hold(&r, "several jobs correct the clock once", is_over and b.ahead == i64(off), "")
+  TrialRuns.end_job(&j)
+}
+
+const text: [u8] = "it is not empty"
+
+// How often a size was asked for, and how many bytes went up.
+struct Sizes { asked: u32 = 0 got: u64 = 0 }
+cell sized
+
+// Says a size the first time and none behind that.
+fn sizes_once(file: u64) -> i64 {
+  let all = &Sizes(address(sized))
+  all.asked = sat(all.asked + 1)
+  return if all.asked == 1 then i64(length(text)) else -1
+}
+
+fn takes(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
+  Sizes(address(sized)).got = length(Storage.call_at(call)[0].bytes)
+  return 1
+}
+
+positional fn sizes(r: &TrialRuns.Run) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let all = &Sizes(address(sized))
+  let path = j.room.joined([r.folder, "/sized.bin"])
+  let file = Surroundings.open_file(j.room.joined([path, "\0"]), .begins)
+  let is_there = Surroundings.write_file(file, 0, text)
+  Surroundings.close_file(file)
+
+  let before = Surroundings.swap(.file_size, address(sizes_once))
+  all = Sizes()
+  let box = stack(Storage.Box(name = "sized", does = u64(address(takes))))
+  let is_up = Storage.upload_file(&j, &box, "one", path, &stack(Storage.How), &stack(Storage.Thing))
+  let got = all.got
+  all.asked = 1
+  // A file of which a size was told has bytes, so `?` stands for none here.
+  let read = j.file(path, 1 << 20) else "?"
+  let _ = Surroundings.swap(.file_size, before)
+
+  TrialRuns.hold(&r, "a file goes up whole or not at all", is_there and (not is_up or got == length(text)), "")
+  TrialRuns.hold(&r, "a file that tells no size is not taken for an empty one", read == "?", "")
+  let _ = Surroundings.remove_file(j.room.joined([path, "\0"]))
+  TrialRuns.end_job(&j)
+}
