@@ -86,10 +86,13 @@ positional fn number(
   if own.is == .exact {
     made.number = own.exact
     made.is_there = true
-  } else if own.is == .value and Operators.is_whole(&c, own.type) {
+  } else if own.is == .value and (Operators.is_whole(&c, own.type) or Operators.kind_of(&c, own.type).is_fixed()) {
+    // The value of a fixed-point number counts its steps, as `from_raw` takes them.
     // What takes code to work out, as a call, is run.
     if let end = known_or_run(&c, own.value, from, node) {
-      made.number = c.s.m.exacts.of(end)
+      let sort = Operators.kind_of(&c, own.type)
+      let r = &c.s.m.exacts
+      made.number = if sort.is_fixed() then r.divide(r.of(end), r.of(Edges.power(sort.fraction()))) else r.of(end)
       made.type = own.type
       made.is_there = true
     }

@@ -62,7 +62,7 @@ export struct Site { serial: u32 = 0 own: u32 = 0 number: u64 = 0 is_over: bool 
 
 // How many names there are for memory that only other memory of a call holds. With the numbers of places in front and a
 // bit behind they stay below [Abodes.still].
-const nested_names: u32 = 1 << 29
+const nested_bits: u32 = 29
 
 // How many places the table of [Site]s begins with. It grows with the calls, and two in three stay free.
 const first_sites: u32 = 256
@@ -78,8 +78,9 @@ const first_sites: u32 = 256
 const most_work: u32 = 6000
 const members_of_a_node: u32 = 16
 
-// How many answers of [over_by] are kept, each in the place that what is asked hashes to.
-const most_judged: u32 = 1024
+// How many answers of [over_by] are kept, as a power of two, each in the place that what is asked hashes to.
+const judged_bits: u32 = 10
+const most_judged: u32 = 1 << judged_bits
 
 /// What is wrong.
 export enum Why: u8 {
@@ -143,6 +144,10 @@ export struct Lifetimes {
   reach: &[u32] = []      /// Of each value what it can lead to, a set of places,
   own: &[bool] = []       /// and whether that is known of an atom by itself.
   through: &[u32] = []    /// Into which references it leads.
+  /// Of each struct that was read as a whole one more than where [pieces] has what each of its atoms leads to, or 0 where
+  /// [reach] says that for all of them.
+  spread: &[u32] = []
+  pieces: Lists.List(u32)
   slots: &[State] = []    /// Three for each construct that is open: behind it, at its next turn, and where it failed.
   slot_of: &[u32] = []
   open: u32 = 0
@@ -165,8 +170,6 @@ export struct Lifetimes {
   sites: &[Site] = []     // Found by a hash of the number, from there on ([site_at]).
   serial: u32 = 0         // How many calls had some,
   has_sites: u32 = 0      // and how many this one has.
-  told: u32 = 0           // The [State.holds] of which [tells_all] told already.
-  retells: bool = false   // Whether memory was found to have more sources since.
   named: &[u64] = []      // Of each place, for memory that the function took, by what it is held at its end ([name_sites]).
   now: State
   before: State           /// What held before that was written through which [State.pick] says,
@@ -790,6 +793,8 @@ positional fn part_of(l: &Lifetimes, types: &Types.Table, v: u32, nth: u32) -> u
     if atom.nth == nth and is_own { return l.reach[at] else 0 }
     at = atom.next
   }
+  let spread = l.spread[v] else 0
+  if spread != 0 { return l.pieces.get(i64(spread) - 1 + nth) else empty }
   return refined(&l, &types, l.reach[v] else 0, atom_path(&types, one.type, nth))
 }
 
@@ -837,6 +842,7 @@ positional fn forget(l: &Lifetimes, first: u32, count: u32) {
   for k in 0..count {
     var at = wrap(first + k)
     l.reach[at] = 0 else { return }
+    l.spread[at] = 0 else { return }
     l.through[at] = 0 else { return }
     at = value_of(&l, at).first
     while at != nowhere bound greatest(u32) {
@@ -885,8 +891,21 @@ positional fn hand(l: &Lifetimes, types: &Types.Table, to: u32, from: u32) {
 positional fn loaded(l: &Lifetimes, types: &Types.Table, to: u32, from: u32) {
   let own = value_of(&l, to)
   if not Summaries.leads(&types, own.type) { return }
-  flow(&l, to, contents(&l, &types, from), 0)
-  if types.row(own.type).is.form != .record and types.row(own.type).is.form != .maybe { return }
+  let all = contents(&l, &types, from)
+  flow(&l, to, all, 0)
+  let count = parts_of(&types, own.type)
+  if count == 0 { return }
+  // Of one place that was not written since the call each member is found by its way. Else each is looked up now.
+  if size(&l, all) > 1 {
+    let atoms = types.atoms(own.type)
+    let first = l.pieces.count
+    for nth in 0..count {
+      let there = if Summaries.leads(&types, atoms[nth] else 0) then behind(&l, from, atom_path(&types, own.type, nth), true)
+          else empty
+      l.room.push(&l.pieces, contents(&l, &types, there))
+    }
+    l.spread[to] = sat(first + 1) else { return }
+  }
   var at = own.first
   while at != nowhere bound greatest(u32) {
     let atom = value_of(&l, at)
@@ -1036,7 +1055,7 @@ positional fn over_by(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shap
   let asks = Judged(base = at, shown = shown, spent = s.spent, spared = base.spared, facts = facts.rows.count)
   if length(l.judged) == 0 { l.judged = l.room.zeros(most_judged) }
   let words: u32x4 = (at, shown, s.spent, base.spared)
-  let slot = u32(hash(words) % most_judged)
+  let slot = u32(hash(words) >> (64 - judged_bits))
   let had = l.judged[slot] else Judged()
   let is_there = had.base == at and had.shown == shown and had.spent == s.spent and had.spared == base.spared
       and had.facts == asks.facts
@@ -1414,7 +1433,7 @@ positional fn entry_of(l: &Lifetimes, k: u32) -> Summaries.Entry? depth 4 {
 // at the end ([name_sites]).
 positional fn site_of(l: &Lifetimes, k: u32, path: u128) -> Summaries.Entry {
   let base = abode(&l, k)
-  let number = u64((l.named[k] else 0) & Summaries.most_sites)
+  let number = (l.named[k] else 0) >> (64 - Summaries.site_bits)
   return Summaries.Entry(
     outer = told(&l, path, most_steps),
     rest = Summaries.outside
@@ -1424,7 +1443,7 @@ positional fn site_of(l: &Lifetimes, k: u32, path: u128) -> Summaries.Entry {
   )
 }
 
-// A hash of both numbers. The second one is no seed of the first: that is only put over it bit by bit, so that the
+// A hash of both numbers, of which the highest bits are the best ones: the lowest follow from the lowest alone. The second one is no seed of the first: that is only put over it bit by bit, so that the
 // member 18 of the parameter 2 would be the member 16 of the parameter 0.
 positional fn hashed(a: u128, b: u64) -> u64 {
   let words: u64x4 = (wrap(a & 0xFFFFFFFFFFFFFFFF), wrap(a >> 64), b, 0)
@@ -1454,8 +1473,11 @@ positional fn name_sites(l: &Lifetimes, types: &Types.Table, facts: &Summaries.S
       let set = holds_at(&l, &l.leaving, n)
       let its = abode(&l, n)
       let around = l.named[its.base] else 0
-      if set == empty or (round == 0) != (base_of(&l, n).kind != .room) or (round > 0 and around == 0) { continue }
-      let of = entry_of(&l, n) else Summaries.Entry(outer = told(&l, its.path, most_steps), rest = around)
+      let kind = base_of(&l, n).kind
+      if set == empty or (round == 0) != (kind != .room) or (round > 0 and around == 0) { continue }
+      // A buffer of this function is gone at its end. A place that no caller can name is still another one than the next.
+      if kind == .local { continue }
+      let of = entry_of(&l, n) else Summaries.Entry(outer = told(&l, its.path, most_steps), rest = if round == 0 then its.base else around)
       let by = max(hashed(of.outer, of.rest), 1)
       for m in 0..size(&l, set) {
         let base = abode(&l, member(&l, set, m)).base
@@ -1581,6 +1603,27 @@ positional fn marks_ends(l: &Lifetimes) -> bool {
     is_any = true
   }
   return is_any
+}
+
+// Has a function whose walk was left before its end say no more than holds of the part that was seen. What it gives back
+// it may have filled again behind that, and whoever hears only of the end takes good memory for memory that is over. So
+// it says nothing of ends, and of what it puts only that this may lie there too.
+positional fn halve(l: &Lifetimes) {
+  let said = l.said.used()
+  for k in 0..length(said) {
+    let one = &said[k]
+    let verb = Summaries.verb(one.what)
+    let is_put = verb == u32(Summaries.Verb.puts)
+    let is_ended = verb == u32(Summaries.Verb.ends)
+        or verb == u32(Summaries.Verb.moves)
+        or verb == u32(Summaries.Verb.late)
+        or verb == u32(Summaries.Verb.after)
+    if is_ended or (is_put and Summaries.is_empty(one)) {
+      one = Summaries.Said()
+    } else if is_put {
+      one.what.rest = one.what.rest & ~Summaries.sure
+    }
+  }
 }
 
 // Takes back what was said from [from] on.
@@ -1902,21 +1945,14 @@ positional fn tells(
   }
 }
 
-// Has what was put anywhere tell that, behind a store or a call: all that is new since the last time.
-positional fn tells_all(
-  l: &Lifetimes,
-  types: &Types.Table,
-  facts: &Summaries.Shapes,
-  room: &Supplies.Supply,
-) {
-  let told = if l.retells then SharedMaps.empty else l.told
-  l.retells = false
-  l.told = l.now.holds
+// Has what lies anywhere when the function returns tell that. What lay there for a while in between is no matter of the
+// struct: whoever is called meanwhile is judged by what it reads and gives back, against the places as they are then.
+positional fn tells_all(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, room: &Supplies.Supply) {
   var key: u32 = 0
   while true bound greatest(u32) {
-    let k = SharedMaps.differs(&l.maps, l.told, told, key) else { break }
+    let k = next_held(&l, &l.leaving, key) else { break }
     key = sat(k + 1)
-    let what = SharedMaps.get(&l.maps, l.told, k) >> 1
+    let what = holds_at(&l, &l.leaving, k)
     if what != empty { tells(&l, &types, k, what, &facts, &room) }
   }
 }
@@ -2203,7 +2239,6 @@ positional fn new_room(
   let own = memory(&l, Abodes.Abode(kind = .room, nth = nth, root = at, born = at, way = way_of(&l)))
   if own == outer { return own }
   if let row = &l.g.all.used()[own] {
-    if row.source != empty and row.source != source { l.retells = true }
     row.type = type
     row.source = source
     row.lies = lies
@@ -2219,7 +2254,6 @@ positional fn again_room(l: &Lifetimes, types: &Types.Table, at: u32, own: u32, 
   let is_new = had.root == at or had.source == empty
   let from = if is_new then source else both(&l, had.source, source)
   let and_lies = if is_new then lies else both(&l, had.lies, lies)
-  if had.source != empty and from != had.source { l.retells = true }
   if let row = &l.g.all.used()[own] {
     row.source = from
     row.lies = and_lies
@@ -2261,6 +2295,21 @@ positional fn lies_of(l: &Lifetimes, types: &Types.Table, from: u32) -> u32 {
   return made
 }
 
+// The sources at [asked], and what each names as that which it gives room from. An arena is that already, and what else
+// lies in it is no source of its memory.
+positional fn with_named(l: &Lifetimes, types: &Types.Table, asked: u32) -> u32 {
+  var made = asked
+  for n in 0..size(&l, asked) {
+    let k = member(&l, asked, n)
+    let type = Abodes.type_at(&types, base_of(&l, k).type, abode(&l, k).path)
+    let is_source = Givers.is_source(&types, type)
+    if k == outer or (type != 0 and not is_source) { continue }
+    let there = if is_source then Grounds.stepped(&l.g, k, Givers.holder, true) else k
+    made = both(&l, made, contents(&l, &types, SetPools.one(there)))
+  }
+  return made
+}
+
 // The type of what a view or a reference of [type] shows, or 0.
 positional fn shown_type(types: &Types.Table, type: u32) -> u32 {
   var row = types.row(type)
@@ -2271,7 +2320,7 @@ positional fn shown_type(types: &Types.Table, type: u32) -> u32 {
 // Room that a source gives.
 positional fn take_room(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, at: u32, step: Core.Step) {
   let asked = leads(&l, &types, l.body.read(step, 0))
-  let from = both(&l, asked, contents(&l, &types, asked))
+  let from = with_named(&l, &types, asked)
   let own = new_room(
     &l,
     &types,
@@ -2541,7 +2590,7 @@ positional fn find_sites(
         is_open = true
       } else {
         let around = site_at(&l, one.what)
-        if around != outer { by = SharedMaps.most + u32(hashed(one.what.outer, around) % nested_names) }
+        if around != outer { by = SharedMaps.most + u32(hashed(one.what.outer, around) >> (64 - nested_bits)) }
       }
       let had = holders[nth] else { continue }
       if by != 0 { holders[nth] = if had == 0 then by else min(had, by) else { continue } }
@@ -2604,7 +2653,7 @@ positional fn takes(
     if own == outer { continue }
     let by = Summaries.Entry(outer = one.by.outer, rest = one.by.rest & ~Summaries.over)
     let asked = meant(&l, &types, &m, f, at, step, by, 0)
-    let from = both(&l, asked, contents(&l, &types, asked))
+    let from = with_named(&l, &types, asked)
     let lies = both(&l, lies_of(&l, &types, from), SetPools.common(&l.sets, from, SetPools.one(outer)))
     if not has(&l, made, own) {
       again_room(&l, &types, at, own, from, lies)
@@ -2613,7 +2662,6 @@ positional fn takes(
       let had = abode(&l, own)
       let more = both(&l, had.source, from)
       let and_lies = both(&l, had.lies, lies)
-      if more != had.source { l.retells = true }
       if let to = &l.g.all.used()[own] {
         to.source = more
         to.lies = and_lies
@@ -2786,7 +2834,6 @@ positional fn puts(
   side: u64,
   ended: Ended,
   lies: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) {
   let count = u32(min(length(all), greatest(u32)))
   let what = frame(&l, count)
@@ -2853,7 +2900,6 @@ positional fn puts(
       add(&l, &types, &m, f, at, step, all, there, one, ended, its, &begins, &lies)
     }
   }
-  tells_all(&l, &types, &lies, &room)
   // What the function gives.
   if gives {
     for k in 0..count {
@@ -3060,7 +3106,6 @@ positional fn calls(
   at: u32,
   step: Core.Step,
   lies: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) {
   let f = m.functions.get(step.number) else { return }
   let all = Summaries.rows(&m, others, step.number)
@@ -3141,13 +3186,13 @@ positional fn calls(
         takes(&l, &types, &m, f, at, step, all)
       }
       let which = if is_given then Summaries.only else Summaries.only | Summaries.failing
-      puts(&l, &types, &m, at, step, f, all, which, 0, ended, &lies, &room)
+      puts(&l, &types, &m, at, step, f, all, which, 0, ended, &lies)
       if is_given { l.yes = l.now } else { l.no = l.now }
       l.now = behind_it
     }
     l.split_at = at
   }
-  puts(&l, &types, &m, at, step, f, all, 0, side_at(&l, &types, &m, f, step, all), ended, &lies, &room)
+  puts(&l, &types, &m, at, step, f, all, 0, side_at(&l, &types, &m, f, step, all), ended, &lies)
   l.desk.truncate(places)
   read_by_two_names(&l, &types, &m, at, step, f, all, before, &lies)
 }
@@ -3560,7 +3605,6 @@ positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
   let source = both(&l, had.source, base.source)
   let lies = both(&l, had.lies, base.lies)
   let kin = both(&l, had.kin, base.kin)
-  if source != had.source { l.retells = true }
   if let row = &l.g.all.used()[aged_one] {
     row.source = source
     row.lies = lies
@@ -3841,7 +3885,6 @@ positional fn plain(
   at: u32,
   step: Core.Step,
   facts: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) {
   if not takes_along(step.op) {
     for k in 0..step.operands.count {
@@ -3927,7 +3970,6 @@ positional fn plain(
         } else {
           put_value(&l, &types, to, v)
         }
-        tells_all(&l, &types, &facts, &room)
       }
       if step.op == .store and step.flags & .made == .none { overwritten(&l, &types, step.type) }
     }
@@ -3943,7 +3985,6 @@ positional fn plain(
         let any_one = u128(Abodes.any_element)
         copy_over(&l, &types, behind(&l, to, any_one, false), behind(&l, from, any_one, false))
       }
-      tells_all(&l, &types, &facts, &room)
       if step.op != .pack { overwritten(&l, &types, step.type) }
     }
     fill {
@@ -3973,7 +4014,7 @@ positional fn plain(
       }
     }
     room { take_room(&l, &types, &facts, at, step) }
-    call { calls(&l, &types, &m, others, at, step, &facts, &room) }
+    call { calls(&l, &types, &m, others, at, step, &facts) }
     call_block { runs(&l, &types, at, step) }
     // The host and what lies at an address are given addresses and numbers, and no views: who takes an address answers
     // for what is read there. An address that they give can be one that they were given.
@@ -4213,7 +4254,6 @@ positional fn walk_parted(
   end: u32,
   nth: u32,
   facts: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) depth 4096 bound greatest(u32) {
   let begins = stack(State)
   begins = l.now
@@ -4221,7 +4261,7 @@ positional fn walk_parted(
   let had = l.answered
   let split = l.split_at
   take_answer(&l, nth, true)
-  walk_steps(&l, &types, &m, others, region, first, end, &facts, &room)
+  walk_steps(&l, &types, &m, others, region, first, end, &facts)
   l.answered = had
   l.knows = knew
   if l.split_at != split { l.split_at = nowhere }
@@ -4238,6 +4278,7 @@ positional fn walk_parted(
       while v != nowhere bound greatest(u32) {
         l.room.push(&gave, l.reach[v] else 0)
         l.room.push(&gave, l.through[v] else 0)
+        l.room.push(&gave, l.spread[v] else 0)
         v = next
         next = if v == nowhere then nowhere else value_of(&l, v).next
       }
@@ -4246,7 +4287,7 @@ positional fn walk_parted(
   }
   l.now = begins
   take_answer(&l, nth, false)
-  walk_steps(&l, &types, &m, others, region, first, end, &facts, &room)
+  walk_steps(&l, &types, &m, others, region, first, end, &facts)
   l.answered = had
   l.knows = knew
   if l.split_at != split { l.split_at = nowhere }
@@ -4260,8 +4301,12 @@ positional fn walk_parted(
       while v != nowhere bound greatest(u32) {
         let was = gave.get(read) else 0
         let by = gave.get(read + 1) else 0
-        read = sat(read + 2)
+        let pieces = gave.get(read + 2) else 0
+        read = sat(read + 3)
         let set = l.reach[v] else 0
+        if one.is_reached {
+          l.spread[v] = if l.now.is_reached then spread_of(&l, &types, &facts, v, pieces, &one) else pieces else { break }
+        }
         if was != set and one.is_reached {
           l.reach[v] = if l.now.is_reached
               then both(&l, met(&l, &types, &facts, was, &one, &l.now), met(&l, &types, &facts, set, &l.now, &one))
@@ -4277,6 +4322,27 @@ positional fn walk_parted(
   let _ = join(&l, &types, &facts, &l.now, &one)
 }
 
+// Where the pieces of the struct [v] are that was read on two ways, with those from [had] on where the way [one] read it
+// and [Lifetimes.spread] where the one at hand did, or 0 if one of them has none.
+positional fn spread_of(
+  l: &Lifetimes,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  v: u32,
+  had: u32,
+  one: &State,
+) -> u32 {
+  let own = l.spread[v] else 0
+  if own == 0 or had == 0 { return 0 }
+  let first = l.pieces.count
+  for nth in 0..parts_of(&types, value_of(&l, v).type) {
+    let was = met(&l, &types, &facts, l.pieces.get(i64(had) - 1 + nth) else empty, &one, &l.now)
+    let now = met(&l, &types, &facts, l.pieces.get(i64(own) - 1 + nth) else empty, &l.now, &one)
+    l.room.push(&l.pieces, both(&l, was, now))
+  }
+  return sat(first + 1)
+}
+
 // The steps of the region [at].
 positional fn walk_region(
   l: &Lifetimes,
@@ -4285,11 +4351,10 @@ positional fn walk_region(
   others: &[Modules.Shown],
   at: u32,
   facts: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) depth 4096 bound greatest(u32) {
   let own = l.body.regions[at] else { return }
   let knew = l.knows
-  walk_steps(&l, &types, &m, others, at, own.first, own.end, &facts, &room)
+  walk_steps(&l, &types, &m, others, at, own.first, own.end, &facts)
   l.knows = knew
 }
 
@@ -4303,7 +4368,6 @@ positional fn walk_steps(
   first: u32,
   end: u32,
   facts: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) depth 4096 bound greatest(u32) {
   var k = first
   // Behind a way that leaves nothing is done, by the answers at hand.
@@ -4315,17 +4379,17 @@ positional fn walk_steps(
     if let nth = parting_at(&l, region, k) {
       let one = l.parts.all.get(nth) else Forkings.Parting()
       let until = clamp(one.end, k + 1, end)
-      walk_parted(&l, &types, &m, others, region, k, until, nth, &facts, &room)
+      walk_parted(&l, &types, &m, others, region, k, until, nth, &facts)
       k = until
       continue
     }
     let step = l.body.step(k)
     if step.region == 0 {
-      plain(&l, &types, &m, others, k, step, &facts, &room)
+      plain(&l, &types, &m, others, k, step, &facts)
       k = sat(k + 1)
       continue
     }
-    construct(&l, &types, &m, others, k, step, &facts, &room)
+    construct(&l, &types, &m, others, k, step, &facts)
     k = max(l.body.behind(k), sat(k + 1))
   }
 }
@@ -4357,7 +4421,6 @@ positional fn blocks(
   at: u32,
   step: Core.Step,
   facts: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) depth 4096 bound greatest(u32) {
   let f = m.functions.get(step.number) else { return }
   let rows = Summaries.rows(&m, others, step.number)
@@ -4384,7 +4447,7 @@ positional fn blocks(
     note(&l, places + k, there)
   }
   if step.count > 0 { forget(&l, step.value, step.count) }
-  calls(&l, &types, &m, others, at, step, &facts, &room)
+  calls(&l, &types, &m, others, at, step, &facts)
   // The calls in the blocks use the table for their own.
   let sites = stack(Lists.List(Site))
   for one in l.sites { if one.serial == l.serial and one.serial != 0 { l.room.push(&sites, one) } }
@@ -4415,7 +4478,7 @@ positional fn blocks(
       }
       if sum_of(&l, block.params.at, block.params.count) != was { l.changed = true }
       l.now = entry_state
-      walk_region(&l, &types, &m, others, one, &facts, &room)
+      walk_region(&l, &types, &m, others, one, &facts)
       if l.now.is_reached {
         for k in 0..count {
           let of = if has_own_ends then noted(&l, places + k) else empty
@@ -4448,7 +4511,7 @@ positional fn blocks(
   if l.given != empty {
     l.serial = sat(l.serial + 1)
     for one in sites.used() { put_site(&l, Site(serial = l.serial, own = one.own, number = one.number)) }
-    puts(&l, &types, &m, at, step, f, rows, 0, side_at(&l, &types, &m, f, step, rows), Ended(), &facts, &room)
+    puts(&l, &types, &m, at, step, f, rows, 0, side_at(&l, &types, &m, f, step, rows), Ended(), &facts)
   }
   l.desk.truncate(places)
   l.given = outer_given
@@ -4509,14 +4572,13 @@ positional fn construct(
   at: u32,
   step: Core.Step,
   facts: &Summaries.Shapes,
-  room: &Supplies.Supply,
 ) depth 4096 bound greatest(u32) {
   if step.op == .call {
     for k in 0..step.operands.count {
       let v = l.body.read(step, k)
       if v != nowhere { use_of(&l, &types, &facts, at, v, .used) }
     }
-    blocks(&l, &types, &m, others, at, step, &facts, &room)
+    blocks(&l, &types, &m, others, at, step, &facts)
     return
   }
   if step.count > 0 { forget(&l, step.value, step.count) }
@@ -4541,7 +4603,7 @@ positional fn construct(
       // A loop of one turn begins that, and at the next one it is done.
       let had = l.answered
       if is_once { take_answer(&l, wrap(asks_more / 2 - 1), (nth == 0) == (asks_more & 1 == 0)) }
-      walk_region(&l, &types, &m, others, step.region, &facts, &room)
+      walk_region(&l, &types, &m, others, step.region, &facts)
       l.answered = had
       if is_once {
         if nth != 0 { break }
@@ -4554,10 +4616,10 @@ positional fn construct(
       if nth == most_walks - 1 { l.gaps = l.gaps | .turns }
     }
   } else if step.op == .attempt {
-    walk_region(&l, &types, &m, others, step.region, &facts, &room)
+    walk_region(&l, &types, &m, others, step.region, &facts)
     if let failed = &l.slots[slot + 2] { l.now = failed }
     if first.beside != 0 and l.now.is_reached {
-      walk_region(&l, &types, &m, others, first.beside, &facts, &room)
+      walk_region(&l, &types, &m, others, first.beside, &facts)
     }
   } else if step.op == .branch and first.beside != 0 {
     let condition = l.body.read(step, 0)
@@ -4570,7 +4632,7 @@ positional fn construct(
       go(&l, split == .yes)
     }
     let so = answer_at(&l, at)
-    if so != .no { walk_region(&l, &types, &m, others, step.region, &facts, &room) }
+    if so != .no { walk_region(&l, &types, &m, others, step.region, &facts) }
     // What the first one hands on waits, so that it shows whether the second one hands on something.
     let handed = stack(State)
     handed = l.slots[slot] else State()
@@ -4579,7 +4641,7 @@ positional fn construct(
     l.now = before
     know(&l, condition, false)
     taken_back(&l, condition)
-    if so != .yes { walk_region(&l, &types, &m, others, first.beside, &facts, &room) }
+    if so != .yes { walk_region(&l, &types, &m, others, first.beside, &facts) }
     l.knows = knew
     // Behind a way that leaves, the other one is what was taken.
     let is_second_left = not (l.slots[slot] else State()).is_reached
@@ -4594,7 +4656,7 @@ positional fn construct(
     var one = step.region
     while one != 0 bound greatest(u32) {
       l.now = before
-      walk_region(&l, &types, &m, others, one, &facts, &room)
+      walk_region(&l, &types, &m, others, one, &facts)
       one = (l.body.regions[one] else Core.Region()).beside
     }
   }
@@ -4656,6 +4718,7 @@ export positional fn walk(
   l.reach = supply.zeros(values)
   l.own = supply.zeros(values)
   l.through = supply.zeros(values)
+  l.spread = supply.zeros(values)
   l.slots = room([State; u64(deepest(&body)) * 3 + 3], &from) else { return false }
   l.slot_of = supply.zeros(steps)
   l.made_at = supply.zeros(steps)
@@ -4705,14 +4768,16 @@ export positional fn walk(
     l.knows = 0
     l.split_at = nowhere
     if l.asks != nowhere { take_answer(&l, parting, is_second == 0) }
-    walk_region(&l, &types, &m, others, 0, &facts, &room)
+    walk_region(&l, &types, &m, others, 0, &facts)
     if not l.now.is_reached { continue }
     leaves(&l, &types, &facts)
     let _ = join(&l, &types, &facts, &l.gives, &l.now)
     let _ = join(&l, &types, &facts, &l.fails, &l.now)
   }
+  tells_all(&l, &types, &facts, &room)
   conclude(&l, &types, &facts)
   if l.g.is_full { l.gaps = l.gaps | .places }
+  if l.gaps & (.places | .turns) != .none { halve(&l) }
   // Numbers from a table without memory are wrong ones, so nothing of this holds then.
   return not (l.room.short or l.g.room.short or l.sets.room.short or l.maps.room.short or l.from.room.short)
 }

@@ -32,6 +32,7 @@ const patience: u64 = 500000000
 
 /// Gives all files of [all] their new texts, or none.
 export positional fn write(m: &Shell.Shell, all: &[Rewrite]) -> Outcome {
+  if length(all) == 0 { return Outcome() }
   let ending = m.room.joined([".", m.room.decimal(Os.now_ns()), ".new\0"])
   let given: &[u64] = m.room.zeros(length(all))
   for k in 0..length(all) {
@@ -41,7 +42,7 @@ export positional fn write(m: &Shell.Shell, all: &[Rewrite]) -> Outcome {
     one.place = m.room.joined([path, "\0"])
     given[k] = u64(address(one)) else { break }
   }
-  if m.lacks() { return Outcome(wrong = (all[0] else Rewrite()).path) }
+  if m.lacks() { return Outcome(wrong = (all[0]).path) }
   Commands.together(&m, address(draft_one), given)
   var made = Outcome(wrong = first(for one in all where not one.is_drafted { one.path }) else "")
   // From here to the end nobody else can write much.
@@ -58,6 +59,39 @@ export positional fn write(m: &Shell.Shell, all: &[Rewrite]) -> Outcome {
     if one.is_moved { let _ = m.replace(one.path, one.was) } else { let _ = Os.remove(path = address(one.draft)) }
   }
   return made
+}
+
+/// Checks `Shell.within` for every file in [all], then writes all of them or none, reporting any failure.
+export positional fn write_all(m: &Shell.Shell, all: &[Rewrite]) -> bool {
+  if length(all) == 0 { return true }
+  var is_inside = true
+  for one in all {
+    if m.may_write(one.path) { continue }
+    if is_inside {
+      Shell.warn("puckc: No files changed: these lie outside of `")
+      Shell.warn(m.within)
+      Shell.warn("`, where alone this may write:\n")
+    }
+    is_inside = false
+    Shell.warn("puckc:   ")
+    Shell.warn(m.shown(one.path))
+    Shell.warn("\n")
+  }
+  if not is_inside { return false }
+  let came = write(&m, &all)
+  if came.wrong == "" { return true }
+  if came.is_other {
+    Shell.warn("puckc: No files changed: somebody wrote `")
+    Shell.warn(m.shown(came.wrong))
+    Shell.warn("` meanwhile. Run it again.\n")
+  } else {
+    Shell.warn("puckc: cannot write `")
+    Shell.warn(m.shown(came.wrong))
+    Shell.warn("`: ")
+    Shell.warn(m.why())
+    Shell.warn("\n")
+  }
+  return false
 }
 
 fn draft_one(given: ptr) -> u32 {

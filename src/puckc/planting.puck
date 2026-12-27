@@ -1,6 +1,7 @@
 /// `puckc plant`: plants simple mistakes in functions and tells which of them no `property` and no `example` notices.
 raw module Planting
 import Checkouts
+import CommandLine
 import Commands
 import Excerpts
 import Grammar
@@ -34,10 +35,10 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if one.text == "" or (one.text[0..2] else "") == "--" { return Usage.tell("plant") }
       options.only = one.text
       is_name = false
-    } else if one.text == "--only" {
+    } else if one.text == CommandLine.opt_only.word {
       if options.only != "" { return Usage.tell("plant") }
       is_name = true
-    } else if one.text == "--all" {
+    } else if one.text == CommandLine.opt_all.word {
       options.all = true
     } else if (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "plant", option = one.text)
@@ -54,7 +55,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not s.open(by = &m.system) or not t.open(by = &m.system) { return no_memory() }
   if not SessionSources.give(&m, &library, &s, paths.used())
       or not SessionSources.give(&m, &library, &t, paths.used()) {
-    return 2
+    return CommandLine.failed
   }
   s.keeps = true
   if not s.check() or not t.check() { return no_memory() }

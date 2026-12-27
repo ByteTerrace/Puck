@@ -1,4 +1,4 @@
-// puckc check --why
+// puckc check --trace
 /// `puckc why` plays code in which each value has a note of its name, and the checker knows as much of the noted value.
 module NotedValues
 

@@ -1,0 +1,11 @@
+// A part of an array that stands for a type left open is a view, however many elements it has.
+module ASliceForATypeLeftOpen
+
+fn pass(v: T) -> T where T in any { return v }
+
+fn first(v: &[u8; 8]) -> u8 {
+  let w = pass(v = v[2..6])
+  return w[0] else 0
+}
+
+example { first(v = stack([u8; 8])) == 0 }

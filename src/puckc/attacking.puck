@@ -6,6 +6,7 @@
 /// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
 raw module Attacking
 import Checkouts
+import CommandLine
 import FieldTimes
 import Hands
 import Identities
@@ -22,7 +23,7 @@ struct Asked {
   world: [u8] = ""
   watch: [u8] = ""
   out: [u8] = ""
-  seeds: u32 = 1
+  seeds: u32 = CommandLine.opt_seeds.usual
   plan: Hands.Plan
 }
 
@@ -32,7 +33,7 @@ positional fn refuse(why: [u8], word: [u8]) -> bool {
 }
 
 positional fn read(given: [Shell.Path], o: &Asked) -> bool {
-  o.plan.seed = 1
+  o.plan.seed = CommandLine.opt_random_seed.usual
   var at: u64 = 0
   while at < length(given) bound 4096 {
     let word = given[at].text
@@ -46,23 +47,29 @@ positional fn read(given: [Shell.Path], o: &Asked) -> bool {
     at += 1
     if value == "" { return refuse("something has to stand behind", word) }
     let number = Texts.parse_u64(text = value) else 0
-    if word == "--mood" {
+    if word == CommandLine.opt_mood.word {
       o.plan.mood = Hands.mood_of(name = value) else {
         return refuse("a hand is `calm`, `eager` or `frantic`, and not", value)
       }
-    } else if word == "--world" {
+    } else if word == CommandLine.opt_world.word {
       o.world = value
-    } else if word == "--watch" {
+    } else if word == CommandLine.opt_watch.word {
       o.watch = value
-    } else if word == "--out" {
+    } else if word == CommandLine.opt_out.word or word == CommandLine.opt_out_file.word {
       o.out = value
-    } else if word == "--seed" {
+    } else if word == CommandLine.opt_random_seed.word {
       o.plan.seed = Texts.parse_u64(text = value) else { return refuse("a seed is a whole number, and not", value) }
-    } else if word == "--seeds" and number > 0 and number <= 4096 {
+    } else if word == CommandLine.opt_seeds.word
+        and number >= CommandLine.opt_seeds.low
+        and number <= CommandLine.opt_seeds.high {
       o.seeds = u32(number)
-    } else if word == "--ticks" and number > 1 and number <= Hands.ticks_most {
+    } else if word == CommandLine.opt_ticks.word
+        and number >= CommandLine.hand_ticks.low
+        and number <= CommandLine.hand_ticks.high {
       o.plan.ticks = u32(number)
-    } else if word == "--pads" and number > 0 and number <= 4 {
+    } else if word == CommandLine.opt_pads.word
+        and number >= CommandLine.opt_pads.low
+        and number <= CommandLine.opt_pads.high {
       o.plan.pads = u32(number)
     } else {
       return refuse("`puckc help hand` says what there is, and that has no such", if number == 0 then word else value)
@@ -81,7 +88,7 @@ positional fn read(given: [Shell.Path], o: &Asked) -> bool {
 /// Writes one, or plays all that were asked for. Returns the exit code, which is 1 if one of them found something.
 export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   let o = stack(Asked)
-  if not read(given, &o) { return 2 }
+  if not read(given, &o) { return CommandLine.invalid }
   let room = stack([u8; Hands.room])
   if o.watch == "" {
     let text = written(&m, &room, o.plan) else { return too_long() }
@@ -97,11 +104,11 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   let names = stack(Lists.List(u8))
   let quiet = held(&m, o, still, "7", ["--ticks", "2"], &names, null) else {
     Shell.warn(m.room.joined(["puckc: `", o.path, "` does not play without anybody\n"]))
-    return 2
+    return CommandLine.failed
   }
   if quiet == "" {
     let _ = refuse(m.room.joined(["the state.txt under ", still, " has no field"]), o.watch)
-    return 2
+    return CommandLine.failed
   }
   if o.world == "" {
     let all = stack(Lists.List(u8))
@@ -174,12 +181,12 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
       address(stack(without.watcher())),
     ) else {
       Shell.warn(m.room.joined(["puckc: `", o.path, "` does not play ", count, " ticks without anybody\n"]))
-      return 2
+      return CommandLine.failed
     }
     let missed = unread_in(&m, &without, nobody.used())
     if missed != "" {
       Shell.warn(m.room.joined(["puckc: ", o.watch, " was not read after each tick without anybody: ", missed, "\n"]))
-      return 2
+      return CommandLine.failed
     }
     if say_parted(&m, name, o.watch, &times, &without, ends, long) {
       sat(found += 1)
@@ -195,12 +202,13 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
       "puckc: nobody played `", o.path, "`, so this says nothing of ", o.watch,
       ". The devices go to the first of its worlds by name that runs by itself, and that has no seat for them\n"
     ]))
-    return 2
+    return CommandLine.failed
   }
   let count = m.room.decimal(o.seeds)
   if found == 0 and unfinished == 0 {
     Shell.say(m.room.joined([
-      o.path, ": ", o.watch, " is with each of ", count, " hands what it is without anybody, after each tick\n"
+      o.path, ": ", o.watch, " matched the run without players at every tick for ", count,
+      (if o.seeds == 1 then " hand\n" else " hands\n")
     ]))
   } else {
     Shell.say(m.room.joined([o.path, ": ", m.room.decimal(found), " of ", count, " hands change ", o.watch]))

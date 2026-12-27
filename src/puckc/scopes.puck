@@ -1,6 +1,7 @@
 /// Which program a command is about, as its words say it: by paths, or by a root file and the folders in which its
 /// modules are looked up.
 raw module Scopes
+import CommandLine
 import Checkout
 import Checkouts
 import KeptFiles
@@ -20,11 +21,11 @@ export positional fn read(m: &Shell.Shell, command: [u8], words: [Shell.Path], t
   while at < length(words) bound Views.most {
     let word = words[at].text
     at += 1
-    if word == "--root" {
+    if word == CommandLine.opt_root.word {
       to.root = (words[at] else Shell.Path()).text
       at = sat(at + 1)
       if to.root != "" { continue }
-    } else if word == "--and" or (word[0..2] else "") != "--" {
+    } else if word == CommandLine.opt_and.word or (word[0..2] else "") != "--" {
       m.room.push(&to.paths, Shell.Path(text = word))
       continue
     }

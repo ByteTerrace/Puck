@@ -52,9 +52,6 @@ which says so (`BUD07`), and then the world has no plan there.
 
 ### Reading an estimate
 
-[`puckc prices`](../src/puckc/ticked.puck) runs each world alone and without
-input for 600 ticks. Its line `world <name>` adds what `tick` of all instances
-takes, usually and at the longest. Calls that answer another world are not in it.
 [Stack depth](../src/compiler/linker.puck) follows
 the deepest call chain, including saved registers and return addresses.
 The composer allows 8 MiB for an unresolved system call. Frame recording
@@ -90,14 +87,10 @@ counts and quotient widths. Of a loop it also supplies how its turns
 [spread](../src/compiler/spreads.puck), for the branches that a pass makes on
 their number, such as whether they fill a block. The estimator
 needs 1,000 accepted calls in at most 2,000 seeded draws.
-Each line of [the list](prices.txt) has a mark behind its two times: `-` where
+Each time has a mark behind its two times: `-` where
 the usual one was counted, `guess` for loops that nobody counted, there or in
 what is called, and `depth` for such calls. `/guess` behind it says so of the
-longest time. `puckc prices` compares marked lines apart from the others.
-Lines `by the worlds` have what each world did in 600 ticks of its own, alone
-and without input, in the interpreter: the calls, branches and turns are counted
-in today's code. What only the node calls has none.
-
+longest time.
 ## 3. The CPU need
 
 At a switch from A to B, the old state and its snapshots must survive until

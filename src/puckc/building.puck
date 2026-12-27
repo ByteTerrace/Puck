@@ -1,5 +1,6 @@
 /// `puckc build` and `puckc compose`: the files that a node runs of a program, with or without the plans of its worlds.
 raw module Building
+import CommandLine
 import Blueprints
 import Builds
 import Checkouts
@@ -111,25 +112,25 @@ positional fn work(
   while at < length(words) bound 4096 {
     let word = words[at].text
     at += 1
-    if word == "--out" {
+    if word == CommandLine.opt_out.word {
       out = (words[at] else Shell.Path()).text
       at += 1
-    } else if word == "--platform" {
+    } else if word == CommandLine.opt_platform.word {
       system = Systems.named((words[at] else Shell.Path()).text) else {
         let _ = Checkouts.refuse(first = "`--platform` takes `windows`, `linux` or `web`", second = "", third = "")
-        return 2
+        return CommandLine.invalid
       }
       at += 1
     } else if (word[0..2] else "") == "--" {
       let _ = Checkouts.refuse(first = "unknown option `", second = word, third = "`")
-      return 2
+      return CommandLine.invalid
     } else {
       m.room.push(&paths, Shell.Path(text = word))
     }
   }
   if paths.count == 0 or out == "" {
     let _ = Checkouts.refuse(first = "name a file or a folder", second = "", third = "")
-    return 2
+    return CommandLine.invalid
   }
   m.last = Shell.now()
   let library = stack(Workspace.Library)
@@ -141,7 +142,7 @@ positional fn work(
   b.system = system
   s.follow(&before)
   Workspace.follow_library(&m, &library, &known)
-  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return CommandLine.failed }
   if kept.is_open { Workspace.keep_library(&library, &known, &kept) }
   Linking.tell(&m, &s, "reading")
   if not resume(&m, &s, out, folder) { return 1 }

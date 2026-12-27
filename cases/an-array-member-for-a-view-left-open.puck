@@ -1,0 +1,17 @@
+// `&t.nodes` is a view of the array where it lies, also for a member whose elements have a type that is left open.
+module AnArrayMemberForAViewLeftOpen
+import Lists
+
+struct Node { a: u32 }
+
+struct Trial {
+  nodes: [Node; 4]
+}
+
+fn filled(t: &Trial) -> u32 {
+  let nodes = stack(Lists.List(memory = &t.nodes, count = 0))
+  let _ = nodes.push(item = Node(a = 7))
+  return t.nodes[0].a
+}
+
+example { filled(t = stack(Trial)) == 7 }

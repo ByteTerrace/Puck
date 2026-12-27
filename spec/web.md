@@ -129,12 +129,12 @@ changes has not moved meanwhile, and leaves the constants out, which the program
 There are two forms of an image, the images of ISA 1 and ISA 2 in the [code table](plan.md#the-code-table) of the plan for
 the processor `web`. The plan is the one that every other system has. The upper one is
 for browsers with the wide arithmetic of 128 bits. `level` says 2 where `WebAssembly.validate` takes an `i64.add128`.
-Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --upper` makes
+Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --isa upper` makes
 a program of that form, which other browsers refuse.
 
 `puckc` reads its own modules back ([`WasmReader`](../src/compiler/wasm_reader.puck)): it checks them as a browser does
-and makes machine code of them. So `puckc check --web` runs every test as WebAssembly too, `puckc states` plays each
-world in both forms, and `puckc run` one with `--end web` or `--end wide`, all without a browser. This says what is
+and makes machine code of them. So `puckc check --platform web` runs every test as WebAssembly too, `puckc states` plays each
+world in both forms, and `puckc run` one with `--platform web` or `--platform web --isa upper`, all without a browser. This says what is
 right and never how long a page takes: that code works on the lanes of a `v128` in registers of 64 bits, where a
 browser has an instruction. Ask the profiler of a browser for a time. What the
 [lines](../src/compiler/wasm_helps.puck) for one instruction of x86 say is held against V8 by

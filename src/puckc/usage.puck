@@ -1,1267 +1,223 @@
-/// What the commands take, as `puckc help` says it.
+/// Help and diagnostics use the same command descriptions as argument checking.
 raw module Usage
-import Spellings
+import CommandLine
+import Lists
 import Shell
+import Texts
 
-// A line of the help, and the command that it tells of. That of what is only for work on the compiler is told apart.
-positional struct Line { command: [u8] work: bool text: [u8] }
+positional fn show_option(w: &Texts.Writer, o: CommandLine.Option) {
+  w.write("  ")
+  w.write(o.word)
+  if o.value != "" {
+    w.write(" ")
+    w.write(o.value)
+  }
+  if o.multiple { w.write(" ...") }
+  w.write("\n      ")
+  w.write(o.says)
+  if o.word == CommandLine.opt_seconds.word {
+    w.write(" Without another limit, worlds play for ")
+    w.write_number(CommandLine.profile_world_seconds)
+    w.write(" seconds.")
+  }
+  if o.word == CommandLine.opt_judge.word {
+    w.write(" Supply ")
+    w.write_number(CommandLine.judge_least_runs)
+    w.write(" to ")
+    w.write_number(CommandLine.judge_most_runs)
+    w.write(" runs per side.")
+  }
+  if o.word == CommandLine.opt_kind.word {
+    for kind in CommandLine.edit_kinds {
+      w.write(" ")
+      w.write(kind)
+    }
+  }
+  if o.usual != 0 {
+    w.write(" Default ")
+    w.write_number(o.usual)
+    w.write(".")
+  }
+  if o.number {
+    w.write(" Range ")
+    w.write_number(o.low)
+    if o.high == greatest(u64) {
+      w.write(" and above.")
+    } else {
+      w.write(" to ")
+      w.write_number(o.high)
+      w.write(".")
+    }
+  }
+  w.write("\n")
+}
 
-const lines: [Line] = [
-  ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
-  (
-    "run",
-    false,
-    "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--beside]"
-  ),
-  ("run", false, "                                          [--record] [--twice] [--replay <file>] [--keep name=file]"),
-  ("run", false, "                                          [--console] [--paused] [--json] [--no-gamepads]"),
-  (
-    "run",
-    false,
-    "                                          Play the worlds of these paths together and take each edit. --headless"
-  ),
-  (
-    "run",
-    false,
-    "                                          plays without a window until Ctrl+C. --ticks n advances the fastest"
-  ),
-  (
-    "run",
-    false,
-    "                                          world by n more ticks as fast as they compute, without a window or"
-  ),
-  ("run", false, "                                          edits (n > 0). Both save and print the state at the end:"),
-  (
-    "run",
-    false,
-    "                                          16 lines of each array, and all of it in state.txt beside the save."
-  ),
-  (
-    "run",
-    false,
-    "                                          A world that a fault stops before that makes the exit code 1."
-  ),
-  ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
-  ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
-  (
-    "run",
-    false,
-    "                                          --fresh replaces that save. Use --fresh --seed s to repeat a run"
-  ),
-  (
-    "run",
-    false,
-    "                                          (1 to 32 hex digits). --frames includes healthy 300-frame reports."
-  ),
-  (
-    "run",
-    false,
-    "                                          --frames n draws n frames as fast as the card can, in a window that"
-  ),
-  (
-    "run",
-    false,
-    "                                          stays hidden, tells what each pass took on the card, and ends."
-  ),
-  (
-    "run",
-    false,
-    "                                          --end web runs what a page would: the images go through WebAssembly and back,"
-  ),
-  ("run", false, "                                          and --end wide what one with wide arithmetic would."),
-  ("run", false, "                                          Both tell what is right, and never how long a page takes."),
-  ("run", false, "                                          --end low runs the code that every processor can run,"),
-  ("run", false, "                                          also where this one has code of its own."),
-  (
-    "run",
-    false,
-    "                                          A line on standard input reads the state, as Boats.hold, asks a world, as"
-  ),
-  (
-    "run",
-    false,
-    "                                          tide.cast(size = 20), or tells the host to wait, pause, step or quit. See"
-  ),
-  (
-    "run",
-    false,
-    "                                          spec/console.md. --json answers in JSON. --console lets puckc mcp find these"
-  ),
-  (
-    "run",
-    false,
-    "                                          worlds. --paused holds them before the first tick. --no-gamepads"
-  ),
-  ("run", false, "                                          has a window take no gamepad of this machine."),
-  (
-    "run",
-    false,
-    "                                          --replay has the players of a replay play the worlds from their first tick"
-  ),
-  ("run", false, "                                          on (--fresh), and says which state is not as that says."),
-  (
-    "run",
-    false,
-    "                                          --record keeps what each world was given, as a replay in bytes."
-  ),
-  (
-    "run",
-    false,
-    "                                          --twice goes back every few ticks and runs them once more, as the node does"
-  ),
-  (
-    "run",
-    false,
-    "                                          after a fault, and stops a world that comes to another state"
-  ),
-  (
-    "run",
-    false,
-    "                                          (NOD39). Such worlds need two to three times as long to play."
-  ),
-  (
-    "hand",
-    false,
-    "puckc hand <world> [--seed n] [--mood calm|eager|frantic] [--ticks n] [--pads n] [--world <name>] [--out <file>]"
-  ),
-  (
-    "hand",
-    false,
-    "                                          Write what a random player does as a replay. Each seed is one."
-  ),
-  ("hand", false, "          --watch <Module.field> [--seeds n] [--out <dir>]"),
-  (
-    "hand",
-    false,
-    "                                          Play the world with n of them, and keep the replay of each in which the"
-  ),
-  (
-    "hand",
-    false,
-    "                                          field, such as `Stroll.fault`, is not what it is after the same tick without"
-  ),
-  (
-    "hand",
-    false,
-    "                                          anybody, with the first such tick. A fault that takes itself back counts."
-  ),
-  (
-    "replay",
-    false,
-    "puckc replay <file> [--out <file>]        Check a replay, or write one in bytes as the text that people read:"
-  ),
-  ("replay", false, "            world stroll                  a world that runs by itself, one line for each"),
-  ("replay", false, "            seed 7                        the seed of all of them"),
-  ("replay", false, "            rules stroll <digest>         the rules it was made with, if it matters"),
-  (
-    "replay",
-    false,
-    "            60   stick 1 left 0 -1        from tick 60 on player 1 pushes up; +8000 behind a tick is 8 ms into it"
-  ),
-  ("replay", false, "            600  holds stroll <state>     what a world holds then, or nothing to be told"),
-  ("replay", false, "            600  end                      the last tick"),
-  ("replay", false, "          gamepad <player> [deck|dualsense|edge|switch|steam|triton [air]], leave <player>,"),
-  ("replay", false, "          press and release <player> <button>..., stick and finger <player> left|right <x> <y>,"),
-  (
-    "replay",
-    false,
-    "          finger <player> left|right up, trigger <player> left|right <0 to 1>, turn and pull <player> <x> <y> <z>,"
-  ),
-  (
-    "replay",
-    false,
-    "          key <name> [down|up], click left|right|middle|back|forward [down|up], mouse <x> <y>, point <x> <y>,"
-  ),
-  (
-    "replay",
-    false,
-    "          wheel <steps> [<across>], touch and pen <number> down|move|up <x> <y> [<force>], text <words>,"
-  ),
-  (
-    "replay",
-    false,
-    "          compose <words>, size <width> <height>, blur, seat <world> <number> <bytes>. A # begins a remark."
-  ),
-  (
-    "profile",
-    false,
-    "puckc profile <path>... [--seconds n] [--code | --function <Module.function>] [--json] [<option of run>...] [-- <word>...]"
-  ),
-  (
-    "profile",
-    false,
-    "                                          Tell where the time of a run goes: about every millisecond where each"
-  ),
-  (
-    "profile",
-    false,
-    "                                          thread is, by function and by line of the source. Worlds play as `run`"
-  ),
-  (
-    "profile",
-    false,
-    "                                          plays them, for 10 or n seconds with ticks as fast as they compute, or"
-  ),
-  (
-    "profile",
-    false,
-    "                                          as --headless, --ticks or --frames says. A program is linked, gets the"
-  ),
-  (
-    "profile",
-    false,
-    "                                          words behind -- and runs to its end, or for n seconds. --code adds the"
-  ),
-  (
-    "profile",
-    false,
-    "                                          machine code of each function with a tenth of the time or more, and the"
-  ),
-  (
-    "profile",
-    false,
-    "                                          share at each instruction; --function that of one. --json prints how"
-  ),
-  (
-    "profile",
-    false,
-    "                                          often each function and line was met, as JSON Lines. A --replay is"
-  ),
-  ("profile", false, "                                          played again and again until the seconds are over."),
-  ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
-  ("why", false, "          [--replay <file> [--data <name>=<file>]] [--world <name>] [--out <dir>]"),
-  ("why", false, "puckc why <path> [--replay <file>] [--world <name>] [--out <dir>]"),
-  (
-    "why",
-    false,
-    "puckc why <path> --against <seed|path|run> [--tick n] [--seed s] [--replay <file>] [--world <name>] [--out <dir>]"
-  ),
-  (
-    "why",
-    false,
-    "                                          Explain the last assignment and the values that led to it."
-  ),
-  (
-    "why",
-    false,
-    "                                          Play from a save, from the start with --seed, or by a --replay."
-  ),
-  (
-    "why",
-    false,
-    "                                          --against finds the first difference in that field through tick n."
-  ),
-  (
-    "why",
-    false,
-    "                                          Without a field it names every field that differs: at the first tick of two"
-  ),
-  (
-    "why",
-    false,
-    "                                          histories, between a replay in bytes and the save of a run, or between the"
-  ),
-  ("why", false, "                                          saves of the runs in --out and --against."),
-  (
-    "why",
-    false,
-    "                                          Without a field, tell why the world stopped: the tick that failed,"
-  ),
-  ("why", false, "                                          its line and the values there."),
-  (
-    "check",
-    false,
-    "puckc check <path>... [--root <file>] [--fix] [--json] [--each] [--web] [--passes] [--invited] [--scribble] [--why] [--say] [--reference <dir>]"
-  ),
-  (
-    "check",
-    false,
-    "                                          Check sources and run examples and `property` tests. --fix applies"
-  ),
-  ("check", false, "                                          edits marked as fixes in place, even if errors remain."),
-  (
-    "check",
-    false,
-    "                                          --json prints diagnostics as JSON Lines and omits file update notices."
-  ),
-  (
-    "check",
-    false,
-    "                                          A file with `// says` comments is a case: it passes when the check says"
-  ),
-  (
-    "check",
-    false,
-    "                                          what it says, and --fix leaves it. --each checks each file under the"
-  ),
-  (
-    "check",
-    false,
-    "                                          paths as a program of its own, several at a time in processes of their"
-  ),
-  ("check", false, "                                          own: a file on which puckc itself stops fails, and the"),
-  ("check", false, "                                          others are checked all the same."),
-  (
-    "check",
-    false,
-    "                                          --web tries the blocks as WebAssembly too, as before a merge."
-  ),
-  (
-    "check",
-    false,
-    "                                          --passes has the interpreter run what the passes make of the blocks too."
-  ),
-  (
-    "check",
-    false,
-    "                                          --invited gives the code of the blocks the copies that the price"
-  ),
-  ("check", false, "                                          model puts in the place of calls, as a program has it."),
-  (
-    "check",
-    false,
-    "                                          --scribble runs the first inputs of each block one instruction at"
-  ),
-  (
-    "check",
-    false,
-    "                                          a time and overwrites the memory below the stack behind each."
-  ),
-  (
-    "check",
-    false,
-    "                                          --why checks them too as `puckc why` plays them, as before a merge."
-  ),
-  ("check", false, "                                          --say writes into each file what the check says of it."),
-  (
-    "explain",
-    false,
-    "puckc explain [<code>[.<case>]]           Show a rejected program and its correction. For a code with several cases,"
-  ),
-  (
-    "explain",
-    false,
-    "                                          choose one for details, as in puckc explain T011.stack. Omit the code to list all."
-  ),
-  (
-    "explain",
-    false,
-    "                                          Outside of a checkout it has the rule of a code and no programs."
-  ),
-  (
-    "explain",
-    true,
-    "puckc explain --check                     Check that each code has these programs and that they say what they should."
-  ),
-  (
-    "format",
-    false,
-    "puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting"
-  ),
-  (
-    "format",
-    false,
-    "                                          and exits with 1 if any need changes. It writes nothing."
-  ),
-  (
-    "build",
-    false,
-    "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
-  ),
-  (
-    "links",
-    false,
-    "puckc links [<path>...]                   Check that each link of the documents, and of the comments of"
-  ),
-  (
-    "links",
-    false,
-    "                                          sources, leads to a file and a heading that are there. Without a path"
-  ),
-  (
-    "links",
-    false,
-    "                                          it takes the documents of the checkout. It asks nothing of the web."
-  ),
-  ("compose", false, "puckc compose <path>... [--out <dir>] [--platform web]"),
-  (
-    "compose",
-    false,
-    "                                          Build and store plans under <dir>/o. Derive migrations from prior plans"
-  ),
-  (
-    "compose",
-    false,
-    "                                          and update plan digests in <dir>/w/<name>. No saves are migrated here."
-  ),
-  (
-    "serve",
-    false,
-    "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
-  ),
-  ("page", false, "puckc page [<folder>...] [--out <dir>] [--serve] [--made] [--port <n>] [--network]"),
-  (
-    "page",
-    false,
-    "                                          Write a page of the web under <dir>, else out/page, that plays the"
-  ),
-  (
-    "page",
-    false,
-    "                                          worlds of the checkout and has this compiler for who changes them."
-  ),
-  (
-    "page",
-    false,
-    "                                          --serve gives it to browsers of this machine at 127.0.0.1, port 8080"
-  ),
-  (
-    "page",
-    false,
-    "                                          or <n>, until Ctrl+C. --made serves what is there already."
-  ),
-  ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--upper] [--reference <dir>] [--reveals]"),
-  (
-    "link",
-    false,
-    "           [--product <name> --company <name> --version <a.b.c.d> [--version-text <text>] [--description <text>]]"
-  ),
-  (
-    "link",
-    false,
-    "                                          Link one entry module and all it needs. Output defaults to the module"
-  ),
-  (
-    "link",
-    false,
-    "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
-  ),
-  ("link", false, "                                          console) and the optional product identity flags."),
-  (
-    "link",
-    false,
-    "                                          With --upper all code is that of ISA 2, and the program ends with a line"
-  ),
-  ("link", false, "                                          that says so where that cannot run."),
-  (
-    "link",
-    false,
-    "                                          --reference writes the pages of the program under <dir> in the same run, as"
-  ),
-  ("link", false, "                                          `reference` does, and so does check."),
-  (
-    "link",
-    false,
-    "                                          --reveals lists each place of the program where a secret becomes public:"
-  ),
-  (
-    "link",
-    false,
-    "                                          the function, and the byte of its code that calls for it."
-  ),
-  (
-    "cache",
-    false,
-    "puckc cache [--older <days>] [--remove]   Tell how many files lie in the build cache, by the compiler that"
-  ),
-  ("cache", false, "                                          made them and by the day they were taken last."),
-  (
-    "cache",
-    false,
-    "                                          The folder is that of --cache-at, or out/cache of the checkout. --older"
-  ),
-  (
-    "cache",
-    false,
-    "                                          tells only of those that nobody took for so many days, and of drafts"
-  ),
-  (
-    "cache",
-    false,
-    "                                          older than an hour. With --remove they go. Whatever goes is made again"
-  ),
-  ("cache", false, "                                          when a command needs it."),
-  (
-    "states",
-    true,
-    "puckc states [<world>...] [--keep] | --one Play every world of the checkout for ten minutes of its time, as fast as it computes,"
-  ),
-  (
-    "states",
-    true,
-    "                                          and name those that end in another state than spec/states.txt says. --keep writes it."
-  ),
-  (
-    "states",
-    true,
-    "                                          Then the same as both forms of WebAssembly and with each tick played twice, and"
-  ),
-  ("states", true, "                                          saves into worlds that `run` plays."),
-  (
-    "states",
-    true,
-    "                                          Each *.replay beside a world plays too, and has to come to the states that it says."
-  ),
-  (
-    "states",
-    true,
-    "                                          With names, as in `puckc states pinball`, only those play, with their replays."
-  ),
-  ("states", true, "                                          What was wrong stands once more at the end."),
-  (
-    "states",
-    true,
-    "                                          --one asks only whether each world is one for every system and processor, after an"
-  ),
-  ("states", true, "                                          edit that was undone, and for another compiler."),
-  (
-    "times",
-    true,
-    "puckc times [--keep] [--runs n]           Time each stage of a build of std, the node and each world, with an empty"
-  ),
-  (
-    "times",
-    true,
-    "                                          cache and then with what that cached, as the least of n builds (default 7). Say"
-  ),
-  (
-    "times",
-    true,
-    "                                          which are slower than spec/times.txt. Exit 1 if one is slower or has no line there."
-  ),
-  ("times", true, "                                          --keep writes the new times instead."),
-  ("times", true, "puckc times --commands [link] [check] [cases] [--against <puckc>] [--runs n] [--json]"),
-  (
-    "times",
-    true,
-    "                                          Time whole commands as somebody waits for them, each in a process of its own:"
-  ),
-  (
-    "times",
-    true,
-    "                                          a link of the compiler and a check of std, first with nothing kept but"
-  ),
-  (
-    "times",
-    true,
-    "                                          what lies beside the seed and then again, and `check --each cases` by the"
-  ),
-  (
-    "times",
-    true,
-    "                                          number of its processes. Say the least, the middle and the most of n runs (3)."
-  ),
-  (
-    "times",
-    true,
-    "                                          Name groups to time only these. --against has another puckc in turn with this"
-  ),
-  (
-    "times",
-    true,
-    "                                          one, and says as `measure --judge` does which takes less. --json prints a"
-  ),
-  ("times", true, "                                          line for each run, which that takes too."),
-  (
-    "hashes",
-    true,
-    "puckc hashes                              Link the compiler and compose every world twice, with two numbers that the tables of"
-  ),
-  (
-    "hashes",
-    true,
-    "                                          the compiler hash from, on several cores and on one, and compare: these may decide how"
-  ),
-  ("hashes", true, "                                          long something takes and nothing else."),
-  (
-    "proofs",
-    true,
-    "puckc proofs [<rule>]                     Prove the rules by which the compiler makes code simpler, or the one on that line of"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          their table, for all values, constants and ranges of each choice of types. Say for"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          which types it is wrong or has no proof. A rule can also be given as text, such as"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          'x / a => x >> log(a) when power(a)'. Exit 1 if a rule is wrong."
-  ),
-  (
-    "proofs",
-    true,
-    "puckc proofs <path>... [--calls]          List each line with `=>` of an `identity` in these sources and in what they use, or without a"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          path of the library behind the rules: how it was shown, what both sides cost, how many calls use"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          it and how many do not. Exit 1 if one costs too much. Then count"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          the calls of each function with such a line, by version, and by the reason why a call stays"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          as it is. --calls lists them: where each stands, what is known of its numbers, which condition"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          of the line that came furthest is not known, or both prices."
-  ),
-  ("proofs", true, "puckc proofs --passes [<path>...] [--upper] [--say]"),
-  (
-    "proofs",
-    true,
-    "                                          Ask of each function in these sources, or in the library, whether the passes leave what it gives"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          as it was, for every input there is, and count what is open by its reason. --upper asks this of"
-  ),
-  (
-    "proofs",
-    true,
-    "                                          the code for Zen 4, --say tells what came of each. Exit 1 for one that an input tells apart."
-  ),
-  ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
-  (
-    "edits",
-    true,
-    "                                          Make edits of a program (default worlds/nightshift) as an author would, 20 kinds in turn,"
-  ),
-  (
-    "edits",
-    true,
-    "                                          and save each into a session that goes on. Each save has to come to the bytes or the"
-  ),
-  (
-    "edits",
-    true,
-    "                                          messages of a full build. Say what each checked and made, and how much of that differs."
-  ),
-  ("ask", false, "puckc ask <name> [<path>... [--and <path>...]...]"),
-  (
-    "ask",
-    false,
-    "                                          Look up a name such as Bytes.copy or copy, its docs, calls, uses and links."
-  ),
-  (
-    "ask",
-    false,
-    "                                          Use a module name such as Random to list its exports in source order."
-  ),
-  ("ask", false, "puckc ask <Module.function> --code [--called] [--upper] [<path>...]"),
-  (
-    "ask",
-    false,
-    "                                          Print a function's machine code as compiled for the baseline target (Zen 2), each"
-  ),
-  (
-    "ask",
-    false,
-    "                                          instruction with its Steam Deck latency and uops under its source line, the constant"
-  ),
-  (
-    "ask",
-    false,
-    "                                          that a number in it is, and how often the worlds call it. Without a path the function is"
-  ),
-  (
-    "ask",
-    false,
-    "                                          one of the standard library. --upper compiles for the upper target (Zen 4) and"
-  ),
-  (
-    "ask",
-    false,
-    "                                          estimates timing on Zen 4. --called shows the code that the function has in a program"
-  ),
-  (
-    "ask",
-    false,
-    "                                          that calls it, where a struct of 64 bytes or more goes by its address. It leaves out what"
-  ),
-  (
-    "ask",
-    false,
-    "                                          one caller alone would change: constants, and code that goes into it. A function that"
-  ),
-  (
-    "ask",
-    false,
-    "                                          takes another one, or a block, has no code by itself: then it says who calls it."
-  ),
-  (
-    "ask",
-    false,
-    "                                          With --called, a module, or `std` for the library, makes all that it exports."
-  ),
-  ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
-  (
-    "rename",
-    false,
-    "                                          Rename a declaration, parameter (Bytes.copy.count) or local"
-  ),
-  (
-    "rename",
-    false,
-    "                                          (File.puck:12:7) in code and in the links of comments. A module"
-  ),
-  (
-    "rename",
-    false,
-    "                                          rename can rename its file. `rename all @file` reads a name and its"
-  ),
-  (
-    "rename",
-    false,
-    "                                          new one from each line. Nothing is written if more than names would change."
-  ),
-  (
-    "rename",
-    false,
-    "                                          --root <file> <folder>... in the place of paths names a program by its root"
-  ),
-  (
-    "rename",
-    false,
-    "                                          and the folders for its modules, an earlier one first, also for change, move, ask and check."
-  ),
-  ("change", false, "puckc change <function> <parameters> [<path>... [--and <path>...]...]"),
-  (
-    "change",
-    false,
-    "                                          Update the parameter list and calls in place, even if errors remain."
-  ),
-  (
-    "change",
-    false,
-    "                                          Quote the whole list, e.g. \"(to: &[u8], count: u64 = 4)\". Give each"
-  ),
-  (
-    "change",
-    false,
-    "                                          new parameter a value for calls. Omitted parameters are removed."
-  ),
-  ("move", false, "puckc move <Module.name>... <Module> [<path>... [--and <path>...]...]"),
-  (
-    "move",
-    false,
-    "                                          Move declarations from one module with leading comments, examples"
-  ),
-  (
-    "move",
-    false,
-    "                                          and exclusive helpers. Update imports and uses in place if checks pass."
-  ),
-  ("plant", false, "puckc plant <path>... [--only <function-or-constant>] [--all]"),
-  (
-    "plant",
-    false,
-    "                                          Plant simple mistakes in the functions that `property` and `example` reach, one at a time,"
-  ),
-  (
-    "plant",
-    false,
-    "                                          and tell which ones no block notices, each with an input that shows it. Exits with 1 if there"
-  ),
-  (
-    "plant",
-    false,
-    "                                          are any. --all adds those for which no input that shows a difference was found."
-  ),
-  (
-    "plant",
-    false,
-    "                                          Give a module by its path. --only must match a function or constant to plant in."
-  ),
-  ("reference", false, "puckc reference [<path>... [--and <path>...]...] [--out <dir>]"),
-  (
-    "reference",
-    false,
-    "                                          Write Markdown pages for modules and interfaces under <dir>, mirroring"
-  ),
-  (
-    "reference",
-    false,
-    "                                          source directories. Start at index.md. Pages are cached, and made again"
-  ),
-  (
-    "reference",
-    false,
-    "                                          where something that they show has changed. <dir> is out/reference."
-  ),
-  (
-    "",
-    false,
-    "A path is a .puck file or directory. The default output directory is out. Standard modules load automatically."
-  ),
-  (
-    "",
-    false,
-    "For ask, rename, change, move and reference, separate complete programs with --and. Omitting paths selects"
-  ),
-  (
-    "",
-    false,
-    "the checkout's engine programs and worlds. Refactorings can edit those sources, including imported modules."
-  ),
-  ("", false, "`puckc help compiler` lists the commands for work on the compiler itself and on the speed of its code."),
-  (
-    "seed",
-    true,
-    "puckc seed                                Write bootstrap/seed: the compiler as a program for Windows and Linux, once"
-  ),
-  ("seed", true, "                                          that has made itself again."),
-  ("uses", true, "puckc uses [functions|constants|tables] [<path>...] [--most n]"),
-  (
-    "uses",
-    true,
-    "                                          Rank what the code names by how often all uses of one thing run in a tick, with the places"
-  ),
-  (
-    "uses",
-    true,
-    "                                          that use it. Each world plays 120 ticks for it. A second list ranks them by one job of the"
-  ),
-  (
-    "uses",
-    true,
-    "                                          compiler. Without a path, the checkout's programs and worlds."
-  ),
-  ("uses", true, "puckc uses numbers [--upper] [<path>...] [--most n]"),
-  (
-    "uses",
-    true,
-    "                                          Rank the whole numbers as they are written, with each spelling: `64`, `0x40` and `1 << 6` are one"
-  ),
-  (
-    "uses",
-    true,
-    "                                          number written three ways. Beside them stands how often the code holds each, and where a form of"
-  ),
-  (
-    "uses",
-    true,
-    "                                          the machine code is longer than its number needs; --upper counts that code for the upper target (Zen 4)."
-  ),
-  ("uses", true, "puckc uses pieces [<path>...] [--most n]"),
-  (
-    "uses",
-    true,
-    "                                          Rank small pieces of the intermediate code, two to six operations without names, by the cycles"
-  ),
-  (
-    "uses",
-    true,
-    "                                          that the price model gives all places of one in a tick, on Zen 2; Zen 4 stands beside it."
-  ),
-  ("find", true, "puckc find \"<expression>\" [--upper] [<path>...] [--most n]"),
-  (
-    "find",
-    true,
-    "                                          List each place whose code is that expression, such as \"max(x, y) - min(x, y)\", with how often"
-  ),
-  (
-    "find",
-    true,
-    "                                          it runs, what it costs on Zen 2 (--upper: Zen 4) and the machine code that it becomes. The"
-  ),
-  ("find", true, "                                          letters a to k are constants, the others any values."),
-  (
-    "prices",
-    true,
-    "puckc prices [--keep] [--by <percent>]    Print estimated usual and longest Steam Deck times for standard functions"
-  ),
-  (
-    "prices",
-    true,
-    "                                          and world ticks, and which lines rose or fell by more than so many percent (1)"
-  ),
-  (
-    "prices",
-    true,
-    "                                          of spec/prices.txt, the most first, with how many they are. A line whose usual"
-  ),
-  (
-    "prices",
-    true,
-    "                                          time nobody counted has a mark behind its times (guess, turn or depth), and"
-  ),
-  ("prices", true, "                                          those come behind the others."),
-  ("prices", true, "                                          --keep updates spec/prices.txt."),
-  ("prices", true, "puckc prices --between <board> <board> [--by <percent>]"),
-  (
-    "prices",
-    true,
-    "                                          Say the same of two such files, the older one first, and price nothing."
-  ),
-  ("prices", true, "puckc prices --weave [--upper] [<Module>...]"),
-  (
-    "prices",
-    true,
-    "                                          Estimate each `workload` block with inlining and with every call kept"
-  ),
-  (
-    "prices",
-    true,
-    "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
-  ),
-  ("prices", true, "                                          target (Zen 4), and print the difference."),
-  (
-    "prices",
-    true,
-    "puckc prices --weave --each [--upper] [--opposed] [--by <percent>] [--longest] [--json] [<Module | path>...]"
-  ),
-  (
-    "prices",
-    true,
-    "                                          List each decision of the inliner for the `workload` blocks: which limit"
-  ),
-  (
-    "prices",
-    true,
-    "                                          made it, and the model's price of the block with the calls of that"
-  ),
-  (
-    "prices",
-    true,
-    "                                          function inside and with them apart. --opposed leaves only those that"
-  ),
-  (
-    "prices",
-    true,
-    "                                          the model has elsewhere, by more than so many percent (25)."
-  ),
-  (
-    "prices",
-    true,
-    "                                          --longest finds the longest times too, which takes twice as long."
-  ),
-  ("worktree", false, "puckc worktree <name>"),
-  ("worktree", false, "puckc worktree remove <name>"),
-  ("worktree", false, "puckc worktree --hook"),
-  (
-    "worktree",
-    false,
-    "                                          Make .worktrees/<name> in the main checkout. Use the branch of that name"
-  ),
-  (
-    "worktree",
-    false,
-    "                                          or start it at the calling worktree's HEAD. Print the path."
-  ),
-  (
-    "worktree",
-    false,
-    "                                          Use up to 100 ASCII letters, digits, dots, underscores, hyphens and /."
-  ),
-  (
-    "worktree",
-    false,
-    "                                          Use exact case and portable Git names. HEAD and remove are reserved."
-  ),
-  (
-    "worktree",
-    false,
-    "                                          remove takes away a clean worktree, including ignored files, and keeps"
-  ),
-  (
-    "worktree",
-    false,
-    "                                          its branch. --hook reads a Claude Code worktree event on standard input."
-  ),
-  (
-    "attend",
-    true,
-    "puckc attend [--from <pipe>]              Do one command after the other for `puckc mcp`, which starts this itself."
-  ),
-  ("mcp", false, "puckc mcp [--tool-timeout <seconds>]"),
-  (
-    "mcp",
-    false,
-    "                                          Serve a coding agent over standard input and output, by the Model Context"
-  ),
-  (
-    "mcp",
-    false,
-    "                                          Protocol: it has these commands as tools, and starts worlds of its own, says"
-  ),
-  (
-    "mcp",
-    false,
-    "                                          lines to them and sees a picture. It starts this itself. --tool-timeout says"
-  ),
-  ("mcp", false, "                                          for how long the client waits for a tool."),
-  ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
-  ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
-  (
-    "measure",
-    false,
-    "                                          Time the calls that `workload` blocks stand for on this processor:"
-  ),
-  (
-    "measure",
-    false,
-    "                                          alone, and where each call waits for the one before, in cycles of the"
-  ),
-  (
-    "measure",
-    false,
-    "                                          core, beside the prices of the model. Of a function its blocks, of a"
-  ),
-  (
-    "measure",
-    false,
-    "                                          module or a path all of them, one line each. --against times the"
-  ),
-  (
-    "measure",
-    false,
-    "                                          same calls of a second function of that module and tells which takes"
-  ),
-  (
-    "measure",
-    false,
-    "                                          less. --lines does so for the two sides of the lines with `=>` behind"
-  ),
-  (
-    "measure",
-    false,
-    "                                          what is named. --baseline takes the code for every processor, --tsc"
-  ),
-  (
-    "measure",
-    false,
-    "                                          counts time and not the core's cycles. --near gives each loop so"
-  ),
-  (
-    "measure",
-    false,
-    "                                          few calls that what they read stays in the first cache, as the model"
-  ),
-  (
-    "measure",
-    false,
-    "                                          has it, if one call does. The time of a row is the mean over"
-  ),
-  (
-    "measure",
-    false,
-    "                                          n places of its code, its records and its stack (--places, 1 to 16,"
-  ),
-  (
-    "measure",
-    false,
-    "                                          8 without it), beside how far another run may lie by how far these"
-  ),
-  ("measure", false, "                                          are apart. --seed n draws other cases and places"),
-  (
-    "measure",
-    false,
-    "                                          and --budget s gives each row s seconds (2). --json prints JSON"
-  ),
-  ("measure", false, "                                          Lines."),
-  ("measure", false, "puckc measure <Module.function>... --inside|--apart <caller> <callee>"),
-  (
-    "measure",
-    false,
-    "                                          Time it with the calls of one function in another inside, or apart."
-  ),
-  ("measure", false, "puckc measure <Module.function>... --ways flat|bytes|search|single"),
-  (
-    "measure",
-    false,
-    "                                          Time it with each jump that goes one of many ways through a table with"
-  ),
-  (
-    "measure",
-    false,
-    "                                          a distance for each number, through one of bytes in front of the"
-  ),
-  (
-    "measure",
-    false,
-    "                                          distances, by compared jumps alone, or with one such jump in a loop"
-  ),
-  ("measure", false, "                                          and not one for each arm."),
-  ("measure", false, "puckc measure --decisions <file> [--baseline] [--seed n] [--budget s]"),
-  (
-    "measure",
-    false,
-    "                                          Time both sides of each line that prices --weave --each --json"
-  ),
-  ("measure", false, "                                          wrote, and print JSON Lines."),
-  ("measure", false, "puckc measure --judge <run>... [--against <run>...] [--share <percent>] [--json]"),
-  (
-    "measure",
-    false,
-    "                                          Tell by several runs which side takes less: files that --decisions"
-  ),
-  (
-    "measure",
-    false,
-    "                                          printed, or those of --json from before and, behind --against, as"
-  ),
-  (
-    "measure",
-    false,
-    "                                          many from after a change. All questions are judged together, so"
-  ),
-  (
-    "measure",
-    false,
-    "                                          that no more than so many percent (5) of the answers are chance."
-  ),
-  ("measure", false, "puckc measure --fit <run>..."),
-  (
-    "measure",
-    false,
-    "                                          Tell by files of --json, from Linux on the processor that the model is"
-  ),
-  (
-    "measure",
-    false,
-    "                                          of, how many cycles it lacks for each wrong guess, each line waited"
-  ),
-  (
-    "measure",
-    false,
-    "                                          for, each load held up and each call, and which rows it leaves far off."
-  ),
-  ("facts", true, "puckc facts [\"<condition>\"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]"),
-  (
-    "facts",
-    true,
-    "                                          Tell of functions as machine code: what one costs in a tick, its size,"
-  ),
-  (
-    "facts",
-    true,
-    "                                          registers, spills, calls, the checks that nothing proved and its dear"
-  ),
-  (
-    "facts",
-    true,
-    "                                          instructions, ranked by the first or by a column. A condition such as"
-  ),
-  (
-    "facts",
-    true,
-    "                                          \"leaf and spills > 0\" or \"Lists and checks\" narrows them, and lists"
-  ),
-  (
-    "facts",
-    true,
-    "                                          the source lines of checks and dear instructions that it names. An"
-  ),
-  (
-    "facts",
-    true,
-    "                                          unknown word lists the columns. --sizes leaves out every time and count"
-  ),
-  (
-    "facts",
-    true,
-    "                                          of runs, and so is the fastest. --upper tells of the code for the upper"
-  ),
-  ("facts", true, "                                          target (Zen 4).")
-]
+const page_size: u32 = 16384
 
-// What every command takes, of which [Puckc] takes care.
-const always: [u8] = """
-Each command also takes
-  --cores k                               Work on k threads (1 to 64), here and in the ticks of `run`. Without it a
-                                          command has one for each core. More than that share the cores, where these
-                                          have two threads each, and more than all of those count as all. The number
-                                          changes the time and never the result. PUCK_CORES=k says so for every
-                                          command.
-  --cache-at <dir>                        Have the build cache, which is what the next command can take, in <dir> and
-                                          not in the folder `cache` beside what is made. Several checkouts and
-                                          commands can share it at the same time. PUCK_CACHE_AT=<dir> says so for
-                                          every command.
-  --in <dir>                              Work in the folder <dir>, as if the command had been started there.
-  --within <dir>                          Write and remove nothing outside of <dir> but what is cached.
-  --cache-report                          Say what was made and what the cache had, and how long each phase took.
-  --cache-verify                          Make again what the cache has, compare, and stop where that differs. It says
-                                          what --cache-report does too.
-  --cache-fault                           Do the same with one word of the cache changed first, to see that this is
-                                          found out. PUCK_CACHE=report, verify or fault say these three for every
-                                          command.
+positional fn options(w: &Texts.Writer, name: [u8]) {
+  if name == "" {
+    for o in CommandLine.common { show_option(&w, o) }
+  } else {
+    for b in CommandLine.bindings {
+      if b.command != name { continue }
+      show_option(&w, b.setting)
+      for rule in CommandLine.requirements {
+        if rule.command == name and rule.setting.word == b.setting.word {
+          w.write("      Requires ")
+          w.write(rule.other.word)
+          w.write(".\n")
+        }
+      }
+      let note = CommandLine.condition(name, b.setting.word)
+      if note != "" {
+        w.write("      ")
+        w.write(note)
+        w.write("\n")
+      }
+    }
+  }
+}
 
-"""
+positional fn print_options(name: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; page_size])))
+  options(&w, name)
+  Shell.say(w.written() else "Option help is too long.\n")
+}
 
-/// Says what all commands take, or with [work] those for work on the compiler.
-export positional fn all(work: bool) {
-  for k in 0..length(lines) {
-    if lines[k].work != work { continue }
-    Shell.say(lines[k].text)
+positional fn heading(lines: &Texts.Cursor) -> [u8] {
+  while lines.rest != "" bound page_size {
+    let line = lines.read_part('\n')
+    if (line[0..4] else "") == "  --" { return Texts.nth_part(line[2..] else "", ' ', 0) }
+  }
+  return ""
+}
+
+// Read the actual headings back. Every accepted option must occur exactly once, and no others.
+positional fn matches(v: CommandLine.Verb) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; page_size])))
+  options(&w, v.name)
+  options(&w, "")
+  let page = w.written() else { return false }
+  let lines = stack(Texts.Cursor(rest = page))
+  for b in CommandLine.bindings {
+    if b.command == v.name and heading(&lines) != b.setting.word { return false }
+  }
+  for o in CommandLine.common { if heading(&lines) != o.word { return false } }
+  return heading(&lines) == ""
+}
+
+example {
+  for v in CommandLine.verbs { matches(v) }
+}
+
+positional fn show(v: CommandLine.Verb) {
+  Shell.say("puckc ")
+  Shell.say(v.name)
+  if v.operands != "" {
+    Shell.say(" ")
+    Shell.say(v.operands)
+  }
+  Shell.say("\n  ")
+  Shell.say(v.summary)
+  Shell.say("\n  ")
+  Shell.say(v.details)
+  Shell.say("\n")
+  if CommandLine.option(v, CommandLine.opt_and.word).word != "" {
+    Shell.say("  Without paths, use the engine programs and worlds.")
+    if CommandLine.is_refactoring(v.name) { Shell.say(" Can edit imported modules.") }
     Shell.say("\n")
   }
-  Shell.say(always)
+  print_options(v.name)
+  Shell.say("\n")
 }
 
-/// Whether there is a command of this name.
-export positional fn is_command(name: [u8]) -> bool {
-  return name != "" and any(for k in 0..length(lines) { lines[k].command == name })
+fn shared() {
+  Shell.say("For help, use")
+  for flag in CommandLine.help_flags {
+    Shell.say(" ")
+    Shell.say(flag)
+    if flag == CommandLine.help_flags[0] { Shell.say(" or") }
+  }
+  Shell.say(" alone or immediately before or after the command.\nOptions for every command\n")
+  print_options("")
+  Shell.say("PUCK_CACHE selects ")
+  for k in 0..length(CommandLine.cache_modes) {
+    if k > 0 { Shell.say(if k + 1 == length(CommandLine.cache_modes) then " or " else ", ") }
+    Shell.say(CommandLine.cache_modes[k])
+  }
+  Shell.say(". Use a separate output directory to protect existing saves.\n")
+  Shell.say("Exit ")
+  Shell.say_number(CommandLine.success)
+  Shell.say(" on success, ")
+  Shell.say_number(CommandLine.failed)
+  Shell.say(" on a failure or difference, ")
+  Shell.say_number(CommandLine.invalid)
+  Shell.say(" for invalid arguments.\n")
 }
 
-/// Says what the command [name] takes, or that there is none. Returns whether there is one.
+/// Prints a page of commands and the shared options.
+export positional fn all(work: bool) {
+  for v in CommandLine.verbs { if v.compiler == work { show(v) } }
+  shared()
+}
+
+/// Whether [name] names a command.
+export positional fn is_command(name: [u8]) -> bool { return CommandLine.index(name) != none }
+
+/// Prints a command or suggests a spelling.
 export positional fn say(name: [u8]) -> bool {
-  if is_command(name) {
-    for k in 0..length(lines) {
-      if lines[k].command != name { continue }
-      Shell.say(lines[k].text)
-      Shell.say("\n")
-    }
-    Shell.say(always)
+  if let k = CommandLine.index(name) {
+    let v = CommandLine.verbs[k] else { return false }
+    show(v)
+    shared()
     return true
   }
-  Shell.say("puckc: there is no command `")
-  Shell.say(name)
-  Shell.say("`")
-  var near: [u8] = ""
-  for k in 0..length(lines) { if Spellings.closer(name, lines[k].command, near) { near = lines[k].command } }
-  if near != "" {
-    Shell.say("; did you mean `")
-    Shell.say(near)
-    Shell.say("`?")
+  return report(
+    CommandLine.verb_help,
+    CommandLine.Problem(reason = "unknown command", word = name, suggestion = CommandLine.nearest_verb(name)),
+  )
+}
+
+positional fn report(name: [u8], bad: CommandLine.Problem) -> bool {
+  Shell.warn("puckc: ")
+  Shell.warn(bad.reason)
+  Shell.warn(" `")
+  Shell.warn(bad.word)
+  Shell.warn("`")
+  if bad.suggestion != "" {
+    Shell.warn(if bad.reason == "incompatible options" then " and `"
+        else if bad.reason == "missing option" then " for `"
+        else ". Try `")
+    Shell.warn(bad.suggestion)
+    Shell.warn("`")
   }
-  Shell.say("\n")
-  all(false)
+  Shell.warn(". See puckc help")
+  if name != CommandLine.verb_help {
+    Shell.warn(" ")
+    Shell.warn(name)
+  }
+  Shell.warn(".\n")
   return false
 }
 
-/// Says what the command [name] takes to somebody who called it otherwise. Returns the exit code for that.
-export positional fn tell(name: [u8]) -> u32 {
-  let _ = say(name)
-  return 2
+/// Checks the entire invocation before any option takes effect, also for the persistent worker.
+export positional fn accepts(m: &Shell.Shell, name: [u8], rest: [Shell.Path]) -> bool {
+  let k = CommandLine.index(name) else { return say(name) }
+  let v = CommandLine.verbs[k] else { return false }
+  let words = stack(Lists.List([u8]))
+  for one in rest { m.room.push(&words, one.text) }
+  let bad = CommandLine.inspect(v, words.used())
+  return bad.reason == "" or report(name, bad)
 }
 
-/// Says that the command has no such option. Returns the exit code for that.
+/// Prints the grammar after an invalid combination of words.
+export positional fn tell(name: [u8]) -> u32 {
+  let _ = say(name)
+  return CommandLine.invalid
+}
+
+/// Reports a command-specific constraint.
 export fn unknown(command: [u8], option: [u8]) -> u32 {
-  Shell.warn("puckc: unknown or incomplete option `")
-  Shell.warn(option)
-  Shell.warn("` for `")
-  Shell.warn(command)
-  Shell.warn("`\n")
-  let _ = say(command)
-  return 2
+  let _ = report(command, CommandLine.Problem(reason = "invalid or misplaced option", word = option))
+  return CommandLine.invalid
 }

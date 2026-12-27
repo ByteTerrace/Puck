@@ -45,7 +45,7 @@ sources() {
 # Has the seed link the program [2] as [1].
 seeded() {
   sources $2 | sort -u > $o/$1.list; rm -f $o/bin/$1$exe
-  PUCK_CORES=$jobs PUCK_CACHE_AT=$PWD/$o/cache "$seed" link $2 $(cat $o/$1.list) --platform $platform --out $o/bin/$1$exe > $o/$1.txt 2>&1
+  PUCK_CORES=$jobs PUCK_CACHE_AT=$PWD/$o/cache "$seed" link $2 $(cat $o/$1.list) --platform $platform --out-file $o/bin/$1$exe > $o/$1.txt 2>&1
   [ -f $o/bin/$1$exe ] && return
   echo "$1 does not link:"; grep -A6 "error\|^puckc" $o/$1.txt | cut -c1-200 | head -40; exit 1
 }
@@ -185,7 +185,7 @@ self() {
   linked; selfmade
   for cores in 1 6; do for turn in 1 2 3; do
     export PUCK_CORES=$cores
-    rm -rf $o/none; PUCK_CACHE_AT=$PWD/$o/none measured "today, $cores threads, $turn" "$seed" link $selfmaking $(cat $o/make.list) --platform $platform --out $o/try/today$exe
+    rm -rf $o/none; PUCK_CACHE_AT=$PWD/$o/none measured "today, $cores threads, $turn" "$seed" link $selfmaking $(cat $o/make.list) --platform $platform --out-file $o/try/today$exe
     measured "new without the passes, $cores threads, $turn" "$own" link $o/try/new$exe $selfmaking -- @$o/make.list
     measured "new with the passes, $cores threads, $turn" "$own" link $o/try/new-passes$exe $selfmaking --polish -- @$o/make.list
   done; done

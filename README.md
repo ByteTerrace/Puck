@@ -3,9 +3,9 @@
 [Make a world](spec/author.md) · [Language reference](spec/lang.md) · [Engine contracts](spec/README.md)
 
 [Set up puckc](spec/author.md#set-up) here. Use `puckc ask Gamepads` for a
-module's exports or `puckc ask mul_wide` for a built-in. For a browsable index,
-`puckc reference` writes `out/reference/index.md`, and `puckc link` does with `--reference <dir>`
-in the run that makes the program.
+module's exports or `puckc ask mul_wide` for a built-in. 
+Use `puckc help <command>` or `puckc <command> --help` for options and defaults. [Choosing a command](src/puckc/README.md#choosing-a-command)
+explains when to use `build`, `compose`, `link` and `page`.
 
 The [compiler](src/puckc/README.md) builds the [standard modules](src/std/README.md)
 and the runtime. The [launcher](src/launcher/launcher.puck) is what a player starts. It starts the

@@ -3,6 +3,7 @@
 ///
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
 raw module CacheFiles
+import CommandLine
 import CacheDigests
 import Checkouts
 import Commands
@@ -91,11 +92,11 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   while at < length(words) bound 64 {
     let word = words[at].text
     at += 1
-    if word == "--remove" {
+    if word == CommandLine.opt_remove.word {
       o.removes = true
       continue
     }
-    if word != "--older" { return Usage.unknown(command = "cache", option = word) }
+    if word != CommandLine.opt_older.word { return Usage.unknown(command = "cache", option = word) }
     o.days = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else {
       return Usage.unknown(command = "cache", option = word)
     }
@@ -104,7 +105,7 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if o.removes and not o.has_days {
     let _ = Checkouts.refuse(first = "`--remove` needs `--older <days>`, which says what", second = "", third = "")
-    return 2
+    return CommandLine.invalid
   }
   let home = Checkouts.home(&m)
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))

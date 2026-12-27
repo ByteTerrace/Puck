@@ -20,6 +20,11 @@ folder outside the worktrees, so that they build on what each other made.
 `check` tries the blocks of a module once and takes them as passing as long as nothing that they reach changes.
 `puckc check <path> --cache-verify` tries all of them again and compares.
 
+Use `puckc help run`, `puckc -h run` or `puckc run --help` for the run options. `--out <dir>` selects the directory containing
+the save. `--fresh` replaces that save. To reproduce a run, use a separate directory
+and give `--seed` the same 1 to 32 hexadecimal digits. The decimal `--random-seed` of
+`puckc hand` selects a random player.
+
 ## The ferry
 
 Save this as `out/ferry/ferry.puck` in UTF-8. Keep the [example](lang.md#documentation)

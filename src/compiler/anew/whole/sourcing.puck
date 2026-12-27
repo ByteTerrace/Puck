@@ -442,7 +442,8 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
       return false
     }
   }
-  comments(&p)
+  // `check` judges the comments. A command that only makes a program says nothing of their links.
+  if tests { comments(&p) }
   judge(&p)
   return not p.room.short
 }

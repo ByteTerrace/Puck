@@ -32,7 +32,7 @@ const holds = (what, is_so) => {
 // ---- The browser
 
 const profile = mkdtempSync(join(tmpdir(), 'visits-'));
-const server = spawn(puckc, ['page', '--out', folder, '--made', '--port', `${port}`], { stdio: 'ignore' });
+const server = spawn(puckc, ['page', '--out', folder, '--serve-existing', '--port', `${port}`], { stdio: 'ignore' });
 const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
   '--enable-unsafe-webgpu', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 let socket, last = 0;

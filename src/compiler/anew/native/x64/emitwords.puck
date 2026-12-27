@@ -148,6 +148,27 @@ positional fn turns(w: &Seats.Work, d: Lir.Arg, a: Lir.Arg, b: Lir.Arg) -> bool 
   return not w.ends(a) and w.ends(b)
 }
 
+// Makes a sum or the difference to a number in another register than those that it is made of. It leaves the flags alone.
+positional fn adds_beside(w: &Seats.Work, i: Lir.Ins, to: u8, first: Lir.Arg, second: Lir.Arg) -> bool {
+  if i.op != .alu or (i.member != 0 and i.member != 5) { return false }
+  let a = w.register_of(first)
+  if a == no_register or a == to { return false }
+  let other = w.spot(second)
+  if other.at == .number {
+    // In four bytes a number that is less than nothing has its sign in bit 31.
+    let whole: i64 = wrap(other.number)
+    let low: i32 = wrap(whole)
+    let plain = if i.size == 4 then i64(low) else whole
+    let by = if i.member == 0 then plain else sat(-plain)
+    if by < least(i32) or by > greatest(i32) { return false }
+    w.memory(the_lea, i.size, to, Seats.Mem(base = a, disp = wrap(i32(by))))
+    return true
+  }
+  if i.member != 0 or not Notes.is_general(other) { return false }
+  w.memory(the_lea, i.size, to, Seats.Mem(base = a, index = other.register))
+  return true
+}
+
 // Works on a value of the frame in its slot, where that gets the result and no register holds it.
 positional fn works_in_place(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, first: Lir.Arg, second: Lir.Arg) -> bool {
   if d.what != .value or not w.stays.is_framed(d) or w.stays.kept_for(d.value) != Stays.nowhere { return false }
@@ -185,6 +206,10 @@ positional fn two_operands(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if w.register_of(second) == to and w.register_of(first) != to { to = w.scratch() }
   if multiplies and second.what == .number and Seats.is_small(second.number, i.size) {
     times(&w, i.size, to, first, second.number)
+    w.put(d, to)
+    return
+  }
+  if adds_beside(&w, i, to, first, second) {
     w.put(d, to)
     return
   }

@@ -7,6 +7,7 @@
 /// to, and this keeps the runs that it started until its client goes. The module is raw because threads and other
 /// programs take addresses.
 raw module McpServing
+import CommandLine
 import Base64
 import Checkouts
 import Consoles
@@ -100,15 +101,19 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if at == null { return 1 }
   let w = &view_from_pointer(&[Work], at, 1)[0]
   for k in 0..length(words) {
-    if words[k].text != "--tool-timeout" { continue }
-    w.seconds = u32(min(Texts.parse_u64(text = (words[k + 1] else Shell.Path()).text) else 0, 1000000))
+    if words[k].text != CommandLine.opt_tool_timeout.word { continue }
+    w.seconds = u32(min(
+      Texts.parse_u64(text = (words[k + 1] else Shell.Path()).text) else 0,
+      CommandLine.opt_tool_timeout.high,
+    ))
   }
   if length(words) != (if w.seconds == 0 then 0 else 2) {
-    return Checkouts.refuse(
+    let _ = Checkouts.refuse(
       first = "mcp takes `--tool-timeout` with the seconds that its client waits for a tool, and nothing else",
       second = "",
       third = "",
     )
+    return CommandLine.invalid
   }
   // Nothing but messages may go to standard output.
   Shell.turn_aside()
@@ -631,34 +636,54 @@ positional fn is_over(r: &Run) -> bool { return atomic_add(u32, address(r.done),
 
 // What a start names, each as a whole path. Returns what is wrong, or nothing.
 positional fn paths_in(m: &Shell.Shell, of: Mcp.Message, to: &Lists.List(Shell.Path)) -> [u8] {
-  let given = stack(Texts.Cursor(rest = Mcp.text_given(&m.room, of, "path")))
-  while given.rest != "" bound 64 else { return "`path` names more than 64 things" } {
-    let one = Texts.trimmed(given.read_part('\n'))
-    if one == "" { continue }
+  for one in Mcp.texts_given(&m.room, of, "paths") {
     let path = m.whole(one)
     if not Shell.is_folder(path) and not Shell.is_file(path) {
       return m.room.joined(["there is no `", one, "`; paths begin at ", m.here])
     }
     m.room.push(&to, Shell.Path(text = path))
   }
-  return if to.count == 0 then "`path` names a folder or a file with a world" else ""
+  return if to.count == 0 then "`paths` needs at least one directory or file with a world" else ""
 }
 
 // The words of the `puckc run` that a start asks for.
 positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], out: [u8], bond: u64) -> [u8] {
   let words = stack(Lists.List(u8))
-  m.room.push_all(&words, "run\0")
+  m.room.push_all(&words, m.room.joined([CommandLine.verb_run, "\0"]))
   for one in paths { m.room.push_all(&words, m.room.joined([one.text, "\0"])) }
   m.room.push_all(
     &words,
-    m.room.joined(["--console\0--fresh\0--out\0", out, "\0--owner\0", m.room.decimal(bond), "\0"]),
+    m.room.joined([
+      CommandLine.opt_console.word,
+      "\0",
+      CommandLine.opt_fresh.word,
+      "\0",
+      CommandLine.opt_out.word,
+      "\0",
+      out,
+      "\0",
+      CommandLine.opt_owner.word,
+      "\0",
+      m.room.decimal(bond),
+      "\0"
+    ]),
   )
-  m.room.push_all(&words, if Mcp.truth_given(of, "window") then "--no-gamepads\0" else "--headless\0")
-  if Mcp.truth_given(of, "paused") { m.room.push_all(&words, "--paused\0") }
+  m.room.push_all(
+    &words,
+    m.room.joined([
+      if Mcp.truth_given(of, "window") then CommandLine.opt_no_gamepads.word else CommandLine.opt_headless.word, "\0"
+    ]),
+  )
+  if Mcp.truth_given(of, "paused") { m.room.push_all(&words, m.room.joined([CommandLine.opt_paused.word, "\0"])) }
   let seed = Mcp.text_given(&m.room, of, "seed")
-  if seed != "" { m.room.push_all(&words, m.room.joined(["--seed\0", seed, "\0"])) }
+  if seed != "" { m.room.push_all(&words, m.room.joined([CommandLine.opt_seed.word, "\0", seed, "\0"])) }
   // Each run has a store of its own, but the compiler takes what any of them made.
-  if m.shared == "" { m.room.push_all(&words, m.room.joined(["--cache-at\0", Checkouts.home(&m), "/out/mcp/cache\0"])) }
+  if m.shared == "" {
+    m.room.push_all(
+      &words,
+      m.room.joined([CommandLine.opt_cache_at.word, "\0", Checkouts.home(&m), "/out/mcp/cache\0"]),
+    )
+  }
   m.room.push_all(&words, m.held())
   return words.used()
 }

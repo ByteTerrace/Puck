@@ -38,6 +38,8 @@ const stride: u32 = 4032
 const the_add: Instructions.Named = Seats.named("add")
 const the_lea: Instructions.Named = Seats.named("lea")
 const the_mov: Instructions.Named = Seats.named("mov")
+const the_pop: Instructions.Named = Seats.named("pop")
+const the_push: Instructions.Named = Seats.named("push")
 const the_ret: Instructions.Named = Seats.named("ret")
 const the_test: Instructions.Named = Seats.named("test")
 const the_zeroupper: Instructions.Named = Seats.named("zeroupper")
@@ -88,6 +90,20 @@ positional fn on_register(name: [u8], r: u8) -> Assembler.Note {
   return Assembler.Note(row = Seats.named(name).row, size = 8, a = r, count = 1)
 }
 
+// Works out from [note] itself where rsp stands behind it, and whether each register gets back what it held.
+positional fn weigh(w: &Seats.Work, note: Assembler.Note) {
+  if note.row == the_push.row {
+    w.down = sat(w.down + 8)
+    w.pushed = (w.pushed << 4) | (note.a & 15)
+  } else if note.row == the_pop.row {
+    if w.pushed & 15 != note.a & 15 { w.owes = true }
+    w.down = sat(w.down - 8)
+    w.pushed = w.pushed >> 4
+  } else if note.numbered and note.a == Seats.rsp {
+    w.down = sat(w.down + (if note.member == the_add.member then sat(-note.number) else note.number))
+  }
+}
+
 positional fn on_stack(member: u8, bytes: u32) -> Assembler.Note {
   return Assembler.Note(
     number = i64(bytes),
@@ -102,6 +118,7 @@ positional fn on_stack(member: u8, bytes: u32) -> Assembler.Note {
 
 // Notes an instruction behind which [behind] steps of the frame stand, where [before] did.
 positional fn framing(w: &Seats.Work, note: Assembler.Note, before: u32, behind: u32) {
+  weigh(&w, note)
   w.n.add(Assembler.stepped(note, before, behind))
 }
 
@@ -152,7 +169,12 @@ positional fn enter(w: &Seats.Work, steps: &Lists.List(Unwinding.Step)) {
 positional fn exit(w: &Seats.Work) {
   // What an instruction borrowed can be a register of the caller, and behind the return nobody gives it back.
   if w.borrowed != 0 { w.owes = true }
-  if not w.frame.framed { return }
+  if w.frame.framed { undo(&w) }
+  if w.down != 0 or w.pushed != 0 { w.owes = true }
+}
+
+// Takes the frame down.
+positional fn undo(w: &Seats.Work) {
   // What stands: rbp and what it is, the registers, and the room.
   var stands: u32 = sat(sat(2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
   if w.frame.room != 0 {
@@ -165,8 +187,6 @@ positional fn exit(w: &Seats.Work) {
     framing(&w, on_register("pop", r), stands, sat(stands - 1))
     stands = sat(stands - 1)
   }
-  // Only rbp and what it is still stand, so rsp is where the function got it.
-  if stands != 2 { w.owes = true }
   framing(&w, on_register("pop", Seats.rbp), stands, 0)
 }
 

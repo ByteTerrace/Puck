@@ -15,12 +15,14 @@ import Expectations
 import Building
 import Builds
 import Checkouts
+import CommandLine
 import Commands
 import Lists
 import Excerpts
 import Files
 import Messages
 import Os
+import Rewriting
 import Runs
 import SessionCache
 import SessionSources
@@ -687,11 +689,14 @@ positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], rep
 // Where [say_each] puts what composing makes.
 const said_out: [u8] = "out/said"
 
-/// Writes into each file under [paths] what the check says of it as a program of its own. Returns the exit code.
+/// Writes into each file under [paths] what the check says of it as a program of its own, all changed files or none.
+/// Returns the exit code.
 export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], json: bool) -> u32 {
   let files = stack(Lists.List(Shell.Path))
-  if not list(&m, paths, &files) { return 2 }
+  if not list(&m, paths, &files) { return CommandLine.failed }
+  let pending = stack(Lists.List(Rewriting.Rewrite))
   for one in files.used() {
+    let known = Shell.version(one.text)
     let own = stack([Shell.Path; 1])
     own[0] = one
     let s = stack(Sessions.Session)
@@ -700,6 +705,7 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     let by = Expectations.by_of(&m, Workspace.text_at(&m, &l, one.text) else "")
     s.makes = by == .compose
     if not is_open or not recall(&m, &l, &s, one.text, said_out) or not try_all(&m, &s, true, &told) {
+      s.close()
       return Checkouts.refuse(first = "the system gives no memory to check `", second = one.text, third = "`")
     }
     let went = go_on(&m, &s, by, said_out)
@@ -707,18 +713,22 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     let text = (s.sources.get(at) else Sessions.Source()).text
     let made = spoken(&m, &s, at, if went then by else .check)
     if made != text {
-      if not m.write(one.text, made, false) {
-        return Checkouts.cannot(&m, "write", one.text)
-      }
-      if not json {
-        Shell.say("wrote what the check says into ")
-        Shell.say(m.shown(one.text))
-        Shell.say("\n")
-      }
+      m.room.push(
+        &pending,
+        Rewriting.Rewrite(path = one.text, was = m.room.copy(text), now = m.room.copy(made), known = known),
+      )
     }
     s.close()
   }
-  return 0
+  if not Rewriting.write_all(&m, &pending.used()) { return CommandLine.failed }
+  if not json {
+    for one in pending.used() {
+      Shell.say("wrote what the check says into ")
+      Shell.say(m.shown(one.path))
+      Shell.say("\n")
+    }
+  }
+  return CommandLine.success
 }
 
 // The text of the source [at] with what the check says of it above each line. The texts in quotes that a comment said of a

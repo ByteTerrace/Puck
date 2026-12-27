@@ -3,6 +3,7 @@
 /// both have to come to the same bytes, or to the same messages. It says how much was checked and made for each edit,
 /// and how much of that came out as something else.
 raw module Editing
+import CommandLine
 import Arenas
 import Builds
 import Checkouts
@@ -21,7 +22,7 @@ import Varied
 import Views
 import Workspace
 
-struct Options { count: u32 = 0 seed: u64 = 1 only: [u8] = "" }
+struct Options { count: u32 = 0 seed: u64 = CommandLine.opt_random_seed.usual only: [u8] = "" }
 
 // What was made of a module or a world: its name, its interface and all of it, as bytes.
 struct Product { name: [u8] = "" interface: [u8] = "" bytes: [u8] = "" }
@@ -85,18 +86,20 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let next = (words[at] else Shell.Path()).text
     let number = Texts.parse_u64(text = next) else 0
     at = sat(at + 1)
-    if word == "--count" and number > 0 and number <= 1000000 {
+    if word == CommandLine.opt_count.word
+        and number >= CommandLine.opt_count.low
+        and number <= CommandLine.opt_count.high {
       o.count = clamp(number)
-    } else if word == "--seed" and number > 0 {
+    } else if word == CommandLine.opt_random_seed.word {
       o.seed = number
-    } else if word == "--only" and any(for one in Varied.names { one == next }) {
+    } else if word == CommandLine.opt_kind.word and any(for one in CommandLine.edit_kinds { one == next }) {
       o.only = next
     } else {
       return Usage.unknown(command = "edits", option = word)
     }
   }
   // Each kind once.
-  if o.count == 0 { o.count = wrap(u32(length(Varied.names))) }
+  if o.count == 0 { o.count = wrap(u32(length(CommandLine.edit_kinds))) }
   let home = Checkouts.home(&m)
   if home == "" {
     return Checkouts.refuse(first = "edits needs the checkout, of which it builds a program", second = "", third = "")
@@ -113,7 +116,7 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   t.maker.chance.seed = o.seed
   Workspace.open_library(&m, &t.library)
   let named = stack(Lists.List(Shell.Path))
-  let count = SessionSources.gather(&m, &t.library, paths.used(), &named) else { return 2 }
+  let count = SessionSources.gather(&m, &t.library, paths.used(), &named) else { return CommandLine.failed }
   let files = stack(Lists.List(Varied.File))
   for k in 0..named.count {
     let path = (named.get(k) else Shell.Path()).text
@@ -144,11 +147,11 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
   }
   compare(&m, &t, "the first save", &saved, &base)
   Shell.say("edit          modules     functions   images      shaders     (made/different) \n")
-  let tallies: &[Tally] = t.room.zeros(length(Varied.names))
+  let tallies: &[Tally] = t.room.zeros(length(CommandLine.edit_kinds))
   for turn in 0..o.count {
-    let nth = turn % wrap(u32(length(Varied.names)))
-    let name = if o.only != "" then o.only else Varied.names[nth]
-    let which = first_position(for one in Varied.names where one == name) else 0
+    let nth = turn % wrap(u32(length(CommandLine.edit_kinds)))
+    let name = if o.only != "" then o.only else CommandLine.edit_kinds[nth]
+    let which = first_position(for one in CommandLine.edit_kinds where one == name) else 0
     let tally = &tallies[which] else { break }
     var is_made = false
     for _ in 0..12 {
@@ -197,7 +200,7 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
   for k in 0..length(tallies) {
     let one = &tallies[k]
     if one.edits == 0 and one.refused == 0 and one.missing == 0 { continue }
-    let name = Varied.names[k] else ""
+    let name = CommandLine.edit_kinds[k] else ""
     say(&m, m.room.joined([name, " x", m.room.decimal(one.edits)]), &one, base.modules)
     if one.refused > 0 or one.missing > 0 {
       Shell.say(m.room.joined([

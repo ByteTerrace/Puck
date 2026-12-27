@@ -1,6 +1,6 @@
 /// The trials of `src/system` in a page of the web, which [page.mjs](page.mjs) opens:
 ///
-///     puckc link tests/systemtrials/promises.puck tests/systemtrials/page_of_system.puck --platform web --out out/systempage/trials.wasm
+///     puckc link tests/systemtrials/promises.puck tests/systemtrials/page_of_system.puck --platform web --out-file out/systempage/trials.wasm
 ///     node tests/systemtrials/page.mjs out/systempage
 ///
 /// The first word says what it does: `all` what holds on every system, `store` a write that has to be stored, and

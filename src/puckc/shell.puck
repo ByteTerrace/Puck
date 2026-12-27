@@ -2,6 +2,7 @@
 /// checker fits on. Paths and texts are UTF-8 with `/` between the parts of a path, and live in the arena of the
 /// command until it ends. The module is raw because the system takes and gives addresses.
 raw module Shell
+import CommandLine
 import Arenas
 import Bytes
 import Lists
@@ -89,11 +90,11 @@ export positional fn work_in(m: &Shell, path: [u8]) -> bool {
 }
 
 // The most arguments that a command takes.
-const most_arguments: u32 = 1023
+const most_arguments: u32 = CommandLine.most_words
 
 /// The arguments of the command behind the name of the program, or `none` once it said why it does not take them.
 export positional fn arguments(m: &Shell) -> [Path]? {
-  let all = stack(Lists.List(Path))
+  let words = stack(Lists.List([u8]))
   let word = stack([u8; Os.argument_bytes])
   for nth in 1..=most_arguments + 1 {
     let one = Os.argument(start = m.start, index = nth, to = &word) else { break }
@@ -110,13 +111,16 @@ export positional fn arguments(m: &Shell) -> [Path]? {
       warn(m.room.joined(["argument ", m.room.decimal(nth), " is not well-formed Unicode\n"]))
       return none
     }
-    m.room.push(&all, Path(text = m.room.copy(one)))
+    m.room.push(&words, m.room.copy(one))
   }
+  CommandLine.normalize(&words.used())
+  let all = stack(Lists.List(Path))
+  for text in words.used() { m.room.push(&all, Path(text = text)) }
   return all.used()
 }
 
 /// The largest number that [hold] takes.
-export const most_cores: u32 = 64
+export const most_cores: u32 = CommandLine.opt_cores.high
 
 /// Has the command work on as many threads as [number] says in digits, if the processor has them (`Commands.cores`).
 /// Returns `false` if that is no number from 1 to [most_cores]. What a command makes never hangs on it.

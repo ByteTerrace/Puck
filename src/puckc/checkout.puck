@@ -1,6 +1,7 @@
 /// The programs that `ask`, `reference`, `uses`, `find` and the refactorings work on: those that the words of the
 /// command name, with `--and` between them, or all that the checkout has.
 raw module Checkout
+import CommandLine
 import Checker
 import Checkouts
 import Commands
@@ -79,7 +80,7 @@ export positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.L
     let paths = stack(Lists.List(Shell.Path))
     for k in 0..sat(length(words) + 1) {
       let word = (words[k] else Shell.Path(text = "--and"))
-      if word.text != "--and" {
+      if word.text != CommandLine.opt_and.word {
         m.room.push(&paths, word)
         continue
       }

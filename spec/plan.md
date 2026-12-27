@@ -40,12 +40,6 @@ from the same pack. What decides which calls get a copy of the function that the
 [cached for all](#functions-inside-of-others).
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
-A page of the reference is one more product of the same store. Its key is of
-[all that it shows](../src/puckc/referring.puck). The [machine code](../src/puckc/coded.puck) and the times on it have a
-key of their own for each function: what the function reaches, as for an image, but here with the names of private
-functions and tables, since a listing shows them, and with its own text, the constants that its numbers may be and what
-the worlds recorded of it.
-
 The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
 name appears in fault messages.
@@ -108,7 +102,7 @@ compares states, continues a chain or plays a replay asks for the rules and for 
 
 If two compilers, or the code for two processors, do compute something else from one source, that is a fault of a compiler
 and never a second world. The rules say that the worlds are the same, the state hash differs from the first tick that
-differs, and [`puckc why --against`](../src/puckc/README.md#asking-why) finds it.
+differs, and [`puckc why --compare-path`](../src/puckc/README.md#asking-why) finds it.
 
 [SourceDigests](../src/compiler/source_digests.puck) makes the digest of the source: of the tokens as they are written and
 of what each name in them stands for, and of nothing else that the checker finds. It begins with the state, `begin` and
@@ -393,7 +387,7 @@ keeps their sealed inputs. After a fault it goes back to that state and runs
 those ticks once more, and the [chain](input.md#3-the-chain) proves the inputs.
 Only a tick that follows from its state and input alone waits like that: the
 first tick, the first one on another plan, and each change of a state by anything
-else than a tick are hashed at once. `puckc run --twice` runs every few ticks once
+else than a tick are hashed at once. `puckc run --verify-replay` runs every few ticks once
 more and stops a world that comes to another state (`NOD39`).
 On a fault it checks every live arena and restores changed pages.
 `NOD31` reports an unexpected write to another world or damage to both

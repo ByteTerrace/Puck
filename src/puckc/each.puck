@@ -14,6 +14,7 @@
 /// next run. The folder goes with the run, unless `puckc` stopped on a file or what the run says of one names a file in
 /// there.
 raw module Each
+import CommandLine
 import Arenas
 import Cases
 import Checkouts
@@ -362,7 +363,7 @@ struct Run {
 /// say or do what they should. Returns the exit code.
 export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> u32 {
   let files = stack(Lists.List(Shell.Path))
-  if not Cases.files(&m, paths, &files) { return 2 }
+  if not Cases.files(&m, paths, &files) { return CommandLine.failed }
   let r = stack(Run)
   r.json = json
   // Each holds the memory of a command, and no number of them makes a run shorter than its longest file.
@@ -446,7 +447,7 @@ positional fn do_round(r: &Run, m: &Shell.Shell, nth: u32) -> u32 {
       "\0--cores\0",
       "1\0",
       if r.json then "--json\0" else "",
-      if m.tries_web then "--web\0" else "",
+      if m.tries_web then "--platform\0web\0" else "",
       if m.scribbles then "--scribble\0" else "",
       if m.tries_passes then "--passes\0" else "",
       if m.invites then "--invited\0" else "",

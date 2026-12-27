@@ -7,7 +7,7 @@
 /// `<out>.map`, a line for each function with where it lies in the code. The other words make a program that runs the
 /// examples of the sources. What stands behind `--` is only read where something needs it. With `--polish` the steps go
 /// through the passes ([Polishing]). With `--halves` the functions that lifetimes did not judge whole are named.
-raw module Selfmaking takes MachineNames, Checkouts, Holdings, Derivation, Polishing, Comments, Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Holdings, Takers, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, Making, CodeKeys, Printing, Inspecting, Elffile, Pefile, Waves, Sourcing, Dividing, Establishing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, PresentBuffers, Examining, Hosting, Trapping, Upholding, Arm64Reader
+raw module Selfmaking takes SharedWords, MachineNames, Checkouts, Holdings, Derivation, Polishing, Comments, Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Holdings, Takers, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, Making, CodeKeys, Printing, Inspecting, Elffile, Pefile, Waves, Sourcing, Dividing, Establishing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, PresentBuffers, Examining, Hosting, Trapping, Upholding, Arm64Reader
 import Arm64Listing
 import Arm64Reader
 import Assembling

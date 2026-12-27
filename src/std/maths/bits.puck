@@ -126,7 +126,8 @@ workload grid(count: u32 in 0..=word) {
   let mask: u64 = low_mask(count = count)
 }
 
-/// The number that the low [count] bits of [x] are, of which the highest is the sign. What lies above them does not count.
+/// The number that the low [count] bits of [x] are, of which the highest is the sign. What lies above them does not
+/// count.
 export positional fn signed(x: u64, count: u32 in 1..=64) -> i64 {
   let by = 64 - count
   let high: i64 = wrap(x << by)

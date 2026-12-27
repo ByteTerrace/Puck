@@ -287,14 +287,14 @@ positional fn try_messages(m: &Program.Program, b: &Bench) {
   let none_such = ask(&m, &t, "tools/call", "{\"name\":\"exce\",\"arguments\":{}}")
   expect(&m, &b, "mcp: a tool that is not there", has(none_such, "is it `exec`?"), none_such)
   let misspelt = call(&m, &t, "start", "\"paht\":\"worlds/slice\"")
-  expect(&m, &b, "mcp: an argument that is not there", has(misspelt, "is it `path`?"), misspelt)
+  expect(&m, &b, "mcp: an argument that is not there", has(misspelt, "is it `paths`?"), misspelt)
   expect(&m, &b, "mcp: it ends with its client", close(&t) == 0, errors(&m, &b))
 }
 
 positional fn try_worlds(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
-  let run = call(&m, &t, "start", "\"path\":\"worlds/harbor\",\"paused\":true,\"seed\":\"7\"")
+  let run = call(&m, &t, "start", "\"paths\":[\"worlds/harbor\"],\"paused\":true,\"seed\":\"7\"")
   expect(&m, &b, "start", is_done(run) and member(run, "/worlds/1/paused") == "true", run)
   let own = call(&m, &t, "describe", "\"world\":\"tide\"")
   expect(&m, &b, "describe: what a world exports", has(own, "cast(size: u32 in 1..=20)"), own)
@@ -328,7 +328,7 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "an operation can be ended", has(ended, "somebody ended the operation"), ended)
   let stopped = call(&m, &t, "stop", m.room.joined(["\"run\":", member(run, "/run")]))
   expect(&m, &b, "stop", is_done(stopped) and member(stopped, "/code") == "0", stopped)
-  let pastures = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\"")
+  let pastures = call(&m, &t, "start", "\"paths\":[\"worlds/meadow\"],\"seed\":\"7\"")
   // All rows of this function belong to places of the pasture on the left.
   let full = lines(&m, &t, "west.arrive(body = Dogs.Body(at = (20.5, 4.0))) warden.wrongs")
   let is_in = is_done(full) and member(full, "/lines/0/value") == "true"
@@ -341,7 +341,7 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "a member of one of many", member(sheep_there, "/lines/0/value") == "0", sheep_there)
   let nobody = lines(&m, &t, "west.Meadow.flock[4000].hop")
   expect(&m, &b, "a place where nobody is", has(nobody, "nobody is at this place now"), nobody)
-  let gone = call(&m, &t, "start", "\"path\":\"src/std/text\"")
+  let gone = call(&m, &t, "start", "\"paths\":[\"src/std/text\"]")
   expect(&m, &b, "sources without a world do not start", has(gone, "declare no world"), gone)
   let _ = close(&t)
 }
@@ -351,7 +351,7 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
 positional fn try_steps(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
-  let _ = call(&m, &t, "start", "\"path\":\"worlds/slice\",\"paused\":true")
+  let _ = call(&m, &t, "start", "\"paths\":[\"worlds/slice\"],\"paused\":true")
   let began = Time.now()
   let far = lines(&m, &t, "step(3000)")
   let took = sat(Time.now() - began)
@@ -517,7 +517,7 @@ const steps_of_late: [Change] = [
 
 // The node keeps ticks and runs them again after a fault. That comes to the same state wherever a state changes otherwise.
 positional fn try_late(m: &Program.Program, b: &Bench) {
-  for more in stack(["", "--twice\0"]) {
+  for more in stack(["", "--verify-replay\0"]) {
     let folder = m.room.joined([b.folder, "/edited/late", if more == "" then "" else "-twice"])
     let path = m.room.joined([folder, "/late.puck"])
     let _ = write(&b, path, read(&m, &b, "tests/edits/late/late.puck"))
@@ -558,7 +558,12 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
   // Players that go over from world to world, worlds that a question starts and that rest, and a save that goes on.
   for one in twice {
     let t = stack(Talk)
-    let _ = begin(&m, &b, &t, m.room.joined(["run\0", one.words, "--twice\0--out\0", b.folder, "/", one.out, "\0"]))
+    let _ = begin(
+      &m,
+      &b,
+      &t,
+      m.room.joined(["run\0", one.words, "--verify-replay\0--out\0", b.folder, "/", one.out, "\0"]),
+    )
     while not t.is_over unbounded { let _ = line_of(&m, &t) }
     let code = close(&t)
     let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
@@ -585,7 +590,7 @@ positional fn try_looks(m: &Program.Program, b: &Bench) {
   for k in 0..3 {
     let t = stack(Talk)
     let _ = client(&m, &b, &t)
-    let _ = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\",\"paused\":true")
+    let _ = call(&m, &t, "start", "\"paths\":[\"worlds/meadow\"],\"seed\":\"7\",\"paused\":true")
     let looked = lines(&m, &t, m.room.joined(["resume west.look(view = .", views[k], ") pause"]))
     // To the same tick in each run, by day, whenever the look came.
     let past = Texts.parse_u64(text = member(looked, "/lines/2/tick")) else 0
@@ -611,8 +616,8 @@ positional fn try_sessions(m: &Program.Program, b: &Bench) {
   let other = stack(Talk)
   let _ = client(&m, &b, &one)
   let _ = client(&m, &b, &other)
-  let first = member(call(&m, &one, "start", "\"path\":\"worlds/slice\""), "/run")
-  let second = member(call(&m, &other, "start", "\"path\":\"worlds/slice\""), "/run")
+  let first = member(call(&m, &one, "start", "\"paths\":[\"worlds/slice\"]"), "/run")
+  let second = member(call(&m, &other, "start", "\"paths\":[\"worlds/slice\"]"), "/run")
   let all = call(&m, &one, "worlds", "")
   let is_apart = first != second and has(all, m.room.joined(["\"run\":", first, ","])) and not has(all, second)
   expect(&m, &b, "two sessions: neither sees the run of the other", is_apart, all)
@@ -653,7 +658,7 @@ positional fn try_channels(m: &Program.Program, b: &Bench) {
   let called = stack(Talk)
   let _ = begin(&m, &b, &typed, harbor(&m, &b, "typed", "--paused\0"))
   let _ = client(&m, &b, &called)
-  let _ = call(&m, &called, "start", "\"path\":\"worlds/harbor\",\"paused\":true,\"seed\":\"7\"")
+  let _ = call(&m, &called, "start", "\"paths\":[\"worlds/harbor\"],\"paused\":true,\"seed\":\"7\"")
   for one in typed_lines {
     put(&m, &typed, one)
     let by_line = line_of(&m, &typed)
@@ -786,7 +791,7 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   let first = stack(Talk)
   let _ = client(&m, &b, &first)
   let late = call(&m, &first, "exec", "\"lines\":\"wait 100\\ntide.cast(size = 3)\",\"wait_ms\":0")
-  let own = call(&m, &first, "start", "\"path\":\"worlds/slice\"")
+  let own = call(&m, &first, "start", "\"paths\":[\"worlds/slice\"]")
   let process = Json.look(own).member("run").whole() else 0
   let number = u32(process) else 0
   let ran = number != 0 and Children.at(number) != none
@@ -832,7 +837,7 @@ positional fn try_pictures(m: &Program.Program, b: &Bench) {
   for k in 0..2 {
     let t = stack(Talk)
     let _ = client(&m, &b, &t)
-    let run = call(&m, &t, "start", "\"path\":\"worlds/slice\",\"window\":true,\"paused\":true,\"seed\":\"7\"")
+    let run = call(&m, &t, "start", "\"paths\":[\"worlds/slice\"],\"window\":true,\"paused\":true,\"seed\":\"7\"")
     let _ = lines(&m, &t, "resume")
     let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":120}}")
     let file = member(all, "/result/structuredContent/lines/0/value/file")
@@ -863,7 +868,7 @@ positional fn try_early_picture(m: &Program.Program, b: &Bench) {
   let is_written = write(&b, path, steady)
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
-  let run = call(&m, &t, "start", m.room.joined(["\"path\":\"", path, "\",\"window\":true"]))
+  let run = call(&m, &t, "start", m.room.joined(["\"paths\":[\"", path, "\"],\"window\":true"]))
   let names = stack([[u8]; 2])
   for k in 0..2 {
     if k == 1 { let _ = lines(&m, &t, "wait 60") }
@@ -899,7 +904,7 @@ positional fn try_results(m: &Program.Program, b: &Bench) {
   let is_written = write(&b, path, telling)
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
-  let run = call(&m, &t, "start", m.room.joined(["\"path\":\"", path, "\",\"window\":true,\"paused\":true"]))
+  let run = call(&m, &t, "start", m.room.joined(["\"paths\":[\"", path, "\"],\"window\":true,\"paused\":true"]))
   let _ = lines(&m, &t, "resume")
   let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":40}}")
   let results = member(all, "/result/structuredContent/lines/0/value/results")
@@ -917,7 +922,7 @@ positional fn try_results(m: &Program.Program, b: &Bench) {
 positional fn try_shader(m: &Program.Program, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
-  let path = m.room.joined(["\"path\":\"tests/shadertrials/", folder, "\",\"window\":true,\"paused\":true"])
+  let path = m.room.joined(["\"paths\":[\"tests/shadertrials/", folder, "\"],\"window\":true,\"paused\":true"])
   let run = call(&m, &t, "start", path)
   let _ = lines(&m, &t, "resume")
   let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":120}}")

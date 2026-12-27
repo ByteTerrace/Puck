@@ -10,6 +10,7 @@
 /// written. That all worlds can be composed together is asked first, since the rest would be played for nothing. `puckc
 /// states pinball` plays that world and its replays alone.
 raw module Outcomes
+import CommandLine
 import Arenas
 import Checkouts
 import Coverage
@@ -19,6 +20,7 @@ import OneWorld
 import Os
 import Paths
 import ReplayFiles
+import Rewriting
 import Running
 import Shell
 import Stores
@@ -32,7 +34,7 @@ import Wrongs
 const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
 const head: [u8] = "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
 
-// What a page would run of a world: the word for it behind `--end`, and how it is said. Most browsers take the first
+// What a page would run of a world: the target of the test, and how it is said. Most browsers take the first
 // form, and those with wide arithmetic the second, which has code of its own ([Wasm.Order]).
 positional struct Form { word: [u8] said: [u8] }
 const forms: [Form] = [("web", " as WebAssembly"), ("wide", " as WebAssembly with wide arithmetic")]
@@ -46,9 +48,9 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var only_one = false
   let names = stack(Lists.List(Shell.Path))
   for word in words {
-    if word.text == "--keep" {
+    if word.text == CommandLine.opt_keep.word {
       keep = true
-    } else if word.text == "--one" {
+    } else if word.text == CommandLine.opt_one.word {
       only_one = true
     } else if Texts.starts_with(text = word.text, front = "-") {
       return Usage.unknown(command = "states", option = word.text)
@@ -115,7 +117,8 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if is_whole { is_whole = play(&m, folders.used(), m.room.joined([out, "/", form.word]), form, &wrong, &pages[k]) }
   }
   if Os.times_asked() != 0 { return ended() }
-  let replays_hold = play_replays(&m, folders.used(), out, keep, &wrong)
+  let pending = stack(Lists.List(Rewriting.Rewrite))
+  let replays_hold = play_replays(&m, folders.used(), out, keep, &wrong, &pending)
   if Os.times_asked() != 0 { return ended() }
   let is_one = not whole or OneWorld.holds(&m, &wrong, home)
   if Os.times_asked() != 0 { return ended() }
@@ -168,7 +171,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   var is_kept = false
-  if keep and is_whole and apart == 0 {
+  if keep and is_whole and apart == 0 and replays_hold {
     // Those that did not play now stay as they are, if only some were asked for.
     if not whole {
       for one in was.used() { if Stores.found(now.used(), Stores.world_of(one.text)) == "" { m.room.push(&now, one) } }
@@ -180,8 +183,21 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push_all(&all, one.text)
       m.room.push(&all, '\n')
     }
-    is_kept = m.write(file, all.used(), false)
-    if not is_kept { let _ = Checkouts.cannot(&m, "write", file) }
+    let known = Shell.version(file)
+    let was_text = m.read(file) else ""
+    let new_text = all.used()
+    if new_text != was_text {
+      wrong.kept.push(
+        &pending,
+        Rewriting.Rewrite(
+          path = wrong.kept.copy(file),
+          was = wrong.kept.copy(was_text),
+          now = wrong.kept.copy(new_text),
+          known = known,
+        ),
+      )
+    }
+    is_kept = Rewriting.write_all(&m, &pending.used())
   }
   let is_good = is_whole and apart == 0 and is_one and leaves_nothing and takes_saves and replays_hold
   wrong.say_again()
@@ -207,6 +223,7 @@ positional fn play_replays(
   out: [u8],
   keep: bool,
   wrong: &Wrongs.Wrong,
+  pending: &Lists.List(Rewriting.Rewrite),
 ) -> bool {
   var is_good = true
   var count: u32 = 0
@@ -217,7 +234,9 @@ positional fn play_replays(
     for file in files.used() {
       let mark = m.arena.mark()
       wrap(count += 1)
-      if not play_replay(&m, folder.text, file.text, m.room.joined([out, "/replays"]), keep, &wrong) { is_good = false }
+      if not play_replay(&m, folder.text, file.text, m.room.joined([out, "/replays"]), keep, &wrong, &pending) {
+        is_good = false
+      }
       m.arena.reset(mark)
       if Os.times_asked() != 0 { return false }
     }
@@ -236,6 +255,7 @@ positional fn play_replay(
   out: [u8],
   keep: bool,
   wrong: &Wrongs.Wrong,
+  pending: &Lists.List(Rewriting.Rewrite),
 ) -> bool {
   if ReplayFiles.goes_on(m.read(file) else "") {
     return wrong.add(&m, [m.shown(file), " has no `end`, so it would be played for ever"])
@@ -248,7 +268,7 @@ positional fn play_replay(
     for word in stack([folder, "--fresh", "--headless", "--replay", file, "--out", place]) {
       m.room.push(&all, Shell.Path(text = word))
     }
-    if k != 0 { for word in stack(["--end", form.word]) { m.room.push(&all, Shell.Path(text = word)) } }
+    if k != 0 { for word in Running.target_options(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) } }
     let told = stack(Lists.List(u8))
     let code = Running.play_with(&m, all.used(), &told)
     let held = Stores.lines_of(&m, told.used(), "held ")
@@ -258,10 +278,22 @@ positional fn play_replay(
     let _ = wrong.add(&m, [m.shown(file), " does not come to what it says", form.said])
     return false
   }
+  let known = Shell.version(file)
   let text = m.read(file) else ""
   let now = Stores.with_states(&m, text, native)
   if now == text { return true }
-  if keep { return m.write(file, now, false) or Checkouts.cannot(&m, "write", file) == 0 }
+  if keep {
+    wrong.kept.push(
+      &pending,
+      Rewriting.Rewrite(
+        path = wrong.kept.copy(file),
+        was = wrong.kept.copy(text),
+        now = wrong.kept.copy(now),
+        known = known,
+      ),
+    )
+    return true
+  }
   let _ = wrong.add(&m, [m.shown(file), " does not say yet what its worlds hold: `puckc states --keep` writes it"])
   return false
 }
@@ -308,7 +340,9 @@ positional fn played(m: &Shell.Shell, folder: [u8], out: [u8], form: Form) -> [S
   m.room.push(&all, Shell.Path(text = folder))
   for word in how { m.room.push(&all, Shell.Path(text = word)) }
   m.room.push(&all, Shell.Path(text = out))
-  if form.word != "" { for word in stack(["--end", form.word]) { m.room.push(&all, Shell.Path(text = word)) } }
-  if form.word == twice.word { m.room.push(&all, Shell.Path(text = "--twice")) }
+  if form.word != "" {
+    for word in Running.target_options(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) }
+  }
+  if form.word == twice.word { m.room.push(&all, Shell.Path(text = "--verify-replay")) }
   return all.used()
 }

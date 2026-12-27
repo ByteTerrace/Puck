@@ -6,6 +6,8 @@
 /// proved. Then it lists the lines with `=>` of the library, or those of some paths alone ([Arrows]). With `--passes`
 /// it asks about the passes instead ([Passing]).
 raw module Proving
+import CommandLine
+import Usage
 import Arenas
 import Arrows
 import CacheDigests
@@ -50,11 +52,22 @@ struct Task {
 export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   if says(given, "--passes") {
     let paths = stack(Lists.List(Shell.Path))
-    for one in given { if not Texts.starts_with(text = one.text, front = "--") { m.room.push(&paths, one) } }
-    return Passing.passes(&m, paths.used(), says(given, "--upper"), says(given, "--say"))
+    var isa = false
+    var upper = false
+    for one in given {
+      if isa {
+        upper = one.text == "upper"
+        isa = false
+      } else if one.text == CommandLine.opt_isa.word {
+        isa = true
+      } else if one.text != CommandLine.opt_passes.word and one.text != CommandLine.opt_verbose.word {
+        m.room.push(&paths, one)
+      }
+    }
+    return Passing.passes(&m, paths.used(), upper, says(given, "--verbose"))
   }
   let own = stack(Lists.List(Shell.Path))
-  for one in given { if one.text != "--calls" { m.room.push(&own, one) } }
+  for one in given { if one.text != CommandLine.opt_calls.word { m.room.push(&own, one) } }
   let words = own.used()
   let has_places = length(words) != length(given)
   let asked = (words[0] else Shell.Path()).text
@@ -62,6 +75,7 @@ export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   let only = Texts.parse_u64(text = asked) else 0
   let is_own = asked != "" and only == 0
   if is_own and Texts.find(text = asked, part = "=>") == none { return lines(&m, words, has_places) }
+  if length(words) > 1 or has_places { return Usage.tell("proofs") }
   let table = if is_own then asked else OperatorRules.table
   let tasks = room([Task; count(for byte in table where byte == '\n') + 1], &m.room.from) else { return 1 }
   var some: u32 = 0
@@ -201,7 +215,7 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path], has_places: bool) -> u
   if not s.open(by = &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not SessionSources.give(&m, &library, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths) { return CommandLine.failed }
   if not SessionCache.check_here(&m, &s, false) {
     return Checkouts.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }

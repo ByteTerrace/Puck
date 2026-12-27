@@ -1,0 +1,67 @@
+/// Seven pairs of words change places in each turn, more than there are registers, so some of them go through a
+/// register that belongs to another value for that moment. What such a register held for the move before is gone then.
+module ManyChangePlaces
+
+struct Words {
+  m0: u64
+  m1: u64
+  m2: u64
+  m3: u64
+  m4: u64
+  m5: u64
+  m6: u64
+}
+fn swapped(a: Words, b: Words, times: u32) -> Words {
+  var x = a
+  var y = b
+  for _ in 0..times { let t = x x = y y = t }
+  return x
+}
+fn all(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words) -> u32 {
+  var v0 = a
+  var v1 = b
+  var v2 = c
+  var v3 = e
+  for turn in 0..3 {
+    if turn == 1 { break }
+    v2 = Words(m0 = v1.m0, m1 = v1.m1, m2 = v1.m2, m3 = v1.m3, m4 = v1.m4, m5 = v1.m5, m6 = v1.m6)
+    if d {
+      v1 = Words(m0 = v3.m1, m1 = v3.m2, m2 = v3.m3, m3 = v3.m4, m4 = v3.m5, m5 = v3.m6, m6 = v3.m6)
+    } else {
+      let held = v3
+      v3 = v1
+      v1 = held
+    }
+    v3 = swapped(a = v1, b = v3, times = 1)
+    v1 = v3
+    v2 = v3
+  }
+  v3 = swapped(a = v2, b = v1, times = 2)
+  v1 = v3
+  v0 = v1
+
+  var bad: u32 = 0
+  if v0.m0 != wanted.m0 { bad = bad | 1 }
+  if v0.m1 != wanted.m1 { bad = bad | 2 }
+  if v0.m2 != wanted.m2 { bad = bad | 4 }
+  if v0.m3 != wanted.m3 { bad = bad | 8 }
+  if v0.m4 != wanted.m4 { bad = bad | 16 }
+  if v0.m5 != wanted.m5 { bad = bad | 32 }
+  if v0.m6 != wanted.m6 { bad = bad | 64 }
+  return bad
+}
+fn far(a: Words, b: Words, c: Words, e: Words, d: bool, wanted: Words, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(a = a, b = b, c = c, e = e, d = d, wanted = wanted, deep = deep - 1) }
+  return all(a = a, b = b, c = c, e = e, d = d, wanted = wanted)
+}
+example {
+  far(
+    a = Words(m0 = 3, m1 = 3, m2 = 1, m3 = 1, m4 = 0, m5 = 3, m6 = 2),
+    b = Words(m0 = 3, m1 = 3, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 3),
+    c = Words(m0 = 3, m1 = 1, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 1),
+    e = Words(m0 = 2, m1 = 2, m2 = 0, m3 = 1, m4 = 2, m5 = 2, m6 = 1),
+    d = false,
+    wanted = Words(m0 = 3, m1 = 3, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 3),
+    deep = 1,
+  ) == 0
+}

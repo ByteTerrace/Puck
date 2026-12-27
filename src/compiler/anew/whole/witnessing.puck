@@ -8,7 +8,7 @@
 /// with each tick played twice. Then each `*.replay` beside a world is held to the states that it says, in all forms but
 /// the last.
 ///
-/// Not yet: `--keep`, and what is asked of all worlds together, of saves into worlds that run and of a replay that
+/// Not yet: `--keep`, `--one`, and what is asked of all worlds together, of saves into worlds that run and of a replay that
 /// somebody watches.
 raw module Witnessing
 import Checkouts
@@ -26,14 +26,14 @@ const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
 
 // A way of playing a world: the folder of its stores, how it is said, what `run` is given behind `--end`, or nothing,
 // and whether each tick is played twice.
-positional struct Form { folder: [u8] said: [u8] end: [u8] is_twice: bool }
+positional struct Form { folder: [u8] said: [u8] words: [u8] }
 
 // The last is for worlds alone and not for their replays.
 const forms: [Form] = [
-  ("own", "", "", false),
-  ("web", " as WebAssembly", "web", false),
-  ("wide", " as WebAssembly with wide arithmetic", "wide", false),
-  ("low", " as code for every x86-64 with each tick played twice", "low", true)
+  ("own", "", ""),
+  ("web", " as WebAssembly", "--platform web"),
+  ("wide", " as WebAssembly with wide arithmetic", "--platform web --isa upper"),
+  ("low", " as code for every x86-64 with each tick played twice", "--isa baseline --verify-replay")
 ]
 const replay_forms: u64 = 3
 
@@ -148,6 +148,6 @@ positional fn holds(m: &Shell.Shell, folder: [u8], file: [u8], out: [u8]) -> boo
 
 // Puts what `run` is given for [form] behind [to].
 positional fn add_form(m: &Shell.Shell, form: Form, to: &Lists.List(Shell.Path)) {
-  if form.end != "" { for word in stack(["--end", form.end]) { m.room.push(&to, Shell.Path(text = word)) } }
-  if form.is_twice { m.room.push(&to, Shell.Path(text = "--twice")) }
+  let rest = stack(Texts.Cursor(rest = form.words))
+  while length(rest.rest) > 0 bound 8 { m.room.push(&to, Shell.Path(text = rest.read_part(' '))) }
 }

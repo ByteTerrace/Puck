@@ -1,6 +1,7 @@
 /// `puckc check --each` on the new compiler: each file under the paths is a program of its own, checked by a `puckc` of
-/// its own, several at a time. A fault of `puckc` on one file ends that process and not the run. Pages of documents
-/// hold programs that only the old checker reads out, so they go to it, all in one run of it.
+/// its own, several at a time. A fault of `puckc` on one file ends that process and not the run. Pages of documents hold
+/// programs that only the old checker reads out, and a case can ask for commands or edits that only it carries out. All
+/// of these go to it, in one run of it.
 ///
 /// What each says goes to a file under `out/each`, which goes with the run.
 raw module Eaching
@@ -21,6 +22,22 @@ const most_files: u32 = 1 << 20
 
 // The most threads that wait for a process.
 const most_workers: u32 = 64
+
+/// What `check` says of functions that the memory check left before their end, behind how many they are. A run of many
+/// programs finds it in what each of them says.
+export const unjudged: [u8] = " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold"
+
+// Whether [said], which is what the check of one program says, has that in it.
+positional fn has_unjudged(said: [u8]) -> bool {
+  var rest = said
+  while length(rest) > 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    for k in 0..length(line) { if Texts.starts_with(text = line[k..], front = unjudged) { return true } }
+    rest = rest[end + 1..] else ""
+  }
+  return false
+}
 
 // A file, and the process that checks it.
 struct Job {
@@ -59,6 +76,26 @@ fn follow(given: ptr) -> u32 {
   return 0
 }
 
+// The lines by which a case says what only the old checker does with it: run a command, or put its edits in.
+const asks: [[u8]] = ["// puckc ", "// edits mend it"]
+
+// Whether the case at [path] is one of those: it says so, or a file beside it says what a command makes of it.
+positional fn is_for_tools(m: &Shell.Shell, path: [u8]) -> bool {
+  let stem = path[0..sat(length(path) - 5)] else { return false }
+  if Shell.is_file(m.room.joined([stem, ".after.puck"])) { return true }
+  let mark = m.arena.mark()
+  var rest = m.read(path) else ""
+  var found = false
+  while length(rest) > 0 and not found bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    let line = rest[0..end]
+    rest = rest[end + 1..] else ""
+    found = any(for one in asks { Texts.starts_with(text = line, front = one) })
+  }
+  m.arena.reset(mark)
+  return found
+}
+
 /// Checks each file under [paths] by itself, with `--json` if [json]. Returns the exit code.
 export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> u32 {
   let files = stack(Lists.List(Shell.Path))
@@ -79,32 +116,39 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
     Shell.warn(m.room.joined(["puckc: more than ", m.room.decimal(most_files), " files\n"]))
     return 2
   }
-  m.sort_paths(&files.used())
+  let own = stack(Lists.List(Shell.Path))
+  for one in files.used() {
+    if is_for_tools(&m, one.text) { m.room.push(&pages, one) } else { m.room.push(&own, one) }
+  }
+  m.sort_paths(&own.used())
   var wrong: u32 = 0
-  if files.count != 0 {
+  var halves: u32 = 0
+  if own.count != 0 {
     let folder = m.room.joined([root, "/", m.room.decimal(Os.now_ns())])
     // It is there already for a run that began in the same nanosecond, and else the system said why.
     if not m.make_folder(folder) { return Checkouts.cannot(&m, "make a folder for this run in", root) }
-    let jobs: &[Job] = m.room.zeros(files.count)
-    if u64(files.count) != length(jobs) {
+    let jobs: &[Job] = m.room.zeros(own.count)
+    if u64(own.count) != length(jobs) {
       Shell.warn("puckc: out of memory\n")
       return 2
     }
-    let held = m.held()
+    // The cores are not handed on: each process gets one.
+    let within: [u8] = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
+    let held = m.room.joined([within, m.held_cache()])
     for k in 0..length(jobs) {
-      let path = m.shown((files.used()[k] else Shell.Path()).text)
+      let path = m.shown((own.used()[k] else Shell.Path()).text)
       jobs[k].arguments = m.room.joined(["check\0", path, "\0", if json then "--json\0" else "", held, "--cores\0", "1\0"])
       jobs[k].log = m.room.joined([folder, "/", m.room.decimal(k), ".txt\0"])
     }
     let round = stack(Round(
       program = m.room.joined([m.own_path(), "\0"]),
       jobs = address(jobs),
-      count = files.count,
+      count = own.count,
       next = 0,
       ended = 0,
     ))
     var started: u32 = 0
-    for _ in 0..min(min(Commands.cores(&m), files.count), most_workers) {
+    for _ in 0..min(min(Commands.cores(&m), own.count), most_workers) {
       if Os.thread(start = address(follow), given = address(round), stack = 1 << 20) { wrap(started += 1) }
     }
     while atomic_add(u32, address(round.ended), 0) < started unbounded {
@@ -113,15 +157,16 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
     }
     for k in 0..length(jobs) {
       let one = jobs[k]
-      if one.ran and one.code == 0 { continue }
-      wrap(wrong += 1)
       let log = one.log[0..sat(length(one.log) - 1)]
       var said = m.read(log) else ""
+      if has_unjudged(said) { wrap(halves += 1) }
+      if one.ran and one.code == 0 { continue }
+      wrap(wrong += 1)
       if json {
         Shell.say(said)
         continue
       }
-      Shell.say(m.shown((files.used()[k] else Shell.Path()).text))
+      Shell.say(m.shown((own.used()[k] else Shell.Path()).text))
       Shell.say(":\n")
       while length(said) > 0 bound greatest(u32) {
         let end = Texts.end_of_part(said, '\n')
@@ -143,14 +188,19 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
   if not json {
     if wrong == 0 {
       Shell.say("All ")
-      Shell.say_number(files.count)
+      Shell.say_number(own.count)
       Shell.say(" programs say and do what they should.\n")
     } else {
       Shell.say_number(wrong)
       Shell.say(" of ")
-      Shell.say_number(files.count)
+      Shell.say_number(own.count)
       Shell.say(" programs say or do otherwise.\n")
     }
+  }
+  if halves != 0 {
+    let many: [u8] = m.room.decimal(halves)
+    let what = m.room.joined([many, " of them have functions that were", unjudged, ". `puckc check <file> --unjudged` lists them.\n"])
+    if json { Shell.warn(what) } else { Shell.say(what) }
   }
   var code: u32 = if wrong == 0 then 0 else 1
   if pages.count != 0 {
@@ -158,7 +208,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
     for word in stack(["check", "--each"]) { m.room.push(&words, Shell.Path(text = word)) }
     if json { m.room.push(&words, Shell.Path(text = "--json")) }
     for one in pages.used() { m.room.push(&words, one) }
-    Shell.warn("puckc: check --each of pages still goes by the old checker\n")
+    Shell.warn("puckc: check --each of pages still goes by the old checker, and so do cases that ask for more\n")
     code = max(code, Forwarding.given(&m, words.used()))
   }
   return code

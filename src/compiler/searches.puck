@@ -22,7 +22,7 @@ const nowhere: u32 = Pir.nowhere
 // The most stretches that are looked at.
 const most: u32 = 64
 // What numbers and choices between them may cost together until a jump, which is guessed wrong at times, costs less than
-// half of them: 1 for each step, a constant, a test and a choice. By `puckc prices`, 12 constants cost as much either
+// half of them: 1 for each step, a constant, a test and a choice. By the price model, 12 constants cost as much either
 // way.
 const chosen_at_most: u32 = 34
 // The same for numbers that are asked for one by one, of which halving would ask for both ends.

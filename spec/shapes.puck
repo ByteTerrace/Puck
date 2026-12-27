@@ -770,7 +770,7 @@ export fn ended_late(first: u64, turns: u32 in 1..=64) -> u64 {
 workload by_4(first: u64, turns: u32 in 4..=4) { ended_late(first = first, turns = turns) }
 workload by_16(first: u64, turns: u32 in 16..=16) { ended_late(first = first, turns = turns) }
 
-// ---- 64 bytes and masks, which only the upper target has. `puckc measure Shapes spec/shapes.puck --baseline` times the
+// ---- 64 bytes and masks, which only the upper target has. `puckc measure Shapes spec/shapes.puck --isa baseline` times the
 // code with 32 bytes on the same processor.
 
 /// A row of as many numbers as [with] says, written through a mask where it is short, and one of them read right behind
