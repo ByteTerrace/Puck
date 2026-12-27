@@ -19,7 +19,7 @@ slice tick 36000 holds 1e1fa95d1314d341786258788b0a89cc
 stroll tick 36000 holds ba5e9112d02905383ad757afc99a2fe4
 tide tick 18000 holds f884bb337b451e952487e860133e5aa6
 twin tick 36000 holds ecb5c66b5e8cdc7c31d6d39878793d81
-undermoon tick 36000 holds bcb2e44c0457ce14cf288c475eb431a5
+undermoon tick 36000 holds 953e9612dc0648aeac63fc58b26f0bf9
 voyage tick 24 holds 6285482da6d0a1854cc0791e090fd1d4
 warden tick 6000 holds 344a1132f2dec97a3f5b757417d37df5
 west tick 36000 holds 23810be7b8bd6b24ff009169e7d3610b

@@ -205,6 +205,7 @@ export fn advance(own: &Game, wish: Hero.Wish) {
     sat(own.rounds += 1)
     own.seen = 0
     own.bare = 0
+    own.hero.now.v = (0, 0)
     own.found = morning
   }
 }
@@ -292,8 +293,9 @@ fn begin_hers(own: &State) {
   own.now.moon = night
 }
 
-/// Begins a night of hers, or one of the hero.
+/// Begins a night of hers, or one of the hero, and leaves whoever asks the time to take the stick.
 export fn turn(own: &State, who: asker in 0..8, hers: bool) -> bool {
+  own.quiet = 0
   own.now.found = 0
   own.now.rest = 0
   if hers {
@@ -321,6 +323,7 @@ fn play_hers(own: &State, way: fixed64 in -1..=1) {
     own.is_hers = false
     own.now.seen = 0
     own.now.bare = 0
+    own.now.hero.now.v = (0, 0)
     own.now.found = morning
   }
 }
