@@ -238,7 +238,7 @@ export positional fn takes_loose(op: Op) -> bool {
     shift_right, bits_and, wrap, saturate, round, round_wrap, to_nearest, to_floor, root, select { true }
     vector, lane, lane_at, insert, total, equal, unequal, less, at_most, greater, at_least, offset { true }
     // In a `wrap` only the low bits of these count.
-    bits_or, bits_xor { true }
+    bits_or, bits_xor, shift_left { true }
     // A loop counts to an end that can be one more than its type has.
     check, assume, trust, note, loop, leave, again, answer, nothing { true }
     else { false }

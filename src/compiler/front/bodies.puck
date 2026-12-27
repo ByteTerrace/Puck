@@ -74,6 +74,28 @@ export positional fn expression(
   node: u32,
   want: u32,
 ) -> Checking.Found depth most_deep bound greatest(u32) {
+  let sense = c.sense
+  if Operators.kind_of(&c, inner_of(&c, want)).is_integer() {
+    c.sense.meets = true
+    c.sense.is_free = true
+    c.sense.ends = Operators.bare(&c, inner_of(&c, want))
+  }
+  let found = expressed(&c, node, want)
+  c.sense = sense
+  return found
+}
+
+// The type of what a place of the type [want] takes, if that may be none.
+positional fn inner_of(c: &Checking.Checking, want: u32) -> u32 {
+  let is = c.row(want).is
+  return if is.form == .maybe then is.of else want
+}
+
+positional fn expressed(
+  c: &Checking.Checking,
+  node: u32,
+  want: u32,
+) -> Checking.Found depth most_deep bound greatest(u32) {
   c.draft.node = node
   // `if c then 1 else 2` alone says no type, so whoever knows the place has it worked out.
   if want == 0 and Calling.bare_of(&c, node) == .hangs { return waiting(&c, Typing.ungrouped(&c, node)) }
@@ -92,18 +114,20 @@ export positional fn expression(
     Match { return matched(&c, node, want, true) }
     Instead { return instead(&c, node, want) }
     Invoke {
-      let cuts = c.cuts
-      let low = c.is_low
-      c.cuts = cuts and is_reached(&c, node)
-      c.is_low = low and is_converted(&c, node)
-      let found = invoked(&c, node, want)
-      c.cuts = cuts
-      c.is_low = low
-      return found
+      if not is_reached(&c, node) { c.sense = Checking.Sense() }
+      c.sense.is_low = c.sense.is_low and is_converted(&c, node)
+      return invoked(&c, node, want)
     }
-    Select { return no_address(&c, node, selected(&c, node, want)) }
-    Element { return no_address(&c, node, element(&c, node, want)) }
-    Part { return slice(&c, node) }
+    Select, Element, Part {
+      // The number that is taken out of something, or a part of it, hangs on all of that.
+      c.sense = Checking.Sense()
+      return if c.kind(node) == .Part then slice(&c, node)
+          else no_address(
+            &c,
+            node,
+            if c.kind(node) == .Select then selected(&c, node, want) else element(&c, node, want),
+          )
+    }
     Handed {
       c.tell(.T022, node, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
       return c.broken()
@@ -124,6 +148,14 @@ positional fn no_address(c: &Checking.Checking, node: u32, found: Checking.Found
 positional fn is_converted(c: &Checking.Checking, node: u32) -> bool {
   let means = if c.kind(c.first(node)) == .Name then c.meaning(c.name(c.first(node), 0)).means else .nothing
   return means == .kind or means == .given
+}
+
+// Whether [node] makes a whole number of one with a point, of the type that the place says.
+positional fn makes_whole(c: &Checking.Checking, node: u32) -> bool {
+  let one = Typing.ungrouped(&c, node)
+  if c.kind(one) != .Invoke or c.kind(c.first(one)) != .Name { return false }
+  let what = c.meaning(c.name(c.first(one), 0))
+  return what.means == .built_in and Builtins.row(what.at).does == .whole
 }
 
 // Whether a `wrap` around the call [node] reaches what stands in the brackets of that too: a conversion, or what the
@@ -223,10 +255,10 @@ export positional fn whole(c: &Checking.Checking, node: u32, type: u32) -> Check
 
 /// What a condition says: a truth value.
 export positional fn condition(c: &Checking.Checking, node: u32) -> u32 {
-  let cuts = c.cuts
-  c.cuts = false
+  let sense = c.sense
+  c.sense = Checking.Sense()
   let found = value(&c, node, c.plain(.bool))
-  c.cuts = cuts
+  c.sense = sense
   return condition_of(&c, found, node)
 }
 
@@ -290,7 +322,10 @@ export positional fn settled(
   match c.kind(found.node) {
     Name { return nothing_of(&c, type, node) }
     Dotted { return variant(&c, found.node, nowhere, type) }
-    Invoke { return variant(&c, c.first(found.node), c.part(found.node, 1), type) }
+    Invoke {
+      if c.kind(c.first(found.node)) != .Dotted { return whole(&c, found.node, type) }
+      return variant(&c, c.first(found.node), c.part(found.node, 1), type)
+    }
     Group { return tuple(&c, found.node, type) }
     List { return list(&c, found.node, type, found.is_made) }
     else { return c.broken() }
@@ -1386,10 +1421,10 @@ positional fn first_of(c: &Checking.Checking, all: Shown) -> u32 {
 /// The number that [node] gives as an index or an end, or [nowhere] if it is none, which is told.
 export positional fn index(c: &Checking.Checking, node: u32) -> u32 {
   let long = c.plain(.u64)
-  let cuts = c.cuts
-  c.cuts = false
+  let sense = c.sense
+  c.sense = Checking.Sense(meets = true, is_free = true)
   let found = asked(&c, settled(&c, value(&c, node, 0), long, node), node)
-  c.cuts = cuts
+  c.sense = sense
   if found.is == .broken { return nowhere }
   if found.is == .exact {
     if c.m.exacts.is_whole(found.exact) { return c.draft.number_in(long, c.m.exacts.end(found.exact), 0) }
@@ -1521,7 +1556,20 @@ positional fn unary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fou
   }
   // The other flags than some that say no type wait for that as those do.
   if want == 0 and sign == "~" and Calling.waits(&c, x) { return waiting(&c, node) }
-  let found = asked(&c, beside(&c, value(&c, x, want), Checking.Found(is = .nothing), want, formula_in(&c, want), x), x)
+  let sense = c.sense
+  if sign == "~" { c.sense = Checking.Sense(cuts = sense.cuts) }
+  // The bits that it turns are those of the type of what stands behind it. A number of which that says none has the one of
+  // what stands beside, and a choice of such numbers none at all.
+  let is_plain = sign == "~" and c.row(want).is.form == .plain
+  var first = value(&c, x, if is_plain then 0 else want)
+  let around = c.kind(Typing.ungrouped(&c, x))
+  if is_plain and first.is == .waiting and (around == .Conditional or around == .Match) {
+    c.sense = sense
+    return Operators.complement(&c, Operators.exact(Exacts.Number()), node, x)
+  }
+  first = beside(&c, first, Checking.Found(is = .nothing), want, formula_in(&c, want), x)
+  let found = asked(&c, first, x)
+  c.sense = sense
   if found.is == .broken { return found }
   if sign == "~" { return Operators.complement(&c, Operators.typed(&c, found, x), node, x) }
   return Operators.negated(&c, found, node, x)
@@ -1613,11 +1661,15 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
   let beside_x = if not is_told then due_beside(&c, op, Calling.hint(&c, y), 0)
       else if is_own_factor(&c, op, x, want) then 0
       else want
-  // Whole numbers in a sum of sums meet in the type of the place too.
-  let is_sum = Operators.kind_of(&c, want).is_integer() and c.kind(Typing.ungrouped(&c, x)) == .Binary
-  let low = c.is_low
-  c.is_low = low and op != .divide and op != .remainder and op != .shift_right
-  var first = value(&c, x, if is_sum and op != .shift_left and op != .shift_right then want else beside_x)
+  let sense = c.sense
+  let is_low = sense.is_low and op != .divide and op != .remainder and op != .shift_right
+  c.sense.is_low = is_low
+  // What is worked out on the bits of a type is asked to be of one.
+  if Operators.needs_width(op) {
+    c.sense.meets = sense.meets and is_low
+    c.sense.is_free = false
+  }
+  var first = value(&c, x, beside_x)
   if first.is == .waiting and is_number_node(&c, first.node) {
     // It comes before what stands behind the sign, so the type of that is asked for by its look. The count of a shift
     // says nothing of what is shifted.
@@ -1634,9 +1686,9 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
       else if is_told then want
       else if beside_x != 0 then beside_x
       else due_beside(&c, op, first.type, 0)
-  if op == .shift_left { c.is_low = false }
+  if op == .shift_left { c.sense.is_low = false }
   let second = value(&c, y, set_beside(&c, first, y, beside_y))
-  c.is_low = low
+  c.sense = sense
   // Two without a type say none for what is made of them.
   if want == 0 and first.is == .waiting and second.is == .waiting { return waiting(&c, node) }
   return combined(&c, op, first, second, node, if want == 0 then beside_y else want)
@@ -1874,8 +1926,8 @@ positional fn compared(c: &Checking.Checking, op: Core.Op, x: u32, y: u32, node:
   let said = Calling.hint(&c, y)
   let is_led = Calling.waits(&c, x) and not Calling.waits(&c, y)
   let of_y = if is_led then said else formula_in(&c, said)
-  let cuts = c.cuts
-  c.cuts = false
+  let sense = c.sense
+  c.sense = Checking.Sense(meets = true, is_free = true)
   var first = side(&c, x, of_y)
   first = rested(
     &c,
@@ -1887,7 +1939,7 @@ positional fn compared(c: &Checking.Checking, op: Core.Op, x: u32, y: u32, node:
   )
   let has = if first.is == .value or first.is == .place then Operators.bare(&c, first.type) else 0
   let second = side(&c, y, if Calling.waits(&c, y) and has != 0 then has else formula_in(&c, first.type))
-  c.cuts = cuts
+  c.sense = sense
   if first.is == .broken or second.is == .broken { return c.broken() }
   let one = if first.is == .constant then Constants.value_of(&c, first, x) else first
   let a = beside(&c, one, second, 0, formula_in(&c, second.type), x)
@@ -2088,7 +2140,7 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
     is_exact = false
     is_formula = is_formula or one.found.is_formula
     is_cut = is_cut or one.found.is_cut
-    let next = meeting(&c, type, one.found.type, node, want)
+    let next = meeting(&c, type, one.found.type, node)
     if next == 0 { is_right = false } else { type = next }
   }
   if is_right and count > 0 and type == 0 and is_exact { type = type_of_numbers(&c, ways, want, node) }
@@ -2099,8 +2151,18 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   }
   var unit = Edges.of(1)
   let is_fixed = Operators.kind_of(&c, type).is_fixed()
+  let is_free = c.sense.is_free or c.sense.is_low or c.is_for_several()
+  let has_point = is_fixed or Operators.kind_of(&c, type).is_float()
+  var is_quotient = false
+  var past = nowhere
+  var far = Exacts.Number()
   for one in ways {
     if one.left == nowhere { continue }
+    is_quotient = is_quotient or one.found.is_quotient
+    // The other ways have fractions, and this one left its own out.
+    if has_point and not Operators.kind_of(&c, one.found.type).is_fixed() {
+      if Operators.dropped(&c, one.found, Operators.kind_of(&c, type), node) { is_right = false }
+    }
     var own = one.found.value
     if one.found.is == .exact {
       // It is the number that it is, whatever the type of the others has. Whoever takes the choice asks whether that fits,
@@ -2108,6 +2170,14 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
       own = Operators.number_beside(&c, one.found.exact, type, false, one.node)
       if own == nowhere { is_right = false }
       let _ = d.operands.set(index = one.left, item = own)
+    }
+    let says_none = (one.found.is == .exact and one.found.by == 0) or one.found.past != nowhere
+    if says_none and Operators.kind_of(&c, type).is_integer() and not is_free {
+      let end = c.m.exacts.end(one.found.exact)
+      if end.is_far() or not Bounds.only(end).within(Bounds.full(Operators.kind_of(&c, type))) {
+        past = if one.found.past != nowhere then one.found.past else one.node
+        far = one.found.exact
+      }
     }
     if is_fixed { unit = Operators.common(unit, d.unit(own)) }
   }
@@ -2125,6 +2195,9 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   var found = Operators.value(&c, made, type)
   found.is_formula = is_formula
   found.is_cut = is_cut
+  found.is_quotient = is_quotient and not has_point
+  found.past = past
+  found.exact = far
   return found
 }
 
@@ -2148,7 +2221,7 @@ positional fn same_count(c: &Checking.Checking, ways: [Way], type: u32) -> u32 {
 }
 
 // The type in which [a], or nothing for 0, and [b] meet, or 0 if they do not, which is told.
-positional fn meeting(c: &Checking.Checking, a: u32, b: u32, node: u32, want: u32) -> u32 {
+positional fn meeting(c: &Checking.Checking, a: u32, b: u32, node: u32) -> u32 {
   if a == 0 { return if Operators.kind_of(&c, b) == .none then b else Operators.bare(&c, b) }
   if a == b { return a }
   let x = Operators.kind_of(&c, a)
@@ -2158,7 +2231,8 @@ positional fn meeting(c: &Checking.Checking, a: u32, b: u32, node: u32, want: u3
     if x.is_integer() and y.is_integer() and Operators.lanes_of(&c, a) == 1 {
       let type = Operators.wider(&c, a, b)
       if type != 0 { return type }
-      if Operators.kind_of(&c, want).is_integer() { return Operators.bare(&c, want) }
+      let both = Operators.together(&c, a, b)
+      if both != 0 { return both }
     }
     if x.is_fixed() and y.is_integer() { return a }
     if y.is_fixed() and x.is_integer() { return Operators.bare(&c, b) }
@@ -2342,6 +2416,13 @@ positional fn unreached(c: &Checking.Checking, node: u32) {
 
 /// Does what the statement [node] says.
 export positional fn statement(c: &Checking.Checking, node: u32) depth most_deep bound greatest(u32) {
+  let sense = c.sense
+  c.sense = Checking.Sense()
+  stated(&c, node)
+  c.sense = sense
+}
+
+positional fn stated(c: &Checking.Checking, node: u32) depth most_deep bound greatest(u32) {
   c.draft.node = node
   if c.is_test {
     if c.kind(c.tree.parent(node)) == .Block { Testing.on_its_own(&c, node) }
@@ -2561,6 +2642,21 @@ positional fn as_stored(c: &Checking.Checking, found: Checking.Found, type: u32,
   return if at == nowhere then Checking.Found(is = .broken, type = type) else Operators.value(&c, at, type)
 }
 
+// Whether [node] is made by nothing but `+`, `-` and `*` of names, members, elements and numbers.
+positional fn is_sum(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c, node)
+  match c.kind(one) {
+    Name, Number, Select, Element { return true }
+    Unary { return c.own(one) == "-" and (is_sum(&c, c.first(one)) else false) }
+    Binary {
+      let sign = c.own(one)
+      if sign != "+" and sign != "-" and sign != "*" { return false }
+      return (is_sum(&c, c.first(one)) else false) and (is_sum(&c, c.part(one, 1)) else false)
+    }
+    else { return false }
+  }
+}
+
 // Asks that the whole number [found] lies in its own type, if it may not.
 positional fn in_own(c: &Checking.Checking, found: Checking.Found, node: u32) {
   if found.is != .value or not c.draft.is_loose(found.value) or not Operators.kind_of(&c, found.type).is_integer() {
@@ -2645,12 +2741,10 @@ positional fn name_it(
     }
     local.type = own.type
     local.is_cut = own.is_cut
-    // A name that stays stands for the number itself, however great. A variable is a place, which has to hold it, and
-    // any other of its type.
-    if changes {
-      in_own(&c, own, part)
-      if Operators.kind_of(&c, own.type) != .none { local.type = Operators.bare(&c, own.type) }
-    }
+    // A name that stays stands for the number itself, however great, if that is a sum of one type. A variable is a
+    // place, which has to hold it, and any other of its type.
+    if changes or own.is_mixed or not (is_sum(&c, part) else false) { in_own(&c, own, part) }
+    if changes and Operators.kind_of(&c, own.type) != .none { local.type = Operators.bare(&c, own.type) }
   }
   local.value = own.value
   let at = declare(&c, local, token)
@@ -2685,14 +2779,8 @@ export positional fn named_value(c: &Checking.Checking, found: Checking.Found, n
     let type = Operators.bare(&c, found.type)
     return Operators.value(&c, Operators.rounded(&c, found.value, type, node), found.type)
   }
-  if found.is_wide {
-    c.tell(
-      .T002,
-      node,
-      "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.",
-      Typing.told(&c, found.type),
-      "",
-    )
+  if found.past != nowhere {
+    Operators.outside(&c, found.type, found.past)
     return c.broken()
   }
   return found
@@ -3101,14 +3189,12 @@ positional fn stepped(
   type: u32,
   around: u32,
 ) -> u32 {
-  let cuts = c.cuts
-  let low = c.is_low
-  c.cuts = becomes == .wrap
-  c.is_low = c.cuts
+  let sense = c.sense
+  let cuts = becomes == .wrap
+  c.sense = Checking.Sense(cuts = cuts, is_low = cuts, meets = becomes != .saturate, is_free = becomes == .nothing)
   let by = value(&c, y, if is_formula_type(&c, type) then type else 0)
-  c.cuts = cuts
-  c.is_low = low
   let sum = combined(&c, op, was, by, node, type)
+  c.sense = sense
   if sum.is == .broken { return nowhere }
   if becomes == .nothing { return stored(&c, sum, type, node) }
   return stored(&c, cut(&c, sum, becomes, type, around, node), type, around)
@@ -3140,8 +3226,8 @@ positional fn cut(
     return one
   }
   if found.is == .exact {
-    // Without a place the width of a bare number is nobody's.
-    let place = if kind.is_integer() then type else found.by
+    // The width of a bare number is nobody's, whatever the place has.
+    let place = if found.by != 0 and kind.is_integer() then type else found.by
     if place == 0 {
       c.tell(
         .T039,
@@ -3180,6 +3266,12 @@ positional fn cut(
   // The place says the width where it takes whole numbers as many as these are.
   let has_place = kind.is_integer() and Operators.lanes_of(&c, type) == Operators.lanes_of(&c, found.type)
   let to = if has_place then Operators.bare(&c, type) else Operators.bare(&c, found.type)
+  if op == .wrap {
+    // One of the type already stays what it is.
+    if to == Operators.bare(&c, found.type) and not d.is_loose(found.value) { return found }
+    // What was cut to its own type before is the same number where the place is wider, or it is told.
+    Operators.widens(&c, found, to, inner)
+  }
   if let number = d.constant(found.value) {
     let full = Bounds.full(Operators.kind_of(&c, to))
     let made = if op == .wrap then Bounds.cyclic(Operators.kind_of(&c, to), number)
@@ -3190,6 +3282,7 @@ positional fn cut(
   }
   var one = Operators.value(&c, d.pure(Core.Step(op = op, type = to), stack([found.value])), to)
   one.is_cut = true
+  one.is_quotient = found.is_quotient
   return one
 }
 
@@ -4675,7 +4768,10 @@ positional fn call_made(
     if is.form == .behaviour { continue }
     let is_led = nth < leads
     let is_said = not (has_versions and Calling.differs(&c, f, nth)) and not Opens.is_open(&c.desk, type)
-    var own = if is_led then one.found else whole(&c, one.node, if is_said then type else 0)
+    // The ends of a `clamp(x)` are known with the type of its parameter.
+    var own = if is_led then one.found
+        else if not is_said and Calling.is_clamp(&c, one.node) then waiting(&c, one.node)
+        else whole(&c, one.node, if is_said then type else 0)
     if is_led { own.is_lent = true }
     // The functions of a module change its state, which an input leads to.
     if is_led and own.is_owned { own.writes = true }
@@ -5532,19 +5628,26 @@ positional fn convert(c: &Checking.Checking, node: u32, args: u32, type: u32) ->
   let one = c.first(c.first(args))
   let to = Operators.kind_of(&c, type)
   // What stands in the brackets is told of the type where that says how a product counts, and to a number alone.
+  let sense = c.sense
+  c.sense.meets = to.is_integer()
+  c.sense.is_free = false
+  c.sense.ends = if to.is_integer() then Operators.bare(&c, type) else 0
   let found = value(&c, one, if to.is_fixed() then type else 0)
+  c.sense = sense
   if found.is == .broken { return found }
   let own = settled(&c, found, type, one)
   let is_whole = own.is == .value
       and Operators.lanes_of(&c, own.type) == 1
       and Operators.kind_of(&c, own.type).is_integer()
-  if c.cuts and is_whole and to.is_integer() and Operators.lanes_of(&c, type) == 1 {
+  if c.sense.cuts and is_whole and to.is_integer() and Operators.lanes_of(&c, type) == 1 {
     // In a `wrap` nobody asks whether it fits.
     var low = cut(&c, own, .wrap, type, node, one)
     low.is_cut = false
     return low
   }
-  return Converting.made(&c, own, type, node, one)
+  var made = Converting.made(&c, own, type, node, one)
+  made.is_quotient = own.is_quotient and to.is_integer()
+  return made
 }
 
 // ---- What the language has by names of its own
@@ -5573,6 +5676,8 @@ positional fn saturates(c: &Checking.Checking, node: u32) -> bool {
 
 // The call [node] of the row [at] of those names, with the arguments [args].
 positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, want: u32) -> Checking.Found {
+  let is_placed = c.in_place == node
+  let ends = c.sense.ends
   let own = Builtins.row(at)
   let one = c.first(c.first(args))
   if own.does == .query or (own.way != .none and c.kind(one) == .For) { return queried(&c, node, own, args, want) }
@@ -5590,31 +5695,40 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
       if own.does == .bits or own.does == .end { return Rooms.no_type_there(&c, node, one) }
     }
     wrap, sat {
-      let is_whole_place = c.in_place == node
       if not Calling.has_count(&c, node, args, 1) { return c.broken() }
       let becomes: Core.Op = if own.does == .wrap then .wrap else .saturate
       // Around a conversion it says what becomes of a number that does not fit that type.
       let to = conversion_in(&c, one)
       if to.type != 0 {
         // What it converts needs no type of its own: a choice of bare numbers is the one that is chosen.
-        let of = settled(&c, asked(&c, value(&c, to.of, 0), to.of), c.plain(.i32), to.of)
+        let sense = c.sense
+        let cuts = own.does == .wrap
+        c.sense = Checking.Sense(cuts = cuts, is_low = cuts, meets = true)
+        var of = settled(&c, asked(&c, value(&c, to.of, 0), to.of), c.plain(.i32), to.of)
+        c.sense = sense
         if of.is == .broken { return of }
         if Operators.kind_of(&c, of.type).is_integer() or (of.is == .exact and c.m.exacts.is_whole(of.exact)) {
           // The conversion says the width, so nobody can have meant another one, and each lane is converted by itself.
           let lanes = if of.is == .value then max(Operators.lanes_of(&c, of.type), 1) else 1
-          var made = cut(&c, of, becomes, Operators.spread(&c, to.type, lanes), node, one)
-          made.is_cut = false
-          return made
+          let type = Operators.spread(&c, to.type, lanes)
+          // A number without a type has this one.
+          if of.is == .exact and of.by == 0 { of.by = type }
+          var made = cut(&c, of, becomes, type, node, one)
+          // One to the type that it has already converts nothing, and says no width.
+          made.is_cut = of.is == .value and Operators.kind_of(&c, of.type) == Operators.kind_of(&c, type)
+          // The low bits of that go where the place has others.
+          let is_other = lanes == 1 and is_placed and Operators.kind_of(&c, want).is_integer()
+          return if becomes == .wrap and is_other then cut(&c, made, .wrap, want, node, one) else made
         }
       }
-      let is_number = is_whole_place and Operators.kind_of(&c, want).is_integer()
-      let cuts = c.cuts
-      let low = c.is_low
-      c.cuts = own.does == .wrap
-      c.is_low = c.cuts
-      let of = value(&c, one, if is_number then want else 0)
-      c.cuts = cuts
-      c.is_low = low
+      let is_number = is_placed and Operators.kind_of(&c, want).is_integer()
+      let sense = c.sense
+      let cuts = own.does == .wrap
+      // A `sat` stops at the ends of the type of its operands, so these have one.
+      c.sense = Checking.Sense(cuts = cuts, is_low = cuts, meets = is_number and cuts)
+      // What makes a whole number of one with a point hears of the place.
+      let of = value(&c, one, if is_number and makes_whole(&c, one) then want else 0)
+      c.sense = sense
       // The lanes of a vector that is written there say its type.
       let is_vector = of.is == .waiting and c.kind(of.node) == .Group and c.count(of.node) > 1
       let own_lanes = if is_vector then tuple_beside(&c, of.node, formula_in(&c, want)) else of
@@ -5634,9 +5748,9 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
       }
       // A `sat` stops at the ends of the type of its operands wherever it stands. The place says the type of a bare
       // number. A vector keeps that of its lanes.
-      let is_placed = is_number
+      let says_type = is_number
           and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
-      return cut(&c, found, becomes, if is_placed then want else 0, node, one)
+      return cut(&c, found, becomes, if says_type then want else 0, node, one)
     }
     address { return Addressing.address(&c, node, one, address_of(&c, one)) }
     load, store, share, swap_if, claim, keep { return addressed(&c, node, own, args, want) }
@@ -5699,7 +5813,9 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
     taken[k].found = beside(&c, taken[k].found, other, want, formula_in(&c, other.type), taken[k].node)
   }
   if any(for it in taken { it.found.is == .broken }) { return c.broken() }
-  return Natives.made(&c, node, own, taken, want)
+  // `clamp(x)` takes the ends of the place that it is all of, and in a formula those of the type of that.
+  let is_part = own.does == .clamp and count == 1 and not is_placed
+  return Natives.made(&c, node, own, taken, if is_part then ends else want)
 }
 
 // A conversion to a whole number: the type, and the node of what is converted.

@@ -63,6 +63,16 @@ export positional fn worked(desk: &Desks.Desk, op: Pir.Op, a: u32, b: u32, loose
       return number(&desk, count)
     }
   }
+  if let one = moved(&desk, op, a, b) {
+    if one.by == 0 { return one.of }
+    if let by: u32 = abs(one.by) {
+      return made(&desk, if one.by > 0 then .add else .subtract, one.of, number(&desk, by), loose)
+    }
+  }
+  return made(&desk, op, a, b, loose)
+}
+
+positional fn made(desk: &Desks.Desk, op: Pir.Op, a: u32, b: u32, loose: bool) -> u32 {
   let by = ends(&desk, b)
   let divides = op == .divide or op == .remainder
   var range = if divides and by.low.near() < 1 then Bounds.any else Bounds.result(op, ends(&desk, a), by)
@@ -79,6 +89,24 @@ export positional fn worked(desk: &Desks.Desk, op: Pir.Op, a: u32, b: u32, loose
     high = desk.limit(range.high),
     by = desk.list_of([a, b]),
   ))
+}
+
+// A number and what is added to it.
+struct Moved { of: u32 by: i64 }
+
+// What [op] makes of [a] and [b] where a known number was added to [a] or taken from it already, and [b] is another
+// known one: `(N - 1) + 1` is `N`. Gives `none` for any other.
+positional fn moved(desk: &Desks.Desk, op: Pir.Op, a: u32, b: u32) -> Moved? {
+  if op != .add and op != .subtract { return none }
+  let is = desk.row(a).is
+  let was = op_of(is)
+  if is.form != .measure or (was != .add and was != .subtract) { return none }
+  let parts = listing(&desk, is.by)
+  if length(parts) != 2 { return none }
+  let had = known(&desk, parts[1]) else { return none }
+  let more = known(&desk, b) else { return none }
+  let first = if was == .add then i64(had) else -i64(had)
+  return Moved(of = parts[0], by = if op == .add then first + more else first - more)
 }
 
 /// Which operation the number [is] is made by.

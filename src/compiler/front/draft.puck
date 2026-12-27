@@ -102,6 +102,7 @@ export struct Draft {
   locals: Lists.List(Local)
   node: u32                 /// The node that steps come from.
   writes: u32               /// How often memory or a variable may have changed by now.
+  is_broken: bool           /// Whether something in it is wrong, so that steps are missing.
   // The first way that left each construct and began each loop again, by the number of its step.
   lefts_of: Lists.List(u32)
   agains_of: Lists.List(u32)
@@ -387,11 +388,11 @@ export positional fn number(d: &Draft, type: u32, number: i256) -> u32 {
   return d.number_in(type, Edges.of(number), 0)
 }
 
-/// The number of [unit] among those of the function, for [Core.Value.unit].
+/// The number of [unit] among those of the function, for the [Core.Value.unit] of a formula. It is never 0, which
+/// stands for the steps of the type: a formula of whole numbers alone can count ones.
 export positional fn unit_of(d: &Draft, unit: Edges.End) -> u32 {
-  if unit == Edges.of(1) { return 0 }
   let all = d.numbers.used()
-  if let at = first(for k in 0..length(all) where all[k] == unit { k }) { return at }
+  if let at = first(for k in 1..length(all) where all[k] == unit { k }) { return at }
   return d.room.put(&d.numbers, unit)
 }
 

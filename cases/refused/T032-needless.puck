@@ -1,0 +1,23 @@
+/// An `else` behind a value that is always there has nothing to do. One that leaves stays where something before it was
+/// asked, though it is known to hold.
+module Needless
+fn number(a: u32 in 0..9) -> u32 {
+  return a + 1 else 0  // says T032 "cannot be missing"
+}
+fn element(of: [u8; 9], at: u32 in 0..9) -> u8 {
+  return of[at] else 0  // says T032 "cannot be missing"
+}
+fn asked(a: u32 in 0..9) -> u32 {
+  if let b = a / 2 { return b }  // says T032 "cannot be missing"
+  return 0
+}
+fn plain(a: u32) -> u32 {
+  let b = max(a, 3) else { return 0 }  // says T032 "cannot be missing"
+  return b
+}
+fn right(of: [u8; 9], at: u32 in 0..9) -> u32 {
+  let a = of[at] else { return 0 }
+  let b: u32 = at + 1 else { return 0 }
+  return a + b
+}
+fn right_too(of: [u8], at: u32) -> u32 { return of[at] else 0 }

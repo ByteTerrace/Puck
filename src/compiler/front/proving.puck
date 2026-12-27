@@ -84,6 +84,45 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
     c.stop(k.body.step(one.step).node, c.kept.joined([say, c.kept.decimal(one.step)]))
     return
   }
+  needless(&c, &k)
+}
+
+// Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,
+// behind a statement, stays as long as something in front of it was asked, also if that is proved: so what the source
+// promises can change without it.
+positional fn needless(c: &Checking.Checking, k: &Knowledge.Knowledge) {
+  if c.is_for_several() or c.draft.is_broken { return }
+  let steps = k.body.steps
+  let runs: &[bool] = c.work.zeros(length(steps))
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .check or own.to == nowhere { continue }
+    let what = k.outcomes[at] else .open
+    let around = k.body.step(own.to)
+    let is_value = around.flags & .choice != .none or c.kind(around.node) == .If
+    // What may be none by its type has to be opened, also where it is known to be there.
+    if is_value and own.asks != .given and (what == .proved or what == .unreached) { continue }
+    runs[own.to] = true else { continue }
+  }
+  for at in 0..length(steps) {
+    let own = steps[at]
+    let is_there = own.op == .attempt and own.other != 0 and (k.reached[at] else false)
+    if not is_there or (runs[at] else false) { continue }
+    if c.kind(own.node) == .If {
+      c.tell(
+        .T032,
+        own.other,
+        "This value cannot be missing, so an `if let` has nothing to ask\nhelp: Give it its name with `let`, without the `if`.",
+        "",
+        "",
+      )
+      continue
+    }
+    c.tell(.T032, own.node, "The value before `else` cannot be missing\nhelp: Remove the `else` branch.", "", "")
+    let is_value = own.flags & .choice != .none
+    let end = c.tree.span(own.node).end
+    c.book.more(c.tree.span(own.other).end, end, if is_value then "\nsuggestion: " else "\nplaceholder: ")
+  }
 }
 
 // The call whose depth the check [own] at [at] asks about.
@@ -188,7 +227,8 @@ positional fn fit(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step
     needs(&c, node, Kinds.Kind(own.sort) else kind, got, from)
     return
   }
-  if to.low != 0 {
+  // One that may leave the type is told of that first.
+  if to.low != 0 and (got.within(Bounds.full(kind)) or not kind.is_integer()) {
     ranged(&c, node, kind, got, c.limits(own.type))
     return
   }

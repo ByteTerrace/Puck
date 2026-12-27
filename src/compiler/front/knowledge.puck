@@ -3124,21 +3124,24 @@ export positional fn cut_at(k: &Knowledge, v: u32, wide: u32) -> u32 {
 
 positional fn cut_in(k: &Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) -> u32 depth 64 bound 4096 {
   let own = k.body.value(v)
-  if own.is != .result or kind_of(&k, own.type) != kind { return nowhere }
+  let has = kind_of(&k, own.type)
+  // One of another width became as wide by a conversion, or was asked where it did.
+  if own.is != .result or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
   let step = k.body.step(own.of)
-  let full = Bounds.full(kind)
+  let full = Bounds.full(has)
   let a = k.body.read(step, 0)
   let from = k.made[a] else Bounds.any
   match step.op {
-    wrap { return if (k.uncut[own.of] else false) then nowhere else own.of }
+    // One that changed nothing gives what it was given, and that can be cut.
+    wrap { if not (k.uncut[own.of] else false) { return own.of } }
     saturate {
       // It stops at an end that the wider type has too, as the 0 of two types without a sign.
       let more = Bounds.full(wide)
       let is_low = full.low.is_within(from.low) or full.low == more.low
       let is_whole = k.uncut[own.of] else false
-      return if is_whole or (is_low and from.high.is_within(full.high)) then nowhere else own.of
+      if not is_whole and not (is_low and from.high.is_within(full.high)) { return own.of }
     }
-    complement { return if kind.is_signed() then nowhere else own.of }
+    complement { return if has.is_signed() then nowhere else own.of }
     bits_and {
       // What one side has no bits for the other can lose.
       let b = k.body.read(step, 1)

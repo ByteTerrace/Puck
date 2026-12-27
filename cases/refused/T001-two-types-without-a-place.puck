@@ -1,0 +1,22 @@
+/// Where nothing says the type of what two whole numbers make, one of the two types has to have all numbers of the
+/// other.
+module TwoTypesWithoutAPlace
+fn named(a: u32, b: i32) -> bool {
+  let c = a + b  // says T001 "different types"
+  return c > 0
+}
+fn stopped(a: u32, b: i32) -> i64 {
+  return sat(a + b)  // says T001 "different types"
+}
+fn joined(a: u32, b: i32) -> i64 {
+  return a | b  // says T001 "different types"
+}
+fn shifted(a: u32, b: i32) -> i64 {
+  return (a + b) << 2  // says T001 "different types"
+}
+fn counted(a: u32 in 0..9, b: i32 in 0..9) -> u32 {
+  var all: u32 = 0
+  for _ in 0..a + b { all = sat(all + 1) }  // says T001 "different types"
+  return all
+}
+fn right(a: u32, b: i32) -> i64 { return (i64(a) << 2) | b }

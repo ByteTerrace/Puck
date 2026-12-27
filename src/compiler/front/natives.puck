@@ -149,7 +149,10 @@ positional fn clamped(c: &Checking.Checking, taken: [Checking.Taken], node: u32,
   if not Operators.is_number(&c, x, at) { return c.broken() }
   if length(taken) == 1 {
     let kind = Operators.kind_of(&c, want)
-    if kind == .none or kind == .bool or kind == .ptr or kind.is_float() { return no_ends(&c, node, at) }
+    let is = c.row(want).is
+    // A fixed-point type stops at its own ends without a word, so only a range that is declared has any here.
+    let is_bare = kind.is_fixed() and is.low == 0 and is.by == 0
+    if kind == .none or kind == .bool or kind == .ptr or kind.is_float() or is_bare { return no_ends(&c, node, at) }
     return within_place(&c, x, want, node, at)
   }
   let low = found_at(&c, taken, 1)

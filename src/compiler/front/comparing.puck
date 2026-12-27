@@ -250,6 +250,12 @@ positional fn numbers(
       else if b.is == .exact then p
       else if is_fixed and not first.is_fixed() then q
       else p
+  if is_fixed or is_float {
+    let kind = Operators.kind_of(&c, base)
+    let is_told = (first.is_integer() and Operators.dropped(&c, a, kind, x))
+        or (second.is_integer() and Operators.dropped(&c, b, kind, y))
+    if is_told { return c.broken() }
+  }
   // The narrower side becomes as wide as the other one.
   Operators.widens(&c, a, b.type, x)
   Operators.widens(&c, b, a.type, y)

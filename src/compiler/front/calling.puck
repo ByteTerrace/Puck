@@ -1372,7 +1372,8 @@ positional fn nested_hint(c: &Checking.Checking, node: u32) -> u32 depth Checkin
       let b = nested_hint(&c, c.part(node, 1)) else 0
       if a == 0 or b == 0 { return Operators.bare(&c, if a == 0 then b else a) }
       if Operators.lanes_of(&c, b) > 1 { return Operators.bare(&c, b) }
-      let type = if a == b then a else Operators.wider(&c, a, b)
+      var type = if a == b then a else Operators.wider(&c, a, b)
+      if type == 0 { type = Operators.together(&c, a, b) }
       return Operators.bare(&c, type)
     }
     Conditional { return either(&c, c.part(node, 1), c.part(node, 2)) else 0 }
@@ -1830,6 +1831,14 @@ export positional fn waits(c: &Checking.Checking, node: u32) -> bool {
     Binary, Conditional { return waits_below(&c, one) else false }
     else { return false }
   }
+}
+
+/// Whether [node] is a `clamp(x)`, which takes the ends of its place.
+export positional fn is_clamp(c: &Checking.Checking, node: u32) -> bool {
+  let one = Typing.ungrouped(&c, node)
+  if c.kind(one) != .Invoke or c.kind(c.first(one)) != .Name or c.count(c.part(one, 1)) != 1 { return false }
+  let what = c.meaning(c.name(c.first(one), 0))
+  return what.means == .built_in and Builtins.row(what.at).does == .clamp
 }
 
 /// Whether the name [node] is the word `none`, and nothing here is called so.

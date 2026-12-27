@@ -62,8 +62,11 @@ export struct Found {
   writes: bool = false      /// Whether what lies there can be written.
   /// Whether a `wrap`, a `sat`, a `~` or a `<<` made it or a part of it, which work in the width of its type.
   is_cut: bool = false
+  is_mixed: bool = false    /// Whether it is worked out of whole numbers of two types.
   is_formula: bool = false  /// Whether it is a formula of fixed-point numbers that no place has stored.
-  is_wide: bool = false     /// Whether a number in it that is written does not fit its type.
+  /// Where a way of a choice stands that is a number without a type, [exact], and does not fit the type of the others,
+  /// or [nowhere]. Another choice around can have a type that holds it.
+  past: u32 = nowhere
   is_lent: bool = false     /// Whether a `&` stands before it, so that whoever gets it may write there.
   is_made: bool = false     /// Whether the place is room that was made for it, so that a name stands for it.
   can_drop: bool = false    /// Whether the call that gave it says that nobody has to take it.
@@ -79,6 +82,22 @@ export struct Found {
   /// Whether a quotient of whole numbers is a part of it, which left a fraction out: a place that has fractions would
   /// have taken that.
   is_quotient: bool = false
+}
+
+/// How whole numbers count, by what stands around them.
+export struct Sense {
+  /// Whether a `wrap` stands around, for which the low bits of what is converted are enough,
+  cuts: bool = false
+  /// and nothing between that and here but sums, products and choices, which take the low bits of a number for all of
+  /// it. The greater of two hangs on all of both.
+  is_low: bool = false
+  /// Whether two types of which neither has all numbers of the other go together: what they make is worked out exactly,
+  /// and its range is asked where it goes.
+  meets: bool = false
+  /// Whether a number without a type may lie past the type of what stands beside it, as in a place that says a type, in
+  /// a comparison and in an index. Anywhere else it is of that type.
+  is_free: bool = false
+  ends: u32 = 0             /// The type of whole numbers that a `clamp(x)` in a formula is held to, or 0.
 }
 
 /// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place
@@ -193,10 +212,7 @@ export struct Checking {
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
   in_lanes: u32             /// The comparison of vectors that is one of each lane, as directly in `all`, or 0.
   in_fact: bool             /// Whether a `where` is read, which counts exactly whatever types its numbers have.
-  cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
-  /// Whether nothing stands between that and what is read but sums, products and choices, which take the low bits of a
-  /// number for all of it. The greater of two hangs on all of both.
-  is_low: bool
+  sense: Sense              /// What stands around the numbers that are read.
   in_place: u32             /// The last expression that is all of what some place takes, or [nowhere].
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool
@@ -527,5 +543,17 @@ export positional fn spoken(c: &Checking, name: u32) -> Modules.Meaning {
 /// The whole number in the run [run], as [Types.Part.number] has it.
 export positional fn number_in_run(c: &Checking, run: u32) -> Edges.End { return Types.number_of(.i256, c.text(run)) }
 
+/// Whether the source at hand is read for one of several types that a function leaves open, or in a test of such a one.
+/// What is needless for that one, or none of its numbers, can be there for another.
+export positional fn is_for_several(c: &Checking) -> bool {
+  let nothing = stack(Modules.Function)
+  let at = if c.is_test then c.test.of else c.function
+  let f = &c.m.functions.used()[at] else &nothing
+  return f.opens != 0 or f.whole != nowhere
+}
+
 /// What stands for something with a mistake.
-export positional fn broken(c: &Checking) -> Found { return Found(is = .broken, type = c.desk.unknown) }
+export positional fn broken(c: &Checking) -> Found {
+  c.draft.is_broken = true
+  return Found(is = .broken, type = c.desk.unknown)
+}
