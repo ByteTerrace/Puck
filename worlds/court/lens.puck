@@ -37,6 +37,8 @@ const steps: u32 = 64
 const across: u32 = 32
 const down: u32 = 18
 
+const bolts: u32 = (CourtLoom.threads + 15) / 16
+
 export state {
   view: View = .none
   ticks: u32 = 0                             /// how many ticks a view was drawn for
@@ -48,6 +50,10 @@ export state {
   traces: [[fixed64x2; steps]; traced] = fixed64x2(100)
   pair: Pair
   says: u32x3 = (0, 0, 0)                       /// the numbers beside the words of a view
+  /// Two bits for each thread of the cloth: whether something of it is left, and how it glints. A pass that read the
+  /// words of the loom itself would hold them eight times.
+  weft: [[u32; bolts]; CourtLoom.rows] = 0
+  waits: [bool; CourtLoom.rows] = false         /// whether a row waits for its second time
 }
 
 fn find_contacts(own: &State, places: [fixed64x2; Court.most], n: u32 in 0..=Court.most) {
@@ -127,7 +133,18 @@ tick {
     energy { says = (thousand(v = court.off), thousand(v = court.worst_ever), thousand(v = court.work / 1000)) }
     paths { says = (court.clock, court.undone, court.wrong.times) }
     journal { says = (court.left, court.clock, court.round) }
-    loom { says = (woven.found.tick, woven.found.number, woven.found.bit) }
+    loom {
+      says = (woven.found.tick, woven.found.number, woven.found.bit)
+      waits = woven.loom.woven
+      for row in 0..CourtLoom.rows {
+        weft[row] = 0
+        for k in 0..CourtLoom.threads {
+          let word = woven.loom.cloth[row][k]
+          let bits: u32 = if word == 0 then 0 else 1 + 2 * u32((word >> 1) & 1)
+          weft[row][k / 16] = weft[row][k / 16] | (bits << (k % 16 * 2))
+        }
+      }
+    }
   }
 }
 
@@ -231,19 +248,19 @@ pass cloth: graphics(screen, blend = over) {
     let dark: float32x4 = (0.02, 0.02, 0.05, 0.8)
     if back > edge { return dark }
     let row = (edge - back) % CourtLoom.rows
-    let word = latest(woven.loom.cloth[row][k])
-    if word == 0 { return dark }
-    if not latest(woven.loom.woven[row]) { return (1, 0.45, 0.05, 1) }
+    let bits = latest(weft[row][k / 16]) >> (k % 16 * 2)
+    if bits & 1 == 0 { return dark }
+    if not latest(waits[row]) { return (1, 0.45, 0.05, 1) }
     // Threads lie over and under each other, and each is round.
     let round = 1 - abs(fract(x) * 2 - 1)
     let over = if (k + row) % 2 == 0 then 1.0 else 0.72
     let shade = (0.35 + 0.65 * round) * over * (1 - 0.5 * float32(back) / float32(CourtLoom.rows))
-    let part = k / 2 % 3
-    let ink: float32x3 = if k >= 2 * CourtLoom.own_balls then (0.93, 0.86, 0.7)
+    let part = k / 4 % 3
+    let ink: float32x3 = if k >= 4 * CourtLoom.own_balls then (0.93, 0.86, 0.7)
         else if part == 0 then (0.1, 0.5, 0.52)
         else if part == 1 then (0.36, 0.3, 0.62)
         else (0.16, 0.36, 0.66)
-    let glint = float32(u32(word & 7)) * 0.03
+    let glint = float32((bits >> 1) & 1) * 0.12
     return (ink * shade + (glint, glint, glint), 1)
   }
   draw 6

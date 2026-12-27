@@ -544,6 +544,9 @@ file that one of them wrote.
 `puckc link` puts the modules of [`src/system`](../system/README.md) that a program imports to it by itself, those of the
 system behind `--platform`. A path on the command line that has a module of that name goes before them.
 
+Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
+twice, and what a pass reads six times more, once for each pass that reads it.
+
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays
 every world as that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed
