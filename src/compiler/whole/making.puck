@@ -699,7 +699,7 @@ export positional fn halves_of(h: &Making, n: u32, names: &Lists.List(u8)) -> u3
   Auditing.halves(&own, &all, &h.room)
   for k in all.used() {
     let f = own.functions.get(k) else { continue }
-    let why = Summaries.gaps(f.keeps.of(own.kept.used()) else [])
+    let why = Summaries.gaps(f.keeps.view(own.kept.used()) else [])
     let number = h.room.decimal(u64(u8(why)))
     h.room.push_all(&names, h.room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
   }

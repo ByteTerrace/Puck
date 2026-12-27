@@ -30,7 +30,7 @@ export struct Clauses {
 export positional fn add(c: &Clauses, of: [u32]) {
   let at = c.bits.count
   c.room.push_all(&c.bits, of)
-  c.room.push(&c.all, Spans.since(at = at, end = c.bits.count))
+  c.room.push(&c.all, Spans.between(at = at, end = c.bits.count))
   for bit in of { c.count = max(c.count, wrap((bit >> 1) + 1)) }
 }
 
@@ -59,7 +59,7 @@ export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
   var at: u64 = 0
   while at < length(proof) bound Supplies.nowhere {
     let own = Spans.Span(at = wrap(u32(at + 1)), count = proof[at])
-    let bits = own.of(proof) else { return false }
+    let bits = own.view(proof) else { return false }
     let hints_at = at + 1 + own.count
     let hints_count = proof[hints_at] else { return false }
     let hints = proof[hints_at + 1..hints_at + 1 + hints_count] else { return false }
@@ -310,7 +310,7 @@ positional fn follow(c: &Clauses, s: &Search, proof: &Lists.List(u32)) -> u32 {
       let k = own >> 1
       let side = own & 1
       let span = c.all.get(k) else Spans.Span()
-      let bits = span.writable_of(c.bits.used()) else { return nowhere }
+      let bits = span.writable_view(c.bits.used()) else { return nowhere }
       sat(s.steps += 1)
       var to = out
       let other = bits[side ^ 1] else 0

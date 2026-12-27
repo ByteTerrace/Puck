@@ -57,7 +57,7 @@ positional fn says(
     if own.count == f.keeps.count or before == 0 { return false }
     keep.push_all(&m.kept, own.used())
   }
-  if let row = &m.functions.used()[at] { row.keeps = Spans.since(at = first, end = m.kept.count) }
+  if let row = &m.functions.used()[at] { row.keeps = Spans.between(at = first, end = m.kept.count) }
   return true
 }
 
@@ -235,7 +235,7 @@ export positional fn halves(m: &Modules.Module, to: &Lists.List(u32), room: &Sup
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.marks & .imported != .none { continue }
-    if Summaries.gaps(f.keeps.of(m.kept.used()) else []) != .none { room.push(&to, k) }
+    if Summaries.gaps(f.keeps.view(m.kept.used()) else []) != .none { room.push(&to, k) }
   }
 }
 

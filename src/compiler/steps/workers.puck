@@ -207,8 +207,8 @@ positional fn begins(t: &Worker, nth: u32) {
 
 positional fn ends(t: &Worker) {
   let unit = &t.units.used()[t.current] else { return }
-  unit.functions = Spans.since(at = unit.functions.at, end = t.o.m.functions.count)
-  unit.externals = Spans.since(at = unit.externals.at, end = t.o.m.externals.count)
+  unit.functions = Spans.between(at = unit.functions.at, end = t.o.m.functions.count)
+  unit.externals = Spans.between(at = unit.externals.at, end = t.o.m.externals.count)
 }
 
 positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
@@ -298,7 +298,7 @@ positional fn wants(
       home = there,
       function = at,
       given = given,
-      handed = Spans.since(at = from, end = t.handed.count),
+      handed = Spans.between(at = from, end = t.handed.count),
       threads = t.o.room.put_all(&t.types, threads),
       counts = how,
       is_bare = is_bare,
@@ -693,8 +693,8 @@ positional fn puts(
       Pir.Outcome(type = type, secret = veiled or (not is_changed and is_secret), hides = if n == 0 then hidden else 0),
     )
   }
-  made.params = Spans.since(at = made.params.at, end = t.o.m.params.count)
-  made.gives = Spans.since(at = made.gives.at, end = t.o.m.outcomes.count)
+  made.params = Spans.between(at = made.params.at, end = t.o.m.params.count)
+  made.gives = Spans.between(at = made.gives.at, end = t.o.m.outcomes.count)
   if f.cycle != 0 and region == 0 and (is_on or not Modules.is_counted(cycle)) {
     made.depth = f.most_open
     made.counted = Modules.counts(f)

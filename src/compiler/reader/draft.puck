@@ -199,7 +199,7 @@ export positional fn maker(d: &Draft, at: u32) -> Core.Step {
 }
 
 /// The operands of [step].
-export positional fn reads(d: &Draft, step: Core.Step) -> [u32] { return step.operands.of(d.operands.used()) else [] }
+export positional fn reads(d: &Draft, step: Core.Step) -> [u32] { return step.operands.view(d.operands.used()) else [] }
 
 /// The operand [nth] of the step that gives the value [at], or [Core.nowhere].
 export positional fn read_of(d: &Draft, at: u32, nth: u32) -> u32 { return d.reads(d.maker(at))[nth] else nowhere }
@@ -829,7 +829,7 @@ positional fn enter_failed(d: &Draft, at: u32) {
     }
   }
   if merged.count == 0 { return }
-  if let own = &d.regions.used()[d.region] { own.params = Spans.since(at = begun, end = d.values.count) }
+  if let own = &d.regions.used()[d.region] { own.params = Spans.between(at = begun, end = d.values.count) }
   way = head
   while way != nowhere bound nowhere {
     let left = d.lefts.get(way) else break_off()
@@ -883,7 +883,7 @@ positional fn note_moved(d: &Draft, of: Open) -> Spans.Span {
     marks[one.local] = d.question else { continue }
     d.room.push(&d.moved, Core.Moved(local = one.local, value = (d.locals.get(one.local) else Local()).value))
   }
-  return Spans.since(at = at, end = d.moved.count)
+  return Spans.between(at = at, end = d.moved.count)
 }
 
 /// Goes behind the construct [at] with what it [gives].
@@ -969,7 +969,7 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
     left = way.next
     for k in 0..count {
       let local = (d.moved.get(from + k) else Core.Moved()).local
-      let there = way.moved.of(d.moved.used()) else []
+      let there = way.moved.view(d.moved.used()) else []
       let value = first(for it in there where it.local == local { it.value })
           else (d.locals.get(local) else Local()).value
       all[u64(nth) * count + k] = value else { break }
@@ -1011,7 +1011,7 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
     let to = d.operands.count
     for k in 0..own.count { d.room.push(&d.operands, d.operands.get(own.at + k) else nowhere) }
     for k in merged.used() { d.room.push(&d.operands, all[u64(nth) * count + k] else nowhere) }
-    if let step = &d.steps.used()[way.step] { step.operands = Spans.since(at = to, end = d.operands.count) }
+    if let step = &d.steps.used()[way.step] { step.operands = Spans.between(at = to, end = d.operands.count) }
     wrap(nth += 1)
   }
   if is_loop { d.settle_carried(at, one) }
@@ -1049,7 +1049,7 @@ export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type:
     d.room.push(&d.carried, local)
     d.room.push(&begins, own.value)
   }
-  let carried = Spans.since(at = at, end = d.carried.count)
+  let carried = Spans.between(at = at, end = d.carried.count)
   if length(counts) == 2 { d.room.push(&begins, counts[1]) }
   let made = d.begin_way(step, begins.used())
   let _ = d.enter(made)
@@ -1066,7 +1066,7 @@ export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type:
     }
     d.set(local, value)
   }
-  if let own = &d.regions.used()[d.region] { own.params = Spans.since(at = params, end = d.values.count) }
+  if let own = &d.regions.used()[d.region] { own.params = Spans.between(at = params, end = d.values.count) }
   if let one = &d.open_ones.used()[sat(d.open_ones.count - 1)] {
     one.carried = carried
     if is_counted { one.next = d.add(params, d.number(type, 1), type) }
@@ -1161,7 +1161,7 @@ export positional fn begin_block(d: &Draft, at: u32, types: [u32], changed: [u32
     let value = d.carry(at, own.type, sat(u32(k) + u32(min(length(types), 1 << 20))), own.name)
     d.set(changed[k], value)
   }
-  if let own = &d.regions.used()[d.region] { own.params = Spans.since(at = first, end = d.values.count) }
+  if let own = &d.regions.used()[d.region] { own.params = Spans.between(at = first, end = d.values.count) }
   return first
 }
 

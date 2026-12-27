@@ -694,7 +694,7 @@ positional fn start(m: &Module, from: &Memory.Source) -> bool {
 /// The text of the symbol numbered [symbol], empty for one that there is not.
 export fn text(of: &Module, symbol: u32) -> [u8] {
   let span = of.symbols.get(symbol) else { return "" }
-  return span.of(of.text.used()) else ""
+  return span.view(of.text.used()) else ""
 }
 
 /// The number of the symbol [name], or `none` if nothing in the module has the name.
@@ -758,7 +758,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
             and other.op == like.op
             and other.align == like.align
             and other.secret == like.secret
-            and (other.parts.of(of.parts.used()) else []) == parts
+            and (other.parts.view(of.parts.used()) else []) == parts
       } else {
         false
       }
@@ -826,14 +826,14 @@ export fn begin(of: &Module) -> Function {
 
 /// Has [function] end where the tables of the module end, after [begin] and all of its rows.
 export fn finish(of: &Module, function: &Function) {
-  function.steps = Spans.since(at = function.steps.at, end = of.steps.count)
-  function.values = Spans.since(at = function.values.at, end = of.values.count)
-  function.regions = Spans.since(at = function.regions.at, end = of.regions.count)
-  function.operands = Spans.since(at = function.operands.at, end = of.operands.count)
-  function.numbers = Spans.since(at = function.numbers.at, end = of.numbers.count)
-  function.distances = Spans.since(at = function.distances.at, end = of.distances.count)
-  function.fillers = Spans.since(at = function.fillers.at, end = of.fillers.count)
-  function.names = Spans.since(at = function.names.at, end = of.names.count)
+  function.steps = Spans.between(at = function.steps.at, end = of.steps.count)
+  function.values = Spans.between(at = function.values.at, end = of.values.count)
+  function.regions = Spans.between(at = function.regions.at, end = of.regions.count)
+  function.operands = Spans.between(at = function.operands.at, end = of.operands.count)
+  function.numbers = Spans.between(at = function.numbers.at, end = of.numbers.count)
+  function.distances = Spans.between(at = function.distances.at, end = of.distances.count)
+  function.fillers = Spans.between(at = function.fillers.at, end = of.fillers.count)
+  function.names = Spans.between(at = function.names.at, end = of.names.count)
 }
 
 /// Has [function] have the code of [rows], which [begin] and [finish] made. Its distances and fillers stay.
@@ -850,21 +850,21 @@ export fn take_code(function: &Function, rows: Function) {
 /// Shows the code of [function] in [to]. Returns `false` if its rows do not lie in the module's tables.
 export fn show(of: &Module, function: Function, to: &Body) -> bool {
   let f = function
-  to.params = f.params.of(of.params.used()) else { return false }
-  to.steps = f.steps.of(of.steps.used()) else { return false }
-  to.values = f.values.of(of.values.used()) else { return false }
-  to.regions = f.regions.of(of.regions.used()) else { return false }
-  to.operands = f.operands.of(of.operands.used()) else { return false }
-  to.numbers = f.numbers.of(of.numbers.used()) else { return false }
-  to.distances = f.distances.of(of.distances.used()) else { return false }
-  to.fillers = f.fillers.of(of.fillers.used()) else { return false }
-  to.names = f.names.of(of.names.used()) else { return false }
+  to.params = f.params.view(of.params.used()) else { return false }
+  to.steps = f.steps.view(of.steps.used()) else { return false }
+  to.values = f.values.view(of.values.used()) else { return false }
+  to.regions = f.regions.view(of.regions.used()) else { return false }
+  to.operands = f.operands.view(of.operands.used()) else { return false }
+  to.numbers = f.numbers.view(of.numbers.used()) else { return false }
+  to.distances = f.distances.view(of.distances.used()) else { return false }
+  to.fillers = f.fillers.view(of.fillers.used()) else { return false }
+  to.names = f.names.view(of.names.used()) else { return false }
   return true
 }
 
 // The name of [value] without the number of a member behind it, or nothing if it has none.
 positional fn stem(body: &Body, value: u32) -> [u8] {
-  let name = (body.values[value] else Value()).name.of(body.names) else ""
+  let name = (body.values[value] else Value()).name.view(body.names) else ""
   return struct_of(name)
 }
 
@@ -902,7 +902,7 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
-  return step.operands.of(of.operands) else []
+  return step.operands.view(of.operands) else []
 }
 
 /// The region of [step] that comes behind its region [number], which is [region], or 0.

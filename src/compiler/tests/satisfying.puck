@@ -224,7 +224,7 @@ export positional fn put_values(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dea
       let part = i.inner.get(i64(one.element.at) + n % max(one.element.count, 1)) else { break }
       r.push(&made.numbers, Dealing.draw(&i, &r, &d, part))
     }
-    r.push(&made.runs, Spans.since(at = at, end = made.numbers.count))
+    r.push(&made.runs, Spans.between(at = at, end = made.numbers.count))
   }
   Domains.copy(&r, &made, &to)
 }

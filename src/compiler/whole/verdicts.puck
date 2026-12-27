@@ -17,10 +17,10 @@
 /// **The stamp** has the compiler, the processor, the text of the source itself, and of each source that it leads to
 /// the code: those that its code and its tests name, what the language calls by itself ([Sourcing.relied]), who
 /// implements an interface among these, and all that these lead to in turn. A comment or a test there says nothing to
-/// who uses it.
-/// What the links of its comments lead to counts by its heads, a file that a constant names with its bytes, and of two
-/// modules with one name which of them comes first, since that is the one that is meant. A world hangs on every other
-/// one, as each of them can ask it or start it, so the source of one has all of them, in their order.
+/// who uses it. What the links of its comments lead to counts by its heads, a file that a constant names with its
+/// bytes, and of two modules with one name which of them comes first, since that is the one that is meant. A world
+/// hangs on every other one, as each of them can ask it or start it, so the source of one has all of them, in their
+/// order.
 ///
 /// **That it leaves nothing out** is not taken on trust. [keep] holds it against what the reading really looked into
 /// ([Sourcing.looked_into]): where that is more, nothing is kept and the command says so.
@@ -250,7 +250,7 @@ positional fn led_to(m: &Shell.Shell, v: &Book, names: [[u8]], own: u32) -> Span
     let run = v.names.find(name) else { continue }
     for home in homes_of(&v, run) { if home.source != own { m.room.push(&v.ways, home.source) } }
   }
-  return Spans.since(at = from, end = v.ways.count)
+  return Spans.between(at = from, end = v.ways.count)
 }
 
 // The homes of the name [run], which stand one behind the other.
@@ -541,8 +541,12 @@ positional fn stamp_after(change: Change, m: &Shell.Shell) -> [u8] {
     let at = place_after(change, k, length(names))
     let name = names[k]
     let one = &facts[at] else { break }
-    let is_changed = (change == .next and k == 1) or (change == .far and k == 2) or (change == .tried and k == 3)
-        or (change == .behind and k == 4) or (change == .relied and k == 5) or (change == .aside and k == 8)
+    let is_changed = (change == .next and k == 1)
+        or (change == .far and k == 2)
+        or (change == .tried and k == 3)
+        or (change == .behind and k == 4)
+        or (change == .relied and k == 5)
+        or (change == .aside and k == 8)
     one.code = if is_changed or ((change == .linked or change == .body) and k == 6) then other else digest
     one.heads = if change == .linked and k == 6 then other else digest
     // The two of one name differ in their code.
@@ -586,9 +590,7 @@ example {
   m.room.open(&m.arena.source)
   let first = stamp_after(.none, &m)
   first != "" and first == stamp_after(.none, &m)
-  for change in stack([
-    Change.own, .next, .far, .tried, .behind, .relied, .linked, .missing, .swapped, .front
-  ]) {
+  for change in stack([Change.own, .next, .far, .tried, .behind, .relied, .linked, .missing, .swapped, .front]) {
     stamp_after(change, &m) != first
   }
   for change in stack([Change.body, .next_text, .next_test, .aside, .turned]) { stamp_after(change, &m) == first }
@@ -856,7 +858,7 @@ export positional fn keep(m: &Shell.Shell, v: &Book, p: &Sourcing.Program, at: u
       m.shown(path),
       "`, whose check looks into `",
       m.shown((v.sources[other] else Assembling.Source()).path),
-      "` unforeseen. Report with the smallest such program\n",
+      "` unforeseen. Report with the smallest such program\n"
     ]))
     return
   }
@@ -896,7 +898,8 @@ positional fn moved(m: &Shell.Shell, from: [u8], run: Said.Run, to: &Lists.List(
 positional fn are_same(a: [Remark], b: [Remark]) -> bool {
   if length(a) != length(b) { return false }
   for one in a {
-    let there = first(for other in b where other.said.start == one.said.start and other.said.code == one.said.code) else {
+    let there = first(for other in b where other.said.start == one.said.start
+        and other.said.code == one.said.code) else {
       return false
     }
     if there.words != one.words { return false }

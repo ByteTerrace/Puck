@@ -3,8 +3,7 @@
 /// number those that are tried more often than others: the ends, and what the code names.
 ///
 /// Which values carry a parameter to the function, and in which order, the steps say ([Claiming.leaves],
-/// [Lowered.pieces_of]).
-/// Each parameter is walked once, so the cost goes with the numbers that it has.
+/// [Lowered.pieces_of]). Each parameter is walked once, so the cost goes with the numbers that it has.
 module Enrolling
 import Claiming
 import Domains
@@ -24,8 +23,8 @@ import Views
 // one is seen.
 const slot: u32 = 64
 
-/// Lists what the test [f] of the module [m] takes, which is all of its parameters but the last, its report.
-/// The numbers in [named] are those of its code. Returns why one cannot be drawn, or nothing.
+/// Lists what the test [f] of the module [m] takes, which is all of its parameters but the last, its report. The
+/// numbers in [named] are those of its code. Returns why one cannot be drawn, or nothing.
 export positional fn list(
   i: &Domains.Inputs,
   r: &Supplies.Supply,
@@ -212,22 +211,25 @@ positional fn spots(
     let before = i.atoms.count
     let first = i.inner.count
     spots(&i, &r, &t, &i.inner, is.of, 0, Domains.nowhere, 0)
-    let element = Spans.since(at = first, end = i.inner.count)
+    let element = Spans.between(at = first, end = i.inner.count)
     i.atoms.truncate(before)
     // No fact names an address. The length is what the item counts.
     atom(&i, &r, Domains.nowhere)
     atom(&i, &r, to.count)
-    r.push(&to, Domains.Item(
-      many = true,
-      type = type,
-      at = data,
-      tag = tag,
-      named = named,
-      span = most,
-      element = element,
-      length_at = sat(at + 8),
-      stride = each,
-    ))
+    r.push(
+      &to,
+      Domains.Item(
+        many = true,
+        type = type,
+        at = data,
+        tag = tag,
+        named = named,
+        span = most,
+        element = element,
+        length_at = sat(at + 8),
+        stride = each,
+      ),
+    )
     return
   }
   if is.form == .choice {
@@ -336,7 +338,7 @@ positional fn name(
 
 // Makes the fact whose names began at [from].
 positional fn fact(i: &Domains.Inputs, r: &Supplies.Supply, from: u32, plus: i256) {
-  r.push(&i.facts, Domains.Fact(names = Spans.since(at = from, end = i.names.count), plus = clamp(plus)))
+  r.push(&i.facts, Domains.Fact(names = Spans.between(at = from, end = i.names.count), plus = clamp(plus)))
 }
 
 // Notes what the struct whose facts are [facts] says of the items [to]. Its member `k` begins with the number at
@@ -407,14 +409,14 @@ positional fn know(
       put_known(&i, &r, &one, first, wrap(n + 1))
     }
   }
-  one.known = Spans.since(at = first, end = i.known.count)
+  one.known = Spans.between(at = first, end = i.known.count)
   let from = i.known.count
   for n in named {
     // The corners have these.
     let is_end = n == one.low or n == wrap(one.low + one.span) or wrap(n + 1) <= 2
     if not is_end and i.known.count - from < Domains.most_names { put_known(&i, &r, &one, from, n) }
   }
-  one.names = Spans.since(at = from, end = i.known.count)
+  one.names = Spans.between(at = from, end = i.known.count)
 }
 
 // Puts the numbers near the ends of [one] and near 0 and one behind the others from [first] on.
@@ -451,13 +453,7 @@ positional fn put_known(i: &Domains.Inputs, r: &Supplies.Supply, one: &Domains.I
   r.push(&i.known, n)
 }
 
-positional fn know_all(
-  i: &Domains.Inputs,
-  r: &Supplies.Supply,
-  all: &[Domains.Item],
-  named: [u256],
-  is_element: bool,
-) {
+positional fn know_all(i: &Domains.Inputs, r: &Supplies.Supply, all: &[Domains.Item], named: [u256], is_element: bool) {
   var before = Domains.Item(kind = .bool, span = greatest(u256))
   for k in 0..length(all) {
     know(&i, &r, &all[k], before, named, is_element)

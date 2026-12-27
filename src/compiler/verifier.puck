@@ -413,7 +413,7 @@ positional fn put_symbol(c: &Check, symbol: u32) { c.told.write(Pir.text(of = &c
 
 positional fn put_value(c: &Check, number: u32) {
   c.told.write("%")
-  c.told.write(Spans.of(span = c.value_of(number).name, items = c.body.names) else "")
+  c.told.write(Spans.view(span = c.value_of(number).name, items = c.body.names) else "")
 }
 
 // Writes what [letter] stands for in a text.
@@ -794,7 +794,7 @@ positional fn known(c: &Check, number: u32) -> Known {
   let kind = value.type.kind
   if (step.op != .constant and step.op != .prove) or not is_exact(value.type) { return unknown }
   var all = Known(low = greatest(i256), high = least(i256), nonzero = true)
-  let own = step.extra.of(c.body.numbers) else []
+  let own = step.extra.view(c.body.numbers) else []
   for bits in own {
     let n = Literals.value(bits = bits, kind = kind)
     all = Known(low = min(all.low, n), high = max(all.high, n), nonzero = all.nonzero and n != 0)
@@ -922,7 +922,7 @@ positional fn want_given(c: &Check, type: Pir.Type) {
     return
   }
   var left = type.open
-  let own = c.step.extra.of(c.body.fillers) else []
+  let own = c.step.extra.view(c.body.fillers) else []
   for filler in own {
     if filler.shape == 0 { continue }
     if left == 0 {
@@ -947,7 +947,7 @@ positional fn want_types(c: &Check, span: Spans.Span) {
 }
 
 positional fn want_params(c: &Check, of: Pir.Function) {
-  let values = of.values.of(c.module.values.used()) else []
+  let values = of.values.view(c.module.values.used()) else []
   c.firsts.count = 0
   for k in 0..of.params.count {
     c.supply.push(&c.firsts, c.want.count)
@@ -1388,7 +1388,7 @@ positional fn check_filler(c: &Check, g: Pir.Function, asks: Pir.Opening, symbol
   c.name = asks.name
   let behind = wrap(step.operands.count - step.shared)
   let changed = wrap(behind - step.carried)
-  let values = block.values.of(c.module.values.used()) else []
+  let values = block.values.view(c.module.values.used()) else []
   for k in 0..block.params.count { c.supply.push(&c.have, (values[k] else Pir.Value()).type) }
   c.want_types(asks.takes)
   c.want_operands(changed, step.operands.count)
@@ -1488,7 +1488,7 @@ positional fn check_effect(c: &Check) {
 // The member of push block [block] that has the name [name], or `none`.
 positional fn member(c: &Check, block: u32, name: [u8]) -> Pir.Member? {
   let push = c.module.pushes.get(c.place(block).push - 1) else { return none }
-  let members = push.members.of(c.module.members.used()) else []
+  let members = push.members.view(c.module.members.used()) else []
   return first(for member in members where Pir.text(of = &c.module, symbol = member.name) == name)
 }
 
@@ -1570,7 +1570,7 @@ positional fn check_shape(c: &Check, number: u32) depth Pir.most_nested bound 10
 }
 
 positional fn check_distances(c: &Check) {
-  let own = c.step.extra.of(c.body.distances) else []
+  let own = c.step.extra.view(c.body.distances) else []
   for distance in own {
     c.check_shape(distance.shape) else { }
     let shape = c.module.shapes.get(distance.shape) else Pir.Shape()
@@ -1631,7 +1631,7 @@ positional fn check_end(c: &Check) {
 // The parameters of the region of [loop] that it carries from turn to turn.
 positional fn carried_by(loop: Pir.Step, region: Pir.Region) -> Spans.Span {
   let counters: u32 = if loop.traits & .indexed != .none then 1 else 0
-  return region.params.after(counters)
+  return region.params.drop_first(counters)
 }
 
 positional fn check_loop(c: &Check) {
@@ -1684,7 +1684,7 @@ positional fn check_switch(c: &Check) {
     step.extra.count >= 1 and step.extra.count <= Pir.most_ways,
     "PIR07 {F} `switch` tells apart `1..={y}` numbers",
   )
-  let ways = step.extra.of(c.body.numbers) else []
+  let ways = step.extra.view(c.body.numbers) else []
   c.must(
     length(ways) == step.extra.count and all(for one in ways { one < count }),
     "PIR07 {F} `switch` names a region past its {x}",
@@ -1808,7 +1808,7 @@ positional fn enter(c: &Check, number: u32) {
 // ---- functions
 
 positional fn open_types(c: &Check, of: Pir.Function) -> u32 {
-  let own = of.takes.of(c.module.openings.used()) else []
+  let own = of.takes.view(c.module.openings.used()) else []
   return count(for opening in own where opening.is_type)
 }
 
@@ -1858,7 +1858,7 @@ positional fn check_head(c: &Check) {
     "PIR14 {F} it rests on what it says of its parameters, and nobody shows that, since it is not called from Puck.",
   )
   for k in 0..count { c.check_type(c.type_of(k), "a parameter or result") }
-  let gives = f.gives.of(c.module.outcomes.used()) else []
+  let gives = f.gives.view(c.module.outcomes.used()) else []
   for outcome in gives { c.check_type(outcome.type, "a parameter or result") }
   let params = c.body.params
   let tied = count(for param in params where param.binding.name != 0)
@@ -2053,7 +2053,7 @@ positional fn put(c: &Check, symbol: u32, more: Place) {
 // Holds a push block to the layout that shaders read (`spec/layout.md` §2).
 positional fn check_layout(c: &Check, push: Pir.Push) {
   let all = stack(Measures.Extent)
-  let members = push.members.of(c.module.members.used()) else []
+  let members = push.members.view(c.module.members.used()) else []
   for member in members {
     let type = member.type
     let kind = type.kind
@@ -2096,13 +2096,13 @@ positional fn note_edges(c: &Check) {
   for k in 0..c.module.functions.count {
     let f = c.module.functions.get(k) else Pir.Function()
     if f.sound == .gone { for symbol in (c.calls[k] else []) { c.note_edge(k, symbol, true) } }
-    let steps = f.steps.of(c.module.steps.used()) else []
-    let fillers = f.fillers.of(c.module.fillers.used()) else []
+    let steps = f.steps.view(c.module.steps.used()) else []
+    let fillers = f.fillers.view(c.module.fillers.used()) else []
     for i in 0..length(steps) {
       let op = steps[i].op
       if op != .call and op != .split { continue }
       c.note_edge(k, steps[i].symbol, true)
-      let own = if op == .call then (Spans.of(span = steps[i].extra, items = fillers) else []) else fillers[0..0]
+      let own = if op == .call then (Spans.view(span = steps[i].extra, items = fillers) else []) else fillers[0..0]
       for filler in own { if filler.symbol != 0 { c.note_edge(k, filler.symbol, false) } }
     }
   }
@@ -2180,7 +2180,7 @@ positional fn check_cycles(c: &Check) {
   for k in 0..count {
     if cycle[k] == 0 { continue }
     let f = c.function_at(k)
-    let steps = f.steps.of(c.module.steps.used()) else []
+    let steps = f.steps.view(c.module.steps.used()) else []
     for i in 0..length(steps) {
       if steps[i].op != .split { continue }
       c.name = f.name

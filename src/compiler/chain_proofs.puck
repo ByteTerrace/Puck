@@ -203,7 +203,7 @@ positional fn plan(c: &Solver.Clauses, w: &Walk, order: [u32]) {
 
 // Ends the cut [open], and begins the next one with [input].
 positional fn end(c: &Solver.Clauses, w: &Walk, open: &Cut, input: u32) {
-  open.steps = Spans.since(at = open.steps.at, end = w.steps.count)
+  open.steps = Spans.between(at = open.steps.at, end = w.steps.count)
   c.room.push(&w.cuts, open)
   open.input = input
   open.steps = Spans.Span(at = w.steps.count, count = 0)
@@ -238,10 +238,10 @@ positional fn climb(c: &Solver.Clauses, w: &Walk, most: u64) -> Solver.Answer {
   for k in 0..w.cuts.count {
     let cut = &w.cuts.used()[k] else { return .unknown }
     let next = w.choices.count
-    cut.choices = Spans.since(at = now, end = next)
+    cut.choices = Spans.between(at = now, end = next)
     let first = w.live.count
     for at in w.counts.used() { c.room.push(&w.live, Live(row = at, slot = of(w.slots, at))) }
-    cut.live = Spans.since(at = first, end = w.live.count)
+    cut.live = Spans.between(at = first, end = w.live.count)
     if not places(&c, &w, &cut) { return .unknown }
     let stays = ~w.free
     for nth in now..next {

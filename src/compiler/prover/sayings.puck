@@ -32,7 +32,7 @@ export positional fn claimed(k: &Proof.Knowledge, own: Core.Step, v: u32) {
     }
   }
   if k.facts.count == from { return }
-  let way = Proof.Way(inner = Spans.since(at = from, end = k.facts.count))
+  let way = Proof.Way(inner = Spans.between(at = from, end = k.facts.count))
   // Two rows for the flag: what is known if it is set, and that it may not be.
   k.room.push(&k.takens, Proof.Taken(value = flag, range = Bounds.exactly(0)))
   k.room.push(&k.takens, Proof.Taken(value = flag, range = Bounds.exactly(1), writes = nowhere, way = way))

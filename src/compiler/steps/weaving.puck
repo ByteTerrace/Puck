@@ -230,7 +230,9 @@ export positional fn veils(w: &Loom, at: u32) {
 }
 
 // How many variables the blocks of the call [own] change.
-export positional fn changed_by(own: Core.Step) -> u32 { return if own.type == 0 then own.count else sat(own.count - 1) }
+export positional fn changed_by(own: Core.Step) -> u32 {
+  return if own.type == 0 then own.count else sat(own.count - 1)
+}
 
 // The type of the parameter [param] with the types [given] put into it.
 export positional fn param_type(w: &Loom, param: Modules.Param, given: u32) -> u32 {
@@ -379,7 +381,7 @@ export positional fn dead(w: &Loom) { exits(&w, Exit()) }
 positional fn typed(w: &Loom, values: Spans.Span) -> Spans.Span {
   let at = w.types.count
   for v in values.each(w.values.used()) { w.l.c.room.push(&w.types, w.l.c.type(v)) }
-  return Spans.since(at = at, end = w.types.count)
+  return Spans.between(at = at, end = w.types.count)
 }
 
 // Gives each goal of the join that is open a place for each of its values. The first places can be those of a loop,
@@ -693,7 +695,7 @@ export positional fn says(w: &Loom, v: u32) {
 }
 
 export positional fn brought_by(w: &Loom, at: u32) -> [u32] {
-  return (w.brought[at] else Spans.Span()).of(w.values.used()) else []
+  return (w.brought[at] else Spans.Span()).view(w.values.used()) else []
 }
 
 // Gives what the ways out of the loop [at] need a place among what it carries, and ends its turn. The loop is the step

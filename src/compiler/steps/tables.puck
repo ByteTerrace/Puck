@@ -116,7 +116,7 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
   }
   let made = o.symbol(name.used())
   notes(&t, &o, Tabled(home = home, constant = at, column = column, symbol = made))
-  let numbers = own.numbers.of(m.numbers.used()) else []
+  let numbers = own.numbers.view(m.numbers.used()) else []
   // All of an array of numbers is its numbers, and so is an element of rows that are arrays.
   var cell = own.type
   while types.row(cell).is.form == .array bound Types.most_deep { cell = types.row(cell).is.of }
@@ -163,12 +163,7 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
   }
   o.room.push(
     &o.m.tables,
-    Pir.Table(
-      name = made,
-      type = Pir.single(kind = type.kind),
-      count = max(count, 1),
-      at = first,
-    ),
+    Pir.Table(name = made, type = Pir.single(kind = type.kind), count = max(count, 1), at = first),
   )
   return made
 }
@@ -279,7 +274,9 @@ positional fn puts(image: &[u8], at: u32, size: u32, number: Edges.End) {
 export positional fn number_at(image: [u8], at: u32, kind: Kinds.Kind) -> Edges.End {
   let size = min(max(kind.bytes(), 1), 32)
   var bits = Views.read_number(image, at, size, 0u256)
-  if kind.is_signed() and size < 32 and (bits >> (8 * size - 1)) & 1 != 0 { bits = bits | (greatest(u256) << (8 * size)) }
+  if kind.is_signed() and size < 32 and (bits >> (8 * size - 1)) & 1 != 0 {
+    bits = bits | (greatest(u256) << (8 * size))
+  }
   return Edges.of(wrap(i256(bits)))
 }
 

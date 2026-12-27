@@ -1,7 +1,7 @@
-/// Reads a function of WebAssembly back into PIR, for [WebModules]. It holds the code to the rules of the
-/// specification on the way (WebAssembly 3.0, chapter 3 and the algorithm of its appendix): the types on the stack, the
-/// labels, the locals and the signatures. What a browser would refuse is refused here, and so is an instruction that no
-/// back end of this compiler writes ([WebRules]).
+/// Reads a function of WebAssembly back into PIR, for [WebModules]. It holds the code to the rules of the specification
+/// on the way (WebAssembly 3.0, chapter 3 and the algorithm of its appendix): the types on the stack, the labels, the
+/// locals and the signatures. What a browser would refuse is refused here, and so is an instruction that no back end of
+/// this compiler writes ([WebRules]).
 ///
 /// An address stays what it is: the globals of the page stand for addresses of this process, so a load reads where it
 /// would have read without WebAssembly. The place of a function in the table becomes the address of that function. The
@@ -292,7 +292,7 @@ positional fn put_local(w: &Work, at: u32, value: u32) { w.now[at] = value else 
 positional fn save(w: &Work, c: &Edited.Code, written: Spans.Span) -> Spans.Span {
   let at = w.saved.count
   for k in written.each(w.list.used()) { c.room.push(&w.saved, w.local(k)) }
-  return Spans.since(at = at, end = w.saved.count)
+  return Spans.between(at = at, end = w.saved.count)
 }
 
 // Gives the locals [written] new values, which a step gives, and puts them behind [to].
@@ -1362,7 +1362,7 @@ positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
         last = sat(last + 1)
       }
       own.truncate(last)
-      let _ = w.writes.set(index = nth, item = Spans.since(at = at, end = w.list.count))
+      let _ = w.writes.set(index = nth, item = Spans.between(at = at, end = w.list.count))
     }
   }
   w.must(not b.cut, "a function ends mid-instruction")

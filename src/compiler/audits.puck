@@ -458,10 +458,10 @@ positional fn check_step(a: &Audit, c: &Circuits.Circuit, values: [Spans.Span], 
     }
     return
   }
-  let reads = step.operands.of(a.body.operands) else { return }
+  let reads = step.operands.view(a.body.operands) else { return }
   let type = (a.body.values[gives.at] else Pir.Value()).type
   let wide = type.kind.width()
-  let numbers = step.extra.of(a.body.numbers) else []
+  let numbers = step.extra.view(a.body.numbers) else []
   if step.op == .constant or step.op == .vector {
     for k in 0..u32(type.lanes) {
       let one = Circuits.part(result, wrap(k * wide), wide)

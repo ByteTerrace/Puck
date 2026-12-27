@@ -464,7 +464,7 @@ positional fn owners(c: &Edited.Code, w: &Work, s: &Search, starts: [u64]) -> [u
     }
     // The last one that is put there goes on first.
     c.room.push(&tasks, Task(to = if side then node.no else node.yes, pieces = task.pieces))
-    let own = Spans.since(at = from, end = pieces.count)
+    let own = Spans.between(at = from, end = pieces.count)
     if own.count != 0 { c.room.push(&tasks, Task(to = if side then node.yes else node.no, pieces = own)) }
   }
   return owner

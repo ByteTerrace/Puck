@@ -56,7 +56,7 @@ export positional fn declare(c: &Writing.Writer, at: u32) {
         role = .chosen,
         marks = if own.is_exported then .exported else .none,
         state = .begun,
-        params = Spans.since(at = from, end = c.s.m.params.count),
+        params = Spans.between(at = from, end = c.s.m.params.count),
         gives = is.of,
         chooses = at,
         nth = nth,
@@ -100,7 +100,7 @@ positional fn shifted(c: &Writing.Writer, f: Modules.Function, more: u32) -> Spa
     if term.of < c.s.m.params.count { term.of = sat(term.of + more) }
     c.s.kept.push(&c.s.m.terms, term)
   }
-  return Spans.since(at = from, end = c.s.m.terms.count)
+  return Spans.between(at = from, end = c.s.m.terms.count)
 }
 
 // What the elements of a table of the type [type] have in the end, where they are rows of others, and how many.
@@ -132,8 +132,8 @@ positional fn hands_state(c: &Writing.Writer, node: u32) {
 
 // ---- What can stand there
 
-/// The number of the function [at] in an element of the type [type], which [node] names, or [Core.nowhere] if it
-/// does not fit there, which is told.
+/// The number of the function [at] in an element of the type [type], which [node] names, or [Core.nowhere] if it does
+/// not fit there, which is told.
 export positional fn entry(c: &Writing.Writer, at: u32, type: u32, node: u32) -> u32 {
   let f = c.s.m.functions.get(at) else { return nowhere }
   if f.state == .broken { return nowhere }
@@ -191,7 +191,7 @@ positional fn instance(c: &Writing.Writer, at: u32, given: u32) -> u32 {
     param.type = Calling.closed(&c, param.type, types, nowhere)
     c.s.kept.push(&c.s.m.params, param)
   }
-  row.params = Spans.since(at = from, end = c.s.m.params.count)
+  row.params = Spans.between(at = from, end = c.s.m.params.count)
   row.gives = Calling.closed(&c, row.gives, types, nowhere)
   row.whole = at
   row.given = given
@@ -227,7 +227,7 @@ export positional fn no_value(c: &Writing.Writer, node: u32) {
 
 // The functions among which one chooses that stands for the place [which] of the elements of [own], one for each element.
 positional fn called(c: &Writing.Writer, own: Modules.Constant, which: u32) -> [u32] {
-  let numbers = own.numbers.of(c.s.m.numbers.used()) else []
+  let numbers = own.numbers.view(c.s.m.numbers.used()) else []
   var place: u64 = 0
   var width: u64 = 0
   var nth: u32 = 0

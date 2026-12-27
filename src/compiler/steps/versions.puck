@@ -476,7 +476,7 @@ positional fn asks(v: &Versions) {
       row.taken = v.o.room.put_all(&v.lists, row.taken.each(t.types.used()))
       v.o.room.push(&v.handings, row)
     }
-    one.handed = Spans.since(at = from, end = v.handings.count)
+    one.handed = Spans.between(at = from, end = v.handings.count)
     one.threads = v.o.room.put_all(&v.lists, want.threads.each(t.types.used()))
     adds(&v, one)
   }

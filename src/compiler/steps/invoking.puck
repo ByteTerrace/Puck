@@ -101,10 +101,10 @@ positional fn given_type(nth: u32) -> Pir.Type { return Pir.single(kind = if nth
 positional fn takes_handed(w: &Weaving.Loom, params: &Lists.List(u32)) {
   let at = w.values.count
   for type in w.taken { w.l.c.room.push(&w.values, w.l.fresh(type)) }
-  w.held = Spans.since(at = at, end = w.values.count)
+  w.held = Spans.between(at = at, end = w.values.count)
   let from = w.values.count
   for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
-  w.threads = Spans.since(at = from, end = w.values.count)
+  w.threads = Spans.between(at = from, end = w.values.count)
   w.l.c.room.push_all(&params, w.values.used()[at..] else [])
   marks_handed(&w, sat(sat(params.count - w.values.count) + at), sat(from - at))
 }
@@ -123,7 +123,9 @@ positional fn marks_handed(w: &Weaving.Loom, at: u32, count: u32) {
 }
 
 // The call that hands over the block of the region [region].
-positional fn call_of(w: &Weaving.Loom, region: u32) -> Core.Step { return w.l.body.step(Weaving.region(&w, region).owner) }
+positional fn call_of(w: &Weaving.Loom, region: u32) -> Core.Step {
+  return w.l.body.step(Weaving.region(&w, region).owner)
+}
 
 // Has the block of the region [region] take its arguments, what it reads around it and what it changes.
 export positional fn takes_block(w: &Weaving.Loom, region: u32) {
@@ -155,12 +157,12 @@ export positional fn takes_block(w: &Weaving.Loom, region: u32) {
   }
   let at = w.values.count
   for type in w.taken { w.l.c.room.push(&w.values, w.l.fresh(type)) }
-  w.held = Spans.since(at = at, end = w.values.count)
+  w.held = Spans.between(at = at, end = w.values.count)
   w.l.c.room.push_all(&params, w.values.used()[at..] else [])
   for nth in 0..changed { takes_as(&w, sat(sat(own.params.at + sat(own.params.count - changed)) + nth), &params) }
   let from = w.values.count
   for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
-  w.threads = Spans.since(at = from, end = w.values.count)
+  w.threads = Spans.between(at = from, end = w.values.count)
   w.l.c.room.push_all(&params, w.values.used()[from..] else [])
   marks_handed(&w, sat(sat(params.count - w.values.count) + at), sat(from - at))
   w.l.c.set_params(w.l.region, params.used())
@@ -451,13 +453,15 @@ positional fn hands_over(
         goes_on = goes_on or (passes and w.threads.count > 0)
       }
     }
-    made.taken = Spans.since(at = at, end = w.types.count)
+    made.taken = Spans.between(at = at, end = w.types.count)
     l.c.room.push(&w.handed, made)
   }
   if goes_on {
     // Those that the function was handed stand behind its own.
     for k in 0..w.threads.count {
-      if Weaving.has_bit(w.veiled, k) { veiled = veiled | Weaving.bits_between(sat(begins.count + k), sat(sat(begins.count + k) + 1)) }
+      if Weaving.has_bit(w.veiled, k) {
+        veiled = veiled | Weaving.bits_between(sat(begins.count + k), sat(sat(begins.count + k) + 1))
+      }
     }
     l.c.room.push_all(&begins, w.threads.each(w.values.used()))
   }
@@ -466,7 +470,7 @@ positional fn hands_over(
     l.c.room.push(&operands, v)
     l.c.room.push(&threads, l.c.type(v))
   }
-  return Spans.since(at = from, end = w.handed.count)
+  return Spans.between(at = from, end = w.handed.count)
 }
 
 /// Puts behind [to] the types of what the block of the region [region] changes, without what it passes on.

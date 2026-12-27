@@ -192,7 +192,7 @@ positional fn divisor_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) 
   }
   let lanes = u32(max(s.type_of(v).lanes, 1))
   if maker.op == .constant {
-    let all = maker.extra.of(s.body.numbers) else []
+    let all = maker.extra.view(s.body.numbers) else []
     for k in 0..lanes {
       let bits: u128 = all[k] else (all[0] else 0)
       s.room.push(&to, Lir.number(wrap(u64(bits))))
@@ -797,13 +797,13 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
         let out = stack(Lists.List(Lir.Arg))
         for k in 0..x.count / 2 {
           let one = s.make(Lir.Ins(op = .multiply), [
-            s.whole(x.get(2 * k) else (Lir.number(0)), of.kind),
-            s.whole(y.get(2 * k) else (Lir.number(0)), of.kind)
-          ])
+              s.whole(x.get(2 * k) else (Lir.number(0)), of.kind),
+              s.whole(y.get(2 * k) else (Lir.number(0)), of.kind)
+            ])
           let two = s.make(Lir.Ins(op = .multiply), [
-            s.whole(x.get(2 * k + 1) else (Lir.number(0)), of.kind),
-            s.whole(y.get(2 * k + 1) else (Lir.number(0)), of.kind)
-          ])
+              s.whole(x.get(2 * k + 1) else (Lir.number(0)), of.kind),
+              s.whole(y.get(2 * k + 1) else (Lir.number(0)), of.kind)
+            ])
           s.room.push(&out, s.alu(0, 8, one, two))
         }
         build(&s, value, out.used())
@@ -934,9 +934,21 @@ positional fn moves_lanes(s: &Leaves.Work, value: u32, type: Pir.Type, lanes: [u
 export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
   let op = step.op
   // What hands values on, reads them from memory or calls takes their leaves as they are.
-  if op == .constant or op == .load or op == .store or op == .prove or op == .call or op == .call_pointer
-      or op == .split or op == .leave or op == .yield or op == .next or op == .branch or op == .loop
-      or op == .switch or op == .reveal or op == .lookup {
+  if op == .constant
+      or op == .load
+      or op == .store
+      or op == .prove
+      or op == .call
+      or op == .call_pointer
+      or op == .split
+      or op == .leave
+      or op == .yield
+      or op == .next
+      or op == .branch
+      or op == .loop
+      or op == .switch
+      or op == .reveal
+      or op == .lookup {
     return false
   }
   let reads = s.body.reads(step)
@@ -1034,8 +1046,14 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       s.room.push(&out, made(&s, ins, h.bytes, [s.leaf(c, p), s.leaf(b, p), mask]))
     }
     s.set(value, out.used())
-  } else if op == .add or op == .subtract or op == .multiply or op == .least or op == .greatest or op == .bits_and
-      or op == .bits_or or op == .bits_xor {
+  } else if op == .add
+      or op == .subtract
+      or op == .multiply
+      or op == .least
+      or op == .greatest
+      or op == .bits_and
+      or op == .bits_or
+      or op == .bits_xor {
     if is_one(&s, op, h.width, step.mode) {
       let ins = said(.vector, op, h.width, gives.kind.is_signed(), h.bytes, i64(rank(step.mode)))
       leafwise(&s, value, ins, a, b)
@@ -1066,7 +1084,9 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       s.room.push(&out, made(&s, said(.vector, .bits_xor, 8, false, h.bytes, 0), h.bytes, [s.leaf(a, p), ones]))
     }
     s.set(value, out.used())
-  } else if (op == .wrap or op == .raw or op == .convert) and is_out and is_in
+  } else if (op == .wrap or op == .raw or op == .convert)
+      and is_out
+      and is_in
       and s.type_of(a).kind.bytes() == gives.kind.bytes() {
     // The same bits under another name.
     s.set(value, s.leaves_of(a))

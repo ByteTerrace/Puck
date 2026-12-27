@@ -106,8 +106,8 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
     if not is_alike(&s, f, &m, want) {
       let say = "Function `{a}` has signature `{b}`, but interface `{c}` declares `{d}`"
       s.book.c = s.text(s.m.implements)
-      s.book.d = signature(&s, want.params.of(m.params.used()) else [], want.gives)
-      let own_way = signature(&s, f.params.of(s.m.params.used()) else [], f.gives)
+      s.book.d = signature(&s, want.params.view(m.params.used()) else [], want.gives)
+      let own_way = signature(&s, f.params.view(s.m.params.used()) else [], f.gives)
       s.tell_at(.T025, header(&s, node, 1), say, s.kept.joined([s.text(own_name(&s)), ".", s.text(f.name)]), own_way)
       return
     }
@@ -195,8 +195,8 @@ positional fn put_names(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8],
 
 // Whether the function [f] takes and gives the same as [want], which the interface [m] declares.
 positional fn is_alike(s: &Subjects.Subject, f: Modules.Function, m: &Modules.Module, want: Modules.Function) -> bool {
-  let one = f.params.of(s.m.params.used()) else []
-  let two = want.params.of(m.params.used()) else []
+  let one = f.params.view(s.m.params.used()) else []
+  let two = want.params.view(m.params.used()) else []
   if length(one) != length(two) or f.gives != want.gives { return false }
   for k in 0..min(length(one), length(two)) { if one[k].type != two[k].type { return false } }
   return true

@@ -79,8 +79,7 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
           // A variant that says nothing begins as its type does.
           let said = if length(way.lanes) == 0 then held.start else way.lanes
           let part = own[k] else Types.Part()
-          way.lanes = if length(way.lanes) != 0 and is_tagged(&s, part.type)
-              then worded(&s, part, held.parts, 1, 1)
+          way.lanes = if length(way.lanes) != 0 and is_tagged(&s, part.type) then worded(&s, part, held.parts, 1, 1)
               else as_many(&s, said, Interfaces.lanes(held.parts))
           if of.marks == Interfaces.is_optional { way.begins = held.begins }
         }
@@ -106,8 +105,7 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
         }
         let element = measured.types[at] else { return false }
         let part = own[k] else Types.Part()
-        one.lanes = if is_tagged(&s, part.type)
-            then worded(&s, part, element.parts, times, elements)
+        one.lanes = if is_tagged(&s, part.type) then worded(&s, part, element.parts, times, elements)
             else as_many(&s, one.lanes, sat(times * Interfaces.lanes(element.parts)))
       }
       members[k] = one
@@ -366,7 +364,7 @@ positional fn numbers(s: &Subjects.Subject, f: &Face) -> [Interfaces.Constant] {
 // The numbers of the constant [at].
 positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [Interfaces.Lane] {
   let own = s.m.constants.get(at) else { return [] }
-  let values = own.numbers.of(s.m.numbers.used()) else []
+  let values = own.numbers.view(s.m.numbers.used()) else []
   let all: &[Interfaces.Lane] = s.kept.zeros(length(values))
   for k in 0..length(all) {
     let value = values[k] else { break }
@@ -461,7 +459,7 @@ positional fn function(s: &Subjects.Subject, f: &Face, of: Modules.Function, to:
 
 // What the claims [all] of a function say.
 positional fn claimed(s: &Subjects.Subject, all: Spans.Span) -> [Interfaces.Fact] {
-  let claims = all.of(s.m.claims.used()) else []
+  let claims = all.view(s.m.claims.used()) else []
   let made: &[Interfaces.Fact] = s.kept.zeros(length(claims))
   for k in 0..min(length(made), length(claims)) {
     let one = claims[k]

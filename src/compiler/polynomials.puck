@@ -254,7 +254,7 @@ positional fn multiply(s: &Sums, c: &Circuits.Circuit, a: Spans.Span, b: Spans.S
         s.room.push(&s.parts, min(first, second))
       }
       cancel(&s, at)
-      add(&s, &to, Spans.since(at = at, end = s.parts.count), wrap(x.times * y.times))
+      add(&s, &to, Spans.between(at = at, end = s.parts.count), wrap(x.times * y.times))
       if to.terms.count > 2 * most_terms { return false }
     }
   }

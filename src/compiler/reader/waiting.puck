@@ -107,9 +107,9 @@ export positional fn find(c: &Writing.Writer, nth: u32) {
     }
   }
   if let row = &c.s.m.scripts.used()[nth] {
-    row.scope = Spans.since(at = scope, end = c.scopes.count)
-    row.waits = Spans.since(at = waits, end = c.rests.count)
-    row.needs = Spans.since(at = needs, end = c.needs.count)
+    row.scope = Spans.between(at = scope, end = c.scopes.count)
+    row.waits = Spans.between(at = waits, end = c.rests.count)
+    row.needs = Spans.between(at = needs, end = c.needs.count)
   }
   if count > most_waits {
     c.s.tell(.R013, own.node, "A script allows at most 254 waits\nhelp: Move part to another script.", "", "")
@@ -118,7 +118,7 @@ export positional fn find(c: &Writing.Writer, nth: u32) {
 
 // Notes that the member that the script is hangs on what [node] names.
 positional fn need(c: &Writing.Writer, node: u32) {
-  c.s.kept.push(&c.needs, Spans.since(at = node, end = c.s.tree.node(node).next))
+  c.s.kept.push(&c.needs, Spans.between(at = node, end = c.s.tree.node(node).next))
 }
 
 /// Whether the member that the script [own] is hangs on what the node [node] in its text names.
@@ -167,7 +167,9 @@ positional fn variables(c: &Writing.Writer, script: u32, node: u32) {
   }
   let all = c.s.tree.node(group)
   for k in all.first..max(all.first, all.end) {
-    if c.s.tree.tokens.token(k).kind == .Name { declared(&c, c.s.run(c.s.tree.tokens.text(k)), node, home, end, .unsaid) }
+    if c.s.tree.tokens.token(k).kind == .Name {
+      declared(&c, c.s.run(c.s.tree.tokens.text(k)), node, home, end, .unsaid)
+    }
   }
 }
 
@@ -302,7 +304,7 @@ positional fn keep(c: &Writing.Writer, script: u32, scope: u32, at: u32) {
     if one.node > wait or wait >= one.end or not is_kept(&c, script, wait, one) { continue }
     c.s.kept.push(&c.stays, Writing.Keep(scoped = k, name = member(&c, one, from)))
   }
-  if let stand = &c.rests.used()[at] { stand.kept = Spans.since(at = from, end = c.stays.count) }
+  if let stand = &c.rests.used()[at] { stand.kept = Spans.between(at = from, end = c.stays.count) }
 }
 
 // Whether something can still read or write [one] once the script goes on behind [wait].

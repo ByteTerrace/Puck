@@ -309,7 +309,7 @@ positional fn list(
         }
         continue
       }
-      let steps = f.steps.of(m.steps.used()) else { break }
+      let steps = f.steps.view(m.steps.used()) else { break }
       for i in 0..length(steps) {
         let step = steps[length(steps) - 1 - i]
         if step.op == .call { open_one(&c, &all, step.symbol, &open, all_of_them) }
@@ -647,7 +647,7 @@ positional fn is_wide(body: &Pir.Body) -> bool {
   let params = (body.regions[0] else Pir.Region()).params
   let last = body.steps[wrap(length(body.steps) - 1)] else { return false }
   let word = Pir.vector(kind = .u64, lanes = 4)
-  let given = params.of(body.values) else { return false }
+  let given = params.view(body.values) else { return false }
   return any(for v in given { v.type == word })
       or any(for v in Pir.reads(of = &body, step = last) { (body.values[v] else Pir.Value()).type == word })
 }
@@ -747,7 +747,7 @@ positional fn make(
         let one = numbers.get(k) else { break }
         c.rows.push(&w.eager, wrap(4 * keys.symbol_at(one / 4)) | (one % 4))
       }
-      own.eager = Spans.since(at = from, end = w.eager.count)
+      own.eager = Spans.between(at = from, end = w.eager.count)
       w.asked[symbol] = Asked(
         symbols = c.rows.copy(keys.names.met.used()),
         answers = c.rows.copy(w.answers.used()),
@@ -923,14 +923,14 @@ positional fn written(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> P
   made = Pir.begin(of = &m)
   for v in to.values.used() {
     var value = v
-    value.name = c.rows.put_all(&m.names, v.name.of(c.names.used()) else "")
+    value.name = c.rows.put_all(&m.names, v.name.view(c.names.used()) else "")
     wrap(value.name.at -= made.names.at)
     c.rows.push(&m.values, value)
   }
   for s in to.steps.used() {
     var step = s
     if s.op == .constant or s.op == .prove {
-      step.extra = c.rows.put_all(&m.numbers, s.extra.of(c.numbers.used()) else [])
+      step.extra = c.rows.put_all(&m.numbers, s.extra.view(c.numbers.used()) else [])
       wrap(step.extra.at -= made.numbers.at)
     }
     c.rows.push(&m.steps, step)
@@ -1168,7 +1168,7 @@ positional fn note_eager(c: &Edited.Code, m: &Pir.Module, w: &Work, own: &Own, f
     }
     if not is_there { c.rows.push(&w.eager, wrap(4 * step.symbol) | traits) }
   }
-  own.eager = Spans.since(at = from, end = w.eager.count)
+  own.eager = Spans.between(at = from, end = w.eager.count)
 }
 
 // Calls in a loop, with many arguments, both, and neither.

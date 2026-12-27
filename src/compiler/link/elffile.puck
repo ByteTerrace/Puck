@@ -315,7 +315,7 @@ positional fn put_frames(f: &File, image: &Binaries.Image) {
     t.put_low(f.at(.code) + one.begin - t.used, 4)
     t.put_low(one.size, 4)
     t.skip(1)
-    let own = one.frames.of(image.frames) else ""
+    let own = one.frames.view(image.frames) else ""
     if one.begin == image.entry { t.put(Frametables.outermost(f.chip)) } else { t.put(own) }
     t.align(8)
     t.patch(at = start, value = t.used - start - 4, count = 4)

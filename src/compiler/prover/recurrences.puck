@@ -421,7 +421,7 @@ positional fn is_one_sum(a: [Relations.Term], b: [Relations.Term]) -> bool {
 // Guesses that the sum of [terms] stays as it is before the first turn, as [Proof.Guess] has it.
 positional fn guess_at(k: &Proof.Knowledge, from: u32, terms: [Relations.Term]) {
   for nth in from..max(from, k.guesses.count) {
-    let had = (k.guesses.get(nth) else Proof.Guess()).terms.of(k.parts.used()) else []
+    let had = (k.guesses.get(nth) else Proof.Guess()).terms.view(k.parts.used()) else []
     if is_one_sum(had, terms) { return }
   }
   let s = stack(Relations.Sum)

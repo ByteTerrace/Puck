@@ -376,10 +376,10 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     c.rows.push(&w.parts, if by_address then Part(count = count, bytes = bytes) else Part(count = 1))
     wrap(k += if by_address then count else 1)
   }
-  own.parts = Spans.since(at = at, end = w.parts.count)
+  own.parts = Spans.between(at = at, end = w.parts.count)
   var words: u32 = 0
   var bytes: u32 = 0
-  let gives = f.gives.of(m.outcomes.used()) else []
+  let gives = f.gives.view(m.outcomes.used()) else []
   for one in gives {
     wrap(words += words_of(one.type))
     bytes = wrap(place_for(one.type, bytes) + bytes_of(one.type))
@@ -601,7 +601,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
   // Where each parameter that is left stands now.
   let places: &[u32] = c.room.zeros(length(was))
   var k: u32 = 0
-  let parts = own.parts.of(w.parts.used()) else []
+  let parts = own.parts.view(w.parts.used()) else []
   for part in parts {
     let first = was[k] else { break }
     if part.count == 1 {
@@ -1032,7 +1032,7 @@ positional fn call(c: &Edited.Code, w: &Work, at: u32) {
     c.set_gives(at, c.no_values())
   }
   var k: u32 = 0
-  let parts = own.parts.of(w.parts.used()) else []
+  let parts = own.parts.view(w.parts.used()) else []
   for part in parts {
     if part.count == 1 {
       let now = read(&c, &w, values[k] else nowhere, at, w.calls)
