@@ -69,10 +69,10 @@ as long as the vault is set up to recover it. `Jobs.code` has the narrower code 
 
 - The application is registered as a single-page application, with the exact address of
   [`back.html`](../net/web/back.html) as a redirect. A sign-in by leaving the page needs the address of the page itself.
-- The account has a CORS rule for the origin of the page: the methods `GET`, `HEAD`, `PUT` and `DELETE`; the request
-  headers `authorization`, `content-type`, `if-match`, `if-none-match`, `range` and `x-ms-*`; and the exposed headers `etag`,
-  `content-range`, `content-length`, `last-modified`, `retry-after`, `www-authenticate` and `x-ms-*`. The
-  [module for the trials](live/main.bicep) has such a rule.
+- The account has a CORS rule for the origin of the page: the methods `GET`, `HEAD`, `PUT`, `DELETE`, and `POST` for
+  links; the request headers `authorization`, `content-type`, `if-match`, `if-none-match`, `range` and `x-ms-*`; and the
+  exposed headers `etag`, `content-range`, `content-length`, `date`, `last-modified`, `retry-after`, `www-authenticate`
+  and `x-ms-*`. The [module for the trials](live/main.bicep) has such a rule.
 - The user has a role on the container, and the application the permission `user_impersonation` for Azure Storage.
 - The redirect page must not send `Cross-Origin-Opener-Policy`.
 - A page reaches neither a key vault nor a device code: those services answer no other origin.

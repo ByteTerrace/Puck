@@ -84,9 +84,9 @@ resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' = {
         corsRules: [
           {
             allowedHeaders: ['authorization', 'content-type', 'if-match', 'if-none-match', 'range', 'x-ms-*']
-            allowedMethods: ['DELETE', 'GET', 'HEAD', 'PUT']
+            allowedMethods: ['DELETE', 'GET', 'HEAD', 'POST', 'PUT']
             allowedOrigins: pageOrigins
-            exposedHeaders: ['content-length', 'content-range', 'etag', 'last-modified', 'retry-after', 'www-authenticate', 'x-ms-*']
+            exposedHeaders: ['content-length', 'content-range', 'date', 'etag', 'last-modified', 'retry-after', 'www-authenticate', 'x-ms-*']
             maxAgeInSeconds: 3600
           }
         ]

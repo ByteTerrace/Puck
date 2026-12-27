@@ -26,7 +26,7 @@ import Uuids
 /// every cloud and stand-in has the newest.
 export const version: [u8] = "2025-07-05"
 
-/// The seconds that the key of a user delegation holds at most, and so what is signed with it.
+/// How many seconds ahead the key of a user delegation ends at most, and so what is signed with it.
 export const week: u32 = 7 * 24 * 60 * 60
 
 // The signature of [text] under [key], both in Base64. What lies in the memory of the job is wiped with it.
