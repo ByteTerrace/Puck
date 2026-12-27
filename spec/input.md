@@ -398,7 +398,7 @@ since the last tick. They need a fresh begin to take a place.
 
 Unless the table binds fingers or pen, a screen drag stands for the left stick in `Given`. When the drag returns to
 its origin or ends, the actual stick takes over immediately, even if it has not moved. A tap stands for south and
-a second finger for east.
+a second finger for east. Going from one finger to two presses east, even if one lifts again within the tick.
 
 A binding acts by [`How`](../src/std/input/bindings.puck): at once and as long as the control is down, as a tap, once it was
 down for some time, with a second press, or as a switch. Of the rows for a control those act that ask for the most others
