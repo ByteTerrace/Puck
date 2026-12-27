@@ -4,8 +4,15 @@
 /// font folds case and draws a box for missing glyphs. The queue and poster keep the original scalars.
 ///
 /// F1 shows the survey. gloves.look takes any combination of survey, strip, trails and queue, or none to return. The
-/// strips show presence, held buttons and presses. gloves.storm checks up to 16,384 extra samples per tick.
-/// Gloves.fault keeps the first failure. Players are numbered from zero.
+/// strips show presence, held buttons and presses. Gloves.fault keeps the first failure. Players are numbered from
+/// zero.
+///
+/// What it stresses: what the node tells of each player in a tick, with players, pads, fingers and text that come and
+/// go within one. The [Ledger] judges each record by the contract alone, and `storms.puck` gives it what devices that
+/// make no sense would send. gloves.storm has the ledger read up to 262,144 more records in each tick.
+///
+/// Where it gives in, on the Zen 2 of a Steam Deck: the processor first, with 0.1 us for each record. Some 19,000
+/// records go over 2 ms and some 165,000 over the 16.7 ms that there are. At rest a tick takes 0.3 us.
 ///
 /// Shows all input of the players of a machine, lets the haptics be felt, and says at the end what it has seen: for
 /// whoever has a device that nobody has tried yet.
@@ -99,7 +106,7 @@ export state {
   ticks: u64 = 0
   fault: Ledger.Fault = Ledger.Fault()
   books: [Ledger.Book; 4]
-  samples: u32 in 0..=16384 = 0
+  samples: u32 in 0..=262144 = 0
   tried: u64 = 0
   missed_touches: u64 = 0
   seen: [Seen; 4]
@@ -365,7 +372,7 @@ fn exercise(own: &State) {
 }
 
 /// Check this many extra model records every tick. The real seats keep their own books.
-export fn storm(own: &State, who: asker in 0..4, records: u32 in 0..=16384) -> bool {
+export fn storm(own: &State, who: asker in 0..4, records: u32 in 0..=262144) -> bool {
   own.samples = records
   return true
 }
