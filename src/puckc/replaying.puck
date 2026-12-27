@@ -592,8 +592,7 @@ positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.L
   let one = stack(Tick)
   while next_tick(&r, &one) bound greatest(u32) {
     move_players(&m, &w, &one.players)
-    w.replay.play(&w.ring, one.number, w.rate)
-    let _ = w.ring.take(&w.heard)
+    w.replay.play(&w.ring, one.number, w.rate, &w.heard)
     let now = wrap(u32(ReplayedDevices.end_of(one.number, w.rate)))
     for k in 0u32..people { let _ = w.heard.mine_of(player = k, now = now) }
     let seats = w.seats

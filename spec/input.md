@@ -628,6 +628,9 @@ seed 7
   Without a state it asks for one.
 - `end` is the last tick.
 
+A text replay owns both ends of its event ring. If full before a device line, drain it within the same tick.
+In particular an unplug must reach the player before the place can be used again.
+
 A gamepad that is named with its model (`deck`, `dualsense`, `edge`, `switch`, `steam`, `triton`) makes the reports of a
 real one, which [its driver](../src/std/input/drivers.puck) reads. Without a model no driver has a part in it. Both say the
 same to a world that asks only for a gamepad.

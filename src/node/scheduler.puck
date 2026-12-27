@@ -3259,8 +3259,7 @@ positional fn hear_replay(host: Host, node: &State, time: u64) {
   p.is_new = tick > p.tick
   if p.is_new {
     p.tick = tick
-    p.replay.play(&p.ring, tick, p.rate)
-    let _ = p.ring.take(&node.connected)
+    p.replay.play(&p.ring, tick, p.rate, &node.connected)
   }
   let start = ReplayedDevices.end_of(sat(tick - 1), p.rate)
   p.now = wrap(u32(ReplayedDevices.end_of(tick, p.rate) + sat(passed / 1000 - start)))
