@@ -31,7 +31,8 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   for one in k.fails.used() {
     let own = k.body.step(one.step)
     if one.is_hole {
-      c.stop(own.node, "a number that may lie outside of its type goes on, and nobody asked")
+      let say = "a number that may lie outside of its type goes on, and nobody asked: step "
+      c.stop(own.node, c.kept.joined([say, c.kept.decimal(one.step)]))
     } else if own.op == .leave { promised(&c, &k, own, one) } else { asked(&c, &k, own, one) }
   }
 }
@@ -82,6 +83,7 @@ positional fn asked(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.St
     ordered { ordered(&c, own, one) }
     same_count { same_count(&c, own, one) }
     long_enough { long_enough(&c, own, one) }
+    counts { counts(&c, &k, own, one, a) }
     limits { limits(&c, &k, own, one, a, b) }
     nibble { table(&c, own.node, kind_at(&c, &k, a), one.first, 16) }
     nonzero { divisor(&c, &k, own, one, a) }
@@ -601,6 +603,22 @@ positional fn long_enough(c: &Checking.Checking, own: Core.Step, one: Knowledge.
     "\nnote: The access needs {number} bytes. The view has {b} of them.\nhelp: Check the length or use a larger view.",
   )
   Naming.instead(&c, if c.kind(call) == .Invoke then call else node, if word == "store" then "\nplaceholder: " else "\nplaceholder: 0")
+}
+
+// A view cannot have as many elements as somebody asks for.
+positional fn counts(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  if is_no_count(one.first) {
+    count(&c, own.node, kind_at(&c, &k, v), one.first)
+    return
+  }
+  let most = c.limits(c.count_type(c.row(own.type).is.of)).high
+  c.tell(
+    .R011,
+    own.node,
+    "Cannot prove that this view fits in memory\nnote: The inferred length is {a}. The limit is {b} elements.\nhelp: Check the length before making the view.\nplaceholder: 0",
+    shown(&c, .u64, one.first),
+    shown(&c, .u64, Bounds.only(most)),
+  )
 }
 
 // A table, a lane or a shader input has a fixed number of elements.

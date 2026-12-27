@@ -246,6 +246,7 @@ export enum Check {
   ends_within        /// The first is no less than 0 and at most the second: the end of a slice.
   ordered            /// The first is at most the second.
   long_enough        /// As many bytes as the first says lie within those that the second counts.
+  counts             /// A view of the type [Step.type] can have as many elements as the first says.
   limits             /// The first is at most the second: the ends of a `clamp`.
   nibble             /// It is one of 0 to 15.
   same_count         /// The two are equal: how many elements two sides have.

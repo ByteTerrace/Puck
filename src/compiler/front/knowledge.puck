@@ -89,16 +89,15 @@ export struct Way {
   inner: Spans.Span = Spans.Span()   // In [Knowledge.facts].
 }
 
-/// What is known once the truth value [value] is [is_so], as one way alone gives that: all that this way knew. Of what may
-/// be none that is the flag of the value [whole], whose atoms are then those of [given]. What lies in memory counts as
-/// long as nothing more was written than by then.
+/// That a way leads out of a construct with the number [range] as the value [value] of it. Where that is known to be
+/// another one the way was not taken, and where one way alone is left all of it is known that this way knew. Of what may
+/// be none the number is its flag. What lies in memory counts as long as nothing more was written than by then.
 ///
 ///     if i < length(v) and v[i] < 4 { }     // in the block both hold, and `v[i]` is the number that was compared
 export struct Taken {
   value: u32 = nowhere
-  is_so: bool = false
-  whole: u32 = nowhere
-  given: u32 = nowhere
+  step: u32 = nowhere       // The construct.
+  range: Bounds.Range = Bounds.Range()
   writes: u32 = 0
   way: Way = Way()
 }
@@ -155,6 +154,7 @@ export struct Knowledge {
   opened: Lists.List(Open)
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
+  rests: Lists.List(u32)    // The values that remainders gave.
   facts: Lists.List(Kept)
   terms: Lists.List(Relations.Term)
   ranges: Lists.List(Narrowed)
@@ -216,6 +216,7 @@ export positional fn walk(
   k.opened.clear()
   k.ways.clear()
   k.takens.clear()
+  k.rests.clear()
   k.facts.clear()
   k.terms.clear()
   k.ranges.clear()
@@ -473,6 +474,7 @@ positional fn made_by(k: &Knowledge, own: Core.Step) {
       return
     }
     pack { written(&k, spot_of(&k, a), true) }
+    address { k.c.lend(spot_of(&k, a)) }
     write, write_release, exchange, keep_stores, call_at, call_host, play, machine { k.c.all_written() }
     room {
       k.c.lend(spot_of(&k, a))
@@ -688,14 +690,21 @@ positional fn fits(k: &Knowledge, v: u32, to: Bounds.Range) -> bool {
 // Whether a comparison holds, if that is known here.
 positional fn compared(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
   let both = Bounds.between(0, 1)
-  if not is_number(&k, k.body.value(a).type) or unit_of(&k, a) != unit_of(&k, b) { return both }
+  if not is_number(&k, k.body.value(a).type) or k.row(k.body.value(a).type).is.lanes > 1 { return both }
+  let p = unit_of(&k, a)
+  let q = unit_of(&k, b)
   let s = stack(Relations.Sum)
   Relations.clear(&s)
-  k.r.add(&s, a, 0, 1)
-  k.r.add(&s, b, 0, -1)
-  if s.is_far { return both }
-  let low = k.r.lowest(&s).near()
-  let high = k.r.highest(&s).near()
+  if p == q {
+    k.r.add(&s, a, 0, 1)
+    k.r.add(&s, b, 0, -1)
+  }
+  let x = range_of(&k, a)
+  let y = range_of(&k, b)
+  // Which ends say it: those of the difference, or those of each beside the other.
+  let is_apart = p != q or s.is_far
+  let low = if is_apart then x.low.times(q).minus(y.high.times(p)).near() else k.r.lowest(&s).near()
+  let high = if is_apart then x.high.times(q).minus(y.low.times(p)).near() else k.r.highest(&s).near()
   let is_so = match own.op {
     less { high < 0 }
     at_most { high <= 0 }
@@ -762,6 +771,19 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
       k.r.learn(&s)
     }
     divide, shift_right {
+      if own.op == .divide and x.high.near() <= 0 and y.low.near() >= 1 {
+        // a = v * b + r with none of them above zero, so v is no less than a - r.
+        for r in k.rests.used() {
+          let rest = k.body.maker(r)
+          if k.body.read(rest, 0) != a or k.body.read(rest, 1) != b { continue }
+          let s = stack(Relations.Sum)
+          Relations.clear(&s)
+          k.r.add(&s, a, 0, 1)
+          k.r.add(&s, r, 0, -1)
+          k.r.add(&s, v, 0, -1)
+          k.r.learn(&s)
+        }
+      }
       if not is_positive { return }
       let by = if own.op == .divide then y else powers(y)
       if by.low.near() < 1 { return }
@@ -782,6 +804,7 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
       k.r.learn(&s)
     }
     remainder {
+      if k.rests.count < 16 { k.room.push(&k.rests, v) }
       if not is_positive { return }
       k.r.learn_less(v, 0, a)
       if y.low.near() > 0 { k.r.learn_less(v, 1, b) }
@@ -1052,7 +1075,6 @@ positional fn told_by(k: &Knowledge, own: Holder, type: u32) depth most_deep bou
 
 // Learns what the types of the structs that the spot [spot] lies in say of their members.
 positional fn facts_at(k: &Knowledge, spot: u32) {
-  if k.c.is_raw { return }
   let types = &k.types[0] else { return }
   var at = spot
   for _ in 0..8 {
@@ -1176,7 +1198,7 @@ positional fn holds(k: &Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so)
 positional fn known_as(k: &Knowledge, v: u32, is_so: bool) depth 64 bound greatest(u32) {
   if v == nowhere or k.r.is_idle { return }
   k.r.narrow(v, Bounds.exactly(if is_so then 1 else 0))
-  took(&k, v, is_so)
+  took(&k, v)
   if k.r.is_idle { return }
   let own = k.body.value(k.r.root(v))
   let value = if k.r.root(v) < length(k.body.values) then own else k.body.value(v)
@@ -1207,6 +1229,8 @@ positional fn known_as(k: &Knowledge, v: u32, is_so: bool) depth 64 bound greate
         return
       }
       relates(&k, op, a, b)
+      took(&k, a)
+      took(&k, b)
     }
     every, some {
       if (step.op == .every) != is_so { return }
@@ -1253,6 +1277,9 @@ positional fn relates(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
     k.r.narrow(a, Bounds.from(y.low.more(gap)))
     k.r.narrow(b, Bounds.up_to(x.high.more(-gap)))
   }
+  // What is left of a quotient has the sign of what was divided, and is no further from zero.
+  let maker = k.body.maker(a)
+  if maker.op == .remainder and k.r.range(a).high.near() < 0 { k.r.learn_less(k.body.read(maker, 0), 0, a) }
   match op {
     less { k.r.learn_less(a, 1, b) }
     at_most { k.r.learn_less(a, 0, b) }
@@ -1271,21 +1298,36 @@ positional fn relates(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
   }
 }
 
-// Two numbers of formulas that count in different steps: each lies within the ends of the other.
+// Two numbers that count in different steps, or of which one is past what a proof counts with: each lies within the ends
+// of the other.
 positional fn scaled(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
   let p = unit_of(&k, a)
   let q = unit_of(&k, b)
   let x = range_of(&k, a)
   let y = range_of(&k, b)
+  if op == .unequal {
+    if p == q and y.is_one() { k.r.narrow(a, x.without(y.low)) }
+    if p == q and x.is_one() { k.r.narrow(b, y.without(x.low)) }
+    return
+  }
   // a / p against b / q
-  if op == .less or op == .at_most or op == .equal {
-    k.r.narrow(a, Bounds.up_to(y.high.times(p).quotient(q).more(1)))
-    k.r.narrow(b, Bounds.from(x.low.times(q).quotient(p).more(-1)))
+  let is_below = op == .less or op == .at_most or op == .equal
+  let is_above = op == .greater or op == .at_least or op == .equal
+  let is_strict = op == .less or op == .greater
+  if is_below {
+    k.r.narrow(a, Bounds.up_to(below(y.high.times(p), q, is_strict)))
+    k.r.narrow(b, Bounds.from(below(x.low.times(q).turned(), p, is_strict).turned()))
   }
-  if op == .greater or op == .at_least or op == .equal {
-    k.r.narrow(a, Bounds.from(y.low.times(p).quotient(q).more(-1)))
-    k.r.narrow(b, Bounds.up_to(x.high.times(q).quotient(p).more(1)))
+  if is_above {
+    k.r.narrow(a, Bounds.from(below(y.low.times(p).turned(), q, is_strict).turned()))
+    k.r.narrow(b, Bounds.up_to(below(x.high.times(q), p, is_strict)))
   }
+}
+
+// The greatest whole number that is no more than [a] over [by], or less than that if it [is_strict].
+positional fn below(a: Edges.End, by: Edges.End, is_strict: bool) -> Edges.End {
+  let whole = by.held() else { return Edges.most }
+  return Relations.floor(if is_strict then a.more(-1) else a, max(whole, 1))
 }
 
 // Of two that are not the same, one of which is known to be no greater, that is the less.
@@ -1389,9 +1431,15 @@ positional fn begin_open(k: &Knowledge, at: u32) {
   ))
 }
 
-// Whether the construct [own] gives a truth value or something that may be none.
+// Whether the construct [own] gives a value by which somebody can tell the ways apart: a truth value, something that may
+// be none, or the number of a choice.
 positional fn gives_truth(k: &Knowledge, own: Core.Step) -> bool {
-  return any(for nth in 0..own.count { truth_of(&k, sat(own.value + nth)) != nowhere })
+  let is_choice = own.flags & .choice != .none or (own.op == .choose and own.count == 1)
+  for nth in 0..own.count {
+    let v = sat(own.value + nth)
+    if truth_of(&k, v) != nowhere or (is_choice and is_number(&k, k.body.value(v).type)) { return true }
+  }
+  return false
 }
 
 // The truth value that [v] is, or the flag of one that may be none, or [nowhere].
@@ -1701,44 +1749,48 @@ positional fn closes(k: &Knowledge, at: u32, own: Core.Step) {
   drops(&k, one, is_kept)
 }
 
-// Keeps what a way knew that alone gives some truth value of the construct [own] at [at] as `true` or as `false`.
+// Keeps for each value of the construct [own] at [at] that tells its ways apart what each way knew.
 positional fn takes(k: &Knowledge, at: u32, one: Open, own: Core.Step) -> bool {
   var is_kept = false
   if k.r.is_idle { return false }
   for nth in 0..own.count {
     let v = sat(own.value + nth)
-    let truth = truth_of(&k, v)
-    if truth == nowhere { continue }
-    for is_so in stack([true, false]) {
-      // Of what is none there is nothing to know.
-      if not is_so and truth != v { continue }
-      var row = Taken(value = truth, is_so = is_so, whole = if truth == v then nowhere else v, writes = k.c.writes)
-      var count: u32 = 0
-      var all: u32 = 0
-      for way in ways_since(&k, one.ways.at) {
-        if not is_way(way, at, false) { continue }
-        wrap(all += 1)
-        let given = k.body.read(k.body.step(way.step), nth)
-        let own_truth = if given == nowhere then nowhere else truth_of(&k, given)
-        if own_truth != nowhere and range_in(&k, way, own_truth) == Bounds.exactly(if is_so then 0 else 1) { continue }
-        wrap(count += 1)
-        row.way = way
-        row.given = given
-      }
-      if all < 2 or count != 1 { continue }
-      k.room.push(&k.takens, row)
+    let flag = truth_of(&k, v)
+    let truth = if flag != nowhere then flag else v
+    if not is_number(&k, k.body.value(truth).type) or k.row(k.body.value(truth).type).is.lanes > 1 { continue }
+    for way in ways_since(&k, one.ways.at) {
+      if not is_way(way, at, false) { continue }
+      let given = k.body.read(k.body.step(way.step), nth)
+      let there = if given == nowhere then nowhere else if truth == v then given else truth_of(&k, given)
+      let range = if there == nowhere then Bounds.any else range_in(&k, way, there)
+      k.room.push(&k.takens, Taken(value = truth, step = at, range = range, writes = k.c.writes, way = way))
       is_kept = true
     }
   }
   return is_kept
 }
 
-// Knows what the way knew that alone gives the truth value [v] as [is_so].
-positional fn took(k: &Knowledge, v: u32, is_so: bool) {
+// Knows what one way knew, if that alone can have given [v] as it is known now.
+positional fn took(k: &Knowledge, v: u32) {
+  if k.takens.count == 0 { return }
+  let range = range_of(&k, v)
   let all = k.takens.used()
-  let row = first(for n in 0..length(all) where all[length(all) - 1 - n].value == v and all[length(all) - 1 - n].is_so == is_so {
-    all[length(all) - 1 - n]
-  }) else { return }
+  var at = nowhere
+  var step = nowhere
+  // The rows of one value stand together, those of the last walk behind.
+  for n in 0..length(all) {
+    let one = all[length(all) - 1 - n]
+    if one.value != v {
+      if step != nowhere { break }
+      continue
+    }
+    step = one.step
+    let both = one.range.meet(range)
+    if both.is_empty() or (range.excludes_zero() and one.range == Bounds.exactly(0)) { continue }
+    if at != nowhere { return }
+    at = u32(length(all) - 1 - n)
+  }
+  let row = k.takens.get(at) else { return }
   let way = row.way
   for nth in 0..way.ranges.count {
     let it = k.ranges.get(i64(way.ranges.at) + nth) else { break }
@@ -1752,13 +1804,24 @@ positional fn took(k: &Knowledge, v: u32, is_so: bool) {
       if k.c.known(it.spot) == nowhere { k.c.hold(it.spot, it.atom) }
     }
   }
-  if row.whole == nowhere { return }
-  var atom = k.body.value(row.whole).first
-  while atom != nowhere bound greatest(u32) {
-    let own = k.body.value(atom)
-    let there = atom_of(&k, row.given, own.nth)
-    if own.nth > 0 and there != nowhere { same(&k, atom, there) }
-    atom = own.next
+  if row.step == nowhere { return }
+  // All that the construct gives is what this way gave.
+  let own = k.body.step(row.step)
+  for nth in 0..own.count {
+    let one = sat(own.value + nth)
+    let given = k.body.read(k.body.step(way.step), nth)
+    if given == nowhere { continue }
+    if is_number(&k, k.body.value(one).type) {
+      same(&k, one, given)
+      continue
+    }
+    var atom = k.body.value(one).first
+    while atom != nowhere bound greatest(u32) {
+      let it = k.body.value(atom)
+      let there = atom_of(&k, given, it.nth)
+      if there != nowhere and is_number(&k, it.type) { same(&k, atom, there) }
+      atom = it.next
+    }
   }
 }
 
@@ -2177,7 +2240,9 @@ positional fn claimed(k: &Knowledge, own: Core.Step, v: u32) {
   }
   if k.facts.count == from { return }
   let way = Way(inner = Spans.since(at = from, end = k.facts.count))
-  k.room.push(&k.takens, Taken(value = flag, is_so = true, writes = nowhere, way = way))
+  // Two rows for the flag: what is known if it is set, and that it may not be.
+  k.room.push(&k.takens, Taken(value = flag, range = Bounds.exactly(0)))
+  k.room.push(&k.takens, Taken(value = flag, range = Bounds.exactly(1), writes = nowhere, way = way))
 }
 
 // Puts what [claim] of the function [f] says into [s], for the operands of [own] and the result [v]. Returns `false`
@@ -2254,13 +2319,14 @@ positional fn put_amount_in(
     return
   }
   if is.form == .measure and op == .multiply and length(parts) == 2 {
-    let by = k.row(parts[1]).is
-    if by.form == .measure and by.by == 0 {
+    for nth in 0..2 {
+      let by = k.row(parts[nth]).is
+      if by.form != .measure or by.by != 0 { continue }
       let made = times * by.count else {
         s.is_far = true
         return
       }
-      put_amount_in(&k, &s, parts[0], given, made)
+      put_amount_in(&k, &s, parts[1 - nth], given, made)
       return
     }
   }
@@ -2376,7 +2442,7 @@ positional fn asked(k: &Knowledge, at: u32, own: Core.Step) {
   if not is_so and own.to != nowhere {
     let known = k.r.mark()
     let held = k.c.mark()
-    if own.asks == .given or own.asks == .holds { holds(&k, a, false) }
+    fails(&k, own, a, b)
     if not k.r.is_idle { notes(&k, own.to, at, true) }
     k.r.go_back(known)
     k.c.go_back(held)
@@ -2395,6 +2461,40 @@ positional fn asked(k: &Knowledge, at: u32, own: Core.Step) {
   learns(&k, own, a, b)
 }
 
+// Knows that the check [own] does not hold. Of one that asks two things nobody knows which one failed.
+positional fn fails(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  match own.asks {
+    given, holds {
+      holds(&k, a, false)
+      return
+    }
+    nonzero {
+      k.r.narrow(a, Bounds.exactly(0))
+      return
+    }
+    claim {
+      let f = k.heads.functions[own.other] else { return }
+      let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return }
+      asked_sum(&k, claim, own, &s)
+    }
+    keeps { if not kept_sum(&k, own, a, &s) { return } }
+    ordered, limits, long_enough {
+      if unit_of(&k, a) != unit_of(&k, b) { return }
+      k.r.add(&s, a, 0, 1)
+      k.r.add(&s, b, 0, -1)
+    }
+    positive { k.r.add(&s, a, 0, -1) }
+    else { return }
+  }
+  let back = stack(Relations.Sum)
+  Relations.clear(&back)
+  back.put_all(&s, -1)
+  back.more(1)
+  k.r.learn(&back)
+}
+
 // Notes what became of the check at [at].
 positional fn comes(k: &Knowledge, at: u32, outcome: Outcome) { k.outcomes[at] = outcome else { return } }
 
@@ -2404,6 +2504,7 @@ positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
     within { return is_least(&k, a, 0) and k.r.is_less(a, 1, b) }
     ends_within { return is_least(&k, a, 0) and k.r.is_less(a, 0, b) }
     ordered, limits, long_enough { return at_most(&k, a, b) }
+    counts { return fits(&k, a, count_limits(&k, own.type)) }
     same_count { return k.r.is_less(a, 0, b) and k.r.is_less(b, 0, a) }
     nibble { return fits(&k, a, Bounds.between(0, 15)) }
     nonzero {
@@ -2437,6 +2538,12 @@ positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
     lasts { return is_most(&k, a, greatest(u32)) and is_least(&k, b, 1) }
     else { return true }
   }
+}
+
+// How many elements a view of the type [type] can have.
+positional fn count_limits(k: &Knowledge, type: u32) -> Bounds.Range {
+  let types = &k.types[0] else { return Bounds.any }
+  return types.limits(types.atoms(type)[1] else 0)
 }
 
 // By how many bits the shift of the check [own] can go.
@@ -2588,6 +2695,7 @@ positional fn learns(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
       k.r.learn_less(b, 0, a)
     }
     nibble { k.r.narrow(a, Bounds.between(0, 15)) }
+    counts { k.r.narrow(a, count_limits(&k, own.type)) }
     nonzero { k.r.narrow(a, k.r.range(a).without(Edges.End())) }
     shifts {
       is_from(&k, a, 0)
@@ -2778,6 +2886,15 @@ positional fn moves(k: &Knowledge, one: Moving) { k.room.push(&k.moving, one) }
 // together. Each is at most as much more than the other as before the loop.
 positional fn guesses(k: &Knowledge, at: u32, end: u32, from: u32, first: u32) {
   if k.moving.count == first { return }
+  // Few numbers can count alike, whether something compares them or not.
+  if k.moving.count - first <= 6 {
+    for x in first..k.moving.count {
+      for y in first..k.moving.count {
+        if x == y or not is_counted(&k, x) or not is_counted(&k, y) { continue }
+        guess_at(&k, from, x | from_moving, y | from_moving)
+      }
+    }
+  }
   for step in sat(at + 1)..max(sat(at + 1), end) {
     let own = k.body.step(step)
     let asks = own.op == .check and (own.asks == .within or own.asks == .ends_within or own.asks == .ordered or own.asks == .fits)
@@ -2819,10 +2936,21 @@ positional fn place_of(k: &Knowledge, at: u32, first: u32, atom: u32) -> u32 {
   return if was_there(&k, atom, open_of(&k, at)) then atom else nowhere
 }
 
+// Whether the number [nth] that goes on is a whole one, and no truth value.
+positional fn is_counted(k: &Knowledge, nth: u32) -> bool {
+  let one = k.moving.get(nth) else { return false }
+  return one.type.high.near() > 1 and one.first != nowhere
+}
+
 positional fn guess(k: &Knowledge, at: u32, from: u32, first: u32, x: u32, y: u32) {
   let a = place_of(&k, at, first, x)
   let b = place_of(&k, at, first, y)
   if a == nowhere or b == nowhere or a == b or (a < from_moving and b < from_moving) { return }
+  guess_at(&k, from, a, b)
+}
+
+// Guesses that the number [a] stays beside [b], as [Guess] has the two.
+positional fn guess_at(k: &Knowledge, from: u32, a: u32, b: u32) {
   for nth in from..max(from, k.guesses.count) {
     let had = k.guesses.get(nth) else { break }
     if had.high == a and had.other == b { return }

@@ -208,7 +208,7 @@ export positional fn view(
   let step = Core.Step(op = .place_at, type = d.place_type(is.of, writes))
   let first = d.pure(step, stack([found.value]))
   let own = c.typed(Types.Type(form = .view, marks = is.marks & .writes, of = is.of))
-  let _ = d.check(.fits, stack([many]), c.count_type(is.of), size.node, c.fails)
+  let _ = d.check(.counts, stack([many]), own, size.node, c.fails)
   return Operators.value(&c, d.make(own, stack([first, many])), own)
 }
 

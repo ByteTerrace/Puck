@@ -5148,7 +5148,7 @@ positional fn elements_here(c: &Checking.Checking, node: u32, type: u32) -> Chec
   }
   let count = index(&c, size)
   if count == nowhere { return c.broken() }
-  let _ = d.check(.positive, stack([count]), view, size, nowhere)
+  let _ = d.check(.counts, stack([count]), view, size, nowhere)
   let at = d.work(Core.Step(op = .stack_many, type = d.place_type(of, true), node = size), stack([count]))
   return Operators.value(&c, d.make(view, stack([at, count])), view)
 }
@@ -5213,10 +5213,11 @@ positional fn granted(c: &Checking.Checking, node: u32, args: u32, want: u32) ->
     )
     return c.broken()
   }
-  let _ = d.check(.positive, stack([many]), view, c.part(type, 1), c.fails)
+  let _ = d.check(.counts, stack([many]), view, c.part(type, 1), c.fails)
   let maybe = Typing.optional(&c, view)
   let at = d.work(Core.Step(op = .room, type = maybe, node = node), operands.used())
-  let _ = d.check(.given, stack([d.atom(at, 0)]), maybe, node, c.fails)
+  // Where nobody takes it nobody asks whether it is there.
+  if c.fails != nowhere { let _ = d.check(.given, stack([d.atom(at, 0)]), maybe, node, c.fails) }
   let address = d.atom(at, 1)
   return Operators.value(&c, d.make(view, stack([address, many])), view)
 }

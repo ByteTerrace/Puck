@@ -263,8 +263,12 @@ export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.used()[
 /// kind. One of several things lies between the numbers of its first variant and its last.
 export positional fn limits(t: &Table, type: u32) -> Bounds.Range {
   let is = t.row(type).is
-  if is.form == .choice and is.marks & (.set | .numbered) == .none {
-    return Bounds.between(0, i256(max(length(t.parts(is.parts)), 1)) - 1)
+  if is.form == .choice and is.marks & .set == .none {
+    let parts = t.parts(is.parts)
+    if is.marks & .numbered == .none { return Bounds.between(0, i256(max(length(parts), 1)) - 1) }
+    var all = Bounds.nothing
+    for one in parts { all = all.join(Bounds.only(number_of(.i256, t.run(one.number)))) }
+    return if all.is_empty() then Bounds.full(is.kind) else all
   }
   if is.form == .measure and is.low == 0 { return Bounds.exactly(is.count) }
   let is_amount = is.form == .measure or (is.form == .open and is.marks & .number != .none)
