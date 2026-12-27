@@ -487,6 +487,28 @@ export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) ->
   return out[0]
 }
 
+// Whether to discard an unfinished compose sequence before the next key.
+positional fn changes_text(w: &Block, writes: bool, focused: bool) -> bool {
+  let changed = w.writes != writes or (w.focused and not focused)
+  w.writes = writes
+  w.focused = focused
+  return changed
+}
+
+example {
+  let w = stack(Block)
+  w.changes_text(true, true)
+  not w.changes_text(true, true)
+  // A dead key, blur, then focus and E can all arrive while the same field is open.
+  w.changes_text(true, false)
+}
+
+positional fn text_focus(w: &Block, writes: bool, focused: bool) {
+  if w.changes_text(writes, focused) and w.composed != null {
+    xkb_compose_state_reset(at = w.fn_reset, state = w.composed)
+  }
+}
+
 export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
   let before = Devices.Ring(ring).written.value
@@ -495,10 +517,7 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
   w.time = Devices.Ring(ring).time_at(w.now)
   let some = if requests == null then 0u32 else InputRequests.requested(&InputRequests.Requests(requests))
   if not w.is_told { w.tell_size() }
-  if w.writes != (some & InputRequests.text != 0) {
-    w.writes = some & InputRequests.text != 0
-    if w.composed != null { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) }
-  }
+  w.text_focus(some & InputRequests.text != 0, w.focused)
   pump_window(host = host, w = &w)
   if w.letters_untold { tell_letters(host = host, w = &w) }
   hold(host, &w, some & InputRequests.mouse != 0 and w.focused)
@@ -545,9 +564,9 @@ fn pump_window(host: Host, w: &Block) {
         }
         button_down, button_up { w.button(own.detail, notice == .button_down) }
         moved { w.moved(&own) }
-        focus_got { w.focused = true }
+        focus_got { w.text_focus(w.writes, true) }
         focus_lost {
-          w.focused = false
+          w.text_focus(w.writes, false)
           for place in 1..256 { w.key(place, false) }
           let _ = w.put(kind = .window, code = u16(Devices.Told.blur), device = 0, value = 0)
         }

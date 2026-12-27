@@ -259,6 +259,10 @@ state {
   short: u64 = 0   // Host timestamp (ns) from which it may be logged again that a question waits for its world.
   retry: u64 = 0   // Host timestamp (ns) from which the next question may start one after that.
   short_of_room: bool = false  // A question found no room for its world, so those that rest are to be saved now.
+  // The same for a run without a clock ([may_start]).
+  shortage: Shortage = .none
+  shortage_at: u64 = 0         // The value of [instants] when it came to that.
+  has_begun: bool = false      // Such a run has asked the worker for a world since [attend] began.
   played: bool = false             // True once a world has ticked in this run.
   ticking: [u32 in 0..worlds_most; worlds_most] = 0  // The worlds that are due at an instant.
   turns: [Turn; worlds_most] = 0  // Room to put worlds in order, for the thread that ticks.
@@ -309,6 +313,9 @@ fn is_apart() -> bool { return Boots.Boot(boot()).flags & Boots.apart != 0 }
 fn replays() -> bool { return not Views.is_zero(of = Boots.Boot(boot()).replay) }
 fn networked() -> bool { return Boots.Boot(boot()).flags & Boots.networked != 0 }
 fn counted() -> u64 { return Boots.Boot(boot()).ticks }
+
+// Returns true if this run goes by its ticks alone, so that each run of a seed has the same ones whatever the clock says.
+fn is_timeless() -> bool { return counted() != 0 or replays() }
 
 // watch has no Host parameter, so cache the host wake entry point (`spec/abi.md` §5).
 foreign puck { fn wake(address_word: ptr, count: u32) }
@@ -2233,7 +2240,7 @@ positional fn asked_world(
     w.heard = w.tick
     return if w.runs() then there else none
   }
-  if host.now_ns() >= node.retry {
+  if may_start(host, &node, host.now_ns()) {
     let _ = begin_world(host, &node, &of, &stack(Question), at, &identity)
   }
   return none
@@ -2532,7 +2539,7 @@ positional fn collect_questions(node: &State, t: u64, homes: u32) {
     next = at + 1
     let x = &node.worlds[at]
     if x.absent or count == worlds_most { continue }
-    node.turns[count] = Turn(drawn = lot(x.id, t, 0), world = at)
+    node.turns[count] = Turn(drawn = lot(x.id, t, 0, 0), world = at)
     count += 1
   }
   Sorts.sort(items = node.turns[0..count], room = stack([Turn; worlds_most]), less = is_before)
@@ -2664,12 +2671,15 @@ positional fn rank_of(node: &State, w: &World, one: &Plans.Answer, row: u32) -> 
   let i = node.place_of(head[0..32]) else { return 1 }
   if node.going.contains(i) { return 1 }      // It has a place until a save is without it.
   let x = &node.worlds[i]
+  // One that rests can be put away at any time, by the clock, and must not count as another then.
+  if x.keyed and x.done { return 1 }
   if not x.has_state() { return in_use }
   let place = load(u32, head[Plans.place_at..])
   let decided = load(u64, head[Plans.decided_at..])
   let asks = x.asks_of()
   for a in 0..length(asks) bound 65535 {
     if place >= asks[a].places or not names_family(asks[a].source, &w) { continue }
+    if export_of(asks[a].source) != one.key { continue }      // Its questions to each function count from 1.
     if open_question(record_of(&asks[a], place, x.state_of())) == decided { return in_use }
   }
   return 2
@@ -2709,27 +2719,71 @@ positional fn put_joins(line: &Texts.Writer, node: &State, picks: [Pick]) {
   }
 }
 
-// Shuffles the picks of each function (Fisher and Yates), so that when little is left, no asker always comes first.
-positional fn shuffle(w: &World, picks: &[Pick], t: u64) {
+// Shuffles the picks of each function (Fisher and Yates), so that when little is left, no asker always comes first. What
+// is asked of one function moves nobody at another one, so that looking changes nothing.
+positional fn shuffle(id: [u8; 32], picks: &[Pick], t: u64) {
   var first: u64 = 0       // Where the picks of this function begin.
   for i in 1..length(picks) {
     if picks[i].answer != picks[i - 1].answer { first = i }
-    let place = i - min(lot(w.id, t, i) % (i - min(first, i) + 1), i)
+    let nth = i - min(first, i)
+    if nth == 0 { continue }
+    let place = i - min(lot(id, t, u32(min(nth, greatest(u32))), picks[i].answer) % (nth + 1), i)
     let held = picks[i]
     picks[i] = picks[place]
     picks[place] = held
   }
 }
 
-// Draws a number for tick t from the id of a world. Every tick draws anew.
-positional fn lot(id: [u8; 32], t: u64, n: u64) -> u64 {
+// Draws a number for tick t from the id of a world, for the place nth of what is asked of a function. Every tick draws anew.
+positional fn lot(id: [u8; 32], t: u64, nth: u32, function: u32) -> u64 {
   let text = stack([u8; 48])
   let drawn = stack([u8; Xxh128.digest_bytes])
   Views.copy(to = text, from = id)
   store(u64, text[32..], t)
-  store(u64, text[40..], n)
+  store(u32, text[40..], nth)
+  store(u32, text[44..], function)
   Xxh128.hash(data = text, out = drawn)
   return load(u64, drawn)
+}
+
+// Fills picks with questions of [counts] askers of each function, and shuffles them.
+fn deal(counts: [u32], picks: &[Pick], t: u64) -> u64 {
+  var all: u64 = 0
+  for function in 0..length(counts) bound 16 {
+    for asker in 0..counts[function] bound 16 {
+      let to = &picks[all] else { return 0 }
+      to.answer = u32(function)
+      to.asker = asker
+      sat(all += 1)
+    }
+  }
+  if let own = picks[0..all] { shuffle(stack([u8; 32]), &own, t) }
+  return all
+}
+
+// However many ask one function, the askers of the next one come in the same order.
+property(others: u32 in 0..=16, t: u64) {
+  let one = stack([Pick; 32])
+  let two = stack([Pick; 32])
+  deal(counts = [1, 6], picks = &one, t = t) == 7
+  deal(counts = [others, 6], picks = &two, t = t) == others + 6
+  for i in 0..6 {
+    let own = two[others + i] else { return false }
+    own.asker == one[1 + i].asker
+  }
+}
+
+// Two functions with as many askers do not have them in the same order in every tick, and no asker always comes first.
+example {
+  let picks = stack([Pick; 8])
+  var is_other: u32 = 0
+  var is_first: u32 = 0
+  for t in 1u64..=64 {
+    deal(counts = [2, 2], picks = &picks, t = t) == 4
+    if picks[0].asker != picks[2].asker { is_other += 1 }
+    if picks[0].asker == 0 { is_first += 1 }
+  }
+  is_other > 16 and is_other < 48 and is_first > 16 and is_first < 48
 }
 
 // Appends the questions of picks in the order in which they are to be decided.
@@ -2868,7 +2922,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.contains(w.index) then k.waiting(node.instants) else k.picks[0..0]
     put_joins(&line, &node, picks)
-    w.shuffle(picks, t)
+    shuffle(w.id, picks, t)
     put_questions(&line, &node, &p, picks)
     put_answers(&line, &node, &w)
   }
@@ -3261,8 +3315,7 @@ positional fn hear_replay(host: Host, node: &State, time: u64) {
   p.is_new = tick > p.tick
   if p.is_new {
     p.tick = tick
-    p.replay.play(&p.ring, tick, p.rate)
-    let _ = p.ring.take(&node.connected)
+    p.replay.play(&p.ring, tick, p.rate, &node.connected)
   }
   let start = ReplayedDevices.end_of(sat(tick - 1), p.rate)
   p.now = wrap(u32(ReplayedDevices.end_of(tick, p.rate) + sat(passed / 1000 - start)))
@@ -3947,6 +4000,13 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     next = at + 1
     let_go(host, &node, &node.worlds[at])
   }
+  // Without a clock a world starts only once the one before is there and all that are over are gone. Else it would be a
+  // matter of luck which of them find room.
+  if is_timeless() {
+    if node.is_unsettled() { return false }
+    node.has_begun = false
+    let _ = may_start(host, &node, now)      // Also if the question that found no room is there no more.
+  }
   if not node.edits() {
     next = 0
     for _ in 0..worlds_most {
@@ -3959,21 +4019,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
       }
     }
   }
-  if counted() == 0 and not replays() { return true }
-  next = 0
-  for _ in 0..worlds_most {
-    let at = node.going.first_from(next) else { break }
-    next = at + 1
-    let w = &node.worlds[at]
-    if w.standing() == .leaving or (w.standing() == .gone and (w.keyed or Views.is_zero(of = w.from))) { return false }
-  }
-  next = 0
-  for _ in 0..worlds_most {
-    let at = node.coming.first_from(next) else { break }
-    next = at + 1
-    if node.worlds[at].row == 0 { return false }
-  }
-  return true
+  return not is_timeless() or not (node.is_unsettled() or node.shortage == .found or node.shortage == .saving)
 }
 
 // Puts the worlds to sleep of whose family ports start worlds now, and wakes the others. Frames show the first world that
@@ -4037,6 +4083,74 @@ positional fn let_go(host: Host, node: &State, x: &World) {
   }
 }
 
+// How far a run without a clock is with a world that found no room.
+enum Shortage {
+  none
+  found       // It found none. What rests or is over may still take some.
+  saving      // A save is to put that away.
+  retried     // It is put away, and the world is tried once more.
+  lasting     // There is none in this instant.
+}
+
+// Returns true if a question may start a world now. By the clock that is so again a while after there was no room for one. A
+// run without a clock has to have the same worlds at the same ticks each time, but it is the clock that says when a save
+// puts away what rests. So it has one save made at once, tries again, and leaves the rest to the next instant.
+positional fn may_start(host: Host, node: &State, now: u64) -> bool {
+  if not is_timeless() { return now >= node.retry }
+  if node.has_begun { return false }      // The worker may be about to say that there is no room.
+  let is_past = node.shortage == .retried or node.shortage == .lasting
+  if is_past and node.shortage_at != node.instants { node.shortage = .none }
+  if node.shortage == .found {
+    if node.resting.is_empty() and node.going.is_empty() {
+      node.come_to(.lasting)
+    } else if atomic_add(u32, address(node.saver.word), 0) == 0 {
+      node.shortage = .saving
+      node.saver.at = 0
+      ring_ticks(host, &node)      // [save_play] may find nothing to save, and nobody else would ring then.
+    }
+    return false
+  }
+  if node.shortage == .saving {
+    if atomic_add(u32, address(node.saver.word), 0) == 0 and not node.saver.filed { node.come_to(.retried) }
+  }
+  return node.shortage == .none or node.shortage == .retried
+}
+
+positional fn come_to(node: &State, shortage: Shortage) {
+  node.shortage = shortage
+  node.shortage_at = node.instants
+}
+
+// Notes that there was no room to start a world. If [can_pass] is false, no save helps.
+positional fn found_no_room(host: Host, node: &State, can_pass: bool) {
+  if not is_timeless() {
+    node.short_of_room = true
+    node.retry = sat(host.now_ns() + start_again)
+  } else if can_pass and node.shortage == .none {
+    node.shortage = .found
+  } else {
+    node.come_to(.lasting)
+  }
+}
+
+// Returns true if a run without a clock has to wait for the worker or for the place of a world that is gone.
+positional fn is_unsettled(node: &State) -> bool {
+  var next: u32 = 0
+  for _ in 0..worlds_most {
+    let at = node.going.first_from(next) else { break }
+    next = at + 1
+    let w = &node.worlds[at]
+    if w.standing() == .leaving or (w.standing() == .gone and (w.keyed or Views.is_zero(of = w.from))) { return true }
+  }
+  next = 0
+  for _ in 0..worlds_most {
+    let at = node.coming.first_from(next) else { break }
+    next = at + 1
+    if node.worlds[at].row == 0 { return true }
+  }
+  return false
+}
+
 // Returns true if the question that started w is still open, as far as the world that asked is here to tell, or if w has a
 // key, for which other questions can come.
 positional fn is_awaited(node: &State, w: &World) -> bool {
@@ -4055,7 +4169,7 @@ positional fn begin_asked(host: Host, node: &State, x: &World, now: u64) -> bool
   let identity = stack(Identities.Identity)
   let id = stack([u8; 32])
   let state = x.state_of()
-  var room = now >= node.retry
+  var room = may_start(host, &node, now)
   var all = true
   let q = stack(Question)
   while next_question(k.plan.asks, state, &q) bound 4294967295 {
@@ -4087,6 +4201,10 @@ positional fn begin_asked(host: Host, node: &State, x: &World, now: u64) -> bool
     if i == none and room {
       i = begin_world(host, &node, &x, &q, named, &identity)
       room = i != none
+      if is_timeless() {
+        room = false
+        all = false
+      }
     }
     if let there = i { if node.going.contains(there) { i = none } }      // It has just been put away, and comes again.
     if let there = i {
@@ -4111,7 +4229,7 @@ positional fn begin_world(
   identity: &Identities.Identity,
 ) -> u32 in 0..worlds_most? {
   let of = &node.worlds[named]
-  if node.full and counted() == 0 and not replays() {
+  if node.full and not is_timeless() {
     node.retry = sat(host.now_ns() + weigh_every)
     keep_waiting(host, &node, &x, "the worlds of this node need all of its time")
     return none
@@ -4123,12 +4241,14 @@ positional fn begin_world(
   for _ in 0..worlds_most {
     let at = node.going.first_from(next) else { break }
     next = at + 1
-    if node.ids[at] == load(u64, id) and node.worlds[at].id == id { return none }
+    if node.ids[at] == load(u64, id) and node.worlds[at].id == id {
+      if is_timeless() { found_no_room(host, &node, true) }      // A save takes it out of the index.
+      return none
+    }
   }
   let i = node.used.first_absent() else {
     // A world that is gone or rests frees its place in a moment, or once the others are saved.
-    node.short_of_room = true
-    node.retry = sat(host.now_ns() + start_again)
+    found_no_room(host, &node, true)
     if node.going.is_empty() and node.resting.is_empty() {
       keep_waiting(host, &node, &x, "this node has no place left")
     }
@@ -4149,6 +4269,7 @@ positional fn begin_world(
   w.release = of.release
   let others = atomic_add(u32, address(node.worlds[by].children), 1)
   node.seat(&w, i)
+  node.has_begun = true
   call_worker(host, &node, &w)
   return i
 }
@@ -4355,7 +4476,8 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       return 0
     }
   }
-  if ticks != 0 { return 0 }
+  // Neither a counted run nor a step waits for a clock. The host only gets a turn in between.
+  if ticks != 0 or node.stepped != 0 { return 0 }
   let next = node.next_instant()
   return if next == never then never else wrap(node.zero + next)
 }
@@ -4678,8 +4800,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
       node.short = sat(now + short_again)
       say(host, &w, "cannot start now: plan %: $; the question that starts it waits", 0, 0, w.offer.plan, text, "")
     }
-    node.retry = sat(now + start_again)
-    node.short_of_room = true
+    found_no_room(host, &node, why.passes())
     node.become(&w, .none)
     ring_ticks(host, &node)
     return

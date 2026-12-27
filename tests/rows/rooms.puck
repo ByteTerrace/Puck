@@ -1,0 +1,65 @@
+/// Rooms by key that pay into a bank with fewer rows than there are rooms, and rest after a second.
+///
+///     puckc run tests/rows/rooms.puck --fresh --seed 7 --ticks 1000
+///
+/// A room that rests is put away with some save, and the clock says when. Which room gets which row of the bank must
+/// not depend on that: the state of `bank` after 1000 ticks is also the state after 500 and another 500, where the
+/// second run begins with every room put away.
+module Bank
+export state { calls: u32 = 0 by: [u32; 6] = 0 }
+
+export fn pay(own: &State, who: asker in 0..6, n: u32) -> u32 {
+  sat(own.calls += 1)
+  sat(own.by[who] += n)
+  return n
+}
+
+world bank {
+  rate 60
+  Bank()
+  export pay = Bank.pay
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Room
+import Bank
+
+input chest: Bank.pay
+state { due: u32 = 0 }
+
+export fn visit(own: &State, who: asker in 0..4, room: u32) -> bool {
+  sat(own.due += 1)
+  return true
+}
+
+tick { if due > 0 and chest.ask(n = 1) { sat(due -= 1) } }
+
+world room by room for 1 seconds {
+  rate 60
+  port chest from bank.pay
+  Room(chest = chest)
+  export visit = Room.visit
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Walker
+import Bank
+import Room
+
+input rooms: Room.visit
+input chest: [Bank.pay; 2]
+state { t: u32 = 0 next: u32 = 0 }
+
+tick {
+  sat(t += 1)
+  if t == 1 { for i in 0..2 { let _ = chest[i].ask(n = 1000) } }      // Two rows with answers of a world that goes on.
+  if t % 40 == 10 and rooms.ask(room = next) { sat(next += 1) }
+}
+
+world walker {
+  rate 60
+  port rooms from room.visit
+  port chest from bank.pay
+  Walker(rooms = rooms, chest = chest)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
