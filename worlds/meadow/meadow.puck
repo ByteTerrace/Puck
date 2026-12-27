@@ -460,7 +460,7 @@ world west {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 3 MiB, gpu 2 MiB }
+  budget { cpu 5 MiB, gpu 2 MiB }
 }
 
 world east {
@@ -480,7 +480,7 @@ world east {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 3 MiB, gpu 2 MiB }
+  budget { cpu 5 MiB, gpu 2 MiB }
 }
 
 // The two behind have slow clocks, so a question to them is open for many ticks of the others.
@@ -501,7 +501,7 @@ world moor {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 3 MiB, gpu 2 MiB }
+  budget { cpu 5 MiB, gpu 2 MiB }
 }
 
 world fell {
@@ -521,5 +521,5 @@ world fell {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 3 MiB, gpu 2 MiB }
+  budget { cpu 5 MiB, gpu 2 MiB }
 }
