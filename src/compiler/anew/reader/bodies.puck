@@ -789,6 +789,10 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
 
 // A line of an `identity`: both sides have the same value where its condition holds.
 positional fn identity(c: &Writing.Writer, node: u32) {
+  if c.test.line != nowhere {
+    if c.test.line == node { claim(&c, node) }
+    return
+  }
   let pair = c.s.first(node)
   let x = c.s.first(pair)
   var asked = nowhere
@@ -812,6 +816,26 @@ positional fn identity(c: &Writing.Writer, node: u32) {
     if other.is == .value { Testing.holds(&c, node, other.value) }
     Testing.answer(&c, false)
   }
+  Branches.leaves(&c, ways)
+  Branches.enters(&c, ways)
+  Branches.leaves(&c, ways)
+  Branches.ends(&c, ways)
+}
+
+// The one line that a test is for: it writes whether the condition holds, and where it does whether both sides are the
+// same.
+positional fn claim(c: &Writing.Writer, node: u32) {
+  let pair = c.s.first(node)
+  let when = IdentityLines.clause(&c, node, "when")
+  var asked = nowhere
+  if when != nowhere {
+    asked = condition(&c, when)
+    if asked != nowhere { Testing.asks(&c, asked) }
+  }
+  let ways = Branches.begins(&c, node, asked)
+  Branches.enters(&c, ways)
+  let held = compared(&c, .equal, c.s.first(pair), c.s.part(pair, 1), pair)
+  if held.is == .value { Testing.says(&c, held.value) }
   Branches.leaves(&c, ways)
   Branches.enters(&c, ways)
   Branches.leaves(&c, ways)

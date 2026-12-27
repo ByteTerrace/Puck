@@ -202,6 +202,7 @@ positional fn hands(
     let f = m.functions.get(one.number) else { return }
     let own = types.types(one.types)
     if takes_room(&types, f, own) { find(&w, at, .room) }
+    if decides_secret(&types, f, own) { find(&w, at, .open) }
     var k: u64 = 0
     for param in f.params.each(m.params.used()) {
       if types.row(param.type).is.form == .behaviour { continue }
@@ -256,16 +257,19 @@ positional fn takes_room(types: &Types.Table, f: Modules.Function, given: [u32])
   return false
 }
 
+// Whether [given] has a secret for a type by whose values [f] decides.
+positional fn decides_secret(types: &Types.Table, f: Modules.Function, given: [u32]) -> bool {
+  return any(for n in 0..length(given) {
+    types.row(given[n]).traits & (.hides | .leads) != .none and Comparables.decides(f, n)
+  })
+}
+
 // Holds what a call hands over to the types of the parameters of its function.
 positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step, of: u32) {
   let f = m.functions.get(step.number) else { return }
   let given = types.types(step.other)
   if takes_room(&types, f, given) { find(&w, at, .room) }
-  for n in 0..length(given) {
-    let type = given[n]
-    if Comparables.any_of(f) & SecretShapes.bit(n) == 0 { continue }
-    if types.row(type).traits & (.hides | .leads) != .none { find(&w, at, .open) }
-  }
+  if decides_secret(&types, f, given) { find(&w, at, .open) }
   var k: u32 = 0
   var nth: u32 = 0
   for param in f.params.each(m.params.used()) {

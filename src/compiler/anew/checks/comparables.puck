@@ -4,10 +4,12 @@
 ///
 /// [Modules.Function.compares] has a bit for each open type. [Modules.Function.ranks] has such bits four times, 16 bits
 /// each: first those whose order is asked for in any case, then those for which it is asked for only where a call
-/// leaves out the first, second or third of the function's parameters that are functions.
+/// leaves out the first, second or third of the function's parameters that are functions. The last bit of each stands
+/// for all open types behind it too, and what hangs on a later parameter counts as asked for in any case.
 ///
 /// One walk over the steps of a function, and over all steps again for each that asks for an order.
 module Comparables
+import Callorder
 import Core
 import Grammar
 import Kinds
@@ -20,16 +22,22 @@ const nowhere: u32 = Core.nowhere
 /// What a function asks of the types that it leaves open.
 export struct Asked { compares: u64 = 0 ranks: u64 = 0 }
 
-/// A bit for each open type that [f] compares or orders, also where that hangs on what a call hands over.
-export positional fn any_of(f: Modules.Function) -> u64 {
-  let r = f.ranks
-  return f.compares | ((r | (r >> 16) | (r >> 32) | (r >> 48)) & 0xFFFF)
+// How many open types [Asked.ranks] has a bit for at each level, and how many levels there are.
+const row_bits: u32 = 16
+const levels: u32 = 4
+
+/// Whether [f] compares or orders the open type number [n], also where that hangs on what a call hands over.
+export positional fn decides(f: Modules.Function, n: u64) -> bool {
+  return f.compares & bit(n) != 0 or is_ranked_by(f, n)
 }
 
-// The bit of the open type number [n] at the level [level], which is 0 for any case.
+// The bit of the open type number [n] in [Asked.compares].
+positional fn bit(n: u64) -> u64 { return 1u64 << u32(min(n, 63)) }
+
+// The bit of the open type number [n] in [Asked.ranks] at the level [level], which is 0 for any case.
 positional fn at_level(n: u64, level: u32) -> u64 {
-  if n >= 16 or level > 3 { return 0 }
-  return 1u64 << u32((u64(level) * 16 + n) & 63)
+  let own = if level < levels then level else 0
+  return 1u64 << (own * row_bits + u32(min(n, u64(row_bits) - 1)))
 }
 
 // The type that holds what an array, a view or a place of [type] is of.
@@ -44,10 +52,10 @@ positional fn element_of(types: &Types.Table, type: u32) -> u32 {
   return at
 }
 
-// The number of the open type that [type] is or is an array of, or 64.
-positional fn open_of(types: &Types.Table, type: u32) -> u64 {
+// The number of the open type that [type] is or is an array of, or none.
+positional fn open_of(types: &Types.Table, type: u32) -> u64? {
   let row = types.row(element_of(&types, type))
-  return if row.is.form == .open then u64(row.is.count) else 64
+  return if row.is.form == .open then u64(row.is.count) else none
 }
 
 // Which of the parameters that are functions the parameter [nth] of [f] is, counted from 1.
@@ -63,13 +71,7 @@ positional fn level_of(types: &Types.Table, m: &Modules.Module, f: Modules.Funct
 }
 
 // The level under which the step [at] runs: that of a function that a call left out, or 0.
-positional fn guard_of(
-  types: &Types.Table,
-  m: &Modules.Module,
-  f: Modules.Function,
-  body: &Core.Body,
-  at: u32,
-) -> u32 {
+positional fn guard_of(types: &Types.Table, m: &Modules.Module, f: Modules.Function, body: &Core.Body, at: u32) -> u32 {
   for step in body.steps {
     if step.op != .branch or step.region == 0 { continue }
     let given = body.read(step, 0)
@@ -93,27 +95,25 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
     let step = body.step(k)
     if step.op == .equal or step.op == .unequal or step.op == .hash or step.op == .rank {
       let v = body.values[body.read(step, 0)] else { continue }
-      let n = open_of(&types, v.type)
-      if n >= 16 { continue }
+      let n = open_of(&types, v.type) else { continue }
       if step.op == .rank {
         made.ranks = made.ranks | at_level(n, guard_of(&types, &m, f, &body, k))
       } else {
-        made.compares = made.compares | at_level(n, 0)
+        made.compares = made.compares | bit(n)
       }
     } else if step.op == .is_same {
-      made.compares = made.compares | at_level(open_of(&types, step.number), 0)
+      if let n = open_of(&types, step.number) { made.compares = made.compares | bit(n) }
     } else if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
       if to.compares == 0 and to.ranks == 0 { continue }
       let given = types.types(step.other)
-      for n in 0..min(length(given), 16) {
-        let own = open_of(&types, given[n])
-        if own >= 16 { continue }
-        if to.compares & at_level(n, 0) != 0 { made.compares = made.compares | at_level(own, 0) }
+      for n in 0..length(given) {
+        let own = open_of(&types, given[n]) else { continue }
+        if to.compares & bit(n) != 0 { made.compares = made.compares | bit(own) }
         if to.ranks & at_level(n, 0) != 0 {
           made.ranks = made.ranks | at_level(own, guard_of(&types, &m, f, &body, k))
         }
-        for g in 1..4u32 {
+        for g in 1..levels {
           if to.ranks & at_level(n, g) == 0 { continue }
           let one = body.handed[sat(step.extra + g - 1)] else Core.Handed()
           if one.is == .nothing {
@@ -125,7 +125,23 @@ export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, bod
       }
     }
   }
+  // A function that is handed over by its name runs with what it was given there.
+  for one in body.handed {
+    if one.is != .function { continue }
+    let to = m.functions.get(one.number) else { continue }
+    let given = types.types(one.types)
+    for n in 0..length(given) {
+      let own = open_of(&types, given[n]) else { continue }
+      if to.compares & bit(n) != 0 { made.compares = made.compares | bit(own) }
+      if is_ranked_by(to, n) { made.ranks = made.ranks | at_level(own, 0) }
+    }
+  }
   return made
+}
+
+// Whether [f] orders the open type number [n] where nobody hands it a rule.
+positional fn is_ranked_by(f: Modules.Function, n: u64) -> bool {
+  return any(for level in 0..levels { f.ranks & at_level(n, level) != 0 })
 }
 
 // Whether the values of [type] have an order of their own that a word can hold. Of one that is left open each call of
@@ -157,8 +173,35 @@ positional fn open_name(types: &Types.Table, f: Modules.Function, n: u64) -> [u8
   return "T"
 }
 
+// What a type lacks that a function was given for one that it leaves open.
+enum Lack { nothing shows orders }
+
+// What [type] lacks for the function [to] that [step] runs, which was given it as its open type number [n]. Of one that
+// [is_called], and not handed over, the call says whether it goes by a rule.
+positional fn lacking(
+  types: &Types.Table,
+  body: &Core.Body,
+  step: Core.Step,
+  to: Modules.Function,
+  is_called: bool,
+  n: u64,
+  type: u32,
+) -> Lack {
+  let row = types.row(type)
+  // A secret among them is told as one (`SEC07`).
+  if type == 0 or row.traits & (.hides | .leads) != .none { return .nothing }
+  if to.compares & bit(n) != 0 and row.traits & .holds_view != .none { return .shows }
+  if may_rank(&types, type) { return .nothing }
+  for level in 0..levels {
+    if to.ranks & at_level(n, level) == 0 { continue }
+    if level == 0 or not is_called { return .orders }
+    if (body.handed[sat(step.extra + level - 1)] else Core.Handed()).is == .nothing { return .orders }
+  }
+  return .nothing
+}
+
 /// Tells into [book] each call of the function whose code is [body] that gives a type which cannot be compared or
-/// ordered to one that does that.
+/// ordered to one that does that, itself or as one that the call hands over.
 export positional fn check(
   types: &Types.Table,
   m: &Modules.Module,
@@ -167,35 +210,41 @@ export positional fn check(
   book: &Said.Book,
 ) {
   for step in body.steps {
-    if step.op != .call { continue }
-    let to = m.functions.get(step.number) else { continue }
-    if to.compares == 0 and to.ranks == 0 { continue }
-    let given = types.types(step.other)
-    for n in 0..min(length(given), 16) {
-      let type = given[n]
-      let row = types.row(type)
-      // A secret among them is told as one (`SEC07`).
-      if type == 0 or row.traits & (.hides | .leads) != .none { continue }
-      let has_view = to.compares & at_level(n, 0) != 0 and row.traits & .holds_view != .none
-      var is_ranked = to.ranks & at_level(n, 0) != 0
-      for g in 1..4u32 {
-        if to.ranks & at_level(n, g) == 0 { continue }
-        if (body.handed[sat(step.extra + g - 1)] else Core.Handed()).is == .nothing { is_ranked = true }
-      }
-      let lacks_order = is_ranked and not may_rank(&types, type)
-      if not has_view and not lacks_order { continue }
-      let at = tree.span(step.node)
-      book.tell(
-        .T011,
-        at.start,
-        at.end,
-        if has_view
-            then "Comparing `{a}` reaches a view in `{b}`\nhelp: Compare the elements.\nplaceholder: false"
-            else "To order `{a}`, `{b}` needs a 64-bit rank\nhelp: Pass a comparison function.\nplaceholder: 0",
-        open_name(&types, to, n),
-        name_of(&types, type),
-      )
-      break
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let number = Callorder.run_by(&body, step, nth) else { continue }
+      let to = m.functions.get(number) else { continue }
+      if to.compares == 0 and to.ranks == 0 { continue }
+      if lacks_one(&types, &body, step, to, nth, &tree, &book) { break }
     }
   }
+}
+
+// Tells the first type that lacks something for [to], which [step] runs as the one [nth]. Returns whether one does.
+positional fn lacks_one(
+  types: &Types.Table,
+  body: &Core.Body,
+  step: Core.Step,
+  to: Modules.Function,
+  nth: u32,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+) -> bool {
+  let given = types.types(Callorder.given_to(&body, step, nth))
+  for n in 0..length(given) {
+    let type = given[n]
+    let lack = lacking(&types, &body, step, to, nth == 0, n, type)
+    if lack == .nothing { continue }
+    let at = tree.span(step.node)
+    book.tell(
+      .T011,
+      at.start,
+      at.end,
+      if lack == .shows then "Comparing `{a}` reaches a view in `{b}`\nhelp: Compare the elements.\nplaceholder: false"
+          else "To order `{a}`, `{b}` needs a 64-bit rank\nhelp: Pass a comparison function.\nplaceholder: 0",
+      open_name(&types, to, n),
+      name_of(&types, type),
+    )
+    return true
+  }
+  return false
 }

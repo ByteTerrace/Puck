@@ -105,8 +105,6 @@ export struct Program {
   page: Excerpts.Page      // Where a message is written before it goes behind the others.
   told: Lists.List(Told)   /// The same messages in their parts, for who holds them against something.
   settled: u32             // How many of [told] are put behind [messages].
-  stopped: u32             // In how many bodies the reader stopped ([Made.Stopped]),
-  first_stop: [u8]         // and the line that tells of the first.
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
@@ -445,7 +443,6 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     }
   }
   comments(&p)
-  tell_stopped(&p)
   judge(&p)
   return not p.room.short
 }
@@ -1066,18 +1063,9 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
     say(&p, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used())
     if not is_remark(one.code) { m.is_broken = true }
   }
-  if to.stopped.count != 0 {
-    if p.stopped == 0 {
-      let line = stack(Lists.List(u8))
-      place(&p, &line, unit.path, tree.tokens.source, tree.span(to.stopped.node).start)
-      p.room.push_all(&line, t.run(to.stopped.what))
-      p.first_stop = line.used()
-    }
-    p.stopped = sat(p.stopped + to.stopped.count)
-  }
   if m.stops != 0 {
     let at = tree.span(m.stops_at)
-    place(&p, &p.messages, unit.path, tree.tokens.source, at.start)
+    place(&p, unit.path, tree.tokens.source, at.start)
     p.room.push_all(&p.messages, "STOP: Report this puckc bug with the smallest failing program. ")
     p.room.push_all(&p.messages, t.run(m.stops))
     p.room.push(&p.messages, '\n')
@@ -1087,27 +1075,18 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   return is_whole
 }
 
-// Puts the line behind the messages that says in how many bodies the reader stopped. It stops nothing.
-positional fn tell_stopped(p: &Program) {
-  if p.stopped == 0 { return }
-  p.room.push_number(&p.messages, p.stopped)
-  p.room.push_all(&p.messages, " places where the reader stopped, first ")
-  p.room.push_all(&p.messages, p.first_stop)
-  p.room.push(&p.messages, '\n')
-}
-
-positional fn place(p: &Program, to: &Lists.List(u8), path: [u8], source: [u8], start: u32) {
+positional fn place(p: &Program, path: [u8], source: [u8], start: u32) {
   var line: u32 = 1
   var column: u32 = 1
   for k in 0..min(start, length(source)) {
     if source[k] == '\n' { line = sat(line + 1) column = 1 } else { column = sat(column + 1) }
   }
-  p.room.push_all(&to, path)
-  p.room.push(&to, ':')
-  p.room.push_number(&to, line)
-  p.room.push(&to, ':')
-  p.room.push_number(&to, column)
-  p.room.push_all(&to, ": ")
+  p.room.push_all(&p.messages, path)
+  p.room.push(&p.messages, ':')
+  p.room.push_number(&p.messages, line)
+  p.room.push(&p.messages, ':')
+  p.room.push_number(&p.messages, column)
+  p.room.push_all(&p.messages, ": ")
 }
 
 positional fn words_of(words: [u8], run: Said.Run) -> [u8] {

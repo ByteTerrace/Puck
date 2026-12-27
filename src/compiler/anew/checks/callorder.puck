@@ -62,6 +62,11 @@ export positional fn run_by(b: &Core.Body, step: Core.Step, nth: u32) -> u32? {
   return if one.is == .function then one.number else none
 }
 
+/// The run of the types that the function which [run_by] gives has for what it leaves open.
+export positional fn given_to(b: &Core.Body, step: Core.Step, nth: u32) -> u32 {
+  return if nth == 0 then step.other else (b.handed[sat(step.extra + nth) - 1] else Core.Handed()).types
+}
+
 /// How many functions [step] can run.
 export positional fn runs(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> u32 {
   return if step.op == .call then sat(handed_by(&types, &m, step) + 1) else 0

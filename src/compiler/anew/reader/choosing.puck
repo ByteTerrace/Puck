@@ -121,6 +121,14 @@ positional fn gives_nothing(c: &Writing.Writer, at: u32, ways: [Way], want: u32,
   }
 }
 
+// Whether a number without a type can be one of the [type]. One that may be `none` is asked where it is taken.
+positional fn takes_numbers(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  if is.form == .maybe or (is.form == .choice and is.marks & .set != .none) { return true }
+  let kind = Operators.kind_of(&c, type)
+  return kind != .none and kind != .bool
+}
+
 /// Ends the construct [at], whose [ways] each left it with a value, and returns what that is: of one type, in which all
 /// of them meet.
 export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, node: u32) -> Writing.Found {
@@ -193,6 +201,11 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
         is_right = false
         continue
       }
+    }
+    if one.found.is == .exact and not takes_numbers(&c, type) {
+      Operators.mismatch(&c, one.found, type, one.node)
+      is_right = false
+      continue
     }
     if one.found.is == .exact {
       // It is the number that it is, whatever the type of the others has. Whoever takes the choice asks whether that

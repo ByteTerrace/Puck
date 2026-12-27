@@ -171,8 +171,8 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       var high = i128(a.high)
       if bits >= had {
         let by = (bits - had) & 63
-        low = sat(low << by)
-        high = sat(high << by)
+        low = sat(low * (1i128 << by))
+        high = sat(high * (1i128 << by))
       } else {
         let by = (had - bits) & 63
         low = low >> by

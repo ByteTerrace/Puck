@@ -74,7 +74,6 @@ export struct Read {
   /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
   lies: Summaries.Shapes
   seen_lies: u32             // How many of its rows came from other modules.
-  stopped: Made.Stopped      /// Where the reader stopped in bodies.
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
@@ -150,7 +149,14 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Answering.place(&c)
   Formerly.all(&c)
   let cores = max(given.crew.cores, 1)
-  if not bodies(&c, &to.machine, given.crew, &by, &to.stopped) { return false }
+  let stopped = stack(Made.Stopped)
+  if not bodies(&c, &to.machine, given.crew, &by, &stopped) { return false }
+  // A body in a module with a told mistake can find nothing where that one is, so its stop says nothing new.
+  let is_told = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) })
+  if c.s.m.stops == 0 and stopped.count != 0 and not is_told {
+    c.s.m.stops = stopped.what
+    c.s.m.stops_at = stopped.node
+  }
   if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.

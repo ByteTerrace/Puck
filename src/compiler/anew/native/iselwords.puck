@@ -150,8 +150,8 @@ positional fn by_powers(
 ) -> Lir.Arg {
   if up >= down {
     let by = (up - down) & 63
-    let low = sat(i128(range.low) << by)
-    let high = sat(i128(range.high) << by)
+    let low = sat(i128(range.low) * (1i128 << by))
+    let high = sat(i128(range.high) * (1i128 << by))
     if IselRanges.fits(low, high, kind) { return s.shifted(0, 8, x, Lir.number(by)) }
     return fixed_ends(&s, scaled(&s, x, by), kind)
   }
@@ -176,10 +176,10 @@ positional fn fixed_product(
   if let up = shift_of(reach.second) { return by_powers(&s, x, reach.first, up, bits, kind) }
   if let up = shift_of(reach.first) { return by_powers(&s, y, reach.second, up, bits, kind) }
   // A product that stays within 62 bits is one instruction, and rounding it cannot overflow.
-  let most = u128(size_of_most(reach.first)) * u128(size_of_most(reach.second))
-  if most <= 1u128 << 62 {
+  let far = u128(size_of_most(reach.first)) * u128(size_of_most(reach.second))
+  if far <= 1u128 << 62 {
     let made = rounded_near(&s, s.make(Lir.Ins(op = .multiply), [x, y]), bits)
-    let end: i128 = i128(most >> bits) + 1
+    let end: i128 = i128(far >> bits) + 1
     if IselRanges.fits(0 - end, end, kind) { return made }
     return fixed_ends(&s, made, kind)
   }

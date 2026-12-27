@@ -56,7 +56,8 @@ struct Work {
 // Whether shaders have numbers of [type].
 positional fn on_card(type: Pir.Type) -> bool {
   let bits = CardCode.width(type)
-  return type.kind == .bool or bits == 32 or bits == 64 or (bits == 128 and type.lanes == 1)
+  // A vector has four lanes at most there.
+  return type.lanes <= 4 and (type.kind == .bool or bits == 32 or bits == 64 or (bits == 128 and type.lanes == 1))
 }
 
 // Says that the code lacks something that every function has which the verifier passed. A shader that went on without

@@ -51,6 +51,12 @@ export positional fn nth_condition(c: &Writing.Writer, node: u32) -> u32 {
   return nth
 }
 
+/// Whether the line [node] of an `identity` says with `=>` that its right side can take the place of its left one.
+export positional fn is_arrow(c: &Writing.Writer, node: u32) -> bool {
+  let sides = c.s.first(node)
+  return sides != nowhere and c.s.kind(sides) == .Binary and c.s.own(sides) == "=>"
+}
+
 /// Tells `X011` if the line [node] of an `identity` is none.
 export positional fn check(c: &Writing.Writer, node: u32) {
   let sides = c.s.part(node, 0)

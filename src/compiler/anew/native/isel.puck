@@ -1296,7 +1296,7 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
         else greatest(u64)
     if let v = reads[asked] { w.tests[v] = 1 else { continue } }
   }
-  IselRanges.work_out(s)
+  IselRanges.work_out(&w.s)
   w.plan_conditions()
   w.buffers(&m, kept)
   IselCalls.parameters(&s)

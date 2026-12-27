@@ -43,8 +43,7 @@ export positional fn base(m: &Modules.Module) -> Base {
   )
 }
 
-/// Where the reader stopped in bodies that cores wrote. Counted and named for now, they stop nothing: a module that
-/// is stopped gets no summaries.
+/// Where the reader stopped in bodies that cores wrote.
 export struct Stopped {
   count: u32 = 0
   node: u32 = 0    /// [Modules.Module.stops_at] of the first of them,

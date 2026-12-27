@@ -209,7 +209,7 @@ export positional fn tries_all(room: &Supplies.Supply, p: &Sourcing.Program, v: 
 // The `example`, `property` or `identity` that the function [function] of [m] is, if it is one.
 positional fn test_of(m: &Modules.Module, function: u32) -> Modules.Test? {
   for test in m.tests.used() {
-    if test.function != function { continue }
+    if test.function != function or test.line != Core.nowhere { continue }
     if test.sort == .example or test.sort == .property or test.sort == .identity { return test }
   }
   return none

@@ -7,6 +7,7 @@ import Core
 import Dispatching
 import Draft
 import Edges
+import Exacts
 import Successors
 import Kinds
 import Lists
@@ -144,8 +145,21 @@ export positional fn untyped(c: &Writing.Writer, found: Writing.Found, node: u32
         "",
       )
     }
-    else { }
+    // The bits that `~` turns are those of a width, which its operand does not say here.
+    Unary {
+      if c.s.own(at) == "~" {
+        let _ = Operators.complement(&c, Operators.exact(Exacts.Number()), at, c.s.first(at))
+      } else {
+        no_type(&c, at)
+      }
+    }
+    else { no_type(&c, at) }
   }
+}
+
+// Whatever else waits is told as what it is: nothing is left broken without a message.
+positional fn no_type(c: &Writing.Writer, node: u32) {
+  c.s.tell(.T039, node, "The type of this value is unknown\nhelp: Bind it with a typed `let` first.", "", "")
 }
 
 /// The address of the text [node] with a zero behind its last byte, for the [type] of an address.

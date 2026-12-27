@@ -152,10 +152,18 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
       return breaks(&told, &w, "known instructions", "Wrong number of operands.")
     }
     // Every id lies between 0 and the number in the head, and a variable that is named stands in the entry point.
+    var at: u64 = 0
     for k in 0..length(w.operands) bound greatest(u32) {
+      // The last letter of a shape stands for all operands behind it, and a text takes several words.
       let letter = shape[min(k, max(length(shape), 1) - 1)] else { break }
-      if letter == 's' or letter == 'l' or letter == 'L' { break }
-      let id = w.operands[k] else { break }
+      if letter == 'L' or at >= length(w.operands) { break }
+      if letter == 's' {
+        at = w.text_end(at)
+        continue
+      }
+      let id = w.operands[at] else { break }
+      at = sat(at + 1)
+      if letter == 'l' { continue }
       if id == 0 or id >= ids {
         return breaks(&told, &w, "known instructions", "An ID is zero or exceeds the header limit.")
       }
