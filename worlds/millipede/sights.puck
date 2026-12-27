@@ -31,7 +31,14 @@ positional fn kind_of(w: float32) -> u32 in 0..Cars.kinds {
 // ground shakes and how wide the picture is, 4 how many ticks passed.
 pass eye: compute(5) {
   kernel(i: element_index) -> float32x4 {
-    let focus: float32x2 = (shown(game.focus.x), shown(game.focus.y))
+    // The land comes again, so the floats need not know how far it is from where the train began. As [Millipede.State.home] jumps, it cannot
+    // be drawn between two ticks: so this goes back from the last tick by the part of a step that is not over.
+    let part_of = shown(game.odd)
+    let left = if latest(game.odd) == 1 then 1 - part_of else part_of
+    let focus: float32x2 = (
+      float32(latest(game.focus.x) - latest(game.home.x)) - float32(latest(game.focus_step.x)) * left,
+      float32(latest(game.focus.y) - latest(game.home.y)) - float32(latest(game.focus_step.y)) * left
+    )
     let time = float32(shown(game.ticks) % 1048576) / float_rate
     let turn = shown(game.turn)
     let tilt = shown(game.tilt)
@@ -1160,10 +1167,9 @@ pass clouds: graphics(screen, depth, blend = over) {
     let life: float32 = if kind == .dust then 1.7 else if kind == .steam then 2.4 else 1.8
     let age = float32(sat(latest(game.ticks) - latest(game.puffs[k].born))) / float_rate / life
     if kind == .none or age >= 1 { return (Shapes.none_at, (0, 0, 0), (0, 0), (0, 0, 0)) }
-    let focus = shown(game.focus)
     let from: float32x3 = (
-      float32(latest(game.puffs[k].at.x)) - focus.x,
-      float32(latest(game.puffs[k].at.y)) - focus.y,
+      shown(game.puffs[k].at.x - game.focus.x),
+      shown(game.puffs[k].at.y - game.focus.y),
       float32(latest(game.puffs[k].at.z))
     )
     let way: float32x3 = (

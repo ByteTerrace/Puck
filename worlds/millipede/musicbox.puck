@@ -84,12 +84,26 @@ fn strike(
 tick {
   let chord = game.notes / 16 % 4
   if game.sung < Cars.kinds {
+    let kind = Cars.Kind(game.sung)
     let four = tunes[game.sung]
     let pitch: u32 in 1..=4000 = clamp(match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }, 1, 4000)
     // The cars stand from left to right as they do on the screen.
     let bar = max(game.count, 1)
     let pan: i32 in -16..=16 = clamp(12 - i32(game.note * 24 / bar))
-    match Cars.Kind(game.sung) {
+    // With pipes in the train every other note comes once more, an octave higher.
+    if kind != .pipes and any(for i in 0..game.count where game.cars[game.order[i]].kind == .pipes) {
+      strike(
+        own = &state,
+        pitch = min(pitch * 2, 4000),
+        level = 700,
+        dies = 260,
+        second = 2400,
+        times = 2,
+        bend = 0,
+        pan = -pan,
+      )
+    }
+    match kind {
       head {
         strike(own = &state, pitch = pitch, level = 3600, dies = 260, second = 1500, times = 2, bend = 0, pan = 0)
       }

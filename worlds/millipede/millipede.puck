@@ -3,8 +3,8 @@
 /// with either end of the train and it goes along.
 ///
 /// The stick steers and drives: up is on, down is back. The lowest button (Space) has the train hop, car by car. The
-/// right one (Enter, E) hands the wheel to the other end of the train. The shoulders (Shift) choose a coupler, and the
-/// left button (Q) lets go there. The upper one changes the view. The triggers (Z, C) crouch, and stand on tiptoe.
+/// right one (Enter) hands the wheel to the other end of the train. The shoulders (Shift) choose a coupler, and the
+/// left button (Q) lets go there. The upper one (E) changes the view. The triggers (Z, C) crouch, and stand on tiptoe.
 ///
 /// The train is an instrument. A light runs along it, and each car plays its note as it comes by, so another order is
 /// another tune, and who drives faster plays faster. The arches in the desert know three notes each: have those three
@@ -75,7 +75,8 @@ export struct Car {
   is_shy: bool = false                           /// It was let go just now, and cannot be coupled at once.
   is_known: bool = false                         /// Whether it ever was in the train.
   awake: u32 = 240                               /// So many ticks its springs still move without a train.
-  nudge: fixed64x2 = (0, 0)                      /// What is left of the way onto the path.
+  nudge: fixed64x2 = (0, 0)                      /// What is left of the way onto the path,
+  skew: fixed64 in -1..=1 = 0                    /// and of the turn into it.
   hop_in: u32 = 0
   hop: u32 = 0
   lit: fixed64 in 0..=1 = 0                      /// How bright it is by the note that it played.
@@ -89,7 +90,9 @@ export struct Arch {
   high: fixed64 = 0
   way: fixed64x2 = (1, 0)                        /// The way through.
   wants: [u32 in 0..=8; 3]                       /// The kinds of the cars, one behind the other.
-  got: u32 in 0..=3 = 0                          /// How many of them came.
+  got: u32 in 0..=3 = 0                          /// How many of them came,
+  last: u32 in 0..=most = most                   /// which car was the last one,
+  is_through: bool = false                       /// and whether it went the way that [way] says.
   opened: u32 = 0                                /// The tick in which it opened, or 0.
 }
 
@@ -160,6 +163,10 @@ export state {
   // The camera.
   focus: fixed64x2 = (0, 0)
   focus_high: fixed64 = 0
+  focus_step: fixed64x2 = (0, 0)                 /// How far that went in this tick.
+  /// 1 in every other tick, which tells a picture how far between two ticks it is.
+  odd: fixed64 in 0..=1 = 0
+  home: fixed64x2 = (0, 0)                       /// The land begins anew here. It is less than once around away.
   turn: fixed64 = 0                              /// Which way it looks, in turns that never wrap.
   tilt: fixed64 in 0.01..=0.24 = 0.045
   far: fixed64 in 4..=200 = 24
@@ -278,7 +285,10 @@ positional fn seat(own: &State, c: u32 in 0..most) {
   let dir = unit(front.at - back.at)
   own.cars[c].nudge = own.cars[c].nudge * 0.9
   let at = (front.at + back.at) / 2 + own.cars[c].nudge
-  let way = dir * sign
+  own.cars[c].skew = clamp(own.cars[c].skew * 0.92)
+  let way = unit(dir * sign + right(dir * sign) * own.cars[c].skew)
+  // A car that leans is not as wide from above.
+  let lean = 1 / max(sqrt(1 + own.cars[c].roll * own.cars[c].roll), 1)
   own.cars[c].at = at
   own.cars[c].way = way
   for k in 0..Cars.wheels(kind) {
@@ -289,7 +299,7 @@ positional fn seat(own: &State, c: u32 in 0..most) {
     let bend = Vectors.cross(a = spot(&own, there - 0.5).way, b = spot(&own, there + 0.5).way)
     let w = &own.cars[c].wheels[k]
     let goes = here.way - way * (bend * aside)
-    w.at = at + way * ahead + right(way) * aside
+    w.at = at + way * ahead + right(way) * (aside * lean)
     w.way = unit(goes) * sign
     // The outer wheel has the longer way.
     let turns: fixed64 = own.cars[c].speed * sign * long(goes) / 9.42
@@ -343,13 +353,16 @@ export fn ride(car: &Car, seed: u32, stance: fixed64 in -1..=1, leap: fixed64 in
   }
   let rest = clear + heavy / (4 * soft) + stance * 0.65 + (if car.hop > 0 then leap else 0)
   car.hop = sat(car.hop - 1)
+  // The springs hang on the frame where the picture has it: a metre along a slope is less than one on the map.
+  let along: fixed64 in 0..=1 = clamp(1 / max(sqrt(1 + car.pitch * car.pitch), 1))
+  let across: fixed64 in 0..=1 = clamp(1 / max(sqrt(1 + car.roll * car.roll), 1))
   for j in 1..=parts {
     var lift: fixed64 = 0
     var tips: fixed64 = 0
     var sways: fixed64 = 0
     for k in 0..count {
-      let ahead = Cars.wheel_ahead(car.kind, k)
-      let aside = if k % 2 == 0 then Cars.track else -Cars.track
+      let ahead = Cars.wheel_ahead(car.kind, k) * along
+      let aside = (if k % 2 == 0 then Cars.track else -Cars.track) * across
       let w = &car.wheels[k]
       let mount = car.high + car.pitch * ahead + car.roll * aside
       let climbs = car.rise + car.pitches * ahead + car.rolls * aside
@@ -447,7 +460,10 @@ export fn couple(own: &State, c: u32 in 0..most, at_front: bool) -> bool {
   own.cars[c].is_known = true
   own.cars[c].speed = 0
   own.cars[c].nudge = (0, 0)
+  own.cars[c].skew = 0
+  let was_way = own.cars[c].way
   seat(&own, c)
+  own.cars[c].skew = clamp(Vectors.cross(a = own.cars[c].way, b = was_way) / max(dot(own.cars[c].way, was_way), 0.3))
   own.cars[c].nudge = clamp(there - own.cars[c].at, -2, 2)
   if at_front {
     var i = min(own.count, longest - 1)
@@ -588,8 +604,10 @@ positional fn roll_on(own: &State, pull: fixed64 in -1..=1) {
 
 // Whether a place is in a car, or next to it.
 positional fn is_in(own: &State, c: u32 in 0..most, at: fixed64x2) -> bool {
+  // Half of this car and half of the one that comes.
+  let reach: fixed64 = 5.2
   let off = at - own.cars[c].at
-  return abs(dot(off, own.cars[c].way)) < Cars.tip(own.cars[c].kind) and abs(dot(off, right(own.cars[c].way))) < 3.4
+  return abs(dot(off, own.cars[c].way)) < Cars.tip(own.cars[c].kind) and abs(dot(off, right(own.cars[c].way))) < reach
 }
 
 positional fn bump(own: &State) {
@@ -634,12 +652,20 @@ positional fn meet(own: &State) {
     for side in 0..2 {
       let foot = own.arches[i].at + right(own.arches[i].way) * (if side == 0 then 8 else -8)
       let off = foot - nose
-      if abs(off.x) < 6 and abs(off.y) < 6 and long(off) < 3.6 and dot(off, out) > 0 { bump(&own) return }
+      if abs(off.x) < 6 and abs(off.y) < 6 and long(off) < 4.2 and dot(off, out) > 0 { bump(&own) return }
     }
   }
 }
 
 // ---- What the cars are good for
+
+positional fn are_neighbours(own: &State, a: u32, b: u32) -> bool {
+  for i in 1..own.count {
+    let (x, y) = (own.order[i - 1], own.order[min(i, longest - 1)])
+    if (x == a and y == b) or (x == b and y == a) { return true }
+  }
+  return false
+}
 
 // The arches listen: which car goes through between the last tick and this one.
 positional fn listen(own: &State, c: u32 in 0..most, was: fixed64x2) {
@@ -652,7 +678,11 @@ positional fn listen(own: &State, c: u32 in 0..most, was: fixed64x2) {
     if abs(dot(off, right(arch.way))) > 7 { continue }
     let (now, before) = (dot(off, arch.way), dot(was - arch.at, arch.way))
     if (now > 0) == (before > 0) { continue }
-    let got = arch.got
+    // They have to come one right behind the other, and all the same way.
+    let is_next = arch.last < most and arch.is_through == (now > 0) and are_neighbours(&own, arch.last, c)
+    let got = if is_next then arch.got else 0
+    arch.last = c
+    arch.is_through = now > 0
     if got < 3 and arch.wants[min(got, 2)] == kind {
       arch.got = min(got + 1, 3)
     } else {
@@ -732,6 +762,10 @@ positional fn board(own: &State) {
 // What lies far away on this side of the moon lies nearer on the other one.
 positional fn wrap_round(own: &State) {
   let here = own.cars[0].at
+  if own.focus.x - own.home.x > Dunes.size { own.home.x = own.home.x + Dunes.size }
+  if own.focus.x - own.home.x < 0 { own.home.x = own.home.x - Dunes.size }
+  if own.focus.y - own.home.y > Dunes.size { own.home.y = own.home.y + Dunes.size }
+  if own.focus.y - own.home.y < 0 { own.home.y = own.home.y - Dunes.size }
   let c = own.ticks % most
   if not own.cars[c].is_coupled {
     let off = own.cars[c].at - here
@@ -763,7 +797,7 @@ example {
   own.asleep == beds and own.drifters[1].car == 1 and own.drifters[beds + 1].car == most
 }
 
-// An arch opens for its three cars one behind the other, and for no other order.
+// An arch opens for its three cars one behind the other, and not if they come one by one or from both sides.
 example {
   let own = stack(State)
   start(&own, (300, 300), (0, -1))
@@ -774,16 +808,21 @@ example {
   own.cars[1].kind = .pipes
   own.cars[2].kind = .fernery
   own.cars[3].kind = .kettle
-  let from: fixed64x2 = (300, 201)
-  for i in 0..5u32 {
-    let c: u32 in 0..most = match i { 1 { 3 } 2 { 2 } 4 { 2 } else { 1 } }
-    own.cars[c].at = (300, 199)
-    listen(&own, c, from)
-  }
-  let before = own.arches[0].got
-  own.cars[3].at = (300, 199)
-  listen(&own, 3, from)
-  before == 2 and own.open == 1 and own.arches[0].opened != 0
+  own.count = 4
+  for i in 0..3u32 { own.order[i] = i + 1 }
+  own.order[3] = 0
+  let before: fixed64x2 = (300, 201)
+  let behind: fixed64x2 = (300, 199)
+  for c in 1..4u32 { own.cars[c].at = behind }
+  listen(&own, 1, before)
+  listen(&own, 2, before)
+  // The last one comes from the other side.
+  own.cars[3].at = before
+  listen(&own, 3, behind)
+  let mixed = own.open
+  own.cars[3].at = behind
+  for c in 1..4u32 { listen(&own, c, before) }
+  mixed == 0 and own.open == 1 and own.arches[0].opened != 0
 }
 
 // Which lost car is nearest. Without an ear in the train nobody hears farther than a few hundred metres.
@@ -1314,7 +1353,10 @@ positional fn film(own: &State, stick: fixed64x2 in -1..=1) {
   let to = car.at + out * (if own.view == 1 then -4 else 3 + min(fixed64(own.count - 1) * 1.2, 9)) - out * reach
   let far = to - own.focus
   // A long way, as to the other end of the train, takes a moment.
+  let was = own.focus
   own.focus = own.focus + far * (if long(far) > 14 then 0.07 else 0.16)
+  own.focus_step = own.focus - was
+  own.odd = 1 - own.odd
   own.focus_high = own.focus_high + (car.high + 1 - own.focus_high) * 0.1
   // Right of the picture is right of the way.
   let ways = right(out)
