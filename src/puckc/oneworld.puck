@@ -831,6 +831,8 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
   var found = Text()
   let files = stack(Lists.List(Shell.Path))
   if not m.list(folder, false, &files) { return Text() }
+  // Each system lists a folder in its own order, and the last file with a tick is the one that is edited.
+  m.sort_paths(&files.used())
   for one in files.used() {
     let bytes = m.read(one.text) else ""
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])
