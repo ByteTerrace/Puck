@@ -1,0 +1,13 @@
+# Nobody plays here, and it names only the worlds that run by themselves: the cellars and the ships in their bottles
+# begin when somebody asks for them. After 40 seconds of voyages the scales still find all fish.
+world balance
+world boats
+world scales
+world tide
+seed 7
+
+1200 holds scales a65872e0dd6e7ea7d943ce7a0a358caa
+1200 holds tide 53663e61df0c7398ff88466066cda12f
+1200 holds balance 1050f71dd8f396bf9bd5633242de9806
+1200 holds boats 469d3c3d8b6dee618148af1f479c37e4
+1200 end

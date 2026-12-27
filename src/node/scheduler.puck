@@ -392,6 +392,8 @@ const late_room: u64 = 65536
 // counts the usual number, so one that is larger here takes memory that no plan says it needs.
 const present_slots: u64 = PresentBuffers.default_slots
 const kept_most: u64 = 16777216      // 16 MiB for what is recorded: 23 B/tick idle, 51 B/tick with stick (>1.5 h at 60 Hz).
+// The same for a world that a question began. There can be hundreds, nobody plays in them, and most end in seconds.
+const kept_begun: u64 = 262144
 // Startup retry window and poll interval (`spec/input.md` §4). Exceeds Microsoft Defender's 10 s cloud-check hold
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
@@ -3093,14 +3095,14 @@ positional fn keep_failed(r: &Kept, t: u64) {
   Inputs.mark_failed(record = view_from_pointer(&[u8], ptr(r.memory.at) + r.last, Inputs.head))
 }
 
-// Allocates and commits the 16 MiB for the replay of a fresh live-device world before tick 1. Without memory, or
+// Allocates and commits the memory for the replay of a fresh live-device world before tick 1. Without memory, or
 // after a checkpoint, the world runs unrecorded and logs why.
 positional fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   if resumed {
     log_world(host, &w, "it is not recorded: it resumes after a checkpoint, and a replay starts at tick 1")
     return
   }
-  if not take(host, &node, .worlds, &w.kept.memory, kept_most) {
+  if not take(host, &node, .worlds, &w.kept.memory, if w.row == 0 then kept_begun else kept_most) {
     log_world(host, &w, "it is not recorded: the worlds pool has no room for a replay")
     return
   }

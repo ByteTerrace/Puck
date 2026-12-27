@@ -1,0 +1,623 @@
+/// What one sees of the harbor: a house on the quay, cut open, and the sea beside it. Every one of the 2,000 fish is
+/// drawn, at the place where the books say that it is: in the sea, on a hook, in a bottle on the shelf, on the floor of
+/// the quay, asleep in a cellar, or in the air on its way back.
+///
+/// In the middle stands the balance, with all fish that there should be on one side and all that there are on the
+/// other. It says that one is missing and not who has it. The cat was there the whole time.
+///
+/// The picture asks the other worlds for nothing and changes nothing. What it shows are the books of one instant.
+module Balance
+import Boats
+import Cels
+import DotLetters
+import Lattices
+import Paints
+import Tide
+import Voyage
+
+input water: Tide.Water?
+input in_sea: u32?
+input their_nets: [Tide.Net; Tide.nets_most]?
+input sea_book: Tide.Book?
+input heights: [fixed64; Boats.count]?
+input crew_told: [Boats.Rod; Boats.crew]?
+input their_ships: [Boats.Ship; Boats.ships_most]?
+input quay_book: Boats.Book?
+input fleet: u32 in 0..=Boats.ships_most?
+input inside: [u32; Boats.cellars]?
+
+const jars_most = Boats.ships_most * Voyage.deepest
+const fish_most = Tide.all_fish
+
+// Where a fish is, in the upper bits of its spot. Then comes at which of these places, and the how manieth it is there.
+const nowhere: u32 = 0
+const at_sea: u32 = 1
+const on_hook: u32 = 2
+const in_jar: u32 = 3
+const on_quay: u32 = 4
+const in_cellar: u32 = 5
+const in_air: u32 = 6
+
+// The same for a bottle: how many fish are in it, and these.
+const is_jar: u32 = 256
+const is_out: u32 = 512
+
+export state {
+  ticks: u32 = 0
+  level: fixed64 = 0
+  boats: [fixed64; Boats.count] = 0
+  spots: [u32; fish_most] = 0
+  told: u32 = 0                /// how many fish the books know, all of which are drawn while there are not too many
+  jars: [u32; jars_most] = 0
+  columns: u32 in 1..=64 = 3   /// how the bottles stand on the shelf
+  rows: u32 in 1..=64 = 2
+  flew: u32 = 0                /// the tick in which the last barrel went back to the sea
+  freed: u32 = 0
+  missing: i32 = 0
+  lean: fixed64 in -1..=1 = 0
+  blind: u32 = 0               /// ticks in which a world had nothing to show
+}
+
+// The shelf, in the measure of the picture: 32 wide and 18 high, with (0, 0) in the middle.
+const shelf_wide: fixed64 = 13.6
+const shelf_high: fixed64 = 6
+
+fn put(own: &State, kind: u32, place: u32, count: u32) {
+  for k in 0..min(count, fish_most) {
+    if own.told + k >= fish_most { break }
+    own.spots[own.told + k] = wrap((kind << 28) | (place << 16) | k)
+  }
+  sat(own.told += count)
+}
+
+example {
+  boats_most == i32(Boats.count) and beam == i32(Boats.count + Boats.crew)
+  let own = stack(State)
+  put(own = &own, kind = at_sea, place = 0, count = 1990)
+  put(own = &own, kind = in_cellar, place = 3, count = 40)
+  own.told == 2030
+  own.spots[1989] == ((at_sea << 28) | 1989)
+  own.spots[1999] == ((in_cellar << 28) | (3 << 16) | 9)
+}
+
+tick {
+  wrap(ticks += 1)
+  let sea = water else { sat(blind += 1) return }
+  let fish = in_sea else { sat(blind += 1) return }
+  let nets = their_nets else { sat(blind += 1) return }
+  let book = sea_book else { sat(blind += 1) return }
+  let high = heights else { sat(blind += 1) return }
+  let crew = crew_told else { sat(blind += 1) return }
+  let ships = their_ships else { sat(blind += 1) return }
+  let quay = quay_book else { sat(blind += 1) return }
+  let out = fleet else { sat(blind += 1) return }
+  let cellars = inside else { sat(blind += 1) return }
+  level = sea.level
+  boats = high
+
+  // The fewest columns with room for all, where a bottle is not quite twice as wide as it is high.
+  let ships_there = clamp(out, 1, Boats.ships_most)
+  columns = 1
+  rows = 1
+  for c in 1..=64 {
+    let deep: u32 in 0..=64 = clamp(floor(shelf_high * 1.9 * c / shelf_wide))
+    if deep > 0 and c * deep >= ships_there {
+      columns = c
+      rows = deep
+      break
+    }
+  }
+
+  told = 0
+  put(own = &state, kind = at_sea, place = 0, count = fish)
+  for i in 0..Boats.crew { put(own = &state, kind = on_hook, place = i, count = wrap(nets[i].given - crew[i].got)) }
+  for i in 0..Boats.ships_most {
+    for deep in 0..Voyage.deepest {
+      let net = nets[min(Boats.place_of(ship = i) + deep, Tide.nets_most - 1)]
+      let k = i * Voyage.deepest + deep
+      let sails = ships[i].is_out and net.trip == ships[i].trip
+      let has = if sails then min(wrap(u32(net.given - net.back)), 200) else 0
+      jars[k] = if i < ships_there and (deep == 0 or sails) then is_jar | (if ships[i].is_out then is_out else 0) | has
+          else 0
+      put(own = &state, kind = in_jar, place = k, count = has)
+    }
+  }
+  put(own = &state, kind = on_quay, place = 0, count = quay.hold)
+  // What is carried to a cellar or back lies in the first one, as long as that lasts.
+  var stored = quay.stored
+  for i in 0..Boats.cellars {
+    let has = min(cellars[i], stored)
+    put(own = &state, kind = in_cellar, place = i, count = has)
+    stored = sat(stored - has)
+  }
+  put(own = &state, kind = in_cellar, place = 0, count = stored)
+  if quay.freed != freed {
+    freed = quay.freed
+    flew = ticks
+  }
+  put(own = &state, kind = in_air, place = 0, count = wrap(quay.freed + book.sunk - book.back))
+  for k in min(told, fish_most)..fish_most { spots[k] = nowhere }
+
+  // The scales come to this on their own, ten times a second.
+  missing = i32(clamp(i64(fish_most) - i64(told), -9999, 9999))
+  let should: fixed64 in -1..=1 = clamp(fixed64(-clamp(missing, -9, 9)) / 17)
+  lean = clamp(lean + clamp((should - lean) / 12, -0.05, 0.05))
+}
+
+// ---- The picture
+
+const hour: Cels.Hour = Cels.moonlight
+const cream: float32x3 = (0.93, 0.86, 0.7)
+const glass: float32x3 = (0.42, 0.68, 0.66)
+const living_light: float32x3 = (0.16, 0.92, 0.66)
+
+positional fn far(p: float32x2) -> float32 { return sqrt(p.x * p.x + p.y * p.y) }
+positional fn corner(i: i32) -> float32x2 {
+  let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
+  return (float32(nth & 1) * 2 - 1, float32(nth >> 1) * 2 - 1)
+}
+positional fn placed(p: float32x2, screen: float32x2) -> float32x4 {
+  return (p.x / 9 * screen.y / screen.x, -p.y / 9, 0, 1)
+}
+positional fn box(p: float32x2, at: float32x2, half: float32x2, round: float32) -> float32 {
+  let q = (abs(p.x - at.x) - half.x + round, abs(p.y - at.y) - half.y + round)
+  return far((max(q.x, 0), max(q.y, 0))) + min(max(q.x, q.y), 0) - round
+}
+positional fn oval(p: float32x2, at: float32x2, size: float32x2) -> float32 {
+  return (far((p - at) / size) - 1) * min(size.x, size.y)
+}
+positional fn beside(p: float32x2, a: float32x2, b: float32x2) -> float32 {
+  let d = b - a
+  let q = p - a
+  return far(q - d * clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.00001), 0, 1))
+}
+positional fn side_of(x: float32) -> float32 { return if x < 0 then -1 else 1 }
+// Something between 0 and 1 for a number, the same each time.
+positional fn dice(n: u32, which: u32) -> float32 {
+  var x: u32 = wrap(n * 0x9e3779b1 + which * 0x85ebca77)
+  x = wrap((x ^ (x >> 15)) * 0x2c1b3c6d)
+  x = wrap((x ^ (x >> 12)) * 0x297a2d39)
+  return float32((x ^ (x >> 15)) >> 8) / 16777216
+}
+positional fn sea_at(level: float32) -> float32 { return level * 1.1 - 0.5 }
+positional fn boat_at(nth: i32) -> float32 { return float32(nth) * 3.7 - 13.4 }
+positional fn mud_at(nth: i32) -> float32 { return sea_at(float32(nth) * 0.5 - 1) }
+
+const shelf_from: float32x2 = (1.5, 8)
+positional fn jar_size(columns: float32) -> float32x2 {
+  return (float32(shelf_wide) / columns, float32(shelf_wide) / columns / 1.9)
+}
+// The middle of a bottle, and behind that how large it is. One that is in another swims there on the right.
+positional fn jar_at(nth: u32, deep: u32, columns: u32) -> float32x3 {
+  let across = max(columns, 1)
+  let size = jar_size(float32(across))
+  var at: float32x2 = (
+    shelf_from.x + (float32(nth % across) + 0.5) * size.x,
+    shelf_from.y - (float32(nth / across) + 0.5) * size.y - size.y * 0.06
+  )
+  var scale = size.x * 0.46
+  for _ in 0..deep {
+    at = at + (0.14, -0.1) * scale
+    scale = scale * 0.42
+  }
+  return (at.x, at.y, scale)
+}
+
+pass house: graphics(screen, clear = (0.02, 0.015, 0.06, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let c = corner(i)
+    return ((c.x, c.y, 0, 1), (c.x * 9 * screen_size.x / screen_size.y, -c.y * 9))
+  }
+  fragment(at: float32x2) -> color0 {
+    let pixel = 18 / screen_size.y
+    let tear = Cels.torn(at * 2.6)
+    let clock = float32(latest(ticks) % 72000) / 60
+    let wall = at.x - 0.75 + tear * 0.12
+    if wall < 0 or at.y > 8.55 + tear * 0.1 {
+      let surface = sea_at(float32(shown(level))) + tear * 0.06 + sin_turns(at.x * 0.21 + clock * 0.13) * 0.09
+      // The bed of the sea, with a bank of mud for each boat to lie on.
+      var bed = -7.9 + tear * 0.25 + sin_turns(at.x * 0.07) * 0.5
+      for n in 0..4 {
+        let off = at.x - boat_at(n)
+        bed = max(bed, mud_at(n) - 0.5 - off * off * (1.9 + float32(n) * 0.5) + tear * 0.12)
+      }
+      if at.y < bed and wall < 0 {
+        let deep = Cels.held(bed - at.y, 0.28 + tear * 0.1, pixel)
+        return (Cels.mix(Cels.lit(hour, (0.5, 0.38, 0.5), 0.6), Cels.shaded(hour, (0.22, 0.14, 0.3)), deep), 1)
+      }
+      if at.y < surface and wall < 0 {
+        let down = surface - at.y + tear * 0.3
+        if down < 0.1 { return (cream * 0.85, 1) }
+        let one = Cels.held(down, 1.6, pixel)
+        let two = Cels.held(down, 4.4, pixel)
+        // The moon goes down into it in one torn shaft.
+        let shaft: float32 = if abs(at.x + 11.2 + down * 0.35) + tear * 0.5 < 1.1 then 0.35 else 0
+        let paint = Cels.mix(Cels.mix((0.035, 0.24, 0.27), (0.022, 0.13, 0.2), one), (0.014, 0.065, 0.14), two)
+        return (paint + (0.03, 0.09, 0.09) * shaft * (1 - two), 1)
+      }
+      // Hills, the moon and its rings.
+      let hill = 1.7 + sin_turns(at.x * 0.043 + 0.1) * 1.1 + sin_turns(at.x * 0.11) * 0.35 + tear * 0.12
+      if at.y < hill - 0.9 { return (0.035, 0.028, 0.085, 1) }
+      if at.y < hill { return (0.055, 0.045, 0.13, 1) }
+      let off = far(at - (-11.5, 5.9))
+      if off < 1.15 + tear * 0.03 {
+        let spot = min(far(at - (-11.8, 6.2)) - 0.32, far(at - (-11.1, 5.5)) - 0.2)
+        return ((if spot + tear * 0.06 < 0 then (0.72, 0.62, 0.5) else (0.96, 0.89, 0.72)), 1)
+      }
+      let ring = Cels.glow(off / 7, tear)
+      let cell: float32x2 = (at.x * 1.3 - fract(at.x * 1.3), at.y * 1.3 - fract(at.y * 1.3))
+      let column: u32 = sat(floor(cell.x + 64.5))
+      let line: u32 = sat(floor(cell.y + 64.5))
+      let nth: u32 = wrap(column * 131 + line)
+      let star = far(at * 1.3 - cell - (dice(nth, 1) * 0.7 + 0.15, dice(nth, 2) * 0.7 + 0.15))
+      if dice(nth, 3) < 0.4 and star < 0.055 { return (0.7, 0.68, 0.75, 1) }
+      return (Cels.mix((0.03, 0.022, 0.085), (0.075, 0.06, 0.19), ring * 0.9), 1)
+    }
+    // The house: basalt, with a loft for the bottles, the quay, and the cellars below.
+    let loft = box(at, (8.3, 4.95), (7.1, 3.3), 0.3) + tear * 0.06
+    let room = box(at, (8.3, -1.05), (7.1, 2.1), 0.3) + tear * 0.06
+    let along = (at.x - 1.2) / 1.775
+    let nth = clamp(along - fract(along), 0, 7)
+    let arch_at: float32x2 = (1.2 + (nth + 0.5) * 1.775, -6.6)
+    let vault = max(box(at, arch_at, (0.76, 1.75), 0.74), -8.1 - at.y) + tear * 0.05
+    let hole = min(min(loft, room), vault)
+    let line = Cels.line(0.06, pixel)
+    if hole > 0 {
+      if hole < line * 1.4 { return (Paints.ink, 1) }
+      let column = fract(at.x * 0.9 + tear * 0.05)
+      let light: float32 = if column < 0.42 and at.y > -4 then 1 else 0
+      let seam: float32 = if column > 0.93 then 0.6 else 1
+      return (Cels.lit(hour, (0.3, 0.21, 0.4), light) * seam, 1)
+    }
+    if loft < 0 {
+      // Boards under the bottles, and the light of a lamp that nobody put out.
+      let high = jar_size(float32(latest(columns))).y
+      let down = (shelf_from.y - at.y) / high
+      let under = fract(down) * high
+      if down > 0 and down < float32(latest(rows)) + 0.1 and (under > high - 0.05 or under < 0.03) {
+        return (Cels.lit(hour, (0.5, 0.3, 0.16), 1), 1)
+      }
+      let lamp = Cels.glow(far((at - (8.3, 5)) / (9, 4.6)), tear)
+      return (Cels.mix((0.045, 0.03, 0.1), (0.2, 0.12, 0.2), lamp), 1)
+    }
+    if room < 0 {
+      if at.y < -2.75 + tear * 0.03 { return (Cels.lit(hour, (0.46, 0.28, 0.17), 1), 1) }
+      let lamp = Cels.glow(far((at - (8.3, 0.6)) / (7.5, 4)), tear)
+      return (Cels.mix((0.06, 0.035, 0.1), (0.34, 0.2, 0.19), lamp), 1)
+    }
+    // It is cold down there. The rime is torn as everything is.
+    if at.y < -7.75 + tear * 0.08 { return (0.2, 0.26, 0.42, 1) }
+    return ((if vault > -0.12 + tear * 0.1 then (0.14, 0.2, 0.36) else (0.03, 0.035, 0.11)), 1)
+  }
+  draw 6
+}
+
+// Bottles with a ship in them, and the ones in those.
+pass bottles: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, jar: u32, size: float32, own: float32) {
+    let deep = u32(n) / Boats.ships_most
+    let nth = u32(n) % Boats.ships_most
+    let jar = latest(jars[clamp(nth * Voyage.deepest + deep, 0, jars_most - 1)])
+    if jar & is_jar == 0 { return ((2, 2, 0, 1), (0, 0), 0, 0, 0) }
+    let it = jar_at(nth, deep, latest(columns))
+    let c = corner(i) * (1.02, 0.52)
+    return (placed((it.x, it.y) + c * it.z, screen_size), c, jar, it.z, dice(u32(n), 5))
+  }
+  fragment(p: float32x2, jar: u32, size: float32, own: float32) -> color0 {
+    let pixel = 18 / screen_size.y / size
+    let clock = float32(latest(ticks) % 72000) / 60
+    let body = min(box(p, (-0.14, 0), (0.7, 0.43), 0.32), box(p, (0.66, 0), (0.24, 0.13), 0.03))
+    let cork = box(p, (0.92, 0), (0.07, 0.15), 0.03)
+    let line = Cels.line(0.035, pixel)
+    let off = min(body, cork)
+    if off > line { discard }
+    if off > 0 { return (Paints.ink, 1) }
+    if cork < 0 { return (Cels.lit(hour, (0.72, 0.46, 0.2), 1), 1) }
+    if body > -line * 0.8 { return (glass, 1) }
+    let sails = jar & is_out != 0
+    let wave = sin_turns(p.x * 1.3 + clock * 0.4 + own) * (if sails then 0.03 else 0.006)
+    let top = 0.06 + wave
+    // The light that slides on the glass.
+    if beside(p, (-0.55, 0.3), (0.2, 0.32)) < 0.02 { return (cream, 1) }
+    // The ship, which leans with the sea that it has.
+    let tilt = sin_turns(clock * 0.31 + own * 7) * (if sails then 0.16 else 0)
+    let q0 = p - (-0.4, top)
+    let q: float32x2 = (q0.x + q0.y * tilt, q0.y - q0.x * tilt)
+    if sails {
+      let hull = max(max(abs(q.x) - 0.17 - q.y * 0.5, q.y - 0.05), -q.y - 0.06)
+      let sail = max(max(q.x - 0.13 + (q.y - 0.07) * 0.5, -q.x - 0.02), max(0.07 - q.y, q.y - 0.31))
+      let jib = max(max(-q.x - 0.14 + (q.y - 0.07) * 0.5, q.x + 0.05), max(0.07 - q.y, q.y - 0.25))
+      if hull < 0 { return (Cels.lit(hour, (0.6, 0.3, 0.16), if q.y > 0 then 1 else 0), 1) }
+      if min(sail, jib) < 0 { return ((if sail < 0 then cream else cream * 0.72), 1) }
+    }
+    if p.y < top {
+      if p.y > top - pixel * 1.4 - 0.012 { return ((if sails then living_light else glass * 0.6), 1) }
+      let deep = Cels.held(top - p.y, 0.24, pixel)
+      return (Cels.mix((0.03, 0.26, 0.29), (0.018, 0.12, 0.2), deep), 1)
+    }
+    return (0.07, 0.055, 0.16, 1)
+  }
+  draw 6, instances = jars_most
+}
+
+// Boats, their crew, the balance, the barrel and the cat.
+const boats_most: i32 = 4
+const crew_from: i32 = boats_most
+const beam: i32 = crew_from + 40
+const barrel: i32 = beam + 1
+const cat: i32 = barrel + 1
+const things_most: i32 = cat + 1
+pass things: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: i32) {
+    let c = corner(i)
+    if n < beam {
+      let nth = if n < crew_from then n else i32(u32(n - crew_from) % Boats.count)
+      let lies = float32(shown(boats[clamp(nth, 0, Boats.count - 1)]))
+      let clock = float32(latest(ticks) % 72000) / 60
+      let floats = float32(shown(level)) - 0.25 > float32(nth) * 0.5 - 0.99
+      let bob = if floats then sin_turns(clock * 0.23 + float32(nth) * 0.3) * 0.05 else 0
+      let at: float32x2 = (boat_at(nth), sea_at(lies + 0.25) + bob)
+      if n < crew_from {
+        let p = c * (1.75, 1.75) + (0, 1)
+        return (placed(at + p, screen_size), p, n)
+      }
+      let who = (n - crew_from) / boats_most
+      let p = c * (0.62, 0.8) + (0, 0.45)
+      return (placed(at + ((float32(who) - 4.5) * 0.26, 0.22) + p, screen_size), p, n)
+    }
+    let half: float32x2 = if n == beam then (3.4, 2) else if n == barrel then (0.75, 0.75) else (0.95, 0.95)
+    let at: float32x2 = if n == beam then (8.3, -1.05) else if n == barrel then (13.4, -2.05) else (13.4, -0.5)
+    return (placed(at + c * half, screen_size), c * half, n)
+  }
+  fragment(p: float32x2, kind: i32) -> color0 {
+    let pixel = 18 / screen_size.y
+    let line = Cels.line(0.045, pixel)
+    let tear = Cels.torn(p * 5)
+    let clock = float32(latest(ticks) % 72000) / 60
+    if kind < crew_from {
+      let hull = max(max(abs(p.x) - 1.3 - p.y * 0.5, p.y - 0.3 - p.x * p.x * 0.06), -p.y - 0.3)
+      let mast = max(abs(p.x) - 0.035, max(0.2 - p.y, p.y - 2.45))
+      let lamp = far(p - (0, 2.45)) - 0.11
+      let off = min(hull, min(mast, lamp))
+      if off > line { discard }
+      if off > 0 { return (Paints.ink, 1) }
+      if lamp < 0 { return (living_light, 1) }
+      if hull < 0 {
+        let plank: float32 = if p.y + tear * 0.03 > 0.12 then 1 else 0
+        return (Cels.lit(hour, if p.y > 0.2 then cream else (0.13, 0.42, 0.46), plank), 1)
+      }
+      return (Cels.lit(hour, (0.5, 0.33, 0.2), 1), 1)
+    }
+    if kind < beam {
+      // A coat, a head and a rod, which half of them hold out to the other side.
+      let who = kind - crew_from
+      let side: float32 = if (u32(who) / Boats.count) % 10 < 5 then -1 else 1
+      let nod = sin_turns(clock * 0.37 + float32(who) * 0.17) * 0.05
+      let coat = max(max(abs(p.x) - 0.1 - (0.3 - p.y) * 0.12, p.y - 0.33), -p.y)
+      let head = far(p - (0, 0.41)) - 0.085
+      let rod = beside(p, (side * 0.06, 0.25), (side * 0.56, 0.75 + nod)) - max(0.012, pixel * 0.5)
+      let off = min(coat, head)
+      if min(off - line * 0.7, rod) > 0 { discard }
+      if off > 0 and rod > 0 { return (Paints.ink, 1) }
+      if off > 0 { return (cream * 0.7, 1) }
+      if head < 0 { return (Cels.lit(hour, (0.75, 0.5, 0.36), 1), 1) }
+      let paint: float32x3 = if u32(who) % 3 == 0 then (0.8, 0.52, 0.14)
+          else if u32(who) % 3 == 1 then (0.62, 0.3, 0.46)
+          else (0.24, 0.45, 0.62)
+      return (Cels.lit(hour, paint, if p.x * side > -0.02 then 1 else 0), 1)
+    }
+    if kind == beam {
+      // It leans to the side that is heavier: on the left all that there should be, on the right all that there are.
+      let s = float32(shown(lean))
+      let c = sqrt(max(0, 1 - s * s))
+      let q = p - (0, 1.2)
+      let along: float32x2 = (q.x * c - q.y * s, q.x * s + q.y * c)
+      let post = max(abs(p.x) - 0.09 - max(0, -1.2 - p.y) * 1.4, max(-1.72 - p.y, p.y - 1.35))
+      let bar = box(along, (0, 0), (2.5, 0.07), 0.05)
+      let knob = far(q) - 0.17
+      let left: float32x2 = (-2.45 * c, 1.2 + 2.45 * s)
+      let right: float32x2 = (2.45 * c, 1.2 - 2.45 * s)
+      var pans: float32 = 9
+      var ropes: float32 = 9
+      for n in 0..2 {
+        let hook = if n == 0 then left else right
+        let o = p - hook
+        pans = min(pans, max(far(o - (0, -1.05)) - 0.72, o.y + 1.35))
+        ropes = min(
+          ropes,
+          min(beside(o, (0, 0), (-0.64, -1.35)), beside(o, (0, 0), (0.64, -1.35))) - max(0.014, pixel * 0.5),
+        )
+      }
+      let off = min(min(post, bar), min(knob, pans))
+      if min(off - line, ropes) > 0 { discard }
+      if off > 0 { return ((if off < line then Paints.ink else cream * 0.6), 1) }
+      // Red is for danger, and one fish too few is.
+      if knob < 0 { return ((if latest(missing) != 0 then Cels.danger else living_light), 1) }
+      return (Cels.lit(hour, (0.86, 0.56, 0.2), if tear > -0.35 then 1 else 0), 1)
+    }
+    if kind == barrel {
+      let off = max(abs(p.x) - 0.52 - (0.36 - p.y * p.y) * 0.3, abs(p.y) - 0.68)
+      if off > line { discard }
+      if off > 0 { return (Paints.ink, 1) }
+      if abs(abs(p.y) - 0.42) < 0.06 { return (Cels.lit(hour, (0.5, 0.5, 0.56), 1), 1) }
+      return (Cels.lit(hour, (0.62, 0.36, 0.18), if p.x + tear * 0.06 < 0.12 then 1 else 0), 1)
+    }
+    // The cat. It looks at the balance, unless something is missing. Then it has seen nothing.
+    let is_shy = latest(missing) != 0
+    let to: float32 = if is_shy then 1 else -1
+    let sway = sin_turns(clock * 0.21) * 0.12
+    let body = min(oval(p, (0.05, -0.38), (0.4, 0.46)), oval(p, (0.22, -0.62), (0.4, 0.22)))
+    let head_at: float32x2 = (to * 0.12, 0.2)
+    let h = p - head_at
+    let ear = min(
+      max(max(abs(h.x - 0.17) - 0.11 + (h.y - 0.12) * 0.42, 0.1 - h.y), h.y - 0.4),
+      max(max(abs(h.x + 0.17) - 0.11 + (h.y - 0.12) * 0.42, 0.1 - h.y), h.y - 0.4),
+    )
+    let head = min(oval(h, (0, 0), (0.31, 0.26)), ear)
+    let tail = min(beside(p, (0.45, -0.68), (0.72, -0.35)), beside(p, (0.72, -0.35), (0.62 + sway, 0.02))) - 0.075
+    let off = min(min(body, head), tail)
+    if off > line { discard }
+    if off > 0 { return (Paints.ink, 1) }
+    let e: float32x2 = (abs(h.x - to * 0.05), h.y - 0.01)
+    if far(e - (0.12, 0)) < 0.062 {
+      let blinks = fract(clock * 0.19) < 0.03
+      let slit = abs(h.x - to * 0.05) - 0.12
+      return (
+        (if blinks or abs(slit - to * side_of(h.x - to * 0.05) * 0.02) < 0.018 then Paints.ink else (0.95, 0.75, 0.2)),
+        1
+      )
+    }
+    if far(h - (to * 0.05, -0.09)) < 0.03 { return (0.8, 0.45, 0.45, 1) }
+    let stripe = fract(p.y * 3.4 + tear * 0.12) < 0.28 and head > 0
+    return (
+      Cels.lit(hour, if stripe then (0.42, 0.24, 0.16) else (0.8, 0.5, 0.26), if p.x + tear * 0.08 < 0.2 then 1 else 0),
+      1
+    )
+  }
+  draw 6, instances = things_most
+}
+
+// All fish that there are.
+pass fish: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, size: float32, kind: i32, mood: float32) {
+    let spot = latest(spots[clamp(n, 0, fish_most - 1)])
+    let kind = spot >> 28
+    if kind == nowhere { return ((2, 2, 0, 1), (0, 0), 0, 0, 0) }
+    let place = (spot >> 16) & 4095
+    let k = spot & 65535
+    let clock = float32(latest(ticks) % 72000) / 60
+    let mood = dice(k, 9)
+    var at: float32x2 = (0, 0)
+    var way: float32x2 = (1, 0)
+    var size: float32 = 0.2
+    if kind == at_sea {
+      // They go in schools of a hundred, each round on a way of its own.
+      let school = k / 100
+      let turn = dice(school, 1)
+          + clock * (0.012 + dice(school, 2) * 0.012) * (if school & 1 == 0 then 1 else -1)
+          + (dice(k, 3) - 0.5) * 0.2
+      let wide = 4.6 + dice(school, 4) * 2.6
+      let high = 0.5 + dice(school, 5) * 0.9
+      let middle: float32x2 = (-7.6, -4.9 + (dice(school, 6) - 0.5) * 3.6)
+      let spread: float32x2 = ((dice(k, 7) - 0.5) * 1.5, (dice(k, 8) - 0.5) * 1.15)
+      at = middle + (cos_turns(turn) * wide, sin_turns(turn) * high) + spread
+      way = (-sin_turns(turn) * wide, cos_turns(turn) * high) * (if school & 1 == 0 then 1.0 else -1.0)
+      at.x = clamp(at.x, -15.8, 0.1)
+      at.y = min(at.y, sea_at(float32(shown(level))) - 0.25 - dice(k, 8) * 0.3)
+      size = 0.15 + mood * 0.07
+    } else if kind == on_hook {
+      let boat = place % Boats.count
+      let who = place / Boats.count
+      let side: float32 = if who < 5 then -1 else 1
+      let high = sea_at(float32(shown(boats[clamp(boat, 0, Boats.count - 1)])) + 0.25)
+      at = (boat_at(i32(boat)) + (float32(who) - 4.5) * 0.26 + side * 0.56, high + 0.7 - float32(k) * 0.14)
+      way = (0.15, 1)
+      size = 0.14
+    } else if kind == in_jar {
+      let it = jar_at(place / Voyage.deepest, place % Voyage.deepest, latest(columns))
+      let turn = mood + clock * (0.06 + dice(k, 4) * 0.06)
+      let has_more = float32(k % 3) * 0.075
+      at = (it.x, it.y) + (cos_turns(turn) * 0.5 - 0.12, -0.13 - has_more + sin_turns(turn * 2) * 0.03) * it.z
+      way = (-sin_turns(turn), 0)
+      size = max(0.075 * it.z, 0.03)
+    } else if kind == on_quay {
+      // A heap: ten in the lowest row, and one less in each above.
+      var row: u32 = 0
+      var left = k
+      for _ in 0..12 {
+        let wide = 11 - min(row, 10)
+        if left < wide { break }
+        left = wrap(left - wide)
+        row = wrap(row + 1)
+      }
+      at = (2.1 + float32(left) * 0.27 + float32(row) * 0.13 + (mood - 0.5) * 0.12, -2.6 + float32(row) * 0.17)
+      way = (if mood < 0.5 then 1 else -1, dice(k, 6) * 0.6 - 0.2)
+      size = 0.21
+    } else if kind == in_cellar {
+      let row = k / 5
+      at = (
+        1.6 + float32(place) * 1.775 + float32(k % 5) * 0.24 + float32(row & 1) * 0.1 + (mood - 0.5) * 0.08,
+        -7.68 + float32(row) * 0.13 + (dice(k, 6) - 0.5) * 0.05
+      )
+      way = (if (k / 5) & 1 == 0 then 1 else -1, 0)
+      size = 0.14
+    } else {
+      // Back over the wall of the quay and into the sea, one behind the other.
+      let since = float32(wrap(u32(latest(ticks) - latest(flew)))) / 60
+      let t = clamp(since * 1.5 - float32(k) * 0.012 + 0.3, 0, 1)
+      at = (2.6 - t * 6.5, -2 + t * (1 - t) * 15 - t * 0.5)
+      way = (-6.5, (1 - 2 * t) * 15)
+    }
+    let long = far(way) + 0.0001
+    let d = way / long
+    let c = corner(i) * (1.25, 0.6)
+    let turned: float32x2 = (c.x * d.x - c.y * d.y * side_of(d.x), c.x * d.y + c.y * abs(d.x))
+    return (placed(at + turned * size, screen_size), c, size, i32(kind), mood)
+  }
+  fragment(p: float32x2, size: float32, kind: i32, mood: float32) -> color0 {
+    let body = oval(p, (0.15, 0), (0.85, 0.4))
+    let tail = max(max(p.x + 0.55, -p.x - 1.1), abs(p.y) - (-p.x - 0.45) * 0.75)
+    if min(body, tail) > 0 { discard }
+    let sleeps = kind == i32(in_cellar)
+    let eye = p - (0.6, 0.08)
+    if size > 0.1 and (if sleeps then abs(eye.y) < 0.05 and abs(eye.x) < 0.14 else far(eye) < 0.12) {
+      return (Paints.ink, 1)
+    }
+    if sleeps { return ((if p.y > -0.05 then (0.42, 0.52, 0.72) else (0.2, 0.26, 0.45)), 1) }
+    // One in seven has a light of its own, and all in the bottles do.
+    if kind == i32(in_jar) or mood > 0.86 { return ((if p.y > -0.1 then living_light else living_light * 0.6), 1) }
+    let paint: float32x3 = if mood < 0.3 then (0.86, 0.62, 0.4) else (0.72, 0.78, 0.78)
+    let deep: float32 = if kind == i32(at_sea) then 0.72 else 1
+    return (Cels.lit(hour, paint, if p.y > -0.06 then 1 else 0) * deep, 1)
+  }
+  draw 6, instances = fish_most
+}
+
+// What there should be, and what there is, below the pans.
+pass numbers: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32) {
+    let c = corner(i) * 0.5 + 0.5
+    let side = n / 4
+    let place = u32(n % 4)
+    let s = float32(shown(lean))
+    let cosine = sqrt(max(0, 1 - s * s))
+    let mid: float32x2 = if side == 0 then (8.3 - 2.45 * cosine, 0.15 + 2.45 * s)
+        else (8.3 + 2.45 * cosine, 0.15 - 2.45 * s)
+    let value: u32 = if side == 0 then fish_most else min(latest(told), 9999)
+    let p = mid + ((1.5 - float32(place)) * 0.29 - 0.12 + c.x * 0.24, -1.15 + c.y * 0.3)
+    return (placed(p, screen_size), (c.x, 1 - c.y), DotLetters.digit(value = value, place = place, least = 1))
+  }
+  fragment(at: float32x2, bits: u32) -> color0 {
+    if not DotLetters.is_lit(dots = bits, at = at) { discard }
+    return (cream, 1)
+  }
+  draw 6, instances = 8
+}
+
+world balance {
+  rate 60
+  port water from tide.water
+  port fish from tide.fish
+  port nets from tide.nets
+  port sea from tide.book
+  port heights from boats.heights
+  port told from boats.told
+  port ships from boats.ships
+  port quay from boats.book
+  port fleet from boats.fleet
+  port inside from boats.inside
+  Balance(
+    water = water,
+    in_sea = fish,
+    their_nets = nets,
+    sea_book = sea,
+    heights = heights,
+    crew_told = told,
+    their_ships = ships,
+    quay_book = quay,
+    fleet = fleet,
+    inside = inside,
+  )
+  export drawn = Balance.told
+  budget { cpu 2 MiB, gpu 2 MiB }
+}
