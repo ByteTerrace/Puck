@@ -100,14 +100,19 @@ export fn ready() {
   if not s.trial or s.ready { return }
   s.ready = true
   atomic_exchange(u32, address(s.promotion), u32(Promotion.promoter))
-  let _ = Os.thread(start = address(promoter), given = address(state), stack = 262144)
+  let _ = Os.thread(start = address(promoter), given = address(state), stack = promoter_stack)
 }
+
+// The stack of the thread that promotes, and the nanoseconds between its tries: the first wait and the longest.
+const promoter_stack = 262144
+const first_wait = 500000000
+const longest_wait = 8000000000
 
 // Retries promotion under the record lock with exponential backoff from 0.5 s to 8 s. Without it, the next launch would
 // roll back a healthy trial.
 fn promoter(given: ptr) -> u32 {
   let s = &State(given)
-  var rest: u64 = 500000000
+  var rest: u64 = first_wait
   while atomic_add(u32, address(s.promotion), 0) == 1 unbounded {
     lock_record()
     if atomic_add(u32, address(s.promotion), 0) == 1 {
@@ -121,7 +126,7 @@ fn promoter(given: ptr) -> u32 {
     }
     unlock_record()
     let _ = Os.wait_u32(at = address(s.promotion), expected = 1, timeout = rest)
-    rest = min(wrap(rest * 2), 8000000000)
+    rest = min(wrap(rest * 2), longest_wait)
   }
   return 0
 }
@@ -145,7 +150,7 @@ fn stop_promoter() {
   let promotion = address(State(address(state)).promotion)
   if atomic_exchange(u32, promotion, 0) == 0 { return }
   atomic_exchange(u32, promotion, u32(Promotion.settle))
-  Os.wake(at = promotion, count = 0xFFFFFFFF)
+  Os.wake(at = promotion, count = greatest(u32))
 }
 
 /// Runs the final trial promotion attempt after the node has returned permanently. Stops the promoter thread if active
@@ -386,7 +391,7 @@ positional fn may_follow(one: &Identities.Save, work: &Work) -> Identities.Kept 
 // Writes the snapshot first, then the checkpoint that names it.
 positional fn write_files(one: &Identities.Save, work: &Work) -> bool {
   let bytes = view_from_pointer([u8], ptr(one.state), one.bytes) else { return false }
-  let head = stack([u8; 53])
+  let head = stack([u8; Identities.snapshot_head_bytes])
   Identities.write_snapshot_head(to = head, of = &one.body)
   let files = &work.files
   let first = ContentStore.put_save(head = head, bytes = bytes, name = &one.body.snapshot, flush = .later)
@@ -463,7 +468,7 @@ positional fn names(kept: &Installs.World, name: [u8; 32]) -> bool {
 
 // Returns what a place knows of the files of the world [id]. Those of a world that had the place before stay in the store,
 // where its entry names them.
-positional fn files_of(place: u32 in 0..4096, id: [u8; 32]) -> &[Files] {
+positional fn files_of(place: u32 in 0..Boots.worlds_most, id: [u8; 32]) -> &[Files] {
   let s = &State(address(state))
   let count = if s.files == null then 0 else per_world
   let files = view_from_pointer(&[Files], s.files + place * per_world * size(Files), count)
@@ -477,7 +482,7 @@ positional fn files_of(place: u32 in 0..4096, id: [u8; 32]) -> &[Files] {
 }
 
 // If all of a place are taken, the files are not recorded and stay in the store.
-positional fn remember(place: u32 in 0..4096, new: Files) {
+positional fn remember(place: u32 in 0..Boots.worlds_most, new: Files) {
   let files = files_of(place, new.id)
   for k in 0..length(files) {
     let one = &files[k]
@@ -490,7 +495,7 @@ positional fn remember(place: u32 in 0..4096, new: Files) {
 
 // Deletes the files of the checkpoint [goes] of the world at a place, unless its entry names it. A world whose entry has no
 // checkpoint left the index, and all its files go. Busy files are tried again from the stage that failed with a later save.
-positional fn delete_files(place: u32 in 0..4096, work: &Work, goes: [u8; 32]) {
+positional fn delete_files(place: u32 in 0..Boots.worlds_most, work: &Work, goes: [u8; 32]) {
   let files = files_of(place, work.name.id)
   let now = &work.entry
   let left = Views.is_zero(of = now.newer)
@@ -515,7 +520,7 @@ positional fn delete(one: &Files) {
 /// Finds the saves of the world [of], which a question wakes: writes its newer and its older checkpoint to [to]. It
 /// comes to [place]. No launch had it since they were made, so the next saves delete them as if this process had made
 /// them.
-export fn recall(of: &Identities.Identity, place: u32 in 0..4096, to: &[[u8; 32]; 2]) -> Installs.Found {
+export fn recall(of: &Identities.Identity, place: u32 in 0..Boots.worlds_most, to: &[[u8; 32]; 2]) -> Installs.Found {
   if is_watched() { return .missing }
   let work = stack(Work)
   Installs.name_of(of = &of, to = &work.name)
@@ -566,9 +571,12 @@ export fn open(name: [u8; 32], to: &Texts.Cursor) -> FileAccess.Result {
   return ContentStore.open_object(folder = .saves, name = name, to = &to)
 }
 
+// The bytes of the line of [say_checkpoint].
+const said_room = 512
+
 // Logs "<before><name hex> of world <world id prefix hex><after>" as one write.
 fn say_checkpoint(before: [u8], name: [u8; 32], world: [u8; 32], after: [u8]) {
-  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let w = stack(Texts.Writer(to = stack([u8; said_room])))
   w.write(before)
   w.write_hex(name)
   w.write(" of world ")

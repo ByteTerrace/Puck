@@ -9,8 +9,9 @@ import Views
 export const worlds_most: u32 = 4096
 
 // What stands before the bytes of a record or of a hash, so that no two kinds have the same.
+const checkpoint_tag_bytes = 20
 const world_tag: [u8; 14] = "puck.world.v2\0"
-const checkpoint_tag: [u8; 20] = "puck.checkpoint.v5\0\0"
+const checkpoint_tag: [u8; checkpoint_tag_bytes] = "puck.checkpoint.v5\0\0"
 const replay_tag: [u8; 15] = "puck.replay.v1\0"
 const snapshot_tag: [u8; 13] = "puck.save.v1\0"
 
@@ -28,7 +29,7 @@ export struct Identity {
 /// many ticks of the world's rate the game had been played for when this one had come. [quiet] is how many ticks a
 /// world with a key has had since the last question to it, and 0 for the others.
 export struct Checkpoint {
-  tag: [u8; 20] epoch: u32 tick: u64 moment: u64 quiet: u64 identity: Identity
+  tag: [u8; checkpoint_tag_bytes] epoch: u32 tick: u64 moment: u64 quiet: u64 identity: Identity
   chain: [u8; 32] plan: [u8; 32] state: [u8; 16] snapshot: [u8; 32]
 }
 

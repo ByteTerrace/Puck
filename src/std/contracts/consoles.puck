@@ -489,7 +489,7 @@ export const notice_name: [u8] = "/console"
 /// What stands there. Whoever can read it is the owner: the host makes it so that no other user can.
 export struct Notice {
   version: u32 = 0      /// What the node speaks, which can be another version than [version].
-  process: u32 = 0 port: u32 in 0..=65535 = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0
+  process: u32 = 0 port: u32 in 0..=greatest(u16) = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0
 }
 
 export positional fn write_notice(w: &Texts.Writer, it: &Notice) {

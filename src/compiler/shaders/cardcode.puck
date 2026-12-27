@@ -1,6 +1,5 @@
 /// The code of a shader before it is SPIR-V: blocks of nodes that work on values, as Cards makes them of PIR and
-/// CardWords writes them. Blocks lie as SPIR-V asks for them (§2.11): one that branches says where its ways meet
-/// again.
+/// CardWords writes them. Blocks lie as SPIR-V asks for them (§2.11): one that branches says where its ways meet again.
 ///
 /// A shader of target 1 has numbers of 32 and 64 bits. A number of 128 bits is a `u64x2` here, the low word first. What
 /// shaders have no instruction for is laid from the functions of ShaderMath.
@@ -96,6 +95,14 @@ export const bool_type: Pir.Type = Pir.single(kind = .bool)
 export const i64_type: Pir.Type = Pir.single(kind = .i64)
 const pair_type: Pir.Type = Pir.vector(kind = .u64, lanes = 2)
 const float_type: Pir.Type = Pir.single(kind = .float32)
+
+// The least `i32` and the least `fixed64` as words of 64 bits.
+const least_i32: u64 = 0xFFFFFFFF80000000
+const least_fixed: u64 = 0x8000000000000001
+
+// A `float32` has its exponent above 23 bits, and counts it from 127.
+const real_bias = 127
+const real_mantissa_bits = 23
 
 // ---- the graph
 
@@ -529,8 +536,10 @@ positional fn narrowed(g: &Graph, a: u32, type: Pir.Type) -> u32 {
   let (bits, wanted) = (width(from), width(type))
   var held = if signed(from) and not signed(type) then larger(&g, a, every(&g, from, 0)) else a
   if bits > wanted or (bits == wanted and signed(type) and not signed(from)) {
-    if signed(from) and signed(type) { held = larger(&g, held, every(&g, from, 0xFFFFFFFF80000000)) }
-    let most: u64 = if wanted == 64 then 0x7FFFFFFFFFFFFFFF else if signed(type) then 0x7FFFFFFF else 0xFFFFFFFF
+    if signed(from) and signed(type) { held = larger(&g, held, every(&g, from, least_i32)) }
+    let most: u64 = if wanted == 64 then u64(greatest(i64))
+        else if signed(type) then u64(greatest(i32))
+        else greatest(u32)
     held = smaller(&g, held, every(&g, from, most))
   }
   return resized(&g, held, type)
@@ -555,12 +564,13 @@ export positional fn changed(g: &Graph, a: u32, from: Pir.Type, to: Pir.Type, op
   if op == .raw {
     let bits = bits_as(&g, a, to)
     // The least number of 64 bits is no `fixed64`.
-    return if to.kind == .fixed64 then larger(&g, bits, every(&g, to, 0x8000000000000001)) else bits
+    return if to.kind == .fixed64 then larger(&g, bits, every(&g, to, least_fixed)) else bits
   }
   if floating(to) {
     let whole = one(&g, to, if signed(from) then .signed_to_float else .unsigned_to_float, a)
     if not fixed(from) { return whole }
-    return by(&g, .multiply, whole, every(&g, to, u64(127 - Kinds.fraction(of = from.kind)) << 23))
+    let point = Kinds.fraction(of = from.kind)
+    return by(&g, .multiply, whole, every(&g, to, u64(real_bias - point) << real_mantissa_bits))
   }
   if width(to) == 128 {
     if width(from) == 128 { return a }

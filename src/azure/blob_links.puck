@@ -28,6 +28,8 @@ export const version: [u8] = "2025-07-05"
 
 /// How many seconds ahead the key of a user delegation ends at most, and so what is signed with it.
 export const week: u32 = 7 * 24 * 60 * 60
+// The control character above the printable ones of ASCII.
+const delete = 127
 
 // The signature of [text] under [key], both in Base64. What lies in the memory of the job is wiped with it.
 positional fn mac(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secret {
@@ -97,7 +99,7 @@ fn hear_user(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
 // All parameters of a signature begin with `s`, or with `rsc` for the headers of the answer. A link to a version or a
 // snapshot says which one beside that. Nothing else may choose what a request does.
 positional fn is_signature(query: [u8]) -> bool {
-  if any(for c in query { c <= ' ' or c >= 127 or c == '#' or c == '?' }) { return false }
+  if any(for c in query { c <= ' ' or c >= delete or c == '#' or c == '?' }) { return false }
   let r = stack(Texts.Cursor(rest = query))
   while r.rest != "" bound greatest(u32) {
     let name = Texts.nth_part(r.read_part('&'), '=', 0)
@@ -286,7 +288,7 @@ export positional fn check(j: &Jobs.Job, t: &Terms, now: u64) -> bool {
     t.version, t.snapshot, t.encryption_scope, t.cache_control, t.content_disposition, t.content_encoding,
     t.content_language, t.content_type
   ]) {
-    if any(for c in text { c < ' ' or c == 127 }) {
+    if any(for c in text { c < ' ' or c == delete }) {
       return j.fail(.wrong, ["a link: a header, a version, a snapshot or a scope has a line break in it"])
     }
   }

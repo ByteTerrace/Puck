@@ -31,6 +31,7 @@ const call: u16 = named("call")
 const test: u16 = named("test")
 const ret: u16 = named("ret")
 const with_compare: u8 = 7
+const every_register = 0xFFFF         // the 16 general ones, a bit each
 // How far in front of a zero the comparison can stand.
 const most_between: u32 = Notes.most_ahead - 1
 
@@ -183,7 +184,7 @@ positional fn ask(w: &Known, n: Assembler.Note) -> bool {
 
 positional fn forget_all(w: &Known) {
   w.known = 0
-  forget_registers(&w, 0xFFFF)
+  forget_registers(&w, every_register)
 }
 
 // Forgets what the [registers] hold, a bit each.

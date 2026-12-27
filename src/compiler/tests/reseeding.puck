@@ -25,6 +25,9 @@ const most_again: u32 = 16
 // What the seed of the secrets that are drawn anew has, so that they are others than those of the inputs.
 const anew: u64 = 1 << 57
 
+// Where the number of a further try stands in a seed: above the bits of the one that asks.
+const again_at = 40
+
 /// In how many ways [with_other_secrets] makes other secrets.
 export const other_ways: u32 = 4
 
@@ -45,7 +48,7 @@ export positional fn with_other_secrets(
   for again in 0..most_again {
     // The ways that draw nothing are tried once, and then the secrets are drawn.
     let way = if again == 0 then nth % other_ways else 0
-    d.chance = SplitMix64.Stream(seed = wrap(nth + (u64(again) << 40)) | anew)
+    d.chance = SplitMix64.Stream(seed = wrap(nth + (u64(again) << again_at)) | anew)
     d.last = 0
     Emptied.empty(&d.near, true)
     Domains.copy(&r, &from, &to)

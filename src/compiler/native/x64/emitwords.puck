@@ -1,5 +1,5 @@
-/// Writes the x86-64 notes of the instructions of [Lir] on whole numbers that take few instructions. A result is
-/// worked out in its own register where nothing that is still to be read lies there, and else in a scratch one.
+/// Writes the x86-64 notes of the instructions of [Lir] on whole numbers that take few instructions. A result is worked
+/// out in its own register where nothing that is still to be read lies there, and else in a scratch one.
 module EmitWords
 import Assembler
 import Instructions
@@ -10,6 +10,7 @@ import Seats
 import Stays
 
 const no_register: u8 = Instructions.no_register
+const most: u64 = 0x7FFFFFFFFFFFFFFF
 
 // The rows of the instructions that are asked for by name, each found once.
 const the_add: Instructions.Named = Seats.named("add")
@@ -346,8 +347,7 @@ positional fn choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if not w.tested and not in_flag { flags(&w, &c, i) }
   let to = w.target_over(d, if w.ends(yes) and not w.ends(no) then yes else no)
   // A carry that stayed in the flag is 1 where the flag says below.
-  var cond: Notes.Condition = if not in_flag then i.cond
-      else if i.cond == .unequal then .below else .above_or_equal
+  var cond: Notes.Condition = if not in_flag then i.cond else if i.cond == .unequal then .below else .above_or_equal
   var first = no
   var second = yes
   // Where the result has the register of what it gets if the test holds, the other one is moved in.
@@ -370,8 +370,10 @@ positional fn load(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let vector = d.what == .value and (w.regs[d.value] else Lir.Reg()).vector
   if vector {
     let to = w.vector_target(d)
-    let name = if i.bytes <= 4 then "movss" else if i.bytes <= 16 then "movups"
-        else if i.bytes <= 32 then "movupd" else "movdqu64"
+    let name = if i.bytes <= 4 then "movss"
+        else if i.bytes <= 16 then "movups"
+        else if i.bytes <= 32 then "movupd"
+        else "movdqu64"
     w.memory(Seats.named(name), max(i.bytes, 4), to, m)
     w.put(d, to)
     return
@@ -398,8 +400,10 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let vector = value.what == .value and (w.regs[value.value] else Lir.Reg()).vector
   if vector {
     let from = w.vector_held(value, Seats.xmm15)
-    let name = if i.bytes <= 4 then "movss" else if i.bytes <= 16 then "movups"
-        else if i.bytes <= 32 then "movupd" else "movdqu64"
+    let name = if i.bytes <= 4 then "movss"
+        else if i.bytes <= 16 then "movups"
+        else if i.bytes <= 32 then "movupd"
+        else "movdqu64"
     w.into(Seats.named(name), max(i.bytes, 4), m, from)
     return
   }
@@ -430,8 +434,8 @@ positional fn count(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(d, to)
 }
 
-/// The register in which [d] is worked out from [a], which is moved there, while the registers of [others] are still
-/// to be read.
+/// The register in which [d] is worked out from [a], which is moved there, while the registers of [others] are still to
+/// be read.
 export positional fn begun(w: &Seats.Work, d: Lir.Arg, a: Lir.Arg, others: [Lir.Arg]) -> u8 {
   var to = w.target_over(d, a)
   if any(for one in others { w.register_of(one) == to }) { to = w.scratch() }
@@ -457,7 +461,7 @@ positional fn saturate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let end = w.scratch()
   w.get(end, a)
   w.with(the_sar, 8, end, 63)
-  w.pair(alu_row(6), 8, end, w.held(Lir.number(0x7FFFFFFFFFFFFFFF)))
+  w.pair(alu_row(6), 8, end, w.held(Lir.number(most)))
   let to = begun(&w, d, a, [b])
   w.read(alu_row(i.member), 8, to, b)
   move_if(&w, .overflow, 8, to, end)

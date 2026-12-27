@@ -18,6 +18,7 @@
 module ReplayFiles
 import Controls
 import Gamepads
+import PlayerDevices
 import Texts
 
 /// How many gamepads a replay can have, and how many worlds that run by themselves.
@@ -116,6 +117,13 @@ export positional fn open(r: &Reader, text: [u8]) { r.whole = text }
 
 // A line turns the wheel by no more steps.
 const most_steps = 200
+// A gamepad turns around an axis no faster, in turns in a second, and feels no more g.
+const most_turning = 5
+// The most bytes of the name of a world, and digits in base 16 of a seed, of the rules of a world and of a fingerprint.
+const name_most = 64
+const seed_digits = 32
+const rules_digits = 64
+const fingerprint_digits = 32
 
 positional fn refuse(r: &Reader, why: [u8]) -> bool {
   if r.wrong != "" { return false }
@@ -209,7 +217,7 @@ export positional fn read_head(r: &Reader, head: &Head) -> bool {
     if word == "world" {
       r.pass(word)
       let name = r.peek()
-      if name == "" or length(name) > 64 { return r.refuse("`world` takes the name of a world") }
+      if name == "" or length(name) > name_most { return r.refuse("`world` takes the name of a world") }
       if world_in(&head, name) != none { return r.refuse("this world stands here already") }
       let nth = head.count
       if nth >= worlds_most { return r.refuse("a replay has at most 16 worlds that run by themselves") }
@@ -220,7 +228,7 @@ export positional fn read_head(r: &Reader, head: &Head) -> bool {
       r.pass(word)
       let digits = r.peek()
       if head.seed != "" { return r.refuse("a replay has one seed") }
-      if not is_hex(digits, 32) { return r.refuse("a seed has 1 to 32 digits in base 16, with small letters") }
+      if not is_hex(digits, seed_digits) { return r.refuse("a seed has 1 to 32 digits in base 16, with small letters") }
       head.seed = digits
       r.pass(digits)
     } else if word == "rules" {
@@ -228,7 +236,7 @@ export positional fn read_head(r: &Reader, head: &Head) -> bool {
       let nth = world_in(&head, r.peek()) else { return r.refuse("`rules` takes a world that stands above it") }
       r.pass(r.peek())
       let digest = r.peek()
-      if length(digest) != 64 or not is_hex(digest, 64) {
+      if length(digest) != rules_digits or not is_hex(digest, rules_digits) {
         return r.refuse("the rules of a world have 64 digits in base 16")
       }
       head.rules[nth] = digest
@@ -344,8 +352,8 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
       return true
     }
     touch, pen {
-      let id = r.number(0, 63, "a finger has a number from 0 to 63") else { return false }
-      s.number = u32(clamp(floor(id), 0, 63))
+      let id = r.number(0, PlayerDevices.contact_ids - 1, "a finger has a number from 0 to 63") else { return false }
+      s.number = u32(clamp(floor(id), 0, PlayerDevices.contact_ids - 1))
       let way = r.peek()
       s.down = way == "down"
       s.up = way == "up"
@@ -390,7 +398,7 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
       r.pass(s.world)
       s.words = r.peek()
       if s.words == "" { return true }
-      if length(s.words) != 32 or not is_hex(s.words, 32) {
+      if length(s.words) != fingerprint_digits or not is_hex(s.words, fingerprint_digits) {
         return r.refuse("a fingerprint has 32 digits in base 16; leave it out to be told the one of now")
       }
       r.pass(s.words)
@@ -468,8 +476,8 @@ positional fn read_gamepad(r: &Reader, s: &Step) -> bool {
     }
     else {
       let why: [u8] = "this takes three numbers from -5 to 5, for the axes to the right, up, and to the player"
-      s.at = r.pair(-5, 5, why) else { return false }
-      s.z = r.number(-5, 5, why) else { return false }
+      s.at = r.pair(-most_turning, most_turning, why) else { return false }
+      s.z = r.number(-most_turning, most_turning, why) else { return false }
     }
   }
   return true

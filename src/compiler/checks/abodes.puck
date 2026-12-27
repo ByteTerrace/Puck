@@ -25,6 +25,25 @@ export const held: u32 = 0x3000
 /// and by the value behind this.
 export const by_value: u32 = 0x4000
 
+/// How many steps a path holds.
+export const path_steps: u32 = 8
+
+/// The bits of one step of a path.
+export const step_bits: u32 = 16
+
+// Where the last step of a full path stands.
+const last_step_at: u32 = (path_steps - 1) * step_bits
+
+/// How many elements with a number that is written out have a step each.
+export const numbers_apart: u32 = 0xFFF
+
+/// The greatest step to a member, which is its number and 1, and the greatest number of a variant behind [held]. All
+/// members from there on share it, for the next step is [through].
+export const last_member: u32 = through - 1
+
+/// The greatest number of a value that a step [by_value] can name.
+export const last_by_value: u32 = 0x3FFF
+
 /// What memory is.
 export enum Kind: u8 {
   nothing = 0
@@ -65,14 +84,14 @@ export struct Abode {
 export const still: u32 = 1u32 << 31
 
 /// The step [nth] of [path], or 0 behind its end.
-export positional fn step(path: u128, nth: u32) -> u32 { return u32((path >> (min(nth, 7) * 16)) & 0xFFFF) }
-
-/// How many steps [path] has. No step is 0, so the highest one that is there says it.
-export positional fn steps(path: u128) -> u32 in 0..=8 {
-  return (bits(u128) - lzcnt(path) + step_bits - 1) / step_bits
+export positional fn step(path: u128, nth: u32) -> u32 {
+  return u32((path >> (min(nth, path_steps - 1) * step_bits)) & 0xFFFF)
 }
 
-const step_bits: u32 = 16
+/// How many steps [path] has. No step is 0, so the highest one that is there says it.
+export positional fn steps(path: u128) -> u32 in 0..=path_steps {
+  return (bits(u128) - lzcnt(path) + step_bits - 1) / step_bits
+}
 
 /// Whether [one] is a step to an element.
 export positional fn is_element(one: u32) -> bool { return one >= numbered and (one < held or one >= by_value) }
@@ -80,15 +99,15 @@ export positional fn is_element(one: u32) -> bool { return one >= numbered and (
 /// [path] and behind it [one]. Behind the eighth nothing is told apart, so that the last one may be any.
 export positional fn pushed(path: u128, one: u32) -> u128 {
   let count = steps(path)
-  if count >= 8 { return (path & ~(u128(0xFFFF) << 112)) | (u128(any_element) << 112) }
-  return path | (u128(one & 0xFFFF) << (count * 16))
+  if count >= path_steps { return (path & ~(u128(0xFFFF) << last_step_at)) | (u128(any_element) << last_step_at) }
+  return path | (u128(one & 0xFFFF) << (count * step_bits))
 }
 
 /// [path] without its last step.
 export positional fn popped(path: u128) -> u128 {
   let count = steps(path)
   if count == 0 { return path }
-  return path & ((u128(1) << (min(count - 1, 7) * 16)) - 1)
+  return path & ((u128(1) << (min(count - 1, path_steps - 1) * step_bits)) - 1)
 }
 
 /// The last step of [path], or 0.
@@ -105,16 +124,18 @@ export positional fn joined(path: u128, behind: u128) -> u128 {
 }
 
 /// [path] without its first [count] steps.
-export positional fn rest(path: u128, count: u32) -> u128 { return if count >= 8 then 0 else path >> (count * 16) }
+export positional fn rest(path: u128, count: u32) -> u128 {
+  return if count >= path_steps then 0 else path >> (count * step_bits)
+}
 
 /// The first [count] steps of [path].
 export positional fn begun(path: u128, count: u32) -> u128 {
-  return if count >= 8 then path else path & ((u128(1) << (count * 16)) - 1)
+  return if count >= path_steps then path else path & ((u128(1) << (count * step_bits)) - 1)
 }
 
 /// Whether [path] names one place and not one of several.
 export positional fn is_one(path: u128) -> bool {
-  for k in 0..8u32 { if step(path, k) == any_element { return false } }
+  for k in 0..path_steps { if step(path, k) == any_element { return false } }
   return true
 }
 
@@ -155,7 +176,7 @@ export positional fn moved_on(from: u32, by: u32) -> u32 {
   if from == numbered { return by }
   if from < any_element and by < any_element {
     let sum = (from - numbered else 0) + (by - numbered else 0)
-    return if sum < 0xFFF then numbered + sum else any_element
+    return if sum < numbers_apart then numbered + sum else any_element
   }
   return any_element
 }
@@ -163,7 +184,7 @@ export positional fn moved_on(from: u32, by: u32) -> u32 {
 /// The type of what lies at [path] in memory that begins with one of [type], or 0.
 export positional fn type_at(types: &Types.Table, type: u32, path: u128) -> u32 {
   var at = type
-  for k in 0..8u32 {
+  for k in 0..path_steps {
     let one = step(path, k)
     if one == 0 or at == 0 { break }
     let row = types.row(at)

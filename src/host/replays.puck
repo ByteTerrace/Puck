@@ -18,12 +18,20 @@ import Terminal
 import Texts
 import Views
 
+/// The most replays of a launch, and the most switches of one.
+export const most_plays = 16
+export const most_switches = 16
+
+// The hex digits of a digest, and the bytes of a line that is said.
+const digest_digits = 64
+const said_room = 512
+
 /// What a `--replay` of the command line names, and what stands behind it: a file, or the digest of a replay in the
 /// store. [family] is NUL-padded; [from] is all zeros when starting from genesis. Only the first [switches] entries of
 /// [schedule] are valid.
 export struct Play {
-  path: [u8; 1024] replay: [u8; 32] family: [u8; 64] from: [u8; 32]
-  switches: u32 in 0..=16 schedule: [Boots.Scheduled; 16]
+  path: [u8; Os.path_room] replay: [u8; 32] family: [u8; 64] from: [u8; 32]
+  switches: u32 in 0..=most_switches schedule: [Boots.Scheduled; most_switches]
 }
 
 /// Returns `true` if any entry in [plays] targets [family].
@@ -37,12 +45,12 @@ export enum Form { none bytes text }
 // The replays of this launch, open as long as it lives: their digests, and where their bytes are. The node reads them
 // here, so a replay that somebody gave the player never lies in the store.
 struct Lent { name: [u8; 32] at: ptr bytes: u64 }
-struct State { count: u32 in 0..=16 all: ptr }     // A Lent for each of 16, or null before the first.
+struct State { count: u32 in 0..=most_plays all: ptr }     // A Lent for each play, or null before the first.
 cell state
 
 fn all_lent() -> &[Lent] {
   let s = &State(address(state))
-  return view_from_pointer(&[Lent], s.all, if s.all == null then 0 else 16)[0..]
+  return view_from_pointer(&[Lent], s.all, if s.all == null then 0 else most_plays)[0..]
 }
 example { size(State) <= 64 }      // A cell has no more.
 
@@ -64,10 +72,10 @@ export fn is_lent(view: ptr) -> bool {
 
 fn lend(name: [u8; 32], bytes: [u8]) -> bool {
   let s = &State(address(state))
-  if s.all == null { s.all = Os.reserve(bytes = 16 * size(Lent)) }
+  if s.all == null { s.all = Os.reserve(bytes = most_plays * size(Lent)) }
   let one = &all_lent()[s.count] else { return false }
   one = Lent(name = name, at = address(bytes), bytes = length(bytes))
-  s.count = min(s.count + 1, 16)
+  s.count = min(s.count + 1, most_plays)
   return true
 }
 
@@ -76,7 +84,7 @@ fn lend(name: [u8; 32], bytes: [u8]) -> bool {
 export fn open(play: &Play) -> Form {
   let named = Texts.nth_part(play.path, '\0', 0)
   let opened = stack(Texts.Cursor)
-  if length(named) == 64 and Texts.read_hex(text = named, to = play.replay) {
+  if length(named) == digest_digits and Texts.read_hex(text = named, to = play.replay) {
     if not open_kept(name = play.replay, to = &opened) { return .none }
   } else {
     if FileAccess.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
@@ -117,7 +125,7 @@ fn says_text(text: [u8]) -> bool {
   }
   let r = stack(ReplayFiles.Reader)
   if r.check(text, stack(ReplayFiles.Head)) { return true }
-  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let w = stack(Texts.Writer(to = stack([u8; said_room])))
   w.write("refused: line ")
   w.write_number(r.wrong_line)
   w.write(", place ")
@@ -165,7 +173,7 @@ export fn worlds(
 // back to it: then the replay comes to what it came to.
 fn as_made(family: [u8], rules: [u8; 32], to: &[u8; 32]) {
   let plan = stack([u8; 32])
-  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let w = stack(Texts.Writer(to = stack([u8; said_room])))
   w.write("the replay was made with the rules ")
   w.write_hex(rules)
   if not Codes.plan_of(rules = rules, plan = plan) {
@@ -198,7 +206,7 @@ fn unvouched(family: [u8], plan: [u8; 32]) -> [u8] {
 fn is_vouched(names: [u8], family: [u8], plan: [u8; 32]) -> bool {
   let why = unvouched(family = family, plan = plan)
   if why == "" { return true }
-  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let w = stack(Texts.Writer(to = stack([u8; said_room])))
   w.write(names)
   w.write_hex(plan)
   w.write(why)
@@ -296,7 +304,7 @@ fn in_order(ticks: [u8]) -> bool {
   let r = stack(Readers.Reader)
   r.open(ticks)
   var t: u64 = 0
-  while length(r.rest) > 0 bound 4294967295 {
+  while length(r.rest) > 0 bound greatest(u32) {
     t += 1
     let found = Identities.next_tick(r = &r, t = t, to = &stack(Identities.Tick))
     if found == .none { continue }

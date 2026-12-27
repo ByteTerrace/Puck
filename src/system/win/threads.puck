@@ -20,6 +20,13 @@ const holds: Services.Threads = Services.Threads(start = start, wait = wait, wak
 
 foreign puck { fn body(given: ptr) -> u32 }
 
+// The numbers of Windows (winerror.h, winbase.h).
+const not_enough_memory: u32 = 8
+const error_timeout: u32 = 1460
+const stack_size_param_is_a_reservation: u32 = 0x10000
+const infinite = 0xFFFFFFFF
+const millisecond_ns = 1000000
+
 struct Begun { work: ptr given: ptr }
 
 foreign win64 {
@@ -34,7 +41,7 @@ foreign win64 {
 export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   let heap = GetProcessHeap()
   let block = HeapAlloc(heap = heap, flags = 0, bytes = size(Begun))
-  if block == null { return 8 }
+  if block == null { return not_enough_memory }
   let own = &Begun(block)
   own.work = work
   own.given = given
@@ -43,7 +50,7 @@ export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
     stack = stack,
     start = address(thread_start),
     parameter = block,
-    flags = 0x10000,       // STACK_SIZE_PARAM_IS_A_RESERVATION: the pages take memory as they are used.
+    flags = stack_size_param_is_a_reservation,     // the pages take memory as they are used
     id = null,
   )
   if thread == null {
@@ -57,10 +64,10 @@ export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
 
 export fn wait(at: ptr, expected: u32, time: u64) -> bool {
   let compare = stack([expected])
-  let milliseconds: u32 = if time == greatest(u64) then 0xFFFFFFFF
-      else u32(min(sat(time + 999999) / 1000000, 0xFFFFFFFE))
-  return WaitOnAddress(at = at, compare = address(compare), size = 4, milliseconds = milliseconds) != 0
-      or GetLastError() != 1460      // ERROR_TIMEOUT
+  let milliseconds: u32 = if time == greatest(u64) then infinite
+      else u32(min(sat(time + (millisecond_ns - 1)) / millisecond_ns, infinite - 1))
+  return WaitOnAddress(at = at, compare = address(compare), size = size(u32), milliseconds = milliseconds) != 0
+      or GetLastError() != error_timeout
 }
 
 export fn wake(at: ptr, count: u32) {

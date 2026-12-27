@@ -95,11 +95,58 @@ const is_broken: u32 = 109
 const no_name: u32 = 123
 const too_long: u32 = 206
 const is_late: u32 = 258
+const gen_failure: u32 = 31
+const invalid_parameter: u32 = 87
+
+// The other numbers of the Windows headers (winbase.h, winnt.h, processthreadsapi.h, jobapi2.h).
+const security_inherit = 16                    // `SECURITY_ATTRIBUTES.bInheritHandle`
+const duplicate_same_access = 0x2
+const sem_failcriticalerrors = 0x1
+const startupinfoex_bytes = 112                // `STARTUPINFOEXW`
+const startupinfo_flags = 60                   // its `.StartupInfo.dwFlags`,
+const startupinfo_std_input = 80               // `.StartupInfo.hStdInput` with the two other streams behind it
+const startupinfoex_attribute_list = 104       // and `.lpAttributeList`
+const startf_usestdhandles: u32 = 0x100
+const create_new_process_group: u32 = 0x200
+const extended_startupinfo_present: u32 = 0x00080000
+const create_breakaway_from_job: u32 = 0x01000000
+const create_no_window: u32 = 0x08000000
+const handle_list_attribute = 0x20002          // `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
+const job_list_attribute = 0x2000D             // `PROC_THREAD_ATTRIBUTE_JOB_LIST`
+const job_object_limit_die_on_unhandled_exception: u32 = 0x400
+const job_object_limit_breakaway_ok: u32 = 0x800
+const job_object_limit_kill_on_job_close: u32 = 0x2000
+const job_object_basic_accounting_information = 1      // of `JOBOBJECTINFOCLASS`,
+const job_object_basic_process_id_list = 3
+const job_object_extended_limit_information = 9
+const extended_limit_bytes = 144               // `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`
+const extended_limit_flags = 16                // its `.BasicLimitInformation.LimitFlags`
+const accounting_bytes = 48                    // `JOBOBJECT_BASIC_ACCOUNTING_INFORMATION`
+const accounting_active_processes = 40         // its `.ActiveProcesses`
+const process_id_list_count = 4                // `JOBOBJECT_BASIC_PROCESS_ID_LIST.NumberOfProcessIdsInList`
+const process_id_list_ids = 8                  // and `.ProcessIdList`
+const process_information_bytes = 24           // `PROCESS_INFORMATION`
+const process_information_thread = 8           // its `.hThread`
+const process_information_id = 16              // and `.dwProcessId`
+const process_terminate: u32 = 0x1
+const process_query_limited_information: u32 = 0x1000
+const synchronize: u32 = 0x100000
+const to_look: u32 = process_query_limited_information | synchronize
+const to_end: u32 = to_look | process_terminate
+
+const pointer_bytes = size(ptr)
+const filetime_bytes = 8                       // `FILETIME`
+const streams_count = 3                        // input, output and errors
+const buffers = 4                              // of units that [begun] has
+const attributes_bytes = 512                   // of room for the list of attributes
+const pipe_bytes = 1 << 16
+const ended_code = 1                           // of a program that was ended here
+const millisecond_ns = 1000000
 
 // What Windows said last, of a call that failed.
 fn said() -> u32 {
   let code = GetLastError()
-  return if code == 0 then 31 else code
+  return if code == 0 then gen_failure else code
 }
 
 positional fn told(done: i32) -> u32 { return if done == 0 then said() else 0 }
@@ -191,7 +238,7 @@ fn plain(name: &[u16], count: u64) -> Plain {
       and (name[7] else 0) == '\\'
   let from: u64 = if is_share then 6 else 4
   let rest = sat(count - from)
-  if rest > 259 or last == '.' or last == ' ' { return Plain(at = address(name), count = count) }
+  if rest > Disk.max_path - 1 or last == '.' or last == ' ' { return Plain(at = address(name), count = count) }
   if is_share { name[6] = '\\' else { return Plain() } }
   return Plain(at = address(name) + 2 * from, count = rest)
 }
@@ -202,7 +249,6 @@ fn plain(name: &[u16], count: u64) -> Plain {
 fn copy_for_child(from: u64, to: ptr) -> u32 {
   if from != 0 {
     let own = GetCurrentProcess()
-    // DUPLICATE_SAME_ACCESS
     return told(DuplicateHandle(
       from_process = own,
       from = ptr(from),
@@ -210,20 +256,20 @@ fn copy_for_child(from: u64, to: ptr) -> u32 {
       to = to,
       access = 0,
       inherit = 1,
-      options = 2,
+      options = duplicate_same_access,
     ))
   }
-  let security = stack(24)
-  store(u32, security, 24)
-  store(u32, security + 16, 1)
+  let security = stack(Disk.security_attributes_bytes)
+  store(u32, security, Disk.security_attributes_bytes)
+  store(u32, security + security_inherit, 1)
   let nul = stack(['N', 'U', 'L', 0u16])
   let handle = CreateFileW(
     path = address(nul),
-    access = 0xC0000000,
-    share = 7,
+    access = Disk.reading | Disk.writing,
+    share = Disk.everybody,
     security = security,
-    disposition = 3,
-    flags = 0x80,
+    disposition = Disk.is_there,
+    flags = Disk.as_usual,
     template = null,
   )
   if u64(handle) == greatest(u64) { return said() }
@@ -233,7 +279,7 @@ fn copy_for_child(from: u64, to: ptr) -> u32 {
 
 const room_units: u64 = Startup.longest
 // Two paths, the command line and one of its words, and what they need on their way.
-const room_bytes: u64 = 2 * 4 * room_units + 6 * room_units
+const room_bytes: u64 = 2 * buffers * room_units + Disk.text_per_unit * room_units
 
 // Starts [what] with [flags], in the job [job] if that is not null. The [pipes] are the ends of those that it wants. The
 // [information] gets PROCESS_INFORMATION.
@@ -241,11 +287,11 @@ fn created(what: &Services.Launch, job: ptr, flags: u32, pipes: &[u64; 2], infor
   let heap = GetProcessHeap()
   let at = HeapAlloc(heap = heap, flags = 0, bytes = room_bytes)
   if at == null { return no_memory }
-  let copies = stack([ptr; 3])
+  let copies = stack([ptr; streams_count])
   var code: u32 = 0
   let streams = stack([what.input, what.output, what.errors])
-  for i in 0..3 { if streams[i] == Services.piped { streams[i] = pipes[if i == 0 then 0 else 1] } }
-  for i in 0..3 { if code == 0 { code = copy_for_child(from = streams[i], to = address(copies[i])) } }
+  for i in 0..streams_count { if streams[i] == Services.piped { streams[i] = pipes[if i == 0 then 0 else 1] } }
+  for i in 0..streams_count { if code == 0 { code = copy_for_child(from = streams[i], to = address(copies[i])) } }
   if code == 0 {
     code = begun(what = &what, job = job, flags = flags, copies = &copies, room = at, information = information)
   }
@@ -254,16 +300,23 @@ fn created(what: &Services.Launch, job: ptr, flags: u32, pipes: &[u64; 2], infor
   return code
 }
 
-fn units_at(room: ptr, nth: u64 in 0..4) -> &[u16] where length(result) == room_units {
+fn units_at(room: ptr, nth: u64 in 0..buffers) -> &[u16] where length(result) == room_units {
   return view_from_pointer(&[u16], room + 2 * room_units * nth, room_units)
 }
 
-fn begun(what: &Services.Launch, job: ptr, flags: u32, copies: &[ptr; 3], room: ptr, information: ptr) -> u32 {
+fn begun(
+  what: &Services.Launch,
+  job: ptr,
+  flags: u32,
+  copies: &[ptr; streams_count],
+  room: ptr,
+  information: ptr,
+) -> u32 {
   let application = &units_at(room = room, nth = 0)
   let folder = &units_at(room = room, nth = 1)
   let line = &units_at(room = room, nth = 2)
   let word = &units_at(room = room, nth = 3)
-  let text = view_from_pointer(&[u8], room + 8 * room_units, 6 * room_units)
+  let text = view_from_pointer(&[u8], room + 2 * buffers * room_units, Disk.text_per_unit * room_units)
   let own = Disk.exact(path = what.path, text = &text, to = &application)
   if own.code != 0 { return own.code }
   let program = plain(name = &application, count = own.value)
@@ -285,30 +338,34 @@ fn begun(what: &Services.Launch, job: ptr, flags: u32, copies: &[ptr; 3], room: 
   }
   if at.code != 0 { return at.code }
   line[at.value] = '\0' else { return too_long }
-  let list = stack(512)
-  let size = stack([512u64])
+  let list = stack(attributes_bytes)
+  let size = stack([u64(attributes_bytes)])
   let count: u32 = if job == null then 1 else 2
   if InitializeProcThreadAttributeList(list = list, count = count, flags = 0, size = address(size)) == 0 {
     return said()
   }
   let jobs = stack([job])
-  // PROC_THREAD_ATTRIBUTE_HANDLE_LIST and PROC_THREAD_ATTRIBUTE_JOB_LIST
-  let is_listed = has_attribute(list = list, attribute = 0x20002, value = address(copies), size = 24)
-      and (job == null or has_attribute(list = list, attribute = 0x2000D, value = address(jobs), size = 8))
+  let is_listed = has_attribute(
+    list = list,
+    attribute = handle_list_attribute,
+    value = address(copies),
+    size = streams_count * pointer_bytes,
+  )
+      and (job == null
+          or has_attribute(list = list, attribute = job_list_attribute, value = address(jobs), size = pointer_bytes))
   var code = if is_listed then 0 else said()
   if code == 0 {
     // "This is to prevent error mode dialogs from hanging the application", and those of what it starts, which would
     // wait for a click if a library is missing
     // ([SetErrorMode](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode)).
-    let _ = SetErrorMode(mode = GetErrorMode() | 1)
-    // STARTUPINFOEXW with STARTF_USESTDHANDLES.
-    let startup = stack(112)
-    store(u32, startup, 112)
-    store(u32, startup + 60, 0x100)
-    for i in 0..3 { store(ptr, startup + 80 + 8 * i, copies[i]) }
-    store(ptr, startup + 104, list)
-    // EXTENDED_STARTUPINFO_PRESENT, and CREATE_NO_WINDOW for who has no console.
-    let all = flags | 0x00080000 | (if what.shares_console then 0 else 0x08000000)
+    let _ = SetErrorMode(mode = GetErrorMode() | sem_failcriticalerrors)
+    let startup = stack(startupinfoex_bytes)
+    store(u32, startup, startupinfoex_bytes)
+    store(u32, startup + startupinfo_flags, startf_usestdhandles)
+    for i in 0..streams_count { store(ptr, startup + startupinfo_std_input + pointer_bytes * i, copies[i]) }
+    store(ptr, startup + startupinfoex_attribute_list, list)
+    // Who has no console gets no window for one.
+    let all = flags | extended_startupinfo_present | (if what.shares_console then 0 else create_no_window)
     code = told(CreateProcessW(
       application = program.at,
       command = address(line),
@@ -338,16 +395,19 @@ fn has_attribute(list: ptr, attribute: u64, value: ptr, size: u64) -> bool {
   ) != 0
 }
 
-// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, and JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, without which a program with a
-// fault can wait for somebody to click.
-const as_tree: u32 = 0x2400
-// JOB_OBJECT_LIMIT_BREAKAWAY_OK
-const lets_out: u32 = 0x800
+// Without the second a program with a fault can wait for somebody to click.
+const as_tree: u32 = job_object_limit_kill_on_job_close | job_object_limit_die_on_unhandled_exception
+const lets_out: u32 = job_object_limit_breakaway_ok
 
 fn limit(job: ptr, flags: u32) -> u32 {
-  let limits = stack(144)      // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-  store(u32, limits + 16, flags)
-  return told(SetInformationJobObject(job = job, class = 9, information = limits, size = 144))
+  let limits = stack(extended_limit_bytes)
+  store(u32, limits + extended_limit_flags, flags)
+  return told(SetInformationJobObject(
+    job = job,
+    class = job_object_extended_limit_information,
+    information = limits,
+    size = extended_limit_bytes,
+  ))
 }
 
 export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
@@ -359,7 +419,7 @@ export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
   let output = stack([0u64, 0])
   if code == 0 and what.input == Services.piped { code = pipe_to(ends = input) }
   if code == 0 and (what.output == Services.piped or what.errors == Services.piped) { code = pipe_to(ends = output) }
-  let information = stack(24)
+  let information = stack(process_information_bytes)
   if code == 0 {
     let pipes = stack([input[0], output[1]])
     code = created(what = &what, job = job, flags = 0, pipes = pipes, information = information)
@@ -380,21 +440,21 @@ export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
 }
 
 fn fill(to: &Services.Running, information: ptr) {
-  drop(handle = load(ptr, information + 8))
+  drop(handle = load(ptr, information + process_information_thread))
   to.handle = load(u64, information)
-  to.process = load(u32, information + 16)
+  to.process = load(u32, information + process_information_id)
   to.began = began_at(process = ptr(to.handle))
 }
 
 // When [process] began, in tenths of a microsecond since 1601.
 fn began_at(process: ptr) -> u64 {
-  let times = stack(32)
+  let times = stack(4 * filetime_bytes)
   return if GetProcessTimes(
     process = process,
     creation = times,
-    exit = times + 8,
-    kernel = times + 16,
-    user = times + 24,
+    exit = times + filetime_bytes,
+    kernel = times + 2 * filetime_bytes,
+    user = times + 3 * filetime_bytes,
   ) == 0 then 0
       else load(u64, times)
 }
@@ -402,7 +462,7 @@ fn began_at(process: ptr) -> u64 {
 export fn wait(running: &Services.Running, milliseconds: u32) -> Services.Ended {
   let process = ptr(running.handle)
   if WaitForSingleObject(handle = process, milliseconds = milliseconds) != 0 { return Services.Ended() }
-  let code = stack([0xFFFFFFFFu32])
+  let code = stack([greatest(u32)])
   let _ = GetExitCodeProcess(process = process, code = address(code))
   return Services.Ended(is_over = true, code = code[0])
 }
@@ -415,7 +475,7 @@ export fn end_all(running: &Services.Running) -> u32 {
   // A process leaves its job a moment before it is over, so each one is held.
   let all = stack([ptr; most_held])
   let count = hold_all(job = job, to = &all)
-  var code = told(TerminateJobObject(job = job, code = 1))
+  var code = told(TerminateJobObject(job = job, code = ended_code))
   // "TerminateProcess is asynchronous; it initiates termination and returns immediately."
   if code == 0 and WaitForSingleObject(handle = ptr(running.handle), milliseconds = last_wait) != 0 { code = is_late }
   for i in 0..count {
@@ -435,12 +495,22 @@ const most_held: u32 = 256
 
 // Opens the processes of [job], as many as there is room for, and gives how many those are.
 fn hold_all(job: ptr, to: &[ptr; most_held]) -> u32 in 0..=most_held {
-  // JOBOBJECT_BASIC_PROCESS_ID_LIST: two numbers, and then as many of eight bytes as the second one says.
-  let list = stack(8 + 8 * most_held)
-  let _ = QueryInformationJobObject(job = job, class = 3, information = list, size = 8 + 8 * most_held, returned = null)
+  // Two numbers, and then as many of the size of a pointer as the second one says.
+  let list = stack(process_id_list_ids + pointer_bytes * most_held)
+  let _ = QueryInformationJobObject(
+    job = job,
+    class = job_object_basic_process_id_list,
+    information = list,
+    size = process_id_list_ids + pointer_bytes * most_held,
+    returned = null,
+  )
   var count: u32 in 0..=most_held = 0
-  for i in 0..min(load(u32, list + 4), most_held) {
-    let handle = OpenProcess(access = 0x100000, inherit = 0, process = load(u32, list + 8 + 8 * i))      // SYNCHRONIZE
+  for i in 0..min(load(u32, list + process_id_list_count), most_held) {
+    let handle = OpenProcess(
+      access = synchronize,
+      inherit = 0,
+      process = load(u32, list + process_id_list_ids + pointer_bytes * i),
+    )
     if handle == null { continue }
     to[count] = handle else { break }
     count = min(count + 1, most_held)
@@ -448,11 +518,17 @@ fn hold_all(job: ptr, to: &[ptr; most_held]) -> u32 in 0..=most_held {
   return count
 }
 
-// How many processes of [job] run: `ActiveProcesses` of JOBOBJECT_BASIC_ACCOUNTING_INFORMATION.
+// How many processes of [job] run.
 fn count_in(job: ptr) -> u32 {
-  let told_of = stack(48)
-  let is_told = QueryInformationJobObject(job = job, class = 1, information = told_of, size = 48, returned = null) != 0
-  return if is_told then load(u32, told_of + 40) else 0
+  let told_of = stack(accounting_bytes)
+  let is_told = QueryInformationJobObject(
+    job = job,
+    class = job_object_basic_accounting_information,
+    information = told_of,
+    size = accounting_bytes,
+    returned = null,
+  ) != 0
+  return if is_told then load(u32, told_of + accounting_active_processes) else 0
 }
 
 export fn let_go(running: &Services.Running) {
@@ -466,14 +542,20 @@ export fn let_go(running: &Services.Running) {
 /// A job that lets nobody out refuses `CREATE_BREAKAWAY_FROM_JOB`. Then the program is in it too, and ends with it.
 export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answer {
   to = Services.Running()
-  let information = stack(24)
+  let information = stack(process_information_bytes)
   let none = stack([0u64, 0])
-  // CREATE_NEW_PROCESS_GROUP, so that no Ctrl+C reaches it.
+  // It is a group of its own, so that no Ctrl+C reaches it.
   var is_apart = true
-  var code = created(what = &what, job = null, flags = 0x01000200, pipes = none, information = information)
+  var code = created(
+    what = &what,
+    job = null,
+    flags = create_breakaway_from_job | create_new_process_group,
+    pipes = none,
+    information = information,
+  )
   if code == refuses {
     is_apart = false
-    code = created(what = &what, job = null, flags = 0x200, pipes = none, information = information)
+    code = created(what = &what, job = null, flags = create_new_process_group, pipes = none, information = information)
   }
   if code != 0 { return Services.Answer(code = code) }
   fill(to = &to, information = information)
@@ -488,11 +570,10 @@ export fn own() -> u32 { return GetCurrentProcessId() }
 
 // Opens the process with the number [process], with the right to end it if this [ends] it.
 fn opened(process: u32, ends: bool) -> Services.Answer {
-  // PROCESS_QUERY_LIMITED_INFORMATION, SYNCHRONIZE and PROCESS_TERMINATE.
-  let handle = OpenProcess(access = if ends then 0x101001 else 0x101000, inherit = 0, process = process)
+  let handle = OpenProcess(access = if ends then to_end else to_look, inherit = 0, process = process)
   if handle == null {
     let code = said()
-    return Services.Answer(code = if code == 87 then is_missing else code)
+    return Services.Answer(code = if code == invalid_parameter then is_missing else code)
   }
   // Windows takes the next three numbers for the same process.
   if GetProcessId(process = handle) == process { return Services.Answer(value = u64(handle)) }
@@ -519,7 +600,7 @@ export fn end_one(process: u32, began: u64) -> u32 {
   if began_at(process = handle) != began or WaitForSingleObject(handle = handle, milliseconds = 0) == 0 {
     code = is_missing
   } else {
-    code = told(TerminateProcess(process = handle, code = 1))
+    code = told(TerminateProcess(process = handle, code = ended_code))
     if code == 0 and WaitForSingleObject(handle = handle, milliseconds = last_wait) != 0 { code = is_late }
   }
   drop(handle = handle)
@@ -530,14 +611,14 @@ export fn end_one(process: u32, began: u64) -> u32 {
 
 // Makes a pipe whose ends no program gets by itself.
 fn pipe_to(ends: &[u64; 2]) -> u32 {
-  return told(CreatePipe(reader = address(ends[0]), writer = address(ends[1]), security = null, size = 1 << 16))
+  return told(CreatePipe(reader = address(ends[0]), writer = address(ends[1]), security = null, size = pipe_bytes))
 }
 
 // How long [ready] waits before it looks again. No handle tells that such a pipe has something.
 const longest_nap: u32 = 16
 
 export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answer {
-  let until = sat(Startup.now() + u64(milliseconds) * 1000000)
+  let until = sat(Startup.now() + u64(milliseconds) * millisecond_ns)
   var nap: u32 in 1..=longest_nap = 1
   while true unbounded {
     if has_some(pipe = running.output) { return Services.Answer(value = 1) }

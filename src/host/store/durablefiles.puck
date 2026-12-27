@@ -44,12 +44,12 @@ cell state
 
 // ---- Drafts
 
-fn draft_path(name: [u8; 16], out: &[u8; 1024]) -> ptr {
+fn draft_path(name: [u8; 16], out: &[u8; Os.path_room]) -> ptr {
   return StorePaths.path_of(after = "/tmp/puck-", name = name, out = &out)
 }
 
 fn note_draft(what: [u8], name: [u8; 16]) -> bool {
-  return FileErrors.note(what = what, path = draft_path(name = name, out = stack([u8; 1024])))
+  return FileErrors.note(what = what, path = draft_path(name = name, out = stack([u8; Os.path_room])))
 }
 
 /// Opens a new temporary file under tmp/ using a zero-initialized [d]. Complete with [close] or cancel with [abandon].
@@ -60,7 +60,7 @@ export fn begin(d: &Draft) -> bool {
   if not Os.random(to = d.name) {
     return FileErrors.note(what = "random for", path = address(StorePaths.root()))
   }
-  let path = draft_path(name = d.name, out = stack([u8; 1024]))
+  let path = draft_path(name = d.name, out = stack([u8; Os.path_room]))
   d.file = Os.open_new(path = path)
   return d.file != 0 or FileErrors.note(what = "create", path = path)
 }
@@ -98,17 +98,20 @@ export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
   }
   if not d.close(flush) { return false }
   name = d.name
-  return not waits(flush = flush) or sync_file(path = draft_path(name = name, out = stack([u8; 1024])), flush = flush)
+  return not waits(flush = flush)
+      or sync_file(path = draft_path(name = name, out = stack([u8; Os.path_room])), flush = flush)
 }
 
 /// Deletes the draft [name].
-export fn drop_draft(name: [u8; 16]) { let _ = Os.remove(path = draft_path(name = name, out = stack([u8; 1024]))) }
+export fn drop_draft(name: [u8; 16]) {
+  let _ = Os.remove(path = draft_path(name = name, out = stack([u8; Os.path_room])))
+}
 
 /// Renames the draft [name] to [path], or deletes it and returns `false` after recording the error. Its bytes are on
 /// the disk, and [sync_move] puts its place there. On Windows the file can be at [path] even after `false`, if only the
 /// flush of the rename failed.
 export fn move_draft(name: [u8; 16], path: ptr) -> bool {
-  let from = draft_path(name = name, out = stack([u8; 1024]))
+  let from = draft_path(name = name, out = stack([u8; Os.path_room]))
   if FileAccess.rename(from = from, to = path) { return true }
   drop_draft(name = name)
   return false
@@ -120,7 +123,7 @@ export fn write_file(path: ptr, bytes: [u8], runs: bool) -> bool {
   let name = stack([u8; 16])
   if not draft(bytes = bytes, name = &name, flush = .now) { return false }
   // Set execute permission before rename so a crash cannot expose a non-executable binary at path.
-  let from = draft_path(name = name, out = stack([u8; 1024]))
+  let from = draft_path(name = name, out = stack([u8; Os.path_room]))
   if runs and not Os.make_executable(path = from) {
     let _ = FileErrors.note(what = "chmod", path = from)
     drop_draft(name = name)
@@ -135,11 +138,13 @@ export fn write_file(path: ptr, bytes: [u8], runs: bool) -> bool {
 struct Left {
   files: u32 in 0..=files_most
   folders: u32 in 0..=folders_most
-  file: [[u8; 1024]; files_most]
-  folder: [[u8; 1024]; folders_most]
+  file: [[u8; Os.path_room]; files_most]
+  folder: [[u8; Os.path_room]; folders_most]
 }
 const files_most: u32 = 1024
 const folders_most: u32 = 256
+// How many of the first folders [leave] looks at for one that is there already.
+const looked_at = 64
 
 /// Whether [settle] has to put on the disk what is written with [flush]. Windows writes through with the rename, and
 /// each file is flushed by itself there.
@@ -156,13 +161,15 @@ fn leave(path: ptr, folder: bool, flush: Flush) -> bool {
   let text = Bytes.borrow_c_string(p = path)
   if folder {
     // The files of a save lie in the same few, which come first.
-    for i in 0..min(list.folders, 64) { if Bytes.borrow_c_string(p = address(list.folder[i])) == text { return true } }
+    for i in 0..min(list.folders, looked_at) {
+      if Bytes.borrow_c_string(p = address(list.folder[i])) == text { return true }
+    }
   }
   // Early is never wrong.
   if list.files >= files_most or list.folders >= folders_most { s.failed = not pay(list = &list) or s.failed }
   let to = if folder then &list.folder[min(list.folders, folders_most - 1)]
       else &list.file[min(list.files, files_most - 1)]
-  Bytes.copy(to = address(to), from = path, count = min(length(text), 1023) + 1)
+  Bytes.copy(to = address(to), from = path, count = min(length(text), Os.path_room - 1) + 1)
   if folder { list.folders = min(list.folders + 1, folders_most) } else { list.files = min(list.files + 1, files_most) }
   return true
 }
@@ -231,7 +238,7 @@ fn folder_synced(path: ptr) -> bool {
 /// Makes the move of a draft to [path] durable: syncs tmp/ and every destination directory from the leaf up through
 /// root. Returns `false` after recording any error.
 export fn sync_move(path: ptr, flush: Flush) -> bool {
-  let tmp = StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; 1024]))
+  let tmp = StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; Os.path_room]))
   return sync_dir(path = tmp, flush = flush) and sync_name(path = path, flush = flush)
 }
 
@@ -239,8 +246,8 @@ export fn sync_move(path: ptr, flush: Flush) -> bool {
 /// recording any error.
 export fn sync_name(path: ptr, flush: Flush) -> bool {
   let n = length(StorePaths.root())
-  var at = Bytes.c_string_length(text = path, limit = 1024)
-  while at > n bound 1024 {
+  var at = Bytes.c_string_length(text = path, limit = Os.path_room)
+  while at > n bound Os.path_room {
     at -= 1
     if load(u8, path + at) == '/' {
       store(u8, path + at, '\0')

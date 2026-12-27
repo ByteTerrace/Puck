@@ -6,6 +6,7 @@ raw module EntraDevice
 import Admissions
 import Credentials
 import EntraTokens
+import HttpMessages
 import HttpRequests
 import Jobs
 import JsonTrees
@@ -28,6 +29,9 @@ const device_path: [u8] = "/oauth2/v2.0/devicecode"
 const usual_interval: u64 = 5      // Seconds, where the service names none (section 3.2), and more for `slow_down` (3.5).
 const longest_code: u64 = 64
 const usual_tries: u32 = 4         // For the one request that gets the code. A poll goes once.
+// The control character above the printable ones of ASCII, and the milliseconds of a second.
+const delete = 127
+const second_ms = 1000
 
 // Returns the seconds to wait after a poll that came too early, or that nobody answered (section 3.5).
 positional fn next_interval(interval: u64, is_told: bool) -> u64 {
@@ -44,7 +48,7 @@ positional fn can_show(address: [u8], code: [u8]) -> bool {
       and Trusted.may_go(&at)
       and code != ""
       and length(code) <= longest_code
-      and all(for c in code { c > ' ' and c < 127 })
+      and all(for c in code { c > ' ' and c < delete })
 }
 
 example {
@@ -70,7 +74,7 @@ export positional fn sign_in(
   if not EntraTokens.post(&j, j.room.joined([s.authority, "/", tenant, device_path]), &form, usual_tries, &response) {
     return false
   }
-  if response.status != 200 { return EntraTokens.refuse(&j, &s, &response) }
+  if response.status != u32(HttpMessages.Status.ok) { return EntraTokens.refuse(&j, &s, &response) }
   let from = Surroundings.now()
   let d = stack(JsonTrees.Tree)
   let is_read = d.read_from(response.body, &j.room)
@@ -85,7 +89,7 @@ export positional fn sign_in(
   } else if shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 {
     return j.fail(.signed_out, [s.name, ": the program did not show the code"])
   }
-  let until = sat(from + min(seconds, s.patience) * 1000000000)
+  let until = sat(from + min(seconds, s.patience) * Surroundings.second)
   let previous = j.until
   j.until = if previous == 0 then until else min(previous, until)
   let interval = d.amount_of("interval") else 0
@@ -104,7 +108,7 @@ positional fn poll(
 ) -> bool {
   var interval = first
   while true unbounded {
-    let pause = sat(interval * 1000)
+    let pause = sat(interval * second_ms)
     if pause >= j.left(greatest(u32)) { break }
     Surroundings.sleep(u32(pause))
     let form = stack(Lists.List(u8))

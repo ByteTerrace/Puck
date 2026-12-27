@@ -799,7 +799,10 @@ fn is_made(w: &Walk, slots: u32 in 0..=Measures.most_slots) -> bool {
   return made
 }
 
-fn number_at_place(block: [u8], at: u64 in 0..1 << 40) -> u64 {
+// No block is so long that a place in it reaches this.
+const place_end = 1 << 40
+
+fn number_at_place(block: [u8], at: u64 in 0..place_end) -> u64 {
   let bytes = block[at..at + word] else { return 0 }
   return load(u64, bytes)
 }

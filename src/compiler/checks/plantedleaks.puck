@@ -27,14 +27,14 @@ positional fn found_in(chip: Chips.Chip, code: [u8], p: &Lastcheck.Promise) -> L
 // The secret registers [secret] and what the convention says of the stack and of the preserved registers.
 positional fn x64_takes(p: &Lastcheck.Promise, secret: u128) {
   p.secret = secret
-  p.stack_register = 4
+  p.stack_register = Chips.x64_stack
   p.slot_base = 1
   p.survive = 0xF028
 }
 
 positional fn arm_takes(p: &Lastcheck.Promise, secret: u128) {
   p.secret = secret
-  p.stack_register = 31
+  p.stack_register = Chips.arm64_stack
   p.survive = 0x0000FF003FF80000
 }
 
@@ -1207,7 +1207,7 @@ const arm_indexes_low: [u32] = [0xF81F03E8, 0x8B2163E4, 0xF85E8083, 0xB4000023, 
 positional fn arm_homes(words: [u32], homes: [Lastcheck.Home]) -> Lastcheck.Why {
   let p = stack(Lastcheck.Promise)
   arm_takes(&p, x8)
-  p.link = 1u128 << 30
+  p.link = 1u128 << Chips.arm64_link
   let held = stack([u64; Lastcheck.word_rows])
   let starts = stack([u64; Lastcheck.word_rows])
   held[top] = 0xFu64 << 60
@@ -1221,7 +1221,7 @@ positional fn arm_homes(words: [u32], homes: [Lastcheck.Home]) -> Lastcheck.Why 
 positional fn arm_linked(words: [u32]) -> Lastcheck.Why {
   let p = stack(Lastcheck.Promise)
   arm_takes(&p, x0)
-  p.link = 1u128 << 30
+  p.link = 1u128 << Chips.arm64_link
   return arm_words(words, &p)
 }
 

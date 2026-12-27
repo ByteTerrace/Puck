@@ -6,6 +6,11 @@ raw module Snapshots
 
 const page: u64 = 4096
 const mark: u64 = 4
+// The most bytes of a state, as [begin] takes their number as a `u32`, the most pages of one, and a bound for what
+// its copy needs.
+const bytes_most = 4294967295
+const pages_most = (bytes_most + (page - 1)) / page
+const room_most = (bytes_most + 1) + pages_most * mark + page
 // The marks of a page. Only the save thread takes pages, one after another, so a world has at most one that is [taken].
 const left: u32 = 0       // Nobody has copied it.
 const taken: u32 = 1      // The save thread copies it.
@@ -18,23 +23,23 @@ const copied: u32 = 4
 export struct Snapshot {
   from: u64      // The state that is copied.
   to: u64        // Its copy, then the mark of each page, then the spare page.
-  bytes: u64 in 0..=4294967295
+  bytes: u64 in 0..=bytes_most
 }
 
 /// Returns the bytes that a copy of [bytes] bytes, a multiple of 64, needs.
-export fn room(bytes: u32) -> u64 in 0..=4299165696 {
+export fn room(bytes: u32) -> u64 in 0..=room_most {
   return bytes + pages(bytes = bytes) * mark + min(bytes, page)
 }
 
 // Returns how many pages [bytes] bytes take. The last one can be shorter than the others.
-fn pages(bytes: u64 in 0..=4294967295) -> u64 in 0..=1048576 { return (bytes + (page - 1)) / page }
+fn pages(bytes: u64 in 0..=bytes_most) -> u64 in 0..=pages_most { return (bytes + (page - 1)) / page }
 
-fn mark_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + s.bytes + i * mark }
-fn copy_of(s: &Snapshot, i: u64 in 0..=1048575) -> ptr { return ptr(s.to) + i * page }
+fn mark_of(s: &Snapshot, i: u64 in 0..pages_most) -> ptr { return ptr(s.to) + s.bytes + i * mark }
+fn copy_of(s: &Snapshot, i: u64 in 0..pages_most) -> ptr { return ptr(s.to) + i * page }
 fn spare(s: &Snapshot) -> ptr { return ptr(s.to) + s.bytes + pages(bytes = s.bytes) * mark }
 
 // Copies page i of the state.
-fn copy_page(s: &Snapshot, i: u64 in 0..=1048575, to: ptr, from: ptr) {
+fn copy_page(s: &Snapshot, i: u64 in 0..pages_most, to: ptr, from: ptr) {
   let count = clamp(s.bytes - i * page, 0, page)
   for k in 0..count / 32 { store(u64x4, to + k * 32, load(u64x4, from + k * 32)) }
 }
@@ -58,7 +63,7 @@ export fn keep(s: &Snapshot, changing: [u8]) {
   if i < pages(bytes = s.bytes) and length(changing) != 0 { s.keep_page(i) }
 }
 
-fn keep_page(s: &Snapshot, i: u64 in 0..=1048575) {
+fn keep_page(s: &Snapshot, i: u64 in 0..pages_most) {
   let from = ptr(s.from) + i * page
   let was = atomic_compare_exchange(u32, at = s.mark_of(i), expected = left, value = kept)
   if was == left {
@@ -83,14 +88,14 @@ export fn finish(s: &Snapshot) {
 }
 
 // Copies page i and returns true, or returns false if a tick was first. The copy counts only once it is settled.
-fn take(s: &Snapshot, i: u64 in 0..=1048575) -> bool {
+fn take(s: &Snapshot, i: u64 in 0..pages_most) -> bool {
   if atomic_compare_exchange(u32, at = s.mark_of(i), expected = left, value = taken) != left { return false }
   s.copy_page(i = i, to = s.copy_of(i), from = ptr(s.from) + i * page)
   return true
 }
 
 // Takes page i from the spare page if a tick changed it while [take] copied it.
-fn settle(s: &Snapshot, i: u64 in 0..=1048575) {
+fn settle(s: &Snapshot, i: u64 in 0..pages_most) {
   if atomic_compare_exchange(u32, at = s.mark_of(i), expected = taken, value = copied) == taken { return }
   s.copy_page(i = i, to = s.copy_of(i), from = s.spare())
   let _ = atomic_exchange(u32, s.mark_of(i), copied)

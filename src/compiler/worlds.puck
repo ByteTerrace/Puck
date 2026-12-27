@@ -365,8 +365,11 @@ positional fn single(w: &Work, number: u32 in 0..length(once)) -> u32 {
 // The ticks that every tick rate divides: a second has this many parts.
 const parts_of_second: u64 = 50400
 
+// The tick rate of a world that says none.
+const usual_rate = 60
+
 positional fn rate(w: &Work) {
-  w.world.plan.rate = 60
+  w.world.plan.rate = usual_rate
   let said = w.single(the_rate)
   if said == Blueprints.none or not has(&w.tree, said, .Number) { return }
   let n = Texts.parse_u64(text = number(&w.tree, said)) else 0
@@ -382,13 +385,16 @@ positional fn rate(w: &Work) {
   w.tell(.W002, own_span(&w.tree, said, .Number, 0), say, [w.number_text(near)])
 }
 
+// The seconds between two saves of a node, for which a world that says nothing rests.
+const usual_rest = 60
+
 // For how many seconds a world with a key runs on after the last question. One that says nothing does so for one
 // interval between the saves of the node, and the save after that gives the memory back: a world that nobody asks holds
 // it for one to two minutes, and the places of a node are enough for 34 new keys a second. Only its author can say that
 // its own play may stop sooner.
 positional fn rest(w: &Work) {
   if w.tree.own_name(w.at, 3) == "" { return }
-  w.world.plan.rest = 60
+  w.world.plan.rest = usual_rest
   if not has(&w.tree, w.at, .Number) { return }
   let n = Texts.parse_u64(text = number(&w.tree, w.at)) else 0
   if n != 0 and n <= greatest(u32) {

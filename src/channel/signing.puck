@@ -37,17 +37,23 @@ positional fn bad(path: [u8], why: [u8], what: [u8]) -> bool {
 }
 
 // The settings that are paths, from the folder of the settings file on.
+// The most bytes and lines of a settings file, and the most variables that one of its values names.
+const settings_most = 1 << 20
+const settings_lines = 65536
+const names_most = 1024
+// A thumbprint is the SHA-1 of a certificate, in hex.
+const print_digits = 40
 const files: [[u8]] = ["tool", "library", "metadata", "certificate"]
 
 /// Reads the settings in the file at [path] to [to]. Returns `false` once it said what is wrong with them.
 export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> bool {
   let why = stack(SystemErrors.Failure)
-  let text = FileSystem.read(path, 1 << 20, &m.room, &why) else {
+  let text = FileSystem.read(path, settings_most, &m.room, &why) else {
     return bad(path, "the file cannot be read: ", m.reason(&why))
   }
   let r = stack(Texts.Cursor(rest = text))
   var has_title = false
-  while length(r.rest) > 0 bound 65536 {
+  while length(r.rest) > 0 bound settings_lines {
     var line = r.read_part('\n')
     if (line[sat(length(line) - 1)] else 0) == '\r' { line = line[0..sat(length(line) - 1)] }
     if line == "" or (line[0] else 0) == '#' { continue }
@@ -76,9 +82,9 @@ export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> boo
       + (if to.thumbprint != "" then 1 else 0)
       + (if to.certificate != "" then 1 else 0)
   if signers != 1 { return bad(path, "one of `library`, `thumbprint` and `certificate` has to say who signs", "") }
-  let is_print = length(to.thumbprint) == 40
-      and Texts.parse_hexadecimal(text = to.thumbprint[0..20] else "") != none
-      and Texts.parse_hexadecimal(text = to.thumbprint[20..40] else "") != none
+  let is_print = length(to.thumbprint) == print_digits
+      and Texts.parse_hexadecimal(text = to.thumbprint[0..print_digits / 2] else "") != none
+      and Texts.parse_hexadecimal(text = to.thumbprint[print_digits / 2..print_digits] else "") != none
   if to.thumbprint != "" and not is_print { return bad(path, "`thumbprint` has to have 40 hex digits", "") }
   // The certificates of Artifact Signing last three days, and only a time stamp makes a signature last longer.
   if to.timestamp == "" and to.certificate == "" { return bad(path, "`timestamp` is missing", "") }
@@ -120,7 +126,7 @@ positional fn variable(m: &Program.Program, name: [u8]) -> [u8] {
 positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   let r = stack(Texts.Cursor(rest = text))
-  while true bound 1024 {
+  while true bound names_most {
     let before = r.read_until('%') else { break }
     m.room.push_all(&to, before)
     let rest = r.rest
@@ -237,7 +243,9 @@ positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settin
   let bare = Pefile.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
     return failed(name, "REL28 SignTool made another program", "")
   }
-  if not Pefile.is_signed(file = now) or bare != program { return failed(name, "REL28 SignTool made another program", "") }
+  if not Pefile.is_signed(file = now) or bare != program {
+    return failed(name, "REL28 SignTool made another program", "")
+  }
   let status = trust(&m, path)
   if status != 0 {
     let code_bytes = stack([u8; 4])
@@ -293,7 +301,7 @@ positional fn trust(m: &Program.Program, path: [u8]) -> u32 {
   let units: &[u16] = m.room.zeros(length(path) + 1)
   let _ = Utf16.from_utf8(text = path, to = &units) else { return nothing }
   let file = stack(TrustFile)
-  file.bytes = 32
+  file.bytes = size(TrustFile)
   file.path = address(units)
   let data = stack(TrustData)
   data.bytes = size(TrustData)

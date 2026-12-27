@@ -10,7 +10,7 @@ import FileAccess
 import ModuleHeads
 import Os
 import Pictures
-import Pkm
+import HostTables
 import Plan
 import Readers
 import Team
@@ -87,7 +87,7 @@ positional fn room_of(head: ModuleHeads.Head) -> u64 in 0..=1 << 33 {
 /// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the files of
 /// the plan and its code table, which [ContentStore.open_object] opened, until [unmap]. On failure they remain the
 /// caller's.
-export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+export fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }
   let m = &header(pages)[0]
@@ -103,7 +103,7 @@ export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   return refused
 }
 
-fn place(m: &Mapping, entries: &[Entry]) -> Pkm.Refusal {
+fn place(m: &Mapping, entries: &[Entry]) -> HostTables.Refusal {
   let r = stack(Readers.Reader)
   r.rest = m.plan.code
   let next = stack(Plan.Code)
@@ -165,7 +165,7 @@ fn place(m: &Mapping, entries: &[Entry]) -> Pkm.Refusal {
 }
 
 // Has each image stand behind those that it calls, for a module takes functions that are there.
-fn enter(entries: &[Entry]) -> Pkm.Refusal {
+fn enter(entries: &[Entry]) -> HostTables.Refusal {
   let s = &State(address(state))
   let all = rows()
   var left = length(entries)
@@ -204,7 +204,7 @@ positional fn take_places(image: &Image) {
 // The places before this one are those of the program itself.
 const first_place: u64 = 1 << 16
 
-/// Says what is used up if [map] refused a plan as [Pkm.Refusal.full].
+/// Says what is used up if [map] refused a plan as [HostTables.Refusal.full].
 export fn say_full() {
   Terminal.say_number(
     before = "refused BUD04: the page has no room for the plan's images beside those that are placed: it takes ",

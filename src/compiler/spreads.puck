@@ -34,6 +34,10 @@ export struct Runs {
 /// What a branch does ([Pir.Step.mean], [Pir.Step.wrong]).
 export struct Asked { mean: fixed64 = 0 wrong: u16 = 0 }
 
+// A share counts in so many parts, and [Pir.Step.wrong] in so many, from 1 on.
+const shares = 255
+const wrong_steps = 65534
+
 /// The shares of [below] in 255ths, of which the first one stands in the lowest byte.
 export fn share_of(below: u64, nth: u32 in 0..8) -> u32 in 0..=255 { return u32((below >> (8 * nth)) & 255) }
 
@@ -50,14 +54,14 @@ export positional fn read(r: &Runs, step: Pir.Step) {
   }
   r.count = most
   let open = r.missed()
-  if open > 0 and step.wrong != 0 { r.hard = clamp(fixed64(step.wrong - 1) / 65534 / open, 0, 2) }
+  if open > 0 and step.wrong != 0 { r.hard = clamp(fixed64(step.wrong - 1) / wrong_steps / open, 0, 2) }
 }
 
 // The turns of the run [k] of [most], by their number. Between two of [lines] all are taken as equally many.
 positional fn nth(own: Pir.Spread, k: u32 in 0..64) -> u32 {
   // Shares count in 255ths, and runs from the middle of each on.
-  let at = (2 * k + 1) * 255
-  var had: u32 in 0..=32640 = 0
+  let at = (2 * k + 1) * shares
+  var had: u32 in 0..=2 * most * shares = 0
   var from: u32 in 0..=256 = 0
   for j in 0..length(lines) {
     let here = share_of(below = own.below, nth = u32(j)) * (2 * most)
@@ -113,7 +117,9 @@ export positional fn drawn(r: Runs, share: fixed64 in 0..=1) -> Asked {
   return Asked(mean = share + 1, wrong = parts(min(share, 1 - share) * r.hard))
 }
 
-positional fn parts(missed: fixed64) -> u16 { return u16(clamp(i64(floor(min(missed, 1) * 65534)), 0, 65534)) + 1 }
+positional fn parts(missed: fixed64) -> u16 {
+  return u16(clamp(i64(floor(min(missed, 1) * wrong_steps)), 0, wrong_steps)) + 1
+}
 
 // How often a loop with these turns ends unforeseen if each run is drawn anew: after each turn either those that end
 // there are guessed wrong or those that go on, whichever are fewer. The turns are put in order for that.

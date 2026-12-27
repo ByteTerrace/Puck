@@ -20,18 +20,18 @@ export fn root() -> [u8] { return Bytes.borrow_c_string(p = State(address(state)
 
 /// Formats `root()` + [after] + lowercase hex of [name] into [out] (NUL-terminated), or no text if that has more than
 /// 1,023 bytes, so that no file is found. Returns the address of [out].
-export fn path_of(after: [u8], name: [u8], out: &[u8; 1024]) -> ptr {
+export fn path_of(after: [u8], name: [u8], out: &[u8; Os.path_room]) -> ptr {
   return joined(folder = root(), after = after, name = name, end = "", suffix = "", out = &out)
 }
 
 /// Formats the path of the file in [folder] that is called by the lowercase hex of [name] into [out], as [path_of]
 /// does.
-export fn path_in(folder: ptr, name: [u8], out: &[u8; 1024]) -> ptr {
+export fn path_in(folder: ptr, name: [u8], out: &[u8; Os.path_room]) -> ptr {
   return joined(folder = Bytes.borrow_c_string(p = folder), after = "/", name = name, end = "", suffix = "", out = &out)
 }
 
 /// The same for the file in [folder] that is called [name] as it is.
-export fn path_as(folder: ptr, name: ptr, out: &[u8; 1024]) -> ptr {
+export fn path_as(folder: ptr, name: ptr, out: &[u8; Os.path_room]) -> ptr {
   return joined(
     folder = Bytes.borrow_c_string(p = folder),
     after = "/",
@@ -43,12 +43,12 @@ export fn path_as(folder: ptr, name: ptr, out: &[u8; 1024]) -> ptr {
 }
 
 /// Formats the path of a program into [out] as [path_of] does, with [end] and [Os.suffix] behind [name].
-export fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; 1024]) -> ptr {
+export fn program_path(after: [u8], name: [u8], end: [u8], out: &[u8; Os.path_room]) -> ptr {
   return joined(folder = root(), after = after, name = name, end = end, suffix = Os.suffix, out = &out)
 }
 
-fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; 1024]) -> ptr {
-  let w = stack(Texts.Writer(to = &out[0..1023]))
+fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &[u8; Os.path_room]) -> ptr {
+  let w = stack(Texts.Writer(to = &out[0..Os.path_room - 1]))
   w.write(folder)
   w.write(after)
   w.write_hex(name)
@@ -56,13 +56,13 @@ fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &
   w.write(suffix)
   // Half a path would lead to something else, and an empty one leads nowhere.
   let path = w.written() else ""
-  out[min(length(path), 1023)] = '\0'
+  out[min(length(path), Os.path_room - 1)] = '\0'
   return address(out)
 }
 
 /// Creates the folder `root()` + [after] + lowercase hex of [name] if it is not there. Returns `false` after recording
 /// any error.
 export positional fn make_folder(after: [u8], name: [u8]) -> bool {
-  let path = path_of(after = after, name = name, out = stack([u8; 1024]))
+  let path = path_of(after = after, name = name, out = stack([u8; Os.path_room]))
   return Os.make_dir(path = path) or FileErrors.note(what = "mkdir", path = path)
 }

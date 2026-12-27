@@ -60,13 +60,22 @@ export fn is_receiver(vendor: u16, product: u16) -> bool {
   return any(for it in known where it.vendor == vendor and it.product == product and it.receives)
 }
 
+// The pages of usages of HID: that of a desktop, and those of their own of Valve's controllers and of a Deck.
+const desktop_page: u16 = 1
+const valve_page: u16 = 0xFF00
+const deck_page: u16 = 0xFFFF
+// Usages of the desktop, and that of the collection of Valve in a page of its own.
+const joystick: u16 = 4
+const game_pad: u16 = 5
+const valve_controls: u16 = 1
+
 /// Whether the collection [usage] of [page] is the one in which [family] tells what its controls do. A controller can
 /// have others, for its sound or as a keyboard and a mouse.
 export fn is_told_in(family: Family, page: u16, usage: u16) -> bool {
   return match family {
-    steam, triton { page == 0xFF00 and usage == 1 }
-    deck { page == 0xFFFF and usage == 1 }
-    else { page == 1 and (usage == 4 or usage == 5) }
+    steam, triton { page == valve_page and usage == valve_controls }
+    deck { page == deck_page and usage == valve_controls }
+    else { page == desktop_page and (usage == joystick or usage == game_pad) }
   }
 }
 

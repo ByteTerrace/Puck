@@ -1107,7 +1107,7 @@ positional fn number(text: [u8]) -> i64 {
   for i in 0..length(text) {
     let c = text[i]
     if high and i > 1 {
-      value = (value << 4) | ((if Texts.is_digit(c = c) then sat(c - '0') else sat(c - 55)) & 15)
+      value = (value << 4) | ((if Texts.is_digit(c = c) then sat(c - '0') else sat(c - ('A' - 10))) & 15)
     } else if not high and Texts.is_digit(c = c) {
       value = wrap(value * 10 + sat(c - '0'))
     }

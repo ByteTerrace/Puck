@@ -20,6 +20,7 @@ import Supplies
 import Types
 
 const nowhere: u32 = Core.nowhere
+const most_atoms = 1 << 20
 
 // The code that types are put into.
 struct Filled {
@@ -111,7 +112,7 @@ positional fn moves(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, v: u3
   }
   // It is several now. The value that it was one of has these in its place.
   forgets(&w, own.of, v)
-  let count = u32(min(length(atoms_of(&desk, own.type)), 1 << 20))
+  let count = u32(min(length(atoms_of(&desk, own.type)), most_atoms))
   let all = stack(Lists.List(u32))
   for k in 0..count { room.push(&all, atom(&room, &desk, &w, own.of, sat(nth + k))) }
   let step = room.put(
@@ -190,7 +191,7 @@ positional fn remakes(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, at:
       room.push(&all, v)
       continue
     }
-    for nth in 0..u32(min(length(atoms_of(&desk, type)), 1 << 20)) {
+    for nth in 0..u32(min(length(atoms_of(&desk, type)), most_atoms)) {
       room.push(&all, atom(&room, &desk, &w, v, nth))
     }
   }
