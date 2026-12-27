@@ -66,7 +66,12 @@ export struct Versions {
   lists: Lists.List(Pir.Type)
   tabled: Lists.List(Tabled)
   texts: Lists.List(Written)
+  sound: &[Sound]           // Of each module whether code can be made of it.
 }
+
+/// Whether a module and all that it names are without a mistake. What one takes from another that has some is missing,
+/// and nobody tells that again.
+export enum Sound: u8 { unasked = 0 asked = 1 whole = 2 broken = 3 }
 
 const first_bytes: u64 = 1 << 24
 
@@ -87,6 +92,7 @@ export positional fn begin(
   v.w.l.c.rows.open(&v.kept.source)
   v.types = types
   v.others = others
+  v.sound = v.room.zeros(length(others))
   v.root = root
   v.w.desk.types = types
   v.w.desk.kept.open(&v.kept.source)
@@ -233,7 +239,8 @@ positional fn lowers(v: &Versions, nth: u32) {
   let f = stack(Modules.Function)
   f = m.functions.get(one.function) else { return }
   let body = stack(Core.Body)
-  if not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
+  let is_whole = is_sound(&v, one.home) else false
+  if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
     lacking(&v, nth, 0, 0)
     return
   }
@@ -269,6 +276,20 @@ positional fn lowers(v: &Versions, nth: u32) {
       if not any(for had in blocks.used() { had == inner }) { v.now.push(&blocks, inner) }
     }
   }
+}
+
+positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
+  let had = v.sound[home] else { return false }
+  if had != .unasked { return had != .broken }
+  let m = &(v.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
+  v.sound[home] = .asked else { return false }
+  var is_whole = not m.is_broken and m.stops == 0
+  for one in m.sees.used() {
+    let there = first_position(for it in v.others where it.name == one.name) else { continue }
+    if not (is_sound(&v, there) else false) { is_whole = false }
+  }
+  v.sound[home] = if is_whole then .whole else .broken else { return false }
+  return is_whole
 }
 
 positional fn block_name(v: &Versions, of: u32, region: u32) -> u32 {

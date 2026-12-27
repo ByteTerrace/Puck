@@ -59,7 +59,9 @@ export struct Sum {
   terms: [Term; 16]
   count: u32 in 0..=16
   plus: i256
-  is_far: bool              /// Whether it has too many atoms, or one that counts too often.
+  /// Whether it has too many atoms, or one that counts too often. So no number in any other sum is the least of `i256`,
+  /// which has no opposite.
+  is_far: bool
 }
 
 /// That its terms and [plus] are at most 0 together.
@@ -389,6 +391,7 @@ export positional fn more(s: &Sum, plus: i256) {
     return
   }
   s.plus = made
+  s.is_far = s.is_far or made == least(i256)
 }
 
 /// Adds the atom [atom] so many [times].
@@ -402,6 +405,7 @@ export positional fn put(s: &Sum, atom: u32, times: i256) {
     }
     if now != 0 {
       s.terms[k].times = now
+      s.is_far = s.is_far or now == least(i256)
       return
     }
     let last = s.terms[sat(s.count - 1)] else { return }
@@ -415,6 +419,7 @@ export positional fn put(s: &Sum, atom: u32, times: i256) {
   }
   s.terms[s.count] = Term(atom = atom, times = times)
   s.count += 1
+  s.is_far = s.is_far or times == least(i256)
 }
 
 /// Adds all of [other] to [s], so many [times].
@@ -546,7 +551,14 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
   }
 }
 
-positional fn opposite(times: i256) -> i256 { return if times == least(i256) then 0 else -times }
+// The number [times] of a sum turned around ([Sum.is_far]).
+positional fn opposite(times: i256) -> i256 { return if times == least(i256) then times else -times }
+
+/// The number that [end] is, if a sum counts it: one of `i256` that has an opposite.
+export positional fn counted(end: Edges.End) -> i256? {
+  let made = end.held() else { return none }
+  return if made == least(i256) then none else made
+}
 
 // The number that [value] or its lane [lane] less 1 is, if that is known.
 positional fn known(r: &Relations, value: u32, lane: u32) -> Edges.End? {

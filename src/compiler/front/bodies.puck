@@ -1462,6 +1462,8 @@ positional fn combined(
   let a = asked(&c, beside(&c, first, second, want, x), x)
   let b = asked(&c, beside(&c, second, a, want, y), y)
   if a.is == .broken or b.is == .broken { return c.broken() }
+  // The steps from here on are those of the whole.
+  c.draft.node = node
   let is_shift = op == .shift_left or op == .shift_right
   if is_shift and a.is == .exact and b.is == .value {
     // Between constants a shift is exact, whatever type the count has.

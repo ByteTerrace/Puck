@@ -7,17 +7,21 @@
 ///     (a + b) >> 1         // the sum in 64 bits, since the shift needs all of it
 ///
 /// Fixed-point numbers are whole numbers of steps, of which [Lowered.unit] are the number 1. A formula of them is
-/// worked out in 64 or 128 bits and rounded once, to the nearest step and of two to the even one. A single product, sum
+/// worked out in up to 256 bits and rounded once, to the nearest step and of two to the even one. A single product, sum
 /// or quotient of stored numbers is one step of a processor with the same answer.
+///
+/// [Widths] says how wide each number is worked out. A step that finds none for one of its own has no code
+/// ([Lowered.lack]): the check of the source should have refused it.
 module Counting
 import Bounds
 import Core
 import Edges
 import Kinds
 import Lists
+import LongNumbers
 import Lowered
 import Pir
-import Quads
+import Widths
 
 const nowhere: u32 = Lowered.nowhere
 
@@ -26,7 +30,8 @@ export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool 
   let a = l.body.read(own, 0)
   let b = l.body.read(own, 1)
   let v = own.value
-  if takes_long(&l, own) and by_words(&l, own, a, b) { return true }
+  let words = max(words_for(&l, own), if is_worded(&l, own) then l.words_in(v) else 0)
+  if words > 0 and by_words(&l, own, words) { return true }
   match own.op {
     add, subtract, multiply, bits_and, bits_or, bits_xor { l.sets(v, sum(&l, own, a, b)) }
     divide, remainder { l.sets(v, divided(&l, own, a, b)) }
@@ -76,7 +81,7 @@ export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool 
     raw { l.sets(v, bits(&l, own, a)) }
     to_float { l.sets(v, floated(&l, own, a)) }
     vector { vector(&l, own) }
-    lane { l.sets(v, l.into(lane_of(&l, a, own.number), l.class(v))) }
+    lane { l.sets(v, l.into(l.lane_in(a, own.number), l.class(v))) }
     lane_at { l.sets(v, lane_at(&l, v, a, b)) }
     insert { inserted(&l, own, a, b) }
     total { l.sets(v, total(&l, own, a)) }
@@ -99,14 +104,6 @@ positional fn hull(l: &Lowered.Lowered, a: u32, b: u32) -> Bounds.Range { return
 positional fn holding(l: &Lowered.Lowered, range: Bounds.Range, like: u32) -> Pir.Type {
   let own = l.plain(l.body.value(like).type)
   return Pir.vector(kind = l.kind_in(range, own.kind), lanes = max(own.lanes, 1))
-}
-
-positional fn is_long(type: Pir.Type) -> bool { return type.kind.bytes() == 32 }
-
-// Whether the operands of the step [own] count the same steps as what it gives.
-positional fn is_in_steps(l: &Lowered.Lowered, own: Core.Step) -> bool {
-  let unit = l.unit(own.value)
-  return all(for v in l.body.reads(own) { l.unit(v) == unit })
 }
 
 /// The number [v] in steps of which [unit] are the number 1, in [type]: its low bits, if that does not have it.
@@ -133,32 +130,46 @@ positional fn power_of(by: Edges.End) -> u32 in 0..256? {
   return u32(clamp(255 - i32(lzcnt(bits)), 0, 255))
 }
 
-// ---- Numbers of more than 128 bits
+// ---- Numbers of several words
 
-// Whether the step [own] works with a number that needs four words.
-positional fn takes_long(l: &Lowered.Lowered, own: Core.Step) -> bool {
-  if own.count == 0 or own.value == nowhere { return false }
-  if is_number(&l, own.value) and is_long(l.class(own.value)) { return true }
+// In how many words the step [own] works, or 0 where a processor has all of its numbers as one each.
+positional fn words_for(l: &Lowered.Lowered, own: Core.Step) -> u32 {
+  if own.count != 1 or own.value == nowhere or not is_number(&l, own.value) { return 0 }
+  let v = own.value
   let reads = l.body.reads(own)
-  if any(for v in reads { is_number(&l, v) and is_long(l.class(v)) }) { return true }
-  let a = reads[0] else { return false }
-  let b = reads[1] else nowhere
+  let a = reads[0] else { return 0 }
+  if not is_number(&l, a) and own.op != .select { return 0 }
   match own.op {
-    divide, remainder { return is_long(holding(&l, hull(&l, a, b), a)) }
+    // The low bits of the operands say these, so they need no more words than what comes of them.
+    add, subtract, multiply, negate, shift_left, bits_and, bits_or, bits_xor, complement, wrap, raw, select, scale {
+      return l.words_in(v)
+    }
+    // For these all numbers have to be of one type.
+    divide, remainder { return together(&l, reads) }
+    absolute { return together(&l, stack([a, v])) }
     least, greatest, clamp {
-      let unit = l.unit(own.value)
-      var all = Bounds.nothing
-      for v in reads { all = all.join(spread(&l, v, unit)) }
-      return not l.class(own.value).kind.is_float()
-          and not is_stored(&l, own, l.class(own.value))
-          and is_long(holding(&l, all, own.value))
+      let is_stored_ = l.class(v).kind.is_float() or is_stored(&l, own, l.class(v))
+      return if is_stored_ then 0 else in_common(&l, reads, l.unit(v))
+    }
+    shift_right, saturate, lane, lane_at, total { return l.words_in(a) }
+    vector, insert { return l.words_in(v) }
+    to_floor { return if l.class(a).kind.is_float() then 0 else l.words_in(a) }
+    count_ones, leading_zeros, trailing_zeros {
+      return if l.plain(l.body.value(a).type).kind.bytes() == 32 then 4 else 0
     }
     round, round_wrap, to_nearest {
-      let unit = if own.op == .to_nearest then Edges.of(1) else l.unit(own.value)
-      return not l.class(a).kind.is_float() and is_long(Pir.single(kind = nearest_kind(&l, l.range(a), l.unit(a), unit)))
+      if l.class(a).kind.is_float() { return 0 }
+      let unit = if own.op == .to_nearest then Edges.of(1) else l.unit(v)
+      return if l.kind_in(Widths.rounding(l.range(a), l.unit(a), unit), .i64).bytes() == 32 then 4 else 0
     }
-    else { return false }
+    else { return 0 }
   }
+}
+
+// Whether the step [own] is one that gives a number, of which this knows how many words it takes. Those that the numbers
+// it works with need can be fewer.
+positional fn is_worded(l: &Lowered.Lowered, own: Core.Step) -> bool {
+  return own.count == 1 and own.value != nowhere and is_number(&l, own.value)
 }
 
 positional fn is_number(l: &Lowered.Lowered, v: u32) -> bool {
@@ -166,69 +177,109 @@ positional fn is_number(l: &Lowered.Lowered, v: u32) -> bool {
   return kind != .none and kind != .ptr and kind != .bool
 }
 
-// The least type that has what is worked out to round a number of [range], which counts steps of which [has] are 1, to
-// those of which [unit] are.
-positional fn nearest_kind(l: &Lowered.Lowered, range: Bounds.Range, has: Edges.End, unit: Edges.End) -> Kinds.Kind {
-  if has == unit { return l.kind_in(range, .i64) }
-  let g = common(has, unit)
-  let up = unit.quotient(g)
-  let down = has.quotient(g)
-  let far = Bounds.Range(low = range.low.times(up).minus(down), high = range.high.times(up).plus(down))
-  return l.kind_in(far, .i64)
+// As how many words the numbers [all] stand beside each other, or 0 where one type of up to 128 bits has all of them.
+positional fn together(l: &Lowered.Lowered, all: [u32]) -> u32 {
+  if let words = l.widths.words_of(all) { return words }
+  l.lack(l.at)
+  return 0
 }
 
-// The four words of [v] in steps of which [unit] are the number 1.
-positional fn words_in(l: &Lowered.Lowered, v: u32, unit: Edges.End) -> [u32] {
-  let made = words(&l, v)
+// The same in steps of which [unit] are the number 1.
+positional fn in_common(l: &Lowered.Lowered, all: [u32], unit: Edges.End) -> u32 {
+  if all(for v in all { l.unit(v) == unit }) { return together(&l, all) }
+  var range = Bounds.nothing
+  for v in all { range = range.join(l.widths.spread(v, unit)) }
+  return if l.kind_in(range, .i64).bytes() == 32 then 4 else 0
+}
+
+// The number [v], or its lane [lane], as so many [words], in steps of which [unit] are the number 1.
+positional fn words_of(l: &Lowered.Lowered, v: u32, lane: u32, unit: Edges.End, words: u32) -> [u32] {
+  let made = l.long_lane(v, lane, words)
   let has = l.unit(v)
-  if has == unit { return made }
-  return times_long(&l, made, unit.quotient(has))
+  return if has == unit then made else times_long(&l, made, unit.quotient(has))
 }
 
 positional fn times_long(l: &Lowered.Lowered, x: [u32], by: Edges.End) -> [u32] {
   if by == Edges.of(1) { return x }
-  if let shift = power_of(by) { return Quads.shifted(&l, x, shift, true, false) }
-  return Quads.product(&l, x, Quads.constant(&l, by))
+  if let shift = power_of(by) { return LongNumbers.shifted(&l, x, shift, true, false) }
+  return LongNumbers.product(&l, x, l.number_words(by, u32(min(length(x), LongNumbers.most))))
 }
 
-// Has code for the step [own] of long numbers, or returns `false` for one that is none of these.
-positional fn by_words(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> bool {
+// Has code for the step [own], which works in so many [words], or returns `false` for one that is none of these. The lanes
+// of a vector are worked out one after the other.
+positional fn by_words(l: &Lowered.Lowered, own: Core.Step, words: u32) -> bool {
   let v = own.value
-  let unit = l.unit(v)
-  let is_signed = l.range(a).low.near() < 0 or (b != nowhere and is_number(&l, b) and l.range(b).low.near() < 0)
-  let made = stack(Lists.List(u32))
+  let class = l.class(v)
+  let has = l.words_in(v)
+  let all = stack(Lists.List(u32))
+  for lane in 0..max(class.lanes, 1) {
+    let made = stack(Lists.List(u32))
+    if not lane_by_words(&l, own, words, lane, &made) { return false }
+    if has > 0 {
+      l.c.room.push_all(&all, l.extended(made.used(), has, l.range(v).low.near() < 0))
+    } else {
+      l.c.room.push(&all, l.narrowed(made.used(), Pir.lane(of = class)))
+    }
+  }
+  if has > 0 {
+    l.set_run(v, all.used())
+  } else {
+    l.set(v, l.vector(all.used(), class))
+  }
+  return true
+}
 
+// Puts behind [made] the [words] of the lane [lane] of what the step [own] gives.
+positional fn lane_by_words(
+  l: &Lowered.Lowered,
+  own: Core.Step,
+  words: u32,
+  lane: u32,
+  made: &Lists.List(u32),
+) -> bool {
+  let a = l.body.read(own, 0)
+  let b = l.body.read(own, 1)
+  let unit = l.unit(own.value)
+  let is_below = l.range(a).low.near() < 0
+  let is_signed = is_below or (b != nowhere and is_number(&l, b) and l.range(b).low.near() < 0)
   match own.op {
-    add, subtract { gives(&l, &made, Quads.sum(&l, words_in(&l, a, unit), words_in(&l, b, unit), own.op == .subtract)) }
+    add, subtract {
+      let x = words_of(&l, a, lane, unit, words)
+      let y = words_of(&l, b, lane, unit, words)
+      gives(&l, &made, LongNumbers.sum(&l, x, y, own.op == .subtract))
+    }
     multiply {
       let by = unit.quotient(l.unit(a).times(l.unit(b)))
-      gives(&l, &made, times_long(&l, Quads.product(&l, words(&l, a), words(&l, b)), by))
+      let whole = LongNumbers.product(&l, l.long_lane(a, lane, words), l.long_lane(b, lane, words))
+      gives(&l, &made, times_long(&l, whole, by))
     }
-    bits_and, bits_or, bits_xor { gives(&l, &made, Quads.bitwise(&l, own.op.machine(), words(&l, a), words(&l, b))) }
-    complement { gives(&l, &made, Quads.opposite(&l, words(&l, a))) }
-    negate { gives(&l, &made, Quads.turned(&l, words_in(&l, a, unit))) }
+    bits_and, bits_or, bits_xor {
+      let x = l.long_lane(a, lane, words)
+      gives(&l, &made, LongNumbers.bitwise(&l, own.op.machine(), x, l.long_lane(b, lane, words)))
+    }
+    complement { gives(&l, &made, LongNumbers.opposite(&l, l.long_lane(a, lane, words))) }
+    negate { gives(&l, &made, LongNumbers.turned(&l, words_of(&l, a, lane, unit, words))) }
     absolute {
-      let x = words_in(&l, a, unit)
-      gives(&l, &made, if is_signed then Quads.chosen(&l, Quads.is_below(&l, x), Quads.turned(&l, x), x) else x)
+      let x = l.long_lane(a, lane, words)
+      gives(&l, &made, if is_below then LongNumbers.size(&l, x) else x)
     }
     least, greatest {
-      let x = words_in(&l, a, unit)
-      let y = words_in(&l, b, unit)
-      gives(
-        &l,
-        &made,
-        Quads.chosen(&l, Quads.compared(&l, if own.op == .least then .less else .greater, x, y, is_signed), x, y),
-      )
+      let x = words_of(&l, a, lane, unit, words)
+      let y = words_of(&l, b, lane, unit, words)
+      let op: Pir.Op = if own.op == .least then .less else .greater
+      gives(&l, &made, LongNumbers.chosen(&l, LongNumbers.compared(&l, op, x, y, is_signed), x, y))
     }
     clamp {
-      let x = words_in(&l, a, unit)
-      let low = words_in(&l, b, unit)
-      let high = words_in(&l, l.body.read(own, 2), unit)
-      let up = Quads.chosen(&l, Quads.compared(&l, .less, x, low, true), low, x)
-      gives(&l, &made, Quads.chosen(&l, Quads.compared(&l, .greater, up, high, true), high, up))
+      let last = l.body.read(own, 2)
+      let has_sign = is_signed or l.range(last).low.near() < 0
+      let x = words_of(&l, a, lane, unit, words)
+      let low = words_of(&l, b, lane, unit, words)
+      let high = words_of(&l, last, lane, unit, words)
+      let up = LongNumbers.chosen(&l, LongNumbers.compared(&l, .less, x, low, has_sign), low, x)
+      gives(&l, &made, LongNumbers.chosen(&l, LongNumbers.compared(&l, .greater, up, high, has_sign), high, up))
     }
     shift_left, shift_right {
-      let x = words(&l, a)
+      let x = l.long_lane(a, lane, words)
       let by = l.range(b)
       let is_up = own.op == .shift_left
       if by.is_one() {
@@ -236,64 +287,79 @@ positional fn by_words(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> b
         gives(
           &l,
           &made,
-          if count < 256 then Quads.shifted(&l, x, clamp(count, 0, 255), is_up, is_signed)
-              else Quads.constant(&l, Edges.End()),
+          if count < 64 * i256(words) then LongNumbers.shifted(&l, x, clamp(count, 0, 575), is_up, is_below)
+              else l.number_words(Edges.End(), words),
         )
       } else {
-        gives(&l, &made, Quads.shifted_by(&l, x, l.as_type(b, Pir.single(kind = .u64)), is_up, is_signed))
+        let count = l.long_lane(b, lane, 1)
+        gives(&l, &made, LongNumbers.shifted_by(&l, x, l.narrowed(count, Pir.single(kind = .u64)), is_up, is_below))
       }
     }
     divide, remainder {
       let is_rest = own.op == .remainder
-      let x = words(&l, a)
-      let y = words(&l, b)
-      gives(&l, &made, if is_signed then Quads.divided_signed(&l, x, y, is_rest) else Quads.divided(&l, x, y, is_rest))
+      let x = l.long_lane(a, lane, words)
+      let y = l.long_lane(b, lane, words)
+      gives(
+        &l,
+        &made,
+        if is_signed then LongNumbers.divided_signed(&l, x, y, is_rest) else LongNumbers.divided(&l, x, y, is_rest),
+      )
     }
-    wrap { gives(&l, &made, words(&l, a)) }
-    raw { gives(&l, &made, words(&l, a)) }
-    saturate { gives(&l, &made, held_long(&l, words(&l, a), l.range(a), limits(&l, own.type))) }
+    wrap, raw { gives(&l, &made, l.long_lane(a, lane, words)) }
+    saturate { gives(&l, &made, held_long(&l, l.long_lane(a, lane, words), l.range(a), limits(&l, own.type))) }
     count_ones, leading_zeros, trailing_zeros {
-      l.sets(v, l.into(Quads.counted(&l, own.op.machine(), words(&l, a)), l.class(v)))
-      return true
+      let count = LongNumbers.counted(&l, own.op.machine(), l.long_lane(a, lane, words))
+      gives(&l, &made, l.widened(count, words))
     }
     select {
       let cond = l.as_type(a, Pir.single(kind = .bool))
-      gives(&l, &made, Quads.chosen(&l, cond, words_in(&l, b, unit), words_in(&l, l.body.read(own, 2), unit)))
+      let y = words_of(&l, l.body.read(own, 2), lane, unit, words)
+      gives(&l, &made, LongNumbers.chosen(&l, cond, words_of(&l, b, lane, unit, words), y))
     }
     round, round_wrap, to_nearest {
       let to = if own.op == .to_nearest then Edges.of(1) else unit
-      let near_ = nearest_long(&l, words(&l, a), l.unit(a), to)
-      if own.op != .round {
-        gives(&l, &made, near_)
-      } else {
-        gives(&l, &made, held_long(&l, near_, Bounds.any, limits(&l, own.type)))
-      }
+      let near_ = nearest_long(&l, l.long_lane(a, lane, words), l.unit(a), to)
+      gives(&l, &made, if own.op != .round then near_ else held_long(&l, near_, Bounds.any, limits(&l, own.type)))
     }
     to_floor {
-      let has = l.unit(a)
-      let by = power_of(has) else { return false }
-      gives(&l, &made, Quads.shifted(&l, words(&l, a), by, false, is_signed))
+      let by = power_of(l.unit(a)) else { return false }
+      gives(&l, &made, LongNumbers.shifted(&l, l.long_lane(a, lane, words), by, false, is_below))
     }
     scale {
       let up = l.body.numbers[own.number] else Edges.of(1)
       let down = l.body.numbers[own.other] else Edges.of(1)
       let factor = unit.times(up).quotient(l.unit(a).times(down))
-      let x = words(&l, a)
+      let x = l.long_lane(a, lane, words)
       gives(
         &l,
         &made,
-        if factor.near() < 0 then Quads.turned(&l, times_long(&l, x, factor.turned())) else times_long(&l, x, factor),
+        if factor.near() < 0 then LongNumbers.turned(&l, times_long(&l, x, factor.turned()))
+            else times_long(&l, x, factor),
       )
     }
+    vector { gives(&l, &made, words_of(&l, l.body.read(own, lane), 0, unit, words)) }
+    insert {
+      let is_it = lane == own.number
+      gives(&l, &made, words_of(&l, if is_it then b else a, if is_it then 0 else lane, unit, words))
+    }
+    lane { gives(&l, &made, words_of(&l, a, own.number, unit, words)) }
+    lane_at {
+      let which = l.one(b)
+      var found = words_of(&l, a, 0, unit, words)
+      for k in 1..max(l.class(a).lanes, 1) {
+        let is_it = l.both(.equal, .proved, which, l.constant(l.c.type(which), k))
+        found = LongNumbers.chosen(&l, is_it, words_of(&l, a, k, unit, words), found)
+      }
+      gives(&l, &made, found)
+    }
+    total {
+      var found = words_of(&l, a, 0, unit, words)
+      for k in 1..max(l.class(a).lanes, 1) {
+        found = LongNumbers.sum(&l, found, words_of(&l, a, k, unit, words), false)
+      }
+      gives(&l, &made, found)
+    }
     else { return false }
-  }
-  let class = l.class(v)
-  if is_long(class) {
-    l.set_run(v, made.used())
-  } else if class.kind.is_fixed() {
-    l.set(v, l.stored(Quads.narrowed(&l, made.used(), Pir.single(kind = .i64)), class))
-  } else {
-    l.set(v, Quads.narrowed(&l, made.used(), class))
   }
   return true
 }
@@ -305,15 +371,21 @@ positional fn held_long(l: &Lowered.Lowered, x: [u32], range: Bounds.Range, all:
   let made = stack(Lists.List(u32))
   l.c.room.push_all(&made, x)
   let is_signed = range.low.near() < 0
+  let words = u32(min(length(x), LongNumbers.most))
   if not all.low.is_within(range.low) {
-    let low = Quads.constant(&l, all.low)
-    let next = Quads.chosen(&l, Quads.compared(&l, .less, made.used(), low, is_signed), low, made.used())
+    let low = l.number_words(all.low, words)
+    let next = LongNumbers.chosen(&l, LongNumbers.compared(&l, .less, made.used(), low, is_signed), low, made.used())
     made.clear()
     l.c.room.push_all(&made, next)
   }
   if not range.high.is_within(all.high) {
-    let high = Quads.constant(&l, all.high)
-    let next = Quads.chosen(&l, Quads.compared(&l, .greater, made.used(), high, is_signed), high, made.used())
+    let high = l.number_words(all.high, words)
+    let next = LongNumbers.chosen(
+      &l,
+      LongNumbers.compared(&l, .greater, made.used(), high, is_signed),
+      high,
+      made.used(),
+    )
     made.clear()
     l.c.room.push_all(&made, next)
   }
@@ -323,34 +395,41 @@ positional fn held_long(l: &Lowered.Lowered, x: [u32], range: Bounds.Range, all:
 // The nearest whole number to [x] times [unit] over [has], of two the even one.
 positional fn nearest_long(l: &Lowered.Lowered, x: [u32], has: Edges.End, unit: Edges.End) -> [u32] {
   if has == unit { return x }
-  let g = common(has, unit)
+  let g = Widths.common(has, unit)
   let down = has.quotient(g)
   let n = times_long(&l, x, unit.quotient(g))
   if down == Edges.of(1) { return n }
   if let by = power_of(down) {
-    let last = Quads.bitwise(&l, .bits_and, Quads.shifted(&l, n, by, false, true), Quads.constant(&l, Edges.of(1)))
-    let half = Quads.constant(&l, Edges.power(by).quotient(Edges.of(2)).more(-1))
-    return Quads.shifted(&l, Quads.sum(&l, Quads.sum(&l, n, half, false), last, false), by, false, true)
+    let one = l.number_words(Edges.of(1), 4)
+    let last = LongNumbers.bitwise(&l, .bits_and, LongNumbers.shifted(&l, n, by, false, true), one)
+    let half = l.number_words(Edges.power(by).quotient(Edges.of(2)).more(-1), 4)
+    return LongNumbers.shifted(
+      &l,
+      LongNumbers.sum(&l, LongNumbers.sum(&l, n, half, false), last, false),
+      by,
+      false,
+      true,
+    )
   }
-  return quotient_long(&l, n, Quads.constant(&l, down))
+  return quotient_long(&l, n, l.number_words(down, 4))
 }
 
 // The nearest whole number to the quotient of [n] by [d], of two the even one.
 positional fn quotient_long(l: &Lowered.Lowered, n: [u32], d: [u32]) -> [u32] {
-  let p = Quads.is_below(&l, n)
-  let q = Quads.is_below(&l, d)
-  let x = Quads.chosen(&l, p, Quads.turned(&l, n), n)
-  let y = Quads.chosen(&l, q, Quads.turned(&l, d), d)
-  let whole = Quads.divided(&l, x, y, false)
-  let rest = Quads.sum(&l, x, Quads.product(&l, whole, y), true)
-  let twice = Quads.shifted(&l, rest, 1, true, false)
-  let one = Quads.constant(&l, Edges.of(1))
-  let zero = Quads.constant(&l, Edges.End())
-  let is_odd = Quads.compared(&l, .unequal, Quads.bitwise(&l, .bits_and, whole, one), zero, false)
-  let is_tie = l.both(.bits_and, .proved, Quads.compared(&l, .equal, twice, y, false), is_odd)
-  let is_up = l.both(.bits_or, .proved, Quads.compared(&l, .greater, twice, y, false), is_tie)
-  let made = Quads.chosen(&l, is_up, Quads.sum(&l, whole, one, false), whole)
-  return Quads.chosen(&l, l.both(.bits_xor, .proved, p, q), Quads.turned(&l, made), made)
+  let p = LongNumbers.is_below(&l, n)
+  let q = LongNumbers.is_below(&l, d)
+  let x = LongNumbers.size(&l, n)
+  let y = LongNumbers.size(&l, d)
+  let whole = LongNumbers.divided(&l, x, y, false)
+  let rest = LongNumbers.sum(&l, x, LongNumbers.product(&l, whole, y), true)
+  let twice = LongNumbers.shifted(&l, rest, 1, true, false)
+  let one = l.number_words(Edges.of(1), 4)
+  let zero = l.number_words(Edges.End(), 4)
+  let is_odd = LongNumbers.compared(&l, .unequal, LongNumbers.bitwise(&l, .bits_and, whole, one), zero, false)
+  let is_tie = l.both(.bits_and, .proved, LongNumbers.compared(&l, .equal, twice, y, false), is_odd)
+  let is_up = l.both(.bits_or, .proved, LongNumbers.compared(&l, .greater, twice, y, false), is_tie)
+  let made = LongNumbers.chosen(&l, is_up, LongNumbers.sum(&l, whole, one, false), whole)
+  return LongNumbers.chosen(&l, l.both(.bits_xor, .proved, p, q), LongNumbers.turned(&l, made), made)
 }
 
 // ---- Whole numbers
@@ -365,10 +444,6 @@ positional fn sum(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
       stack([l.as_type(a, broad(&l, a, type)), l.as_type(b, broad(&l, b, type))]),
       type,
     )
-  }
-  if is_long(type) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(type)
   }
   let unit = l.unit(own.value)
   if own.op == .multiply {
@@ -439,10 +514,6 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   }
   var type = holding(&l, hull(&l, a, b), a)
   type.lanes = result.lanes
-  if is_long(type) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(result)
-  }
   let x = widened(&l, l.as_type(a, broad(&l, a, type)), type)
   let y = proved(&l, l.as_type(b, broad(&l, b, type)), l.range(b))
   // The least number of a type over -1 is none of it.
@@ -465,23 +536,10 @@ positional fn extreme(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
       l.as_type(b, broad(&l, b, result)),
     )
   }
-  var type = holding(&l, spread(&l, a, unit).join(spread(&l, b, unit)), own.value)
+  var type = holding(&l, l.widths.spread(a, unit).join(l.widths.spread(b, unit)), own.value)
   type.lanes = result.lanes
-  if is_long(type) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(result)
-  }
   let x = widened(&l, in_steps(&l, a, unit, broad(&l, a, type)), type)
   return l.into(l.both(own.op.machine(), .proved, x, in_steps(&l, b, unit, broad(&l, b, type))), result)
-}
-
-// The range of [v] in steps of which [unit] are 1.
-positional fn spread(l: &Lowered.Lowered, v: u32, unit: Edges.End) -> Bounds.Range {
-  let has = l.unit(v)
-  let range = l.range(v)
-  if has == unit { return range }
-  let by = unit.quotient(has)
-  return Bounds.Range(low = range.low.times(by), high = range.high.times(by))
 }
 
 // Whether the operands of [own] and what it gives are all fixed-point numbers that are stored in [type].
@@ -508,12 +566,9 @@ positional fn held(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
       result,
     )
   }
-  var type = holding(&l, spread(&l, a, unit).join(spread(&l, b, unit)).join(spread(&l, most, unit)), own.value)
+  let all = l.widths.spread(a, unit).join(l.widths.spread(b, unit)).join(l.widths.spread(most, unit))
+  var type = holding(&l, all, own.value)
   type.lanes = result.lanes
-  if is_long(type) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(result)
-  }
   let x = widened(&l, in_steps(&l, a, unit, broad(&l, a, type)), type)
   let low = widened(&l, in_steps(&l, b, unit, broad(&l, b, type)), type)
   let high = widened(&l, in_steps(&l, most, unit, broad(&l, most, type)), type)
@@ -530,10 +585,6 @@ positional fn sized(l: &Lowered.Lowered, v: u32, a: u32) -> u32 {
   let result = l.class(v)
   if result.kind.is_float() { return l.of_one(.absolute, l.as_type(a, result), result) }
   let type = holding(&l, hull(&l, a, v), a)
-  if is_long(type) {
-    l.lack(l.body.value(v).of)
-    return l.zero(result)
-  }
   let x = l.as_type(a, type)
   if l.range(a).low.near() >= 0 { return l.into(x, result) }
   if type.lanes > 1 or type.kind == .i128 {
@@ -545,20 +596,12 @@ positional fn sized(l: &Lowered.Lowered, v: u32, a: u32) -> u32 {
 
 positional fn shifted_up(l: &Lowered.Lowered, v: u32, a: u32, b: u32) -> u32 {
   let type = l.class(v)
-  if is_long(type) {
-    l.lack(l.body.value(v).of)
-    return l.zero(type)
-  }
   return shift(&l, .shift_left, l.as_type(a, type), b, type)
 }
 
 positional fn shifted_down(l: &Lowered.Lowered, v: u32, a: u32, b: u32) -> u32 {
   var type = l.class(a)
   if type.kind.bytes() < 4 and type.lanes == 1 { type.kind = if type.kind.is_signed() then .i32 else .u32 }
-  if is_long(type) {
-    l.lack(l.body.value(v).of)
-    return l.zero(l.class(v))
-  }
   return l.into(shift(&l, .shift_right, l.as_type(a, type), b, type), l.class(v))
 }
 
@@ -590,10 +633,6 @@ positional fn counted(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let result = l.class(own.value)
   let from = l.plain(l.body.value(a).type)
   let width: u32 = from.kind.width()
-  if width > 128 {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(result)
-  }
   let op = own.op.machine()
   if width == 128 {
     let word = Pir.single(kind = .u64)
@@ -657,16 +696,9 @@ positional fn carried(l: &Lowered.Lowered, own: Core.Step) {
 positional fn wrapped(l: &Lowered.Lowered, v: u32, a: u32) -> u32 {
   let type = l.class(v)
   if type.kind.is_fixed() { return l.stored(low_steps(&l, a, type), type) }
-  let has = l.class(a)
-  if is_long(has) {
-    let pieces = l.all_of(a)
-    if type.kind.bytes() <= 8 { return l.into(pieces[0] else l.zero(Pir.single(kind = .u64)), type) }
-    l.lack(l.body.value(v).of)
-    return l.zero(type)
-  }
   if type.lanes > 1 and l.is_laned(a) {
     let lanes = stack(Lists.List(u32))
-    for k in 0..type.lanes { l.c.room.push(&lanes, l.into(lane_of(&l, a, k), Pir.lane(of = type))) }
+    for k in 0..type.lanes { l.c.room.push(&lanes, l.into(l.lane_in(a, k), Pir.lane(of = type))) }
     return l.vector(lanes.used(), type)
   }
   return l.as_type(a, type)
@@ -696,12 +728,8 @@ positional fn saturated(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let all = limits(&l, own.type)
   if l.is_laned(a) {
     let lanes = stack(Lists.List(u32))
-    for k in 0..type.lanes { l.c.room.push(&lanes, near(&l, lane_of(&l, a, k), Pir.lane(of = type), all)) }
+    for k in 0..type.lanes { l.c.room.push(&lanes, near(&l, l.lane_in(a, k), Pir.lane(of = type), all)) }
     return l.vector(lanes.used(), type)
-  }
-  if is_long(l.class(a)) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(type)
   }
   return near(&l, l.one(a), type, all)
 }
@@ -742,13 +770,9 @@ positional fn rounded(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   if type.lanes > 1 {
     let lanes = stack(Lists.List(u32))
     for k in 0..type.lanes {
-      l.c.room.push(&lanes, nearest(&l, own, a, lane_of(&l, a, k), has, unit, Pir.lane(of = type), all))
+      l.c.room.push(&lanes, nearest(&l, own, a, l.lane_in(a, k), has, unit, Pir.lane(of = type), all))
     }
     return l.vector(lanes.used(), type)
-  }
-  if is_long(l.class(a)) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(type)
   }
   return nearest(&l, own, a, l.one(a), has, unit, type, all)
 }
@@ -791,15 +815,10 @@ positional fn divided_nearest(
   unit: Edges.End,
 ) -> u32 {
   if has == unit { return x }
-  let g = common(has, unit)
+  let g = Widths.common(has, unit)
   let up = unit.quotient(g)
   let down = has.quotient(g)
-  let far = Bounds.Range(low = range.low.times(up).minus(down), high = range.high.times(up).plus(down))
-  let type = Pir.single(kind = l.kind_in(far, .i64))
-  if is_long(type) {
-    l.lack(0)
-    return l.zero(Pir.single(kind = .i64))
-  }
+  let type = Pir.single(kind = l.kind_in(Widths.rounding(range, has, unit), .i64))
   let n = times(&l, l.into(x, type), up)
   if down == Edges.of(1) { return n }
   if let by = power_of(down) {
@@ -822,17 +841,6 @@ positional fn divided_nearest(
   return l.both(.add, .wrap, q, l.chosen(is_up, by, l.zero(type)))
 }
 
-positional fn common(a: Edges.End, b: Edges.End) -> Edges.End {
-  var x = a
-  var y = b
-  while y != Edges.End() bound 1024 {
-    let rest = x.rest(y)
-    x = y
-    y = rest
-  }
-  return x
-}
-
 // The nearest whole number of a formula, or the one below it.
 positional fn whole(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let result = l.class(own.value)
@@ -849,13 +857,9 @@ positional fn whole(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   if from.lanes > 1 {
     let lanes = stack(Lists.List(u32))
     for k in 0..from.lanes {
-      l.c.room.push(&lanes, l.into(whole_one(&l, own, a, lane_of(&l, a, k), has), Pir.lane(of = result)))
+      l.c.room.push(&lanes, l.into(whole_one(&l, own, a, l.lane_in(a, k), has), Pir.lane(of = result)))
     }
     return l.vector(lanes.used(), result)
-  }
-  if is_long(from) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(result)
   }
   return l.into(whole_one(&l, own, a, l.one(a), has), result)
 }
@@ -881,10 +885,6 @@ positional fn whole_one(l: &Lowered.Lowered, own: Core.Step, a: u32, x: u32, has
 // A formula times a constant fraction: it counts other steps of the same number.
 positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let type = l.class(own.value)
-  if is_long(type) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(type)
-  }
   let up = l.body.numbers[own.number] else Edges.of(1)
   let down = l.body.numbers[own.other] else Edges.of(1)
   // v / unit = a / has * up / down
@@ -905,28 +905,23 @@ positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
     let lanes = stack(Lists.List(u32))
     let one = Pir.lane(of = type)
     for k in 0..type.lanes {
-      let y = if l.class(b).lanes <= 1 then l.one(b) else lane_of(&l, b, k)
-      l.c.room.push(&lanes, quotient_one(&l, own, a, b, lane_of(&l, a, k), y, one))
+      l.c.room.push(&lanes, quotient_one(&l, own, a, b, k, one))
     }
     return l.vector(lanes.used(), type)
   }
-  return quotient_one(&l, own, a, b, nowhere, nowhere, type)
+  return quotient_one(&l, own, a, b, 0, type)
 }
 
-// The nearest step of [type] to [x], the number [a] or a lane of it, over [y], held to the ends of the type.
-positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, x: u32, y: u32, type: Pir.Type) -> u32 {
+// The nearest step of [type] to the lane [lane] of [a] over that of [b], held to the ends of the type.
+positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, lane: u32, type: Pir.Type) -> u32 {
   // a / p over b / q is a * q over b * p.
   let unit = l.unit(own.value)
   let p = l.unit(a)
   let q = l.unit(b).times(unit)
-  let g = common(p, q)
-  let n = if x == nowhere then words(&l, a) else Quads.widened(&l, x)
-  let d = if y == nowhere then words(&l, b) else Quads.widened(&l, y)
-  let made = quotient_long(&l, times_long(&l, n, q.quotient(g)), times_long(&l, d, p.quotient(g)))
-  return l.stored(
-    Quads.narrowed(&l, held_long(&l, made, Bounds.any, limits(&l, own.type)), Pir.single(kind = .i64)),
-    type,
-  )
+  let g = Widths.common(p, q)
+  let n = times_long(&l, l.long_lane(a, lane, 4), q.quotient(g))
+  let made = quotient_long(&l, n, times_long(&l, l.long_lane(b, lane, 4), p.quotient(g)))
+  return l.narrowed(held_long(&l, made, Bounds.any, limits(&l, own.type)), type)
 }
 
 positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
@@ -935,28 +930,41 @@ positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   if is_plain and (type.kind.is_float() or type.kind == .fixed64) {
     return l.of_one(.root, if type.kind.is_float() then l.one(a) else proved(&l, l.one(a), l.range(a)), type)
   }
+  if type.lanes > 1 {
+    let lanes = stack(Lists.List(u32))
+    for k in 0..type.lanes { l.c.room.push(&lanes, root_one(&l, own, a, k, Pir.lane(of = type))) }
+    return l.vector(lanes.used(), type)
+  }
+  return root_one(&l, own, a, 0, type)
+}
+
+// The nearest step of [type] to the root of the lane [lane] of [a], held to the ends of the type.
+positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, type: Pir.Type) -> u32 {
   // The root of a / p in steps of its own is that of a * unit * unit / p.
   let unit = l.unit(own.value)
   let square = unit.times(unit)
   let p = l.unit(a)
   let long = Pir.single(kind = .u128)
   let half = Pir.single(kind = .i64)
-  let g = common(square, p)
+  let g = Widths.common(square, p)
   let up = square.quotient(g)
   let down = p.quotient(g)
   let limit = limits(&l, own.type)
-  if type.lanes > 1 {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(type)
-  }
+  // A root of what has more than 128 bits is past the end of every type, as is that of the greatest number of so many.
+  let all = Bounds.full(.u128)
   if down == Edges.of(1) {
-    let n = Quads.narrowed(&l, times_long(&l, words(&l, a), up), long)
+    let n = l.narrowed(held_long(&l, times_long(&l, l.long_lane(a, lane, 4), up), Bounds.from(Edges.End()), all), long)
     let made = l.of_one(.root, n, half)
     return l.stored(near(&l, made, half, limit), type)
   }
   // The nearest root is half of one more than the root below of four times as much.
-  let four = Quads.divided(&l, times_long(&l, words(&l, a), up.times(Edges.of(4))), Quads.constant(&l, down), false)
-  let n = Quads.narrowed(&l, four, long)
+  let four = LongNumbers.divided(
+    &l,
+    times_long(&l, l.long_lane(a, lane, 4), up.times(Edges.of(4))),
+    l.number_words(down, 4),
+    false,
+  )
+  let n = l.narrowed(held_long(&l, four, Bounds.from(Edges.End()), all), long)
   let near_ = l.into(l.of_one(.root, n, half), long)
   let is_more = l.both(.greater, .proved, l.both(.multiply, .wrap, near_, near_), n)
   let below = l.both(.subtract, .wrap, near_, l.chosen(is_more, l.constant(long, 1), l.zero(long)))
@@ -983,15 +991,6 @@ positional fn floated(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 
 // ---- Vectors
 
-/// The lane [nth] of the vector [v].
-export positional fn lane_of(l: &Lowered.Lowered, v: u32, nth: u32) -> u32 {
-  if l.is_laned(v) and l.body.value(v).is != .constant {
-    let run = l.run_of(v)
-    return run[nth] else l.lane(l.one(v), nth)
-  }
-  return l.lane(l.one(v), nth)
-}
-
 positional fn vector(l: &Lowered.Lowered, own: Core.Step) {
   let type = l.class(own.value)
   let lanes = stack(Lists.List(u32))
@@ -1004,9 +1003,9 @@ positional fn lane_at(l: &Lowered.Lowered, v: u32, a: u32, b: u32) -> u32 {
   let count = l.class(a).lanes
   let which = l.one(b)
   let type = l.c.type(which)
-  var found = lane_of(&l, a, 0)
+  var found = l.lane_in(a, 0)
   for k in 1..max(count, 1) {
-    found = l.chosen(l.both(.equal, .proved, which, l.constant(type, k)), lane_of(&l, a, k), found)
+    found = l.chosen(l.both(.equal, .proved, which, l.constant(type, k)), l.lane_in(a, k), found)
   }
   return l.into(found, l.class(v))
 }
@@ -1022,13 +1021,9 @@ positional fn inserted(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) {
 
 positional fn total(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let type = l.class(own.value)
-  if is_long(type) {
-    l.lack(l.body.value(own.value).of)
-    return l.zero(type)
-  }
   var all = l.zero(type)
   for k in 0..max(l.class(a).lanes, 1) {
-    let one = l.into(lane_of(&l, a, k), type)
+    let one = l.into(l.lane_in(a, k), type)
     all = if k == 0 then one else l.both(.add, .wrap, all, one)
   }
   return all
@@ -1065,24 +1060,31 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   let p = l.unit(a)
   let q = l.unit(b)
   let lanes = max(l.class(a).lanes, l.class(b).lanes)
-  if l.class(a) == l.class(b) and p == q and not l.is_laned(a) and not is_long(l.class(a)) {
+  let is_long = l.words_in(a) > 0 or l.words_in(b) > 0
+  if l.class(a) == l.class(b) and p == q and not l.is_laned(a) and not is_long {
     return if lanes <= 1 then l.both(op, .proved, l.one(a), l.one(b)) else by_lanes(&l, op, l.one(a), l.one(b), lanes)
   }
   // Both in steps that either has.
-  let unit = p.quotient(common(p, q)).times(q)
-  let range = spread(&l, a, unit).join(spread(&l, b, unit))
-  let kind = l.kind_in(range, if x.kind.is_fixed() then .i64 else x.kind)
-  if kind.bytes() == 32 {
+  let unit = l.widths.finest(a, b)
+  let range = l.widths.spread(a, unit).join(l.widths.spread(b, unit))
+  let words = in_common(&l, stack([a, b]), unit)
+  if words > 0 {
     let is_signed = range.low.near() < 0
-    return Quads.compared(&l, op, words_in(&l, a, unit), words_in(&l, b, unit), is_signed)
+    let found = stack(Lists.List(u32))
+    for k in 0..max(lanes, 1) {
+      let y = words_of(&l, b, k, unit, words)
+      l.c.room.push(&found, LongNumbers.compared(&l, op, words_of(&l, a, k, unit, words), y, is_signed))
+    }
+    return l.vector(found.used(), Pir.vector(kind = .bool, lanes = lanes))
   }
+  let kind = l.kind_in(range, if x.kind.is_fixed() then .i64 else x.kind)
   let type = Pir.vector(kind = kind, lanes = lanes)
   if lanes > 1 {
     let found = stack(Lists.List(u32))
     let one = Pir.single(kind = kind)
     for k in 0..lanes {
-      let c = times(&l, l.into(lane_of(&l, a, k), one), unit.quotient(p))
-      let d = times(&l, l.into(lane_of(&l, b, k), one), unit.quotient(q))
+      let c = times(&l, l.into(l.lane_in(a, k), one), unit.quotient(p))
+      let d = times(&l, l.into(l.lane_in(b, k), one), unit.quotient(q))
       l.c.room.push(&found, l.both(op, .proved, c, d))
     }
     return l.vector(found.used(), Pir.vector(kind = .bool, lanes = lanes))
@@ -1097,15 +1099,25 @@ positional fn by_lanes(l: &Lowered.Lowered, op: Pir.Op, x: u32, y: u32, lanes: u
   return l.vector(found.used(), Pir.vector(kind = .bool, lanes = lanes))
 }
 
-/// The four words of the number [v].
-export positional fn words(l: &Lowered.Lowered, v: u32) -> [u32] {
-  let value = l.body.value(v)
-  if value.is == .constant { return Quads.constant(&l, l.range(v).low) }
-  if is_long(l.class(v)) {
-    let had = l.run_of(v)
-    return if length(had) == 4 then had else l.all_of(v)
+/// Whether the comparison [op] holds of the number [v], or of its lane [lane], and the whole number [number], which
+/// counts the same steps.
+export positional fn beside(l: &Lowered.Lowered, op: Pir.Op, v: u32, lane: u32, number: Edges.End) -> u32 {
+  let range = l.range(v).join(Bounds.only(number))
+  let has = l.words_in(v)
+  if has == 0 {
+    let own = if l.class(v).lanes <= 1 then l.one(v) else l.lane_in(v, lane)
+    let x = if l.c.type(own).kind.is_fixed() then l.steps_of(own) else own
+    let kind = l.kind_in(range, l.c.type(x).kind)
+    if kind.bytes() < 32 {
+      let type = Pir.single(kind = kind)
+      return l.both(op, .proved, l.into(x, type), l.number(type, number))
+    }
+    return LongNumbers.compared(&l, op, l.widened(x, 4), l.number_words(number, 4), range.low.near() < 0)
   }
-  return Quads.widened(&l, l.one(v))
+  // One that can be below zero has a bit less for what lies above that.
+  let is_signed = range.low.near() < 0
+  let words = max(has, if is_signed and not number.is_within(Bounds.full(.i256).high) then 5 else 4)
+  return LongNumbers.compared(&l, op, l.long_lane(v, lane, words), l.number_words(number, words), is_signed)
 }
 
 // Two values of several numbers are the same if all of these are.

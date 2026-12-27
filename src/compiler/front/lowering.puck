@@ -34,6 +34,7 @@ import Lowered
 import Modules
 import Opens
 import Pir
+import Relations
 import Spans
 import Storing
 import Types
@@ -423,7 +424,7 @@ positional fn gives(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.List(u32)
     l.c.room.push(&to, if l.type_at(v) != 0 then l.one(v) else l.as_type(v, own))
     return
   }
-  let all = l.all_of(v)
+  let all = l.pieces_as(v, type)
   if is.form != .maybe {
     l.c.room.push_all(&to, all)
     return
@@ -996,14 +997,14 @@ positional fn hands(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
   let class = w.l.class(as_)
   if class.kind != .none and class.kind.bytes() < 32 {
     if w.l.is_laned(as_) {
-      for k in 0..class.lanes { w.l.c.room.push(&to, w.l.into(Counting.lane_of(&w.l, v, k), Pir.lane(of = class))) }
+      for k in 0..class.lanes { w.l.c.room.push(&to, w.l.into(w.l.lane_in(v, k), Pir.lane(of = class))) }
       return
     }
     w.l.c.room.push(&to, Counting.in_steps(&w.l, v, w.l.unit(as_), class))
     return
   }
   if class.kind.bytes() == 32 {
-    w.l.c.room.push_all(&to, Counting.words(&w.l, v))
+    for k in 0..max(class.lanes, 1) { w.l.c.room.push_all(&to, w.l.long_lane(v, k, w.l.words_in(as_))) }
     return
   }
   let _ = type
@@ -1024,7 +1025,7 @@ positional fn hands_atom(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
   let class = w.l.class(as_)
   if v == nowhere {
     if class.kind.bytes() == 32 {
-      for _ in 0..4 { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) }
+      for _ in 0..w.l.words_in(as_) * max(class.lanes, 1) { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) }
     } else {
       w.l.c.room.push(&to, w.l.zero(class))
     }
@@ -1033,7 +1034,7 @@ positional fn hands_atom(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
   if w.l.type_at(as_) != 0 {
     w.l.c.room.push(&to, w.l.one(v))
   } else if class.kind.bytes() == 32 {
-    w.l.c.room.push_all(&to, Counting.words(&w.l, v))
+    for k in 0..max(class.lanes, 1) { w.l.c.room.push_all(&to, w.l.long_lane(v, k, w.l.words_in(as_))) }
   } else {
     w.l.c.room.push(&to, w.l.as_type(v, class))
   }
@@ -1050,7 +1051,7 @@ positional fn held_as(w: &Lowering, v: u32, to: &Lists.List(Pir.Type)) {
   let class = w.l.class(v)
   let word = Pir.single(kind = .u64)
   if class.kind.bytes() == 32 {
-    for _ in 0..4 { w.l.c.room.push(&to, word) }
+    for _ in 0..w.l.words_in(v) * max(class.lanes, 1) { w.l.c.room.push(&to, word) }
     return
   }
   if class.kind != .none {
@@ -1072,7 +1073,9 @@ positional fn held_as(w: &Lowering, v: u32, to: &Lists.List(Pir.Type)) {
     let one = w.l.body.value(atom)
     if is_marked(&w, atom) {
       let own = if w.l.type_at(atom) != 0 then Pir.single(kind = .ptr) else w.l.class(atom)
-      if own.kind.bytes() == 32 { for _ in 0..4 { w.l.c.room.push(&to, word) } } else { w.l.c.room.push(&to, own) }
+      let words = if own.kind.bytes() == 32 then w.l.words_in(atom) * max(own.lanes, 1) else 0
+      for _ in 0..words { w.l.c.room.push(&to, word) }
+      if words == 0 { w.l.c.room.push(&to, own) }
     }
     atom = one.next
   }
@@ -1103,10 +1106,10 @@ positional fn holds(w: &Lowering, v: u32, values: [u32], from: u32) -> u32 {
   while atom != nowhere bound greatest(u32) {
     let one = w.l.body.value(atom)
     if is_marked(&w, atom) {
-      let is_long = w.l.type_at(atom) == 0 and w.l.class(atom).kind.bytes() == 32
-      if is_long {
-        w.l.set_run(atom, own[next..][0..4] else [])
-        next = sat(next + 4)
+      let words = if w.l.type_at(atom) == 0 then w.l.words_in(atom) * max(w.l.class(atom).lanes, 1) else 0
+      if words > 0 {
+        w.l.set_run(atom, own[next..][0..words] else [])
+        next = sat(next + words)
       } else {
         w.l.sets(atom, own[next] else nowhere)
         next = sat(next + 1)
@@ -1754,21 +1757,25 @@ positional fn tested(w: &Lowering, at: u32, own: Core.Step) -> u32 {
       let range = l.range(a)
       if range.within(Bounds.full(.i64)) or range.within(Bounds.full(.u64)) {
         // As one without a sign, less than nothing is past every end.
-        return l.both(op, .proved, l.resized_low(l.one(a), word), l.as_type(b, word))
+        return l.both(op, .proved, l.as_type(a, word), l.as_type(b, word))
       }
-      let type = Pir.single(kind = .i128)
-      let is_above = l.both(.at_least, .proved, l.as_type(a, type), l.zero(type))
-      return l.both(.bits_and, .proved, is_above, l.both(op, .proved, l.as_type(a, type), l.as_type(b, type)))
+      let core: Core.Op = if own.asks == .within then .less else .at_most
+      return l.both(.bits_and, .proved, Counting.beside(&l, .at_least, a, 0, Edges.End()), Counting.ask(&l, core, a, b))
     }
     ordered, limits, long_enough { return Counting.ask(&l, .at_most, a, b) }
     same_count { return Counting.ask(&l, .equal, a, b) }
-    nonzero { return l.both(.unequal, .proved, l.one(a), l.zero(l.c.type(l.one(a)))) }
-    positive { return l.both(.at_least, .proved, l.one(a), l.zero(l.c.type(l.one(a)))) }
-    nibble { return between(&w, l.one(a), l.range(a), Edges.End(), Edges.of(15)) }
+    nonzero { return in_lanes(&l, .unequal, a, Edges.End()) }
+    positive { return in_lanes(&l, .at_least, a, Edges.End()) }
+    nibble { return within(&l, a, Bounds.between(0, 15)) }
     shifts {
       let width: i256 = if own.sort != 0 then 256 else max(l.plain(own.type).kind.width(), 1)
-      return between(&w, l.one(a), l.range(a), Edges.End(), Edges.of(width - 1))
+      return within(&l, a, Bounds.between(0, width - 1))
     }
+    counts {
+      let types = &l.types[0] else { return l.truth(true) }
+      return within(&l, a, types.limits(types.atoms(own.type)[1] else 0))
+    }
+    widens { return within(&l, a, Bounds.full(l.plain(l.body.value(a).type).kind)) }
     divides {
       let x = l.one(a)
       let y = l.one(b)
@@ -1814,28 +1821,36 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
       return l.of_one(.complement, over, truth)
     }
   }
-  let range = l.range(v)
-  let is_apart = l.unit(v) != Edges.of(1) and not l.class(v).kind.is_fixed()
-  if l.is_laned(v) or l.class(v).kind.bytes() == 32 or is_apart {
+  // A formula counts finer steps than the type that it goes to, whose ends are then the last of these within it.
+  let has = l.unit(v)
+  let due = if type.kind.is_fixed() then Edges.power(clamp(type.kind.fraction(), 0, 255)) else Edges.of(1)
+  if has == due { return within(&l, v, all) }
+  let by = due.held() else {
     l.lack(at)
     return l.truth(true)
   }
-  let x = l.one(v)
-  let from = l.c.type(x)
+  let low = Relations.floor(all.low.times(has).turned(), max(by, 1)).turned()
+  return within(&l, v, Bounds.Range(low = low, high = Relations.floor(all.high.times(has), max(by, 1))))
+}
+
+// Whether each lane of the number [v] lies in [all]. What is known of it is not asked.
+positional fn within(l: &Lowered.Lowered, v: u32, all: Bounds.Range) -> u32 {
+  let range = l.range(v)
   var found = nowhere
-  for k in 0..max(from.lanes, 1) {
-    let one = l.lane(x, k)
-    let is_above = all.low.is_within(range.low)
-    let is_below = range.high.is_within(all.high)
-    let kind = Pir.lane(of = from)
-    if not is_above {
-      let test = l.both(.at_least, .proved, one, l.number(kind, all.low))
-      found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
-    }
-    if not is_below {
-      let test = l.both(.at_most, .proved, one, l.number(kind, all.high))
-      found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
-    }
+  if not all.low.is_within(range.low) { found = in_lanes(&l, .at_least, v, all.low) }
+  if not range.high.is_within(all.high) {
+    let test = in_lanes(&l, .at_most, v, all.high)
+    found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
+  }
+  return if found == nowhere then l.truth(true) else found
+}
+
+// Whether the comparison [op] holds of each lane of the number [v] and of [number].
+positional fn in_lanes(l: &Lowered.Lowered, op: Pir.Op, v: u32, number: Edges.End) -> u32 {
+  var found = nowhere
+  for k in 0..max(l.class(v).lanes, 1) {
+    let test = Counting.beside(&l, op, v, k, number)
+    found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
   }
   return if found == nowhere then l.truth(true) else found
 }

@@ -1,69 +1,37 @@
-/// Whole numbers of 256 bits, which a processor has as four words of 64, the lowest first. Each step here is made of
-/// those of single words.
+/// Whole numbers that a processor has as several words of 64 bits, the lowest first: four for one of a type of 256
+/// bits, and more for a sum or a product that no type has ([Widths]). One that can be below zero is a two's complement
+/// in as many words as it has, so sums and products need no case for the sign.
+///
+/// The operands of a step here have equally many words, and so has what comes of it. [Lowered.extended] gives a number
+/// more.
 ///
 /// A quotient of long numbers takes a turn for each bit. Nearly all numbers of such a type are small, so two of at most
 /// 128 bits are divided at once.
-module Quads
+module LongNumbers
 import Edges
 import Lists
 import Lowered
 import Pir
+import Widths
 
-const words: u32 = 4
+/// The most words of one number.
+export const most: u32 = Widths.most_words
 
 positional fn word_type() -> Pir.Type { return Pir.single(kind = .u64) }
 
-/// The number [number] as four words.
-export positional fn constant(l: &Lowered.Lowered, number: Edges.End) -> [u32] {
-  let to = stack(Lists.List(u32))
-  for k in 0..words {
-    let bits: u64 = wrap(u64(number.bits() >> (64 * k)))
-    l.c.room.push(&to, l.constant(word_type(), bits))
-  }
-  return to.used()
-}
-
-/// The number [x], of at most 128 bits, as four words.
-export positional fn widened(l: &Lowered.Lowered, x: u32) -> [u32] {
-  let to = stack(Lists.List(u32))
-  let steps = if l.c.type(x).kind.is_fixed() then l.steps_of(x) else x
-  let is_signed = l.c.type(steps).kind.is_signed()
-  let long = Pir.single(kind = if is_signed then .i128 else .u128)
-  let zero = l.zero(word_type())
-  if not is_signed and l.c.type(steps).kind.bytes() <= 8 {
-    l.c.room.push(&to, l.into(steps, word_type()))
-    for _ in 1..words { l.c.room.push(&to, zero) }
-    return to.used()
-  }
-  let wide = l.into(steps, long)
-  l.c.room.push(&to, l.of_one(.wrap, wide, word_type()))
-  l.c.room.push(&to, l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 64)), word_type()))
-  let sign = if is_signed then l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 127)), word_type())
-      else zero
-  l.c.room.push(&to, sign)
-  l.c.room.push(&to, sign)
-  return to.used()
-}
-
-/// The low 128 bits of [a] as a number of [type].
-export positional fn narrowed(l: &Lowered.Lowered, a: [u32], type: Pir.Type) -> u32 {
-  let low = at(&l, a, 0)
-  if type.kind.bytes() <= 8 { return l.into(low, type) }
-  return l.into(double(&l, a), type)
-}
-
-// The low two words as one number.
-positional fn double(l: &Lowered.Lowered, a: [u32]) -> u32 {
-  let long = Pir.single(kind = .u128)
-  let high = l.both(.shift_left, .wrap, l.into(at(&l, a, 1), long), l.constant(long, 64))
-  return l.both(.bits_or, .proved, l.into(at(&l, a, 0), long), high)
-}
+positional fn count(a: [u32]) -> u32 in 0..=most { return u32(min(length(a), most)) }
 
 positional fn at(l: &Lowered.Lowered, a: [u32], nth: u32) -> u32 { return a[nth] else l.zero(word_type()) }
 
+/// Whether [a], a number with a sign, is below zero.
+export positional fn is_below(l: &Lowered.Lowered, a: [u32]) -> u32 {
+  let half = Pir.single(kind = .i64)
+  return l.both(.less, .proved, l.into(at(&l, a, sat(count(a) - 1)), half), l.zero(half))
+}
+
 // ---- Sums and bits
 
-/// A sum, or with [takes] a difference, modulo 2 to the power of 256.
+/// A sum, or with [takes] a difference, modulo 2 to the power of its bits.
 export positional fn sum(l: &Lowered.Lowered, a: [u32], b: [u32], takes: bool) -> [u32] {
   let to = stack(Lists.List(u32))
   let _ = summed(&l, a, b, takes, &to)
@@ -73,7 +41,7 @@ export positional fn sum(l: &Lowered.Lowered, a: [u32], b: [u32], takes: bool) -
 // The same, and returns what is carried out of the last word.
 positional fn summed(l: &Lowered.Lowered, a: [u32], b: [u32], takes: bool, to: &Lists.List(u32)) -> u32 {
   var carry = l.truth(false)
-  for k in 0..words {
+  for k in 0..count(a) {
     let made = l.fresh(word_type())
     let out = l.fresh(Pir.single(kind = .bool))
     let row = Pir.Step(op = if takes then .subtract_borrow else .add_carry)
@@ -87,51 +55,51 @@ positional fn summed(l: &Lowered.Lowered, a: [u32], b: [u32], takes: bool, to: &
 /// The step [op] on the bits of each word.
 export positional fn bitwise(l: &Lowered.Lowered, op: Pir.Op, a: [u32], b: [u32]) -> [u32] {
   let to = stack(Lists.List(u32))
-  for k in 0..words { l.c.room.push(&to, l.both(op, .proved, at(&l, a, k), at(&l, b, k))) }
+  for k in 0..count(a) { l.c.room.push(&to, l.both(op, .proved, at(&l, a, k), at(&l, b, k))) }
   return to.used()
 }
 
 /// All other bits.
 export positional fn opposite(l: &Lowered.Lowered, a: [u32]) -> [u32] {
   let to = stack(Lists.List(u32))
-  for k in 0..words { l.c.room.push(&to, l.of_one(.complement, at(&l, a, k), word_type())) }
+  for k in 0..count(a) { l.c.room.push(&to, l.of_one(.complement, at(&l, a, k), word_type())) }
   return to.used()
 }
 
 /// The same number below zero.
 export positional fn turned(l: &Lowered.Lowered, a: [u32]) -> [u32] {
-  return sum(&l, constant(&l, Edges.End()), a, true)
+  return sum(&l, l.number_words(Edges.End(), count(a)), a, true)
 }
 
 /// [yes] if [cond] holds, else [no].
 export positional fn chosen(l: &Lowered.Lowered, cond: u32, yes: [u32], no: [u32]) -> [u32] {
   let to = stack(Lists.List(u32))
-  for k in 0..words { l.c.room.push(&to, l.chosen(cond, at(&l, yes, k), at(&l, no, k))) }
+  for k in 0..count(yes) { l.c.room.push(&to, l.chosen(cond, at(&l, yes, k), at(&l, no, k))) }
   return to.used()
 }
 
-/// Whether [a] is below zero.
-export positional fn is_below(l: &Lowered.Lowered, a: [u32]) -> u32 {
-  let half = Pir.single(kind = .i64)
-  return l.both(.less, .proved, l.into(at(&l, a, 3), half), l.zero(half))
+/// The size of [a], a number with a sign.
+export positional fn size(l: &Lowered.Lowered, a: [u32]) -> [u32] {
+  return chosen(&l, is_below(&l, a), turned(&l, a), a)
 }
 
-/// The low 256 bits of a product.
+/// The low bits of a product, as many as its operands have.
 export positional fn product(l: &Lowered.Lowered, a: [u32], b: [u32]) -> [u32] {
   let long = Pir.single(kind = .u128)
   let zero = l.zero(word_type())
+  let words = count(a)
   let sums = stack(Lists.List(u32))
   for _ in 0..words { l.c.room.push(&sums, zero) }
   for i in 0..words {
     // One word of [a] times all of [b], added from its place on.
-    if l.known(at(&l, a, i)) == 0 { continue }
+    let x = at(&l, a, i)
+    if l.known(x) == 0 { continue }
     let row = stack(Lists.List(u32))
     for _ in 0..words { l.c.room.push(&row, zero) }
     var above = zero
     for k in 0..words - i {
-      let x = at(&l, a, i)
       let y = at(&l, b, k)
-      if i + k == 3 {
+      if i + k + 1 == words {
         // Of the highest place only the low word counts.
         let _ = row.set(index = i64(i + k), item = l.both(.add, .wrap, l.both(.multiply, .wrap, x, y), above))
         continue
@@ -151,19 +119,21 @@ export positional fn product(l: &Lowered.Lowered, a: [u32], b: [u32]) -> [u32] {
 // ---- Shifts
 
 /// [a] by [by] bits up, or down with its sign if it [is_signed].
-export positional fn shifted(l: &Lowered.Lowered, a: [u32], by: u32 in 0..256, is_up: bool, is_signed: bool) -> [u32] {
+export positional fn shifted(l: &Lowered.Lowered, a: [u32], by: u32 in 0..576, is_up: bool, is_signed: bool) -> [u32] {
   let to = stack(Lists.List(u32))
+  let words = count(a)
   let skips = by / 64
   let rest = by % 64
-  let fill = if is_signed and not is_up then sign_of(&l, a) else l.zero(word_type())
+  let zero = l.zero(word_type())
+  let fill = if is_signed and not is_up then l.sign_of(a) else zero
   for k in 0..words {
-    let near = if is_up then (if k >= skips then at(&l, a, k - skips) else l.zero(word_type()))
+    let near = if is_up then (if k >= skips then at(&l, a, k - skips) else zero)
         else (if k + skips < words then at(&l, a, k + skips) else fill)
     if rest == 0 {
       l.c.room.push(&to, near)
       continue
     }
-    let far = if is_up then (if k > skips then at(&l, a, k - skips - 1) else l.zero(word_type()))
+    let far = if is_up then (if k > skips then at(&l, a, k - skips - 1) else zero)
         else (if k + skips + 1 < words then at(&l, a, k + skips + 1) else fill)
     let one = if is_up then l.both(.shift_left, .wrap, near, l.constant(word_type(), rest))
         else l.both(.shift_right, .proved, near, l.constant(word_type(), rest))
@@ -172,12 +142,6 @@ export positional fn shifted(l: &Lowered.Lowered, a: [u32], by: u32 in 0..256, i
     l.c.room.push(&to, l.both(.bits_or, .proved, one, other))
   }
   return to.used()
-}
-
-// All bits as the highest one.
-positional fn sign_of(l: &Lowered.Lowered, a: [u32]) -> u32 {
-  let half = Pir.single(kind = .i64)
-  return l.into(l.both(.shift_right, .proved, l.into(at(&l, a, 3), half), l.constant(half, 63)), word_type())
 }
 
 /// The same by as many bits as the `u64` [by] says, which is less than 256: by each power of two that it has.
@@ -203,8 +167,11 @@ export positional fn divided(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: b
   let word = word_type()
   let zero = l.zero(word)
   let long = Pir.single(kind = .u128)
+  let words = count(a)
   var high = zero
-  for k in 2..words { high = l.both(.bits_or, .proved, high, l.both(.bits_or, .proved, at(&l, a, k), at(&l, b, k))) }
+  for k in 2..max(words, 2) {
+    high = l.both(.bits_or, .proved, high, l.both(.bits_or, .proved, at(&l, a, k), at(&l, b, k)))
+  }
   let is_short = l.both(.equal, .proved, high, zero)
   let row = l.put(Pir.Step(op = .branch, answers = .mostly), stack([is_short]))
   let outer = l.region
@@ -217,11 +184,11 @@ export positional fn divided(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: b
   l.region = first
   let y = l.give(
     Pir.Step(op = .prove, traits = .nonzero, extra = l.c.room.put_all(&l.c.numbers, stack([0u128, greatest(u128)]))),
-    stack([double(&l, b)]),
+    stack([l.narrowed(b, long)]),
     long,
   )
-  let made = l.both(if is_rest then .remainder else .divide, .proved, double(&l, a), y)
-  let _ = l.put(Pir.Step(op = .yield), widened(&l, made))
+  let made = l.both(if is_rest then .remainder else .divide, .proved, l.narrowed(a, long), y)
+  let _ = l.put(Pir.Step(op = .yield), l.widened(made, words))
   l.region = other
   let slow = by_bits(&l, a, b, is_rest)
   let _ = l.put(Pir.Step(op = .yield), slow)
@@ -236,10 +203,11 @@ export positional fn divided(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: b
 positional fn by_bits(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: bool) -> [u32] {
   let word = word_type()
   let zero = l.zero(word)
+  let words = count(a)
   let starts = stack(Lists.List(u32))
   l.c.room.push_all(&starts, a)
   for _ in 0..words { l.c.room.push(&starts, zero) }
-  let row = l.put(Pir.Step(op = .loop, traits = .indexed, number = 256), starts.used())
+  let row = l.put(Pir.Step(op = .loop, traits = .indexed, number = 64 * words), starts.used())
   let outer = l.region
   let region = l.c.region(row)
   if let own = &l.c.steps.used()[row] { own.region = region }
@@ -248,8 +216,8 @@ positional fn by_bits(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: bool) ->
   for _ in 0..2 * words { l.c.room.push(&params, l.fresh(word)) }
   l.c.set_params(region, params.used())
   l.region = region
-  let now = params.used()[1..5] else []
-  let rest = params.used()[5..9] else []
+  let now = params.used()[1..1 + words] else []
+  let rest = params.used()[1 + words..1 + 2 * words] else []
   let one = l.constant(word, 1)
   // The rest is below [b], so twice that and one is below twice [b], which may need one bit more.
   let over = is_below(&l, rest)
@@ -257,28 +225,28 @@ positional fn by_bits(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: bool) ->
   let twice = shifted(&l, rest, 1, true, false)
   let with = stack(Lists.List(u32))
   l.c.room.push(&with, l.both(.bits_or, .proved, at(&l, twice, 0), l.chosen(top, one, zero)))
-  for k in 1..words { l.c.room.push(&with, at(&l, twice, k)) }
+  for k in 1..max(words, 1) { l.c.room.push(&with, at(&l, twice, k)) }
   let less = stack(Lists.List(u32))
   let borrow = summed(&l, with.used(), b, true, &less)
   let fits = l.both(.bits_or, .proved, over, l.of_one(.complement, borrow, Pir.single(kind = .bool)))
   let up = shifted(&l, now, 1, true, false)
   let nexts = stack(Lists.List(u32))
   l.c.room.push(&nexts, l.both(.bits_or, .proved, at(&l, up, 0), l.chosen(fits, one, zero)))
-  for k in 1..words { l.c.room.push(&nexts, at(&l, up, k)) }
+  for k in 1..max(words, 1) { l.c.room.push(&nexts, at(&l, up, k)) }
   l.c.room.push_all(&nexts, chosen(&l, fits, less.used(), with.used()))
   let _ = l.put(Pir.Step(op = .next), nexts.used())
   l.region = outer
   let gives = stack(Lists.List(u32))
   for _ in 0..2 * words { l.c.room.push(&gives, l.fresh(word)) }
   l.c.set_gives(row, gives.used())
-  return gives.used()[if is_rest then 4 else 0..][0..4] else []
+  return gives.used()[if is_rest then words else 0..][0..words] else []
 }
 
 /// The quotient of two numbers with a sign, rounded toward zero, or with [is_rest] what it leaves.
 export positional fn divided_signed(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: bool) -> [u32] {
   let p = is_below(&l, a)
   let q = is_below(&l, b)
-  let made = divided(&l, chosen(&l, p, turned(&l, a), a), chosen(&l, q, turned(&l, b), b), is_rest)
+  let made = divided(&l, size(&l, a), size(&l, b), is_rest)
   let is_turned = if is_rest then p else l.both(.bits_xor, .proved, p, q)
   return chosen(&l, is_turned, turned(&l, made), made)
 }
@@ -290,7 +258,9 @@ export positional fn compared(l: &Lowered.Lowered, op: Pir.Op, a: [u32], b: [u32
   let word = word_type()
   if op == .equal or op == .unequal {
     var all = l.zero(word)
-    for k in 0..words { all = l.both(.bits_or, .proved, all, l.both(.bits_xor, .proved, at(&l, a, k), at(&l, b, k))) }
+    for k in 0..count(a) {
+      all = l.both(.bits_or, .proved, all, l.both(.bits_xor, .proved, at(&l, a, k), at(&l, b, k)))
+    }
     return l.both(op, .proved, all, l.zero(word))
   }
   // a < b borrows. The others are that turned round.
@@ -310,27 +280,28 @@ export positional fn compared(l: &Lowered.Lowered, op: Pir.Op, a: [u32], b: [u32
 positional fn flipped(l: &Lowered.Lowered, a: [u32], is_signed: bool) -> [u32] {
   if not is_signed { return a }
   let to = stack(Lists.List(u32))
-  for k in 0..3 { l.c.room.push(&to, at(&l, a, k)) }
-  l.c.room.push(&to, l.both(.bits_xor, .proved, at(&l, a, 3), l.constant(word_type(), 1 << 63)))
+  l.c.room.push_all(&to, a)
+  let last: u32 = sat(count(a) - 1)
+  let _ = to.set(index = last, item = l.both(.bits_xor, .proved, at(&l, a, last), l.constant(word_type(), 1 << 63)))
   return to.used()
 }
 
 /// How many bits are set, or are zero from the top or from the bottom, as a `u64`.
 export positional fn counted(l: &Lowered.Lowered, op: Pir.Op, a: [u32]) -> u32 {
   let word = word_type()
+  let words = count(a)
   if op == .count_ones {
     var all = l.zero(word)
     for k in 0..words { all = l.both(.add, .proved, all, l.of_one(op, at(&l, a, k), word)) }
     return all
   }
   // The first word that has a bit says it, from the one end or from the other.
-  var made = l.constant(word, 256)
+  var made = l.constant(word, 64 * words)
   for n in 0..words {
-    let k = if op == .leading_zeros then n else 3 - n
-    let one = at(&l, a, k)
-    let before = if op == .leading_zeros then 3 - k else k
-    let own = l.both(.add, .proved, l.of_one(op, one, word), l.constant(word, 64 * before))
-    made = l.chosen(l.both(.unequal, .proved, one, l.zero(word)), own, made)
+    let k = if op == .leading_zeros then n else sat(words - 1 - n)
+    let before = if op == .leading_zeros then sat(words - 1 - k) else k
+    let own = l.both(.add, .proved, l.of_one(op, at(&l, a, k), word), l.constant(word, 64 * before))
+    made = l.chosen(l.both(.unequal, .proved, at(&l, a, k), l.zero(word)), own, made)
   }
   return made
 }

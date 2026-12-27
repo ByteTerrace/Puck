@@ -14,6 +14,7 @@ import Modules
 import Naming
 import Operators
 import Typing
+import Widths
 
 const nowhere: u32 = Checking.nowhere
 
@@ -25,6 +26,7 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   c.draft.show(&body)
   c.proof.walk(body, f, c.m.heads(c.others), c.types, c.m.is_raw)
   tell(&c, &c.proof)
+  widths(&c, &c.proof)
 }
 
 /// Asks the same of what a constant is made with, the default of a member or an input, or a number in a type, and tells
@@ -38,6 +40,7 @@ export positional fn constants(c: &Checking.Checking) -> bool {
   let told = c.book.mistakes.count
   c.proof.walk(body, Modules.Function(), c.m.heads(c.others), c.types, c.m.is_raw)
   tell(&c, &c.proof)
+  widths(&c, &c.proof)
   return c.book.mistakes.count == told
 }
 
@@ -360,6 +363,87 @@ positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range, lanes
   } else {
     Naming.instead(&c, node, "\nplaceholder: sat({})")
   }
+}
+
+// Tells which numbers are worked out in more bits than there are ([Widths]).
+positional fn widths(c: &Checking.Checking, k: &Knowledge.Knowledge) {
+  if not k.is_whole { return }
+  let w = stack(Widths.Widths)
+  w.begin(k.room, c.types, k.body, k.made)
+  let steps = k.body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if not (k.reached[at] else false) { continue }
+    let one = w.refused(own) else { continue }
+    if one.why == .formula {
+      wide(&c, own.node)
+      continue
+    }
+    // It is told where it is made, and a number that does not fit its place says so there.
+    let is_made = one.value == own.value
+    if is_told(&k, one.value) or (not is_made and w.words(one.value) == none) { continue }
+    let maker = k.body.maker(one.value)
+    too_long(&c, if is_made or maker.node == 0 then own.node else maker.node, one, own, maker)
+  }
+}
+
+// Whether some check of the number [v] was told that it does not fit.
+positional fn is_told(k: &Knowledge.Knowledge, v: u32) -> bool {
+  return any(for one in k.fails.used() where not one.is_hole {
+    k.body.step(one.step).asks == .fits and k.body.read(k.body.step(one.step), 0) == v
+  })
+}
+
+// Tells that the number [node], which the step [maker] gives, has no width where the step [own] reads it.
+positional fn too_long(c: &Checking.Checking, node: u32, one: Widths.Refusal, own: Core.Step, maker: Core.Step) {
+  let b = &c.book
+  b.number = one.bits
+  let part = c.quoted(node, "this expression")
+  if one.why == .together {
+    c.tell(
+      .R001,
+      node,
+      "Cannot fit the values of {a} together in one integer type\nhelp: Narrow the operands before combining them or convert them explicitly.",
+      part,
+      "",
+    )
+    return
+  }
+  let most = c.kept.decimal(one.most)
+  if one.most == Widths.most or one.bits == 0 {
+    c.tell(
+      .R001,
+      node,
+      if one.bits == 0 then "The bounds of {a} need more than {b} bits"
+          else "{a} can take {number} bits, and a number is worked out in at most {b}",
+      part,
+      most,
+    )
+    b.more(0, 0, "\nhelp: Narrow the numbers in it, or give a part of it a name with a type first.\nplaceholder: 0")
+    return
+  }
+  c.tell(
+    .R001,
+    node,
+    "{a} can take {number} bits, and what is divided or shifted down has at most {b} here",
+    part,
+    most,
+  )
+  if own.op == .shift_right and maker.op == .multiply {
+    b.more(
+      0,
+      0,
+      "\nhelp: For the high half of a product, write `mul_wide(a, b) >> 128` with both operands of the same type.\nplaceholder: 0",
+    )
+    return
+  }
+  b.more(
+    0,
+    0,
+    if one.most < 256
+        then "\nhelp: Give it a name with a type that has all of it first, or make one of its numbers a `u256`.\nplaceholder: 0"
+        else "\nhelp: Narrow the numbers in it, or give a part of it a name with a type first.\nplaceholder: 0",
+  )
 }
 
 // The bounds of the formula [node] are too far apart.

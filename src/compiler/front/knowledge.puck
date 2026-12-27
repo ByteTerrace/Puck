@@ -332,8 +332,7 @@ positional fn between_ends(k: &Knowledge, v: u32, type: u32) {
   if length(type_ends(&k, type)) == 0 { return }
   for side in 0..2 {
     let s = stack(Relations.Sum)
-    past(&k, v, type, side == 0, &s)
-    k.r.learn(&s)
+    if past(&k, v, type, side == 0, &s) { k.r.learn(&s) }
   }
 }
 
@@ -813,8 +812,8 @@ positional fn quotients(x: Bounds.Range, y: Bounds.Range, p: Edges.End, q: Edges
 positional fn fits(k: &Knowledge, v: u32, to: Bounds.Range) -> bool {
   if to.is_empty() { return k.r.is_idle }
   if range_of(&k, v).within(to) { return true }
-  let low = to.low.held() else { return false }
-  let high = to.high.held() else { return false }
+  let low = Relations.counted(to.low) else { return false }
+  let high = Relations.counted(to.high) else { return false }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
   k.r.add(&s, v, 0, 1)
@@ -929,7 +928,7 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
       let by = if own.op == .divide then y else powers(y)
       if by.low.near() < 1 { return }
       k.r.learn_less(v, 0, a)
-      let low = by.low.held() else { return }
+      let low = Relations.counted(by.low) else { return }
       // low * v <= a
       let s = stack(Relations.Sum)
       Relations.clear(&s)
@@ -1014,7 +1013,7 @@ positional fn products(k: &Knowledge, v: u32, a: u32, b: u32, x: Bounds.Range, y
 
 positional fn beside(k: &Knowledge, v: u32, a: u32, by: Bounds.Range) {
   let s = stack(Relations.Sum)
-  if let high = by.high.held() {
+  if let high = Relations.counted(by.high) {
     if high <= 1 << 64 {
       Relations.clear(&s)
       k.r.add(&s, v, 0, 1)
@@ -1022,7 +1021,7 @@ positional fn beside(k: &Knowledge, v: u32, a: u32, by: Bounds.Range) {
       k.r.learn(&s)
     }
   }
-  let low = by.low.held() else { return }
+  let low = Relations.counted(by.low) else { return }
   if low < 1 or low > 1 << 64 { return }
   Relations.clear(&s)
   k.r.add(&s, a, 0, low)
@@ -1495,7 +1494,7 @@ positional fn scaled(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
 
 // The greatest whole number that is no more than [a] over [by], or less than that if it [is_strict].
 positional fn below(a: Edges.End, by: Edges.End, is_strict: bool) -> Edges.End {
-  let whole = by.held() else { return Edges.most }
+  let whole = Relations.counted(by) else { return Edges.most }
   return Relations.floor(if is_strict then a.more(-1) else a, max(whole, 1))
 }
 
@@ -2313,7 +2312,7 @@ positional fn given_in(k: &Knowledge, way: Way, nth: u32, of: u32) -> u32 {
 }
 
 positional fn learned_gap(k: &Knowledge, a: u32, b: u32, gap: Edges.End) {
-  let most = gap.held() else { return }
+  let most = Relations.counted(gap) else { return }
   if gap.is_far() { return }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
@@ -2632,7 +2631,7 @@ positional fn atom_in(k: &Knowledge, v: u32, term: Modules.Term) -> u32 {
 positional fn has_room(k: &Knowledge, claim: Modules.Claim) -> bool {
   if not claim.is_end { return false }
   let is = k.row(k.f.gives).is
-  let low = k.limits(if is.form == .maybe then is.of else k.f.gives).low.held() else { return false }
+  let low = Relations.counted(k.limits(if is.form == .maybe then is.of else k.f.gives).low) else { return false }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
   s.more(claim.plus)
@@ -2699,7 +2698,7 @@ positional fn asked(k: &Knowledge, at: u32, own: Core.Step) {
     var low_holds = false
     if own.asks == .fits and length(type_ends(&k, own.type)) > 0 {
       let s = stack(Relations.Sum)
-      past(&k, a, own.type, false, &s)
+      let _ = past(&k, a, own.type, false, &s)
       low_holds = not s.is_far and k.r.proves(&s)
     }
     k.room.push(&k.fails, Failure(step = at, first = first, second = second, holds_low = low_holds))
@@ -2829,8 +2828,10 @@ positional fn is_most(k: &Knowledge, v: u32, high: i256) -> bool {
   return not s.is_far and k.r.proves(&s)
 }
 
-// The two sums of which [v] fits the type [type] if both are at most 0: past its greatest number, and below its least.
-positional fn past(k: &Knowledge, v: u32, type: u32, is_high: bool, s: &Relations.Sum) {
+// Puts into [s] what is at most 0 if [v] is no greater than the greatest number of the type [type] ([is_high]), or no less
+// than its least. Returns `false` where that end is further off than a sum counts. Then [s] says only what the ranges
+// know here, for a proof: nothing follows from it, and least of all that something is not so.
+positional fn past(k: &Knowledge, v: u32, type: u32, is_high: bool, s: &Relations.Sum) -> bool {
   let limits = k.limits(type)
   let by = type_ends(&k, type)
   Relations.clear(&s)
@@ -2838,17 +2839,17 @@ positional fn past(k: &Knowledge, v: u32, type: u32, is_high: bool, s: &Relation
   let open = by[if is_high then 1 else 0] else 0
   if open != 0 {
     put_amount(&k, &s, open, 0, if is_high then -1 else 1)
-    return
+    return true
   }
-  let end = (if is_high then limits.high else limits.low).held() else {
-    // Past what a proof counts with only the ranges say it.
+  let end = Relations.counted(if is_high then limits.high else limits.low) else {
     let x = range_there(&k, v)
     let is_so = if is_high then x.high.is_within(limits.high) else limits.low.is_within(x.low)
     Relations.clear(&s)
     s.more(if is_so then 0 else 1)
-    return
+    return false
   }
   s.more(if is_high then opposite(end) else end)
+  return true
 }
 
 // The numbers left open that are the ends of [type], or 0 for one that is known.
@@ -2872,7 +2873,7 @@ positional fn fits_type(k: &Knowledge, v: u32, type: u32) -> bool {
   if not is_open and x.within(limits) { return true }
   for side in 0..2 {
     let s = stack(Relations.Sum)
-    past(&k, v, type, side == 0, &s)
+    let _ = past(&k, v, type, side == 0, &s)
     if s.is_far or not k.r.proves(&s) { return by_lanes(&k, v, limits) }
   }
   return true
@@ -2882,8 +2883,8 @@ positional fn fits_type(k: &Knowledge, v: u32, type: u32) -> bool {
 positional fn by_lanes(k: &Knowledge, v: u32, limits: Bounds.Range) -> bool {
   let lanes = min(k.row(k.body.value(v).type).is.lanes, 4)
   if lanes < 2 { return false }
-  let low = limits.low.held() else { return false }
-  let high = limits.high.held() else { return false }
+  let low = Relations.counted(limits.low) else { return false }
+  let high = Relations.counted(limits.high) else { return false }
   for lane in 1..=lanes {
     let s = stack(Relations.Sum)
     Relations.clear(&s)
@@ -2929,8 +2930,7 @@ positional fn learns(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
     fits {
       for side in 0..2 {
         let s = stack(Relations.Sum)
-        past(&k, a, own.type, side == 0, &s)
-        k.r.learn(&s)
+        if past(&k, a, own.type, side == 0, &s) { k.r.learn(&s) }
       }
       if length(type_ends(&k, own.type)) == 0 { k.r.narrow(a, k.limits(own.type)) }
     }
@@ -3435,7 +3435,7 @@ positional fn guess_at(k: &Knowledge, from: u32, a: u32, b: u32) {
   Relations.clear(&s)
   add_atom(&k, &s, one, 1)
   add_atom(&k, &s, other, -1)
-  let gap = k.r.most_of(&s).held() else { return }
+  let gap = Relations.counted(k.r.most_of(&s)) else { return }
   if gap > 1 << 64 or gap < -(1 << 64) { return }
   k.room.push(&k.guesses, Guess(high = a, other = b, gap = gap, begins = gap))
 }
@@ -3551,7 +3551,7 @@ positional fn settles(k: &Knowledge, one: Moving, turn: u32) {
 
 // Learns that [a] is at most [each] more than [b] for each turn before [turn].
 positional fn far(k: &Knowledge, a: u32, b: u32, each: Edges.End, turn: u32) {
-  let by = each.held() else { return }
+  let by = Relations.counted(each) else { return }
   if each.is_far() or by > 1 << 128 { return }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
@@ -3624,7 +3624,7 @@ positional fn hands_over(k: &Knowledge, own: Core.Step) {
     has_moved = true
     s.plus = gap
     let far_ = if a == nowhere or b == nowhere then Edges.most else k.r.most_of(&s)
-    let now = far_.held() else greatest(i256)
+    let now = Relations.counted(far_) else greatest(i256)
     // One that moves once may stop there. One that moves each time goes on.
     if one.was_moved or far_.is_far() or now > 1 << 64 {
       one.stays = false
@@ -3655,4 +3655,5 @@ positional fn next_at(k: &Knowledge, own: Core.Step, place: u32, carried: u32) -
 // Another tick is played behind a `wait`: nothing is as it was, and what goes on was read anew from the state.
 positional fn waits(k: &Knowledge) { k.c.forgotten() }
 
-positional fn opposite(times: i256) -> i256 { return if times == least(i256) then 0 else -times }
+// The number [times] of a sum turned around ([Relations.Sum.is_far]).
+positional fn opposite(times: i256) -> i256 { return if times == least(i256) then times else -times }
