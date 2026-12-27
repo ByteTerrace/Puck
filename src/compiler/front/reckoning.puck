@@ -37,6 +37,7 @@ export positional fn begin(c: &Checking.Checking) {
   c.played = nowhere
   c.ticks = nowhere
   c.row_of_choice = nowhere
+  c.in_place = nowhere
   c.unsure.clear()
   c.told = c.book.mistakes.count
 }

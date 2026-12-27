@@ -58,7 +58,8 @@ export struct Found {
   node: u32 = nowhere
   exact: Exacts.Number = Exacts.Number()
   writes: bool = false      /// Whether what lies there can be written.
-  is_cut: bool = false      /// Whether a `wrap`, a `sat` or a `~` made it, so that its type counts.
+  /// Whether a `wrap`, a `sat`, a `~` or a `<<` made it or a part of it, which work in the width of its type.
+  is_cut: bool = false
   is_formula: bool = false  /// Whether it is a formula of fixed-point numbers that no place has stored.
   is_wide: bool = false     /// Whether a number in it that is written does not fit its type.
   is_lent: bool = false     /// Whether a `&` stands before it, so that whoever gets it may write there.
@@ -169,6 +170,7 @@ export struct Checking {
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
   in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
   cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
+  in_place: u32             /// The last expression that is all of what some place takes, or [nowhere].
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool
   test: Test

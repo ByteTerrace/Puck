@@ -153,14 +153,19 @@ positional fn words_for(l: &Lowered.Lowered, own: Core.Step) -> u32 {
     }
     shift_right, saturate, lane, lane_at, total { return l.words_in(a) }
     vector, insert { return l.words_in(v) }
-    to_floor { return if l.class(a).kind.is_float() then 0 else l.words_in(a) }
+    to_floor {
+      if l.class(a).kind.is_float() { return 0 }
+      // What it is divided by can be longer than the number itself.
+      return max(l.words_in(a), if l.kind_in(flooring(&l, a), .i64).bytes() == 32 then 4 else 0)
+    }
     count_ones, leading_zeros, trailing_zeros {
       return if l.plain(l.body.value(a).type).kind.bytes() == 32 then 4 else 0
     }
     round, round_wrap, to_nearest {
       if l.class(a).kind.is_float() { return 0 }
       let unit = if own.op == .to_nearest then Edges.of(1) else l.unit(v)
-      return if l.kind_in(Widths.rounding(l.range(a), l.unit(a), unit), .i64).bytes() == 32 then 4 else 0
+      let kind = l.kind_in(Widths.rounding(l.range(a), l.unit(a), unit), .i64)
+      return max(l.words_in(a), if kind.bytes() == 32 then 4 else 0)
     }
     else { return 0 }
   }
@@ -170,6 +175,11 @@ positional fn words_for(l: &Lowered.Lowered, own: Core.Step) -> u32 {
 // it works with need can be fewer.
 positional fn is_worded(l: &Lowered.Lowered, own: Core.Step) -> bool {
   return own.count == 1 and own.value != nowhere and is_number(&l, own.value)
+}
+
+// Where all lies that the floor of the formula [a] is worked out of: its steps, and how many of these are 1.
+positional fn flooring(l: &Lowered.Lowered, a: u32) -> Bounds.Range {
+  return l.range(a).join(Bounds.only(l.unit(a)))
 }
 
 positional fn is_number(l: &Lowered.Lowered, v: u32) -> bool {
@@ -192,8 +202,8 @@ positional fn in_common(l: &Lowered.Lowered, all: [u32], unit: Edges.End) -> u32
   return if l.kind_in(range, .i64).bytes() == 32 then 4 else 0
 }
 
-// The number [v], or its lane [lane], as so many [words], in steps of which [unit] are the number 1.
-positional fn words_of(l: &Lowered.Lowered, v: u32, lane: u32, unit: Edges.End, words: u32) -> [u32] {
+/// The number [v], or its lane [lane], as so many [words], in steps of which [unit] are the number 1.
+export positional fn words_of(l: &Lowered.Lowered, v: u32, lane: u32, unit: Edges.End, words: u32) -> [u32] {
   let made = l.long_lane(v, lane, words)
   let has = l.unit(v)
   return if has == unit then made else times_long(&l, made, unit.quotient(has))
@@ -322,8 +332,17 @@ positional fn lane_by_words(
       gives(&l, &made, if own.op != .round then near_ else held_long(&l, near_, Bounds.any, limits(&l, own.type)))
     }
     to_floor {
-      let by = power_of(l.unit(a)) else { return false }
-      gives(&l, &made, LongNumbers.shifted(&l, l.long_lane(a, lane, words), by, false, is_below))
+      let x = l.long_lane(a, lane, words)
+      if let by = power_of(l.unit(a)) {
+        gives(&l, &made, LongNumbers.shifted(&l, x, by, false, is_below))
+      } else {
+        // Toward zero, and one less where a number below zero left something.
+        let has = l.number_words(l.unit(a), words)
+        let whole = LongNumbers.divided_signed(&l, x, has, false)
+        let rest = LongNumbers.divided_signed(&l, x, has, true)
+        let less = LongNumbers.sum(&l, whole, l.number_words(Edges.of(-1), words), false)
+        gives(&l, &made, LongNumbers.chosen(&l, LongNumbers.is_below(&l, rest), less, whole))
+      }
     }
     scale {
       let up = l.body.numbers[own.number] else Edges.of(1)
@@ -851,7 +870,9 @@ positional fn whole(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let has = l.unit(a)
   if from.kind.is_fixed() and (result.kind == .i32 or result.kind == .i64 or result.kind == .u32) {
     let x = l.one(a)
-    let type = if result.kind == .u32 then Pir.vector(kind = .i64, lanes = result.lanes) else result
+    // The step of a processor needs all of the number in its type, also where somebody reads the low bits alone.
+    let has_all = result.kind != .u32 and l.range(own.value).within(Bounds.full(result.kind))
+    let type = if has_all then result else Pir.vector(kind = .i64, lanes = result.lanes)
     return l.into(l.of_one(if own.op == .to_floor then .floor else .round, x, type), result)
   }
   if from.lanes > 1 {
@@ -864,13 +885,20 @@ positional fn whole(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   return l.into(whole_one(&l, own, a, l.one(a), has), result)
 }
 
+// The count [by] for a shift of [x] down, or one less than its bits: what is left behind these is the sign alone.
+positional fn last_bits(l: &Lowered.Lowered, x: u32, by: u32) -> u32 {
+  let type = l.c.type(x)
+  return l.constant(type, min(by, max(type.kind.width(), 1) - 1))
+}
+
 positional fn whole_one(l: &Lowered.Lowered, own: Core.Step, a: u32, x: u32, has: Edges.End) -> u32 {
-  let steps = if l.c.type(x).kind.is_fixed() then l.steps_of(x) else x
-  if own.op == .to_nearest { return divided_nearest(&l, steps, l.range(a), has, Edges.of(1)) }
-  let type = l.c.type(steps)
+  let from = if l.c.type(x).kind.is_fixed() then l.steps_of(x) else x
+  if own.op == .to_nearest { return divided_nearest(&l, from, l.range(a), has, Edges.of(1)) }
   if let by = power_of(has) {
-    return if by == 0 then steps else l.both(.shift_right, .proved, steps, l.constant(type, by))
+    return if by == 0 then from else l.both(.shift_right, .proved, from, last_bits(&l, from, by))
   }
+  let type = Pir.single(kind = l.kind_in(flooring(&l, a), .i64))
+  let steps = l.into(from, type)
   let d = l.number(type, has)
   let q = l.both(.divide, .proved, steps, d)
   let r = l.both(.subtract, .wrap, steps, l.both(.multiply, .wrap, q, d))
@@ -938,38 +966,42 @@ positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   return root_one(&l, own, a, 0, type)
 }
 
-// The nearest step of [type] to the root of the lane [lane] of [a], held to the ends of the type.
+// The nearest step of [type] to the root of the lane [lane] of [a], of two the even one, held to the ends of the type.
+//
+// The root of a / p in steps of its own is that of n / d, with n = a * unit * unit and d = p without what both have in
+// common. With q and r for what n / d gives and leaves, and x for the root of q rounded down, it lies between x and
+// x + 1, and past the middle of them if q + r / d is more than x * x + x + 1 / 4.
 positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, type: Pir.Type) -> u32 {
-  // The root of a / p in steps of its own is that of a * unit * unit / p.
   let unit = l.unit(own.value)
   let square = unit.times(unit)
   let p = l.unit(a)
+  let g = Widths.common(square, p)
+  let down = p.quotient(g)
   let long = Pir.single(kind = .u128)
   let half = Pir.single(kind = .i64)
-  let g = Widths.common(square, p)
-  let up = square.quotient(g)
-  let down = p.quotient(g)
   let limit = limits(&l, own.type)
-  // A root of what has more than 128 bits is past the end of every type, as is that of the greatest number of so many.
-  let all = Bounds.full(.u128)
-  if down == Edges.of(1) {
-    let n = l.narrowed(held_long(&l, times_long(&l, l.long_lane(a, lane, 4), up), Bounds.from(Edges.End()), all), long)
-    let made = l.of_one(.root, n, half)
-    return l.stored(near(&l, made, half, limit), type)
-  }
-  // The nearest root is half of one more than the root below of four times as much.
-  let four = LongNumbers.divided(
-    &l,
-    times_long(&l, l.long_lane(a, lane, 4), up.times(Edges.of(4))),
-    l.number_words(down, 4),
-    false,
-  )
-  let n = l.narrowed(held_long(&l, four, Bounds.from(Edges.End()), all), long)
-  let near_ = l.into(l.of_one(.root, n, half), long)
-  let is_more = l.both(.greater, .proved, l.both(.multiply, .wrap, near_, near_), n)
-  let below = l.both(.subtract, .wrap, near_, l.chosen(is_more, l.constant(long, 1), l.zero(long)))
-  let made = l.both(.shift_right, .proved, l.both(.add, .wrap, below, l.constant(long, 1)), l.constant(long, 1))
-  return l.stored(near(&l, l.into(made, half), half, limit), type)
+  let n = times_long(&l, l.long_lane(a, lane, 4), square.quotient(g))
+  let is_whole = down == Edges.of(1)
+  let d = l.number_words(down, 4)
+  let whole = if is_whole then n else LongNumbers.divided(&l, n, d, false)
+  // From 2 to the power of 126 on the root is past the end of every type, as that of the number before it is, rounded.
+  let last = Edges.power(126).more(-1)
+  let is_over = LongNumbers.compared(&l, .greater, whole, l.number_words(last, 4), false)
+  let q = l.chosen(is_over, l.number(long, last), l.narrowed(whole, long))
+  let near_ = l.into(l.of_one(.root, q, half), long)
+  if is_whole { return l.stored(l.into(near_, half), type) }
+  let one = l.constant(long, 1)
+  let is_less = l.both(.greater, .proved, l.both(.multiply, .wrap, near_, near_), q)
+  let x = l.both(.subtract, .wrap, near_, l.chosen(is_less, one, l.zero(long)))
+  let middle = l.both(.add, .wrap, l.both(.multiply, .wrap, x, x), x)
+  let rest = LongNumbers.sum(&l, n, LongNumbers.product(&l, whole, d), true)
+  let four = LongNumbers.shifted(&l, rest, 2, true, false)
+  let is_odd = l.both(.unequal, .proved, l.both(.bits_and, .proved, x, one), l.zero(long))
+  let is_tie = l.both(.bits_and, .proved, LongNumbers.compared(&l, .equal, four, d, false), is_odd)
+  let is_more = l.both(.bits_or, .proved, LongNumbers.compared(&l, .greater, four, d, false), is_tie)
+  let is_there = l.both(.bits_and, .proved, l.both(.equal, .proved, q, middle), is_more)
+  let is_up = l.both(.bits_or, .proved, l.both(.greater, .proved, q, middle), is_there)
+  return l.stored(near(&l, l.both(.add, .wrap, x, l.chosen(is_up, one, l.zero(long))), half, limit), type)
 }
 
 positional fn bits(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {

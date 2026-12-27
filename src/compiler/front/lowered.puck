@@ -488,6 +488,8 @@ export positional fn one(l: &Lowered, v: u32) -> u32 {
   let had = l.now[v] else nowhere
   if had != nowhere { return had }
   if l.type_at(v) != 0 { return l.pointer(l.places[v] else Place()) }
+  // One that stands as words is no single number, and its lowest word is another one.
+  if l.words_in(v) > 0 { l.lack(l.at) }
   let run = l.run_of(v)
   return run[0] else l.zero(l.class(v))
 }

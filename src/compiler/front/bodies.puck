@@ -187,7 +187,14 @@ export positional fn read(c: &Checking.Checking, found: Checking.Found, node: u3
 /// The value of the type [type] that [node] gives, stored as a place of that type has it, or [nowhere] if something is
 /// wrong.
 export positional fn placed(c: &Checking.Checking, node: u32, type: u32) -> u32 {
-  return stored(&c, expression(&c, node, type), type, node)
+  return stored(&c, whole(&c, node, type), type, node)
+}
+
+/// What [node] gives where it is all of what a place of the type [type] takes. A `wrap` that stands there has the width
+/// of that place, and one within something else that of its operands.
+export positional fn whole(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  c.in_place = if type == 0 then nowhere else Typing.ungrouped(&c, node)
+  return expression(&c, node, type)
 }
 
 /// What a condition says: a truth value.
@@ -350,6 +357,7 @@ export positional fn stored(
   if not c.is_known(type) or found.is == .broken { return nowhere }
   let is = c.row(type).is
   if found.is == .waiting {
+    c.in_place = found.node
     let made = settled(&c, found, type, node)
     return if is_wrong(&c, made) then nowhere else stored(&c, made, type, node)
   }
@@ -750,7 +758,7 @@ positional fn list_in_place(c: &Checking.Checking, node: u32, of: u32, whole: u3
   let all = stack(Lists.List(Checking.Taken))
   var part = c.first(node)
   while part != nowhere bound nowhere {
-    let one = expression(&c, part, of)
+    let one = whole(&c, part, of)
     if one.is == .broken { return one }
     c.work.push(&all, Checking.Taken(node = part, found = one))
     part = c.after(node, part)
@@ -809,7 +817,9 @@ positional fn of_local(c: &Checking.Checking, at: u32, node: u32) -> Checking.Fo
     c.draft.assign(at, c.draft.number(own.type, 0))
     return c.broken()
   }
-  return Operators.value(&c, now, own.type)
+  var found = Operators.value(&c, now, own.type)
+  found.is_cut = own.is_cut
+  return found
 }
 
 // The token of the name that the declaration [node] gives.
@@ -1426,8 +1436,10 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
   let is_sum = Operators.kind_of(&c, want).is_integer() and c.kind(Typing.ungrouped(&c, x)) == .Binary
   var first = value(&c, x, if is_sum and op != .shift_left and op != .shift_right then want else beside_x)
   if first.is == .waiting and is_number_node(&c, first.node) {
-    // It comes before what stands behind the sign, so the type of that is asked for by its look.
-    let type = Calling.hint(&c, y)
+    // It comes before what stands behind the sign, so the type of that is asked for by its look. The count of a shift
+    // says nothing of what is shifted.
+    let is_shift = op == .shift_left or op == .shift_right
+    let type = if is_shift then want else Calling.hint(&c, y)
     if type != 0 and Operators.kind_of(&c, type) != .none {
       first = numeric(&c, first.node, Operators.spread(&c, type, 1))
     }
@@ -1722,6 +1734,11 @@ positional fn hinted(c: &Checking.Checking, nodes: [u32], want: u32) -> u32 {
   return 0
 }
 
+// Has the way [node] of a choice be all of what a place takes if the whole choice is that.
+positional fn hands_place(c: &Checking.Checking, node: u32, is_placed: bool) {
+  c.in_place = if is_placed then Typing.ungrouped(&c, node) else nowhere
+}
+
 // What [node] gives as one way of a choice. A place that is lent with `&` stays one: its address goes on.
 positional fn way_value(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let found = expression(&c, node, want)
@@ -1800,6 +1817,7 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   var is_right = true
   var is_exact = true
   var is_formula = false
+  var is_cut = false
   var count: u32 = 0
   for one in ways {
     if one.found.is == .broken { is_right = false }
@@ -1812,6 +1830,7 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
     if not is_right or one.found.is != .value { continue }
     is_exact = false
     is_formula = is_formula or one.found.is_formula
+    is_cut = is_cut or one.found.is_cut
     let next = meeting(&c, type, one.found.type, node, want)
     if next == 0 { is_right = false } else { type = next }
   }
@@ -1837,6 +1856,7 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   }
   let given = d.close(at, stack([type]))
   if not is_right { return c.broken() }
+  for one in ways { if one.left != nowhere { Operators.widens(&c, one.found, type, one.node) } }
   let made = d.operands.get(given.at) else nowhere
   if is_fixed and count > 1 {
     let stored_unit = Edges.power(Operators.kind_of(&c, type).fraction())
@@ -1845,6 +1865,7 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   }
   var found = Operators.value(&c, made, type)
   found.is_formula = is_formula
+  found.is_cut = is_cut
   return found
 }
 
@@ -1899,6 +1920,7 @@ positional fn type_of_numbers(c: &Checking.Checking, ways: [Way], want: u32, nod
 // `if c then a else b`.
 positional fn choice(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let d = &c.draft
+  let is_placed = c.in_place == node
   let test = condition(&c, c.first(node))
   let nodes = stack([c.part(node, 1), c.part(node, 2)])
   let due = hinted(&c, nodes, want)
@@ -1911,6 +1933,7 @@ positional fn choice(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fo
   let ways = stack([Way; 2])
   for k in 0..2u32 {
     let _ = d.enter(at)
+    hands_place(&c, nodes[k], is_placed)
     ways[k] = way_out(&c, at, way_value(&c, nodes[k], due), due, nodes[k])
     d.end()
   }
@@ -1923,6 +1946,7 @@ positional fn choice(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fo
 // `a else b`: what fails in `a` gives `b`.
 positional fn instead(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let d = &c.draft
+  let is_placed = c.in_place == node
   let x = c.first(node)
   let y = c.part(node, 1)
   var due = hinted(&c, stack([x, y]), want)
@@ -1933,11 +1957,13 @@ positional fn instead(c: &Checking.Checking, node: u32, want: u32) -> Checking.F
   let ways = stack([Way; 2])
   let _ = d.enter(at)
   c.fails = at
+  hands_place(&c, x, is_placed)
   let tried = fitted(&c, way_value(&c, x, due), due, x)
   c.fails = fails
   ways[0] = way_out(&c, at, tried, due, x)
   d.end()
   let _ = d.enter(at)
+  hands_place(&c, y, is_placed)
   let other = if c.kind(y) == .Block then c.broken()
       else way_value(&c, y, if due != 0 then due else open_type(&c, tried))
   ways[1] = way_out(&c, at, other, if due != 0 then due else open_type(&c, tried), y)
@@ -2203,7 +2229,7 @@ positional fn bound_to(
   let d = &c.draft
   if other == nowhere {
     c.is_discarded = is_dropped and c.kind(part) == .Invoke
-    let found = expression(&c, part, type)
+    let found = whole(&c, part, type)
     c.is_discarded = false
     if is_dropped { return found }
     return if type != 0 then as_stored(&c, found, type, part) else found
@@ -2212,7 +2238,7 @@ positional fn bound_to(
   let at = d.begin_way(Core.Step(op = .attempt, node = node), [])
   let _ = d.enter(at)
   c.fails = at
-  let tried = expression(&c, part, type)
+  let tried = whole(&c, part, type)
   var found = if type != 0 then as_stored(&c, tried, type, part) else opened_there(&c, tried, part)
   c.fails = fails
   let left = d.operands.count
@@ -2335,6 +2361,7 @@ positional fn name_it(
       return
     }
     local.type = own.type
+    local.is_cut = own.is_cut
     // A name that stays stands for the number itself, however great. A variable is a place, which has to hold it, and
     // any other of its type.
     if changes {
@@ -2648,7 +2675,7 @@ positional fn write(c: &Checking.Checking, to: Checking.Found, from: u32, node: 
     return
   }
   // `camps[i] = Camp(gold = 9)` has it begin anew there. The values are worked out before the first is written.
-  let found = expression(&c, from, if is.form == .array then cell_of(&c, to.type) else to.type)
+  let found = whole(&c, from, if is.form == .array then cell_of(&c, to.type) else to.type)
   fill(&c, to, found, from)
   if found.is != .broken { Stirring.stirred(&c, to.value, to.type) }
 }
@@ -2778,6 +2805,7 @@ positional fn cut(
 ) -> Checking.Found {
   let d = &c.draft
   if found.is == .broken { return found }
+  d.node = node
   let kind = Operators.kind_of(&c, type)
   let own = Operators.kind_of(&c, found.type)
   if found.is == .value and own.is_fixed() { return cut_fixed(&c, found, op, node, inner) }
@@ -3488,6 +3516,7 @@ positional fn give_back(c: &Checking.Checking, node: u32) {
 // `match x { .. }`, as a statement or, if it is a value, one of the type [want].
 positional fn matched(c: &Checking.Checking, node: u32, want: u32, is_value: bool) -> Checking.Found {
   let d = &c.draft
+  let is_placed = c.in_place == node
   let test = c.first(node)
   var found = expression(&c, test, 0)
   if found.is == .constant { found = Constants.value_of(&c, found, test) }
@@ -3542,7 +3571,7 @@ positional fn matched(c: &Checking.Checking, node: u32, want: u32, is_value: boo
     }
     let body = c.part(arm, sat(c.count(arm) - 1))
     if is_value {
-      d.room.push(&ways, value_of_block(&c, at, body, due))
+      d.room.push(&ways, value_of_block(&c, at, body, due, is_placed))
     } else {
       c.fails = nowhere
       block(&c, body)
@@ -3585,6 +3614,7 @@ positional fn value_of_block(
   at: u32,
   node: u32,
   want: u32,
+  is_placed: bool,
 ) -> Way depth most_deep bound greatest(u32) {
   let d = &c.draft
   let last = if c.count(node) == 0 then nowhere else c.part(node, sat(c.count(node) - 1))
@@ -3598,11 +3628,13 @@ positional fn value_of_block(
     let kind = c.kind(last)
     if kind == .Value {
       let one = c.first(last)
+      hands_place(&c, one, is_placed)
       way = way_out(&c, at, way_value(&c, one, want), want, one)
     } else if kind == .Match {
+      hands_place(&c, last, is_placed)
       way = way_out(&c, at, matched(&c, last, want, true), want, last)
     } else if kind == .If and c.count(last) == 3 {
-      way = branch_value(&c, at, last, want)
+      way = branch_value(&c, at, last, want, is_placed)
     } else {
       c.fails = nowhere
       statement(&c, last)
@@ -3634,6 +3666,7 @@ positional fn branch_value(
   at: u32,
   node: u32,
   want: u32,
+  is_placed: bool,
 ) -> Way depth most_deep bound greatest(u32) {
   let d = &c.draft
   let test = condition(&c, c.first(node))
@@ -3648,7 +3681,8 @@ positional fn branch_value(
   for k in 0..2u32 {
     let _ = d.enter(inner)
     let part = c.part(node, k + 1)
-    ways[k] = if c.kind(part) == .If then branch_value(&c, inner, part, due) else value_of_block(&c, inner, part, due)
+    ways[k] = if c.kind(part) == .If then branch_value(&c, inner, part, due, is_placed)
+        else value_of_block(&c, inner, part, due, is_placed)
     d.end()
   }
   c.fails = fails
@@ -4264,7 +4298,7 @@ positional fn call_made(
     if is.form == .behaviour { continue }
     let is_led = nth < leads
     let is_said = not (has_versions and Calling.differs(&c, f, nth)) and not Opens.is_open(&c, type)
-    var own = if is_led then one.found else expression(&c, one.node, if is_said then type else 0)
+    var own = if is_led then one.found else whole(&c, one.node, if is_said then type else 0)
     if is_led { own.is_lent = true }
     // The functions of a module change its state, which an input leads to.
     if is_led and own.is_owned { own.writes = true }
@@ -4500,7 +4534,7 @@ export positional fn block_value(c: &Checking.Checking, node: u32, type: u32) ->
   let d = &c.draft
   let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = d.enter(at)
-  let ways = stack([value_of_block(&c, at, node, type)])
+  let ways = stack([value_of_block(&c, at, node, type, true)])
   if ways[0].found.is == .broken and ways[0].left != nowhere and c.count(node) == 0 {
     c.tell(
       .A007,
@@ -4771,7 +4805,7 @@ positional fn members_of(c: &Checking.Checking, node: u32, args: u32, type: u32,
     let one = &taken[nth] else { break }
     if c.row(part.type).traits & .in_place != .none {
       let is = c.row(part.type).is
-      one.found = expression(&c, one.node, if is.form == .array then cell_of(&c, part.type) else part.type)
+      one.found = whole(&c, one.node, if is.form == .array then cell_of(&c, part.type) else part.type)
       if one.found.is == .broken { is_right = false }
       continue
     }
@@ -4998,6 +5032,7 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
       if own.does == .bits or own.does == .end { return Rooms.no_type_there(&c, node, one) }
     }
     wrap, sat {
+      let is_whole_place = c.in_place == node
       if not Calling.has_count(&c, node, args, 1) { return c.broken() }
       let becomes: Core.Op = if own.does == .wrap then .wrap else .saturate
       // Around a conversion it says what becomes of a number that does not fit that type.
@@ -5006,10 +5041,13 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
         let of = asked(&c, value(&c, to.of, 0), to.of)
         if of.is == .broken { return of }
         if Operators.kind_of(&c, of.type).is_integer() or (of.is == .exact and c.m.exacts.is_whole(of.exact)) {
-          return cut(&c, of, becomes, to.type, node, one)
+          // The conversion says the width, so nobody can have meant another one.
+          var made = cut(&c, of, becomes, to.type, node, one)
+          made.is_cut = false
+          return made
         }
       }
-      let is_number = Operators.kind_of(&c, want).is_integer()
+      let is_number = is_whole_place and Operators.kind_of(&c, want).is_integer()
       let cuts = c.cuts
       c.cuts = own.does == .wrap
       let of = value(&c, one, if is_number then want else 0)
@@ -5028,7 +5066,9 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
         )
         return c.broken()
       }
-      return cut(&c, found, becomes, want, node, one)
+      // A `sat` stops at the ends of the type of its operands wherever it stands. The place says the type of a bare number.
+      let is_placed = is_number and (becomes == .wrap or found.is == .exact)
+      return cut(&c, found, becomes, if is_placed then want else 0, node, one)
     }
     address { return Addressing.address(&c, node, one, address_of(&c, one)) }
     load, store, share, swap_if, claim, keep { return addressed(&c, node, own, args, want) }
@@ -5192,7 +5232,7 @@ positional fn room_here(c: &Checking.Checking, node: u32, args: u32, want: u32) 
     made.is_made = true
     if is_call {
       if c.row(type).traits & .in_place != .none {
-        let found = expression(&c, one, type)
+        let found = whole(&c, one, type)
         fill(&c, made, found, one)
         return if found.is == .broken then found else made
       }
@@ -5628,7 +5668,7 @@ positional fn query_value(c: &Checking.Checking, node: u32, want: u32) -> Checki
   }
   let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = d.enter(at)
-  let ways = stack([value_of_block(&c, at, node, want)])
+  let ways = stack([value_of_block(&c, at, node, want, false)])
   d.end()
   return met(&c, at, ways, want, node)
 }
@@ -6320,7 +6360,7 @@ positional fn input_given(c: &Checking.Checking, input: Modules.Input, node: u32
     return at
   }
   let asks = c.row(if is.form == .array then is.of else input.type).is.marks & .asks != .none
-  let found = expression(&c, node, input.type)
+  let found = whole(&c, node, input.type)
   if found.is == .broken { return nowhere }
   if found.is == .place and c.row(found.type).same == c.row(input.type).same { return found.value }
   if is.form == .array and found.is == .value and c.row(found.type).is.form == .view {

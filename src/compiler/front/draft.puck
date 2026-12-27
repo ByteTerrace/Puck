@@ -59,6 +59,7 @@ export struct Local {
   of: u32 = nowhere         /// The variable that it is an atom of, or the loop that gives it an element each turn.
   counts: bool = false      /// Whether it is the counter of a loop.
   can_miss: bool = false    /// Whether it is a block that a call can leave out, and nobody asked.
+  is_cut: bool = false      /// Whether nobody said its type, and it stands for a number that was cut to that.
   is_exact: bool = false    /// Whether it is the number [exact], which has no type, as what a constant loop counts.
   exact: Exacts.Number = Exacts.Number()
 }

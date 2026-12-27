@@ -193,6 +193,9 @@ positional fn numbers(
       else if b.is == .exact then p
       else if is_fixed and not first.is_fixed() then q
       else p
+  // The narrower side becomes as wide as the other one.
+  Operators.widens(&c, a, b.type, x)
+  Operators.widens(&c, b, a.type, y)
   let left = side_of(&c, a, base, b, x)
   let right = side_of(&c, b, base, a, y)
   if left == nowhere or right == nowhere { return c.broken() }

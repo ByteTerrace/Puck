@@ -239,6 +239,21 @@ export positional fn takes_loose(op: Op) -> bool {
   }
 }
 
+/// Whether a step that does [op] does nothing but give a value.
+export positional fn is_quiet(op: Op) -> bool {
+  return match op {
+    add, subtract, multiply, divide, remainder, scale, negate, absolute, least, greatest, clamp { true }
+    shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, to_nearest, to_floor, raw {
+      true
+    }
+    vector, lane, insert, total, every, some, equal, unequal, less, at_most, greater, at_least, select { true }
+    count_ones, leading_zeros, trailing_zeros, make, variant, member, element, whole, holding, state, load, note {
+      true
+    }
+    else { false }
+  }
+}
+
 /// What a check asks. The first operand is what it is about.
 export enum Check {
   none

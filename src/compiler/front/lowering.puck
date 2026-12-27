@@ -997,14 +997,17 @@ positional fn hands(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
   let class = w.l.class(as_)
   if class.kind != .none and class.kind.bytes() < 32 {
     if w.l.is_laned(as_) {
-      for k in 0..class.lanes { w.l.c.room.push(&to, w.l.into(w.l.lane_in(v, k), Pir.lane(of = class))) }
+      for k in 0..class.lanes { w.l.c.room.push(&to, lane_as(&w.l, v, k, w.l.unit(as_), Pir.lane(of = class))) }
       return
     }
     w.l.c.room.push(&to, Counting.in_steps(&w.l, v, w.l.unit(as_), class))
     return
   }
   if class.kind.bytes() == 32 {
-    for k in 0..max(class.lanes, 1) { w.l.c.room.push_all(&to, w.l.long_lane(v, k, w.l.words_in(as_))) }
+    let words = w.l.words_in(as_)
+    for k in 0..max(class.lanes, 1) {
+      w.l.c.room.push_all(&to, Counting.words_of(&w.l, v, k, w.l.unit(as_), words))
+    }
     return
   }
   let _ = type
@@ -1018,6 +1021,12 @@ positional fn hands(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
     if is_marked(&w, atom) { hands_atom(&w, w.l.atom(v, one.nth), atom, &to) }
     atom = one.next
   }
+}
+
+// The lane [lane] of [v] as one number of [type], in steps of which [unit] are the number 1.
+positional fn lane_as(l: &Lowered.Lowered, v: u32, lane: u32, unit: Edges.End, type: Pir.Type) -> u32 {
+  if l.unit(v) == unit and l.words_in(v) == 0 { return l.into(l.lane_in(v, lane), type) }
+  return l.narrowed(Counting.words_of(&l, v, lane, unit, 4), type)
 }
 
 // The same for an atom, which is a number or a place.
@@ -1174,7 +1183,7 @@ positional fn runs(w: &Lowering, from: u32, end: u32) depth most_deep bound grea
         faults(&w, at, own)
         break
       }
-      else { plain(&w, at, own) }
+      else { if not w.l.widths.is_idle(own) { plain(&w, at, own) } }
     }
     at = behind(&w, at)
   }
@@ -1429,7 +1438,7 @@ positional fn test_of(w: &Lowering, own: Core.Step) -> u32 {
     if at >= region.end { return nowhere }
     let step = w.l.body.step(at)
     if step.op == .branch { break }
-    if not is_quiet(step.op) or not is_reached(&w, at) { return nowhere }
+    if not Core.is_quiet(step.op) or not is_reached(&w, at) { return nowhere }
     at = sat(at + 1)
   }
   let step = w.l.body.step(at)
@@ -1440,21 +1449,6 @@ positional fn test_of(w: &Lowering, own: Core.Step) -> u32 {
   let off = w.l.body.step(other.first)
   if on.op != .leave or on.to != at or off.op != .leave or off.to != region(&w, own.region).owner { return nowhere }
   return if is_reached(&w, first.first) and is_reached(&w, other.first) then at else nowhere
-}
-
-// Whether a step does nothing but give a value.
-positional fn is_quiet(op: Core.Op) -> bool {
-  return match op {
-    add, subtract, multiply, divide, remainder, scale, negate, absolute, least, greatest, clamp { true }
-    shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, to_nearest, to_floor, raw {
-      true
-    }
-    vector, lane, insert, total, every, some, equal, unequal, less, at_most, greater, at_least, select { true }
-    count_ones, leading_zeros, trailing_zeros, make, variant, member, element, whole, holding, state, load, note {
-      true
-    }
-    else { false }
-  }
 }
 
 // Whether the loop [own] asks in front of its first turn whether that comes at all.

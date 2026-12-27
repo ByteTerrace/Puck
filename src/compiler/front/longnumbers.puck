@@ -168,6 +168,11 @@ export positional fn divided(l: &Lowered.Lowered, a: [u32], b: [u32], is_rest: b
   let zero = l.zero(word)
   let long = Pir.single(kind = .u128)
   let words = count(a)
+  // One of the two can be known to be long.
+  let is_long = any(for k in 2..max(words, 2) {
+    (l.known(at(&l, a, k)) else 0) != 0 or (l.known(at(&l, b, k)) else 0) != 0
+  })
+  if is_long { return by_bits(&l, a, b, is_rest) }
   var high = zero
   for k in 2..max(words, 2) {
     high = l.both(.bits_or, .proved, high, l.both(.bits_or, .proved, at(&l, a, k), at(&l, b, k)))

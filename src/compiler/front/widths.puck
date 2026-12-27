@@ -1,0 +1,594 @@
+/// In how many bits the numbers of a function are worked out. A number of core is exact, however great it is, and a
+/// processor has types. So this says of each number what somebody reads of it, and what has that:
+///
+///     wrap(a * b + c)     // the low bits, as many as the `wrap` keeps
+///     (x + y) / 2         // all of the sum: a type that has its whole range
+///     x * y < 5           // all of the product, in as many words of 64 bits as that takes
+///
+/// Both ask here: the check of a source, which refuses what has no width ([refused]), and whoever makes code of it. A
+/// type is never picked because it is the largest one. Where none has the whole range there are the low bits, if nobody
+/// reads more, there are words, or there is a mistake.
+///
+/// - What is added, multiplied, chosen or held against another number has up to [most] bits beside its sign.
+/// - What is divided or shifted down is a number of a type, of up to [most_divided] bits, or of 256 where the source
+///   has such a number beside it or a place that takes one. A quotient of so many bits takes long, and nobody would see
+///   it.
+/// - A formula of fixed-point numbers has 256 bits, with all that rounds it.
+/// - Where the low bits are enough there is no limit.
+///
+/// The lanes of a vector are numbers like any others.
+module Widths
+import BigIntegers
+import Bounds
+import Core
+import Edges
+import Kinds
+import Lists
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+/// The most bits of a number where it is worked out, beside the one that says whether it is below zero.
+export const most: u32 = 512
+
+/// The most words of 64 bits that this takes, with the sign.
+export const most_words: u32 = most / 64 + 1
+
+/// The most bits of what is divided or shifted down where no type of 256 bits is in sight.
+export const most_divided: u32 = 128
+
+/// What is read of a number.
+export struct Read {
+  low: Kinds.Kind = .none   /// No more than its low bits, as many as a number of this kind has,
+  is_whole: bool = false    /// or all of it.
+  is_long: bool = false     /// Whether a number of 256 bits stands beside it, or it goes where one is due.
+}
+
+/// A whole number of up to 512 bits and its sign, or one that has more.
+export struct Long { low: u256 = 0 high: u256 = 0 is_below: bool = false is_far: bool = false }
+
+/// Between which numbers the value [value] lies, where these are too far off to be the ends of a range.
+export struct Reach { value: u32 = nowhere low: Long = Long() high: Long = Long() }
+
+export struct Widths {
+  room: Supplies.Supply
+  types: &[Types.Table]
+  body: Core.Body
+  made: [Bounds.Range]      // Between which numbers each value lies, in the steps that it counts.
+  reads: &[Read]
+  reaches: Lists.List(Reach)
+}
+
+/// Looks at the code [body], of whose values [made] says where they lie.
+export positional fn begin(
+  w: &Widths,
+  room: Supplies.Supply,
+  types: &[Types.Table],
+  body: Core.Body,
+  made: [Bounds.Range],
+) {
+  w.room = room
+  w.types = types
+  w.body = body
+  w.made = made
+  w.reaches = Lists.List(memory = [])
+  w.reads = w.room.zeros(length(body.values))
+  for step in body.steps { reaches_by(&w, step) }
+  // Each step stands behind what it reads, so one walk from the end finds all readers of a number before its maker.
+  for n in 0..length(body.steps) { reads_of(&w, body.steps[length(body.steps) - 1 - n]) }
+}
+
+// ---- Types
+
+/// What the type [type] says of a number, or a type that is none if it is no number.
+export positional fn plain(w: &Widths, type: u32) -> Types.Type {
+  let types = &w.types[0] else { return Types.Type() }
+  let row = types.row(type)
+  if row.is.form == .tag { return Types.Type(form = .plain, kind = .u8, lanes = 1) }
+  let is_number = row.is.form == .plain or (row.is.form == .choice and row.traits & .holds == .none)
+  return if is_number and row.is.kind != .ptr then row.is else Types.Type()
+}
+
+/// Between which numbers the value [v] lies, in the steps that it counts.
+export positional fn range(w: &Widths, v: u32) -> Bounds.Range {
+  let value = w.body.value(v)
+  if value.is == .constant { return Bounds.only(w.body.numbers[value.of] else Edges.End()) }
+  return w.made[v] else Bounds.any
+}
+
+/// How many steps of the value [v] are the number 1.
+export positional fn unit(w: &Widths, v: u32) -> Edges.End {
+  let own = w.body.value(v)
+  if own.unit != 0 { return w.body.numbers[own.unit] else Edges.of(1) }
+  let kind = w.plain(own.type).kind
+  return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
+}
+
+/// The least type that has all numbers of [range], for one that was meant as [kind], or `none` where no type has them.
+export positional fn kind_for(range: Bounds.Range, kind: Kinds.Kind) -> Kinds.Kind? {
+  let has_sign = range.low.near() < 0
+  if not kind.is_fixed() {
+    let is_plain = kind != .bool and kind != .none and not kind.is_float()
+    if is_plain and range.within(Bounds.full(kind)) { return kind }
+    if kind.bytes() <= 4 {
+      if not has_sign and range.within(Bounds.full(.u32)) { return .u32 }
+      if range.within(Bounds.full(.i32)) { return .i32 }
+    }
+    if not has_sign {
+      for one in stack([Kinds.Kind.u64, .u128, .u256]) { if range.within(Bounds.full(one)) { return one } }
+      return none
+    }
+  }
+  for one in stack([Kinds.Kind.i64, .i128, .i256]) { if range.within(Bounds.full(one)) { return one } }
+  return none
+}
+
+// ---- What is read
+
+/// Whether the step [own] is for nothing: nobody reads the number that it gives, and it does nothing else.
+export positional fn is_idle(w: &Widths, own: Core.Step) -> bool {
+  if own.count != 1 or not Core.is_quiet(own.op) or w.plain(own.type).kind == .none { return false }
+  let read = w.reads[own.value] else { return false }
+  return not read.is_whole and read.low == .none
+}
+
+// Notes what the step [own] reads of each of its operands.
+positional fn reads_of(w: &Widths, own: Core.Step) {
+  if w.is_idle(own) { return }
+  let all = w.body.reads(own)
+  let low = low_of(&w, own)
+  let is_long = w.plain(own.type).kind.bytes() == 32
+      or any(for v in all { w.plain(w.body.value(v).type).kind.bytes() == 32 })
+      or (own.value != nowhere and (w.reads[own.value] else Read()).is_long)
+  for k in 0..length(all) {
+    let is_count = own.op == .shift_left and k > 0
+    let is_test = own.op == .select and k == 0
+    let one = &w.reads[all[k]] else { continue }
+    one.is_long = one.is_long or is_long
+    if low == .none or is_count or is_test {
+      one.is_whole = true
+    } else if one.low == .none or one.low.bytes() < low.bytes() {
+      one.low = low
+    }
+  }
+}
+
+// The kind whose low bits are all that the step [own] needs of its operands, or `none` where it needs the whole numbers.
+positional fn low_of(w: &Widths, own: Core.Step) -> Kinds.Kind {
+  let is = w.plain(own.type)
+  if not is.kind.is_integer() { return .none }
+  if own.op == .wrap { return is.kind }
+  let passes = own.op == .add
+      or own.op == .subtract
+      or own.op == .multiply
+      or own.op == .negate
+      or own.op == .shift_left
+      or own.op == .bits_and
+      or own.op == .bits_or
+      or own.op == .bits_xor
+      or own.op == .select
+  if not passes or own.value == nowhere { return .none }
+  let read = w.reads[own.value] else { return .none }
+  if not read.is_whole { return read.low }
+  if not w.body.value(own.value).is_loose { return is.kind }
+  return kind_for(w.range(own.value), is.kind) else .none
+}
+
+/// The kind whose low bits are all that anybody reads of the value [v], or `none`.
+export positional fn low(w: &Widths, v: u32) -> Kinds.Kind {
+  let read = w.reads[v] else { return .none }
+  return if read.is_whole then .none else read.low
+}
+
+/// The type of one lane of the number [v] in the code, or `none` where it stands as words ([words]) or has no width.
+export positional fn kind(w: &Widths, v: u32) -> Kinds.Kind? {
+  let value = w.body.value(v)
+  let is = w.plain(value.type)
+  let range = w.range(v)
+  let is_own = value.unit == 0 and range.within(Bounds.full(is.kind))
+  if value.is == .constant { return if is_own then is.kind else kind_for(range, is.kind) }
+  if value.unit == 0 and not value.is_loose { return is.kind }
+  let low = w.low(v)
+  if low != .none { return low }
+  // A number that is stored counts the steps of its type.
+  if is_own and not is.kind.is_fixed() { return is.kind }
+  return kind_for(range, is.kind)
+}
+
+/// As how many words of 64 bits the number [v] stands, or each lane of it: 0 for one that a processor has as one
+/// number, 4 for one of a type of 256 bits, and more for one that no type has. `none` where it has no width.
+export positional fn words(w: &Widths, v: u32) -> u32 in 0..=most_words? {
+  if let kind = w.kind(v) { return if kind.bytes() == 32 then 4 else 0 }
+  return count_of(w.end(v, false), w.end(v, true))
+}
+
+/// As how many words numbers stand that count the same steps and lie where any of [all] does: 0 where a type of up to
+/// 128 bits has all of them. `none` where they have no width.
+export positional fn words_of(w: &Widths, all: [u32]) -> u32 in 0..=most_words? {
+  var range = Bounds.nothing
+  for v in all { range = range.join(w.range(v)) }
+  if let kind = kind_for(range, .i64) { return if kind.bytes() == 32 then 4 else 0 }
+  var low = Long()
+  var high = Long()
+  for v in all {
+    low = lesser(low, w.end(v, false))
+    high = greater(high, w.end(v, true))
+  }
+  return count_of(low, high)
+}
+
+// ---- How far a number goes that no type has
+
+// The least number that the value [v] is, or the greatest one if it [is_high].
+positional fn end(w: &Widths, v: u32, is_high: bool) -> Long {
+  let range = w.range(v)
+  let own = if is_high then range.high else range.low
+  if not own.is_far() { return long(own) }
+  return first(for one in w.reaches.used() where one.value == v { if is_high then one.high else one.low })
+      else Long(is_below = not is_high, is_far = true)
+}
+
+// Notes where what the step [own] gives lies, if the ends of a range do not go that far.
+positional fn reaches_by(w: &Widths, own: Core.Step) {
+  if own.op == .leave and own.to != nowhere {
+    // What a construct gives lies where any way out of it puts that. All of them stand in front of whoever reads it.
+    let to = w.body.step(own.to)
+    for nth in 0..to.count { joins(&w, sat(to.value + nth), w.body.read(own, nth)) }
+    return
+  }
+  let v = own.value
+  if v == nowhere or own.count != 1 or not w.plain(own.type).kind.is_integer() { return }
+  let range = w.range(v)
+  if w.body.value(v).unit != 0 or (not range.low.is_far() and not range.high.is_far()) { return }
+  let a = w.body.read(own, 0)
+  let b = w.body.read(own, 1)
+  var made = Reach(value = v)
+  match own.op {
+    add {
+      made.low = sum(w.end(a, false), w.end(b, false))
+      made.high = sum(w.end(a, true), w.end(b, true))
+    }
+    subtract {
+      made.low = sum(w.end(a, false), turned(w.end(b, true)))
+      made.high = sum(w.end(a, true), turned(w.end(b, false)))
+    }
+    negate {
+      made.low = turned(w.end(a, true))
+      made.high = turned(w.end(a, false))
+    }
+    absolute { made.high = greater(turned(w.end(a, false)), w.end(a, true)) }
+    multiply {
+      let one = product(w.end(a, false), w.end(b, false))
+      let two = product(w.end(a, false), w.end(b, true))
+      let three = product(w.end(a, true), w.end(b, false))
+      let four = product(w.end(a, true), w.end(b, true))
+      // No square is below zero.
+      made.low = if a == b then Long() else lesser(lesser(one, two), lesser(three, four))
+      made.high = greater(greater(one, two), greater(three, four))
+    }
+    total {
+      let lanes = long(Edges.of(max(w.plain(w.body.value(a).type).lanes, 1)))
+      made.low = product(w.end(a, false), lanes)
+      made.high = product(w.end(a, true), lanes)
+    }
+    least, greatest, clamp {
+      made.low = lesser(w.end(a, false), w.end(b, false))
+      made.high = greater(w.end(a, true), w.end(b, true))
+    }
+    select {
+      let c = w.body.read(own, 2)
+      made.low = lesser(w.end(b, false), w.end(c, false))
+      made.high = greater(w.end(b, true), w.end(c, true))
+    }
+    else { return }
+  }
+  w.room.push(&w.reaches, made)
+}
+
+// Has the value [v] of a construct lie where [given] does too, which a way hands on for it.
+positional fn joins(w: &Widths, v: u32, given: u32) {
+  let range = w.range(v)
+  let is_number = w.plain(w.body.value(v).type).kind.is_integer() and w.body.value(v).unit == 0
+  if given == nowhere or not is_number or (not range.low.is_far() and not range.high.is_far()) { return }
+  let low = w.end(given, false)
+  let high = w.end(given, true)
+  let at = first_position(for one in w.reaches.used() where one.value == v) else {
+    w.room.push(&w.reaches, Reach(value = v, low = low, high = high))
+    return
+  }
+  if let one = &w.reaches.used()[at] {
+    one.low = lesser(one.low, low)
+    one.high = greater(one.high, high)
+  }
+}
+
+// How many bits a number between [low] and [high] takes, or `none` for more than are counted. One that can be below
+// zero has a bit for its sign, and goes one further down than up.
+positional fn bits_between(low: Long, high: Long) -> u32 in 0..=most + 1? {
+  if low.is_far or high.is_far { return none }
+  if not low.is_below { return bits_of(high) }
+  let up = if high.is_below then 0 else bits_of(high)
+  return max(bits_of(sum(low, Long(low = 1))), up) + 1
+}
+
+positional fn count_of(low: Long, high: Long) -> u32 in 0..=most_words? {
+  let bits = bits_between(low, high) else { return none }
+  return max((bits + 63) / 64, 5)
+}
+
+/// How many bits a number between those that the value [v] can be takes, or 0 for more than are counted.
+export positional fn bits(w: &Widths, v: u32) -> u32 { return bits_between(w.end(v, false), w.end(v, true)) else 0 }
+
+positional fn bits_of(a: Long) -> u32 in 0..=512 {
+  return if a.high != 0 then 512 - lzcnt(a.high) else 256 - lzcnt(a.low)
+}
+
+// ---- Numbers of up to 512 bits
+
+positional fn long(end: Edges.End) -> Long {
+  let size = end.size()
+  // The number is [Edges.End.at] and so many times 2 to the power of 256, and bits below zero count one of these.
+  let below: i32 = if size.at < 0 then 1 else 0
+  return Long(low = size.bits(), high = u256(max(size.laps - below, 0)), is_below = end.near() < 0)
+}
+
+positional fn is_zero(a: Long) -> bool { return a.low == 0 and a.high == 0 and not a.is_far }
+
+positional fn turned(a: Long) -> Long {
+  var made = a
+  made.is_below = not a.is_below and not is_zero(a)
+  return made
+}
+
+// Whether [a] is less than [b], apart from their signs.
+positional fn is_smaller(a: Long, b: Long) -> bool {
+  if a.is_far or b.is_far { return not a.is_far }
+  return a.high < b.high or (a.high == b.high and a.low < b.low)
+}
+
+positional fn is_less(a: Long, b: Long) -> bool {
+  if a.is_below != b.is_below { return a.is_below }
+  return if a.is_below then is_smaller(b, a) else is_smaller(a, b)
+}
+
+positional fn lesser(a: Long, b: Long) -> Long { return if is_less(b, a) then b else a }
+positional fn greater(a: Long, b: Long) -> Long { return if is_less(a, b) then b else a }
+
+positional fn sum(a: Long, b: Long) -> Long {
+  if a.is_far or b.is_far { return Long(is_below = if a.is_far then a.is_below else b.is_below, is_far = true) }
+  if a.is_below == b.is_below {
+    let low = wrap(a.low + b.low)
+    let carry: u256 = if low < a.low then 1 else 0
+    let high = wrap(a.high + b.high)
+    let made = wrap(high + carry)
+    return Long(low = low, high = made, is_below = a.is_below, is_far = high < a.high or made < high)
+  }
+  let is_turned = is_smaller(a, b)
+  let x = if is_turned then b else a
+  let y = if is_turned then a else b
+  let borrow: u256 = if x.low < y.low then 1 else 0
+  var made = Long(low = wrap(x.low - y.low), high = wrap(x.high - y.high - borrow), is_below = x.is_below)
+  if is_zero(made) { made.is_below = false }
+  return made
+}
+
+positional fn product(a: Long, b: Long) -> Long {
+  if is_zero(a) or is_zero(b) { return Long() }
+  let is_below = a.is_below != b.is_below
+  let far = Long(is_below = is_below, is_far = true)
+  if a.is_far or b.is_far or (a.high != 0 and b.high != 0) { return far }
+  let x = if a.high != 0 then a else b
+  let y = if a.high != 0 then b else a
+  let made = Long(low = wrap(x.low * y.low), high = upper(x.low, y.low), is_below = is_below)
+  if x.high == 0 { return made }
+  if upper(x.high, y.low) != 0 { return far }
+  let more = wrap(x.high * y.low)
+  let high = wrap(made.high + more)
+  return if high < more then far else Long(low = made.low, high = high, is_below = is_below)
+}
+
+// The upper half of the product of two numbers of 256 bits, from those of their halves.
+positional fn upper(x: u256, y: u256) -> u256 {
+  let a: u128 = wrap(u128(x >> 128))
+  let b: u128 = wrap(u128(x))
+  let c: u128 = wrap(u128(y >> 128))
+  let d: u128 = wrap(u128(y))
+  let ad = mul_wide(a, d)
+  let bc = mul_wide(b, c)
+  let half: u256 = greatest(u128)
+  let middle = (mul_wide(b, d) >> 128) + (ad & half) + (bc & half)
+  return wrap(mul_wide(a, c) + (ad >> 128) + (bc >> 128) + (middle >> 128))
+}
+
+example {
+  let one = Long(low = greatest(u256))
+  let square = product(one, one)
+  // (2^256 - 1)^2 = 2^512 - 2^257 + 1
+  square.low == 1 and square.high == greatest(u256) - 1
+  let twice = sum(square, sum(one, one))
+  twice.low == greatest(u256) and twice.high == greatest(u256) and bits_of(twice) == 512
+  sum(twice, Long(low = 1)).is_far
+  is_zero(sum(square, turned(square)))
+}
+
+example {
+  let half = Long(low = 1 << 255)
+  let all = sum(half, half)
+  all.low == 0 and all.high == 1 and is_less(half, all) and is_less(turned(all), turned(half))
+  let end = Edges.power(255).plus(Edges.power(255))
+  long(end) == all and long(end.turned()) == turned(all)
+  long(Edges.positive(greatest(u256))) == Long(low = greatest(u256))
+  let square = product(half, half)
+  count_of(Long(), all) == 5 and count_of(turned(all), all) == 5 and count_of(Long(), square) == 8
+  let far = Long(low = greatest(u256), high = greatest(u256))
+  count_of(Long(), far) == 8 and count_of(turned(far), far) == 9 and count_of(Long(), sum(far, Long(low = 1))) == none
+  bits_between(turned(half), Long()) == 256 and bits_between(turned(half), half) == 257
+  bits_between(turned(sum(half, Long(low = 1))), Long()) == 257
+}
+
+// The words of [a], the lowest first.
+positional fn write(a: Long, to: &[u64; 8]) {
+  for k in 0..4 {
+    to[k] = wrap(u64(a.low >> (64 * u32(k))))
+    to[k + 4] = wrap(u64(a.high >> (64 * u32(k))))
+  }
+}
+
+property(a: u256, b: u256, c: u256, by: u32 in 0..256) {
+  let x = Long(low = a, high = b >> by)
+  let y = Long(low = c)
+  let p = stack([u64; 8])
+  let q = stack([u64; 8])
+  let said = stack([u64; 8])
+  let made = stack([u64; 8])
+  write(x, &p)
+  write(y, &q)
+  let has_product = BigIntegers.multiply(a = p, b = q, out = said)
+  let whole = product(x, y)
+  write(whole, &made)
+  whole.is_far == not has_product
+  whole.is_far or made == said
+  let has_sum = BigIntegers.add(a = p, b = q, out = said)
+  let both = sum(x, y)
+  write(both, &made)
+  both.is_far == not has_sum
+  both.is_far or made == said
+  is_smaller(x, y) == (BigIntegers.compare(a = p, b = q) == -1)
+}
+
+property(a: u256, b: u256, c: u256) {
+  let x = Long(low = a, high = b >> 1)
+  let y = Long(low = c, is_below = c != 0)
+  let made = sum(x, y)
+  sum(made, turned(y)) == x
+  turned(made) == sum(turned(x), turned(y))
+  x == y or is_less(y, x) != is_less(x, y)
+}
+
+// ---- Formulas of fixed-point numbers
+
+/// What both [a] and [b] can be divided by at most.
+export positional fn common(a: Edges.End, b: Edges.End) -> Edges.End {
+  var x = a
+  var y = b
+  while y != Edges.End() bound 1024 {
+    let rest = x.rest(y)
+    x = y
+    y = rest
+  }
+  return x
+}
+
+/// Where all lies that is worked out to round a number of [range], which counts steps of which [has] are 1, to steps of
+/// which [unit] are.
+export positional fn rounding(range: Bounds.Range, has: Edges.End, unit: Edges.End) -> Bounds.Range {
+  if has == unit { return range }
+  let by = common(has, unit)
+  let up = unit.quotient(by)
+  let down = has.quotient(by)
+  return Bounds.Range(low = range.low.times(up).minus(down), high = range.high.times(up).plus(down))
+}
+
+/// The range of [v] in steps of which [to] are 1, where these are parts of its own.
+export positional fn spread(w: &Widths, v: u32, to: Edges.End) -> Bounds.Range {
+  let has = w.unit(v)
+  let range = w.range(v)
+  if has == to { return range }
+  let by = to.quotient(has)
+  return Bounds.Range(low = range.low.times(by), high = range.high.times(by))
+}
+
+/// Steps so fine that both [a] and [b] count whole ones: so many of them are 1.
+export positional fn finest(w: &Widths, a: u32, b: u32) -> Edges.End {
+  let p = w.unit(a)
+  let q = w.unit(b)
+  return p.quotient(common(p, q)).times(q)
+}
+
+// Where all lies that the step [own] works out of formulas, or `none` if it is no such step.
+positional fn formula(w: &Widths, own: Core.Step) -> Bounds.Range? {
+  let a = w.body.read(own, 0)
+  let b = w.body.read(own, 1)
+  let is_fixed = a != nowhere and w.plain(w.body.value(a).type).kind.is_fixed()
+  let twice = Edges.of(2)
+  match own.op {
+    round, round_wrap {
+      if not is_fixed and not w.plain(own.type).kind.is_fixed() { return none }
+      return rounding(w.range(a), w.unit(a), w.unit(own.value))
+    }
+    to_nearest { return if is_fixed then rounding(w.range(a), w.unit(a), Edges.of(1)) else none }
+    to_floor { return if is_fixed then w.range(a).join(Bounds.only(w.unit(a))) else none }
+    quotient {
+      if not w.plain(own.type).kind.is_fixed() { return none }
+      // a / p over b / q is a * q over b * p, whose rest is compared with half of what divides.
+      let q = w.unit(b).times(w.unit(own.value))
+      let by = common(w.unit(a), q)
+      let y = w.range(b)
+      let up = q.quotient(by)
+      let down = w.unit(a).quotient(by).times(twice)
+      let top = Bounds.Range(low = w.range(a).low.times(up), high = w.range(a).high.times(up))
+      return top.join(Bounds.Range(low = y.low.times(down), high = y.high.times(down)))
+    }
+    root {
+      if not w.plain(own.type).kind.is_fixed() { return none }
+      let square = w.unit(own.value).times(w.unit(own.value))
+      let up = square.quotient(common(square, w.unit(a))).times(twice).times(twice)
+      return Bounds.Range(low = Edges.End(), high = w.range(a).high.times(up))
+    }
+    equal, unequal, less, at_most, greater, at_least {
+      if not is_fixed or b == nowhere { return none }
+      let to = w.finest(a, b)
+      return w.spread(a, to).join(w.spread(b, to))
+    }
+    else { return none }
+  }
+}
+
+// ---- What is refused
+
+/// Why a number has no width: it takes more bits than can stand there, two numbers have no type together, or a formula
+/// of fixed-point numbers goes too far.
+export enum Why { too_long together formula }
+
+/// That the number [value] has no width where the step [step] works with it, which has room for [most] bits. It takes
+/// [bits], or 0 for more than are counted.
+export struct Refusal { why: Why = .too_long value: u32 = nowhere bits: u32 = 0 most: u32 = 0 }
+
+/// The number that has no width where the step [own] works with it, or `none` if each has one. What lies in the way of
+/// a step is told there, and what is too long for any at the step that makes it.
+export positional fn refused(w: &Widths, own: Core.Step) -> Refusal? {
+  let all = w.body.reads(own)
+  let is = w.plain(own.type)
+  if let range = w.formula(own) {
+    if not range.within(Bounds.full(.i256)) {
+      return Refusal(why = .formula, value = all[0] else nowhere, most = 256)
+    }
+  }
+  let is_divided = own.op == .divide or own.op == .remainder
+  if (is_divided or own.op == .shift_right) and is.kind.is_integer() {
+    let count: u64 = if is_divided then 2 else 1
+    let has_long = any(for v in all { (w.reads[v] else Read()).is_long })
+    let room: u32 = if has_long then 256 else most_divided
+    var whole = Bounds.nothing
+    for v in all[0..min(count, length(all))] {
+      whole = whole.join(w.range(v))
+      if not has_room(w.range(v), is.kind, room) { return Refusal(value = v, bits = w.bits(v), most = room) }
+    }
+    if not has_room(whole, is.kind, room) {
+      return Refusal(why = .together, value = all[0] else nowhere, most = room)
+    }
+  }
+  if own.value == nowhere or own.count != 1 { return none }
+  let value = w.body.value(own.value)
+  let type = w.plain(value.type)
+  if not value.is_loose or not type.kind.is_integer() { return none }
+  let read = w.reads[own.value] else { return none }
+  if (not read.is_whole and read.low == .none) or w.words(own.value) != none { return none }
+  return Refusal(value = own.value, bits = w.bits(own.value), most = most)
+}
+
+positional fn has_room(range: Bounds.Range, kind: Kinds.Kind, bits: u32) -> bool {
+  let made = kind_for(range, kind) else { return false }
+  return 8 * u32(made.bytes()) <= bits
+}

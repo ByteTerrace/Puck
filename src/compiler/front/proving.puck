@@ -111,7 +111,8 @@ positional fn asked(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.St
   let a = k.body.read(own, 0)
   let b = k.body.read(own, 1)
   match own.asks {
-    fits, widens { fit(&c, &k, own, one, a) }
+    fits { fit(&c, &k, own, one, a) }
+    widens { widened(&c, k.body.step(k.cut_at(a, own.type)), Operators.kind_of(&c, own.type)) }
     within { within(&c, &k, own, one, a) }
     ends_within { ends_within(&c, &k, own, one, a) }
     positive { positive(&c, &k, own, one, a) }
@@ -286,6 +287,54 @@ positional fn opposite(c: &Checking.Checking, node: u32, kind: Kinds.Kind, lanes
   } else {
     Naming.instead(&c, node, "\nplaceholder: sat({})")
   }
+}
+
+// The step [own] cuts a number to its type, which then goes where one of [wide] is due.
+positional fn widened(c: &Checking.Checking, own: Core.Step, wide: Kinds.Kind) {
+  let node = own.node
+  let from = Operators.kind_of(&c, own.type)
+  let is_call = c.kind(node) == .Invoke
+  let word = if is_call then c.word(node, 0) else c.own(node)
+  let args = if is_call then Typing.ungrouped(&c, c.first(c.part(node, 1))) else Typing.ungrouped(&c, c.first(node))
+  let b = &c.book
+  b.c = wide.name()
+  c.tell(.T050, node, "`{a}` works in `{b}` before its result becomes `{c}`", word, from.name())
+  if word == "sat" {
+    b.more(0, 0, "\nnote: It stops at the ends of `{b}`, not at those of `{c}`.")
+  } else if word == "~" {
+    b.more(0, 0, "\nnote: The bits above `{b}` stay 0.")
+  } else {
+    b.more(0, 0, "\nnote: The bits above `{b}` are lost.")
+  }
+  let at = c.tree.span(node)
+  let is_reduced = c.kind(args) == .Invoke and (c.word(args, 0) == "abs" or c.word(args, 0) == "sum")
+  if is_reduced {
+    // The wider place takes all of these two as they stand.
+    b.d = c.tree.text_of(args)
+    b.more(
+      at.start,
+      at.end,
+      "\nhelp: Write `{d}` alone to keep all of it, or `{c}({})` if `{b}` is meant.\nsuggestion: {d}",
+    )
+    return
+  }
+  // The first number in it says the width of the whole.
+  var first = args
+  while c.kind(first) == .Binary or c.kind(first) == .Unary or c.kind(first) == .Group bound Checking.most_nested {
+    first = c.first(first)
+  }
+  let part = c.tree.span(first)
+  let type: Kinds.Kind = if not from.is_signed() or wide.is_signed() then wide
+      else if wide.bytes() <= 8 then .i64
+      else if wide.bytes() == 16 then .i128
+      else .i256
+  let before = b.source[at.start..part.start] else ""
+  let behind = b.source[part.end..at.end] else ""
+  b.d = c.kept.joined([before, type.name(), "(", c.tree.text_of(first), ")", behind])
+  b.more(at.start, at.end, "\nhelp: Write `{d}` to widen the operand, or `{c}({})` if `{b}` is meant.")
+  b.a = type.name()
+  b.c = c.tree.text_of(first)
+  b.more(part.start, part.end, "\nsuggestion: {a}({c})")
 }
 
 // A root or a quotient of `unit64` may lie past the end of the type.

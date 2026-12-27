@@ -236,6 +236,16 @@ positional fn same_steps(c: &Checking.Checking, a: u32, b: u32) -> bool {
   return x == y or (x.is_integer() and y.is_integer())
 }
 
+/// Asks that [found], a number that a `wrap` or the like cut to its type, is the same number where the wider [type] is
+/// due: whoever wrote it may have meant either width.
+export positional fn widens(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) {
+  if not found.is_cut or found.is != .value { return }
+  let from = kind_of(&c, found.type)
+  let to = kind_of(&c, type)
+  if not from.is_integer() or not to.is_integer() or to.bytes() <= from.bytes() { return }
+  let _ = c.draft.check(.widens, stack([found.value]), type, node, nowhere)
+}
+
 /// Has the constant [number], which stands at [node], be a value of [type], or tells why it is none.
 export positional fn constant_in(c: &Checking.Checking, number: Exacts.Number, type: u32, node: u32) -> u32 {
   let is = c.row(type).is
@@ -298,6 +308,7 @@ export positional fn number_in(c: &Checking.Checking, found: Checking.Found, typ
     // Whether a secret goes where all may read is asked of the code as a whole.
   }
   if to.kind.is_integer() {
+    widens(&c, found, type, node)
     fits(&c, found.value, type, node)
     return found.value
   }
@@ -468,7 +479,10 @@ export positional fn arithmetic(
     )
     return c.broken()
   }
-  return whole(&c, op, a, b, node, y, yields)
+  var made = whole(&c, op, a, b, node, y, yields)
+  let is_shift = op == .shift_left or op == .shift_right
+  made.is_cut = made.is_cut or (a.is == .value and a.is_cut) or (b.is == .value and b.is_cut and not is_shift)
+  return made
 }
 
 // A number that two numbers without a type make.
@@ -595,6 +609,8 @@ positional fn whole(
     apart(&c, a.type, b.type, node)
     return c.broken()
   }
+  widens(&c, a, type, node)
+  widens(&c, b, type, y)
   let first = operand(&c, a, type, op, node)
   let second = operand(&c, b, type, op, y)
   if first == nowhere or second == nowhere { return c.broken() }
@@ -952,7 +968,9 @@ positional fn turned(c: &Checking.Checking, op: Core.Op, found: Checking.Found, 
     return it
   }
   let at = d.pure(Core.Step(op = op, type = type), stack([found.value]))
-  return value(&c, at, type)
+  var made = value(&c, at, type)
+  made.is_cut = found.is_cut
+  return made
 }
 
 /// All other bits of [found].
@@ -975,6 +993,7 @@ export positional fn complement(c: &Checking.Checking, found: Checking.Found, no
     return c.broken()
   }
   let type = bare(&c, found.type)
+  c.draft.node = node
   if not is_set and c.draft.is_loose(found.value) { fits(&c, found.value, type, x) }
   if let number = c.draft.constant(found.value) {
     if is.form == .plain and is.lanes == 1 {

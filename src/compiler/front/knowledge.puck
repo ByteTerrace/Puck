@@ -169,6 +169,7 @@ export struct Knowledge {
   outcomes: &[Outcome]      /// Of each step that is a check.
   made: &[Bounds.Range]     /// Of each value where it is made.
   reached: &[bool]          /// Of each step whether something gets there.
+  uncut: &[bool]            /// Of each step that cuts a number to its type whether that was one of it already.
   fails: Lists.List(Failure)
   opened: Lists.List(Open)
   ways: Lists.List(Way)
@@ -271,6 +272,7 @@ export positional fn walk(
   k.outcomes = k.room.zeros(length(body.steps))
   k.made = k.room.zeros(length(body.values))
   k.reached = k.room.zeros(length(body.steps))
+  k.uncut = k.room.zeros(length(body.steps))
   k.r.begin(k.room, &k.body)
   k.c.begin(types, k.room, length(body.values), is_raw)
   for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
@@ -468,6 +470,8 @@ positional fn due_type(k: &Knowledge, own: Core.Step, nth: u32, has: u32) -> u32
       return types.atoms(own.type)[first + nth] else has
     }
     leave { return if nth == 0 and k.f.gives != 0 then k.f.gives else has }
+    // `p << 4` works in the type of `p`, though the number may still have that of what it was made of.
+    shift_left { return if nth == 0 then own.type else has }
     call {
       let f = callee(&k, own)
       var left = nth
@@ -521,6 +525,10 @@ positional fn made_by(k: &Knowledge, own: Core.Step) {
     else { }
   }
   if own.count == 0 { return }
+  let at = k.body.value(v).of
+  if (own.op == .wrap or own.op == .saturate) and is_sure(&k) and is_number(&k, own.type) {
+    k.uncut[at] = fits_type(&k, a, own.type) else { return }
+  }
   gives(&k, v, range_by(&k, own, a, b))
   if own.op == .reveal { revealed(&k, v, a) }
   if own.op == .look_up { looked_up(&k, v, own.number, x_range(&k, a)) }
@@ -2783,7 +2791,7 @@ positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
       let s = stack(Relations.Sum)
       return kept_sum(&k, own, a, &s) and k.r.proves(&s)
     }
-    widens { return fits_type(&k, a, k.body.value(a).type) }
+    widens { return cut_at(&k, a, own.type) == nowhere }
     scales { return not range_of(&k, a).low.is_far() and not range_of(&k, a).high.is_far() }
     turns { return in_turns(&k, own) }
     trips { return is_most(&k, a, greatest(u32)) }
@@ -2791,6 +2799,57 @@ positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
     // No numbers say these.
     whole_steps, apart, falls, lives, none { return true }
   }
+}
+
+/// The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider
+/// type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
+export positional fn cut_at(k: &Knowledge, v: u32, wide: u32) -> u32 {
+  return cut_in(&k, v, kind_of(&k, wide), kind_of(&k, k.body.value(v).type)) else v
+}
+
+positional fn cut_in(k: &Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) -> u32 depth 64 bound 4096 {
+  let own = k.body.value(v)
+  if own.is != .result or kind_of(&k, own.type) != kind { return nowhere }
+  let step = k.body.step(own.of)
+  let full = Bounds.full(kind)
+  let a = k.body.read(step, 0)
+  let from = k.made[a] else Bounds.any
+  match step.op {
+    wrap { return if (k.uncut[own.of] else false) then nowhere else own.of }
+    saturate {
+      // It stops at an end that the wider type has too, as the 0 of two types without a sign.
+      let more = Bounds.full(wide)
+      let is_low = full.low.is_within(from.low) or full.low == more.low
+      let is_whole = k.uncut[own.of] else false
+      return if is_whole or (is_low and from.high.is_within(full.high)) then nowhere else own.of
+    }
+    complement { return if kind.is_signed() then nowhere else own.of }
+    bits_and {
+      // What one side has no bits for the other can lose.
+      let b = k.body.read(step, 1)
+      if from.low.near() >= 0 and cut_in(&k, a, wide, kind) == nowhere { return nowhere }
+      let other = k.made[b] else Bounds.any
+      if other.low.near() >= 0 and cut_in(&k, b, wide, kind) == nowhere { return nowhere }
+    }
+    // Of these the parts were asked to be numbers of their type, or are none of it.
+    shift_right, shift_left, divide, remainder, add, subtract, multiply, negate, absolute, least, greatest, clamp { }
+    bits_or, bits_xor, select { }
+    branch, choose, attempt {
+      for at in own.of..behind(&k, own.of, step) {
+        let way = k.body.step(at)
+        if way.op != .leave or way.to != own.of or not (k.reached[at] else false) { continue }
+        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind)
+        if found != nowhere { return found }
+      }
+      return nowhere
+    }
+    else { return nowhere }
+  }
+  for one in k.body.reads(step) {
+    let found = cut_in(&k, one, wide, kind)
+    if found != nowhere { return found }
+  }
+  return nowhere
 }
 
 // How many elements a view of the type [type] can have.
@@ -3171,8 +3230,8 @@ positional fn tries(
 //   was found within. The rows in front belong to the loops around and stay as they are.
 // - [Knowledge.rests] says which steps gave a remainder, which no way changes.
 // - [Knowledge.met] and [Knowledge.question] number questions, and each begins without the others.
-// - [Knowledge.outcomes], [Knowledge.made], [Knowledge.reached] and [Knowledge.fails] are what the walk is for. No trial
-//   writes there.
+// - [Knowledge.outcomes], [Knowledge.made], [Knowledge.reached], [Knowledge.uncut] and [Knowledge.fails] are what the
+//   walk is for. No trial writes there.
 positional fn digest(k: &Knowledge, found: Found) -> u64 {
   var all: u64 = 1
   for nth in 0..min(found.moving.at, k.moving.count) {
