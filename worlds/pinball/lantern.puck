@@ -682,7 +682,7 @@ fn string_ink(gold: u32, ball: i32 in 0..Eclipse.strings, far: float32) -> float
 }
 
 pass thread: graphics(screen, blend = over) {
-  vertex(i: vertex_index, n: instance_index) -> (position, side: float32, share: float32) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, share: float32) {
     // The first piece of each comes from the ball itself.
     let is_old = n >= beads * Eclipse.strings
     let k = n % beads - 1
@@ -692,17 +692,22 @@ pass thread: graphics(screen, blend = over) {
     let nowhere: float32x4 = (2, 2, 0, 1)
     var a: float32x2 = (0, 0)
     var b: float32x2 = (0, 0)
+    var ink = violet
     if is_old {
-      if since >= stays { return (nowhere, 0, 0) }
+      if since >= stays { return (nowhere, plum, 0) }
       let next = k + 1
-      if u32(ball) >= latest(game.dropped[next].count) { return (nowhere, 0, 0) }
-      if k < 0 and u32(ball) >= shown(game.cut.count) { return (nowhere, 0, 0) }
+      if u32(ball) >= latest(game.dropped[next].count) { return (nowhere, plum, 0) }
+      if k < 0 and u32(ball) >= shown(game.cut.count) { return (nowhere, plum, 0) }
+      if k >= 0 and u32(ball) >= latest(game.dropped[max(k, 0)].count) { return (nowhere, plum, 0) }
+      let from = if k < 0 then latest(game.cut.ids[ball]) else latest(game.dropped[max(k, 0)].ids[ball])
+      if from != latest(game.dropped[next].ids[ball]) { return (nowhere, plum, 0) }
+      ink = string_ink(gold = latest(game.dropped[next].gold), ball = ball, far = since / stays)
       let p = if k < 0 then latest(game.cut.balls[ball]) else latest(game.dropped[max(k, 0)].balls[ball])
       let q = latest(game.dropped[next].balls[ball])
       a = (float32(p.x), float32(p.y))
       b = (float32(q.x), float32(q.y))
     } else {
-      if since < stays { return (nowhere, 0, 0) }
+      if since < stays { return (nowhere, plum, 0) }
       let every = u32(Eclipse.bead_every)
       let next: u32 = wrap((now / every + u32(k + 1) + 1) * every)
       let a_slot = wrap(next - every) % Eclipse.promised
@@ -710,9 +715,12 @@ pass thread: graphics(screen, blend = over) {
       if wrap(next - now) > shown(game.lead)
           or (k >= 0 and u32(ball) >= latest(game.promises[a_slot].beads.count))
           or u32(ball) >= latest(game.promises[b_slot].beads.count) {
-        return (nowhere, 0, 0)
+        return (nowhere, plum, 0)
       }
-      if k < 0 and u32(ball) >= shown(game.here.count) { return (nowhere, 0, 0) }
+      if k < 0 and u32(ball) >= shown(game.here.count) { return (nowhere, plum, 0) }
+      let from = if k < 0 then latest(game.here.ids[ball]) else latest(game.promises[a_slot].beads.ids[ball])
+      if from != latest(game.promises[b_slot].beads.ids[ball]) { return (nowhere, plum, 0) }
+      ink = string_ink(gold = latest(game.promises[b_slot].beads.gold), ball = ball, far = 0)
       let p = if k < 0 then latest(game.here.balls[ball]) else latest(game.promises[a_slot].beads.balls[ball])
       let q = latest(game.promises[b_slot].beads.balls[ball])
       a = (float32(p.x), float32(p.y))
@@ -721,15 +729,14 @@ pass thread: graphics(screen, blend = over) {
     let d = b - a
     let long = length2(p = d)
     // Who left the hole, or came to the table meanwhile, did not fly there.
-    if long > 18 or long < 0.01 { return (nowhere, 0, 0) }
-    let at = a + d * (square[i].x * 0.5 + 0.5) + (-d.y, d.x) / long * (square[i].y * 0.11)
+    if long > 18 or long < 0.01 { return (nowhere, plum, 0) }
+    let at = a + d * (square[i].x * 0.5 + 0.5) + (-d.y, d.x) / long * (square[i].y * 0.135)
     let share: float32 = if is_old then 1 - since / stays * 0.6 else 1
-    (position_of(p = at * toy_scale + toy_at, size = screen_size), square[i].y, share)
+    (position_of(p = at * toy_scale + toy_at, size = screen_size), ink, share)
   }
-  fragment(side: float32, share: float32) -> color0 {
-    // In the dark it is chalk, like the letters.
+  fragment(ink: float32x3, share: float32) -> color0 {
     let dark = darkness(left = float32(shown(game.now.time_left)))
-    (mixed(a = plum, b = white * 0.6, share = dark) * 0.7 * share, 0.7 * share)
+    (mixed(a = ink * 0.62, b = ink + white * 0.24, share = dark) * 0.84 * share, 0.84 * share)
   }
   draw 6, instances = beads * Eclipse.strings * 2
 }
@@ -978,6 +985,9 @@ const others: [[u8; label_width]] = [
   " HOLD SPACE ",
   " HOLD CROSS ",
   "   HOLD B   ",
+  "   MIRROR   ",
+  "IN 000 TICKS",
+  " OLD FUTURE ",
 ]
 const powers: [u32] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
 
@@ -992,9 +1002,12 @@ pass cabinet: graphics(screen) {
     if row == 6 { label = if paired then 14 else if shown(game.now.lamps) == Eclipse.both_lit then 16 else 6 }
     if row == 7 and paired { label = 15 }
     if row == 10 { label = if shown(game.now.stock) == 0 then 17 else if playing then 18 else 10 }
+    if row == 11 {
+      if shown(game.ahead) == 0 { label = 24 } else if shown(game.lead) != 60 { label = 25 }
+    }
     if row == 12 {
       let since = since_cut(now = shown(game.now.ticks), parted = shown(game.parted), lost = shown(game.lost))
-      if shown(broke) { label = 19 } else if since < 30 { label = 20 }
+      if shown(broke) { label = 19 } else if since < stays { label = 26 } else if since < 30 { label = 20 }
     }
     // The lowest button is named as on what the player has in hand.
     if row == 9 {
@@ -1014,6 +1027,9 @@ pass cabinet: graphics(screen) {
           else if row == 4 then shown(game.now.best)
           else shown(came_true)
       code = '0' + (value / powers[col - 2]) % 10
+    }
+    if label == 25 and col >= 3 and col <= 5 {
+      code = '0' + (shown(game.lead) / powers[col + 2]) % 10
     }
     // What the next shot into the hole is worth, in four digits.
     if row == 8 {

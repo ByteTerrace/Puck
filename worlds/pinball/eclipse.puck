@@ -161,6 +161,8 @@ export const bead_every = 4
 
 /// Where the first balls are in a tick, for a bead on each string.
 export struct Beads {
+  /// Arrival numbers prevent a string from jumping to another ball when survivors move up.
+  ids: [u32; strings]
   balls: [fixed64x2 in -32..=32; strings]
   count: u32 in 0..=strings = 0
   /// A bit for each ball that is gold.
@@ -777,6 +779,7 @@ fn string(own: &Game, to: &Beads) {
   to = Beads()
   for b in own.bodies[0..own.count] {
     if not is_ball(kind = b.kind) or to.count == strings { continue }
+    to.ids[to.count] = b.number
     to.balls[to.count] = b.p
     if b.kind == .gold { to.gold = to.gold | (1u32 << to.count) }
     to.count += 1
@@ -821,6 +824,7 @@ export fn discrepancy(own: Game, promise: Promise, actual: Sums) -> Parting? {
     if not is_ball(kind = b.kind) { continue }
     if k == strings { break }
     if k >= promise.beads.count
+        or promise.beads.ids[k] != b.number
         or promise.beads.balls[k] != b.p
         or ((promise.beads.gold >> k) & 1 != 0) != (b.kind == .gold) {
       return Parting(part = .places, body = min(i, told_apart))
@@ -838,6 +842,11 @@ example {
   game.sum_up(to = &p.sums)
   game.string(to = &p.beads)
   game.discrepancy(promise = p, actual = p.sums) == none
+  let first = p.beads.ids[0]
+  game.count = 0
+  game.enter(Table.Body(kind = .gold))
+  game.string(to = &p.beads)
+  p.beads.ids[0] != first
   p.beads.gold = 0
   let why = game.discrepancy(promise = p, actual = p.sums) else { return false }
   why.part == .places and why.body == 0

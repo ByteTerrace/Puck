@@ -25,7 +25,9 @@ The toy on the right is no replay and no guess. A game is one value
 copy of it, played on by the same solver as if no hand moved any more, 60
 ticks ahead of the table. The beads on its string are where the balls will
 be, one for every fourth tick. A string has the colour of its ball. Large and
-full is soon, small and pale is late.
+full is soon, small and pale is late. A new arrival starts a new string even
+if it occupies the same slot. The sign above the toy shows the actual lead
+in ticks when it differs from one second.
 
 When a hand moves, that future is gone. A visible string longer than eight
 ticks stays for ten ticks in one
