@@ -126,8 +126,9 @@ struct Kept {
 // - A world that waits for a switch of the boot schedule: [catch_up] runs code with its surroundings ([end_tick]).
 // - A world that is over has no state any more ([clear_out]).
 //
-// Players that come and go, answers, ports and data are all in the input. `puckc run --twice` goes back every few ticks and
-// compares ([prove]).
+// Players that come and go, ports and data are all in the input. So are the bytes of an answer: the world that gave it can
+// fail or be over at that same instant, and nothing asks it again. The numbers of questions follow from state and tick.
+// `puckc run --twice` goes back every few ticks and compares ([prove]). It sees only what is in the state.
 struct Late {
   memory: Piece    // In the worlds pool. None for a small state, or without room there: that is hashed after each tick.
   used: u64        // Bytes of the inputs, each behind a u64 with its length. As many as the longest input stay free behind.
