@@ -27,6 +27,9 @@
 /// Two mistakes that it keeps you from: a pass that never ran looks as if it had found nothing, if it does not count
 /// the places that it looked at. And a wrong place says little without what is wrong there.
 ///
+/// The count does not say which places they were: one that is counted twice hides one that is left out. So give each
+/// place to one element of one pass, as the rows above do.
+///
 /// These are plain functions, so a tick and an example can use them too. Let an example plant a fault, and expect its
 /// place: a check that cannot fail finds nothing as well.
 module Verdicts
