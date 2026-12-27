@@ -30,7 +30,7 @@ const has: [Has] = [
   ("compose", "--out --platform"),
   ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins"),
   ("states", ""),
-  ("explain", "")
+  ("explain", "--check")
 ]
 
 // The options of every command that this program takes itself ([Checkouts.put_rest]).

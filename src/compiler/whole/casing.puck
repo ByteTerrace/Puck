@@ -124,8 +124,6 @@ export struct Look {
   wrong: u32                /// How many of the messages are mistakes.
   went: bool                /// Whether the check left the command [Order.by] something to do.
   mended: [u8]              /// The program with the edits of all messages.
-  /// The same, but with nothing that somebody has to fill in.
-  sure: [u8]
 }
 
 /// The sources of the program of the file [path] with the [text], its path as messages show it, or `none` once this
@@ -186,7 +184,6 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   put_edits(&m, first.path, h.program.told.used(), &edits)
   if to.went and order.by == .compose { compose(&m, sources, order, &to, &edits) }
   to.mended = with(&m, first.text, edits.used(), .placeholder)
-  to.sure = with(&m, first.text, edits.used(), .suggestion)
   Making.close(&h)
   return not m.lacks() or no_memory()
 }
@@ -342,24 +339,22 @@ export positional fn fixed(m: &Shell.Shell, path: [u8], text: [u8], told: [Sourc
 }
 
 /// Puts the edits of all messages into the program at [path], of which [first] is the look at it, round after round,
-/// and says behind [to] what is wrong with what they leave. Returns that. Only what is [sure] goes in, if somebody
-/// asks for that.
+/// and says behind [to] what is wrong with what they leave. Returns that.
 export positional fn mend(
   m: &Shell.Shell,
   path: [u8],
   first: &Look,
   order: Order,
-  sure: bool,
   to: &Lists.List(u8),
 ) -> [u8] {
-  var now: [u8] = if sure then first.sure else first.mended
+  var now: [u8] = first.mended
   let how = stack(order)
   how.tests = false
   for round in 0..most_rounds {
     let sources = sources_of(&m, path, now) else { break }
     let next = stack(Look)
     if not look(&m, sources, how, &next) { break }
-    let made: [u8] = if sure then next.sure else next.mended
+    let made: [u8] = next.mended
     let is_last = next.wrong == 0 or round + 1 == most_rounds or next.stops.count > 0 or made == now
     if is_last {
       if next.wrong > 0 {
@@ -458,7 +453,7 @@ positional fn judge(
     for one in found.heard.used() { if not one.is_remark { m.room.push_all(&to, one.shown) } }
     m.room.push_all(&to, found.stops.used())
   }
-  if is_mended(text) and found.stops.count == 0 { let _ = mend(&m, path, &found, order, false, &to) }
+  if is_mended(text) and found.stops.count == 0 { let _ = mend(&m, path, &found, order, &to) }
   if any_command(text) { edit(&m, folder, path, text, &to) }
 }
 
