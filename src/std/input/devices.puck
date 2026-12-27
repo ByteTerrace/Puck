@@ -1175,7 +1175,7 @@ export fn given_of(
 /// Puts what was typed into [words], as much as there is room for.
 export fn words_of(state: &Connected, words: &TextInput.Text) {
   let k = &state.keys
-  while k.typed != 0 bound 64 else { return } {
+  for i in 0..min(k.typed, TextInput.typed_most) {
     let scalar = k.waiting[k.first % waiting_most]
     if scalar < Utf8.scalar_end and not words.type(scalar) { break }
     let _ = k.type_from()
@@ -1605,4 +1605,18 @@ example {
   t.says(.contact, contact_code(sort = .finger, id = 0, phase = .begin), 0, 0, 0)
   not t.takes()
   t.state.keys.contacts.all[0].force == 65535
+}
+
+// A full field of single-byte letters still leaves the composition visible.
+example {
+  let t = stack(Trial)
+  t.begins()
+  for i in 0..=TextInput.typed_most { t.ring.put_scalar(kind = .text, scalar = 'a', time = 0) }
+  t.says(.composing, 0, 0, 1, 0)
+  t.ring.put_scalar(kind = .composing, scalar = 'b', time = 0)
+  not t.takes()
+  let words = stack(TextInput.Text)
+  t.state.words_of(words = &words)
+  words.typed_count == TextInput.typed_most and t.state.keys.typed == 1
+  TextInput.composed(text = words) == "b" and words.caret == 1
 }

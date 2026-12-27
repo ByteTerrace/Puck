@@ -392,6 +392,9 @@ that of optional ones if all are `none`. What went down since the last tick that
 A place whose device has left hears the end of what that one held, and passes nothing on: what a gamepad did in the tick
 in which it left is no press of the next one there.
 
+A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 4,096 queued
+characters. The current composition has its own 128 bytes on every writing tick, even during a long paste.
+
 The mouse, screen and gamepad share twelve contact places per player, in order of arrival. A place stays taken
 through the tick that tells of the end. `PlayerDevices.State.missed_touches` counts new contacts turned away
 since the last tick. They need a fresh begin to take a place.
