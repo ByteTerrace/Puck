@@ -10,6 +10,20 @@ const nowhere: u32 = Pir.nowhere
 // These travel with a function through the module interface.
 export const negative_remainder: [u8] = "integer remainder with possibly negative operands in the function body"
 export const recursive: [u8] = "recursion"
+export const unit_vector: [u8] = "`unit_vector` in the function body"
+export const long_product: [u8] = "`sat` around a product of 128 bits in the function body"
+export const past_128: [u8] = "arithmetic past 128 bits in the function body"
+
+// What to write instead of what [why] says.
+positional fn instead(why: [u8]) -> [u8] {
+  return if why == unit_vector
+      then "\nhelp: Work it out in the tick, or divide each lane by the `sqrt` of the sum of the squares.\nplaceholder: 0"
+      else if why == long_product
+      then "\nhelp: Use `clamp` on the factors, so that the product fits, and leave out the `sat`.\nplaceholder: 0"
+      else if why == past_128
+      then "\nhelp: Give parts of the formula names with a type, as in `let a: fixed64 = x * y`, so that each rounds first.\nplaceholder: 0"
+      else "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0"
+}
 
 export positional fn state(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
@@ -216,7 +230,7 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
     at.end,
     if why == recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
         else if count == 1 then "\nhelp: Make both operands nonnegative before taking the remainder.\nplaceholder: 0"
-        else "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0",
+        else instead(why),
   )
 }
 
