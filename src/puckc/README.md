@@ -79,12 +79,21 @@ need. Keep what a later step reads as text or numbers of its own, not as a view 
 
 ## Several agents on one machine
 
-Give each agent a worktree of its own. `puckc worktree shapes` has Git make one at `.worktrees/shapes` of the main
-checkout, wherever it is called, on a branch `shapes` that begins at the commit where you stand, or on that branch if it
-is there. The last line says the path. `puckc worktree remove shapes` takes it away again and leaves the branch. Git
-refuses that while something in it is not committed. Claude Code makes its own worktrees the same way: its
-[settings](../../.claude/settings.json) name `puckc worktree --hook` for that. For the app of Codex choose the folder under
-Settings, Worktrees, Worktree root.
+Give each agent a worktree of its own. Run `puckc worktree shapes` in any checkout. It prints the path of
+`.worktrees/shapes` under the main checkout. A new branch starts at the calling worktree's HEAD. An existing
+branch keeps its commits and must be free. Use its exact spelling even on Windows.
+
+A name has up to 100 ASCII characters. Separate parts with `/`. Start each part with a letter, digit or underscore.
+Dots and hyphens may follow. Avoid consecutive dots, a final dot, a `.lock` suffix and Windows device names.
+`HEAD` and `remove` are reserved. Keep the checkout path short enough for Git's private directory under
+`.git/worktrees` as well as the worktree itself.
+
+From another checkout, `puckc worktree remove shapes` removes the worktree and keeps its branch. Git refuses
+tracked changes and untracked files, but **ignored files go with the worktree**.
+
+Claude Code calls `puckc worktree --hook` through its [settings](../../.claude/settings.json). It sends the name
+to create or the absolute path to remove on standard input. In the Codex app choose Settings > Worktrees >
+Worktree root to put managed worktrees in the same folder.
 
 Give all of them one build cache, outside the worktrees: `PUCK_CACHE_AT=<dir>`, or `--cache-at <dir>` for one command. A build then takes what another tree made of the same sources, and after an
 edit checks and makes only what differs. Commands have to run from the root of their worktree, since the paths of the
@@ -496,13 +505,13 @@ The program is the seed, so an agent has what the checkout has. Each client look
 
 | Client | File |
 |---|---|
-| Claude Code | [`.mcp.json`](../../.mcp.json). It asks once whether to use the server. |
+| Claude Code | [`.mcp.json`](../../.mcp.json). The project [settings](../../.claude/settings.json) approve the server once the folder is trusted. |
 | Codex | [`.codex/config.toml`](../../.codex/config.toml), once the project is trusted |
-| Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) |
+| Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) in a trusted workspace. Check the workspace server in `/mcp`. |
 
 All of them read the one [skill](../../.claude/skills/puck-vnext/SKILL.md) of the repository. Claude Code looks for it in
-`.claude/skills`, the others in `.agents/skills`, which is a link to that folder. Where Git makes no links (on Windows
-without Developer Mode), a file with the path stands there instead, and [AGENTS.md](../../AGENTS.md) leads to the skill.
+`.claude/skills`, the others in `.agents/skills`, which is a link to that folder. When `core.symlinks` is false,
+Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.md) to read the skill directly.
 
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
 the library, [Shell](shell.puck), `src/host/faults.puck`, `src/host/gates.puck` and the folders `src/host/<system>` and

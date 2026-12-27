@@ -24,6 +24,15 @@ positional fn thread_params(t: &Talks.Talk, spare: &Supplies.Supply) -> [u8] {
     "{\"cwd\":",
     Talks.quoted(o.folder, &spare),
     if o.model == "" then "" else spare.joined([",\"model\":", Talks.quoted(o.model, &spare)]),
+    // Give both thread/start and thread/resume the Git paths as literal JSON keys. A dotted key splits at .git.
+    if o.git == "" then ""
+        else spare.joined([
+          ",\"config\":{\"permissions\":{\"puck\":{\"filesystem\":{",
+          Talks.quoted(o.common, &spare),
+          ":\"write\",",
+          Talks.quoted(o.git, &spare),
+          ":\"write\"}}}}"
+        ]),
     // The turns that were are of no use here, and can be long.
     if o.session == "" then ""
         else spare.joined([",\"threadId\":", Talks.quoted(o.session, &spare), ",\"excludeTurns\":true"]),
@@ -91,6 +100,22 @@ positional fn refusal_of(method: [u8]) -> [u8] {
   if method == "item/permissions/requestApproval" { return "{\"permissions\":{}}" }
   if method == "item/tool/requestUserInput" { return "{\"answers\":{}}" }
   return ""
+}
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(folder = "/a b", git = "/a b/.git/worktrees/w", common = "/a b/.git"))
+  let talk = &t.talk
+  thread_params(
+    &talk,
+    &talk.more,
+  ) == "{\"cwd\":\"/a b\",\"config\":{\"permissions\":{\"puck\":{\"filesystem\":{\"/a b/.git\":\"write\",\"/a b/.git/worktrees/w\":\"write\"}}}}}"
+  talk.order.session = "s"
+  let params = Json.look(thread_params(&talk, &talk.more))
+  let paths = params.member("config").member("permissions").member("puck").member("filesystem")
+  Readings.text(paths.member("/a b/.git"), &talk.more) == "write"
+  Readings.text(paths.member("/a b/.git/worktrees/w"), &talk.more) == "write"
+  Readings.text(params.member("threadId"), &talk.more) == "s" and not talk.more.short
 }
 
 const starts: [u8] = "{\"id\":3,\"result\":{\"turn\":{\"id\":\"u-1\"}}}"

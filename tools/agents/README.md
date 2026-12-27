@@ -70,7 +70,7 @@ A message counts as taken once the CLI has acknowledged it. One that it did not 
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Tried with | 2.1.358 | 0.178.0 | 1.6.4 |
+| Tried with | 2.1.358 | 0.180.0 (local response fixture) | 1.6.4 |
 | Started as | `claude --print`, `stream-json` both ways | `codex app-server` | `agy acp` |
 | Goes on with | `--resume` | `thread/resume` | `session/resume` |
 | A message while it works | A line of the user. It is read when the tools that run are done | `turn/steer` | Another `session/prompt` |
@@ -84,9 +84,12 @@ for is denied, the agent hears that, and the turn goes on.
 - **Claude Code** reports what a session has cost so far, as it estimates it. Its tokens are those of the agent itself,
   without the agents below it. A run that is started from within a session of Claude Code gets the variables of that one.
 - **Codex** counts the tokens of the whole session. The turn has what the count rose by. If it reports tokens that went
-  into the cache, `input` is left out, as nobody says whether they are part of the others. In a worktree
-  whose [settings](../../.codex/config.toml) have the profile `puck` it may commit: `puck-agents` names the two Git
-  folders, which lie outside of the worktree. Give what else is missing behind `--`, as `-- --config <key>=<value>`.
+  into the cache, `input` is left out, as nobody says whether they are part of the others.
+  Trust the project in Codex before starting a run.
+  Otherwise Codex skips the [project profile](../../.codex/config.toml) and rejects the extra permissions
+  for a linked worktree. With the `puck` profile active, `puck-agents` adds the common Git directory and the
+  worktree's private Git directory to `thread/start` and `thread/resume` so the agent can commit.
+  A legacy `sandbox_mode` overrides the profile.
 - **Antigravity** has `--input-format stream-json` too, which takes no message while a turn runs. `agy acp` does, but it
   passes by `--settings`, so rules for one run alone cannot be given. Those of
   `~/.gemini/antigravity-cli/settings.json` hold, where on Windows a rule has to match the whole line of a command:

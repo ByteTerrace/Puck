@@ -1,5 +1,5 @@
 # Codex may commit. Its workspace profile alone keeps `.git` and `.agents` from being written.
-# The Git folders of a linked worktree lie outside of it: `puck-agents` names them for each run, and the app grants its own.
+# For a linked worktree, `puck-agents` also names its Git directory and the common one outside it.
 default_permissions = "puck"
 
 [permissions.puck]
