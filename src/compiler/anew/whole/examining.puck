@@ -193,7 +193,7 @@ positional fn tally(h: &Making.Making, room: &Supplies.Supply, all: [Trying.Bloc
       example { own.examples = sat(own.examples + 1) }
       property { own.properties = sat(own.properties + 1) }
       identity { own.identities = sat(own.identities + 1) }
-      else {}
+      else { }
     }
     if are_there and not own.asks {
       own.asks = reaches(&room, &m, rows, asks, Pir.find(of = &m, name = asking(&room, k)) else 0)

@@ -20,6 +20,7 @@ import Emitted
 import Encode
 import Features
 import Isel
+import KnownWays
 import Leaves
 import LiveRanges
 import Memory
@@ -117,9 +118,11 @@ export positional fn compile(
   let s = &w.s
   if s.fault != .none { return }
   Lir.drop_unread(&s.code, &s.room)
+  if not s.hides { KnownWays.take(&s.code, &s.room) }
   if s.chip == .x64 { Operands.take(&s.code, &s.room) }
   let lives = stack(LiveRanges.Lives)
   LiveRanges.find(&s.code, s.chip, &s.room, &lives)
+  if not s.hides { KnownWays.drop_dead(&s.code, &lives) }
   let homes = stack(Allot.Homes)
   if not s.room.short { Allot.choose(&s.code, &lives, s.chip, &s.room, &homes) }
   if s.room.short {

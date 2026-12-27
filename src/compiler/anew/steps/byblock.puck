@@ -24,9 +24,11 @@ import Supplies
 import Texts
 import Verifier
 
-/// Changes the steps [m], which the verifier has passed and which are all of one program or image. [roots] are the
-/// symbols of the functions that are called from outside. [from] is the room that [m] lasts as long as. Returns `false`
-/// for want of memory, or if what comes of it is not right, and [told] says which.
+/// Changes the steps [m] where they lie, which the verifier has passed and which are all of one program or image.
+/// Whoever still reads the code of another module with the same rows gives [m] rows of its own first
+/// ([Edited.own_rows]). [roots] are the symbols of the functions that are called from outside. [from] is the room that
+/// [m] lasts as long as. Returns `false` for want of memory, or if what comes of it is not right, and [told] says
+/// which.
 export positional fn run(
   m: &Pir.Module,
   roots: [u32],
@@ -83,7 +85,6 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   if not c.arena.open(by = &by, first = 1 << 26) { return false }
   c.room.open(&c.arena.source)
   c.rows.open(&from.from)
-  Edited.own_rows(&c.rows, &m)
   c.hold(&m)
   // Nothing of it is taken from an earlier build.
   let cache = stack(BuildCaches.Cache)

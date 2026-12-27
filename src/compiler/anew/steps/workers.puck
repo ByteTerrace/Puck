@@ -1,7 +1,7 @@
-/// Makes the code of one version of a function: its own rows, in a module of the worker's own, which names whatever else
-/// it calls and keeps the names that it has not made itself on a list. Nothing that two workers share is changed here,
-/// but the table of types, which is made for that. So any number of them work at the same time, and what each makes of a
-/// version does not hang on which of them it is.
+/// Makes the code of one version of a function: its own rows, in a module of the worker's own, which names whatever
+/// else it calls and keeps the names that it has not made itself on a list. Nothing that two workers share is changed
+/// here, but the table of types, which is made for that. So any number of them work at the same time, and what each
+/// makes of a version does not hang on which of them it is.
 ///
 /// A version costs what its function costs.
 raw module Workers
@@ -91,7 +91,6 @@ export struct Worker {
   handed: Lists.List(Weaving.Handing)  // What these are handed,
   types: Lists.List(Pir.Type)          // and the types that they name.
   // How much of its lists was put into the program.
-  merged_units: u32
   merged_wants: u32
   merged_tables: u32
   merged_cells: u32
@@ -115,6 +114,25 @@ export positional fn open(
   t.w.desk.room.open(&t.o.kept.source)
   t.w.desk.unknown = t.w.desk.typed(Types.Type(form = .special, name = t.w.desk.run("unknown")))
   return true
+}
+
+/// Forgets the code of the units, which is all in the program by now. The next ones take its room. What has a name and
+/// can be asked for again stays: tables, cells, shapes and symbols.
+export positional fn forgets(t: &Worker) {
+  let m = &t.o.m
+  m.functions.clear()
+  m.externals.clear()
+  m.params.clear()
+  m.outcomes.clear()
+  m.steps.clear()
+  m.values.clear()
+  m.regions.clear()
+  m.operands.clear()
+  m.numbers.clear()
+  m.distances.clear()
+  m.fillers.clear()
+  m.names.clear()
+  t.units.clear()
 }
 
 /// Gives back all memory.
@@ -514,9 +532,7 @@ positional fn stage_of(t: &Worker, one: Version, m: &Modules.Module, f: &Modules
   var pushed = Shots.Pushed()
   if f.role == .pass {
     let here = passes[f.of_pass] else Modules.Pass()
-    sort = if here.kernel == one.function then .compute
-        else if here.vertex == one.function then .vertex
-        else .fragment
+    sort = if here.kernel == one.function then .compute else if here.vertex == one.function then .vertex else .fragment
     pushed = Staging.frame(&t.o, any(for pass in passes { pass.kernel != nowhere }))
   }
   return Shots.Stage(

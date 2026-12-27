@@ -4,13 +4,15 @@
 /// It is a list of sentences ([Said]), each about places as a caller sees them ([Entry]): what is put where, what is
 /// given back, and what is read. The first says whether anybody read the code of the function at all.
 module Summaries
+import Abodes
+import Core
 import Lists
 import Modules
 import Supplies
 import Types
 
-/// A place that a caller knows: a parameter, the way from it in [outer], as [Abodes] has it, and with [shown] what
-/// lies there and three steps from that. With [deep] it is what that shows in turn.
+/// A place that a caller knows: a parameter, the way from it in [outer], as [Abodes] has it, and with [shown] what lies
+/// there and three steps from that. With [deep] it is what that shows in turn.
 export struct Entry { outer: u128 = 0 rest: u64 = 0 }
 
 /// What a sentence says of its two entries, in the bits 12 to 15 of the first.
@@ -31,14 +33,14 @@ export enum Verb: u32 {
   reveals = 9   /// What of a parameter is shown to all, in the form of its own that [Revealed] gives it.
 }
 
-/// Why a function was not judged whole: behind each of these something was passed over that may be wrong. Nobody is told
-/// of it in a message, so whoever builds counts them ([gaps]).
+/// Why a function was not judged whole: behind each of these something was passed over that may be wrong. Nobody is
+/// told of it in a message, so whoever builds counts them ([gaps]).
 export flags Gaps: u8 {
   none = 0
   places = 1       /// It has to do with so many places that it was left before its end ([Lifetimes]).
   turns = 2        /// A loop was still finding more when it was left.
   deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
-                   /// so late a parameter.
+  /// so late a parameter.
   unread = 8       /// It calls a function of a module that has mistakes, whose summaries nobody worked out.
 }
 
@@ -63,6 +65,8 @@ export const where_gives: u64 = 0x200
 export const where_fails: u64 = 0x400
 
 export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
+/// In place of the number of steps that it has in common with what was ended then: it is so only where no block moved.
+export const moved_alone: u32 = 0xF
 /// Of the second entry of what is put: that this is so only where the parameter of [Verb.sides] holds, or where it does
 /// not.
 export const side: u64 = 0x600
@@ -114,7 +118,9 @@ export positional fn is_empty(of: Said) -> bool { return of.by.rest & ~side == 0
 /// Whether [of] says only that what lies at a place stays there.
 export positional fn is_kept(of: Said) -> bool {
   let link = of.by.rest & (shown | deep | outside)
-  if param(of.what) != param(of.by) or of.what.outer != of.by.outer or of.what.rest & (outside | result) != 0 { return false }
+  if param(of.what) != param(of.by) or of.what.outer != of.by.outer or of.what.rest & (outside | result) != 0 {
+    return false
+  }
   if of.what.rest & shown == 0 { return link == shown and inner(of.by) == 0 }
   return link == shown | deep and of.what.rest & deep == 0 and inner(of.what) == inner(of.by)
 }
@@ -147,14 +153,56 @@ export positional fn said(of: Modules.Kept) -> Said {
 export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
   let f = m.functions.get(at) else { return [] }
   if f.marks & .imported == .none { return f.keeps.of(m.kept.used()) else [] }
-  for k in 0..length(others) {
-    let one = &others[k]
-    if one.own != f.home and one.name != f.home { continue }
-    let there = &one.module[0] else { return [] }
-    let its = there.functions.get(f.there) else { return [] }
-    return its.keeps.of(there.kept.used()) else []
+  let nth = home(others, f) else { return [] }
+  let there = &others[nth].module[0] else { return [] }
+  let its = there.functions.get(f.there) else { return [] }
+  return its.keeps.of(there.kept.used()) else []
+}
+
+/// Which of [others] the module is that declares the imported function [f].
+export positional fn home(others: &[Modules.Shown], f: Modules.Function) -> u32? {
+  for k in 0..u32(min(length(others), greatest(u32))) {
+    if others[k].own == f.home or others[k].name == f.home { return k }
   }
-  return []
+  return none
+}
+
+/// Puts what the walk of the function [f] of [m] found, [said], and what its declaration says that it gives back behind
+/// the rows [to], in memory of [room].
+export positional fn put_said(
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  said: [Said],
+  to: &Lists.List(Modules.Kept),
+  room: &Supplies.Supply,
+) {
+  for one in said { if verb(one.what) != 0 { room.push(&to, row_of(one)) } }
+  // What is declared to end is over once all that it reads was read.
+  put_declared(&types, &m, f, &to, &room)
+}
+
+/// The same for what the declaration says alone.
+export positional fn put_declared(
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  to: &Lists.List(Modules.Kept),
+  room: &Supplies.Supply,
+) {
+  for end in f.ends.each(m.ends.used()) {
+    // The path is the members from the parameter on, each one more than its number.
+    var path: u128 = 0
+    for step in types.types(end.path) { path = Abodes.pushed(path, step) }
+    let what = Entry(outer = path, rest = u64(min(end.param, most_param)))
+    let since: u64 = if end.since != Core.nowhere then u64(end.since) + 1 else 0
+    room.push(&to, row_of(Said(what = as_said(what, .ends), by = Entry(outer = since))))
+  }
+}
+
+/// The sentence that the code of a function was read, but for [gaps].
+export positional fn read_row(gaps: Gaps) -> Modules.Kept {
+  return row_of(Said(what = as_said(Entry(), .read), by = Entry(rest = u64(u8(gaps)))))
 }
 
 /// Why the function that says [all] was not judged whole, or `.none`.
@@ -167,13 +215,9 @@ export positional fn gaps(all: [Modules.Kept]) -> Gaps {
 /// Whether the module of [f], one of [others], has mistakes, so that nobody worked out what its functions do.
 export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -> bool {
   if f.marks & .imported == .none { return false }
-  for k in 0..length(others) {
-    let one = &others[k]
-    if one.own != f.home and one.name != f.home { continue }
-    let there = &one.module[0] else { return true }
-    return there.is_broken or there.stops != 0
-  }
-  return false
+  let nth = home(others, f) else { return false }
+  let there = &others[nth].module[0] else { return true }
+  return there.is_broken or there.stops != 0
 }
 
 /// Whether anybody read the code of what [all] says.

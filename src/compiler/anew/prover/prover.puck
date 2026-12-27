@@ -388,7 +388,13 @@ positional fn notes_use(k: &Proof.Knowledge, at: u32, own: Core.Step) {
   for nth in 0..min(length(all), 64) {
     let v = all[nth]
     if v == nowhere or not (k.numbers[v] else false) or k.body.value(v).is == .constant { continue }
-    let range = Proof.range_of(&k, v)
+    var range = Proof.range_of(&k, v)
+    // A card asks that what a remainder divides is not below zero, which its ends alone may not show: in
+    // `a - min(a, 1)` only the one number beside the other does.
+    let not_below = Bounds.from(Edges.End())
+    if own.op == .remainder and nth == 0 and range.low.near() < 0 and Bounding.fits(&k, v, range.meet(not_below)) {
+      range = range.meet(not_below)
+    }
     if range != (k.made[v] else Bounds.any) {
       k.room.push(&k.uses, Proven.Use(step = at, value = v, range = range))
     }

@@ -24,7 +24,7 @@
 /// together in the time of what differs between them, and a read asks only the places on its own way.
 ///
 ///     let lives = stack(Lifetimes.Lifetimes)
-///     if not lives.walk(&types, &m, others, of, &body, &facts, &arena.source) { return }
+///     if not lives.walk(&types, &m, others, of, &body, [], 0, &facts, &keep, &arena.source) { return }
 module Lifetimes
 import Abodes
 import Core
@@ -41,6 +41,7 @@ import SetPools
 import SharedMaps
 import Summaries
 import Supplies
+import Twins
 import Types
 import WhereFrom
 
@@ -57,8 +58,9 @@ const most_walks: u32 = 24
 // In place of a value: there is more than one.
 const several: u32 = nowhere - 1
 
-/// The memory [own] of this function that stands for the one with [number] of the callee of the call with that [serial].
-export struct Site { serial: u32 = 0 own: u32 = 0 number: u64 = 0 is_over: bool = false }
+/// The memory [own] of this function that stands for the one with [number] of the callee of the call with that
+/// [serial], what it was taken from and what that has its memory from ([Abodes.Abode.lies]), both sets of places.
+export struct Site { serial: u32 = 0 own: u32 = 0 number: u64 = 0 source: u32 = 0 lies: u32 = 0 is_over: bool = false }
 
 // How many names there are for memory that only other memory of a call holds. With the numbers of places in front and a
 // bit behind they stay below [Abodes.still].
@@ -111,11 +113,11 @@ export struct Fault {
   value: u32 = 0      /// The value that is used.
 }
 
-/// What holds at a point of the code. Without [is_reached] no way comes there. Each of the numbers but [pick] is a set of
-/// places ([SetPools]) or, for [gone], of references.
+/// What holds at a point of the code. Without [is_reached] no way comes there. Each of the numbers but [pick] is a set
+/// of places ([SetPools]) or, for [gone], of references.
 export struct State {
-  /// Of each place twice the set that was put there, and in no place under it, with 1 where that is all: then nothing of
-  /// what lies there is from before.
+  /// Of each place twice the set that was put there, and in no place under it, with 1 where that is all: then nothing
+  /// of what lies there is from before.
   holds: u32 = 0
   made: u32 = 0          /// The memory that a source or a call gave so far, by its base, each without [Abodes.still].
   dead: u32 = 0          /// The memory that is over, by its base,
@@ -138,14 +140,17 @@ export struct Judged { base: u32 = 0 shown: u32 = 0 spent: u32 = 0 spared: u32 =
 // What the sources at some places do with a block that moves, and the place by which a caller would know it.
 struct Decided { frees: bool = false asks: u32 = nowhere }
 
+/// What a function says to one call that hands one place to two of its parameters, by a hash of which these are.
+export struct Joined { at: u32 = 0 key: u64 = 0 rows: [Modules.Kept] = [] faulty: u32 = nowhere }
+
 /// What is known of one function.
 export struct Lifetimes {
   body: Core.Body
   reach: &[u32] = []      /// Of each value what it can lead to, a set of places,
   own: &[bool] = []       /// and whether that is known of an atom by itself.
   through: &[u32] = []    /// Into which references it leads.
-  /// Of each struct that was read as a whole one more than where [pieces] has what each of its atoms leads to, or 0 where
-  /// [reach] says that for all of them.
+  /// Of each struct that was read as a whole one more than where [pieces] has what each of its atoms leads to, or 0
+  /// where [reach] says that for all of them.
   spread: &[u32] = []
   pieces: Lists.List(u32)
   slots: &[State] = []    /// Three for each construct that is open: behind it, at its next turn, and where it failed.
@@ -156,7 +161,7 @@ export struct Lifetimes {
   sets: SetPools.Pool     /// the sets of them,
   maps: SharedMaps.Nodes  /// and what lies in them.
   from: WhereFrom.Known   // Which sources the memory of a view can be from.
-  refers: Lists.List(u32) /// Of each reference the type of what is around it,
+  refers: Lists.List(u32)  /// Of each reference the type of what is around it,
   names: Lists.List(u32)  /// and of one to a member of a population the slot of that.
   all_refers: u32 = 0     // All of them, as a set.
   faults: Lists.List(Fault)
@@ -197,6 +202,8 @@ export struct Lifetimes {
   taken: &[Answered] = []       /// and those that have one where the walk is.
   answered: u32 = 0
   room: Supplies.Supply         /// What lasts as long as this function is walked.
+  joined: Lists.List(Joined)
+  within_calls: u32 = 0         // How many calls this walk is for, one in the other ([walk_joined]).
 }
 
 /// The answer to one of [Forkings]: the condition holds, or it does not.
@@ -468,7 +475,9 @@ positional fn row_done(l: &Lifetimes, types: &Types.Table, k: u32, one: Abodes.A
     at = other.next
     let its = Abodes.last(other.path)
     if other.base != one.base or not is_written(&l, &l.now, n) or Abodes.popped(other.path) != row { continue }
-    if its >= Abodes.numbered and its < Abodes.numbered + most_in_row { is_all = is_all | (1u64 << (its - Abodes.numbered)) }
+    if its >= Abodes.numbered and its < Abodes.numbered + most_in_row {
+      is_all = is_all | (1u64 << (its - Abodes.numbered))
+    }
   }
   if popcount(is_all) < count { return }
   let from = l.desk.count
@@ -612,23 +621,95 @@ positional fn spared_now(l: &Lifetimes, k: u32, spared: u32) -> u32 {
   first.nth = first.nth & ~Abodes.still
   let gone = memory(&l, first)
   if let row = &l.g.all.used()[gone] { row.ender = first.ender }
+  let to = frame(&l, 1)
+  note(&l, to, gone)
+  instead(&l, &l.now, SetPools.one(one.base), to)
+  l.desk.truncate(to)
+  return spare(&l, k, spared)
+}
+
+// Has all that leads in [s] to one of the memories [those] lead to the one in its place, which stands on the desk from
+// [to] on, in the order of the set.
+positional fn instead(l: &Lifetimes, s: &State, those: u32, to: u32) {
   var key: u32 = 0
   while true bound greatest(u32) {
-    let n = next_held(&l, &l.now, key) else { break }
+    let n = next_held(&l, &s, key) else { break }
     key = sat(n + 1)
-    let had = entry(&l, &l.now, n)
-    let set = had >> 1
-    var made = set
-    for nth in 0..size(&l, set) {
-      let c = member(&l, set, nth)
-      let its = abode(&l, c)
-      if its.base == one.base and c != outer { made = SetPools.swapped(&l.sets, made, c, within(&l, gone, its.path)) }
-    }
-    if made != set { hold(&l, &l.now, n, made, had & 1 != 0) }
+    let had = entry(&l, &s, n)
+    let made = in_place(&l, had >> 1, those, to)
+    if made != had >> 1 { hold(&l, &s, n, made, had & 1 != 0) }
   }
-  if has(&l, l.now.dead, one.base) { l.now.dead = SetPools.swapped(&l.sets, l.now.dead, one.base, gone) }
-  if has(&l, l.now.asked, one.base) { l.now.asked = SetPools.swapped(&l.sets, l.now.asked, one.base, gone) }
-  return spare(&l, k, spared)
+  s.dead = in_place(&l, s.dead, those, to)
+  s.asked = in_place(&l, s.asked, those, to)
+}
+
+// [set] with what stands on the desk from [to] on in place of each of the memories [those].
+positional fn in_place(l: &Lifetimes, set: u32, those: u32, to: u32) -> u32 {
+  var made = set
+  for n in 0..size(&l, set) {
+    let k = member(&l, set, n)
+    let one = abode(&l, k)
+    if k == outer or not has(&l, those, one.base) { continue }
+    let nth = count(for m in 0..size(&l, those) where member(&l, those, m) < one.base)
+    made = SetPools.swapped(&l.sets, made, k, within(&l, noted(&l, to + nth), one.path))
+  }
+  return made
+}
+
+// Gives what a call before this one took, and this one ended, a name of its own. [find_sites] gives the same memory for
+// what this one takes in its place, so that both would be one, and good again for whoever still shows the old one.
+// [was] is what was over before the call. On the desk stand [count] sets from each of [from] on that name it too.
+positional fn outdate(l: &Lifetimes, was: u32, from: [u32], count: u32) {
+  let those = SetPools.without(&l.sets, l.now.dead, was)
+  let to = l.desk.count
+  var made = empty
+  for n in 0..size(&l, those) {
+    let k = member(&l, those, n)
+    let one = abode(&l, k)
+    // What a value leads to is not given a second time.
+    if one.kind != .room
+        or one.root != nowhere
+        or one.is_seen
+        or one.way & of_before != 0
+        or one.nth & Abodes.still != 0 {
+      continue
+    }
+    let older = earlier(&l, k, one)
+    made = SetPools.with(&l.sets, made, k)
+    l.room.push(&l.desk, older)
+  }
+  if made != empty {
+    instead(&l, &l.now, made, to)
+    if l.now.pick != nowhere { instead(&l, &l.before, made, to) }
+    for at in from {
+      if at == nowhere { continue }
+      for n in 0..count { note(&l, at + n, in_place(&l, noted(&l, at + n), made, to)) }
+    }
+  }
+  l.desk.truncate(to)
+}
+
+// In [Abodes.Abode.way] of memory that calls give again and again, beside twice the set of places that it is taken from:
+// that it is what those before the last one gave.
+const of_before: u64 = 1
+
+// The memory that stands for all that calls gave where they give [k], which is [one], but for the last time.
+positional fn earlier(l: &Lifetimes, k: u32, one: Abodes.Abode) -> u32 {
+  var of = one
+  of.way = one.way | of_before
+  let made = memory(&l, of)
+  let had = abode(&l, made)
+  let source = both(&l, had.source, one.source)
+  let lies = both(&l, had.lies, one.lies)
+  let kin = both(&l, had.kin, one.kin)
+  if let row = &l.g.all.used()[made] {
+    row.source = source
+    row.lies = lies
+    row.kin = kin
+    row.ender = one.ender
+  }
+  l.now.made = SetPools.with(&l.sets, l.now.made, made)
+  return made
 }
 
 // Whether [other] ended something that [own] did not, so that [met] has something to do.
@@ -900,7 +981,8 @@ positional fn loaded(l: &Lifetimes, types: &Types.Table, to: u32, from: u32) {
     let atoms = types.atoms(own.type)
     let first = l.pieces.count
     for nth in 0..count {
-      let there = if Summaries.leads(&types, atoms[nth] else 0) then behind(&l, from, atom_path(&types, own.type, nth), true)
+      let there = if Summaries.leads(&types, atoms[nth] else 0)
+          then behind(&l, from, atom_path(&types, own.type, nth), true)
           else empty
       l.room.push(&l.pieces, contents(&l, &types, there))
     }
@@ -1018,7 +1100,13 @@ positional fn is_source_of(
 
 // Whether the found memory [of] was shown by what lies at [c], or in it, if that has no source of its own: then it is
 // what [c] shows that was given back. A view that shows the same as another one, by what modules put there, does too.
-positional fn is_shown_at(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, c: u32, of: Abodes.Abode) -> bool {
+positional fn is_shown_at(
+  l: &Lifetimes,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  c: u32,
+  of: Abodes.Abode,
+) -> bool {
   let one = abode(&l, c)
   let root = abode(&l, of.root)
   if Grounds.meets(&l.g, one.base, root.base) == .apart { return false }
@@ -1057,7 +1145,10 @@ positional fn over_by(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shap
   let words: u32x4 = (at, shown, s.spent, base.spared)
   let slot = u32(hash(words) >> (64 - judged_bits))
   let had = l.judged[slot] else Judged()
-  let is_there = had.base == at and had.shown == shown and had.spent == s.spent and had.spared == base.spared
+  let is_there = had.base == at
+      and had.shown == shown
+      and had.spent == s.spent
+      and had.spared == base.spared
       and had.facts == asks.facts
   let by = if is_there then had.by else judge(&l, &types, &facts, base, shown, s.spent)
   if not is_there { if let to = &l.judged[slot] { to = asks to.by = by } }
@@ -1135,7 +1226,9 @@ positional fn is_covered(l: &Lifetimes, s: &State, k: u32) -> bool {
       let n = sat(at - 1)
       let other = abode(&l, n)
       at = other.next
-      if other.base == one.base and is_written(&l, &s, n) and Abodes.along(other.path, one.path) == .sure { return true }
+      if other.base == one.base and is_written(&l, &s, n) and Abodes.along(other.path, one.path) == .sure {
+        return true
+      }
     }
   }
   return false
@@ -1223,7 +1316,9 @@ positional fn give_back(
     for n in 0..count {
       let k = l.g.rooms.get(n) else { break }
       let one = abode(&l, k)
-      if one.lies == empty or has(&l, gone, k) or not is_made(&l, k) or (mark != nowhere and is_before(&l, one, mark)) { continue }
+      if one.lies == empty or has(&l, gone, k) or not is_made(&l, k) or (mark != nowhere and is_before(&l, one, mark)) {
+        continue
+      }
       for m in 0..size(&l, one.lies) {
         let there = member(&l, one.lies, m)
         if there != outer and has(&l, gone, abode(&l, there).base) {
@@ -1477,7 +1572,8 @@ positional fn name_sites(l: &Lifetimes, types: &Types.Table, facts: &Summaries.S
       if set == empty or (round == 0) != (kind != .room) or (round > 0 and around == 0) { continue }
       // A buffer of this function is gone at its end. A place that no caller can name is still another one than the next.
       if kind == .local { continue }
-      let of = entry_of(&l, n) else Summaries.Entry(outer = told(&l, its.path, most_steps), rest = if round == 0 then its.base else around)
+      let of = entry_of(&l, n)
+          else Summaries.Entry(outer = told(&l, its.path, most_steps), rest = if round == 0 then its.base else around)
       let by = max(hashed(of.outer, of.rest), 1)
       for m in 0..size(&l, set) {
         let base = abode(&l, member(&l, set, m)).base
@@ -1533,8 +1629,10 @@ positional fn say_all(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Entry
 }
 
 // How many steps the ways to all of [spared] have in common with that to [what], with one more, or 0 where they do not
-// begin at the same parameter.
+// begin at the same parameter. Without any it is there still where a block moved on the other way, and nothing that was
+// given back spares it.
 positional fn spared_depth(l: &Lifetimes, spared: u32, what: Summaries.Entry) -> u32 {
+  if spared == empty { return Summaries.moved_alone }
   var depth: u32 = 0
   for m in 0..size(&l, spared) {
     let one = entry_of(&l, member(&l, spared, m)) else { return 0 }
@@ -1683,7 +1781,8 @@ positional fn is_side_all(l: &Lifetimes, from: u32, end: u32, at: u32, until: u3
 positional fn is_common(one: Summaries.Said) -> bool {
   let verb = Summaries.verb(one.what)
   if verb != u32(Summaries.Verb.puts) or one.what.rest & Summaries.outside != 0 { return false }
-  return one.by.rest & Summaries.side == 0 and (one.what.rest & Summaries.result != 0 or one.what.rest & Summaries.only == 0)
+  return one.by.rest & Summaries.side == 0
+      and (one.what.rest & Summaries.result != 0 or one.what.rest & Summaries.only == 0)
 }
 
 // Has [s], one of the ways out, say of what another one ended that it is there still.
@@ -2558,7 +2657,21 @@ positional fn find_sites(
   for row in all {
     let one = Summaries.said(row)
     if Summaries.verb(one.what) != u32(Summaries.Verb.takes) { continue }
-    put_site(&l, Site(serial = l.serial, number = Summaries.inner(one.what) & Summaries.most_sites))
+    let number = Summaries.inner(one.what) & Summaries.most_sites
+    if slot_of_site(&l, number) == none { put_site(&l, Site(serial = l.serial, number = number)) }
+    let nth = slot_of_site(&l, number) else { continue }
+    let is_over = one.by.rest & Summaries.over != 0
+    let by = Summaries.Entry(outer = one.by.outer, rest = one.by.rest & ~Summaries.over)
+    let from = with_named(&l, &types, meant(&l, &types, &m, f, at, step, by, 0))
+    let lies = both(&l, lies_of(&l, &types, from), SetPools.common(&l.sets, from, SetPools.one(outer)))
+    let had = l.sites[nth] else Site()
+    let source = both(&l, had.source, from)
+    let and_lies = both(&l, had.lies, lies)
+    if let to = &l.sites[nth] {
+      to.source = source
+      to.lies = and_lies
+      if is_over { to.is_over = true }
+    }
   }
   let way = way_of(&l)
   // The least of the places that hold it at the end is what it is known by. What only such memory holds is known by
@@ -2569,10 +2682,6 @@ positional fn find_sites(
     for row in all {
       let one = Summaries.said(row)
       let verb = Summaries.verb(one.what)
-      if verb == u32(Summaries.Verb.takes) and one.by.rest & Summaries.over != 0 and round == 0 {
-        let nth = slot_of_site(&l, Summaries.inner(one.what) & Summaries.most_sites) else { continue }
-        if let to = &l.sites[nth] { to.is_over = true }
-      }
       if verb != u32(Summaries.Verb.puts) or one.by.rest & Summaries.outside == 0 { continue }
       if one.by.rest & 0xF != Summaries.site or one.by.rest & Summaries.side != 0 { continue }
       let nth = slot_of_site(&l, Summaries.inner(one.by) & Summaries.most_sites) else { continue }
@@ -2600,7 +2709,9 @@ positional fn find_sites(
       let by = holders[nth] else 0
       if had.serial != l.serial or had.own != 0 or by == 0 { continue }
       let number = wrap(by << 1) | u32(had.is_over)
-      var own = memory(&l, Abodes.Abode(kind = .room, nth = number, root = nowhere, born = at))
+      // What was taken from elsewhere is other memory.
+      let from = u64(had.source) << 1
+      var own = memory(&l, Abodes.Abode(kind = .room, nth = number, root = nowhere, born = at, way = from))
       if abode(&l, own).is_seen or has(&l, dead, own) { own = own_site(&l, at, had, way) }
       if let to = &l.sites[nth] { to.own = own }
       is_open = true
@@ -2635,39 +2746,13 @@ positional fn slot_of_site(l: &Lifetimes, number: u64) -> u32? {
   return none
 }
 
-// Makes the memory that the callee took: from what lay there at the call.
-positional fn takes(
-  l: &Lifetimes,
-  types: &Types.Table,
-  m: &Modules.Module,
-  f: Modules.Function,
-  at: u32,
-  step: Core.Step,
-  all: [Modules.Kept],
-) {
-  var made = empty
-  for row in all {
-    let one = Summaries.said(row)
-    if Summaries.verb(one.what) != u32(Summaries.Verb.takes) { continue }
-    let own = site_at(&l, one.what)
-    if own == outer { continue }
-    let by = Summaries.Entry(outer = one.by.outer, rest = one.by.rest & ~Summaries.over)
-    let asked = meant(&l, &types, &m, f, at, step, by, 0)
-    let from = with_named(&l, &types, asked)
-    let lies = both(&l, lies_of(&l, &types, from), SetPools.common(&l.sets, from, SetPools.one(outer)))
-    if not has(&l, made, own) {
-      again_room(&l, &types, at, own, from, lies)
-      made = SetPools.with(&l.sets, made, own)
-    } else {
-      let had = abode(&l, own)
-      let more = both(&l, had.source, from)
-      let and_lies = both(&l, had.lies, lies)
-      if let to = &l.g.all.used()[own] {
-        to.source = more
-        to.lies = and_lies
-      }
-    }
-    if one.by.rest & Summaries.over != 0 { finish(&l, SetPools.one(own), at) }
+// Makes the memory that the callee of the call at [at] took ([find_sites]).
+positional fn takes(l: &Lifetimes, types: &Types.Table, at: u32) {
+  for nth in 0..u32(length(l.sites)) {
+    let one = l.sites[nth] else { break }
+    if one.serial != l.serial or one.own == outer { continue }
+    again_room(&l, &types, at, one.own, one.source, one.lies)
+    if one.is_over { finish(&l, SetPools.one(one.own), at) }
   }
 }
 
@@ -2698,13 +2783,7 @@ positional fn grows(
 
 // Whether the memory of the place [k] is over, or is once more is known of the struct that shows it, by one of the ends
 // at [spent]: summaries are worked out before all is known of what a view in a struct shows.
-positional fn may_be_spared(
-  l: &Lifetimes,
-  types: &Types.Table,
-  facts: &Summaries.Shapes,
-  k: u32,
-  spent: u32,
-) -> bool {
+positional fn may_be_spared(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, k: u32, spent: u32) -> bool {
   let base = base_of(&l, k)
   if base.is_sum or may_be_over(&l, &types, &facts, &l.now, k) { return true }
   if base.kind != .found or base.nth & Abodes.still != 0 { return false }
@@ -2728,8 +2807,10 @@ positional fn stays(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes
   return made
 }
 
-// Whether entries [a] and [b] agree on parameter and the first [depth - 1] steps.
+// Whether what the sentence [a] ends is there still where [b] lies, by what [spared_depth] says: that the two agree on the
+// parameter and the first [depth - 1] steps, or that a block moved.
 positional fn matches_prefix(a: Summaries.Entry, b: Summaries.Entry, depth: u32) -> bool {
+  if depth == Summaries.moved_alone { return Summaries.verb(a) == u32(Summaries.Verb.moves) }
   if Summaries.param(a) != Summaries.param(b) { return false }
   let count = sat(depth - 1)
   for j in 0..count {
@@ -2817,8 +2898,11 @@ positional fn is_answered(l: &Lifetimes, all: [Modules.Kept], one: Summaries.Sai
 
 // Whether [one] puts something at the place [what] that did not lie there before.
 positional fn is_new_at(one: Summaries.Said, what: Summaries.Entry, which: u64, side: u64) -> bool {
-  return one.what.outer == what.outer and one.what.rest == what.rest and is_put(one, which, side)
-      and not Summaries.is_empty(one) and not Summaries.is_kept(one)
+  return one.what.outer == what.outer
+      and one.what.rest == what.rest
+      and is_put(one, which, side)
+      and not Summaries.is_empty(one)
+      and not Summaries.is_kept(one)
 }
 
 // Puts what the callee of the call [step] at [at] puts, sentence by sentence: those about one place stand together.
@@ -3097,7 +3181,8 @@ positional fn end_all(
   }
 }
 
-// The call of a function by its name.
+// The call of a function by its name. For one with blocks a set of places for each sentence stands on the desk from
+// [held] on, which is [nowhere] for others.
 positional fn calls(
   l: &Lifetimes,
   types: &Types.Table,
@@ -3105,10 +3190,11 @@ positional fn calls(
   others: &[Modules.Shown],
   at: u32,
   step: Core.Step,
+  held: u32,
   lies: &Summaries.Shapes,
 ) {
   let f = m.functions.get(step.number) else { return }
-  let all = Summaries.rows(&m, others, step.number)
+  let all = rows_at(&l, &types, &m, others, at, step, f, &lies)
   let count = u32(min(length(all), greatest(u32)))
   expires(&l, &types, &m, at, step, f)
   // In a cycle of calls one whose code was not read yet does nothing so far: what it says comes with the next round.
@@ -3131,7 +3217,9 @@ positional fn calls(
     let one = Summaries.said(all[k])
     let verb = Summaries.verb(one.what)
     let is_end = verb == u32(Summaries.Verb.moves) or verb == u32(Summaries.Verb.ends)
-    let is_read = verb == u32(Summaries.Verb.reads) or verb == u32(Summaries.Verb.late) or verb == u32(Summaries.Verb.after)
+    let is_read = verb == u32(Summaries.Verb.reads)
+        or verb == u32(Summaries.Verb.late)
+        or verb == u32(Summaries.Verb.after)
     // Who hands over a bare address answers for what is read there.
     if not is_end and (not is_read or is_by_address(&types, &m, f, one.what, false)) { continue }
     let there = meant(&l, &types, &m, f, at, step, one.what, 0)
@@ -3167,14 +3255,18 @@ positional fn calls(
       let _ = say_all(&l, .gives, what, meant(&l, &types, &m, f, at, step, row.by, 0), nowhere)
     }
   }
+  let named = stack([ended.dead, held])
+  outdate(&l, over_before, named, count)
   find_sites(&l, &types, &m, f, at, step, all, over_before)
   // What grew from what it was handed is said of what lay there before.
-  takes(&l, &types, &m, f, at, step, all)
+  takes(&l, &types, at)
   grows(&l, &types, &m, f, at, step, all)
   if any(for one in all { Summaries.verb(Summaries.said(one).what) == u32(Summaries.Verb.splits) }) {
     let mask = Summaries.where_gives | Summaries.where_fails
     let ending = u32(Summaries.Verb.ends)
-    let is_by_result = any(for one in all { Summaries.verb(Summaries.said(one).what) == ending and Summaries.said(one).what.rest & mask != 0 })
+    let is_by_result = any(for one in all {
+      Summaries.verb(Summaries.said(one).what) == ending and Summaries.said(one).what.rest & mask != 0
+    })
     let behind_it = stack(State)
     behind_it = l.now
     for is_given in stack([true, false]) {
@@ -3183,7 +3275,8 @@ positional fn calls(
         l.now = here
         let kind = if is_given then Summaries.where_gives else Summaries.where_fails
         end_all(&l, &types, &m, at, step, f, all, places, ended, before, kind, is_onward, &lies)
-        takes(&l, &types, &m, f, at, step, all)
+        outdate(&l, over_before, named, count)
+        takes(&l, &types, at)
       }
       let which = if is_given then Summaries.only else Summaries.only | Summaries.failing
       puts(&l, &types, &m, at, step, f, all, which, 0, ended, &lies)
@@ -3194,57 +3287,226 @@ positional fn calls(
   }
   puts(&l, &types, &m, at, step, f, all, 0, side_at(&l, &types, &m, f, step, all), ended, &lies)
   l.desk.truncate(places)
-  read_by_two_names(&l, &types, &m, at, step, f, all, before, &lies)
 }
 
-// To the callee two parameters are two places. Where the call [step] at [at] of [f] hands over one for both, what it
-// reads behind an end through one of them is also what it put there through the other one, which stands there now.
-// [before] is what was over before the call.
-positional fn read_by_two_names(
+// How many calls that hand one place to two parameters are followed into each other.
+const most_within: u32 = 3
+
+// What the callee [f] of the call [step] at [at] says to it. Where that hands one place to two parameters, and what is
+// done by one of them makes a difference for the other one, it is what a walk finds that has them as one place, and a
+// use after a release in that is one of this call.
+positional fn rows_at(
   l: &Lifetimes,
   types: &Types.Table,
   m: &Modules.Module,
+  others: &[Modules.Shown],
   at: u32,
   step: Core.Step,
   f: Modules.Function,
-  all: [Modules.Kept],
-  before: u32,
-  lies: &Summaries.Shapes,
-) {
-  for row in all {
-    let what = Summaries.said(row).what
-    if Summaries.verb(what) != u32(Summaries.Verb.late) or what.rest & Summaries.shown == 0 { continue }
-    if not is_twice(&l, &types, &m, step, f, Summaries.param(what)) or is_by_address(&types, &m, f, what, false) { continue }
-    let there = meant(&l, &types, &m, f, at, step, what, 0)
-    if SetPools.without(&l.sets, over_of(&l, &types, &lies, there), before) != empty {
-      fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = Summaries.param(what)))
+  facts: &Summaries.Shapes,
+) -> [Modules.Kept] {
+  let all = Summaries.rows(&m, others, step.number)
+  let twins = twins_at(&l, &types, &m, step, f, all)
+  if length(twins) == 0 { return all }
+  var key: u64 = 0
+  for one in twins {
+    let words: u64x4 = (wrap(one.way & greatest(u64)), wrap(one.way >> 64), one.param, one.of)
+    key = hash(words, key)
+  }
+  var one = Joined()
+  for had in l.joined.used() { if had.at == at and had.key == key { one = had } }
+  if one.key == 0 {
+    if f.marks & .imported == .none {
+      one = walk_joined(&l, &types, &m, others, at, key, step.number, twins, &facts)
+    } else {
+      let whose = Summaries.home(others, f) else { return all }
+      let home = &others[whose].module[0] else { return all }
+      one = walk_joined(&l, &types, &home, others, at, key, f.there, twins, &facts)
     }
   }
+  if one.faulty != nowhere {
+    fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = one.faulty))
+  }
+  return if length(one.rows) == 0 then all else one.rows
 }
 
-// Whether another argument of the call [step] of [f] leads to the place that the one for the parameter [nth] leads to,
-// or to one around it or in it.
-positional fn is_twice(
+// Walks the function [nth] of [home], which the call at [at] calls, with [twins] as one place each. Nobody could tell
+// what was not walked, so that is one of the [Lifetimes.gaps].
+positional fn walk_joined(
+  l: &Lifetimes,
+  types: &Types.Table,
+  home: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  key: u64,
+  nth: u32,
+  twins: [Twins.Twin],
+  facts: &Summaries.Shapes,
+) -> Joined {
+  var made = Joined(at = at, key = key)
+  let own = home.functions.get(nth) else { return made }
+  let body = stack(Core.Body)
+  let is_there = own.code.regions.count > 0 and Core.show(&home.core, own.code, &body)
+  if not is_there or l.within_calls >= most_within {
+    l.gaps = l.gaps | .deep
+    l.room.push(&l.joined, made)
+    return made
+  }
+  // What such a walk tells of structs holds for this call alone, and goes with the room of this walk.
+  let told = stack(Summaries.Shapes)
+  told.copy(&facts, &l.room)
+  let inner = stack(Lifetimes)
+  if not inner.walk(&types, &home, others, nth, &body, twins, sat(l.within_calls + 1), &told, &l.room, &l.room.from) {
+    l.room.mark_short()
+    return made
+  }
+  if inner.gaps != .none { l.gaps = l.gaps | .deep }
+  let rows = stack(Lists.List(Modules.Kept))
+  l.room.push(&rows, Summaries.read_row(inner.gaps))
+  Summaries.put_said(&types, &home, own, inner.said.used(), &rows, &l.room)
+  made.rows = rows.used()
+  let faults = uses_of(&inner)
+  if faults != 0 {
+    // Those that it has with the two as two places are its own.
+    let alone = stack(Lifetimes)
+    if not alone.walk(&types, &home, others, nth, &body, [], sat(l.within_calls + 1), &told, &l.room, &l.room.from) {
+      l.room.mark_short()
+    }
+    if faults > uses_of(&alone) { made.faulty = (twins[0] else Twins.Twin()).param }
+  }
+  l.room.push(&l.joined, made)
+  return made
+}
+
+// How many uses after a release the walk [l] found.
+positional fn uses_of(l: &Lifetimes) -> u64 {
+  return count(for one in l.faults.used() where one.why == .used or one.why == .given or one.why == .inside)
+}
+
+// The parameters of [f] that the call [step] hands a place that it hands to another one too, or one in that, if by what
+// [all] says it matters.
+positional fn twins_at(
   l: &Lifetimes,
   types: &Types.Table,
   m: &Modules.Module,
   step: Core.Step,
   f: Modules.Function,
-  nth: u32,
-) -> bool {
-  let place = place_of(&types, &m, f, nth)
-  if place == nowhere { return false }
-  let own = leads(&l, &types, l.body.read(step, place))
-  for k in 0..step.operands.count {
-    let other = l.body.read(step, k)
-    if k == place or other == nowhere { continue }
-    let its = leads(&l, &types, other)
-    for a in 0..size(&l, own) {
-      let one = member(&l, own, a)
-      if one != outer and any(for b in 0..size(&l, its) { along(&l, member(&l, its, b), one) != .apart }) { return true }
+  all: [Modules.Kept],
+) -> [Twins.Twin] {
+  let made = stack(Lists.List(Twins.Twin))
+  if step.operands.count < 2 { return [] }
+  let uses = Twins.uses(all)
+  if uses.written == 0 { return [] }
+  for a in 0..f.params.count {
+    for b in 0..f.params.count {
+      if a == b or not Twins.may_matter(uses, a, b) { continue }
+      let own = shown_by_argument(&l, &types, &m, f, step, a)
+      let its = shown_by_argument(&l, &types, &m, f, step, b)
+      if own == empty or its == empty { continue }
+      for n in 0..size(&l, own) {
+        for k in 0..size(&l, its) {
+          let around = member(&l, own, n)
+          let one = member(&l, its, k)
+          if around == outer or one == outer { continue }
+          let goes_behind = uses.behind & (1u64 << min(a, 63)) != 0
+          let way = way_to(&l, around, one, goes_behind) else { continue }
+          // Of two that are the same place the later one is the other.
+          if way == 0 and a > b { continue }
+          let twin = Twins.Twin(
+            param = b,
+            of = a,
+            way = told(&l, way, most_steps),
+            is_all = size(&l, own) == 1 and size(&l, its) == 1,
+          )
+          if any(for had in made.used() { had == twin }) or not Twins.matters(all, twin) { continue }
+          l.room.push(&made, twin)
+        }
+      }
     }
   }
-  return false
+  return made.used()
+}
+
+// The places that the argument for the parameter [nth] of [f] leads to, if that is a view or a reference of what can
+// lead to memory.
+positional fn shown_by_argument(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  step: Core.Step,
+  nth: u32,
+) -> u32 {
+  let param = m.params.get(sat(i64(f.params.at) + nth)) else Modules.Param()
+  let row = types.row(param.type)
+  if (row.is.form != .view and row.is.form != .reference) or not Summaries.leads(&types, row.is.of) { return empty }
+  let v = argument(&l, &types, &m, f, step, nth)
+  return if v == nowhere then empty else leads(&l, &types, v)
+}
+
+// The way from the place [around] to the place [k], if that lies in it, or with [goes_behind] behind a view in it.
+positional fn way_to(l: &Lifetimes, around: u32, k: u32, goes_behind: bool) -> u128? {
+  let from = abode(&l, around)
+  let own = Abodes.steps(from.path)
+  let one = abode(&l, k)
+  var base = one.base
+  var path = one.path
+  // What was found lies behind the view that showed it.
+  for _ in 0..most_nested {
+    if base == from.base or not goes_behind or abode(&l, base).kind != .found { break }
+    let root = abode(&l, abode(&l, base).root)
+    path = Abodes.joined(Abodes.pushed(root.path, Abodes.through), path)
+    base = root.base
+  }
+  if base == from.base {
+    if Abodes.steps(path) >= own and Abodes.along(from.path, path) != .apart { return Abodes.rest(path, own) }
+    return none
+  }
+  let its = base_of(&l, k)
+  if not goes_behind or (its.kind != .room and its.kind != .local and its.kind != .place) { return none }
+  // What a source gave, or what another parameter leads to, lies behind the view that shows it now.
+  let near = stack(Lists.List(u32))
+  Grounds.below(&l.g, around, &near, &l.room)
+  for n in near.used() {
+    let other = abode(&l, n)
+    if other.base != from.base or Abodes.steps(other.path) < own { continue }
+    let there = holds_at(&l, &l.now, n)
+    for c in 0..size(&l, there) {
+      let shown = abode(&l, member(&l, there, c))
+      if shown.base != one.base or Abodes.along(shown.path, one.path) == .apart { continue }
+      let behind_it = Abodes.rest(one.path, Abodes.steps(shown.path))
+      return Abodes.joined(Abodes.pushed(Abodes.rest(other.path, own), Abodes.through), behind_it)
+    }
+  }
+  return none
+}
+
+// The place that [twin], one of [twins], says of its parameter.
+positional fn placed(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  twins: [Twins.Twin],
+  twin: Twins.Twin,
+) -> u32 {
+  // The one that it lies in may lie in another one.
+  var of = twin
+  for _ in twins {
+    for one in twins { if one.param == of.of { of = Twins.Twin(of = one.of, way = Abodes.joined(one.way, of.way)) } }
+  }
+  let param = m.params.get(sat(i64(f.params.at) + of.of)) else Modules.Param()
+  var k = memory(&l, Abodes.Abode(kind = .place, root = of.of, type = types.row(param.type).is.of))
+  for n in 0..Abodes.steps(of.way) {
+    let one = Abodes.step(of.way, n)
+    if one == Abodes.through {
+      k = found_at(&l, &types, k)
+      if k == nowhere { return outer }
+      continue
+    }
+    k = within(&l, abode(&l, k).base, Abodes.pushed(abode(&l, k).path, one))
+  }
+  return k
 }
 
 // The side for which the call [step] of [f] asks what that puts, by what it hands over, or 0 where nobody knows that.
@@ -3424,7 +3686,13 @@ positional fn named_at(l: &Lifetimes, what: u32, way: u128) -> u32 {
 
 // Puts the ways from a place of [type] to the holders of all sources in it behind [Lifetimes.ways], and their numbers
 // there on the desk.
-positional fn sources_in(l: &Lifetimes, types: &Types.Table, type: u32, way: u128, left: u32) depth 5 bound greatest(u32) {
+positional fn sources_in(
+  l: &Lifetimes,
+  types: &Types.Table,
+  type: u32,
+  way: u128,
+  left: u32,
+) depth 5 bound greatest(u32) {
   if Givers.is_source(&types, type) {
     l.room.push(&l.desk, l.ways.count)
     l.room.push(&l.ways, Abodes.pushed(way, Givers.holder))
@@ -3839,8 +4107,7 @@ positional fn truth_of(l: &Lifetimes, types: &Types.Table, v: u32) -> Truth {
     if step.op != .make { return .unknown }
     at = l.body.read(step, 0)
   }
-  let number = Nosmaller.number(&l.body, at) else { return .unknown }
-  return if number == 0 then .no else .yes
+  return answer_of(&l, &types, at)
 }
 
 // Goes on with what holds where the call that the state was split at gave `true` or something, or did not.
@@ -4014,7 +4281,7 @@ positional fn plain(
       }
     }
     room { take_room(&l, &types, &facts, at, step) }
-    call { calls(&l, &types, &m, others, at, step, &facts) }
+    call { calls(&l, &types, &m, others, at, step, nowhere, &facts) }
     call_block { runs(&l, &types, at, step) }
     // The host and what lies at an address are given addresses and numbers, and no views: who takes an address answers
     // for what is read there. An address that they give can be one that they were given.
@@ -4024,7 +4291,9 @@ positional fn plain(
         let v = l.body.read(step, k)
         if v != nowhere { all = both(&l, all, leads(&l, &types, v)) }
       }
-      if gives_view { flow(&l, step.value, if Givers.is_address(&types, made.type) then all else SetPools.one(outer), empty) }
+      if gives_view {
+        flow(&l, step.value, if Givers.is_address(&types, made.type) then all else SetPools.one(outer), empty)
+      }
     }
     leave {
       if step.to == nowhere {
@@ -4151,12 +4420,7 @@ positional fn leaves(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shape
 
 // The value of the parameter, a `bool`, by whose answer it matters what the function puts where: it asks for that itself, or hands it
 // on to one that does.
-positional fn asked_of(
-  l: &Lifetimes,
-  types: &Types.Table,
-  m: &Modules.Module,
-  others: &[Modules.Shown],
-) -> u32? {
+positional fn asked_of(l: &Lifetimes, types: &Types.Table, m: &Modules.Module, others: &[Modules.Shown]) -> u32? {
   for one in l.parts.all.used() {
     let v = value_of(&l, one.asks.a)
     if one.asks.op == .nothing and v.is == .param and types.row(v.type).is.kind == .bool { return one.asks.a }
@@ -4305,7 +4569,9 @@ positional fn walk_parted(
         read = sat(read + 3)
         let set = l.reach[v] else 0
         if one.is_reached {
-          l.spread[v] = if l.now.is_reached then spread_of(&l, &types, &facts, v, pieces, &one) else pieces else { break }
+          l.spread[v] = if l.now.is_reached then spread_of(&l, &types, &facts, v, pieces, &one) else pieces else {
+            break
+          }
         }
         if was != set and one.is_reached {
           l.reach[v] = if l.now.is_reached
@@ -4423,7 +4689,7 @@ positional fn blocks(
   facts: &Summaries.Shapes,
 ) depth 4096 bound greatest(u32) {
   let f = m.functions.get(step.number) else { return }
-  let rows = Summaries.rows(&m, others, step.number)
+  let rows = rows_at(&l, &types, &m, others, at, step, f, &facts)
   let count = u32(min(length(rows), greatest(u32)))
   let outer_given = l.given
   let outer_answer = l.answer
@@ -4447,7 +4713,7 @@ positional fn blocks(
     note(&l, places + k, there)
   }
   if step.count > 0 { forget(&l, step.value, step.count) }
-  calls(&l, &types, &m, others, at, step, &facts)
+  calls(&l, &types, &m, others, at, step, places, &facts)
   // The calls in the blocks use the table for their own.
   let sites = stack(Lists.List(Site))
   for one in l.sites { if one.serial == l.serial and one.serial != 0 { l.room.push(&sites, one) } }
@@ -4698,7 +4964,8 @@ positional fn deepest(body: &Core.Body) -> u32 {
 
 /// Walks the function [of] of [m], whose code is [body]. Behind it the faults and what the function says to its callers
 /// are in [l], and what it tells of where views lie is in [facts], which grows in [room]. All else comes from [from],
-/// and `false` says that this had not enough.
+/// and `false` says that this had not enough. Each of [twins] is a parameter that has the place of another one, for
+/// [within_calls] calls that are followed one in the other.
 export positional fn walk(
   l: &Lifetimes,
   types: &Types.Table,
@@ -4706,6 +4973,8 @@ export positional fn walk(
   others: &[Modules.Shown],
   of: u32,
   body: &Core.Body,
+  twins: [Twins.Twin],
+  within_calls: u32,
   facts: &Summaries.Shapes,
   room: &Supplies.Supply,
   from: &Memory.Source,
@@ -4715,6 +4984,7 @@ export positional fn walk(
   let values = length(body.values)
   let steps = length(body.steps)
   l.body = body
+  l.within_calls = within_calls
   l.reach = supply.zeros(values)
   l.own = supply.zeros(values)
   l.through = supply.zeros(values)
@@ -4743,7 +5013,16 @@ export positional fn walk(
     let own = memory(&l, Abodes.Abode(kind = .place, root = one.of, type = if is_place then row.is.of else param.type))
     // What is handed over as it is has a place of its own only so that its members have names.
     let to = if is_place then own else found_at(&l, &types, own)
-    l.reach[v] = SetPools.one(to) else { return false }
+    // Where it is one place alone it is that, and else it may be one of its own as well.
+    var places = empty
+    var is_all = false
+    for twin in twins {
+      if twin.param != one.of { continue }
+      places = SetPools.with(&l.sets, places, placed(&l, &types, &m, f, twins, twin))
+      is_all = twin.is_all
+    }
+    if not is_all { places = SetPools.with(&l.sets, places, to) }
+    l.reach[v] = places else { return false }
   }
   l.is_raw = m.is_raw
   l.now.is_reached = true

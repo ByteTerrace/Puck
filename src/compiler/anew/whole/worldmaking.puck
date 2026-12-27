@@ -314,8 +314,8 @@ export positional fn declarations(w: &Maker, crew: Crews.Crew) -> bool {
 export struct Ran { name: [u8] = "" state: [u8] = "" }
 
 /// Lists behind [to] the modules with a state of the program [files], whose worlds run, so that each `migrate` of what
-/// was added can be held against the state of its module there ([Sourcing.runs]). Returns `false` if that program
-/// could not be read, which is told.
+/// was added can be held against the state of its module there ([Sourcing.runs]). Returns `false` if that program could
+/// not be read, which is told.
 export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew, to: &Lists.List(Ran)) -> bool {
   let by = &system(&w)[0]
   let earlier = stack(Sourcing.Program)
@@ -841,12 +841,7 @@ positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &C
 // numbers that instances have, which [numbers] says. What the world does not reach is no part of it, so it is the same
 // whatever else is read beside it. The one of the ticks leaves the passes out, so that another picture is not another world. It says less than one over what
 // speaks of the ticks alone, and changes more often: comments and layout are all that it does not see.
-positional fn digest_of_sources(
-  w: &Maker,
-  instances: [Worlds.Instance],
-  with_passes: bool,
-  numbers: [[u8]],
-) -> [u8] {
+positional fn digest_of_sources(w: &Maker, instances: [Worlds.Instance], with_passes: bool, numbers: [[u8]]) -> [u8] {
   let reached = stack(Lists.List(u32))
   for one in instances { bring(&w, one.module, &reached) }
   var next: u32 = 0
@@ -1101,6 +1096,8 @@ positional fn emitted(
   }
   // Behind the shaders, which keep their calls as they are.
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
+  // Until here the steps are those of the versions, unless a pass made them anew.
+  if row.registers { Edited.own_rows(&v.o.room, &m) }
   if row.registers and not ByBlock.run(&m, roots.used(), &v.o.room, &system(&w)[0], &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
   }

@@ -1,0 +1,95 @@
+// A call that gives back what a call before it took and takes new memory under a condition: what is shown then is the
+// new memory or the old one, which is gone. Each of these reads the old one.
+module RenewedByCalls
+import Arenas
+
+struct Pair { x: [u8] y: [u8] }
+struct Desk { a: Arenas.Arena b: Arenas.Arena p: Pair q: Pair t: [u8] w: &[u64] }
+
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = room([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+
+fn fresh(d: &Desk, c: bool) -> bool {
+  d.a.reset(0)
+  if c { d.t = took(of = &d.a, n = 1) }
+  return c
+}
+fn look(d: &Desk) -> u8 { return d.t[0] else 0 }
+
+export fn twice(d: &Desk, c: bool) -> u8 {
+  let _ = fresh(d = &d, c = true)
+  let _ = fresh(d = &d, c = c)
+  return look(d = &d)  // says E019 "`look` reads through `d` after `fresh(d = &d, c = c)`"
+}
+
+export fn by_result(d: &Desk, c: bool) -> u8 {
+  let _ = fresh(d = &d, c = true)
+  if fresh(d = &d, c = c) { return d.t[0] else 0 }
+  return d.t[0] else 0  // says E019 "memory released by `fresh(d = &d, c = c)`"
+}
+
+export fn in_a_loop(d: &Desk) -> u8 {
+  for k in 0..3 { let _ = fresh(d = &d, c = k == 0) }
+  return d.t[0] else 0  // says E019 "memory released by `fresh(d = &d, c = k == 0)`"
+}
+
+fn either(d: &Desk, c: bool) { if c { d.a.reset(0) } else { d.t = took(of = &d.a, n = 1) } }
+
+export fn one_or_the_other(d: &Desk, c: bool) -> u8 {
+  either(d = &d, c = false)
+  either(d = &d, c = c)
+  return d.t[0] else 0  // says E019 "memory released by `either(d = &d, c = c)`"
+}
+
+fn both(d: &Desk) {
+  let own = took(of = &d.a, n = 1)
+  d.p.x = own
+  d.p.y = own
+}
+fn first(d: &Desk) {
+  d.a.reset(0)
+  d.p.x = took(of = &d.a, n = 1)
+}
+fn second(d: &Desk) {
+  d.a.reset(0)
+  d.p.y = took(of = &d.a, n = 1)
+}
+
+export fn one_of_two(d: &Desk) -> u8 {
+  both(d = &d)
+  first(d = &d)
+  return d.p.y[0] else 0  // says E019 "memory released by `first(d = &d)`"
+}
+
+export fn the_other_of_two(d: &Desk) -> u8 {
+  both(d = &d)
+  second(d = &d)
+  return d.p.x[0] else 0  // says E019 "memory released by `second(d = &d)`"
+}
+
+fn chosen(p: &Pair, a: &Arenas.Arena, c: bool) {
+  a.reset(0)
+  if c { p.x = took(of = &a, n = 1) }
+}
+
+export fn by_choice(d: &Desk, c: bool) -> u8 {
+  chosen(p = if c then &d.p else &d.q, a = &d.a, c = true)
+  chosen(p = if c then &d.p else &d.q, a = &d.a, c = false)
+  return d.p.x[0] else 0  // says E019 "memory released by `chosen("
+}
+
+// A block that moved into room of another source on one way, and is where it was on the other one.
+fn grown(d: &Desk, c: bool) { if c { d.w = room([u64; 8], &d.b.source, d.w) else [] } }
+fn over(d: &Desk, c: bool) {
+  grown(d = &d, c = c)
+  d.a.reset(0)
+}
+
+export fn moved_or_not(d: &Desk, c: bool) -> u64 {
+  d.w = room([u64; 2], &d.a.source, d.w) else []
+  over(d = &d, c = c)
+  return d.w[0] else 0  // says E019 "memory released by `over(d = &d, c = c)`"
+}
