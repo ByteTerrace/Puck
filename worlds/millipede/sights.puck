@@ -315,7 +315,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     }
     // The train is written into the sky: a curtain of light for each car, in the order in which they play.
     let count = max(latest(game.train.count), 1)
-    let each = min(0.019, 0.2 / float32(count))
+    let each = min(0.034, 0.22 / float32(count))
     let ahead = angle_turns((sin_turns(eye[1].x), -cos_turns(eye[1].x)))
     let time = eye[1].z
     for k in 0..2u32 {
@@ -329,14 +329,19 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       let car = latest(game.train.order[min(n, Convoy.longest - 1)])
       let ink = Cars.colour(u32(latest(game.train.cars[car].kind)))
       let shine = shown(game.train.cars[car].lit)
-      let foot = 0.135 + depth * 0.05 + wave
-      let up = (way.z - foot) / (0.2 + shine * 0.12 + depth * 0.1)
+      // Each one hangs in a bow of its own, and the one that sounds comes down.
+      let part = fract(slot)
+      let bow = (part - 0.5) * (part - 0.5) * 0.12
+      let foot = 0.12 + depth * 0.04 + wave + bow - shine * 0.022
+      let up = (way.z - foot) / (0.34 + shine * 0.2 + depth * 0.1)
       if up < 0 or up > 1 { continue }
       let fold = sin_turns(a * 60 + sin_turns(a * 9 + time * 0.03) * 1.4) * 0.5 + 0.5
       let bright = (1 - up) * (1 - up) * (0.4 + 0.6 * fold)
       let flat = (floor_of(bright * 6) + 0.6) / 6
       let edge = min(fract(slot), 1 - fract(slot))
-      let much = (0.75 + shine * 1.6) * (if edge < 0.05 then 0.25 else 1) * (1 - depth * 0.55)
+      // Between two of them the sky is dark.
+      if edge < 0.09 { continue }
+      let much = (0.45 + shine * 2) * (1 - depth * 0.55)
       c = c + (ink * 1.3 + (0.02, 0.03, 0.05)) * (flat * much * (if up < 0.06 then 1.8 else 1))
     }
     // The sun.
@@ -377,6 +382,13 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     // line from one to the next.
     if way.z > 0.02 and way.z < 0.4 {
       let from: float32x2 = (bodies[0].x, bodies[0].y)
+      // Only the nearest one shows its colours. The others are faint, for later.
+      var near_one: u32 = Land.sleepers_most
+      var near_far: float32 = 100000
+      for g in 0..Land.sleepers_most {
+        let far = Shapes.long2(shown(game.land.sleepers[g].at - game.camera.focus) - from)
+        if not latest(game.land.sleepers[g].is_awake) and far < near_far { near_far = far near_one = g }
+      }
       for g in 0..Land.sleepers_most {
         if latest(game.land.sleepers[g].is_awake) { continue }
         let off = shown(game.land.sleepers[g].at - game.camera.focus) - from
@@ -384,7 +396,8 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
         let a = fract(turn - angle_turns(off) + 0.5) - 0.5
         if abs(a) > 0.1 { continue }
         let many = float32(latest(game.land.sleepers[g].count))
-        let size = 0.0034 + 0.0036 * exp(-far / 350)
+        let is_next = g == near_one
+        let size: float32 = if is_next then 0.0042 + 0.0036 * exp(-far / 350) else 0.0022
         let x = a / size
         // The nearer ones stand lower, over the back of the sleeper itself.
         let y = (way.z - 0.065 - 0.02 * clamp(1 - far / 700, 0, 1) - sin_turns(float32(g) * 0.3) * 0.012) / (size * 6.28)
@@ -396,7 +409,9 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
         let q: float32x2 = ((fract(place) - 0.5) * 2.7, y)
         let has = latest(game.land.sleepers[g].got) > k
         let d = emblem(kind, q)
-        if d < 0 {
+        if not is_next {
+          if d < 0 { c = Cels.mix(c, (0.75, 0.7, 0.88), 0.55) }
+        } else if d < 0 {
           c = Cars.colour(kind) * (if has then 1.7 else 1.15) + (if has then (0.3, 0.3, 0.3) else (0.06, 0.06, 0.06))
         } else if d < 0.14 {
           c = (0.01, 0.005, 0.03)
@@ -1247,7 +1262,7 @@ pass plants: graphics(screen, depth) {
     let draw = Lattices.hash2(seed = 31 + u32(n) % plants_each, x = x & 511, y = y & 511)
     let kind = (word & 15) - min(word & 15, 1)
     // A garden among the cars has more come up.
-    if age < 0 or draw & 7 > (if kind == 2 then 6u32 else 3) { return (Shapes.none_at, (0, 0, 0), (0, 0), (0, 0, 0)) }
+    if age < 0 or draw & 7 > (if kind == 2 then 4u32 else 1) { return (Shapes.none_at, (0, 0, 0), (0, 0), (0, 0, 0)) }
     let spot: float32x2 = Lattices.fractions2(draw)
     let there = ((float32(x), float32(y)) + spot) * float32(Trail.cell)
     let off = there - focus

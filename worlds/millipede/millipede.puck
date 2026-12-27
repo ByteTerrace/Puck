@@ -263,6 +263,7 @@ tick {
   if ticks % 16 == 1 { Land.sniff(&land, &train) }
   play(own = &state, leapt = leapt)
   if tune.sung != none { sound_out(own = &state) }
+  write_down(own = &state)
   Trail.settle(&trail, ticks)
   Trail.smoke(&trail, &train, ticks)
   Trail.track(&trail, &train)
@@ -276,18 +277,23 @@ positional fn come_down(own: &State, c: u32 in 0..Convoy.most) {
   if not car.is_up or car.hop > 0 or car.rise > 0 { return }
   if car.wheels[0].load < 14 and car.wheels[2].load < 14 { return }
   car.is_up = false
-  let reach: fixed64 = if Convoy.how_many(&own.train, .slosh) > 0 then 26 else 14
+  let reach: fixed64 = if Convoy.how_many(&own.train, .slosh) > 0 then 18 else 9
   Trail.wake(&own.trail, u32(car.kind), car.at, reach, own.ticks)
   own.say(what = .landed, kind = car.kind)
+}
+
+// The train writes down what it plays: behind the last car the land takes the colour of the note that sounds. With a
+// garden among the cars the line is twice as wide.
+fn write_down(own: &State) {
+  if own.ticks % 6 != 0 or abs(Convoy.pace(&own.train)) < 1 { return }
+  let reach: fixed64 = if Convoy.how_many(&own.train, .fernery) > 0 then 6 else 3
+  let at = own.train.cars[Convoy.tail(&own.train)].at
+  Trail.wake(&own.trail, u32(own.train.cars[own.tune.singer].kind), at, reach, own.ticks)
 }
 
 // What comes of a note: the land hears it, and who sleeps there.
 fn sound_out(own: &State) {
   let c = own.tune.singer
-  let at = own.train.cars[c].at
-  let kind = u32(own.train.cars[c].kind)
-  let reach: fixed64 = if Convoy.how_many(&own.train, .fernery) > 0 then 11 else 7
-  if not own.tune.is_strum { Trail.wake(&own.trail, kind, at, reach, own.ticks) }
   if let which = Land.listen(&own.land, &own.train, c) {
     let one = min(which, Land.sleepers_most - 1)
     own.say(what = .woke, kind = Cars.Kind(own.land.sleepers[one].wants[0]))

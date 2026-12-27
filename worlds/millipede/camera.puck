@@ -5,6 +5,7 @@ import Angles
 import Convoy
 import Dunes
 import Flat
+import Lattices
 
 export const views_most = 3
 // How far each of them looks down, in turns, how far away it stands, and how far it is turned to the side of the train.
@@ -63,7 +64,19 @@ export positional fn film(camera: &Camera, train: &Convoy.Train, stick: fixed64x
   let more: fixed64 = if camera.view == 1 then 0 else min(long * 0.72, 62)
   camera.far = clamp(camera.far + (style.y + more - camera.far) * 0.04)
   let _ = idle
-  camera.tilt = clamp(camera.tilt
-      + (clamp(style.x + more * 0.0006 + stick.y * 0.09, 0.01, 0.24) - camera.tilt) * 0.06)
+  // Where a hill stands between it and the train, it looks over that.
+  let bearing: unit64 = unit64(Lattices.part(camera.turn))
+  let turned = Angles.sincos(turns = bearing)
+  let out: fixed64x2 = (fixed64(turned.x), fixed64(turned.y))
+  var over: fixed64 = 0
+  for i in 1..7 {
+    let some = camera.far * fixed64(i) / 6
+    let spot = camera.focus + (-out.x, out.y) * some
+    over = max(over, (Dunes.hills(train.seed, spot) + 2.5 - camera.focus_high) / some)
+  }
+  // A small angle in turns is its tangent by a whole turn in radians.
+  let least = min(over / 6, 0.16)
+  let wants_tilt: fixed64 = max(style.x + more * 0.0002 + stick.y * 0.09, least)
+  camera.tilt = clamp(camera.tilt + (clamp(wants_tilt, 0.01, 0.24) - camera.tilt) * 0.06)
   camera.shake = clamp(camera.shake * 0.9)
 }
