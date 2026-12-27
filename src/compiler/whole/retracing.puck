@@ -196,8 +196,8 @@ positional fn bytes_of(h: &History, name: [u8]) -> u32 {
 }
 
 /// Opens [h] to play the world up to the tick [until] that [w] composed with [Worldmaking.Order.keeps_steps] and that
-/// [work] reads. [plan] is its plan, with the texts of the [layouts] that it names, and [identity] says which one it is.
-/// Returns `false` if that cannot be, and [History.trouble] says why.
+/// [work] reads. [plan] is its plan, with the texts of the [layouts] that it names, and [identity] says which one it
+/// is. Returns `false` if that cannot be, and [History.trouble] says why.
 export positional fn open(
   h: &History,
   w: &Worldmaking.Maker,
@@ -801,11 +801,7 @@ positional fn decide(h: &History, lists: [u8]) -> Went {
       return .broken
     }
     h.put(h.question_at, question)
-    let went = h.call(
-      of,
-      function,
-      stack([h.self_of(of), base + h.question_at, base + gives, u64(asker)]),
-    )
+    let went = h.call(of, function, stack([h.self_of(of), base + h.question_at, base + gives, u64(asker)]))
     if went != .on { return went }
     if brings == 0 { continue }
     for seat in seats {
@@ -1008,7 +1004,7 @@ positional fn lane(r: &Interpreter.Run, value: u32) -> u64 {
 
 // The address that the operand [nth] of the step [at] says, with what the step adds.
 positional fn address_of(r: &Interpreter.Run, step: Pir.Step, nth: u32) -> u64 {
-  let value = step.operands.each(r.body.operands)[nth] else { return 0 }
+  let value = (step.operands.view(r.body.operands) else [])[nth] else { return 0 }
   return wrap(lane(&r, value) + wrap(u64(step.number)))
 }
 
@@ -1038,14 +1034,21 @@ positional fn follow(h: &History, c: &Code, of: Seated, from: &Memory.Source) ->
     r.time = in_tick | t.count
     if t.count == t.target { look(&h, &c, step, at) }
     if stores(step.op) {
-      h.room.push(&t.writes, Write(
-        count = t.count,
-        at = address_of(&r, step, if step.op == .store or step.op == .store_lanes or step.op == .store_release then 1 else 0),
-        bytes = bytes_of_step(&r, at),
-        code = of.code,
-        function = r.now.function,
-        step = at,
-      ))
+      h.room.push(
+        &t.writes,
+        Write(
+          count = t.count,
+          at = address_of(
+            &r,
+            step,
+            if step.op == .store or step.op == .store_lanes or step.op == .store_release then 1 else 0,
+          ),
+          bytes = bytes_of_step(&r, at),
+          code = of.code,
+          function = r.now.function,
+          step = at,
+        ),
+      )
     }
     r.left = 1
     stop = r.go(&from)
@@ -1059,9 +1062,12 @@ positional fn look(h: &History, c: &Code, step: Pir.Step, at: u32) {
   let r = &c.run
   let open = stack(Lists.List(u32))
   let seen = stack(Lists.List(u32))
-  let own = step.operands.each(r.body.operands)
+  let own = (step.operands.view(r.body.operands) else [])
   if step.op == .erase { return }
-  h.room.push(&open, own[if u8(step.op) >= u8(Pir.Op.exchange) and step.op != .store_release then 1 else 0] else nowhere)
+  h.room.push(
+    &open,
+    own[if u8(step.op) >= u8(Pir.Op.exchange) and step.op != .store_release then 1 else 0] else nowhere,
+  )
   while open.count > 0 and seen.count < most_seen bound nowhere {
     let value = open.pop() else { break }
     if value == nowhere or any(for had in seen.used() { had == value }) { continue }
@@ -1079,11 +1085,11 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
     let region = r.body.regions[is.region] else { return }
     let owner = r.body.steps[region.owner] else { return }
     if owner.op != .loop { return }
-    for one in owner.operands.each(r.body.operands) { h.room.push(&open, one) }
+    for one in (owner.operands.view(r.body.operands) else []) { h.room.push(&open, one) }
     return
   }
   let step = r.body.steps[is.step] else { return }
-  let operands = step.operands.each(r.body.operands)
+  let operands = (step.operands.view(r.body.operands) else [])
   if step.op == .load or step.op == .load_lanes or step.op == .load_acquire {
     let at = address_of(&r, step, 0)
     let bytes = bytes_of_step(&r, is.step)
@@ -1097,7 +1103,7 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
       if one.at > at or at >= one.at + bytes_or_one(one.bytes) or bytes == 0 { continue }
       if one.function != r.now.function { continue }
       let store = r.body.steps[one.step] else { continue }
-      h.room.push(&open, store.operands.each(r.body.operands)[0] else nowhere)
+      h.room.push(&open, (store.operands.view(r.body.operands) else [])[0] else nowhere)
     }
     return
   }
@@ -1110,7 +1116,7 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
     let holds = lane(&r, operands[0] else 0) & 1 != 0
     let region = r.body.regions[if holds then step.region else step.other] else { return }
     let last = r.body.steps[sat(region.end - 1)] else { return }
-    for one in last.operands.each(r.body.operands) { h.room.push(&open, one) }
+    for one in (last.operands.view(r.body.operands) else []) { h.room.push(&open, one) }
   }
   for one in operands { h.room.push(&open, one) }
 }
@@ -1123,13 +1129,16 @@ positional fn put_used(h: &History, at: u32) {
   Located.name_at(&h.room, &h.map, at, true, &named)
   if any(for had in h.trace.used.used() { had.name == named.text }) { return }
   let time = h.times[at] else 0
-  h.room.push(&h.trace.used, Used(
-    at = at,
-    value = value_of(&h, named.text),
-    name = h.room.copy(named.text),
-    tick = if time >= in_tick then h.now else time,
-    count = if time >= in_tick then time & ~in_tick else 0,
-  ))
+  h.room.push(
+    &h.trace.used,
+    Used(
+      at = at,
+      value = value_of(&h, named.text),
+      name = h.room.copy(named.text),
+      tick = if time >= in_tick then h.now else time,
+      count = if time >= in_tick then time & ~in_tick else 0,
+    ),
+  )
 }
 
 /// What the place called [name] holds now, or nothing where it has no name that can be asked for.
@@ -1160,7 +1169,8 @@ export positional fn explain(h: &History, tick: u64, at: u32, count: u64, to: &T
     if not trace(&h, tick, 0) { return false }
     let time = h.times[at] else 0
     if time < in_tick {
-      to.brought = first(for one in t.brought.used() where at >= one.at and at - one.at < one.bytes { one.said }) else ""
+      to.brought = first(for one in t.brought.used() where at >= one.at and at - one.at < one.bytes { one.said })
+          else ""
       return true
     }
     target = time & ~in_tick
