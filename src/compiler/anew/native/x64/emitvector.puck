@@ -169,7 +169,7 @@ positional fn lanes_of_one(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.pair(by_width(i.disp, "", "", "plzcntd", "plzcntq"), i.size, to, from)
   } else if op == .lanes_sum {
     // The sum of the differences from zero is the sum.
-    w.three(the_pxor, i.size, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+    w.three(if i.size == 64 then the_pxorq else the_pxor, i.size, Seats.xmm14, Seats.xmm14, Seats.xmm14)
     w.three(the_psadbw, i.size, to, from, Seats.xmm14)
   } else {
     let signed = op == .lanes_widened_signed
@@ -366,9 +366,11 @@ positional fn build(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let width: u32 in 1..=8 = if i.disp >= 8 then 8 else if i.disp >= 4 then 4 else if i.disp >= 2 then 2 else 1
   let to = w.vector_target(d)
   half(&w, to, uses, 0, width)
-  if i.size == 32 {
-    half(&w, Seats.xmm14, uses, u64(16 / width), width)
-    three_with(&w, "inserti128", 32, to, to, Seats.xmm14, 1)
+  // Each 16 bytes above the first ones are made beside it and put in.
+  let name = if i.size == 64 then "inserti32x4" else "inserti128"
+  for k in 1..max(u32(i.size) / 16, 1) {
+    half(&w, Seats.xmm14, uses, u64(k * (16 / width)), width)
+    three_with(&w, name, i.size, to, to, Seats.xmm14, i64(k))
   }
   w.put(d, to)
 }
@@ -403,6 +405,32 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(d, to)
 }
 
+// The instruction of the step [op] of SHA or AES.
+positional fn row_of(op: Pir.Op) -> Instructions.Named {
+  let is_round = op.within(.sha1_choose, .sha1_parity_late)
+  return Seats.named(if is_round then "sha1rnds4" else match op {
+    sha_rounds { "sha256rnds2" }
+    sha_first { "sha256msg1" }
+    sha_second { "sha256msg2" }
+    sha1_next_e { "sha1nexte" }
+    sha1_msg1 { "sha1msg1" }
+    sha1_msg2 { "sha1msg2" }
+    aes_round { "aesenc" }
+    aes_last_round { "aesenclast" }
+    aes_inverse_round { "aesdec" }
+    aes_inverse_last_round { "aesdeclast" }
+    aes_key_words { "aeskeygenassist" }
+    else { "aesimc" }
+  })
+}
+
+/// Whether the processor has the instruction [i] without VEX alone.
+export positional fn is_old(i: Lir.Ins) -> bool {
+  if i.op != .sha { return false }
+  let row = Instructions.rows[row_of(Pir.Op(i.member) else .nothing).row] else { return false }
+  return row.forms & (.narrow | .whole | .evex) == .none
+}
+
 // The steps of SHA and AES, each on what lies in xmm15. SHA256RNDS2 takes its words in xmm0, which `Chips` keeps free
 // of all values of this instruction.
 positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
@@ -410,35 +438,21 @@ positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let a = uses[0] else { return }
   let op = Pir.Op(i.member) else { return }
+  let row = row_of(op)
   w.get(Seats.xmm15, a)
   if op == .aes_key_words {
-    w.pair_with(the_aeskeygenassist, 16, Seats.xmm15, Seats.xmm15, 0)
+    w.pair_with(row, 16, Seats.xmm15, Seats.xmm15, 0)
   } else if op == .aes_inverse_mix {
-    w.pair(the_aesimc, 16, Seats.xmm15, Seats.xmm15)
+    w.pair(row, 16, Seats.xmm15, Seats.xmm15)
   } else {
     let b = w.vector_held(uses[1] else Lir.Arg(), Seats.xmm14)
     if op == .sha_rounds { w.get(Assembler.first_vector, uses[2] else Lir.Arg()) }
     if op.within(.sha1_choose, .sha1_parity_late) {
-      let round = i64(rank(op)) - i64(rank(Pir.Op.sha1_choose))
-      w.pair_with(the_sha1rnds4, 16, Seats.xmm15, b, round)
+      w.pair_with(row, 16, Seats.xmm15, b, i64(rank(op)) - i64(rank(Pir.Op.sha1_choose)))
     } else if op.within(.aes_round, .aes_inverse_last_round) {
-      let name = match op {
-        aes_round { "aesenc" }
-        aes_last_round { "aesenclast" }
-        aes_inverse_round { "aesdec" }
-        else { "aesdeclast" }
-      }
-      w.three(Seats.named(name), 16, Seats.xmm15, Seats.xmm15, b)
+      w.three(row, 16, Seats.xmm15, Seats.xmm15, b)
     } else {
-      let name = match op {
-        sha_rounds { "sha256rnds2" }
-        sha_first { "sha256msg1" }
-        sha_second { "sha256msg2" }
-        sha1_next_e { "sha1nexte" }
-        sha1_msg1 { "sha1msg1" }
-        else { "sha1msg2" }
-      }
-      w.pair(Seats.named(name), 16, Seats.xmm15, b)
+      w.pair(row, 16, Seats.xmm15, b)
     }
   }
   w.put(d, Seats.xmm15)
@@ -450,8 +464,6 @@ positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 const k1: u8 = Assembler.first_mask + 1
 
 // The rows of the instructions that are asked for by name, each found once.
-const the_aesimc: Instructions.Named = Seats.named("aesimc")
-const the_aeskeygenassist: Instructions.Named = Seats.named("aeskeygenassist")
 const the_cvtsi2ss: Instructions.Named = Seats.named("cvtsi2ss")
 const the_divss: Instructions.Named = Seats.named("divss")
 const the_kmovq: Instructions.Named = Seats.named("kmovq")
@@ -467,10 +479,10 @@ const the_por: Instructions.Named = Seats.named("por")
 const the_porq: Instructions.Named = Seats.named("porq")
 const the_psadbw: Instructions.Named = Seats.named("psadbw")
 const the_pshufb: Instructions.Named = Seats.named("pshufb")
+const the_pshufd: Instructions.Named = Seats.named("pshufd")
 const the_pternlogd: Instructions.Named = Seats.named("pternlogd")
 const the_pxor: Instructions.Named = Seats.named("pxor")
 const the_pxorq: Instructions.Named = Seats.named("pxorq")
-const the_sha1rnds4: Instructions.Named = Seats.named("sha1rnds4")
 const the_shl: Instructions.Named = Seats.named("shl")
 const the_shr: Instructions.Named = Seats.named("shr")
 const the_sqrtss: Instructions.Named = Seats.named("sqrtss")
@@ -607,7 +619,15 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = c.defined(i)[0] else { return true }
       let from = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm15)
       let to = w.vector_target(d)
-      w.pair_with(the_permq, i.size, to, from, i.number)
+      w.pair_with(if i.disp == 4 then the_pshufd else the_permq, i.size, to, from, i.number)
+      w.put(d, to)
+    }
+    vector_beside {
+      let d = c.defined(i)[0] else { return true }
+      let low = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm14)
+      let high = w.vector_held(c.used(i)[1] else Lir.Arg(), Seats.xmm15)
+      let to = w.vector_target(d)
+      three_with(&w, "palignr", 16, to, high, low, i.number)
       w.put(d, to)
     }
     else { return false }

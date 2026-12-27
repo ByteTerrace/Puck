@@ -1,0 +1,40 @@
+/// Fixed-point numbers that a clamp bounds: their sums are plain, their products one word, and a power of two is a
+/// shift. Each result is as far from an end as a check of one could see, and the halves go to the even number.
+module FixedWithinBounds
+
+fn near(x: fixed64) -> fixed64 { return clamp(x, -100, 100) }
+
+fn sum(x: fixed64, y: fixed64) -> fixed64 { return near(x = x) + near(x = y) - 1 }
+
+fn tripled(x: fixed64) -> fixed64 { return near(x = x) * 3 }
+
+fn halved(x: fixed64) -> fixed64 { return near(x = x) * 0.5 }
+
+fn eighth(x: fixed64) -> fixed64 { return near(x = x) / 8 }
+
+fn under(x: fixed64) -> fixed64 { return near(x = x) / 0.25 }
+
+fn product(x: fixed64, y: fixed64) -> fixed64 { return near(x = x) * near(x = y) }
+
+// So many of the least steps of a fixed-point number.
+fn steps(n: i32 in -1000..=1000) -> fixed64 { return fixed64(n) / 65536 }
+
+fn far(x: fixed64) -> fixed64 { return x + near(x = x) }
+
+example {
+  sum(x = 2.5, y = 200) == 101.5
+  sum(x = -200, y = -200) == -201
+  tripled(x = -200) == -300
+  halved(x = steps(n = 1)) == steps(n = 0)
+  halved(x = steps(n = 3)) == steps(n = 2)
+  halved(x = steps(n = -1)) == steps(n = 0)
+  halved(x = steps(n = -3)) == steps(n = -2)
+  eighth(x = -12) == -1.5
+  eighth(x = steps(n = 12)) == steps(n = 2)
+  eighth(x = steps(n = -20)) == steps(n = -2)
+  under(x = -200) == -400
+  product(x = -200, y = 200) == -10000
+  product(x = steps(n = 256), y = steps(n = 384)) == steps(n = 2)
+  far(x = 140737488355327) > 140737488355327
+  far(x = -140737488355327) < -140737488355327
+}

@@ -9,9 +9,9 @@ import Modules
 import Supplies
 import Types
 
-/// A place that a caller knows: a parameter, the way from it in [outer], four steps of [Abodes], and with [shown] what
+/// A place that a caller knows: a parameter, the way from it in [outer], as [Abodes] has it, and with [shown] what
 /// lies there and three steps from that. With [deep] it is what that shows in turn.
-export struct Entry { outer: u64 = 0 rest: u64 = 0 }
+export struct Entry { outer: u128 = 0 rest: u64 = 0 }
 
 /// What a sentence says of its two entries, in the bits 12 to 15 of the first.
 export enum Verb: u32 {
@@ -126,13 +126,18 @@ export positional fn sided(all: [Modules.Kept]) -> u32? {
 /// Whether [of] says [flag].
 export positional fn has(of: Entry, flag: u64) -> bool { return of.rest & flag != 0 }
 
+positional fn low(way: u128) -> u64 { return wrap(way & 0xFFFFFFFFFFFFFFFF) }
+
 /// The row that says [of], and the other way round.
 export positional fn row_of(of: Said) -> Modules.Kept {
-  let words: u64x4 = (of.what.outer, of.what.rest, of.by.outer, of.by.rest)
-  return Modules.Kept(words = words)
+  let words: u64x4 = (low(of.what.outer), of.what.rest, low(of.by.outer), of.by.rest)
+  let more: u64x2 = (wrap(of.what.outer >> 64), wrap(of.by.outer >> 64))
+  return Modules.Kept(words = words, more = more)
 }
 export positional fn said(of: Modules.Kept) -> Said {
-  return Said(what = Entry(outer = of.words.x, rest = of.words.y), by = Entry(outer = of.words.z, rest = of.words.w))
+  let what = Entry(outer = (u128(of.more.x) << 64) | of.words.x, rest = of.words.y)
+  let by = Entry(outer = (u128(of.more.y) << 64) | of.words.z, rest = of.words.w)
+  return Said(what = what, by = by)
 }
 
 /// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own

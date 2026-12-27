@@ -486,15 +486,20 @@ export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], 
   let taken = stack(Lists.List(Word))
   let given = stack(Lists.List(Word))
   p.promise.is_unknown = not signature(&p, &types, params, gives, &taken, &given)
+  takes_words(&p, taken.used(), given.used())
+}
+
+// Says that the function takes the words [taken] and gives the words [given].
+positional fn takes_words(p: &Maker, taken: [Word], given: [Word]) {
   let into = stack(Laid)
-  let slots = lies(&p, taken.used(), false, 0, &into)
+  let slots = lies(&p, taken, false, 0, &into)
   if into.is_too_much { p.promise.is_unknown = true }
   p.promise.secret = into.secret
   p.promise.shapes = into.shapes
   p.promise.slots = into.secret_slots
   p.promise.slot_shapes = into.slot_shapes
   let out = stack(Laid)
-  p.promise.slot_end = lies(&p, given.used(), true, slots, &out)
+  p.promise.slot_end = lies(&p, given, true, slots, &out)
   if out.is_too_much { p.promise.is_unknown = true }
   // What a caller keeps in the registers that it need not hand over is its own.
   p.promise.junk = ~p.cpu.survive & ~into.hands & ~Lastcheck.flag_bit & ~own_registers(&p)
@@ -502,6 +507,35 @@ export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], 
   p.promise.gives = out.secret
   p.room.push_all(&p.returns, out.reaches.used())
   p.promise.answers = out.public_slots
+}
+
+/// How many words a function takes or gives, by the class of the registers that carry them.
+export struct Plain { general: u32 = 0 vector: u32 = 0 }
+
+// Puts so many public words behind [to]. Nothing is said of an address among them, so none that leads to a secret goes
+// there.
+positional fn plain_words(p: &Maker, count: Plain, to: &Lists.List(Word)) {
+  fill_up(&p, &to, count.general)
+  for _ in 0..count.vector { p.room.push(&to, Word(is_vector = true)) }
+}
+
+/// Says that the function takes and gives so many words, all of them public, as one does of which no source declares
+/// anything. The same is said to who calls it ([calls_plain]), so a secret comes in or goes out on neither side.
+export positional fn takes_plain(p: &Maker, takes: Plain, gives: Plain) {
+  let taken = stack(Lists.List(Word))
+  let given = stack(Lists.List(Word))
+  plain_words(&p, takes, &taken)
+  plain_words(&p, gives, &given)
+  takes_words(&p, taken.used(), given.used())
+}
+
+/// Says the same of the function that is called by the instruction behind which the code is at [next].
+export positional fn calls_plain(p: &Maker, takes: Plain, gives: Plain, next: u32) {
+  let taken = stack(Lists.List(Word))
+  let given = stack(Lists.List(Word))
+  plain_words(&p, takes, &taken)
+  plain_words(&p, gives, &given)
+  calls_words(&p, taken.used(), given.used(), false, next)
 }
 
 /// Says that the instruction behind which the code is at [next] calls the function [callee] of [m].
@@ -526,10 +560,15 @@ export positional fn calls_types(
   let given = stack(Lists.List(Word))
   // What is not told is refused.
   if not signature(&p, &types, params, gives, &taken, &given) { return }
+  calls_words(&p, taken.used(), given.used(), is_outside, next)
+}
+
+// Says that the call behind which the code is at [next] takes the words [taken] and gives the words [given].
+positional fn calls_words(p: &Maker, taken: [Word], given: [Word], is_outside: bool, next: u32) {
   let into = stack(Laid)
-  let slots = lies(&p, taken.used(), false, 0, &into)
+  let slots = lies(&p, taken, false, 0, &into)
   let out = stack(Laid)
-  let _ = lies(&p, given.used(), true, slots, &out)
+  let _ = lies(&p, given, true, slots, &out)
   if into.is_too_much or out.is_too_much { return }
   let one = stack(Lastcheck.Called)
   one.next = next

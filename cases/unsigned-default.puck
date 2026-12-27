@@ -1,0 +1,23 @@
+// A default of an unsigned type that has its highest bit is that number, and no negative one.
+module WideDefault
+
+struct W { n: u256 = greatest(u256) half: u256 = 1 << 255 above: u256 in 1..=greatest(u256) = greatest(u256) }
+
+fn n() -> u256 {
+  let w = stack(W)
+  return w.n
+}
+
+fn half() -> u256 {
+  let w = stack(W)
+  return w.half
+}
+
+example { n() == greatest(u256) }
+example { half() == 1 << 255 }
+fn above() -> u256 {
+  let w = stack(W)
+  return w.above
+}
+
+example { above() == greatest(u256) }

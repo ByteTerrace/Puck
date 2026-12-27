@@ -1644,3 +1644,215 @@ example {
   x64_table(counts_the_table_by_eight, 20, 28, 2) == .through
   x64_table(comes_in_between, 25, 32, 2) == .through
 }
+
+// ---- A function that no source declares
+
+// What is said of a caller of such a function, or of one itself.
+struct Undeclared {
+  takes: Promising.Plain = Promising.Plain()
+  gives: Promising.Plain = Promising.Plain()
+  leads: u32? = none      // A register that comes in as the address of 16 secret bytes.
+  buffer: i64 = 0         // Where 16 bytes of the frame are a buffer, from the stack pointer of the entry on, or 0.
+  next: u32 = 0           // Behind which instruction it is called.
+}
+
+// Code of [chip] that comes in with the secret registers [secret] and calls such a function.
+positional fn hands_plain(chip: Chips.Chip, code: [u8], secret: u128, said: Undeclared) -> Lastcheck.Why {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let maker = stack(Promising.Maker)
+  Promising.begin(&maker, chip, &room)
+  maker.calls_plain(said.takes, said.gives, said.next)
+  if said.buffer != 0 { maker.buffers(said.buffer, 16) }
+  if not maker.ends() { return .memory }
+  let p = &maker.promise
+  p.secret = secret
+  p.stretches = stack([Lastcheck.Stretch(shape = 1, from = 0, to = 16)])
+  if let at = said.leads { p.shapes[min(at, Lastcheck.registers - 1)] = 1 }
+  return found_in(chip, code, &p)
+}
+
+// Code of [chip] that is such a function. It calls one behind which the code is at [Undeclared.next], and that gives a
+// secret in the first register.
+positional fn is_plain(chip: Chips.Chip, code: [u8], said: Undeclared) -> Lastcheck.Why {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let maker = stack(Promising.Maker)
+  Promising.begin(&maker, chip, &room)
+  maker.takes_plain(said.takes, said.gives)
+  if said.buffer != 0 { maker.buffers(said.buffer, 16) }
+  if not maker.ends() { return .memory }
+  let cpu = Chips.row(chip)
+  // The first register of the results is the lowest one of both processors.
+  let calls = stack([
+    Lastcheck.Called(next = said.next, gives = 1, sets = 1 | cpu.link | Lastcheck.bit(u32(cpu.stack_register)))
+  ])
+  calls[0].kills = ~cpu.survive
+  maker.promise.calls = calls
+  return found_in(chip, code, &maker.promise)
+}
+
+// The bytes of the words of ARM64 code.
+positional fn arm_bytes(words: [u32], to: &[u8; 64]) -> u64 in 0..=64 {
+  let count = min(length(words), 16)
+  for k in 0..count { store(u32, to[4 * k..], words[k]) }
+  return 4 * count
+}
+
+positional fn arm_hands(words: [u32], secret: u128, said: Undeclared) -> Lastcheck.Why {
+  let bytes = stack([u8; 64])
+  return hands_plain(.arm64, bytes[0..arm_bytes(words, &bytes)], secret, said)
+}
+
+positional fn arm_plain(words: [u32], said: Undeclared) -> Lastcheck.Why {
+  let bytes = stack([u8; 64])
+  return is_plain(.arm64, bytes[0..arm_bytes(words, &bytes)], said)
+}
+
+// One word more than there are registers for.
+positional fn one_on_the_stack(chip: Chips.Chip) -> Promising.Plain {
+  return Promising.Plain(general = sat(u32(min(length(Chips.row(chip).arguments), 64)) + 1))
+}
+
+const one_word: Promising.Plain = Promising.Plain(general = 1)
+const one_vector: Promising.Plain = Promising.Plain(vector = 1)
+const r11: u128 = 1u128 << 11
+const xmm0: u128 = 1u128 << 16
+const v0: u128 = 1u128 << 32
+
+// sub rsp, 8; call; add rsp, 8; ret
+const calls_plainly: [u8] = [0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0x83, 0xC4, 0x08, 0xC3]
+// sub rsp, 8; mov [rsp + 0], r11; call; add rsp, 8; ret
+const calls_with_a_slot: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0x4C, 0x89, 0x1C, 0x24, 0xE8, 0, 0, 0, 0, 0x48, 0x83, 0xC4, 0x08, 0xC3
+]
+// sub rsp, 40; mov [rsp + 8], r11; lea rdi, [rsp + 8]; call; mov [rsp + 8], 0; add rsp, 40; ret
+const calls_with_a_buffer: [u8] = [
+  0x48, 0x83, 0xEC, 0x28, 0x4C, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x8D, 0x7C, 0x24, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0xC7,
+  0x44, 0x24, 0x08, 0, 0, 0, 0, 0x48, 0x83, 0xC4, 0x28, 0xC3
+]
+// sub rsp, 8; call; add rsp, 8; test rcx, rcx or rax, rax; je +0; ret
+const asks_what_is_left: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0x83, 0xC4, 0x08, 0x48, 0x85, 0xC9, 0x74, 0x00, 0xC3
+]
+const asks_what_it_gives: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0x83, 0xC4, 0x08, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// The first with vmovq rax, xmm16 in front of the test of rax, which only ISA 2 has.
+const asks_a_far_vector: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0x83, 0xC4, 0x08, 0x62, 0xE1, 0xFD, 0x08, 0x7E, 0xC0, 0x48, 0x85,
+  0xC0, 0x74, 0x00, 0xC3
+]
+
+example {
+  // A secret in a register, in one for vectors and on the stack, and the same code with the secret elsewhere.
+  hands_plain(.x64, calls_plainly, rdi, Undeclared(takes = one_word, next = 9)) == .handed
+  hands_plain(.x64, calls_plainly, r11, Undeclared(takes = one_word, next = 9)) == .nothing
+  hands_plain(.x64, calls_plainly, xmm0, Undeclared(takes = one_vector, next = 9)) == .handed
+  hands_plain(.x64, calls_plainly, r11, Undeclared(takes = one_vector, next = 9)) == .nothing
+  let many = one_on_the_stack(.x64)
+  hands_plain(.x64, calls_with_a_slot, r11, Undeclared(takes = many, next = 13)) == .handed
+  hands_plain(.x64, calls_with_a_slot, 0, Undeclared(takes = many, next = 13)) == .nothing
+  // The address of secret memory, in a register and on the stack, and that of a buffer of the frame.
+  hands_plain(.x64, calls_plainly, 0, Undeclared(takes = one_word, leads = 7, next = 9)) == .handed
+  hands_plain(.x64, calls_plainly, 0, Undeclared(takes = one_word, next = 9)) == .nothing
+  hands_plain(.x64, calls_with_a_slot, 0, Undeclared(takes = many, leads = 11, next = 13)) == .handed
+  hands_plain(.x64, calls_with_a_buffer, r11, Undeclared(takes = one_word, buffer = -32, next = 19)) == .handed
+  hands_plain(.x64, calls_with_a_buffer, 0, Undeclared(takes = one_word, buffer = -32, next = 19)) == .nothing
+  // What it leaves in a register that carries no result.
+  hands_plain(.x64, asks_what_is_left, 0, Undeclared(gives = one_word, next = 9)) == .jump
+  hands_plain(.x64, asks_what_it_gives, 0, Undeclared(gives = one_word, next = 9)) == .nothing
+  hands_plain(.x64, asks_what_it_gives, 0, Undeclared(gives = one_vector, next = 9)) == .jump
+  hands_plain(.x64, asks_a_far_vector, 0, Undeclared(gives = one_word, next = 9)) == .jump
+}
+
+// sub rsp, 8; mov [rsp + 0], rdi; call; mov rcx, [rsp + 0]; mov [rcx + 0], rax or 0; add rsp, 8; ret
+const leaves_it_there: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0x48, 0x89, 0x3C, 0x24, 0xE8, 0, 0, 0, 0, 0x48, 0x8B, 0x0C, 0x24, 0x48, 0x89, 0x01, 0x48,
+  0x83, 0xC4, 0x08, 0xC3
+]
+const leaves_zero_there: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0x48, 0x89, 0x3C, 0x24, 0xE8, 0, 0, 0, 0, 0x48, 0x8B, 0x0C, 0x24, 0x48, 0xC7, 0x01, 0, 0, 0,
+  0, 0x48, 0x83, 0xC4, 0x08, 0xC3
+]
+// sub rsp, 8; call; mov [rsp + 16], rax, which lies above the way back; add rsp, 8; ret
+const leaves_it_above: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0x89, 0x44, 0x24, 0x10, 0x48, 0x83, 0xC4, 0x08, 0xC3
+]
+// sub rsp, 8; call; mov rbx, rax or mov rcx, rax; add rsp, 8; ret
+const leaves_it_in_rbx: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0x89, 0xC3, 0x48, 0x83, 0xC4, 0x08, 0xC3
+]
+const leaves_it_in_rcx: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x48, 0x89, 0xC1, 0x48, 0x83, 0xC4, 0x08, 0xC3
+]
+// sub rsp, 24; call; mov [rsp + 0], rax; add rsp, 24; ret
+const leaves_it_in_its_frame: [u8] = [
+  0x48, 0x83, 0xEC, 0x18, 0xE8, 0, 0, 0, 0, 0x48, 0x89, 0x04, 0x24, 0x48, 0x83, 0xC4, 0x18, 0xC3
+]
+// sub rsp, 8; call; movq xmm0, rax; xor eax, eax; add rsp, 8; ret
+const gives_it_as_a_vector: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0xE8, 0, 0, 0, 0, 0x66, 0x48, 0x0F, 0x6E, 0xC0, 0x31, 0xC0, 0x48, 0x83, 0xC4, 0x08, 0xC3
+]
+
+example {
+  // It got a secret from another one, and gives it back.
+  is_plain(.x64, calls_plainly, Undeclared(gives = one_word, next = 9)) == .returned
+  is_plain(.x64, calls_plainly, Undeclared(next = 9)) == .nothing
+  is_plain(.x64, gives_it_as_a_vector, Undeclared(gives = one_vector, next = 9)) == .returned
+  is_plain(.x64, gives_it_as_a_vector, Undeclared(gives = one_word, next = 9)) == .nothing
+  // Or leaves it in memory, in a register that its caller keeps and in its frame.
+  is_plain(.x64, leaves_it_there, Undeclared(takes = one_word, next = 13)) == .stored
+  is_plain(.x64, leaves_zero_there, Undeclared(takes = one_word, next = 13)) == .nothing
+  is_plain(.x64, leaves_it_above, Undeclared(next = 9)) == .stored
+  is_plain(.x64, leaves_it_in_rbx, Undeclared(next = 9)) == .returned
+  is_plain(.x64, leaves_it_in_rcx, Undeclared(next = 9)) == .nothing
+  is_plain(.x64, leaves_it_in_its_frame, Undeclared(buffer = -24, next = 9)) == .kept
+  is_plain(.x64, leaves_it_in_its_frame, Undeclared(next = 9)) == .nothing
+}
+
+const arm_slot: [u32] = [0xD10043FF, 0xF90003E9, 0x94000000, 0x910043FF, 0xD65F03C0]
+
+const arm_buffer: [u32] = [0xD10083FF, 0xF90003E9, 0x910003E0, 0x94000000, 0xF90003FF, 0x910083FF, 0xD65F03C0]
+
+const arm_there: [u32] = [0xD10043FF, 0xF90003E0, 0x94000000, 0xF94003E1, 0xF9000020, 0x910043FF, 0xD65F03C0]
+
+const arm_zero: [u32] = [0xD10043FF, 0xF90003E0, 0x94000000, 0xF94003E1, 0xF900003F, 0x910043FF, 0xD65F03C0]
+
+example {
+  let x9: u128 = 1 << 9
+  // bl; ret
+  arm_hands([0x94000000, 0xD65F03C0], x0, Undeclared(takes = one_word, next = 4)) == .handed
+  arm_hands([0x94000000, 0xD65F03C0], x9, Undeclared(takes = one_word, next = 4)) == .nothing
+  arm_hands([0x94000000, 0xD65F03C0], v0, Undeclared(takes = one_vector, next = 4)) == .handed
+  arm_hands([0x94000000, 0xD65F03C0], x9, Undeclared(takes = one_vector, next = 4)) == .nothing
+  arm_hands([0x94000000, 0xD65F03C0], 0, Undeclared(takes = one_word, leads = 0, next = 4)) == .handed
+  // sub sp, sp, #16; str x9, [sp, #0]; bl; add sp, sp, #16; ret
+  let many = one_on_the_stack(.arm64)
+  arm_hands(arm_slot, x9, Undeclared(takes = many, next = 12)) == .handed
+  arm_hands(arm_slot, 0, Undeclared(takes = many, next = 12)) == .nothing
+  arm_hands(arm_slot, 0, Undeclared(takes = many, leads = 9, next = 12)) == .handed
+  // sub sp, sp, #32; str x9, [sp, #0]; mov x0, sp; bl; str xzr, [sp, #0]; add sp, sp, #32; ret
+  arm_hands(arm_buffer, x9, Undeclared(takes = one_word, buffer = -32, next = 16)) == .handed
+  arm_hands(arm_buffer, 0, Undeclared(takes = one_word, buffer = -32, next = 16)) == .nothing
+  // bl; cbz x1 or x0; ret
+  arm_hands([0x94000000, 0xB4000021, 0xD65F03C0], 0, Undeclared(gives = one_word, next = 4)) == .jump
+  arm_hands([0x94000000, 0xB4000020, 0xD65F03C0], 0, Undeclared(gives = one_word, next = 4)) == .nothing
+}
+
+example {
+  // bl; ret, and with fmov d0, x0; mov x0, xzr behind the call
+  arm_plain([0x94000000, 0xD65F03C0], Undeclared(gives = one_word, next = 4)) == .returned
+  arm_plain([0x94000000, 0xD65F03C0], Undeclared(next = 4)) == .nothing
+  arm_plain([0x94000000, 0x9E670000, 0xAA1F03E0, 0xD65F03C0], Undeclared(gives = one_vector, next = 4)) == .returned
+  // sub sp, sp, #16; str x0, [sp, #0]; bl; ldr x1, [sp, #0]; str x0 or xzr, [x1, #0]; add sp, sp, #16; ret
+  arm_plain(arm_there, Undeclared(takes = one_word, next = 12)) == .stored
+  arm_plain(arm_zero, Undeclared(takes = one_word, next = 12)) == .nothing
+  // bl; mov x19, x0 or mov x9, x0; ret
+  arm_plain([0x94000000, 0xAA0003F3, 0xD65F03C0], Undeclared(next = 4)) == .returned
+  arm_plain([0x94000000, 0xAA0003E9, 0xD65F03C0], Undeclared(next = 4)) == .nothing
+}

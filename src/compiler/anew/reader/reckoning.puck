@@ -9,6 +9,7 @@ import Constants
 import Core
 import Desks
 import Dispatching
+import Exporting
 import Filed
 import Kinds
 import Draft
@@ -498,6 +499,10 @@ export positional fn constant(
   let is_known = if part == nowhere or part == type then false
       else if type == nowhere then unsaid(&c, &row, part)
       else said(&c, &row, type, part)
+  // What is exported shows its type, whatever form that has: a table that of the whole.
+  if is_known and row.is_exported and row.is_said {
+    Exporting.shown(&c, if row.holds == .table then row.shown else row.type, type)
+  }
   let is_right = end(&c)
   // It is read again when what it wants has run.
   if c.s.wanted.count != 0 { return }
@@ -651,19 +656,6 @@ positional fn said(
       "",
     )
     return false
-  }
-  if own.is_exported and c.s.row(to).is.form == .choice {
-    for one in c.s.m.declared.used() {
-      if one.is_exported or one.type != to { continue }
-      c.s.tell(
-        .T029,
-        type,
-        "Callers outside this module cannot name `{a}`\nhelp: Export the type or keep this declaration in the module.",
-        Typing.told(&c.s, to),
-        "",
-      )
-      return false
-    }
   }
   own.type = to
   c.gives = to

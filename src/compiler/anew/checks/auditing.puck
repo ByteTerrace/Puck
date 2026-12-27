@@ -46,7 +46,7 @@ positional fn declared(
     // The path is the members from the parameter on, each one more than its number.
     var path: u128 = 0
     for step in types.types(end.path) { path = Abodes.pushed(path, step) }
-    let what = Summaries.Entry(outer = wrap(u64(path & 0xFFFFFFFFFFFFFFFF)), rest = u64(min(end.param, 14)))
+    let what = Summaries.Entry(outer = path, rest = u64(min(end.param, 14)))
     let since: u64 = if end.since != nowhere then u64(end.since) + 1 else 0
     let one = Summaries.Said(what = Summaries.as_said(what, .ends), by = Summaries.Entry(outer = since))
     room.push(&to, Summaries.row_of(one))
@@ -88,7 +88,7 @@ positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Mod
   let all: [Modules.Kept] = to.used()
   let found: u32? = Growable.find_or_insert(
     into = &index,
-    hash = (seed) { hash(one.words, seed) },
+    hash = (seed) { hash(one.more, hash(one.words, seed)) },
     number = next,
     same = (n) { is_same(all[n] else Modules.Kept(), one) },
     from = &room.from,
@@ -99,6 +99,7 @@ positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Mod
 
 positional fn is_same(a: Modules.Kept, b: Modules.Kept) -> bool {
   return a.words.x == b.words.x and a.words.y == b.words.y and a.words.z == b.words.z and a.words.w == b.words.w
+      and a.more.x == b.more.x and a.more.y == b.more.y
 }
 
 // Has a function whose code nobody reads say what its declaration does.

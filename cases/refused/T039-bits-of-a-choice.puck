@@ -1,0 +1,20 @@
+// `~` of a choice that says no type has no bits to turn, also where the choice is one way of another.
+module BitsOfAChoice
+
+positional fn way(a: bool, b: bool) -> u32 {
+  // says T039
+  let v = if a then ~(if b then 1 else 2) else 3
+  return 0
+}
+
+positional fn arm(a: bool, k: u32) -> u32 {
+  // says T039
+  let v = if a then ~(match k { 0 { 1 } else { 2 } }) else 3
+  return 0
+}
+
+positional fn before(b: bool) -> u32 {
+  // says T039
+  let v = ~(if b then 1 else 2) else 3
+  return 0
+}

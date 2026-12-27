@@ -64,7 +64,6 @@ export struct Work {
   outgoing: u32                /// The most slots that a call takes on the stack.
   pointers: bool               /// Whether a call goes through an address that has to wait in the frame.
   temp: bool                   /// Whether a vector is put together or taken apart in the frame.
-  vexed: bool                  /// Whether vectors of 32 bytes are used.
   differs: bool                /// Whether the other target gets other code.
   erased: Lists.List(u32)      /// The buffers that zeros go over before the function returns.
   hidden: Lists.List(Operations.Hidden)  /// The secret bytes of the buffers, as their types declare them.
@@ -126,7 +125,6 @@ export positional fn count_of(s: &Work, type: Pir.Type) -> u32 {
 export positional fn new_leaf(s: &Work, type: Pir.Type) -> Lir.Arg {
   if is_packed(type) {
     let bytes = u8(min(type.kind.bytes() * u32(type.lanes) / max(s.pieces(type), 1), 64))
-    if bytes >= 32 { s.vexed = true }
     return s.code.reg(&s.room, true, bytes)
   }
   return s.code.reg(&s.room, type.kind == .float32, 8)

@@ -1,0 +1,34 @@
+/// A function that empties an arena only where it returns `false`. Who goes on for `true` has all that lay there, and was
+/// refused as if it were over (E019). It is said through a second function too.
+module EndedForOneResult
+import Arenas
+
+struct Desk { arena: Arenas.Arena text: [u8] other: [u8] }
+
+fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+
+fn may(d: &Desk, n: u32) -> bool {
+  if n == 3 {
+    d.arena.reset(0)
+    return false
+  }
+  return true
+}
+
+fn tries(d: &Desk, n: u32) -> bool {
+  if not may(d = &d, n = n) { return false }
+  d.other = "a"
+  return true
+}
+
+fn goes_on(d: &Desk, n: u32) -> u8 {
+  fill(d = &d)
+  if not tries(d = &d, n = n) { return 0 }
+  return d.text[0] else 1
+}
+
+example {
+  let d = stack(Desk)
+  d.arena.over(stack([u8; 256]))
+  goes_on(d = &d, n = 2) == 0 and d.other == "a"
+}

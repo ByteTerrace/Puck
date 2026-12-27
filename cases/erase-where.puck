@@ -1,0 +1,12 @@
+// Where zeros are a value of a struct by what its `where` says, a view of them is erased.
+module ErasedRight
+
+struct D { n: u32 = 1 m: u32 = 1 } where n <= m
+
+fn f() -> u32 {
+  let many = stack([D; 2])
+  erase(&many)
+  return many[1].m
+}
+
+example { f() == 0 }

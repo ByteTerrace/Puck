@@ -1235,6 +1235,27 @@ positional fn judge(p: &Program) {
     }
     p.sound[k] = is_right else { continue }
   }
+  tell_left_out(&p)
+}
+
+// Says which of the modules that were asked for have nothing tried although they have no mistake of their own: one that
+// they name has one. It counts as no further mistake.
+positional fn tell_left_out(p: &Program) {
+  let names = stack(Lists.List(u8))
+  var many: u32 = 0
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if not unit.is_asked or is_sound(&p, k) or any(for one in p.faulty.used() { one == unit.path }) { continue }
+    p.room.push_all(&names, if many == 0 then "" else ", ")
+    p.room.push_all(&names, unit.path)
+    many = sat(many + 1)
+  }
+  if many == 0 { return }
+  p.room.push_all(&p.messages, "puckc: nothing is tried of what names a module with a mistake, which leaves out ")
+  p.room.push_number(&p.messages, many)
+  p.room.push_all(&p.messages, if many == 1 then " module: " else " modules: ")
+  p.room.push_all(&p.messages, names.used())
+  p.room.push(&p.messages, '\n')
 }
 
 /// Whether nothing is wrong in the unit [k] nor in what it names, behind [read].

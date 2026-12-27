@@ -1,0 +1,11 @@
+/// A choice whose ways are all ones of different widths, which a mask takes.
+module ChoiceOfMasks
+
+fn kept(v: u64, a: bool, b: bool) -> u64 { return v & (if a then greatest(u32) else if b then 15 else greatest(u64)) }
+
+fn joined(v: u64, a: bool, b: bool) -> u64 { return v | (if a then greatest(u32) else if b then 15 else greatest(u64)) }
+
+example { kept(v = 5, a = false, b = true) == 5 }
+example { kept(v = 0x500000007, a = true, b = false) == 7 }
+example { kept(v = 0x500000007, a = false, b = false) == 0x500000007 }
+example { joined(v = 16, a = false, b = true) == 31 }

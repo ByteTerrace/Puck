@@ -1,0 +1,538 @@
+/// Decides which lines with `=>` of the `identity` blocks hold for every input there is, for each version of the
+/// functions that they stand behind. A line that nothing shows to hold is told, so none passes in silence.
+///
+/// The reader makes a function of each such line, which says whether what stands behind `when` holds and whether both
+/// sides are the same then. Of its steps [BitProofs] proves that no input makes a difference, or comes to an input. That
+/// one runs in the interpreter before anybody is told of it, since the search can have taken a word for any number that
+/// is a certain one. What is not proved is tried with all inputs, where these are few.
+///
+/// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
+/// the proofs, most of which are some thousand gates.
+raw module Upholding
+import Arenas
+import BitProofs
+import Crews
+import Domains
+import Enrolling
+import Exhausting
+import Framing
+import Interpreter
+import Lists
+import Merged
+import Modules
+import Pages
+import Pir
+import ReportPlaces
+import Reserves
+import Sourcing
+import Spans
+import Spelling
+import Steps
+import Supplies
+import Versions
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// The addresses that each arena begins with, and those for a proof, which can have hundreds of megabytes.
+const first_bytes: u64 = 1 << 26
+const long_list: u64 = 1 << 29
+
+// A line is tried with every input where there are so many at most, and all of them together take so many steps in the
+// interpreter (spec/lang.md, "What the arrow changes").
+const most_tried: u64 = 1 << 16
+const most_steps: u64 = 1 << 25
+
+// Where a frame lies for the interpreter.
+const frame_at: u64 = 4096
+// What stands where a line says whether both sides are the same before it says so.
+const unsaid: u8 = 2
+
+/// What came of a line in one version.
+export enum Verdict: u8 {
+  open = 0      /// Nobody knows.
+  proved = 1
+  tried = 2     /// It holds for every input, and there are no others.
+  wrong = 3     /// [Claim.input] is one for which it does not.
+}
+
+/// A line with `=>` in one version of its function.
+export struct Claim {
+  home: u32                     /// The unit that it stands in.
+  test: Modules.Test
+  symbol: u32                   /// Its function in the versions,
+  row: u32                      /// and the row of that in the steps.
+  inputs: Domains.Inputs
+  limits: [BitProofs.Limit]     // What these say of the parameters,
+  places: [u32]                 // and where the lanes of the parameters lie in a frame.
+  verdict: Verdict
+  why: BitProofs.Line           /// What the search came to where that is open.
+  is_slow: bool                 /// Whether all inputs were few enough and took too long.
+  input: Domains.Input
+}
+
+// ---- What there is to decide
+
+// Lists behind [to] the lines of all modules of [p], whose steps are [m]. Returns `false`, and tells why, if one of
+// them cannot be asked about.
+positional fn list(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  to: &Lists.List(Claim),
+) -> bool {
+  let rows = Merged.by_symbol(&room, &m)
+  let types = Sourcing.table(&p)
+  for one in v.all.used() {
+    let own = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { continue }
+    for test in own.tests.used() {
+      if test.function != one.function or test.line == nowhere { continue }
+      let made = stack(Claim)
+      made.home = one.home
+      made.test = test
+      made.symbol = one.symbol
+      let symbol = Pir.find(of = &m, name = Pir.text(of = &v.o.m, symbol = one.symbol)) else { return lost(&p) }
+      let row = rows[symbol] else 0
+      if row == 0 { return lost(&p) }
+      made.row = row - 1
+      if Enrolling.list(&made.inputs, &room, types, &own, one.function, []) != "" { return lost(&p) }
+      list_limits(&room, &made)
+      room.push(&to, made)
+    }
+  }
+  if room.short { Sourcing.complain(&p, "puckc", no_memory) }
+  return not room.short
+}
+
+// What is said where the system gives no memory.
+const no_memory: [u8] = "out of memory proving the lines with `=>`"
+
+positional fn lost(p: &Sourcing.Program) -> bool {
+  Sourcing.complain(&p, "puckc", "puckc bug finding the code of a line with `=>`. Report a minimal program")
+  return false
+}
+
+// Has the prover know what the types say of the parameters of [c]. What is not said there can be any number for it, and
+// then it proves more than was asked.
+positional fn list_limits(room: &Supplies.Supply, c: &Claim) {
+  let i = &c.inputs
+  let places = stack(Lists.List(u32))
+  let limits = stack(Lists.List(BitProofs.Limit))
+  for leaf in i.leaves.used() {
+    if leaf.points { continue }
+    for lane in 0..u32(leaf.type.lanes) { room.push(&places, sat(leaf.at + sat(lane * leaf.type.kind.bytes()))) }
+  }
+  for one in i.items.used() {
+    if one.many or one.partial { continue }
+    let lane = lane_at(places.used(), one.at) else { continue }
+    var limit = BitProofs.Limit(lane = lane, kind = one.kind, low = one.low, span = one.span)
+    if one.closed { limit.known = one.known.each(i.known.used()) }
+    let by = stack(Lists.List(BitProofs.Named))
+    if not list_named(&i, &room, places.used(), one, &by) { continue }
+    limit.by = by.used()
+    room.push(&limits, limit)
+  }
+  for fact in i.facts.used() { list_fact(&i, &room, places.used(), fact, &limits) }
+  c.places = places.used()
+  c.limits = limits.used()
+}
+
+positional fn lane_at(places: [u32], at: u32) -> u32? {
+  let lane = first_position(for one in places where one == at) else { return none }
+  return wrap(u32(lane))
+}
+
+// Puts behind [to] for which numbers of others the item [of] is there. Returns `false` if the prover sees one of these
+// nowhere.
+positional fn list_named(
+  i: &Domains.Inputs,
+  room: &Supplies.Supply,
+  places: [u32],
+  of: Domains.Item,
+  to: &Lists.List(BitProofs.Named),
+) -> bool {
+  var one = of
+  while one.tag != nowhere bound nowhere {
+    let tag = i.items.get(one.tag) else { return false }
+    let lane = lane_at(places, tag.at) else { return false }
+    room.push(&to, BitProofs.Named(lane = lane, kind = tag.kind, is = one.named))
+    one = tag
+  }
+  return true
+}
+
+// Puts [fact] behind [limits], if the prover sees all numbers that it names.
+positional fn list_fact(
+  i: &Domains.Inputs,
+  room: &Supplies.Supply,
+  places: [u32],
+  fact: Domains.Fact,
+  limits: &Lists.List(BitProofs.Limit),
+) {
+  let ties = stack(Lists.List(BitProofs.Tied))
+  let by = stack(Lists.List(BitProofs.Named))
+  for name in fact.names.each(i.names.used()) {
+    let one = i.items.get(name.item) else { return }
+    let lane = lane_at(places, one.at) else { return }
+    if one.many or not list_named(&i, &room, places, one, &by) { return }
+    room.push(&ties, BitProofs.Tied(lane = lane, kind = one.kind, times = name.times))
+  }
+  if ties.count != fact.names.count { return }
+  room.push(&limits, BitProofs.Limit(ties = ties.used(), plus = fact.plus, by = by.used()))
+}
+
+// ---- One line
+
+// What a core decides lines with. An arena has no all-zero value by its type, though its bytes are.
+struct Worker {
+  shared: ptr
+  work: Arenas.Arena            // The gates of the line under way,
+  proof: Reserves.Reserve       // its proof,
+  stays: Arenas.Arena           // and what somebody is told of later.
+}
+
+// What the cores share. Each takes the next line, and no other writes that one.
+struct Shared {
+  module: ptr
+  rows: ptr
+  symbols: u32
+  claims: ptr
+  count: u32
+  next: u32
+  by: ptr
+  is_short: u32
+}
+
+// So many cores work at most, on so many lines.
+const most_workers: u32 = 256
+const most_claims: u32 = 1 << 20
+
+/// What names the block at the node [node] of the unit [home].
+export positional fn key(home: u32, node: u32) -> u64 { return (u64(home) << 32) | u64(node) }
+
+/// How many lines with `=>` there are and what came of them, each once for all of its versions.
+export struct Found { proved: u32 = 0 tried: u32 = 0 wrong: u32 = 0 open: u32 = 0 }
+
+/// Decides each line with `=>` of the modules of [p] that were asked, whose steps are [m], and tells of those that are
+/// wrong or that nothing shows to hold. Of a block that is one of [told_of] ([key]) it is told already what is wrong.
+export positional fn uphold(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  told_of: [u64],
+  crew: Crews.Crew,
+  by: &Pages.System,
+) -> Found {
+  let claims = stack(Lists.List(Claim))
+  let found = stack(Found)
+  if not list(&room, &p, &v, &m, &claims) or claims.count == 0 { return found }
+  let is_whole = decide(&room, &m, &claims.used(), crew, &by, () { tell(&room, &p, &claims.used(), told_of, &found) })
+  if not is_whole { Sourcing.complain(&p, "puckc", no_memory) }
+  return found
+}
+
+// Decides all of [claims], whose steps are in [m], on the cores of [crew], and has [tell] read them while what was found
+// is there. Returns `false` if the system gives no memory.
+positional fn decide(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  claims: &[Claim],
+  crew: Crews.Crew,
+  by: &Pages.System,
+  tell: fn(),
+) -> bool {
+  let rows = Merged.by_symbol(&room, &m)
+  let count: u32 = u32(min(length(claims), most_claims))
+  let many = min(min(max(crew.cores, 1), count), most_workers)
+  let words: &[u64] = room.zeros(size(Shared) / 8 + 1)
+  let held: &[u64] = room.zeros(u64(many) * (size(Worker) / 8 + 1))
+  if room.short or length(words) == 0 or many == 0 or u64(length(held)) * 8 < u64(many) * size(Worker) { return false }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
+  s.module = address(m)
+  s.rows = address(rows)
+  s.symbols = m.symbols.count
+  s.claims = address(claims)
+  s.count = count
+  s.by = address(by)
+  let workers = view_from_pointer(&[Worker], address(held), many)
+  let cores = stack(Lists.List(u64))
+  for k in 0..many {
+    let one = &workers[k] else { break }
+    one.shared = address(s)
+    room.push(&cores, u64(address(one)))
+  }
+  Crews.try_run(crew, address(work_on), cores.used())
+  let is_whole = s.is_short == 0 and s.next >= count and not room.short
+  if is_whole { tell() }
+  for k in 0..length(workers) {
+    let one = &workers[k]
+    one.work.close()
+    one.proof.close()
+    one.stays.close()
+  }
+  return is_whole
+}
+
+fn work_on(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Worker], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], own.shared, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let m = &view_from_pointer(&[Pir.Module], s.module, 1)[0]
+  let rows = view_from_pointer(&[u32], s.rows, min(s.symbols, most_symbols))
+  let claims = view_from_pointer(&[Claim], s.claims, min(s.count, most_claims))
+  let is_open = own.work.open(by = &by, first = first_bytes)
+      and own.stays.open(by = &by, first = first_bytes)
+      and own.proof.open(by = &by, long = long_list)
+  var is_whole = is_open
+  while is_whole bound most_claims {
+    let one = &claims[atomic_add(u32, address(s.next), 1)] else { break }
+    is_whole = settle(&own, &m, rows, &one)
+  }
+  if not is_whole { atomic_exchange(u32, address(s.is_short), 1) }
+  return 0
+}
+
+const most_symbols: u32 = 1 << 26
+
+// Finds out what is so of [c]. Returns `false` if there was too little memory for an answer that is the same anywhere.
+positional fn settle(own: &Worker, m: &Pir.Module, rows: &[u32], c: &Claim) -> bool {
+  own.work.reset(0)
+  own.proof.reset()
+  let work = stack(Supplies.Supply)
+  work.open(&own.work.source)
+  let stays = stack(Supplies.Supply)
+  stays.open(&own.stays.source)
+  let keeps = stack(Supplies.Supply)
+  keeps.open(&own.proof.source)
+  let lines = stack(Lists.List(BitProofs.Line))
+  let numbers = stack(Lists.List(u256))
+  let log = stack(Lists.List(u32))
+  BitProofs.judge(&work, &m, rows, c.row, c.limits, BitProofs.Most(), [], &keeps, &lines, &numbers, &log)
+  if work.short or keeps.short { return false }
+  if lines.count == 1 {
+    c.why = lines.get(0) else BitProofs.Line()
+    if c.why.outcome == .proved {
+      c.verdict = .proved
+      return true
+    }
+  }
+  // The gates are of no use any more.
+  own.work.reset(0)
+  work.open(&own.work.source)
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = work.zeros(c.inputs.bytes)
+  r.base = frame_at
+  if work.short or not r.open(from = &work.from) { return false }
+  if c.why.outcome == .differs {
+    for input in stack([c.why.input, c.why.other]) {
+      if input.count == 0 and length(c.places) != 0 { continue }
+      put_input(&c, &stays, input.each(numbers.used()))
+      Framing.write(&c.inputs, &c.input, &r.memory)
+      r.left = most_steps
+      if run(&r, &work, &c) != .fails { continue }
+      c.verdict = .wrong
+      return not stays.short
+    }
+  }
+  return try_every(&r, &work, &stays, &c) and not stays.short
+}
+
+// Tries [c] with every input that there is, if these are few enough.
+positional fn try_every(r: &Interpreter.Run, work: &Supplies.Supply, stays: &Supplies.Supply, c: &Claim) -> bool {
+  let i = &c.inputs
+  let all = Exhausting.every(&i, most_tried)
+  if all == 0 { return true }
+  r.left = most_steps
+  for place in 0..min(all, most_tried) {
+    if not Exhausting.nth(&i, &stays, place, &c.input) { continue }
+    Framing.write(&i, &c.input, &r.memory)
+    let came = run(&r, &work, &c)
+    if came == .fails { c.verdict = .wrong }
+    c.is_slow = came == .unknown
+    if came != .holds or work.short { return not work.short }
+  }
+  c.verdict = .tried
+  return true
+}
+
+// What a line came to for one input.
+enum Came { holds fails unknown }
+
+// Runs [c] with what lies in the frame of [r], with the steps that [r] has left.
+positional fn run(r: &Interpreter.Run, work: &Supplies.Supply, c: &Claim) -> Came {
+  let i = &c.inputs
+  // The one that has no condition says nothing of it.
+  r.memory[ReportPlaces.asks_at] = 1 else { return .unknown }
+  r.memory[ReportPlaces.used_at] = unsaid else { return .unknown }
+  var count: u32 = 1
+  for leaf in i.leaves.used() { count = sat(count + u32(leaf.type.lanes)) }
+  let to = Interpreter.arguments(&r, count, &work.from) else { return .unknown }
+  let lent = stack(Lists.List(Spans.Span))
+  work.push(&lent, Spans.Span(at = 0, count = Domains.report_bytes))
+  var at: u32 = 0
+  for leaf in i.leaves.used() {
+    if leaf.points {
+      to[at] = u128(sat(r.base + leaf.at)) else { return .unknown }
+      work.push(&lent, Spans.Span(at = leaf.at, count = Framing.lent(&i, leaf, r.memory)))
+      at = sat(at + 1)
+      continue
+    }
+    let bytes = leaf.type.kind.bytes()
+    for lane in 0..u32(leaf.type.lanes) {
+      to[at] = Views.read_number(r.memory, sat(leaf.at + sat(lane * bytes)), bytes, 0u128) else { return .unknown }
+      at = sat(at + 1)
+    }
+  }
+  to[at] = u128(r.base) else { return .unknown }
+  r.lent = lent.used()
+  // Even a call that ends at once takes one of all the steps.
+  let left = r.left
+  if left == 0 { return .unknown }
+  r.left = left - 1
+  var stop = Interpreter.enter(&r, c.row, &work.from)
+  while stop == .none unbounded { stop = Interpreter.go(&r, &work.from) }
+  if stop != .done {
+    Interpreter.unwind(&r, 0)
+    return if stop == .tired or stop == .full or work.short then .unknown else .fails
+  }
+  if (r.memory[ReportPlaces.asks_at] else 1) == 0 { return .holds }
+  let is_same = r.memory[ReportPlaces.used_at] else unsaid
+  return if is_same == unsaid then .unknown else if is_same == 1 then .holds else .fails
+}
+
+// Has [Claim.input] be the input with the numbers [lanes], one for each of [Claim.places]. An item whose number cannot
+// be, since it is not there or the prover knew too little of it, gets the least one.
+positional fn put_input(c: &Claim, room: &Supplies.Supply, lanes: [u256]) {
+  let i = &c.inputs
+  let to = &c.input
+  to.numbers.clear()
+  to.runs.clear()
+  for one in i.items.used() {
+    room.push(&to.runs, Spans.Span(at = to.numbers.count, count = if one.many then 0 else 1))
+    if one.many { continue }
+    var value: u256 = 0
+    let places = c.places
+    for k in 0..length(places) {
+      let at = places[k]
+      if at < one.at or at - one.at >= max(one.kind.bytes(), 1) { continue }
+      value = value | ((lanes[k] else 0) << ((8 * (at - one.at)) & 255))
+    }
+    let wide = one.kind.width()
+    if wide != 0 and wide < 256 {
+      let is_below = one.kind.has_sign() and (value >> (wide - 1)) & 1 == 1
+      let high = u256(greatest(u256)) << wide
+      value = if is_below then value | high else value & ~high
+    }
+    let known = one.known.each(i.known.used())
+    let can_be = if one.closed then any(for it in known { it == value }) else Domains.holds(one, value)
+    let least: u256 = if one.closed then (known[0] else 0) else one.low
+    room.push(&to.numbers, if can_be then value else least)
+  }
+}
+
+// ---- What is told
+
+const wrong_line: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
+const open_line: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write the line with `==`, which tries it and changes no code, or give the parameters ranges so small that every input is tried."
+
+// Tells once of each line of [all] what is wrong with it in any version, and counts them.
+positional fn tell(room: &Supplies.Supply, p: &Sourcing.Program, all: &[Claim], told_of: [u64], found: &Found) {
+  for k in 0..length(all) {
+    let own = all[k].test
+    if any(for n in 0..k { is_one(&all[n], &all[k]) }) { continue }
+    // The one that says most: an input, or else a version that is open.
+    var worst = k
+    for n in k..length(all) { if is_one(&all[n], &all[k]) and rank(all[n].verdict) > rank(all[worst].verdict) { worst = n } }
+    match all[worst].verdict {
+      proved { found.proved = sat(found.proved + 1) }
+      tried { found.tried = sat(found.tried + 1) }
+      wrong { found.wrong = sat(found.wrong + 1) }
+      open { found.open = sat(found.open + 1) }
+    }
+    if rank(all[worst].verdict) < rank(.open) { continue }
+    let one = &all[worst]
+    if one.verdict == .wrong {
+      if any(for block in told_of { block == key(one.home, own.node) }) { continue }
+      let input = room.joined(["`", told_input(&room, &p, &one), "`"])
+      Sourcing.failed(&p, one.home, own.line, 1, .X004, wrong_line, if input == "``" then "It has no inputs" else input)
+      continue
+    }
+    let proved = versions(&room, &p, all, &one, true)
+    let left = versions(&room, &p, all, &one, false)
+    let which: [u8] = if proved == "" then ""
+        else room.joined(["There is a proof for ", proved, " and none for ", left, ". "])
+    Sourcing.failed(&p, one.home, own.line, 1, .X011, open_line, room.joined([which, why(&room, &one)]))
+  }
+}
+
+// Whether two are the same line, each in a version of its own.
+positional fn is_one(a: &Claim, b: &Claim) -> bool { return a.home == b.home and a.test.line == b.test.line }
+
+positional fn rank(of: Verdict) -> u32 {
+  return match of {
+    proved { 0 }
+    tried { 1 }
+    open { 2 }
+    wrong { 3 }
+  }
+}
+
+// The versions of the line [of] that hold, or those that are open, such as "`u8`, `u16`". Nothing where there is one.
+positional fn versions(room: &Supplies.Supply, p: &Sourcing.Program, all: &[Claim], of: &Claim, holds: bool) -> [u8] {
+  let t = &Sourcing.table(&p)[0] else { return "" }
+  let text = stack(Lists.List(u8))
+  for k in 0..length(all) {
+    let one = &all[k]
+    if not is_one(&one, &of) or (one.verdict != .open) != holds { continue }
+    let m = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { return "" }
+    let own = m.functions.get(one.test.function) else { return "" }
+    if own.given == 0 { return "" }
+    room.push_all(&text, if text.count == 0 then "`" else ", `")
+    let from = text.count
+    for type in t.types(own.given) {
+      if text.count != from { room.push_all(&text, ", ") }
+      let is = t.row(type).is
+      room.push_all(&text, if is.name != 0 then t.run(is.name) else is.kind.name())
+      if is.lanes > 1 { room.push_all(&text, room.joined(["x", room.decimal(is.lanes)])) }
+    }
+    room.push(&text, '`')
+  }
+  return text.used()
+}
+
+// The input for which [c] is wrong, as the author reads it.
+positional fn told_input(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim) -> [u8] {
+  let t = &Sourcing.table(&p)[0] else { return "" }
+  let m = &(p.shown.get(c.home) else Modules.Shown(name = 0)).module[0] else { return "" }
+  let text = stack(Lists.List(u8))
+  Spelling.write_input(&t, &m, &room, &text, &c.input, c.test.function)
+  return text.used()
+}
+
+// Why nobody knows whether [c] holds.
+positional fn why(room: &Supplies.Supply, c: &Claim) -> [u8] {
+  let searched: [u8] = match c.why.why {
+    none { "" }
+    search { "The search for a wrong input took all the steps that it may." }
+    gates { "Its two sides have more bits to work out than the compiler takes." }
+    turns { "Its code runs through more steps than the compiler takes, as a loop with many turns does." }
+    memory { "Its code has a step that the compiler knows nothing of, as one that works with memory." }
+    outside { "The compiler does not see all of the code that it calls." }
+    loose { room.joined(["The compiler knows too little of what ", said(&room, c.why.op), " gives."]) }
+  }
+  let tried: [u8] = if c.is_slow then " Every input together takes too many steps to try."
+      else " There are more inputs than the compiler tries."
+  return room.joined([searched, tried])
+}
+
+// How a source writes [op].
+positional fn said(room: &Supplies.Supply, op: Pir.Op) -> [u8] {
+  if op == .nothing { return "one of the operators" }
+  if op == .multiply or op == .multiply_wide { return "a product" }
+  if op == .divide or op == .remainder { return "`/` or `%`" }
+  if op == .lookup { return "a table" }
+  return room.joined(["`", Steps.word_of(op), "`"])
+}

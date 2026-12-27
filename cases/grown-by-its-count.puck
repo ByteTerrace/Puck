@@ -1,0 +1,34 @@
+/// The other side of `cases/refused/E019-shrunk-by-its-count.puck`: counts that are no smaller, however they are made.
+module GrownByItsCount
+import Arenas
+
+struct Desk { a: Arenas.Arena many: u64 other: u64 text: &[u8] }
+
+fn read_twice(d: &Desk, block: &[u8]) -> u8 {
+  if length(block) > d.many { return 0 }
+  let more = room([u8; d.many], &d.a.source, block) else { return 0 }
+  more[0] = 1 else { return 0 }
+  return block[0] else 0
+}
+
+fn cut_late(d: &Desk, block: &[u8]) -> u8 {
+  let count: u64 = sat(length(block) * 2 + 1)
+  let more = room([u8; count], &d.a.source, block) else { return 0 }
+  more[0] = 1 else { return 0 }
+  return block[0] else 0
+}
+
+fn added(d: &Desk, block: &[u8], by: u32) -> u8 {
+  let more = room([u8; max(length(block) + by, 16)], &d.a.source, block) else { return 0 }
+  more[0] = 1 else { return 0 }
+  return block[0] else 0
+}
+
+// A count in a small type that all of the block fits in.
+fn small(d: &Desk, by: u8) -> u8 {
+  let block = room([u8; 16], &d.a.source) else { return 0 }
+  let count: u8 = sat(by + 16)
+  let more = room([u8; count], &d.a.source, block) else { return 0 }
+  more[0] = 1 else { return 0 }
+  return block[0]
+}

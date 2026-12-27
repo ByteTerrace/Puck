@@ -1,0 +1,18 @@
+/// A view that moves on by the same number at each turn, and another one that is taken from it. Each turn told one more
+/// place of it apart, so that the loop was left before all of it was judged.
+module ViewsThatMoveOn
+
+struct Walk { rest: [u8] last: [u8] }
+
+fn moves_on(w: &Walk, all: [u8]) -> u32 {
+  w.rest = all
+  var count: u32 = 0
+  while length(w.rest) >= 3 bound greatest(u32) {
+    w.last = w.rest[0..3]
+    w.rest = w.rest[3..]
+    count += w.last[0] else { return 0 }
+  }
+  return count
+}
+
+example { moves_on(w = &stack(Walk), all = stack([1u8, 0, 0, 2, 0, 0, 3])) == 3 }

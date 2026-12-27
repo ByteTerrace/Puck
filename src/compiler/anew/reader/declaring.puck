@@ -9,6 +9,7 @@ import Core
 import Desks
 import Dispatching
 import Edges
+import Exporting
 import Families
 import Grammar
 import Lists
@@ -17,7 +18,6 @@ import Naming
 import Opening
 import Reckoning
 import Scripting
-import Signing
 import Stating
 import Stirring
 import Types
@@ -55,7 +55,7 @@ export positional fn type(
   // A circle was told while its names were followed.
   if (c.s.m.declared.get(at) else own).state == .broken { return }
   let _ = c.s.m.declared.set(index = at, item = row)
-  if own.is_exported and row.state == .known { Signing.members_shown(&c, row.type, own.node) }
+  if own.is_exported and row.state == .known { Exporting.members_shown(&c, row.type, own.node) }
   if own.sort == .state { c.s.m.state = row.type }
 }
 

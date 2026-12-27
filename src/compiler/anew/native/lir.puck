@@ -87,11 +87,13 @@ export enum Op: u8 {
   /// Goes to label [Code.ways] at [Ins.disp] + u0, of which there are [Ins.number], by table [Ins.label] behind the
   /// code. u0 is below their count: the jump asks nothing. x86-64 alone has it.
   table = 69
-  /// The three below stand for instructions that only x86-64 has, and are chosen only where its features say so.
+  /// The four below stand for instructions that only x86-64 has, and are chosen only where its features say so.
   vector_table = 62    /// d = at each bit the bit of [Ins.member] that the bits of u0, u1 and u2 there name.
   vector_pack = 63     /// d = the lanes of u0, [Ins.disp] bytes each, whose bit of the general u1 is set, side by
                        /// side from the lowest, and zeros.
-  vector_order = 64    /// d = the four words of u0 in the order that [Ins.number] names, two bits each.
+  vector_order = 64    /// d = the four lanes of u0, [Ins.disp] bytes each, in the order that [Ins.number] names, two bits
+                       /// for each lane of d.
+  vector_beside = 70   /// d = 16 bytes from byte [Ins.number] on of u0 with u1 behind it.
   /// The four below work on 64 bytes, with a mask that is a general register with a bit for each lane:
   /// d = the bits of the lanes of [Ins.disp] bytes in which u0 and u1 compare as the step [Ins.member] says,
   mask_compare = 65
@@ -264,7 +266,7 @@ positional fn only_gives(op: Op) -> bool {
         overflows, wide, carryless, checksum, deposit, gather, fixed_multiply, root, shift_pair, float, float_set,
         to_float, float_bits, float_root, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get,
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
-        vector_order, mask_compare, mask_choose { return true }
+        vector_order, vector_beside, mask_compare, mask_choose { return true }
     label, jump, jcc, compare, moves, params, leave, call, load, store, divide, float_compare, fixed_divide, zero_bytes,
         atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store { return false }
   }

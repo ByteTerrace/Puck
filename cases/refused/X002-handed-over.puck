@@ -1,0 +1,12 @@
+// A function that is handed over by its name runs too, also where another one hands it over.
+raw module Main
+fn waits() -> u32 {
+  var n: u32 = 0
+  while n < 4 unbounded { n = n + 1 }
+  return n
+}
+fn via(h: fn() -> u32) -> u32 { return h() }
+fn wraps() -> u32 { return via(h = waits) }
+example { via(h = waits) == 4 }  // says X002
+example { wraps() == 4 }  // says X002
+example { via(h = () { 4 }) == 4 }

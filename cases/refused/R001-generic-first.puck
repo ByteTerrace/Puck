@@ -1,0 +1,5 @@
+module Generic
+
+fn f(x: T) -> u8 where T in u16, u8 {
+  return u8(x)  // says R001
+}

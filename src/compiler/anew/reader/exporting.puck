@@ -1,0 +1,45 @@
+/// What an exported declaration shows of the module: whoever imports it has to be able to name each type of it.
+module Exporting
+import Desks
+import Naming
+import Opens
+import Subjects
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// Exporting a declaration shows the types of its members too. Naming it elsewhere shows only its type arguments.
+export positional fn members_shown(c: &Writing.Writer, type: u32, node: u32) {
+  for part in c.s.parts(type) { if part.type != 0 { shown(&c, part.type, node) } }
+}
+
+/// Tells if the type [type] of the exported [node] is one that no other module can name.
+export positional fn shown(c: &Writing.Writer, type: u32, node: u32) {
+  for one in c.s.m.declared.used() {
+    // One that no declaration of the source made, as that of the elements of a list, is nobody's to export.
+    if one.is_exported or one.node == nowhere or one.type == 0 or one.sort == .state { continue }
+    if not (names(&c, type, one.type) else false) { continue }
+    c.s.tell(
+      .T029,
+      node,
+      "Callers outside this module cannot name `{a}`\nhelp: Export the type or keep this declaration in the module.",
+      Typing.told(&c.s, one.type),
+      "",
+    )
+    var around = node
+    while around != 0 and not c.s.tree.is_exported(around) bound nowhere { around = c.s.tree.parent(around) }
+    Naming.at_token(&c.s, c.s.tree.node(around).first, "\nplaceholder: ")
+    return
+  }
+}
+
+// Whether whoever writes [type] writes [one] too. The members of a struct with a name are asked where that is declared.
+positional fn names(c: &Writing.Writer, type: u32, one: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  let is = c.s.row(type).is
+  if type == one or Opens.is_one(&c.s.desk, type, one) { return true }
+  if is.of != 0 and (names(&c, is.of, one) else false) { return true }
+  for given in c.s.types_in(is.given) { if (names(&c, given, one) else false) { return true } }
+  let is_tuple = is.form == .record and c.s.text(is.name) == Subjects.tuple_name
+  if not is_tuple and is.form != .behaviour { return false }
+  return any(for part in c.s.listed(is.parts) where part.type != 0 { names(&c, part.type, one) else false })
+}

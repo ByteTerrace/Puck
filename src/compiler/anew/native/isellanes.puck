@@ -42,7 +42,6 @@ positional fn said(op: Lir.Op, member: Pir.Op, width: u32, signed: bool, size: u
 
 // A vector register of [bytes] that [ins] defines.
 positional fn made(s: &Leaves.Work, ins: Lir.Ins, bytes: u8, uses: [Lir.Arg]) -> Lir.Arg {
-  s.vexed = s.vexed or bytes >= 32
   return s.make_vector(ins, bytes, uses)
 }
 
@@ -73,7 +72,6 @@ positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Li
   let before = s.symbols.count
   let symbol = s.named(.table, name.used(), u32(bytes))
   if symbol == before { s.room.push(&s.pooled, Selection.Pooled(symbol = symbol, bytes = data)) }
-  s.vexed = s.vexed or bytes >= 32
   let load = Lir.Ins(op = .load, bytes = bytes)
   return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg()])
 }
@@ -427,7 +425,7 @@ positional fn reverses(s: &Leaves.Work, value: u32, a: u32) {
   let h = shape_of(&s, s.type_of(a))
   let x = s.leaf(a, 0)
   if h.width == 8 {
-    s.set(value, [made(&s, Lir.Ins(op = .vector_order, size = 32, number = 0x1B), 32, [x])])
+    s.set(value, [made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0x1B), 32, [x])])
     return
   }
   // One instruction takes a lane from anywhere for lanes of 4 bytes, of 2 with AVX-512 and of 1 with VBMI.
@@ -444,7 +442,7 @@ positional fn reverses(s: &Leaves.Work, value: u32, a: u32) {
   for k in 0..32u32 { s.room.push(&order, u64((k % 16) ^ (16 - min(h.width, 16)))) }
   let index = constant(&s, Pir.vector(kind = .u8, lanes = 32), order.used())
   let turned = made(&s, said(.vector, .lanes_lookup, 1, false, 32, 0), 32, [x, index])
-  s.set(value, [made(&s, Lir.Ins(op = .vector_order, size = 32, number = 0x4E), 32, [turned])])
+  s.set(value, [made(&s, Lir.Ins(op = .vector_order, size = 32, disp = 8, number = 0x4E), 32, [turned])])
 }
 
 // A shift of the vector [a] by [b].
@@ -671,19 +669,24 @@ positional fn narrows(s: &Leaves.Work, value: u32, a: u32) {
   let each = max(Pir.narrow_bytes(s.type_of(a), type), 1)
   let x = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &x)
-  if type.lanes > 1 {
-    let out = stack(Lists.List(Lir.Arg))
-    for one in x.used() { s.room.push(&out, s.extend(one, each, false, 4)) }
-    build(&s, value, out.used())
-    return
+  let holds: u32 in 4..=16 = if type.lanes > 1 then 16 else if type.kind == .u64 then 8 else 4
+  let word = min(holds, 8)
+  let out = stack(Lists.List(Lir.Arg))
+  for part in 0..holds / word {
+    var all_ = Lir.number(0)
+    for k in 0..word / each {
+      let one = x.get(part * (word / each) + k) else { break }
+      let low = s.extend(one, each, false, 8)
+      all_ = if k == 0 then low else s.alu(1, 8, all_, s.shifted(0, 8, low, Lir.number(8 * each * k)))
+    }
+    if type.lanes == 1 {
+      s.set(value, [all_])
+      return
+    }
+    s.room.push(&out, s.extend(all_, 4, false, 4))
+    s.room.push(&out, s.shifted(1, 8, all_, Lir.number(32)))
   }
-  var all_ = Lir.number(0)
-  for k in 0..x.count {
-    let one = x.get(k) else { break }
-    let low = s.extend(one, each, false, 8)
-    all_ = s.alu(1, 8, all_, s.shifted(0, 8, low, Lir.number(8 * each * k)))
-  }
-  s.set(value, [all_])
+  build(&s, value, out.used())
 }
 
 // The step [step] on lanes, for those that nothing but vectors have. Returns `false` for none of these.
@@ -883,6 +886,49 @@ positional fn masks(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b: u32)
   return false
 }
 
+// The vector that [v] is one lane of and which lane it is, for one that a step takes out of a vector of [type].
+struct Taken { of: u32 lane: u32 in 0..4 }
+
+positional fn taken(s: &Leaves.Work, v: u32, type: Pir.Type) -> Taken? {
+  let own = s.body.values[v] else { return none }
+  let maker = s.body.steps[own.step] else { return none }
+  let from = s.body.reads(maker)[0] else { return none }
+  if maker.op != .extract or s.type_of(from) != type { return none }
+  let lane: u32 in 0..4 = maker.number else { return none }
+  return Taken(of = from, lane = lane)
+}
+
+// Has [value] of [type], which is made of [lanes], come from one instruction that moves the lanes of one or two other
+// vectors about. Returns `false` where its lanes are no such ones. ARM64 names no order in an instruction, so there
+// each lane goes by itself.
+positional fn moves_lanes(s: &Leaves.Work, value: u32, type: Pir.Type, lanes: [u32]) -> bool {
+  let width = type.kind.bytes()
+  if type.lanes != 4 or length(lanes) != 4 or (width != 4 and width != 8) or not s.has(.v3) { return false }
+  let first = taken(&s, lanes[0], type) else { return false }
+  let last = taken(&s, lanes[3], type) else { return false }
+  var order: u32 = 0
+  var is_one = true
+  // Whether they are four in a row of the lanes of the first one with those of the last one behind it.
+  var in_row = width == 4
+  for k in 0..4u32 {
+    let own = taken(&s, lanes[k], type) else { return false }
+    order = order | (own.lane << (2 * k))
+    is_one = is_one and own.of == first.of
+    let at = first.lane + k
+    in_row = in_row and own.of == (if at < 4 then first.of else last.of) and own.lane == at % 4
+  }
+  let bytes: u8 = if width == 4 then 16 else 32
+  if is_one {
+    let ins = Lir.Ins(op = .vector_order, size = bytes, disp = wrap(i32(width)), number = i64(order))
+    s.set(value, [made(&s, ins, bytes, [s.leaf(first.of, 0)])])
+    return true
+  }
+  if not in_row { return false }
+  let ins = Lir.Ins(op = .vector_beside, size = 16, number = i64(4 * first.lane))
+  s.set(value, [made(&s, ins, 16, [s.leaf(first.of, 0), s.leaf(last.of, 0)])])
+  return true
+}
+
 /// Chooses the instructions of [step] if it has to do with a vector that lies in vector registers, or is one that only
 /// such a vector has. Returns `false` for any other.
 export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
@@ -937,6 +983,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     let out = stack(Lists.List(Lir.Arg))
     for _ in 0..h.pieces { s.room.push(&out, all_lanes(&s, s.leaf(a, 0), h.width, h.bytes)) }
     s.set(value, out.used())
+  } else if op == .vector and moves_lanes(&s, value, gives, reads) {
   } else if op == .vector {
     // An operand can be a vector itself, whose lanes all go in.
     let x = stack(Lists.List(Lir.Arg))

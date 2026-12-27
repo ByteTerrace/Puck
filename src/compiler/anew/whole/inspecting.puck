@@ -203,10 +203,31 @@ export positional fn takes(
   maker.takes_types(&types, of.params, if f.role == .test then 0 else of.gives)
 }
 
-// Whether [symbol] is a function of [m] without a parameter and without a secret result.
-positional fn takes_nothing(m: &Pir.Module, rows: [u32], symbol: u32) -> bool {
-  let f = function_of(&m, rows, symbol) else { return false }
-  return f.params.count == 0 and not any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
+// The words that the function [symbol] of [m] takes and gives, if its steps say of none of them that it is a secret or
+// leads to one. Else, or where there is no such function, nobody knows what a source declared of it.
+struct Undeclared { takes: Promising.Plain gives: Promising.Plain }
+
+positional fn undeclared(m: &Pir.Module, rows: [u32], symbol: u32) -> Undeclared? {
+  let f = function_of(&m, rows, symbol) else { return none }
+  if f.values.count < f.params.count { return none }
+  if any(for one in f.params.each(m.params.used()) { one.secret or one.hides != 0 }) { return none }
+  var made = Undeclared(takes = Promising.Plain(), gives = Promising.Plain())
+  for k in 0..f.params.count {
+    let value = m.values.get(sat(i64(f.values.at) + k)) else { return none }
+    made.takes = with_words(made.takes, value.type)
+  }
+  for one in f.gives.each(m.outcomes.used()) {
+    if one.secret or one.hides != 0 { return none }
+    made.gives = with_words(made.gives, one.type)
+  }
+  return made
+}
+
+// The words [to] and those of a value of [type]. Only `float32` goes in vector registers ([Chips.Locator]).
+positional fn with_words(to: Promising.Plain, type: Pir.Type) -> Promising.Plain {
+  let count = words_in(type)
+  if type.kind == .float32 { return Promising.Plain(general = to.general, vector = sat(to.vector + count)) }
+  return Promising.Plain(general = sat(to.general + count), vector = to.vector)
 }
 
 // By symbol of [m] one more than the number of its function there, or 0.
@@ -225,8 +246,9 @@ positional fn function_of(m: &Pir.Module, rows: [u32], symbol: u32) -> Pir.Funct
 }
 
 /// Says to [maker] what the version that [symbol] is takes and gives to who calls it, behind which the code is at
-/// [next]. What nothing is declared of stays untold, and a call of it is refused, but for a function of the steps [m]
-/// that takes nothing and gives no secret, as a block of a source can be one: nothing can be handed to it.
+/// [next]. A function that no source declares, as what asks a property and a block that became one, takes and gives
+/// public words alone, and its own check ([holds]) goes by the same. If its steps say of a secret it stays untold, and
+/// a call of it is refused.
 export positional fn calls(
   maker: &Promising.Maker,
   p: &Sourcing.Program,
@@ -237,10 +259,10 @@ export positional fn calls(
   symbol: u32,
   next: u32,
 ) {
-  let to = origin(&o, &v, symbol) else {
-    if takes_nothing(&m, rows, symbol) {
-      if let types = &Sourcing.table(&p)[0] { maker.calls_types(&types, [], 0, false, next) }
-    }
+  let to = origin(&o, &v, symbol) else Origin(function = nowhere)
+  if to.function == nowhere {
+    let plain = undeclared(&m, rows, symbol) else { return }
+    maker.calls_plain(plain.takes, plain.gives, next)
     return
   }
   let types = &Sourcing.table(&p)[0] else { return }
@@ -288,6 +310,9 @@ positional fn words_in(type: Pir.Type) -> u32 {
 
 // Says to [maker] how many words the function [symbol] of the steps [m] takes and gives in all, for what is said next.
 positional fn count_words(maker: &Promising.Maker, m: &Pir.Module, rows: [u32], symbol: u32) {
+  // What was counted for another function says nothing of this one.
+  maker.all_takes = none
+  maker.all_gives = none
   let f = function_of(&m, rows, symbol) else { return }
   if f.values.count < f.params.count { return }
   var takes: u32 = 0
@@ -388,8 +413,10 @@ positional fn holds(
   if origin(&o, &v, piece.name) == none {
     if marked { return refuse(&p, name, "SEC20 the code has a secret, and nothing is declared of it") }
     // A block without a secret of its own takes and gives public words, however many.
-    let types = &Sourcing.table(&p)[0] else { return false }
-    maker.takes_types(&types, [], 0)
+    let plain = undeclared(&m, rows, piece.name) else {
+      return refuse(&p, name, "SEC20 the steps have a secret, and nothing is declared of it")
+    }
+    maker.takes_plain(plain.takes, plain.gives)
   } else {
     takes(&maker, &p, &o, &v, piece.name)
   }
@@ -398,8 +425,9 @@ positional fn holds(
   if calls_of(&m, piece, Routines.erase) < source.erases {
     return refuse(&p, name, "SEC20 the code leaves out an `erase` of the source")
   }
-  // What a `reveal` gives is public whatever it is handed, so there are no more of them than the source has.
-  if source.is_there and calls_of(&m, piece, Routines.reveal) > source.reveals {
+  // What a `reveal` gives is public whatever it is handed, so there are no more of them than the source has, and none in
+  // what no source has.
+  if calls_of(&m, piece, Routines.reveal) > source.reveals {
     return refuse(&p, name, "SEC20 the code has a `reveal` that the source does not have")
   }
   for x in piece.fixups {

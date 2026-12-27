@@ -1,12 +1,12 @@
 /// How far a formula of fixed-point numbers reaches: between which numbers it lies where a name stands in it more than
 /// once, so that the ranges of its parts alone would say too much. `x * (4 - x)` is at most 4 for an `x` of 0 to 4, and
-/// not 16. The code of the formula is written down as [Polynomials] takes it, which finds the range.
+/// not 16. The code of the formula is written down as [FormulaRanges] takes it, which finds the range.
 module Reaches
 import Bounds
 import Core
 import Edges
+import FormulaRanges
 import Lists
-import Polynomials
 import Relations
 import Supplies
 import Types
@@ -19,8 +19,8 @@ const most_parts: u32 = 48
 
 /// Room for the formula that is looked at, and what it is read from.
 export struct Reach {
-  desk: Polynomials.Desk
-  nodes: &[Polynomials.Node]
+  desk: FormulaRanges.Desk
+  nodes: &[FormulaRanges.Node]
   count: u32
   reads: u32                // How many parts were looked at for what is read,
   names: Lists.List(u32)    // and what is.
@@ -75,7 +75,7 @@ positional fn unit_of(known: &Relations.Relations, types: &[Types.Table], v: u32
 positional fn scaled(
   r: &Reach,
   n: Wholes.Whole,
-  own: Polynomials.Node,
+  own: FormulaRanges.Node,
   times: Wholes.Whole,
   is_low: bool,
 ) -> Wholes.Whole {
@@ -110,7 +110,7 @@ positional fn too_far(r: &Reach) -> u32 {
 }
 
 // What the step [op] is in a formula: one of its operations, or something that is read.
-positional fn op_of(op: Core.Op) -> Polynomials.Op {
+positional fn op_of(op: Core.Op) -> FormulaRanges.Op {
   return match op {
     add { .add }
     subtract { .subtract }
@@ -176,12 +176,12 @@ positional fn part(
     let under = whole(&r, unit_of(&known, types, v)) else { return too_far(&r) }
     return put(
       &r,
-      Polynomials.Node(
+      FormulaRanges.Node(
         constant = true,
         name = v,
         over = if over.size == 0 then one else over,
         under = under,
-        range = Polynomials.Range(low = size, high = size),
+        range = FormulaRanges.Range(low = size, high = size),
       ),
     )
   }
@@ -201,27 +201,27 @@ positional fn part(
     let under = whole(&r, unit_of(&known, types, v)) else { return too_far(&r) }
     return put(
       &r,
-      Polynomials.Node(
+      FormulaRanges.Node(
         op = .read,
         // What was read from one place twice is one name.
         name = known.root(v),
         lanes = lanes,
         over = one,
         under = under,
-        range = Polynomials.Range(low = low, high = high, nonzero = near.nonzero),
+        range = FormulaRanges.Range(low = low, high = high, nonzero = near.nonzero),
       ),
     )
   }
   let reads = known.body.reads(step)
   let from: u64 = if op == .select then 1 else 0
   var a = part(&r, &known, types, &room, reads[from] else nowhere) else too_far(&r)
-  if op == .negate or op == .absolute { return put(&r, Polynomials.Node(op = op, a = a, b = a)) }
+  if op == .negate or op == .absolute { return put(&r, FormulaRanges.Node(op = op, a = a, b = a)) }
   let others = reads[min(from + 1, length(reads))..]
   // Two choices between the same two numbers are one only if their conditions are, so each choice has its own name.
   let name: u32 = if op == .select then v else 0
   for other in others {
     let b = part(&r, &known, types, &room, other) else too_far(&r)
-    a = put(&r, Polynomials.Node(op = op, name = name, a = a, b = b))
+    a = put(&r, FormulaRanges.Node(op = op, name = name, a = a, b = b))
   }
   return a
 }
@@ -244,7 +244,7 @@ positional fn is_one_number(
 }
 
 // Puts [node] behind the others and works out what is known of it.
-positional fn put(r: &Reach, node: Polynomials.Node) -> u32 {
+positional fn put(r: &Reach, node: FormulaRanges.Node) -> u32 {
   let at = r.count
   if r.is_far or node.a == nowhere or node.b == nowhere { return too_far(&r) }
   let row = &r.nodes[at] else { return too_far(&r) }

@@ -27,7 +27,7 @@ import Merged
 import Pir
 import Polynomials
 import Questions
-import Reports
+import ReportPlaces
 import Solver
 import Spans
 import Supplies
@@ -302,13 +302,28 @@ positional fn watched(
     }
   }
   for limit in limits { lies(&w, limit) }
-  let _ = call(&m, &w, one.name, args.used(), true, watch) else false
+  let is_done = call(&m, &w, one.name, args.used(), true, watch) else false
   // Lines that the walk did not come to are not proved.
-  let all = count(for s in body.steps where s.op == .store and s.number == Reports.used_at)
+  let all = count(for s in body.steps where report_place(&body, s) == ReportPlaces.used_at)
   let why = if w.c.is_full then Why.gates else if w.left == 0 then Why.turns else w.why
   for _ in w.lines.count..all { w.c.room.push(&w.lines, Line(why = why)) }
+  // A test without a claim, whose condition is false for its types, was made for a version that is left out.
+  if is_done and all == 0 and any(for asked in w.asks.used() { asked == Circuits.no }) {
+    w.line_at = never
+    w.c.room.push(&w.lines, Line(outcome = .proved))
+  }
   // How far it looks is the same on every machine, so an answer that is missing for want of memory is none.
   if w.c.room.short or w.here.room.short or w.here.sums.room.short or w.is_cramped { room.mark_short() }
+}
+
+// How far behind the address that it is given the step [step] of a test stores, if it does. That address is the one of
+// its report, or an offset from it.
+positional fn report_place(body: &Pir.Body, step: Pir.Step) -> i64? {
+  if step.op != .store { return none }
+  let at = Pir.reads(of = &body, step = step)[1] else nowhere
+  let from = first(for one in body.steps where one.op == .offset and one.results.at == at { one }) else Pir.Step()
+  if step.extra.count != 0 or from.extra.count != 0 or from.operands.count > 1 { return none }
+  return sat(from.number + step.number)
 }
 
 /// Has [w] be empty, in room from [room].
@@ -1456,8 +1471,15 @@ positional fn region(
     } else if step.op == .store {
       if not f.is_test { return give_up(&w, .memory) }
       let bit = Circuits.at(&w.c, value(&w, &f, reads[0] else nowhere), 0)
-      if step.number == Reports.asks_at { w.c.room.push(&w.asks, bit) }
-      if step.number == Reports.used_at { line(&w, bit, watch) }
+      let place = report_place(&f.body, step) else 0
+      if place == ReportPlaces.asks_at { w.c.room.push(&w.asks, bit) }
+      if place == ReportPlaces.used_at { line(&w, bit, watch) }
+    } else if step.op == .load and load_table(&m, &w, &f, step) {
+      // It has the element then.
+    } else if (step.op == .address or step.op == .index) and leads_to_table(&m, &f, step) {
+      // [load_table] asks for it.
+    } else if f.is_test and step.op == .offset {
+      // A place in the report, which nothing but [report_place] asks for.
     } else if step.region != 0 or not is_worked(step.op) or not work(&m, &w, &f, step, reads) {
       return give_up(&w, .memory)
     }
@@ -1469,7 +1491,7 @@ positional fn region(
 
 // Whether what [op] gives hangs on its operands alone, and it does nothing else.
 positional fn is_worked(op: Pir.Op) -> bool {
-  return op == .lookup or (op.within(.constant, .insert) and op != .enabled_state and op != .processor)
+  return op == .lookup or op == .reveal or (op.within(.constant, .insert) and op != .enabled_state and op != .processor)
 }
 
 // Gives the results of [step] what [Walk.out] has.
@@ -1632,7 +1654,7 @@ positional fn pass_by(w: &Walk, f: &Frame, nth: u32) {
   if nth == 0 { return }
   for at in own.first..own.end {
     let step = f.body.steps[at] else { return }
-    if step.op != .store or step.number != Reports.used_at { continue }
+    if report_place(&f.body, step) != ReportPlaces.used_at { continue }
     if w.lines.count == 0 { w.line_at = never }
     conclude(&w, Line(outcome = .proved))
   }
@@ -1706,7 +1728,7 @@ positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [
   let b_type = type_of(&f, reads[1] else nowhere)
   let d_type = type_of(&f, reads[2] else nowhere)
   let op = step.op
-  if op == .prove {
+  if op == .prove or op == .reveal {
     set(&w, &f, result, a)
     return true
   }
@@ -1861,6 +1883,51 @@ positional fn operands(w: &Walk, f: &Frame, reads: [u32], lanes: u16, k: u32) ->
     w.c.room.push(&all, Unknowns.Operand(word = if is_one then lane_of(word, type, k) else word, kind = type.kind))
   }
   return all.used()
+}
+
+// The step of [f] that gives the value [v], if one does.
+positional fn maker_of(f: &Frame, v: u32) -> Pir.Step {
+  return first(for one in f.body.steps where one.results.count != 0 and one.results.at == v { one }) else Pir.Step()
+}
+
+// Where an address lies: in the element [at] of the table [name], each of [bytes].
+struct Spot { name: u32 at: u32 bytes: i64 }
+
+// Where the address [v] lies, if it is one of an element of a table.
+positional fn spot_of(m: &Pir.Module, f: &Frame, v: u32) -> Spot? {
+  let index = maker_of(&f, v)
+  let reads = Pir.reads(of = &f.body, step = index)
+  let table = maker_of(&f, reads[0] else nowhere)
+  if index.op != .index or index.shape != 0 or table.op != .address { return none }
+  if not any(for it in m.tables.used() { it.name == table.symbol }) { return none }
+  return Spot(name = table.symbol, at = reads[1] else nowhere, bytes = index.number)
+}
+
+// Whether nothing is done with the address that [step] gives but to load an element of a table with it.
+positional fn leads_to_table(m: &Pir.Module, f: &Frame, step: Pir.Step) -> bool {
+  let v = step.results.at
+  for one in f.body.steps {
+    let reads = Pir.reads(of = &f.body, step = one)
+    let times = count(for of in reads where of == v)
+    if times == 0 { continue }
+    let is_first = (reads[0] else nowhere) == v and times == 1
+    let is_base = step.op == .address and one.op == .index
+    let is_read = step.op == .index and one.op == .load and spot_of(&m, &f, v) != none
+    if not is_first or (not is_base and not is_read) { return false }
+  }
+  return true
+}
+
+// Gives [step] the element of a table that it loads, as a [Pir.Op.lookup] has it. Returns `false` where it loads
+// something else.
+positional fn load_table(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step) -> bool {
+  let spot = spot_of(&m, &f, Pir.reads(of = &f.body, step = step)[0] else nowhere) else { return false }
+  let table = first(for it in m.tables.used() where it.name == spot.name { it }) else { return false }
+  let type = type_of(&f, step.results.at)
+  if step.number != 0 or step.extra.count != 0 or type != table.type or i64(type.kind.bytes()) != spot.bytes { return false }
+  let of = Pir.Step(op = .lookup, symbol = spot.name)
+  set(&w, &f, step.results.at, looked_up(&m, &w, of, value(&w, &f, spot.at), type.kind.width()))
+  return true
 }
 
 // An element of a table, whose index the checker proved to be one.

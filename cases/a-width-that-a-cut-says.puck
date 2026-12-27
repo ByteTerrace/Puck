@@ -1,0 +1,12 @@
+/// `sat(u32(n))` names its width, also where `n` has it already: where its result becomes a wider number, nobody forgot
+/// to widen first.
+module AWidthThatACutSays
+
+positional fn takes(n: i256) -> i256 { return n }
+
+positional fn low(width: u32 in 1..=256) -> i256 {
+  let made = sat(u32(sat(256u32 - width)))
+  return takes(made)
+}
+
+example { low(9) == 247 }

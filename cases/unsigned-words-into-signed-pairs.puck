@@ -1,0 +1,18 @@
+/// A word without a sign fits `i128`, past the end of `i64` too, and a secret's size has no sign.
+module UnsignedWordsIntoSignedPairs
+
+fn held(x: u64) -> i128 { return sat(i128(x)) }
+
+
+fn length_of(x: i128 in -1000000000000000000000000..=1000000000000000000000000) -> bool {
+  let kept: secret i128 = x
+  let size: secret i128 = abs(kept)
+  return reveal(size == 1000000000000000000000)
+}
+
+example { held(x = 0x8000000000000000) == 9223372036854775808 }
+example { held(x = 0xffffffffffffffff) == 18446744073709551615 }
+example {
+  length_of(x = 1000000000000000000000)
+  length_of(x = -1000000000000000000000)
+}
