@@ -6,6 +6,7 @@
 /// ([Wish]). `--hook` is for that.
 raw module Worktrees
 import Checkouts
+import CommandLine
 import Json
 import JsonRooms
 import Lists
@@ -22,10 +23,11 @@ const folder: [u8] = "/.worktrees/"
 export positional fn worktree(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let first = (words[0] else Shell.Path()).text
   let second = (words[1] else Shell.Path()).text
-  if length(words) == 1 and first == "--hook" { return serve(&m) }
+  if length(words) == 1 and first == CommandLine.opt_hook.word { return serve(&m) }
+  if length(words) == 2 and first == CommandLine.opt_remove.word { return remove(&m, second) }
   if (first[0..1] else "") == "-" { return Usage.unknown(command = "worktree", option = first) }
   if length(words) == 1 and first != "remove" { return make(&m, first) }
-  if length(words) == 2 and first == "remove" { return remove(&m, second) }
+  if length(words) == 2 and second == CommandLine.opt_remove.word { return remove(&m, first) }
   return Usage.tell("worktree")
 }
 
@@ -112,7 +114,7 @@ positional fn found(m: &Shell.Shell) -> Repositories.Home {
   return Repositories.Home()
 }
 
-// Has Git do [words], each with a NUL behind it, in the calling worktree. Returns its exit code.
+// Has Git do [words], each with a NUL behind it, in the calling worktree. A failed child fails the command.
 positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 {
   let program = m.find_program("git")
   if program == "" { return Checkouts.refuse(first = "no folder of `PATH` has `git", second = Os.suffix, third = "`") }
@@ -122,7 +124,7 @@ positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 
   let code = Os.run_program(path = address(path), arguments = m.room.joined([front, home.top, "\0", words])) else {
     return Checkouts.refuse(first = "cannot start `", second = program, third = "`")
   }
-  return code
+  return CommandLine.child_result(code)
 }
 
 // Opening a loose ref by another spelling works on Windows. Git can then write that spelling to HEAD and miss that
@@ -149,7 +151,7 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   if not is_name(name) {
     return Checkouts.refuse(first = "invalid worktree name ", second = name, third = " (see puckc help worktree)")
   }
-  let home = home_of(&m) else { return 2 }
+  let home = home_of(&m) else { return CommandLine.failed }
   let base = m.room.joined([home.main, "/.worktrees"])
   let path = m.room.joined([base, "/", name])
   // Git checks that `$GIT_DIR` leaves 40 bytes under `PATH_MAX` (`setup.c`), and creates the branch before checking.
@@ -185,7 +187,7 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
 // Only Claude supplies a path. A missing path must never stand for the current worktree.
 positional fn remove(m: &Shell.Shell, name: [u8]) -> u32 {
   if not is_name(name) { return Checkouts.refuse(first = "invalid worktree name ", second = name, third = "") }
-  let home = home_of(&m) else { return 2 }
+  let home = home_of(&m) else { return CommandLine.failed }
   let base = m.room.joined([home.main, "/.worktrees"])
   let other = other_case(&m, base, name, true) else { return 1 }
   if other != "" { return Checkouts.refuse(first = "use the spelling of ", second = other, third = "") }
@@ -222,7 +224,7 @@ positional fn serve(m: &Shell.Shell) -> u32 {
   }
   if wish.event == "WorktreeCreate" { return make(&m, wish.name) }
   if wish.event == "WorktreeRemove" {
-    let home = home_of(&m) else { return 2 }
+    let home = home_of(&m) else { return CommandLine.failed }
     let base = m.room.joined([home.main, folder])
     let rest = if Paths.is_whole(wish.path) then name_under(base, m.whole(wish.path), Os.system == "win") else ""
     if rest == "" {

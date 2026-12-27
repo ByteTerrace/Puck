@@ -1,5 +1,7 @@
 // puckc run --headless --fresh --seed 7 --ticks 2 --out out/own
 // puckc run --headless --fresh --seed seven --ticks 2 --out out/own fails "a seed has 1 to 32 hexadecimal digits"
+// puckc run --fresh --ticks 2 --out out/own --export missing=out/unused fails "no world exports"
+// puckc run --fresh --ticks 2 --out out/own --data missing=out/no-such-input fails "cannot read"
 // puckc run --headless --seed 8 --ticks 2 --out out/own fails "the world has another seed"
 /// What is no seed is refused before `--fresh` takes the save away: the world still has the seed of the first run.
 module Counted

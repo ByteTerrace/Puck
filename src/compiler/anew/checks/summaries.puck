@@ -71,8 +71,9 @@ export const given: u64 = 0xF
 /// or memory that the function took, by the number [inner].
 export const site: u64 = 0xE
 
-/// The greatest number of such memory, which is a hash of what a caller can know of it.
-export const most_sites: u64 = 0x3FFFFFFF
+/// The greatest number of such memory, which is the highest bits of a hash of what a caller can know of it.
+export const site_bits: u32 = 30
+export const most_sites: u64 = (1 << site_bits) - 1
 
 /// One sentence.
 export struct Said { what: Entry = Entry() by: Entry = Entry() }

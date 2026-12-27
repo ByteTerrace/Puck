@@ -1,5 +1,6 @@
 /// What `ask` and `reference` take of the price model, and the listing of machine code.
 raw module Estimates
+import CommandLine
 import Boards
 import CallTimes
 import Checkouts
@@ -217,7 +218,7 @@ export positional fn statement_at(s: &Sessions.Session, m: &Pir.Module, placed: 
   return nowhere
 }
 
-/// `puckc ask <Module.function> --code [--called] [--upper]`: the machine code of a function beside its source,
+/// `puckc ask <Module.function> --code [--called] [--isa upper]`: the machine code of a function beside its source,
 /// compiled standalone or, if [called] says so, as a program has it that calls it ([Priced.make_called]). One that
 /// takes a rule has no code to show: then only its times are said, and [rule] gets the name of that parameter.
 export positional fn listing(
@@ -248,7 +249,7 @@ export positional fn listing(
   if not s.open(by = &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return CommandLine.failed }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
     return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
@@ -320,9 +321,9 @@ const library_name: [u8] = "std"
 /// Whether [asked] is no function but a module, or the standard library ([called_all]).
 export positional fn is_whole(asked: [u8]) -> bool { return not any(for c in asked { c == '.' }) }
 
-/// `puckc ask <Module> --code --called [--upper]`: makes the code of all functions that a module shows, or each module
-/// of the standard library, as a program has them that calls them, and says how much that is. That finds what no caller
-/// of today asks for: code that the compiler makes for a caller of its own and cannot prove.
+/// `puckc ask <Module> --code --called [--isa upper]`: makes the code of all functions that a module shows, or each
+/// module of the standard library, as a program has them that calls them, and says how much that is. That finds what no
+/// caller of today asks for: code that the compiler makes for a caller of its own and cannot prove.
 export positional fn called_all(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
   let asked = (words[0] else Shell.Path()).text
   let library = stack(Workspace.Library)
@@ -340,7 +341,7 @@ export positional fn called_all(m: &Shell.Shell, words: [Shell.Path], upper: boo
   if not s.open(by = &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return CommandLine.failed }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
     return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")

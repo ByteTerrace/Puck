@@ -223,7 +223,9 @@ export positional fn chooses(c: &Writing.Writer, call: &Call) -> Writing.Found? 
     if own.is == .value or own.is == .place {
       // `count + 7` goes into any type that the place says, which may hold what its own does not.
       let is_sum = own.is == .value and c.draft.is_loose(own.value)
-      t.reads(&c.s.desk, type, counted_type(&c, own), if own.is == .place then 3 else if is_sum then 0 else 2)
+      // How many elements a view shows is for a parameter that asks it. A type that is left open whole takes the view.
+      let shown = if c.s.row(type).is.form == .open then own.type else counted_type(&c, own)
+      t.reads(&c.s.desk, type, shown, if own.is == .place then 3 else if is_sum then 0 else 2)
     }
     Calling.reads_list(&c, &t, type, own)
   }

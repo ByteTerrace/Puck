@@ -5,6 +5,11 @@ answers. A channel ([§6](#6-channels)) only carries them. What a line means is 
 [Consoling](../src/puckc/consoling.puck), and what it does in another, the
 [node](../src/node/scheduler.puck).
 
+Use standard input with `puckc run` or pass the same text as `lines` to the MCP tool `exec`.
+A tick number names a position, as in `at(600, capture)`, `why --tick 600` and the MCP
+`capture` parameter `tick`. A count advances from the current position, as in `step(3)`
+and `run --ticks 3`. Use `run --json` for machine-readable console replies.
+
 ## 1. Lines
 
 A request is a **script** of up to 32 KiB: one line or several. A line is a statement of Puck and is

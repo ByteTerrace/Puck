@@ -5,6 +5,7 @@
 raw module Twice
 import Building
 import Checkouts
+import CommandLine
 import Coverage
 import Linking
 import Lists
@@ -18,7 +19,7 @@ const seeds: [u64; 2] = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF]
 export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if length(words) != 0 {
     let _ = Checkouts.refuse(first = "hashes takes nothing", second = "", third = "")
-    return 2
+    return CommandLine.invalid
   }
   let home = Checkouts.home(&m)
   if home == "" {
@@ -41,13 +42,13 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     m.most = if k == 0 then most else 1
     let link = stack(Lists.List(Shell.Path))
     Systems.compiler(&m, home, Systems.own, &link)
-    m.room.push(&link, Shell.Path(text = "--platform"))
+    m.room.push(&link, Shell.Path(text = CommandLine.opt_platform.word))
     m.room.push(&link, Shell.Path(text = Systems.word_of(Systems.own)))
-    m.room.push(&link, Shell.Path(text = "--out"))
+    m.room.push(&link, Shell.Path(text = CommandLine.opt_out_file.word))
     m.room.push(&link, Shell.Path(text = m.room.joined([folder, "/puckc"])))
     let compose = stack([Shell.Path; 3])
     compose[0] = Shell.Path(text = m.room.joined([home, "/worlds"]))
-    compose[1] = Shell.Path(text = "--out")
+    compose[1] = Shell.Path(text = CommandLine.opt_out.word)
     compose[2] = Shell.Path(text = folder)
     let is_made = Linking.link(&m, link.used()) == 0 and Building.compose(&m, compose) == 0
     m.system.secret = was

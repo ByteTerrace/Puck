@@ -12,11 +12,11 @@
 /// The tests are the rows of the table in `tests`: instructions as the compiler makes them, each of them 64 times in a
 /// row so that one cycle more in one of them shows, then controls, and then the cryptography of the library with a
 /// fixed secret against drawn ones. A row names the instruction that `puckc ask SameTime.add_64 --code` and the like
-/// showed for its function when the row was written, with `--upper` for ISA 2: look again after a change of the
+/// showed for its function when the row was written, with `--isa upper` for ISA 2: look again after a change of the
 /// compiler, which may make other instructions of the same source.
 ///
-///     bootstrap/seed/puckc link tools/sametime src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out out/sametime
-///     bootstrap/seed/puckc link tools/sametime src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --upper --out out/sametime-upper
+///     bootstrap/seed/puckc link tools/sametime src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out-file out/sametime
+///     bootstrap/seed/puckc link tools/sametime src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --isa upper --out-file out/sametime-upper
 ///     out/sametime > sametime.txt
 ///
 /// The first is code for ISA 1, which every machine runs, and the second code for ISA 2, which only starts where the
@@ -1825,7 +1825,7 @@ fn widest(to: ptr) -> u64 {
   return 0
 }
 
-// Whether this is code for ISA 2 (`link --upper`). No source can ask that, since a program does the same as either, so
+// Whether this is code for ISA 2 (`link --isa upper`). No source can ask that, since a program does the same as either, so
 // this looks at the code of [widest]: only an instruction of AVX-512 begins with the byte 62h, code for ISA 1 has none
 // of them, and as code for ISA 2 [widest] begins with one, the load of its 64 bytes.
 fn is_upper() -> bool { return load(u8, address(widest)) == 0x62 }
@@ -1917,7 +1917,7 @@ positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u3
   head.write(",\n  microcode ")
   head.write(if revision == "" then "not read (no /proc/cpuinfo here)" else revision)
   head.write("\ncode: ISA ")
-  head.write(if m.is_upper then "2 (`link --upper`)" else "1")
+  head.write(if m.is_upper then "2 (`link --isa upper`)" else "1")
   head.write(if m.has_sha then ", with the SHA instructions" else ", on a processor without SHA instructions")
   let processor = Os.pin_thread()
   let _ = Os.prefer_thread()

@@ -1,9 +1,9 @@
 /// Tells how long each pass of the worlds took on the graphics card, from the lines that a node writes about it to its
 /// log (`spec/frame.md` §7). They name a pass by its number, and the plan by the digest of what it draws.
 ///
-///     let known = stack(Lists.List(CardTimes.Known))
-///     CardTimes.know(&m, &s, world.part, world.plan, &known)
-///     CardTimes.say(&m, log, known.used())
+///     let known = stack(Lists.List(Known))
+///     know(&m, &s, world.part, world.plan, &known)
+///     say(&m, log, known.used())
 raw module CardTimes
 import Blueprints
 import CachedModules

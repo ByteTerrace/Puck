@@ -23,7 +23,11 @@ const nowhere: u32 = Writing.nowhere
 /// What is due of the vector [node] where one lane of it goes to a place of the type [want]: a `fixed64` says so to the
 /// products of each lane too, as `a * (v * 3).x` is `a * (v.x * 3)`.
 export positional fn due_in_lanes(c: &Writing.Writer, node: u32, want: u32) -> u32 {
-  let one = Operating.formula_in(&c, want)
+  // Only a product takes a type from the place. Lanes that are only named or handed on keep theirs.
+  let has_product = any(for at in node..max(node, c.s.tree.node(node).next) {
+    c.s.kind(at) == .Binary and c.s.own(at) == "*"
+  })
+  let one = if has_product then Operating.formula_in(&c, want) else 0
   let lanes = if one == 0 then 0 else Operators.lanes_of(&c, Calling.hint(&c, node))
   return if lanes < 2 then 0 else Operators.spread(&c, one, lanes)
 }

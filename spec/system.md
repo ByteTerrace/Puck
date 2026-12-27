@@ -57,7 +57,7 @@ positional fn turned(p: &Program.Program, from: [u8], to: [u8], why: &SystemErro
 
 `puckc link` finds the modules of `src/system` that a program imports, with those of the system that it is for:
 
-    puckc link out/turned/turned.puck --platform linux --out out/turned/turned
+    puckc link out/turned/turned.puck --platform linux --out-file out/turned/turned
 
 `check` has to be given them: `src/system/*.puck` and one of `src/system/win`, `linux`, `web` and `memory`. The program
 names in `takes` each raw module that it reaches, and the names are the same for every system.

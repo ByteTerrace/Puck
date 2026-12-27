@@ -1,7 +1,8 @@
 /// `puckc link`: an entry module and all that it imports as a program for Windows, Linux or a page of the web. Its code
-/// is that for every processor, or with `--upper` that of ISA 2 alone. Such a program says so and ends where that
+/// is that for every processor, or with `--isa upper` that of ISA 2 alone. Such a program says so and ends where that
 /// cannot run.
 raw module Linking
+import CommandLine
 import BuildCaches
 import Builds
 import CacheDigests
@@ -11,12 +12,12 @@ import Commands
 import Lists
 import MemoryMap
 import Messages
-import PageBuilds
 import Paths
 import Pens
 import Priced
 import Programs
 import Resources
+import Scopes
 import SessionCache
 import SessionSources
 import Sessions
@@ -31,7 +32,7 @@ positional fn refuse_words() -> u32 {
     second = "",
     third = "",
   )
-  return 2
+  return CommandLine.invalid
 }
 
 // Whether the product has a name if anything else is said of it. A program without one says nothing of itself.
@@ -67,11 +68,11 @@ example {
 /// Does the command with these arguments and returns its exit code.
 export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
+  var root: [u8] = ""
   var platform: [u8] = ""
   var out: [u8] = ""
   var window = false
   var upper = false
-  var pages: [u8] = ""
   let who = stack(Resources.Identity)
   var at: u64 = 0
   while at < length(arguments) bound 4096 {
@@ -82,39 +83,46 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
       m.room.push(&paths, Shell.Path(text = word))
       continue
     }
-    if word == "--upper" {
-      upper = true
+    if word == CommandLine.opt_isa.word {
+      upper = next == "upper"
+      at += 1
       continue
     }
-    if word == "--reveals" {
+    if word == CommandLine.opt_reveals.word {
       m.tells_reveals = true
       continue
     }
     at = sat(at + 1)
-    if word == "--platform" {
+    if word == CommandLine.opt_root.word {
+      root = next
+    } else if word == CommandLine.opt_platform.word {
       platform = next
-    } else if word == "--out" {
+    } else if word == CommandLine.opt_out_file.word {
       out = next
-    } else if word == "--subsystem" {
+    } else if word == CommandLine.opt_subsystem.word {
       window = next == "gui"
-    } else if word == "--reference" {
-      pages = next
-    } else if word == "--product" {
+    } else if word == CommandLine.opt_product.word {
       who.product = next
-    } else if word == "--company" {
+    } else if word == CommandLine.opt_company.word {
       who.company = next
-    } else if word == "--description" {
+    } else if word == CommandLine.opt_description.word {
       who.description = next
-    } else if word == "--version" {
+    } else if word == CommandLine.opt_version.word {
       who.version = next
-    } else if word == "--version-text" {
+    } else if word == CommandLine.opt_version_text.word {
       who.text = next
     } else {
       let _ = Checkouts.refuse(first = "unknown option `", second = word, third = "` for `link`")
-      return 2
+      return CommandLine.invalid
     }
   }
   let system = Systems.named(platform) else { return refuse_words() }
+  if root != "" {
+    let scope = stack(Scopes.Scope(root = root, paths = paths))
+    let files = Scopes.paths(&m, &scope) else { return 1 }
+    paths.clear()
+    m.room.push_all(&paths, files)
+  }
   if paths.count == 0 { return refuse_words() }
   if not is_named(&who) {
     return Checkouts.refuse(
@@ -128,7 +136,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   Workspace.open_library(&m, &library)
   Checkouts.add_services(&m, system, &paths)
   let files = stack(Lists.List(Shell.Path))
-  let named = SessionSources.gather(&m, &library, paths.used(), &files) else { return 2 }
+  let named = SessionSources.gather(&m, &library, paths.used(), &files) else { return CommandLine.failed }
   if upper { Workspace.add(&m, &library, &files, Programs.asker) }
   // The cache goes by the name of the program too, so that comes first.
   if out == "" {
@@ -144,33 +152,16 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let window_word: [u8] = if window then "gui" else "console"
   let key = key_of(&m, &library, files.used(), named, [name, window_word], &who)
   let cached = b.program_of(name, key)
-  let r = stack(PageBuilds.Run)
-  var has_pages = true
-  if pages != "" {
-    let program: &[Checkout.Listed] = m.room.zeros(1)
-    if let own = &program[0] { own.files = files.used() }
-    r.begin(&m, &library, &b, program, pages)
-    has_pages = r.is_there()
-  }
-  if cached != "" and has_pages and not b.verifies {
+  if cached != "" and not b.verifies {
     m.lap("reading the sources and the program that was made of them")
     b.close()
-    if pages != "" { r.say_index() }
     return Checkouts.put_program(&m, out, cached)
   }
-  // With pages the program is checked in the session that these are made of, so that it is read and checked once.
-  let plain = stack(Sessions.Session)
-  var place = u64(address(plain))
-  if pages != "" {
-    let own = r.read_one(&library, named)
-    if length(own) == 0 { return 1 }
-    place = u64(address(own))
-  } else if not plain.open(by = &m.system) {
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-  } else if not SessionSources.give_files(&m, &library, &plain, files.used(), named) {
-    return 2
   }
-  let s = &view_from_pointer(&[Sessions.Session], ptr(place), 1)[0]
+  if not SessionSources.give_files(&m, &library, &s, files.used(), named) { return CommandLine.failed }
   tell(&m, &s, "reading")
   if not SessionCache.check(&m, &s, folder) or m.lacks() {
     return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
@@ -180,11 +171,6 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if Messages.say(&m, &s) { return 1 }
   tell(&m, &s, "checking")
   m.lap("putting the modules away")
-  if pages != "" {
-    if not has_pages and not r.write_one() { return 1 }
-    r.say_index()
-    r.hand_over()
-  }
   let main = entry_of(&s)
   if main >= s.parts.count { return 1 }
   if who.product != "" { who.file = Paths.name_of(out) }
@@ -202,7 +188,6 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if is_quiet and cached == "" { b.put_program(name, key, file) }
   b.close()
   s.close()
-  if pages != "" { r.close() }
   return Checkouts.put_program(&m, out, file)
 }
 

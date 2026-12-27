@@ -171,9 +171,6 @@ export positional fn put_program(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 
   return 0
 }
 
-// The options of every command that have a word behind them.
-const with_value: [[u8]] = ["--cores", "--cache-at", "--in", "--within"]
-
 /// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
 /// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the
 /// folder to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
@@ -182,9 +179,35 @@ const with_value: [[u8]] = ["--cores", "--cache-at", "--in", "--within"]
 export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
   let number = m.variable("PUCK_CORES")
   if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
+  let cache = m.variable("PUCK_CACHE")
+  if cache != "" and not any(for mode in CommandLine.cache_modes { mode == cache }) {
+    let _ = refuse(first = "PUCK_CACHE takes report, verify or fault, got `", second = cache, third = "`")
+    return false
+  }
+  let memory = m.variable("PUCK_MEMORY")
+  if memory != "" and memory != "0" and memory != "1" {
+    let _ = refuse(first = "PUCK_MEMORY takes 0 or 1, got `", second = memory, third = "`")
+    return false
+  }
+  let guard = m.variable("PUCK_GUARD")
+  if guard != "" and guard != "0" and guard != "1" {
+    let _ = refuse(first = "PUCK_GUARD takes 0 or 1, got `", second = guard, third = "`")
+    return false
+  }
+  let processor = m.variable("PUCK_PROCESSOR")
+  if processor != "" and processor != "least" {
+    let _ = refuse(first = "PUCK_PROCESSOR takes least, got `", second = processor, third = "`")
+    return false
+  }
+  let hashes = m.variable("PUCK_HASHES")
+  if hashes != "" and Texts.parse_u64(text = hashes) == none {
+    let _ = refuse(first = "PUCK_HASHES takes a whole number, got `", second = hashes, third = "`")
+    return false
+  }
   var folder = m.variable("PUCK_CACHE_AT")
+  var within: [u8] = ""
   var at: u64 = 1
-  while at < length(all) bound 1024 {
+  while at < length(all) bound CommandLine.most_words {
     let one = all[at]
     // What stands behind this is for a program that the command starts.
     if one.text == "--" {
@@ -192,26 +215,28 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
       break
     }
     at += 1
-    if one.text == "--cache-read-only" {
+    if one.text == CommandLine.opt_cache_read_only.word {
       m.only_reads_cache = true
       continue
     }
-    if one.text == "--cache-report" or one.text == "--cache-verify" or one.text == "--cache-fault" {
+    if one.text == CommandLine.opt_cache_report.word
+        or one.text == CommandLine.opt_cache_verify.word
+        or one.text == CommandLine.opt_cache_fault.word {
       m.use_cache(one.text[length("--cache-")..] else "")
       continue
     }
-    if not any(for option in with_value { option == one.text }) {
+    if not any(for option in CommandLine.common { option.word == one.text and option.value != "" }) {
       m.room.push(&rest, one)
       continue
     }
     let next = (all[at] else Shell.Path()).text
     at += 1
-    if one.text == "--in" {
+    if one.text == CommandLine.opt_in.word {
       if m.work_in(next) { continue }
       let _ = refuse(first = "`--in` needs a directory, and there is no `", second = next, third = "`")
       return false
     }
-    if one.text == "--cores" {
+    if one.text == CommandLine.opt_cores.word {
       if not m.hold(next) { return is_no_number("--cores", next) }
       continue
     }
@@ -219,8 +244,9 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
       let _ = refuse(first = "`", second = one.text, third = "` needs a directory")
       return false
     }
-    if one.text == "--within" { m.within = m.whole(next) } else { folder = next }
+    if one.text == CommandLine.opt_within.word { within = next } else { folder = next }
   }
+  if within != "" { m.within = m.whole(within) }
   if folder != "" {
     m.shared = m.whole(folder)
     if length(m.shared) > Shell.longest {
@@ -232,7 +258,11 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
 }
 
 positional fn is_no_number(name: [u8], number: [u8]) -> bool {
-  for text in stack(["puckc: `", name, "` needs a core count from 1 to 64, but got `", number, "`\n"]) {
+  let low = Texts.decimal(CommandLine.opt_cores.low, stack([u8; Texts.longest_number]))
+  let high = Texts.decimal(CommandLine.opt_cores.high, stack([u8; Texts.longest_number]))
+  for text in stack([
+    "puckc: `", name, "` takes a number of cores from ", low, " to ", high, ", not `", number, "`\n"
+  ]) {
     Shell.warn(text)
   }
   return false

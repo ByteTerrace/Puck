@@ -7,6 +7,7 @@
 /// both come from there, so they cannot differ.
 module Mcp
 import Arenas
+import CommandLine
 import Json
 import JsonRooms
 import Lists
@@ -225,12 +226,19 @@ export enum Tool: u8 {
 export enum Takes: u8 { text = 0 number = 1 truth = 2 texts = 3 }
 
 positional struct Declared { tool: Tool name: [u8] title: [u8] reads: bool says: [u8] }
-positional struct Parameter { tool: Tool name: [u8] takes: Takes is_needed: bool says: [u8] }
+positional struct Parameter {
+  tool: Tool
+  name: [u8]
+  takes: Takes
+  is_needed: bool
+  says: [u8]
+  choices: [u8] = ""
+  least: u32 = 0
+}
 
 const run_says: [u8] = "Which run, by its number from `worlds` or `start`. Without it: the one that this session started last, else the only one that runs."
 const wait_says: [u8] = "The most milliseconds that this call waits, 0 to answer at once. The operation goes on."
 const folder_says: [u8] = "The folder that the command works in, such as your worktree: a whole path, or one from the folder of this server. Paths begin there, and no file outside of it is written."
-const root_says: [u8] = "The file with the entry or the world of the program. Then `paths` are the folders in which its modules are looked up, an earlier one first."
 const paths_says: [u8] = "The files and folders of the program, with `--and` between several programs. Without them: the engine and the worlds of the checkout."
 
 const tools_said: [Declared] = [
@@ -302,91 +310,117 @@ const tools_said: [Declared] = [
     "check",
     "Check code",
     false,
-    "Checks sources and tries their examples and properties. `diagnostics` has each mistake with `code`, `path`, `line`, `column`, `problem`, `help` and the edits that mend it. Without any, all is well."
+    "With links, reports broken local links in said. Otherwise checks sources and tries their examples and properties. `diagnostics` has each mistake with `code`, `path`, `line`, `column`, `problem`, `help` and the edits that mend it. Without any, all is well."
   ),
   (
     .puckc,
     "puckc",
     "Do any command",
     false,
-    "Does any other command of `puckc`, one word in each element of `words`: `move`, `change`, `format`, `links`, `explain`, `link`, `why`, `find`, `worktree`. `help` lists them all, and `help <command>` tells what one takes. Worlds are run by `start`."
+    "Does any other command of `puckc`, one word in each element of `words`: `move`, `change`, `format`, `check --links`, `explain`, `link`, `why`, `find`, `worktree`. `help` lists them all, and `help <command>` tells what one takes. Worlds are run by `start`."
   )
 ]
 
 const parameters: [Parameter] = [
-  (.exec, "lines", .text, true, "One line, or several with newlines between them."),
-  (.exec, "run", .number, false, run_says),
-  (.exec, "wait_ms", .number, false, wait_says),
-  (.wait, "operation", .text, true, "The `operation` of a pending answer."),
-  (.wait, "cancel", .truth, false, "Whether to end the operation instead of waiting."),
-  (.wait, "wait_ms", .number, false, wait_says),
-  (.capture, "tick", .number, false, "The tick to show, which has to come yet. Without it: the last one."),
-  (.capture, "run", .number, false, run_says),
-  (.capture, "wait_ms", .number, false, wait_says),
+  (.exec, "lines", .text, true, "One line, or several with newlines between them.", "", 0),
+  (.exec, "run", .number, false, run_says, "", 0),
+  (.exec, "wait_ms", .number, false, wait_says, "", 0),
+  (.wait, "operation", .text, true, "The `operation` of a pending answer.", "", 0),
+  (.wait, "cancel", .truth, false, "Whether to end the operation instead of waiting.", "", 0),
+  (.wait, "wait_ms", .number, false, wait_says, "", 0),
   (
-    .start,
-    "path",
-    .text,
-    true,
-    "A folder or file with worlds, such as `worlds/slice`. Several with newlines between them."
+    .capture,
+    "tick",
+    .number,
+    false,
+    "The tick to show, which has to come yet. Without it: the last one.",
+    "",
+    u32(CommandLine.opt_tick.low)
   ),
-  (.start, "window", .truth, false, "Whether to open a window, for `capture`."),
+  (.capture, "run", .number, false, run_says, "", 0),
+  (.capture, "wait_ms", .number, false, wait_says, "", 0),
+  (.start, "paths", .texts, true, "Files or directories with worlds, for example [\"worlds/slice\"].", "", 0),
+  (.start, "window", .truth, false, "Whether to open a window, for `capture`.", "", 0),
   (
     .start,
     "paused",
     .truth,
     false,
-    "Whether no world ticks before `resume` or `step`, for scripts that count from tick 1."
+    "Whether no world ticks before `resume` or `step`, for scripts that count from tick 1.",
+    "",
+    0
   ),
-  (
-    .start,
-    "seed",
-    .text,
-    false,
-    "1 to 32 hexadecimal digits. The same seed and the same calls at the same ticks give the same states."
-  ),
-  (.start, "wait_ms", .number, false, wait_says),
-  (.stop, "run", .number, true, "The number that `start` gave."),
-  (.describe, "world", .text, false, "Only this world."),
-  (.describe, "run", .number, false, run_says),
-  (.rename, "folder", .text, true, folder_says),
+  (.start, "seed", .text, false, CommandLine.opt_seed.says, "", 0),
+  (.start, "wait_ms", .number, false, wait_says, "", 0),
+  (.stop, "run", .number, true, "The number that `start` gave.", "", 0),
+  (.describe, "world", .text, false, "Only this world.", "", 0),
+  (.describe, "run", .number, false, run_says, "", 0),
+  (.rename, "folder", .text, true, folder_says, "", 0),
   (
     .rename,
     "name",
     .text,
     true,
-    "What gets another name: `Shop.price`, `Shop.Thing.cost`, `Shop.price.times` for a parameter, `Shop` for a module, or the place of a variable as `lib/shop.puck:12:7`."
+    "What gets another name: `Shop.price`, `Shop.Thing.cost`, `Shop.price.times` for a parameter, `Shop` for a module, or the place of a variable as `lib/shop.puck:12:7`.",
+    "",
+    0
   ),
-  (.rename, "to", .text, true, "The new name, without its module."),
-  (.rename, "root", .text, false, root_says),
-  (.rename, "paths", .texts, false, paths_says),
-  (.rename, "wait_ms", .number, false, wait_says),
-  (.ask, "folder", .text, true, folder_says),
-  (.ask, "name", .text, true, "Such as `Lists`, `Lists.List.push` or a word of the language."),
-  (.ask, "root", .text, false, root_says),
-  (.ask, "paths", .texts, false, paths_says),
-  (.ask, "wait_ms", .number, false, wait_says),
-  (.check, "folder", .text, true, folder_says),
-  (.check, "root", .text, false, root_says),
+  (.rename, "to", .text, true, "The new name, without its module.", "", 0),
+  (.rename, "root", .text, false, CommandLine.opt_root.says, "", 0),
+  (.rename, "paths", .texts, false, paths_says, "", 0),
+  (.rename, "wait_ms", .number, false, wait_says, "", 0),
+  (.ask, "folder", .text, true, folder_says, "", 0),
+  (.ask, "name", .text, true, "Such as `Lists`, `Lists.List.push` or a word of the language.", "", 0),
+  (.ask, "root", .text, false, CommandLine.opt_root.says, "", 0),
+  (.ask, "paths", .texts, false, paths_says, "", 0),
+  (.ask, "code", .truth, false, CommandLine.opt_code.says, "", 0),
+  (.ask, "called", .truth, false, CommandLine.opt_called.says, "", 0),
+  (.ask, "isa", .text, false, CommandLine.opt_isa.says, CommandLine.opt_isa.value, 0),
+  (.ask, "wait_ms", .number, false, wait_says, "", 0),
+  (.check, "folder", .text, true, folder_says, "", 0),
+  (.check, "root", .text, false, CommandLine.opt_root.says, "", 0),
   (
     .check,
     "paths",
     .texts,
     false,
-    "The files and folders to check, with all that they need but the library. It can have options such as `--why`."
+    "The files and folders to check, with all that they need but the library. Use named options for additional trials.",
+    "",
+    0
   ),
-  (.check, "fix", .truth, false, "Whether to write the edits first that are marked as fixes."),
-  (.check, "wait_ms", .number, false, wait_says),
-  (.puckc, "folder", .text, true, folder_says),
-  (.puckc, "words", .texts, true, "The command and what follows it, such as [\"format\", \"src/shop\"]."),
-  (.puckc, "wait_ms", .number, false, wait_says)
+  (.check, "links", .truth, false, CommandLine.opt_links.says, "", 0),
+  (.check, "fix", .truth, false, CommandLine.opt_fix.says, "", 0),
+  (.check, "trace", .truth, false, CommandLine.opt_trace.says, "", 0),
+  (.check, "each", .truth, false, CommandLine.opt_each.says, "", 0),
+  (.check, "passes", .truth, false, CommandLine.opt_passes.says, "", 0),
+  (.check, "invited", .truth, false, CommandLine.opt_invited.says, "", 0),
+  (.check, "scribble", .truth, false, CommandLine.opt_scribble.says, "", 0),
+  (
+    .check,
+    "platform",
+    .text,
+    false,
+    CommandLine.opt_platform_web_check.says,
+    CommandLine.opt_platform_web_check.value,
+    0
+  ),
+  (.check, "wait_ms", .number, false, wait_says, "", 0),
+  (.puckc, "folder", .text, true, folder_says, "", 0),
+  (.puckc, "words", .texts, true, "The command and what follows it, such as [\"format\", \"src/shop\"].", "", 0),
+  (.puckc, "wait_ms", .number, false, wait_says, "", 0)
 ]
 
 // The most texts that an argument has: as many words as a command takes ([Shell]).
-const most_texts: u32 = 1023
+const most_texts: u32 = CommandLine.most_words
 
 struct Element { type: [u8] }
-struct Property { type: [u8] description: [u8] minimum: u32? = none items: Json.Perhaps(Element) = Json.Perhaps() }
+struct Property {
+  type: [u8]
+  description: [u8]
+  minimum: u32? = none
+  choices: [[u8]] = [] as "enum"
+  items: Json.Perhaps(Element) = Json.Perhaps()
+}
 struct Schema {
   type: [u8]
   properties: [Json.Entry(Property)]
@@ -411,7 +445,18 @@ positional fn tools(r: &Supplies.Supply) -> [u8] {
         texts { "array" }
       }
       var own = Property(type = type, description = p.says)
-      if p.takes == .number { own.minimum = 0 }
+      for rule in CommandLine.requirements {
+        if rule.command == one.name and rule.setting.word[2..] == p.name {
+          own.description = r.joined([p.says, " Requires ", rule.other.word[2..], "."])
+        }
+      }
+      if p.takes == .number { own.minimum = p.least }
+      if p.choices != "" {
+        let allowed = stack(Lists.List([u8]))
+        let left = stack(Texts.Cursor(rest = p.choices))
+        while left.rest != "" bound 64 { r.push(&allowed, left.read_part('|')) }
+        own.choices = allowed.used()
+      }
       if p.takes == .texts { own.items = JsonRooms.some(Element(type = "string"), &r) }
       r.push(&properties, Json.Entry(name = p.name, value = own))
       if p.is_needed { r.push(&needed, p.name) }
@@ -444,6 +489,14 @@ export positional fn no_tool(r: &Supplies.Supply, m: Message) -> [u8] {
   return error(&r, m.id, -32602, r.joined(["Unknown tool: ", name, Valued.meant(&r, all.used(), name)]), "")
 }
 
+positional fn format_problem(r: &Supplies.Supply, bad: CommandLine.Problem) -> [u8] {
+  let tail = if bad.suggestion == "" then ""
+      else if bad.reason == "incompatible options" then r.joined([" and `", bad.suggestion, "`"])
+      else if bad.reason == "missing option" then r.joined([" for `", bad.suggestion, "`"])
+      else r.joined([". Try `", bad.suggestion, "`"])
+  return r.joined([bad.reason, " `", bad.word, "`", tail])
+}
+
 /// Looks whether the arguments of the call [m] are those that [tool] takes. Returns nothing, or what is wrong, with the
 /// nearest right one.
 export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> [u8] {
@@ -451,12 +504,16 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
   if given.is_there() and given.kind() != .object and given.kind() != .empty { return "the arguments are no object" }
   let names = stack(Lists.List([u8]))
   for p in parameters { if p.tool == tool { r.push(&names, p.name) } }
+  let seen = stack(Lists.List([u8]))
   let all = stack(given.items())
   while all.next() bound 256 else { return "there are too many arguments" } {
-    let own = first(for p in parameters where p.tool == tool and p.name == all.name { p.takes }) else {
+    if any(for name in seen.used() { name == all.name }) { return r.joined(["duplicate argument `", all.name, "`"]) }
+    r.push(&seen, r.copy(all.name))
+    let spec = first(for p in parameters where p.tool == tool and p.name == all.name { p }) else {
       if names.count == 0 { return r.joined(["there is no argument `", all.name, "`; this tool takes none"]) }
       return r.joined(["there is no argument `", all.name, "`", Valued.meant(&r, names.used(), all.name)])
     }
+    let own = spec.takes
     let kind = all.value.kind()
     let is_good = kind == .empty or match own {
           text { kind == .text }
@@ -464,7 +521,32 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
           truth { kind == .truth }
           texts { are_texts(all.value) }
         }
-    if is_good { continue }
+    if is_good {
+      if own == .number and kind == .number {
+        let n = number_in(all.value) else 0
+        if n < spec.least {
+          return r.joined([
+            "`",
+            all.name,
+            "` takes a whole number from ",
+            r.decimal(spec.least),
+            " on, not ",
+            all.value.written_as()
+          ])
+        }
+      }
+      if own == .text and kind == .text {
+        let text = text_given(&r, m, all.name)
+        if text == "" or any(for c in text { c == '\0' }) {
+          return r.joined(["empty or invalid text for `", all.name, "`"])
+        }
+        if spec.choices != "" {
+          let bad = CommandLine.choice(spec.choices, text)
+          if bad.reason != "" { return format_problem(&r, bad) }
+        }
+      }
+      continue
+    }
     let wants = match own {
       text { "a text" }
       number { "a whole number from 0 on" }
@@ -477,6 +559,34 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
     if p.tool != tool or not p.is_needed { continue }
     let one = given.member(p.name)
     if not one.is_there() or one.kind() == .empty { return r.joined(["`", p.name, "` is missing: ", p.says]) }
+  }
+  for path in texts_given(&r, m, "paths") {
+    if path == "" or any(for c in path { c == '\0' }) { return "each path must be nonempty and contain no NUL" }
+    if (path[0] else 0) == '-' and (path != CommandLine.opt_and.word or tool == .start) {
+      return r.joined(["use a named argument for `", path, "` or pass the command to puckc"])
+    }
+  }
+  if tool == .start {
+    if length(texts_given(&r, m, "paths")) == 0 {
+      return "`paths` needs at least one directory or file with a world"
+    }
+    let seed = text_given(&r, m, "seed")
+    if seed != "" and not CommandLine.is_seed(seed) {
+      return "a seed has 1 to 32 hexadecimal digits for `seed`"
+    }
+  }
+  if tool == .rename or tool == .ask or tool == .check or tool == .puckc {
+    let words = words_of(&r, m, tool)
+    let first = words[0] else { return "`words` has no command" }
+    let k = CommandLine.index(first) else {
+      return format_problem(
+        &r,
+        CommandLine.Problem(reason = "unknown command", word = first, suggestion = CommandLine.nearest_verb(first)),
+      )
+    }
+    let v = CommandLine.verbs[k] else CommandLine.verbs[0]
+    let bad = CommandLine.inspect(v, words[1..])
+    if bad.reason != "" { return format_problem(&r, bad) }
   }
   return ""
 }
@@ -521,18 +631,35 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
   let words = stack(Lists.List([u8]))
   match tool {
     rename {
-      for one in stack(["rename", text_given(&r, m, "name"), text_given(&r, m, "to")]) { r.push(&words, one) }
+      for one in stack([CommandLine.verb_rename, text_given(&r, m, "name"), text_given(&r, m, "to")]) {
+        r.push(&words, one)
+      }
     }
-    ask { for one in stack(["ask", text_given(&r, m, "name")]) { r.push(&words, one) } }
+    ask { for one in stack([CommandLine.verb_ask, text_given(&r, m, "name")]) { r.push(&words, one) } }
     check {
-      for one in stack(["check", "--json"]) { r.push(&words, one) }
-      if truth_given(m, "fix") { r.push(&words, "--fix") }
+      r.push(&words, CommandLine.verb_check)
+      if not truth_given(m, "links") { r.push(&words, CommandLine.opt_json.word) }
     }
-    puckc { return texts_given(&r, m, "words") }
+    puckc {
+      r.push_all(&words, texts_given(&r, m, "words"))
+      CommandLine.normalize(&words.used())
+      return words.used()
+    }
     else { return [] }
   }
+  for p in parameters {
+    if p.tool != tool { continue }
+    if p.takes == .truth and truth_given(m, p.name) { r.push(&words, r.joined(["--", p.name])) }
+    if p.name == "platform" or p.name == "isa" {
+      let value = text_given(&r, m, p.name)
+      if value != "" {
+        r.push(&words, r.joined(["--", p.name]))
+        r.push(&words, value)
+      }
+    }
+  }
   let root = text_given(&r, m, "root")
-  if root != "" { for one in stack(["--root", root]) { r.push(&words, one) } }
+  if root != "" { for one in stack([CommandLine.opt_root.word, root]) { r.push(&words, one) } }
   r.push_all(&words, texts_given(&r, m, "paths"))
   return words.used()
 }
@@ -603,6 +730,7 @@ example {
   let all = answer(&r, own)
   has(all, "\"resultType\":\"complete\"") and has(all, "\"ttlMs\"") and has(all, "\"cacheScope\":\"public\"")
   has(all, "\"required\":[\"lines\"]") and has(all, "\"additionalProperties\":false")
+  has(all, "\"enum\":[\"web\"]") and has(all, "\"enum\":[\"baseline\",\"upper\"]") and has(all, "\"minimum\":1")
   Json.check(&stack(Json.Reader(text = all)))
   length(all) < most_listed
 }
@@ -660,9 +788,12 @@ example {
   ) == "`run` takes a whole number from 0 on, not 1.5"
   has(wrong_with(&r, call(&r, "worlds", "{\"all\":true}"), .worlds), "takes none")
   wrong_with(&r, call(&r, "worlds", "null"), .worlds) == ""
-  has(wrong_with(&r, call(&r, "start", "{\"path\":\"a\",\"window\":\"yes\"}"), .start), "`true` or `false`")
-  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":\"links\"}"), .puckc), "a list of texts")
-  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":[\"links\",7]}"), .puckc), "a list of texts")
+  has(wrong_with(&r, call(&r, "start", "{\"paths\":[\"a\"],\"window\":\"yes\"}"), .start), "`true` or `false`")
+  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":\"check\"}"), .puckc), "a list of texts")
+  has(
+    wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":[\"check\",\"--links\",7]}"), .puckc),
+    "a list of texts",
+  )
   tool_of(&r, call(&r, "exce", "{}")) == none and has(no_tool(&r, call(&r, "exce", "{}")), "is it `exec`?")
 }
 
@@ -685,10 +816,53 @@ example {
     "rename",
     "{\"folder\":\"a\",\"name\":\"Shop.price\",\"to\":\"fee\",\"root\":\"m.puck\",\"paths\":[\"lib\",\"my own\"]}",
   ) == "rename|Shop.price|fee|--root|m.puck|lib|my own|"
+  words_said(
+    &r,
+    .ask,
+    "ask",
+    "{\"folder\":\"a\",\"name\":\"Lists\",\"code\":true,\"isa\":\"upper\"}",
+  ) == "ask|Lists|--code|--isa|upper|"
+  words_said(&r, .check, "check", "{\"folder\":\"a\",\"paths\":[\"--fix\"]}") == "refused"
+  words_said(
+    &r,
+    .check,
+    "check",
+    "{\"folder\":\"a\",\"trace\":true,\"platform\":\"web\",\"paths\":[\"b\"]}",
+  ) == "check|--json|--trace|--platform|web|b|"
   words_said(&r, .ask, "ask", "{\"folder\":\"a\",\"name\":\"Lists\"}") == "ask|Lists|"
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"fix\":true,\"paths\":[\"b\"]}") == "check|--json|--fix|b|"
-  words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"links\"]}") == "links|"
-  words_said(&r, .puckc, "puckc", "{\"words\":[\"links\"]}") == "refused"
+  words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"check\",\"--links\"]}") == "check|--links|"
+  words_said(&r, .puckc, "puckc", "{\"words\":[\"check\",\"--links\"]}") == "refused"
+  has(wrong_with(&r, call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"called\":true}"), .ask), "missing option")
+  has(
+    wrong_with(&r, call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"code\":true,\"isa\":\"uppr\"}"), .ask),
+    "Try `upper`",
+  )
+  has(
+    wrong_with(&r, call(&r, "check", "{\"folder\":\"a\",\"each\":true,\"fix\":true,\"paths\":[\"b\"]}"), .check),
+    "incompatible options",
+  )
+  has(
+    wrong_with(&r, call(&r, "check", "{\"folder\":\"a\",\"platform\":\"linux\",\"paths\":[\"b\"]}"), .check),
+    "invalid value",
+  )
+  has(wrong_with(&r, call(&r, "check", "{\"folder\":\"a\"}"), .check), "supply paths")
+  has(wrong_with(&r, call(&r, "start", "{\"paths\":[]}"), .start), "at least one")
+  has(wrong_with(&r, call(&r, "start", "{\"paths\":[\"a\"],\"seed\":\"gg\"}"), .start), "hexadecimal")
+  has(wrong_with(&r, call(&r, "capture", "{\"tick\":0}"), .capture), "from 1 on")
+  has(
+    wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"format\",\"--bogus\",\"a\"]}"), .puckc),
+    "unknown option",
+  )
+  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"links\"]}"), .puckc), "Try `check --links`")
+  has(
+    wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"run\",\"--end\",\"wide\"]}"), .puckc),
+    "--platform web --isa upper",
+  )
+  has(wrong_with(&r, call(&r, "start", "{\"paths\":[\"--and\"]}"), .start), "named argument")
+  words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"run\",\"-h\"]}") == "help|run|"
+  words_said(&r, .check, "check", "{\"folder\":\"a\",\"links\":true}") == "check|--links|"
+  words_said(&r, .check, "check", "{\"folder\":\"a\",\"links\":true,\"fix\":true}") == "refused"
 }
 
 // A message that ends anywhere is refused and never half done.

@@ -1,13 +1,15 @@
 /// `puckc link` on the new compiler: makes the program of some paths for a system and writes it to a file.
 ///
-///     puckc link <path>.. --platform windows|linux|web [--out <file>] [--subsystem gui|console] [--upper] [--reveals]
+///     puckc link <path>.. --platform windows|linux|web [--out-file <file>] [--subsystem gui|console] [--isa upper]
+///                [--reveals]
 ///                [--product <text>] [--company <text>] [--description <text>] [--version <text>]
 ///                [--version-text <text>]
 ///
-/// Not yet, and refused rather than passed over: `--reference`. What is made is not kept for the next time.
+/// What is made is not kept for the next time.
 raw module Shipping
 import Assembling
 import Checkouts
+import CommandLine
 import Commands
 import Examining
 import Lists
@@ -61,30 +63,28 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
       m.room.push(&paths, Shell.Path(text = word))
       continue
     }
-    if word == "--upper" {
-      asked.upper = true
-      continue
-    }
-    if word == "--reveals" {
+    if word == CommandLine.opt_reveals.word {
       asked.reveals = true
       continue
     }
     at = sat(at + 1)
-    if word == "--platform" {
+    if word == CommandLine.opt_platform.word {
       asked.platform = next
-    } else if word == "--out" {
+    } else if word == CommandLine.opt_out_file.word {
       asked.out = next
-    } else if word == "--subsystem" {
+    } else if word == CommandLine.opt_isa.word {
+      asked.upper = next == "upper"
+    } else if word == CommandLine.opt_subsystem.word {
       asked.window = next == "gui"
-    } else if word == "--product" {
+    } else if word == CommandLine.opt_product.word {
       h.who.product = next
-    } else if word == "--company" {
+    } else if word == CommandLine.opt_company.word {
       h.who.company = next
-    } else if word == "--description" {
+    } else if word == CommandLine.opt_description.word {
       h.who.description = next
-    } else if word == "--version" {
+    } else if word == CommandLine.opt_version.word {
       h.who.version = next
-    } else if word == "--version-text" {
+    } else if word == CommandLine.opt_version_text.word {
       h.who.text = next
     } else {
       return misuse("unknown `link` option `", word, "`")
@@ -125,6 +125,6 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
         else "This program reveals secrets here:\n")
     Shell.say(all)
   }
-  if out == "" { return misuse("specify an output file with `--out`", "", "") }
+  if out == "" { return misuse("specify an output file with `--out-file`", "", "") }
   return Checkouts.put_program(&m, out, h.image)
 }

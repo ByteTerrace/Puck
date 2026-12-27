@@ -5,6 +5,7 @@
 /// This compiler makes one of the sources in the checkout, that one makes the next, and only programs that make
 /// themselves again byte for byte take the place of those in `bootstrap/seed`.
 raw module Seeding
+import CommandLine
 import Builds
 import Checkouts
 import Coverage
@@ -42,10 +43,13 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if home == "" {
     return Checkouts.refuse(first = "seed needs the checkout, whose sources it compiles", second = "", third = "")
   }
-  if length(words) == 2 and (words[0]).text == "--make" {
+  if length(words) == 2 and (words[0]).text == CommandLine.opt_make.word {
     return make(&m, home, (words[1]).text)
   }
-  if length(words) > 0 { return Checkouts.refuse(first = "seed takes no arguments", second = "", third = "") }
+  if length(words) > 0 {
+    let _ = Checkouts.refuse(first = "seed takes no arguments", second = "", third = "")
+    return CommandLine.invalid
+  }
   let out = m.room.joined([home, "/out/seed"])
   let first = m.room.joined([out, "/1"])
   let second = m.room.joined([out, "/2"])
@@ -127,7 +131,7 @@ positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
   let code = Os.run_program(path = address(program), arguments = arguments) else {
     return Checkouts.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }
-  return code
+  return CommandLine.child_result(code)
 }
 
 // Makes the images of the library, the node and the worlds of the checkout, and the host, of which nobody takes any:
@@ -169,7 +173,7 @@ positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Sessi
   if not s.open(by = &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not SessionSources.give(&m, &l, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &l, &s, paths) { return CommandLine.failed }
   SessionCache.hold_lines(&m, &s)
   if not s.check() {
     return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")

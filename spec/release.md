@@ -201,7 +201,7 @@ lead back to it through [`before`](plan.md#7-migration-programs). Keep
 their layouts, code tables and images too. A channel cannot know which plans sleeping
 worlds need, so it retains every plan it has served.
 
-`w/<family>` names the family's last plan for `puckc run`, `compose` and `serve`.
+`w/<family>` names the family's last plan for `puckc run` and `compose`.
 
 At launch `puckc run` reads every object of its build and replaces damaged ones.
 If a file that a save's plan needs is missing or damaged, it names that file and

@@ -345,6 +345,8 @@ positional fn play_in(
   let replay = stack(ReplayFiles.Head)
   if o.replay != "" and not Stores.read_replay(&m, &o, &replay) { return 2 }
   let saved = stack(Lists.List(Stores.Saved))
+  let inputs = Stores.take_inputs(&m, &o)
+  if inputs != 0 { return inputs }
   let taken = Stores.take_store(&m, &o, names.used(), &p, &saved)
   if taken != 0 { return taken }
   if o.joins and not Stores.join(&m, &p, names.used(), &saved) { return 1 }

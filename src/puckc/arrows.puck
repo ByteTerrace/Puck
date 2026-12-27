@@ -1,5 +1,5 @@
 /// What is known of the lines `left => right` of an `identity`: whether they were proved or tried, what both sides
-/// cost, and how many calls became the right one. `puckc proofs` and the pages of `puckc reference` show it. Of the
+/// cost, and how many calls became the right one. `puckc proofs` shows it. Of the
 /// functions with such lines `puckc proofs` also shows every call, and why one stayed as it is ([Swaps.Stays]).
 raw module Arrows
 import CachedModules

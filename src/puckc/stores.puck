@@ -201,9 +201,9 @@ export positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
 
 /// Reads the 1 to 32 digits in base 16 of [text] as 16 bytes, with zeros behind them. Returns `false` for another text.
 export positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
-  if length(text) == 0 or length(text) > 32 { return false }
-  let all = stack([u8; 32])
-  for k in 0..32 { all[k] = text[k] else '0' }
+  if not CommandLine.is_seed(text) { return false }
+  let all = stack([u8; CommandLine.most_seed_digits])
+  for k in 0..CommandLine.most_seed_digits { all[k] = text[k] else '0' }
   return Texts.read_hex(text = all, to = to)
 }
 
@@ -363,10 +363,6 @@ export struct Saved { world: [u8] plan: [u8] before: [u8] }
 
 // Data that the worlds are given: how they call it, and the file or the words that it is.
 export struct Given { name: [u8] text: [u8] is_file: bool }
-
-// The exit code of a run whose node was ended before it had saved, since the end was asked for twice. Any other is that of
-// the node: 0 once the worlds are saved.
-export const ended_hard: u32 = 6
 
 // What asks for the end may do so more than once within a moment: a terminal that closes, and `timeout`, send a signal
 // to `run` and to all of its group. Only what comes later (ns) asks for the end at once.
@@ -655,6 +651,27 @@ export positional fn has_changed(m: &Shell.Shell, w: &Watch, paths: [Shell.Path]
 // of one processor at most, and a save waits for 5 ms at most where the files are few.
 export fn pause(spent: u64) -> u64 { return clamp(sat(spent * 10), 5000000, 100000000) }
 
+/// Reads the files that [o] gives the worlds and finds the machines that it names, into [o]. It comes before a store
+/// is taken: a misspelled input must not destroy a save with `--fresh`. Returns 0, or the exit code once it said why.
+export positional fn take_inputs(m: &Shell.Shell, o: &Options) -> u32 {
+  for i in 0..o.given.count {
+    let one = &o.given.used()[i] else { break }
+    if one.is_file and one.text != "" {
+      let bytes = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
+      one.text = bytes
+    }
+  }
+  for host in o.hosts.used() {
+    let address = MachineNames.address_of(&m, host.text)
+    if address == "" { return Checkouts.refuse(first = "unknown host `", second = host.text, third = "`") }
+    for i in 0..o.given.count {
+      let one = &o.given.used()[i] else { break }
+      if not one.is_file { one.text = MachineNames.put(&m, one.text, host.text, address) }
+    }
+  }
+  return 0
+}
+
 /// Takes the store of the worlds [names] under `--out` for this run, and fills [saved] with those that go on from their
 /// saves. The others begin. Returns 0, or the exit code once it said what is wrong.
 export positional fn take_store(
@@ -776,14 +793,6 @@ export positional fn release(
     return Checkouts.cannot(&m, "write", file)
   }
   if not publish(&m, p.root, worlds) { return Checkouts.cannot(&m, "write", m.room.joined([p.root, plans_named])) }
-  for host in o.hosts.used() {
-    let address = MachineNames.address_of(&m, host.text)
-    if address == "" { return Checkouts.refuse(first = "unknown host `", second = host.text, third = "`") }
-    for i in 0..o.given.count {
-      let one = &o.given.used()[i] else { break }
-      if not one.is_file { one.text = MachineNames.put(&m, one.text, host.text, address) }
-    }
-  }
   if not give_data(&m, &p, o.given.used(), data, system == .web) { return 1 }
   let digest = digest_of(&m, program)
   p.made_of = m.room.joined([m.room.hex(digest[0..min(length(digest), 4)]), " of ", home])
@@ -816,9 +825,9 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   add(&m, &p, p.root)
   add(&m, &p, "--follow")
   if o.network { add(&m, &p, "--network") }
-  if o.beside { add(&m, &p, "--beside") }
+  if o.beside { add(&m, &p, "--split-screen") }
   if o.record { add(&m, &p, "--record") }
-  if o.twice { add(&m, &p, "--twice") }
+  if o.twice { add(&m, &p, "--verify-replay") }
   if o.console { add(&m, &p, "--console") }
   if o.paused { add(&m, &p, "--paused") }
   if o.no_gamepads and not Os.set_variable(name = "PUCK_DEVICES", value = "none") {
@@ -841,8 +850,8 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   add_number(&m, &p, "--frames", o.frames)
   add_number(&m, &p, "--cores", m.most)
   if o.low {
-    add(&m, &p, "--end")
-    add(&m, &p, "low")
+    add(&m, &p, "--isa")
+    add(&m, &p, "baseline")
   }
   // The host saves the worlds and ends once its end of the bond is closed, which it also is if this program is killed.
   // Of a Ctrl+C it hears itself as well. This program waits for that.
@@ -926,8 +935,8 @@ export positional fn land(
   // Nobody watches a run of so many ticks, so its code says that a world did not come to them.
   let stopped = if o.ticks == 0 then "" else stopped_in(log)
   if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
-  let is_whole = is_held and stopped == ""
-  if keeps { keep_exports(&m, &p, f.played, o.kept.used()) }
+  var is_whole = is_held and stopped == ""
+  if keeps { is_whole = keep_exports(&m, &p, f.played, o.kept.used()) and is_whole }
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 {
@@ -935,17 +944,17 @@ export positional fn land(
   }
   if p.code != 0 and f.is_hard {
     Shell.warn("puckc: stopped on request. The latest changes may be unsaved\n")
-    return ended_hard
+    return CommandLine.failed
   }
   if p.code > 255 {
     Shell.warn("puckc: the node stopped unexpectedly. The latest changes may be unsaved\n")
   }
   if by.ended != null {
     f.ends_told = true
-    if p.code != 0 { return p.code }
+    if p.code != 0 { return CommandLine.child_result(p.code) }
     return if is_whole then 0 else 1
   }
-  if p.code != 0 { return p.code }
+  if p.code != 0 { return CommandLine.child_result(p.code) }
   if o.headless and not say_all(&m, &p, f.played, known, log, &told, not o.quiet) { return 1 }
   return if is_whole then 0 else 1
 }
@@ -957,42 +966,47 @@ export positional fn read_options(
   paths: &Lists.List(Shell.Path),
 ) -> bool {
   var at: u64 = 0
+  var web = false
+  var isa: [u8] = ""
   while at < length(words) bound 4096 {
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
-    if word == "--record" {
+    if word == CommandLine.opt_record.word {
       to.record = true
       continue
     }
-    if word == "--twice" {
+    if word == CommandLine.opt_verify_replay.word {
       to.twice = true
       continue
     }
-    if word == "--network" {
+    if word == CommandLine.opt_network.word {
       to.network = true
       continue
     }
-    if word == "--beside" {
+    if word == CommandLine.opt_split_screen.word {
       to.beside = true
       continue
     }
-    if word == "--fresh" {
+    if word == CommandLine.opt_fresh.word {
       to.fresh = true
       continue
     }
-    if word == "--joins" and Systems.own == .web {
+    if word == CommandLine.opt_joins.word and Systems.own == .web {
       to.joins = true
       continue
     }
-    if word == "--console" or word == "--paused" or word == "--json" or word == "--no-gamepads" {
-      to.console = to.console or word == "--console" or word == "--paused"
-      to.paused = to.paused or word == "--paused"
-      to.json = to.json or word == "--json"
-      to.no_gamepads = to.no_gamepads or word == "--no-gamepads"
+    if word == CommandLine.opt_console.word
+        or word == CommandLine.opt_paused.word
+        or word == CommandLine.opt_json.word
+        or word == CommandLine.opt_no_gamepads.word {
+      to.console = to.console or word == CommandLine.opt_console.word or word == CommandLine.opt_paused.word
+      to.paused = to.paused or word == CommandLine.opt_paused.word
+      to.json = to.json or word == CommandLine.opt_json.word
+      to.no_gamepads = to.no_gamepads or word == CommandLine.opt_no_gamepads.word
       continue
     }
-    if word == "--headless" {
+    if word == CommandLine.opt_headless.word {
       to.headless = true
       continue
     }
@@ -1002,40 +1016,44 @@ export positional fn read_options(
     }
     at = sat(at + 1)
     let number = Texts.parse_u64(text = next) else 0
-    if word == "--out" and next != "" {
+    if word == CommandLine.opt_out.word and next != "" {
       to.out = next
-    } else if word == "--seed" and next != "" {
+    } else if word == CommandLine.opt_seed.word and next != "" {
       // Before `--fresh` takes the saves away.
       if not read_seed(next, &stack([u8; 16])) {
         let _ = Checkouts.refuse(first = "a seed needs 1 to 32 hexadecimal digits, got `", second = next, third = "`")
         return false
       }
       to.seed = next
-    } else if word == "--replay" and next != "" {
+    } else if word == CommandLine.opt_replay.word and next != "" {
       to.replay = next
-    } else if word == "--ticks" and number > 0 {
+    } else if word == CommandLine.opt_ticks.word and number > 0 {
       to.ticks = number
       to.headless = true
-    } else if word == "--frames" and number > 0 {
+    } else if word == CommandLine.opt_frames.word and number > 0 {
       to.frames = number
-    } else if word == "--owner" and number > 0 {
+    } else if word == CommandLine.opt_owner.word and number > 0 {
       to.owner = number
-    } else if word == "--find" and next != "" {
+    } else if word == CommandLine.opt_find.word and next != "" {
       m.room.push(&to.hosts, Shell.Path(text = next))
-    } else if word == "--data" or word == "--text" or word == "--keep" {
+    } else if word == CommandLine.opt_data.word
+        or word == CommandLine.opt_text.word
+        or word == CommandLine.opt_export.word {
       let cut = first_position(for c in next where c == '=') else 0
-      if cut == 0 or cut > 64 {
+      if cut == 0 or cut > CommandLine.most_input_name {
         let _ = Checkouts.refuse(first = "`", second = word, third = "` needs a `name=value` pair")
         return false
       }
-      let one = Given(name = next[0..cut] else "", text = next[cut + 1..] else "", is_file = word == "--data")
-      if word == "--keep" { m.room.push(&to.kept, one) } else { m.room.push(&to.given, one) }
-    } else if word == "--end" and next == "low" {
-      to.low = true
-    } else if word == "--end" and next == "web" {
-      to.through = .web
-    } else if word == "--end" and next == "wide" {
-      to.through = .wide
+      let one = Given(
+        name = next[0..cut] else "",
+        text = next[cut + 1..] else "",
+        is_file = word == CommandLine.opt_data.word,
+      )
+      if word == CommandLine.opt_export.word { m.room.push(&to.kept, one) } else { m.room.push(&to.given, one) }
+    } else if word == CommandLine.opt_platform.word and next == "web" {
+      web = true
+    } else if word == CommandLine.opt_isa.word and (next == "baseline" or next == "upper") {
+      isa = next
     } else {
       let _ = Checkouts.refuse(
         first = "unsupported option or value `",
@@ -1045,6 +1063,7 @@ export positional fn read_options(
       return false
     }
   }
+  if web { to.through = if isa == "upper" then .wide else .web } else { to.low = isa == "baseline" }
   if paths.count > 0 { return true }
   let _ = Checkouts.refuse(first = "specify a file or directory containing a world", second = "", third = "")
   return false
@@ -1299,8 +1318,7 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
   }
   for one in given {
     if one.text == "" { continue }
-    var bytes = one.text
-    if one.is_file { bytes = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) == 0 } }
+    let bytes = one.text
     // To a world an empty file is nothing, and so it is to a page, which gives neither a digest.
     if bytes == "" { continue }
     let name = m.room.hex(digest_of(&m, bytes))
@@ -1363,7 +1381,9 @@ positional fn say_parting(text: [u8]) {
 
 // Writes what a world exports under a name of [kept] into the file that it says, as the last save has it, without the
 // zeros at its end. What it exports as `parting` is said, up to its first zero.
-positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) {
+positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) -> bool {
+  let found: &[bool] = m.room.zeros(length(kept))
+  let outputs: &[[u8]] = m.room.zeros(length(kept))
   for name in names {
     let entry = stack(Installs.World)
     if not (entry_of(name.text, &entry) else false) { continue }
@@ -1376,16 +1396,31 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
       for one in exports {
         let all = Holdings.arena_of(bytes)[one.offset..sat(u64(one.offset) + one.bytes)] else { continue }
         if one.key == "parting" { say_parting(until_zero(all)) }
-        let file = first(for k in kept where k.name == one.key { k.text }) else { continue }
+        let at = first_position(for k in kept where k.name == one.key) else { continue }
+        if (found[at] else false) {
+          let _ = Checkouts.refuse(first = "more than one world exports `", second = one.key, third = "`")
+          return false
+        }
         var end = length(all)
         while end > 0 bound greatest(u32) {
           if all[end - 1] != 0 { break }
           end -= 1
         }
-        if not m.write(file, all[0..end], false) { let _ = Checkouts.cannot(&m, "write", file) }
+        found[at] = true else { return false }
+        outputs[at] = all[0..end] else { return false }
       }
     }
   }
+  for i in 0..length(kept) {
+    if not (found[i] else false) {
+      return Checkouts.refuse(first = "no saved value for export `", second = kept[i].name, third = "`") == 0
+    }
+  }
+  for i in 0..length(kept) {
+    let file = kept[i].text
+    if not m.write(file, outputs[i] else "", false) { return Checkouts.cannot(&m, "write", file) == 0 }
+  }
+  return true
 }
 
 // Writes what each world holds in its last save to `state.txt`, and says it if [shows]. One without a save of its own

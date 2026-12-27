@@ -3,7 +3,7 @@
 /// folder of these files lie `code` and `rules`, which lead from a plan to its code table for a processor, and from the
 /// rules of a world to its last plan (`spec/release.md` §4).
 ///
-///     let b = stack(Builds.Build)
+///     let b = stack(Build)
 ///     b.open(&m, "out", "out/o")
 ///     let made = b.product(&s, module, "") else { ... }
 ///     if not b.compose(&s, at, cuts, &world) { ... }

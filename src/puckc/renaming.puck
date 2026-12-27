@@ -1,6 +1,7 @@
 /// `puckc rename`: gives declarations, parameters and variables another name in code and in the links of comments.
 /// Nothing is written if anything but names would change.
 raw module Renaming
+import CommandLine
 import Alterations
 import CachedModules
 import CarriedNames
@@ -33,7 +34,7 @@ export positional fn rename(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let now = (words[1] else Shell.Path()).text
   if asked == "" or now == "" { return Usage.tell("rename") }
   let scope = stack(Scopes.Scope)
-  if not Scopes.read(&m, "rename", words[2..] else [], &scope) { return 2 }
+  if not Scopes.read(&m, "rename", words[2..] else [], &scope) { return CommandLine.invalid }
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = renamed(&w, &m, asked, now)

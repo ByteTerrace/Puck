@@ -8,6 +8,7 @@
 /// The address of a thread is that of the instruction that runs next. One that waits for the one before it, as for a
 /// load, so has the time of that.
 raw module Profiling
+import CommandLine
 import Arenas
 import Builds
 import Bytes
@@ -46,7 +47,7 @@ import Workspace
 
 const nowhere: u32 = Names.nowhere
 // For how long a world plays where nobody says it.
-const usual_seconds: u64 = 10
+const usual_seconds: u64 = CommandLine.profile_world_seconds
 // The most lines of a table.
 const most_functions: u32 = 12
 const most_lines: u32 = 24
@@ -229,19 +230,19 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], o: &Options) ->
       m.room.push_all(&o.given, m.room.joined([word, "\0"]))
     } else if word == "--" {
       o.has_given = true
-    } else if word == "--json" {
+    } else if word == CommandLine.opt_json.word {
       o.json = true
-    } else if word == "--code" {
+    } else if word == CommandLine.opt_code.word {
       o.code = true
-    } else if word == "--function" and next != "" {
+    } else if word == CommandLine.opt_function.word and next != "" {
       o.function = next
       o.code = true
       at = sat(at + 1)
-    } else if word == "--seconds" {
+    } else if word == CommandLine.opt_seconds.word {
       o.seconds = Texts.parse_u64(text = next) else 0
       o.has_seconds = true
       at = sat(at + 1)
-      if o.seconds == 0 or o.seconds > 86400 {
+      if o.seconds < CommandLine.opt_seconds.low or o.seconds > CommandLine.opt_seconds.high {
         let _ = Checkouts.refuse(
           first = "`--seconds` takes a number from 1 to 86400, not `",
           second = next,
@@ -264,7 +265,7 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], o: &Options) ->
 /// `puckc profile`.
 export positional fn profile(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let o = stack(Options)
-  if not read_options(&m, words, &o) { return 2 }
+  if not read_options(&m, words, &o) { return CommandLine.invalid }
   let l = stack(Look)
   l.shell = address(m)
   if not l.arena.open(by = &m.system, first = 1 << 26) {
@@ -275,7 +276,7 @@ export positional fn profile(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) or not SessionSources.give(&m, &library, &s, o.paths.used()) { return 2 }
+  if not s.open(by = &m.system) or not SessionSources.give(&m, &library, &s, o.paths.used()) { return CommandLine.failed }
   s.list()
   let is_world = any(for one in s.parts.used() { one.sort == .world })
   s.close()
@@ -297,12 +298,17 @@ struct Played {
 }
 
 positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
-  if o.has_given { return Checkouts.refuse(first = "a world takes no words behind `--`", second = "", third = "") }
+  if o.has_given {
+    let _ = Checkouts.refuse(first = "a world takes no words behind `--`", second = "", third = "")
+    return CommandLine.invalid
+  }
   let file = Stores.host_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
-  let has_end = any(for one in o.words.used() { one.text == "--ticks" or one.text == "--frames" })
-  let has_pace = any(for one in o.words.used() { one.text == "--headless" })
-  let has_replay = any(for one in o.words.used() { one.text == "--replay" })
+  let has_end = any(for one in o.words.used() {
+    one.text == CommandLine.opt_ticks.word or one.text == CommandLine.opt_frames.word
+  })
+  let has_pace = any(for one in o.words.used() { one.text == CommandLine.opt_headless.word })
+  let has_replay = any(for one in o.words.used() { one.text == CommandLine.opt_replay.word })
   let seconds = if o.has_seconds then o.seconds else if has_end then 0 else usual_seconds
   let p = stack(Played(
     shell = address(m),

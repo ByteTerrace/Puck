@@ -1,9 +1,10 @@
-/// `puckc run` and `puckc serve`: plays the worlds of some paths together, and gives them each edit while they run.
+/// `puckc run`: plays the worlds of some paths together, and gives them each edit while they run.
 ///
 /// The worlds lie in a store of their own, `<out>/run/<world>[+<world>...]`, as an installed game has one
 /// (`spec/release.md` §4). The host and the node are made of the checkout. The host writes the saves. This program
 /// writes the plans, and names them in the file `edit`, which the node reads (`spec/abi.md` §5).
 raw module Running
+import CommandLine
 import Arenas
 import Askings
 import Building
@@ -429,6 +430,17 @@ positional fn edit(
 
 // ---- The commands
 
+/// Options for comparing a world across native and WebAssembly implementations.
+export positional fn target_options(m: &Shell.Shell, form: [u8]) -> [[u8]] {
+  let words = stack(Lists.List([u8]))
+  if form == "low" { m.room.push_all(&words, [CommandLine.opt_isa.word, "baseline"]) }
+  if form == "web" or form == "wide" { m.room.push_all(&words, [CommandLine.opt_platform.word, "web"]) }
+  if form == "wide" { m.room.push_all(&words, [CommandLine.opt_isa.word, "upper"]) }
+  return words.used()
+}
+
+// ---- The commands
+
 // Puts the name and the digest of [one] behind [to], in memory that stays.
 positional fn keep_made(kept: &Supplies.Supply, to: &Lists.List(Stores.Made), one: Builds.World) {
   kept.push(&to, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
@@ -589,13 +601,22 @@ positional fn make_store(
   if not s.open(by = &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not SessionSources.give(&m, &l, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &l, &s, paths) { return CommandLine.failed }
   s.list()
   let names = families(&m, &s)
   if length(names) == 0 {
     let _ = Messages.say(&m, &s)
     return Checkouts.refuse(first = "these paths declare no world", second = "", third = "")
   }
+  // A misspelled export must not destroy an existing save with --fresh.
+  let exports = Sessions.exports_of(&s)
+  for one in o.kept.used() {
+    if not any(for key in exports { key == one.name }) {
+      return Checkouts.refuse(first = "no world exports `", second = one.name, third = "`")
+    }
+  }
+  let inputs = Stores.take_inputs(&m, &o)
+  if inputs != 0 { return inputs }
   let saved = stack(Lists.List(Stores.Saved))
   let entered = Stores.take_store(&m, &o, names, &p, &saved)
   if entered != 0 { return entered }
@@ -649,9 +670,9 @@ positional fn play_in(
 ) -> u32 {
   let o = stack(Stores.Options(out = "out", quiet = quiet))
   let paths = stack(Lists.List(Shell.Path))
-  if not Stores.read_options(&m, words, &o, &paths) { return 2 }
+  if not Stores.read_options(&m, words, &o, &paths) { return CommandLine.invalid }
   let replay = stack(ReplayFiles.Head)
-  if o.replay != "" and not Stores.read_replay(&m, &o, &replay) { return 2 }
+  if o.replay != "" and not Stores.read_replay(&m, &o, &replay) { return CommandLine.failed }
   let by = watcher[0]
       else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
   if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless {
@@ -668,7 +689,7 @@ positional fn play_in(
   let code = make_store(&m, &o, paths.used(), Systems.own, &l, &s, &b, &p, &worlds)
   if code != 0 { return code }
   let names = families(&m, &s)
-  if replay.count != 0 and not fits_built(&m, &o, &p, &replay, names, worlds.used()) { return 2 }
+  if replay.count != 0 and not fits_built(&m, &o, &p, &replay, names, worlds.used()) { return CommandLine.failed }
   let parts = any(for name in Sessions.exports_of(&s) { name == "parting" })
   if not Askings.note_sources(&m, m.room.joined([p.root, Consoling.sources_name]), paths.used()) {
     return Checkouts.cannot(&m, "write", m.room.joined([p.root, Consoling.sources_name]))
@@ -760,49 +781,3 @@ positional fn play_in(
   return code_of
 }
 
-/// `puckc serve`: composes the worlds of some paths into the folder of `--out` after each change.
-export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let o = stack(Stores.Options(out = "out"))
-  // Of the options of `run` it has this one.
-  var is_folder = false
-  for one in words {
-    if not is_folder and (one.text[0..2] else "") == "--" and one.text != "--out" {
-      return Usage.unknown(command = "serve", option = one.text)
-    }
-    is_folder = not is_folder and one.text == "--out"
-  }
-  let paths = stack(Lists.List(Shell.Path))
-  if not Stores.read_options(&m, words, &o, &paths) { return 2 }
-  let _ = Os.listen_quit()
-  let quit = view_from_pointer(&[u32], Os.quit_cell(), 1)
-  let watch = stack(Stores.Watch)
-  if not watch.arena.open(by = &m.system, first = 1 << 20) {
-    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-  }
-  let kept_arena = stack(Arenas.Arena)
-  let kept = stack(Supplies.Supply)
-  if not kept_arena.open(by = &m.system, first = 1 << 20) {
-    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-  }
-  kept.open(&kept_arena.source)
-  let library = stack(Workspace.Library)
-  let first = stack(Sessions.Session)
-  let second = stack(Sessions.Session)
-  var is_second = false
-  while atomic_add(u32, address(quit), 0) == 0 unbounded {
-    let began = Shell.now()
-    let mark = m.arena.mark()
-    let is_new = Stores.has_changed(&m, &watch, paths.used())
-    let wait = Stores.pause(spent = sat(Shell.now() - began))
-    if is_new {
-      let _ = if is_second then Building.again(&m, words, &second, &first, &library, &kept)
-          else Building.again(&m, words, &first, &second, &library, &kept)
-      follow(&m, &watch, if is_second then &second else &first)
-      is_second = not is_second
-      Shell.say("waiting for the next change; Ctrl+C ends\n")
-    }
-    m.arena.reset(mark)
-    Os.sleep_ms(milliseconds = clamp(wait / 1000000))
-  }
-  return 0
-}

@@ -9,7 +9,7 @@
 /// the same gaps; `one long` has one of 300 us more, which comes first. To try another constant of the team, change it
 /// in `src/host/team.puck` and link this again.
 ///
-///     bootstrap/seed/puckc link tools/teamclock src/host/team.puck src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out out/teamclock.exe
+///     bootstrap/seed/puckc link tools/teamclock src/host/team.puck src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out-file out/teamclock.exe
 ///     out/teamclock.exe 8
 ///
 /// For Linux it is `src/host/linux` and `--platform linux`. The number is that of the threads, 8 without it. A second

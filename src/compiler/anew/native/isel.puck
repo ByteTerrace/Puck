@@ -42,7 +42,7 @@ export struct Work {
   form: &[u32]         // By value its address in [forms], and 1.
   forms: Lists.List(Address)
   buffer: &[u32]       // By value of a `stack` the number of its buffer.
-  tests: &[u32]        // By value whether a branch or a choice reads it.
+  tests: &[u32]        // By value how many branches, ends of loops and choices ask it.
 }
 
 /// Where the end of a region leads.
@@ -52,6 +52,7 @@ struct End {
   counter: Lir.Arg = Lir.Arg()        // what counts its turns, if anything does,
   counts: bool = false                // whether it stops at so many,
   turns: u32 = 0                      // and how many.
+  gives: Spans.Span = Spans.Span()    // What the loop gives, by value.
 }
 
 // How deep regions may stand in each other.
@@ -259,10 +260,12 @@ positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
 
 // ---- Tests
 
-// Whether the comparison that makes [value] can wait for who reads it.
+// Whether the comparison that makes [value] can wait for who reads it: all of these ask it, so each compares by itself,
+// which takes less than to have a register hold the answer and to compare that.
 positional fn can_wait(w: &Work, value: u32, step: Pir.Step) -> bool {
   let s = &w.s
-  if (s.uses[value] else 0) != 1 or s.type_of(value).lanes != 1 { return false }
+  let uses = s.uses[value] else 0
+  if uses == 0 or uses != (w.tests[value] else 0) or s.type_of(value).lanes != 1 { return false }
   let of = s.type_of(s.body.reads(step)[0] else 0)
   return of.lanes == 1 and of.kind != .float32 and of.kind.bytes() <= 8
 }
@@ -709,8 +712,10 @@ positional fn plan_conditions(w: &Work) {
   }
   for at in 0..length(s.body.steps) {
     let step = s.body.steps[at] else { break }
-    if step.op != .branch { continue }
-    let c = s.body.reads(step)[0] else { continue }
+    let reads = s.body.reads(step)
+    let ends = step.op == .next and step.traits & .optional == .optional and not s.hides
+    if step.op != .branch and not ends { continue }
+    let c = reads[if ends then sat(length(reads) - 1) else 0] else { continue }
     w.plan(makers, c, wrap(u32(at)))
   }
 }
@@ -725,11 +730,10 @@ positional fn plan(w: &Work, makers: [u32], value: u32, reader: u32) depth deepe
   let place = made - 1
   let step = s.body.steps[place] else { return }
   match step.op {
-    equal, unequal, less, at_most, greater, at_least { w.tests[value] = 1 else { return } }
     complement {
       if not w.stands_before(place, reader) { return }
       w.by[value] = made else { return }
-      w.plan(makers, s.body.reads(step)[0] else 0, place)
+      w.plan_part(makers, s.body.reads(step)[0] else 0, place)
     }
     branch {
       if not w.stands_before(place, reader) or step.results.count != 1 or step.other == 0 { return }
@@ -741,7 +745,7 @@ positional fn plan(w: &Work, makers: [u32], value: u32, reader: u32) depth deepe
     }
     bits_and, bits_or {
       w.by[value] = made else { return }
-      for k in 0..2u32 { w.plan(makers, s.body.reads(step)[k] else 0, reader) }
+      for k in 0..2u32 { w.plan_part(makers, s.body.reads(step)[k] else 0, reader) }
     }
     else { }
   }
@@ -764,7 +768,14 @@ positional fn stands_before(w: &Work, place: u32, reader: u32) -> bool {
 // Plans what the `yield` at [last] hands on.
 positional fn plan_yield(w: &Work, makers: [u32], last: u32) depth deepest bound most_calls {
   let step = w.s.body.steps[last] else { return }
-  w.plan(makers, w.s.body.reads(step)[0] else 0, last)
+  w.plan_part(makers, w.s.body.reads(step)[0] else 0, last)
+}
+
+// Plans a value that a condition is made of, which the jump of that asks too.
+positional fn plan_part(w: &Work, makers: [u32], value: u32, reader: u32) depth deepest bound most_calls {
+  let had = w.tests[value] else { return }
+  w.tests[value] = sat(had + 1) else { return }
+  w.plan(makers, value, reader)
 }
 
 // The place of the `yield` that ends the region [number], or `none` where it ends otherwise.
@@ -1006,6 +1017,7 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
     s.room.push(&from, Lir.number(0))
   }
   s.moves(to.used(), from.used())
+  at.gives = step.results
   let first = s.leaves.count
   s.room.push_all(&s.leaves, targets.used())
   at.targets = Spans.since(at = first, end = s.leaves.count)
@@ -1022,37 +1034,112 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
 }
 
 // Ends a turn of a loop.
-positional fn turn_over(w: &Work, step: Pir.Step, at: End) {
+//
+// A condition of several parts is asked part by part: each but the last leaves the loop by itself, and hands on there
+// what is read behind the loop. The values move and the counter counts without the flags, which still hold the last
+// answer behind both.
+positional fn turn_over(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
   let s = &w.s
   let reads = s.body.reads(step)
   let asks = step.traits & .optional == .optional
   let carried = if asks then sat(length(reads) - 1) else length(reads)
   let from = stack(Lists.List(Lir.Arg))
   for k in 0..carried { s.room.push_all(&from, s.leaves_of(reads[k] else 0)) }
-  var cond: Notes.Condition = .unequal
-  if asks {
-    let test = w.test(reads[carried] else 0, 0)
-    s.code.compare(&s.room, test.size, test.a, test.b)
-    cond = test.cond
-  }
   let to = stack(Lists.List(Lir.Arg))
   s.room.push_all(&to, at.targets.of(s.leaves.used()) else [])
-  // The values move and the counter counts without the flags, which still hold the answer behind both.
+  var cond: Notes.Condition = .unequal
+  var leaves = false
+  let out = s.code.label()
+  if asks {
+    var value = reads[carried] else 0
+    var holds = true
+    // What is left to be asked at the end is one comparison, or nothing where all of it was asked on the way.
+    var is_asked = false
+    while not is_asked bound most_parts {
+      let made = w.by[value] else 0
+      if made == 0 { break }
+      let part = s.body.steps[made - 1] else { break }
+      if part.op == .complement {
+        value = s.body.reads(part)[0] else 0
+        holds = not holds
+      } else if (part.op == .bits_and and holds) or (part.op == .bits_or and not holds) {
+        leaves = true
+        w.jump_when(&m, s.body.reads(part)[0] else 0, not holds, out, at)
+        value = s.body.reads(part)[1] else 0
+      } else if part.op == .bits_or or part.op == .bits_and or part.op == .branch {
+        leaves = true
+        w.jump_when(&m, value, not holds, out, at)
+        is_asked = true
+      } else {
+        break
+      }
+    }
+    if is_asked {
+      s.moves(to.used(), from.used())
+      w.goes_round(at, none)
+      w.goes_out(at, out, to.used(), from.used())
+      return
+    }
+    let test = w.test(value, 0)
+    s.code.compare(&s.room, test.size, test.a, test.b)
+    cond = if holds then test.cond else Notes.other(test.cond)
+  }
   s.moves(to.used(), from.used())
+  w.goes_round(at, if asks then cond else none)
+  if leaves { w.goes_out(at, out, to.used(), from.used()) }
+}
+
+// How many parts of a condition a loop asks one after the other. No condition has more operators than steps.
+const most_parts: u32 = greatest(u32)
+
+// Counts the turn, and goes on with the next one if the flags say so by [cond], or always.
+positional fn goes_round(w: &Work, at: End, cond: Notes.Condition?) {
+  let s = &w.s
   if at.counter.what != .none {
     s.put(Lir.Ins(op = .step, number = 1), [at.counter], [at.counter])
   }
   if at.counts {
     let exit = s.code.label()
-    if asks { s.code.jump_if(&s.room, Notes.other(cond), exit) }
+    if let one = cond { s.code.jump_if(&s.room, Notes.other(one), exit) }
     s.code.compare(&s.room, 4, at.counter, Lir.number(at.turns))
     s.code.jump_if(&s.room, .unequal, at.head)
     s.code.bind(&s.room, exit)
-  } else if asks {
-    s.code.jump_if(&s.room, cond, at.head)
+  } else if let one = cond {
+    s.code.jump_if(&s.room, one, at.head)
   } else {
     s.code.jump(&s.room, at.head)
   }
+}
+
+// Puts here the label [out], to which the parts of the condition of a loop go that say it is over: what is read behind
+// the loop gets what the turn made.
+positional fn goes_out(w: &Work, at: End, out: u32, to: [Lir.Arg], from: [Lir.Arg]) {
+  let s = &w.s
+  let read = stack(Lists.List(Lir.Arg))
+  let made = stack(Lists.List(Lir.Arg))
+  var next: u64 = 0
+  for k in 0..at.gives.count {
+    let value = wrap(at.gives.at + k)
+    let count = length(s.leaves_of(value))
+    if (s.uses[value] else 1) != 0 {
+      for j in 0..count {
+        let place = to[sat(next + j)] else { break }
+        let had = from[sat(next + j)] else { break }
+        s.room.push(&read, place)
+        s.room.push(&made, had)
+      }
+    }
+    next = sat(next + count)
+  }
+  if read.count == 0 {
+    s.code.bind(&s.room, out)
+    return
+  }
+  let done = s.code.label()
+  s.code.jump(&s.room, done)
+  s.code.bind(&s.room, out)
+  s.moves(read.used(), made.used())
+  s.code.bind(&s.room, done)
 }
 
 positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
@@ -1092,7 +1179,7 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     nothing, keep_stores { }
     constant { w.constant(step) }
     equal, unequal, less, at_most, greater, at_least {
-      if w.can_wait(value, step) and w.read_by_a_test(value) {
+      if w.can_wait(value, step) {
         w.by[value] = wrap(place + 1) else { return }
       } else {
         w.comparison(step)
@@ -1174,7 +1261,7 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     switch { w.ways(&m, step, at) }
     loop { w.repeat(&m, step) }
     yield { w.hand_on(step, at) }
-    next { w.turn_over(step, at) }
+    next { w.turn_over(&m, step, at) }
     // These are of types that are left open, which no function that is made has.
     hash_values, rank, amount { s.refuse(.kind) }
     // What only a shader has (`spec/pir.md`).
@@ -1193,9 +1280,6 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     }
   }
 }
-
-// Whether what reads [value] is a branch, the end of a loop or a choice, which can make the comparison themselves.
-positional fn read_by_a_test(w: &Work, value: u32) -> bool { return (w.tests[value] else 0) != 0 }
 
 // The lanes in which the mask holds are read or written one at a time, each behind a jump, so that no byte of another
 // lane is touched: the rest need not be there. Only passes make these steps, for code of the upper target.
@@ -1302,7 +1386,10 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
     let asked: u64 = if step.op == .branch or (step.op == .select and not is_mask) then 0
         else if step.op == .next and step.traits & .optional == .optional then sat(length(reads) - 1)
         else greatest(u64)
-    if let v = reads[asked] { w.tests[v] = 1 else { continue } }
+    if let v = reads[asked] {
+      let had = w.tests[v] else { continue }
+      w.tests[v] = sat(had + 1) else { continue }
+    }
   }
   IselRanges.work_out(&w.s)
   w.plan_conditions()

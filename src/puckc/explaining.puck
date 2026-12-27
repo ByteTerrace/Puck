@@ -8,6 +8,7 @@
 /// Elsewhere the program that is right lies beside it as `T011.stack.fixed.puck`. `puckc explain --check` holds the
 /// folder to all that.
 raw module Explaining
+import CommandLine
 import Expectations
 import Cases
 import Checkouts
@@ -38,7 +39,7 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say("Run `puckc explain CODE` to see a rejected program, its diagnostic output, and a fixed example.\n")
     return 0
   }
-  if asked == "--check" {
+  if asked == CommandLine.opt_check.word {
     if folder == "" { return Checkouts.refuse(first = Codebook.apart, second = "", third = "") }
     return check(&m, all, folder)
   }
@@ -56,7 +57,7 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   if cases.count == 1 { return tell(&m, &l, cases.get(0) else Codebook.Entry(), folder) }
-  for one in cases.used() { if not show(&m, &l, one, folder) { return 2 } }
+  for one in cases.used() { if not show(&m, &l, one, folder) { return CommandLine.failed } }
   Shell.say("Run `puckc explain ")
   Shell.say((cases.get(0) else Codebook.Entry()).key)
   Shell.say("` or choose another case above for the full diagnostic.\n")
@@ -143,7 +144,7 @@ positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Codebook.Entry, 
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let it = stack(Looked)
-  if not look(&m, &l, one, folder, out_of, &it) { return 2 }
+  if not look(&m, &l, one, folder, out_of, &it) { return CommandLine.failed }
   p.write(one.key)
   p.write(": ")
   p.write(one.says)

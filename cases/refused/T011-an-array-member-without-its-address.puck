@@ -1,0 +1,15 @@
+// Without `&` the array would be copied to stand for the view.
+module AnArrayMemberWithoutItsAddress
+
+struct Node { a: u32 }
+
+struct Trial {
+  nodes: [Node; 4]
+}
+
+struct Seen { all: T } where T in any
+
+fn first(t: &Trial) -> u32 {
+  let seen = stack(Seen(all = t.nodes)) // says T011
+  return 0
+}

@@ -1,12 +1,12 @@
-/// `puckc links`: whether each link of the documents leads somewhere, to a file or folder that is there and to a
-/// heading of it. It reads Markdown whole and of a source its comments, and looks at no address on the web.
+/// `puckc check --links`: whether each link of the documents leads somewhere, to a file or folder that is there and to
+/// a heading of it. It reads Markdown whole and of a source its comments, and looks at no address on the web.
 raw module LinkChecks
 import Checkouts
+import CommandLine
 import Lists
 import Paths
 import Shell
 import Texts
-import Usage
 
 // A document that was read, by its path from the root on. [is_there] says whether there is one.
 struct Page { path: [u8] text: [u8] is_there: bool = false }
@@ -22,20 +22,21 @@ export positional fn links(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   if length(words) == 0 {
     let home = Checkouts.home(&m)
-    if home == "" { return Usage.tell("links") }
+    if home == "" {
+      return Checkouts.refuse(first = "check --links needs paths outside a checkout", second = "", third = "")
+    }
     let is_whole = list_checkout(&m, home, ".md", &files) and list_checkout(&m, home, ".puck", &files)
-    if not is_whole { return 1 }
+    if not is_whole { return CommandLine.failed }
   }
   for one in words {
-    if (one.text[0..2] else "") == "--" { return Usage.unknown(command = "links", option = one.text) }
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      if not m.list_all(path, ".md", &files) or not m.list_all(path, ".puck", &files) { return 1 }
+      if not m.list_all(path, ".md", &files) or not m.list_all(path, ".puck", &files) { return CommandLine.failed }
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {
       let _ = Checkouts.refuse(first = "path not found: `", second = one.text, third = "`")
-      return 2
+      return CommandLine.failed
     }
   }
   let j = stack(Job)
@@ -44,13 +45,12 @@ export positional fn links(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     check_page(&m, &j, one.text, text)
   }
   Shell.say_number(j.links)
-  Shell.say(" links in ")
+  Shell.say(if j.links == 1 then " link in " else " links in ")
   Shell.say_number(files.count)
-  Shell.say(if j.broken == 0 then " files, and each leads somewhere\n" else " files, and ")
-  if j.broken == 0 { return 0 }
+  Shell.say(if files.count == 1 then " file, " else " files, ")
   Shell.say_number(j.broken)
-  Shell.say(if j.broken == 1 then " leads nowhere\n" else " lead nowhere\n")
-  return 1
+  Shell.say(" broken\n")
+  return if j.broken == 0 then CommandLine.success else CommandLine.failed
 }
 
 /// Puts the files of the checkout at [home] whose names end in [end] behind [to]: all but what commands make in `out`,

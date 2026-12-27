@@ -1,0 +1,9 @@
+// How long the view is does not come back out of the function.
+module ASliceThatWentThrough
+
+fn pass(v: T) -> T where T in any { return v }
+
+fn first(v: &[u8; 8]) -> u8 {
+  let w = pass(v = v[2..6])
+  return w[0] // says R011
+}

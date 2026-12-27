@@ -545,10 +545,14 @@ export positional fn member_given(c: &Writing.Writer, state: &Members, nth: u64,
     if one.value == nowhere { state.is_right = false }
     return
   }
-  one.found = Settling.value(&c, given, one.node)
+  // An array that a view or a reference shows stays where it lies, as for an argument ([Applications.loads]).
+  let is = c.s.row(part.type).is
+  let shows = given.is == .place
+      and (is.form == .reference or (is.form == .view and c.s.row(given.type).is.form == .array))
+  one.found = if shows then given else Settling.value(&c, given, one.node)
   if one.found.is == .constant { one.found = Constants.value_of(&c, one.found, one.node) }
   if one.found.is == .broken { state.is_right = false }
-  state.seen.reads(&c.s.desk, part.type, one.found.type, 2)
+  state.seen.reads(&c.s.desk, part.type, one.found.type, if shows then 3 else 2)
   Calling.reads_list(&c, &state.seen, part.type, one.found)
 }
 

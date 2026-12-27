@@ -8,6 +8,7 @@
 /// A mistake in a pass is told with an input that shows it. All else that is not proved is counted by its reason, and
 /// says nothing against the code. Nothing is kept: each run asks again.
 raw module Passing
+import CommandLine
 import Arenas
 import Backend
 import BitProofs
@@ -141,7 +142,7 @@ export positional fn passes(m: &Shell.Shell, paths: [Shell.Path], upper: bool, l
   let named = stack(Lists.List(Shell.Path))
   m.room.push_all(&named, paths)
   if length(paths) == 0 { m.room.push(&named, Shell.Path(text = m.room.joined([Checkouts.home(&m), "/src/std"]))) }
-  if not SessionSources.give(&m, &library, &s, named.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, named.used()) { return CommandLine.failed }
   if not SessionCache.check_here(&m, &s, false) {
     return Checkouts.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }

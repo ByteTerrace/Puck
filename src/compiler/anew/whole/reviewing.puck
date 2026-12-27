@@ -1,12 +1,13 @@
 /// `puckc check` on the new compiler: says what is wrong with the sources of some paths, runs their `example`,
 /// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
 ///
-///     puckc check <file or folder>.. [--each] [--fix] [--json]
+///     puckc check <file or folder>.. [--each] [--fix] [--json] [--unjudged]
 ///
 /// The other options of `check`, and cases that are run by another command, go to the old checker ([Forwarding]).
 raw module Reviewing
 import Assembling
 import Checkouts
+import CommandLine
 import Commands
 import Eaching
 import Examining
@@ -36,6 +37,7 @@ struct Asked {
   each: bool = false
   fix: bool = false
   json: bool = false
+  unjudged: bool = false
 }
 
 /// Does `puckc check` with the words behind its name. Returns the exit code.
@@ -43,16 +45,20 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   let asked = stack(Asked())
   for one in words {
-    if one.text == "--each" {
+    if one.text == CommandLine.opt_each.word {
       asked.each = true
       continue
     }
-    if one.text == "--fix" {
+    if one.text == CommandLine.opt_fix.word {
       asked.fix = true
       continue
     }
-    if one.text == "--json" {
+    if one.text == CommandLine.opt_json.word {
       asked.json = true
+      continue
+    }
+    if one.text == CommandLine.opt_unjudged.word {
+      asked.unjudged = true
       continue
     }
     if (one.text[0..2] else "") == "--" {
@@ -131,6 +137,10 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if is_right and w.homes.count != 0 { say(&m, &w.program, asked.json) }
     if not is_right or not holds { code = wrong }
   }
+  let names = stack(Lists.List(u8))
+  let unjudged = if is_case then 0 else Making.halves(&h, &names)
+  if not asked.unjudged { names.clear() }
+  if unjudged != 0 { say_unjudged(unjudged, names.used(), asked.json) }
   Worldmaking.close(&w)
   Making.close(&h)
   if not is_case and code == 0 and not asked.json { praise(told, coded) }
@@ -224,6 +234,18 @@ positional fn praise(told: Examining.Told, coded: bool) {
   Shell.say(if coded then ". All ran in the interpreter and as native code.\n"
       else ". All ran only in the interpreter.\n")
 }
+
+// Says that the memory check did not follow [count] functions to their end, and with [names] which. Nothing else would tell
+// a use after a release there. In lines of JSON it goes where a command says what went wrong.
+positional fn say_unjudged(count: u32, names: [u8], json: bool) {
+  tell(Texts.decimal(count, stack([u8; Texts.longest_number])), json)
+  tell(if count == 1 then " function was" else " functions were", json)
+  tell(Eaching.unjudged, json)
+  tell(if names == "" then ". `puckc check .. --unjudged` lists them.\n" else ":\n", json)
+  tell(names, json)
+}
+
+positional fn tell(text: [u8], json: bool) { if json { Shell.warn(text) } else { Shell.say(text) } }
 
 positional fn count_of(number: u32, one: [u8], many: [u8]) {
   Shell.say_number(number)

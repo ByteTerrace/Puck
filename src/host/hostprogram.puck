@@ -4,8 +4,8 @@
 /// itself exits with `2` so the launcher restarts into a staged host. This module is raw because it enters mapped code
 /// and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
-///       [--ticks <n>] [--frames <n>] [--cores <k>] [--end low] [--owner <bond>]
+///     puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
+///       [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>]
 ///       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
@@ -94,8 +94,8 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
-      [--ticks <n>] [--frames <n>] [--cores <k>] [--end low] [--owner <bond>]
+    puck run <store> [<server>] [--record] [--verify-replay] [--follow] [--network] [--split-screen] [--console] [--paused]
+      [--ticks <count>] [--frames <count>] [--cores <count>] [--isa baseline] [--owner <bond>]
       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
@@ -134,9 +134,9 @@ fn read_asked(to: &Asked) -> bool {
     let flag = if word == "--record" then Boots.records
         else if word == "--follow" then Boots.following
         else if word == "--network" then Boots.networked
-        else if word == "--beside" then Boots.beside
+        else if word == "--split-screen" then Boots.beside
         else if word == "--paused" then Boots.paused
-        else if word == "--twice" then Boots.twice
+        else if word == "--verify-replay" then Boots.twice
         else if word == "--console" then consoled
         else if word == "--trial" then trying
         else 0
@@ -209,10 +209,10 @@ fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   return Texts.read_hex(text = plan, to = next.plan)
 }
 
-// Takes an option with one value. Each but --end is taken once, --from once for each --replay.
+// Takes an option with one value. Each but --isa is taken once, --from once for each --replay.
 fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
   if word == "--selected" { return Views.is_zero(of = to.selected) and read_name(text = value, to = to.selected) }
-  if word == "--end" and value == "low" {
+  if word == "--isa" and value == "baseline" {
     Cpu.limit_isa()
     return true
   }

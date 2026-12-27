@@ -2,10 +2,12 @@
 /// checker: the commands that it has not, and those of its own with an option that it has not yet. That one gets the
 /// words as they were, and the streams, the folder and the end of this one are its.
 raw module Forwarding
+import CommandLine
 import Os
 import Lists
 import Paths
 import Shell
+import Texts
 
 // The program that stands beside this one.
 const beside: [u8] = "puckc-tools"
@@ -13,53 +15,55 @@ const beside: [u8] = "puckc-tools"
 // The most bytes of a word that the system takes on to another program.
 const longest_word: u64 = 4095
 
-// An option of a command of its own that only the other program has yet. Whoever writes one takes its row out.
-positional struct Lacking { command: [u8] option: [u8] }
+// What this program does itself of the commands and options of the table ([CommandLine]): each command with its
+// options, a blank between them. What the table takes and stands here in no row goes to the other program. Whoever writes
+// an option puts it here.
+positional struct Has { command: [u8] options: [u8] }
 
-const lacking: [Lacking] = [
-  ("check", "--why"),
-  ("check", "--say"),
-  ("check", "--invited"),
-  ("check", "--scribble"),
-  ("check", "--passes"),
-  ("check", "--web"),
-  ("check", "--reference"),
-  ("check", "--root"),
-  ("link", "--reference"),
-  ("run", "--console"),
-  ("run", "--paused"),
-  ("run", "--json"),
-  ("states", "--keep"),
-  ("states", "--one"),
-  ("explain", "--check")
+const has: [Has] = [
+  ("check", "--each --fix --json --unjudged"),
+  ("link", "--platform --isa --out-file --subsystem --reveals --product --company --version --version-text --description"),
+  ("build", "--out --platform"),
+  ("compose", "--out --platform"),
+  ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins --cache-report --cache-verify --cache-fault"),
+  ("states", ""),
+  ("explain", "")
 ]
 
-// The commands that this program does itself. Of them only `run` keeps what it made for the next time, so only it has
-// something to tell of that.
-const own: [[u8]] = ["check", "link", "build", "compose", "run", "states", "explain"]
-const keeping: [u8] = "run"
+// The options of every command that this program takes itself ([Checkouts.put_rest]). What is kept is another matter:
+// only `run` keeps what it made for the next time, so only it has something to tell of that.
+const everywhere: [[u8]] = ["--cores", "--cache-at", "--in", "--within", "--cache-read-only"]
 
 /// Whether the command [word] is one of this program.
-export positional fn is_own(word: [u8]) -> bool { return any(for one in own { one == word }) }
+export positional fn is_own(word: [u8]) -> bool { return any(for one in has { one.command == word }) }
 
 /// The first word among [all], the command in front, that asks what this program cannot do yet, or nothing. A word
 /// behind `--` is for a program that the command starts.
 export positional fn wanting(m: &Shell.Shell, all: [Shell.Path]) -> [u8] {
   let command = (all[0] else Shell.Path()).text
   let asked = m.variable("PUCK_CACHE")
-  if command != keeping and (asked == "report" or asked == "verify" or asked == "fault") { return "PUCK_CACHE" }
+  if command != CommandLine.verb_run and any(for mode in CommandLine.cache_modes { mode == asked }) {
+    return "PUCK_CACHE"
+  }
+  let row = first_position(for one in has where one.command == command) else { return "" }
   for one in all {
     let word = one.text
     if word == "--" { break }
-    if command != keeping and (word == "--cache-report" or word == "--cache-verify" or word == "--cache-fault") {
-      return word
-    }
-    if any(for row in lacking { row.command == command and row.option == word }) { return word }
+    if (word[0] else ' ') != '-' { continue }
+    if not is_among(has[row].options, word) and not any(for had in everywhere { had == word }) { return word }
   }
   return ""
 }
 
+// Whether [word] is one of the words of [all], which have a blank between them.
+positional fn is_among(all: [u8], word: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = all))
+  while length(rest.rest) > 0 bound 64 { if rest.read_part(' ') == word { return true } }
+  return false
+}
+
 example {
+  is_among("--out --fresh", "--fresh") and not is_among("--out --fresh", "--out --fresh") and not is_among("", "--fix")
   is_own("check") and not is_own("rename")
 }
 

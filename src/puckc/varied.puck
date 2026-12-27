@@ -40,30 +40,6 @@ export enum Kind: u32 {
   shown_value = 19         /// The value of a constant that another module names, or of one that none does.
 }
 
-/// The names of the [Kind]s.
-export const names: [[u8]] = [
-  "comment",
-  "blank",
-  "local",
-  "private",
-  "exported",
-  "moved",
-  "literal",
-  "sum",
-  "call",
-  "called-body",
-  "called-value",
-  "value",
-  "body",
-  "signature",
-  "added",
-  "removed",
-  "fact",
-  "range",
-  "identity",
-  "shown-value",
-]
-
 /// A source of the program. Edits are made in those that are [named], and no file of the standard library moves.
 export struct File { path: [u8] = "" text: [u8] = "" named: bool = false standard: bool = false }
 

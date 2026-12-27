@@ -62,6 +62,8 @@ export struct Work {
   lent: [u8; most_lent]      // The registers that it borrowed,
   borrowed: u32 in 0..=most_lent    // and how many.
   owes: bool                 /// Whether a return leaves something of the caller changed.
+  down: i64                  /// How many bytes below where the function got it rsp stands,
+  pushed: u64                /// and the registers that lie there, 4 bits for each, the last one lowest.
   stuck: bool                /// Whether an instruction found too few registers.
   tested: bool               /// Whether the flags still hold the test that the instruction at hand asks for.
 }

@@ -2,6 +2,7 @@
 /// a module come from the sources alone, and are said at once. Then the files that can use the name are checked with
 /// what they need, for its effect, its uses and its time.
 raw module Asking
+import CommandLine
 import Alterations
 import Answers
 import CachedModules
@@ -40,22 +41,26 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_root = false
   var is_listing = false
   var is_upper = false
+  var is_isa = false
   var is_called = false
   for one in words {
-    if is_root {
+    if is_isa {
+      is_isa = false
+      is_upper = one.text == "upper"
+    } else if is_root {
       scope.root = one.text
       is_root = false
-    } else if one.text == "--root" {
+    } else if one.text == CommandLine.opt_root.word {
       is_root = true
-    } else if one.text == "--code" {
+    } else if one.text == CommandLine.opt_code.word {
       is_listing = true
-    } else if one.text == "--called" {
+    } else if one.text == CommandLine.opt_called.word {
       is_called = true
-    } else if one.text == "--upper" {
-      is_upper = true
+    } else if one.text == CommandLine.opt_isa.word {
+      is_isa = true
     } else if asked == "" and (one.text[0..2] else "") != "--" {
       asked = one.text
-    } else if one.text != "--and" and (one.text[0..2] else "") == "--" {
+    } else if one.text != CommandLine.opt_and.word and (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "ask", option = one.text)
     } else {
       m.room.push(&scope.paths, one)
