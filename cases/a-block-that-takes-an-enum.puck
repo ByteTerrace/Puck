@@ -1,0 +1,40 @@
+/// A block takes the words of an enum with a payload that stands around it, by itself and as a member of a struct.
+module Payloads
+enum E { w0 w1(u32) }
+struct S { m: E n: u32 }
+
+fn with(x: u64, f: fn(v: u64) -> E?) -> E? { return f(v = x) }
+
+fn chosen(a: E, n: u64) -> E? {
+  return with(x = n, f = (p) {
+    if p == 7 {
+      let e: E? = .w1(9)
+      e
+    } else {
+      a
+    }
+  })
+}
+
+fn number(e: E?) -> u32 {
+  let k = e else { return 1000 }
+  return payload(e = k)
+}
+
+fn payload(e: E) -> u32 {
+  match e {
+    w0 { return 2000 }
+    w1(v) { return v }
+  }
+}
+
+example {
+  number(e = chosen(a = .w1(3), n = 6)) == 3 and number(e = chosen(a = .w1(3), n = 7)) == 9
+  number(e = chosen(a = .w0, n = 6)) == 2000
+}
+
+fn now(f: fn() -> u32) -> u32 { return f() }
+
+fn of_member(a: S) -> u32 { return now(f = () { payload(e = a.m) }) }
+
+example { of_member(a = S(m = .w1(3), n = 1)) == 3 and of_member(a = S(m = .w0, n = 1)) == 2000 }
