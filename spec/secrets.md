@@ -108,6 +108,19 @@ code does.
    guarantee therefore holds under this assumption, and
    [`tools/sametime`](../tools/sametime/sametime.puck) measures it
    ([§6](#6-tests)).
+   Nothing is guaranteed for ARM64 yet. The manual promises the same time for
+   the values that instructions work on, and for those that loads and stores
+   move, only while the bit DIT of the processor state is set. A processor has
+   that bit from ARMv8.4 on, and the compiler does not set it. Older ones, as
+   the Cortex-A72, have no such mode and no promise. The check of the machine
+   code reads ARM64 all the same: no jump, address or call goes by a secret
+   there, and a secret meets only instructions of a list that follows the one
+   of the manual for DIT, without `sdiv`, `udiv`, `crc32` and all
+   floating-point arithmetic. Nobody has held the two lists against each other
+   yet. What is left on such a processor is the time of multiplications and of
+   table look-ups in registers (`mul`, `madd`, `umulh`, `tbl`): no list says
+   that it is the same for all operands, and `tools/sametime` has not measured
+   it.
 2. **Memory.** An access lands inside the object that its address was made
    from, and an access by an index lands in the array that it indexes. The
    checker proves this of a source. Three shapes are known in which a module
