@@ -46,8 +46,8 @@ and one for each of 32 bodies. If one differs, `Umpire.fault` names the tick,
 the first kind that parts (`a`, in the order just given) and the body (`b`, or
 32 for none of them). The least step of one moon's speed, planted in the
 future of tick 700, came out as `promise`, tick 700, kind 1, body 5.
-`Umpire.true_ones` counts those that came true: 34,187 of 36,000 ticks with
-seed 7, while the hands of the demonstration cut the string 1,812 times.
+`Umpire.true_ones` counts those that came true: 34,126 of 36,000 ticks with
+seed 7, while the hands of the demonstration cut the string 1,873 times.
 
 `pinball.foresee(ahead = 120, pace = 120, thought = 65536)` turns it up: how far
 the toy looks, how many ticks it plays in one, and how many events it may
@@ -137,7 +137,10 @@ advances only to its last safe point.
 
 `collide` exchanges exactly opposite weighted raw impulses. Drag, gravity,
 flippers, bumpers, joining a support, separating sunk discs, speed cuts
-and jams can all change total momentum. After 48 contacts a body can
+and jams can all change total momentum. Flipper penetration can add up to
+0.016 units per tick of normal speed per impact. The rebound counts toward
+that correction, which stops at tick end. A turning bat can also kick a
+stuck ball. Every new velocity starts a fresh sweep. After 48 contacts a body can
 stand still for the tick. A moving bat can free it. Beyond 192 contacts
 a bat can stall. The stroke is cancelled and the tick plays against
 stationary rubber. That second attempt has a budget of its own, so a tick
