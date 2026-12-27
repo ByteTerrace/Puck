@@ -201,25 +201,25 @@ positional fn stick(p: &Gamepad, first: u32 in 0..=2) -> i32 {
   if not x.is_there or not y.is_there { return 0 }
   return Controls.pair(centred(x.value, x.low, x.high), centred(y.value, y.low, y.high))
 }
-positional fn centred(value: i32, low: i32, high: i32) -> i32 in -32767..=32767 {
+positional fn centred(value: i32, low: i32, high: i32) -> i32 in -Controls.full..=Controls.full {
   let middle = middle_of(low, high)
   let below = i32(i64(middle) - low) else 0
   let above = i32(i64(high) - middle) else 0
   return GamepadReports.calibrated(value, middle, below, above)
 }
-positional fn far(p: &Gamepad, k: u32 in 0..roles) -> u16 in 0..=32767 {
+positional fn far(p: &Gamepad, k: u32 in 0..roles) -> u16 in 0..=Controls.full {
   let one = &p.axes[k]
   if not one.is_there { return 0 }
-  let rest = i32(clamp(min(i64(one.low) + one.flat, i64(one.high) - 1), -2147483648, 2147483647))
+  let rest = i32(clamp(min(i64(one.low) + one.flat, i64(one.high) - 1), least(i32), greatest(i32)))
   return GamepadReports.pulled(one.value, rest, one.high)
 }
 
 /// What the gamepad does now, with [power] and [charge] of its battery.
 export fn report_of(p: &Gamepad, power: GamepadModels.Power, charge: u8 in 0..=100) -> GamepadReports.Report {
   var all = p.buttons
-  // Half of the way presses a shoulder that has no button.
-  if p.far(6) >= 16384 { all = all | .left_shoulder }
-  if p.far(7) >= 16384 { all = all | .right_shoulder }
+  // A pull that counts as a press presses a shoulder that has no button.
+  if p.far(6) >= Controls.goes_down { all = all | .left_shoulder }
+  if p.far(7) >= Controls.goes_down { all = all | .right_shoulder }
   if p.axes[8].is_there {
     if p.axes[8].value < 0 { all = all | .left }
     if p.axes[8].value > 0 { all = all | .right }
@@ -232,8 +232,8 @@ export fn report_of(p: &Gamepad, power: GamepadModels.Power, charge: u8 in 0..=1
     buttons = all,
     left = p.stick(0),
     right = p.stick(2),
-    left_trigger = if p.has_left_pull then (if p.left_pull then 32767 else 0) else p.far(4),
-    right_trigger = if p.has_right_pull then (if p.right_pull then 32767 else 0) else p.far(5),
+    left_trigger = if p.has_left_pull then (if p.left_pull then Controls.full else 0) else p.far(4),
+    right_trigger = if p.has_right_pull then (if p.right_pull then Controls.full else 0) else p.far(5),
     power = power,
     charge = charge,
   )
