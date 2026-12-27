@@ -11,6 +11,7 @@
 | Simulation and display | [State layout, hashes and snapshots](layout.md) · [Input and replay](input.md) · [Frames](frame.md) |
 | A person or an agent and worlds that run | [Console](console.md) |
 | A page of the web | [What it has and gives a program](web.md) |
+| A program and its system | [Files, arguments and output](system.md) |
 | Text that others read and write | [JSON](json.md) |
 | Services of a cloud | [Credentials and storage](identity.md) |
 | Distribution | [Signed releases and installation](release.md) · [HTTP channel](channel.md) |

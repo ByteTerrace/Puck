@@ -3,8 +3,9 @@
 `import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
-Keep calls of the host and the OS outside this tree. `Os.open_memory` of
-[the host](../host/win/os.puck) supplies system function addresses to [Pages](memory/pages.puck).
+Keep calls of the host and the OS outside this tree: [`src/system`](../system/README.md) has files, arguments and output.
+Its `Startup.open_memory`, and `Os.open_memory` of [the host](../host/win/os.puck), supply system function addresses to
+[Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
@@ -57,8 +58,8 @@ Which of two neighbours to take:
   set, such as a line of a log, and says whether anything is missing.
   [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
-  apart and makes one from the root on, and [SystemErrors](text/systemerrors.puck) puts into words why a system did
-  not take one.
+  apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
+  says of the numbers of both what a program may do about them, and puts them into words.
 - [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
