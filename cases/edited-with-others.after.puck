@@ -1,0 +1,12 @@
+// An edit checks the files that have the name, with the text that one of them holds beside it, and with the world that a
+// port hears. The check of this file alone does not have that world.
+module Lamp
+export state { light: u32 = 0 }
+export fn bent(k: u32, by: u32) -> u32 { return k / 2 }
+tick { light = bent(k = light, by = 2) }
+world lamp {
+  rate 60
+  port power from grid.power  // says N001
+  Lamp()
+  budget { cpu 64 KiB, gpu 0 }
+}

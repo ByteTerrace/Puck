@@ -809,7 +809,8 @@ positional fn tell_first(
       break
     }
     if not Partings.is_same(&a.map, a.memory, b.memory) {
-      say(&m, [p.plan.family, " first differs at tick ", m.room.decimal(t)])
+      let both = if first == second then first else m.room.joined([first, " and ", second])
+      say(&m, [p.plan.family, " ", both, " first differs at tick ", m.room.decimal(t)])
       let _ = Partings.tell(&m, &a.map, a.memory, b.memory, front, back)
       break
     }
