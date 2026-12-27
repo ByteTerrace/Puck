@@ -1,0 +1,36 @@
+/// Worlds that come and go all the time: each answers at once, and its place asks for the next one. An edit has to find
+/// its way in between. Half of the places are a tick behind the others, so there is no tick at which no world is on its
+/// way. `console-trials` saves another [mark] while they play.
+module Swarm
+import Spark
+
+const places: u32 = 32
+const mark: u32 = 1
+
+input sparks: [Spark.burn; places]
+
+export state {
+  marked: u32 = 0
+  is_late: bool = false      // The first tick is over, so the other half asks too.
+  back: u32 = 0
+  wrong: u32 = 0      // Answers of a world that did not hear what it was asked, or that has another plan than this one.
+}
+
+tick {
+  marked = mark
+  for i in 0..places {
+    if let coins = sparks[i].answer {
+      wrap(back += 1)
+      if coins != i + 1 { sat(wrong += 1) }
+    }
+    if is_late or i % 2 == 0 { let _ = sparks[i].ask(coins = i + 1) }
+  }
+  is_late = true
+}
+
+world swarm {
+  rate 60
+  port sparks from new spark.burn
+  Swarm(sparks = sparks)
+  budget { cpu 256 KiB, gpu 1 MiB }
+}
