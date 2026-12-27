@@ -663,7 +663,7 @@ positional fn are_laid_alike(a: &Program, b: &Program) -> bool {
 
 // ---- Two saves
 
-// The last save of the world of [p] in the run under [out], and its tick.
+// The last save of the selected world in one run, and its tick.
 struct Saved { bytes: [u8] = "" tick: u64 = 0 }
 
 positional fn saved_in(m: &Shell.Shell, p: &Program, out: [u8], to: &Saved) -> bool {
