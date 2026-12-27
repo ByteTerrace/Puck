@@ -201,6 +201,11 @@ positional fn put(
     no_fact(&c, ask)
     return false
   }
+  // Whoever is lent a member alone writes in it and asks nothing of the struct around.
+  if whose == .members and any(for one in sum.used() { is_inner(&c, one.value) }) {
+    inner_fact(&c, ask)
+    return false
+  }
   let from = c.m.terms.count
   var of_result = false
   // In the order of the parameters, so that a claim says the same however it is written.
@@ -240,6 +245,12 @@ positional fn put(
     ),
   )
   return true
+}
+
+// Whether the value [value] is a member of a struct that is a member itself.
+positional fn is_inner(c: &Checking.Checking, value: u32) -> bool {
+  let own = c.draft.value(value)
+  return own.is == .atom and c.row(c.draft.type_of(own.of)).is.form == .record
 }
 
 positional fn is_before(a: Modules.Term, b: Modules.Term) -> bool {

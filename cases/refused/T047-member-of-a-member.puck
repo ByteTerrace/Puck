@@ -1,0 +1,9 @@
+/// A fact of a struct speaks of its own members. One of a member inside can be written by whoever is lent that alone.
+module MemberOfAMember
+struct In { a: u32 = 0 }
+struct Out { i: In = In() high: u32 in 0..4 = 3 } where i.a <= high  // says T047
+fn set(x: &In) { x.a = 1000 }
+fn f(s: &Out, v: [u32; 4]) -> u32 {
+  set(x = &s.i)
+  return v[s.i.a]
+}
