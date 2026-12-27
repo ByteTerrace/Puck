@@ -116,7 +116,7 @@ positional fn is_started(r: &Promises.Run, c: &Children.Child, words: [[u8]]) ->
   return Children.start(&c, order, words, &r.why)
 }
 
-// What another program tells of a third one in the file [name].
+// What another program tells of a third one in a file.
 struct Told { process: Children.Process = Children.Process() is_apart: bool = false }
 
 positional fn heard_of(r: &Promises.Run, name: [u8]) -> Told {

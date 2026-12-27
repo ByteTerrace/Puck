@@ -87,8 +87,8 @@ example {
   let more = &t.talk.more
   more.joined(arguments(.agy, order, ["--sandbox", "x"], &more)) == "acp--sandboxx"
   more.joined(arguments(.codex, order, [], &more)) == "app-server"
-  let all = arguments(.claude, order, [], &more)
-  length(all) == length(always) + 4 and more.joined(all[length(always)..] else []) == "--resumes--modelm"
+  let words = arguments(.claude, order, [], &more)
+  length(words) == length(always) + 4 and more.joined(words[length(always)..]) == "--resumes--modelm"
 }
 
 /// Reads the line [line] of [cli] into [to]. A line that is no JSON says nothing.
