@@ -59,31 +59,13 @@ positional fn node_sources(m: &Shell.Shell, home: [u8], headless: bool, to: &Lis
   let paths = stack(Lists.List(Shell.Path))
   Systems.node(&m, home, &paths)
   if not Assembling.gather(&m, paths.used(), &to) { return false }
-  let windows = Systems.windows_of(Systems.own)
-  if not headless or windows == "" { return true }
+  if not headless or Systems.windows_of(Systems.own) == "" { return true }
   let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(Systems.own)]))
-  let line = m.room.joined(["\n  ", windows, "\n"])
   for k in 0..to.count {
     let one = &to.used()[k] else { break }
-    if one.path == declared { one.text = replaced(&m, one.text, line, "\n  Headless()\n") }
+    if one.path == declared { one.text = Stores.without_window(&m, one.text, Systems.own) }
   }
   return true
-}
-
-// [text] with [to] in each place of [from].
-positional fn replaced(m: &Shell.Shell, text: [u8], from: [u8], to: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  var at: u64 = 0
-  while at < length(text) bound greatest(u32) {
-    if (text[at..sat(at + length(from))] else "") == from {
-      m.room.push_all(&all, to)
-      at = sat(at + max(length(from), 1))
-    } else {
-      m.room.push(&all, text[at])
-      at += 1
-    }
-  }
-  return all.used()
 }
 
 // The host of the checkout at [home] as a program, or nothing once it said why there is none.

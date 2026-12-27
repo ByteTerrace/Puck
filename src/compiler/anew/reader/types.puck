@@ -286,6 +286,51 @@ export positional fn row(t: &Table, number: u32) -> Row { return t.rows.memory[n
 /// The bytes of the run [number].
 export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.memory[number] else "" }
 
+// ---- What a struct says of its numbers
+
+// A fact of a struct ([Row.facts]) is a run of numbers of 32 bytes each: the constant, and then for each term the
+// member, the atom in that, the lane and how often it counts. The sum of them is at most 0.
+const fact_bytes: u32 = 32
+const term_parts: u32 = 4
+
+/// One term of a fact.
+export struct FactTerm {
+  member: u32 = 0   /// The number of the member, or [Modules.amount].
+  atom: u32 = 0     /// The atom in that.
+  lane: u32 = 0
+  times: Edges.End = Edges.End()
+}
+
+positional fn fact_number(fact: [u8], nth: u32) -> Edges.End {
+  let at = sat(nth * fact_bytes)
+  return number_of(.i256, fact[at..sat(at + fact_bytes)] else "")
+}
+
+/// The constant of the fact that the run [fact] is.
+export positional fn fact_constant(fact: [u8]) -> Edges.End { return fact_number(fact, 0) }
+
+/// How many terms that fact has.
+export positional fn fact_terms(fact: [u8]) -> u32 {
+  return wrap(u32((max(length(fact) / fact_bytes, 1) - 1) / term_parts))
+}
+
+/// The term [nth] of it.
+export positional fn fact_term(fact: [u8], nth: u32) -> FactTerm {
+  let first = sat(1 + sat(nth * term_parts))
+  return FactTerm(
+    member = clamp(fact_number(fact, first).near(), 0, greatest(u32)),
+    atom = clamp(fact_number(fact, sat(first + 1)).near(), 0, greatest(u32)),
+    lane = clamp(fact_number(fact, sat(first + 2)).near(), 0, greatest(u32)),
+    times = fact_number(fact, sat(first + 3)),
+  )
+}
+
+/// Has the term [nth] of the fact in [fact] name the atom [atom].
+export positional fn move_fact_term(fact: &[u8], nth: u32, atom: u32) {
+  let at = sat(sat(2 + sat(nth * term_parts)) * fact_bytes)
+  Views.write_number(&fact, at, 8, u64(atom))
+}
+
 /// Between which numbers the count of elements lies that a view of the type [type] can show, or for which there is room
 /// in the frame of a function if [is_room]. That takes a mebibyte at most.
 export positional fn count_limits(t: &Table, type: u32, is_room: bool) -> Bounds.Range {
@@ -690,7 +735,10 @@ positional fn know_plain(t: &Table, row: &Row) -> Traits {
   if it.low == 0 {
     return startable | when(Kinds.is_integer(of = it.kind), .total)
   }
-  let has_zero = (t.is_negative(it.low) or t.is_zero(it.low)) and not t.is_negative(it.high)
+  // The highest bit of a bound is a sign in the signed kinds alone.
+  let is_signed = it.kind.sort() != .unsigned
+  let is_below = is_signed and t.is_negative(it.low)
+  let has_zero = (is_below or t.is_zero(it.low)) and not (is_signed and t.is_negative(it.high))
   return when(has_zero, startable | .begins)
 }
 

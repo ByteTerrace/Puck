@@ -103,14 +103,11 @@ positional fn moved_facts(desk: &Desks.Desk, facts: u32, was: [Types.Part], now:
   for k in 0..length(all) {
     let one = types.parts(facts)[k] else { break }
     let bytes = desk.room.copy(types.run(one.start))
-    // The constant, and then the member, the atom in that, the lane and how often it counts, for each.
-    for nth in 0..(max(length(bytes) / 32, 1) - 1) / 4 {
-      let which = Views.read_number(bytes, u32(min(32 + 128 * nth, greatest(u32))), 8, 0u64)
-      let at: u32 = min(64 + 128 * nth, greatest(u32))
-      let a = (was[which] else Types.Part()).type
-      let b = (now[which] else Types.Part()).type
-      let atom: u32 = wrap(u32(Views.read_number(bytes, at, 8, 0u64)))
-      if a != b { Views.write_number(&bytes, at, 8, u64(types.atom_in(a, b, atom))) }
+    for nth in 0..Types.fact_terms(bytes) {
+      let term = Types.fact_term(bytes, nth)
+      let a = (was[term.member] else Types.Part()).type
+      let b = (now[term.member] else Types.Part()).type
+      if a != b { Types.move_fact_term(&bytes, nth, types.atom_in(a, b, term.atom)) }
     }
     all[k] = one
     all[k].start = desk.run(bytes)

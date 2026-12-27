@@ -152,10 +152,7 @@ export positional fn asked_node(
   let declared = m.room.joined([home, "/", Systems.declared_of(system)])
   let text = Workspace.text_at(&m, &l, declared) else { return "" }
   let windows = Systems.windows_of(system)
-  if headless and windows != "" {
-    let line = m.room.joined(["\n  ", windows, "\n"])
-    Workspace.replace(&l, declared, replaced(&m, text, line, "\n  Headless()\n"))
-  }
+  if headless and windows != "" { Workspace.replace(&l, declared, Stores.without_window(&m, text, system)) }
   let paths = stack(Lists.List(Shell.Path))
   Systems.node(&m, home, &paths)
   let s = stack(Sessions.Session)
@@ -222,22 +219,6 @@ positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8
   ])
   if not m.write(path, text, false) { return "" }
   return digest
-}
-
-// [text] with [to] in each place of [from].
-positional fn replaced(m: &Shell.Shell, text: [u8], from: [u8], to: [u8]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  var at: u64 = 0
-  while at < length(text) bound greatest(u32) {
-    if (text[at..sat(at + length(from))] else "") == from {
-      m.room.push_all(&all, to)
-      at = sat(at + max(length(from), 1))
-    } else {
-      m.room.push(&all, text[at])
-      at += 1
-    }
-  }
-  return all.used()
 }
 
 // ---- The store

@@ -55,8 +55,9 @@ export const arm64_link: u8 = 30
 export const rows: [Row] = [
   Row(
     chip = .x64,
-    // rsp and rbp hold the frame; r10 and r11 are the encoder's, as are xmm14 and xmm15.
-    generals = [1, 6, 7, 8, 9, 2, 0, 3, 12, 13, 14, 15],
+    // rsp and rbp hold the frame, and xmm14 and xmm15 are the encoder's. r10 and r11 come late, since the long
+    // sequences take them.
+    generals = [1, 6, 7, 8, 9, 2, 0, 10, 11, 3, 12, 13, 14, 15],
     vectors = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29],
     vector_base = x64_vectors,
     kept = (1u64 << 3) | (1u64 << 12) | (1u64 << 13) | (1u64 << 14) | (1u64 << 15),
@@ -127,6 +128,13 @@ export const rows: [Row] = [
 
 /// The row of [chip].
 export positional fn row(chip: Chip) -> Row { return rows[u8(chip)] }
+
+/// The registers [of] as a set, a bit for each.
+export positional fn set_of(of: [u8]) -> u64 {
+  var made: u64 = 0
+  for r in of { made = made | (1u64 << (r & 63)) }
+  return made
+}
 
 /// How the words of a call go to their places: the general registers in their order, those of the results, and how
 /// many vector registers from [Row.vector_base] on take and give `float32`. With [positional] every word has a
@@ -232,20 +240,22 @@ export enum Sign: u8 { either = 0 signed = 1 unsigned = 2 }
 // x0 to x12, which the sequences of ARM64 that are longer than its own scratch registers serve take (`ArmEncode`).
 const long_sequences: u64 = 0x1FFF
 
+// The registers in which the long sequences of x86-64 work beside those that an instruction has fixed.
+const r10_and_r11: u64 = 0xC00
+
 /// The rows of both processors. On x86-64 some instructions have their registers fixed (Intel SDM Vol. 2): DIV and MUL
-/// rax and rdx, shifts by cl rcx, CMPXCHG rax, CPUID the four of rax to rbx, and SHA256RNDS2 takes the words of its
+/// rax and rdx, CMPXCHG rax, CPUID the four of rax to rbx, and SHA256RNDS2 takes the words of its
 /// two rounds in xmm0, which is named nowhere.
 export const by_themselves: [Own] = [
   Own(op = .divide, registers = 5),
   Own(op = .wide, registers = 5),
-  Own(op = .fixed_multiply, registers = 5),
-  Own(op = .shift_pair, registers = 5),
-  Own(op = .fixed_divide, registers = 7),
-  Own(op = .root, registers = 7),
+  Own(op = .fixed_multiply, registers = 5 | r10_and_r11),
+  Own(op = .shift_pair, registers = 5 | r10_and_r11),
+  Own(op = .fixed_divide, registers = 7 | r10_and_r11),
+  Own(op = .root, registers = 7 | r10_and_r11),
+  Own(op = .table, registers = r10_and_r11),
   Own(op = .stamp, registers = 7),
   Own(op = .xcr0, registers = 7),
-  Own(op = .rotate, registers = 2),
-  Own(op = .saturate, sign = .signed, registers = 1),
   Own(op = .overflows, from = 7, to = 7, sign = .unsigned, registers = 5),
   Own(op = .atomic, from = 5, to = 5, registers = 1),
   Own(op = .atomic, from = 2, unused = true, registers = 1),

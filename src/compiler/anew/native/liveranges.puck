@@ -41,6 +41,20 @@ export struct Lives {
   seldom: Lists.List(u32)
 }
 
+/// How much an instruction counts by the loops around the one at [n].
+export positional fn cost_at(l: &Lives, n: u32) -> u32 { return costs[min(l.depth[n] else 0, 3)] }
+
+/// Whether something still needs the value [v] at [point].
+export positional fn is_live(l: &Lives, v: u32, point: u32) -> bool {
+  var at = l.first[v] else { return false }
+  while at != 0 bound greatest(u32) {
+    let one = l.segments.used()[at - 1] else { return false }
+    if one.from <= point and point < one.to { return true }
+    at = one.next
+  }
+  return false
+}
+
 const costs: [u32; 4] = [1, 10, 100, 1000]
 
 // The instructions cut where the code can come from or go to elsewhere.

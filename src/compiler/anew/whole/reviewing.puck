@@ -103,7 +103,8 @@ positional fn ran_before(
   for one in sources {
     if not one.is_asked or not Expectations.speaks(one.text) { continue }
     let end = if length(one.path) > 5 then length(one.path) - 5 else 0
-    let path = m.room.joined([one.path[0..end] else "", ".before.puck"])
+    let stem: [u8] = one.path[0..end] else ""
+    let path = m.room.joined([stem, ".before.puck"])
     if not Shell.is_file(path) { continue }
     let text = m.read(path) else { continue }
     let before = stack([Worldmaking.Added(path = path, text = text, is_asked = true)])

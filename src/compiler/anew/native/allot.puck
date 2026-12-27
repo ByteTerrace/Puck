@@ -28,6 +28,9 @@ export struct Homes {
   of: &[Home]
   slots: u32           /// The bytes that the slots take.
   used: u64            /// The registers that are used.
+  whole: &[u32]        /// By value the one that it became one with, or itself.
+  taken: &[u64]        /// By register [words] words with a bit for each point at which it holds a value,
+  words: u64           /// or at which an instruction writes it by itself, but for calls that are rarely made.
   saved: &[u32]        /// By instruction, the first of [saves] around it and 1, or 0.
   saves: Lists.List(Save)
 }
@@ -461,8 +464,12 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
       if let home = &to.of[v] { home = Home(slot = slot) }
     }
   }
+  to.whole = room.zeros(count)
+  to.taken = s.taken
+  to.words = s.words
   for v in 0..count {
     let whole = s.root(v)
+    to.whole[v] = whole else { return }
     if whole == v { continue }
     let home = to.of[whole] else { continue }
     to.of[v] = home else { continue }

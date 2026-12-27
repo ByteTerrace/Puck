@@ -89,6 +89,17 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
     s.work.push(&wants, k)
   }
   if not are_named(&s, node, own.used(), asked.used()) { return }
+  // The functions stand in front of all else that is shown, so whatever has no row is something else by that name.
+  if rows.count < asked.count {
+    s.tell_at(
+      .N014,
+      header(&s, node, 1),
+      "Module `{a}` exports `{b}` as something other than a function, but the interface declares a function",
+      s.text(own_name(&s)),
+      s.text(own.get(rows.count) else 0),
+    )
+    return
+  }
   for k in 0..rows.count {
     let f = s.m.functions.get(rows.get(k) else nowhere) else { break }
     let want = m.functions.get(wants.get(k) else nowhere) else { break }

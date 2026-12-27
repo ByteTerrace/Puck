@@ -73,6 +73,11 @@ positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks
       made.low = c.s.text(is.low)[0..is.kind.bytes()] else ""
       made.high = c.s.text(is.high)[0..is.kind.bytes()] else ""
     }
+  } else if is.form == .measure {
+    // A count of bits.
+    made.form = .measure
+    made.count = is.count
+    made.kind = if is.by == 0 then 0 else is.lanes
   } else if is.form == .array {
     made.form = .array
     made.of = place(&c, &told, is.of) else 0
@@ -90,7 +95,11 @@ positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks
       // What begins as anything but zeros is no seat.
       if one.start != 0 and any(for byte in c.s.text(one.start) { byte != 0 }) { told.is_wrong = true }
       let type = place(&c, &told, one.type) else 0
-      members[k] = Interfaces.Member(name = c.s.text(one.name), type = type, was = former(&c, one.was))
+      // The bits of an array that are used are of the layout, as the card holds them (`spec/layout.md` §4).
+      let bits = if one.bits == 0 then 0 else wrap((place(&c, &told, one.bits) else 0) + 1)
+      members[k] = Interfaces.Member(
+        name = c.s.text(one.name), type = type, was = former(&c, one.was), called = c.s.text(one.called), bits = bits
+      )
     }
     made.members = members
   } else if is.form == .choice {

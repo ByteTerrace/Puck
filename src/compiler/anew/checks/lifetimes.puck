@@ -60,6 +60,10 @@ const several: u32 = nowhere - 1
 /// The memory [own] of this function that stands for the one with [number] of the callee of the call with that [serial].
 export struct Site { serial: u32 = 0 own: u32 = 0 number: u64 = 0 is_over: bool = false }
 
+// How many names there are for memory that only other memory of a call holds. With the numbers of places in front and a
+// bit behind they stay below [Abodes.still].
+const nested_names: u32 = 1 << 29
+
 // How many places the table of [Site]s begins with. It grows with the calls, and two in three stay free.
 const first_sites: u32 = 256
 
@@ -1399,6 +1403,13 @@ positional fn site_of(l: &Lifetimes, k: u32, path: u128) -> Summaries.Entry {
   )
 }
 
+// A hash of both numbers. The second one is no seed of the first: that is only put over it bit by bit, so that the
+// member 18 of the parameter 2 would be the member 16 of the parameter 0.
+positional fn hashed(a: u64, b: u64) -> u64 {
+  let words: u64x2 = (a, b)
+  return hash(words)
+}
+
 // How deep memory lies in memory for which a holder is looked for by the memory around it.
 const most_nested: u32 = 4
 
@@ -1419,7 +1430,7 @@ positional fn name_sites(l: &Lifetimes, types: &Types.Table, facts: &Summaries.S
       let around = l.named[its.base] else 0
       if set == empty or (round == 0) != (base_of(&l, n).kind != .room) or (round > 0 and around == 0) { continue }
       let of = entry_of(&l, n) else Summaries.Entry(outer = told(&l, its.path, 4), rest = around)
-      let by = max(hash(of.outer, of.rest), 1)
+      let by = max(hashed(of.outer, of.rest), 1)
       for m in 0..size(&l, set) {
         let base = abode(&l, member(&l, set, m)).base
         let had = names[base] else { continue }
@@ -2473,7 +2484,7 @@ positional fn find_sites(
         is_open = true
       } else {
         let around = site_at(&l, one.what)
-        if around != outer { by = SharedMaps.most + u32(hash(one.what.outer, around) % SharedMaps.most) }
+        if around != outer { by = SharedMaps.most + u32(hashed(one.what.outer, around) % nested_names) }
       }
       let had = holders[nth] else { continue }
       if by != 0 { holders[nth] = if had == 0 then by else min(had, by) else { continue } }

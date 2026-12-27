@@ -597,7 +597,7 @@ positional fn read_into(
     }
     word {
       let v = fresh(&w, &c, "v")
-      put(&w, &c, ["let ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, place, " = "])
+      put(&w, &c, ["let ", v, " = ", text_read(w.does), "\nif ", v, ".end == 0 ", fails, place, " = "])
       match_words(&w, &c, v, type, lies_out)
       put(&w, &c, ["at = ", v, ".end\n"])
     }
@@ -608,7 +608,7 @@ positional fn read_into(
       let own = type_name(&w, &c, type)
       put(&w, &c, ["var ", bits, " = ", own, "(0)\nat = r.into_list(at)\nif at == 0 ", fails])
       put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
-      put(&w, &c, ["let ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, "let ", one, ": ", own, " = "])
+      put(&w, &c, ["let ", v, " = ", text_read(w.does), "\nif ", v, ".end == 0 ", fails, "let ", one, ": ", own, " = "])
       match_words(&w, &c, v, type, lies_out)
       put(&w, &c, [bits, " = ", bits, " | ", one, "\nat = r.next_element(", v, ".end)\nif at == 0 { return 0 }\n}\n"])
       put(&w, &c, ["at = r.out_of(at)\n", place, " = ", bits, "\n"])
@@ -631,7 +631,7 @@ positional fn read_into(
     }
     text {
       let v = fresh(&w, &c, "v")
-      let reads = if takes_room(w.does) then "JsonRooms.read_text(&r, at, &more)" else "r.read_text(at)"
+      let reads = text_read(w.does)
       put(&w, &c, ["let ", v, " = ", reads, "\nif ", v, ".end == 0 ", fails])
       if is.form == .view {
         put(&w, &c, [place, " = ", v, ".text\n"])
@@ -694,6 +694,11 @@ positional fn differ(c: &Writing.Writer, does: Does, from: [u8]) -> [u8] {
 }
 
 positional fn behind(does: Does) -> [u8] { return if takes_room(does) then ", &more" else "" }
+
+// The text at `at`: where a supply is handed on, one with escapes gets its room from that.
+positional fn text_read(does: Does) -> [u8] {
+  return if takes_room(does) then "JsonRooms.read_text(&r, at, &more)" else "r.read_text(at)"
+}
 
 // The call that reads the name of a member at `at`, which can have escapes.
 positional fn name_read(does: Does) -> [u8] {
@@ -900,7 +905,7 @@ positional fn read_variant(
     put(
       &w,
       &c,
-      ["if (r.text[at] else 0) == '\"' {\nlet ", v, " = r.read_text(at)\nif ", v, ".end == 0 ", fails, place, " = "],
+      ["if (r.text[at] else 0) == '\"' {\nlet ", v, " = ", text_read(w.does), "\nif ", v, ".end == 0 ", fails, place, " = "],
     )
     match_words(&w, &c, v, type, lies_out)
     put(&w, &c, ["at = ", v, ".end\n} else {\n"])

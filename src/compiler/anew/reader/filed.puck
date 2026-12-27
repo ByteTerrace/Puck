@@ -32,6 +32,8 @@ const nowhere: u32 = Writing.nowhere
 /// Writes the constant [node] behind the module, and notes it, or tells why that cannot be. The reading after this
 /// one finds it there.
 export positional fn constant(c: &Writing.Writer, node: u32) {
+  // A second declaration of the name is told where it stands, which is in what the author wrote.
+  if is_declared_again(&c, node) { return }
   let w = stack(JsonCode.Work)
   // The types that have a name keep their numbers, over all that is written and all readings.
   if c.s.named.count == 0 { c.s.kept.push_all(&c.s.named, c.s.derived_types) }
@@ -63,6 +65,16 @@ export positional fn is_written(c: &Writing.Writer, module: u32, node: u32) -> b
       if Texts.ends_with(text = front, end = written_mark) { return true }
     }
     other = c.s.after(module, other)
+  }
+  return false
+}
+
+positional fn is_declared_again(c: &Writing.Writer, node: u32) -> bool {
+  let name = c.s.tree.declared(node)
+  var other = c.s.after(c.s.node, node)
+  while other != nowhere bound nowhere {
+    if c.s.kind(other) == .Constant and c.s.tree.declared(other) == name { return true }
+    other = c.s.after(c.s.node, other)
   }
   return false
 }
@@ -243,7 +255,7 @@ positional fn by_names(
   w.put(&c, ["["])
   var is_first = true
   while not r.is_end(here) bound greatest(u32) {
-    let own = read_name(&c, &r, here)
+    let own = JsonRooms.read_name(&r, here, &c.s.kept)
     if own.end == 0 { return 0 }
     let nth = first_position(for one in all where JsonCode.called(&c, one) == own.text) else {
       return r.unknown(own.text, here, own.end, JsonCode.names_of(&c, by))
@@ -266,16 +278,8 @@ positional fn by_names(
   return r.out_of(here)
 }
 
-positional fn read_name(c: &Writing.Writer, r: &Json.Reader, at: u64) -> Json.Name {
-  r.room = c.s.kept.zeros(sat(Json.past_value(r.text, at) - at))
-  r.used = 0
-  return r.read_name(at)
-}
-
 positional fn a_text(w: &JsonCode.Work, c: &Writing.Writer, r: &Json.Reader, at: u64, name: [u8]) -> u64 {
-  r.room = c.s.kept.zeros(sat(Json.past_value(r.text, at) - at))
-  r.used = 0
-  let own = r.read_text(at)
+  let own = JsonRooms.read_text(&r, at, &c.s.kept)
   if own.end == 0 { return r.stop_in(name, "a text") }
   w.put(&c, [JsonCode.quoted(&c, own.text)])
   return own.end
@@ -306,7 +310,7 @@ positional fn a_value(
     }
     text { return a_text(&w, &c, &r, at, name) }
     word {
-      let own = r.read_text(at)
+      let own = JsonRooms.read_text(&r, at, &c.s.kept)
       if own.end == 0 { return r.stop_in(name, wants) }
       let one = first(for one in c.s.parts(type) where JsonCode.called(&c, one) == own.text) else {
         return r.outside(at, name, wants)
@@ -320,7 +324,7 @@ positional fn a_value(
       w.put(&c, [w.type_name(&c, type), "("])
       var bits: u64 = 0
       while not r.is_end(here) bound greatest(u32) {
-        let own = r.read_text(here)
+        let own = JsonRooms.read_text(&r, here, &c.s.kept)
         if own.end == 0 { return r.stop_in(name, wants) }
         let one = first(for one in c.s.parts(type) where JsonCode.called(&c, one) == own.text) else {
           return r.outside(here, name, wants)
@@ -476,7 +480,7 @@ positional fn a_struct(
   var here = r.into_object(at)
   if here == 0 { return r.stop_in(name, wants) }
   while not r.is_end(here) bound greatest(u32) {
-    let own = read_name(&c, &r, here)
+    let own = JsonRooms.read_name(&r, here, &c.s.kept)
     if own.end == 0 { return 0 }
     if tag == 0 or own.text != c.s.text(tag) {
       let nth = first_position(for one in all where JsonCode.called(&c, one) == own.text) else {
@@ -537,7 +541,7 @@ positional fn a_variant(
     return end
   }
   if (r.text[at] else 0) == '"' {
-    let own = r.read_text(at)
+    let own = JsonRooms.read_text(&r, at, &c.s.kept)
     if own.end == 0 { return r.stop_in(name, wants) }
     let one = first(for one in all where one.type == 0 and JsonCode.called(&c, one) == own.text) else {
       return r.outside(at, name, wants)
@@ -548,7 +552,7 @@ positional fn a_variant(
   var here = r.into_object(at)
   if here == 0 { return r.stop_in(name, wants) }
   if r.is_end(here) { return r.outside(at, name, wants) }
-  let own = read_name(&c, &r, here)
+  let own = JsonRooms.read_name(&r, here, &c.s.kept)
   if own.end == 0 { return 0 }
   let one = first(for one in all where one.type != 0 and JsonCode.called(&c, one) == own.text) else {
     return r.outside(at, name, wants)

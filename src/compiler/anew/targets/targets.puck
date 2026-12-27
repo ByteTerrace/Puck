@@ -127,7 +127,7 @@ export positional fn compile(
     return
   }
   match s.chip {
-    x64 { Encode.encode(&s, &homes, outside, &from, &out) }
+    x64 { Encode.encode(&s, &homes, &lives, outside, &from, &out) }
     arm64 { ArmEncode.encode(&s, &homes, outside, &from, &out) }
   }
 }

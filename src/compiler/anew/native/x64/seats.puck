@@ -1,15 +1,21 @@
 /// Where the values of a function are while the x86-64 notes are written, and the few things that every instruction
 /// does with that: read a value into a register, name memory, and move many values at once.
 ///
-/// r10 and r11 hold nothing from one instruction of [Lir] to the next, nor do xmm14 and xmm15.
+/// An instruction that needs a register for a moment asks for one ([scratch], [held], [target]), and gets one that no
+/// value has there, or one whose value waits in the frame until the instruction is done ([lend]). What such a register
+/// holds behind it, [Stays] knows. The long sequences that name their registers have them by a row of `Chips`. xmm14 and
+/// xmm15 are nobody's and hold nothing from one instruction to the next.
 module Seats
 import Allot
 import Assembler
+import Chips
 import Features
 import Instructions
 import Lir
 import Lists
 import Notes
+import Shuffles
+import Stays
 
 export const rax: u8 = 0
 export const rcx: u8 = 1
@@ -29,8 +35,13 @@ export struct Frame {
   buffers: &[u32]              /// By buffer how far down it begins.
   slots: u32 = 0               /// How far down the slots of values begin.
   temp: u32 = 0                /// How far down 32 bytes lie in which vectors are put together.
-  pointer: u32 = 0             /// The distance from rsp of the slot in which an address to call waits.
+  lent: u32 = 0                /// How far down [waiting_slots] lie for registers that are lent, or 0.
 }
+
+/// How many registers an instruction can borrow at once: a base, an index, what goes there and one to work in.
+export const most_lent: u32 = 4
+/// The slots for these, and one for what a ring of moves writes over.
+export const waiting_slots: u32 = most_lent + 1
 
 /// The notes of a function while they are made.
 export struct Work {
@@ -42,6 +53,15 @@ export struct Work {
   features: Features.Features
   direct: [bool]             /// By value whether it is a carry that the flag holds until the next instruction takes it.
   differs: bool              /// Whether a target with other features gets other code.
+  stays: Stays.Stays         /// What the registers hold beside.
+  generals: u64              /// The general registers that values can have, by bit,
+  vectors: u64               /// and the vector ones.
+  costs: &[u32]              /// By value what a loop at hand reads of it. All 0 between two loops.
+  own: u64                   /// The registers that the instruction at hand writes by itself.
+  through: u8                // The register that the last of many moves went through, or [Stays.nowhere].
+  lent: [u8; most_lent]      // The registers that it borrowed,
+  borrowed: u32 in 0..=most_lent    // and how many.
+  stuck: bool                /// Whether an instruction found too few registers.
   tested: bool               /// Whether the flags still hold the test that the instruction at hand asks for.
 }
 
@@ -66,8 +86,8 @@ const the_lea: Instructions.Named = named("lea")
 /// Whether [value] is a number that an instruction on [size] bytes can hold.
 export positional fn is_small(value: u64, size: u8) -> bool { return size <= 4 or Notes.is_small(value) }
 
-// The place of the value [number] in a register or in its slot.
-positional fn home(w: &Work, number: u32) -> Notes.Spot {
+/// The place that the value [number] has for good: a register, or its slot.
+export positional fn home(w: &Work, number: u32) -> Notes.Spot {
   let home = w.homes[number] else { return Notes.Spot() }
   if home.in_register { return Notes.register(home.register) }
   let bytes = max(u32((w.regs[number] else Lir.Reg()).bytes), 8)
@@ -75,9 +95,15 @@ positional fn home(w: &Work, number: u32) -> Notes.Spot {
   return Notes.slot(rbp, sat(i32(-down)), u8(min(bytes, 64) / 8))
 }
 
-/// Where the operand [a] is.
+/// Where the operand [a] can be read: a value of the frame in a register, where one still holds it.
 export positional fn spot(w: &Work, a: Lir.Arg) -> Notes.Spot {
-  if a.what == .value { return w.home(a.value) }
+  if a.what == .value {
+    if w.stays.is_framed(a) {
+      let r = w.stays.find(a)
+      if r != Stays.nowhere { return Notes.register(r) }
+    }
+    return w.home(a.value)
+  }
   if a.what == .buffer {
     let down = w.frame.buffers[a.value] else 0
     let buffer: u8 = if w.hides then u8(min(a.value, 253) + 1) else 0
@@ -94,41 +120,196 @@ export positional fn spot(w: &Work, a: Lir.Arg) -> Notes.Spot {
   return Notes.Spot(number = a.number, at = .number)
 }
 
-/// Moves one value from a place to another. It leaves the flags alone.
-export positional fn move(w: &Work, to: Notes.Spot, from: Notes.Spot) {
-  // A vector goes from one slot to another by a vector register: no instruction takes it through a general one.
-  // Not by xmm14, where a value of a ring can wait ([move_all]).
-  let through = if Notes.is_vector_slot(to) and Notes.is_vector_slot(from) then xmm15 else r11
-  w.n.move(to, from, through, false)
+// ---- Registers for a moment
+
+// The slot in which the register waits that was lent as the [k]th.
+positional fn waiting(w: &Work, k: u32 in 0..=most_lent) -> Notes.Spot {
+  return Notes.slot(rbp, sat(i32(-i64(w.frame.lent) - 8 * k)), 1)
 }
 
-/// Reads [a] into the register [to].
-export positional fn get(w: &Work, to: u8, a: Lir.Arg) { w.move(Notes.register(to), w.spot(a)) }
+// The registers that [lend] can take.
+positional fn can_lend(w: &Work) -> u64 {
+  return if w.borrowed >= most_lent or w.frame.lent == 0 then 0 else w.generals & ~w.stays.busy & ~w.own
+}
 
-/// Writes the register [from] to where [a] lives.
+// Takes the register of a value that has nothing to do with the instruction at hand, whose number waits in the frame
+// until that is done. A place without one has more operands than the processor has registers.
+positional fn lend(w: &Work) -> u8 {
+  let left = w.can_lend()
+  if left == 0 {
+    w.stuck = true
+    return r11
+  }
+  let r: u8 = wrap(u8(tzcnt(left) & 63))
+  let k = w.borrowed
+  if k >= most_lent { return r11 }
+  w.lent[k] = r
+  w.n.move(w.waiting(k), Notes.register(r), r, false)
+  w.borrowed = k + 1
+  w.stays.busy = w.stays.busy | (1u64 << (r & 63))
+  return r
+}
+
+/// Gives back the registers that were lent. It leaves the flags alone.
+export positional fn give_back(w: &Work) {
+  let count = w.borrowed
+  for past in 1..=count {
+    let k: u32 = count - past
+    let r = w.lent[k]
+    w.n.move(Notes.register(r), w.waiting(k), r, false)
+  }
+  w.borrowed = 0
+}
+
+/// A general register that belongs to the instruction at hand until it is done.
+export positional fn scratch(w: &Work) -> u8 {
+  let r = w.stays.pick(w.generals)
+  return if r != Stays.nowhere then r else w.lend()
+}
+
+/// A vector register of that kind, or [other], xmm14 or xmm15, if none is free.
+export positional fn vector_scratch(w: &Work, other: u8) -> u8 {
+  let r = w.stays.pick(w.vectors)
+  return if r != Stays.nowhere then r else other
+}
+
+// The register that a move goes through where no instruction makes it at once. Of many moves the later ones share one
+// where no other is free: what goes through it is done with behind each.
+positional fn way_of(w: &Work, to: Notes.Spot, from: Notes.Spot) -> u8 {
+  if not Notes.is_long(to, from) { return Instructions.no_register }
+  if Notes.is_wide(to, from) { return w.vector_scratch(xmm15) }
+  let r = w.stays.pick(w.generals)
+  if r != Stays.nowhere {
+    w.through = r
+    return r
+  }
+  if w.through == Stays.nowhere and w.can_lend() != 0 { w.through = w.lend() }
+  return w.through
+}
+
+/// Moves one value from a place to another. It leaves the flags alone. Returns the register that it went through, or
+/// [Instructions.no_register].
+export positional fn move(w: &Work, to: Notes.Spot, from: Notes.Spot) -> u8 {
+  if Notes.same(to, from) { return Instructions.no_register }
+  let through = w.way_of(to, from)
+  if through != Stays.nowhere or not Notes.is_long(to, from) {
+    w.n.move(to, from, through, false)
+    return through
+  }
+  // The moves at hand name every register. One of them waits in the frame for the length of this one.
+  if w.borrowed >= most_lent or w.frame.lent == 0 { w.stuck = true }
+  let any_one = Notes.register(r11)
+  w.n.move(w.waiting(w.borrowed), any_one, r11, false)
+  w.n.move(to, from, r11, false)
+  w.n.move(any_one, w.waiting(w.borrowed), r11, false)
+  return Instructions.no_register
+}
+
+/// Reads [a] into the register [to]. What that held is gone.
+export positional fn get(w: &Work, to: u8, a: Lir.Arg) {
+  let from = w.spot(a)
+  if from.at == .register and from.register == to { return }
+  let _ = w.move(Notes.register(to), from)
+  w.stays.lose((1u64 << (to & 63)) & ~w.stays.kept)
+}
+
+/// Writes the register [from] to where [a] lives, and in the register that a loop keeps for it.
 export positional fn put(w: &Work, a: Lir.Arg, from: u8) {
   if a.what != .value { return }
-  w.move(w.spot(a), Notes.register(from))
+  let _ = w.move(w.home(a.value), Notes.register(from))
+  if not w.stays.is_framed(a) { return }
+  let kept = w.stays.kept_for(a.value)
+  if kept != Stays.nowhere { let _ = w.move(Notes.register(kept), Notes.register(from)) }
+  w.stays.made(a.value, from)
 }
 
-/// The general register that [a] lives in, or [Instructions.no_register].
+/// The general register that [a] is in, or [Instructions.no_register].
 export positional fn register_of(w: &Work, a: Lir.Arg) -> u8 {
   let at = w.spot(a)
   return if Notes.is_general(at) then at.register else Instructions.no_register
 }
 
-/// A general register that holds [a]: its own, or else [scratch].
-export positional fn held(w: &Work, a: Lir.Arg, scratch: u8) -> u8 {
+// Whether it pays to know which register has the number [of]: it takes an instruction of ten bytes.
+positional fn is_long_number(of: u64) -> bool { return of > greatest(u32) and not Notes.is_small(of) }
+
+/// A general register that holds [a], for reading.
+export positional fn held(w: &Work, a: Lir.Arg) -> u8 {
+  let own = w.register_of(a)
+  if own != Instructions.no_register { return own }
+  if a.what == .number and is_long_number(a.number) {
+    let there = w.stays.find(a)
+    if there != Stays.nowhere { return there }
+  }
+  let r = w.scratch()
+  w.get(r, a)
+  if a.what != .number or is_long_number(a.number) { w.stays.hold(r, a) }
+  return r
+}
+
+/// A general register that holds [a]: its own, or else [scratch], which the instruction at hand has by itself.
+export positional fn held_in(w: &Work, a: Lir.Arg, scratch: u8) -> u8 {
   let own = w.register_of(a)
   if own != Instructions.no_register { return own }
   w.get(scratch, a)
   return scratch
 }
 
-/// The general register in which the result [d] is worked out: its own, or else [scratch].
-export positional fn target(w: &Work, d: Lir.Arg, scratch: u8) -> u8 {
-  let own = w.register_of(d)
-  return if own != Instructions.no_register then own else scratch
+/// The register that [d] is worked out in whatever else there is: its own or the one that a loop keeps for it, or
+/// [Instructions.no_register].
+export positional fn fixed(w: &Work, d: Lir.Arg) -> u8 {
+  if d.what != .value { return Instructions.no_register }
+  let at = w.home(d.value)
+  if at.at == .register { return at.register }
+  return w.stays.kept_for(d.value)
+}
+
+/// The general register in which the result [d] is worked out. Nothing that the instruction still reads is there, but
+/// what ends where [d] begins.
+export positional fn target(w: &Work, d: Lir.Arg) -> u8 {
+  let own = w.fixed(d)
+  return if own < Assembler.first_vector then own else w.scratch()
+}
+
+/// Whether an instruction can change the general register of [a] into something else, since nobody asks for [a] there
+/// any more.
+export positional fn ends(w: &Work, a: Lir.Arg) -> bool {
+  let r = w.register_of(a)
+  if a.what != .value or r == Instructions.no_register or not w.stays.is_free_behind(r) { return false }
+  if (w.stays.kept >> (r & 63)) & 1 != 0 { return false }
+  if not w.stays.is_framed(a) { return true }
+  if let _ = w.stays.next_use(w.stays.whole(a.value)) { return false }
+  return true
+}
+
+/// The same as [target] for an instruction that changes the register of [a] into the result: that of [a] itself, if
+/// nobody asks for it there.
+export positional fn target_over(w: &Work, d: Lir.Arg, a: Lir.Arg) -> u8 {
+  let own = w.fixed(d)
+  if own < Assembler.first_vector { return own }
+  return if w.ends(a) then w.register_of(a) else w.scratch()
+}
+
+/// The vector register that [a] is in, or [Instructions.no_register].
+export positional fn vector_of(w: &Work, a: Lir.Arg) -> u8 {
+  let at = w.spot(a)
+  return if Notes.is_vector(at) then at.register else Instructions.no_register
+}
+
+/// A vector register that holds [a], or else [other], which is xmm14 or xmm15. A float that lies in a general register
+/// or is a number goes there too, by its 4 bytes.
+export positional fn vector_held(w: &Work, a: Lir.Arg, other: u8) -> u8 {
+  let own = w.vector_of(a)
+  if own != Instructions.no_register { return own }
+  let r = w.vector_scratch(other)
+  w.get(r, a)
+  if a.what == .value { w.stays.hold(r, a) }
+  return r
+}
+
+/// The vector register in which the result [d] is worked out.
+export positional fn vector_target(w: &Work, d: Lir.Arg) -> u8 {
+  let own = w.fixed(d)
+  return if own != Instructions.no_register and own >= Assembler.first_vector then own else w.vector_scratch(xmm15)
 }
 
 /// Notes the instruction [row] on two registers.
@@ -240,8 +421,8 @@ export positional fn into_number(w: &Work, row: Instructions.Named, size: u8, m:
 }
 
 /// The instruction [row] on the register [a] and what [b] is, where it lies if the instruction can read it there. A
-/// number that it cannot hold goes into [scratch] first.
-export positional fn read(w: &Work, row: Instructions.Named, size: u8, a: u8, b: Lir.Arg, scratch: u8) {
+/// number that it cannot hold goes into a register first.
+export positional fn read(w: &Work, row: Instructions.Named, size: u8, a: u8, b: Lir.Arg) {
   let at = w.spot(b)
   if at.at == .register {
     w.pair(row, size, a, at.register)
@@ -250,12 +431,11 @@ export positional fn read(w: &Work, row: Instructions.Named, size: u8, a: u8, b:
   } else if at.at == .number and is_small(at.number, size) {
     w.with(row, size, a, wrap(at.number))
   } else {
-    w.get(scratch, b)
-    w.pair(row, size, a, scratch)
+    w.pair(row, size, a, w.held(b))
   }
 }
 
-/// The place that [base] + [index] * [scale] + [disp] names. It may take r10 for the base and r11 for the index.
+/// The place that [base] + [index] * [scale] + [disp] names.
 export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Mem {
   var made = Mem(scale = scale, disp = disp)
   let indexed = index.what != .none
@@ -270,7 +450,7 @@ export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, d
     made.disp = sat(i32(i64(disp) + base.past))
     return made
   } else {
-    made.base = w.held(base, r10)
+    made.base = w.held(base)
   }
   if indexed {
     if index.what == .number {
@@ -281,71 +461,114 @@ export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, d
         return made
       }
     }
-    made.index = w.held(index, r11)
+    made.index = w.held(index)
   }
   return made
 }
 
-/// Puts the address of [m] in r10, which frees r11.
-export positional fn gathered(w: &Work, m: Mem) -> Mem {
-  w.memory(the_lea, 8, r10, m)
-  return Mem(base = r10, buffer = m.buffer)
+// ---- Many moves
+
+/// One move of many that happen at once: [gives] is the value of [Lir] that it makes, if it makes one.
+export struct Move { to: Notes.Spot = Notes.Spot() from: Notes.Spot = Notes.Spot() gives: Lir.Arg = Lir.Arg() }
+
+// The number of a place for [Shuffles]: a register, or where in the frame.
+positional fn key(s: Notes.Spot) -> u64 {
+  if s.at == .register { return 1 + u64(s.register) }
+  if not Notes.is_slot(s) { return 0 }
+  let down: u64 = wrap(i64(s.disp))
+  return (1u64 << 40) | (u64(s.register) << 32) | (down & 0xFFFFFFFF)
 }
 
-// Whether what [from] reads is written by a move to [to].
-positional fn reads(from: Notes.Spot, to: Notes.Spot) -> bool {
-  if to.at == .register { return from.at == .register and from.register == to.register }
-  return Notes.is_slot(from) and Notes.is_slot(to) and from.register == to.register and from.disp == to.disp
+/// The move that gives the value [d] what [a] is, or one that does nothing where both are one.
+export positional fn giving(w: &Work, d: Lir.Arg, a: Lir.Arg) -> Move {
+  if d.what != .value { return Move() }
+  let to = w.home(d.value)
+  if a.what == .value and Notes.same(to, w.home(a.value)) { return Move() }
+  return w.taking(d, w.spot(a))
 }
 
-/// One move of many that happen at once.
-export struct Move { to: Notes.Spot = Notes.Spot() from: Notes.Spot = Notes.Spot() }
+/// The move that gives it what is at [from].
+export positional fn taking(w: &Work, d: Lir.Arg, from: Notes.Spot) -> Move {
+  let kept = if w.stays.is_framed(d) then w.stays.kept_for(d.value) else Stays.nowhere
+  if kept != Stays.nowhere { return Move(to = Notes.register(kept), from = from, gives = d) }
+  return Move(to = w.home(d.value), from = from, gives = d)
+}
 
-/// Makes the [moves] as if they happened all at once. It leaves the flags alone and uses r10, r11, xmm14 and xmm15.
+// Makes the moves of a ring, from [first] on in [acts].
+positional fn turn(w: &Work, moves: &[Move], acts: [Shuffles.Act]) {
+  let count = length(acts)
+  if not w.hides and all(for act in acts { Notes.is_general((moves[act.move] else Move()).to) }) {
+    for k in 0..count {
+      if k + 1 >= count { break }
+      let m = moves[acts[k].move] else { break }
+      w.n.exchange(m.to.register, m.from.register)
+    }
+    return
+  }
+  // What the first one writes over waits for the last one, which reads it.
+  let first = moves[(acts[0] else Shuffles.Act()).move] else { return }
+  let is_vector = Notes.is_vector(first.to) or Notes.is_vector_slot(first.to)
+  // Where the moves name every register, it waits in the frame.
+  let r = if is_vector then w.vector_scratch(xmm14) else w.stays.pick(w.generals)
+  let aside = if r != Stays.nowhere then Notes.register(r) else w.waiting(most_lent)
+  if r == Stays.nowhere and w.frame.lent == 0 { w.stuck = true }
+  let _ = w.move(aside, first.to)
+  for k in 0..count {
+    let m = moves[acts[k].move] else { break }
+    let through = w.move(m.to, if k + 1 == count then aside else m.from)
+    w.note(moves, acts[k].move, through)
+  }
+}
+
+// Keeps the register through which the move [k] went: it holds what that gives.
+positional fn note(w: &Work, moves: &[Move], k: u32, through: u8) {
+  if through == Instructions.no_register or through >= xmm14 { return }
+  // An earlier move can have gone through it.
+  for j in 0..length(moves) {
+    if moves[j].from.at == .register and moves[j].from.register == through { moves[j].from = Notes.Spot(at = .number) }
+  }
+  if let m = &moves[k] { m.from = Notes.register(through) }
+}
+
+/// Makes the [moves] as if they happened all at once. It leaves the flags alone.
 export positional fn move_all(w: &Work, moves: &[Move]) {
-  var count: u32 = 0
+  let supply = &w.n.supply
+  let pairs: &[Shuffles.Pair] = supply.zeros(length(moves))
+  let acts = stack(Lists.List(Shuffles.Act))
+  if supply.short { return }
   for k in 0..length(moves) {
     let m = moves[k]
+    for one in stack([m.to, m.from]) {
+      if one.at == .register and one.register < Stays.registers {
+        w.stays.busy = w.stays.busy | (1u64 << (one.register & 63))
+      }
+    }
     if Notes.same(m.to, m.from) { continue }
-    moves[count] = m else { break }
-    count += 1 else { break }
+    pairs[k] = Shuffles.Pair(to = key(m.to), from = key(m.from)) else { break }
   }
-  // Each look for a move that can be made costs the square of the list, which is what a call takes or a loop carries.
-  while count != 0 bound 1 << 24 {
-    var chosen: u32 = count
-    for k in 0..count {
-      let to = (moves[k] else Move()).to
-      if not any(for j in 0..count { j != k and reads((moves[j] else Move()).from, to) }) {
-        chosen = k
-        break
-      }
+  Shuffles.order(pairs, &supply, &acts)
+  w.through = Stays.nowhere
+  var k: u32 = 0
+  while k < acts.count bound greatest(u32) {
+    let act = acts.used()[k] else { break }
+    if act.ring != 0 {
+      w.turn(moves, acts.used()[k..u64(k) + act.ring] else [])
+      k = sat(k + act.ring)
+      continue
     }
-    if chosen < count {
-      let m = moves[chosen] else { break }
-      w.move(m.to, m.from)
-    } else {
-      // Each place is read: the moves that are left form rings.
-      chosen = 0
-      let m = moves[0] else { break }
-      if Notes.is_general(m.to) and Notes.is_general(m.from) {
-        w.n.exchange(m.to.register, m.from.register)
-        for j in 1..count {
-          if let other = &moves[j] {
-            if reads(other.from, m.to) { other.from = m.from } else if reads(other.from, m.from) { other.from = m.to }
-          }
-        }
-      } else {
-        // What is about to be lost waits in a register, and who reads it reads it there.
-        let vector = Notes.is_vector(m.to) or Notes.is_vector_slot(m.to)
-        let kept = Notes.register(if vector then xmm14 else r10)
-        w.move(kept, m.to)
-        for j in 0..count { if let other = &moves[j] { if reads(other.from, m.to) { other.from = kept } } }
-        continue
-      }
-    }
-    let at = count - 1 else { break }
-    let last = moves[at] else { break }
-    moves[chosen] = last else { break }
-    count = at
+    let m = moves[act.move] else { break }
+    w.note(moves, act.move, w.move(m.to, m.from))
+    k = sat(k + 1)
+  }
+  // A register that a loop keeps for a value is written beside its slot, which has it at every place.
+  for m in moves {
+    if m.to.at != .register or m.gives.what != .value or not w.stays.is_framed(m.gives) { continue }
+    let _ = w.move(w.home(m.gives.value), m.to)
+  }
+  // Now each value of the frame that was made is where it came from, if nothing was written there.
+  for m in moves { if m.gives.what == .value and w.stays.is_framed(m.gives) { w.stays.made(m.gives.value, Stays.nowhere) } }
+  for m in moves {
+    if m.gives.what != .value or not w.stays.is_framed(m.gives) or m.from.at != .register { continue }
+    w.stays.made(m.gives.value, m.from.register)
   }
 }

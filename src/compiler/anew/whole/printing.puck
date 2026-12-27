@@ -36,6 +36,10 @@ import Views
 
 const nowhere: u32 = Pir.nowhere
 
+// The stack that the system itself takes on the way into a program, and the most that is reserved for one.
+const way_in: u64 = 1 << 16
+const most_stack: u64 = 1 << 30
+
 export struct Press {
   linker: Placing.Linker
   linked: Linked.Program
@@ -186,8 +190,8 @@ positional fn put_exit(p: &Press, m: &Pir.Module) {
 positional fn deepen(p: &Press, file: &[u8]) {
   var most: u64 = 0
   for one in p.linked.functions.used() { most = max(most, one.stack) }
-  // Room for what the system itself takes on the way in, in whole pages.
-  let asked = min(sat(most + (1 << 16)), 1 << 30) / 4096 * 4096
+  // Up to whole pages, never down. A program that would take more than the most is given that and faults past it.
+  let asked = (min(sat(most + way_in), most_stack) + Pages.page - 1) / Pages.page * Pages.page
   // The reserve of the stack stands 72 bytes into the optional header, which is 24 behind the place that the word at
   // 0x3C names (PE Format, "Optional Header Windows-Specific Fields").
   let header: u32 = Views.read_number(file, 0x3C, 4, 0u32)
