@@ -333,8 +333,8 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 2. If a present slot is free, copy the previous half. Then apply [sealed input](input.md#5-ports) to `_world`.
 3. Run all due `begin` calls in schedule order, decide arrived questions, then run
    scheduled ticks with their due [scripts](lang.md#scripts).
-4. Collect script answers, number new questions, hash the arena and extend the
-   chain with the running plan and sealed input.
+4. Collect script answers, number new questions and extend the chain with the
+   running plan and sealed input. The [state hash](layout.md#9-the-state-hash) can come later.
 5. Publish [both halves](layout.md#10-present-blocks-and-snapshot-tags) if a slot
    was available. Blending across a switch requires equal present schemas.
 
@@ -388,6 +388,9 @@ stops that world at its last completed tick. Other worlds continue.
 Ports reading it return `none`. Questions wait.
 
 The node backs up changed pages using [state digests](layout.md#9-the-state-hash).
+Of an arena of 16 KiB or more it does so only after some ticks, up to 64, and
+keeps their sealed inputs. After a fault it goes back to that state and runs
+those ticks once more, and the [chain](input.md#3-the-chain) proves the inputs.
 On a fault it checks every live arena and restores changed pages.
 `NOD31` reports an unexpected write to another world or damage to both
 the state and its backup. In the latter case the damaged world must

@@ -237,7 +237,9 @@ Seats must accept all zeros.
 
 ## 9. The state hash
 
-At genesis (`t = 0`) and after each tick, split the arena into `n` pages
+The hash of a state is that of genesis (`t = 0`) or of a completed tick. A node
+works it out for whoever asks: a checkpoint, `holds` in a [replay](input.md), the
+log of a world that replays alone. To get it, split the arena into `n` pages
 of 4096 bytes. Hash only the bytes present in the last page.
 `block_hash[i]` is page `i`'s [XXH3-128](vectors/README.md) with seed 0
 and the default secret. Encode each digest in big-endian order, high word first.
