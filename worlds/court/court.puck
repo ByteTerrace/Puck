@@ -92,6 +92,7 @@ export state {
   owed: u32 = 0                              /// ticks that somebody asked to go back
   is_held: bool = false                      /// whether the paddle stays where it is
   idle: u32 = patience                       /// ticks since somebody touched the controls
+  rests: [u32; longest + 1] = patience       /// automatic steering must pick up on the same tick again
   paddle: fixed64 in -paddle_far..=paddle_far = 0
   paddles: [fixed64 in -paddle_far..=paddle_far; longest + 1] = 0
   met: [u32 in 0..=longest; bricks] = 0      /// the tick in which something first touched each brick, or 0
@@ -273,7 +274,7 @@ fn hit(own: &State, a: u32 in 0..most, b: u32 in 0..most, push: &[fixed64x2; mos
 
 /// A number for all that a tick changes and undoes.
 export fn digest(own: &State) -> u64 {
-  let physical = hash(own.paddle, hash(own.work, hash(own.left, hash(own.balls, own.clock))))
+  let physical = hash(own.idle, hash(own.paddle, hash(own.work, hash(own.left, hash(own.balls, own.clock)))))
   var all: u64 = hash(own.off, hash(own.pairs, physical))
   for i in 0..own.balls { wrap(all += hash((own.at[i].x, own.at[i].y, own.way[i].x, own.way[i].y), i)) }
   // No capacity has a part in it: an edit that raises one leaves a round as it is.
@@ -325,6 +326,7 @@ fn ahead(own: &State) {
   own.clock += 1
   let clock = own.clock
   own.paddles[clock] = own.paddle
+  own.rests[clock] = own.idle
   for s in 0..Bounces.slices {
     own.work += own.given(clock = clock, slice = s)
     for i in 0..own.balls {
@@ -414,6 +416,7 @@ fn behind(own: &State) {
     own.work -= own.given(clock = clock, slice = slice)
   }
   own.paddles[clock] = 0
+  own.rests[clock] = patience
   own.drift[clock] = 0
   own.contacts[clock] = 0
   if clock % stride == 0 { own.marks[clock / stride] = 0 }
@@ -421,6 +424,7 @@ fn behind(own: &State) {
   own.off = own.drift[own.clock]
   own.pairs = own.contacts[own.clock]
   own.paddle = own.paddles[own.clock]
+  own.idle = own.rests[own.clock]
   own.compare()
 }
 
@@ -484,6 +488,7 @@ fn launch(own: &State, seed: u32x2) {
   own.echo = 0
   own.left = bricks
   own.paddles[0] = own.paddle
+  own.rests[0] = own.idle
   own.work = 0
   own.off = 0
   own.pairs = 0
@@ -531,7 +536,6 @@ begin { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
 
 tick {
   let holds = Gamepads.is_down(gamepad = player, some = .left_shoulder | .right_shoulder | .west)
-  if player.push.x != 0 { idle = 0 } else { idle = min(idle, patience - 1) + 1 }
   if is_home {
     for _ in 0..(if holds then 3 * haste else haste) { state.behind() }
     if clock == 0 { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
@@ -571,6 +575,7 @@ tick {
     is_home = true
     return
   }
+  if player.push.x != 0 { idle = 0 } else { idle = min(idle, patience - 1) + 1 }
   let best = state.wanted()
   let to = if is_held then paddle else if idle < patience then paddle + player.push.x * paddle_speed else best
   let most_move = if idle < patience then paddle_speed else easy_speed
@@ -658,6 +663,22 @@ example {
   tick(own = &plain)
   tick(own = &looking, player = Gamepads.Gamepad(buttons = .north))
   plain.paddle == looking.paddle and plain.idle == looking.idle
+}
+
+// The pilot used to take over early on a second pass with the same neutral stick.
+example {
+  let own = stack(State)
+  own.asked = 1
+  own.idle = patience - 3
+  own.launch(seed = (1, 2))
+  tick(own = &own)
+  tick(own = &own)
+  let before = own.digest()
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .west))
+  own.clock == 0 and own.idle == patience - 3
+  tick(own = &own)
+  tick(own = &own)
+  own.digest() == before and own.wrong == Wrong()
 }
 
 // Who does the same again gains nothing, to the last bit. Who does something else keeps what broke, and gets the new.
@@ -879,6 +900,7 @@ example {
   let own = stack(State)
   own.balls = 1
   own.idle = 0
+  own.rests[0] = 0
   own.at[0] = (3.5, 5)
   own.way[0] = (0, speed)
   own.first_energy = speed * speed * Bounces.scale / 2

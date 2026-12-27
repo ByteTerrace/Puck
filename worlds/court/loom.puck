@@ -9,7 +9,7 @@ import Looms
 input court: Court
 
 /// How many threads a row has, and of how many ticks the cloth is.
-export const threads: u32 = 117
+export const threads: u32 = 118
 export const rows: u32 = 256
 /// So many balls have four threads of their own, where they are and where they go. More share them, each turned by a
 /// bit.
@@ -19,7 +19,7 @@ const rest_at: u32 = panes_at + Court.rows
 
 // A ball group (or a column) also writes its difference to the threads
 // selected by the seven bits of its number. Even group 64 has its own name.
-const tags: u32 = rest_at + 6
+const tags: u32 = rest_at + 7
 
 /// What a thread is of.
 export enum Part: u8 {
@@ -33,6 +33,7 @@ export enum Part: u8 {
   contacts = 8
   balls = 9
   multiple = 10
+  idle = 11
   count = 6      /// How many panes stand.
 }
 
@@ -121,7 +122,8 @@ fn name(own: &State) {
       else if k == rest_at + 2 then .count
       else if k == rest_at + 3 then .drift
       else if k == rest_at + 4 then .contacts
-      else .balls
+      else if k == rest_at + 5 then .balls
+      else .idle
   let number = if k < panes_at then k / 4 + group * own_balls
       else if k < rest_at then (k - panes_at) * Court.columns + group
       else 0
@@ -190,6 +192,7 @@ tick {
   row[rest_at + 3] = word(court.off)
   row[rest_at + 4] = court.pairs
   row[rest_at + 5] = court.balls
+  row[rest_at + 6] = court.idle
   state.follow(now = court.clock, round = court.round, words = row)
 }
 
