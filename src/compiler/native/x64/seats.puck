@@ -2,7 +2,7 @@
 /// does with that: read a value into a register, name memory, and move many values at once.
 ///
 /// An instruction that needs a register for a moment asks for one ([scratch], [held], [target]), and gets one that no
-/// value has there, or one whose value waits in the frame until the instruction is done ([lend]). What such a register
+/// value has there, or one whose value waits in the frame until the instruction is done ([lend]). What the first sort
 /// holds behind it, [Stays] knows. The long sequences that name their registers have them by a row of `Chips`. xmm14
 /// and xmm15 are nobody's and hold nothing from one instruction to the next.
 module Seats
@@ -38,10 +38,8 @@ export struct Frame {
   lent: u32 = 0                /// How far down [waiting_slots] lie for registers that are lent, or 0.
 }
 
-/// How many registers an instruction can borrow at once: a base, an index, what goes there and one to work in.
-export const most_lent: u32 = 4
-/// The slots for these, and one for what a ring of moves writes over.
-export const waiting_slots: u32 = most_lent + 1
+/// The slots for the registers that an instruction borrows, and one for what a ring of moves writes over.
+export const waiting_slots: u32 = Stays.most_lent + 1
 
 /// The furthest that a displacement is taken on each side, half of what its 32 bits hold.
 export const farthest_disp = 1 << 30
@@ -62,8 +60,6 @@ export struct Work {
   costs: &[u32]              /// By value what a loop at hand reads of it. All 0 between two loops.
   own: u64                   /// The registers that the instruction at hand writes by itself.
   through: u8                // The register that the last of many moves went through, or [Stays.nowhere].
-  lent: [u8; most_lent]      // The registers that it borrowed,
-  borrowed: u32 in 0..=most_lent    // and how many.
   owes: bool                 /// Whether a return leaves something of the caller changed.
   down: i64                  /// How many bytes below where the function got it rsp stands,
   pushed: u64                /// and the registers that lie there, 4 bits for each, the last one lowest.
@@ -131,43 +127,34 @@ export positional fn spot(w: &Work, a: Lir.Arg) -> Notes.Spot {
 
 // ---- Registers for a moment
 
-// The slot in which the register waits that was lent as the [k]th.
-positional fn waiting(w: &Work, k: u32 in 0..=most_lent) -> Notes.Spot {
+// The slot in which the value of the register waits that was lent as the [k]th.
+positional fn waiting(w: &Work, k: u32 in 0..=Stays.most_lent) -> Notes.Spot {
   return Notes.slot(rbp, sat(i32(-i64(w.frame.lent) - 8 * k)), 1)
 }
 
 // The registers that [lend] can take.
 positional fn can_lend(w: &Work) -> u64 {
-  return if w.borrowed >= most_lent or w.frame.lent == 0 then 0 else w.generals & ~w.stays.busy & ~w.own
+  return if w.frame.lent == 0 then 0 else w.stays.can_lend(w.generals & ~w.own)
 }
 
 // Takes the register of a value that has nothing to do with the instruction at hand, whose number waits in the frame
 // until that is done. A place without one has more operands than the processor has registers.
 positional fn lend(w: &Work) -> u8 {
-  let left = w.can_lend()
-  if left == 0 {
+  let loan = w.stays.lend(w.can_lend()) else {
     w.stuck = true
     return r11
   }
-  let r: u8 = wrap(u8(tzcnt(left) & 63))
-  let k = w.borrowed
-  if k >= most_lent { return r11 }
-  w.lent[k] = r
-  w.n.move(w.waiting(k), Notes.register(r), r, false)
-  w.borrowed = k + 1
-  w.stays.busy = w.stays.busy | (1u64 << (r & 63))
+  let r = loan.register
+  w.n.move(w.waiting(loan.waited), Notes.register(r), r, false)
   return r
 }
 
 /// Gives back the registers that were lent. It leaves the flags alone.
 export positional fn give_back(w: &Work) {
-  let count = w.borrowed
-  for past in 1..=count {
-    let k: u32 = count - past
-    let r = w.lent[k]
-    w.n.move(Notes.register(r), w.waiting(k), r, false)
+  for _ in 0..Stays.most_lent {
+    let loan = w.stays.give_back() else { return }
+    w.n.move(Notes.register(loan.register), w.waiting(loan.waited), loan.register, false)
   }
-  w.borrowed = 0
 }
 
 /// A general register that belongs to the instruction at hand until it is done.
@@ -206,11 +193,12 @@ export positional fn move(w: &Work, to: Notes.Spot, from: Notes.Spot) -> u8 {
     return through
   }
   // The moves at hand name every register. One of them waits in the frame for the length of this one.
-  if w.borrowed >= most_lent or w.frame.lent == 0 { w.stuck = true }
+  let next = w.stays.borrowed
+  if next >= Stays.most_lent or w.frame.lent == 0 { w.stuck = true }
   let any_one = Notes.register(r11)
-  w.n.move(w.waiting(w.borrowed), any_one, r11, false)
+  w.n.move(w.waiting(next), any_one, r11, false)
   w.n.move(to, from, r11, false)
-  w.n.move(any_one, w.waiting(w.borrowed), r11, false)
+  w.n.move(any_one, w.waiting(next), r11, false)
   return Instructions.no_register
 }
 
@@ -531,7 +519,7 @@ positional fn turn(w: &Work, moves: &[Move], acts: [Shuffles.Act]) {
   let is_vector = Notes.is_vector(first.to) or Notes.is_vector_slot(first.to)
   // Where the moves name every register, it waits in the frame.
   let r = if is_vector then w.vector_scratch(xmm14) else w.stays.pick(w.generals)
-  let aside = if r != Stays.nowhere then Notes.register(r) else w.waiting(most_lent)
+  let aside = if r != Stays.nowhere then Notes.register(r) else w.waiting(Stays.most_lent)
   if r == Stays.nowhere and w.frame.lent == 0 { w.stuck = true }
   lost(moves, w.move(aside, first.to))
   for k in 0..count {
