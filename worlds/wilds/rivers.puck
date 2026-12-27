@@ -228,12 +228,13 @@ const most_pairs = across
 struct Pairs { ga: [i32; most_pairs] wa: [i32; most_pairs] gb: [i32; most_pairs] wb: [i32; most_pairs] }
 
 // What goes from the first cells of [n] pairs, [by] more or less than they have: the same as [flow] and [soil].
+// The shifts stand inside of `max`: the other way round is the same number, but the compiler makes no lanes of it.
 fn all_flows(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32; most_pairs]) {
   for i in 0..n {
     let x: i32 = wrap(p.wa[i] + by)
     let y: i32 = wrap(p.wb[i] - by)
     let drop: i32 = wrap(p.ga[i] + x - p.gb[i] - y)
-    goes[i] = wrap(min(x >> 2, max(drop, 0) >> 3) - min(y >> 2, max(wrap(0 - drop), 0) >> 3))
+    goes[i] = wrap(min(x >> 2, max(drop >> 3, 0)) - min(y >> 2, max(wrap(0 - drop) >> 3, 0)))
   }
 }
 fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32; most_pairs]) {
@@ -242,9 +243,9 @@ fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32;
     let y: i32 = wrap(p.gb[i] - by)
     let steep: i32 = wrap(x - y)
     let drop: i32 = wrap(steep + p.wa[i] - p.wb[i])
-    let much = min(p.wa[i] >> 2, max(drop, 0) >> 3) >> 7
-    let back = min(p.wb[i] >> 2, max(wrap(0 - drop), 0) >> 3) >> 7
-    goes[i] = wrap(min(much, max(steep, 0) >> 5) - min(back, max(wrap(0 - steep), 0) >> 5))
+    let much = min(p.wa[i] >> 2, max(drop >> 3, 0)) >> 7
+    let back = min(p.wb[i] >> 2, max(wrap(0 - drop) >> 3, 0)) >> 7
+    goes[i] = wrap(min(much, max(steep >> 5, 0)) - min(back, max(wrap(0 - steep) >> 5, 0)))
   }
 }
 

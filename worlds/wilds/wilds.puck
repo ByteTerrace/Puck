@@ -25,10 +25,11 @@
 /// out forgives a wrong drop, and the way back does not: it makes small differences large. Try `spoil(what = .water)`,
 /// a second later `hold_back(on = true)`, and within four more the sea around the flag comes apart into a checkerboard.
 ///
-/// The dial is `turn(pace)`. At rest it is 64, one phase a tick. On Zen 4 (AMD 1772, seed 7, without a window) a phase
-/// took about 65 us going on and 72 us going back in batches. At 60 Hz the tick has 16.7 ms. Going on it took 15.5 ms
-/// at 15360 and 16.8 ms at 16384. Holding back spends twice as many phases, so it gave in sooner, between 6144 (13.9
-/// ms) and 7168 (17.4 ms) while the past lasted. On one core a phase takes 167 us, and the tick gives in at 6400.
+/// The dial is `turn(pace)`. At rest it is 64, one phase a tick. On Zen 4 (AMD 1772, seed 7, without a window, nothing
+/// beside it) a phase took 42 us going on in batches and 77 us going back. At 60 Hz the tick has 16.7 ms. Going on it
+/// took 10.7 ms at 16384 and 16.0 ms at 24576. Holding back spends twice as many phases, so it gave in sooner, between
+/// 6144 (14.7 ms) and 8192 (19.6 ms) while the past lasted. On one core it took 11.1 ms at 12288 going on, and 43 ms at
+/// 6144 going back.
 ///
 /// `spoil(what)` breaks one thing to see it found. `show`, `draw_graph` and `recent` say what goes on.
 module Wilds
@@ -1509,7 +1510,7 @@ positional fn toys(
   let edge = max(abs(u), abs(v))
   let stud = far((u, v))
   let lit: float32 = if u < v then 0.07 else -0.07
-  let block: float32x3 = if edge > 0.465 then wood * 0.6
+  let block: float32x3 = if edge > 0.465 then wood * 0.8
       else if edge > 0.37 then wood * (1 + lit * 2)
       else if stud < 0.22 then wood * 1.12
       else if stud < 0.27 then wood * (0.86 + lit)
@@ -1936,7 +1937,7 @@ pass sky_seen: graphics(screen, blend = over) {
 // [stride] of the past that is left, and a hole where one is gone.
 const beads = most_stops
 const beads_from = 1 + 2 * most_chests
-const arrows_from = beads_from + beads
+const arrows_from = beads_from + 2 * beads
 const arrows = 4
 pass told: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
@@ -1975,17 +1976,19 @@ pass told: graphics(screen) {
       let ink: float32x3 = if is_edge then (0.25, 0.13, 0.2) else (0.98, 0.95, 0.87)
       return (((middle + point * under_seen) * narrow, 0, 1), ink)
     }
-    let nth = n - beads_from
+    // Each bead has a dark one under it, so that it shows on sand and on snow.
+    let nth = (n - beads_from) % beads
+    let is_under = n < beads_from + beads
     let ship: float32x2 = (float32(latest(boat.at.x)), float32(latest(boat.at.y)))
     let to: float32x2 = Angles.sincos(turns = 0.5 - float32(nth) / beads)
     let is_gone = u32(nth) * stride >= latest(left)
     // One bead is 64 phases. Even the very last phase has to show.
-    let ink = if is_gone then (0.16, 0.12, 0.26)
+    let ink = if is_gone or is_under then (0.16, 0.12, 0.26)
         else if latest(left) <= stride then (1, 0.06, 0.04)
         else if latest(left) < 4 * stride then (0.98, 0.5, 0.12)
         else (0.98, 0.95, 0.87)
     let size = if is_gone then 0.16 else 0.22 + 0.25 * float32(min(latest(left), stride)) / stride
-    let place = to * (6.5 * under_seen) + corner * size
+    let place = to * (6.5 * under_seen) + corner * (if is_under then size + 0.13 else size)
     return (placed(ship, place, true, eye_seen(latest(eye), shown(eye)), screen_size), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
