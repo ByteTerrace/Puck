@@ -184,6 +184,7 @@ export struct Checking {
   gives: u32                /// and the type of what a `return` in its block gives.
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
   in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
+  in_fact: bool             /// Whether a `where` is read, which counts exactly whatever types its numbers have.
   cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
   /// Whether nothing stands between that and what is read but sums, products and choices, which take the low bits of a
   /// number for all of it. The greater of two hangs on all of both.

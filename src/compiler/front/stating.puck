@@ -10,10 +10,10 @@ import Bodies
 import Bounds
 import Builtins
 import Checking
-import Core
 import Draft
 import Edges
 import Keeping
+import Kinds
 import Linear
 import Lists
 import Modules
@@ -130,8 +130,10 @@ positional fn read(
 positional fn compared(c: &Checking.Checking, node: u32, ask: u32, whose: Whose, count: u32, lanes: bool) {
   let d = &c.draft
   c.in_lanes = lanes
+  c.in_fact = true
   let found = Bodies.expression(&c, node, 0)
   c.in_lanes = false
+  c.in_fact = false
   if found.is != .value { return }
   let step = d.maker(found.value)
   if not step.op.is_comparison() or step.op == .unequal {
@@ -141,8 +143,7 @@ positional fn compared(c: &Checking.Checking, node: u32, ask: u32, whose: Whose,
   let reads = d.reads(step)
   let a = reads[0] else { return }
   let b = reads[1] else { return }
-  let body = stack(Core.Body)
-  d.show(&body)
+  let kind = fixed_of(&c, a, b)
   let many = max(Operators.lanes_of(&c, d.type_of(a)), Operators.lanes_of(&c, d.type_of(b)))
   for k in 0..max(many, 1) {
     let lane = if many > 1 then k + 1 else 0
@@ -151,26 +152,52 @@ positional fn compared(c: &Checking.Checking, node: u32, ask: u32, whose: Whose,
     let more: i256 = if step.op == .less or step.op == .greater then 1 else 0
     let sum = stack(Linear.Sum)
     if is_less {
-      sum.clear()
-      sum.add(&body, a, lane, 1)
-      sum.add(&body, b, lane, -1)
-      sum.more(more)
-      if not put(&c, &sum, ask, whose, count) { return }
+      apart(&c, &sum, kind, a, b, lane, more)
+      if not put(&c, &sum, kind, ask, whose, count) { return }
     }
     if is_more {
-      sum.clear()
-      sum.add(&body, b, lane, 1)
-      sum.add(&body, a, lane, -1)
-      sum.more(more)
-      if not put(&c, &sum, ask, whose, count) { return }
+      apart(&c, &sum, kind, b, a, lane, more)
+      if not put(&c, &sum, kind, ask, whose, count) { return }
     }
   }
 }
 
-// Puts the claim that [sum] is at most 0 behind the others. Returns whether it is one, and tells what is not.
-positional fn put(c: &Checking.Checking, sum: &Linear.Sum, ask: u32, whose: Whose, count: u32) -> bool {
+// The fixed-point type whose steps the comparison of [a] and [b] counts, or none where both are whole numbers.
+positional fn fixed_of(c: &Checking.Checking, a: u32, b: u32) -> Kinds.Kind {
+  let one = Operators.kind_of(&c, c.draft.type_of(a))
+  let other = Operators.kind_of(&c, c.draft.type_of(b))
+  return if one.is_fixed() then one else if other.is_fixed() then other else .none
+}
+
+// Has [sum] be how far [a] or a lane of it is past [b], and [more] steps of the type [kind], or of whole numbers.
+positional fn apart(c: &Checking.Checking, sum: &Linear.Sum, kind: Kinds.Kind, a: u32, b: u32, lane: u32, more: i256) {
   let d = &c.draft
-  if sum.count == 0 {
+  sum.clear(steps_of(kind))
+  sum.add(&d, a, lane, 1)
+  sum.add(&d, b, lane, -1)
+  sum.more(more)
+}
+
+// How many steps of the fixed-point type [kind] are 1, or 1 for none.
+positional fn steps_of(kind: Kinds.Kind) -> Edges.End {
+  return if kind == .none then Edges.of(1) else Edges.power(kind.fraction())
+}
+
+// Puts the claim that [sum] is at most 0 behind the others. Returns whether it is one, and tells what is not.
+positional fn put(
+  c: &Checking.Checking,
+  sum: &Linear.Sum,
+  kind: Kinds.Kind,
+  ask: u32,
+  whose: Whose,
+  count: u32,
+) -> bool {
+  let d = &c.draft
+  // A whole number stands as it is beside a `fixed64` alone, and only where each of its type is one of those.
+  let is_mixed = any(for one in sum.used() {
+    one.is_beside and (kind != .fixed64 or not Linear.is_each(&d, one.value, sum.unit, kind))
+  })
+  if sum.count == 0 or sum.is_between or is_mixed {
     no_fact(&c, ask)
     return false
   }
@@ -202,7 +229,6 @@ positional fn put(c: &Checking.Checking, sum: &Linear.Sum, ask: u32, whose: Whos
     far(&c, ask)
     return false
   }
-  let _ = d
   c.kept.push(
     &c.m.claims,
     Modules.Claim(
@@ -308,15 +334,11 @@ export positional fn ends(c: &Checking.Checking, node: u32, said: u32, inclusive
   let own = d.find(c.run("result"))
   let result = (d.locals.get(own) else Draft.Local()).value
   if end == nowhere or result == nowhere { return false }
-  let body = stack(Core.Body)
-  d.show(&body)
+  let kind = fixed_of(&c, result, end)
   let sum = stack(Linear.Sum)
-  sum.clear()
-  sum.add(&body, result, 0, 1)
-  sum.add(&body, end, 0, -1)
-  if not inclusive { sum.more(1) }
+  apart(&c, &sum, kind, result, end, 0, if inclusive then 0 else 1)
   let from = c.m.claims.count
-  if not put(&c, &sum, node, .end, count) { return false }
+  if not put(&c, &sum, kind, node, .end, count) { return false }
   if let one = &c.m.claims.used()[from] {
     one.said = c.run(c.kept.joined([if inclusive then "result <= " else "result < ", c.tree.text_of(node)]))
     one.is_end = true
@@ -340,11 +362,9 @@ export positional fn depth(c: &Checking.Checking, f: &Modules.Function, node: u3
     deep(&c, &f, part, Bounds.only(number))
     return
   }
-  let body = stack(Core.Body)
-  d.show(&body)
   let sum = stack(Linear.Sum)
-  sum.clear()
-  sum.add(&body, at, 0, 1)
+  sum.clear(Edges.of(1))
+  sum.add(&d, at, 0, 1)
   let from = c.m.terms.count
   var range = Bounds.exactly(sum.plus)
   for one in sum.used() {

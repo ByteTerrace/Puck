@@ -659,6 +659,7 @@ positional fn whole(
     if type == 0 and lanes_of(&c, one) == 1 and lanes_of(&c, other) == 1 and kind_of(&c, yields).is_integer() {
       type = bare(&c, spread(&c, yields, 1))
     }
+    if type == 0 and c.in_fact and is_whole(&c, one) and is_whole(&c, other) { type = c.plain(.i256) }
   }
   if type == 0 {
     apart(&c, a.type, b.type, node)
