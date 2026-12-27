@@ -107,11 +107,27 @@ export fn back_of(of: &History(T, N), tick: u32) -> u32? where T in any, N in 1.
   return from
 }
 
-/// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it. It is the entry at
-/// [back_of]. Returns `none` if there never was one, and if it went.
+/// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it: how things stood
+/// then. It is the entry at [back_of]. Returns `none` if there never was one, and if it went. What happened in just
+/// that tick is [of_tick].
 export fn at_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
   let back = of.back_of(tick) else { return none }
   return of.last(back)
+}
+
+/// Returns the last entry of just the tick [tick], and `none` if that has none or it went.
+export fn of_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
+  let back = of.back_of(tick) else { return none }
+  return if of.tick_of(back) == tick then of.last(back) else none
+}
+
+// How things stood is another question than what happened.
+example {
+  let h = stack(History(u32, 4))
+  h.add(tick = 3, entry = 30)
+  h.add(tick = 6, entry = 60)
+  h.at_tick(5) == 30 and h.of_tick(5) == none
+  h.at_tick(6) == 60 and h.of_tick(6) == 60 and h.of_tick(2) == none
 }
 
 // Any gaps between ticks, and several entries in one: the same as looking from the newest entry back.
