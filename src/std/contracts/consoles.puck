@@ -12,7 +12,7 @@ import Texts
 import Views
 
 /// The version of all of this. An end that has another one says so and stops.
-export const version: u32 = 1
+export const version: u32 = 2
 /// How many operations the node keeps, the ones under way among them.
 export const operations_most: u32 = 64
 /// How many steps an operation can have.
@@ -63,6 +63,8 @@ export struct Step {
   plan: [u8] = ""      /// The plan by which the state is read,
   offset: u32 = 0      /// where in the arena of that plan,
   bytes: u32 = 0       /// and how much.
+  /// 1 + the number of the bit in that arena without which nothing is there, for a place of a population. 0 is none.
+  taken: u64 = 0
   key: [u8] = ""       /// What the world exports the function as,
   question: [u8] = ""  /// the digests of the layouts of what it takes and gives,
   answer: [u8] = ""
@@ -102,6 +104,7 @@ export positional fn put_step(w: &Texts.Writer, it: Step) {
   w.write_value(it.count)
   w.write_value(it.offset)
   w.write_value(it.bytes)
+  w.write_value(it.taken)
   w.write_value(it.key_at)
   w.write_value(it.key_bytes)
   for text in stack([it.world, it.plan, it.key, it.question, it.answer, it.given, it.note]) { put_text(&w, text) }
@@ -119,6 +122,7 @@ export positional fn read_step(r: &Readers.Reader) -> Step {
   it.count = r.long()
   it.offset = r.word()
   it.bytes = r.word()
+  it.taken = r.long()
   it.key_at = r.word()
   it.key_bytes = r.word()
   it.world = r.long_text()
@@ -180,6 +184,7 @@ property(act: Act, line: u32, at: u64, count: u64, bytes: u32, key: [u8], given:
     at = at,
     count = count,
     bytes = bytes,
+    taken = at,
     key = key,
     question = digest,
     given = given,
@@ -193,6 +198,7 @@ property(act: Act, line: u32, at: u64, count: u64, bytes: u32, key: [u8], given:
   let same = read_step(&r)
   not r.cut and r.rest == ""
   same.act == act and same.line == line and same.at == at and same.count == count and same.bytes == bytes
+  same.taken == at
   same.key == key and same.given == given and same.note == note and same.question == digest[..] and same.answer == ""
   if cut >= length(all) { return true }
   r.open(all[0..cut])
@@ -476,7 +482,8 @@ export positional fn write_notice(w: &Texts.Writer, it: &Notice) {
 export positional fn read_notice(text: [u8], to: &Notice) -> bool {
   let r = stack(Texts.Cursor(rest = text))
   let first = r.read_until('\n') else { return false }
-  if first != "puck-console 1" { return false }
+  let rest = stack(Texts.Cursor(rest = first))
+  if not rest.consume_prefix("puck-console ") or Texts.parse_u64(text = rest.rest) != version { return false }
   let process = number_after(&r, "process ") else { return false }
   to.process = process else { return false }
   to.port = number_after(&r, "port ") else { return false }

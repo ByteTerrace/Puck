@@ -88,7 +88,8 @@ machine stay with whom they belong to.
 A read copies bytes of the state between two ticks, by the [layout](layout.md) of the plan that the world
 runs then. The world does not know of it. What a line tells is a value of [JSON](json.md): a struct is an object, an array
 or a [population](lang.md#populations) a list, an enum the name of its variant, an optional value it or `null`, and a
-number its shortest form. A row that nobody has is `null`. [Valued](../src/puckc/valued.puck) makes it from the layout
+number its shortest form. A row that nobody has is `null`. Of a population, `flock[3].at` reads that place alone, so its
+size is no limit, and is refused if nobody is there. [Valued](../src/puckc/valued.puck) makes it from the layout
 alone, and makes the text for people from that. `puckc run` says a state at its end by the same two.
 
 A picture shows one tick: the frame is drawn from the scenes after that, with nothing between two ticks and

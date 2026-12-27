@@ -2089,6 +2089,13 @@ positional fn serve_step(
       let bytes = w.state_of()[step.offset..u64(step.offset) + step.bytes] else {
         return answered(&node, &o, &room, step, at, "", "the state has no such bytes")
       }
+      if step.taken != 0 {
+        let bit = step.taken - 1
+        let byte = w.state_of()[bit / 8] else 0
+        if (byte >> (bit & 7)) & 1 == 0 {
+          return answered(&node, &o, &room, step, at, "", "nobody is at this place now")
+        }
+      }
       return answered(&node, &o, &room, step, at, bytes, "")
     }
     ask { return serve_ask(host, &node, &o, &room, step, i, at) }
@@ -2156,7 +2163,18 @@ positional fn is_shown_there(node: &State, step: Consoles.Step) -> bool {
   if not w.has_state() { return false }
   let exports = view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.exports
   let end = u64(step.offset) + step.bytes
-  return any(for one in exports { step.offset >= one.offset and end <= u64(one.offset) + one.bytes })
+  return any(for one in exports { shows(one, step.offset, end) and shows_bit(one, step.taken) })
+}
+
+positional fn shows(one: Plans.Export, from: u32, end: u64) -> bool {
+  return from >= one.offset and end <= u64(one.offset) + one.bytes
+}
+
+// Whether the byte of the bit [taken], as in [Consoles.Step.taken], lies in what is exported, if there is one.
+positional fn shows_bit(one: Plans.Export, taken: u64) -> bool {
+  if taken == 0 { return true }
+  let at = (taken - 1) / 8
+  return at >= one.offset and at < u64(one.offset) + one.bytes
 }
 
 // What the worlds of the node are, in [to], and no more of them than fit there.

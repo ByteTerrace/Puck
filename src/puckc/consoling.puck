@@ -414,6 +414,7 @@ positional fn reads(
   to.offset = sat(offset + there.at)
   let type = held.types[there.type] else { return false }
   to.bytes = type.bytes
+  to.taken = if there.taken == 0 then 0 else sat(there.taken + u64(offset) * 8)
   note.world = world.standing.family
   note.layout = layout
   note.type = there.type
