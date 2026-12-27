@@ -127,7 +127,7 @@ export positional fn surveys(w: &Weaving.Loom) {
     let own = w.l.body.step(at)
     // A loop whose turns somebody asks about counts them.
     if own.op == .turns_left or (own.op == .check and own.asks == .turns and not Weaving.is_proved(&w, at)) {
-      w.indexed[own.number] = true else { }
+      if u64(own.number) < length(w.indexed) { w.indexed[own.number] = true }
     }
     for v in w.l.body.reads(own) {
       if let last = &w.last_read[v..][0..1] { last[0] = max(last[0], at) }

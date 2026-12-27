@@ -1,0 +1,259 @@
+/// What one body wrote apart from the module, which it only reads: the rows that it appended, its own row, its code and
+/// its mistakes. A row that it appended has the number that it would have had if the body were the only one: behind
+/// those of the declarations. [join] puts it behind the rows of the bodies that came before and mends each number that
+/// names it, so that the order of the bodies in the source says what comes out, and not which core was done first.
+///
+/// A join costs as much as the body wrote, and one look in a map for each row that another body can have brought too.
+module Made
+import Core
+import Edges
+import Growable
+import Lists
+import Maps
+import Modules
+import Said
+import Spans
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// How many rows the declarations have, at which each body begins.
+export struct Base {
+  functions: u32 = 0
+  params: u32 = 0
+  claims: u32 = 0
+  terms: u32 = 0
+  ends: u32 = 0
+  keeps: u32 = 0
+  constants: u32 = 0
+  numbers: u32 = 0
+}
+
+export positional fn base(m: &Modules.Module) -> Base {
+  return Base(
+    functions = m.functions.count,
+    params = m.params.count,
+    claims = m.claims.count,
+    terms = m.terms.count,
+    ends = m.ends.count,
+    keeps = m.kept.count,
+    constants = m.constants.count,
+    numbers = m.numbers.count,
+  )
+}
+
+/// What the body of the function [at] wrote.
+export struct Made {
+  is_done: bool = false       /// Whether a core wrote it.
+  at: u32 = 0
+  own: Modules.Function = Modules.Function()
+  code: Core.Body             /// Its code, whose rows count from their own first one.
+  functions: [Modules.Function] = []
+  params: [Modules.Param] = []
+  claims: [Modules.Claim] = []
+  terms: [Modules.Term] = []
+  ends: [Modules.End] = []
+  keeps: [Modules.Kept] = []
+  constants: [Modules.Constant] = []
+  numbers: [Edges.End] = []
+  sets: [Writing.Set] = []    /// The scripts that it starts and stops.
+  mistakes: [Said.Mistake] = []
+  edits: [Said.Edit] = []
+  words: [u8] = []
+}
+
+/// What all joins of a module share.
+export struct Joined {
+  base: Base = Base()
+  /// The number of each constant of another module that has a row here, by the name of that module and its number there.
+  constants: Maps.Map(u64, u32)
+  homes: Maps.Map(u32, u32)   // The number among the others of each module, by the name that it has itself.
+}
+
+/// Begins to join bodies to the module of [c], which has the rows of its declarations.
+export positional fn begin(j: &Joined, c: &Writing.Writer) {
+  j.base = base(&c.s.m)
+  for k in 0..c.s.m.constants.count {
+    let own = c.s.m.constants.get(k) else { break }
+    if own.there != nowhere { put(&c, &j.constants, key(own.home, own.there), k) }
+  }
+  for k in 0..min(length(c.s.others), 1 << 30) {
+    let one = &c.s.others[k] else { break }
+    put_home(&c, &j, if one.own == 0 then one.name else one.own, sat(u32(k)))
+  }
+}
+
+positional fn key(home: u32, there: u32) -> u64 { return (u64(home) << 32) | there }
+
+positional fn put(c: &Writing.Writer, to: &Maps.Map(u64, u32), of: u64, value: u32) {
+  if not Growable.put(into = &to, key = of, value = value, from = &c.s.kept.from) { c.s.kept.mark_short() }
+}
+
+positional fn put_home(c: &Writing.Writer, j: &Joined, name: u32, value: u32) {
+  if not Growable.put(into = &j.homes, key = name, value = value, from = &c.s.kept.from) { c.s.kept.mark_short() }
+}
+
+/// Puts what [made] has behind the rows of the module of [c].
+export positional fn join(c: &Writing.Writer, j: &Joined, made: &Made) {
+  let numbers: &[u32] = c.work.zeros(length(made.constants))
+  constants(&c, &j, &made, numbers)
+  let functions: &[u32] = c.work.zeros(length(made.functions))
+  brought(&c, &j, &made, functions)
+  var own = made.own
+  own.code = code(&c, &j, &made, functions, numbers)
+  if let row = &c.s.m.functions.used()[made.at] { row = own }
+  for one in made.sets { c.s.kept.push(&c.sets, one) }
+  mistakes(&c, &made)
+}
+
+// The number that the function [at] of a body has in the module.
+positional fn function_of(j: &Joined, at: u32, to: [u32]) -> u32 {
+  if at == nowhere or at < j.base.functions { return at }
+  return to[at - j.base.functions] else at
+}
+
+positional fn constant_of(j: &Joined, at: u32, to: [u32]) -> u32 {
+  if at == nowhere or at < j.base.constants { return at }
+  return to[at - j.base.constants] else at
+}
+
+// Each row of another module is there once, whichever body brought it first.
+positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
+  for k in 0..length(made.constants) {
+    var own = made.constants[k]
+    let is_brought = own.there != nowhere
+    if is_brought {
+      if let had = j.constants.get(key(own.home, own.there)) {
+        to[k] = had
+        continue
+      }
+    }
+    // The numbers of one that is brought lie in the module that has it.
+    if not is_brought and own.numbers.count > 0 and own.numbers.at >= j.base.numbers {
+      let at = c.s.m.numbers.count
+      let from = own.numbers.at - j.base.numbers
+      for n in 0..own.numbers.count { c.s.kept.push(&c.s.m.numbers, made.numbers[sat(from + n)] else Edges.End()) }
+      own.numbers = Spans.since(at = at, end = c.s.m.numbers.count)
+    }
+    let row = c.s.kept.put(&c.s.m.constants, own)
+    to[k] = row
+    if is_brought { put(&c, &j.constants, key(own.home, own.there), row) }
+  }
+}
+
+// The same of the functions, whose numbers [Writing.Writer.brought] keeps for whoever reads code after this.
+positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
+  let had: &[bool] = c.work.zeros(length(made.functions))
+  for k in 0..length(made.functions) {
+    let own = made.functions[k]
+    let home = j.homes.get(own.home) else nowhere
+    if let row = c.brought.get(key(home, own.there)) {
+      to[k] = row
+      had[k] = true
+      continue
+    }
+    var row = own
+    row.params = moved(&c, &c.s.m.params, made.params, own.params, j.base.params)
+    let claims = c.s.m.claims.count
+    for n in 0..own.claims.count {
+      let claim = made.claims[sat(own.claims.at - j.base.claims + n)] else break
+      var one = claim
+      one.terms = moved(&c, &c.s.m.terms, made.terms, claim.terms, j.base.terms)
+      c.s.kept.push(&c.s.m.claims, one)
+    }
+    row.claims = Spans.since(at = claims, end = c.s.m.claims.count)
+    row.falls = moved(&c, &c.s.m.terms, made.terms, own.falls, j.base.terms)
+    row.ends = moved(&c, &c.s.m.ends, made.ends, own.ends, j.base.ends)
+    row.keeps = moved(&c, &c.s.m.kept, made.keeps, own.keeps, j.base.keeps)
+    to[k] = c.s.kept.put(&c.s.m.functions, row)
+    put(&c, &c.brought, key(home, own.there), to[k])
+  }
+  // A version names others that came along.
+  for k in 0..length(made.functions) {
+    if had[k] else true { continue }
+    let at = to[k] else continue
+    if let row = &c.s.m.functions.used()[at] {
+      row.first = function_of(&j, row.first, to)
+      row.next = function_of(&j, row.next, to)
+      row.whole = function_of(&j, row.whole, to)
+    }
+  }
+}
+
+// Puts the rows of [from] that [of] says, counted from [base], behind [to] and says where they are now.
+positional fn moved(
+  c: &Writing.Writer,
+  to: &Lists.List(T),
+  from: [T],
+  of: Spans.Span,
+  base: u32,
+) -> Spans.Span where T in any {
+  let at = to.count
+  if of.count > 0 and of.at >= base {
+    let first = of.at - base
+    for n in 0..of.count { if let one = from[sat(first + n)] { c.s.kept.push(&to, one) } }
+  }
+  return Spans.since(at = at, end = to.count)
+}
+
+// Puts the code of the body behind that of the module, with the numbers of its functions and constants mended.
+positional fn code(c: &Writing.Writer, j: &Joined, made: &Made, functions: [u32], constants: [u32]) -> Core.Code {
+  let body = &made.code
+  let to = &c.s.m.core
+  let out = Core.Code(
+    steps = c.s.kept.put_all(&to.steps, body.steps),
+    values = c.s.kept.put_all(&to.values, body.values),
+    regions = c.s.kept.put_all(&to.regions, body.regions),
+    operands = c.s.kept.put_all(&to.operands, body.operands),
+    numbers = c.s.kept.put_all(&to.numbers, body.numbers),
+    ways = c.s.kept.put_all(&to.ways, body.ways),
+    handed = c.s.kept.put_all(&to.handed, body.handed),
+  )
+  let steps = to.steps.used()
+  for k in 0..out.steps.count {
+    let at = sat(out.steps.at + k)
+    if steps[at].op == .call { steps[at].number = function_of(&j, steps[at].number, functions) }
+    if steps[at].op == .table { steps[at].number = constant_of(&j, steps[at].number, constants) }
+    if steps[at].op != .check { continue }
+    if steps[at].asks == .calls { steps[at].number = function_of(&j, steps[at].number, functions) }
+    if steps[at].asks == .claim or steps[at].asks == .falls {
+      steps[at].other = function_of(&j, steps[at].other, functions)
+    }
+  }
+  let handed = to.handed.used()
+  for k in 0..out.handed.count {
+    let at = sat(out.handed.at + k)
+    if handed[at].is == .function { handed[at].number = function_of(&j, handed[at].number, functions) }
+  }
+  return out
+}
+
+// Tells the mistakes of a body behind those that are told. The words of each move with it.
+positional fn mistakes(c: &Writing.Writer, made: &Made) {
+  let b = &c.s.book
+  for one in made.mistakes {
+    if b.mistakes.count >= Said.most { return }
+    if any(for had in b.mistakes.used() { had.code == one.code and had.start == one.start }) { continue }
+    var told = one
+    told.problem = words(&c, made.words, one.problem)
+    told.note = words(&c, made.words, one.note)
+    told.help = words(&c, made.words, one.help)
+    told.name = words(&c, made.words, one.name)
+    let first = b.edits.count
+    for n in 0..one.edits.length {
+      let edit = made.edits[sat(one.edits.start + n)] else break
+      var own = edit
+      own.text = words(&c, made.words, edit.text)
+      b.supply.push(&b.edits, own)
+    }
+    told.edits = Said.Run(first, b.edits.count - first)
+    b.supply.push(&b.mistakes, told)
+  }
+}
+
+positional fn words(c: &Writing.Writer, from: [u8], of: Said.Run) -> Said.Run {
+  let b = &c.s.book
+  let at = b.words.count
+  b.put(from[of.start..][0..of.length] else "")
+  return Said.Run(at, b.words.count - at)
+}

@@ -1,0 +1,314 @@
+/// Where the values of a function are while the x86-64 notes are written, and the few things that every instruction
+/// does with that: read a value into a register, name memory, and move many values at once.
+///
+/// r10 and r11 hold nothing from one instruction of [Lir] to the next, nor do xmm14 and xmm15.
+module Seats
+import Allot
+import Assembler
+import Instructions
+import Lir
+import Lists
+import Notes
+
+export const rax: u8 = 0
+export const rcx: u8 = 1
+export const rdx: u8 = 2
+export const rsp: u8 = 4
+export const rbp: u8 = 5
+export const r10: u8 = 10
+export const r11: u8 = 11
+export const xmm14: u8 = 30
+export const xmm15: u8 = 31
+
+/// The frame of a function. All distances go down from rbp.
+export struct Frame {
+  framed: bool = false
+  saved: u32 = 0               /// The registers that it pushes behind rbp,
+  room: u32 = 0                /// and the bytes that it takes below them.
+  buffers: &[u32]              /// By buffer how far down it begins.
+  slots: u32 = 0               /// How far down the slots of values begin.
+  temp: u32 = 0                /// How far down 32 bytes lie in which vectors are put together.
+  pointer: u32 = 0             /// The distance from rsp of the slot in which an address to call waits.
+}
+
+/// The notes of a function while they are made.
+export struct Work {
+  n: Notes.Notes
+  homes: [Allot.Home]
+  regs: [Lir.Reg]
+  frame: Frame
+  hides: bool
+}
+
+/// A place in memory.
+export struct Mem {
+  base: u8 = 255               /// [Instructions.no_register] for what lies beside the code.
+  index: u8 = 255
+  scale: u8 = 1
+  disp: i32 = 0
+  symbol: u32 = 0
+  buffer: u8 = 0               /// The buffer of the frame and 1, in a function that has to do with secrets.
+}
+
+/// The first row of the instruction [name] and which of its family it is.
+export positional fn named(name: [u8]) -> Instructions.Named {
+  return Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+}
+
+/// Whether [value] is a number that an instruction on [size] bytes can hold.
+export positional fn is_small(value: u64, size: u8) -> bool { return size <= 4 or Notes.is_small(value) }
+
+// The place of the value [number] in a register or in its slot.
+positional fn home(w: &Work, number: u32) -> Notes.Spot {
+  let home = w.homes[number] else { return Notes.Spot() }
+  if home.in_register { return Notes.register(home.register) }
+  let bytes = max(u32((w.regs[number] else Lir.Reg()).bytes), 8)
+  let down = i64(w.frame.slots) + home.slot + bytes
+  return Notes.slot(rbp, sat(i32(-down)), u8(min(bytes, 64) / 8))
+}
+
+/// Where the operand [a] is.
+export positional fn spot(w: &Work, a: Lir.Arg) -> Notes.Spot {
+  if a.what == .value { return w.home(a.value) }
+  if a.what == .buffer {
+    let down = w.frame.buffers[a.value] else 0
+    let buffer: u8 = if w.hides then u8(min(a.value, 253) + 1) else 0
+    return Notes.Spot(disp = sat(i32(i64(a.past) - down)), at = .address, register = rbp, buffer = buffer)
+  }
+  if a.what == .symbol or a.what == .contents {
+    return Notes.Spot(
+      disp = a.past,
+      symbol = a.value,
+      at = if a.what == .symbol then .address else .outside,
+      register = Instructions.no_register,
+    )
+  }
+  return Notes.Spot(number = a.number, at = .number)
+}
+
+/// Moves one value from a place to another. It leaves the flags alone.
+export positional fn move(w: &Work, to: Notes.Spot, from: Notes.Spot) { w.n.move(to, from, r11, false) }
+
+/// Reads [a] into the register [to].
+export positional fn get(w: &Work, to: u8, a: Lir.Arg) { w.move(Notes.register(to), w.spot(a)) }
+
+/// Writes the register [from] to where [a] lives.
+export positional fn put(w: &Work, a: Lir.Arg, from: u8) {
+  if a.what != .value { return }
+  w.move(w.spot(a), Notes.register(from))
+}
+
+/// The general register that [a] lives in, or [Instructions.no_register].
+export positional fn register_of(w: &Work, a: Lir.Arg) -> u8 {
+  let at = w.spot(a)
+  return if Notes.is_general(at) then at.register else Instructions.no_register
+}
+
+/// A general register that holds [a]: its own, or else [scratch].
+export positional fn held(w: &Work, a: Lir.Arg, scratch: u8) -> u8 {
+  let own = w.register_of(a)
+  if own != Instructions.no_register { return own }
+  w.get(scratch, a)
+  return scratch
+}
+
+/// The general register in which the result [d] is worked out: its own, or else [scratch].
+export positional fn target(w: &Work, d: Lir.Arg, scratch: u8) -> u8 {
+  let own = w.register_of(d)
+  return if own != Instructions.no_register then own else scratch
+}
+
+/// Notes the instruction [row] on two registers.
+export positional fn pair(w: &Work, row: Instructions.Named, size: u8, a: u8, b: u8) {
+  w.n.add(Assembler.Note(row = row.row, member = row.member, size = size, a = a, b = b, count = 2))
+}
+
+/// On three.
+export positional fn three(w: &Work, row: Instructions.Named, size: u8, a: u8, b: u8, c: u8) {
+  w.n.add(Assembler.Note(row = row.row, member = row.member, size = size, a = a, b = b, c = c, count = 3))
+}
+
+/// On one.
+export positional fn one(w: &Work, row: Instructions.Named, size: u8, a: u8) {
+  w.n.add(Assembler.Note(row = row.row, member = row.member, size = size, a = a, count = 1))
+}
+
+/// On none.
+export positional fn bare(w: &Work, row: Instructions.Named) {
+  w.n.add(Assembler.Note(row = row.row, member = row.member, size = 4))
+}
+
+/// On a register and a number.
+export positional fn with(w: &Work, row: Instructions.Named, size: u8, a: u8, number: i64) {
+  w.n.add(Assembler.Note(
+    row = row.row,
+    member = row.member,
+    size = size,
+    a = a,
+    count = 1,
+    number = number,
+    numbered = true,
+  ))
+}
+
+/// On two registers and a number.
+export positional fn pair_with(w: &Work, row: Instructions.Named, size: u8, a: u8, b: u8, number: i64) {
+  w.n.add(Assembler.Note(
+    row = row.row,
+    member = row.member,
+    size = size,
+    a = a,
+    b = b,
+    count = 2,
+    number = number,
+    numbered = true,
+  ))
+}
+
+// Notes [note], whose memory operand is [m].
+positional fn at_memory(w: &Work, note: Assembler.Note, m: Mem) {
+  var made = note
+  made.base = m.base
+  made.index = m.index
+  made.scale = m.scale
+  made.disp = m.disp
+  made.buffer = m.buffer
+  if m.base == Instructions.no_register { w.n.reach(m.symbol, m.disp) }
+  w.n.add(made)
+}
+
+/// The instruction [row] that reads [m], with the register [a] in front.
+export positional fn memory(w: &Work, row: Instructions.Named, size: u8, a: u8, m: Mem) {
+  let note = Assembler.Note(row = row.row, member = row.member, size = size, a = a, b = Assembler.memory, count = 2)
+  w.at_memory(note, m)
+}
+
+/// The instruction [row] that writes [m], from the register [b].
+export positional fn into(w: &Work, row: Instructions.Named, size: u8, m: Mem, b: u8) {
+  let note = Assembler.Note(row = row.row, member = row.member, size = size, a = Assembler.memory, b = b, count = 2)
+  w.at_memory(note, m)
+}
+
+/// The same from a number.
+export positional fn into_number(w: &Work, row: Instructions.Named, size: u8, m: Mem, number: i64) {
+  let note = Assembler.Note(
+    row = row.row,
+    member = row.member,
+    size = size,
+    a = Assembler.memory,
+    count = 1,
+    number = number,
+    numbered = true,
+  )
+  w.at_memory(note, m)
+}
+
+/// The instruction [row] on the register [a] and what [b] is, where it lies if the instruction can read it there. A
+/// number that it cannot hold goes into [scratch] first.
+export positional fn read(w: &Work, row: Instructions.Named, size: u8, a: u8, b: Lir.Arg, scratch: u8) {
+  let at = w.spot(b)
+  if at.at == .register {
+    w.pair(row, size, a, at.register)
+  } else if Notes.is_slot(at) {
+    w.memory(row, size, a, Mem(base = at.register, disp = at.disp))
+  } else if at.at == .number and is_small(at.number, size) {
+    w.with(row, size, a, wrap(at.number))
+  } else {
+    w.get(scratch, b)
+    w.pair(row, size, a, scratch)
+  }
+}
+
+/// The place that [base] + [index] * [scale] + [disp] names. It may take r10 for the base and r11 for the index.
+export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Mem {
+  var made = Mem(scale = scale, disp = disp)
+  let indexed = index.what != .none
+  if base.what == .buffer {
+    let at = w.spot(base)
+    made.base = rbp
+    made.disp = sat(i32(i64(disp) + at.disp))
+    made.buffer = at.buffer
+  } else if base.what == .symbol and not indexed {
+    made.base = Instructions.no_register
+    made.symbol = base.value
+    made.disp = sat(i32(i64(disp) + base.past))
+    return made
+  } else {
+    made.base = w.held(base, r10)
+  }
+  if indexed {
+    if index.what == .number {
+      let at: i64 = wrap(index.number)
+      let all = sat(sat(at * i64(scale)) + i64(made.disp))
+      if all >= -(1 << 30) and all <= 1 << 30 {
+        made.disp = wrap(i32(all))
+        return made
+      }
+    }
+    made.index = w.held(index, r11)
+  }
+  return made
+}
+
+/// Puts the address of [m] in r10, which frees r11.
+export positional fn gathered(w: &Work, m: Mem) -> Mem {
+  w.memory(named("lea"), 8, r10, m)
+  return Mem(base = r10, buffer = m.buffer)
+}
+
+// Whether what [from] reads is written by a move to [to].
+positional fn reads(from: Notes.Spot, to: Notes.Spot) -> bool {
+  if to.at == .register { return from.at == .register and from.register == to.register }
+  return Notes.is_slot(from) and Notes.is_slot(to) and from.register == to.register and from.disp == to.disp
+}
+
+/// One move of many that happen at once.
+export struct Move { to: Notes.Spot = Notes.Spot() from: Notes.Spot = Notes.Spot() }
+
+/// Makes the [moves] as if they happened all at once. It leaves the flags alone and uses r10, r11, xmm14 and xmm15.
+export positional fn move_all(w: &Work, moves: &[Move]) {
+  var count: u64 = 0
+  for k in 0..length(moves) {
+    let m = moves[k]
+    if Notes.same(m.to, m.from) { continue }
+    moves[count] = m else { break }
+    count += 1 else { break }
+  }
+  // Each look for a move that can be made costs the square of the list, which is what a call takes or a loop carries.
+  while count != 0 bound 1 << 24 {
+    var chosen: u64 = count
+    for k in 0..count {
+      let to = (moves[k] else Move()).to
+      if not any(for j in 0..count { j != k and reads((moves[j] else Move()).from, to) }) {
+        chosen = k
+        break
+      }
+    }
+    if chosen < count {
+      let m = moves[chosen] else { break }
+      w.move(m.to, m.from)
+    } else {
+      // Each place is read: the moves that are left form rings.
+      chosen = 0
+      let m = moves[0] else { break }
+      if Notes.is_general(m.to) and Notes.is_general(m.from) {
+        w.n.exchange(m.to.register, m.from.register)
+        for j in 1..count {
+          if let other = &moves[j] {
+            if reads(other.from, m.to) { other.from = m.from } else if reads(other.from, m.from) { other.from = m.to }
+          }
+        }
+      } else {
+        // What is about to be lost waits in a register, and who reads it reads it there.
+        let vector = Notes.is_vector(m.to) or Notes.is_vector_slot(m.to)
+        let kept = Notes.register(if vector then xmm14 else r10)
+        w.move(kept, m.to)
+        for j in 0..count { if let other = &moves[j] { if reads(other.from, m.to) { other.from = kept } } }
+        continue
+      }
+    }
+    let last = moves[count - 1 else 0] else { break }
+    moves[chosen] = last else { break }
+    count = count - 1 else 0
+  }
+}

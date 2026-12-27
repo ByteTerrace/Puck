@@ -1,0 +1,92 @@
+/// The bytes that a module of WebAssembly is made of (WebAssembly 3.0, chapter 5), to write and to read: types, texts
+/// and sections with their size before them. [WebRules] has the instructions.
+module WebBytes
+import Lists
+import Readers
+import Supplies
+
+/// What a module begins with: that it is one, and its version.
+export const first_bytes: [u8] = "\0asm\u{1}\0\0\0"
+
+/// The sections by their numbers, in the order in which they stand. Those with the number 0 have a name and stand
+/// anywhere.
+export enum Section: u8 {
+  named = 0 types = 1 imports = 2 functions = 3 exports = 7 elements = 9 codes = 10 constants = 11
+}
+
+/// What a module takes or shows.
+export enum Sort: u8 { function = 0 table = 1 memory = 2 global = 3 }
+
+/// The types of numbers. A text has a letter for each: `i` an `i32`, `l` an `i64`, `f` an `f32`, `d` an `f64` and `v` a
+/// `v128`. [none] is that of a place where nothing was put yet.
+export enum Type: u8 { none = 0 v128 = 0x7B f64 = 0x7C f32 = 0x7D i64 = 0x7E i32 = 0x7F }
+
+/// What stands before the takes and gives of a function, and the type of what a table has.
+export const function_type: u8 = 0x60
+export const any_function: u8 = 0x70
+
+/// The flags of a table and a memory: that they have a greatest size, and addresses of 64 bits. Threads can share a
+/// memory with 2 more.
+export const has_most: u8 = 1
+export const has_long_addresses: u8 = 4
+
+positional struct Letter { letter: u8 type: Type }
+const by_letter: [Letter] = [('i', .i32), ('l', .i64), ('f', .f32), ('d', .f64), ('v', .v128)]
+
+/// The type that [letter] stands for.
+export positional fn type_of(letter: u8) -> Type {
+  return first(for it in by_letter where it.letter == letter { it.type }) else .i32
+}
+
+/// The letter for the type that a module has as [byte], or 0 for one that the compiler never writes.
+export positional fn letter_of(byte: u8) -> u8 {
+  return first(for it in by_letter where u8(it.type) == byte { it.letter }) else 0
+}
+
+/// The types of [letters] as bytes.
+export positional fn typed(room: &Supplies.Supply, letters: [u8]) -> [u8] {
+  let made: &[u8] = room.zeros(length(letters))
+  for k in 0..length(made) { made[k] = u8(type_of(letters[k] else 'i')) }
+  return made
+}
+
+/// The globals that every module takes, each an address of 64 bits: where the stack in memory ends, where the constants
+/// of the module begin, and the place in the table of functions from which on it has its own.
+export const global_stack: u8 = 0
+export const global_base: u8 = 1
+export const global_first: u8 = 2
+/// Their names, by those numbers.
+export const globals: [[u8]] = ["stack", "base", "first"]
+
+/// The number of the function that every module takes first, which hears why the program stops.
+export const fault_function: u8 = 0
+
+// ---- Writing
+
+/// Puts all bytes of [n] behind [to], the lowest first.
+export positional fn fixed(room: &Supplies.Supply, to: &Lists.List(u8), n: T) where T in u32, u64 {
+  let own = stack([u8; 8])
+  let some = &own[0..size(T)]
+  store(T, some, n)
+  room.push_all(&to, some)
+}
+
+/// Puts [text] behind [to], with its length before it.
+export positional fn text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
+  room.push_leb(&to, length(text))
+  room.push_all(&to, text)
+}
+
+/// Puts the section [id] with [content] behind [to].
+export positional fn section(room: &Supplies.Supply, to: &Lists.List(u8), id: Section, content: [u8]) {
+  room.push(&to, u8(id))
+  text(&room, &to, content)
+}
+
+// ---- Reading
+
+/// The next bytes with their count before them.
+export positional fn text_of(b: &Readers.Reader) -> [u8] { return b.take(b.leb(32)) }
+
+/// Whether nothing is left and nothing was missing.
+export positional fn is_whole(b: &Readers.Reader) -> bool { return not b.cut and b.rest == "" }

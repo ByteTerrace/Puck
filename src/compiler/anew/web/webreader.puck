@@ -1,0 +1,1479 @@
+/// Reads a function of WebAssembly back into PIR, for [WebModules]. It holds the code to the rules of the
+/// specification on the way (WebAssembly 3.0, chapter 3 and the algorithm of its appendix): the types on the stack, the
+/// labels, the locals and the signatures. What a browser would refuse is refused here, and so is an instruction that no
+/// back end of this compiler writes ([WebRules]).
+///
+/// An address stays what it is: the globals of the page stand for addresses of this process, so a load reads where it
+/// would have read without WebAssembly. The place of a function in the table becomes the address of that function. The
+/// stack in memory is a parameter of each function that uses it, and a function that is called from outside brings as
+/// many bytes for it as the module says that it needs.
+///
+/// WebAssembly has jumps out of blocks and returns in the middle, and PIR has neither. A way that leaves carries a
+/// number for the label that it goes to. The code behind the block then stands in a branch that such a way does not
+/// take, up to the end of that label ([Guard]).
+module WebReader
+import Edited
+import Graphs
+import Indexes
+import Kinds
+import Lists
+import Pir
+import Readers
+import Spans
+import Supplies
+import Views
+import WebBytes
+import WebHelps
+import WebLanes
+import WebRules
+
+const nowhere: u32 = Pir.nowhere
+// The label of the function, and the most that can be open where one of them is jumped to from further in.
+const most_labels: u32 = 63
+
+// What a function takes and gives, each a letter as in [WebRules], and how deep it can call itself.
+export struct Shape { takes: [u8] = "" gives: [u8] = "" }
+
+export struct Function {
+  shape: Shape = Shape()
+  code: [u8] = ""
+  name: u32 = 0        // Its symbol in the module that is made.
+  stacks: bool = false  // Whether it uses the stack in memory, so that it takes its end.
+  depth: u32 = 0
+  counted: bool = false
+  calls: u64 = 0
+  asked: bool = false  // Whether anything calls it, if it is one of [WebLanes].
+}
+
+// Where the way through the code goes on.
+export struct Exit {
+  falls: bool = false  // It can come to the next instruction,
+  to: u64 = 0          // or to one of these labels, a bit for each,
+  tag: u32 = nowhere   // which this value says: 0 for the next instruction, and else one more than the label.
+}
+
+export struct Item { type: u8 = 0 value: u32 = nowhere truth: bool = false }
+
+export enum Sort: u8 {
+  function = 0
+  block = 1
+  loop = 2
+  branch = 3
+  other = 4
+  way = 5              // A block behind whose end stands the code for some numbers of a `br_table`,
+  ways = 6             // and the one around all of these.
+}
+
+export struct Frame {
+  sort: Sort = .function
+  base: u32 = 0        // How many items lie below it.
+  label: u32 = 0       // How many others that code can leave for stand around it: all but a [Sort.way].
+  chosen: u32 = 0      // Of a [Sort.way] or [Sort.ways] the row in [Work.chosen].
+  dead: bool = false   // Whether nothing gets to what stands there, by the rules of the types.
+  live: bool = true    // Whether anything gets to its beginning.
+  written: Spans.Span = Spans.Span()  // The locals that it writes.
+  saved: Spans.Span = Spans.Span()  // What they had at its beginning.
+  step: u32 = nowhere
+  region: u32 = 0      // The region that it stands in, and the one in which its code begins.
+  inside: u32 = 0
+  guards: u32 = 0      // How many of these were open before it.
+  again: u32 = nowhere  // Of a loop, the condition for another turn where that stands at its end.
+  first: Exit = Exit()  // How the first arm ended, and its region.
+  first_region: u32 = nowhere
+}
+
+// The ways of a `br_table`: the branches that ask for them, the outermost first, the region of each, what the locals
+// had in front of them, and the way whose code is read, from 1.
+export struct Chosen {
+  asks: Spans.Span
+  regions: Spans.Span
+  written: Spans.Span
+  saved: Spans.Span
+  now: u32
+}
+
+// A branch around the code that a way which leaves does not take.
+export struct Guard { step: u32 region: u32 other: u32 saved: Spans.Span exit: Exit }
+
+/// Why code that was read stops where the code that it was written of does not, or says something else.
+export enum Stop: u8 { unreachable = 0 unbalanced = 1 overflow = 2 unaligned = 3 }
+/// What is said of each.
+export const why_stops: [[u8]; Stop] = [
+  unreachable = "the code came to a place that it says nobody gets to\0",
+  unbalanced = "a function left the stack in memory otherwise than it found it\0",
+  overflow = "a division has a quotient that its type does not hold\0",
+  unaligned = "a word that threads share lies at an address that is no multiple of its size\0",
+]
+
+export struct Work {
+  shapes: Lists.List(Shape)
+  functions: Lists.List(Function)  // Those of others come first.
+  others: u32
+  globals: u32
+  has_table: bool
+  has_split: bool
+  named: u32           // The function whose address the code took last.
+  elements: Lists.List(u32)
+  edges: Lists.List(Graphs.Edge)   // From each function that is called to who calls it.
+  twins: [WebHelps.Help]
+  twin_names: Indexes.Index
+  first_twin: u32
+  need: u32            // The bytes of its constants and cells, and those of its stack.
+  stack: u32
+  memory: u32          // The symbol of the constants.
+  stops: [u32; length(why_stops)]  // The symbols of what is said where the code stops, by [Stop].
+  refusal: [u8]
+  at: u32              // The function that is read, and the byte of its code.
+  // One function
+  locals: Lists.List(u8)
+  now: &[u32]          // The value of each local, of the end of the stack behind them, and of the results behind that.
+  count: u32
+  items: Lists.List(Item)
+  frames: Lists.List(Frame)
+  guards: Lists.List(Guard)
+  chosen: Lists.List(Chosen)
+  writes: Lists.List(Spans.Span)  // For each block in its order, the locals that it writes, in [list].
+  opened: u32
+  list: Lists.List(u32)
+  saved: Lists.List(u32)
+  here: u32            // The region that gets the next step.
+  live: bool
+  exit: Exit           // Where the way went that does not come here.
+}
+
+export positional fn refuse(w: &Work, why: [u8]) { if w.refusal == "" { w.refusal = why } }
+
+export positional fn must(w: &Work, holds: bool, why: [u8]) { if not holds { w.refuse(why) } }
+
+export positional fn type_of(letter: u8) -> Pir.Type {
+  if letter == 'v' { return Pir.vector(kind = .u64, lanes = 2) }
+  return Pir.single(kind = if letter == 'l' then .u64 else if letter == 'f' then .float32 else .u32)
+}
+
+const truth: Pir.Type = Pir.single(kind = .bool)
+const half: Pir.Type = Pir.single(kind = .u32)
+export const long: Pir.Type = Pir.single(kind = .u64)
+export const address: Pir.Type = Pir.single(kind = .ptr)
+
+// ---- Steps
+
+// A step that gives a value of [type].
+export positional fn put_row(w: &Work, c: &Edited.Code, row: Pir.Step, operands: [u32], type: Pir.Type) -> u32 {
+  if not w.live { return nowhere }
+  let made = c.fresh(type, nowhere, "", 0)
+  let _ = c.append(row, operands, stack([made]), w.here)
+  return made
+}
+
+export positional fn put(w: &Work, c: &Edited.Code, op: Pir.Op, operands: [u32], type: Pir.Type) -> u32 {
+  let wraps = (op.within(.add, .multiply) or op == .shift_left) and not type.kind.is_float()
+  return w.put_row(&c, Pir.Step(op = op, mode = if wraps then .wrap else .proved), operands, type)
+}
+
+export positional fn constant(w: &Work, c: &Edited.Code, number: u128, type: Pir.Type) -> u32 {
+  if not w.live { return nowhere }
+  return w.put_row(&c, Pir.Step(op = .constant, extra = c.lanes_of(number, type)), [], type)
+}
+
+// Ends the way with the message [why].
+positional fn stop(w: &Work, c: &Edited.Code, why: Stop) {
+  let text = w.put_row(&c, Pir.Step(op = .address, symbol = w.stops[u8(why)]), [], address)
+  if w.live { let _ = c.append(Pir.Step(op = .fault), stack([text]), [], w.here) }
+}
+
+// Has the code stop with [why] where [holds] does.
+positional fn stop_if(w: &Work, c: &Edited.Code, holds: u32, why: Stop) {
+  if not w.live { return }
+  let step = c.append(Pir.Step(op = .branch), stack([holds]), [], w.here)
+  let own = c.region(step)
+  set_regions(&c, step, own, 0)
+  let outer = w.here
+  w.here = own
+  w.stop(&c, why)
+  yield(&c, own, [], false, 0)
+  w.here = outer
+}
+
+// The value [v], of which the module that is read has shown that it is not zero, or stops there.
+positional fn divisor(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
+  if not w.live { return nowhere }
+  let at = c.numbers.count
+  c.room.push(&c.numbers, 1)
+  c.room.push(&c.numbers, if type.kind == .u32 then u128(greatest(u32)) else greatest(u64))
+  let extra = Spans.Span(at = at, count = 2)
+  return w.put_row(&c, Pir.Step(op = .prove, traits = .nonzero, extra = extra), stack([v]), type)
+}
+
+// Reads at [from] and [more] bytes as [kind].
+positional fn read_at(w: &Work, c: &Edited.Code, from: u32, more: u64, kind: Kinds.Kind) -> u32 {
+  let at = w.put(&c, .convert, stack([from]), address)
+  return w.put_row(&c, Pir.Step(op = .load, number = wrap(more)), stack([at]), Pir.single(kind = kind))
+}
+
+positional fn write_at(w: &Work, c: &Edited.Code, from: u32, more: u64, value: u32) {
+  if not w.live { return }
+  let at = w.put(&c, .convert, stack([from]), address)
+  let _ = c.append(Pir.Step(op = .store, number = wrap(more)), stack([value, at]), [], w.here)
+}
+
+// The value of [item] as a whole number: a truth value is 1 or 0.
+positional fn whole(w: &Work, c: &Edited.Code, item: Item) -> u32 {
+  if not item.truth { return item.value }
+  return w.put(&c, .select, stack([item.value, w.constant(&c, 1, half), w.constant(&c, 0, half)]), half)
+}
+
+positional fn holds(w: &Work, c: &Edited.Code, item: Item) -> u32 {
+  if item.truth { return item.value }
+  return w.put(&c, .unequal, stack([item.value, w.constant(&c, 0, half)]), truth)
+}
+
+// ---- The stack of types
+
+positional fn push(w: &Work, c: &Edited.Code, type: u8, value: u32) {
+  c.room.push(&w.items, Item(type = type, value = value))
+}
+
+positional fn push_truth(w: &Work, c: &Edited.Code, value: u32) {
+  c.room.push(&w.items, Item(type = 'i', value = value, truth = true))
+}
+
+// Takes the last item, which has to be a [type], or any for 0. In code that nobody gets to there are as many as it
+// asks.
+positional fn take(w: &Work, type: u8) -> Item {
+  let frame = w.frames.last() else Frame()
+  if w.items.count <= frame.base {
+    if not frame.dead { w.refuse("an instruction takes more than the stack has") }
+    return Item(type = type)
+  }
+  let one = w.items.pop() else Item()
+  if type != 0 and one.type != 0 and one.type != type { w.refuse("an instruction takes a number of another type") }
+  return one
+}
+
+positional fn take_whole(w: &Work, c: &Edited.Code, type: u8) -> u32 { return w.whole(&c, w.take(type)) }
+
+// Takes a value for each of [types], the last one first, to [to].
+positional fn take_all(w: &Work, c: &Edited.Code, types: [u8], to: &Lists.List(u32)) {
+  let from = to.count
+  for _ in types { c.room.push(&to, nowhere) }
+  for k in 0..length(types) {
+    let back = length(types) - 1 - k
+    let value = w.take_whole(&c, types[back])
+    let _ = to.set(index = from + back, item = value)
+  }
+}
+
+// Says that nothing gets to what follows in this block.
+positional fn end_way(w: &Work) {
+  let frame = &w.frames.used()[w.frames.count - 1] else { return }
+  frame.dead = true
+  w.items.truncate(frame.base)
+  w.live = false
+}
+
+// ---- Locals
+
+positional fn local(w: &Work, at: u32) -> u32 { return w.now[at] else nowhere }
+
+positional fn set_local(w: &Work, at: u32, value: u32) { if w.live { w.put_local(at, value) } }
+
+positional fn put_local(w: &Work, at: u32, value: u32) { w.now[at] = value else { return } }
+
+// What the locals [written] have now, in [Work.saved].
+positional fn save(w: &Work, c: &Edited.Code, written: Spans.Span) -> Spans.Span {
+  let at = w.saved.count
+  for k in written.each(w.list.used()) { c.room.push(&w.saved, w.local(k)) }
+  return Spans.since(at = at, end = w.saved.count)
+}
+
+// Gives the locals [written] new values, which a step gives, and puts them behind [to].
+positional fn renew(w: &Work, c: &Edited.Code, written: Spans.Span, to: &Lists.List(u32)) {
+  for k in written.each(w.list.used()) {
+    let made = c.fresh(c.type(w.local(k)), nowhere, "", 0)
+    w.put_local(k, made)
+    c.room.push(&to, made)
+  }
+}
+
+// ---- Ways
+
+positional fn tag_of(w: &Work, c: &Edited.Code) -> u32 {
+  if w.exit.tag != nowhere { return w.exit.tag }
+  return w.number_here(&c, 0, half)
+}
+
+// A constant, also where nothing gets to: a region ends with values there too.
+positional fn number_here(w: &Work, c: &Edited.Code, number: u128, type: Pir.Type) -> u32 {
+  let was = w.live
+  w.live = true
+  let made = w.constant(&c, number, type)
+  w.live = was
+  return made
+}
+
+// The number of the label at the end of the frame [at].
+positional fn label_of(w: &Work, at: u32) -> u32 { return (w.frames.get(at) else Frame()).label }
+
+// The way goes to the end of the frame [frame], which counts from the outermost.
+positional fn go_to(w: &Work, c: &Edited.Code, frame: u32) {
+  let to = w.label_of(frame)
+  if w.live {
+    w.must(to < most_labels, "a jump leaves a block that stands in too many others")
+    w.exit = Exit(to = 1u64 << min(to, 63), tag = w.constant(&c, u128(to) + 1, half))
+  }
+  w.end_way()
+}
+
+// Ends [region] with [values] and the number of the way if [tagged].
+positional fn yield(c: &Edited.Code, region: u32, values: [u32], tagged: bool, tag: u32) {
+  let all = stack(Lists.List(u32))
+  c.room.push_all(&all, values)
+  if tagged { c.room.push(&all, tag) }
+  let _ = c.append(Pir.Step(op = .yield), all.used(), [], region)
+}
+
+// The code from here on stands in a branch that only a way takes which [exit] lets fall through.
+positional fn guard(w: &Work, c: &Edited.Code, frame: Frame, exit: Exit) {
+  w.live = true
+  let is_free = w.put(&c, .equal, stack([exit.tag, w.constant(&c, 0, half)]), truth)
+  w.guard_with(&c, frame, exit, is_free)
+}
+
+positional fn guard_with(w: &Work, c: &Edited.Code, frame: Frame, exit: Exit, is_free: u32) {
+  let saved = w.save(&c, frame.written)
+  let step = c.append(Pir.Step(op = .branch), stack([is_free]), [], w.here)
+  let own = c.region(step)
+  let other = c.region(step)
+  set_regions(&c, step, own, other)
+  c.room.push(&w.guards, Guard(step = step, region = w.here, other = other, saved = saved, exit = exit))
+  w.here = own
+  w.live = true
+  w.exit = Exit()
+}
+
+positional fn set_regions(c: &Edited.Code, at: u32, region: u32, other: u32) {
+  let step = &c.steps.used()[at] else { return }
+  step.region = region
+  step.other = other
+}
+
+// Where the way is now.
+positional fn way(w: &Work) -> Exit { return if w.live then Exit(falls = true) else w.exit }
+
+// Gives the results of the branch [step], whose regions have their ends, to the locals [written], and goes on behind
+// it.
+positional fn join(w: &Work, c: &Edited.Code, step: u32, region: u32, written: Spans.Span, exit: Exit) {
+  let gives = stack(Lists.List(u32))
+  w.renew(&c, written, &gives)
+  var made = exit
+  made.tag = nowhere
+  if exit.to != 0 {
+    made.tag = c.fresh(half, nowhere, "", 0)
+    c.room.push(&gives, made.tag)
+  }
+  c.set_gives(step, gives.used())
+  w.here = region
+  w.live = false
+  w.exit = made
+}
+
+positional fn current(w: &Work, c: &Edited.Code, written: Spans.Span, to: &Lists.List(u32)) {
+  for k in written.each(w.list.used()) { c.room.push(&to, w.local(k)) }
+}
+
+// Ends the guards of [frame].
+positional fn close_guards(w: &Work, c: &Edited.Code, frame: Frame) {
+  while w.guards.count > frame.guards bound nowhere {
+    let one = w.guards.pop() else { break }
+    let own = w.way()
+    let values = stack(Lists.List(u32))
+    w.current(&c, frame.written, &values)
+    yield(&c, w.here, values.used(), true, w.tag_of(&c))
+    yield(&c, one.other, one.saved.each(w.saved.used()), true, one.exit.tag)
+    w.join(&c, one.step, one.region, frame.written, Exit(falls = own.falls, to = own.to | one.exit.to))
+  }
+}
+
+// The way behind the end of the label [depth], where [exit] came to.
+positional fn go_on(w: &Work, c: &Edited.Code, exit: Exit, depth: u32) {
+  var made = exit
+  let own = 1u64 << min(depth, 63)
+  if made.to & own != 0 {
+    made.to = made.to & ~own
+    made.falls = true
+    if made.to != 0 {
+      w.live = true
+      let zero = w.constant(&c, 0, half)
+      let is_own = w.put(&c, .equal, stack([made.tag, w.constant(&c, u128(depth) + 1, half)]), truth)
+      made.tag = w.put(&c, .select, stack([is_own, zero, made.tag]), half)
+    }
+  }
+  w.live = false
+  if made.falls and made.to == 0 {
+    w.live = true
+    w.exit = Exit()
+    return
+  }
+  w.exit = made
+  if not made.falls { return }
+  w.guard(&c, w.frames.last() else Frame(), made)
+}
+
+// ---- Blocks
+
+positional fn next_label(w: &Work) -> u32 {
+  var at = w.frames.count
+  while at > 0 bound nowhere {
+    at -= 1
+    let one = w.frames.get(at) else { break }
+    if one.sort != .way { return sat(one.label + 1) }
+  }
+  return 0
+}
+
+positional fn open(w: &Work, c: &Edited.Code, sort: Sort) {
+  let written = w.writes.get(w.opened) else Spans.Span()
+  w.opened = sat(w.opened + 1)
+  let condition = if sort == .branch then w.holds(&c, w.take('i')) else nowhere
+  var frame = Frame(
+    sort = sort,
+    base = w.items.count,
+    label = w.next_label(),
+    live = w.live,
+    written = written,
+    region = w.here,
+    guards = w.guards.count,
+  )
+  if w.live and sort != .block {
+    frame.saved = w.save(&c, written)
+    if sort == .branch {
+      frame.step = c.append(Pir.Step(op = .branch), stack([condition]), [], w.here)
+      w.here = c.region(frame.step)
+      set_regions(&c, frame.step, w.here, 0)
+    } else {
+      frame.step = c.append(Pir.Step(op = .loop, traits = .ends), frame.saved.each(w.saved.used()), [], w.here)
+      w.here = c.region(frame.step)
+      set_regions(&c, frame.step, w.here, 0)
+      let params = stack(Lists.List(u32))
+      w.renew(&c, written, &params)
+      c.set_params(w.here, params.used())
+    }
+  }
+  frame.inside = w.here
+  c.room.push(&w.frames, frame)
+}
+
+positional fn open_other(w: &Work, c: &Edited.Code) {
+  let top: u32 = sat(w.frames.count - 1)
+  var frame = w.frames.get(top) else Frame()
+  w.must(frame.sort == .branch, "an `else` stands in no `if`")
+  w.must(w.items.count == frame.base, "a block leaves numbers on the stack")
+  if frame.live {
+    w.close_guards(&c, frame)
+    frame.first = w.way()
+    frame.first.tag = w.tag_of(&c)
+    // What the first arm ends with waits for the other one, which begins with what there was before both.
+    let ends = w.save(&c, frame.written)
+    for k in 0..frame.written.count {
+      let which = w.list.get(wrap(frame.written.at + k)) else nowhere
+      w.put_local(which, w.saved.get(wrap(frame.saved.at + k)) else nowhere)
+    }
+    frame.saved = ends
+    frame.first_region = frame.inside
+    w.here = c.region(frame.step)
+    frame.inside = w.here
+    set_regions(&c, frame.step, frame.first_region, w.here)
+  }
+  frame.sort = .other
+  frame.dead = false
+  w.live = frame.live
+  if w.live { w.exit = Exit() }
+  let _ = w.frames.set(index = top, item = frame)
+}
+
+positional fn close(w: &Work, c: &Edited.Code) {
+  let frame = w.frames.last() else Frame()
+  w.must(w.items.count == frame.base, "a block leaves numbers on the stack")
+  if frame.live { w.close_guards(&c, frame) }
+  let depth = frame.label
+  let _ = w.frames.pop()
+  if not frame.live {
+    w.live = false
+    return
+  }
+  if frame.sort == .way or frame.sort == .ways {
+    w.close_way(&c, frame)
+    return
+  }
+  let own = w.way()
+  if frame.sort == .block {
+    w.go_on(&c, own, depth)
+    return
+  }
+  let values = stack(Lists.List(u32))
+  w.current(&c, frame.written, &values)
+  let saved = frame.saved.each(w.saved.used())
+  let tag = w.tag_of(&c)
+  if frame.sort == .loop {
+    let to = w.close_loop(&c, frame, own, values.used(), tag, depth)
+    w.join(&c, frame.step, frame.region, frame.written, Exit(falls = own.falls, to = to))
+    let exit = w.exit
+    w.go_on(&c, exit, most_labels)
+    return
+  }
+  var to = own.to
+  var falls = true
+  if frame.sort == .branch {
+    let other = c.region(frame.step)
+    set_regions(&c, frame.step, frame.inside, other)
+    yield(&c, frame.inside, values.used(), to != 0, tag)
+    w.here = other
+    yield(&c, other, saved, to != 0, w.number_here(&c, 0, half))
+  } else {
+    to = to | frame.first.to
+    falls = own.falls or frame.first.falls
+    yield(&c, frame.first_region, saved, to != 0, frame.first.tag)
+    yield(&c, frame.inside, values.used(), to != 0, tag)
+  }
+  w.join(&c, frame.step, frame.region, frame.written, Exit(falls = falls, to = to))
+  let exit = w.exit
+  w.go_on(&c, exit, depth)
+}
+
+// Goes one of several ways by a number. [WebCode] has the code of each behind the end of one of the innermost blocks,
+// and each leaves the block around these. PIR gets a search for them.
+positional fn choose(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
+  let index = w.take_whole(&c, 'i')
+  let count = u32(min(n.number, 65536)) + 1
+  let outer = u32(i64(w.frames.count) - 1 - count) else {
+    w.refuse("a jump leads to a label that is not there")
+    return
+  }
+  let around = w.frames.get(outer) else Frame()
+  if not w.live {
+    w.end_way()
+    return
+  }
+  for at in outer..w.frames.count {
+    let one = w.frames.get(at) else Frame()
+    let is_bare = one.sort == .block
+        and one.base == w.items.count
+        and one.guards == w.guards.count
+        and one.region == w.here
+    w.must(is_bare, "a table of labels leaves a block with other code in front of it")
+  }
+  // Where each stretch of numbers begins, and its way.
+  let starts = stack(Lists.List(u32))
+  let ways = stack(Lists.List(u32))
+  let b = stack(Readers.Reader(rest = n.bytes))
+  for k: u32 in 0..=min(n.more, 65536) {
+    let way: u32 = clamp(if k == n.more then n.number else b.leb(32))
+    w.must(way < count, "a table of labels has one that is none of its blocks")
+    if ways.count > 0 and (ways.last() else count) == way { continue }
+    c.room.push(&starts, k)
+    c.room.push(&ways, way)
+  }
+  if w.refusal != "" { return }
+  let own = w.put_way(&c, index, starts.used(), ways.used())
+  let row = c.room.put(
+    &w.chosen,
+    Chosen(
+      asks = Spans.Span(at = w.saved.count),
+      regions = Spans.Span(),
+      written = around.written,
+      saved = Spans.Span(),
+      now = 0,
+    ),
+  )
+  let asks = stack(Lists.List(u32))
+  let regions = stack(Lists.List(u32))
+  w.part(&c, own, 0, count, &asks, &regions)
+  if let one = &w.chosen.used()[row] {
+    one.asks = c.room.put_all(&w.saved, asks.used())
+    one.regions = c.room.put_all(&w.saved, regions.used())
+    one.saved = w.save(&c, around.written)
+  }
+  for at in outer..w.frames.count {
+    if let frame = &w.frames.used()[at] {
+      frame.sort = if at == outer then .ways else .way
+      frame.chosen = row
+    }
+  }
+  w.exit = Exit()
+  w.end_way()
+}
+
+// The way of [index], by where the stretches of numbers begin.
+positional fn put_way(w: &Work, c: &Edited.Code, index: u32, starts: [u32], ways: [u32]) -> u32 depth 20 bound 1 << 20 {
+  if length(ways) <= 1 { return w.constant(&c, ways[0] else 0, half) }
+  let middle = length(ways) / 2
+  let is_below = w.put(&c, .less, stack([index, w.constant(&c, starts[middle] else 0, half)]), truth)
+  let first = w.put_way(&c, index, starts[0..middle] else [], ways[0..middle])
+  let second = w.put_way(&c, index, starts[middle..] else [], ways[middle..])
+  return w.put(&c, .select, stack([is_below, first, second]), half)
+}
+
+// Asks for the ways from [from] to before [end], here and in the regions within.
+positional fn part(
+  w: &Work,
+  c: &Edited.Code,
+  way: u32,
+  from: u32,
+  end: u32,
+  asks: &Lists.List(u32),
+  regions: &Lists.List(u32),
+) depth 20 bound 1 << 20 {
+  if sat(end - from) <= 1 {
+    c.room.push(&regions, w.here)
+    return
+  }
+  let middle: u32 = wrap(from + sat(end - from) / 2)
+  let is_below = w.put(&c, .less, stack([way, w.constant(&c, middle, half)]), truth)
+  let step = c.append(Pir.Step(op = .branch, answers = .guessed), stack([is_below]), [], w.here)
+  let own = c.region(step)
+  let other = c.region(step)
+  set_regions(&c, step, own, other)
+  c.room.push(&asks, step)
+  let here = w.here
+  w.here = own
+  w.part(&c, way, from, middle, &asks, &regions)
+  w.here = other
+  w.part(&c, way, middle, end, &asks, &regions)
+  w.here = here
+}
+
+// Ends the code of a way, and begins that of the next one or goes on behind all of them.
+positional fn close_way(w: &Work, c: &Edited.Code, frame: Frame) {
+  let own = w.chosen.get(frame.chosen) else { return }
+  if own.now > 0 {
+    let out = 1u64 << min(if frame.sort == .ways then frame.label else w.around_ways(), 63)
+    w.must(not w.live or frame.sort == .ways, "the code for some numbers of a table runs into that for others")
+    w.must(w.exit.to & ~out == 0 or w.live, "the code for some numbers of a table leaves for another label")
+    let values = stack(Lists.List(u32))
+    w.current(&c, own.written, &values)
+    yield(&c, w.here, values.used(), false, 0)
+  }
+  if frame.sort == .way {
+    for k in 0..own.written.count {
+      let which = w.list.get(wrap(own.written.at + k)) else nowhere
+      w.put_local(which, w.saved.get(wrap(own.saved.at + k)) else nowhere)
+    }
+    w.here = own.regions.get(w.saved.used(), own.now) else 0
+    if let one = &w.chosen.used()[frame.chosen] { sat(one.now += 1) }
+    w.live = true
+    w.exit = Exit()
+    return
+  }
+  // Each branch gives what its regions do, the innermost first.
+  let asks = own.asks.each(w.saved.used())
+  for back in 1..length(asks) {
+    let step = asks[length(asks) - back]
+    let gives = stack(Lists.List(u32))
+    w.renew(&c, own.written, &gives)
+    c.set_gives(step, gives.used())
+    yield(&c, c.place(step).region, gives.used(), false, 0)
+  }
+  w.join(&c, asks[0] else nowhere, frame.region, own.written, Exit(falls = true))
+  let exit = w.exit
+  w.go_on(&c, exit, frame.label)
+}
+
+// The label behind the innermost ways that are open.
+positional fn around_ways(w: &Work) -> u32 {
+  var at = w.frames.count
+  while at > 0 bound nowhere {
+    at -= 1
+    let one = w.frames.get(at) else { break }
+    if one.sort == .ways { return one.label }
+  }
+  return most_labels
+}
+
+// Ends a loop, whose last turn ended as [own] and [tag] say, and returns the labels that it leaves for.
+positional fn close_loop(
+  w: &Work,
+  c: &Edited.Code,
+  frame: Frame,
+  own: Exit,
+  values: [u32],
+  tag: u32,
+  depth: u32,
+) -> u64 {
+  let label = 1u64 << min(depth, 63)
+  let to = own.to & ~label
+  w.live = true
+  let turns = if frame.again != nowhere then frame.again
+      else if own.to & label == 0 then w.constant(&c, 0, truth)
+      else w.put(&c, .equal, stack([tag, w.constant(&c, u128(depth) + 1, half)]), truth)
+  let next = stack(Lists.List(u32))
+  c.room.push_all(&next, values)
+  if to != 0 {
+    // The number of the way that ends the loop goes along.
+    let params = stack(Lists.List(u32))
+    c.room.push_all(&params, c.params(frame.inside))
+    c.room.push(&params, c.fresh(half, nowhere, "", 0))
+    c.set_params(frame.inside, params.used())
+    let zero = c.fresh(half, nowhere, "", 0)
+    let _ = c.add(Pir.Step(op = .constant, extra = c.lanes_of(0, half)), [], stack([zero]), frame.step)
+    let starts = stack(Lists.List(u32))
+    c.room.push_all(&starts, c.reads(frame.step))
+    c.room.push(&starts, zero)
+    c.set_reads(frame.step, starts.used())
+    c.room.push(&next, tag)
+  }
+  c.room.push(&next, turns)
+  let _ = c.append(Pir.Step(op = .next, traits = .optional), next.used(), [], w.here)
+  return to
+}
+
+// ---- Instructions
+
+// How far a shift by [v] goes: only the lowest bits of that count.
+positional fn cut(w: &Work, c: &Edited.Code, v: u32, bits: u32 in 32..=64, type: Pir.Type) -> u32 {
+  if not w.live { return nowhere }
+  let made = c.step(c.maker(v))
+  if made.op == .constant { return w.constant(&c, (c.numbers.get(made.extra.at) else 0) & (bits - 1), type) }
+  let low = w.put(&c, .bits_and, stack([v, w.constant(&c, bits - 1, type)]), type)
+  let at = c.numbers.count
+  c.room.push_all(&c.numbers, [0, bits - 1])
+  return w.put_row(&c, Pir.Step(op = .prove, extra = Spans.Span(at = at, count = 2)), stack([low]), type)
+}
+
+// The letter of what [n] takes, where it takes numbers of one type.
+positional fn letter_of(n: &WebRules.Next) -> u8 { return n.takes[0] else 'i' }
+
+// The type of whole numbers with a sign that are as long as a [letter].
+positional fn signed_type(letter: u8) -> Pir.Type { return Pir.single(kind = if letter == 'l' then .i64 else .i32) }
+
+// Takes two numbers of one type to one of it, as [op] does.
+positional fn pair(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
+  let letter = letter_of(&n)
+  let type = type_of(letter)
+  var b = w.take_whole(&c, letter)
+  let a = w.take_whole(&c, letter)
+  if op.within(.shift_left, .rotate_right) { b = w.cut(&c, b, if letter == 'l' then 64 else 32, type) }
+  if (op == .divide or op == .remainder) and letter != 'f' { b = w.divisor(&c, b, type) }
+  w.push(&c, letter, w.put(&c, op, stack([a, b]), type))
+}
+
+// The same for a shift down and for quotients of numbers with a sign.
+positional fn signed_pair(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
+  let letter = letter_of(&n)
+  let type = type_of(letter)
+  let b = w.take_whole(&c, letter)
+  let a = w.take_whole(&c, letter)
+  if op != .shift_right {
+    w.push(&c, letter, w.signed_quotient(&c, a, b, type, op == .remainder))
+    return
+  }
+  let signed = signed_type(letter)
+  let x = w.put(&c, .wrap, stack([a]), signed)
+  let y = w.cut(&c, w.put(&c, .wrap, stack([b]), signed), if letter == 'l' then 64 else 32, signed)
+  let made = w.put(&c, op, stack([x, y]), signed)
+  w.push(&c, letter, w.put(&c, .wrap, stack([made]), type))
+}
+
+// By the sizes of both, and then the sign. The least number by -1 has no quotient, and stops the code.
+positional fn signed_quotient(w: &Work, c: &Edited.Code, a: u32, b: u32, type: Pir.Type, rest: bool) -> u32 {
+  let zero = w.constant(&c, 0, type)
+  let x = w.size_of(&c, a, type)
+  let y = w.size_of(&c, b, type)
+  if not rest {
+    let past = w.put(&c, .bits_and, stack([w.is_least(&c, a, type), w.is_all(&c, b, type)]), truth)
+    w.stop_if(&c, past, .overflow)
+  }
+  let made = w.put(&c, if rest then .remainder else .divide, stack([x.size, w.divisor(&c, y.size, type)]), type)
+  let turns = if rest then x.below else w.put(&c, .bits_xor, stack([x.below, y.below]), truth)
+  return w.put(&c, .select, stack([turns, w.put(&c, .subtract, stack([zero, made]), type), made]), type)
+}
+
+positional fn is_least(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
+  return w.put(
+    &c,
+    .equal,
+    stack([v, w.constant(&c, if type.kind == .u32 then 1u128 << 31 else 1u128 << 63, type)]),
+    truth,
+  )
+}
+
+positional fn is_all(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> u32 {
+  return w.put(
+    &c,
+    .equal,
+    stack([v, w.constant(&c, if type.kind == .u32 then u128(greatest(u32)) else greatest(u64), type)]),
+    truth,
+  )
+}
+
+struct Size { size: u32 below: u32 }
+
+positional fn size_of(w: &Work, c: &Edited.Code, v: u32, type: Pir.Type) -> Size {
+  let zero = w.constant(&c, 0, type)
+  let half_way = w.constant(&c, if type.kind == .u32 then 1u128 << 31 else 1u128 << 63, type)
+  let below = w.put(&c, .at_least, stack([v, half_way]), truth)
+  let turned = w.put(&c, .subtract, stack([zero, v]), type)
+  return Size(size = w.put(&c, .select, stack([below, turned, v]), type), below = below)
+}
+
+// Compares two numbers of one type, as numbers with a sign if [signed].
+positional fn compare(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op, signed: bool) {
+  let letter = letter_of(&n)
+  var b = w.take_whole(&c, letter)
+  var a = w.take_whole(&c, letter)
+  if signed {
+    a = w.put(&c, .wrap, stack([a]), signed_type(letter))
+    b = w.put(&c, .wrap, stack([b]), signed_type(letter))
+  }
+  w.push_truth(&c, w.put(&c, op, stack([a, b]), truth))
+}
+
+// Works out one number of another of its type.
+positional fn alone(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
+  let letter = letter_of(&n)
+  w.push(&c, letter, w.put(&c, op, stack([w.take_whole(&c, letter)]), type_of(letter)))
+}
+
+// Takes the lowest bits of a number, as the kind [low] has them, to the type that the instruction gives.
+positional fn extend(w: &Work, c: &Edited.Code, n: &WebRules.Next, low: Kinds.Kind) {
+  let to = n.gives[0] else 'i'
+  w.push(&c, to, w.extended(&c, w.take_whole(&c, letter_of(&n)), low, type_of(to)))
+}
+
+// Makes a floating-point number of one that has a sign or none.
+positional fn to_real(w: &Work, c: &Edited.Code, n: &WebRules.Next, signed: bool) {
+  let letter = letter_of(&n)
+  var v = w.take_whole(&c, letter)
+  if signed { v = w.put(&c, .wrap, stack([v]), signed_type(letter)) }
+  w.push(&c, 'f', w.put(&c, .convert, stack([v]), type_of('f')))
+}
+
+// The lowest bits of [v] as they stand in a [to] with the sign of the kind [low].
+positional fn extended(w: &Work, c: &Edited.Code, v: u32, low: Kinds.Kind, to: Pir.Type) -> u32 {
+  if low == .u32 { return w.put(&c, .convert, stack([v]), to) }
+  let cut = w.put(&c, .wrap, stack([v]), Pir.single(kind = low))
+  return w.widened(&c, cut, low, to)
+}
+
+positional fn widened(w: &Work, c: &Edited.Code, v: u32, low: Kinds.Kind, to: Pir.Type) -> u32 {
+  if not low.is_signed() { return w.put(&c, .convert, stack([v]), to) }
+  let wide = w.put(&c, .convert, stack([v]), Pir.single(kind = if to.kind == .u64 then .i64 else .i32))
+  return w.put(&c, .wrap, stack([wide]), to)
+}
+
+// Reads a [kind], which becomes the number that the instruction gives.
+positional fn load_as(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.Kind) {
+  w.must(n.number <= 4, "an address has an alignment that nothing has")
+  let to = n.gives[0] else 'i'
+  let at = w.take_whole(&c, 'l')
+  let there = w.read_at(&c, at, n.more, kind)
+  w.push(&c, to, if type_of(to).kind == kind then there else w.widened(&c, there, kind, type_of(to)))
+}
+
+// Writes a number as [kind], which has its lowest bits.
+positional fn store_as(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.Kind) {
+  w.must(n.number <= 4, "an address has an alignment that nothing has")
+  let letter = n.takes[1] else 'i'
+  var value = w.take_whole(&c, letter)
+  let at = w.take_whole(&c, 'l')
+  if type_of(letter).kind != kind { value = w.put(&c, .wrap, stack([value]), Pir.single(kind = kind)) }
+  w.write_at(&c, at, n.more, value)
+}
+
+positional fn call_shape(w: &Work, c: &Edited.Code, shape: Shape, row: Pir.Step, first: u32, stacks: bool) {
+  let operands = stack(Lists.List(u32))
+  if row.op == .call_pointer { c.room.push(&operands, first) }
+  w.take_all(&c, shape.takes, &operands)
+  if stacks { c.room.push(&operands, w.local(w.locals.count)) }
+  let gives = stack(Lists.List(u32))
+  let types = shape.gives
+  for letter in types {
+    let made = if w.live then c.fresh(type_of(letter), nowhere, "", 0) else nowhere
+    c.room.push(&gives, made)
+    w.push(&c, letter, made)
+  }
+  if w.live { let _ = c.append(row, operands.used(), gives.used(), w.here) }
+}
+
+// The address of a function by its place in the table, and that of the constants, come from globals of the page.
+positional fn global(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules.Next) {
+  if n.op == .global_set {
+    w.must(n.number == WebBytes.global_stack, "a global is written that cannot change")
+    w.set_local(w.locals.count, w.take_whole(&c, 'l'))
+    return
+  }
+  if n.number == WebBytes.global_stack {
+    w.push(&c, 'l', w.local(w.locals.count))
+    return
+  }
+  var symbol = w.memory
+  if n.number == WebBytes.global_first {
+    let nth = stack(WebRules.Next)
+    let sum = stack(WebRules.Next)
+    WebRules.next(&b, &nth)
+    WebRules.next(&b, &sum)
+    w.must(nth.op == .i64_const and sum.op == .i64_add, "the beginning of the table is read for something else")
+    let at = w.elements.get(wrap(u32(nth.number))) else nowhere
+    symbol = (w.functions.get(at) else Function()).name
+    w.must(at != nowhere, "a function is named that is not in the table")
+    w.named = at
+  } else {
+    w.must(n.number == WebBytes.global_base, "a global is read that no module takes")
+  }
+  let at = w.put_row(&c, Pir.Step(op = .address, symbol = symbol), [], address)
+  w.push(&c, 'l', w.put(&c, .convert, stack([at]), long))
+}
+
+// The nearest whole root of a number of 64 bits by way of 53 digits. PIR has no numbers with these, so this gives one
+// that is as far off as those may be, on either side: what stands behind it in the module has to set it right.
+positional fn root(w: &Work, c: &Edited.Code) {
+  let v = w.take_whole(&c, 'l')
+  let near = w.put(&c, .whole_root, stack([v]), long)
+  let one = w.constant(&c, 1, long)
+  let more = w.put(&c, .add, stack([near, one]), long)
+  let less = w.put(&c, .subtract, stack([near, one]), long)
+  let zero = w.constant(&c, 0, long)
+  let is_odd = w.put(&c, .unequal, stack([w.put(&c, .bits_and, stack([v, one]), long), zero]), truth)
+  let is_none = w.put(&c, .equal, stack([near, zero]), truth)
+  let lower = w.put(&c, .select, stack([is_none, near, less]), long)
+  w.push(&c, 'l', w.put(&c, .select, stack([is_odd, more, lower]), long))
+}
+
+// Reads and writes a word that threads share in one step.
+positional fn atomic(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
+  let letter = n.gives[0] else 'i'
+  let type = type_of(letter)
+  w.must(n.number == (if letter == 'l' then 3 else 2), "a word that threads share has another alignment")
+  let last = w.take_whole(&c, letter)
+  let first = if op == .exchange_if then w.take_whole(&c, letter) else nowhere
+  let at = w.take_whole(&c, 'l')
+  // A browser stops at an address that is no multiple of the size.
+  let whole = w.put(&c, .add, stack([at, w.constant(&c, n.more, long)]), long)
+  let past = w.put(&c, .bits_and, stack([whole, w.constant(&c, if letter == 'l' then 7 else 3, long)]), long)
+  w.stop_if(&c, w.put(&c, .unequal, stack([past, w.constant(&c, 0, long)]), truth), .unaligned)
+  let there = w.put(&c, .convert, stack([at]), address)
+  let row = Pir.Step(op = op, number = wrap(n.more))
+  let made = if op == .exchange_if then w.put_row(&c, row, stack([there, first, last]), type)
+      else w.put_row(&c, row, stack([there, last]), type)
+  w.push(&c, letter, made)
+}
+
+// Reads a word of [kind] that threads share, or writes one, in the order that such a step keeps.
+positional fn in_order(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.Kind, writes: bool) {
+  let bytes = kind.bytes()
+  let power: u32 = if bytes == 8 then 3 else if bytes == 4 then 2 else if bytes == 2 then 1 else 0
+  w.must(n.number == power, "a word that threads share has another alignment")
+  let letter: u8 = if bytes == 8 then 'l' else 'i'
+  var value = if writes then w.take_whole(&c, letter) else nowhere
+  let at = w.take_whole(&c, 'l')
+  // A browser stops at an address that is no multiple of the size.
+  let whole = w.put(&c, .add, stack([at, w.constant(&c, n.more, long)]), long)
+  let past = w.put(&c, .bits_and, stack([whole, w.constant(&c, (1u64 << power) - 1, long)]), long)
+  w.stop_if(&c, w.put(&c, .unequal, stack([past, w.constant(&c, 0, long)]), truth), .unaligned)
+  let there = w.put(&c, .convert, stack([at]), address)
+  if writes {
+    if type_of(letter).kind != kind { value = w.put(&c, .wrap, stack([value]), Pir.single(kind = kind)) }
+    if w.live {
+      let _ = c.append(Pir.Step(op = .store_release, number = wrap(n.more)), stack([there, value]), [], w.here)
+    }
+    return
+  }
+  let made = w.put_row(&c, Pir.Step(op = .load_acquire, number = wrap(n.more)), stack([there]), Pir.single(kind = kind))
+  w.push(&c, letter, if type_of(letter).kind == kind then made else w.widened(&c, made, kind, type_of(letter)))
+}
+
+positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules.Next) {
+  match n.op {
+    unreachable {
+      w.stop(&c, .unreachable)
+      if w.live { w.exit = Exit() }
+      w.end_way()
+    }
+    block, loop, branch {
+      w.must(n.number == WebRules.no_results, "a block has results")
+      w.open(&c, if n.op == .block then .block else if n.op == .loop then .loop else .branch)
+    }
+    otherwise { w.open_other(&c) }
+    // Whoever reads the function closes its blocks.
+    end { }
+    br, br_if { w.jump(&c, &b, &n) }
+    br_table { w.choose(&c, &n) }
+    leave { w.leave(&c) }
+    call { w.call(&c, &n) }
+    call_indirect {
+      w.must(w.has_table and n.more == 0, "a table is called that is not there")
+      let to = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
+      w.call_shape(&c, w.shapes.get(clamp(n.number)) else Shape(), Pir.Step(op = .call_pointer), to, true)
+    }
+    drop { let _ = w.take(0) }
+    select { w.select(&c) }
+    local_get, local_set, local_tee { w.use_local(&c, &n) }
+    global_get, global_set { w.global(&c, &b, &n) }
+    i32_load { w.load_as(&c, &n, .u32) }
+    i64_load { w.load_as(&c, &n, .u64) }
+    i32_atomic_load { w.in_order(&c, &n, .u32, false) }
+    i64_atomic_load { w.in_order(&c, &n, .u64, false) }
+    i32_atomic_load8_u { w.in_order(&c, &n, .u8, false) }
+    i32_atomic_load16_u { w.in_order(&c, &n, .u16, false) }
+    i32_atomic_store { w.in_order(&c, &n, .u32, true) }
+    i64_atomic_store { w.in_order(&c, &n, .u64, true) }
+    i32_atomic_store8 { w.in_order(&c, &n, .u8, true) }
+    i32_atomic_store16 { w.in_order(&c, &n, .u16, true) }
+    f32_load { w.load_as(&c, &n, .float32) }
+    i32_load8_s { w.load_as(&c, &n, .i8) }
+    i32_load8_u { w.load_as(&c, &n, .u8) }
+    i32_load16_s { w.load_as(&c, &n, .i16) }
+    i32_load16_u { w.load_as(&c, &n, .u16) }
+    i32_store { w.store_as(&c, &n, .u32) }
+    i64_store { w.store_as(&c, &n, .u64) }
+    f32_store { w.store_as(&c, &n, .float32) }
+    i32_store8 { w.store_as(&c, &n, .u8) }
+    i32_store16 { w.store_as(&c, &n, .u16) }
+    i32_atomic_rmw_add, i64_atomic_rmw_add { w.atomic(&c, &n, .exchange_add) }
+    i32_atomic_rmw_and, i64_atomic_rmw_and { w.atomic(&c, &n, .exchange_and) }
+    i32_atomic_rmw_or, i64_atomic_rmw_or { w.atomic(&c, &n, .exchange_or) }
+    i32_atomic_rmw_xor, i64_atomic_rmw_xor { w.atomic(&c, &n, .exchange_xor) }
+    i32_atomic_rmw_xchg, i64_atomic_rmw_xchg { w.atomic(&c, &n, .exchange) }
+    i32_atomic_rmw_cmpxchg, i64_atomic_rmw_cmpxchg { w.atomic(&c, &n, .exchange_if) }
+    i32_const, i64_const, f32_const {
+      let letter = n.gives[0] else 'i'
+      w.push(&c, letter, w.constant(&c, if letter == 'l' then n.number else n.number & 0xFFFFFFFF, type_of(letter)))
+    }
+    i32_eqz {
+      let one = w.take('i')
+      let made = if one.truth then w.put(&c, .complement, stack([one.value]), truth)
+          else w.put(&c, .equal, stack([one.value, w.constant(&c, 0, half)]), truth)
+      w.push_truth(&c, made)
+    }
+    i64_eqz {
+      let one = w.take_whole(&c, 'l')
+      w.push_truth(&c, w.put(&c, .equal, stack([one, w.constant(&c, 0, long)]), truth))
+    }
+    i32_eq, i64_eq, f32_eq { w.compare(&c, &n, .equal, false) }
+    i32_ne, i64_ne, f32_ne { w.compare(&c, &n, .unequal, false) }
+    i32_lt_s, i64_lt_s { w.compare(&c, &n, .less, true) }
+    i32_lt_u, i64_lt_u, f32_lt { w.compare(&c, &n, .less, false) }
+    i32_gt_s, i64_gt_s { w.compare(&c, &n, .greater, true) }
+    i32_gt_u, i64_gt_u, f32_gt { w.compare(&c, &n, .greater, false) }
+    i32_le_s, i64_le_s { w.compare(&c, &n, .at_most, true) }
+    i32_le_u, i64_le_u, f32_le { w.compare(&c, &n, .at_most, false) }
+    i32_ge_s, i64_ge_s { w.compare(&c, &n, .at_least, true) }
+    i32_ge_u, i64_ge_u, f32_ge { w.compare(&c, &n, .at_least, false) }
+    i32_clz, i64_clz { w.alone(&c, &n, .leading_zeros) }
+    i32_ctz, i64_ctz { w.alone(&c, &n, .trailing_zeros) }
+    i32_popcnt, i64_popcnt { w.alone(&c, &n, .count_ones) }
+    f32_abs { w.alone(&c, &n, .absolute) }
+    f32_neg { w.alone(&c, &n, .negate) }
+    f32_sqrt { w.alone(&c, &n, .root) }
+    i32_add, i64_add, f32_add { w.pair(&c, &n, .add) }
+    i32_sub, i64_sub, f32_sub { w.pair(&c, &n, .subtract) }
+    i32_mul, i64_mul, f32_mul { w.pair(&c, &n, .multiply) }
+    i32_div_u, i64_div_u, f32_div { w.pair(&c, &n, .divide) }
+    i32_rem_u, i64_rem_u { w.pair(&c, &n, .remainder) }
+    i32_and, i64_and { w.pair(&c, &n, .bits_and) }
+    i32_or, i64_or { w.pair(&c, &n, .bits_or) }
+    i32_xor, i64_xor { w.pair(&c, &n, .bits_xor) }
+    i32_shl, i64_shl { w.pair(&c, &n, .shift_left) }
+    i32_shr_u, i64_shr_u { w.pair(&c, &n, .shift_right) }
+    i32_rotl, i64_rotl { w.pair(&c, &n, .rotate_left) }
+    i32_rotr, i64_rotr { w.pair(&c, &n, .rotate_right) }
+    i32_div_s, i64_div_s { w.signed_pair(&c, &n, .divide) }
+    i32_rem_s, i64_rem_s { w.signed_pair(&c, &n, .remainder) }
+    i32_shr_s, i64_shr_s { w.signed_pair(&c, &n, .shift_right) }
+    i32_wrap_i64 { w.push(&c, 'i', w.put(&c, .wrap, stack([w.take_whole(&c, 'l')]), half)) }
+    i32_reinterpret_f32 { w.push(&c, 'i', w.put(&c, .raw, stack([w.take_whole(&c, 'f')]), half)) }
+    f32_reinterpret_i32 {
+      w.push(&c, 'f', w.put(&c, .raw, stack([w.take_whole(&c, 'i')]), Pir.single(kind = .float32)))
+    }
+    i32_extend8_s { w.extend(&c, &n, .i8) }
+    i32_extend16_s { w.extend(&c, &n, .i16) }
+    i64_extend_i32_s { w.extend(&c, &n, .i32) }
+    i64_extend_i32_u { w.extend(&c, &n, .u32) }
+    f32_convert_i32_s, f32_convert_i64_s { w.to_real(&c, &n, true) }
+    f32_convert_i32_u, f32_convert_i64_u { w.to_real(&c, &n, false) }
+    f64_convert_i64_u {
+      let first = stack(WebRules.Next)
+      let second = stack(WebRules.Next)
+      WebRules.next(&b, &first)
+      WebRules.next(&b, &second)
+      let is_root = first.op == .f64_sqrt and second.op == .i64_trunc_sat_f64_u
+      w.must(is_root, "an `f64` is used for something else than a root")
+      w.root(&c)
+    }
+    f64_sqrt, i64_trunc_sat_f64_u { w.refuse("an instruction stands where only another one leads to it") }
+    v128_load {
+      let there = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
+      w.push(&c, 'v', w.put_row(&c, Pir.Step(op = .load, number = wrap(n.more)), stack([there]), type_of('v')))
+    }
+    v128_store {
+      let value = w.take_whole(&c, 'v')
+      let there = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
+      if w.live { let _ = c.append(Pir.Step(op = .store, number = wrap(n.more)), stack([value, there]), [], w.here) }
+    }
+    v128_const { w.push(&c, 'v', w.vector_of(&c, n.bytes)) }
+    i32x4_extract_lane, i64x2_extract_lane, i64x2_replace_lane { w.lane(&c, &n) }
+    // [WebLanes] has a function on words for each of the others.
+    else { w.call_twin(&c, &n) }
+  }
+}
+
+positional fn call(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
+  let own = w.functions.get(clamp(n.number)) else Function()
+  w.must(n.number < w.functions.count, "a function is called that is not there")
+  if n.number == WebBytes.fault_function {
+    let text = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
+    if w.live { let _ = c.append(Pir.Step(op = .fault), stack([text]), [], w.here) }
+    return
+  }
+  if n.number == 1 and w.has_split {
+    // One range has all steps of the loop, at place 0.
+    let body = w.functions.get(w.named) else Function()
+    let is_body = body.shape.takes == "liii" and body.shape.gives == "i"
+    w.must(is_body, "a loop on several threads runs something else")
+    let _ = w.take_whole(&c, 'l')
+    let _ = w.take_whole(&c, 'i')
+    w.push(&c, 'i', w.number_here(&c, 0, half))
+    w.call_shape(&c, body.shape, Pir.Step(op = .call, symbol = body.name), nowhere, body.stacks)
+    return
+  }
+  if n.number >= w.first_twin and w.first_twin != 0 {
+    if let one = &w.functions.used()[n.number] { one.asked = true }
+  }
+  w.call_shape(&c, own.shape, Pir.Step(op = .call, symbol = own.name), nowhere, own.stacks)
+}
+
+positional fn select(w: &Work, c: &Edited.Code) {
+  let chosen = w.holds(&c, w.take('i'))
+  let other = w.take(0)
+  let one = w.take(other.type)
+  let type = if one.type != 0 then one.type else other.type
+  if one.truth and other.truth {
+    w.push_truth(&c, w.put(&c, .select, stack([chosen, one.value, other.value]), truth))
+    return
+  }
+  let first = w.whole(&c, one)
+  w.push(&c, type, w.put(&c, .select, stack([chosen, first, w.whole(&c, other)]), type_of(type)))
+}
+
+positional fn use_local(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
+  let type = w.locals.get(clamp(n.number)) else 0
+  w.must(type != 0, "a local is named that is not there")
+  if n.op == .local_get {
+    w.push(&c, type, w.local(clamp(n.number)))
+    return
+  }
+  let value = w.take_whole(&c, type)
+  w.set_local(clamp(n.number), value)
+  if n.op == .local_tee { w.push(&c, type, value) }
+}
+
+// The symbol of the function of [WebLanes] with this name.
+positional fn twin(w: &Work, name: [u8]) -> u32 {
+  let at = WebHelps.place(w.twins, w.twin_names, name)
+  let own = &w.functions.used()[sat(w.first_twin + at)] else {
+    w.refuse("an instruction has no twin on words")
+    return 0
+  }
+  own.asked = true
+  return own.name
+}
+
+// Has the twin of an instruction do what that does. It takes and gives two words for a vector.
+positional fn call_twin(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
+  let operands = stack(Lists.List(u32))
+  w.take_all(&c, n.takes, &operands)
+  // The lanes of a shuffle are one more vector.
+  if n.op == .i8x16_shuffle { c.room.push(&operands, w.vector_of(&c, n.bytes)) }
+  let symbol = w.twin(WebRules.name_of(n.op))
+  let gives = n.gives
+  if not w.live {
+    for letter in gives { w.push(&c, letter, nowhere) }
+    return
+  }
+  let words = stack(Lists.List(u32))
+  for v in operands.used() {
+    if c.type(v).lanes == 1 {
+      c.room.push(&words, v)
+      continue
+    }
+    for k in 0..2 { c.room.push(&words, w.put_row(&c, Pir.Step(op = .extract, number = k), stack([v]), long)) }
+  }
+  let made = stack(Lists.List(u32))
+  for letter in gives {
+    for _ in 0..(if letter == 'v' then 2 else 1) {
+      c.room.push(&made, c.fresh(if letter == 'v' then long else type_of(letter), nowhere, "", 0))
+    }
+  }
+  let _ = c.append(Pir.Step(op = .call, symbol = symbol), words.used(), made.used(), w.here)
+  if gives == "v" {
+    w.push(&c, 'v', w.put(&c, .vector, made.used(), type_of('v')))
+    return
+  }
+  for k in 0..length(gives) { w.push(&c, gives[k], made.get(k) else nowhere) }
+}
+
+positional fn vector_of(w: &Work, c: &Edited.Code, bytes: [u8]) -> u32 {
+  if not w.live { return nowhere }
+  let at = c.numbers.count
+  for k in 0..2 { c.room.push(&c.numbers, Views.read_number(bytes, 8 * k, 8, 0u128)) }
+  return w.put_row(&c, Pir.Step(op = .constant, extra = Spans.Span(at = at, count = 2)), [], type_of('v'))
+}
+
+// Reads one lane of 32 or 64 bits, or writes one of 64.
+positional fn lane(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
+  let writes = n.gives == "v"
+  let is_half = n.op == .i32x4_extract_lane
+  w.must(n.number < (if is_half then 4 else 2), "a vector has no such lane")
+  let value = if writes then w.take_whole(&c, 'l') else nowhere
+  let of = w.take_whole(&c, 'v')
+  let word: i64 = clamp(if is_half then n.number / 2 else n.number, 0, 1)
+  let high = is_half and n.number % 2 == 1
+  let had = w.put_row(&c, Pir.Step(op = .extract, number = word), stack([of]), long)
+  if not writes {
+    if not is_half {
+      w.push(&c, 'l', had)
+      return
+    }
+    let low = if high then w.put(&c, .shift_right, stack([had, w.constant(&c, 32, long)]), long) else had
+    w.push(&c, 'i', w.put(&c, .wrap, stack([low]), half))
+    return
+  }
+  w.push(&c, 'v', w.put_row(&c, Pir.Step(op = .insert, number = word), stack([of, value]), type_of('v')))
+}
+
+positional fn jump(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules.Next) {
+  w.must(n.number < w.frames.count, "a jump leads to a label that is not there")
+  let to: u32 = sat(sat(w.frames.count - 1) - min(n.number, w.frames.count))
+  let is_plain = to != 0 or length((w.functions.get(w.at) else Function()).shape.gives) == 0
+  w.must(is_plain, "a jump leaves a function with results, for which there is `return`")
+  if n.op == .br {
+    let own = w.frames.last() else Frame()
+    if own.sort == .way
+        and w.guards.count == own.guards
+        and (w.frames.get(to) else Frame()).sort == .ways
+        and (w.frames.get(to) else Frame()).chosen == own.chosen {
+      // The code for some numbers of a table ends here ([close_way]).
+      w.exit = Exit()
+      w.end_way()
+      return
+    }
+    w.go_to(&c, to)
+    return
+  }
+  let item = w.take('i')
+  if not w.live { return }
+  let top: u32 = sat(w.frames.count - 1)
+  var frame = w.frames.get(top) else Frame()
+  if n.number == 0 and frame.sort == .loop and w.guards.count == frame.guards and WebRules.is_end(&b) {
+    frame.again = w.holds(&c, item)
+    let _ = w.frames.set(index = top, item = frame)
+    return
+  }
+  let goes = w.holds(&c, item)
+  let is_free = w.put(&c, .complement, stack([goes]), truth)
+  let label = w.label_of(to)
+  w.must(label < most_labels, "a jump leaves a block that stands in too many others")
+  let exit = Exit(to = 1u64 << min(label, 63), tag = w.constant(&c, u128(label) + 1, half))
+  w.guard_with(&c, frame, exit, is_free)
+}
+
+// The results go where they stay until the end of the function.
+positional fn leave(w: &Work, c: &Edited.Code) {
+  w.take_results(&c)
+  w.go_to(&c, 0)
+}
+
+positional fn take_results(w: &Work, c: &Edited.Code) {
+  let gives = (w.functions.get(w.at) else Function()).shape.gives
+  let values = stack(Lists.List(u32))
+  w.take_all(&c, gives, &values)
+  if not w.live { return }
+  for k in 0..values.count { w.set_local(wrap(w.locals.count + 1 + k), values.get(k) else nowhere) }
+}
+
+// ---- A function
+
+// Goes over the code once, to know whom it calls and whether it uses the stack.
+export positional fn find_calls(w: &Work, room: &Supplies.Supply, of: u32) {
+  let f = &w.functions.used()[of] else { return }
+  let b = stack(Readers.Reader(rest = f.code))
+  read_locals(&room, &b, "", stack(Lists.List(u8)))
+  let n = stack(WebRules.Next)
+  while b.rest != "" bound greatest(u32) {
+    WebRules.next(&b, &n)
+    if n.op == .call { room.push(&w.edges, Graphs.Edge(from = clamp(n.number), to = of)) }
+    if n.op == .call_indirect
+        or (n.op == .call and n.number == 1 and w.has_split)
+        or ((n.op == .global_get or n.op == .global_set) and n.number == WebBytes.global_stack) {
+      f.stacks = true
+    }
+  }
+}
+
+// Goes over the code to know which locals each block writes: those of the function first, and then the others in the
+// order in which they begin.
+positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
+  let b = stack(Readers.Reader(rest = f.code))
+  let locals = stack(Lists.List(u8))
+  read_locals(&room, &b, f.shape.takes, &locals)
+  let results = u32(min(length(f.shape.gives), 1000))
+  // The locals that each open block writes, from its place in `opens` on in one list. When it ends, the outer one has
+  // them too.
+  let own = stack(Lists.List(u32))
+  let opens = stack(Lists.List(u32))
+  let nths = stack(Lists.List(u32))
+  let stamps: &[u32] = room.zeros(u64(locals.count) + 1 + results)
+  room.push(&opens, 0)
+  room.push(&nths, room.put(&w.writes, Spans.Span()))
+  let n = stack(WebRules.Next)
+  while b.rest != "" bound greatest(u32) {
+    WebRules.next(&b, &n)
+    w.must(n.known, "an instruction is none that this compiler writes")
+    if n.op == .block or n.op == .loop or n.op == .branch {
+      room.push(&opens, own.count)
+      room.push(&nths, room.put(&w.writes, Spans.Span()))
+    } else if n.op == .local_set or n.op == .local_tee {
+      room.push(&own, clamp(n.number))
+    } else if n.op == .global_set {
+      room.push(&own, locals.count)
+    } else if n.op == .leave {
+      for k in 0..results { room.push(&own, sat(sat(locals.count + 1) + k)) }
+    } else if n.op == .end {
+      let from = opens.pop() else { continue }
+      let nth = nths.pop() else { continue }
+      let stamp = sat(nth + 1)
+      let at = w.list.count
+      var last = from
+      for k in from..own.count {
+        // Each once.
+        let one = own.get(k) else { break }
+        if (stamps[one] else stamp) == stamp { continue }
+        stamps[one] = stamp else { continue }
+        room.push(&w.list, one)
+        let _ = own.set(index = last, item = one)
+        last = sat(last + 1)
+      }
+      own.truncate(last)
+      let _ = w.writes.set(index = nth, item = Spans.since(at = at, end = w.list.count))
+    }
+  }
+  w.must(not b.cut, "the code of a function ends too early")
+}
+
+positional fn read_locals(room: &Supplies.Supply, b: &Readers.Reader, takes: [u8], to: &Lists.List(u8)) {
+  room.push_all(&to, takes)
+  for _ in 0..b.leb(32) bound greatest(u32) {
+    let count = b.leb(32)
+    let type = WebBytes.letter_of(b.byte())
+    if count > 1 << 20 or b.cut {
+      b.refuse()
+      return
+    }
+    for _ in 0..count { room.push(&to, type) }
+  }
+}
+
+// Reads the function [at] and puts it behind those of [m], whose rows lie in memory of [room].
+export positional fn read_function(
+  w: &Work,
+  room: &Supplies.Supply,
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  at: u32,
+) {
+  c.renew(&to)
+  let f = w.functions.get(at) else { return }
+  w.at = at
+  w.locals = Lists.List(memory = [])
+  w.items = Lists.List(memory = [])
+  w.frames = Lists.List(memory = [])
+  w.guards = Lists.List(memory = [])
+  w.chosen = Lists.List(memory = [])
+  w.writes = Lists.List(memory = [])
+  w.list = Lists.List(memory = [])
+  w.saved = Lists.List(memory = [])
+  w.exit = Exit()
+  w.live = true
+  w.look(&c.room, f)
+  if w.refusal != "" { return }
+  let b = stack(Readers.Reader(rest = f.code))
+  read_locals(&c.room, &b, f.shape.takes, &w.locals)
+  let gives = f.shape.gives
+  w.now = c.room.zeros(u64(w.locals.count) + 1 + length(gives))
+  w.here = c.region(nowhere)
+  let made = stack(Pir.Function)
+  made = Pir.begin(of = &m)
+  made.name = f.name
+  made.effect = .node
+  made.depth = f.depth
+  made.counted = f.counted
+  made.calls = f.calls
+  let params = stack(Lists.List(u32))
+  let count = length(f.shape.takes)
+  for k in 0..w.locals.count {
+    let type = type_of(w.locals.get(k) else 'i')
+    if k < count {
+      let own = c.fresh(type, nowhere, "", 0)
+      c.room.push(&params, own)
+      w.put_local(k, own)
+    } else if type.lanes == 2 {
+      w.put_local(k, w.vector_of(&c, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"))
+    } else {
+      w.put_local(k, w.constant(&c, 0, type))
+    }
+  }
+  let stack_at = w.locals.count
+  var end = nowhere
+  if f.stacks {
+    end = c.fresh(long, nowhere, "", 0)
+    c.room.push(&params, end)
+  }
+  w.put_local(stack_at, end)
+  for _ in params.used() { room.push(&m.params, Pir.Param()) }
+  for k in 0..length(gives) {
+    w.put_local(wrap(stack_at + 1 + u32(k)), w.constant(&c, 0, type_of(gives[k])))
+    room.push(&m.outcomes, Pir.Outcome(type = type_of(gives[k])))
+  }
+  c.set_params(w.here, params.used())
+  made.params.count = params.count
+  made.gives.count = sat(m.outcomes.count - made.gives.at)
+  w.opened = 1
+  let n = stack(WebRules.Next)
+  c.room.push(&w.frames, Frame(written = w.writes.get(0) else Spans.Span()))
+  while w.frames.count > 0 and w.refusal == "" bound greatest(u32) {
+    if b.rest == "" {
+      w.refuse("a function has no end")
+      return
+    }
+    WebRules.next(&b, &n)
+    if n.op != .end {
+      w.take_step(&c, &b, &n)
+      continue
+    }
+    if w.frames.count > 1 {
+      w.close(&c)
+      continue
+    }
+    w.take_results(&c)
+    let frame = w.frames.pop() else Frame()
+    w.must(w.items.count == 0, "a function leaves numbers on the stack")
+    w.close_guards(&c, frame)
+  }
+  w.must(WebBytes.is_whole(&b), "a function goes on behind its end")
+  if w.refusal != "" { return }
+  if f.stacks {
+    // A page has one stack for all, so whoever moves its end puts it back.
+    w.live = true
+    w.stop_if(&c, w.put(&c, .unequal, stack([w.local(stack_at), end]), truth), .unbalanced)
+  }
+  let values = stack(Lists.List(u32))
+  for k in 0..length(gives) { c.room.push(&values, w.local(wrap(stack_at + 1 + u32(k)))) }
+  let _ = c.append(Pir.Step(op = .leave), values.used(), [], w.here)
+  if not c.write(0, &to) {
+    w.refuse("the system gives no memory for the code")
+    return
+  }
+  to.put_into(&m, &c, &room)
+  Pir.finish(of = &m, function = &made)
+  room.push(&m.functions, made)
+}

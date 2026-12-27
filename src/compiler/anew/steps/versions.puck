@@ -12,95 +12,67 @@
 /// handed it has a version that calls it by that name, and takes along what it reads and changes ([Invoking]). Whether
 /// the one goes into the other then is for the passes to weigh.
 ///
-/// A call finds its version by a key that says what the version is, and its name is made of the same: so neither hangs
-/// on when somebody asked for it. One function is one piece of work, with memory of its own that begins anew with the
-/// next one. It reads what is finished, and what it names is looked up behind it. At the end the functions are put in
-/// the order of the source.
+/// **Many cores.** The work is done in rounds. In a round each version that nobody has made yet is made by one of the
+/// workers ([Workers]), into rows of its own that name what they call. When all of them are done, what they made is put
+/// into the program in the order of the versions, and what they were asked for becomes the versions of the next round,
+/// in the order of the names. A name follows from the version alone ([Keyed]), so any number of threads gives the same
+/// bytes. At the end the functions are put in the order of the source.
 ///
-/// Each call costs a look-up by its key, so the whole costs what the functions cost.
-module Versions
+/// Each version costs a look-up by its name, so the whole costs what the functions cost.
+raw module Versions
 import Abilities
-import Claiming
 import Core
-import Edited
-import Filling
-import Growable
-import Indexes
-import Invoking
+import Crews
+import Keyed
 import Lists
-import Lowering
+import Merging
 import Modules
 import Output
 import Pages
 import Pir
-import Proof
-import Prover
-import Relied
-import SecretShapes
-import Secrecies
 import Sorts
 import Spans
-import Surveying
-import Tables
 import Types
 import Weaving
+import Workers
 
 const nowhere: u32 = greatest(u32)
-
-/// How a version goes on with the counts of its cycle of calls, where these are counted.
-export enum Counts {
-  begins     /// Whoever calls it knows nothing of them, so it begins them where there are any.
-  goes_on    /// It is called by the others of its cycle, and takes the counts from them.
-  /// It is handed to a function that knows nothing of them, takes them, and asks whether there is a call left.
-  asks
-}
-
-/// The function [function] of the module [home], for the types [given] in place of those that it leaves open. It is no
-/// function of that for [nowhere], but code that somebody else had ([code]).
-export struct Version {
-  home: u32 = 0
-  function: u32 = 0
-  given: u32 = 0
-  handed: Spans.Span = Spans.Span()   // In [Versions.handings]: what stands for each parameter that is a function.
-  threads: Spans.Span = Spans.Span()  // In [Versions.lists]: the types of what the blocks among these change.
-  counts: Counts = .begins
-  is_bare: bool = false     /// Whether somebody calls it who is asked for nothing that its head says.
-  veiled: u64 = 0           /// Which of the values that blocks change are secrets.
-  key: Spans.Span = Spans.Span()  // In [Versions.keys].
-  symbol: u32 = 0           /// What it is called.
-  lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere],
-  op: u32 = 0               /// and what that does.
-}
-
-/// What was noted of the functions of one module, in [Versions.addressed] and [Versions.seconds].
-export struct Noted { is_done: bool = false at: u32 = 0 count: u32 = 0 }
+const most_threads: u32 = 256
 
 export struct Versions {
-  o: Output.Output
-  w: Weaving.Loom
-  proof: Proof.Knowledge
-  tables: Tables.Tables
-  all: Lists.List(Version)
+  o: Output.Output          /// The program.
+  crew: Crews.Crew          /// The threads, if somebody lends some.
+  by: u64                   // Where memory comes from without them.
+  workers: Lists.List(u64)  // The address of each.
+  all: Lists.List(Workers.Version)
   done: u32                 // How many of them have code.
   misses: bool              /// Whether a mistake that was told took a function its code.
-  keys: Lists.List(u8)
-  index: Indexes.Index      // The versions by their keys.
   named: Lists.List(u32)    // Of each symbol one more than the version that has it.
   rows: Lists.List(u32)     // Of each symbol one more than the function of the program that has it.
   places: Lists.List(u64)   // Of each function of the program where it comes in the source.
   handings: Lists.List(Weaving.Handing)
   lists: Lists.List(Pir.Type)
-  sound: &[Sound]           // Of each module whether code can be made of it.
-  noted: &[Noted]
-  addressed: Lists.List(bool)  // Of each function whether its module takes its address,
-  seconds: Lists.List(bool)    // and whether it is the second one of its name.
+  has_table: Lists.List(bool)  // Of each symbol whether the program has a table or a cell of that name.
+  sound: &[Sound]           // Of each module whether code can be made of it,
+  is_whole_: &[bool]        // and the same as the workers read it.
+  noted: &[Workers.Noted]
+  addressed: Lists.List(bool)
+  seconds: Lists.List(bool)
+  is_noted: bool            // Whether what is noted is of the modules that there are.
 }
 
 /// Whether a module and all that it names are without a mistake. What one takes from another that has some is missing,
 /// and nobody tells that again.
 export enum Sound: u8 { unasked = 0 asked = 1 whole = 2 broken = 3 }
 
-const first_bytes: u64 = 1 << 24
+// What one round works at.
+struct Round { known: Workers.Known next: u32 end: u32 }
+
+// Where a unit is: of the worker at [worker] the unit [unit].
+struct Found { worker: u64 = 0 unit: u32 = 0 }
+
+// Something that a worker has, to be put in order by its name.
+struct Entry { worker: u64 = 0 nth: u32 = 0 name: [u8] }
 
 /// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
 export positional fn begin(
@@ -111,29 +83,26 @@ export positional fn begin(
   by: &Pages.System,
 ) -> bool {
   if not v.o.open(types, others, root, &by) { return false }
-  if not v.w.l.c.arena.open(by = &by, first = first_bytes) or not Prover.open(&v.proof, &by) { return false }
-  v.w.l.c.room.open(&v.w.l.c.arena.source)
-  v.w.l.c.rows.open(&v.o.kept.source)
+  v.by = u64(address(by))
   v.sound = v.o.room.zeros(length(others))
+  v.is_whole_ = v.o.room.zeros(length(others))
   v.noted = v.o.room.zeros(length(others))
-  v.w.desk.types = types
-  v.w.desk.room.open(&v.o.kept.source)
-  v.w.desk.unknown = v.w.desk.typed(Types.Type(form = .special, name = v.w.desk.run("unknown")))
   return true
 }
 
 /// Gives back all memory.
 export positional fn close(v: &Versions) {
-  Prover.close(&v.proof)
-  v.w.l.c.arena.close()
+  for at in v.workers.used() { Workers.close(&worker(at)[0]) }
   v.o.close()
 }
 
 /// Has the modules be [others], of which more can be read by now than when it began.
 export positional fn sees(v: &Versions, others: &[Modules.Shown]) {
   v.o.others = others
+  v.is_noted = false
   if length(v.sound) != length(others) {
     v.sound = v.o.room.zeros(length(others))
+    v.is_whole_ = v.o.room.zeros(length(others))
     v.noted = v.o.room.zeros(length(others))
   }
 }
@@ -153,7 +122,7 @@ export positional fn row_of(v: &Versions, name: u32) -> u32? {
 export positional fn makes_runs(v: &Versions) {
   let from = v.done
   makes(&v)
-  for k in from..max(from, v.all.count) { drops(&v, k) }
+  for n in from..max(from, v.all.count) { drops(&v, n) }
 }
 
 positional fn drops(v: &Versions, nth: u32) {
@@ -162,260 +131,112 @@ positional fn drops(v: &Versions, nth: u32) {
   if let row = row_of(&v, one.symbol) { if let own = &v.o.m.functions.used()[row] { own.name = 0 } }
 }
 
-// ---- Which versions there are
-
 /// The name of the function [function] of the module [home] for the types [types], which has code from here on.
 export positional fn asked(v: &Versions, home: u32, function: u32, types: u32) -> u32 {
-  return known(&v, home, function, types, [], [], .begins, false, 0)
-}
-
-// The same for what [handed] says of its parameters that are functions, which change values of [threads].
-positional fn known(
-  v: &Versions,
-  home: u32,
-  function: u32,
-  types: u32,
-  handed: [Weaving.Handing],
-  threads: [Pir.Type],
-  counts: Counts,
-  is_bare: bool,
-  veiled: u64,
-) -> u32 {
-  // Nothing in place of nothing is no version.
-  let given = if length(v.o.text(types)) == 0 then 0 else types
+  notes(&v)
   let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
   let own = m.functions.get(function) else { return 0 }
+  var there = home
+  var at = function
   if own.marks & .imported != .none {
-    let there = first_position(for one in v.o.others where one.own == own.home or one.name == own.home) else {
+    let found = first_position(for one in v.o.others where one.own == own.home or one.name == own.home) else {
       return 0
     }
-    if u32(there) == home { return 0 }
-    return entered(&v, u32(there), own.there, given, handed, threads, .begins, is_bare, veiled)
+    if u32(found) == home { return 0 }
+    there = u32(found)
+    at = own.there
   }
-  return entered(&v, home, function, given, handed, threads, counts, is_bare, veiled)
-}
-
-positional fn entered(
-  v: &Versions,
-  home: u32,
-  function: u32,
-  given: u32,
-  handed: [Weaving.Handing],
-  threads: [Pir.Type],
-  counts: Counts,
-  is_bare: bool,
-  veiled: u64,
-) -> u32 {
-  let key = stack(Lists.List(u8))
-  number(&v, &key, home)
-  number(&v, &key, function)
-  number(&v, &key, u32(rank(counts)))
-  number(&v, &key, if is_bare then 1 else 0)
-  wide(&v, &key, veiled)
-  for type in v.w.desk.types_in(given) { number(&v, &key, type) }
-  hands_into(&v, &key, handed, threads)
-  if let had = v.index.find_text(text = key.used(), same = (n) { key_of(&v, n) == key.used() }) {
-    return (v.all.get(had) else Version()).symbol
-  }
-  let next: u32 in 0..=Indexes.most = v.all.count else { return 0 }
-  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
-  let own = m.functions.get(function) else { return 0 }
-  let made = named_as(&v, home, function, own, given, handed, threads, counts, is_bare, veiled)
-  let at = v.handings.count
-  for one in handed {
-    var row = one
-    // What it takes is a run of types of the program from here on.
-    row.taken = v.o.room.put_all(&v.lists, one.taken.each(v.w.types.used()))
-    v.o.room.push(&v.handings, row)
-  }
-  let begins = v.keys.count
-  v.o.room.push_all(&v.keys, key.used())
-  v.o.room.push(
-    &v.all,
-    Version(
-      home = home,
-      function = function,
-      given = given,
-      handed = Spans.since(at = at, end = v.handings.count),
-      threads = v.o.room.put_all(&v.lists, threads),
-      counts = counts,
-      is_bare = is_bare,
-      veiled = veiled,
-      key = Spans.since(at = begins, end = v.keys.count),
-      symbol = made,
+  let shown = v.o.others[there] else { return 0 }
+  let other = &shown.module[0] else { return 0 }
+  let f = other.functions.get(at) else { return 0 }
+  let table = &v.o.types[0] else { return 0 }
+  let given = if length(table.run(types)) == 0 then 0 else types
+  let noted = v.noted[there] else { return 0 }
+  v.o.renew()
+  let name = Keyed.name(
+    &v.o,
+    f,
+    Keyed.Says(
+      home = there,
+      function = at,
+      is_second = at < noted.count and (v.seconds.get(i64(noted.at) + i64(at)) else false),
+      given = table.types(given),
+      handed = [],
+      taken = [],
+      threads = [],
     ),
   )
-  let _ = Growable.find_or_insert_text(
-    into = &v.index,
-    text = key.used(),
-    number = next,
-    same = (n) { key_of(&v, n) == key.used() },
-    from = &v.o.room.from,
-  )
-  while v.named.count <= made bound greatest(u32) {
+  if (v.named.get(name) else 0) == 0 {
+    adds(&v, Workers.Version(home = there, function = at, given = given, symbol = name))
+  }
+  return name
+}
+
+// Enters the version [one], which there is not yet.
+positional fn adds(v: &Versions, one: Workers.Version) {
+  v.o.room.push(&v.all, one)
+  while v.named.count <= one.symbol bound greatest(u32) {
     let before = v.named.count
     v.o.room.push(&v.named, 0)
-    if v.named.count == before { return made }
+    if v.named.count == before { return }
   }
-  if let row = &v.named.used()[made] { row = v.all.count }
-  return made
+  let _ = v.named.set(index = one.symbol, item = v.all.count)
 }
 
-positional fn key_of(v: &Versions, nth: u32) -> [u8] {
-  return (v.all.get(nth) else Version()).key.of(v.keys.used()) else []
-}
+// ---- What the workers read
 
-positional fn number(v: &Versions, to: &Lists.List(u8), value: u32) {
-  for k in 0..4u32 { v.o.now.push(&to, wrap(u8(value >> (8 * k)))) }
-}
-
-positional fn wide(v: &Versions, to: &Lists.List(u8), value: u64) {
-  for k in 0..8u32 { v.o.now.push(&to, wrap(u8(value >> (8 * k)))) }
-}
-
-positional fn kind_into(v: &Versions, to: &Lists.List(u8), type: Pir.Type) {
-  v.o.now.push(&to, u8(rank(type.kind)))
-  v.o.now.push(&to, type.lanes)
-}
-
-// Puts behind [to] what is handed over and what blocks change.
-positional fn hands_into(v: &Versions, to: &Lists.List(u8), handed: [Weaving.Handing], threads: [Pir.Type]) {
-  for one in handed {
-    number(&v, &to, one.param)
-    number(&v, &to, u32(min(length(Pir.text(of = &v.o.m, symbol = one.symbol)), greatest(u32))))
-    v.o.now.push_all(&to, Pir.text(of = &v.o.m, symbol = one.symbol))
-    number(&v, &to, one.from)
-    number(&v, &to, one.count)
-    wide(&v, &to, one.veiled)
-    number(&v, &to, one.taken.count)
-    for type in one.taken.each(v.w.types.used()) { kind_into(&v, &to, type) }
-  }
-  number(&v, &to, u32(min(length(threads), greatest(u32))))
-  for type in threads { kind_into(&v, &to, type) }
-}
-
-// Puts behind [to] what the type [type] is, by nothing that hangs on when it was made.
-positional fn describes(v: &Versions, to: &Lists.List(u8), type: u32) depth Types.most_deep + 1 bound 1 << 16 {
-  let types = &v.o.types[0] else { return }
-  let row = types.row(type)
-  let is = row.is
-  v.o.now.push(&to, u8(rank(is.form)))
-  v.o.now.push(&to, u8(rank(is.kind)))
-  number(&v, &to, u32(is.lanes))
-  number(&v, &to, is.count)
-  v.o.now.push(&to, if is.marks & .secret != .none then 's' else '.')
-  v.o.now.push(&to, if is.marks & .writes != .none then 'w' else '.')
-  v.o.now.push(&to, if is.marks & .sized != .none then 'n' else '.')
-  v.o.now.push_all(&to, types.run(is.low))
-  v.o.now.push_all(&to, types.run(is.high))
-  if is.name != 0 {
-    // A name and where it is declared say which type, with what was put into it.
-    v.o.now.push_all(&to, types.run(is.name))
-    v.o.now.push(&to, '.')
-    v.o.now.push_all(&to, types.run(is.home))
-    for one in types.types(is.given) { describes(&v, &to, one) }
-    return
-  }
-  if is.of != 0 { describes(&v, &to, is.of) }
-  if is.form == .record or is.form == .choice or is.form == .behaviour {
-    for part in types.parts(is.parts) { if part.type != 0 { describes(&v, &to, part.type) } }
-  }
-}
-
-// The name of the version that is new: that of the function, and behind it digits that say what else it is.
-positional fn named_as(
-  v: &Versions,
-  home: u32,
-  function: u32,
-  own: Modules.Function,
-  given: u32,
-  handed: [Weaving.Handing],
-  threads: [Pir.Type],
-  counts: Counts,
-  is_bare: bool,
-  veiled: u64,
-) -> u32 {
-  let to = stack(Lists.List(u8))
-  if home != v.o.root {
-    v.o.now.push_all(&to, v.o.text(v.o.name_of(home)))
-    v.o.now.push_all(&to, ".")
-  }
-  v.o.now.push_all(&to, v.o.text(own.name))
-  if own.role == .test {
-    v.o.now.push_all(&to, "'test")
-    v.o.now.push_number(&to, function)
-  } else if is_second(&v, home, function) {
-    // Two functions can have one name, as those for floating-point numbers and others do.
-    v.o.now.push_all(&to, "'f")
-    v.o.now.push_number(&to, function)
-  }
-  if counts == .goes_on { v.o.now.push_all(&to, "'recursive") }
-  if counts == .asks { v.o.now.push_all(&to, "'handed") }
-  let is_asked_bare = is_bare and counts == .begins
-  if given != 0 or length(handed) > 0 or is_asked_bare or veiled != 0 {
-    let says = stack(Lists.List(u8))
-    for type in v.w.desk.types_in(given) { describes(&v, &says, type) }
-    hands_into(&v, &says, handed, threads)
-    wide(&v, &says, veiled)
-    v.o.now.push(&says, if is_asked_bare then 1 else 0)
-    v.o.now.push_all(&to, "'")
-    v.o.digits(says.used(), &to)
-  }
-  var made = v.o.symbol(to.used())
-  for _ in 0..16 {
-    if (v.named.get(made) else 0) == 0 { break }
-    v.o.now.push_all(&to, "'")
-    made = v.o.symbol(to.used())
-  }
-  return made
-}
-
-// ---- What is noted of a module
-
-// Notes once for each module which of its functions somebody takes the address of, and which are the second of a name.
-positional fn notes(v: &Versions, home: u32) -> Noted {
-  let had = v.noted[home] else { return Noted() }
-  if had.is_done { return had }
-  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return Noted() }
-  let count = m.functions.count
-  let at = v.addressed.count
-  for _ in 0..count {
-    v.o.room.push(&v.addressed, false)
-    v.o.room.push(&v.seconds, false)
-  }
-  if v.addressed.count != sat(at + count) or v.seconds.count != sat(at + count) { return Noted() }
-  let addressed = v.addressed.used()[at..]
-  let seconds = v.seconds.used()[at..]
-  for one in m.functions.used() {
-    if one.twin != nowhere { seconds[one.twin] = true else { } }
-    if one.next != nowhere { seconds[one.next] = true else { } }
-  }
-  if m.is_raw {
-    for step in m.core.steps.used() {
-      if step.op != .address or step.operands.count != 0 or step.number == 0 { continue }
-      addressed[step.number - 1] = true else { }
+// Notes of each module whether code can be made of it, which of its functions somebody takes the address of, and which
+// are the second of a name.
+positional fn notes(v: &Versions) {
+  if v.is_noted { return }
+  v.is_noted = true
+  v.addressed.truncate(0)
+  v.seconds.truncate(0)
+  for home in 0..u32(min(length(v.o.others), greatest(u32))) {
+    let whole = is_sound(&v, home)
+    if u64(home) < length(v.is_whole_) { v.is_whole_[home] = whole }
+    let shown = v.o.others[home] else { continue }
+    let m = &shown.module[0] else { continue }
+    let count = m.functions.count
+    let at = v.addressed.count
+    for _ in 0..count {
+      v.o.room.push(&v.addressed, false)
+      v.o.room.push(&v.seconds, false)
     }
+    if v.addressed.count != sat(at + count) or v.seconds.count != sat(at + count) { continue }
+    let addressed = v.addressed.used()[u64(at)..] else []
+    let seconds = v.seconds.used()[u64(at)..] else []
+    for one in m.functions.used() {
+      if u64(one.twin) < length(seconds) { seconds[one.twin] = true }
+      if u64(one.next) < length(seconds) { seconds[one.next] = true }
+    }
+    if m.is_raw {
+      for step in m.core.steps.used() {
+        if step.op != .address or step.operands.count != 0 or step.number == 0 { continue }
+        let which = sat(step.number - 1)
+        if u64(which) < length(addressed) { addressed[which] = true }
+      }
+    }
+    if u64(home) < length(v.noted) { v.noted[home] = Workers.Noted(at = at, count = count) }
   }
-  let made = Noted(is_done = true, at = at, count = count)
-  v.noted[home] = made else { }
-  return made
 }
 
-positional fn is_second(v: &Versions, home: u32, function: u32) -> bool {
-  let one = notes(&v, home)
-  if function >= one.count { return false }
-  return v.seconds.get(sat(one.at + function)) else false
+/// Whether the module [home] and all that it names are without a mistake.
+export positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
+  let had = v.sound[home] else { return false }
+  if had != .unasked { return had != .broken }
+  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
+  if u64(home) < length(v.sound) { v.sound[home] = .asked }
+  var is_whole = not m.is_broken and m.stops == 0
+  for one in m.sees.used() {
+    let there = first_position(for it in v.o.others where it.name == one.name) else { continue }
+    if not (is_sound(&v, u32(there)) else false) { is_whole = false }
+  }
+  if u64(home) < length(v.sound) { v.sound[home] = if is_whole then .whole else .broken }
+  return is_whole
 }
 
-// Those of the module [home] whose address is taken, in memory of the function that is written.
-positional fn addressed_of(v: &Versions, home: u32) -> [bool] {
-  let one = notes(&v, home)
-  let own: &[bool] = v.o.now.zeros(one.count)
-  for k in 0..u32(min(length(own), greatest(u32))) { own[k] = v.addressed.get(sat(one.at + k)) else false }
-  return own
-}
-
-// ---- Making them
+// ---- Rounds
 
 /// Makes the code of all that was asked for, and of all that this calls, puts it in the order of the source and says
 /// what each function does.
@@ -427,13 +248,244 @@ export positional fn make(v: &Versions) {
 
 /// Makes the code of all that was asked for since, and of all that this calls.
 export positional fn makes(v: &Versions) {
+  notes(&v)
   while v.done < v.all.count bound greatest(u32) {
-    let nth = v.done
-    v.done = sat(nth + 1)
-    lowers(&v, nth)
+    let from = v.done
+    v.done = v.all.count
+    round(&v, from, v.done)
   }
-  // What the last function was made with goes with its memory.
-  v.w.types = Lists.List(memory = [])
+}
+
+positional fn worker(at: u64) -> &[Workers.Worker] where length(result) == 1 {
+  return view_from_pointer(&[Workers.Worker], ptr(at), 1)
+}
+
+// Where the workers take memory from.
+positional fn system(v: &Versions) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], ptr(if v.crew.by != 0 then v.crew.by else v.by), 1)
+}
+
+// Has [count] workers be there. Returns how many of them are.
+positional fn hires(v: &Versions, count: u32) -> u32 {
+  while v.workers.count < count bound most_threads {
+    let at = v.o.kept.take(size(Workers.Worker))
+    if at == null { break }
+    let made = &view_from_pointer(&[Workers.Worker], at, 1)[0]
+    let by = &system(&v)[0]
+    if not Workers.open(&made, v.o.types, v.o.others, v.o.root, &by) { break }
+    v.o.room.push(&v.workers, u64(at))
+  }
+  return min(count, v.workers.count)
+}
+
+positional fn known(v: &Versions) -> Workers.Known {
+  return Workers.Known(
+    module = u64(address(v.o.m)),
+    all = v.all.used(),
+    handings = v.handings.used(),
+    lists = v.lists.used(),
+    others = v.o.others,
+    is_sound = v.is_whole_,
+    noted = v.noted,
+    addressed = v.addressed.used(),
+    seconds = v.seconds.used(),
+  )
+}
+
+foreign puck {
+  fn work(given: ptr) -> u32
+}
+
+// Takes one version of the round after the other until none is left.
+fn work(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Workers.Worker], given, 1)[0]
+  let r = &view_from_pointer(&[Round], ptr(own.round), 1)[0]
+  while true bound greatest(u32) {
+    let nth = atomic_add(u32, address(r.next), 1)
+    if nth >= r.end { break }
+    Workers.lowers(&own, &r.known, nth)
+  }
+  return 0
+}
+
+// Makes the versions from [from] up to before [end], and puts what comes of them into the program.
+positional fn round(v: &Versions, from: u32, end: u32) {
+  let lent = if v.crew.call == 0 then 1 else v.crew.cores
+  let wanted = max(min(min(lent, sat(end - from)), most_threads), 1)
+  let count = hires(&v, wanted)
+  let at = v.o.kept.take(size(Round))
+  if count == 0 or at == null {
+    v.o.room.mark_short()
+    return
+  }
+  let r = &view_from_pointer(&[Round], at, 1)[0]
+  r.known = known(&v)
+  r.next = from
+  r.end = end
+  let all = stack(Lists.List(u64))
+  for n in 0..count {
+    let own = v.workers.get(n) else { break }
+    worker(own)[0].round = u64(at)
+    v.o.room.push(&all, own)
+  }
+  Crews.try_run(v.crew, address(work), all.used())
+  // What no thread had memory to start for.
+  if r.next < end { let _ = work(ptr(v.workers.get(0) else 0)) }
+  merges(&v, from, end)
+}
+
+// Whether the name [a] stands in front of [b].
+positional fn is_before(a: [u8], b: [u8]) -> bool {
+  for k in 0..min(length(a), length(b)) {
+    if a[k] != b[k] { return a[k] < b[k] }
+  }
+  return length(a) < length(b)
+}
+
+// Puts what the workers made of the versions from [from] up to before [end] into the program.
+positional fn merges(v: &Versions, from: u32, end: u32) {
+  v.o.renew()
+  tables(&v)
+  let found: &[Found] = v.o.now.zeros(u64(sat(end - from)))
+  for at in v.workers.used() {
+    let t = &worker(at)[0]
+    if t.o.room.short { v.o.room.mark_short() }
+    for n in t.merged_units..t.units.count {
+      let unit = t.units.get(n) else { break }
+      let which = sat(unit.version - from)
+      if unit.version >= from and u64(which) < length(found) { found[which] = Found(worker = at, unit = n) }
+    }
+    t.merged_units = t.units.count
+  }
+  for n in 0..u32(min(length(found), greatest(u32))) {
+    let here = found[n] else { break }
+    if here.worker == 0 { continue }
+    let t = &worker(here.worker)[0]
+    let unit = t.units.get(here.unit) else { continue }
+    let nth = sat(from + n)
+    if let one = &v.all.used()[nth] {
+      one.lacks = unit.lacks
+      one.op = unit.op
+    }
+    v.misses = v.misses or unit.lacks != nowhere
+    for k in 0..unit.externals.count {
+      let row = t.o.m.externals.get(i64(unit.externals.at) + i64(k)) else { break }
+      Merging.external(&v.o, &t.o, row)
+    }
+    for k in 0..unit.functions.count {
+      let f = t.o.m.functions.get(i64(unit.functions.at) + i64(k)) else { break }
+      let name = Merging.function(&v.o, &t.o, f)
+      places(&v, nth, k, name)
+    }
+  }
+  asks(&v)
+}
+
+// Notes where in the source the function [name] comes, the one [nth] of the version [version], and in which row it is.
+positional fn places(v: &Versions, version: u32, nth: u32, name: u32) {
+  let one = v.all.get(version) else { return }
+  // Code that somebody else had comes behind that of all functions.
+  let function: u64 = if one.function == nowhere then 0xffffff else u64(one.function)
+  v.o.room.push(&v.places, (u64(one.home) << 40) | (min(function, 0xffffff) << 16) | u64(min(nth, 0xffff)))
+  while v.rows.count <= name bound greatest(u32) {
+    let before = v.rows.count
+    v.o.room.push(&v.rows, 0)
+    if v.rows.count == before { return }
+  }
+  let _ = v.rows.set(index = name, item = v.o.m.functions.count)
+}
+
+// Whether the program has a table or a cell of the name [name], which it has from here on.
+positional fn takes(v: &Versions, name: u32) -> bool {
+  while v.has_table.count <= name bound greatest(u32) {
+    let before = v.has_table.count
+    v.o.room.push(&v.has_table, false)
+    if v.has_table.count == before { return true }
+  }
+  let had = v.has_table.get(name) else true
+  let _ = v.has_table.set(index = name, item = true)
+  return had
+}
+
+// Puts the tables and cells that are new into the program, in the order of their names.
+positional fn tables(v: &Versions) {
+  let new = stack(Lists.List(Entry))
+  let cells = stack(Lists.List(Entry))
+  for at in v.workers.used() {
+    let t = &worker(at)[0]
+    for n in t.merged_tables..t.o.m.tables.count {
+      let one = t.o.m.tables.get(n) else { break }
+      v.o.now.push(&new, Entry(worker = at, nth = n, name = Pir.text(of = &t.o.m, symbol = one.name)))
+    }
+    t.merged_tables = t.o.m.tables.count
+    for n in t.merged_cells..t.o.m.cells.count {
+      let one = t.o.m.cells.get(n) else { break }
+      v.o.now.push(&cells, Entry(worker = at, nth = n, name = Pir.text(of = &t.o.m, symbol = one)))
+    }
+    t.merged_cells = t.o.m.cells.count
+  }
+  v.o.now.sort(items = &new.used(), less = (a, b) { is_before(a.name, b.name) })
+  v.o.now.sort(items = &cells.used(), less = (a, b) { is_before(a.name, b.name) })
+  for entry in new.used() {
+    let t = &worker(entry.worker)[0]
+    let one = t.o.m.tables.get(entry.nth) else { continue }
+    let name = v.o.symbol(entry.name)
+    if not takes(&v, name) { Merging.table(&v.o, &t.o, one, name) }
+  }
+  for entry in cells.used() {
+    let name = v.o.symbol(entry.name)
+    if not takes(&v, name) { v.o.room.push(&v.o.m.cells, name) }
+  }
+}
+
+// Makes the versions that the workers were asked for, those that there are not yet, in the order of their names.
+positional fn asks(v: &Versions) {
+  let all = stack(Lists.List(Entry))
+  for at in v.workers.used() {
+    let t = &worker(at)[0]
+    for n in t.merged_wants..t.wants.count {
+      let want = t.wants.get(n) else { break }
+      v.o.now.push(&all, Entry(worker = at, nth = n, name = Pir.text(of = &t.o.m, symbol = want.symbol)))
+    }
+    t.merged_wants = t.wants.count
+  }
+  v.o.now.sort(items = &all.used(), less = (a, b) { is_before(a.name, b.name) })
+  for entry in all.used() {
+    let t = &worker(entry.worker)[0]
+    let want = t.wants.get(entry.nth) else { continue }
+    let name = v.o.symbol(entry.name)
+    if (v.named.get(name) else 0) != 0 { continue }
+    var one = want
+    one.symbol = name
+    let from = v.handings.count
+    for k in 0..want.handed.count {
+      var row = t.handed.get(i64(want.handed.at) + i64(k)) else { break }
+      row.symbol = Merging.name(&v.o, &t.o, row.symbol)
+      row.taken = v.o.room.put_all(&v.lists, row.taken.each(t.types.used()))
+      v.o.room.push(&v.handings, row)
+    }
+    one.handed = Spans.since(at = from, end = v.handings.count)
+    one.threads = v.o.room.put_all(&v.lists, want.threads.each(t.types.used()))
+    adds(&v, one)
+  }
+}
+
+/// Makes the code of [body], which takes nothing and gives a value of the type [type], as a function of the module
+/// [home] with the name [name], which others can have by now. What it calls is made by who asks next.
+export positional fn code(v: &Versions, home: u32, name: u32, body: &Core.Body, type: u32) {
+  makes(&v)
+  if hires(&v, 1) == 0 {
+    v.o.room.mark_short()
+    return
+  }
+  let nth = v.all.count
+  v.o.room.push(&v.all, Workers.Version(home = home, function = nowhere, symbol = name))
+  v.done = v.all.count
+  let k = known(&v)
+  let t = &worker(v.workers.get(0) else 0)[0]
+  Workers.code(&t, &k, nth, &body, type)
+  merges(&v, nth, sat(nth + 1))
+  drops(&v, nth)
 }
 
 // Puts the functions of the program in the order of the source.
@@ -451,418 +503,18 @@ positional fn orders(v: &Versions) {
       or length(had) != count {
     return
   }
-  let places = v.places.used()
+  let places_ = v.places.used()
   for k in 0..count {
-    keys[k] = places[k] else 0
+    keys[k] = places_[k] else 0
     ids[k] = wrap(u32(k))
-    had[k] = all[k] else Pir.Function()
+    had[k] = all[k]
   }
   Sorts.sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
   for k in 0..count {
-    let from = ids[k] else { continue }
+    let from = ids[k]
     all[k] = had[from] else Pir.Function()
-    places[k] = keys[k] else 0
-    let name = (all[k] else Pir.Function()).name
-    if let row = &v.rows.used()[name] { row = wrap(u32(k + 1)) }
+    places_[k] = keys[k]
+    let name = all[k].name
+    let _ = v.rows.set(index = name, item = wrap(u32(k + 1)))
   }
-}
-
-positional fn lowers(v: &Versions, nth: u32) {
-  let one = v.all.get(nth) else { return }
-  let shown = v.o.others[one.home] else { return }
-  let m = &shown.module[0] else { return }
-  let f = stack(Modules.Function)
-  f = m.functions.get(one.function) else { return }
-  v.o.renew()
-  if f.library != 0 or m.is_interface {
-    outside(&v, one, f, m.is_interface)
-    return
-  }
-  let body = stack(Core.Body)
-  let is_whole = (is_sound(&v, one.home) else false) and not f.is_wrong
-  if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
-    v.misses = v.misses or not is_whole
-    lacking(&v, nth, 0, 0)
-    return
-  }
-  lowers_as(&v, nth, one, &m, &body, &f)
-}
-
-// Declares the version [one] of the function [f], which a library has, or for an interface whoever implements it.
-positional fn outside(v: &Versions, one: Version, f: Modules.Function, interface_: bool) {
-  let m = &(v.o.others[one.home] else Modules.Shown(name = 0)).module[0] else { return }
-  v.w.l.types = v.o.types
-  let types = stack(Lists.List(Pir.Type))
-  let params = stack(Lists.List(Pir.Param))
-  var hides = false
-  for param in f.params.each(m.params.used()) {
-    let before = types.count
-    Claiming.leaves(&v.w.l, param.type, &types)
-    hides = says_secrets(&v, param.type, sat(types.count - before), &params) or hides
-  }
-  let takes = v.o.room.put_all(&v.o.m.types, types.used())
-  types.count = 0
-  Claiming.leaves(&v.w.l, f.gives, &types)
-  let gives = stack(Lists.List(Pir.Param))
-  hides = says_secrets(&v, f.gives, types.count, &gives) or hides
-  let results = stack(Lists.List(Pir.Outcome))
-  for says in gives.used() { v.o.now.push(&results, Pir.Outcome(secret = says.secret, hides = says.hides)) }
-  var row = Pir.External(
-    name = one.symbol,
-    convention = f.convention,
-    effect = if interface_ then f.effect else .node,
-    variadic = f.marks & .variadic != .none,
-    versioned = f.version != 0,
-    library = v.o.symbol(v.o.text(if interface_ then v.o.name_of(one.home) else f.library)),
-    symbol = v.o.symbol(v.o.text(if interface_ then f.name else f.symbol)),
-    version = if f.version == 0 then 0 else v.o.symbol(v.o.text(f.version)),
-    takes = takes,
-    gives = v.o.room.put_all(&v.o.m.types, types.used()),
-  )
-  // Without rows all that it takes and gives is public.
-  if hides {
-    row.params = v.o.room.put_all(&v.o.m.params, params.used())
-    row.outcomes = v.o.room.put_all(&v.o.m.outcomes, results.used())
-  }
-  v.o.room.push(&v.o.m.externals, row)
-}
-
-// Puts behind [to] what the declared type [type] says of the secrets in its [count] values, and returns whether there
-// are any.
-positional fn says_secrets(v: &Versions, type: u32, count: u32, to: &Lists.List(Pir.Param)) -> bool {
-  let types = &v.o.types[0] else { return false }
-  let mask = SecretShapes.declared(&types, type, [])
-  let hidden = SecretShapes.behind(&types, type, [])
-  for k in 0..count {
-    v.o.now.push(
-      &to,
-      Pir.Param(
-        secret = mask & SecretShapes.bit(k) != 0,
-        hides = if k == 0 and hidden != 0 then v.o.shape(hidden) else 0,
-      ),
-    )
-  }
-  return mask != 0 or hidden != 0
-}
-
-/// Makes the code of [body], which takes nothing and gives a value of the type [type], as a function of the module
-/// [home] with the name [name], which others can have by now. What it calls is made by who asks next.
-export positional fn code(v: &Versions, home: u32, name: u32, body: &Core.Body, type: u32) {
-  makes(&v)
-  let shown = v.o.others[home] else { return }
-  let m = &shown.module[0] else { return }
-  let one = Version(home = home, function = nowhere, symbol = name)
-  let nth = v.all.count
-  v.o.room.push(&v.all, one)
-  v.done = v.all.count
-  v.o.renew()
-  let f = stack(Modules.Function(state = .known, gives = type, cycle = 0))
-  lowers_as(&v, nth, one, &m, &body, &f)
-  drops(&v, nth)
-}
-
-// Makes the code of the version [one], which is [f] with the code [body] in the module [m].
-positional fn lowers_as(
-  v: &Versions,
-  nth: u32,
-  one: Version,
-  m: &Modules.Module,
-  body: &Core.Body,
-  f: &Modules.Function,
-) {
-  let heads = m.heads(v.o.others)
-  let cycle = m.cycles.get(f.cycle - 1) else Modules.Cycle()
-  v.w.counts = cycle
-  v.w.inputs = m.inputs.used()
-  v.w.scripts = m.scripts.used()
-  v.w.module = v.o.text(v.o.name_of(one.home))
-  v.w.veiled = one.veiled
-  v.w.addressed = if one.function == nowhere then [] else addressed_of(&v, one.home)
-  v.w.is_bare = one.is_bare or Claiming.is_bare(f, v.w.addressed[one.function] else false)
-  if one.given != 0 { Filling.fill(&v.o.now, &v.w.desk, one.given, &body, &f) }
-  let is_whole_one = one.counts == .goes_on or not Modules.is_counted(cycle)
-  Prover.walk(&v.proof, body, f, heads, v.o.types, m.is_raw, &v.w.l.facts)
-  v.w.secrets = Secrecies.Secrecies()
-  if one.function != nowhere {
-    let types = &v.o.types[0] else { return }
-    let given = v.w.desk.types_in(one.given)
-    if not v.w.secrets.work(&types, &m, one.function, &body, given, &v.o.work.source) {
-      v.o.room.mark_short()
-      return
-    }
-  }
-  // What it was handed lies in lists that grow, so it is read from copies.
-  let handings: &[Weaving.Handing] = v.o.now.zeros(one.handed.count)
-  for k in 0..u32(min(length(handings), greatest(u32))) {
-    handings[k] = v.handings.get(sat(one.handed.at + k)) else { break }
-  }
-  let taken = stack(Lists.List(Pir.Type))
-  for k in 0..length(handings) {
-    let own = handings[k]
-    handings[k].taken = v.o.now.put_all(&taken, own.taken.each(v.lists.used()))
-  }
-  let threads = stack(Lists.List(Pir.Type))
-  v.o.now.push_all(&threads, one.threads.each(v.lists.used()))
-  if not is_whole_one {
-    stands_for(&v, one, body, f, heads, handings, taken.used(), threads.used())
-    return
-  }
-  writes(&v, nth, body, f, heads, handings, taken.used(), threads.used(), 0, one.symbol)
-  // Each block that it hands over is a function too. What is known of it was found with the whole.
-  let blocks = stack(Lists.List(u32))
-  let is_there: &[bool] = v.o.now.zeros(length(body.regions))
-  for region in v.w.blocks.used() { queues(&v, &blocks, is_there, region) }
-  var at: u32 = 0
-  while at < blocks.count bound greatest(u32) {
-    let region = blocks.get(at) else { break }
-    wrap(at += 1)
-    let name = block_name(&v, one.symbol, region)
-    writes(&v, nth, body, f, heads, handings, taken.used(), threads.used(), region, name)
-    for inner in v.w.blocks.used() { queues(&v, &blocks, is_there, inner) }
-  }
-}
-
-positional fn queues(v: &Versions, blocks: &Lists.List(u32), is_there: &[bool], region: u32) {
-  let had = is_there[region] else { return }
-  if had { return }
-  is_there[region] = true else { return }
-  v.o.now.push(&blocks, region)
-}
-
-/// Whether the module [home] and all that it names are without a mistake.
-export positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
-  let had = v.sound[home] else { return false }
-  if had != .unasked { return had != .broken }
-  let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
-  v.sound[home] = .asked else { return false }
-  var is_whole = not m.is_broken and m.stops == 0
-  for one in m.sees.used() {
-    let there = first_position(for it in v.o.others where it.name == one.name) else { continue }
-    if not (is_sound(&v, u32(there)) else false) { is_whole = false }
-  }
-  v.sound[home] = if is_whole then .whole else .broken else { return false }
-  return is_whole
-}
-
-positional fn block_name(v: &Versions, of: u32, region: u32) -> u32 {
-  let to = stack(Lists.List(u8))
-  v.o.now.push_all(&to, Pir.text(of = &v.o.m, symbol = of))
-  v.o.now.push_all(&to, "'block")
-  v.o.now.push_number(&to, region)
-  return v.o.symbol(to.used())
-}
-
-// Writes the version [one] of the function [f], which begins the counts of its cycle or asks about them, and calls the
-// one that goes on with them.
-positional fn stands_for(
-  v: &Versions,
-  one: Version,
-  body: Core.Body,
-  f: Modules.Function,
-  heads: Modules.Heads,
-  handings: [Weaving.Handing],
-  taken: [Pir.Type],
-  threads: [Pir.Type],
-) {
-  Edited.renew(&v.w.l.c, &v.w.l.written)
-  v.w.l.begin(body, f, heads, v.o.types)
-  v.w.handings = handings
-  v.w.given = one.given
-  // What it is handed goes on as it is, and the counts behind that.
-  let hidden: u32 = if one.counts == .asks then u32(min(v.w.counts.depth, 1)) + min(v.w.counts.total, 1) else 0
-  v.w.taken = taken[0..sat(length(taken) - hidden)]
-  v.w.threads_ = threads
-  Lowering.stands_for(&v.w, one.counts == .asks)
-  // The other one is handed the same.
-  let on = stack(Lists.List(Weaving.Handing))
-  for own in handings {
-    var row = own
-    row.taken = v.o.now.put_all(&v.w.types, own.taken.each(taken))
-    v.o.now.push(&on, row)
-  }
-  // Who calls this one without showing anything has it show nothing to the other either.
-  let next = known(&v, one.home, one.function, one.given, on.used(), threads, .goes_on, one.is_bare, one.veiled)
-  for link in v.w.links.used() {
-    if link.is == .again {
-      if let step = &v.w.l.c.steps.used()[link.row] { step.symbol = next }
-      continue
-    }
-    resolves(&v, one, link)
-  }
-  puts(&v, one, one.symbol, 0, one.counts == .asks, f, v.w.counts)
-}
-
-// Writes the function whose core is [body], or its block of the region [region], as [name].
-positional fn writes(
-  v: &Versions,
-  nth: u32,
-  body: Core.Body,
-  f: Modules.Function,
-  heads: Modules.Heads,
-  handings: [Weaving.Handing],
-  taken: [Pir.Type],
-  threads: [Pir.Type],
-  region: u32,
-  name: u32,
-) {
-  let one = v.all.get(nth) else { return }
-  Edited.renew(&v.w.l.c, &v.w.l.written)
-  v.w.l.begin(body, f, heads, v.o.types)
-  v.w.handings = handings
-  v.w.given = one.given
-  let passes = region == 0 or Surveying.takes_on(&v.w, region)
-  v.w.taken = if passes then taken else []
-  v.w.threads_ = if passes then threads else []
-  Lowering.writes(&v.w, region)
-  if v.w.l.lacks != nowhere { lacking(&v, nth, v.w.l.lacks, u32(rank(v.w.l.body.step(v.w.l.lacks).op))) }
-  for link in v.w.links.used() { resolves(&v, one, link) }
-  puts(&v, one, name, region, region == 0 and one.counts == .goes_on, f, v.w.counts)
-}
-
-positional fn lacking(v: &Versions, nth: u32, step: u32, op: u32) {
-  if let one = &v.all.used()[nth] {
-    if one.lacks != nowhere { return }
-    one.lacks = step
-    one.op = op
-  }
-}
-
-// How the function [to] goes on with the counts of [one], which calls or hands over that.
-positional fn counts_on(v: &Versions, one: Version, to: u32, how: Counts) -> Counts {
-  let m = &(v.o.others[one.home] else Modules.Shown(name = 0)).module[0] else { return .begins }
-  let own = m.functions.get(one.function) else { return .begins }
-  let next = m.functions.get(to) else { return .begins }
-  let is_counted = Modules.is_counted(m.cycles.get(own.cycle - 1) else Modules.Cycle())
-  return if own.cycle != 0 and own.cycle == next.cycle and is_counted then how else .begins
-}
-
-// Has the step of the link [link] of [one] name what it stands for.
-positional fn resolves(v: &Versions, one: Version, link: Weaving.Link) {
-  if link.is == .hidden {
-    let shape = v.o.shape(link.number)
-    if let step = &v.w.l.c.steps.used()[link.row] { step.shape = shape }
-    return
-  }
-  let symbol = resolved(&v, one, link)
-  if let step = &v.w.l.c.steps.used()[link.row] { step.symbol = symbol }
-}
-
-// What the link [link] of a step of [one] stands for.
-positional fn resolved(v: &Versions, one: Version, link: Weaving.Link) -> u32 {
-  match link.is {
-    again { return one.symbol }
-    function {
-      let handed = stack(Lists.List(Weaving.Handing))
-      let threads = stack(Lists.List(Pir.Type))
-      for own in link.handed.each(v.w.handed.used()) {
-        var row = own
-        if row.region != 0 { row.symbol = block_name(&v, one.symbol, row.region) }
-        if row.function != nowhere {
-          let how = counts_on(&v, one, row.function, .asks)
-          // Who is handed it calls it, and shows nothing of what its head says.
-          let types = Filling.closed_run(&v.w.desk, row.given, one.given)
-          row.symbol = known(&v, one.home, row.function, types, [], [], how, true, 0)
-        }
-        v.o.now.push(&handed, row)
-      }
-      let step = v.w.l.c.step(link.row)
-      let results = v.w.l.c.listed(step.results)
-      var most: u32 = 0
-      for own in handed.used() { most = max(most, sat(own.from + own.count)) }
-      // The last of its results are what the blocks change.
-      let count = u32(min(length(results), greatest(u32)))
-      if handed.count > 0 { for k in sat(count - most)..count { v.o.now.push(&threads, v.w.l.c.type(results[k])) } }
-      let how = counts_on(&v, one, link.number, .goes_on)
-      let given = Filling.closed_run(&v.w.desk, link.other, one.given)
-      return known(&v, one.home, link.number, given, handed.used(), threads.used(), how, false, link.veiled)
-    }
-    relied {
-      return if link.number == Weaving.folds_word then relied(&v, Relied.hashes, "fold_word")
-          else relied(&v, Relied.views, "equal")
-    }
-    text { return Tables.text_table(&v.tables, &v.o, link.number) }
-    table { return Tables.table(&v.tables, &v.o, one.home, link.number, link.other) }
-    cell {
-      let m = &(v.o.others[one.home] else Modules.Shown(name = 0)).module[0] else { return 0 }
-      return Tables.cell(&v.o, one.home, m.cells.get(link.number) else 0)
-    }
-    hidden { return 0 }
-  }
-}
-
-positional fn relied(v: &Versions, home: [u8], name: [u8]) -> u32 {
-  let there = first_position(for one in v.o.others where v.o.text(one.name) == home) else { return 0 }
-  let m = &(v.o.others[there] else Modules.Shown(name = 0)).module[0] else { return 0 }
-  let at = first_position(for one in m.functions.used() where v.o.text(one.name) == name
-      and one.marks & .imported == .none) else { return 0 }
-  return asked(&v, u32(there), u32(at), 0)
-}
-
-// Puts the function that was written behind the others: [f], which lies on the cycle [cycle] if it [is_on] one still.
-positional fn puts(
-  v: &Versions,
-  one: Version,
-  name: u32,
-  region: u32,
-  is_on: bool,
-  f: Modules.Function,
-  cycle: Modules.Cycle,
-) {
-  let c = &v.w.l.c
-  if not Edited.write(&c, 0, &v.w.l.written) {
-    v.o.room.mark_short()
-    return
-  }
-  let made = stack(Pir.Function)
-  made = Pir.begin(of = &v.o.m)
-  made.name = name
-  var nth: u32 = 0
-  for _ in Edited.params(&c, 0) {
-    let says = v.w.says.get(nth) else Claiming.Said()
-    var param = says.param
-    if says.hidden != 0 { param.hides = v.o.shape(says.hidden) }
-    v.o.room.push(&v.o.m.params, param)
-    wrap(nth += 1)
-  }
-  let types = stack(Lists.List(Pir.Type))
-  Invoking.gives_types(&v.w, region, &types)
-  let own = types.count
-  v.o.now.push_all(&types, v.w.threads_)
-  // What a block answers is a secret where one of its answers is.
-  let is_secret = if region == 0 then v.w.secrets.is_secret_result() else Invoking.answers_secret(&v.w, region)
-  var hidden: u32 = 0
-  if region == 0 {
-    let table = &v.o.types[0] else { return }
-    let behind = SecretShapes.behind(&table, f.gives, [])
-    if behind != 0 { hidden = v.o.shape(behind) }
-  }
-  for k in 0..types.count {
-    let type = types.get(k) else Pir.Type()
-    let is_changed = k >= own
-    let at = sat(k - own)
-    let veiled = is_changed and (if at < 64 then (v.w.veiled >> at) & 1 != 0 else v.w.veiled != 0)
-    v.o.room.push(
-      &v.o.m.outcomes,
-      Pir.Outcome(type = type, secret = veiled or (not is_changed and is_secret), hides = if k == 0 then hidden else 0),
-    )
-  }
-  made.params = Spans.since(at = made.params.at, end = v.o.m.params.count)
-  made.gives = Spans.since(at = made.gives.at, end = v.o.m.outcomes.count)
-  if f.cycle != 0 and region == 0 and (is_on or not Modules.is_counted(cycle)) {
-    made.depth = f.most_open
-    made.counted = Modules.counts(f)
-    made.calls = cycle.most
-  }
-  Edited.put_into(&v.w.l.written, &v.o.m, &c, &v.o.room)
-  Pir.finish(of = &v.o.m, function = &made)
-  v.o.room.push(&v.o.m.functions, made)
-  // Code that somebody else had comes behind that of all functions.
-  let function: u64 = if one.function == nowhere then 0xff_ffff else u64(one.function)
-  v.o.room.push(&v.places, (u64(one.home) << 40) | (min(function, 0xff_ffff) << 16) | u64(min(region, 0xffff)))
-  while v.rows.count <= name bound greatest(u32) {
-    let before = v.rows.count
-    v.o.room.push(&v.rows, 0)
-    if v.rows.count == before { return }
-  }
-  if let row = &v.rows.used()[name] { row = v.o.m.functions.count }
 }

@@ -1,0 +1,159 @@
+/// Puts the instructions of a function for ARM64 at their places, from notes: one for each instruction in the order of
+/// the code, and one for each place that a jump leads to. Every instruction is 4 bytes, and the bits of each are those
+/// of [Arm64Instructions].
+///
+/// A jump by a condition begins as one instruction and grows where it does not reach (`spec/arm64.md` §2, Arm ARM
+/// C1.3.2): it becomes the jump by the opposite condition over a `b`, as jumps grow in `Assembler`. None shrinks again,
+/// so that this ends.
+module Arm64Assembler
+import Arm64Instructions
+import Lists
+import Supplies
+
+/// What a note asks for beside its bits.
+export enum How: u8 {
+  plain = 0
+  bind = 1             /// The label [Note.label] is here.
+  jump = 2             /// `b` to [Note.label], which reaches 128 MiB.
+  near = 3             /// `b.cond`, `cbz` or `cbnz` to it, which reach 1 MiB,
+  bit = 4              /// or `tbz` or `tbnz`, which reach 32 KiB.
+  call = 5             /// `bl` or `b` to [Note.symbol], which whoever places the code fills in.
+  page = 6             /// `adrp` to the page of [Note.symbol] and [Note.past] bytes,
+  low = 7              /// and `add` of what that address has below its page.
+  distance = 8         /// Four bytes that are no instruction: how far [Note.symbol] lies from them.
+}
+
+/// One note.
+export struct Note { word: u32 = 0 how: How = .plain label: u32 = 0 symbol: u32 = 0 past: i32 = 0 }
+
+/// Where the code speaks of a symbol. The four bytes at [at] say by themselves what of the distance they hold
+/// ([Arm64Instructions.aimed]).
+export struct Fixup { at: u32 symbol: u32 past: i32 called: bool }
+
+/// The notes of a function.
+export struct Notes {
+  room: Supplies.Supply
+  all: Lists.List(Note)
+  labels: u32
+  fixups: Lists.List(Fixup)
+  bytes: Lists.List(u8)
+  far: bool            /// Whether a jump does not reach even when grown.
+}
+
+/// Notes the instruction [word].
+export positional fn put(n: &Notes, word: u32) { n.room.push(&n.all, Note(word = word)) }
+
+/// Gives a label that no note has yet.
+export positional fn new_label(n: &Notes) -> u32 {
+  wrap(n.labels += 1)
+  return wrap(n.labels - 1)
+}
+
+/// Says that [label] is here.
+export positional fn bind(n: &Notes, label: u32) { n.room.push(&n.all, Note(how = .bind, label = label)) }
+
+/// Notes the jump [word] to [label], whose distance is still open.
+export positional fn jump(n: &Notes, word: u32, how: How, label: u32) {
+  n.room.push(&n.all, Note(word = word, how = how, label = label))
+}
+
+/// Notes [word], which speaks of [symbol] and [past] bytes.
+export positional fn link(n: &Notes, word: u32, how: How, symbol: u32, past: i32) {
+  n.room.push(&n.all, Note(word = word, how = how, symbol = symbol, past = past))
+}
+
+const b_row: u16 = Arm64Instructions.row_of("b Ji")
+
+// The jump that goes where [word] does not, which is one of [row].
+positional fn opposite(row: u16, word: u32) -> u32 {
+  let name = Arm64Instructions.name_of(row)
+  if name == "b." { return Arm64Instructions.with(row, word, 'c', Arm64Instructions.field(row, word, 'c') ^ 1) }
+  let other: u16 = if name == "cbz" or name == "tbz" then wrap(row + 1) else wrap(row - 1)
+  var made = Arm64Instructions.begin(other)
+  for letter in "dfr" { made = Arm64Instructions.with(other, made, letter, Arm64Instructions.field(row, word, letter)) }
+  return made
+}
+
+// [word] with the distance [by] in bytes in its field. Returns `none` if that does not hold it.
+positional fn aimed(word: u32, by: i64) -> u32? {
+  let row = Arm64Instructions.read(word, true) else { return none }
+  if not Arm64Instructions.fits_signed(row, 'i', by / 4) { return none }
+  let low: u32 = wrap(u32(wrap(u64(by / 4)) & 0xFFFFFFFF))
+  return Arm64Instructions.with(row, word, 'i', low)
+}
+
+positional fn push_word(n: &Notes, word: u32) {
+  for k in 0..4 { n.room.push(&n.bytes, wrap(u8((word >> (8 * k)) & 0xFF))) }
+}
+
+/// Writes the code of the notes to [Notes.bytes], and where it speaks of symbols to [Notes.fixups]. Returns `false` if
+/// there is no room or a jump reaches nowhere ([Notes.far]).
+export positional fn finish(n: &Notes) -> bool {
+  let notes = n.all.used()
+  let long: &[bool] = n.room.zeros(length(notes))
+  let at: &[u32] = n.room.zeros(n.labels)
+  if n.room.short { return false }
+  for _ in 0..length(notes) + 1 {
+    var offset: u32 = 0
+    for k in 0..length(notes) {
+      let one = notes[k]
+      if one.how == .bind {
+        at[one.label] = offset else { return false }
+      } else {
+        offset = wrap(offset + (if (long[k] else false) then 8 else 4))
+      }
+    }
+    var grew = false
+    offset = 0
+    for k in 0..length(notes) {
+      let one = notes[k]
+      if one.how == .bind { continue }
+      let is_long = long[k] else false
+      if (one.how == .near or one.how == .bit) and not is_long {
+        let by = i64(at[one.label] else 0) - offset
+        if aimed(one.word, by) == none {
+          long[k] = true else { return false }
+          grew = true
+        }
+      }
+      offset = wrap(offset + (if (long[k] else false) then 8 else 4))
+    }
+    if not grew { break }
+  }
+  n.bytes.count = 0
+  n.fixups.count = 0
+  for k in 0..length(notes) {
+    let one = notes[k]
+    let offset = n.bytes.count
+    let to = i64(at[one.label] else 0)
+    match one.how {
+      bind { }
+      plain { n.push_word(one.word) }
+      jump {
+        let word = aimed(one.word, to - offset) else {
+          n.far = true
+          return false
+        }
+        n.push_word(word)
+      }
+      near, bit {
+        if not (long[k] else false) {
+          n.push_word(aimed(one.word, to - offset) else one.word)
+          continue
+        }
+        let row = Arm64Instructions.read(one.word, true) else { return false }
+        n.push_word(aimed(opposite(row, one.word), 8) else one.word)
+        let word = aimed(Arm64Instructions.begin(b_row), to - offset - 4) else {
+          n.far = true
+          return false
+        }
+        n.push_word(word)
+      }
+      call, page, low, distance {
+        n.room.push(&n.fixups, Fixup(at = offset, symbol = one.symbol, past = one.past, called = one.how == .call))
+        n.push_word(one.word)
+      }
+    }
+  }
+  return not n.room.short
+}

@@ -1,0 +1,118 @@
+/// A row for each processor with registers: which registers are given out and in what order, which of them a call
+/// changes, and what an instruction of [Lir] writes by itself there. What shares the way through the back end asks the
+/// row and names no register (`out/design.md`, "Seam of a back end"). The processor's own encoder is chosen by
+/// `Targets`.
+module Chips
+import Conventions
+import Lir
+
+/// Which processor.
+export enum Chip: u8 { x64 = 0 arm64 = 1 }
+
+/// What is known of one.
+export struct Row {
+  chip: Chip = .x64
+  generals: [u8] = []          /// The general registers that values get, the first one tried first.
+  vectors: [u8] = []           /// The same for vectors, by their numbers from [vector_base] on.
+  vector_base: u8 = 16
+  vector_bytes: u8 = 32        /// The bytes of a vector register. A wider vector takes several leaves.
+  kept: u64 = 0                /// The registers that a function leaves as it found them.
+  changed: u64 = 0             /// Those that a call may change.
+  results: [u8] = []           /// Where a routine of the compiler gives its results, in their order.
+}
+
+/// The rows by the number of their [Chip].
+export const rows: [Row] = [
+  Row(
+    chip = .x64,
+    // rsp and rbp hold the frame; r10 and r11 are the encoder's, as are xmm14 and xmm15.
+    generals = [1, 6, 7, 8, 9, 2, 0, 3, 12, 13, 14, 15],
+    vectors = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29],
+    vector_base = 16,
+    kept = (1u64 << 3) | (1u64 << 12) | (1u64 << 13) | (1u64 << 14) | (1u64 << 15),
+    changed = 0xFFFF0FC7,
+    results = [0, 2, 8, 9],
+  ),
+  Row(
+    chip = .arm64,
+    // x8 and x13 to x17 are the encoder's, x18 is the system's, x29 and x30 the frame's; v30 and v31 the encoder's.
+    generals = [9, 10, 11, 12, 0, 1, 2, 3, 4, 5, 6, 7, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28],
+    vectors = [
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61
+    ],
+    vector_base = 32,
+    vector_bytes = 16,
+    kept = 0x1FF80000,
+    changed = 0xFFFFFFFF0007FFFF,
+    results = [0, 1, 2, 3],
+  )
+]
+
+/// The row of [chip].
+export positional fn row(chip: Chip) -> Row { return rows[u8(chip)] else Row() }
+
+/// The places that the words of a call take on [chip], to begin with.
+export positional fn locator(chip: Chip) -> Conventions.Locator {
+  return match chip {
+    x64 { Conventions.Locator() }
+    arm64 { Conventions.Locator(arm64 = true) }
+  }
+}
+
+// On x86-64 some instructions have their registers fixed (Intel SDM Vol. 2): DIV and MUL rax and rdx, shifts by cl
+// rcx, CMPXCHG rax, and CPUID the four of rax to rbx.
+positional fn x64_by_itself(i: Lir.Ins) -> u64 {
+  if i.op == .divide or i.op == .wide or i.op == .fixed_multiply or i.op == .shift_pair { return 5 }
+  if i.op == .fixed_divide or i.op == .root or i.op == .stamp or i.op == .xcr0 { return 7 }
+  if i.op == .rotate { return 2 }
+  if i.op == .saturate { return if i.signed then 1 else 0 }
+  if i.op == .overflows { return if i.member == 7 and not i.signed then 5 else 0 }
+  if i.op == .atomic { return if i.member == 5 or (i.member >= 2 and i.number == 0) then 1 else 0 }
+  if i.op == .cpuid { return 0xF }
+  return 0
+}
+
+// The sequences of ARM64 that are longer than its own scratch registers serve take x0 to x12 (`ArmEncode`).
+positional fn arm64_by_itself(i: Lir.Ins) -> u64 {
+  if i.op == .fixed_multiply or i.op == .fixed_divide or i.op == .root or i.op == .shift_pair { return 0x1FFF }
+  if i.op == .carryless or i.op == .deposit or i.op == .gather { return 0x1FFF }
+  if i.op == .bytes_pack or i.op == .lane_scatter or i.op == .sha { return 0x1FFF }
+  return 0
+}
+
+/// The registers that [i] writes by itself on [chip], beside what [Lir.Ins.clobbers] says.
+export positional fn by_itself(chip: Chip, i: Lir.Ins) -> u64 {
+  return match chip {
+    x64 { x64_by_itself(i) }
+    arm64 { arm64_by_itself(i) }
+  }
+}

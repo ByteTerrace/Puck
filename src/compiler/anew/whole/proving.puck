@@ -67,7 +67,7 @@ positional fn walk(
   let body = stack(Core.Body)
   if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return false }
   Prover.walk(&p.proof, body, f, c.s.m.heads(c.s.others), c.s.desk.types, c.s.m.is_raw, &p.facts)
-  Shortfalls.failed(&c.s, body, f, at, &p.facts, is_quiet, &c.loose)
+  Shortfalls.failed(&c.s, &body, f, at, &p.facts, is_quiet, &c.loose)
   return true
 }
 

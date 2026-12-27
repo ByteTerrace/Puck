@@ -8,6 +8,7 @@
 /// A register of a whole number of less than 8 bytes holds it with zeros above if it has no sign. One with a sign is
 /// right in its low 4 bytes, and what lies above those is not said.
 module Leaves
+import Chips
 import Conventions
 import Kinds
 import Lir
@@ -20,6 +21,7 @@ import Supplies
 
 /// The function that is chosen for.
 export struct Work {
+  chip: Chips.Chip             /// The processor that the code is chosen for.
   room: Supplies.Supply
   code: Lir.Code
   body: Pir.Body
@@ -68,16 +70,23 @@ export positional fn has_sign(kind: Kinds.Kind) -> bool {
   return sort == .signed or sort == .fixed or sort == .normal
 }
 
+/// How many vector registers a packed vector of [type] takes on the processor at hand.
+export positional fn pieces(s: &Work, type: Pir.Type) -> u32 {
+  let bytes = type.kind.bytes() * u32(type.lanes)
+  let holds = u32(max(Chips.row(s.chip).vector_bytes, 16))
+  return if bytes > holds then bytes / holds else 1
+}
+
 /// How many leaves a value of [type] has.
-export positional fn count_of(type: Pir.Type) -> u32 {
-  if is_packed(type) { return 1 }
+export positional fn count_of(s: &Work, type: Pir.Type) -> u32 {
+  if is_packed(type) { return s.pieces(type) }
   return u32(max(type.lanes, 1)) * (if is_pair(type.kind) then 2 else 1)
 }
 
 /// A new register for a leaf of [type].
 export positional fn new_leaf(s: &Work, type: Pir.Type) -> Lir.Arg {
   if is_packed(type) {
-    let bytes = u8(min(type.kind.bytes() * u32(type.lanes), 32))
+    let bytes = u8(min(type.kind.bytes() * u32(type.lanes) / max(s.pieces(type), 1), 32))
     if bytes == 32 { s.vexed = true }
     return s.code.reg(&s.room, true, bytes)
   }
@@ -89,7 +98,7 @@ export positional fn define(s: &Work, value: u32) -> [Lir.Arg] {
   let type = s.type_of(value)
   if type.kind == .float16 or type.kind == .open or type.lanes > 32 { s.refuse(.kind) }
   let at = s.leaves.count
-  for _ in 0..count_of(type) {
+  for _ in 0..s.count_of(type) {
     let made = s.new_leaf(type)
     s.room.push(&s.leaves, made)
   }
@@ -204,14 +213,21 @@ export positional fn select(
   return s.make(ins, [a, b, yes, no])
 }
 
-/// Calls the routine [name] with the words [args]; its results are in the registers [gives].
-export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], gives: [u8], defs: [Lir.Arg]) {
-  let l = stack(Conventions.Locator)
+/// Calls the routine [name] with the words [args], which gives its results to [defs].
+export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.Arg]) {
+  var l = Chips.locator(s.chip)
   let at = s.code.places.count
-  for _ in 0..length(args) { s.room.push(&s.code.places, l.take(.puck, .u64)) }
+  for _ in 0..length(args) {
+    let place = l.take(.puck, .u64)
+    s.room.push(&s.code.places, place)
+  }
   let taken = Spans.since(at = at, end = s.code.places.count)
   let from = s.code.places.count
-  for register in gives { s.room.push(&s.code.places, Operations.Place(number = register, in_register = true)) }
+  let gives = Chips.row(s.chip).results
+  for k in 0..length(defs) {
+    let register = gives[k] else { break }
+    s.room.push(&s.code.places, Operations.Place(number = register, in_register = true))
+  }
   s.outgoing = max(s.outgoing, l.stacked)
   let call = Lir.Call(
     arguments = taken,
@@ -221,13 +237,10 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], gives: [u8],
   s.call(call, defs, args)
 }
 
-// The registers that a call may change: all but rbx, rsp, rbp and r12 to r15.
-const changed: u32 = 0x0FC7 | 0xFFFF0000
-
 /// Adds the call [call].
 export positional fn call(s: &Work, call: Lir.Call, defs: [Lir.Arg], uses: [Lir.Arg]) {
   let number = s.room.put(&s.code.calls, call)
-  s.put(Lir.Ins(op = .call, call = number, clobbers = changed, clobber = .after), defs, uses)
+  s.put(Lir.Ins(op = .call, call = number, clobber = .after), defs, uses)
 }
 
 /// The kind of the word in which a value of [kind] is handed over.
@@ -251,11 +264,12 @@ export positional fn hand(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
   let type = s.type_of(value)
   if is_packed(type) {
     s.temp = true
-    let whole_of = s.leaf(value, 0)
-    for k in 0..type.lanes {
+    let per = max(u32(type.lanes) / max(s.pieces(type), 1), 1)
+    for k in 0..u32(type.lanes) {
+      let whole_of = s.leaf(value, k / per)
       let ins = Lir.Ins(
         op = .lane_get,
-        number = i64(k),
+        number = i64(k % per),
         disp = i32(type.kind.bytes()),
         signed = type.kind.is_signed(),
       )
@@ -296,5 +310,10 @@ export positional fn gather(s: &Work, value: u32) {
   let words = stack(Lists.List(Lir.Arg))
   s.room.push_all(&words, s.leaves_of(value))
   let made = s.define(value)
-  s.put(Lir.Ins(op = .lanes_build, disp = i32(type.kind.bytes())), made, words.used())
+  let per = max(u32(type.lanes) / max(s.pieces(type), 1), 1)
+  for p in 0..length(made) {
+    let from = min(u64(p) * per, words.count)
+    let part = words.used()[from..min(from + per, words.count)] else { break }
+    s.put(Lir.Ins(op = .lanes_build, disp = i32(type.kind.bytes())), made[p..=p] else { break }, part)
+  }
 }

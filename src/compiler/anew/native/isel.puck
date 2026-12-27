@@ -202,7 +202,8 @@ positional fn write(w: &Work, a: Address, more: i64, bytes: u32, value: Lir.Arg)
 positional fn fetch(w: &Work, a: Address, more: i64, type: Pir.Type, to: [Lir.Arg]) {
   let bytes = type.kind.bytes()
   if Leaves.is_packed(type) {
-    w.read(a, more, bytes * u32(type.lanes), false, to)
+    let each = bytes * u32(type.lanes) / max(w.s.pieces(type), 1)
+    for k in 0..length(to) { w.read(a, sat(more + i64(k) * each), each, false, to[k..=k] else { break }) }
     return
   }
   let each: u32 = if bytes > 8 then 8 else bytes
@@ -215,7 +216,8 @@ positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
   let bytes = type.kind.bytes()
   let all = w.s.leaves_of(value)
   if Leaves.is_packed(type) {
-    w.write(a, more, bytes * u32(type.lanes), all[0] else Lir.Arg())
+    let each = bytes * u32(type.lanes) / max(w.s.pieces(type), 1)
+    for k in 0..length(all) { w.write(a, sat(more + i64(k) * each), each, all[k] else { break }) }
     return
   }
   let each: u32 = if bytes > 8 then 8 else bytes
@@ -273,7 +275,16 @@ positional fn constant(w: &Work, step: Pir.Step) {
   if Leaves.is_packed(type) {
     let lanes: &[u64] = s.room.zeros(type.lanes)
     for k in 0..length(lanes) { lanes[k] = wrap(w.constant_bits(step, wrap(u32(k)), type.kind)) }
-    s.set(value, [IselLanes.constant(&s, type, lanes)])
+    let parts = s.pieces(type)
+    let per = max(u32(type.lanes) / max(parts, 1), 1)
+    let made = stack(Lists.List(Lir.Arg))
+    for p in 0..parts {
+      let from = min(u64(p) * per, length(lanes))
+      let part = lanes[from..min(from + per, length(lanes))] else { break }
+      let one = IselLanes.constant(&s, Pir.vector(kind = type.kind, lanes = u8(min(per, 64))), part)
+      s.room.push(&made, one)
+    }
+    s.set(value, made.used())
     return
   }
   let made = stack(Lists.List(Lir.Arg))
@@ -385,7 +396,7 @@ positional fn choice(w: &Work, step: Pir.Step) {
   let b = reads[2] else 0
   let lanes = s.type_of(c).lanes
   let made = stack(Lists.List(Lir.Arg))
-  let count = Leaves.count_of(type)
+  let count = s.count_of(type)
   let each: u32 = if Leaves.is_pair(type.kind) then 2 else 1
   for k in 0..count {
     let test = w.test(c, if lanes > 1 then k / each else 0)
@@ -530,14 +541,17 @@ positional fn carry(w: &Work, step: Pir.Step) {
     member = member,
     signed = kind.is_signed(),
     size = Leaves.size_of(kind),
-    clobbers = if step.op == .multiply_carry then 5 else 0,
-    clobber = if step.op == .multiply_carry then .during else .none,
   )
   s.put(ins, [word[0] else Lir.Arg(), over[0] else Lir.Arg()], [
     s.leaf(reads[0] else 0, 0),
     s.leaf(reads[1] else 0, 0),
     carried
   ])
+}
+
+// Says of the last instruction what other threads see of its access.
+positional fn ordered(s: &Leaves.Work, order: u8) {
+  if let last = &s.code.ins.used()[sat(s.code.ins.count - 1)] { last.order = order }
 }
 
 // The word that a step reads of memory or writes there in one go: what was there is its result.
@@ -547,9 +561,11 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   let a = w.address(reads[0] else 0)
   let disp = sat(i64(a.disp) + step.number)
   let base = s.make(Lir.Ins(op = .address, scale = a.scale, disp = sat(i32(disp))), [a.base, a.index])
+  let order: u8 = if step.op == .store_release then 2 else 1
   if step.op == .store_release {
     let value = reads[1] else 0
     w.keep(Address(base = base), 0, value)
+    s.ordered(order)
     return
   }
   let value = step.results.at
@@ -557,13 +573,14 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   if step.op == .load_acquire {
     let to = s.define(value)
     w.fetch(Address(base = base), 0, s.type_of(value), to)
+    s.ordered(order)
     return
   }
   let out = s.define(value)
   if step.op == .stamp {
     let counter = s.leaf(reads[1] else 0, 0)
     let number: i64 = if counter.what == .number then wrap(counter.number) else 0
-    s.put(Lir.Ins(op = .stamp, number = number, clobbers = 7, clobber = .during), out, [base])
+    s.put(Lir.Ins(op = .stamp, number = number), out, [base])
     return
   }
   let member: u8 = match step.op {
@@ -582,8 +599,6 @@ positional fn atomic(w: &Work, step: Pir.Step) {
     member = member,
     size = Leaves.size_of(kind),
     number = if unread then 1 else 0,
-    clobbers = if loops or member == 5 then 1 else 0,
-    clobber = if loops or member == 5 then .during else .none,
   )
   let second = if member == 5 then s.leaf(reads[2] else 0, 0) else Lir.Arg()
   s.put(ins, out, [base, s.leaf(reads[1] else 0, 0), second])
@@ -855,8 +870,6 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     let ins = Lir.Ins(
       op = if op == .multiply_wide then .wide else .carryless,
       signed = kind.is_signed(),
-      clobbers = if op == .multiply_wide then 5 else 0,
-      clobber = if op == .multiply_wide then .during else .none,
     )
     s.put(ins, made, [s.leaf(a, 0), s.leaf(b, 0)])
   } else if op == .offset or op == .index {
@@ -894,7 +907,7 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     s.put(Lir.Ins(op = .fault, scale = x.scale, disp = x.disp), [], [x.base, x.index])
   } else if op == .enabled_state {
     let made = s.define(value)
-    s.put(Lir.Ins(op = .xcr0, clobbers = 7, clobber = .during), made, [])
+    s.put(Lir.Ins(op = .xcr0), made, [])
   } else if op == .call {
     IselCalls.call_step(&s, m, step)
   } else if op == .call_pointer {

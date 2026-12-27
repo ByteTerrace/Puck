@@ -8,6 +8,7 @@
 ///
 /// Ranges without holes cost a register here and there; they make the walk linear and the choice simple.
 module LiveRanges
+import Chips
 import Lir
 import Lists
 import Supplies
@@ -20,20 +21,21 @@ export struct Range {
 }
 
 /// The registers that are written at the points from [from] up to [to].
-export struct Lost { from: u32 = 0 to: u32 = 0 registers: u32 = 0 }
+export struct Lost { from: u32 = 0 to: u32 = 0 registers: u64 = 0 }
 
 /// What is known of a function.
 export struct Lives {
   ranges: &[Range]
   lost: Lists.List(Lost)   /// In the order of the code, none over another.
-  table: &[u32]            /// The registers of each stretch of 2^k entries of [lost], level by level.
+  table: &[u64]            /// The registers of each stretch of 2^k entries of [lost], level by level.
   levels: u32
 }
 
 const costs: [u32; 4] = [1, 10, 100, 1000]
 
-/// Finds the ranges of all values of [c] into [to].
-export positional fn find(c: &Lir.Code, room: &Supplies.Supply, to: &Lives) {
+/// Finds the ranges of all values of [c], which is code for [chip], into [to].
+export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply, to: &Lives) {
+  let changed = Chips.row(chip).changed
   let ranges: &[Range] = room.zeros(c.regs.count)
   for k in 0..length(ranges) { ranges[k] = Range() }
   to.ranges = ranges
@@ -72,10 +74,12 @@ export positional fn find(c: &Lir.Code, room: &Supplies.Supply, to: &Lives) {
         r.weight = sat(r.weight + cost)
       }
     }
-    if i.clobbers != 0 {
+    var written = i.clobbers | Chips.by_itself(chip, i)
+    if i.op == .call { written = written | changed }
+    if written != 0 {
       let from = if i.clobber == .after then wrap(at + 2) else at
       let until = if i.clobber == .after then wrap(at + 3) else wrap(at + 4)
-      room.push(&to.lost, Lost(from = from, to = until, registers = i.clobbers))
+      room.push(&to.lost, Lost(from = from, to = until, registers = written))
     }
   }
   // A value that lives into a loop lives through it.
@@ -101,7 +105,7 @@ positional fn build(l: &Lives, room: &Supplies.Supply) {
   if count == 0 { return }
   var levels: u32 = 1
   while levels < 31 and (1u64 << levels) <= count { levels = wrap(levels + 1) }
-  let table: &[u32] = room.zeros(u64(levels) * count)
+  let table: &[u64] = room.zeros(u64(levels) * count)
   if room.short { return }
   l.table = table
   l.levels = levels
@@ -118,7 +122,7 @@ positional fn build(l: &Lives, room: &Supplies.Supply) {
 }
 
 /// The registers that are lost somewhere from the point [start] up to [end].
-export positional fn lost_in(l: &Lives, start: u32, end: u32) -> u32 {
+export positional fn lost_in(l: &Lives, start: u32, end: u32) -> u64 {
   let all = l.lost.used()
   // The first entry that ends behind the start, and the first that begins at the end or behind it.
   var low: u64 = 0
@@ -139,7 +143,7 @@ export positional fn lost_in(l: &Lives, start: u32, end: u32) -> u32 {
   while level < 30 and (2u64 << level) <= span { level = wrap(level + 1) }
   let row = u64(level) * length(all)
   let size = 1u64 << (level & 31)
-  let a = l.table[row + from] else 0xFFFFFFFF
-  let b = if low >= size then (l.table[row + (low - size)] else 0xFFFFFFFF) else 0
+  let a = l.table[row + from] else greatest(u64)
+  let b = if low >= size then (l.table[row + (low - size)] else greatest(u64)) else 0
   return a | b
 }

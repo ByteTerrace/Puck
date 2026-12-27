@@ -64,7 +64,7 @@ export positional fn in_steps(
 }
 
 export positional fn kind_at(s: &Subjects.Subject, body: &Core.Body, v: u32) -> Kinds.Kind {
-  return Phrasing.kind_of(&s, body.value(v).type)
+  return kind_of(&s, body.value(v).type)
 }
 
 export positional fn needs(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, got: Bounds.Range, source: Kinds.Kind) {

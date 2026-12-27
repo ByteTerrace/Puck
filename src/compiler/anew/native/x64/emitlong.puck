@@ -1,0 +1,425 @@
+/// Writes the x86-64 notes of the instructions of [Lir] that take many of the processor's: the quotient, the products
+/// and quotients of fixed-point numbers, the root, shifts of two words, the steps that threads share, the counters and
+/// the zeros over a buffer. `Chips` says which registers each takes for itself.
+///
+/// None of them jumps by a number that may be a secret but those of division, which no secret gets to.
+module EmitLong
+import Assembler
+import EmitWords
+import Instructions
+import Lir
+import Seats
+
+const most: u64 = 0x7FFFFFFFFFFFFFFF
+// 2^64 as the bits of an `f64`.
+const two_to_64: u64 = 0x43F0000000000000
+
+positional fn name(text: [u8]) -> Instructions.Named { return Seats.named(text) }
+positional fn alu(w: &Seats.Work, member: u8, to: u8, from: u8) { w.pair(EmitWords.alu_row(member), 8, to, from) }
+positional fn copy(w: &Seats.Work, to: u8, from: u8) { w.pair(Seats.named("mov"), 8, to, from) }
+
+positional fn divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let defs = c.defined(i)
+  let first = defs[0] else { return }
+  let rest = defs[1] else { return }
+  let uses = c.used(i)
+  let a = uses[0] else { return }
+  let b = uses[1] else { return }
+  w.get(Seats.rax, a)
+  if i.signed {
+    w.bare(name(if i.size == 8 then "cqo" else "cdq"))
+  } else {
+    w.pair(EmitWords.alu_row(6), 4, Seats.rdx, Seats.rdx)
+  }
+  let row = name(if i.signed then "idiv" else "div")
+  let at = w.spot(b)
+  if at.at == .number {
+    w.get(Seats.r11, b)
+    w.one(row, i.size, Seats.r11)
+  } else if at.at == .register {
+    w.one(row, i.size, at.register)
+  } else {
+    w.n.add(Assembler.Note(
+      row = row.row,
+      member = row.member,
+      size = i.size,
+      a = Assembler.memory,
+      count = 1,
+      base = at.register,
+      disp = at.disp,
+    ))
+  }
+  w.put(first, Seats.rax)
+  w.put(rest, Seats.rdx)
+}
+
+positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let defs = c.defined(i)
+  let uses = c.used(i)
+  w.get(Seats.rax, uses[0] else Lir.Arg())
+  let from = w.held(uses[1] else Lir.Arg(), Seats.r11)
+  w.one(name(if i.signed then "imul" else "mul"), 8, from)
+  w.put(defs[0] else Lir.Arg(), Seats.rax)
+  w.put(defs[1] else Lir.Arg(), Seats.rdx)
+}
+
+// The product without carries, by way of two vector registers.
+positional fn carryless(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let defs = c.defined(i)
+  let uses = c.used(i)
+  let movq = name("movq")
+  let first = w.held(uses[0] else Lir.Arg(), Seats.r11)
+  w.pair(movq, 8, Seats.xmm14, first)
+  let second = w.held(uses[1] else Lir.Arg(), Seats.r11)
+  w.pair(movq, 8, Seats.xmm15, second)
+  w.n.add(Assembler.Note(
+    row = name("pclmulqdq").row,
+    size = 16,
+    a = Seats.xmm14,
+    b = Seats.xmm14,
+    c = Seats.xmm15,
+    count = 3,
+    numbered = true,
+  ))
+  let low = w.target(defs[0] else Lir.Arg(), Seats.r10)
+  w.pair(movq, 8, low, Seats.xmm14)
+  w.put(defs[0] else Lir.Arg(), low)
+  let high = w.target(defs[1] else Lir.Arg(), Seats.r11)
+  w.pair_with(name("pextrq"), 8, high, Seats.xmm14, 1)
+  w.put(defs[1] else Lir.Arg(), high)
+}
+
+// The product of two signed words over 2^k, rounded to even and stopped at the ends of a word (`spec/arithmetic.md`).
+positional fn fixed_multiply(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let k: i64 = i.number & 63
+  w.get(Seats.rax, uses[0] else Lir.Arg())
+  let from = w.held(uses[1] else Lir.Arg(), Seats.r11)
+  w.one(name("imul"), 8, from)
+  // Half a step less one, and one more where the quotient is odd, then down.
+  w.copy(Seats.r10, Seats.rax)
+  w.pair_with(name("shrd"), 8, Seats.r10, Seats.rdx, k)
+  w.with(EmitWords.alu_row(4), 4, Seats.r10, 1)
+  w.n.load(Seats.r11, (1u64 << (u32(wrap(k - 1)) & 63)) - 1)
+  w.alu(0, Seats.r10, Seats.r11)
+  w.alu(0, Seats.rax, Seats.r10)
+  w.with(EmitWords.alu_row(2), 8, Seats.rdx, 0)
+  w.pair_with(name("shrd"), 8, Seats.rax, Seats.rdx, k)
+  w.with(name("sar"), 8, Seats.rdx, k)
+  // It fits a word where the high word is the sign of the low one.
+  w.copy(Seats.r10, Seats.rdx)
+  w.with(name("sar"), 8, Seats.r10, 63)
+  w.n.load(Seats.r11, most)
+  w.alu(6, Seats.r10, Seats.r11)
+  w.copy(Seats.r11, Seats.rax)
+  w.with(name("sar"), 8, Seats.r11, 63)
+  w.alu(7, Seats.rdx, Seats.r11)
+  w.move_if(.unequal, 8, Seats.rax, Seats.r10)
+  w.put(d, Seats.rax)
+}
+
+// The dividend times 2^k over the divisor, rounded to even and stopped at the ends. It divides the sizes, so that the
+// quotient is tried before DIV could trap on it.
+positional fn fixed_divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let x = uses[0] else { return }
+  let y = uses[1] else { return }
+  let k: i64 = i.number & 63
+  let neg = name("neg")
+  w.get(Seats.r10, y)
+  w.copy(Seats.rax, Seats.r10)
+  w.one(neg, 8, Seats.rax)
+  w.move_if(.sign, 8, Seats.rax, Seats.r10)
+  w.copy(Seats.r10, Seats.rax)
+  w.get(Seats.rcx, x)
+  w.copy(Seats.rax, Seats.rcx)
+  w.one(neg, 8, Seats.rax)
+  w.move_if(.sign, 8, Seats.rax, Seats.rcx)
+  w.copy(Seats.rcx, Seats.rax)
+  w.copy(Seats.rdx, Seats.rcx)
+  w.with(name("shr"), 8, Seats.rdx, 64 - k)
+  w.with(name("shl"), 8, Seats.rax, k)
+  let over = w.n.new_label()
+  let round_up = w.n.new_label()
+  let done = w.n.new_label()
+  let held = w.n.new_label()
+  w.alu(7, Seats.rdx, Seats.r10)
+  w.n.jump_if_so(.above_or_equal, over)
+  w.one(name("div"), 8, Seats.r10)
+  // Up where the rest is more than half the divisor, or half and the quotient odd.
+  w.copy(Seats.r11, Seats.r10)
+  w.alu(5, Seats.r11, Seats.rdx)
+  w.alu(7, Seats.rdx, Seats.r11)
+  w.n.jump_if_so(.above, round_up)
+  w.n.jump_if_so(.unequal, done)
+  w.with(name("test"), 4, Seats.rax, 1)
+  w.n.jump_if_so(.equal, done)
+  w.n.bind(round_up, 0)
+  w.with(EmitWords.alu_row(0), 8, Seats.rax, 1)
+  w.n.bind(done, 0)
+  w.n.jump(held)
+  w.n.bind(over, 0)
+  w.n.load(Seats.rax, greatest(u64))
+  w.n.bind(held, 0)
+  // The greatest size is the greatest number, and one more below 0 for a kind that has its least one.
+  w.get(Seats.r11, x)
+  w.read(EmitWords.alu_row(6), 8, Seats.r11, y, Seats.rdx)
+  w.n.load(Seats.rdx, most)
+  if i.member == 1 {
+    w.copy(Seats.rcx, Seats.r11)
+    w.with(name("shr"), 8, Seats.rcx, 63)
+    w.alu(0, Seats.rdx, Seats.rcx)
+  }
+  w.alu(7, Seats.rax, Seats.rdx)
+  w.move_if(.above, 8, Seats.rax, Seats.rdx)
+  w.copy(Seats.rdx, Seats.rax)
+  w.one(neg, 8, Seats.rdx)
+  w.pair(name("test"), 8, Seats.r11, Seats.r11)
+  w.move_if(.sign, 8, Seats.rax, Seats.rdx)
+  w.put(d, Seats.rax)
+}
+
+// n - rcx^2 in r11:r10, where n is the two words, with the borrow in the carry flag.
+positional fn short_of(w: &Seats.Work, low: Lir.Arg, high: Lir.Arg) {
+  w.copy(Seats.rax, Seats.rcx)
+  w.one(name("mul"), 8, Seats.rcx)
+  w.get(Seats.r10, low)
+  w.get(Seats.r11, high)
+  w.alu(5, Seats.r10, Seats.rax)
+  w.alu(3, Seats.r11, Seats.rdx)
+}
+
+// The root of the two words: an estimate in floating point, one step of Newton, and at most one down and one up. It is
+// exact, since what decides is whole numbers.
+positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let low = uses[0] else { return }
+  let high = uses[1] else { return }
+  let to_double = name("cvtsi2sd")
+  let add = name("addsd")
+  w.get(Seats.r11, high)
+  w.three(to_double, 8, Seats.xmm14, Seats.xmm14, Seats.r11)
+  w.n.load(Seats.r11, two_to_64)
+  w.pair(name("movq"), 8, Seats.xmm15, Seats.r11)
+  w.three(name("mulsd"), 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
+  w.get(Seats.r11, low)
+  w.with(name("shr"), 8, Seats.r11, 1)
+  w.three(to_double, 8, Seats.xmm15, Seats.xmm15, Seats.r11)
+  w.three(add, 8, Seats.xmm15, Seats.xmm15, Seats.xmm15)
+  w.three(add, 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
+  w.three(name("sqrtsd"), 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+  w.pair(name("cvttsd2si"), 8, Seats.rcx, Seats.xmm14)
+  // Nothing divides by 0.
+  w.n.load(Seats.r11, 1)
+  w.pair(name("test"), 8, Seats.rcx, Seats.rcx)
+  w.move_if(.equal, 8, Seats.rcx, Seats.r11)
+  w.get(Seats.rax, low)
+  w.get(Seats.rdx, high)
+  w.one(name("div"), 8, Seats.rcx)
+  w.alu(0, Seats.rax, Seats.rcx)
+  w.with(name("rcr"), 8, Seats.rax, 1)
+  w.copy(Seats.rcx, Seats.rax)
+  w.short_of(low, high)
+  w.with(EmitWords.alu_row(3), 8, Seats.rcx, 0)
+  // One up where what is left is more than twice the root.
+  w.short_of(low, high)
+  w.copy(Seats.rax, Seats.rcx)
+  w.n.load(Seats.rdx, 0)
+  w.alu(0, Seats.rax, Seats.rax)
+  w.with(EmitWords.alu_row(2), 8, Seats.rdx, 0)
+  w.alu(7, Seats.rax, Seats.r10)
+  w.alu(3, Seats.rdx, Seats.r11)
+  w.with(EmitWords.alu_row(2), 8, Seats.rcx, 0)
+  if i.member == 1 {
+    // The nearest is the next one where what is left is more than the root.
+    w.short_of(low, high)
+    w.copy(Seats.rax, Seats.rcx)
+    w.n.load(Seats.rdx, 0)
+    w.alu(7, Seats.rax, Seats.r10)
+    w.alu(3, Seats.rdx, Seats.r11)
+    w.with(EmitWords.alu_row(2), 8, Seats.rcx, 0)
+  }
+  w.put(d, Seats.rcx)
+}
+
+positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let defs = c.defined(i)
+  let uses = c.used(i)
+  let low = uses[0] else { return }
+  let high = uses[1] else { return }
+  let by = uses[2] else { return }
+  let shlx = name("shlx")
+  let shrx = name("shrx")
+  w.get(Seats.r11, by)
+  w.copy(Seats.r10, Seats.r11)
+  w.with(EmitWords.alu_row(6), 4, Seats.r10, 63)
+  if i.member == 0 {
+    // The bits that cross over are the low word shifted down by 64 less the count, in two steps since that can be 64.
+    w.get(Seats.rax, low)
+    w.with(name("shr"), 8, Seats.rax, 1)
+    w.three(shrx, 8, Seats.rax, Seats.rax, Seats.r10)
+    w.get(Seats.rdx, high)
+    w.three(shlx, 8, Seats.rdx, Seats.rdx, Seats.r11)
+    w.alu(1, Seats.rdx, Seats.rax)
+    w.get(Seats.rax, low)
+    w.three(shlx, 8, Seats.rax, Seats.rax, Seats.r11)
+    w.n.load(Seats.r10, 0)
+    w.with(name("test"), 4, Seats.r11, 64)
+    w.move_if(.unequal, 8, Seats.rdx, Seats.rax)
+    w.move_if(.unequal, 8, Seats.rax, Seats.r10)
+  } else {
+    w.get(Seats.rdx, high)
+    w.alu(0, Seats.rdx, Seats.rdx)
+    w.three(shlx, 8, Seats.rdx, Seats.rdx, Seats.r10)
+    w.get(Seats.rax, low)
+    w.three(shrx, 8, Seats.rax, Seats.rax, Seats.r11)
+    w.alu(1, Seats.rax, Seats.rdx)
+    w.get(Seats.rdx, high)
+    w.three(name(if i.member == 2 then "sarx" else "shrx"), 8, Seats.rdx, Seats.rdx, Seats.r11)
+    if i.member == 2 {
+      w.get(Seats.r10, high)
+      w.with(name("sar"), 8, Seats.r10, 63)
+    } else {
+      w.n.load(Seats.r10, 0)
+    }
+    w.with(name("test"), 4, Seats.r11, 64)
+    w.move_if(.unequal, 8, Seats.rax, Seats.rdx)
+    w.move_if(.unequal, 8, Seats.rdx, Seats.r10)
+  }
+  w.put(defs[0] else Lir.Arg(), Seats.rax)
+  w.put(defs[1] else Lir.Arg(), Seats.rdx)
+}
+
+// Zeros over the bytes, 8 at a time, from the end down. How many is no secret.
+positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let uses = c.used(i)
+  let from = uses[0] else { return }
+  let bytes = uses[1] else { return }
+  let mov = name("mov")
+  let m = w.place(from, Lir.Arg(), 1, 0)
+  if bytes.what == .number and bytes.number <= 128 {
+    for k in 0..16u32 {
+      if u64(k) * 8 >= bytes.number { break }
+      var one = m
+      one.disp = sat(m.disp + i32(8 * k))
+      w.into_number(mov, 8, one, 0)
+    }
+    return
+  }
+  w.get(Seats.r11, bytes)
+  w.memory(name("lea"), 8, Seats.r10, m)
+  let again = w.n.new_label()
+  let done = w.n.new_label()
+  w.pair(name("test"), 8, Seats.r11, Seats.r11)
+  w.n.jump_if_so(.equal, done)
+  w.n.bind(again, 0)
+  let last = Seats.Mem(base = Seats.r10, index = Seats.r11, disp = -8, buffer = m.buffer)
+  w.into_number(mov, 8, last, 0)
+  w.with(EmitWords.alu_row(5), 8, Seats.r11, 8)
+  w.n.jump_if_so(.unequal, again)
+  w.n.bind(done, 0)
+}
+
+positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let base = uses[0] else { return }
+  let value = uses[1] else { return }
+  let m = Seats.Mem(base = w.held(base, Seats.r10))
+  let mov = name("mov")
+  if i.member <= 1 {
+    w.get(Seats.r11, value)
+    w.into(name(if i.member == 0 then "xchg" else "xadd"), i.size, m, Seats.r11)
+    w.put(d, Seats.r11)
+    return
+  }
+  if i.member != 5 and i.number == 1 {
+    let from = w.held(value, Seats.r11)
+    let locked = name(if i.member == 2 then "lockand" else if i.member == 3 then "lockor" else "lockxor")
+    w.into(locked, i.size, m, from)
+    return
+  }
+  if i.member == 5 {
+    w.get(Seats.rax, value)
+    w.get(Seats.r11, uses[2] else Lir.Arg())
+    w.into(name("cmpxchg"), i.size, m, Seats.r11)
+    w.put(d, Seats.rax)
+    return
+  }
+  // No instruction gives what was there before the bits changed, so it begins again if another thread came between.
+  w.memory(mov, i.size, Seats.rax, m)
+  let again = w.n.new_label()
+  w.n.bind(again, 0)
+  w.copy(Seats.r11, Seats.rax)
+  let member: u8 = if i.member == 2 then 4 else if i.member == 3 then 1 else 6
+  w.read(EmitWords.alu_row(member), i.size, Seats.r11, value, Seats.r11)
+  w.into(name("cmpxchg"), i.size, m, Seats.r11)
+  w.n.jump_if_so(.unequal, again)
+  w.put(d, Seats.rax)
+}
+
+positional fn stamp(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let base = c.used(i)[0] else { return }
+  let fence = name("lfence")
+  if i.number > 0 { w.n.load(Seats.rcx, wrap(sat(i.number - (if i.number < 3 then 1 else 3)))) }
+  w.bare(fence)
+  w.bare(name(if i.number == 0 then "rdtsc" else if i.number < 3 then "rdpru" else "rdpmc"))
+  w.bare(fence)
+  w.with(name("shl"), 8, Seats.rdx, 32)
+  w.alu(1, Seats.rax, Seats.rdx)
+  let m = Seats.Mem(base = w.held(base, Seats.r10))
+  w.into(name("mov"), 8, m, Seats.rax)
+  w.put(d, Seats.rax)
+}
+
+/// Writes the notes of [i] if it is one of these. Returns `false` for any other.
+export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
+  let defs = c.defined(i)
+  let uses = c.used(i)
+  match i.op {
+    divide { w.divide(c, i) }
+    wide { w.wide(c, i) }
+    carryless { w.carryless(c, i) }
+    checksum {
+      w.get(Seats.r10, uses[0] else Lir.Arg())
+      w.read(name("crc32"), 8, Seats.r10, uses[1] else Lir.Arg(), Seats.r11)
+      w.put(defs[0] else Lir.Arg(), Seats.r10)
+    }
+    deposit, gather {
+      let d = defs[0] else { return true }
+      let from = w.held(uses[0] else Lir.Arg(), Seats.r10)
+      let to = w.target(d, Seats.r10)
+      let row = name(if i.op == .deposit then "pdep" else "pext")
+      let mask = w.held(uses[1] else Lir.Arg(), Seats.r11)
+      w.three(row, i.size, to, from, mask)
+      w.put(d, to)
+    }
+    fixed_multiply { w.fixed_multiply(c, i) }
+    fixed_divide { w.fixed_divide(c, i) }
+    root { w.root(c, i) }
+    shift_pair { w.shift_pair(c, i) }
+    zero_bytes { w.zero(c, i) }
+    atomic { w.atomic(c, i) }
+    stamp { w.stamp(c, i) }
+    pause { w.bare(name("pause")) }
+    fault {
+      // What hears the fault reads `ud1 eax, [rip + text]` (`src/host/faults.puck`).
+      let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
+      w.memory(name("ud1"), 4, Seats.rax, m)
+    }
+    xcr0 {
+      w.pair(EmitWords.alu_row(6), 4, Seats.rcx, Seats.rcx)
+      w.bare(name("xgetbv"))
+      w.with(name("shl"), 8, Seats.rdx, 32)
+      w.alu(1, Seats.rax, Seats.rdx)
+      w.put(defs[0] else Lir.Arg(), Seats.rax)
+    }
+    nothing { return true }
+    else { return false }
+  }
+  return true
+}

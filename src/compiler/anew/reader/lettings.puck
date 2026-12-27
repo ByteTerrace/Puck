@@ -1,8 +1,9 @@
 /// `let` and `var`: what a name stands for, once its value was read, and the halves around an `else` behind that.
 ///
 /// It costs one step, and one for each atom of a value that is split.
-module Bindings
+module Lettings
 import Core
+import Desks
 import Dispatching
 import Draft
 import Operators
@@ -226,5 +227,20 @@ export positional fn splits(
       }
     }
     let _ = Referring.declare(&c, local, token)
+  }
+}
+
+/// Whether [node] is made by nothing but `+`, `-` and `*` of names, members, elements and numbers.
+export positional fn is_sum(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c.s, node)
+  match c.s.kind(one) {
+    Name, Number, Select, Element { return true }
+    Unary { return c.s.own(one) == "-" and (is_sum(&c, c.s.first(one)) else false) }
+    Binary {
+      let sign = c.s.own(one)
+      if sign != "+" and sign != "-" and sign != "*" { return false }
+      return (is_sum(&c, c.s.first(one)) else false) and (is_sum(&c, c.s.part(one, 1)) else false)
+    }
+    else { return false }
   }
 }

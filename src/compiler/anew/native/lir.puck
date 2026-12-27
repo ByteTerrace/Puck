@@ -61,21 +61,23 @@ export enum Op: u8 {
   fault = 39           /// Ends the program with the message at u0+u1.
   xcr0 = 40
   cpuid = 41           /// d0..d3 = what CPUID says of the leaf u0 and the subleaf u1.
-  float = 42           /// d = u0 (by [Ins.member] of `$fss`) u1.
-  float_compare = 43   /// The flags of `ucomiss` u0, u1.
-  float_set = 44       /// d = 1 if u0 == u1, or != with [Ins.member] 1, where a NaN is equal to nothing.
+  float = 42           /// d = u0 and u1 by the step [Ins.member] of `Pir.Op`, on `float32`.
+  float_compare = 43   /// Not used: a comparison of floats gives its truth value by [Op.float_set].
+  float_set = 44       /// d = 1 if u0 and u1 compare as the step [Ins.member] of `Pir.Op` says, on `float32`.
   to_float = 45        /// d = the `float32` next to the number u0, divided by [Ins.number] if that is not 1.
   float_bits = 46      /// d = the bits of u0 changed by [Ins.member]: 0 kept, 1 without the sign, 2 sign turned.
   float_root = 47
-  vector = 48          /// d = u0 (the vector instruction [Ins.row]) u1, in [Ins.bytes].
-  vector_unary = 49    /// d = the instruction [Ins.row] of u0.
-  vector_immediate = 50  /// d = the instruction [Ins.row] of u0 and the number [Ins.number].
+  /// The vector forms say what they do by the step [Ins.member] of `Pir.Op`, the bytes of a lane in [Ins.disp] and
+  /// [Ins.signed], never by an instruction of a processor: d = u0 and u1,
+  vector = 48
+  vector_unary = 49    /// d = of u0 alone,
+  vector_immediate = 50  /// d = of u0 and the number [Ins.number].
   vector_choose = 51   /// d = u1 in the bytes where u2 has no top bit, u0 where it has.
   broadcast = 52       /// d = the low [Ins.number] bytes of the general u0 in every lane.
   lane_get = 53        /// d = lane [Ins.number] of [Ins.disp] bytes of the vector u0, extended by [Ins.signed].
   lanes_build = 54     /// d = the vector of its operands, each in a lane of [Ins.disp] bytes.
   top_bits = 55        /// d = the top bits of the lanes of u0, [Ins.disp] bytes each: 1, 4 or 8.
-  sha = 56             /// The instruction [Ins.row] on u0, u1 and, for two rounds of SHA-256, u2.
+  sha = 56             /// The step [Ins.member] of SHA or AES on u0, u1 and, for two rounds of SHA-256, u2.
   bytes_pack = 57      /// d = the bytes of u0 whose bit of u1 is set, side by side from the lowest.
   lane_scatter = 58    /// d = the lanes u1.. whose bit of u0 is set, side by side from the lowest, and zeros.
   to_vector = 59       /// d = the general u0 as the low word of a vector.
@@ -108,7 +110,8 @@ export struct Ins {
   label: u32 = 0
   disp: i32 = 0
   number: i64 = 0
-  clobbers: u32 = 0        /// A bit for each register, the vector registers from bit 16 on.
+  clobbers: u64 = 0        /// A bit for each register that it writes beside what `Chips` knows of its op.
+  order: u8 = 0            /// What other threads see of its access: 0 nothing, 1 acquire, 2 release.
   call: u32 = 0
   statement: u32 = 0       /// Where in the source it comes from, or 0.
 }

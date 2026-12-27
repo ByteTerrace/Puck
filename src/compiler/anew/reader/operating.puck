@@ -560,6 +560,15 @@ export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
   return formula_in(&c, state.said)
 }
 
+/// The type as which the left side, which gave [first], is read once more before the right one, or 0: what stands
+/// behind the comparison may write what it reads.
+export positional fn rests_first(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
+  let said = state.said
+  let type = if c.s.row(said).is.form == .maybe then c.s.row(said).is.of else said
+  if type == 0 { return 0 }
+  return beside_due(&c, first, Writing.Found(is = .value, type = type), 0, formula_in(&c, said))
+}
+
 /// Takes the left side, and says what the right one is wanted as.
 export positional fn wants_second(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
   state.first = side(&c, first, state.x)

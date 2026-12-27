@@ -101,7 +101,7 @@ positional fn product(s: &Leaves.Work, mode: Pir.Mode, kind: Kinds.Kind, a: Lir.
   }
   let low = s.code.word(&s.room)
   let high = s.code.word(&s.room)
-  s.put(Lir.Ins(op = .wide, signed = kind.is_signed(), clobbers = 5, clobber = .during), [low, high], [a, b])
+  s.put(Lir.Ins(op = .wide, signed = kind.is_signed()), [low, high], [a, b])
   if not kind.is_signed() {
     return s.select(Lir.Ins(cond = .unequal), high, Lir.number(0), Lir.number(greatest(u64)), low)
   }
@@ -123,7 +123,7 @@ positional fn fixed_product(
   let x = s.whole(a, if first == .fixed32 then .i32 else .i64)
   let y = s.whole(b, if second == .fixed32 then .i32 else .i64)
   let bits: i64 = if first == .unit64 or second == .unit64 then 62 else 16
-  let made = s.make(Lir.Ins(op = .fixed_multiply, number = bits, clobbers = 5, clobber = .during), [x, y])
+  let made = s.make(Lir.Ins(op = .fixed_multiply, number = bits), [x, y])
   return s.fixed_ends(made, kind)
 }
 
@@ -138,7 +138,7 @@ positional fn quotient(
     let x = s.whole(a, if kind == .fixed32 then .i32 else .i64)
     let y = s.whole(b, if kind == .fixed32 then .i32 else .i64)
     let bits: i64 = i64(kind.fraction())
-    let ins = Lir.Ins(op = .fixed_divide, number = bits, clobbers = 7, clobber = .during)
+    let ins = Lir.Ins(op = .fixed_divide, number = bits)
     return s.fixed_ends(s.make(ins, [x, y]), kind)
   }
   let first = s.code.word(&s.room)
@@ -148,8 +148,6 @@ positional fn quotient(
     op = .divide,
     size = Leaves.size_of(kind),
     signed = kind.is_signed(),
-    clobbers = 5,
-    clobber = .during,
   )
   s.put(ins, [first, rest], [a, b])
   return if op == .divide then first else rest
@@ -192,8 +190,6 @@ export positional fn binary(
         op = .rotate,
         member = if op == .rotate_left then 0 else 1,
         size = size,
-        clobbers = 2,
-        clobber = .during,
       )
       s.make(ins, [a, b])
     }
@@ -235,7 +231,7 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, a: Lir
     return if kind.bytes() == 2 then s.shifted(1, 4, turned, Lir.number(16)) else turned
   }
   if op == .whole_root {
-    let ins = Lir.Ins(op = .root, clobbers = 7, clobber = .during)
+    let ins = Lir.Ins(op = .root)
     return s.make(ins, [a, Lir.number(0)])
   }
   if op == .root {
@@ -243,7 +239,7 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, a: Lir
     let x = s.whole(a, if kind == .fixed32 then .i32 else .i64)
     let low = s.shifted(0, 8, x, Lir.number(bits))
     let high = s.shifted(1, 8, x, Lir.number(sat(64 - bits)))
-    let ins = Lir.Ins(op = .root, member = 1, clobbers = 7, clobber = .during)
+    let ins = Lir.Ins(op = .root, member = 1)
     return s.fixed_ends(s.make(ins, [low, high]), kind)
   }
   s.refuse(.shader)
@@ -332,7 +328,7 @@ export positional fn converted(s: &Leaves.Work, op: Pir.Op, from: Kinds.Kind, to
     let half = s.alu(5, 8, s.alu(6, 8, side, Lir.number(16383)), side)
     let first = s.code.word(&s.room)
     let rest = s.code.word(&s.room)
-    let ins = Lir.Ins(op = .divide, signed = true, clobbers = 5, clobber = .during)
+    let ins = Lir.Ins(op = .divide, signed = true)
     s.put(ins, [first, rest], [s.alu(0, 8, up, half), Lir.number(32767)])
     return first
   }

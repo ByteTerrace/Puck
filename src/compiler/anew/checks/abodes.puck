@@ -1,0 +1,62 @@
+/// The places that memory lies in and that a view can come from, as [Lifetimes] tells them apart: at most 63 of one
+/// function, each a bit of a set. The 64th bit is [outer], memory that nobody takes back.
+///
+/// A place is a root and a path of members from there, up to three of them. So `d.a` and `d.text` are two places of one
+/// parameter `d`, and a write to one says nothing of the other. All elements of an array are one place.
+module Abodes
+
+/// The bit of memory that lasts as long as the program.
+export const outer: u64 = 1u64 << 63
+
+/// How many places are told apart. Those behind are all the last one.
+export const most: u32 = 63
+
+/// What a place is.
+export enum Kind: u8 {
+  nothing = 0
+  place = 1     /// In what a parameter was handed: the root is that parameter.
+  found = 2     /// What a view that lies at a place shows, as it was before the function wrote there.
+  local = 3     /// Room of the frame: the root is the step that makes it.
+  room = 4      /// What a source or a call gave: the root is the step.
+}
+
+/// One of them.
+export struct Abode {
+  kind: Kind = .nothing
+  is_own: bool = false   /// Of a `found` one: whether the root is room of the function and no parameter.
+  root: u32 = 0
+  path: u32 = 0          /// The members from the root on, a byte each: one more than the number, the first lowest.
+  type: u32 = 0          /// The struct at the root, if there is one.
+  born: u32 = 0          /// The step that made it, or that last had a callee write there.
+  source: u64 = 0        /// Of a `room` what it was taken from,
+  lies: u64 = 0          /// and where that has its memory.
+  ender: u32 = 0         /// The step that gave its memory back.
+}
+
+/// The bit of the place [at].
+export positional fn bit(at: u32) -> u64 { return 1u64 << min(at, 63) }
+
+/// [path] and behind it the member that [step] says, one more than its number. A longer path stays as it is.
+export positional fn extended(path: u32, step: u32) -> u32 {
+  let next = step & 0xFF
+  if path == 0 { return next }
+  if path < 0x100 { return path | (next << 8) }
+  if path < 0x1_0000 { return path | (next << 16) }
+  return path
+}
+
+/// [path] and then all members of [behind].
+export positional fn joined(path: u32, behind: u32) -> u32 {
+  var made = path
+  for k in 0..3 {
+    let step = (behind >> (k * 8)) & 0xFF
+    if step != 0 { made = extended(made, step) }
+  }
+  return made
+}
+
+/// Whether the path [of] begins the path [path].
+export positional fn begins(of: u32, path: u32) -> bool {
+  let mask: u32 = if of == 0 then 0 else if of < 0x100 then 0xFF else if of < 0x1_0000 then 0xFFFF else 0xFF_FFFF
+  return path & mask == of
+}

@@ -1077,7 +1077,7 @@ positional fn no_place(c: &Writing.Writer, node: u32, open: u32, gives: u32, tak
     let parent = c.s.tree.parent(node)
     let compares = c.s.kind(parent) == .Binary and (c.s.own(parent) == "==" or c.s.own(parent) == "!=")
     Naming.instead(
-      &c,
+      &c.s,
       if compares then parent else node,
       if compares then "\nplaceholder: false" else "\nplaceholder: u32(0)",
     )

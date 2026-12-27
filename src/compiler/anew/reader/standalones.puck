@@ -1,7 +1,7 @@
 /// A value or a call alone on its line: who takes what it gives.
 ///
 /// Each costs one step.
-module Lines
+module Standalones
 import Core
 import Modules
 import Operators
@@ -93,4 +93,19 @@ export positional fn ends(c: &Writing.Writer, at: u32) {
   c.draft.leave(at, [])
   c.draft.end()
   let _ = c.draft.close(at, [])
+}
+
+/// `discard`, which only a fragment stage can say.
+export positional fn discards(c: &Writing.Writer, node: u32) {
+  if c.shades {
+    c.draft.stop(Core.Step(op = .discard), [])
+    return
+  }
+  c.s.tell(
+    .E013,
+    node,
+    "Only a fragment stage can `discard`\nhelp: Move the test into the fragment stage.\nplaceholder: ",
+    "",
+    "",
+  )
 }

@@ -317,7 +317,7 @@ positional fn made_by(
       let first: u32 = if step.op == .variant then (types.firsts(step.type)[step.number] else 0) else 0
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
-        if own.mask != 0 { made.mask = made.mask | SecretShapes.bit(sat(first + k)) }
+        if own.mask != 0 { made.mask = made.mask | SecretShapes.bit(sat(u64(first) + k)) }
         made.shows = if made.shows != 0 then made.shows else own.shows
         made.root = if made.root != 0 then made.root else own.root
         made.every = made.every or own.every
@@ -386,7 +386,7 @@ export positional fn work(
   s.result = 0
   s.holds = false
   if supply.short { return false }
-  for k in 0..length(s.lefts) { s.lefts[k] = nowhere }
+  for k in 0..length(s.lefts) { s.lefts[k] = nowhere else { break } }
   for k in 0..steps {
     let step = body.step(wrap(k))
     let at: u32 = wrap(k)
@@ -401,7 +401,7 @@ export positional fn work(
   let f = m.functions.get(of) else { return true }
   let params = f.params.each(m.params.used())
   for k in 0..length(body.values) {
-    let value = body.values[k]
+    let value = body.values[k] else { continue }
     if value.is != .param { continue }
     let type = (params[value.of] else Modules.Param()).type
     let made = Held(

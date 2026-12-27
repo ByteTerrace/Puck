@@ -2,8 +2,8 @@
 /// that is read. Whoever reads a piece of a body gets it first. What is read of the module apart from that is
 /// [Writer.s].
 ///
-/// Modules import each other in one direction, so whoever reads an expression below the one that reads them all takes
-/// that as a parameter: `read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found`.
+/// Modules import each other in one direction, so no module reads an expression: `Bodies` reads the parts of a node and
+/// hands what they gave to the module for its kind.
 module Writing
 import Core
 import Desks
@@ -183,9 +183,6 @@ export struct Writer {
   in_lanes: u32             /// The comparison of vectors that is one of each lane, as directly in `all`, or 0.
   in_fact: bool             /// Whether a `where` is read, which counts exactly whatever types its numbers have.
   sense: Sense              /// What stands around the numbers that are read.
-  /// A type that the node which is read next, and which waited for one, has to make something of, or 0.
-  makes: u32
-  makes_kept: bool          /// Whether that node is a list in a place that keeps what it holds.
   in_place: u32             /// The last expression that is all of what some place takes, or [nowhere].
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool

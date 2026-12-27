@@ -191,7 +191,7 @@ export positional fn param_types(w: &Loom, f: Modules.Function, given: u32, to: 
   for nth in 0..f.params.count {
     let param = w.l.heads.params[i64(f.params.at) + nth] else { break }
     let is_function = w.l.row(param.type).is.form == .behaviour
-    w.l.c.room.push(to, if is_function then 0 else param_type(&w, param, given))
+    w.l.c.room.push(&to, if is_function then 0 else param_type(&w, param, given))
   }
 }
 

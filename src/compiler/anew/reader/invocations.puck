@@ -1,0 +1,131 @@
+/// What a call means by its look: which function, type or name of the language stands before the brackets. A call on a
+/// value behind a dot is asked again once that value was read.
+///
+/// A name is looked up in the maps of the module, in one step.
+module Invocations
+import Amounts
+import Calling
+import Core
+import Kinds
+import Modules
+import Naming
+import Referring
+import Settling
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+export enum Means {
+  broken       /// It is not to be called, which was told.
+  function     /// The function [Route.at].
+  conversion   /// A number of the type [Route.at].
+  made         /// Something of the type [Route.at] of the module [Route.home].
+  built_in     /// The name [Route.at] of the language.
+  variant      /// A variant of the enum [Route.at].
+  method       /// Something on the value that stands in front of the dot, which is read first ([on_value]).
+  unwritten    /// A call that the reader cannot read yet, which [Route.why] says.
+}
+
+export struct Route { means: Means = .broken at: u32 = nowhere home: u32 = nowhere why: [u8] = "" }
+
+/// What the call [node] means, where a [want] is due.
+export positional fn route(c: &Writing.Writer, node: u32, want: u32) -> Route {
+  let callee = c.s.first(node)
+  match c.s.kind(callee) {
+    Name { return by_name(&c, node, callee, want) }
+    Select { return behind(&c, callee) }
+    Invoke {
+      // `wide(T)(x)` converts to the type that its first call is.
+      let type = Typing.type_in(&c.s, callee)
+      if type != 0 { return Route(means = .conversion, at = type) }
+    }
+    Element, Dotted { return Route(means = .unwritten, why = "a call of this cannot be read yet") }
+    else { }
+  }
+  c.s.tell(.N008, callee, "`{a}` is a value and cannot be called", c.s.tree.text_of(callee), "")
+  return Route()
+}
+
+positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> Route {
+  let run = c.s.name(callee, 0)
+  let local = c.draft.find(run)
+  if local != nowhere { return Route(means = .unwritten, why = "a call of a block or of an entry cannot be read yet") }
+  let args = c.s.part(node, 1)
+  let is_query = c.s.kind(c.s.first(c.s.part(args, 0))) == .For
+  let what = if is_query then c.s.spoken(run) else c.s.called(run)
+  match what.means {
+    function { return Route(means = .function, at = what.at) }
+    kind { return Route(means = .conversion, at = c.s.plain(Kinds.nth(what.at) else .none)) }
+    given {
+      if Amounts.is_one(&c.s.desk, what.at) {
+        Referring.no_value(&c, callee, what)
+        return Route()
+      }
+      return Route(means = .conversion, at = what.at)
+    }
+    type { return Route(means = .made, at = what.at, home = c.s.here) }
+    built_in { return Route(means = .built_in, at = what.at) }
+    script { return Route(means = .unwritten, why = "the start of a script cannot be read yet") }
+    else { }
+  }
+  if let vector = Typing.vector_named(&c.s, c.s.word(callee, 0)) { return Route(means = .conversion, at = vector) }
+  if what.means != .nothing {
+    Referring.no_value(&c, callee, what)
+    return Route()
+  }
+  Naming.unknown_function(&c.s, callee, c.s.word(callee, 0))
+  return Route()
+}
+
+// `x.f(..)`, `Module.f(..)`, `Module.Struct(..)` or `Enum.variant(..)`.
+positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
+  let base = c.s.first(callee)
+  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere and not Referring.is_state(&c, base) {
+    let what = c.s.meaning(c.s.name(base, 0))
+    if what.means == .type {
+      let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type
+      if c.s.row(type).is.form == .choice { return Route(means = .variant, at = type) }
+    }
+    if what.means == .nothing or what.means == .module { return there(&c, callee) }
+  }
+  return Route(means = .method)
+}
+
+// A call of what another module exports.
+positional fn there(c: &Writing.Writer, callee: u32) -> Route {
+  let base = c.s.first(callee)
+  let at = c.s.module_named(c.s.name(base, 0))
+  if at == nowhere {
+    Typing.missing_module(&c.s, base, c.s.word(base, 0))
+    return Route()
+  }
+  let meant = Typing.meant(&c.s, callee, 3)
+  if meant.is_broken { return Route() }
+  if meant.means == .function { return Route(means = .function, at = Calling.imported(&c, meant.home, meant.at)) }
+  if meant.means == .type { return Route(means = .made, at = meant.at, home = meant.home) }
+  let name = c.s.word(callee, 2)
+  if meant.means == .constant {
+    c.s.tell(.N008, callee, "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses.", name, "")
+  } else {
+    Naming.no_function(&c.s, callee, at, name)
+  }
+  return Route()
+}
+
+/// What the call of the name behind the dot of [callee] means on the value [found], which stands in front of that.
+export positional fn on_value(c: &Writing.Writer, callee: u32, found: Writing.Found) -> Route {
+  if found.is == .broken { return Route() }
+  let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+  let is = c.s.row(found.type).is
+  if is.form == .population or is.form == .special or is.marks & .asks != .none {
+    return Route(means = .unwritten, why = "a call on a population, on `host` or on a question cannot be read yet")
+  }
+  let is_declared = is.form == .record or is.form == .choice or is.form == .owner
+  let at = if is_declared then Calling.function_of(&c, is.home, name) else nowhere
+  if at == nowhere {
+    Naming.no_method(&c, callee, found, name, false)
+    return Route()
+  }
+  return Route(means = .function, at = at)
+}

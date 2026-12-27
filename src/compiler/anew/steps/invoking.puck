@@ -105,7 +105,7 @@ positional fn takes_handed(w: &Weaving.Loom, params: &Lists.List(u32)) {
   for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
   w.threads = Spans.since(at = from, end = w.values.count)
   w.l.c.room.push_all(&params, w.values.used()[at..] else [])
-  marks_handed(&w, sat(sat(params.count - w.values.count) + at), from - at)
+  marks_handed(&w, sat(sat(params.count - w.values.count) + at), sat(from - at))
 }
 
 // Says which of the values that the function takes from the value [at] on are secrets: the [count] that the blocks read
@@ -160,7 +160,7 @@ export positional fn takes_block(w: &Weaving.Loom, region: u32) {
   for type in w.threads_ { w.l.c.room.push(&w.values, w.l.fresh(type)) }
   w.threads = Spans.since(at = from, end = w.values.count)
   w.l.c.room.push_all(&params, w.values.used()[from..] else [])
-  marks_handed(&w, sat(sat(params.count - w.values.count) + at), from - at)
+  marks_handed(&w, sat(sat(params.count - w.values.count) + at), sat(from - at))
   w.l.c.set_params(w.l.region, params.used())
 }
 

@@ -24,7 +24,7 @@ const nowhere: u32 = Core.nowhere
 /// is one for several types, or something in it is wrong already. A call whose depth is not proved goes to [loose].
 export positional fn failed(
   s: &Subjects.Subject,
-  body: Core.Body,
+  body: &Core.Body,
   f: Modules.Function,
   function: u32,
   facts: &Facts.Facts,

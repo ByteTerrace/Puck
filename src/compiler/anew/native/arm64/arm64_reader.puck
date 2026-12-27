@@ -1,0 +1,1350 @@
+/// Reads the code of ARM64 back and runs it, one instruction after the other, by the table that wrote it
+/// ([Arm64Instructions]): `puckc check --arm64` tries every block so on the machine that builds, where no processor
+/// runs the code itself (`spec/arm64.md` §6).
+///
+/// What an instruction does is said here once more, from the manual and not from who chose it. So a wrong bit in the
+/// table shows as a wrong result. A wrong belief about an instruction that both share does not: that is what the trials
+/// on an emulator and on the device are for.
+///
+/// It runs one thread. A pair of exclusive instructions always stores, and an atomic instruction is a plain one.
+raw module Arm64Reader
+import Arm64Instructions
+
+/// How a call ended, by the numbers of `Faults.Cause`.
+export const returned: u32 = 0
+export const program: u32 = 1    /// `udf #1`: a fault of the program, whose text [Call.message] is.
+export const division: u32 = 3   /// `udf #2`: a fault of division.
+export const lacking: u32 = 6    /// `udf #3`: code that is not written yet. [Call.message] is the word behind it.
+export const stack: u32 = 7      /// The stack pointer went below [Call.low].
+export const instruction: u32 = 4  /// An instruction that this reader does not know, or a jump out of the code.
+
+/// A call of code that was read: what to run, and how it ended.
+export struct Call {
+  target: u64          /// The address of the function. It takes [context], and gives a `u32`.
+  context: u64
+  text: u64            /// Where the code that it may run begins,
+  rows: ptr            /// and for each of its instructions the row of the table and 1, 16 bits each ([read]).
+  count: u64           /// How many instructions that are.
+  stack: u64           /// The end of the stack that it has for itself, a multiple of 16,
+  low: u64             /// and the least that its stack pointer may be.
+  cause: u32
+  message: u64
+  at: u64              /// The instruction that ended it, for a fault.
+}
+
+/// Finds the row of each instruction of [text] for [Call.rows].
+export positional fn read(text: [u8], to: &[u16]) {
+  for k in 0..length(to) {
+    let bytes = text[4 * k..4 * k + 4] else { break }
+    let row = Arm64Instructions.read(load(u32, bytes), true) else {
+      to[k] = 0
+      continue
+    }
+    to[k] = wrap(row + 1)
+  }
+}
+
+// What a row does, as far as this reader tells them apart.
+enum Does: u8 {
+  unknown = 0
+  sum_number = 1
+  sum_shifted = 2
+  sum_extended = 3
+  sum_carry = 4
+  bits_number = 5
+  bits_shifted = 6
+  number = 7
+  address = 8
+  field = 9
+  extract = 10
+  two = 11
+  one = 12
+  product = 13
+  choice = 14
+  compare_if = 15
+  jump = 16
+  jump_if = 17
+  jump_zero = 18
+  jump_bit = 19
+  jump_register = 20
+  stop = 21
+  nothing = 22
+  move = 23
+  pair = 24
+  shared = 25
+  system = 26
+  float_move = 27      // A load or a store of a vector register, or of a part of one.
+  float_pair = 28
+  float_raw = 29       // `fmov` between a register of each kind,
+  float_same = 30      // and between two for floating point.
+  two_floats = 31
+  one_float = 32
+  float_compare = 33
+  float_choice = 34
+  from_whole = 35      // From a whole number,
+  to_whole = 36        // and to one.
+  count_bits = 37      // `cnt`,
+  sum_across = 38      // and `addv`.
+  lanes_two = 39       // Two vectors lane by lane,
+  lanes_shift = 40     // one by a number,
+  lanes_not = 41
+  lanes_number = 42    // `movi` of bytes,
+  lanes_table = 43     // and `tbl` of one register.
+}
+
+positional fn begins(text: [u8], front: [u8]) -> bool {
+  let own = text[0..length(front)] else { return false }
+  return own == front
+}
+
+positional fn has(text: [u8], part: [u8]) -> bool {
+  for k in 0..length(text) {
+    let own = text[k..k + length(part)] else { break }
+    if own == part { return true }
+  }
+  return false
+}
+
+const lane_names: [[u8]] = [
+  "and",
+  "orr",
+  "eor",
+  "add",
+  "sub",
+  "mul",
+  "cmeq",
+  "cmhi",
+  "cmhs",
+  "cmgt",
+  "cmge",
+  "umin",
+  "umax",
+  "smin",
+  "smax",
+  "uqadd",
+  "uqsub",
+  "sqadd",
+  "sqsub",
+  "bic",
+  "orn",
+  "bsl",
+]
+
+// Which of [lane_names] the name is, from 1, or 0.
+positional fn lane_op(name: [u8]) -> u8 {
+  for k in 0..length(lane_names) { if lane_names[k] == name { return wrap(k + 1) } }
+  return 0
+}
+
+// Whether [name] is one of the steps that change a word in one go and give what was there.
+positional fn is_update(name: [u8]) -> bool {
+  return name == "ldaddal" or name == "ldclral" or name == "ldeoral" or name == "ldsetal"
+}
+
+positional fn class_of(row: u16) -> Does {
+  let name = Arm64Instructions.name_of(row)
+  let operands = Arm64Instructions.operands_of(row)
+  if name == "cnt" { return .count_bits }
+  if operands == "Vd.t,Vn.t,Vm.t" or operands == "Vd.b,Vn.b,Vm.b" {
+    return if lane_op(name) != 0 then .lanes_two else .unknown
+  }
+  if name == "shl" or name == "ushr" or name == "sshr" { return .lanes_shift }
+  if name == "not" { return .lanes_not }
+  if name == "movi" { return .lanes_number }
+  if name == "tbl" and operands == "Vd.b,Tn,Vm.b" { return .lanes_table }
+  if name == "addv" { return .sum_across }
+  if has(operands, "V") or has(operands, "G") or has(operands, "Z") or has(operands, "T") { return .unknown }
+  let first = operands[0] else ' '
+  let in_vector = first == 'B' or first == 'H' or first == 'S' or first == 'D' or first == 'Q'
+  if name == "fmov" { return if first == 'F' then .float_same else .float_raw }
+  if name == "fadd"
+      or name == "fsub"
+      or name == "fmul"
+      or name == "fdiv"
+      or name == "fmax"
+      or name == "fmin"
+      or name == "fmaxnm"
+      or name == "fminnm" {
+    return .two_floats
+  }
+  if name == "fabs" or name == "fneg" or name == "fsqrt" or begins(name, "frint") { return .one_float }
+  if name == "fcmp" or name == "fcmpe" { return .float_compare }
+  if name == "fcsel" { return .float_choice }
+  if name == "scvtf" or name == "ucvtf" { return .from_whole }
+  if begins(name, "fcvt") { return if first == 'R' then .to_whole else .unknown }
+  if (name == "stp" or name == "ldp") and in_vector { return .float_pair }
+  if (begins(name, "ld") or begins(name, "st")) and in_vector { return .float_move }
+  if name == "add" or name == "adds" or name == "sub" or name == "subs" {
+    return if has(operands, "Ui") then .sum_number else if has(operands, "Em") then .sum_extended else .sum_shifted
+  }
+  if name == "adc" or name == "adcs" or name == "sbc" or name == "sbcs" { return .sum_carry }
+  if name == "and" or name == "orr" or name == "eor" or name == "ands" {
+    return if has(operands, "Ki") then .bits_number else .bits_shifted
+  }
+  if name == "bic" or name == "orn" or name == "eon" or name == "bics" { return .bits_shifted }
+  if name == "movn" or name == "movz" or name == "movk" { return .number }
+  if name == "adr" or name == "adrp" { return .address }
+  if name == "sbfm" or name == "bfm" or name == "ubfm" { return .field }
+  if name == "extr" { return .extract }
+  if name == "udiv"
+      or name == "sdiv"
+      or name == "lslv"
+      or name == "lsrv"
+      or name == "asrv"
+      or name == "rorv"
+      or begins(name, "crc32c") {
+    return .two
+  }
+  if name == "rbit" or name == "rev16" or name == "rev" or name == "rev32" or name == "clz" or name == "cls" {
+    return .one
+  }
+  if name == "madd" or name == "msub" or name == "smaddl" or name == "umaddl" or name == "smulh" or name == "umulh" {
+    return .product
+  }
+  if name == "csel" or name == "csinc" or name == "csinv" or name == "csneg" { return .choice }
+  if name == "ccmn" or name == "ccmp" { return .compare_if }
+  if name == "b" or name == "bl" { return .jump }
+  if name == "b." { return .jump_if }
+  if name == "cbz" or name == "cbnz" { return .jump_zero }
+  if name == "tbz" or name == "tbnz" { return .jump_bit }
+  if name == "br" or name == "blr" or name == "ret" { return .jump_register }
+  if name == "udf" or name == "brk" { return .stop }
+  if name == "nop" or name == "yield" or name == "isb" or name == "dmb" { return .nothing }
+  if name == "mrs" or name == "msr" { return .system }
+  if name == "stp" or name == "ldp" { return if has(operands, "X") or has(operands, "W") then .pair else .unknown }
+  if begins(name, "ldax")
+      or begins(name, "stlx")
+      or begins(name, "ldar")
+      or begins(name, "stlr")
+      or name == "casal"
+      or name == "swpal"
+      or is_update(name) {
+    return .shared
+  }
+  if begins(name, "ld") or begins(name, "st") {
+    return if has(operands, "X") or has(operands, "W") then .move else .unknown
+  }
+  return .unknown
+}
+
+const classes: [Does] = [for r in 0..length(Arm64Instructions.rows) { class_of(wrap(r)) }]
+
+// How a load or a store finds its place, and what it moves.
+struct Access {
+  loads: bool = false
+  bytes: u8 = 0        // Of one register.
+  signed: bool = false
+  scale: u8 = 1        // What the number in the instruction counts.
+  before: bool = false  // The base is moved first,
+  after: bool = false  // or afterwards.
+  indexed: bool = false  // A register is the offset.
+  has_sign: bool = false  // The number has a sign.
+}
+
+positional fn digit_behind(text: [u8], mark: u8) -> u8 {
+  for k in 0..length(text) {
+    if text[k] != mark { continue }
+    var n: u8 = 0
+    for j in k + 1..length(text) {
+      let c = text[j]
+      if c < '0' or c > '9' { break }
+      n = wrap(n * 10 + (c - '0'))
+    }
+    return n
+  }
+  return 1
+}
+
+positional fn access_of(row: u16) -> Access {
+  let name = Arm64Instructions.name_of(row)
+  let operands = Arm64Instructions.operands_of(row)
+  var a = Access()
+  a.loads = begins(name, "ld") and not is_update(name) or name == "casal" or name == "swpal"
+  let last = name[sat(length(name) - 1)] else ' '
+  let narrow = name != "ldp"
+      and name != "stp"
+      and name != "ldaxr"
+      and name != "stlxr"
+      and name != "ldar"
+      and name != "stlr"
+  let first = operands[0] else ' '
+  // The register that `stlxr` tells in is `W`, and the one that it stores follows.
+  let moved = if begins(name, "stlx") then (operands[3] else ' ') else first
+  a.bytes = if first == 'B' then 1
+      else if first == 'H' then 2
+      else if first == 'S' then 4
+      else if first == 'D' then 8
+      else if first == 'Q' then 16
+      else if narrow and last == 'b' then 1
+      else if narrow and last == 'h' then 2
+      else if narrow and last == 'w' then 4
+      else if moved == 'W' then 4
+      else 8
+  a.signed = has(name, "rs")
+  a.scale = digit_behind(operands, '*')
+  a.before = has(operands, "]!")
+  a.after = has(operands, "]+")
+  a.indexed = has(operands, "+m")
+  a.has_sign = has(operands, "I*")
+  return a
+}
+
+const accesses: [Access] = [for r in 0..length(Arm64Instructions.rows) { access_of(wrap(r)) }]
+
+const names: [[u8]] = [
+  "add",
+  "adds",
+  "sub",
+  "subs",
+  "adc",
+  "adcs",
+  "sbc",
+  "sbcs",
+  "and",
+  "orr",
+  "eor",
+  "ands",
+  "bic",
+  "orn",
+  "eon",
+  "bics",
+  "movn",
+  "movz",
+  "movk",
+  "adr",
+  "adrp",
+  "sbfm",
+  "bfm",
+  "ubfm",
+  "udiv",
+  "sdiv",
+  "lslv",
+  "lsrv",
+  "asrv",
+  "rorv",
+  "crc32cb",
+  "crc32ch",
+  "crc32cw",
+  "crc32cx",
+  "rbit",
+  "rev16",
+  "rev",
+  "rev32",
+  "clz",
+  "cls",
+  "madd",
+  "msub",
+  "smaddl",
+  "umaddl",
+  "smulh",
+  "umulh",
+  "csel",
+  "csinc",
+  "csinv",
+  "csneg",
+  "ccmn",
+  "ccmp",
+  "b",
+  "bl",
+  "cbz",
+  "cbnz",
+  "tbz",
+  "tbnz",
+  "br",
+  "blr",
+  "ret",
+  "udf",
+  "brk",
+  "mrs",
+  "msr",
+  "casal",
+  "ldaddal",
+  "swpal",
+  "fadd",
+  "fsub",
+  "fmul",
+  "fdiv",
+  "fmax",
+  "fmin",
+  "fmaxnm",
+  "fminnm",
+  "fabs",
+  "fneg",
+  "fsqrt",
+  "frintn",
+  "frintp",
+  "frintm",
+  "frintz",
+  "frinta",
+  "fcvtns",
+  "fcvtnu",
+  "fcvtas",
+  "fcvtps",
+  "fcvtms",
+  "fcvtmu",
+  "fcvtzs",
+  "fcvtzu",
+  "scvtf",
+  "ucvtf",
+  "ldclral",
+  "ldeoral",
+  "ldsetal",
+]
+
+// The names of rows that share a class, by a number each, so that a run asks no text.
+positional fn letter_of(row: u16) -> u8 {
+  let name = Arm64Instructions.name_of(row)
+  // A name of a vector instruction is also that of one on general registers.
+  if class_of(row) == .lanes_two { return sat(110 + lane_op(name)) }
+  for k in 0..length(names) { if names[k] == name { return wrap(k + 1) } }
+  if name == "shl" { return 140 }
+  if name == "ushr" { return 141 }
+  if name == "sshr" { return 142 }
+  if begins(name, "ldax") { return 100 }
+  if begins(name, "stlx") { return 101 }
+  return 0
+}
+
+const named: [u8] = [for r in 0..length(Arm64Instructions.rows) { letter_of(wrap(r)) }]
+
+const n_add: u8 = 1
+const n_adds: u8 = 2
+const n_sub: u8 = 3
+const n_subs: u8 = 4
+const n_adc: u8 = 5
+const n_adcs: u8 = 6
+const n_sbc: u8 = 7
+const n_sbcs: u8 = 8
+const n_and: u8 = 9
+const n_orr: u8 = 10
+const n_eor: u8 = 11
+const n_ands: u8 = 12
+const n_bic: u8 = 13
+const n_orn: u8 = 14
+const n_eon: u8 = 15
+const n_bics: u8 = 16
+const n_movn: u8 = 17
+const n_movz: u8 = 18
+const n_movk: u8 = 19
+const n_adr: u8 = 20
+const n_adrp: u8 = 21
+const n_sbfm: u8 = 22
+const n_bfm: u8 = 23
+const n_ubfm: u8 = 24
+const n_udiv: u8 = 25
+const n_sdiv: u8 = 26
+const n_lslv: u8 = 27
+const n_lsrv: u8 = 28
+const n_asrv: u8 = 29
+const n_rorv: u8 = 30
+const n_crc32cb: u8 = 31
+const n_crc32cx: u8 = 34
+const n_rbit: u8 = 35
+const n_rev16: u8 = 36
+const n_rev: u8 = 37
+const n_rev32: u8 = 38
+const n_clz: u8 = 39
+const n_cls: u8 = 40
+const n_madd: u8 = 41
+const n_msub: u8 = 42
+const n_smaddl: u8 = 43
+const n_umaddl: u8 = 44
+const n_smulh: u8 = 45
+const n_umulh: u8 = 46
+const n_csel: u8 = 47
+const n_csinc: u8 = 48
+const n_csinv: u8 = 49
+const n_csneg: u8 = 50
+const n_ccmn: u8 = 51
+const n_ccmp: u8 = 52
+const n_b: u8 = 53
+const n_bl: u8 = 54
+const n_cbz: u8 = 55
+const n_cbnz: u8 = 56
+const n_tbz: u8 = 57
+const n_tbnz: u8 = 58
+const n_br: u8 = 59
+const n_blr: u8 = 60
+const n_ret: u8 = 61
+const n_udf: u8 = 62
+const n_brk: u8 = 63
+const n_mrs: u8 = 64
+const n_msr: u8 = 65
+const n_casal: u8 = 66
+const n_ldaddal: u8 = 67
+const n_swpal: u8 = 68
+const n_fadd: u8 = 69
+const n_fsub: u8 = 70
+const n_fmul: u8 = 71
+const n_fdiv: u8 = 72
+const n_fmax: u8 = 73
+const n_fmin: u8 = 74
+const n_fmaxnm: u8 = 75
+const n_fminnm: u8 = 76
+const n_fabs: u8 = 77
+const n_fneg: u8 = 78
+const n_fsqrt: u8 = 79
+const n_frintn: u8 = 80
+const n_frintp: u8 = 81
+const n_frintm: u8 = 82
+const n_frintz: u8 = 83
+const n_frinta: u8 = 84
+const n_fcvtns: u8 = 85
+const n_fcvtnu: u8 = 86
+const n_fcvtas: u8 = 87
+const n_fcvtps: u8 = 88
+const n_fcvtms: u8 = 89
+const n_fcvtmu: u8 = 90
+const n_fcvtzs: u8 = 91
+const n_fcvtzu: u8 = 92
+const n_scvtf: u8 = 93
+const n_ldclral: u8 = 95
+const n_ldeoral: u8 = 96
+const n_ldsetal: u8 = 97
+const n_ldax: u8 = 100
+const n_stlx: u8 = 101
+
+// The registers, the flags and the place in the code.
+struct State {
+  x: [u64; 32]         // `x[31]` is the stack pointer.
+  q: [u64; 64]         // The low half of each vector register, and its high half behind it.
+  fpcr: u64
+  n: bool
+  z: bool
+  c: bool
+  v: bool
+  pc: u64
+}
+
+const all: u64 = greatest(u64)
+const low_word: u64 = 0xFFFFFFFF
+
+positional fn cut(value: u64, wide: bool) -> u64 { return if wide then value else value & low_word }
+
+// A register that is zero where its number is 31, and one that is the stack pointer there (Arm ARM C1.2.6.1).
+positional fn get(s: &State, r: u32) -> u64 { return if r & 31 == 31 then 0 else s.x[r & 31] }
+positional fn get_sp(s: &State, r: u32) -> u64 { return s.x[r & 31] }
+positional fn put(s: &State, r: u32, value: u64, wide: bool) { if r & 31 != 31 { s.x[r & 31] = cut(value, wide) } }
+positional fn put_sp(s: &State, r: u32, value: u64, wide: bool) { s.x[r & 31] = cut(value, wide) }
+
+// The sum of two numbers and a carry, which sets the flags if [sets] (Arm ARM J1.4.3.218, `AddWithCarry`).
+positional fn sum(s: &State, x: u64, y: u64, carry: bool, wide: bool, sets: bool) -> u64 {
+  let a = cut(x, wide)
+  let b = cut(y, wide)
+  let one: u64 = if carry then 1 else 0
+  let first: u64 = wrap(a + b)
+  let whole: u64 = wrap(first + one)
+  let made = cut(whole, wide)
+  if sets {
+    let top: u32 = if wide then 63 else 31
+    s.n = (made >> top) & 1 != 0
+    s.z = made == 0
+    s.c = if wide then first < a or whole < first else whole >> 32 != 0
+    s.v = (((a ^ made) & (b ^ made)) >> top) & 1 != 0
+  }
+  return made
+}
+
+positional fn tell(s: &State, made: u64, wide: bool) {
+  s.n = (made >> (if wide then 63u32 else 31u32)) & 1 != 0
+  s.z = made == 0
+  s.c = false
+  s.v = false
+}
+
+// Whether the condition with the number [c] holds (Arm ARM C1.2.4).
+positional fn holds(s: &State, c: u32) -> bool {
+  let half = (c >> 1) & 7
+  let so = if half == 0 then s.z
+      else if half == 1 then s.c
+      else if half == 2 then s.n
+      else if half == 3 then s.v
+      else if half == 4 then s.c and not s.z
+      else if half == 5 then s.n == s.v
+      else if half == 6 then s.n == s.v and not s.z
+      else true
+  return if c & 1 == 1 and half != 7 then not so else so
+}
+
+positional fn width(wide: bool) -> u32 in 32..=64 { return if wide then 64 else 32 }
+
+// [value] shifted as the kind [how] says: to the left, to the right, to the right with its sign, or turned.
+positional fn shifted(value: u64, how: u32, by: u32, wide: bool) -> u64 {
+  let bits = width(wide)
+  let count = by % bits
+  let x = cut(value, wide)
+  if count == 0 { return x }
+  if how == 0 { return cut(x << count, wide) }
+  if how == 1 { return x >> count }
+  if how == 2 {
+    let sign = (x >> (bits - 1)) & 1
+    let filled = if sign == 1 then all << (bits - count) else 0
+    return cut((x >> count) | filled, wide)
+  }
+  return cut((x >> count) | (x << (bits - count)), wide)
+}
+
+// The low 8, 16, 32 or 64 bits of [value] as 64, with zeros above or with their sign, as [option] says.
+positional fn extended(value: u64, option: u32) -> u64 {
+  let bits: u32 = 8u32 << (option & 3)
+  if bits == 64 { return value }
+  let low = value & ((1u64 << bits) - 1)
+  if option & 4 == 0 or (low >> (bits - 1)) & 1 == 0 { return low }
+  return low | (all << bits)
+}
+
+positional fn peek(at: u64, bytes: u32) -> u64 {
+  return if bytes == 1 then load(u8, view_from_pointer([u8], ptr(at), 1))
+      else if bytes == 2 then load(u16, view_from_pointer([u8], ptr(at), 2))
+      else if bytes == 4 then load(u32, view_from_pointer([u8], ptr(at), 4))
+      else load(u64, view_from_pointer([u8], ptr(at), 8))
+}
+
+positional fn poke(at: u64, bytes: u32, value: u64) {
+  if bytes == 1 {
+    store(u8, view_from_pointer(&[u8], ptr(at), 1), wrap(u8(value & 0xFF)))
+  } else if bytes == 2 {
+    store(u16, view_from_pointer(&[u8], ptr(at), 2), wrap(u16(value & 0xFFFF)))
+  } else if bytes == 4 {
+    store(u32, view_from_pointer(&[u8], ptr(at), 4), wrap(u32(value & low_word)))
+  } else {
+    store(u64, view_from_pointer(&[u8], ptr(at), 8), value)
+  }
+}
+
+positional fn spread(value: u64, bytes: u32) -> u64 { return extended(value, 4 | (tzcnt(max(bytes, 1)) & 3)) }
+
+// One step of a CRC-32C: [bytes] of [data] into [crc], by the polynomial of Castagnoli turned round, bit by bit (Arm
+// ARM C6.2.136).
+positional fn checksum(crc: u64, data: u64, bytes: u32) -> u64 {
+  var made = crc & low_word
+  for k in 0..8 * min(bytes, 8) {
+    let bit = (made ^ (data >> (k & 63))) & 1
+    made = made >> 1
+    if bit == 1 { made = made ^ 0x82F63B78 }
+  }
+  return made
+}
+
+positional fn field(row: u16, word: u32, letter: u8) -> u32 { return Arm64Instructions.field(row, word, letter) }
+
+// ---- Floating point, of 32 bits and as `FPCR` 0 has it: to the nearest, a NaN of an operand goes on, and no trap.
+
+struct Word { bits: u32 }
+struct Real { value: float32 }
+
+positional fn real(bits: u32) -> float32 {
+  let word = stack(Word(bits = bits))
+  return Real(address(word)).value
+}
+
+positional fn bits_of(value: float32) -> u32 {
+  let one = stack(Real(value = value))
+  return Word(address(one)).bits
+}
+
+const default_nan: u32 = 0x7FC00000
+const quiet: u32 = 0x00400000
+const size_bits: u32 = 0x7FFFFFFF
+const endless: u32 = 0x7F800000
+
+positional fn is_nan(a: u32) -> bool { return a & size_bits > endless }
+positional fn is_signaling(a: u32) -> bool { return is_nan(a) and a & quiet == 0 }
+
+// The NaN that two operands give if one is a NaN (Arm ARM J1.4.3, `FPProcessNaNs`): one that signals before a quiet
+// one, the first before the second.
+positional fn nan_of(a: u32, b: u32) -> u32 {
+  return if is_signaling(a) then a | quiet else if is_signaling(b) then b | quiet else if is_nan(a) then a else b
+}
+
+// Whether [a] is below [b], neither a NaN. The two zeros are the same here.
+positional fn is_below(a: u32, b: u32) -> bool {
+  let x: i64 = if a >> 31 == 1 then -i64(a & size_bits) else i64(a & size_bits)
+  let y: i64 = if b >> 31 == 1 then -i64(b & size_bits) else i64(b & size_bits)
+  return x < y
+}
+
+positional fn float_two(name: u8, a: u32, b: u32) -> u32 {
+  if name == n_fmaxnm or name == n_fminnm {
+    // A quiet NaN beside a number gives the number (Arm ARM C7.2.99).
+    if is_nan(a) and not is_signaling(a) and not is_nan(b) { return b }
+    if is_nan(b) and not is_signaling(b) and not is_nan(a) { return a }
+  }
+  if is_nan(a) or is_nan(b) { return nan_of(a, b) }
+  if name == n_fmax or name == n_fmaxnm or name == n_fmin or name == n_fminnm {
+    let takes_least = name == n_fmin or name == n_fminnm
+    // The zero with a sign is the lesser of the two.
+    if (a | b) & size_bits == 0 { return if takes_least then a | b else a & b }
+    return if is_below(a, b) == takes_least then a else b
+  }
+  let x = real(a)
+  let y = real(b)
+  let made = bits_of(
+    if name == n_fadd then x + y else if name == n_fsub then x - y else if name == n_fmul then x * y else x / y,
+  )
+  return if is_nan(made) then default_nan else made
+}
+
+// [a] as a whole number that is none before, by the way of rounding that [name] says.
+positional fn float_whole(name: u8, a: u32) -> u32 {
+  let sign = a & 0x80000000
+  let exponent = (a >> 23) & 0xFF
+  if exponent >= 150 or a & size_bits == 0 { return a }
+  let up = name == n_frintp or name == n_fcvtps
+  let down = name == n_frintm or name == n_fcvtms or name == n_fcvtmu
+  let away = name == n_frinta or name == n_fcvtas
+  let even = name == n_frintn or name == n_fcvtns or name == n_fcvtnu
+  let grows = (up and sign == 0) or (down and sign != 0)
+  if exponent < 127 {
+    let half = exponent == 126
+    let more = half and a & 0x7FFFFF != 0
+    let one = grows or (away and half) or (even and more)
+    return sign | (if one then 0x3F800000 else 0)
+  }
+  let shift: u32 = sat(150 - exponent) & 31
+  let mask: u32 = (1u32 << shift) - 1
+  let rest = a & mask
+  let cut_off = a & ~mask
+  if rest == 0 { return a }
+  let half: u32 = 1u32 << sat(shift - 1)
+  let is_odd = (cut_off >> shift) & 1 == 1
+  let one = grows or (away and rest >= half) or (even and (rest > half or (rest == half and is_odd)))
+  // A carry out of the fraction is one more in the exponent, as the format has it.
+  return if one then wrap(cut_off + (1u32 << shift)) else cut_off
+}
+
+positional fn float_one(name: u8, a: u32) -> u32 {
+  if name == n_fabs { return a & size_bits }
+  if name == n_fneg { return a ^ 0x80000000 }
+  if is_nan(a) { return a | quiet }
+  if name == n_fsqrt {
+    if a >> 31 == 1 and a & size_bits != 0 { return default_nan }
+    return bits_of(sqrt(real(a)))
+  }
+  return float_whole(name, a)
+}
+
+// [a] as a whole number of 32 bits or of 64 if [wide], with a sign if [signed]: the nearest end for one that is outside, and 0 for a
+// NaN (Arm ARM J1.4.3, `FPToFixed`).
+positional fn float_to(name: u8, a: u32, wide: bool, signed: bool) -> u64 {
+  if is_nan(a) { return 0 }
+  let whole = float_whole(name, a)
+  let negative = whole >> 31 == 1
+  let exponent = (whole >> 23) & 0xFF
+  let most: u64 = if not signed then (if wide then all else low_word)
+      else if wide then (if negative then 1 << 63 else (1 << 63) - 1)
+      else (if negative then 1 << 31 else (1 << 31) - 1)
+  var size_of: u64 = 0
+  if exponent >= 127 {
+    if exponent >= 127 + 64 {
+      return if negative and not signed then 0 else if negative then cut(wrap(0 - most), wide) else most
+    }
+    let fraction: u64 = u64(whole & 0x7FFFFF) | 0x800000
+    size_of = if exponent >= 150 then fraction << (sat(exponent - 150) & 63) else fraction >> (sat(150 - exponent) & 63)
+  }
+  if negative {
+    if not signed { return 0 }
+    return cut(wrap(0 - min(size_of, most)), wide)
+  }
+  return min(size_of, most)
+}
+
+// The `float32` nearest to the whole number [value], an even one from the middle.
+positional fn float_from(value: u64, negative: bool) -> u32 {
+  let sign: u32 = if negative then 0x80000000 else 0
+  if value == 0 { return sign }
+  let top: u32 = 63 - lzcnt(value)
+  if top <= 23 { return sign | wrap(((top + 127) << 23) + wrap(u32((value << (23 - top)) & 0x7FFFFF))) }
+  let shift = top - 23
+  let kept: u64 = value >> shift
+  let rest = value & ((1u64 << shift) - 1)
+  let half: u64 = 1u64 << (shift - 1)
+  let one: u32 = if rest > half or (rest == half and kept & 1 == 1) then 1 else 0
+  return sign | wrap(((top + 127) << 23) + wrap(u32(kept & 0x7FFFFF)) + one)
+}
+
+positional fn far(row: u16, word: u32) -> u64 {
+  return wrap(u64(Arm64Instructions.signed_field(row, word, 'i')))
+}
+
+// Does the instruction [word] of the [row], which lies at [State.pc]. Returns how it ended the call, or [returned]
+// where the next one follows.
+positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
+  let does = classes[row] else .unknown
+  let name = named[row] else 0
+  let wide = word >> 31 != 0
+  let d = field(row, word, 'd')
+  let n = field(row, word, 'n')
+  let m = field(row, word, 'm')
+  let next: u64 = wrap(s.pc + 4)
+  var to = next
+  match does {
+    unknown { return instruction }
+    sum_number {
+      let sets = name == n_adds or name == n_subs
+      let takes = name == n_sub or name == n_subs
+      let number: u64 = u64(field(row, word, 'i')) << (if field(row, word, 'h') == 1 then 12u32 else 0u32)
+      let made = s.sum(s.get_sp(n), if takes then ~number else number, takes, wide, sets)
+      if sets { s.put(d, made, wide) } else { s.put_sp(d, made, wide) }
+    }
+    sum_shifted {
+      let sets = name == n_adds or name == n_subs
+      let takes = name == n_sub or name == n_subs
+      let other = shifted(s.get(m), field(row, word, 'h'), field(row, word, 's'), wide)
+      s.put(d, s.sum(s.get(n), if takes then ~other else other, takes, wide, sets), wide)
+    }
+    sum_extended {
+      let sets = name == n_adds or name == n_subs
+      let takes = name == n_sub or name == n_subs
+      let other = extended(s.get(m), field(row, word, 'o')) << (field(row, word, 's') & 7)
+      let made = s.sum(s.get_sp(n), if takes then ~other else other, takes, wide, sets)
+      if sets { s.put(d, made, wide) } else { s.put_sp(d, made, wide) }
+    }
+    sum_carry {
+      let sets = name == n_adcs or name == n_sbcs
+      let takes = name == n_sbc or name == n_sbcs
+      let other = s.get(m)
+      s.put(d, s.sum(s.get(n), if takes then ~other else other, s.c, wide, sets), wide)
+    }
+    bits_number {
+      let number = Arm64Instructions.run_of(field(row, word, 'i'), wide) else { return instruction }
+      let a = s.get(n)
+      let made = cut(if name == n_orr then a | number else if name == n_eor then a ^ number else a & number, wide)
+      if name == n_ands {
+        s.tell(made, wide)
+        s.put(d, made, wide)
+      } else {
+        s.put_sp(d, made, wide)
+      }
+    }
+    bits_shifted {
+      let turned = name == n_bic or name == n_orn or name == n_eon or name == n_bics
+      let raw = shifted(s.get(m), field(row, word, 'h'), field(row, word, 's'), wide)
+      let other = if turned then ~raw else raw
+      let a = s.get(n)
+      let made = cut(
+        if name == n_orr or name == n_orn then a | other
+            else if name == n_eor or name == n_eon then a ^ other
+            else a & other,
+        wide,
+      )
+      if name == n_ands or name == n_bics { s.tell(made, wide) }
+      s.put(d, made, wide)
+    }
+    number {
+      let at: u32 = 16 * (field(row, word, 'h') & 3)
+      let part: u64 = u64(field(row, word, 'i')) << (at & 63)
+      if name == n_movz {
+        s.put(d, part, wide)
+      } else if name == n_movn {
+        s.put(d, ~part, wide)
+      } else {
+        s.put(d, (s.get(d) & ~(0xFFFFu64 << (at & 63))) | part, wide)
+      }
+    }
+    address {
+      let pages: u64 = wrap(u64((Arm64Instructions.signed_field(row, word, 'i') << 2) | i64(field(row, word, 'l'))))
+      s.put(d, if name == n_adrp then wrap((s.pc & ~0xFFFu64) + (pages << 12)) else wrap(s.pc + pages), true)
+    }
+    field {
+      // Arm ARM C6.2.337, C6.2.44, C6.2.480: a field of the source, turned to its place.
+      let bits = width(wide)
+      let turn = field(row, word, 'r') % bits
+      let last = field(row, word, 's') % bits
+      let from = cut(s.get(n), wide)
+      var made: u64 = 0
+      var mask: u64 = 0
+      var top: u32 = 0
+      if last >= turn {
+        let count = last - turn + 1
+        mask = if count >= 64 then all else (1u64 << count) - 1
+        made = (from >> turn) & mask
+        top = count - 1
+      } else {
+        let count = last + 1
+        let at = bits - turn
+        mask = ((1u64 << count) - 1) << (at & 63)
+        made = (from << (at & 63)) & mask
+        top = (at + count - 1) & 63
+      }
+      if name == n_bfm {
+        made = (cut(s.get(d), wide) & ~mask) | made
+      } else if name == n_sbfm and (made >> top) & 1 == 1 {
+        made = made | (if top >= 63 then 0 else all << (top + 1))
+      }
+      s.put(d, made, wide)
+    }
+    extract {
+      let bits = width(wide)
+      let by = field(row, word, 's') % bits
+      let low = cut(s.get(m), wide)
+      let high = cut(s.get(n), wide)
+      s.put(d, if by == 0 then low else (low >> by) | (high << (bits - by)), wide)
+    }
+    two {
+      let a = cut(s.get(n), wide)
+      let other = cut(s.get(m), wide)
+      let bits = width(wide)
+      if name == n_udiv {
+        s.put(d, if other == 0 then 0 else a / other, wide)
+      } else if name == n_sdiv {
+        // Arm ARM C6.2.270: zero by zero, and the least number by -1 is itself.
+        let x = spread(a, bits / 8)
+        let y = spread(other, bits / 8)
+        let size: u64 = if x >> 63 == 1 then wrap(0 - x) else x
+        let by: u64 = if y >> 63 == 1 then wrap(0 - y) else y
+        let part: u64 = if by == 0 then 0 else size / by
+        s.put(d, if x >> 63 != y >> 63 then wrap(0 - part) else part, wide)
+      } else if name == n_lslv or name == n_lsrv or name == n_asrv or name == n_rorv {
+        s.put(d, shifted(a, sat(name - n_lslv), wrap(u32(other % bits)), wide), wide)
+      } else {
+        // The checksums take 1, 2, 4 and 8 bytes of the second operand.
+        s.put(d, checksum(s.get(n), s.get(m), 1u32 << (sat(name - n_crc32cb) & 3)), false)
+      }
+    }
+    one {
+      let a = cut(s.get(n), wide)
+      let bits = width(wide)
+      var made: u64 = 0
+      if name == n_rbit {
+        for k in 0..bits { made = made | (((a >> k) & 1) << (bits - 1 - k)) }
+      } else if name == n_rev or name == n_rev16 or name == n_rev32 {
+        // The bytes of each part of 2, 4 or 8 bytes change places.
+        let part: u32 = if name == n_rev16 then 2 else if name == n_rev32 then 4 else bits / 8
+        for k in 0..bits / 8 {
+          let place = k / part * part + (part - 1 - k % part)
+          made = made | (((a >> (8 * k)) & 0xFF) << ((8 * place) & 63))
+        }
+      } else if name == n_clz {
+        made = if a == 0 then bits else sat(lzcnt(a) - (64 - bits))
+      } else {
+        let sign = (a >> (bits - 1)) & 1
+        let same = if sign == 1 then cut(~a, wide) else a
+        made = sat((if same == 0 then bits else sat(lzcnt(same) - (64 - bits))) - 1)
+      }
+      s.put(d, made, wide)
+    }
+    product {
+      let a = s.get(n)
+      let other = s.get(m)
+      let third = s.get(field(row, word, 'a'))
+      if name == n_madd {
+        s.put(d, wrap(third + wrap(a * other)), wide)
+      } else if name == n_msub {
+        s.put(d, wrap(third - wrap(a * other)), wide)
+      } else if name == n_smaddl {
+        s.put(d, wrap(third + wrap(spread(a, 4) * spread(other, 4))), true)
+      } else if name == n_umaddl {
+        s.put(d, wrap(third + (a & low_word) * (other & low_word)), true)
+      } else if name == n_umulh {
+        s.put(d, wrap(u64((u128(a) * u128(other)) >> 64)), true)
+      } else {
+        let whole: i128 = i128(wrap(i64(a))) * i128(wrap(i64(other)))
+        s.put(d, wrap(u64(wrap(u128(whole)) >> 64)), true)
+      }
+    }
+    choice {
+      if s.holds(field(row, word, 'c')) {
+        s.put(d, s.get(n), wide)
+      } else {
+        let other = s.get(m)
+        let made = if name == n_csinc then wrap(other + 1)
+            else if name == n_csinv then ~other
+            else if name == n_csneg then wrap(0 - other)
+            else other
+        s.put(d, made, wide)
+      }
+    }
+    compare_if {
+      if s.holds(field(row, word, 'c')) {
+        let other = if Arm64Instructions.mask_of(row, 'x') != 0 then u64(field(row, word, 'x')) else s.get(m)
+        let takes = name == n_ccmp
+        let _ = s.sum(s.get(n), if takes then ~other else other, takes, wide, true)
+      } else {
+        let flags = field(row, word, 'v')
+        s.n = flags & 8 != 0
+        s.z = flags & 4 != 0
+        s.c = flags & 2 != 0
+        s.v = flags & 1 != 0
+      }
+    }
+    jump {
+      if name == n_bl { s.x[30] = next }
+      to = wrap(s.pc + (far(row, word) << 2))
+    }
+    jump_if { if s.holds(field(row, word, 'c')) { to = wrap(s.pc + (far(row, word) << 2)) } }
+    jump_zero {
+      let is_zero = cut(s.get(d), wide) == 0
+      if is_zero == (name == n_cbz) { to = wrap(s.pc + (far(row, word) << 2)) }
+    }
+    jump_bit {
+      let bit = field(row, word, 'r') | (if wide then 32 else 0)
+      let is_zero = (s.get(d) >> (bit & 63)) & 1 == 0
+      if is_zero == (name == n_tbz) { to = wrap(s.pc + (far(row, word) << 2)) }
+    }
+    jump_register {
+      to = s.get(if name == n_ret and Arm64Instructions.mask_of(row, 'n') == 0 then 30 else n)
+      if name == n_blr { s.x[30] = next }
+    }
+    stop {
+      c.at = s.pc
+      if name == n_udf and field(row, word, 'i') == 2 { return division }
+      if name == n_udf and field(row, word, 'i') == 3 {
+        c.message = load(u32, view_from_pointer([u8], ptr(next), 4))
+        return lacking
+      }
+      if name != n_udf or field(row, word, 'i') != 1 { return instruction }
+      // Behind it stands how far the text lies from those four bytes, or zero where `x16` has its address.
+      let by: i64 = load(i32, view_from_pointer([u8], ptr(next), 4))
+      c.message = if by == 0 then s.x[16] else wrap(next + wrap(u64(by)))
+      return program
+    }
+    nothing { }
+    system {
+      // `FPCR` reads as it was written, and every other register as zero.
+      if name == n_mrs { s.put(d, 0, true) }
+    }
+    float_move {
+      let a = accesses[row] else Access()
+      let bytes: u32 = a.bytes
+      let base = s.get_sp(n)
+      var by: u64 = 0
+      if a.indexed {
+        let shift: u32 = if field(row, word, 's') == 1 then tzcnt(max(bytes, 1)) & 7 else 0
+        by = extended(s.get(m), field(row, word, 'o')) << shift
+      } else if a.has_sign {
+        by = wrap(far(row, word) * a.scale)
+      } else {
+        by = u64(field(row, word, 'i')) * a.scale
+      }
+      let at: u64 = if a.after then base else wrap(base + by)
+      s.move_vector(a.loads, d, at, bytes)
+      if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
+    }
+    float_pair {
+      let a = accesses[row] else Access()
+      let bytes: u32 = a.bytes
+      let base = s.get_sp(n)
+      let by: u64 = wrap(far(row, word) * a.scale)
+      let at: u64 = if a.after then base else wrap(base + by)
+      s.move_vector(a.loads, d, at, bytes)
+      s.move_vector(a.loads, field(row, word, 'a'), wrap(at + bytes), bytes)
+      if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
+    }
+    float_raw {
+      // Which way it goes stands in bit 16.
+      if (word >> 16) & 1 == 1 {
+        s.set_vector(d, cut(s.get(n), wide), 0)
+      } else {
+        s.put(d, s.q[2 * (n & 31)], wide)
+      }
+    }
+    float_same {
+      if field(row, word, 'z') != 0 { return instruction }
+      s.set_vector(d, s.q[2 * (n & 31)] & low_word, 0)
+    }
+    two_floats {
+      if field(row, word, 'z') != 0 { return instruction }
+      s.set_vector(d, float_two(name, s.float(n), s.float(m)), 0)
+    }
+    one_float {
+      if field(row, word, 'z') != 0 { return instruction }
+      s.set_vector(d, float_one(name, s.float(n)), 0)
+    }
+    float_compare {
+      if field(row, word, 'z') != 0 { return instruction }
+      let a = s.float(n)
+      let b = if Arm64Instructions.mask_of(row, 'm') == 0 then 0 else s.float(m)
+      // Arm ARM C7.2.66: neither below, nor the same, nor above where one is a NaN.
+      let apart = is_nan(a) or is_nan(b)
+      let same = not apart and (a == b or (a | b) & size_bits == 0)
+      let below = not apart and not same and is_below(a, b)
+      s.n = below
+      s.z = same
+      s.c = not below
+      s.v = apart
+    }
+    float_choice {
+      if field(row, word, 'z') != 0 { return instruction }
+      s.set_vector(d, if s.holds(field(row, word, 'c')) then s.float(n) else s.float(m), 0)
+    }
+    from_whole {
+      if field(row, word, 'z') != 0 { return instruction }
+      let from = cut(s.get(n), wide)
+      let negative = name == n_scvtf and (from >> (width(wide) - 1)) & 1 == 1
+      let whole = if negative then cut(wrap(0 - from), wide) else from
+      s.set_vector(d, float_from(whole, negative), 0)
+    }
+    to_whole {
+      if field(row, word, 'z') != 0 { return instruction }
+      let signed = name == n_fcvtns or name == n_fcvtas or name == n_fcvtps or name == n_fcvtms or name == n_fcvtzs
+      s.put(d, float_to(name, s.float(n), wide, signed), wide)
+    }
+    count_bits {
+      // Each byte holds how many of its bits are set (Arm ARM C7.2.38).
+      let both = (word >> 30) & 1 == 1
+      var low: u64 = 0
+      var high: u64 = 0
+      for k in 0..8u32 {
+        low = low | (u64(popcount((s.q[2 * (n & 31)] >> (8 * k)) & 0xFF)) << (8 * k))
+        high = high | (u64(popcount((s.q[2 * (n & 31) + 1] >> (8 * k)) & 0xFF)) << (8 * k))
+      }
+      s.set_vector(d, low, if both then high else 0)
+    }
+    lanes_two {
+      let both = (word >> 30) & 1 == 1
+      // The three that work on bits have no size, and their lanes are all 64 bits.
+      let op: u32 = sat(u32(name) - 110)
+      let bits: u32 = if op <= 3 or op >= 20 then 64 else 8u32 << ((word >> 22) & 3)
+      let a = stack([s.q[2 * (n & 31)], s.q[2 * (n & 31) + 1]])
+      let b = stack([s.q[2 * (m & 31)], s.q[2 * (m & 31) + 1]])
+      let was = stack([s.q[2 * (d & 31)], s.q[2 * (d & 31) + 1]])
+      let made = stack([0u64, 0u64])
+      for half in 0..2u32 {
+        for at in 0..64 / bits {
+          let by = (at * bits) & 63
+          let mask: u64 = if bits == 64 then all else (1u64 << bits) - 1
+          let x = (a[half] >> by) & mask
+          let y = (b[half] >> by) & mask
+          let one = lane_of(op, x, y, (was[half] >> by) & mask, bits) & mask
+          made[half] = made[half] | (one << by)
+        }
+      }
+      s.set_vector(d, made[0], if both then made[1] else 0)
+    }
+    lanes_shift {
+      // The top set bit of the field says the width of a lane, and what is below it the number (Arm ARM C7.2.268).
+      let both = (word >> 30) & 1 == 1
+      let field = field(row, word, 'i') & 127
+      if field < 8 { return instruction }
+      let bits: u32 = 1u32 << ((31 - lzcnt(field)) & 31)
+      let count: u32 = if name == 140 then sat(field - bits) else sat(2 * bits - field)
+      let a = stack([s.q[2 * (n & 31)], s.q[2 * (n & 31) + 1]])
+      let made = stack([0u64, 0u64])
+      for half in 0..2u32 {
+        for at in 0..64 / bits {
+          let by = (at * bits) & 63
+          let mask: u64 = if bits == 64 then all else (1u64 << bits) - 1
+          let x = (a[half] >> by) & mask
+          var one: u64 = 0
+          if name == 140 {
+            one = x << (count & 63)
+          } else if count >= bits {
+            one = if name == 142 and (x >> (bits - 1)) & 1 == 1 then all else 0
+          } else {
+            one = x >> count
+            if name == 142 and (x >> (bits - 1)) & 1 == 1 and count != 0 { one = one | (all << ((bits - count) & 63)) }
+          }
+          made[half] = made[half] | ((one & mask) << by)
+        }
+      }
+      s.set_vector(d, made[0], if both then made[1] else 0)
+    }
+    lanes_not {
+      let both = (word >> 30) & 1 == 1
+      s.set_vector(d, ~s.q[2 * (n & 31)], if both then ~s.q[2 * (n & 31) + 1] else 0)
+    }
+    lanes_number {
+      // The byte stands in two fields, three bits above five (Arm ARM C7.2.204).
+      let both = (word >> 30) & 1 == 1
+      let byte: u64 = u64((field(row, word, 'x') << 5) | field(row, word, 'i')) & 0xFF
+      let every: u64 = wrap(byte * 0x0101010101010101)
+      s.set_vector(d, every, if both then every else 0)
+    }
+    lanes_table {
+      let both = (word >> 30) & 1 == 1
+      let table = stack([s.q[2 * (n & 31)], s.q[2 * (n & 31) + 1]])
+      let asked = stack([s.q[2 * (m & 31)], s.q[2 * (m & 31) + 1]])
+      let made = stack([0u64, 0u64])
+      for half in 0..2u32 {
+        for at in 0..8u32 {
+          let which = (asked[half] >> (8 * at)) & 0xFF
+          let byte: u64 = if which >= 16 then 0 else (table[(which >> 3) & 1] >> (8 * (which & 7))) & 0xFF
+          made[half] = made[half] | (byte << (8 * at))
+        }
+      }
+      s.set_vector(d, made[0], if both then made[1] else 0)
+    }
+    sum_across {
+      // Only the sum of bytes is read here.
+      if field(row, word, 'z') != 0 { return instruction }
+      let both = (word >> 30) & 1 == 1
+      var made: u64 = 0
+      for k in 0..8u32 {
+        made = made + ((s.q[2 * (n & 31)] >> (8 * k)) & 0xFF)
+        if both { made = made + ((s.q[2 * (n & 31) + 1] >> (8 * k)) & 0xFF) }
+      }
+      s.set_vector(d, made & 0xFF, 0)
+    }
+    move {
+      let a = accesses[row] else Access()
+      let bytes: u32 = a.bytes
+      let base = s.get_sp(n)
+      var by: u64 = 0
+      if a.indexed {
+        let shift: u32 = if field(row, word, 's') == 1 then tzcnt(max(bytes, 1)) & 3 else 0
+        by = extended(s.get(m), field(row, word, 'o')) << shift
+      } else if a.has_sign {
+        by = wrap(far(row, word) * a.scale)
+      } else {
+        by = u64(field(row, word, 'i')) * a.scale
+      }
+      let at: u64 = if a.after then base else wrap(base + by)
+      if a.loads {
+        let raw = peek(at, bytes)
+        s.put(d, if a.signed then spread(raw, bytes) else raw, not a.signed or wide_of(row))
+      } else {
+        poke(at, bytes, s.get(d))
+      }
+      if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
+    }
+    pair {
+      let a = accesses[row] else Access()
+      let bytes: u32 = a.bytes
+      let other = field(row, word, 'a')
+      let base = s.get_sp(n)
+      let by: u64 = wrap(far(row, word) * a.scale)
+      let at: u64 = if a.after then base else wrap(base + by)
+      if a.loads {
+        s.put(d, peek(at, bytes), true)
+        s.put(other, peek(wrap(at + bytes), bytes), true)
+      } else {
+        poke(at, bytes, s.get(d))
+        poke(wrap(at + bytes), bytes, s.get(other))
+      }
+      if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
+    }
+    shared {
+      let a = accesses[row] else Access()
+      let bytes: u32 = a.bytes
+      let at = s.get_sp(n)
+      if name == n_casal {
+        let was = peek(at, bytes)
+        if was == cut(s.get(m), bytes == 8) { poke(at, bytes, s.get(d)) }
+        s.put(m, was, true)
+      } else if name == n_ldaddal or name == n_swpal or name >= n_ldclral and name <= n_ldsetal {
+        let was = peek(at, bytes)
+        let given = s.get(m)
+        let made = if name == n_swpal then given
+            else if name == n_ldclral then was & ~given
+            else if name == n_ldeoral then was ^ given
+            else if name == n_ldsetal then was | given
+            else wrap(was + given)
+        poke(at, bytes, made)
+        s.put(d, was, true)
+      } else if name == n_stlx {
+        poke(at, bytes, s.get(d))
+        s.put(m, 0, true)
+      } else if a.loads {
+        s.put(d, peek(at, bytes), true)
+      } else {
+        poke(at, bytes, s.get(d))
+      }
+    }
+  }
+  s.pc = to
+  return returned
+}
+
+// What the lanes [x] and [y] of [bits] bits give by the operation [op] of [lane_names]. [was] is the lane of the
+// result before, which `bsl` reads.
+positional fn lane_of(op: u32, x: u64, y: u64, was: u64, bits: u32 in 8..=64) -> u64 {
+  let mask: u64 = if bits == 64 then all else (1u64 << bits) - 1
+  let top: u64 = 1u64 << (bits - 1)
+  // With the top bit turned, the order with a sign is the order without one.
+  let below = (x ^ top) < (y ^ top)
+  let above = (x ^ top) > (y ^ top)
+  let sum: u64 = wrap(x + y)
+  let less: u64 = wrap(x - y)
+  return match op {
+    1 { x & y }
+    2 { x | y }
+    3 { x ^ y }
+    4 { sum }
+    5 { less }
+    6 { wrap(x * y) }
+    7 { if x == y then all else 0 }
+    8 { if x > y then all else 0 }
+    9 { if x >= y then all else 0 }
+    10 { if above then all else 0 }
+    11 { if not below then all else 0 }
+    12 { min(x, y) }
+    13 { max(x, y) }
+    14 { if below then x else y }
+    15 { if above then x else y }
+    16 { if sum & mask < x or (bits < 64 and sum > mask) then mask else sum }
+    17 { if x < y then 0 else less }
+    18 {
+      // The sum has another sign than both where it does not fit.
+      let wrong = (~(x ^ y) & (x ^ sum) & top) != 0
+      if not wrong then sum else if x & top != 0 then top else top - 1
+    }
+    19 {
+      let wrong = ((x ^ y) & (x ^ less) & top) != 0
+      if not wrong then less else if x & top != 0 then top else top - 1
+    }
+    20 { x & ~y }
+    21 { x | ~y }
+    22 { (was & x) | (~was & y) }
+    else { 0 }
+  }
+}
+
+positional fn set_vector(s: &State, r: u32, low: u64, high: u64) {
+  s.q[2 * (r & 31)] = low
+  s.q[2 * (r & 31) + 1] = high
+}
+
+positional fn float(s: &State, r: u32) -> u32 { return wrap(u32(s.q[2 * (r & 31)] & low_word)) }
+
+// Reads the vector register [r] at [at], or writes it there, [bytes] of it. What a load does not fill is zero.
+positional fn move_vector(s: &State, loads: bool, r: u32, at: u64, bytes: u32) {
+  if loads {
+    if bytes == 16 {
+      s.set_vector(r, peek(at, 8), peek(wrap(at + 8), 8))
+    } else {
+      s.set_vector(r, peek(at, bytes), 0)
+    }
+  } else if bytes == 16 {
+    poke(at, 8, s.q[2 * (r & 31)])
+    poke(wrap(at + 8), 8, s.q[2 * (r & 31) + 1])
+  } else {
+    poke(at, bytes, s.q[2 * (r & 31)])
+  }
+}
+
+// Whether a load of the [row] that spreads a sign fills 64 bits, and not 32.
+positional fn wide_of(row: u16) -> bool { return (Arm64Instructions.operands_of(row)[0] else ' ') == 'X' }
+
+/// Runs the [Call] at [context] to its end, which [Call.cause] tells then. Returns what the function gave.
+export positional fn run(context: ptr) -> u32 {
+  let c = &view_from_pointer(&[Call], context, 1)[0]
+  let rows = view_from_pointer([u16], c.rows, min(c.count, 1 << 30))
+  let s = stack(State)
+  s.x[0] = c.context
+  s.x[31] = c.stack
+  s.pc = c.target
+  c.cause = returned
+  while s.pc != 0 unbounded {
+    let index = wrap(s.pc - c.text) / 4
+    let row = rows[index] else 0
+    if s.x[31] < c.low {
+      c.cause = stack
+      c.at = s.pc
+      return 0
+    }
+    if row == 0 or s.pc & 3 != 0 {
+      c.cause = instruction
+      c.at = s.pc
+      return 0
+    }
+    let word = load(u32, view_from_pointer([u8], ptr(s.pc), 4))
+    let ended = s.step(&c, sat(row - 1), word)
+    if ended != returned {
+      c.cause = ended
+      c.at = s.pc
+      return 0
+    }
+  }
+  return wrap(u32(s.x[0] & low_word))
+}

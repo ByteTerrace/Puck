@@ -4,15 +4,20 @@
 /// The summaries come first, once for a module, callees before callers and a cycle of calls as one. Behind that each
 /// function stands alone, and any number of them can be checked at once.
 ///
-///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &book, &arena.source) { return }
-///     for k in 0..m.functions.count { if not Auditing.function(&types, &m, others, k, &tree, &book, &arena.source) { } }
+///     let lies = stack(Lists.List(Summaries.Lies))
+///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena.source) { return }
+///     for k in 0..m.functions.count {
+///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source) { return }
+///     }
 module Auditing
+import Abodes
 import Callorder
 import Core
 import Effects
 import Grammar
 import LifetimeTells
 import Lifetimes
+import Lists
 import Memory
 import Modules
 import Said
@@ -32,10 +37,13 @@ positional fn is_bare(types: &Types.Table, type: u32) -> bool {
 }
 
 // What the declaration of [f] says of the memory that it gives back.
-positional fn declared(m: &Modules.Module, f: Modules.Function) -> Summaries.Whole {
+positional fn declared(types: &Types.Table, m: &Modules.Module, f: Modules.Function) -> Summaries.Whole {
   var made = Summaries.Whole()
   for end in f.ends.each(m.ends.used()) {
-    made.ends = made.ends | Summaries.param_bit(end.param)
+    // The path is the members from the parameter on, each one more than its number.
+    var path: u32 = 0
+    for step in types.types(end.path) { path = Abodes.extended(path, step) }
+    made.ends = Summaries.entered(made.ends, Summaries.entry(end.param, false, path))
     if end.since != nowhere { made.since = sat(end.since + 1) }
   }
   return made
@@ -43,15 +51,15 @@ positional fn declared(m: &Modules.Module, f: Modules.Function) -> Summaries.Who
 
 // Puts rows for the summary of the function [at] into the module, which says nothing yet, and of one whose code
 // nobody reads that it keeps all.
-positional fn open_rows(m: &Modules.Module, at: u32, keep: &Supplies.Supply) {
+positional fn open_rows(types: &Types.Table, m: &Modules.Module, at: u32, keep: &Supplies.Supply) {
   let f = m.functions.get(at) else { return }
   if f.marks & .imported != .none { return }
   let is_read = Callorder.has_code(&m, at)
   if not is_read and f.ends.count == 0 { return }
-  var whole = declared(&m, f)
+  var whole = declared(&types, &m, f)
   if not is_read { whole.result = Summaries.params }
   let first = m.kept.count
-  keep.push(&m.kept, Summaries.row_of(whole))
+  for k in 0..3 { keep.push(&m.kept, Summaries.row_of(whole, k)) }
   for _ in 0..min(f.params.count, 16) {
     let each = if is_read then Summaries.Each()
         else Summaries.Each(into = Summaries.outer, shown = Summaries.outer)
@@ -63,9 +71,14 @@ positional fn open_rows(m: &Modules.Module, at: u32, keep: &Supplies.Supply) {
 // Writes what [l] found of the function [at] into its rows. Returns whether that is more than they said.
 positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Lifetimes.Lifetimes) -> bool {
   let f = m.functions.get(at) else { return false }
-  var whole = declared(&m, f)
+  var whole = declared(&types, &m, f)
   whole.result = whole.result | l.result
-  whole.ends = whole.ends | l.ends
+  for k in 0..Summaries.most_entries {
+    let ends = Summaries.entry_at(l.ends, k)
+    if ends != 0 { whole.ends = Summaries.entered(whole.ends, ends) }
+    let late = Summaries.entry_at(l.late, k)
+    if late != 0 { whole.late = Summaries.entered(whole.late, late) }
+  }
   if whole.since == 0 { whole.since = l.since }
   // One that takes a bare address may have put it anywhere.
   var is_raw = false
@@ -75,9 +88,11 @@ positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Life
   }
   var is_new = false
   for k in 0..f.keeps.count {
-    var made = Summaries.row_of(whole)
-    if k > 0 {
-      var each = l.each(wrap(k - 1))
+    var made = Modules.Kept()
+    if k < 3 {
+      made = Summaries.row_of(whole, k)
+    } else {
+      var each = l.each(wrap(k - 3))
       if is_raw {
         each.into = each.into | Summaries.outer
         each.shown = each.shown | Summaries.outer
@@ -86,7 +101,8 @@ positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Life
     }
     let place = u64(f.keeps.at) + k
     let had = m.kept.used()[place] else { continue }
-    if had.words.x != made.words.x or had.words.y != made.words.y or had.words.z != made.words.z {
+    let is_same = had.words.x == made.words.x and had.words.y == made.words.y
+    if not is_same or had.words.z != made.words.z or had.words.w != made.words.w {
       m.kept.used()[place] = made else { continue }
       is_new = true
     }
@@ -101,12 +117,14 @@ positional fn is_round(order: &Callorder.Order, group: [u32]) -> bool {
   return false
 }
 
-// Walks the function [at] for what it keeps. Returns whether its rows say more than before.
+// Walks the function [at] for what it keeps. Returns whether its rows or the facts say more than before.
 positional fn keeps(
   types: &Types.Table,
   m: &Modules.Module,
   others: &[Modules.Shown],
   at: u32,
+  facts: &Lists.List(Summaries.Lies),
+  keep: &Supplies.Supply,
   from: &Memory.Source,
 ) -> bool {
   if not Callorder.has_code(&m, at) { return false }
@@ -114,8 +132,10 @@ positional fn keeps(
   let body = stack(Core.Body)
   if not Core.show(&m.core, f.code, &body) { return false }
   let l = stack(Lifetimes.Lifetimes(body = body))
-  if not l.walk(&types, &m, others, at, &body, &from) { return false }
-  return publish(&types, &m, at, &l)
+  let had = facts.count
+  if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
+  let is_new = publish(&types, &m, at, &l)
+  return is_new or facts.count != had
 }
 
 /// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
@@ -126,6 +146,7 @@ export positional fn summaries(
   others: &[Modules.Shown],
   tree: &Grammar.Tree,
   keep: &Supplies.Supply,
+  facts: &Lists.List(Summaries.Lies),
   book: &Said.Book,
   from: &Memory.Source,
 ) -> bool {
@@ -133,7 +154,7 @@ export positional fn summaries(
   if not order.sort(&m, &from) { return false }
   let effects = stack(Effects.Effects)
   if not effects.work(&types, &m, &order, &tree, &from) { return false }
-  for k in 0..m.functions.count { open_rows(&m, k, &keep) }
+  for k in 0..m.functions.count { open_rows(&types, &m, k, &keep) }
   for g in 0..order.count {
     let group = order.group(g)
     var is_new = true
@@ -149,7 +170,7 @@ export positional fn summaries(
           if let row = &m.functions.used()[at] { row.compares = row.compares | compared }
           is_new = true
         }
-        if keeps(&types, &m, others, at, &from) { is_new = true }
+        if keeps(&types, &m, others, at, &facts, &keep, &from) { is_new = true }
       }
       // A function that calls none of its group is done in one walk.
       if not is_round(&order, group) { break }
@@ -167,6 +188,8 @@ export positional fn function(
   others: &[Modules.Shown],
   at: u32,
   tree: &Grammar.Tree,
+  facts: &Lists.List(Summaries.Lies),
+  keep: &Supplies.Supply,
   book: &Said.Book,
   from: &Memory.Source,
 ) -> bool {
@@ -178,7 +201,7 @@ export positional fn function(
   if not s.work(&types, &m, at, &body, [], &from) { return false }
   SecrecyTells.check(&s, &types, &m, at, &body, &tree, &book)
   let l = stack(Lifetimes.Lifetimes(body = body))
-  if not l.walk(&types, &m, others, at, &body, &from) { return false }
+  if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
   LifetimeTells.tell(&l, &types, &m, at, &tree, &book)
   return true
 }

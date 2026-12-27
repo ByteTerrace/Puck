@@ -14,7 +14,6 @@ import Stirring
 import Types
 import Typing
 import Writing
-import Written
 
 const nowhere: u32 = Writing.nowhere
 
@@ -259,7 +258,7 @@ export positional fn fitted_number(c: &Writing.Writer, own: Writing.Found, place
 // ---- One way
 
 // What [node] gave as [found] as one way of a choice. A place that is lent with `&` stays one: its address goes on.
-positional fn way_value(c: &Writing.Writer, node: u32, found: Writing.Found, want: u32) -> Writing.Found {
+export positional fn way_value(c: &Writing.Writer, node: u32, found: Writing.Found, want: u32) -> Writing.Found {
   // Another way shows elements, and so does this one.
   if found.is == .place and c.s.row(found.type).is.form == .array and c.s.row(want).is.form == .view {
     let made = Settling.view_in(&c, found, want, node)
@@ -283,7 +282,7 @@ positional fn way_value(c: &Writing.Writer, node: u32, found: Writing.Found, wan
 }
 
 // Leaves the construct [at] with [found], which [node] gave there.
-positional fn way_out(c: &Writing.Writer, at: u32, found: Writing.Found, want: u32, node: u32) -> Way {
+export positional fn way_out(c: &Writing.Writer, at: u32, found: Writing.Found, want: u32, node: u32) -> Way {
   var own = Settling.load(
     &c, Settling.settled(&c, found, want, node), node
   )
@@ -418,7 +417,7 @@ export positional fn instead(c: &Writing.Writer, state: &Instead, given: Writing
 
 // [found], which an `else` stands behind: what may be `none` is opened, also where the place could take that, and a
 // number has to fit the place, or its own type where no place says one.
-positional fn fitted(
+export positional fn fitted(
   c: &Writing.Writer,
   found: Writing.Found,
   want: u32,

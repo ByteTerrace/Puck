@@ -330,3 +330,36 @@ positional fn numbered_arm(
     one = c.s.after(arm, one)
   }
 }
+
+/// What stands between the halves of a block that gives a value by itself.
+export struct Valued { at: u32 = nowhere told: u32 = 0 }
+
+/// Begins the construct in which the block [node] gives its value.
+export positional fn value_begins(c: &Writing.Writer, node: u32) -> Valued {
+  let told: u32 = c.s.book.mistakes.count
+  let at = c.draft.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = c.draft.enter(at)
+  return Valued(at = at, told = told)
+}
+
+/// Ends it, behind the one [way] through the block [node]. Returns what it gives as a [type], or what is broken. Where
+/// every way ends with a `return`, that gives the value, and the block stands for an unknown one.
+export positional fn value_ends(c: &Writing.Writer, v: Valued, node: u32, type: u32, way: Choosing.Way) -> Writing.Found {
+  let d = &c.draft
+  let returns = d.is_dead
+  if way.found.is == .broken and way.left != nowhere and c.s.count(node) == 0 {
+    c.s.tell(
+      .A007,
+      node,
+      "This block can end without a value\nhelp: End it with a value on every path.\nplaceholder:  0 }",
+      "",
+      "",
+    )
+  }
+  d.end()
+  let found = Choosing.met(&c, v.at, stack([way]), type, node)
+  if found.is == .broken and returns and c.s.book.mistakes.count == v.told {
+    return Writing.Found(is = .value, type = type, value = d.unknown_value(type))
+  }
+  return found
+}

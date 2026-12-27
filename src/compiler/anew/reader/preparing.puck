@@ -20,15 +20,14 @@ const nowhere: u32 = Core.nowhere
 export positional fn all(
   c: &Writing.Writer,
   node: u32,
-  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) {
   c.s.worked.clear()
   if node == nowhere { return }
   for at in node..c.s.tree.node(node).next {
     match c.s.kind(at) {
-      RangedType, Where { each(&c, at, 0, run) }
-      ArrayType { each(&c, at, 1, run) }
-      Bound, Between { each(&c, at, 0, run) }
+      RangedType, Where { each(&c, at, 0) }
+      ArrayType { each(&c, at, 1) }
+      Bound, Between { each(&c, at, 0) }
       else { }
     }
   }
@@ -38,15 +37,13 @@ positional fn each(
   c: &Writing.Writer,
   node: u32,
   first: u32,
-  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) {
-  for k in first..c.s.count(node) { number(&c, c.s.part(node, k), run) }
+  for k in first..c.s.count(node) { number(&c, c.s.part(node, k)) }
 }
 
 positional fn number(
   c: &Writing.Writer,
   node: u32,
-  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) {
   let kind = c.s.kind(node)
   let is_more = kind == .Binary or kind == .Invoke or kind == .Element or kind == .Conditional or kind == .Unary
@@ -69,7 +66,7 @@ positional fn number(
     var got = c.draft.constant(own.value)
     if got == none {
       let all = stack(Lists.List(Edges.End))
-      if run(&c, own.value, from, node, &all) { got = all.get(0) }
+      if Reckoning.run_or_ask(&c, own.value, from, node, &all) { got = all.get(0) }
     }
     if let end = got {
       made.number = c.s.m.exacts.of(end)

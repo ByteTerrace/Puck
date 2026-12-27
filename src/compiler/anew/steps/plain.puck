@@ -55,7 +55,7 @@ export positional fn read_behind(w: &Weaving.Loom, from: u32, test: u32, after: 
 export positional fn rewrites(w: &Weaving.Loom, from: u32, test: u32, roots: [u32]) {
   for v in roots { needs(&w, v, true) }
   for k in from..max(from, test) {
-    let at = from + (max(test, 1) - 1 - k)
+    let at = sat(from + sat(max(test, 1) - 1 - k))
     let own = w.l.body.step(at)
     if not gives_needed(&w, own) { continue }
     for v in w.l.body.reads(own) { needs(&w, v, true) }

@@ -1,0 +1,700 @@
+/// The door of the back end for WebAssembly: a module of PIR becomes a module of WebAssembly 3.0 for browsers, a
+/// program or the image of a module that a world has.
+///
+/// All modules that run together share one memory, one table of functions and one stack in memory, each of which has
+/// addresses of 64 bits, as the addresses of the engine are. So an address means the same in each of them, and a
+/// function goes by its place in the table. `spec/web.md` §4 says what a module takes from the page, and what its first
+/// section tells ([ModuleHeads]).
+///
+/// It is made in three steps, of which [write] takes all. [plan] gives everything that has a number in the module its
+/// number, in the order of the source. [make] writes the code of one function, reads the plan only and can thus run for
+/// any number of functions at once. [join] puts the module together. The bytes hang on nothing but the module of PIR
+/// and the [Order].
+module WebTarget
+import Arenas
+import Depths
+import Evaluator
+import Indexes
+import Linker
+import Lists
+import ModuleHeads
+import Pages
+import Pir
+import Readers
+import Selection
+import Spans
+import Supplies
+import Texts
+import Views
+import WebBytes
+import WebCode
+import WebDesk
+import WebFolds
+import WebHelps
+import WebRules
+
+/// A function that the page or another module finds by [name].
+export struct Export { name: [u8] = "" symbol: u32 = 0 }
+
+/// The exports of a module that others find by their numbers: `e0`, `e1` and so on, for the functions [symbols].
+export positional fn numbered(room: &Supplies.Supply, symbols: [u32]) -> [Export] {
+  let all: &[Export] = room.zeros(length(symbols))
+  for k in 0..length(all) {
+    all[k] = Export(name = room.joined(["e", room.decimal(k)]), symbol = symbols[k] else 0)
+  }
+  return all
+}
+
+/// How [write] writes a module.
+export struct Order {
+  /// Whether it is for browsers that have wide arithmetic.
+  is_wide: bool = false
+  /// Whether each turn of a loop takes one from the `i64` at [Made.turns_at], and the code stops when that is below
+  /// zero.
+  counts: bool = false
+}
+
+/// How much of the two stacks of a page a function takes with all that it calls: of the one in memory, where what a
+/// `stack` gives lies, and of that of the browser, which no code sees.
+export struct Need { memory: u64 = 0 kept: u64 = 0 }
+
+/// What [write] made.
+export struct Made {
+  bytes: &[u8]
+  head: ModuleHeads.Head
+  tables_at: [u32]     /// Where each table lies in the constants, by its symbol and from 1,
+  constants_at: u32    /// where the constants begin in the file,
+  cells_at: u32        /// and the cells behind the constants.
+  has_wide: bool       /// Whether [Order.is_wide] makes other code.
+  /// With [Order.counts] the place of the count behind the constants. Behind that stand more `u64`: where a load or a
+  /// store stopped the code, the least and the greatest address that one may stop at, how many ranges stop it, at most
+  /// [most_ranges], and for each its beginning and its end.
+  turns_at: u32
+  needs: [Need]        /// By the row of a function.
+  /// By the row of a function the calls of other images under it, in [all_outside], with what is in use there of the
+  /// stack that has more in use.
+  outside: [Spans.Span]
+  all_outside: [Depths.Outside]
+}
+
+/// How many ranges can stop a load or a store of code that counts.
+export const most_ranges: u32 = 60
+const guard_bytes: u32 = 40 + 16 * most_ranges + 24
+
+/// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
+export const behind_pointer: u64 = 1 << 20
+
+/// What the browser's own stack has for a program: Chrome gives a thread a little less than 1 MiB, and part of that is
+/// for the page.
+export const browser_stack: u64 = 768 << 10
+
+// What the browser keeps of a call: a word for each local, each parameter and result, and a few more. Nobody says how
+// large these frames are, so this is above what the engines of 2026 use for code of either of their compilers.
+positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
+
+const nowhere: u32 = Pir.nowhere
+const cell_bytes: u32 = 64
+// The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
+const most_pages: u32 = 262144
+const no_memory: [u8] = "the system gives no memory for the code"
+
+/// What is settled of a module before its functions are written.
+export struct Plan {
+  desk: WebDesk.Plan             /// What the code of each function is written with.
+  constants: Lists.List(u8)
+  imports: Lists.List(u8)
+  flags_at: u32                  /// Where the flags of the memory stand in [imports].
+  elements: Lists.List(u32)      /// The functions whose address the code takes, by their numbers, in the table's order.
+  tables_at: [u32]               /// Where each table lies in the constants, by its symbol and from 1,
+  cells_at: u32                  /// where the cells begin behind the constants,
+  turns_at: u32                  /// the place of the count of turns behind them,
+  bytes: u32                     /// and the bytes that all of this takes.
+}
+
+/// What [make] wrote of one function.
+export struct Part {
+  code: [u8]                     /// Its locals and instructions, with their size before them.
+  hints: [u32]                   /// Where a jump stands that nearly always goes the first way.
+  asked: [bool]                  /// By helper, whether the code calls it.
+  frame: u64                     /// The bytes of its stack in memory.
+  locals: u64                    /// How many locals it has behind the parameters,
+  doubles: u64                   /// and how many of these are of 128 bits.
+  refusal: [u8]                  /// What it cannot do, or nothing.
+  short: bool                    /// Whether the memory ran out.
+}
+
+// The sections of a module as they are written.
+struct Whole {
+  room: Supplies.Supply
+  functions: Lists.List(u8)    // The signature of each function,
+  codes: Lists.List(u8)        // and its code.
+  hints: Lists.List(u8)
+  hinted: u32                  // How many functions have some.
+  shown: Lists.List(u8)
+  asked: &[bool]               // By helper, whether any function calls it.
+  frames: &[Depths.Frame]      // What each function takes of the stack in memory,
+  kept: &[Depths.Frame]        // and of the one of the browser.
+  calls: Lists.List(Depths.Call)
+}
+
+/// Writes [m] with the functions [exports] for others to [made], as [order] says, in room from [room]. Returns `false`,
+/// and tells why, where there is no code for it.
+export positional fn write(
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  m: &Pir.Module,
+  exports: [Export],
+  order: Order,
+  told: &Texts.Writer,
+  made: &Made,
+) -> bool {
+  let p = stack(Plan)
+  if not plan(&room, &m, order, &p) {
+    told.write(no_memory)
+    return false
+  }
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 22) {
+    told.write(no_memory)
+    return false
+  }
+  let parts: &[Part] = room.zeros(m.functions.count)
+  for k in 0..m.functions.count {
+    work.reset(0)
+    let scratch = stack(Supplies.Supply)
+    scratch.open(&work.source)
+    let part = &parts[k] else { break }
+    make(&p, &m, k, &scratch, &room, part)
+    if part.refusal != "" or part.short { break }
+  }
+  work.close()
+  return join(&p, &room, &m, exports, parts, told, &made)
+}
+
+/// Gives everything of [m] that has a number in the module of WebAssembly its number, in room from [room]. Returns
+/// `false` if the memory ran out.
+export positional fn plan(room: &Supplies.Supply, m: &Pir.Module, order: Order, p: &Plan) -> bool {
+  let d = &p.desk
+  d.names = Selection.index(&room, &m)
+  d.helps = WebHelps.list(&room, WebHelps.lines)
+  d.help_index = WebHelps.by_name(&room, d.helps)
+  d.wide = order.is_wide
+  put_constants(&p, &room, &m, order.counts)
+  let pointers = count(for step in m.steps.used() where step.op == .call_pointer)
+  let most = u64(m.externals.count) + m.functions.count + length(d.helps) + pointers + 2
+  d.signatures.index = Indexes.Index(slots = room.zeros(Indexes.slots_for(min(most, u64(Indexes.most_keys)))))
+  put_imports(&p, &room, &m)
+  number_code(&p, &room, &m)
+  return not room.short
+}
+
+// Numbers the signatures of the functions, of the calls through addresses and of the helpers, and gives a place in the
+// table to each function whose address the code takes, both in the order of the source.
+positional fn number_code(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
+  let d = &p.desk
+  let element_of: &[u32] = room.zeros(m.symbols.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { continue }
+    let takes = stack(Lists.List(u8))
+    let gives = stack(Lists.List(u8))
+    for v in 0..f.params.count { WebDesk.put_types(&room, &takes, (body.values[v] else Pir.Value()).type) }
+    for one in f.gives.each(m.outcomes.used()) { WebDesk.put_types(&room, &gives, one.type) }
+    let _ = d.signatures.add(&room, takes.used(), gives.used())
+    for step in body.steps {
+      if step.op == .call_pointer { number_pointer(&p, &room, &body, step) }
+      if step.op != .address and step.op != .split { continue }
+      let what = d.names[step.symbol] else Selection.Entry()
+      if what.what != .function and what.what != .external { continue }
+      if (element_of[step.symbol] else 1) != 0 { continue }
+      let number = if what.what == .function then wrap(d.first_function + what.row) else (d.imports[what.row] else 0)
+      let place = room.put(&p.elements, number)
+      element_of[step.symbol] = sat(place + 1) else { continue }
+    }
+  }
+  for one in d.helps {
+    let _ = d.signatures.add(&room, WebBytes.typed(&room, one.takes), WebBytes.typed(&room, one.gives))
+  }
+  d.elements = element_of
+  let shapes: &[WebFolds.Effect] = room.zeros(d.signatures.list.count)
+  for k in 0..length(shapes) {
+    let nth: u32 = wrap(k)
+    shapes[k] = WebFolds.Effect(
+      takes = clamp(length(d.signatures.takes_of(nth))),
+      gives = clamp(length(d.signatures.gives_of(nth))),
+    )
+  }
+  d.shapes = shapes
+  d.effects = effects_of(&p, &room, &m)
+}
+
+positional fn number_pointer(p: &Plan, room: &Supplies.Supply, body: &Pir.Body, step: Pir.Step) {
+  let takes = stack(Lists.List(u8))
+  let gives = stack(Lists.List(u8))
+  let all = body.reads(step)
+  let rest = all[1..] else []
+  for v in rest { WebDesk.put_types(&room, &takes, (body.values[v] else Pir.Value()).type) }
+  for j in 0..step.results.count {
+    WebDesk.put_types(&room, &gives, (body.values[wrap(step.results.at + j)] else Pir.Value()).type)
+  }
+  let _ = p.desk.signatures.add(&room, takes.used(), gives.used())
+}
+
+/// Writes the code of the function in the row [row] of [m] to [part], whose bytes are kept in [keep]. All else lies in
+/// [scratch], which the caller can take back afterwards. It changes nothing of the plan.
+export positional fn make(
+  p: &Plan,
+  m: &Pir.Module,
+  row: u32,
+  scratch: &Supplies.Supply,
+  keep: &Supplies.Supply,
+  part: &Part,
+) {
+  let f = m.functions.get(row) else { return }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) {
+    part.refusal = "has rows that do not lie in the module"
+    return
+  }
+  let w = stack(WebDesk.Work)
+  w.plan = p.desk
+  w.room.open(&scratch.from)
+  w.asked = w.room.zeros(length(p.desk.helps))
+  let code = stack(Lists.List(u8))
+  WebCode.write(&w, f, &body, &code)
+  part.refusal = w.refusal
+  part.code = keep.copy(code.used())
+  part.hints = keep.copy(w.hints.used())
+  part.asked = keep.copy(w.asked)
+  part.frame = w.frame
+  part.locals = w.locals.count
+  // A local of 128 bits is as long as two.
+  part.doubles = count(for one in w.locals.used() where one == u8(WebBytes.Type.v128))
+  part.short = w.room.short or keep.short
+}
+
+/// Puts the module together of the plan and of what [make] wrote of each function, by its row. Returns `false`, and
+/// tells why, where there is no code for it.
+export positional fn join(
+  p: &Plan,
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  exports: [Export],
+  parts: [Part],
+  told: &Texts.Writer,
+  made: &Made,
+) -> bool {
+  let w = stack(Whole)
+  w.room.open(&room.from)
+  if not w.put_functions(&p, &m, parts, &told) { return false }
+  made.has_wide = w.put_helps(&p)
+  if not w.put_exports(&p, &m, exports, &told) { return false }
+  if not w.measure(&made) {
+    told.write(no_memory)
+    return false
+  }
+  made.tables_at = p.tables_at
+  made.cells_at = p.cells_at
+  made.turns_at = p.turns_at
+  made.head.bytes = p.bytes
+  for one in exports {
+    let what = p.desk.names[one.symbol] else Selection.Entry()
+    made.head.stack = max(made.head.stack, clamp((made.needs[what.row] else Need()).memory))
+  }
+  made.head.places = p.elements.count
+  made.head.exports = clamp(length(exports))
+  w.assemble(&p, &m, &made)
+  if not w.room.short { return true }
+  told.write("the system gives no memory for the program")
+  return false
+}
+
+// The tables that take eight bytes at a time into a CRC-32C, by how many bytes come behind one.
+positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
+  for behind in 0..8u32 {
+    for byte in 0..256u32 {
+      let one = Evaluator.worded(.checksum, u128(byte) << (56 - 8 * behind), 0)
+      WebBytes.fixed(&room, &to, wrap(u32(one)))
+    }
+  }
+}
+
+// Puts the constants together, what the checksum looks up first and then the tables, and finds the places of the cells
+// behind them, which are zero.
+positional fn put_constants(p: &Plan, room: &Supplies.Supply, m: &Pir.Module, counts: bool) {
+  if any(for step in m.steps.used() { step.op == .checksum }) { put_crc(&room, &p.constants) }
+  let tables = p.constants.count
+  let tables_at: &[u32] = room.zeros(m.tables.count)
+  let by_symbol: &[u32] = room.zeros(m.symbols.count)
+  for k in 0..m.tables.count {
+    let table = m.tables.get(k) else { break }
+    let at = sat(tables + table.at)
+    tables_at[k] = at else { break }
+    by_symbol[table.name] = sat(at + 1) else { break }
+  }
+  room.push_all(&p.constants, m.data.used())
+  let cells: u32 = clamp((u64(p.constants.count) + (cell_bytes - 1)) / cell_bytes * cell_bytes)
+  let cells_at: &[u32] = room.zeros(m.cells.count)
+  for k in 0..length(cells_at) { cells_at[k] = clamp(cells + k * cell_bytes) }
+  let end: u32 = clamp(cells + u64(m.cells.count) * cell_bytes)
+  p.desk.turns_at = if counts then end else nowhere
+  p.desk.tables_at = tables_at
+  p.desk.cells_at = cells_at
+  p.tables_at = by_symbol
+  p.cells_at = cells
+  p.turns_at = end
+  p.bytes = sat(end + (if counts then guard_bytes else 0))
+}
+
+// What `env.split` takes: the context, the first step and the end, how many a range has at least, and the function.
+const split_takes: [u8] = "liiil"
+
+// What an external takes or gives, with a byte for each number.
+positional fn types_of(room: &Supplies.Supply, m: &Pir.Module, span: Spans.Span) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for one in span.each(m.types.used()) { WebDesk.put_types(&room, &all, one) }
+  return all.used()
+}
+
+positional fn put_name(p: &Plan, room: &Supplies.Supply, of: [u8], name: [u8]) {
+  WebBytes.text(&room, &p.imports, of)
+  WebBytes.text(&room, &p.imports, name)
+}
+
+positional fn take_function(p: &Plan, room: &Supplies.Supply, of: [u8], name: [u8], takes: [u8], gives: [u8]) {
+  p.put_name(&room, of, name)
+  room.push(&p.imports, u8(WebBytes.Sort.function))
+  room.push_leb(&p.imports, p.desk.signatures.add(&room, takes, gives))
+}
+
+// Writes what the module takes from others, and gives the numbers of the functions.
+positional fn put_imports(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
+  let c = &p.desk
+  let splits = any(for step in m.steps.used() { step.op == .split })
+  // A memory, a table and the globals come behind the functions.
+  room.push_leb(&p.imports, u64(m.externals.count) + (if splits then 2 else 1) + 2 + length(WebBytes.globals))
+  // The first one is [WebBytes.fault_function].
+  p.take_function(&room, "env", "fault", WebBytes.typed(&room, "l"), "")
+  if splits {
+    p.take_function(&room, "env", "split", WebBytes.typed(&room, split_takes), WebBytes.typed(&room, "i"))
+    c.split_at = 1
+  }
+  let numbers: &[u32] = room.zeros(m.externals.count)
+  let foreign: &[bool] = room.zeros(m.externals.count)
+  var slot: u32 = 0
+  for k in 0..m.externals.count {
+    let one = m.externals.get(k) else { break }
+    let takes = types_of(&room, &m, one.takes)
+    let gives = types_of(&room, &m, one.gives)
+    if one.convention == .puck {
+      p.take_function(&room, "m", room.decimal(slot), takes, gives)
+      slot = sat(slot + 1)
+    } else {
+      let library = Pir.text(of = &m, symbol = one.library)
+      p.take_function(&room, library, Pir.text(of = &m, symbol = one.symbol), takes, gives)
+      foreign[k] = true else { break }
+    }
+    numbers[k] = sat(c.split_at + 1 + k) else { break }
+  }
+  c.imports = numbers
+  c.foreign = foreign
+  p.put_name(&room, "env", "memory")
+  room.push(&p.imports, u8(WebBytes.Sort.memory))
+  p.flags_at = p.imports.count
+  // Without a greatest size no memory can be shared.
+  room.push_all(&p.imports, [WebBytes.has_long_addresses | WebBytes.has_most, 0])
+  room.push_leb(&p.imports, most_pages)
+  p.put_name(&room, "env", "table")
+  room.push_all(&p.imports, [u8(WebBytes.Sort.table), WebBytes.any_function, WebBytes.has_long_addresses, 0])
+  for k in 0..length(WebBytes.globals) {
+    p.put_name(&room, "env", WebBytes.globals[k])
+    // The last says whether it can change.
+    let changes: u8 = if k == WebBytes.global_stack then 1 else 0
+    room.push_all(&p.imports, [u8(WebBytes.Sort.global), u8(WebBytes.Type.i64), changes])
+  }
+  c.first_function = sat(m.externals.count + 1 + c.split_at)
+  c.first_help = sat(c.first_function + m.functions.count)
+}
+
+// How many numbers each function takes and gives, by the numbers that they have in the module.
+positional fn effects_of(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) -> &[WebFolds.Effect] {
+  let c = &p.desk
+  let all: &[WebFolds.Effect] = room.zeros(c.first_help + length(c.helps))
+  put_effect(all, WebBytes.fault_function, 1, 0)
+  if c.split_at != 0 { put_effect(all, c.split_at, length(split_takes), 1) }
+  for k in 0..m.externals.count {
+    let one = m.externals.get(k) else { break }
+    put_effect(all, c.imports[k] else 0, length(types_of(&room, &m, one.takes)), length(types_of(&room, &m, one.gives)))
+  }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let values = f.values.each(m.values.used())
+    var takes: u32 = 0
+    var gives: u32 = 0
+    for v in 0..f.params.count { takes = sat(takes + WebDesk.count_of((values[v] else Pir.Value()).type)) }
+    for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + WebDesk.count_of(one.type)) }
+    put_effect(all, u64(c.first_function) + k, takes, gives)
+  }
+  let helps = c.helps
+  for k in 0..length(helps) { put_effect(all, u64(c.first_help) + k, length(helps[k].takes), length(helps[k].gives)) }
+  return all
+}
+
+positional fn put_effect(all: &[WebFolds.Effect], at: u64, takes: u64, gives: u64) {
+  all[at] = WebFolds.Effect(takes = clamp(takes), gives = clamp(gives)) else { return }
+}
+
+// ---- The functions
+
+// Puts the signature and the code of each function behind those before it, and notes what it takes of the stacks.
+positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], told: &Texts.Writer) -> bool {
+  let room = &w.room
+  let d = &p.desk
+  let in_all: u32 = sat(m.functions.count + length(d.helps))
+  room.push_leb(&w.functions, in_all)
+  room.push_leb(&w.codes, in_all)
+  w.frames = room.zeros(m.functions.count)
+  w.kept = room.zeros(m.functions.count)
+  w.asked = room.zeros(length(d.helps))
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let part = parts[k] else { break }
+    if part.refusal != "" {
+      told.write("WEB01 Function `@")
+      told.write(Pir.text(of = &m, symbol = f.name))
+      told.write("`: ")
+      told.write(part.refusal)
+      return false
+    }
+    if part.short {
+      told.write(no_memory)
+      return false
+    }
+    let takes = stack(Lists.List(u8))
+    let gives = stack(Lists.List(u8))
+    let values = f.values.each(m.values.used())
+    for v in 0..f.params.count { WebDesk.put_types(&room, &takes, (values[v] else Pir.Value()).type) }
+    for one in f.gives.each(m.outcomes.used()) { WebDesk.put_types(&room, &gives, one.type) }
+    let signature = WebDesk.number_of_signature(&d.signatures, takes.used(), gives.used()) else 0
+    room.push_leb(&w.functions, signature)
+    room.push_all(&w.codes, part.code)
+    for j in 0..length(part.asked) {
+      let is_asked = part.asked[j] else false
+      if is_asked { w.asked[j] = true else { break } }
+    }
+    w.note_stacks(&p, &m, k, f, part, u64(takes.count) + gives.count)
+    if length(part.hints) == 0 { continue }
+    w.hinted = sat(w.hinted + 1)
+    room.push_leb(&w.hints, d.first_function + k)
+    room.push_leb(&w.hints, length(part.hints))
+    for at in part.hints {
+      room.push_leb(&w.hints, at)
+      // One byte, which says that the condition holds.
+      room.push_all(&w.hints, [1, 1])
+    }
+  }
+  return true
+}
+
+// Notes what the function [k] takes, with so many [numbers] that it takes and gives.
+positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Function, part: Part, numbers: u64) {
+  let d = &p.desk
+  var unknown: u64 = 0
+  for step in f.steps.each(m.steps.used()) {
+    if step.op == .call_pointer { unknown = behind_pointer }
+    if step.op != .call and step.op != .split { continue }
+    let to = d.names[step.symbol] else Selection.Entry()
+    if to.what == .function {
+      let above: u64 = if step.op == .split then Linker.split_stack else 0
+      w.room.push(&w.calls, Depths.Call(from = k, to = to.row, above = above))
+    } else if to.what == .external and not (d.foreign[to.row] else true) {
+      w.room.push(&w.calls, Depths.Call(from = k, symbol = step.symbol))
+    }
+  }
+  let own = Depths.Frame(bytes = part.frame, unknown = unknown, depth = f.depth, is_counted = f.counted)
+  w.frames[k] = own else { return }
+  var kept = own
+  kept.bytes = caches_of(sat(numbers + (part.locals + part.doubles)))
+  w.kept[k] = kept else { return }
+}
+
+// Writes the helpers behind the functions. Returns whether one that is called is an instruction of wide arithmetic.
+positional fn put_helps(w: &Whole, p: &Plan) -> bool {
+  let d = &p.desk
+  let helps = d.helps
+  WebHelps.mark_called(&w.room, helps, d.help_index, w.asked)
+  for k in 0..length(helps) {
+    let one = helps[k]
+    let takes = WebBytes.typed(&w.room, one.takes)
+    let gives = WebBytes.typed(&w.room, one.gives)
+    w.room.push_leb(&w.functions, (WebDesk.number_of_signature(&d.signatures, takes, gives) else 0))
+    let is_asked = w.asked[k] else false
+    if is_asked {
+      WebHelps.write(&w.room, &w.codes, helps, d.help_index, k, d.first_help, d.wide)
+    } else {
+      WebHelps.write_unasked(&w.room, &w.codes)
+    }
+  }
+  return any(for k in 0..length(helps) {
+    (w.asked[k] else false) and WebHelps.wide_code(helps[k].name) != none
+  })
+}
+
+positional fn put_exports(w: &Whole, p: &Plan, m: &Pir.Module, exports: [Export], told: &Texts.Writer) -> bool {
+  w.room.push_leb(&w.shown, length(exports))
+  for one in exports {
+    let what = p.desk.names[one.symbol] else Selection.Entry()
+    if what.what != .function {
+      told.write("PIR09 No linked module defines `@")
+      told.write(Pir.text(of = &m, symbol = one.symbol))
+      told.write("`; include the module that exports it")
+      return false
+    }
+    WebBytes.text(&w.room, &w.shown, one.name)
+    w.room.push(&w.shown, u8(WebBytes.Sort.function))
+    w.room.push_leb(&w.shown, p.desk.first_function + what.row)
+  }
+  return true
+}
+
+// Works out what each function takes of both stacks with all that it calls.
+positional fn measure(w: &Whole, made: &Made) -> bool {
+  let d = stack(Depths.Work)
+  if not d.begin(&w.room.from, w.frames, w.calls.used()) { return false }
+  d.measure(w.frames)
+  let memory = d.stacks
+  let theirs = d.all_outside.used()
+  d.measure(w.kept)
+  let needs: &[Need] = w.room.zeros(length(memory))
+  for k in 0..length(needs) { needs[k] = Need(memory = memory[k] else 0, kept = d.stacks[k] else 0) }
+  // Both times the same calls lead out, and stand in the same order.
+  let all = &d.all_outside.used()
+  for k in 0..length(all) { all[k].stack = max(all[k].stack, (theirs[k] else all[k]).stack) }
+  made.needs = needs
+  made.outside = d.outside
+  made.all_outside = all
+  return not d.room.short and not w.room.short
+}
+
+// ---- The file
+
+// Puts the sections together.
+positional fn assemble(w: &Whole, p: &Plan, m: &Pir.Module, made: &Made) {
+  let room = &w.room
+  let c = &p.desk
+  let out = stack(Lists.List(u8))
+  room.push_all(&out, WebBytes.first_bytes)
+  let head = stack(Lists.List(u8))
+  WebBytes.text(&room, &head, ModuleHeads.name)
+  let numbers = stack([u8; 20])
+  room.push_all(&head, numbers)
+  WebBytes.fixed(&room, &head, count(for f in m.functions.used() where f.depth != 0))
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.depth == 0 { continue }
+    WebBytes.fixed(&room, &head, sat(c.first_function + k))
+    WebBytes.fixed(&room, &head, f.depth | (if f.counted then ModuleHeads.counted else 0))
+    WebBytes.fixed(&room, &head, f.calls)
+  }
+  WebBytes.section(&room, &out, .named, head.used())
+  WebBytes.section(&room, &out, .types, w.signatures(&p))
+  WebBytes.section(&room, &out, .imports, p.imports.used())
+  made.head.flags_at = sat(out.count - sat(p.imports.count - p.flags_at))
+  WebBytes.section(&room, &out, .functions, w.functions.used())
+  WebBytes.section(&room, &out, .exports, w.shown.used())
+  if p.elements.count > 0 {
+    let all = stack(Lists.List(u8))
+    w.put_place(&all, WebBytes.global_first)
+    room.push_leb(&all, p.elements.count)
+    for one in p.elements.used() { room.push_leb(&all, one) }
+    WebBytes.section(&room, &out, .elements, all.used())
+  }
+  if w.hinted > 0 {
+    // Which way a jump nearly always goes. A browser that knows nothing of it reads on.
+    let all = stack(Lists.List(u8))
+    WebBytes.text(&room, &all, "metadata.code.branch_hint")
+    room.push_leb(&all, w.hinted)
+    room.push_all(&all, w.hints.used())
+    WebBytes.section(&room, &out, .named, all.used())
+  }
+  WebBytes.section(&room, &out, .codes, w.codes.used())
+  if p.constants.count > 0 {
+    let all = stack(Lists.List(u8))
+    w.put_place(&all, WebBytes.global_base)
+    WebBytes.text(&room, &all, p.constants.used())
+    WebBytes.section(&room, &out, .constants, all.used())
+    made.constants_at = sat(out.count - p.constants.count)
+  }
+  w.put_names(&p, &m, &out)
+  made.bytes = &out.used()
+  ModuleHeads.write(head = made.head, to = &numbers)
+  if let at = ModuleHeads.place(file = made.bytes) {
+    if let to = &made.bytes[at..at + length(numbers)] { Views.copy(to = to, from = numbers) }
+  }
+}
+
+// Begins the one group of elements or constants, which lies where the global [at] says.
+positional fn put_place(w: &Whole, to: &Lists.List(u8), at: u8) {
+  w.room.push_leb(&to, 1)
+  w.room.push_leb(&to, 0)
+  WebRules.put(&w.room, &to, .global_get)
+  w.room.push_leb(&to, at)
+  WebRules.put(&w.room, &to, .end)
+}
+
+positional fn signatures(w: &Whole, p: &Plan) -> [u8] {
+  let types = stack(Lists.List(u8))
+  let all = &p.desk.signatures
+  w.room.push_leb(&types, all.list.count)
+  for k in 0..all.list.count {
+    w.room.push(&types, WebBytes.function_type)
+    WebBytes.text(&w.room, &types, all.takes_of(k))
+    WebBytes.text(&w.room, &types, all.gives_of(k))
+  }
+  return types.used()
+}
+
+// The names of the functions, which a browser shows where a program stops.
+positional fn put_names(w: &Whole, p: &Plan, m: &Pir.Module, to: &Lists.List(u8)) {
+  let c = &p.desk
+  let names = stack(Lists.List(u8))
+  w.room.push_leb(&names, u64(m.functions.count) + length(c.helps))
+  for k in 0..m.functions.count {
+    w.room.push_leb(&names, u64(c.first_function) + k)
+    WebBytes.text(&w.room, &names, Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name))
+  }
+  let helps = c.helps
+  for k in 0..length(helps) {
+    w.room.push_leb(&names, u64(c.first_help) + k)
+    WebBytes.text(&w.room, &names, helps[k].name)
+  }
+  let all = stack(Lists.List(u8))
+  WebBytes.text(&w.room, &all, names_of_functions)
+  // The names of the functions are the part with the number 1.
+  w.room.push(&all, 1)
+  WebBytes.text(&w.room, &all, names.used())
+  WebBytes.section(&w.room, &to, .named, all.used())
+}
+
+const names_of_functions: [u8] = "name"
+
+/// The module [file] without the names of its functions, which stand last and take a fiftieth of it.
+export positional fn without_names(file: [u8]) -> [u8] {
+  let b = stack(Readers.Reader(rest = file))
+  let _ = b.take(length(WebBytes.first_bytes))
+  while b.rest != "" bound 64 {
+    let from = length(file) - length(b.rest) else 0
+    let id = b.byte()
+    let own = stack(Readers.Reader(rest = WebBytes.text_of(&b)))
+    if id == u8(WebBytes.Section.named) and WebBytes.text_of(&own) == names_of_functions {
+      return file[0..from] else file
+    }
+  }
+  return file
+}
+
+example {
+  without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0\0\u{6}\u{4}name\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
+  without_names("\0asm\u{1}\0\0\0\u{1}\u{1}\0") == "\0asm\u{1}\0\0\0\u{1}\u{1}\0"
+}

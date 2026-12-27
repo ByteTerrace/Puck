@@ -17,6 +17,7 @@ import Lists
 import Maps
 import Modules
 import Said
+import Spans
 import Supplies
 import Types
 
@@ -29,6 +30,13 @@ export const tuple_name: [u8] = "(,)"
 export struct Worked {
   node: u32 = nowhere type: u32 = 0 is_there: bool = false number: Exacts.Number = Exacts.Number()
 }
+
+/// A number that takes code to work out: the code, the type of what it gives, and the node that gives it.
+export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere }
+
+/// What came of one that ran: its numbers in [Subject.answered], or nothing, and whether a mistake that was told is the
+/// reason.
+export struct Answer { is_there: bool = false follows: bool = false numbers: Spans.Span = Spans.Span() }
 
 /// A look-up of a name takes one step in a map, and of a type one row of the table of the process.
 export struct Subject {
@@ -45,6 +53,11 @@ export struct Subject {
   language: Maps.Map(u32, u32)  /// The number of each name that the language has, and 256 more for one of a type.
   given: Lists.List(Modules.Meaning)  /// What names stand for in the declaration that is read, the last one first.
   worked: Lists.List(Worked)
+  /// The reader runs no code. What the item that is read wants run stands here,
+  wanted: Lists.List(Wanted)
+  answers: Lists.List(Answer)    /// what was run for it, in the order in which it asked,
+  answered: Lists.List(Edges.End)
+  nth: u32                       /// and how often it asked in this reading.
   /// What a constant, a type or an input is made with and nobody knows, and how many mistakes there were before it.
   unsure: Lists.List(u32)
   told: u32

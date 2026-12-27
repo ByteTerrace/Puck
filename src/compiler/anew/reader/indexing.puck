@@ -8,7 +8,6 @@ import Settling
 import Types
 import Typing
 import Writing
-import Written
 
 const nowhere: u32 = Writing.nowhere
 

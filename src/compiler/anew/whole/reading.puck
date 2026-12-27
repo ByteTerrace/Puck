@@ -6,17 +6,15 @@
 /// once, so it costs as much as the source is long, and what the code of constants takes to run.
 module Reading
 import Arenas
-import Bodies
+import Bodywork
 import Conforming
 import Core
+import Crews
 import Cycles
 import Declaring
-import Dispatching
-import Edges
 import Entering
 import Feeding
 import Grammar
-import Keeping
 import Lists
 import Machines
 import Modules
@@ -30,13 +28,16 @@ import Said
 import Scripting
 import Shading
 import Signing
-import Starting
+import Spreading
 import Subjects
 import Tests
 import Types
 import Typing
 import Wholes
 import Writing
+
+// How often an item is read again for code that it wanted run, each time for what hangs on the last.
+const most_rounds: u32 = 1 << 20
 
 const nowhere: u32 = Core.nowhere
 
@@ -53,6 +54,7 @@ export struct Read {
   writer: Writing.Writer
   machine: Machines.Machine  /// What runs the code of constants. It opens with the first run.
   proving: Proving.Provers
+  hands: &[Spreading.Hand] = []  /// What each core wrote bodies with, which stays as long as the module.
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
@@ -66,6 +68,7 @@ export struct Given {
   here: u32
   proves: bool = true       /// Whether what its constants ask is proved. Who only calls it needs no more than its heads.
   is_wrong: bool = false    /// Whether a mistake in its text was told, so that something may be missing here.
+  crew: Crews.Crew = Crews.Crew()  /// The threads on which bodies are read, none for one after the other.
 }
 
 /// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
@@ -99,11 +102,13 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Entering.all(&c, node)
   Scripting.place(&c)
   let items = Ordering.all(&c)
-  // Only here is a number run that takes code.
-  ordered(&c, &to.proving, items, (w, value, since, of, into) {
-    to.machine.begin(w.s.desk.types, w.s.others, w.s.here, &by)
-    Running.value(&to.machine, &w, value, since, of, &into)
-  })
+  to.machine.begin(c.s.desk.types, c.s.others, c.s.here, &by)
+  ordered(&c, &to.machine, &to.proving, items)
+  let cores = max(given.crew.cores, 1)
+  let hands: &[Spreading.Hand] = c.s.kept.zeros(cores)
+  to.hands = hands
+  if not bodies(&c, &to.machine, given.crew, hands, &by) { return false }
+  Proving.constants(&to.proving, &c)
   // Loops and calls are counted by what was proved of them.
   Proving.bodies(&to.proving, &c)
   Shading.all(&c)
@@ -116,21 +121,118 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   return has_room(&c.s) and not c.work.short
 }
 
+// Notes what the function [at] gives as a number that a type can take, if it does nothing but work that out: types
+// ask it, so it belongs to the declarations.
+positional fn formula(c: &Writing.Writer, at: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  if f.role != .plain or f.whole != nowhere or f.first != nowhere or f.node == nowhere { return }
+  let params = f.params.of(c.s.m.params.used()) else []
+  let made = Typing.formula_of(&c.s, f.node, params)
+  if let own = &c.s.m.functions.used()[at] { own.formula = made }
+}
+
+// Whether the item has to be read once more: it wanted code run, which was done now, and what it told and left to
+// prove goes, to come again.
+positional fn again(c: &Writing.Writer, machine: &Machines.Machine, told: Said.Mark, asked: u32) -> bool {
+  if not Running.answer(&machine, &c) { return false }
+  c.s.book.cut(told)
+  c.s.m.asked.truncate(asked)
+  return true
+}
+
+// Begins an item, for which nothing has run.
+positional fn forget(c: &Writing.Writer) {
+  c.s.wanted.count = 0
+  c.s.answers.count = 0
+  c.s.answered.count = 0
+}
+
+// Works out the numbers in the types of [node], and runs what of them takes code.
+positional fn prepared(c: &Writing.Writer, machine: &Machines.Machine, node: u32) {
+  forget(&c)
+  bound most_rounds {
+    let told = c.s.book.mark()
+    let asked = c.s.m.asked.count
+    c.s.nth = 0
+    Preparing.all(&c, node)
+    if not again(&c, &machine, told, asked) { return }
+  }
+}
+
+positional fn declared_type(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
+  forget(&c)
+  bound most_rounds {
+    let told = c.s.book.mark()
+    let asked = c.s.m.asked.count
+    c.s.nth = 0
+    Declaring.type(&c, at)
+    if not again(&c, &machine, told, asked) { return }
+  }
+}
+
+positional fn constant(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
+  forget(&c)
+  bound most_rounds {
+    let told = c.s.book.mark()
+    let asked = c.s.m.asked.count
+    c.s.nth = 0
+    Reckoning.constant(&c, at)
+    if not again(&c, &machine, told, asked) { return }
+  }
+}
+
+positional fn fed(c: &Writing.Writer, machine: &Machines.Machine) {
+  forget(&c)
+  bound most_rounds {
+    let told = c.s.book.mark()
+    let asked = c.s.m.asked.count
+    c.s.nth = 0
+    Feeding.all(&c)
+    if not again(&c, &machine, told, asked) { return }
+  }
+}
+
+// Reads the bodies that are left. Those that share nothing with each other are read on the cores of [crew]; the rest
+// one after the other in front of them, since the scripts and the clocks of a module are one for all. The numbers in
+// the types of all of them are worked out before, one after the other, since that can run code.
+positional fn bodies(
+  c: &Writing.Writer,
+  machine: &Machines.Machine,
+  crew: Crews.Crew,
+  hands: &[Spreading.Hand],
+  by: &Pages.System,
+) -> bool {
+  let todo = stack(Lists.List(Spreading.Apart))
+  for k in 0..c.s.m.functions.count {
+    let f = c.s.m.functions.get(k) else { break }
+    if f.state != .begun or f.node == nowhere or f.role == .test { continue }
+    if f.role != .plain or f.first != nowhere { read_body(&c, &machine, k) }
+  }
+  for k in 0..c.s.m.functions.count {
+    let f = c.s.m.functions.get(k) else { break }
+    if f.state != .begun or f.node == nowhere or f.role != .plain or f.first != nowhere { continue }
+    prepared(&c, &machine, f.node)
+    let worked = stack(Lists.List(Subjects.Worked))
+    c.s.kept.put_all(&worked, c.s.worked.used())
+    c.s.kept.push(&todo, Spreading.Apart(at = k, worked = worked.used()))
+  }
+  return Spreading.all(&c, todo.used(), crew, hands, by)
+}
+
 // Reads each item behind what it names, and then what stands behind all of them.
 positional fn ordered(
   c: &Writing.Writer,
+  machine: &Machines.Machine,
   proving: &Proving.Provers,
   items: [Ordering.Item],
-  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) {
   for item in items {
-    worked_out(&c, item, run)
+    worked_out(&c, &machine, item)
     Proving.constants(&proving, &c)
   }
-  Feeding.all(&c, run)
+  fed(&c, &machine)
   Proving.constants(&proving, &c)
   Scripting.look(&c)
-  for k in 0..c.s.m.functions.count { read_body(&c, k, run) }
 }
 
 // Whatever is broken was told, or it would only be missed by those who use it. This is what finds a mistake that the
@@ -153,6 +255,7 @@ positional fn has_room(s: &Subjects.Subject) -> bool {
 
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {
+  for k in 0..length(to.hands) { if let hand = &to.hands[k] { Spreading.close(&hand) } }
   to.machine.close()
   to.proving.close()
   to.work.close()
@@ -164,10 +267,7 @@ export positional fn tests(to: &Read, others: &[Modules.Shown], by: &Pages.Syste
   let c = &to.writer
   c.s.see(others)
   // The numbers in the types of all tests are worked out before the first one is read.
-  Preparing.all(&c, c.s.node, (w, value, since, of, into) {
-    to.machine.begin(w.s.desk.types, w.s.others, w.s.here, &by)
-    Running.value(&to.machine, &w, value, since, of, &into)
-  })
+  prepared(&c, &to.machine, c.s.node)
   Tests.all(&c, c.s.node)
   Proving.constants(&to.proving, &c)
   Proving.tests(&to.proving, &c)
@@ -180,32 +280,29 @@ positional fn chooses(c: &Writing.Writer, at: u32, of: u32) -> bool {
   return f.role == .chosen and f.chooses == of
 }
 
-positional fn worked_out(
-  c: &Writing.Writer,
-  item: Ordering.Item,
-  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
-) {
+positional fn worked_out(c: &Writing.Writer, machine: &Machines.Machine, item: Ordering.Item) {
   match item.sort {
     type {
-      Preparing.all(&c, (c.s.m.declared.get(item.at) else Modules.Declared()).node, run)
-      Declaring.type(&c, item.at, run)
+      prepared(&c, &machine, (c.s.m.declared.get(item.at) else Modules.Declared()).node)
+      declared_type(&c, &machine, item.at)
     }
     constant {
-      Preparing.all(&c, (c.s.m.constants.get(item.at) else Modules.Constant()).node, run)
-      Reckoning.constant(&c, item.at, run)
+      prepared(&c, &machine, (c.s.m.constants.get(item.at) else Modules.Constant()).node)
+      constant(&c, &machine, item.at)
       // Those that choose among the functions in it can run for the next one.
-      for k in 0..c.s.m.functions.count { if chooses(&c, k, item.at) { read_body(&c, k, run) } }
+      for k in 0..c.s.m.functions.count { if chooses(&c, k, item.at) { read_body(&c, &machine, k) } }
     }
     head {
-      Preparing.all(&c, (c.s.m.functions.get(item.at) else Modules.Function()).node, run)
+      prepared(&c, &machine, (c.s.m.functions.get(item.at) else Modules.Function()).node)
       Signing.head(&c, item.at)
+      formula(&c, item.at)
     }
     body {
-      read_body(&c, item.at, run)
+      read_body(&c, &machine, item.at)
       // It can be any of its versions that is called.
       var one = (c.s.m.functions.get(item.at) else Modules.Function()).first
       while one != nowhere bound nowhere {
-        read_body(&c, one, run)
+        read_body(&c, &machine, one)
         one = (c.s.m.functions.get(one) else Modules.Function()).next
       }
     }
@@ -213,66 +310,10 @@ positional fn worked_out(
   }
 }
 
-/// Reads the body of the function [at], or of each of its versions.
-export positional fn read_body(
-  c: &Writing.Writer,
-  at: u32,
-  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
-) {
+/// Reads the body of the function [at], whose numbers in types can take code to work out.
+export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
-  if f.role == .chosen {
-    Starting.begin(&c, at, f)
-    Dispatching.write(&c, at)
-    Starting.keep(&c, at)
-    return
-  }
-  if f.role == .plain and f.whole == nowhere and f.first == nowhere {
-    // One that only works out a number can stand in types.
-    let params = f.params.of(c.s.m.params.used()) else []
-    let formula = Typing.formula_of(&c.s, f.node, params)
-    if let own = &c.s.m.functions.used()[at] { own.formula = formula }
-  }
-  if f.first != nowhere {
-    if let own = &c.s.m.functions.used()[at] { own.state = .known }
-    return
-  }
-  // A `tick` that only has scripts go on stands at the first of them.
-  let is_bare = f.role == .tick and c.s.kind(f.node) == .Script
-  let block = if is_bare then nowhere else c.s.child(f.node, .Block)
-  if block == nowhere and not is_bare {
-    if let own = &c.s.m.functions.used()[at] { own.state = .known }
-    return
-  }
-  // No code has a number without a type, so those of this function go when it is written.
-  let digits = c.s.m.exacts.pool.used
-  let told = c.s.book.mistakes.count
-  Preparing.all(&c, f.node, run)
-  Starting.begin(&c, at, f)
-  match f.role {
-    tick { Bodies.whole_tick(&c, block) }
-    script { Bodies.script(&c, at, block) }
-    else { Bodies.block(&c, block) }
-  }
-  let d = &c.draft
-  if not d.is_dead {
-    if f.gives == 0 or f.role == .script {
-      if f.role != .tick { Keeping.ends(&c, block) }
-      d.give_back([])
-    } else {
-      c.s.tell_at(
-        .A007,
-        c.s.tree.node(f.node).first,
-        "A path through `{a}` ends without a result\nhelp: Return a value on every path.",
-        c.s.text(f.name),
-        "",
-      )
-      let end = sat(c.s.tree.span(block).end - 1)
-      c.s.book.more(end, end, "\nplaceholder:  return 0 ")
-    }
-  }
-  Starting.keep(&c, at)
-  let new = c.s.book.mistakes.used()[told..] else []
-  if let own = &c.s.m.functions.used()[at] { own.is_wrong = any(for one in new { not Said.is_remark(one.code) }) }
-  c.s.m.exacts.pool.used = digits
+  if f.role != .chosen and f.first == nowhere { prepared(&c, &machine, f.node) }
+  Bodywork.written(&c, at)
 }

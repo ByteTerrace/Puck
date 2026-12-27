@@ -106,7 +106,7 @@ export positional fn walk(
   k.turns = k.room.zeros(length(body.steps))
   k.counted_turns = k.room.zeros(length(body.steps))
   // What no walk comes by can be any number. Zeros would say that it is 0.
-  for v in 0..length(body.values) { k.made[v] = Bounds.any }
+  for v in 0..length(body.values) { k.made[v] = Bounds.any else { continue } }
   k.r.begin(k.room, &k.body, types)
   k.c.begin(types, k.room, length(body.values), is_raw)
   // Behind the construct that made it, where a script can go on, a number still is one of its type.

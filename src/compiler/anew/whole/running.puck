@@ -3,7 +3,8 @@
 ///     const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
 ///     const thirds: [u64; 6] = [for k in 0..6 { var mask: u64 = 0 for i in 0..64 { .. } mask }]
 ///
-/// The reader writes such code as any other and hands it up ([Reading]). One run for each number that takes one.
+/// The reader writes such code as any other and asks for it to be run ([Reckoning.run_or_ask]). One run for each number
+/// that takes one.
 module Running
 import Constants
 import Core
@@ -11,41 +12,35 @@ import Edges
 import Kinds
 import Lists
 import Machines
+import Spans
+import Subjects
 import Types
 import Views
 import Writing
 
 const nowhere: u32 = Core.nowhere
 
-/// Puts the numbers behind [to] that the value [at] comes to when the code of the draft from the step [from] on runs,
-/// which [node] gives. Returns whether it does, and notes [node] as something that nobody knows where it does not and
-/// no mistake that was told is the reason.
-export positional fn value(
-  m: &Machines.Machine,
-  c: &Writing.Writer,
-  at: u32,
-  from: u32,
-  node: u32,
-  to: &Lists.List(Edges.End),
-) -> bool {
-  let first = to.count
-  let d = &c.draft
-  let type = d.type_of(at)
-  // After a mistake nothing runs.
-  let is_ready = m.is_open and c.is_constant and c.s.book.mistakes.count == c.s.told
-  if is_ready and has_numbers(&c, type) {
-    // For as long as it runs the draft is a function that gives the value.
-    let mark = d.begin_whole(from, at)
+/// Runs what the item that was read wants run, and notes what came of each ([Subjects.Subject.answers]). Returns
+/// `false` if it wants nothing, so that the item is read.
+export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
+  if c.s.wanted.count == 0 { return false }
+  for one in c.s.wanted.used() {
+    let first = c.s.answered.count
+    var is_there = false
     let body = stack(Core.Body)
-    d.show(&body)
-    let row = m.code(&body, type) else nowhere
-    d.end_whole(mark)
-    if row != nowhere and m.readies() and m.runs(row) and gives(&m, &c, type, &to) { return true }
-    to.truncate(first)
+    if m.is_open and has_numbers(&c, one.type) and c.s.m.core.show(one.code, &body) {
+      let row = m.code(&body, one.type) else nowhere
+      is_there = row != nowhere and m.readies() and m.runs(row) and gives(&m, &c, one.type, &c.s.answered)
+    }
+    if not is_there { c.s.answered.truncate(first) }
+    c.s.kept.push(&c.s.answers, Subjects.Answer(
+      is_there = is_there,
+      follows = m.is_open and m.follows(),
+      numbers = Spans.since(at = first, end = c.s.answered.count),
+    ))
   }
-  // Nobody says it of what hangs on a mistake too.
-  if not (c.is_constant and m.is_open and m.follows()) { c.s.kept.push(&c.s.unsure, node) }
-  return false
+  c.s.wanted.count = 0
+  return true
 }
 
 // Puts the numbers behind [to] that the last run gave as a value of [type].

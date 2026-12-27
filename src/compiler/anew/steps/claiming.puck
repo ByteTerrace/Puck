@@ -77,7 +77,7 @@ export positional fn list(
     let all = stack(Lists.List(Pir.Type))
     leaves(&l, type, &all)
     let is = l.row(type).is
-    let here = to.count - begins
+    let here = sat(to.count - begins)
     for k in 0..all.count {
       var said = Said()
       if not bare and k == 0 {
@@ -89,7 +89,7 @@ export positional fn list(
             said.param.holds = sat(size * is.count)
           } else {
             said.param.holds = size
-            said.param.times = sat(first + here + 1)
+            said.param.times = sat(u64(first) + u64(here) + 1)
           }
         }
       }
