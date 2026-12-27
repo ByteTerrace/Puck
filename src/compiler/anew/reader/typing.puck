@@ -890,28 +890,49 @@ positional fn no_type(s: &Subjects.Subject, node: u32, words: u32) {
     )
     return
   }
-  let at = s.module_named(s.name(node, 0))
-  let whole = s.kept.joined([text, ".", s.word(node, 2)])
+  let run = s.name(node, 0)
+  let at = s.module_named(run)
+  let member = s.word(node, 2)
   if at == nowhere {
-    missing_module(&s, node, text)
-    return
-  }
-  let near = nearest_in(&s, at, s.word(node, 2))
-  if near != "" {
+    // An import that brought nothing was told where it stands.
+    if any(for one in s.m.sees.used() { one.name == run and one.is_imported }) { return }
+    if s.meaning(run).means == .nothing {
+      no_module(&s, node, text)
+      return
+    }
     s.tell(
       .N001,
       node,
-      "Unknown type `{a}`\nhelp: Did you mean `{b}`?\nplaceholder: {b}",
-      whole,
-      s.kept.joined([text, ".", near]),
+      "`{a}` is no module here\nnote: A declaration of this module has the name.\nhelp: Rename that, or use another type.\nplaceholder: u32",
+      text,
+      "",
     )
     return
   }
-  s.tell(.N001, node, "Unknown type `{a}`\nhelp: Check the spelling and where the type is declared.", whole, "")
+  let near = nearest_in(&s, at, member)
+  if near != "" {
+    s.book.c = near
+    s.tell(
+      .N010,
+      node,
+      "Module `{a}` does not export type `{b}`\nhelp: Did you mean `{c}`?\nsuggestion: {c}",
+      text,
+      member,
+    )
+    return
+  }
+  s.tell(
+    .N010,
+    node,
+    "Module `{a}` does not export type `{b}`\nhelp: Export the type in `{a}` or use another type.",
+    text,
+    member,
+  )
 }
 
-/// Tells that no module has the name [name], which stands at [node].
-export positional fn missing_module(s: &Subjects.Subject, node: u32, name: [u8]) {
+// Tells that [name], which stands at [node] before a dot, is no module and nothing else. Only an import is told
+// `N004`.
+positional fn no_module(s: &Subjects.Subject, node: u32, name: [u8]) {
   var best: [u8] = ""
   for one in s.others {
     let text = s.text(one.name)
@@ -919,18 +940,18 @@ export positional fn missing_module(s: &Subjects.Subject, node: u32, name: [u8])
   }
   if best != "" {
     s.tell_at(
-      .N004,
+      .N001,
       s.tree.node(node).first,
-      "Cannot find module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
       name,
       best,
     )
     return
   }
   s.tell_at(
-    .N004,
+    .N001,
     s.tree.node(node).first,
-    "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
+    "Cannot find `{a}` in this scope\nname: {a}\nnote: No module among the sources has this name either.\nhelp: Check the spelling, or pass the file or directory of the module on the command line (for example `puckc check mine src/std`).",
     name,
     "",
   )

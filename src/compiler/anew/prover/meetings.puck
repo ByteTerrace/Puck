@@ -394,8 +394,8 @@ positional fn takes(k: &Proof.Knowledge, at: u32, one: Proof.Open, own: Core.Ste
     let v = sat(own.value + nth)
     let flag = Proof.truth_of(&k, v)
     let truth = if flag != nowhere then flag else v
-      let truth_type = k.body.value(truth).type
-      if not Proof.is_number(&k, truth_type) or Proof.row(&k, truth_type).is.lanes > 1 { continue }
+    let truth_type = k.body.value(truth).type
+    if not Proof.is_number(&k, truth_type) or Proof.row(&k, truth_type).is.lanes > 1 { continue }
     for way in ways_since(&k, one.ways.at) {
       if not is_way(way, at, false) { continue }
       let given = k.body.read(k.body.step(way.step), nth)
@@ -515,11 +515,9 @@ positional fn drops(k: &Proof.Knowledge, one: Proof.Open, is_kept: bool) {
   k.gaps.truncate(first.gaps.at)
 }
 
-positional fn is_way(
-  it: Proof.Way,
-  of: u32,
-  is_failure: bool,
-) -> bool { return it.of == of and it.is_failure == is_failure }
+positional fn is_way(it: Proof.Way, of: u32, is_failure: bool) -> bool {
+  return it.of == of and it.is_failure == is_failure
+}
 
 // Learns what all ways know that leave the construct [at], or that lead to its second region.
 positional fn meets(k: &Proof.Knowledge, at: u32, one: Proof.Open, is_failure: bool) {

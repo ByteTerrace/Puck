@@ -105,6 +105,20 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     not_callable(&c, callee)
     return Route()
   }
+  if what.means == .constant {
+    called_constant(&c, callee, c.s.word(callee, 0))
+    return Route()
+  }
+  if what.means == .nothing and any(for one in c.s.m.scripts.used() { one.name == run and one.led != nowhere }) {
+    c.s.tell(
+      .N009,
+      callee,
+      "Script `{a}` runs on a member of a struct, and this call names none\nhelp: Write it behind the value, as in `car.{a}(...)`.\nplaceholder: ",
+      c.s.word(callee, 0),
+      "",
+    )
+    return Route()
+  }
   if what.means != .nothing {
     let _ = Designating.no_value(&c, callee, what)
     return Route()
@@ -138,12 +152,16 @@ positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
   return Route(means = .method)
 }
 
+positional fn called_constant(c: &Writing.Writer, callee: u32, name: [u8]) {
+  c.s.tell(.N008, callee, "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses.", name, "")
+}
+
 // A call of what another module exports.
 positional fn there(c: &Writing.Writer, callee: u32) -> Route {
   let base = c.s.first(callee)
   let at = c.s.module_named(c.s.name(base, 0))
   if at == nowhere {
-    Typing.missing_module(&c.s, base, c.s.word(base, 0))
+    Naming.no_module(&c, base, c.s.word(base, 0))
     return Route()
   }
   let meant = Typing.meant(&c.s, callee, 3)
@@ -152,7 +170,7 @@ positional fn there(c: &Writing.Writer, callee: u32) -> Route {
   if meant.means == .type { return Route(means = .made, at = meant.at, home = meant.home) }
   let name = c.s.word(callee, 2)
   if meant.means == .constant {
-    c.s.tell(.N008, callee, "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses.", name, "")
+    called_constant(&c, callee, name)
   } else {
     Naming.no_function(&c.s, callee, at, name)
   }

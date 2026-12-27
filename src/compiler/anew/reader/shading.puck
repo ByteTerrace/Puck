@@ -229,6 +229,21 @@ export positional fn no_snapshot(c: &Writing.Writer, node: u32) -> Writing.Found
   return c.broken()
 }
 
+/// Tells that the name of the statement [node] cannot change, where that is a `var` of what a snapshot shows, the
+/// expression [part].
+export positional fn of_snapshot(c: &Writing.Writer, node: u32, part: u32) {
+  if not c.shades or c.s.kind(node) != .Var or c.s.kind(part) != .Invoke { return }
+  let word = c.s.word(part, 0)
+  if word != "shown" and word != "shown_now" and word != "shown_before" and word != "latest" { return }
+  c.s.tell_at(
+    .E007,
+    c.s.tree.node(node).first,
+    "The snapshot bound to `{a}` cannot change\nhelp: Bind it with `let`.\nsuggestion: let",
+    c.s.word(node, 1),
+    "",
+  )
+}
+
 // Whether `shown(..)` can stand around the value [one]: nothing that a stage is handed, and of fixed-point numbers only
 // what a place holds or the difference of two places of one type.
 positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {

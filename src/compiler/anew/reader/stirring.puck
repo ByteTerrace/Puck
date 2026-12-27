@@ -60,22 +60,35 @@ export positional fn member(c: &Writing.Writer, parts: [Types.Part]) -> Types.Pa
 
 // ---- Where the rows lie
 
-/// The place of the word [nth] of those that belong to the population at [at], or [Core.nowhere] if it has none
-/// here: those of another module are the business of that one.
-export positional fn word(c: &Writing.Writer, at: Writing.Found, nth: u32) -> u32 {
-  let is = c.s.row(at.type).is
-  if rows_of(&c, at.type) == 0 or is.home != c.s.m.name { return nowhere }
+/// The struct in one of whose members the population [type] of this module lies, and the number of that member: the
+/// words of its rows are in another member of the same struct.
+export struct Holding { type: u32 = 0 nth: u32 = 0 }
+
+/// What holds the population [type]: the struct named in front of the dot of its name, or else the state.
+export positional fn holding_of(c: &Writing.Writer, type: u32) -> Holding? {
+  let is = c.s.row(type).is
+  if is.home != c.s.m.name { return none }
   let called = c.s.text(is.name)
   var dot = length(called)
   while dot > 0 and called[sat(dot - 1)] != '.' bound nowhere { dot -= 1 }
   let holder = if dot == 0 then c.s.m.state else declared(&c, c.s.run(called[0..sat(dot - 1)]))
   let key = c.s.run(called[dot..])
+  let own = first_position(for one in c.s.parts(holder) where one.name == key) else { return none }
+  return Holding(type = holder, nth = own)
+}
+
+/// The place of the word [nth] of those that belong to the population at [at], or [Core.nowhere] if it has none
+/// here: those of another module are the business of that one.
+export positional fn word(c: &Writing.Writer, at: Writing.Found, nth: u32) -> u32 {
+  if rows_of(&c, at.type) == 0 { return nowhere }
+  let held = holding_of(&c, at.type) else { return nowhere }
+  let holder = held.type
+  let own = held.nth
   let due = c.s.run(name)
   let all = c.s.parts(holder)
-  let own = first_position(for one in all where one.name == key) else { return nowhere }
   let rows = first_position(for one in all where one.name == due) else { return nowhere }
   var before: u32 = 0
-  for one in all[0..own] { sat(before += rows_of(&c, one.type)) }
+  for one in all[0..min(own, length(all))] { sat(before += rows_of(&c, one.type)) }
   let d = &c.draft
   let maker = d.maker(at.value)
   let whole = d.reads(maker)[0] else nowhere

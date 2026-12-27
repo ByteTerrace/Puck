@@ -1,0 +1,823 @@
+/// The rules by which a value becomes a simpler one when it is made: what is known is worked out, and what has several
+/// forms takes one of them, so that equal values are found to be equal.
+///
+/// A rule sees nodes of `Pools` and nothing of where a step stands, so each is right wherever its operands are. What a
+/// condition says of a number here ([Pools.Node.seen]) may decide a value, since that is then read here alone, but it
+/// is never written into a node, which others read too.
+///
+/// - Of comparisons only `less` and `equal` are kept, and `not` of these. `Pourings` writes the opposite as one step.
+/// - A sum with a constant has that behind it, and a chain of these is one.
+/// - What is worked out in 128 bits, or divided in 64, is done in fewer where the numbers fit.
+module Folds
+import Evaluator
+import Kinds
+import Pir
+import Pools
+
+const nowhere: u32 = Pir.nowhere
+const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
+
+/// The node for a step like [like] of [kids], or a simpler one that is the same here.
+export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32 depth 40 bound greatest(u32) {
+  if length(kids) > 4 { return p.ask(&like, kids, []) }
+  let own = stack([u32; 4])
+  let count = min(length(kids), 4)
+  let op = like.op
+  let claims = needs_claim(op)
+  for k in 0..count {
+    let n = p.stand(kids[k])
+    own[k] = if claims then n else p.bare(n)
+  }
+  if let made = worked(&p, &like, own[0..count]) { return made }
+  let row = stack(Pools.Node)
+  row = like
+  let a = own[0]
+  let b = own[1]
+  let c = own[2]
+  if count == 2 and op.trades() and not like.type.kind.is_float() and not p.type(a).kind.is_float() {
+    if before(&p, b, a) {
+      own[0] = b
+      own[1] = a
+    }
+  }
+  let first = own[0]
+  let second = own[1]
+  let simple = if op.is_comparison() then compared(&p, op, a, b)
+      else if op.is_binary() then summed(&p, &row, first, second)
+      else if op == .select then chosen(&p, like.type, a, b, c)
+      else if op == .complement then turned(&p, a)
+      else if op == .convert or op == .wrap or op == .narrow then changed(&p, &row, a)
+      else if op == .extract then taken(&p, &row, a)
+      else if op == .offset and count == 1 then moved(&p, &row, a)
+      else if op == .index then indexed(&p, &row, a, b)
+      else nowhere
+  if simple != nowhere { return p.stand(simple) }
+  if not row.range.is_known { row.range = range_of(&p, &row, own[0..count]) }
+  if op == .offset or op == .index {
+    let base = p.node(first)
+    row.from = if base.from != nowhere then base.from else first
+    row.root = base.root
+    row.slot = base.slot
+  }
+  if may_fail(&row, &p, first) { row.is_pinned = true }
+  let made = p.ask(&row, own[0..count], [])
+  let node = p.node(made)
+  if node.truth != 0 { return p.truth(node.truth == 1) }
+  return p.stand(made)
+}
+
+// The same as [make], which gives the plain step where rules that use each other go too deep.
+positional fn again(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32 {
+  return make(&p, &like, kids) else p.ask(&like, kids, [])
+}
+
+/// The value of [type] that [op] makes of [a] and [b].
+export positional fn two(p: &Pools.Pool, op: Pir.Op, mode: Pir.Mode, type: Pir.Type, a: u32, b: u32) -> u32 {
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = op
+  like.mode = mode
+  like.type = type
+  return again(&p, &like, [a, b])
+}
+
+/// The value of [type] that [op] makes of [a].
+export positional fn one(p: &Pools.Pool, op: Pir.Op, type: Pir.Type, a: u32) -> u32 {
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = op
+  like.type = type
+  return again(&p, &like, [a])
+}
+
+/// The truth value that is the opposite of [a].
+export positional fn opposite(p: &Pools.Pool, a: u32) -> u32 { return one(&p, .complement, p.type(a), a) }
+
+/// [yes] where [asks] holds, else [no].
+export positional fn choice(p: &Pools.Pool, asks: u32, yes: u32, no: u32) -> u32 {
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .select
+  like.type = p.type(yes)
+  return again(&p, &like, [asks, yes, no])
+}
+
+/// The claim that [n] lies between [low] and [high], or [n] if that is known. With a [top] it says too that [n] and
+/// [less] more are at most that.
+export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool, top: u32, less: i64) -> u32 {
+  let value = p.stand(n)
+  let type = p.type(value)
+  let plain = Pools.full(type)
+  let least: i128 = Evaluator.number(type.kind, low) else least(i128)
+  let most: i128 = Evaluator.number(type.kind, high) else greatest(i128)
+  if let is = p.value(value) {
+    // Where the claim is wrong nothing gets, and what stands there has to be right all the same.
+    let zero = nonzero and is == 0
+    if is >= least and is <= most and not zero { return value }
+    return p.number(type, if zero and least <= 1 and most >= 1 then 1 else least)
+  }
+  let had = p.node(value)
+  let said = Pools.Range(is_known = plain.is_known, low = least, high = most)
+  var into = value
+  if top == nowhere {
+    let without_zero = not nonzero or had.traits & .nonzero != .none or had.range.low > 0 or had.range.high < 0
+    if Pools.within(had.range, said) and without_zero { return value }
+  }
+  // Of two claims one behind the other the second says all, but for what the first says of another number.
+  if had.op == .prove and had.kids.count == 1 { into = p.bare(value) }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .prove
+  like.type = type
+  like.is_pinned = true
+  like.number = if top == nowhere then 0 else less
+  if nonzero or had.traits & .nonzero != .none { like.traits = .nonzero }
+  let ends = if said.is_known then Pools.meets(said, had.range) else Pools.Range()
+  like.range = ends
+  let lows = if ends.is_known then Evaluator.bits(type.kind, ends.low) else low
+  let highs = if ends.is_known then Evaluator.bits(type.kind, ends.high) else high
+  let made = if top == nowhere then p.ask(&like, [into], [lows, highs]) else p.ask(&like, [into, p.stand(top)], [lows, highs])
+  if said.is_known { p.tells(value, said) }
+  return made
+}
+
+// ---- What stands for itself
+
+// Whether the operands of [op] keep their claims: the step may rest on them.
+positional fn needs_claim(op: Pir.Op) -> bool {
+  return op == .divide or op == .remainder or op == .lookup or op == .root or op == .index or op == .offset
+      or op == .lanes_lookup or op == .lanes_pairs or op == .lanes_first
+      or op.within(.shift_left, .rotate_right)
+}
+
+// Whether the step may fail for some of its operands, so that it is not moved in front of the condition around it.
+positional fn may_fail(row: &Pools.Node, p: &Pools.Pool, a: u32) -> bool {
+  let op = row.op
+  if op == .negate or op == .absolute {
+    let had = p.node(a).range
+    return not had.is_known or had.low == Pools.full(row.type).low
+  }
+  if op == .round or op == .floor or op == .clamp or op == .direction { return true }
+  // A claim that whole numbers fit can be left out, and that of others stays with them.
+  let can_leave = op.within(.add, .multiply) or op == .shift_left
+  return can_leave and row.mode == .proved and not row.type.kind.is_integer() and not row.type.kind.is_float()
+}
+
+// Whether [a] comes before [b] where an operation takes them in any order: constants last, and the older one first.
+positional fn before(p: &Pools.Pool, a: u32, b: u32) -> bool {
+  let one = p.is_constant(a)
+  let other = p.is_constant(b)
+  return if one != other then other else a < b
+}
+
+// What the step gives if all that it reads is known.
+positional fn worked(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32? {
+  if length(kids) == 0 or length(kids) > 3 { return none }
+  if like.op == .prove or like.op == .hash_values or like.op == .index or like.op == .offset { return none }
+  if not Evaluator.is_known(like.type.kind) or like.op.has_carry() or like.op == .lookup { return none }
+  for n in kids { if not p.is_constant(n) or not Evaluator.is_known(p.type(n).kind) { return none } }
+  let first = kids[0]
+  let second = kids[1] else first
+  let third = kids[2] else first
+  let row = stack(Pir.Step)
+  row = Pir.Step(op = like.op, mode = like.mode, traits = like.traits, number = like.number)
+  let a = stack(Evaluator.Known(type = p.type(first), lanes = p.lanes(first)))
+  let b = stack(Evaluator.Known(type = p.type(second), lanes = if length(kids) > 1 then p.lanes(second) else []))
+  let c = stack(Evaluator.Known(type = p.type(third), lanes = if length(kids) > 2 then p.lanes(third) else []))
+  let out = stack([u128; 64])
+  let count = Evaluator.evaluate(step = row, type = like.type, a = &a, b = &b, c = &c, proved = [], to = &out)
+  if count == 0 or count != max(like.type.lanes, 1) { return none }
+  return p.constant(like.type, out[0..count])
+}
+
+// ---- Truth values
+
+// Between which numbers [n] lies here, also by those that it is a sum or another form of.
+positional fn seen(p: &Pools.Pool, n: u32, left: u32 in 0..=3) -> Pools.Range depth left + 1 {
+  let here = p.seen(n)
+  let one = p.node(n)
+  if left == 0 or not here.is_known or here.low == here.high { return here }
+  let a = p.kid(n, 0)
+  if one.op == .prove { return Pools.meets(here, seen(&p, a, left - 1)) }
+  if one.op == .convert and p.type(a).kind.is_integer() and one.type.kind.is_integer() {
+    return Pools.meets(here, seen(&p, a, left - 1))
+  }
+  if (one.op == .add or one.op == .subtract) and one.type.lanes == 1 and one.mode == .proved {
+    let x = seen(&p, a, left - 1)
+    let y = seen(&p, p.kid(n, 1), left - 1)
+    return Pools.meets(here, exact(one.op, x, y))
+  }
+  return here
+}
+
+positional fn compared(p: &Pools.Pool, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let type = p.type(a)
+  if type.lanes != 1 or type.kind.is_float() or type.kind == .open { return nowhere }
+  if op == .greater { return less(&p, b, a) }
+  if op == .at_most { return opposite(&p, less(&p, b, a)) }
+  if op == .at_least { return opposite(&p, less(&p, a, b)) }
+  if op == .unequal { return opposite(&p, same(&p, a, b)) }
+  return if op == .less then less(&p, a, b) else same(&p, a, b)
+}
+
+// The comparison [op], which is `less` or `equal`, as a node.
+positional fn asked(p: &Pools.Pool, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = op
+  like.type = bool_type
+  like.range = Pools.Range(is_known = true, low = 0, high = 1)
+  let made = p.ask(&like, [a, b], [])
+  let node = p.node(made)
+  if node.truth != 0 { return p.truth(node.truth == 1) }
+  return p.stand(made)
+}
+
+// Whether it is known here that [a] is less than [b].
+positional fn is_less(p: &Pools.Pool, a: u32, b: u32) -> bool {
+  let had = p.find(.less, bool_type, [a, b]) else { return false }
+  return p.node(had).truth == 1
+}
+
+positional fn less(p: &Pools.Pool, a0: u32, b0: u32) -> u32 {
+  var a = a0
+  var b = b0
+  if a == b { return p.truth(false) }
+  if let sides = narrower(&p, a, b) {
+    a = sides.a
+    b = sides.b
+    if a == b { return p.truth(false) }
+  }
+  let x = seen(&p, a, 3)
+  let y = seen(&p, b, 3)
+  if x.is_known and y.is_known {
+    if x.high < y.low { return p.truth(true) }
+    if x.low >= y.high { return p.truth(false) }
+  }
+  let from = parted(&p, a)
+  let to = parted(&p, b)
+  if from.is_exact and to.is_exact and from.base == to.base { return p.truth(from.more < to.more) }
+  if let made = by_side(&p, .less, a, b) { return made }
+  // At an end of what is always so it is a comparison for one number.
+  let own = p.node(a).range
+  let other = p.node(b).range
+  if let limit = p.value(b) {
+    if own.is_known and own.low == sat(limit - 1) { return same(&p, a, p.number(p.type(a), own.low)) }
+    if own.is_known and own.high == limit { return opposite(&p, same(&p, a, b)) }
+  }
+  if let limit = p.value(a) {
+    if other.is_known and other.low == limit { return opposite(&p, same(&p, b, a)) }
+    if other.is_known and other.high == sat(limit + 1) { return same(&p, b, p.number(p.type(b), other.high)) }
+  }
+  if is_less(&p, b, a) { return p.truth(false) }
+  return asked(&p, .less, a, b)
+}
+
+positional fn same(p: &Pools.Pool, a0: u32, b0: u32) -> u32 {
+  var a = a0
+  var b = b0
+  if a == b { return p.truth(true) }
+  let type = p.type(a)
+  if type.kind == .bool {
+    if p.is_constant(a) {
+      a = b0
+      b = a0
+    }
+    if p.is_truth(b, true) { return a }
+    if p.is_truth(b, false) { return opposite(&p, a) }
+    return opposite(&p, two(&p, .bits_xor, .proved, type, a, b))
+  }
+  if let sides = narrower(&p, a, b) {
+    a = sides.a
+    b = sides.b
+    if a == b { return p.truth(true) }
+  }
+  if before(&p, b, a) {
+    let kept = a
+    a = b
+    b = kept
+  }
+  let x = seen(&p, a, 3)
+  let y = seen(&p, b, 3)
+  if x.is_known and y.is_known {
+    if x.high < y.low or y.high < x.low { return p.truth(false) }
+    if x.low == x.high and y.low == y.high and x.low == y.low { return p.truth(true) }
+  }
+  let from = parted(&p, a)
+  let to = parted(&p, b)
+  if from.base == to.base and from.is_exact and to.is_exact { return p.truth(from.more == to.more) }
+  if let made = by_side(&p, .equal, a, b) { return made }
+  if is_less(&p, a, b) or is_less(&p, b, a) { return p.truth(false) }
+  return asked(&p, .equal, a, b)
+}
+
+/// Two numbers of one type.
+export struct Sides { a: u32 = 0 b: u32 = 0 }
+
+// The same two numbers in a type of fewer bits, where they were made of that or need no more of it.
+positional fn narrower(p: &Pools.Pool, a: u32, b: u32) -> Sides? {
+  let type = p.type(a)
+  if type.lanes != 1 or not type.kind.is_integer() or p.type(b).kind != type.kind { return none }
+  for side in 0..2 {
+    let one = if side == 0 then a else b
+    if p.node(one).op != .convert { continue }
+    let kind = p.type(p.kid(one, 0)).kind
+    if not kind.is_integer() { continue }
+    let x = in_kind(&p, a, kind, true) else { continue }
+    let y = in_kind(&p, b, kind, true) else { continue }
+    return Sides(a = x, b = y)
+  }
+  if type.kind.bytes() != 16 { return none }
+  let kind = kind_for(Pools.joins(p.seen(a), p.seen(b))) else { return none }
+  let first = in_kind(&p, a, kind, false) else { return none }
+  let second = in_kind(&p, b, kind, false) else { return none }
+  return Sides(a = first, b = second)
+}
+
+// The kind of 64 bits that has all of [range].
+positional fn kind_for(range: Pools.Range) -> Kinds.Kind? {
+  if Pools.within(range, Pools.full(Pir.single(kind = .u64))) { return .u64 }
+  if Pools.within(range, Pools.full(Pir.single(kind = .i64))) { return .i64 }
+  return none
+}
+
+// The number [n], which [kind] has, as one of that. With [free] only where that takes no step.
+positional fn in_kind(p: &Pools.Pool, n: u32, kind: Kinds.Kind, free: bool) -> u32? {
+  let type = Pir.single(kind = kind)
+  var at = p.bare(n)
+  for _ in 0..4 {
+    if p.type(at).kind == kind { return at }
+    if let is = p.value(at) {
+      let whole = Pools.full(type)
+      if not whole.is_known or is < whole.low or is > whole.high { return none }
+      return p.number(type, is)
+    }
+    if p.node(at).op != .convert or not p.type(p.kid(at, 0)).kind.is_integer() { break }
+    at = p.bare(p.kid(at, 0))
+  }
+  if free { return none }
+  let had = p.type(at).kind
+  if not had.is_integer() { return none }
+  return one(&p, if widens(had, kind) then .convert else .wrap, type, at)
+}
+
+// Whether `convert` goes from [a] to [b].
+positional fn widens(a: Kinds.Kind, b: Kinds.Kind) -> bool {
+  if not a.is_integer() or not b.is_integer() or a.bytes() >= b.bytes() { return false }
+  return a.is_signed() == b.is_signed() or not a.is_signed()
+}
+
+// What a comparison with a constant comes to for a number that is one of two constants by a condition.
+positional fn by_side(p: &Pools.Pool, op: Pir.Op, a: u32, b: u32) -> u32? {
+  let is_left = p.is_constant(b)
+  if not is_left and not p.is_constant(a) { return none }
+  let n = if is_left then a else b
+  let of = p.node(n)
+  let limit = p.value(if is_left then b else a) else { return none }
+  let is_choice = of.op == .select
+  if not is_choice and of.asks == nowhere { return none }
+  let asks = if is_choice then p.kid(n, 0) else of.asks
+  let yes = p.value(if is_choice then p.kid(n, 1) else of.yes) else { return none }
+  let no = p.value(if is_choice then p.kid(n, 2) else of.no) else { return none }
+  let first = if op == .equal then yes == limit else if is_left then yes < limit else limit < yes
+  let second = if op == .equal then no == limit else if is_left then no < limit else limit < no
+  if first == second { return p.truth(first) }
+  return if first then asks else opposite(&p, asks)
+}
+
+positional fn turned(p: &Pools.Pool, a: u32) -> u32 {
+  return if p.node(a).op == .complement then p.kid(a, 0) else nowhere
+}
+
+// ---- Sums and other operations of two
+
+/// A number as another one and so much more. It [is_exact] where nothing was lost on the way.
+export struct Parted { base: u32 = nowhere more: i128 in -(1 << 65)..=1 << 65 = 0 is_exact: bool = false }
+
+/// The whole number [n] as another one and so much more.
+export positional fn parted(p: &Pools.Pool, n: u32) -> Parted {
+  let one = p.node(n)
+  let plain = Parted(base = n, is_exact = one.range.is_known)
+  if one.type.lanes != 1 or not one.type.kind.is_integer() { return plain }
+  if one.op != .add and one.op != .subtract { return plain }
+  if one.mode == .saturate { return plain }
+  let more = p.value(p.kid(n, 1)) else { return plain }
+  if more > 1 << 64 or more < -(1 << 64) { return plain }
+  return Parted(base = p.kid(n, 0), more = if one.op == .add then more else -more, is_exact = one.mode == .proved)
+}
+
+positional fn summed(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32) -> u32 {
+  let op = row.op
+  let type = row.type
+  let kind = type.kind
+  if kind.is_float() or p.type(b).kind != kind or p.type(a).kind != kind { return nowhere }
+  let is_whole = kind.is_integer() or kind == .bool
+  let x = p.node(a).range
+  let y = p.node(b).range
+  if p.type(a).lanes == type.lanes {
+    if (op == .least or op == .greatest or op == .bits_and or op == .bits_or) and a == b { return a }
+    if (op == .subtract or op == .bits_xor) and p.bare(a) == p.bare(b) and is_whole { return zero(&p, type) }
+    if is_zero(&p, b) {
+      if op == .add or op == .subtract or op == .bits_or or op == .bits_xor or op.within(.shift_left, .rotate_right) {
+        return a
+      }
+      if op == .bits_and or (op == .multiply and is_whole) { return zero(&p, type) }
+    }
+    if op == .bits_and and is_full(&p, b) { return a }
+  }
+  if type.lanes != 1 or not is_whole { return nowhere }
+  if kind == .bool { return logic(&p, op, a, b) }
+  if op == .multiply or op == .divide {
+    if let by = p.value(b) {
+      if by == 1 { return a }
+      // A product of a product with constants.
+      let had = p.node(a)
+      if op == .multiply and had.op == .multiply and row.mode != .saturate and had.mode != .saturate {
+        if let first = p.value(p.kid(a, 1)) {
+          let both: i128 = first * by else 0
+          let is_there = both != 0 and Pools.within(Pools.Range(is_known = true, low = both, high = both), Pools.full(type))
+          let mode: Pir.Mode = if row.mode == .proved and had.mode == .proved then .proved else .wrap
+          if is_there { return two(&p, .multiply, mode, type, p.kid(a, 0), p.number(type, both)) }
+        }
+      }
+    }
+  }
+  if x.is_known and y.is_known {
+    if op == .least {
+      if x.high <= y.low { return a }
+      if y.high <= x.low { return b }
+    }
+    if op == .greatest {
+      if x.low >= y.high { return a }
+      if y.low >= x.high { return b }
+    }
+    if op == .remainder and x.low >= 0 and x.high < y.low { return a }
+    if op == .divide and x.low >= 0 and x.high < y.low { return zero(&p, type) }
+    if op == .bits_and and x.low >= 0 {
+      // A mask that takes nothing away.
+      if let mask = p.value(b) { if mask > 0 and ones(mask) == mask and x.high <= mask { return a } }
+    }
+    if op == .shift_right and x.low >= 0 and y.low == y.high and y.low >= 0 and y.low < 126 {
+      if x.high >> y.low == 0 { return zero(&p, type) }
+    }
+  }
+  let fits = exact(op, x, y)
+  let is_sum = op.within(.add, .multiply) or op == .shift_left
+  if is_sum and row.mode != .proved and Pools.within(fits, Pools.full(type)) { row.mode = .proved }
+  if (op == .add or op == .subtract) and row.mode != .saturate and kind.bytes() <= 8 {
+    let from = parted(&p, a)
+    let takes = op == .subtract
+    if let by = p.value(b) {
+      let more: i128 = from.more + (if takes then -by else by) else 0
+      // One that is not less than nothing is taken away as it is, where the type has no other.
+      if from.more != 0 or (takes and (kind.is_signed() or row.mode == .wrap)) {
+        let mode: Pir.Mode = if row.mode == .proved and (from.more == 0 or from.is_exact) then .proved else .wrap
+        if let made = beside(&p, type, from.base, more, mode) { return made }
+      }
+    } else if takes {
+      let to = parted(&p, b)
+      if from.base == to.base and from.is_exact and to.is_exact and row.mode == .proved {
+        return p.number(type, from.more - to.more)
+      }
+      // `(a + b) - b`, whatever is lost on the way.
+      let had = p.node(a)
+      if had.op == .add and had.mode != .saturate {
+        if p.kid(a, 1) == b { return p.kid(a, 0) }
+        if p.kid(a, 0) == b { return p.kid(a, 1) }
+      }
+    }
+  }
+  return smaller(&p, &row, a, b, fits)
+}
+
+// The same for truth values.
+positional fn logic(p: &Pools.Pool, op: Pir.Op, a: u32, b: u32) -> u32 {
+  if op == .bits_xor and p.is_truth(b, true) { return opposite(&p, a) }
+  if op == .bits_or and p.is_truth(b, true) { return b }
+  if op != .bits_and and op != .bits_or { return nowhere }
+  let is_and = op == .bits_and
+  // One that contradicts the other,
+  if p.node(b).op == .complement and p.kid(b, 0) == a { return p.truth(not is_and) }
+  if p.node(a).op == .complement and p.kid(a, 0) == b { return p.truth(not is_and) }
+  // and one that the other says already.
+  for side in 0..2 {
+    let whole = if side == 0 then a else b
+    let part = if side == 0 then b else a
+    let has = p.node(whole).op
+    if (has == .bits_and or has == .bits_or) and (p.kid(whole, 0) == part or p.kid(whole, 1) == part) {
+      return if has == op then whole else part
+    }
+  }
+  return nowhere
+}
+
+// [more] more than [base], in one step, if the type has the numbers for that.
+positional fn beside(p: &Pools.Pool, type: Pir.Type, base: u32, more: i128, mode: Pir.Mode) -> u32? {
+  if more == 0 { return base }
+  let all = Pools.full(type)
+  let is_there = more >= all.low and more <= all.high
+  if is_there { return two(&p, .add, mode, type, base, p.number(type, more)) }
+  if mode == .wrap {
+    let cut: i128 = Evaluator.number(type.kind, Evaluator.bits(type.kind, more)) else 0
+    return if cut == 0 then base else two(&p, .add, .wrap, type, base, p.number(type, cut))
+  }
+  let back: i128 = -more else { return none }
+  if back < 0 or back > all.high { return none }
+  // Written as it is and not by [summed], which would come here again.
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .subtract
+  like.mode = mode
+  like.type = type
+  let by = p.number(type, back)
+  like.range = range_of(&p, &like, [base, by])
+  return p.ask(&like, [base, by], [])
+}
+
+// An operation on 128 bits in 64, and a division in 32, where all numbers of it fit.
+positional fn smaller(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32, fits: Pools.Range) -> u32 {
+  let op = row.op
+  let bytes = row.type.kind.bytes()
+  let divides = op == .divide or op == .remainder
+  if bytes < 8 or (bytes == 8 and not divides) or row.mode == .saturate { return nowhere }
+  if op == .rotate_left or op == .rotate_right or not fits.is_known { return nowhere }
+  let x = p.seen(a)
+  let y = p.seen(b)
+  let all = Pools.joins(Pools.joins(x, y), fits)
+  var kind: Kinds.Kind = .none
+  if divides and all.is_known and all.low >= 0 and all.high <= greatest(u32) {
+    kind = .u32
+  } else if bytes == 16 {
+    kind = kind_for(all) else { return nowhere }
+  } else {
+    return nowhere
+  }
+  if divides and y.low <= 0 { return nowhere }
+  let first = in_kind(&p, a, kind, false) else { return nowhere }
+  var second = in_kind(&p, b, kind, false) else { return nowhere }
+  if needs_claim(op) and not p.is_constant(second) {
+    second = claimed(&p, second, Evaluator.bits(kind, y.low), Evaluator.bits(kind, y.high), divides)
+  }
+  let small = two(&p, op, .proved, Pir.single(kind = kind), first, second)
+  return one(&p, if widens(kind, row.type.kind) then .convert else .wrap, row.type, small)
+}
+
+/// The claim that [n] lies between two numbers, also where that is known: a division asks for it in writing.
+export positional fn claimed(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool) -> u32 {
+  let made = claim(&p, n, low, high, nonzero, nowhere, 0)
+  let has = p.node(made)
+  if has.op == .prove or has.op == .constant { return made }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .prove
+  like.type = has.type
+  like.is_pinned = true
+  like.range = has.range
+  return p.ask(&like, [made], [low, high])
+}
+
+positional fn zero(p: &Pools.Pool, type: Pir.Type) -> u32 { return p.number(type, 0) }
+
+positional fn is_zero(p: &Pools.Pool, n: u32) -> bool {
+  let lanes = p.lanes(n)
+  return length(lanes) > 0 and all(for bits in lanes { bits == 0 })
+}
+
+// Whether all bits of [n] are set.
+positional fn is_full(p: &Pools.Pool, n: u32) -> bool {
+  let lanes = p.lanes(n)
+  let kind = p.type(n).kind
+  if length(lanes) == 0 or (not kind.is_integer() and kind != .bool) { return false }
+  let bits: u128 = if kind == .bool then 1 else Evaluator.bits(kind, -1)
+  return all(for it in lanes { it == bits })
+}
+
+// ---- Choices and other types
+
+positional fn chosen(p: &Pools.Pool, type: Pir.Type, asks: u32, yes: u32, no: u32) -> u32 {
+  if yes == no { return yes }
+  if p.type(asks).lanes > 1 { return nowhere }
+  if p.is_truth(asks, true) { return yes }
+  if p.is_truth(asks, false) { return no }
+  if p.node(asks).op == .complement { return choice(&p, p.kid(asks, 0), no, yes) }
+  if type.kind != .bool or type.lanes != 1 { return nowhere }
+  if p.is_truth(yes, true) { return two(&p, .bits_or, .proved, type, asks, no) }
+  if p.is_truth(no, false) { return two(&p, .bits_and, .proved, type, asks, yes) }
+  if p.is_truth(yes, false) { return two(&p, .bits_and, .proved, type, opposite(&p, asks), no) }
+  if p.is_truth(no, true) { return two(&p, .bits_or, .proved, type, opposite(&p, asks), yes) }
+  return nowhere
+}
+
+positional fn changed(p: &Pools.Pool, row: &Pools.Node, a: u32) -> u32 {
+  let had = p.type(a)
+  let to = row.type
+  if had == to { return a }
+  if had.lanes != 1 or to.lanes != 1 { return nowhere }
+  let x = p.node(a)
+  let from = p.kid(a, 0)
+  if had.kind == .ptr or to.kind == .ptr {
+    // Back and forth.
+    return if x.op == .convert and p.type(from) == to then from else nowhere
+  }
+  if not to.kind.is_integer() or not had.kind.is_integer() { return nowhere }
+  let all = Pools.full(to)
+  let stays = Pools.within(x.range, all)
+  if row.op != .convert and (stays or row.op == .wrap) and widens(had.kind, to.kind) { return one(&p, .convert, to, a) }
+  if row.op == .narrow { return if stays then one(&p, .wrap, to, a) else nowhere }
+  if x.op == .convert or x.op == .wrap {
+    let first = p.type(from).kind
+    if first.is_integer() {
+      let step: Pir.Op = if widens(first, to.kind) then .convert else .wrap
+      // The number that it began as, or its low bits, in one step.
+      let is_cut = x.op == .wrap and row.op == .wrap and to.kind.bytes() <= had.kind.bytes()
+      // What was cut to a type that has it all is the number itself.
+      let is_whole = x.op == .wrap and Pools.within(p.node(from).range, Pools.full(had))
+      if x.op == .convert or is_cut or is_whole { return if first == to.kind then from else one(&p, step, to, from) }
+    }
+  }
+  // The low bits of a sum are the sum of the low bits.
+  let is_low = x.op.within(.add, .multiply) or x.op.within(.bits_and, .bits_xor)
+  if row.op == .wrap and is_low and to.kind.bytes() < had.kind.bytes() and x.mode != .saturate {
+    let second = p.kid(a, 1)
+    if is_small(&p, from, to.kind) and is_small(&p, second, to.kind) {
+      return two(&p, x.op, .wrap, to, one(&p, .wrap, to, from), one(&p, .wrap, to, second))
+    }
+  }
+  return nowhere
+}
+
+// Whether the low bits of [n] that [kind] has take no step.
+positional fn is_small(p: &Pools.Pool, n: u32, kind: Kinds.Kind) -> bool {
+  let one = p.node(n)
+  if one.op == .constant { return true }
+  let from = p.type(p.kid(n, 0)).kind
+  return one.op == .convert and from.is_integer() and from.bytes() <= kind.bytes()
+}
+
+positional fn taken(p: &Pools.Pool, row: &Pools.Node, a: u32) -> u32 {
+  let from = p.node(a)
+  if from.op == .vector and from.kids.count == from.type.lanes { return p.kid(a, wrap(u32(row.number))) }
+  if from.op == .insert {
+    if from.number == row.number { return p.kid(a, 1) }
+    let like = stack(Pools.Node)
+    like = row
+    return again(&p, &like, [p.kid(a, 0)])
+  }
+  return nowhere
+}
+
+// ---- Addresses
+
+/// Where an address leads: so many bytes behind another.
+export struct Place { base: u32 = nowhere at: i64 = 0 }
+
+/// The address [n] without what is known of it, as so many bytes behind another.
+export positional fn place(p: &Pools.Pool, n: u32) -> Place {
+  var found = Place(base = p.stand(n))
+  while p.node(found.base).op == .offset and p.node(found.base).kids.count == 1 bound 64 {
+    let by = p.node(found.base).number
+    found = Place(base = p.stand(p.kid(found.base, 0)), at = wrap(found.at + by))
+  }
+  return found
+}
+
+positional fn moved(p: &Pools.Pool, row: &Pools.Node, a: u32) -> u32 {
+  let from = p.node(a)
+  if row.holds == 0 and row.number == 0 { return a }
+  if from.op != .offset or from.kids.count != 1 { return nowhere }
+  let like = stack(Pools.Node)
+  like = row
+  like.number = wrap(row.number + from.number)
+  return again(&p, &like, [p.kid(a, 0)])
+}
+
+/// So many bytes behind [a].
+export positional fn behind(p: &Pools.Pool, a: u32, by: i64) -> u32 {
+  if by == 0 { return a }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = .offset
+  like.type = Pir.single(kind = .ptr)
+  like.number = by
+  return again(&p, &like, [a])
+}
+
+positional fn indexed(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32) -> u32 {
+  if row.shape != 0 { return nowhere }
+  if let nth = p.value(b) {
+    let by: i64 = nth * row.number else { return nowhere }
+    return behind(&p, a, by)
+  }
+  // What is always added comes behind, where a load has room for it.
+  let has = parted(&p, p.bare(b))
+  if has.more != 0 and has.is_exact {
+    let by: i64 = has.more * row.number else { return nowhere }
+    let like = stack(Pools.Node)
+    like = row
+    return behind(&p, again(&p, &like, [a, has.base]), by)
+  }
+  // The bytes behind a beginning stay the last to be added.
+  let from = p.node(a)
+  if from.op == .offset and from.kids.count == 1 and from.holds == 0 {
+    let like = stack(Pools.Node)
+    like = row
+    return behind(&p, again(&p, &like, [p.kid(a, 0), b]), from.number)
+  }
+  return nowhere
+}
+
+// ---- Ranges
+
+positional fn between(low: i128, high: i128) -> Pools.Range {
+  return Pools.Range(is_known = true, low = low, high = high)
+}
+
+/// Between which numbers the exact result of an operation on whole numbers lies.
+export positional fn exact(op: Pir.Op, a: Pools.Range, b: Pools.Range) -> Pools.Range {
+  let any = Pools.Range()
+  if not a.is_known or not b.is_known { return any }
+  if op == .add {
+    let low: i128 = a.low + b.low else { return any }
+    let high: i128 = a.high + b.high else { return any }
+    return between(low, high)
+  }
+  if op == .subtract {
+    let low: i128 = a.low - b.high else { return any }
+    let high: i128 = a.high - b.low else { return any }
+    return between(low, high)
+  }
+  if op == .least { return between(min(a.low, b.low), min(a.high, b.high)) }
+  if op == .greatest { return between(max(a.low, b.low), max(a.high, b.high)) }
+  if op == .multiply {
+    let w: i128 = a.low * b.low else { return any }
+    let x: i128 = a.low * b.high else { return any }
+    let y: i128 = a.high * b.low else { return any }
+    let z: i128 = a.high * b.high else { return any }
+    return between(min(min(w, x), min(y, z)), max(max(w, x), max(y, z)))
+  }
+  if op == .divide and b.low > 0 and b.high > 0 {
+    let low = if a.low >= 0 then a.low / b.high else a.low / b.low
+    let high = if a.high >= 0 then a.high / b.low else a.high / b.high
+    return between(low, high)
+  }
+  if op == .remainder and b.low > 0 and b.high > 0 {
+    let most = b.high - 1
+    return between(if a.low >= 0 then 0 else max(a.low, -most), if a.high <= 0 then 0 else min(a.high, most))
+  }
+  if op == .shift_right and b.low >= 0 and b.high >= 0 and b.low < 127 and b.high < 127 {
+    let low = if a.low >= 0 then a.low >> b.high else a.low >> b.low
+    let high = if a.high >= 0 then a.high >> b.low else a.high >> b.high
+    return between(low, high)
+  }
+  if op == .shift_left and b.low >= 0 and b.high >= 0 and b.low < 63 and b.high < 63 {
+    if a.low >= 0 and a.high >= 0 and a.low < 1 << 64 and a.high < 1 << 64 {
+      return between(a.low << b.low, a.high << b.high)
+    }
+  }
+  if op == .bits_and {
+    if a.low >= 0 and b.low >= 0 { return between(0, min(a.high, b.high)) }
+    if a.low >= 0 { return between(0, a.high) }
+    if b.low >= 0 { return between(0, b.high) }
+  }
+  if (op == .bits_or or op == .bits_xor) and a.low >= 0 and b.low >= 0 {
+    return between(if op == .bits_or then max(a.low, b.low) else 0, ones(max(a.high, b.high)))
+  }
+  return any
+}
+
+// The least number of set bits alone that is no less than [n].
+positional fn ones(n: i128) -> i128 {
+  var all = n
+  for k in 0..7 { all = all | (all >> (1i128 << k)) }
+  return max(all, n)
+}
+
+// Between which numbers the step [row] of [kids] always gives one.
+positional fn range_of(p: &Pools.Pool, row: &Pools.Node, kids: [u32]) -> Pools.Range {
+  let all = Pools.full(row.type)
+  if not all.is_known { return all }
+  let op = row.op
+  let first = kids[0] else { return all }
+  let second = kids[1] else first
+  let third = kids[2] else first
+  let a = p.node(first).range
+  let b = p.node(second).range
+  let had = p.type(first)
+  if op == .select { return Pools.meets(all, Pools.joins(b, p.node(third).range)) }
+  if op.is_binary() and (row.type.kind.is_integer() or not op.within(.multiply, .divide)) and had == row.type {
+    let made = exact(op, a, b)
+    if not made.is_known or op == .rotate_left or op == .rotate_right { return all }
+    if row.mode == .saturate {
+      return between(min(max(made.low, all.low), all.high), min(max(made.high, all.low), all.high))
+    }
+    if Pools.within(made, all) { return made }
+    let is_sum = op.within(.add, .multiply) or op == .shift_left
+    return if row.mode == .proved and is_sum then Pools.meets(all, made) else all
+  }
+  if op == .convert or op == .wrap or op == .narrow {
+    let is_number = had.lanes == 1 and had.kind.is_integer() and row.type.kind.is_integer()
+    return if is_number and Pools.within(a, all) then a else all
+  }
+  if op.within(.count_ones, .trailing_zeros) { return between(0, i128(had.kind.bytes()) * 8) }
+  return all
+}

@@ -14,6 +14,7 @@ import Modules
 import Operators
 import People
 import Settling
+import Stirring
 import Types
 import Typing
 import Writing
@@ -85,8 +86,17 @@ positional fn crowd(c: &Writing.Writer, param: Modules.Param) {
   let people = param.fills
   let node = param.node
   let long = c.s.plain(.u64)
-  let at = d.work(Core.Step(op = .stack, type = d.place_type(people, true)), [])
-  let _ = d.put(Core.Step(op = .begin, flags = .made, type = people), stack([at]))
+  // Members with scripts have the words of their rows beside the population, so that all of what holds it is made.
+  var whole: Stirring.Holding? = none
+  if Stirring.rows_of(&c, people) > 0 { whole = Stirring.holding_of(&c, people) }
+  var made_of = people
+  if let one = whole { made_of = one.type }
+  let room = d.work(Core.Step(op = .stack, type = d.place_type(made_of, true)), [])
+  let _ = d.put(Core.Step(op = .begin, flags = .made, type = made_of), stack([room]))
+  var at = room
+  if let one = whole {
+    at = d.pure(Core.Step(op = .member, type = d.place_type(people, true), number = one.nth), stack([room]))
+  }
   let here = Writing.Found(is = .place, type = people, value = at, writes = true)
   let of = c.s.row(people).is.of
   let each = c.s.row(param.type).is.of

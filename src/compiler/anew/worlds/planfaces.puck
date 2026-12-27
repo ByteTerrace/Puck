@@ -41,11 +41,41 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
   functions(&s, &f)
   f.it.scripts = scripts(&s, &f)
   f.it.exported = exported(&s, &f)
+  if not start_values(&s, &f) { return false }
   f.it.types = f.types.used()
   let pen = stack(Pens.Pen)
   pen.write(&s.kept.from)
   if not Interfaces.pass(&pen, &f.it) { return false }
   to = pen.text
+  return true
+}
+
+// An interface says a start value for each number of what a variant holds, also where the declaration says none. Those
+// are zeros, and how many they are only the pass that measures the types knows: it goes over those in front of the enum,
+// of which the enum is made. Costs a pass over the types for each enum that holds a value.
+positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
+  let all = f.types.used()
+  for i in 0..length(all) {
+    let of = all[i]
+    if of.form != .named or not any(for v in of.variants where v.type != 0 and length(v.lanes) == 0) { continue }
+    let measured = stack(Interfaces.Interface)
+    measured.types = all[0..i]
+    let pen = stack(Pens.Pen)
+    pen.write(&s.kept.from)
+    if not Interfaces.pass(&pen, &measured) { return false }
+    let ways: &[Interfaces.Variant] = s.kept.zeros(length(of.variants))
+    for k in 0..min(length(ways), length(of.variants)) {
+      var way = of.variants[k]
+      if way.type != 0 and length(way.lanes) == 0 {
+        let held = measured.types[way.type - 1] else { return false }
+        let zeros: &[Interfaces.Lane] = s.kept.zeros(Interfaces.lanes(held.parts))
+        way.lanes = zeros
+        if of.marks == Interfaces.is_optional { way.begins = held.begins }
+      }
+      ways[k] = way
+    }
+    all[i].variants = ways
+  }
   return true
 }
 
@@ -94,6 +124,7 @@ export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
       }
       made.members = bare
     }
+    if not start_values(&s, &f) { return false }
     f.it.types = f.types.used()
     let pen = stack(Pens.Pen)
     pen.write(&s.kept.from)

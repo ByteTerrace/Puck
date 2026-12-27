@@ -250,11 +250,8 @@ positional fn each_lane(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
 }
 
 // Learns that the result [value] of a construct is [is_so]: if one way alone gives that, that way was taken.
-positional fn from_ways(
-  k: &Proof.Knowledge,
-  value: Core.Value,
-  own: Core.Step,
-  is_so: bool) depth 64 bound greatest(u32,
+positional fn from_ways(k: &Proof.Knowledge, value: Core.Value, own: Core.Step, is_so: bool) depth 64 bound greatest(
+  u32,
 ) {
   var way = nowhere
   var given = nowhere

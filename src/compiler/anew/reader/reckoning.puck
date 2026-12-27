@@ -194,12 +194,54 @@ export positional fn start(
   // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
   let inner = Typing.ungrouped(&c.s, node)
   let is_named = c.s.kind(inner) == .Name or c.s.kind(inner) == .Select
+  if not can_begin(&c, node, inner, cell_of(&c, type), is_named) { return 0 }
   if is_named and of_table(&c, Bodies.expression(&c, inner, 0), type, &all) {
     return Constants.run_of(&c, all.used())
   }
   let is_right = if c.s.kind(inner) == .List then listed(&c, inner, type, &all)
       else value(&c, node, cell_of(&c, type), &all)
   return if is_right then Constants.run_of(&c, all.used()) else 0
+}
+
+// Whether elements of the type [of] can begin with what [node] says for them, or why not. Only numbers and names of
+// an enum can be said for all at once; of others `0` alone, which begins each as its type says and gives no run. An
+// array of structs that hold arrays, or of what leads somewhere, has no value to begin with at all.
+positional fn can_begin(c: &Writing.Writer, node: u32, inner: u32, of: u32, is_named: bool) -> bool {
+  let row = c.s.row(of)
+  if row.is.form == .maybe { return true }
+  let is_number = row.is.form == .plain or (row.is.form == .choice and row.is.marks & .set == .none)
+  let is_listed = c.s.kind(inner) == .List or c.s.kind(inner) == .Text or is_named
+  if not is_listed and not is_number {
+    let startable: Types.Traits = .has_zero | .can_start
+    let is_zero = c.s.kind(inner) == .Number and c.s.word(inner, 0) == "0"
+    if not is_zero or row.traits & startable != startable { begins_as_members_say(&c, node) }
+    return false
+  }
+  if row.traits & .in_place != .none {
+    begins_as_members_say(&c, node)
+    return false
+  }
+  if row.is.form != .plain and row.traits & (.holds_view | .holds_address | .open) != .none {
+    c.s.tell(
+      .A004,
+      node,
+      "An array of views, addresses or an open type begins with nothing that is written\nhelp: Leave the value out.",
+      "",
+      "",
+    )
+    return false
+  }
+  return true
+}
+
+positional fn begins_as_members_say(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .A004,
+    node,
+    "An array, or a struct that has one, begins here as its members say\nhelp: Leave the value out, and give the members defaults.",
+    "",
+    "",
+  )
 }
 
 // Puts the numbers of the table that [found] is behind [to], if an array of the type [type] can begin with it.
@@ -395,6 +437,8 @@ positional fn turned(
     if last == body { fresh(&c) }
     let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
     d.end_names(names)
+    // The names of the turns before are of no use to anybody, and [fresh] would copy all of them for each element.
+    d.locals.truncate(names)
     if not is_right { return 0 }
     wrap(made += 1)
   }

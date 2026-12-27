@@ -164,6 +164,9 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
   let y = if b == nowhere then Bounds.any else Proof.range_of(&k, b)
   match own.op {
     add, subtract, multiply, divide, remainder, least, greatest, shift_left, shift_right, bits_and, bits_or, bits_xor {
+      // The steps of a product are the product of those of its factors. Of one that counts others nothing is known here,
+      // and a sum that it stands in weighs it.
+      if own.op == .multiply and not is_plain_product(&k, own.value, a, b) { return Bounds.any }
       let all = Bounds.result(own.op.machine(), x, y)
       // No square is below zero, and none of its lanes.
       return if own.op == .multiply and a == b then all.meet(Bounds.from(Edges.End())) else all
@@ -285,6 +288,11 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
     bytes_of { return Bounds.between(0, greatest(u32)) }
     else { return Bounds.any }
   }
+}
+
+// Whether the product [v] of [a] and [b] counts as many steps as the two do, one times the other.
+positional fn is_plain_product(k: &Proof.Knowledge, v: u32, a: u32, b: u32) -> bool {
+  return Proof.unit_of(&k, v) == Proof.unit_of(&k, a).times(Proof.unit_of(&k, b))
 }
 
 // Whether a comparison holds, if that is known here.
@@ -441,6 +449,7 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
       k.r.learn_less(b, 0, v)
     }
     multiply {
+      if not is_plain_product(&k, v, a, b) { return }
       made_before(&k, own, v, a, b, x, y)
       products(&k, v, a, b, x, y)
     }

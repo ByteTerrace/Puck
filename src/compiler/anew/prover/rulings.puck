@@ -266,13 +266,7 @@ positional fn is_whole_steps(s: &Relations.Sum, unit: Edges.End, due: Edges.End)
 
 // Whether no value of the formula [s], in steps of which [unit] are 1, is the number [number] of steps of which [of]
 // are 1: what all its terms have in common does not divide what is between them. [shared] counts in steps of both.
-positional fn never_is(
-  s: &Relations.Sum,
-  unit: Edges.End,
-  number: i256,
-  of: Edges.End,
-  shared: Edges.End,
-) -> bool {
+positional fn never_is(s: &Relations.Sum, unit: Edges.End, number: i256, of: Edges.End, shared: Edges.End) -> bool {
   let up = shared.quotient(unit).held() else { return false }
   let other = shared.quotient(of).held() else { return false }
   let plus = s.plus * up else { return false }

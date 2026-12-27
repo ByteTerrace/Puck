@@ -395,6 +395,14 @@ export positional fn step(w: &Weaving.Loom, own: Core.Step) -> bool {
     notes(&w, own.value, from)
     return true
   }
+  // A lane of a vector that was converted where it was read is a converted number, which lies so much further on.
+  if own.op == .lane and is_converted(&w, a) {
+    var from = shot_of(&w, a) else { return false }
+    w.l.set(own.value, w.l.lane(w.l.one(a), own.number))
+    from.offset = sat(from.offset + sat(own.number * w.l.plain(own.type).kind.bytes()))
+    notes(&w, own.value, from)
+    return true
+  }
   if own.op == .subtract and is_converted(&w, a) {
     let from = shot_of(&w, a) else { return false }
     let b = w.l.body.read(own, 1)

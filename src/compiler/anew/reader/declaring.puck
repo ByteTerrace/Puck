@@ -218,7 +218,8 @@ positional fn member(
   if value == nowhere { return own }
   let row = c.s.row(type)
   // One value does not begin all of an array of structs, as a number does for one of numbers.
-  if row.is.form == .array and c.s.row(row.is.of).is.form == .record and c.s.kind(value) == .Invoke
+  let holds_structs = row.is.form == .array and c.s.row(row.is.of).is.form == .record
+  if (holds_structs or (row.is.form == .record and row.traits & .in_place != .none)) and c.s.kind(value) == .Invoke
       and c.s.called(c.s.name(c.s.first(value), 0)).means != .constant {
     c.s.tell(
       .A004,

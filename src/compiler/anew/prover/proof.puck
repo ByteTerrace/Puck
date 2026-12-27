@@ -277,7 +277,11 @@ export positional fn same(k: &Knowledge, v: u32, a: u32) {
   if a == nowhere or unit_of(&k, v) != unit_of(&k, a) { return }
   let own = k.body.value(a)
   let maker = if own.is == .result then k.body.step(own.of).op else .nothing
-  let is_sum = maker == .add or maker == .subtract or maker == .negate or maker == .multiply or maker == .shift_left
+  let is_sum = maker == .add
+      or maker == .subtract
+      or maker == .negate
+      or maker == .multiply
+      or maker == .shift_left
       or maker == .scale
   if own.is != .constant and not is_sum {
     k.r.join(v, a)
@@ -345,4 +349,3 @@ export positional fn is_sure(k: &Knowledge) -> bool { return all(for one in k.tu
 
 // Any number of turns.
 export fn any_turns() -> Bounds.Range { return Bounds.Range(low = Edges.End(), high = Edges.power(64)) }
-

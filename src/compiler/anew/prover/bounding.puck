@@ -227,9 +227,7 @@ export positional fn fits_type(k: &Proof.Knowledge, v: u32, type: u32) -> bool {
   let due = Proof.step_of(&k, type)
   // A formula counts other steps than the type that it goes to. The limits say nothing of an end that is left open.
   if has != due {
-    return not is_open
-        and limits.low.is_ratio_within(due, x.low, has)
-        and x.high.is_ratio_within(has, limits.high, due)
+    return not is_open and limits.low.is_ratio_within(due, x.low, has) and x.high.is_ratio_within(has, limits.high, due)
   }
   if not is_open and x.within(limits) { return true }
   for side in 0..2 {

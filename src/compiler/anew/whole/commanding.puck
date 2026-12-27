@@ -1,0 +1,36 @@
+/// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
+/// [done]; what it does lies in a module of its own.
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling
+import Assembling
+import Os
+import Shell
+
+entry(start: ptr) -> u32 {
+  let missing = Os.lacking()
+  if length(missing) != 0 {
+    Shell.warn("puckc needs ")
+    Shell.warn(missing)
+    Shell.warn(" to run.\n")
+    return 1
+  }
+  return Shell.run(work = address(command), start = start)
+}
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) {
+    Shell.say("puckc: the system gives no memory\n")
+    return 1
+  }
+  let all = m.arguments() else { return 2 }
+  return done(&m, (all[0] else Shell.Path()).text, all[min(1, length(all))..])
+}
+
+// Does the command [word] with the words behind it. Returns the exit code.
+positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
+  if word == "compose" { return Assembling.compose(&m, rest) }
+  Shell.warn("puckc: the new compiler has no command `")
+  Shell.warn(word)
+  Shell.warn("` yet\n")
+  return 2
+}

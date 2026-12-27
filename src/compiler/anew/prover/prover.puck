@@ -4,8 +4,8 @@
 ///     let proof = stack(Proof.Knowledge)
 ///     if Prover.open(&proof, &system) { Prover.walk(&proof, body, f, heads, types, false, &facts) }
 ///
-/// **Ways.** What a condition says holds in the region behind it. Behind a construct that holds which holds at the
-/// end of each way out of it ([Meetings]).
+/// **Ways.** What a condition says holds in the region behind it. Behind a construct that holds which holds at the end
+/// of each way out of it ([Meetings]).
 ///
 /// **Loops.** Of what a loop carries nothing is known at the beginning of a turn but what holds for every turn. Trials
 /// find that ([Recurrences]). With it the loop is walked once more, and that walk counts.
@@ -15,7 +15,11 @@
 ///
 /// **What is learned here, and why it is so:**
 /// - [walk]: what a function asks of a call holds, since every caller proves it or takes its `else`.
-/// - [step] on `assume` and `trust`: whoever wrote the step, or had the state before, answers for it.
+/// - [step] on `trust`: whoever had the state before proved what it says of itself.
+/// - [step] on `assume`: the reader writes one for a population alone, that a slot which is taken lies below the number
+///   of slots. `Populations` takes no other: `allocate` proves that, and its `property` tries it for each number of
+///   slots around a word. A number that comes out of kept state and that no function here proves gets a check, and no
+///   `assume`.
 module Prover
 import Bounding
 import Bounds
@@ -287,10 +291,9 @@ positional fn mixes(k: &Proof.Knowledge, own: Core.Step) -> bool {
   match own.op {
     add, subtract, least, greatest, clamp, remainder, negate, absolute, vector, insert, lane, lane_at, total, wrap,
         saturate, reveal {
-      return own.count != 0 and any(for v in k.body.reads(own)
-          where own.op != .lane_at or v == a {
-        not is_one_unit(&k, v, own.value)
-      })
+      return own.count != 0 and any(for v in k.body.reads(own) where own.op != .lane_at or v == a {
+            not is_one_unit(&k, v, own.value)
+          })
     }
     select {
       let all = k.body.reads(own)

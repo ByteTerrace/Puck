@@ -296,6 +296,20 @@ positional fn handed(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(
   if let one = own.get(0) { p.room.push(&to, one) }
 }
 
+// From how many words on a value goes by the address of a block.
+const least_block: u32 = 8
+
+// The address of a block that a value of [type] lies in. Only that of a result is written, by the callee.
+positional fn block(p: &Maker, types: &Types.Table, type: u32, is_written: bool) -> Word {
+  return Word(
+    shape = shape(&p, &types, type, false, is_written),
+    is_filled = is_written,
+    is_address = true,
+    is_flat = is_flat(&types, type),
+    bytes = i64(types.row(type).bytes),
+  )
+}
+
 // The words of all parameters and of a result, as the convention of a module has them: of parameters with the types
 // [params] in their order, and of a result of the type [result_type], or 0 for none. Returns `false` where the code
 // hands over fewer words than that.
@@ -312,6 +326,25 @@ positional fn signature(
   let (all_takes, all_gives) = (p.all_takes, p.all_gives)
   p.all_takes = not_counted
   p.all_gives = not_counted
+  // Fewer words are those of a function whose large values lie in blocks of the caller's frame (`spec/abi.md` §1).
+  if takes.count > all_takes or gives.count > all_gives {
+    takes.count = 0
+    if gives.count >= least_block {
+      p.room.push(&takes, block(&p, &types, result_type, true))
+      gives.count = 0
+    }
+    for type in params {
+      let is = types.row(type).is
+      if is.form == .behaviour { continue }
+      let own = stack(Lists.List(Word))
+      handed(&p, &types, type, &own)
+      if is.form == .record and own.count >= least_block {
+        p.room.push(&takes, block(&p, &types, type, false))
+      } else {
+        p.room.push_all(&takes, own.used())
+      }
+    }
+  }
   let fits = takes.count <= all_takes and gives.count <= all_gives
   if all_takes != not_counted { while takes.count < all_takes bound greatest(u32) { p.room.push(&takes, Word()) } }
   if all_gives != not_counted { while gives.count < all_gives bound greatest(u32) { p.room.push(&gives, Word()) } }

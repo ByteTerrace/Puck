@@ -361,17 +361,15 @@ positional fn first_word(promise: &Promise, word: u32) -> u32 {
   return at
 }
 
-// Whether the places [a] and [b] of the frame lie in one buffer. The end of a buffer is a place of it too, though the
-// next one may begin there.
+// Whether the places [a] and [b] of the frame lie in one buffer. The end of one is no place of it, since the next one
+// may begin there.
 positional fn is_one_buffer(promise: &Promise, a: i64, b: i64) -> bool {
   let x = byte_of(a)
   let y = byte_of(b)
   if x >= most_bytes or y >= most_bytes { return false }
   let p = first_word(&promise, x / 8)
   let q = first_word(&promise, y / 8)
-  if p == q { return p < most_words or x == y }
-  if x % 8 == 0 and x > 0 and q < most_words and first_word(&promise, sat(x / 8 - 1)) == q { return true }
-  return y % 8 == 0 and y > 0 and p < most_words and first_word(&promise, sat(y / 8 - 1)) == p
+  return p == q and (p < most_words or x == y)
 }
 
 // Whether the address [from] of the frame lies in a buffer, or right behind one, as that of an empty view.

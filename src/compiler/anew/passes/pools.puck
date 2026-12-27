@@ -67,6 +67,7 @@ export struct Node {
   seen: Range = Range()        /// and what is so behind the conditions that hold now.
   truth: u8 = 0                /// Whether it is known to hold now (1) or not to (2).
   stands: u32 = nowhere        /// What stands for it now: a number that a condition says it is.
+  alias: u32 = nowhere         /// What stands for it everywhere, as the start of what a loop never changes.
   /// Of a value that a branch gives, and that is one of two others by the condition [asks].
   asks: u32 = nowhere
   yes: u32 = nowhere
@@ -227,7 +228,7 @@ export positional fn ask(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) ->
   if u64(p.held) >= length(p.heads) { p.widen() }
   let mask = length(p.heads)
   if mask == 0 { return 0 }
-  var at = u32(p.heads[h % mask] else 0)
+  var at = p.heads[h % mask]
   while at != 0 bound greatest(u32) {
     let n = at - 1
     let one = &p.nodes.used()[n] else { break }
@@ -261,6 +262,24 @@ export positional fn ask(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) ->
   if let place = &p.heads[h % mask] { place = wrap(made + 1) }
   p.held = sat(p.held + 1)
   return made
+}
+
+/// The node [op] of [kids] and nothing else, if there is one.
+export positional fn find(p: &Pool, op: Pir.Op, type: Pir.Type, kids: [u32]) -> u32? {
+  let like = stack(Node)
+  like = Node()
+  like.op = op
+  like.type = type
+  let h = hash_of(&p, &like, kids, [])
+  let mask = length(p.heads)
+  if mask == 0 { return none }
+  var at = p.heads[h % mask]
+  while at != 0 bound greatest(u32) {
+    let one = p.node(at - 1)
+    if one.op == op and one.type == type and p.listed(one.kids) == kids and not one.is_pinned { return at - 1 }
+    at = wrap(one.next + 1)
+  }
+  return none
 }
 
 // Makes the table four times as large.
@@ -340,6 +359,18 @@ export positional fn is_truth(p: &Pool, n: u32, holds: bool) -> bool {
   let one = p.node(n)
   return one.op == .constant and one.type.kind == .bool and one.type.lanes <= 1
       and one.range.low == (if holds then 1 else 0)
+}
+
+/// What stands for [n] here.
+export positional fn stand(p: &Pool, n: u32) -> u32 {
+  var at = n
+  while true bound 64 {
+    let one = p.node(at)
+    let to = if one.alias != nowhere then one.alias else one.stands
+    if to == nowhere { return at }
+    at = to
+  }
+  return at
 }
 
 /// [n] without the claims around it: the same number, wherever it is read.

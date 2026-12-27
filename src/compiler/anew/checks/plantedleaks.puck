@@ -304,3 +304,465 @@ example {
     Lastcheck.Called(next = 8, hands = x0, leads = x0, fills = x0)
   ])) == .handed
 }
+
+// ==== More of them, by an assembler
+
+// ---- Writes that leave a part of a register
+
+// vmovq xmm0, rdi; vinserti128 ymm0, ymm0, xmm0, 1; movaps xmm0, xmm1; vmovupd [rsi + 0], ymm0; ret. The move without
+// VEX leaves the upper half as it was.
+const keeps_upper_half: [u8] = [
+  0xC4, 0xE1, 0xF9, 0x6E, 0xC7, 0xC4, 0xE3, 0x7D, 0x38, 0xC0, 0x01, 0x0F, 0x28, 0xC1, 0xC5, 0xFD, 0x11, 0x06, 0xC3
+]
+// vmovq xmm0, rdi; vinserti128 ymm0, ymm0, xmm0, 1; vmovaps xmm0, xmm1; vmovupd [rsi + 0], ymm0; ret
+const clears_upper_half: [u8] = [
+  0xC4, 0xE1, 0xF9, 0x6E, 0xC7, 0xC4, 0xE3, 0x7D, 0x38, 0xC0, 0x01, 0xC5, 0xF8, 0x28, 0xC1, 0xC5, 0xFD, 0x11, 0x06,
+  0xC3
+]
+// mov [rsp - 128], r8; xorps xmm15, xmm15; lea r10, [rsp - 128]; lea r11, [rsp + 0]; 1: vmovdqu64 [r10 + 0], zmm15;
+// add r10, 64; cmp r10, r11; jne 1b; ret. The 48 bytes above are what was there before, whatever that is, and no
+// zeros.
+const erases_by_old_lanes: [u8] = [
+  0x4C, 0x89, 0x44, 0x24, 0x80, 0x45, 0x0F, 0x57, 0xFF, 0x4C, 0x8D, 0x54, 0x24, 0x80, 0x4C, 0x8D, 0x1C, 0x24, 0x62,
+  0x51, 0xFE, 0x48, 0x7F, 0x3A, 0x49, 0x83, 0xC2, 0x40, 0x4D, 0x39, 0xDA, 0x75, 0xF1, 0xC3
+]
+// mov [rsp - 128], r8; vxorps xmm15, xmm15, xmm15; lea r10, [rsp - 128]; lea r11, [rsp + 0]; 1: vmovdqu64 [r10 + 0],
+// zmm15; add r10, 64; cmp r10, r11; jne 1b; ret
+const erases_by_64: [u8] = [
+  0x4C, 0x89, 0x44, 0x24, 0x80, 0xC4, 0x41, 0x00, 0x57, 0xFF, 0x4C, 0x8D, 0x54, 0x24, 0x80, 0x4C, 0x8D, 0x1C, 0x24,
+  0x62, 0x51, 0xFE, 0x48, 0x7F, 0x3A, 0x49, 0x83, 0xC2, 0x40, 0x4D, 0x39, 0xDA, 0x75, 0xF1, 0xC3
+]
+// xor dil, dil; mov rax, rdi; test rax, rax; je 1f; 1: ret
+const xors_a_byte: [u8] = [0x40, 0x30, 0xFF, 0x48, 0x89, 0xF8, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+// xor edi, edi; mov rax, rdi; test rax, rax; je 1f; 1: ret
+const xors_four_bytes: [u8] = [0x31, 0xFF, 0x48, 0x89, 0xF8, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+// mov word ptr [rsp - 8], si; mov word ptr [rsp - 6], di; mov eax, [rsp - 8]; test rax, rax; je 1f; 1: ret. Two bytes
+// are the secret.
+const moves_two_bytes: [u8] = [
+  0x66, 0x89, 0x74, 0x24, 0xF8, 0x66, 0x89, 0x7C, 0x24, 0xFA, 0x8B, 0x44, 0x24, 0xF8, 0x48, 0x85, 0xC0, 0x74, 0x00,
+  0xC3
+]
+// mov [rsp - 8], esi; mov [rsp - 4], edi; mov eax, [rsp - 8]; test rax, rax; je 1f; 1: ret
+const moves_four_bytes: [u8] = [
+  0x89, 0x74, 0x24, 0xF8, 0x89, 0x7C, 0x24, 0xFC, 0x8B, 0x44, 0x24, 0xF8, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// movq xmm0, rdi; pinsrq xmm0, rsi, 1; movq rax, xmm0; test rax, rax; je 1f; 1: ret
+const puts_a_lane: [u8] = [
+  0x66, 0x48, 0x0F, 0x6E, 0xC7, 0x66, 0x48, 0x0F, 0x3A, 0x22, 0xC6, 0x01, 0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x85,
+  0xC0, 0x74, 0x00, 0xC3
+]
+// movq xmm0, rsi; pinsrq xmm0, rsi, 1; movq rax, xmm0; test rax, rax; je 1f; 1: ret
+const puts_a_public_lane: [u8] = [
+  0x66, 0x48, 0x0F, 0x6E, 0xC6, 0x66, 0x48, 0x0F, 0x3A, 0x22, 0xC6, 0x01, 0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x85,
+  0xC0, 0x74, 0x00, 0xC3
+]
+// movq xmm0, rdi; movss xmm0, xmm1; movq rax, xmm0; test rax, rax; je 1f; 1: ret. Four bytes of xmm0 are written.
+const moves_a_single: [u8] = [
+  0x66, 0x48, 0x0F, 0x6E, 0xC7, 0xF3, 0x0F, 0x10, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x85, 0xC0, 0x74, 0x00,
+  0xC3
+]
+// movq xmm0, rdi; movaps xmm0, xmm1; movq rax, xmm0; test rax, rax; je 1f; 1: ret
+const moves_all_singles: [u8] = [
+  0x66, 0x48, 0x0F, 0x6E, 0xC7, 0x0F, 0x28, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xC0, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// vmovq xmm0, rdi; kmovq k1, rdx; vmovdqu64 zmm0{k1}, zmm1; vmovq rax, xmm0; test rax, rax; je 1f; 1: ret
+const merges_lanes: [u8] = [
+  0xC4, 0xE1, 0xF9, 0x6E, 0xC7, 0xC4, 0xE1, 0xFB, 0x92, 0xCA, 0x62, 0xF1, 0xFE, 0x49, 0x6F, 0xC1, 0xC4, 0xE1, 0xF9,
+  0x7E, 0xC0, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// vmovq xmm0, rdi; kmovq k1, rdx; vmovdqu64 zmm0{k1}{z}, zmm1; vmovq rax, xmm0; test rax, rax; je 1f; 1: ret
+const zeroes_lanes: [u8] = [
+  0xC4, 0xE1, 0xF9, 0x6E, 0xC7, 0xC4, 0xE1, 0xFB, 0x92, 0xCA, 0x62, 0xF1, 0xFE, 0xC9, 0x6F, 0xC1, 0xC4, 0xE1, 0xF9,
+  0x7E, 0xC0, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// vmovq xmm0, rdi; kmovq k1, rdx; vpcompressq zmm0{k1}, zmm1; ret
+const packs_and_merges: [u8] = [
+  0xC4, 0xE1, 0xF9, 0x6E, 0xC7, 0xC4, 0xE1, 0xFB, 0x92, 0xCA, 0x62, 0xF2, 0xFD, 0x49, 0x8B, 0xC8, 0xC3
+]
+
+example {
+  x64(keeps_upper_half, rdi) == .stored and x64(clears_upper_half, rdi) == .nothing
+  x64_buffers(erases_by_old_lanes, r8, 0xFFFFu64 << 48, []) == .kept
+  x64_buffers(erases_by_64, r8, 0xFFFFu64 << 48, []) == .nothing
+  x64(xors_a_byte, rdi) == .jump and x64(xors_four_bytes, rdi) == .nothing
+  x64(moves_two_bytes, rdi) == .jump and x64(moves_four_bytes, rdi) == .nothing
+  x64(puts_a_lane, rdi) == .jump and x64(puts_a_public_lane, rdi) == .nothing
+  x64(moves_a_single, rdi) == .jump and x64(moves_all_singles, rdi) == .nothing
+  x64(merges_lanes, rdi) == .jump and x64(zeroes_lanes, rdi) == .nothing
+  // It reads the old lanes too, and stands on no list of what takes the same time.
+  x64(packs_and_merges, rdi) == .timing and x64(packs_and_merges, 0) == .nothing
+}
+
+// ---- Masks, masked memory, and vectors above 15
+
+// mov [rsp - 64], rdi; kmovq k1, rdx; vmovdqu64 [rsp - 64]{k1}, zmm1; mov rax, [rsp - 64]; test rax, rax; je 1f; 1:
+// ret. What the mask leaves out is the secret still.
+const stores_by_mask: [u8] = [
+  0x48, 0x89, 0x7C, 0x24, 0xC0, 0xC4, 0xE1, 0xFB, 0x92, 0xCA, 0x62, 0xF1, 0xFE, 0x49, 0x7F, 0x4C, 0x24, 0xFF, 0x48,
+  0x8B, 0x44, 0x24, 0xC0, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// mov [rsp - 64], rdi; kmovq k1, rdx; vmovdqu64 [rsp - 64], zmm1; mov rax, [rsp - 64]; test rax, rax; je 1f; 1: ret
+const stores_whole: [u8] = [
+  0x48, 0x89, 0x7C, 0x24, 0xC0, 0xC4, 0xE1, 0xFB, 0x92, 0xCA, 0x62, 0xF1, 0xFE, 0x48, 0x7F, 0x4C, 0x24, 0xFF, 0x48,
+  0x8B, 0x44, 0x24, 0xC0, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// kmovq k1, rdi; vmovdqu64 zmm0{k1}{z}, [rsi + 0]; ret
+const loads_by_mask: [u8] = [0xC4, 0xE1, 0xFB, 0x92, 0xCF, 0x62, 0xF1, 0xFE, 0xC9, 0x6F, 0x06, 0xC3]
+// kmovq k1, rdx; vmovdqu64 zmm0{k1}{z}, [rsi + 0]; ret
+const loads_by_public_mask: [u8] = [0xC4, 0xE1, 0xFB, 0x92, 0xCA, 0x62, 0xF1, 0xFE, 0xC9, 0x6F, 0x06, 0xC3]
+// kmovq k2, rdi; kortestq k2, k2; je 1f; 1: ret
+const asks_a_mask: [u8] = [0xC4, 0xE1, 0xFB, 0x92, 0xD7, 0xC4, 0xE1, 0xF8, 0x98, 0xD2, 0x74, 0x00, 0xC3]
+// kmovq k2, rdx; kortestq k2, k2; je 1f; 1: ret
+const asks_a_public_mask: [u8] = [0xC4, 0xE1, 0xFB, 0x92, 0xD2, 0xC4, 0xE1, 0xF8, 0x98, 0xD2, 0x74, 0x00, 0xC3]
+// vmovq xmm17, rdi; vmovq rax, xmm17; test rax, rax; je 1f; 1: ret
+const goes_by_vector_17: [u8] = [
+  0x62, 0xE1, 0xFD, 0x08, 0x6E, 0xCF, 0x62, 0xE1, 0xFD, 0x08, 0x7E, 0xC8, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// vmovq xmm17, rdi; vmovq rax, xmm1; test rax, rax; je 1f; 1: ret
+const goes_by_vector_1: [u8] = [
+  0x62, 0xE1, 0xFD, 0x08, 0x6E, 0xCF, 0xC4, 0xE1, 0xF9, 0x7E, 0xC8, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// vmovq xmm17, rdi; vpcompressb [rsp - 64], zmm17; ret
+const packs_a_secret: [u8] = [0x62, 0xE1, 0xFD, 0x08, 0x6E, 0xCF, 0x62, 0xE2, 0x7D, 0x48, 0x63, 0x4C, 0x24, 0xC0, 0xC3]
+// mov [rsp - 8], rdi; kmovq k1, rdx; vpcompressb [rsp - 64]{k1}, zmm1; mov rax, [rsp - 8]; test rax, rax; je 1f; 1:
+// ret
+const packs_into_memory: [u8] = [
+  0x48, 0x89, 0x7C, 0x24, 0xF8, 0xC4, 0xE1, 0xFB, 0x92, 0xCA, 0x62, 0xF2, 0x7D, 0x49, 0x63, 0x4C, 0x24, 0xC0, 0x48,
+  0x8B, 0x44, 0x24, 0xF8, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+
+example {
+  x64(stores_by_mask, rdi) == .jump and x64(stores_whole, rdi) == .nothing
+  x64(loads_by_mask, rdi) == .address and x64(loads_by_public_mask, rdi) == .nothing
+  x64(asks_a_mask, rdi) == .jump and x64(asks_a_public_mask, rdi) == .nothing
+  x64(goes_by_vector_17, rdi) == .jump and x64(goes_by_vector_1, rdi) == .nothing
+  x64(packs_a_secret, rdi) == .timing and x64(packs_a_secret, 0) == .nothing
+  x64(packs_into_memory, rdi) == .jump and x64(packs_into_memory, 0) == .nothing
+}
+
+// ---- Bytes that name what is not followed, and ways that nobody would follow
+
+// mov rax, rdi; movzx eax, ah; test rax, rax; je 1f; 1: ret. The bytes 8 to 15 of a register.
+const takes_ah: [u8] = [0x48, 0x89, 0xF8, 0x0F, 0xB6, 0xC4, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+// mov rax, rdx; movzx eax, al; test rax, rax; je 1f; 1: ret
+const takes_al: [u8] = [0x48, 0x89, 0xD0, 0x0F, 0xB6, 0xC0, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+// bt [rsi + 0], rdi; ret
+const tests_a_far_bit: [u8] = [0x48, 0x0F, 0xA3, 0x3E, 0xC3]
+// bt [rsi + 0], 3; ret
+const tests_a_near_bit: [u8] = [0x48, 0x0F, 0xBA, 0x26, 0x03, 0xC3]
+// mov rax, rdi
+const runs_past_its_end: [u8] = [0x48, 0x89, 0xF8]
+// .byte 0xEB, 2; movabs rax, 0x90C30074FF854890; ret. The first jump leads into the number, which is `nop`, `test
+// rdi, rdi`, `je` and `ret`.
+const hides_a_jump: [u8] = [0xEB, 0x02, 0x48, 0xB8, 0x90, 0x48, 0x85, 0xFF, 0x74, 0x00, 0xC3, 0x90, 0xC3]
+// .byte 0xEB, 0; movabs rax, 0x90C30074FF854890; ret
+const hides_nothing: [u8] = [0xEB, 0x00, 0x48, 0xB8, 0x90, 0x48, 0x85, 0xFF, 0x74, 0x00, 0xC3, 0x90, 0xC3]
+
+example {
+  x64(takes_ah, rdi) == .unknown and x64(takes_al, rdi) == .nothing
+  x64(tests_a_far_bit, rdi) == .unknown and x64(tests_a_near_bit, rdi) == .nothing
+  x64(runs_past_its_end, 0) == .through
+  x64(hides_a_jump, rdi) == .jump and x64(hides_nothing, rdi) == .nothing
+}
+
+// ---- Addresses that are worked out, cut in pieces or put away on one way
+
+// add rdi, [rsi + 0]; mov rax, [rdi + 0]; test rax, rax; je 1f; 1: ret
+const adds_from_memory: [u8] = [0x48, 0x03, 0x3E, 0x48, 0x8B, 0x07, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+// mov rax, rsi; add rax, [rsi + 0]; mov rax, [rax + 0]; test rax, rax; je 1f; 1: ret
+const adds_a_number: [u8] = [0x48, 0x89, 0xF0, 0x48, 0x03, 0x06, 0x48, 0x8B, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+// mov [rsp - 8], rdi; movups xmm0, [rsp - 16]; movups [rsp - 32], xmm0; mov rax, [rsp - 24]; mov rax, [rax + 0]; test
+// rax, rax; je 1f; 1: ret. The address goes from one word to another beside what lies in front of it.
+const moves_it_by_halves: [u8] = [
+  0x48, 0x89, 0x7C, 0x24, 0xF8, 0x0F, 0x10, 0x44, 0x24, 0xF0, 0x0F, 0x11, 0x44, 0x24, 0xE0, 0x48, 0x8B, 0x44, 0x24,
+  0xE8, 0x48, 0x8B, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// mov [rsp - 8], rsi; movups xmm0, [rsp - 16]; movups [rsp - 32], xmm0; mov rax, [rsp - 24]; mov rax, [rax + 0]; test
+// rax, rax; je 1f; 1: ret
+const moves_another: [u8] = [
+  0x48, 0x89, 0x74, 0x24, 0xF8, 0x0F, 0x10, 0x44, 0x24, 0xF0, 0x0F, 0x11, 0x44, 0x24, 0xE0, 0x48, 0x8B, 0x44, 0x24,
+  0xE8, 0x48, 0x8B, 0x00, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// test rdx, rdx; je 1f; mov [rsp - 8], rdi; 1: mov rax, [rsp - 8]; mov [rax + 0], r8; ret
+const puts_away_once: [u8] = [
+  0x48, 0x85, 0xD2, 0x74, 0x05, 0x48, 0x89, 0x7C, 0x24, 0xF8, 0x48, 0x8B, 0x44, 0x24, 0xF8, 0x4C, 0x89, 0x00, 0xC3
+]
+// test rdx, rdx; je 1f; 1: mov [rsp - 8], rdi; mov rax, [rsp - 8]; mov [rax + 0], r8; ret
+const puts_away_always: [u8] = [
+  0x48, 0x85, 0xD2, 0x74, 0x00, 0x48, 0x89, 0x7C, 0x24, 0xF8, 0x48, 0x8B, 0x44, 0x24, 0xF8, 0x4C, 0x89, 0x00, 0xC3
+]
+// lea rax, [rsp - 16]; test rdx, rdx; cmovne rax, rsi; mov [rax + 0], r8; ret
+const frame_or_public: [u8] = [
+  0x48, 0x8D, 0x44, 0x24, 0xF0, 0x48, 0x85, 0xD2, 0x48, 0x0F, 0x45, 0xC6, 0x4C, 0x89, 0x00, 0xC3
+]
+// mov rax, [rdi + 16]; test rax, rax; je 1f; 1: ret
+const reads_behind_it: [u8] = [0x48, 0x8B, 0x47, 0x10, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+// mov rax, [rdi + 8]; test rax, rax; je 1f; 1: ret
+const reads_a_public_part: [u8] = [0x48, 0x8B, 0x47, 0x08, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3]
+
+// What is said of a thing of 16 bytes behind the first operand, of which the first 8 are secret.
+positional fn x64_half(code: [u8]) -> Lastcheck.Why {
+  let p = stack(Lastcheck.Promise)
+  x64_takes(&p, 0)
+  p.shapes[7] = 1
+  p.stretches = stack([
+    Lastcheck.Stretch(shape = 1, from = 0, to = 8),
+    Lastcheck.Stretch(shape = 1, from = 16, to = 1000, is_behind = true)
+  ])
+  return found_in(.x64, code, &p)
+}
+
+example {
+  x64_leads(adds_from_memory, 0, Beside()) == .jump and x64_leads(adds_a_number, 0, Beside()) == .nothing
+  x64_leads(moves_it_by_halves, 0, Beside()) == .jump and x64_leads(moves_another, 0, Beside()) == .nothing
+  x64_leads(puts_away_once, r8, Beside()) == .stored and x64_leads(puts_away_always, r8, Beside()) == .nothing
+  x64_leads(frame_or_public, r8, Beside()) == .stored
+  // The same store of a public number.
+  x64_leads(frame_or_public, 0, Beside()) == .nothing
+  x64_half(reads_behind_it) == .jump and x64_half(reads_a_public_part) == .nothing
+}
+
+// ---- Buffers beside each other, and what a call may do with one
+
+// mov [rsp - 16], r8; lea rdi, [rsp - 32]; test rdx, rdx; je 1f; lea rdi, [rsp - 16]; 1: .byte 0xE8, 0, 0, 0, 0; mov
+// [rsp - 16], 0; ret. On one way the buffer that holds the secret is handed over, on the other the one below it.
+const hands_either: [u8] = [
+  0x4C, 0x89, 0x44, 0x24, 0xF0, 0x48, 0x8D, 0x7C, 0x24, 0xE0, 0x48, 0x85, 0xD2, 0x74, 0x05, 0x48, 0x8D, 0x7C, 0x24,
+  0xF0, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x44, 0x24, 0xF0, 0x00, 0x00, 0x00, 0x00, 0xC3
+]
+// mov [rsp - 16], r8; lea rdi, [rsp - 32]; test rdx, rdx; je 1f; lea rdi, [rsp - 32]; 1: .byte 0xE8, 0, 0, 0, 0; mov
+// [rsp - 16], 0; ret
+const hands_the_lower: [u8] = [
+  0x4C, 0x89, 0x44, 0x24, 0xF0, 0x48, 0x8D, 0x7C, 0x24, 0xE0, 0x48, 0x85, 0xD2, 0x74, 0x05, 0x48, 0x8D, 0x7C, 0x24,
+  0xE0, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x44, 0x24, 0xF0, 0x00, 0x00, 0x00, 0x00, 0xC3
+]
+// mov [rsp - 32], r8; xorps xmm15, xmm15; lea r10, [rsp - 32]; lea r11, [rsp + 0]; test rdx, rdx; je 1f; lea r10,
+// [rsp - 16]; 1: movups [r10 + 0], xmm15; add r10, 16; cmp r10, r11; jne 1b; ret. On one way the loop begins behind
+// the secret.
+const begins_behind_it: [u8] = [
+  0x4C, 0x89, 0x44, 0x24, 0xE0, 0x45, 0x0F, 0x57, 0xFF, 0x4C, 0x8D, 0x54, 0x24, 0xE0, 0x4C, 0x8D, 0x1C, 0x24, 0x48,
+  0x85, 0xD2, 0x74, 0x05, 0x4C, 0x8D, 0x54, 0x24, 0xF0, 0x45, 0x0F, 0x11, 0x3A, 0x49, 0x83, 0xC2, 0x10, 0x4D, 0x39,
+  0xDA, 0x75, 0xF3, 0xC3
+]
+// mov [rsp - 32], r8; xorps xmm15, xmm15; lea r10, [rsp - 32]; lea r11, [rsp + 0]; 1: movups [r10 + 0], xmm15; cmp
+// r10, r11; add r10, 16; jne 1b; ret. The jump asks the flags of the sum.
+const asks_the_sum: [u8] = [
+  0x4C, 0x89, 0x44, 0x24, 0xE0, 0x45, 0x0F, 0x57, 0xFF, 0x4C, 0x8D, 0x54, 0x24, 0xE0, 0x4C, 0x8D, 0x1C, 0x24, 0x45,
+  0x0F, 0x11, 0x3A, 0x4D, 0x39, 0xDA, 0x49, 0x83, 0xC2, 0x10, 0x75, 0xF3, 0xC3
+]
+// sub rsp, 40; lea rdi, [rsp + 0]; lea rsi, [rsp + 16]; .byte 0xE8, 0, 0, 0, 0; lea rdi, [rsp + 0]; .byte 0xE8, 0, 0,
+// 0, 0; mov [rsp + 0], 0; mov [rsp + 8], 0; add rsp, 40; ret. The first call writes secrets into the lower buffer.
+const hands_the_filled: [u8] = [
+  0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x3C, 0x24, 0x48, 0x8D, 0x74, 0x24, 0x10, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48,
+  0x8D, 0x3C, 0x24, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x44,
+  0x24, 0x08, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x28, 0xC3
+]
+// sub rsp, 40; lea rdi, [rsp + 0]; lea rsi, [rsp + 16]; .byte 0xE8, 0, 0, 0, 0; lea rdi, [rsp + 16]; .byte 0xE8, 0,
+// 0, 0, 0; mov [rsp + 0], 0; mov [rsp + 8], 0; add rsp, 40; ret
+const hands_the_other: [u8] = [
+  0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x3C, 0x24, 0x48, 0x8D, 0x74, 0x24, 0x10, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48,
+  0x8D, 0x7C, 0x24, 0x10, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7,
+  0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x28, 0xC3
+]
+// sub rsp, 40; lea rdi, [rsp + 0]; .byte 0xE8, 0, 0, 0, 0; mov [rax + 0], r9; mov rax, [rsp + 0]; mov [rsp + 0], 0;
+// mov [rsp + 8], 0; add rsp, 40; test rax, rax; je 1f; 1: ret. The address that the call gives may be that of the
+// buffer.
+const writes_by_what_came: [u8] = [
+  0x48, 0x83, 0xEC, 0x28, 0x48, 0x8D, 0x3C, 0x24, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x89, 0x08, 0x48, 0x8B, 0x04,
+  0x24, 0x48, 0xC7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00, 0x48,
+  0x83, 0xC4, 0x28, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// sub rsp, 24; .byte 0xE8, 0, 0, 0, 0; mov rax, [rsp - 8]; add rsp, 24; test rax, rax; je 1f; 1: ret. What a callee
+// leaves below the stack pointer.
+const reads_what_is_left: [u8] = [
+  0x48, 0x83, 0xEC, 0x18, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x44, 0x24, 0xF8, 0x48, 0x83, 0xC4, 0x18, 0x48,
+  0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+// sub rsp, 8; mov [rsp + 0], r8; .byte 0xE8, 0, 0, 0, 0; add rsp, 8; ret. The first operand on the stack.
+const hands_a_word: [u8] = [
+  0x48, 0x83, 0xEC, 0x08, 0x4C, 0x89, 0x04, 0x24, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x08, 0xC3
+]
+// .byte 0xE8, 0, 0, 0, 0; ret
+const hands_an_address: [u8] = [0xE8, 0x00, 0x00, 0x00, 0x00, 0xC3]
+// mov [rsp - 16], r8; mov [rsp - 16], 0; ret
+const fills_a_member: [u8] = [0x4C, 0x89, 0x44, 0x24, 0xF0, 0x48, 0xC7, 0x44, 0x24, 0xF0, 0x00, 0x00, 0x00, 0x00, 0xC3]
+
+// The same with two buffers of 16 bytes: they begin 32 and 16 bytes under the stack pointer, or 40 and 24 if
+// `is_lower`. The shape 1 has 16 secret bytes, the shape 2 only the first 8 of 16.
+struct Two {
+  secret: u128 = 0
+  shape: u8 = 0            // That of the first operand.
+  is_lower: bool = false
+  calls: [Lastcheck.Called] = []
+  reaches: [Lastcheck.Reach] = []
+  read_only: u64 = 0
+  shown: [u64] = []
+}
+
+positional fn x64_two(code: [u8], by: Two) -> Lastcheck.Why {
+  let p = stack(Lastcheck.Promise)
+  x64_takes(&p, by.secret)
+  let held = stack([u64; 64])
+  let starts = stack([u64; 64])
+  held[top] = if by.is_lower then 0xFu64 << 59 else 0xFu64 << 60
+  starts[top] = if by.is_lower then 5u64 << 59 else 5u64 << 60
+  p.buffers = held
+  p.starts = starts
+  p.calls = by.calls
+  p.reaches = by.reaches
+  p.shapes[7] = by.shape
+  p.read_only[0] = by.read_only
+  p.shown = by.shown
+  p.stretches = stack([
+    Lastcheck.Stretch(shape = 1, from = 0, to = 16),
+    Lastcheck.Stretch(shape = 2, from = 0, to = 8)
+  ])
+  return found_in(.x64, code, &p)
+}
+
+example {
+  let hands = stack([Lastcheck.Called(next = 25, hands = rdi, kills = killed)])
+  x64_two(hands_either, Two(secret = r8, calls = hands)) == .handed
+  x64_two(hands_the_lower, Two(secret = r8, calls = hands)) == .nothing
+  x64_two(begins_behind_it, Two(secret = r8)) == .kept
+  x64_two(asks_the_sum, Two(secret = r8)) == .kept
+  let two = stack([
+    Lastcheck.Called(next = 18, hands = rdi, leads = rdi, fills = rdi, kills = killed),
+    Lastcheck.Called(next = 27, hands = rdi, kills = killed),
+    Lastcheck.Called(next = 28, hands = rdi, kills = killed)
+  ])
+  let flat = stack([Lastcheck.Reach(next = 18, hand = 7, shape = 1, bytes = 16, is_flat = true)])
+  x64_two(hands_the_filled, Two(is_lower = true, calls = two, reaches = flat)) == .handed
+  x64_two(hands_the_other, Two(is_lower = true, calls = two, reaches = flat)) == .nothing
+}
+
+example {
+  // The number in r9 is a secret, and the call leaves it as it was.
+  let alone = 1u128 << 9
+  let gives = stack([Lastcheck.Called(
+    next = 13,
+    hands = rdi,
+    leads = rdi,
+    kills = killed & ~alone,
+    has_result = true,
+    shape = 1,
+  )])
+  let public = stack([Lastcheck.Called(next = 13, hands = rdi, leads = rdi, kills = killed & ~alone)])
+  x64_two(writes_by_what_came, Two(secret = alone, is_lower = true, calls = gives)) == .jump
+  // Memory that nobody calls secret takes none at all, and a public number goes there.
+  x64_two(writes_by_what_came, Two(secret = alone, is_lower = true, calls = public)) == .stored
+  x64_two(writes_by_what_came, Two(is_lower = true, calls = public)) == .nothing
+  x64_buffers(reads_what_is_left, 0, 0, stack([Lastcheck.Called(next = 9, kills = killed, leaves = 2)])) == .jump
+  x64_buffers(reads_what_is_left, 0, 0, stack([Lastcheck.Called(next = 9, kills = killed)])) == .nothing
+  x64_buffers(hands_a_word, r8, 0, stack([Lastcheck.Called(next = 13, slots = 1, kills = killed)])) == .handed
+  x64_buffers(hands_a_word, r8, 0, stack([Lastcheck.Called(next = 13, slot_takes = 1, kills = killed)])) == .nothing
+}
+
+// Memory of secrets that goes to a callee which knows something else of it.
+example {
+  let fills = stack([Lastcheck.Called(next = 5, hands = rdi, leads = rdi, fills = rdi, kills = killed)])
+  let all = stack([Lastcheck.Reach(next = 5, hand = 7, shape = 1, bytes = 16, is_flat = true)])
+  let half = stack([Lastcheck.Reach(next = 5, hand = 7, shape = 2, bytes = 16, is_flat = true)])
+  x64_two(hands_an_address, Two(shape = 1, calls = fills, reaches = all)) == .nothing
+  x64_two(hands_an_address, Two(shape = 2, calls = fills, reaches = half)) == .nothing
+  // Its second half is public here and secret there, and the other way round.
+  x64_two(hands_an_address, Two(shape = 2, calls = fills, reaches = all)) == .handed
+  x64_two(hands_an_address, Two(shape = 1, calls = fills, reaches = half)) == .handed
+  // It is only read here.
+  x64_two(hands_an_address, Two(shape = 1, calls = fills, reaches = all, read_only = 2)) == .handed
+}
+
+// ---- Members of a struct in the frame that its type calls public
+
+// The word of 64 bytes in which the 64 bytes under the stack pointer lie, among those of all that is followed.
+const under: u32 = 255
+
+example {
+  // Of the buffer 16 bytes under the stack pointer the first word is public, or the second.
+  let first = stack([u64; 512])
+  let second = stack([u64; 512])
+  first[under] = 0xFFu64 << 48
+  second[under] = 0xFFu64 << 56
+  x64_two(fills_a_member, Two(secret = r8, shown = first)) == .stored
+  x64_two(fills_a_member, Two(secret = r8, shown = second)) == .nothing
+  // A callee that writes secrets over all of the lower buffer, whose second word is public, or that of the other one.
+  let fills = stack([
+    Lastcheck.Called(next = 18, hands = rdi, leads = rdi, fills = rdi, kills = killed),
+    Lastcheck.Called(next = 27, hands = rdi, kills = killed),
+    Lastcheck.Called(next = 28, hands = rdi, kills = killed)
+  ])
+  let flat = stack([Lastcheck.Reach(next = 18, hand = 7, shape = 1, bytes = 16, is_flat = true)])
+  let lower = stack([u64; 512])
+  let upper = stack([u64; 512])
+  lower[under] = 0xFFu64 << 32
+  upper[under] = 0xFFu64 << 48
+  x64_two(hands_the_other, Two(is_lower = true, calls = fills, reaches = flat, shown = lower)) == .handed
+  x64_two(hands_the_other, Two(is_lower = true, calls = fills, reaches = flat, shown = upper)) == .nothing
+}
+
+// ---- ARM64: the same thoughts
+
+// fmov d0, x0; mov v0.d[1 + 0], x2; fmov x3, d0; cbz x3, #4; ret. The lower lane stays.
+const arm_puts_a_lane: [u32] = [0x9E670000, 0x4E181C40, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// fmov d0, x0; fmov d0, d1; fmov x3, d0; cbz x3, #4; ret. All of the register is written.
+const arm_moves_a_double: [u32] = [0x9E670000, 0x1E604020, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// fmov d5, x0; tbl v0.16b, {v4.16b, v5.16b}, v3.16b; fmov x3, d0; cbz x3, #4; ret. The secret is in the second
+// register of the table.
+const arm_looks_up_in_two: [u32] = [0x9E670005, 0x4E032080, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// fmov d5, x0; tbl v0.16b, {v4.16b}, v3.16b; fmov x3, d0; cbz x3, #4; ret
+const arm_looks_up_in_one: [u32] = [0x9E670005, 0x4E030080, 0x9E660003, 0xB4000023, 0xD65F03C0]
+// stur x0, [sp, #-0x10]; sub x4, sp, #0x10; stlxr w5, x2, [x4 + 0]; ldur x3, [sp, #-0x10]; cbz x3, #4; ret. The store
+// does not happen where another thread came between.
+const arm_stores_or_not: [u32] = [0xF81F03E0, 0xD10043E4, 0xC805FC82, 0xF85F03E3, 0xB4000023, 0xD65F03C0]
+// stur x0, [sp, #-0x10]; sub x4, sp, #0x10; stlr x2, [x4 + 0]; ldur x3, [sp, #-0x10]; cbz x3, #4; ret
+const arm_stores_at_once: [u32] = [0xF81F03E0, 0xD10043E4, 0xC89FFC82, 0xF85F03E3, 0xB4000023, 0xD65F03C0]
+// crc32cx w3, w2, x0; ret
+const arm_counts_a_check: [u32] = [0x9AC05C43, 0xD65F03C0]
+// mul x3, x2, x0; ret
+const arm_multiplies: [u32] = [0x9B007C43, 0xD65F03C0]
+
+example {
+  arm(arm_puts_a_lane, x0) == .jump and arm(arm_moves_a_double, x0) == .nothing
+  arm(arm_looks_up_in_two, x0) == .jump and arm(arm_looks_up_in_one, x0) == .nothing
+  arm(arm_stores_or_not, x0) == .jump and arm(arm_stores_at_once, x0) == .nothing
+  arm(arm_counts_a_check, x0) == .timing and arm(arm_multiplies, x0) == .nothing
+}
+
+// stur x0, [sp, #-8]; ldur q0, [sp, #-0x10]; stur q0, [sp, #-0x20]; ldur x2, [sp, #-0x18]; ldr x3, [x2 + 0]; cbz x3,
+// #4; ret
+const arm_moves_it_by_halves: [u32] = [
+  0xF81F83E0, 0x3CDF03E0, 0x3C9E03E0, 0xF85E83E2, 0xF9400043, 0xB4000023, 0xD65F03C0
+]
+// stur x1, [sp, #-8]; ldur q0, [sp, #-0x10]; stur q0, [sp, #-0x20]; ldur x2, [sp, #-0x18]; ldr x3, [x2 + 0]; cbz x3,
+// #4; ret
+const arm_moves_another: [u32] = [0xF81F83E1, 0x3CDF03E0, 0x3C9E03E0, 0xF85E83E2, 0xF9400043, 0xB4000023, 0xD65F03C0]
+// cbz x2, #8; stur x0, [sp, #-8]; ldur x3, [sp, #-8]; str x8, [x3 + 0]; ret
+const arm_puts_away_once: [u32] = [0xB4000042, 0xF81F83E0, 0xF85F83E3, 0xF9000068, 0xD65F03C0]
+// cbz x2, #4; stur x0, [sp, #-8]; ldur x3, [sp, #-8]; str x8, [x3 + 0]; ret
+const arm_puts_away_always: [u32] = [0xB4000022, 0xF81F83E0, 0xF85F83E3, 0xF9000068, 0xD65F03C0]
+// add x3, x0, x2; ldr x3, [x3 + 0]; cbz x3, #4; ret
+const arm_loads_by_a_sum: [u32] = [0x8B020003, 0xF9400063, 0xB4000023, 0xD65F03C0]
+// add x3, x1, x2; ldr x3, [x3 + 0]; cbz x3, #4; ret
+const arm_loads_by_another: [u32] = [0x8B020023, 0xF9400063, 0xB4000023, 0xD65F03C0]
+
+example {
+  arm_leads(arm_moves_it_by_halves, 0) == .jump and arm_leads(arm_moves_another, 0) == .nothing
+  arm_leads(arm_puts_away_once, x8) == .stored and arm_leads(arm_puts_away_always, x8) == .nothing
+  arm_leads(arm_loads_by_a_sum, 0) == .jump and arm_leads(arm_loads_by_another, 0) == .nothing
+}
+
+// stur x8, [sp, #-0x80]; sub x16, sp, #0x80; mov x17, #0x80; add x17, x16, x17; str xzr, [x16 + 0]; add x16, x16, #8;
+// cmp x16, x17; b.ne #0xfffffffffffffff4; ret. Zeros over 128 bytes, 8 at a time.
+const arm_erases_by_loop: [u32] = [
+  0xF81803E8, 0xD10203F0, 0xD2801011, 0x8B110211, 0xF900021F, 0x91002210, 0xEB11021F, 0x54FFFFA1, 0xD65F03C0
+]
+// stur x8, [sp, #-0x80]; sub x16, sp, #0x80; mov x17, #0x80; add x17, x16, x17; str xzr, [x16 + 0]; add x16, x16,
+// #0x10; cmp x16, x17; b.ne #0xfffffffffffffff4; ret. It steps over 8 bytes each time.
+const arm_erases_every_other: [u32] = [
+  0xF81803E8, 0xD10203F0, 0xD2801011, 0x8B110211, 0xF900021F, 0x91004210, 0xEB11021F, 0x54FFFFA1, 0xD65F03C0
+]
+
+example {
+  arm_buffers(arm_erases_by_loop, x8, 0xFFFFu64 << 48, []) == .nothing
+  arm_buffers(arm_erases_every_other, x8, 0xFFFFu64 << 48, []) == .kept
+}

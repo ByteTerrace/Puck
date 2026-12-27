@@ -195,6 +195,10 @@ export positional fn whole_beside(c: &Writing.Writer, number: Exacts.Number, typ
 /// Tells that [found], which stands at [node], cannot go where a [type] is due.
 export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) {
   let to = c.s.row(type).is
+  if found.is == .function {
+    called_for(&c, node)
+    return
+  }
   if found.is == .nothing {
     c.s.tell(.T022, node, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
     return
@@ -495,7 +499,22 @@ export positional fn is_number(c: &Writing.Writer, found: Writing.Found, node: u
   return false
 }
 
+// A function that stands where a number or another value is due was meant to be called, whatever else is wrong.
+positional fn called_for(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .N008,
+    node,
+    "Expected a value, but `{a}` is a function\nhelp: Call it with arguments.\nplaceholder: 0",
+    c.s.tree.text_of(node),
+    "",
+  )
+}
+
 positional fn no_number(c: &Writing.Writer, found: Writing.Found, node: u32) {
+  if found.is == .function {
+    called_for(&c, node)
+    return
+  }
   let is = c.s.row(found.type).is
   if found.is == .nothing {
     c.s.tell(

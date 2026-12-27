@@ -10,6 +10,7 @@ import Operators
 import Designating
 import Rooms
 import Settling
+import Shading
 import Types
 import Typing
 import Writing
@@ -123,6 +124,7 @@ export positional fn names(
     let _ = Designating.declare(&c, local, token)
     return
   }
+  Shading.of_snapshot(&c, node, part)
   if own.is == .nothing {
     Operators.mismatch(&c, own, 0, part)
     local.stands = .nothing

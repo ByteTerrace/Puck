@@ -1210,7 +1210,8 @@ positional fn shaded(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let one = argument(&c, &state, k)
     let given = state.found[k] else Writing.Found()
     // A row of a table, or all of it, is many values, of which no snapshot is taken.
-    let is_rows = is_shown and given.is == .constant and c.s.row(given.type).is.form == .array
+    let form = c.s.row(given.type).is.form
+    let is_rows = is_shown and given.is != .place and (form == .array or form == .view)
     let came = if is_rows then Shading.no_snapshot(&c, state.node)
         else if is_shown and given.is == .place then given else Settling.value(&c, given, one)
     state.found[k] = came else { break }
