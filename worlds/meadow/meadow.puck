@@ -934,23 +934,27 @@ pass shared: compute(4) {
     var tilt: float32 = 0.045
     var far: float32 = 4.2
     var lift: float32 = 0.5
-    for k in 0..4 {
-      if latest(dogs.at[3 - k]) == none { continue }
-      let was = shown_before(dogs.at[3 - k]) != none
+    let k = latest(dogs.lead)
+    if latest(dogs.at[k]) != none {
+      let was = shown_before(dogs.at[k]) != none and shown_before(dogs.lead) == k
       if was {
-        spot = shown(dogs.bodies[3 - k].camera.spot.position)
-        turn = shown(dogs.bodies[3 - k].camera.turn)
-        tilt = shown(dogs.bodies[3 - k].camera.tilt)
+        spot = shown(dogs.bodies[k].camera.spot.position)
+        turn = shown(dogs.bodies[k].camera.turn)
+        tilt = shown(dogs.bodies[k].camera.tilt)
       } else {
         spot = (
-          float32(latest(dogs.bodies[3 - k].camera.spot.position.x)),
-          float32(latest(dogs.bodies[3 - k].camera.spot.position.y))
+          float32(latest(dogs.bodies[k].camera.spot.position.x)),
+          float32(latest(dogs.bodies[k].camera.spot.position.y))
         )
-        turn = float32(latest(dogs.bodies[3 - k].camera.turn))
-        tilt = float32(latest(dogs.bodies[3 - k].camera.tilt))
+        turn = float32(latest(dogs.bodies[k].camera.turn))
+        tilt = float32(latest(dogs.bodies[k].camera.tilt))
       }
-      far = 2.1
-      lift = 0.62
+      // With others in the game it looks between them, from farther away.
+      let apart: float32x2 = (float32(latest(dogs.bodies[k].apart.x)), float32(latest(dogs.bodies[k].apart.y)))
+      let more = Basin.long2(apart)
+      spot = spot + apart * 0.5
+      far = 2.1 + 0.8 * more
+      lift = 0.62 + 0.06 * more
     }
     // From a noon in the south to an evening before whoever looks at the pass.
     let hour = float32(latest(book.hour)) / float32(day)
@@ -1394,8 +1398,8 @@ pass sheep: graphics(screen, depth) {
 }
 
 pass shepherds: graphics(screen, depth) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: float32x4, deep: float32x2) {
-    if latest(dogs.at[n]) == none { return (Basin.none_at, (0, 0), (0, 0, 0, 0), (0, 0)) }
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: float32x4, deep: float32x3) {
+    if latest(dogs.at[n]) == none { return (Basin.none_at, (0, 0), (0, 0, 0, 0), (0, 0, 0)) }
     let v = Basin.view_of(shared[0], shared[1], screen_size)
     let at = shown(dogs.bodies[n].at)
     let up = shown(dogs.bodies[n].up)
@@ -1419,16 +1423,16 @@ pass shepherds: graphics(screen, depth) {
         clamp(Basin.long2(way) / 1.8, 0, 1),
         up + (if latest(dogs.crooks[n].left) > 0 then 8 else 0)
       ),
-      (p.w, opens)
+      (p.w, opens, float32(latest(dogs.bodies[n].rank)))
     )
   }
-  fragment(p: float32x2, kind: float32x4, deep: float32x2) -> color0 {
+  fragment(p: float32x2, kind: float32x4, deep: float32x3) -> color0 {
     let part = Basin.shepherd_at(p, kind.x, kind.y, kind.z, kind.w, deep.y)
     if part == 0 { discard }
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let paint = match part {
-      1 { Basin.kingfisher }
-      2 { Basin.kingfisher_shade }
+      1 { Basin.cloak_of(deep.z, false) }
+      2 { Basin.cloak_of(deep.z, true) }
       4 { Paints.brass }
       5 { Basin.wool }
       else { Paints.ink }

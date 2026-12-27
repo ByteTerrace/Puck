@@ -42,6 +42,14 @@ export const vermilion_shade: float32x3 = (0.31, 0.012, 0.022)
 /// The shepherd, who is the only cold thing by day. Red is for danger alone.
 export const kingfisher: float32x3 = (0, 0.52, 0.56)
 export const kingfisher_shade: float32x3 = (0, 0.2, 0.27)
+/// The cloak of each player by the [rank], or its shade: the first is the kingfisher, then ultramarine, orchid and
+/// snow.
+export positional fn cloak_of(rank: float32, is_shade: bool) -> float32x3 {
+  if rank < 1.5 { return if is_shade then kingfisher_shade else kingfisher }
+  if rank < 2.5 { return if is_shade then (0.02, 0.035, 0.3) else (0.05, 0.13, 0.68) }
+  if rank < 3.5 { return if is_shade then (0.26, 0.03, 0.24) else (0.66, 0.13, 0.52) }
+  return if is_shade then (0.4, 0.52, 0.7) else (0.82, 0.92, 1)
+}
 /// What glows under the wool of a sheep after dark, and the grass below it.
 export const glow: float32x3 = (0.62, 1, 0.08)
 export const glow_grass: float32x3 = (0.07, 0.36, 0.05)

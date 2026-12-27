@@ -1,0 +1,486 @@
+/// A wolf in sheep's clothing. One sheep of the flock throws the wrong shadow. Whoever hits it puts out the day, and
+/// the shadow stands up, eight times as tall as the shepherd.
+///
+/// The flock is the weapon. While a button is held the sheep whirl around the shepherd, more and more of them. Let go,
+/// and they shoot at the wolf as a river of light and tear the fur off it. Another button leaps, out of the way of the
+/// wolf. When all of its fur is gone, it bursts, and the morning comes back.
+///
+/// Nobody has to play: after a while without a hand the shepherd fights alone.
+module Wolf
+import Gamepads
+import Headings
+import Random
+
+export const herd: u32 = 640
+export const marks_most: u32 = 48
+/// The fur comes off in so many handfuls.
+export const tufts: u32 = 32
+const toughness: u32 = 1500          // hits until it bursts
+const pull: fixed64 = 15             // what falls falls so fast
+const step: fixed64 = 0.0166666      // seconds in a tick
+
+export enum Mood {
+  hidden      /// it walks among the sheep
+  rises
+  howls
+  stalks
+  crouches
+  leaps
+  lands
+  reels
+  dies
+  gone
+}
+
+export enum Does { grazes whirls waits flies tumbles }
+
+/// Something that the picture and the sound answer to.
+export enum Kind { none hit slam howl burst loose step }
+export struct Mark { at: fixed64x3 in -90..=90 = (0, 0, 0) tick: u32 = 0 kind: Kind = .none }
+
+input gamepad: Gamepads.Gamepad
+
+export state {
+  ticks: u32 = 1000
+  still: u32 = 0                       // ticks for which the world holds its breath
+  flash: u32 = 0
+  shake: fixed64 in 0..=2 = 0
+  idle: u32 = 1000                     // ticks without a hand
+  // The shepherd.
+  at: fixed64x2 in -60..=60 = (0, 0)
+  way: fixed64x2 in -30..=30 = (0, 0)
+  up: fixed64 in 0..=20 = 0
+  rise: fixed64 in -30..=30 = 0
+  aim: fixed64x2 in -2..=2 = (0, 1)    // the way from the shepherd to the wolf, a little late
+  charge: fixed64 in 0..=1 = 0
+  tail: [fixed64x3 in -90..=90; 20] = (0, 0, 0)       // where the scarf was
+  // The flock.
+  spots: [fixed64x3 in -90..=90; herd] = (0, 0, 0)
+  ways: [fixed64x3 in -60..=60; herd] = (0, 0, 0)
+  does: [Does; herd] = .grazes
+  since: [u32; herd] = 0
+  is_set: bool = false
+  // The wolf.
+  mood: Mood = .hidden
+  timer: u32 = 0
+  den: fixed64x2 in -60..=60 = (0, 9)
+  run: fixed64x2 in -30..=30 = (0, 0)
+  look: fixed64x2 in -2..=2 = (0, -1)
+  high: fixed64 in 0..=20 = 0
+  climb: fixed64 in -30..=30 = 0
+  size: fixed64 in 0..=1 = 0
+  low: fixed64 in 0..=1 = 0            // how far it crouches,
+  rear: fixed64 in -1..=1 = 0          // how far it throws up its head,
+  jaw: fixed64 in 0..=1 = 0            // and how far it opens its jaws
+  stride: fixed64 = 0
+  hits: u32 = 0
+  blow: u32 = 0                        // hits of this throw
+  torn: [u32; tufts] = 0               // when each handful of fur came off, or 0
+  bare: u32 in 0..=tufts = 0
+  turnings: u32 = 0
+  marks: [Mark; marks_most]
+  next: u32 = 0
+}
+
+positional fn luck(n: u32) -> fixed64 in 0..1 {
+  var x = wrap(n * 0x9e3779b1 + 0x7f4a7c15)
+  x = wrap((x ^ (x >> 15)) * 0x85ebca6b)
+  return Random.fraction(x ^ (x >> 13))
+}
+
+positional fn long(v: fixed64x2 in -128..=128) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
+
+positional fn unit(v: fixed64x2 in -128..=128) -> fixed64x2 in -2..=2 {
+  let far = max(long(v), 0.01)
+  return clamp(v / far, -2, 2)
+}
+
+fn mark(own: &State, at: fixed64x3 in -90..=90, kind: Kind) {
+  own.marks[own.next % marks_most] = Mark(at = at, tick = own.ticks, kind = kind)
+  wrap(own.next += 1)
+}
+
+positional fn turn_to(own: &State, mood: Mood) {
+  own.mood = mood
+  own.timer = 0
+}
+
+// What stands near [at] is thrown up and away.
+fn scatter(own: &State, at: fixed64x2 in -60..=60, wide: fixed64 in 0..=40, hard: fixed64 in 0..=30) {
+  for i in 0..herd {
+    if own.does[i] == .flies { continue }
+    let off = (own.spots[i].x - at.x, own.spots[i].y - at.y)
+    let far = long(clamp(off, -128, 128))
+    if far > wide { continue }
+    let way = unit(clamp(off, -128, 128))
+    let force = hard * (1 - far / max(wide, 1) * 0.6)
+    own.does[i] = .tumbles
+    own.since[i] = 0
+    own.ways[i] = clamp((way.x * force, way.y * force, force * (0.5 + luck(i) * 0.7)), -60, 60)
+  }
+}
+
+// Whether the flock is let go now, and what the hand does: where it pushes, whether it holds, and whether it leaps.
+struct Hand { push: fixed64x2 in -1..=1 = (0, 0) holds: bool = false leaps: bool = false }
+
+fn by_itself(own: &State) -> Hand {
+  let beat = own.ticks % 150
+  let is_shy = own.mood == .crouches or own.mood == .leaps
+  let side: fixed64 = if own.ticks / 300 % 2 == 0 then 0.8 else -0.8
+  if own.mood == .hidden { return Hand(holds = own.timer > 130 and own.timer < 215) }
+  if own.mood == .rises or own.mood == .howls { return Hand() }
+  return Hand(
+    push = if is_shy then (side, 0.5) else (side * 0.6, 0),
+    holds = beat < 95,
+    leaps = own.mood == .leaps and own.timer == 6,
+  )
+}
+
+tick {
+  if not is_set {
+    is_set = true
+    for i in 0..herd {
+      let round = Headings.from_angle(turns = unit64(luck(i)))
+      let far = 2.5 + luck(i + 5000) * 15
+      spots[i] = clamp((round.x * far, round.y * far + 5, 0), -90, 90)
+    }
+  }
+  sat(flash -= 1)
+  shake = max(shake * 0.9 - 0.002, 0)
+  if still > 0 {
+    still -= 1
+    return
+  }
+  wrap(ticks += 1)
+  sat(timer += 1)
+
+  // ---- The hand
+  var hand = Hand()
+  let pad = gamepad
+  let is_there = pad.buttons != .none or abs(pad.push.x) + abs(pad.push.y) > 0.2
+  idle = if is_there then 0 else sat(idle + 1)
+  if idle > 420 {
+    hand = by_itself(own = &state)
+  } else {
+    let throws = pad.buttons & (.west | .east | .north | .right_shoulder | .right_trigger)
+    hand = Hand(push = pad.push, holds = throws != .none, leaps = (pad.pressed & .south) != .none)
+  }
+
+  // ---- The shepherd: forwards is towards the wolf.
+  let to_wolf = unit(clamp(den - at, -128, 128))
+  aim = clamp(aim + (to_wolf - aim) * 0.07, -2, 2)
+  let ahead = unit(aim)
+  let wish = clamp((ahead * -hand.push.y + (ahead.y, -ahead.x) * hand.push.x) * 7.5, -30, 30)
+  let grip: fixed64 = if up > 0 then 0.03 else 0.16
+  way = clamp(way + (wish - way) * grip, -30, 30)
+  at = clamp(at + way * step, -40, 40)
+  if hand.leaps and up == 0 {
+    rise = 7
+    way = clamp(wish * 1.9, -30, 30)
+  }
+  up = clamp(up + rise * step, 0, 20)
+  rise = if up == 0 then 0 else clamp(rise - pull * step, -30, 30)
+  for k in 0..19 { tail[19 - k] = tail[18 - k] }
+  tail[0] = (at.x, at.y, up + 0.72)
+
+  // ---- The flock
+  let was = charge
+  charge = if hand.holds then min(charge + 0.014, 1) else 0
+  if hand.holds and was == 0 { blow = 0 }
+  let is_let_go = was > 0 and not hand.holds
+  if is_let_go { mark(own = &state, at = (at.x, at.y, up + 1), kind = .loose) }
+  let called = u32(floor(charge * herd)) + 24
+  let spin = fixed64(ticks % 45) / 45
+  let chest: fixed64x3 = (den.x, den.y, high + (if mood == .hidden then 0.2 else 1.5 + 4.4 * size))
+  var struck: u32 = 0
+  var last_hit: fixed64x3 in -90..=90 = (0, 0, 0)
+  for i in 0..herd {
+    var p = spots[i]
+    var v = ways[i]
+    let own_luck = luck(i)
+    sat(since[i] += 1)
+    match does[i] {
+      grazes {
+        if hand.holds and (i * 7) % herd < called {
+          does[i] = .whirls
+          since[i] = 0
+        }
+        // They keep near the shepherd, each at a place of its own, and out of the way of the wolf.
+        let round = Headings.from_angle(turns = unit64(own_luck))
+        let far = 3 + luck(i + 5000) * 11
+        let goal = (at.x + round.x * far, at.y + round.y * far)
+        let off = clamp((goal.x - p.x, goal.y - p.y), -128, 128)
+        let from_wolf = clamp((p.x - den.x, p.y - den.y), -128, 128)
+        let near = long(from_wolf)
+        var pace: fixed64 = if long(off) > 3 then 4.5 else 0.7
+        var to = unit(off)
+        if near < 7 and mood != .hidden {
+          to = unit(from_wolf)
+          pace = 8
+        }
+        v = clamp((v.x + (to.x * pace - v.x) * 0.1, v.y + (to.y * pace - v.y) * 0.1, 0), -60, 60)
+        p.z = 0
+      }
+      whirls {
+        let ring = i % 7
+        let times: fixed64 = if i % 2 == 0 then 1 else 2
+        let turn = own_luck + spin * times
+        let round = Headings.from_angle(turns = unit64(clamp(turn - floor(turn), 0, 0.9999)))
+        let wide = 1.1 + ring * 0.24 + (1 - charge) * 1.5
+        let goal = (at.x + round.x * wide, at.y + round.y * wide, up + 0.25 + luck(i + 900) * (0.8 + charge * 2.6))
+        v = clamp(v * 0.72 + (goal - p) * 3.4, -26, 26)
+        if is_let_go {
+          does[i] = .waits
+          since[i] = 0
+        }
+      }
+      waits {
+        // One after the other, so that they come as a river.
+        v = v * 0.93
+        if since[i] > (i * 13) % 34 {
+          does[i] = .flies
+          since[i] = 0
+          let aside = (luck(i + 77) - 0.5) * 24
+          v = clamp((ahead.x * 13 + ahead.y * aside, ahead.y * 13 - ahead.x * aside, 3 + luck(i + 31) * 13), -60, 60)
+        }
+      }
+      flies {
+        if mood == .gone { does[i] = .tumbles }
+        let spread = 3.8 * size + 0.1
+        let goal = (
+          chest.x + look.x * (luck(i + 11) - 0.4) * spread * 1.6,
+          chest.y + look.y * (luck(i + 11) - 0.4) * spread * 1.6,
+          chest.z + (luck(i + 12) - 0.5) * spread
+        )
+        let off = clamp(goal - p, -128, 128)
+        let far = sqrt(off.x * off.x + off.y * off.y + off.z * off.z)
+        let pull_in = min(0.05 + since[i] * 0.008, 0.6)
+        v = clamp(v + (off / max(far, 0.1) * 34 - v) * pull_in, -60, 60)
+        if far < 0.8 and mood != .gone {
+          sat(struck += 1)
+          last_hit = p
+          if struck % 3 == 1 { mark(own = &state, at = p, kind = .hit) }
+          does[i] = .tumbles
+          since[i] = 0
+          let back = unit(clamp((p.x - den.x, p.y - den.y), -128, 128))
+          v = clamp(
+            (
+              back.x * (3 + own_luck * 7) - ahead.x * 5,
+              back.y * (3 + own_luck * 7) - ahead.y * 5,
+              4 + luck(i + 21) * 8
+            ),
+            -60,
+            60,
+          )
+        } else if since[i] > 130 {
+          does[i] = .tumbles
+        }
+      }
+      tumbles {
+        v.z = clamp(v.z - pull * step, -60, 60)
+        if p.z <= 0 and v.z < 0 {
+          v = clamp((v.x * 0.6, v.y * 0.6, -v.z * 0.45), -60, 60)
+          if v.z < 1.2 {
+            does[i] = .grazes
+            since[i] = 0
+          }
+        }
+      }
+    }
+    p = clamp(p + v * step, -90, 90)
+    if p.z < 0 { p.z = 0 }
+    spots[i] = clamp(p, -90, 90)
+    ways[i] = clamp(v, -60, 60)
+  }
+
+  // ---- The wolf
+  var want_low: fixed64 = 0
+  var want_rear: fixed64 = 0
+  var want_jaw: fixed64 = 0.12
+  let to_us = unit(clamp(at - den, -128, 128))
+  let far = long(clamp(at - den, -128, 128))
+  if mood != .hidden and mood != .gone and mood != .dies {
+    let quick: fixed64 = if mood == .leaps then 0.01 else 0.07
+    // It howls in profile, before the moon.
+    let faces: fixed64x2 = if mood == .howls and timer < 80 then (-to_us.y, to_us.x) else to_us
+    look = clamp(look + (faces - look) * quick, -2, 2)
+  }
+  if struck > 0 {
+    sat(blow += struck)
+    shake = min(shake + 0.03, 0.8)
+    if mood == .hidden {
+      // That was no sheep.
+      still = 14
+      flash = 16
+      shake = 1.4
+      size = 0
+      look = to_us
+      turn_to(&state, .rises)
+      mark(own = &state, at = (den.x, den.y, 0.3), kind = .burst)
+      scatter(own = &state, at = den, wide = 16, hard = 11)
+    } else if mood != .rises and mood != .howls and mood != .dies {
+      sat(hits += struck)
+      let gone_now = min(hits * tufts / toughness, tufts)
+      while bare < gone_now bound tufts {
+        torn[bare % tufts] = ticks
+        bare = min(bare + 1, tufts)
+        still = max(still, 2)
+      }
+      if hits >= toughness {
+        turn_to(&state, .dies)
+        still = 20
+        flash = 8
+        shake = 1.5
+      } else if blow > 230 and mood != .reels and mood != .leaps {
+        blow = 0
+        still = 5
+        shake = 1
+        turn_to(&state, .reels)
+      }
+    }
+  }
+  match mood {
+    hidden {
+      size = 0
+      den = (0, 6)
+      run = (0, 0)
+      high = 0
+    }
+    rises {
+      size = min(size + 0.011, 1)
+
+      want_low = 0.7
+      // It grows away from the one who found it.
+      run = to_us * -3.6
+
+      if timer % 9 == 0 { shake = min(shake + 0.12, 0.6) }
+      if timer > 100 { turn_to(&state, .howls) }
+    }
+    howls {
+      size = 1
+      run = run * 0.9
+      want_rear = 1
+      want_jaw = 1
+      if timer % 16 == 14 and timer < 80 {
+        mark(own = &state, at = (den.x, den.y, 4), kind = .howl)
+        shake = min(shake + 0.35, 1)
+        scatter(own = &state, at = den, wide = 11, hard = 8)
+        way = clamp(way + to_us * 3, -30, 30)
+      }
+      if timer > 96 { turn_to(&state, .stalks) }
+    }
+    stalks {
+      let round: fixed64x2 = if turnings % 2 == 0 then (to_us.y, -to_us.x) else (-to_us.y, to_us.x)
+      run = clamp(run + (round * 5.5 + to_us * (far - 12.5) * 1.4 - run) * 0.05, -30, 30)
+      want_low = 0.25
+      if timer > 80 + turnings * 37 % 60 { turn_to(&state, .crouches) }
+    }
+    crouches {
+      run = run * 0.86
+      want_low = 1
+      want_jaw = 0.5
+      if timer > 32 {
+        wrap(turnings += 1)
+        // It comes down where the shepherd is about to be.
+        run = clamp((at + way * 0.3 - den) / 0.72, -26, 26)
+        climb = 5.6
+        high = 0.05
+        turn_to(&state, .leaps)
+      }
+    }
+    leaps {
+      want_jaw = 1
+      want_rear = if climb > 0 then 0.5 else -0.4
+      if high <= 0 {
+        run = run * 0.15
+        shake = 1.5
+        still = 4
+        mark(own = &state, at = (den.x, den.y, 0), kind = .slam)
+        scatter(own = &state, at = den, wide = 10, hard = 15)
+        if far < 3.8 and up < 0.7 {
+          way = clamp(to_us * 13, -30, 30)
+          rise = 6.5
+          up = 0.05
+          charge = 0
+          flash = 5
+        }
+        turn_to(&state, .lands)
+      }
+    }
+    lands {
+      run = run * 0.85
+      want_low = 0.8
+      if timer > 45 { turn_to(&state, .stalks) }
+    }
+    reels {
+      run = clamp(run * 0.9 - to_us * 0.45, -30, 30)
+      want_rear = 1
+      want_jaw = 1
+      if timer > 48 { turn_to(&state, .stalks) }
+    }
+    dies {
+      run = run * 0.8
+      want_rear = 1
+      want_jaw = 1
+      shake = max(shake, min(timer * 0.012, 1.2))
+      if timer % 7 == 0 {
+        let off = (luck(timer) - 0.5, luck(wrap(timer + 9)) - 0.5, luck(wrap(timer + 5)) - 0.3) * 4
+        mark(own = &state, at = clamp((den.x, den.y, 3) + off, -90, 90), kind = .hit)
+      }
+      if timer > 110 {
+        mark(own = &state, at = (den.x, den.y, 3), kind = .burst)
+        mark(own = &state, at = (den.x, den.y, 0), kind = .slam)
+        scatter(own = &state, at = den, wide = 30, hard = 17)
+        still = 10
+        flash = 26
+        shake = 2
+        turn_to(&state, .gone)
+      }
+    }
+    gone {
+      size = if timer < 230 then 1 else max(size - 0.02, 0)
+      run = (0, 0)
+      if timer > 420 {
+        hits = 0
+        bare = 0
+        blow = 0
+        torn = 0
+        at = clamp(at * 0.5, -40, 40)
+        den = (0, 6)
+        turn_to(&state, .hidden)
+      }
+    }
+  }
+  den = clamp(den + run * step, -45, 45)
+  high = clamp(high + climb * step, 0, 20)
+  climb = if high == 0 then 0 else clamp(climb - pull * step, -30, 30)
+  low = clamp(low + (want_low - low) * 0.12, 0, 1)
+  rear = clamp(rear + (want_rear - rear) * 0.1, -1, 1)
+  jaw = clamp(jaw + (want_jaw - jaw) * 0.16, 0, 1)
+  let before = stride
+  stride = stride + long(clamp(run, -128, 128)) * step * 0.2
+  if floor(before * 2) != floor(stride * 2) and high == 0 and size == 1 {
+    mark(own = &state, at = (den.x, den.y, 0), kind = .step)
+    shake = min(shake + 0.1, 1)
+  }
+}
+
+example {
+  // The flock is called, comes, and shows what the wrong shadow belongs to.
+  let own = stack(State)
+  own.idle = 0
+  for i in 0..60 { tick(own = &own, gamepad = Gamepads.Gamepad(buttons = .west)) }
+  own.charge > 0.5 and own.mood == .hidden
+  for i in 0..60 { tick(own = &own, gamepad = Gamepads.Gamepad()) }
+  own.mood == .rises and own.charge == 0
+}
+
+world wolf {
+  rate 60
+  seat gamepad
+  Wolf(gamepad = gamepad)
+  Night(wolf = Wolf)
+  Howls(wolf = Wolf)
+  export sound = Howls.sound
+  budget { cpu 4 MiB, gpu 16 MiB }
+}

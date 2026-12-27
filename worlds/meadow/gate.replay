@@ -11,10 +11,10 @@ seed 7
 1    gamepad 1
 10   stick 1 left -1 0
 70   stick 1 left 0 0
-4500 holds east 6d3e0f44190cc424dbc2350fb3fa8132
-4500 holds fell 63cdb91ab49ab748a87bb505393c3b21
-4500 holds moor 6ac78243a842d59156fda8a2d20f0602
+4500 holds east ee3d2b521e5ca2250b423de7e9b17ca7
+4500 holds fell 0d7b6db1d3bf44785ee8f6601f1b7797
+4500 holds moor 43b1ec88b1fe2b25186b322d118fa82a
 4500 holds rustler 2c4d880d30fe2084312eaceb670204d4
 4500 holds warden 3189989b3acd0585b8a2df86e3bcd53f
-4500 holds west 91cecd490a767217732692a66997be79
+4500 holds west 01108c3320e09833bdda59f0e99da344
 4500 end
