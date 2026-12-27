@@ -437,26 +437,10 @@ positional fn changes(c: &Writing.Writer, type: u32, moment: Modules.Reads) -> b
   return not (moment == .latest and kind.bytes() == 8 and (kind.is_integer() or kind.is_fixed()))
 }
 
-/// Has each function that calls one of shaders be one of them too, and tells where anything else calls one. Then the
-/// passes get their layout ([Drawing]).
+/// Gives the passes their layout ([Drawing]), and asks what cards may do differently. Which function only shaders run,
+/// and who calls one that cannot, the effects say (`Effects.work`).
 export positional fn all(c: &Writing.Writer) {
   Drawing.all(&c)
-  let functions = c.s.m.functions.used()
-  var goes_on = true
-  while goes_on bound nowhere {
-    goes_on = false
-    for k in 0..length(functions) {
-      let f = &functions[k]
-      if f.marks & .shades != .none or f.role != .plain or called_at(&c, f) == nowhere { continue }
-      f.marks = f.marks | .shades
-      goes_on = true
-    }
-  }
-  for f in functions {
-    if f.marks & .shades != .none or f.role == .plain or f.role == .pass { continue }
-    let at = called_at(&c, f)
-    if at != nowhere { cannot_run(&c, at) }
-  }
   uneven(&c)
 }
 
@@ -493,14 +477,4 @@ positional fn uneven(c: &Writing.Writer) {
 /// Tells that the call [node] is one of a function that only shaders run.
 export positional fn cannot_run(c: &Writing.Writer, node: u32) {
   c.s.tell(.E003, node, "`{}` needs a shader\nhelp: Move the calculation into a shader.\nplaceholder: 0", "", "")
-}
-
-// The node of the first step of [f] that calls a function of shaders, or [nowhere].
-positional fn called_at(c: &Writing.Writer, f: Modules.Function) -> u32 {
-  let body = stack(Core.Body)
-  if not Core.show(&c.s.m.core, f.code, &body) { return nowhere }
-  let functions = c.s.m.functions.used()
-  return first(for step in body.steps where step.op == .call {
-    if (functions[step.number] else Modules.Function()).marks & .shades != .none then step.node else nowhere
-  }) else nowhere
 }

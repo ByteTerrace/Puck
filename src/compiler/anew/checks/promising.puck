@@ -6,7 +6,7 @@
 ///     p.begin(chip = .x64, room = &room)
 ///     p.takes(&types, &m, of)
 ///     for each call of the code { p.calls(&types, &m, callee, next) }      // or p.erases, p.reveals
-///     p.ends()
+///     if not p.ends() { return false }
 ///     Lastcheck.check(&p.promise, length(code), read, &found, from)
 module Promising
 import ArmReading
@@ -47,6 +47,8 @@ export struct Maker {
   shaped: Lists.List(u64)                /// By shape less 1 the type, and in the low bit whether it repeats.
   called: Lists.List(Lastcheck.Called)
   reaches: Lists.List(Lastcheck.Reach)
+  backs: Lists.List(Lastcheck.Reach)
+  returns: Lists.List(Lastcheck.Reach)
   buffered: &[u64] = []
   started: &[u64] = []
   laid: Lists.List(Laying)               /// The buffers in their order,
@@ -55,36 +57,20 @@ export struct Maker {
   shown: &[u64] = []                     /// and by byte of the frame whether a type calls it public there.
   frozen: [u64; 4] = 0                   /// The shapes of memory that is only read, a bit each.
   cpu: Chips.Row             /// The processor whose code is checked.
-  /// How many words the code hands over and gives back at the next function that is told of, or [not_counted]. More
-  /// than its types come to are what a pass added, as how deep a recursion may still go: they are public to the
-  /// function, and each call of it is held to that. Fewer are a convention that nobody knows here, and nothing holds
-  /// then.
-  all_takes: u32 = greatest(u32)
-  all_gives: u32 = greatest(u32)
+  /// How many words the code hands over and gives back at the next function that is told of, or none. More than its
+  /// types come to are what a pass added, as how deep a recursion may still go: they are public to the function, and
+  /// each call of it is held to that. Fewer are a convention that nobody knows here, and nothing holds then.
+  all_takes: u32? = none
+  all_gives: u32? = none
   promise: Lastcheck.Promise
 }
 
-/// What stands for a number of words that nobody counted.
-export const not_counted: u32 = greatest(u32)
-
-/// Begins anew, for code of [chip]. All comes from the source of [room].
+/// Begins [p], which nobody has used before, for code of [chip]. All comes from the source of [room].
 export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) {
   p.room = room
-  p.stretches = Lists.List(memory = [])
-  p.shaped = Lists.List(memory = [])
-  p.called = Lists.List(memory = [])
-  p.reaches = Lists.List(memory = [])
-  p.laid = Lists.List(memory = [])
-  p.homes = Lists.List(memory = [])
-  p.turns = Lists.List(memory = [])
-  p.shown = []
   p.cpu = Chips.row(chip)
   p.buffered = p.room.zeros(Lastcheck.word_rows)
   p.started = p.room.zeros(Lastcheck.word_rows)
-  p.frozen = 0
-  p.all_takes = not_counted
-  p.all_gives = not_counted
-  p.promise = Lastcheck.Promise()
   p.promise.stack_register = p.cpu.stack_register
   p.promise.slot_base = p.cpu.slot_base
   p.promise.link = p.cpu.link
@@ -342,13 +328,14 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, before: u32, to: &La
       p.room.push(
         &to.reaches,
         Lastcheck.Reach(
-          hand = wrap(u8(place else sat(Lastcheck.registers + slot))),
+          hand = wrap(u8(place else sat(Lastcheck.first_slot + slot))),
           shape = word.shape,
           bytes = word.bytes,
           is_many = word.is_many,
           is_flat = word.is_flat,
           members = word.members,
           is_given = word.is_given,
+          is_filled = word.is_filled,
         ),
       )
     }
@@ -425,11 +412,12 @@ positional fn signature(
 ) -> bool {
   handed(&p, &types, result_type, &gives)
   for type in params { if types.row(type).is.form != .behaviour { handed(&p, &types, type, &takes) } }
-  let (all_takes, all_gives) = (p.all_takes, p.all_gives)
-  p.all_takes = not_counted
-  p.all_gives = not_counted
+  let all_takes: u32? = p.all_takes
+  let all_gives: u32? = p.all_gives
+  p.all_takes = none
+  p.all_gives = none
   // Fewer words are those of a function whose large values lie in blocks of the caller's frame (`spec/abi.md` §1).
-  if takes.count > all_takes or gives.count > all_gives {
+  if not has_room(takes.count, all_takes) or not has_room(gives.count, all_gives) {
     // One that takes or gives a secret has none.
     if types.row(result_type).traits & .hides != .none { return false }
     if any(for type in params { types.row(type).traits & .hides != .none }) { return false }
@@ -451,10 +439,18 @@ positional fn signature(
       }
     }
   }
-  let fits = takes.count <= all_takes and gives.count <= all_gives
-  if all_takes != not_counted { while takes.count < all_takes bound greatest(u32) { p.room.push(&takes, Word()) } }
-  if all_gives != not_counted { while gives.count < all_gives bound greatest(u32) { p.room.push(&gives, Word()) } }
+  let fits = has_room(takes.count, all_takes) and has_room(gives.count, all_gives)
+  if let all = all_takes { fill_up(&p, &takes, all) }
+  if let all = all_gives { fill_up(&p, &gives, all) }
   return fits
+}
+
+// Whether [count] words are no more than somebody counted.
+positional fn has_room(count: u32, all: u32?) -> bool { return count <= (all else greatest(u32)) }
+
+// Puts public words behind [to] until it has [count].
+positional fn fill_up(p: &Maker, to: &Lists.List(Word), count: u32) {
+  while to.count < count and not p.room.short bound greatest(u32) { p.room.push(&to, Word()) }
 }
 
 // Puts the declared types of the parameters of [f] behind [to].
@@ -504,7 +500,7 @@ export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], 
   p.promise.junk = ~p.cpu.survive & ~into.hands & ~Lastcheck.flag_bit & ~own_registers(&p)
   p.promise.results = out.hands
   p.promise.gives = out.secret
-  p.promise.result_leads = out.leads
+  p.room.push_all(&p.returns, out.reaches.used())
   p.promise.answers = out.public_slots
 }
 
@@ -556,11 +552,11 @@ export positional fn calls_types(
     if is_outside { reach.shape = 0 }
     p.room.push(&p.reaches, reach)
   }
-  for k in 0..Lastcheck.registers {
-    if out.shapes[k] == 0 { continue }
-    one.has_result = true
-    one.result = wrap(u8(k))
-    one.shape = out.shapes[k]
+  for had in out.reaches.used() {
+    if had.shape == 0 or is_outside { continue }
+    var back = had
+    back.next = next
+    p.room.push(&p.backs, back)
   }
   p.room.push(&p.called, one)
 }
@@ -697,7 +693,10 @@ export positional fn goes_through(p: &Maker, chip: Chips.Chip, code: [u8], at: u
 /// that nobody says. Whoever made the code says it, but it only makes the check stricter: no secret goes to the rest of
 /// that buffer.
 export positional fn hidden(p: &Maker, nth: u32, from: i64, to: i64) {
-  let one = p.laid.get(nth) else { return }
+  let one = p.laid.get(nth) else {
+    p.promise.is_unknown = true
+    return
+  }
   if length(p.shown) == 0 { p.shown = p.room.zeros(byte_rows) }
   if not one.is_typed {
     say(&p, one.at, one.bytes, true)
@@ -721,15 +720,19 @@ positional fn say(p: &Maker, at: i64, bytes: i64, shown: bool) {
   }
 }
 
-/// Ends the promise: it shows what was told since [begin].
-export positional fn ends(p: &Maker) {
+/// Ends the promise: it shows what was told since [begin]. `false` says that there was not enough memory for that, so
+/// that the promise says too little.
+export positional fn ends(p: &Maker) -> bool {
   p.promise.stretches = p.stretches.used()
   p.promise.calls = p.called.used()
   p.promise.reaches = p.reaches.used()
+  p.promise.backs = p.backs.used()
+  p.promise.returns = p.returns.used()
   p.promise.homes = p.homes.used()
   p.promise.turns = p.turns.used()
   p.promise.shown = p.shown
   p.promise.buffers = p.buffered
   p.promise.starts = p.started
   p.promise.read_only = p.frozen
+  return not p.room.short
 }

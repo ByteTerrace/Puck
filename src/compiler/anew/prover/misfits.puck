@@ -167,8 +167,8 @@ export positional fn widened(s: &Subjects.Subject, own: Core.Step, wide: Kinds.K
   b.more(part.start, part.end, "\nsuggestion: {a}({c})")
 }
 
-// A root or a quotient of `unit64` may lie past the end of the type.
-positional fn past_unit(s: &Subjects.Subject, node: u32) {
+/// A root or a quotient of `unit64` may lie past the end of the type.
+export positional fn past_unit(s: &Subjects.Subject, node: u32) {
   s.tell(.R007, node, "{a} may fall outside `unit64`", s.quoted(node, "This result"), "")
   let b = &s.book
   if s.kind(node) == .Binary {

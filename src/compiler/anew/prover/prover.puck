@@ -256,6 +256,7 @@ positional fn step(k: &Proof.Knowledge, at: u32) -> u32 depth most_deep bound gr
       reach(&k, at)
       notes_use(&k, at, own)
       if is_end or not Core.takes_loose(own.op) { holds_types(&k, at, own) }
+      goes_past(&k, own)
     }
     Whereabouts.gives_away(&k, own)
     if mixes(&k, own) {
@@ -405,6 +406,25 @@ positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     if not value.is_loose and Proof.limits(&k, value.type).within(due) { continue }
     if Bounding.fits(&k, v, due) or Bounding.by_lanes(&k, v, due) { continue }
     k.room.push(&k.fails, Proven.Shortfall(step = at, first = Proof.range_of(&k, v), is_hole = true))
+  }
+}
+
+// Notes each quotient and root of `unit64` that the step [own] takes and that may lie past the ends of that. Such a
+// number is stored by itself, so it stops there in the middle of a formula too: only a `sat` around it says so
+// (`spec/arithmetic.md` Â§1).
+positional fn goes_past(k: &Proof.Knowledge, own: Core.Step) {
+  if own.op == .check or own.op == .assume or own.op == .note or own.op == .nothing { return }
+  // What a `sat` or a `wrap` of a fixed-point number becomes.
+  if (own.op == .round or own.op == .round_wrap) and Proof.kind_of(&k, own.type) == .unit64 { return }
+  for v in k.body.reads(own) {
+    let value = k.body.value(v)
+    if not value.is_loose or value.unit != 0 or value.is != .result { continue }
+    let maker = k.body.step(value.of)
+    if (maker.op != .quotient and maker.op != .root) or Proof.kind_of(&k, value.type) != .unit64 { continue }
+    let limits = Proof.limits(&k, value.type)
+    if Bounding.fits(&k, v, limits) or Bounding.by_lanes(&k, v, limits) { continue }
+    if any(for had in k.fails.used() { had.step == value.of and had.is_past }) { continue }
+    k.room.push(&k.fails, Proven.Shortfall(step = value.of, first = Proof.range_of(&k, v), is_past = true))
   }
 }
 

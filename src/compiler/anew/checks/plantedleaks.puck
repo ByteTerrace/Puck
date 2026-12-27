@@ -9,6 +9,7 @@ module PlantedLeaks
 import Arenas
 import Chips
 import Lastcheck
+import Lists
 import Promising
 import Supplies
 
@@ -19,7 +20,8 @@ positional fn found_in(chip: Chips.Chip, code: [u8], p: &Lastcheck.Promise) -> L
   let found = stack(Lastcheck.Finding)
   let count = u32(min(length(code), 4096))
   let holds = Lastcheck.check(&p, count, (at) { Promising.instruction(chip, code, at) }, &found, &arena.source)
-  return if holds then .nothing else found.why
+  // One that does not hold and says nothing is told apart from one that holds.
+  return if holds then .nothing else if found.why == .nothing then .memory else found.why
 }
 
 // The secret registers [secret] and what the convention says of the stack and of the preserved registers.
@@ -170,16 +172,19 @@ example {
 // ---- Addresses of secret memory
 
 // What is said of a function beside the secret registers, whose first operand leads to 16 secret bytes.
-struct Beside { read_only: u64 = 0 results: u128 = 0 result_leads: u128 = 0 answers: u64 = 0 }
+struct Beside { read_only: u64 = 0 results: u128 = 0 returns: [Lastcheck.Reach] = [] answers: u64 = 0 }
 
 positional fn x64_leads(code: [u8], secret: u128, said: Beside) -> Lastcheck.Why {
   let p = stack(Lastcheck.Promise)
   x64_takes(&p, secret)
   p.shapes[7] = 1
-  p.stretches = stack([Lastcheck.Stretch(shape = 1, from = 0, to = 16)])
+  p.stretches = stack([
+    Lastcheck.Stretch(shape = 1, from = 0, to = 16),
+    Lastcheck.Stretch(shape = 2, from = 0, to = 8)
+  ])
   p.read_only[0] = said.read_only
   p.results = said.results
-  p.result_leads = said.result_leads
+  p.returns = said.returns
   p.answers = said.answers
   return found_in(.x64, code, &p)
 }
@@ -219,7 +224,11 @@ example {
   x64_leads(loads, 0, Beside()) == .nothing
   // mov rax, rdi; ret: an address of secret memory as a result that is not declared to lead there, and one that is.
   x64_leads([0x48, 0x89, 0xF8, 0xC3], 0, Beside(results = 1)) == .returned
-  x64_leads([0x48, 0x89, 0xF8, 0xC3], 0, Beside(results = 1, result_leads = 1)) == .nothing
+  // What it says of that has to be right: here that all 16 bytes are secret, or the first half alone.
+  let whole = stack([Lastcheck.Reach(shape = 1, bytes = 16)])
+  let half = stack([Lastcheck.Reach(shape = 2, bytes = 16)])
+  x64_leads([0x48, 0x89, 0xF8, 0xC3], 0, Beside(results = 1, returns = whole)) == .nothing
+  x64_leads([0x48, 0x89, 0xF8, 0xC3], 0, Beside(results = 1, returns = half)) == .returned
   // subs xzr, x2, #0; csel x3, x0, x1, ne; str x8, [x3 + 0], or str x8, [x0 + 0] at once.
   arm_leads([0xF100005F, 0x9A811003, 0xF9000068, 0xD65F03C0], x8) == .stored
   arm_leads([0xF9000008, 0xD65F03C0], x8) == .nothing
@@ -235,13 +244,25 @@ const answers: [u8] = [0x48, 0x89, 0x7C, 0x24, 0x08, 0xC3]
 
 example {
   x64_leads(answers, rdi, Beside(answers = 1)) == .returned
-  x64_leads(answers, r8, Beside(answers = 1)) == .nothing
+  // The address of secret memory is no secret, but nobody would know what lies there.
+  x64_leads(answers, 0, Beside(answers = 1)) == .returned
+  let whole = stack([Lastcheck.Reach(hand = Lastcheck.first_slot, shape = 1, bytes = 16)])
+  x64_leads(answers, 0, Beside(returns = whole, answers = 1)) == .nothing
 }
 
 // ---- Buffers of the frame
 
 // The word of the frame that the 8 bytes from 8 `down` under the stack pointer are, among those of its 64.
 const top: u32 = Lastcheck.words_below / Lastcheck.row_bits - 1
+
+// What nobody says of the addresses that [calls] hand over, so that all of them are known: nothing.
+positional fn say_nothing(calls: [Lastcheck.Called], to: &Lists.List(Lastcheck.Reach)) {
+  for one in calls {
+    for k: u8 in 0..Lastcheck.registers {
+      if one.leads & Lastcheck.bit(k) != 0 { let _ = to.push(Lastcheck.Reach(next = one.next, hand = k)) }
+    }
+  }
+}
 
 positional fn x64_buffers(code: [u8], secret: u128, words: u64, calls: [Lastcheck.Called]) -> Lastcheck.Why {
   let p = stack(Lastcheck.Promise)
@@ -250,6 +271,10 @@ positional fn x64_buffers(code: [u8], secret: u128, words: u64, calls: [Lastchec
   held[top] = words
   p.buffers = held
   p.calls = calls
+  let reaches = stack(Lists.List(Lastcheck.Reach))
+  reaches = Lists.List(memory = stack([Lastcheck.Reach; 8]))
+  say_nothing(calls, &reaches)
+  p.reaches = reaches.used()
   return found_in(.x64, code, &p)
 }
 
@@ -260,6 +285,10 @@ positional fn arm_buffers(words: [u32], secret: u128, buffers: u64, calls: [Last
   held[top] = buffers
   p.buffers = held
   p.calls = calls
+  let reaches = stack(Lists.List(Lastcheck.Reach))
+  reaches = Lists.List(memory = stack([Lastcheck.Reach; 8]))
+  say_nothing(calls, &reaches)
+  p.reaches = reaches.used()
   return arm_words(words, &p)
 }
 
@@ -622,11 +651,13 @@ struct Two {
   is_lower: bool = false
   calls: [Lastcheck.Called] = []
   reaches: [Lastcheck.Reach] = []
+  backs: [Lastcheck.Reach] = []
+  returns: [Lastcheck.Reach] = []
   read_only: u64 = 0
   shown: [u64] = []
   homes: [Lastcheck.Home] = []
   stale: Lastcheck.Stale = .nothing
-  slot_end: u32 = Lastcheck.most_slots
+  slot_end: u32? = none
 }
 
 positional fn x64_two(code: [u8], by: Two) -> Lastcheck.Why {
@@ -640,6 +671,8 @@ positional fn x64_two(code: [u8], by: Two) -> Lastcheck.Why {
   p.starts = starts
   p.calls = by.calls
   p.reaches = by.reaches
+  p.backs = by.backs
+  p.returns = by.returns
   p.shapes[7] = by.shape
   p.read_only[0] = by.read_only
   p.shown = by.shown
@@ -677,25 +710,56 @@ example {
 example {
   // The number in r9 is a secret, and the call leaves it as it was.
   let alone = 1u128 << 9
-  let gives = stack([
-    Lastcheck.Called(
-      next = 13,
-      hands = rdi,
-      leads = rdi,
-      kills = killed & ~alone,
-      sets = rax,
-      has_result = true,
-      shape = 1,
-    )
-  ])
+  let gives = stack([Lastcheck.Called(next = 13, hands = rdi, leads = rdi, kills = killed & ~alone, sets = rax)])
+  let back = stack([Lastcheck.Reach(next = 13, shape = 1, bytes = 16)])
+  let known = stack([Lastcheck.Reach(next = 13, hand = 7, shape = 1, bytes = 16, is_flat = true)])
   let public = stack([Lastcheck.Called(next = 13, hands = rdi, leads = rdi, kills = killed & ~alone, sets = rax)])
-  x64_two(writes_by_what_came, Two(secret = alone, is_lower = true, calls = gives)) == .jump
+  x64_two(
+    writes_by_what_came,
+    Two(secret = alone, is_lower = true, calls = gives, reaches = known, backs = back),
+  ) == .jump
   // Memory that nobody calls secret takes none at all, and a public number goes there.
-  x64_two(writes_by_what_came, Two(secret = alone, is_lower = true, calls = public)) == .stored
-  x64_two(writes_by_what_came, Two(is_lower = true, calls = public)) == .nothing
+  x64_two(writes_by_what_came, Two(secret = alone, is_lower = true, calls = public, reaches = known)) == .stored
+  x64_two(writes_by_what_came, Two(is_lower = true, calls = public, reaches = known)) == .nothing
+  // Of an address of secret memory that it hands over nobody says what lies there, and of one call two things.
+  x64_two(writes_by_what_came, Two(is_lower = true, calls = public)) == .unknown
+  let twice = stack([public[0], public[0]])
+  x64_two(writes_by_what_came, Two(is_lower = true, calls = twice, reaches = known)) == .unknown
   x64_buffers(reads_what_is_left, 0, 0, stack([Lastcheck.Called(next = 9, kills = killed)])) == .jump
   x64_buffers(hands_a_word, r8, 0, stack([Lastcheck.Called(next = 13, slots = 1, kills = killed)])) == .handed
   x64_buffers(hands_a_word, r8, 0, stack([Lastcheck.Called(next = 13, slot_takes = 1, kills = killed)])) == .nothing
+}
+
+// sub rsp, 40; .byte 0xE8, 0, 0, 0, 0; mov rax, [rax + 0]; add rsp, 40; test rax, rax; je 1f; 1: ret, and the same by rdx.
+const asks_the_first_result: [u8] = [
+  0x48, 0x83, 0xEC, 0x28, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x83, 0xC4, 0x28, 0x48, 0x85, 0xC0,
+  0x74, 0x00, 0xC3
+]
+const asks_the_second_result: [u8] = [
+  0x48, 0x83, 0xEC, 0x28, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x02, 0x48, 0x83, 0xC4, 0x28, 0x48, 0x85, 0xC0,
+  0x74, 0x00, 0xC3
+]
+// The same by the address in the first slot: mov rax, [rsp + 0]; mov rax, [rax + 0].
+const asks_a_result_on_the_stack: [u8] = [
+  0x48, 0x83, 0xEC, 0x28, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x04, 0x24, 0x48, 0x8B, 0x00, 0x48, 0x83, 0xC4,
+  0x28, 0x48, 0x85, 0xC0, 0x74, 0x00, 0xC3
+]
+
+// Several addresses of secret memory that come back from one call, in registers and on the stack.
+example {
+  let rdx: u128 = 1 << 2
+  let gives = stack([Lastcheck.Called(next = 9, kills = killed, sets = rax | rdx, public_answers = 1)])
+  let both = stack([
+    Lastcheck.Reach(next = 9, hand = 0, shape = 1, bytes = 16),
+    Lastcheck.Reach(next = 9, hand = 2, shape = 1, bytes = 16)
+  ])
+  let second = stack([Lastcheck.Reach(next = 9, hand = 2, shape = 1, bytes = 16)])
+  let slot = stack([Lastcheck.Reach(next = 9, hand = Lastcheck.first_slot, shape = 1, bytes = 16)])
+  x64_two(asks_the_first_result, Two(calls = gives, backs = both)) == .jump
+  x64_two(asks_the_second_result, Two(calls = gives, backs = both)) == .jump
+  x64_two(asks_the_first_result, Two(calls = gives, backs = second)) == .nothing
+  x64_two(asks_a_result_on_the_stack, Two(calls = gives, backs = slot)) == .jump
+  x64_two(asks_a_result_on_the_stack, Two(calls = gives, backs = second)) == .nothing
 }
 
 // Memory of secrets that goes to a callee which knows something else of it.
@@ -1566,7 +1630,7 @@ positional fn x64_table(code: [u8], jump: u32, lies: u32, count: u32) -> Lastche
   let maker = stack(Promising.Maker)
   Promising.begin(&maker, .x64, &room)
   maker.goes_through(.x64, code, jump, lies, count, 4)
-  maker.ends()
+  if not maker.ends() { return .memory }
   x64_takes(&maker.promise, rdi)
   return found_in(.x64, code[0..lies] else [], &maker.promise)
 }

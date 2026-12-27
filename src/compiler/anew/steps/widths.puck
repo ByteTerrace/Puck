@@ -90,7 +90,10 @@ export positional fn begin(
   // Each step stands behind what it reads, so one walk from the end finds all readers of a number before its maker.
   for n in 0..length(body.steps) {
     let at = length(body.steps) - 1 - n
-    if not is_said_already(&w, at) { reads_of(&w, body.steps[at]) }
+    if not is_said_already(&w, at) {
+      reads_of(&w, body.steps[at])
+      hands_over(&w, at)
+    }
   }
 }
 
@@ -187,6 +190,20 @@ export positional fn is_idle(w: &Widths, own: Core.Step) -> bool {
 positional fn has_long(w: &Widths, own: Core.Step) -> bool {
   return w.plain(own.type).kind.bytes() == 32
       or any(for v in w.body.reads(own) { w.plain(w.body.value(v).type).kind.bytes() == 32 })
+}
+
+// A check that stays to be asked hands values to its second region, beside its operands, and they are read whole there.
+positional fn hands_over(w: &Widths, at: u64) {
+  let own = w.body.steps[at] else { return }
+  if own.op != .check or own.to == nowhere or w.facts.outcome(u32(clamp(at, 0, greatest(u32)))) == .proved { return }
+  let first = w.body.regions[w.body.step(own.to).region] else { return }
+  let second = w.body.regions[first.beside] else { return }
+  for nth in 0..second.params.count {
+    let given = w.body.operands[u64(own.extra) + nth] else { continue }
+    let one = &w.reads[given] else { continue }
+    one.is_whole = true
+    one.is_long = one.is_long or w.plain(w.body.value(given).type).kind.bytes() == 32
+  }
 }
 
 // Notes what the step [own] reads of each of its operands.

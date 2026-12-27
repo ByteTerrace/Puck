@@ -8,6 +8,7 @@
 ///
 /// It costs one look for each function and each call, and the check itself for those with secrets.
 raw module Inspecting
+import Arenas
 import Chips
 import Core
 import Desks
@@ -116,9 +117,9 @@ positional fn module_of(p: &Sourcing.Program, home: u32) -> &[Modules.Module] {
 
 // What the function at [at] of [m] takes and gives as the version with [given] has it. A version of a function that
 // leaves a type open may hide where the declaration says nothing of it, so the declared types alone are not asked.
-positional fn signed(p: &Sourcing.Program, m: &Modules.Module, at: u32, given: u32) -> Signed {
+positional fn signed(p: &Sourcing.Program, m: &Modules.Module, at: u32, given: u32, room: &Supplies.Supply) -> Signed {
   let f = m.functions.get(at) else { return Signed() }
-  let params: &[u32] = p.room.zeros(f.params.count)
+  let params: &[u32] = room.zeros(f.params.count)
   for k in 0..f.params.count {
     let param = m.params.get(sat(i64(f.params.at) + k)) else { break }
     params[k] = param.type else { break }
@@ -127,7 +128,7 @@ positional fn signed(p: &Sourcing.Program, m: &Modules.Module, at: u32, given: u
   let desk = stack(Desks.Desk)
   desk.types = Sourcing.table(&p)
   desk.unknown = 0
-  desk.room.open(&p.room.from)
+  desk.room.open(&room.from)
   let with = desk.types_in(given)
   for k in 0..length(params) { params[k] = Opens.closed(&desk, params[k], with, nowhere) }
   return Signed(params = params, gives = if f.gives == 0 then 0 else Opens.closed(&desk, f.gives, with, nowhere))
@@ -140,13 +141,13 @@ positional fn declares(types: &Types.Table, of: Signed) -> bool {
 }
 
 // Whether the function at [at] takes, gives or holds a secret. An imported one is asked in its own module.
-positional fn hides(p: &Sourcing.Program, from: Origin) -> bool {
+positional fn hides(p: &Sourcing.Program, from: Origin, room: &Supplies.Supply) -> bool {
   if from.function == nowhere { return false }
   let types = &Sourcing.table(&p)[0] else { return true }
   var home = from.home
   var at = from.function
   let m = &module_of(&p, home)[0] else { return true }
-  if declares(&types, signed(&p, &m, at, from.given)) { return true }
+  if declares(&types, signed(&p, &m, at, from.given, &room)) or room.short { return true }
   let f = m.functions.get(at) else { return false }
   if f.marks & .imported != .none {
     let found = first_position(for one in p.shown.used() where one.own == f.home or one.name == f.home) else {
@@ -163,11 +164,17 @@ positional fn hides(p: &Sourcing.Program, from: Origin) -> bool {
 }
 
 /// Whether the function with the symbol [symbol] of the steps has to do with a secret, as its source says.
-export positional fn is_secret(p: &Sourcing.Program, o: &Origins, v: &Versions.Versions, symbol: u32) -> bool {
+export positional fn is_secret(
+  p: &Sourcing.Program,
+  o: &Origins,
+  v: &Versions.Versions,
+  symbol: u32,
+  room: &Supplies.Supply,
+) -> bool {
   let had = o.answered[symbol] else 0
   if had != 0 { return had == 2 }
   let from = origin(&o, &v, symbol) else { return false }
-  let is_one = hides(&p, from)
+  let is_one = hides(&p, from, &room)
   let answer: u8 = if is_one then 2 else 1
   o.answered[symbol] = answer else { return is_one }
   return is_one
@@ -191,18 +198,30 @@ export positional fn takes(
   let types = &Sourcing.table(&p)[0] else { return }
   let m = &module_of(&p, from.home)[0] else { return }
   let f = m.functions.get(from.function) else { return }
-  let of = signed(&p, &m, from.function, from.given)
+  let of = signed(&p, &m, from.function, from.given, &maker.room)
   // A block takes the address of the report behind what a property is asked of, and gives a number of its own.
   maker.takes_types(&types, of.params, if f.role == .test then 0 else of.gives)
 }
 
 // Whether [symbol] is a function of [m] without a parameter and without a secret result.
-positional fn takes_nothing(m: &Pir.Module, symbol: u32) -> bool {
-  for f in m.functions.used() {
-    if f.name != symbol { continue }
-    return f.params.count == 0 and not any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
+positional fn takes_nothing(m: &Pir.Module, rows: [u32], symbol: u32) -> bool {
+  let f = function_of(&m, rows, symbol) else { return false }
+  return f.params.count == 0 and not any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
+}
+
+// By symbol of [m] one more than the number of its function there, or 0.
+positional fn rows_by_symbol(m: &Pir.Module, room: &Supplies.Supply) -> [u32] {
+  let rows: &[u32] = room.zeros(m.symbols.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    rows[f.name] = sat(k + 1) else { continue }
   }
-  return false
+  return rows
+}
+
+positional fn function_of(m: &Pir.Module, rows: [u32], symbol: u32) -> Pir.Function? {
+  let row = rows[symbol] else 0
+  return if row == 0 then none else m.functions.get(row - 1)
 }
 
 /// Says to [maker] what the version that [symbol] is takes and gives to who calls it, behind which the code is at
@@ -214,11 +233,12 @@ export positional fn calls(
   o: &Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
+  rows: [u32],
   symbol: u32,
   next: u32,
 ) {
   let to = origin(&o, &v, symbol) else {
-    if takes_nothing(&m, symbol) {
+    if takes_nothing(&m, rows, symbol) {
       if let types = &Sourcing.table(&p)[0] { maker.calls_types(&types, [], 0, false, next) }
     }
     return
@@ -226,7 +246,7 @@ export positional fn calls(
   let types = &Sourcing.table(&p)[0] else { return }
   let home = &module_of(&p, to.home)[0] else { return }
   let f = home.functions.get(to.function) else { return }
-  let of = signed(&p, &home, to.function, to.given)
+  let of = signed(&p, &home, to.function, to.given, &maker.room)
   maker.calls_types(&types, of.params, of.gives, f.role == .foreign, next)
 }
 
@@ -248,7 +268,7 @@ positional fn tell(p: &Sourcing.Program, name: [u8], found: Lastcheck.Finding) -
     kept { " returns while a buffer of the frame still holds a secret" }
     unknown { " is no instruction that the check knows, or calls what nothing is declared of" }
     far { " works in a frame of more than 31 KB, farther away than the check follows it" }
-    nothing { " could not be checked, for want of memory" }
+    nothing, memory { " could not be checked, for want of memory" }
   }
   let text = stack(Lists.List(u8))
   p.room.push_all(&text, "SEC20 The machine code of `")
@@ -267,20 +287,18 @@ positional fn words_in(type: Pir.Type) -> u32 {
 }
 
 // Says to [maker] how many words the function [symbol] of the steps [m] takes and gives in all, for what is said next.
-positional fn count_words(maker: &Promising.Maker, m: &Pir.Module, symbol: u32) {
-  for f in m.functions.used() {
-    if f.name != symbol or f.values.count < f.params.count { continue }
-    var takes: u32 = 0
-    for k in 0..f.params.count {
-      let value = m.values.get(sat(i64(f.values.at) + k)) else { return }
-      takes = sat(takes + words_in(value.type))
-    }
-    var gives: u32 = 0
-    for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + words_in(one.type)) }
-    maker.all_takes = takes
-    maker.all_gives = gives
-    return
+positional fn count_words(maker: &Promising.Maker, m: &Pir.Module, rows: [u32], symbol: u32) {
+  let f = function_of(&m, rows, symbol) else { return }
+  if f.values.count < f.params.count { return }
+  var takes: u32 = 0
+  for k in 0..f.params.count {
+    let value = m.values.get(sat(i64(f.values.at) + k)) else { return }
+    takes = sat(takes + words_in(value.type))
   }
+  var gives: u32 = 0
+  for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + words_in(one.type)) }
+  maker.all_takes = takes
+  maker.all_gives = gives
 }
 
 // Says to [maker] what a call to the symbol [symbol] takes and gives, behind which the code is at [next].
@@ -290,13 +308,14 @@ positional fn call(
   v: &Versions.Versions,
   m: &Pir.Module,
   maker: &Promising.Maker,
+  rows: [u32],
   symbol: u32,
   next: u32,
 ) {
   // A routine of the compiler says itself what it takes ([Promising.routine]).
   if maker.routine(Pir.text(of = &m, symbol = symbol), next) { return }
-  count_words(&maker, &m, symbol)
-  calls(&maker, &p, &o, &v, &m, symbol, next)
+  count_words(&maker, &m, rows, symbol)
+  calls(&maker, &p, &o, &v, &m, rows, symbol, next)
 }
 
 // What the function [name] had as it came from the source, or nothing if no source has it.
@@ -311,88 +330,114 @@ positional fn calls_of(m: &Pir.Module, piece: Linked.Piece, name: [u8]) -> u64 {
 }
 
 /// Checks each function of [code], the steps [m] as the linker placed them. Returns `false`, and tells why in the
-/// messages of [p], where one does not hold. All that it needs comes from [room].
+/// messages of [p], where one does not hold. It works in [scratch], which nobody else uses meanwhile and which holds
+/// nothing behind it.
 export positional fn linked(
   p: &Sourcing.Program,
   o: &Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
   code: &Linked.Program,
+  scratch: &Arenas.Arena,
+) -> bool {
+  scratch.reset(0)
+  let kept = stack(Supplies.Supply)
+  kept.open(&scratch.source)
+  let rows = rows_by_symbol(&m, &kept)
+  if kept.short { return refuse(&p, "puckc", "SEC20 the system gives no memory for the last check") }
+  let clean = scratch.mark()
+  for k in 0..code.functions.count {
+    let placed = code.functions.get(k) else { break }
+    // What one function takes is gone behind it.
+    scratch.reset(clean)
+    let room = stack(Supplies.Supply)
+    room.open(&scratch.source)
+    if not holds(&p, &o, &v, &m, rows, &code, placed, &room) { return false }
+  }
+  scratch.reset(0)
+  return true
+}
+
+// The same for the one function [placed] of [code].
+positional fn holds(
+  p: &Sourcing.Program,
+  o: &Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  rows: [u32],
+  code: &Linked.Program,
+  placed: Linked.Placed,
   room: &Supplies.Supply,
 ) -> bool {
   let chip = Targets.row(code.which).chip
   let cpu = Chips.row(chip)
-  let text = code.text.used()
-  for k in 0..code.functions.count {
-    let placed = code.functions.get(k) else { break }
-    let piece = placed.piece
-    // What the linker makes itself has no row and comes from no source.
-    if piece.row == 0 { continue }
-    let name = Pir.text(of = &m, symbol = piece.name)
-    let marked = any(for x in piece.told { x.mark == .secrets })
-    let from = origin(&o, &v, piece.name) else {
-      if marked { return refuse(&p, name, "SEC20 the code has a secret, and nothing is declared of it") }
-      continue
-    }
-    var checked = marked or is_secret(&p, &o, &v, piece.name)
-    for x in piece.fixups {
-      if x.called and x.sort == .function and is_secret(&p, &o, &v, x.symbol) { checked = true }
-    }
-    if not checked { continue }
-    let maker = stack(Promising.Maker)
-    Promising.begin(&maker, chip, &room)
-    count_words(&maker, &m, piece.name)
+  let piece = placed.piece
+  let name = Pir.text(of = &m, symbol = piece.name)
+  let marked = any(for x in piece.told { x.mark == .secrets })
+  // What the linker makes itself has no row and comes from no source.
+  if piece.row == 0 {
+    return not marked or refuse(&p, name, "SEC20 the code has a secret, and nothing is declared of it")
+  }
+  let calls_one = any(for x in piece.fixups {
+    x.called and x.sort == .function and is_secret(&p, &o, &v, x.symbol, &room)
+  })
+  if not marked and not calls_one and not is_secret(&p, &o, &v, piece.name, &room) { return true }
+  let maker = stack(Promising.Maker)
+  Promising.begin(&maker, chip, &room)
+  count_words(&maker, &m, rows, piece.name)
+  if origin(&o, &v, piece.name) == none {
+    if marked { return refuse(&p, name, "SEC20 the code has a secret, and nothing is declared of it") }
+    // A block without a secret of its own takes and gives public words, however many.
+    let types = &Sourcing.table(&p)[0] else { return false }
+    maker.takes_types(&types, [], 0)
+  } else {
     takes(&maker, &p, &o, &v, piece.name)
-    // Bytes of a caller that stay as they were look like any others, so what a pass has left out is counted.
-    let source = wanted(&o, &v, name)
-    if calls_of(&m, piece, Routines.erase) < source.erases {
-      return refuse(&p, name, "SEC20 the code leaves out an `erase` of the source")
-    }
-    // What a `reveal` gives is public whatever it is handed, so there are no more of them than the source has.
-    if source.is_there and calls_of(&m, piece, Routines.reveal) > source.reveals {
-      return refuse(&p, name, "SEC20 the code has a `reveal` that the source does not have")
-    }
-    for x in piece.fixups {
-      // Where a distance counts from its instruction, the next one stands that many bytes behind it.
-      let next = if cpu.call_bytes == 0 then x.next else sat(x.at + cpu.call_bytes)
-      if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, next) }
-    }
-    // Some encoders count from the stack pointer of the entry, others from a frame pointer under it.
-    let above = cpu.frame_under
-    for x in piece.told {
-      if x.mark == .buffer { maker.buffers(sat(-i64(x.number >> 32) - above), i64(x.number & 0xFFFFFFFF)) }
-      // The encoder of x86-64 has one byte for the number, and the last one stands for all behind it.
-      if x.mark == .reaches and x.number < 253 { maker.names(x.at, wrap(u32(x.number))) }
-      if x.mark == .hidden {
-        maker.hidden(wrap(u32(x.number >> 48)), i64((x.number >> 24) & 0xFFFFFF), i64(x.number & 0xFFFFFF))
-      }
-    }
-    // A function with secrets erases all of its buffers, and another one leaves in them what was there.
-    maker.promise.stale = if marked then .all else .words
-    let whole = Linked.code_bytes(piece)
-    let at = u64(placed.offset)
-    let bytes = text[at..at + whole] else { return refuse(&p, name, "SEC20 the code does not lie in the program") }
-    // The tables of jumps lie behind the code. Whoever would run on into one is refused, as behind any other end.
-    var count = whole
-    for x in piece.told {
-      if x.mark != .ways { continue }
-      let of = Notes.ways_at(x.number)
-      count = min(count, of.at)
-      maker.goes_through(chip, bytes, x.at, of.at, of.count, of.each)
-    }
-    maker.ends()
-    let found = stack(Lastcheck.Finding)
-    if not Lastcheck.check(
-      &maker.promise,
-      count,
-      (byte) { Promising.instruction(chip, bytes, byte) },
-      &found,
-      &room.from,
-    ) {
-      return tell(&p, name, found)
+  }
+  // Bytes of a caller that stay as they were look like any others, so what a pass has left out is counted.
+  let source = wanted(&o, &v, name)
+  if calls_of(&m, piece, Routines.erase) < source.erases {
+    return refuse(&p, name, "SEC20 the code leaves out an `erase` of the source")
+  }
+  // What a `reveal` gives is public whatever it is handed, so there are no more of them than the source has.
+  if source.is_there and calls_of(&m, piece, Routines.reveal) > source.reveals {
+    return refuse(&p, name, "SEC20 the code has a `reveal` that the source does not have")
+  }
+  for x in piece.fixups {
+    // Where a distance counts from its instruction, the next one stands that many bytes behind it.
+    let next = if cpu.call_bytes == 0 then x.next else sat(x.at + cpu.call_bytes)
+    if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, rows, x.symbol, next) }
+  }
+  // Some encoders count from the stack pointer of the entry, others from a frame pointer under it.
+  let above = cpu.frame_under
+  for x in piece.told {
+    if x.mark == .buffer { maker.buffers(sat(-i64(x.number >> 32) - above), i64(x.number & 0xFFFFFFFF)) }
+    // The encoder of x86-64 has one byte for the number, and the last one stands for all behind it.
+    if x.mark == .reaches and x.number < 253 { maker.names(x.at, wrap(u32(x.number))) }
+    if x.mark == .hidden {
+      maker.hidden(wrap(u32(x.number >> 48)), i64((x.number >> 24) & 0xFFFFFF), i64(x.number & 0xFFFFFF))
     }
   }
-  return true
+  // A function with secrets erases all of its buffers, and another one leaves in them what was there.
+  maker.promise.stale = if marked then .all else .words
+  let whole = Linked.code_bytes(piece)
+  let at = u64(placed.offset)
+  let bytes = code.text.used()[at..at + whole] else {
+    return refuse(&p, name, "SEC20 the code does not lie in the program")
+  }
+  // The tables of jumps lie behind the code. Whoever would run on into one is refused, as behind any other end.
+  var count = whole
+  for x in piece.told {
+    if x.mark != .ways { continue }
+    let of = Notes.ways_at(x.number)
+    count = min(count, of.at)
+    maker.goes_through(chip, bytes, x.at, of.at, of.count, of.each)
+  }
+  if not maker.ends() or room.short { return tell(&p, name, Lastcheck.Finding(why = .memory)) }
+  let found = stack(Lastcheck.Finding)
+  if Lastcheck.check(&maker.promise, count, (byte) { Promising.instruction(chip, bytes, byte) }, &found, &room.from) {
+    return true
+  }
+  return tell(&p, name, found)
 }
 
 /// The same for what has no machine code that anybody can read: each function of the steps [m], as they go to
@@ -414,7 +459,7 @@ export positional fn web(
       if marked { return refuse(&p, name, "SEC10 the steps have a secret, and nothing is declared of it") }
       continue
     }
-    if not marked and not hides(&p, from) { continue }
+    if not marked and not hides(&p, from, &p.room) { continue }
     // One that asks a property has no declaration that the steps could differ from.
     if from.function == nowhere { continue }
     let home = &module_of(&p, from.home)[0] else { return false }

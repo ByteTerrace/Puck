@@ -7,7 +7,7 @@
 ///     let lies = stack(Summaries.Shapes)
 ///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena.source) { return }
 ///     for k in 0..m.functions.count {
-///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source) { return }
+///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret) { return }
 ///     }
 module Auditing
 import Abodes
@@ -258,7 +258,9 @@ export positional fn halves(m: &Modules.Module, to: &Lists.List(u32), room: &Sup
 }
 
 /// Holds the function [at] of [m] to the rules for lifetimes and for secrets, once all summaries are there. All comes
-/// from [from], which the caller can take back behind it. `false` says that this had not enough.
+/// from [from], which the caller can take back behind it. [is_secret] says behind it whether the code holds a secret or
+/// a view of one, so that the last check looks at it. `false` says that there was not enough memory, and then nothing
+/// is said of that.
 export positional fn function(
   types: &Types.Table,
   m: &Modules.Module,
@@ -269,6 +271,7 @@ export positional fn function(
   keep: &Supplies.Supply,
   book: &Said.Book,
   from: &Memory.Source,
+  is_secret: &[bool; 1],
 ) -> bool {
   if not Callorder.has_code(&m, at) { return true }
   let f = m.functions.get(at) else { return true }
@@ -276,6 +279,7 @@ export positional fn function(
   if not Core.show(&m.core, f.code, &body) { return false }
   let s = stack(Secrecies.Secrecies)
   if not s.work(&types, &m, at, &body, [], &from) { return false }
+  is_secret[0] = s.holds
   if not SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book, &from) { return false }
   Comparables.check(&types, &m, &body, &tree, &book)
   let l = stack(Lifetimes.Lifetimes)

@@ -801,7 +801,7 @@ positional fn identity(c: &Writing.Writer, node: u32) {
   let when = IdentityLines.clause(&c, node, "when")
   if when != nowhere {
     asked = condition(&c, when)
-    if asked != nowhere { Testing.condition(&c, IdentityLines.nth_condition(&c, node), asked) }
+    if asked != nowhere { Testing.condition(&c, IdentityLines.nth_condition(&c, node), asked, node) }
   }
   way = IdentityLines.clause(&c, node, "via")
   let ways = Branches.begins(&c, node, asked)

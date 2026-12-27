@@ -133,7 +133,11 @@ export positional fn makes_runs(v: &Versions) {
 positional fn drops(v: &Versions, nth: u32) {
   let one = v.all.get(nth) else { return }
   if one.lacks == nowhere { return }
-  if let row = row_of(&v, one.symbol) { if let own = &v.o.m.functions.used()[row] { own.name = 0 } }
+  if let row = row_of(&v, one.symbol) {
+    if let own = &v.o.m.functions.used()[row] { own.name = 0 }
+    // Nor is it run by whoever has its symbol.
+    let _ = v.rows.set(index = one.symbol, item = 0)
+  }
 }
 
 /// The name of the function [function] of the module [home] for the types [types], which has code from here on.
@@ -348,6 +352,11 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
   v.o.renew()
   tables(&v)
   let found: &[Found] = v.o.now.zeros(u64(sat(end - from)))
+  // Without the list nothing is merged, and what has no memory here says so where the program's room is asked.
+  if length(found) != u64(sat(end - from)) {
+    v.o.room.mark_short()
+    return
+  }
   for at in v.workers.used() {
     let t = &worker(at)[0]
     if t.o.room.short { v.o.room.mark_short() }

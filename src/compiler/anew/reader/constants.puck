@@ -70,16 +70,21 @@ export positional fn own_number(c: &Writing.Writer, home: u32, number: Exacts.Nu
 }
 
 /// The constant [at] of the module [home] among those that the code of this one can name: a row here says where it is.
+/// A row that itself says where its constant is goes on saying that.
 export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
   if home == nowhere or home == c.s.here { return at }
   let m = &c.s.home_of(home)[0] else { return at }
-  let name = m.name
-  let all = c.s.m.constants.used()
-  let had = first_position(for one in all where one.home == name and one.there == at and one.home != 0) else nowhere
-  if had != nowhere { return had }
   var own = m.constants.get(at) else { return at }
-  own.home = name
-  own.there = at
+  if own.home == 0 or own.home == m.name {
+    own.home = m.name
+    own.there = at
+  }
+  let all = c.s.m.constants.used()
+  // One of this module can come back by way of another.
+  if own.home == c.s.m.name and own.there != nowhere { return own.there }
+  let had = first_position(for one in all where one.home == own.home and one.there == own.there and one.home != 0)
+      else nowhere
+  if had != nowhere { return had }
   own.node = nowhere
   return c.s.kept.put(&c.s.m.constants, own)
 }
@@ -270,11 +275,16 @@ positional fn valued(c: &Writing.Writer, home: u32, span: Spans.Span, type: u32)
   let m = &c.s.home_of(home)[0] else { return nowhere }
   let numbers: &[Edges.End] = c.s.work.zeros(span.count)
   for k in 0..length(numbers) { numbers[k] = m.numbers.get(i64(span.at) + i64(k)) else Edges.End() }
-  return value_in(&c, numbers, type)
+  return value_of_module(&c, home, numbers, type)
 }
 
 /// The value of the type [type] that the [numbers] are, one for each lane of each of its atoms.
 export positional fn value_in(c: &Writing.Writer, numbers: [Edges.End], type: u32) -> u32 {
+  return value_of_module(&c, nowhere, numbers, type)
+}
+
+// The same of numbers of the module [home], in which a constant that they show has its row.
+positional fn value_of_module(c: &Writing.Writer, home: u32, numbers: [Edges.End], type: u32) -> u32 {
   let d = &c.draft
   let all = stack(Lists.List(u32))
   var at: u64 = 0
@@ -288,7 +298,7 @@ export positional fn value_in(c: &Writing.Writer, numbers: [Edges.End], type: u3
       let run = (numbers[at] else Edges.End()).near()
       before = if run == 0 then d.number(one, 0)
           else if run > 0 then d.pure(Core.Step(op = .text, type = one, number = clamp(run, 0, greatest(u32))), [])
-          else first_of(&c, clamp(-1 - max(run, -1i256 - greatest(u32)), 0, greatest(u32)), one)
+          else first_of(&c, imported(&c, home, clamp(-1 - max(run, -1i256 - greatest(u32)), 0, greatest(u32))), one)
       d.room.push(&all, before)
     } else if lanes == 1 {
       d.room.push(&all, d.number_in(one, numbers[at] else Edges.End(), 0))

@@ -146,19 +146,17 @@ export struct Called {
   slot_fills: u64 = 0     /// The words of operands above the stack pointer behind which it writes secrets.
   secret_answers: u64 = 0  /// The words above the stack pointer in which it leaves a result that is a secret,
   public_answers: u64 = 0  /// and those in which it leaves one that is public.
-  has_result: bool = false  /// Whether an address of secret memory comes back,
-  result: u8 = 0            /// in which register,
-  shape: u8 = 0             /// and of which shape.
   is_erase: bool = false  /// Whether it writes zeros over as many bytes as [count] holds, from the address in [to].
   is_reveal: bool = false  /// Whether it gives back in [result] what came in [to], as something public.
+  result: u8 = 0
   to: u8 = 0
   count: u8 = 0
 }
 
-/// What the call behind which the code is at [next] reaches behind the address that it hands over in the register
-/// [hand], or from 128 on in a slot above the stack pointer.
+/// What an address leads to that the call behind which the code is at [next] hands over, or gets back, in the register
+/// [hand], or from [first_slot] on in a slot above the stack pointer.
 export struct Reach {
-  next: u32 = 0
+  next: u32 = 0            /// All of one call stand one behind the other. 0 is said of what the function itself gives.
   hand: u8 = 0
   shape: u8 = 0            /// Which bytes there are secret to it, or 0 for none,
   bytes: i64 = 0           /// how many the thing has, or one of many, or 0 where that is not known,
@@ -168,7 +166,15 @@ export struct Reach {
   /// nobody says,
   members: u8 = 0
   is_given: bool = false   /// and whether the callee writes its result into that and reads none of it.
+  is_filled: bool = false  /// Of a result whether secrets can be written through it.
 }
+
+/// The [Reach.hand] of the first slot above the stack pointer.
+export const first_slot: u32 = registers
+
+// Where what is said of a call is found: by the byte that it goes on at one more than its number, and by that number one
+// more than the first of its rows in [Promise.reaches] and in [Promise.backs].
+struct Index { calls: &[u32] = [] reaches: &[u32] = [] backs: &[u32] = [] }
 
 /// The buffer of the frame of which the instruction at [at] names memory, as whoever made the code says. It lies at
 /// `from..to` from the stack pointer of the entry on. The check believes it only where the bytes agree, since the
@@ -198,7 +204,9 @@ export struct Promise {
   results: u128 = 0       /// among those that carry what the function gives.
   slots: u64 = 0          /// The words of operands above the return address that come in with a secret, a bit each.
   calls: [Called] = []
-  reaches: [Reach] = []   /// What the calls reach, where that is known.
+  reaches: [Reach] = []   /// What the calls reach, where that is known,
+  backs: [Reach] = []     /// and each address of secret memory that they give back.
+  returns: [Reach] = []   /// Each address that the function itself gives.
   homes: [Home] = []
   turns: [Turn] = []      /// Where the jumps through tables go.
   link: u128 = 0          /// The register that has where the function returns to, or none if that lies on the stack.
@@ -208,7 +216,7 @@ export struct Promise {
   asks_even_time: bool = false
   is_unknown: bool = false  /// Whether the code does not go by the declared types, so that nothing holds.
   junk: u128 = 0          /// The registers in which a caller may have left anything.
-  slot_end: u32 = most_slots      /// How many words above the return address are operands and results.
+  slot_end: u32? = none   /// How many words above the return address are operands and results, if somebody counted.
   shown: [u64] = []       /// By byte of the frame whether the type of the buffer there calls it public.
   /// Of each word of operands above the return address that comes in as an address of secret memory its shape, or 0.
   slot_shapes: [u8; most_slots] = 0
@@ -217,7 +225,6 @@ export struct Promise {
   buffers: [u64] = []
   starts: [u64] = []      /// The words in which a buffer begins, as [buffers] has them.
   read_only: [u64; 4] = 0  /// The shapes of secret memory that is only read, a bit each.
-  result_leads: u128 = 0  /// The registers that may give an address of secret memory.
   answers: u64 = 0        /// The words of results above the return address that are public.
 }
 
@@ -234,6 +241,7 @@ export enum Why: u8 {
   kept = 8        /// A buffer of the frame holds a secret at a return.
   unknown = 9     /// The bytes are no instruction, or a call that nothing is declared of.
   far = 10        /// It works in the frame farther away than anybody follows.
+  memory = 11     /// Nothing is wrong that anybody knows of, but there was too little memory to look.
 }
 
 export struct Finding { at: u32 = 0 why: Why = .nothing }
@@ -957,11 +965,22 @@ positional fn filled(promise: &Promise, s: &State, reach: Reach, from: i64, is_l
   }
 }
 
-// What the call behind which the code is at [next] reaches through the register or the slot [hand], as [Reach.hand]
-// has them.
-positional fn reach_of(promise: &Promise, next: u32, hand: u32) -> Reach {
-  for one in promise.reaches { if one.next == next and u32(one.hand) == hand { return one } }
-  return Reach()
+// The rows of [all] that belong to one call, of which [first] is one more than the first, or none for 0.
+positional fn rows_of(all: [Reach], first: u32) -> [Reach] {
+  if first == 0 { return [] }
+  let from = sat(first - 1)
+  let own = all[from] else { return [] }
+  var end = first
+  while end < length(all) bound greatest(u32) {
+    if all[end].next != own.next { break }
+    end = sat(end + 1)
+  }
+  return all[from..end]
+}
+
+// What [all], the rows of one call, say of the register or the slot [hand].
+positional fn reach_of(all: [Reach], hand: u32) -> Reach? {
+  return first(for one in all where u32(one.hand) == hand { one })
 }
 
 // Whether the bytes `from..to` behind an address of the frame are all outside of what a type that a source gave to a
@@ -1174,7 +1193,8 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
     return made
   }
   // What lies above the operands and the results is the caller's own, and it takes that for what it was.
-  if is_secret and first >= sat(sat(sat(words_below + promise.slot_base) + promise.slot_end) * word_bytes) {
+  if is_secret
+      and first >= sat(sat(sat(words_below + promise.slot_base) + (promise.slot_end else most_slots)) * word_bytes) {
     found = Finding(at = at, why = .stored)
   }
   let had_secret = any_secret(&s, first, count, to.is_open)
@@ -1413,16 +1433,17 @@ positional fn reached(promise: &Promise, s: &State, what: Handed, reach: Reach, 
   let _ = spoil(&promise, &s)
 }
 
-positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, next: u32) {
+positional fn take_call(promise: &Promise, index: &Index, s: &State, found: &Finding, at: u32, next: u32) {
+  let nth = index.calls[next] else 0
   let one = stack(Called)
-  var is_known = false
-  for called in promise.calls {
-    if called.next == next {
-      one = called
-      is_known = true
-    }
-  }
-  if not is_known {
+  one = promise.calls[sat(nth - 1)] else Called()
+  let reaches = rows_of(promise.reaches, index.reaches[sat(nth - 1)] else 0)
+  let backs = rows_of(promise.backs, index.backs[sat(nth - 1)] else 0)
+  // Of each address of secret memory that it hands over it is said what lies there, but for the two that take any.
+  let is_told = one.is_erase or one.is_reveal or all(for k: u32 in 0..registers {
+        one.leads & bit(k) == 0 or reach_of(reaches, k) != none
+      })
+  if nth == 0 or not is_told {
     found = Finding(at = at, why = .unknown)
     return
   }
@@ -1439,7 +1460,7 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
       is_led = one.leads & bit(k) != 0,
       is_filled = one.fills & bit(k) != 0,
     )
-    if not is_fit(&promise, &s, what, reach_of(&promise, next, k)) { found = Finding(at = at, why = .handed) }
+    if not is_fit(&promise, &s, what, reach_of(reaches, k) else Reach()) { found = Finding(at = at, why = .handed) }
   }
   let stack_register = promise.stack_register
   let sp = s.at[stack_register] else 0
@@ -1470,7 +1491,9 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
       is_led = one.slot_leads & own != 0,
       is_filled = one.slot_fills & own != 0,
     )
-    if not is_fit(&promise, &s, what, reach_of(&promise, next, 128 + k)) { found = Finding(at = at, why = .handed) }
+    if not is_fit(&promise, &s, what, reach_of(reaches, first_slot + k) else Reach()) {
+      found = Finding(at = at, why = .handed)
+    }
   }
   // What it may write of secrets.
   for k: u32 in 0..registers {
@@ -1484,7 +1507,8 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
       is_led = true,
       is_filled = one.fills & bit(k) != 0,
     )
-    reached(&promise, &s, what, reach_of(&promise, next, k), one.has_result and one.leads & bit(k) != 0)
+    let is_lent = length(backs) != 0 and one.leads & bit(k) != 0
+    reached(&promise, &s, what, reach_of(reaches, k) else Reach(), is_lent)
   }
   for k: u32 in 0..most_slots {
     let own = 1u64 << k
@@ -1500,7 +1524,7 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
       is_led = true,
       is_filled = one.slot_fills & own != 0,
     )
-    reached(&promise, &s, what, reach_of(&promise, next, 128 + k), one.has_result)
+    reached(&promise, &s, what, reach_of(reaches, first_slot + k) else Reach(), length(backs) != 0)
   }
   if one.is_erase {
     let to = one.to
@@ -1556,10 +1580,14 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
     s.own = if shown.is_own then s.own | own else s.own & ~own
     s.opened = s.opened | own
   }
-  if one.has_result {
-    let k = one.result
-    s.shape[k] = one.shape else { return }
-    s.at[k] = 0 else { return }
+  for back in backs {
+    let k = back.hand
+    if k < registers {
+      s.shape[k] = back.shape
+      s.at[k] = 0
+      continue
+    }
+    if put_away(&s, Kept(word = sat(top / word_bytes + sat(k - first_slot) + 1), shape = back.shape)) { continue }
   }
 }
 
@@ -1589,9 +1617,9 @@ positional fn put_word(s: &State, word: u32, secret: bool) {
 
 // Takes [s] behind the instruction [i] at [at], and says where that goes too far away. A pair is two copies, one behind
 // the other in memory. Of a load the one into the register that makes the address comes last.
-positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: u32) {
+positional fn step(promise: &Promise, index: &Index, s: &State, i: &Seen, found: &Finding, at: u32) {
   if i.second == 0 {
-    take(&promise, &s, &i, &found, at)
+    take(&promise, &index, &s, &i, &found, at)
     if s.has_far { found = Finding(at = at, why = .far) }
     return
   }
@@ -1608,12 +1636,45 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     if is_second { one.offset = sat(i.offset + i64(half)) }
     // The address moves once both are there.
     if k == 0 { one.has_bump = false }
-    take(&promise, &s, &one, &found, at)
+    take(&promise, &index, &s, &one, &found, at)
   }
   if s.has_far { found = Finding(at = at, why = .far) }
 }
 
-positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: u32) {
+// Whether what a function gives leads where its declaration says. An address leads to memory that holds secrets just
+// where the caller will take them for that, nothing else holds an address of secret memory, and none leads to the frame,
+// which is gone then.
+positional fn gives_right(promise: &Promise, s: &State) -> bool {
+  for k: u32 in 0..flags {
+    if promise.results & bit(k) == 0 { continue }
+    let what = Handed(shape = s.shape[k], from = s.at[k], is_loose = s.varies & bit(k) != 0)
+    if not is_result(&promise, &s, what, k) { return false }
+  }
+  let first = sat(words_below + promise.slot_base)
+  for k: u32 in 0..most_slots {
+    let is_public = promise.answers & (1u64 << k) != 0
+    if not is_public and reach_of(promise.returns, first_slot + k) == none { continue }
+    let word = sat(first + k)
+    if is_public and any_secret(&s, sat(word * word_bytes), word_bytes, false) { return false }
+    var lies = Kept()
+    if let j = place_of(&s, sat(word + 1)) { lies = s.kept[j] }
+    let what = Handed(shape = lies.shape, from = lies.at, is_loose = lies.varies)
+    if not is_result(&promise, &s, what, first_slot + k) { return false }
+  }
+  return true
+}
+
+// The same of the one word [what], which the function gives in [hand], as [Reach.hand] has them.
+positional fn is_result(promise: &Promise, s: &State, what: Handed, hand: u32) -> bool {
+  if what.shape == framed { return false }
+  let reach = reach_of(promise.returns, hand) else { return not is_hiding(what.shape) }
+  var one = what
+  one.is_led = reach.shape != 0
+  one.is_filled = reach.is_filled
+  return is_fit(&promise, &s, one, reach)
+}
+
+positional fn take(promise: &Promise, index: &Index, s: &State, i: &Seen, found: &Finding, at: u32) {
   let had = s.secret | s.upper
   if i.address & had != 0 { found = Finding(at = at, why = .address) }
   let seen = (if i.is_low then s.secret else had) | (if i.is_wide then s.wide else 0)
@@ -1627,7 +1688,7 @@ positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
   if i.flows == .away { found = Finding(at = at, why = .through) }
   if i.flows == .unknown { found = Finding(at = at, why = .unknown) }
   if i.flows == .call {
-    take_call(&promise, &s, &found, at, sat(at + i.length))
+    take_call(&promise, &index, &s, &found, at, sat(at + i.length))
     return
   }
   if i.flows == .back {
@@ -1650,16 +1711,7 @@ positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     let is_mode_back = s.shape[even_time] == lent and s.at[even_time] == even_time
     if not is_mode_back and not is_even_now { found = Finding(at = at, why = .returned) }
     if is_kept(&promise, &s, false) { found = Finding(at = at, why = .kept) }
-    // A result that is not declared to lead to secret memory holds no address of it, and none of the frame.
-    for k in 0..flags {
-      if promise.results & ~promise.result_leads & bit(k) == 0 { continue }
-      if is_hiding(s.shape[k]) or s.shape[k] == framed { found = Finding(at = at, why = .returned) }
-    }
-    for k in 0..most_slots {
-      if promise.answers & (1u64 << k) == 0 { continue }
-      let word = sat(sat(words_below + promise.slot_base) + k)
-      if word < most_words and any_secret(&s, sat(word * 8), 8, false) { found = Finding(at = at, why = .returned) }
-    }
+    if not gives_right(&promise, &s) { found = Finding(at = at, why = .returned) }
     return
   }
   var loaded = Loaded()
@@ -1837,6 +1889,41 @@ positional fn erased(s: &State, first: u32, last: u32, loose: u128, read: fn(at:
   wipe(&s, sat(s.at[to] - step_by), s.at[end])
 }
 
+// Has [to] find what [promise] says of its calls by where the code goes on behind them, in memory of [room]. Returns
+// `false` where two things are said of one call.
+positional fn fill_index(to: &Index, promise: &Promise, length: u32, room: &Supplies.Supply) -> bool {
+  let all = promise.calls
+  let count = length(all)
+  if count == 0 { return length(promise.reaches) == 0 and length(promise.backs) == 0 }
+  let calls: &[u32] = room.zeros(sat(u64(length) + 1))
+  let reaches: &[u32] = room.zeros(count)
+  let backs: &[u32] = room.zeros(count)
+  if room.short { return false }
+  for k in 0..count {
+    let next = all[k].next
+    if (calls[next] else 1) != 0 { return false }
+    calls[next] = sat(u32(k + 1)) else { return false }
+  }
+  if not index_rows(calls, promise.reaches, reaches) or not index_rows(calls, promise.backs, backs) { return false }
+  to = Index(calls = calls, reaches = reaches, backs = backs)
+  return true
+}
+
+// Notes in [to] for each call one more than the first of its rows among [all]. Returns `false` where they do not stand
+// one behind the other, or belong to none.
+positional fn index_rows(calls: [u32], all: [Reach], to: &[u32]) -> bool {
+  var last: u32 = 0
+  for k in 0..length(all) {
+    let own = calls[all[k].next] else 0
+    if own == 0 { return false }
+    if own == last { continue }
+    last = own
+    if (to[own - 1] else 1) != 0 { return false }
+    to[own - 1] = sat(u32(k + 1)) else { return false }
+  }
+  return true
+}
+
 /// Holds the code of one function, of [length] bytes, to what [promise] says of it. [read] says what the instruction at
 /// a byte is, with a length of 0 for bytes that are none. Returns whether it holds, and else says in [found] where and
 /// why not. All comes from [from]: without enough of it the code does not hold.
@@ -1847,12 +1934,17 @@ export positional fn check(
   found: &Finding,
   from: &Memory.Source,
 ) -> bool {
-  if promise.is_unknown or length == 0 {
-    found = Finding(why = .unknown)
-    return false
-  }
+  found = Finding(why = .unknown)
+  if promise.is_unknown or length == 0 { return false }
   let supply = stack(Supplies.Supply)
   supply.open(&from)
+  let index = stack(Index)
+  let is_clear = fill_index(&index, &promise, length, &supply)
+  if supply.short {
+    found = Finding(why = .memory)
+    return false
+  }
+  if not is_clear { return false }
   // One more than the number of the block that begins at a byte.
   let begins: &[u32] = supply.zeros(length)
   let starts: &[u32] = supply.zeros(sat(u64(length) + 1))
@@ -1861,7 +1953,7 @@ export positional fn check(
   // By byte one more than the home of the instruction there, or that behind the last where two are said of one.
   let homes: &[u32] = if length(promise.homes) == 0 then [] else supply.zeros(length)
   if supply.short {
-    found = Finding(why = .unknown)
+    found = Finding(why = .memory)
     return false
   }
   var nth: u32 = 0
@@ -1919,7 +2011,7 @@ export positional fn check(
     }
   }
   let states = room([State; count], &from) else {
-    found = Finding(why = .unknown)
+    found = Finding(why = .memory)
     return false
   }
   let waits: &[bool] = supply.zeros(count)
@@ -1927,9 +2019,10 @@ export positional fn check(
   // By block the registers that led nobody knows where when the code in front of it ran into it.
   let loose: &[u128] = supply.zeros(count)
   if supply.short {
-    found = Finding(why = .unknown)
+    found = Finding(why = .memory)
     return false
   }
+  found = Finding()
   let s = stack(State)
   enter(&promise, &s)
   let first = &states[0] else { return false }
@@ -1951,7 +2044,7 @@ export positional fn check(
         i.home_to = home.to
       }
       if i.flows == .away and any(for one in promise.turns { one.at == at }) { i.flows = .ways }
-      if i.length == 0 { found = Finding(at = at, why = .unknown) } else { step(&promise, &s, &i, &found, at) }
+      if i.length == 0 { found = Finding(at = at, why = .unknown) } else { step(&promise, &index, &s, &i, &found, at) }
       let next = sat(at + i.length)
       let is_end = i.flows == .back or i.flows == .stops or i.flows == .jump or i.flows == .ways
       // Code that runs on past its end goes where nobody follows.
@@ -2043,7 +2136,7 @@ positional fn enter(promise: &Promise, s: &State) {
   }
   let above = sat(words_below + promise.slot_base)
   // Behind the operands that lie above the return address begins the frame of the caller.
-  for word in min(sat(above + promise.slot_end), most_words)..most_words { let _ = lose(&s, word) }
+  for word in min(sat(above + (promise.slot_end else most_slots)), most_words)..most_words { let _ = lose(&s, word) }
   for k: u32 in 0..most_slots {
     if promise.slots & (1u64 << k) != 0 { let _ = lose(&s, sat(above + k)) }
     // And the addresses of secret memory among them.

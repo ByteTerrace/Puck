@@ -10,8 +10,8 @@
 /// image of a sheet is made here. An image holds all code that it calls, so it imports no other module.
 ///
 /// An instance that its world gives a number gets a sheet of its own, whose code has that number for the one of the
-/// module. The proofs of a module hold for each number of the type of an input, so nothing is read or proved again.
-/// The values are worked out by reading the program once more, with a module that has each of them as a constant.
+/// module. The proofs of a module hold for each number of the type of an input, so nothing is read or proved again. The
+/// values are worked out by reading the program once more, with a module that has each of them as a constant.
 ///
 /// The shaders of the passes of a module ([Targets.shaded]) are made from the same steps as its code, so a sheet with
 /// numbers of its own has shaders with those numbers too. What a card has no instruction for is taken from `ShaderMath`
@@ -296,8 +296,8 @@ positional fn unread(w: &Maker, name: [u8]) -> [u8] {
 
 // ---- Checking alone
 
-/// Reads all that was added and holds each world and node of an asked file against its modules, without making any
-/// plan or code. Returns `false`, with what is wrong in the messages of [Maker.program], if something does not hold.
+/// Reads all that was added and holds each world and node of an asked file against its modules, without making any plan
+/// or code. Returns `false`, with what is wrong in the messages of [Maker.program], if something does not hold.
 export positional fn declarations(w: &Maker, crew: Crews.Crew) -> bool {
   let by = &system(&w)[0]
   if not Sourcing.read(&w.program, false, crew, &by) { return false }
@@ -342,8 +342,9 @@ positional fn is_again(w: &Maker, own: u32) -> bool {
   let one = stack(home)
   let name = one.tree.own_name(one.at, 1)
   return name != "" and any(for k in 0..own {
-    is_called(w.homes.get(k) else home, name) and (w.declaring.get(k) else Declaring(path = "", is_asked = false)).is_asked
-  })
+        is_called(w.homes.get(k) else home, name)
+            and (w.declaring.get(k) else Declaring(path = "", is_asked = false)).is_asked
+      })
 }
 
 // Tells that the world or node number [own] is the second of its name, at its name.
@@ -398,13 +399,7 @@ positional fn permit(w: &Maker, work: &Worlds.Work) {
       next = sat(next + 1)
       let read = &Sourcing.read_of(&w.program, at)[0] else { continue }
       let s = &read.writer.s
-      for seen in s.m.sees.used() {
-        for n in 0..w.program.units.count {
-          let unit = w.program.units.get(n) else { break }
-          // An interface leads nowhere.
-          if not unit.is_interface and t.run(unit.name) == s.text(seen.name) { bring(&w, n, &reached) }
-        }
-      }
+      bring_seen(&w, at, false, &reached)
       let unit = w.program.units.get(at) else { continue }
       if not s.m.is_raw or at == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
       let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`"
@@ -416,6 +411,20 @@ positional fn permit(w: &Maker, work: &Worlds.Work) {
       let named = stack([name_of(&w, entry), t.run(unit.name), name_of(&w, one.module)])
       work.tell(.W013, work.name_span(one.at), work.text([say, user, help]), named)
       return
+    }
+  }
+}
+
+// Puts the units that the module of the unit [k] names behind [to], each once: its modules, and with [interfaces] its
+// interfaces too.
+positional fn bring_seen(w: &Maker, k: u32, interfaces: bool, to: &Lists.List(u32)) {
+  let t = &Sourcing.table(&w.program)[0] else { return }
+  let read = &Sourcing.read_of(&w.program, k)[0] else { return }
+  let s = &read.writer.s
+  for seen in s.m.sees.used() {
+    for n in 0..w.program.units.count {
+      let unit = w.program.units.get(n) else { break }
+      if (interfaces or not unit.is_interface) and t.run(unit.name) == s.text(seen.name) { bring(&w, n, &to) }
     }
   }
 }
@@ -624,8 +633,8 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   asked.modules = modules.count
   asked.sheets = sheets.used()
   asked.chosen = chosen.used()
-  asked.source = digest_of_sources(&w, false, said.used())
-  asked.pictures = digest_of_sources(&w, true, said.used())
+  asked.source = digest_of_sources(&w, instances, false, said.used())
+  asked.pictures = digest_of_sources(&w, instances, true, said.used())
   asked.processor = row.processor
   asked.graphics = if not row.registers then Composing.graphics_web else Composing.graphics_vulkan
   asked.before = order.before
@@ -670,13 +679,7 @@ positional fn changed(all: [Change], n: u32) -> [Change] {
 
 // Puts into [to] what each instance of [work] has in place of the numbers of its module: the rate of the world for the
 // input that asks it, and what the world gives.
-positional fn given_numbers(
-  w: &Maker,
-  work: &Worlds.Work,
-  name: [u8],
-  order: Order,
-  to: &Lists.List(Change),
-) -> bool {
+positional fn given_numbers(w: &Maker, work: &Worlds.Work, name: [u8], order: Order, to: &Lists.List(Change)) -> bool {
   let instances = work.world.instances.used()
   var is_said = false
   for n in 0..length(instances) {
@@ -726,9 +729,7 @@ positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.Li
   for n in 0..changes.count {
     let one = changes.get(n) else { break }
     if one.said == "" { continue }
-    w.room.push_all(&text, w.room.joined([
-      "export const n", w.room.decimal(n), ": ", one.type, " = ", one.said, "\n",
-    ]))
+    w.room.push_all(&text, w.room.joined(["export const n", w.room.decimal(n), ": ", one.type, " = ", one.said, "\n"]))
   }
   let by = &system(&w)[0]
   let other = stack(Sourcing.Program)
@@ -832,12 +833,26 @@ positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &C
 
 // ---- The digests of the sources
 
-// One digest over the tokens of all modules and over the numbers that instances have, which [numbers] says. The one
-// of the ticks leaves the passes out, so that another picture is not another world. It says less than one over what
+// One digest over the tokens of the modules of the instances of [instances] and of all that these name, and over the
+// numbers that instances have, which [numbers] says. What the world does not reach is no part of it, so it is the same
+// whatever else is read beside it. The one of the ticks leaves the passes out, so that another picture is not another world. It says less than one over what
 // speaks of the ticks alone, and changes more often: comments and layout are all that it does not see.
-positional fn digest_of_sources(w: &Maker, with_passes: bool, numbers: [[u8]]) -> [u8] {
+positional fn digest_of_sources(
+  w: &Maker,
+  instances: [Worlds.Instance],
+  with_passes: bool,
+  numbers: [[u8]],
+) -> [u8] {
+  let reached = stack(Lists.List(u32))
+  for one in instances { bring(&w, one.module, &reached) }
+  var next: u32 = 0
+  while next < reached.count bound greatest(u32) {
+    let at = reached.get(next) else { break }
+    bring_seen(&w, at, true, &reached)
+    next = sat(next + 1)
+  }
   let all = stack(Lists.List([u8]))
-  for k in 0..w.program.units.count {
+  for k in reached.used() {
     let unit = w.program.units.get(k) else { break }
     let file = &Sourcing.file_of(&w.program, k)[0] else { continue }
     let tree = &file.tree
@@ -963,13 +978,7 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   return is_right
 }
 
-positional fn imaged(
-  w: &Maker,
-  v: &Versions.Versions,
-  k: u32,
-  order: Order,
-  sheet: &Composing.Sheet,
-) -> bool {
+positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, sheet: &Composing.Sheet) -> bool {
   let read = &Sourcing.read_of(&w.program, k)[0] else { return false }
   let s = &read.writer.s
   let at = Planfaces.exports(&s)
@@ -1088,8 +1097,7 @@ positional fn emitted(
   }
   // Behind the shaders, which keep their calls as they are.
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
-  if row.registers
-      and not ByBlock.run(&m, roots.used(), &v.o.room, &system(&w)[0], &why) {
+  if row.registers and not ByBlock.run(&m, roots.used(), &v.o.room, &system(&w)[0], &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
   }
   // One step of the branches that ask one number, behind all that changes steps.
@@ -1210,8 +1218,7 @@ positional fn shader(w: &Maker, v: &Versions.Versions, symbol: u32, order: Order
     let _ = refuse(&w, module, w.room.joined([name, ": ", Texts.shortened(w = &told)]))
     return none
   }
-  let bytes: [u8] = if text then made.text
-      else view_from_pointer([u8], address(made.words), 4 * length(made.words))
+  let bytes: [u8] = if text then made.text else view_from_pointer([u8], address(made.words), 4 * length(made.words))
   let own = w.room.copy(bytes)
   let name_of = digest(&w, own)
   if not any(for one in w.images.used() { one.digest == name_of }) {
@@ -1234,11 +1241,14 @@ positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composing
     let span = d.outside[n] else Spans.Span()
     for there in span.each(d.all_outside.used()) {
       let e = first(for one in m.externals.used() where one.name == there.symbol { one }) else { continue }
-      w.room.push(&calls, Modimage.Call(
-        module = w.room.copy(Pir.text(of = &m, symbol = e.library)),
-        name = w.room.copy(Pir.text(of = &m, symbol = e.symbol)),
-        stack = there.stack,
-      ))
+      w.room.push(
+        &calls,
+        Modimage.Call(
+          module = w.room.copy(Pir.text(of = &m, symbol = e.library)),
+          name = w.room.copy(Pir.text(of = &m, symbol = e.symbol)),
+          stack = there.stack,
+        ),
+      )
     }
     w.room.push(&all, Modimage.Counted(name = name, stack = d.stacks[n] else 0, calls = calls.used()))
   }
@@ -1369,9 +1379,9 @@ positional fn written(
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
   // Nothing goes out before the last check has read the code that the images have.
-  if not Inspecting.linked(&w.program, &origins, &v, &m, &made.low_code, &l.room) { return false }
+  if not Inspecting.linked(&w.program, &origins, &v, &m, &made.low_code, &l.scratch) { return false }
   let two = made.wide != ""
-  if two and not Inspecting.linked(&w.program, &origins, &v, &m, &made.wide_code, &l.room) { return false }
+  if two and not Inspecting.linked(&w.program, &origins, &v, &m, &made.wide_code, &l.scratch) { return false }
   let imports = stack(Lists.List(Modimage.Import))
   for one in made.imports.used() {
     let binding = w.room.copy(one.binding)

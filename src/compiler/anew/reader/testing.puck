@@ -71,9 +71,16 @@ export positional fn on_its_own(c: &Writing.Writer, node: u32) {
   )
 }
 
-/// Writes whether the condition [holds] of an `identity` held, which is the number [nth] among its lines with one.
-export positional fn condition(c: &Writing.Writer, nth: u32, holds: u32) {
-  if nth < most_conditions and c.test.line == nowhere { write(&c, open(&c, holds), conditions_at + nth) }
+/// Writes whether the condition [holds] of the line [node] of an `identity` held, which is the number [nth] among its
+/// lines with one. Each has a byte of its own where the test counts them, and there is room for [most_conditions].
+export positional fn condition(c: &Writing.Writer, nth: u32, holds: u32, node: u32) {
+  if c.test.line != nowhere { return }
+  if nth >= most_conditions {
+    c.s.book.number = most_conditions
+    c.s.tell(.R013, node, "An `identity` takes at most {number} lines with `when`\nhelp: Split the identity.", "", "")
+    return
+  }
+  write(&c, open(&c, holds), conditions_at + nth)
 }
 
 /// Writes what has to hold for the one line that the test is for.

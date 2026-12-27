@@ -64,16 +64,15 @@ positional fn add_or_subtract(
   reach: IselRanges.Reach,
 ) -> Lir.Arg {
   let size = Leaves.size_of(kind)
-  if is_fixed(kind) and mode != .wrap {
+  if mode != .wrap {
     // One that cannot reach an end is the plain sum.
     let p = reach.first
     let q = reach.second
     let low = i128(p.low) + (if member == 0 then i128(q.low) else 0 - i128(q.high))
     let high = i128(p.high) + (if member == 0 then i128(q.high) else 0 - i128(q.low))
-    if IselRanges.fits(low, high, kind) {
-      let as_is: Kinds.Kind = if kind == .fixed32 then .i32 else .i64
-      return s.alu(member, 8, s.whole(a, as_is), s.whole(b, as_is))
-    }
+    if IselRanges.fits(low, high, kind) { return s.alu(member, size, a, b) }
+  }
+  if is_fixed(kind) and mode != .wrap {
     if kind == .fixed32 {
       let x = s.whole(a, .i32)
       let y = s.whole(b, .i32)
@@ -94,9 +93,20 @@ positional fn add_or_subtract(
   return if mode == .wrap then narrowed(&s, made, kind) else made
 }
 
-positional fn product(s: &Leaves.Work, mode: Pir.Mode, kind: Kinds.Kind, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
+positional fn product(
+  s: &Leaves.Work,
+  mode: Pir.Mode,
+  kind: Kinds.Kind,
+  a: Lir.Arg,
+  b: Lir.Arg,
+  reach: IselRanges.Reach,
+) -> Lir.Arg {
   let size = Leaves.size_of(kind)
-  if mode != .saturate {
+  // One that cannot reach an end does not ask for it.
+  let far = u128(size_of_most(reach.first)) * u128(size_of_most(reach.second))
+  let is_below = reach.first.low < 0 or reach.second.low < 0
+  let reached: i128 = clamp(far, 0, 1u128 << 126)
+  if mode != .saturate or IselRanges.fits(if is_below then 0 - reached else 0, reached, kind) {
     let made = s.make(Lir.Ins(op = .multiply, size = size), [a, b])
     return if mode == .wrap then narrowed(&s, made, kind) else made
   }
@@ -313,7 +323,7 @@ export positional fn binary(
     add { add_or_subtract(&s, 0, mode, kind, a, b, reach) }
     subtract { add_or_subtract(&s, 5, mode, kind, a, b, reach) }
     multiply {
-      if is_fixed(kind) then fixed_product(&s, kind, first, second, a, b, reach) else product(&s, mode, kind, a, b)
+      if is_fixed(kind) then fixed_product(&s, kind, first, second, a, b, reach) else product(&s, mode, kind, a, b, reach)
     }
     divide, remainder { quotient(&s, op, kind, a, b, reach) }
     least, greatest {
@@ -431,14 +441,21 @@ positional fn signed_word(s: &Leaves.Work, a: Lir.Arg, from: Kinds.Kind) -> Lir.
 
 /// [a] of [from] as [to], by the step [op]: `convert`, `round`, `floor`, `narrow`, `wrap` or `raw`. Both are words or
 /// less, and no `float32` is among them but by `raw`.
-export positional fn converted(s: &Leaves.Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: Lir.Arg) -> Lir.Arg {
+export positional fn converted(
+  s: &Leaves.Work,
+  op: Pir.Op,
+  from: Kinds.Kind,
+  to: Kinds.Kind,
+  a: Lir.Arg,
+  had_range: IselRanges.Range,
+) -> Lir.Arg {
   if op == .wrap {
     if to.bytes() >= 8 { return s.whole(a, from) }
     if to.bytes() == 4 { return s.extend(a, 4, false, 4) }
     return s.extend(a, to.bytes(), to.is_signed(), 4)
   }
   if op == .raw {
-    if to == .fixed64 {
+    if to == .fixed64 and (from.sort() == .floating or had_range.low == -0x8000000000000000) {
       return s.select(Lir.Ins(cond = .less), a, Lir.number(floor_fixed), Lir.number(floor_fixed), a)
     }
     return a

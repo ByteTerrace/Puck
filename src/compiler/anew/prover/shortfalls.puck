@@ -63,6 +63,10 @@ export positional fn failed(
   for one in facts.fails {
     let own = body.step(one.step)
     if function == nowhere and hangs_on_run(&body, own, one) { continue }
+    if one.is_past {
+      Misfits.past_unit(&s, own.node)
+      continue
+    }
     if one.is_hole or Core.may_end(own) or follows(&s, &body, &facts, own, one) { continue }
     if own.asks == .falls {
       // It stands in front of its call.

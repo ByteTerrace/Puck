@@ -43,7 +43,12 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
-  for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
+  // Both readings name each file as messages show it, so that what one tells is what the other tells, and what a case
+  // says of it.
+  for k in 0..sources.count {
+    if let one = &sources.used()[k] { one.path = m.shown(one.path) }
+  }
+  for one in sources.used() { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   // Where no code can run here the blocks run in the interpreter alone.
   let coded = Trapping.open(&host)
@@ -88,12 +93,12 @@ positional fn judged(
   for one in sources {
     if not one.is_asked or Expectations.by_of(&m, one.text) == .check { continue }
     let _ = Checkouts.refuse(first = "`check` cannot run a case for another command: ",
-        second = m.shown(one.path), third = "")
+        second = one.path, third = "")
     return misused
   }
   let spoken = stack(Lists.List(Expectations.Spoken))
   for one in sources {
-    m.room.push(&spoken, Expectations.Spoken(path = m.shown(one.path), text = one.text, named = one.is_asked))
+    m.room.push(&spoken, Expectations.Spoken(path = one.path, text = one.text, named = one.is_asked))
   }
   let heard = stack(Lists.List(Expectations.Heard))
   let told = h.program.told.used()

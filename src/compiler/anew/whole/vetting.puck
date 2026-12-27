@@ -5,22 +5,17 @@
 ///
 /// One walk for each function, and a copy of the facts about views for each core.
 raw module Vetting
-import Arenas
 import Auditing
-import Core
 import Crews
 import Grammar
 import Lists
 import Modules
 import Pages
 import Said
-import Secrecies
 import Spreading
 import Summaries
 import Supplies
 import Types
-
-const nowhere: u32 = Core.nowhere
 
 // The most functions of a module that are checked at once, and the most cores.
 export const most: u32 = 1 << 20
@@ -29,7 +24,7 @@ const most_hands: u32 = 256
 /// What the check of one function found.
 export struct Found {
   is_done: bool = false
-  is_secret: bool = false        /// Whether a value in its code is a secret.
+  is_secret: bool = false        /// Whether its code holds a secret, or a view of one.
   mistakes: [Said.Mistake] = []
   edits: [Said.Edit] = []
   words: [u8] = []
@@ -51,19 +46,6 @@ struct Shared {
   found: ptr
   count: u32
   next: u32
-}
-
-// Whether a value in the code of the function [at] is a secret. Without memory it is taken for one that has one, so
-// that the last check looks at it.
-positional fn hides(types: &Types.Table, m: &Modules.Module, at: u32, work: &Arenas.Arena) -> bool {
-  let f = m.functions.get(at) else { return false }
-  if f.marks & .imported != .none { return false }
-  let body = stack(Core.Body)
-  if f.code.steps.count == 0 or not m.core.show(f.code, &body) { return false }
-  let s = stack(Secrecies.Secrecies)
-  if not s.work(&types, &m, at, &body, [], &work.source) { return true }
-  for v in 0..u32(min(length(body.values), greatest(u32))) { if s.is_secret(&body, v) { return true } }
-  return false
 }
 
 fn check_some(given: ptr) -> u32 {
@@ -93,14 +75,15 @@ fn check_some(given: ptr) -> u32 {
     if nth >= s.count { break }
     let at = asked.todo[nth] else { break }
     hand.work.reset(0)
-    if not Auditing.function(&types, &m, asked.others, at, &tree, &facts, &keep, &book, &hand.work.source) { continue }
+    let is_secret = stack([bool; 1])
+    let from = &hand.work.source
+    if not Auditing.function(&types, &m, asked.others, at, &tree, &facts, &keep, &book, &from, &is_secret) { continue }
     let mistakes = stack(Lists.List(Said.Mistake))
     keep.push_all(&mistakes, book.mistakes.used())
     let edits = stack(Lists.List(Said.Edit))
     keep.push_all(&edits, book.edits.used())
     let words = stack(Lists.List(u8))
     keep.push_all(&words, book.words.used())
-    let is_secret = hides(&types, &m, at, &hand.work)
     // What a check noted of views is of its function alone: each one sees what the summaries told, whichever core has
     // it and whatever that one checked before.
     if facts.rows.count != told.rows.count {
@@ -113,7 +96,7 @@ fn check_some(given: ptr) -> u32 {
     if let to = &found[nth] {
       to = Found(
         is_done = true,
-        is_secret = is_secret,
+        is_secret = is_secret[0],
         mistakes = mistakes.used(),
         edits = edits.used(),
         words = words.used(),
@@ -124,9 +107,9 @@ fn check_some(given: ptr) -> u32 {
   return 0
 }
 
-/// Checks what [asked] says, on the cores of [crew], into [found], which has a place for each function of
-/// [Asked.todo]. What they found lies in the [hands], one for each core, which the caller closes behind the last look.
-/// Returns `false` if the system gave no memory, so that a function is left unchecked.
+/// Checks what [asked] says, on the cores of [crew], into [found], which has a place for each function of [Asked.todo].
+/// What they found lies in the [hands], one for each core, which the caller closes behind the last look. Returns
+/// `false` if the system gave no memory, so that a function is left unchecked.
 export positional fn all(
   asked: &Asked,
   crew: Crews.Crew,

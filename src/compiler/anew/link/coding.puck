@@ -8,8 +8,8 @@ import Arenas
 import Conventions
 import Crossing
 import Emitted
-import Hidden
 import Isel
+import Leaves
 import Linked
 import Lists
 import Pages
@@ -57,24 +57,6 @@ positional fn renew(b: &Bench) {
 export positional fn is_exit(m: &Pir.Module, e: Pir.External) -> bool {
   let name = Pir.text(of = &m, symbol = e.symbol)
   return e.convention != .puck and (name == "ExitProcess" or name == "exit")
-}
-
-// Whether the function [f], whose code [body] shows, has to do with a secret: by what it takes and gives, by a buffer
-// whose type says so, or by a function that it calls. The encoder of such a function erases its frame and tells the
-// last check of it.
-positional fn holds(m: &Pir.Module, names: [Selection.Entry], f: Pir.Function, body: &Pir.Body) -> bool {
-  if Hidden.is_signed(&m, f) { return true }
-  for step in body.steps {
-    if step.op == .stack and step.shape != 0 { return true }
-    if step.op != .call { continue }
-    let one = names[step.symbol] else Selection.Entry()
-    if one.what == .external {
-      if Hidden.is_signed_outside(m.externals.get(one.row) else Pir.External()) { return true }
-    } else if one.what == .function {
-      if Hidden.is_signed(&m, m.functions.get(one.row) else Pir.Function()) { return true }
-    }
-  }
-  return false
 }
 
 positional fn begins(told: &Texts.Writer, first: [u8], name: [u8], last: [u8]) -> bool {
@@ -201,7 +183,7 @@ export positional fn function(
   if not Pir.show(of = &m, function = f, to = &w.s.body) {
     return tell_fault(&told, name, which, .room, .none, 0)
   }
-  w.s.hides = holds(&m, names, f, &w.s.body)
+  w.s.hides = Leaves.has_secrets(&m, names, f, &w.s.body)
   var differs = false
   if goal.wider {
     if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, &w.s.body) {

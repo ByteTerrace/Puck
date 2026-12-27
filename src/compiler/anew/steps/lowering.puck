@@ -616,16 +616,18 @@ positional fn fails_to(w: &Weaving.Loom, at: u32, values: [u32]) depth Weaving.m
 positional fn chooses(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.most_deep bound greatest(u32) {
   let asked = w.l.body.read(own, 0)
   let rows = Spans.Span(at = own.number, count = own.other).of(w.l.body.ways) else []
-  arms(&w, at, own, asked, rows, own.region)
+  arms(&w, at, own, asked, rows, 0, own.region)
 }
 
-// Asks for the arm [region] and those behind it.
+// Asks for the arm [region] and those behind it. The rows stand in the order of the arms, those of [region] at [from] or
+// behind rows of arms that nobody reaches.
 positional fn arms(
   w: &Weaving.Loom,
   at: u32,
   own: Core.Step,
   asked: u32,
   rows: [Core.Way],
+  from: u32,
   region: u32,
 ) depth Weaving.most_deep bound greatest(u32) {
   let arm = w.l.body.regions[region] else {
@@ -633,7 +635,7 @@ positional fn arms(
     return
   }
   if not Weaving.is_reached(&w, arm.first) and arm.beside != 0 {
-    arms(&w, at, own, asked, rows, arm.beside)
+    arms(&w, at, own, asked, rows, from, arm.beside)
     return
   }
   // The last one that can be meant needs no question.
@@ -643,7 +645,14 @@ positional fn arms(
     if Weaving.is_reached(&w, one.first) { break }
     behind = one.beside
   }
-  let is_rest = any(for one in rows where one.region == region { one.is_rest })
+  var begin = from
+  while begin < length(rows) and rows[begin].region != region bound greatest(u32) { begin = sat(begin + 1) }
+  var end = begin
+  var is_rest = false
+  while end < length(rows) and rows[end].region == region bound greatest(u32) {
+    is_rest = is_rest or rows[end].is_rest
+    end = sat(end + 1)
+  }
   if behind == 0 or is_rest {
     runs(&w, arm.first, arm.end)
     return
@@ -652,8 +661,8 @@ positional fn arms(
   let is_long = w.l.words_in(asked) > 0
   let x = if is_long then nowhere else w.l.one(asked)
   var cond = nowhere
-  for one in rows {
-    if one.region != region { continue }
+  for k in begin..end {
+    let one = rows[k] else { break }
     let is_it = if is_long then long_between(&w, asked, one.low, one.high)
         else if one.low == one.high then w.l.both(.equal, .proved, x, w.l.number(w.l.c.type(x), one.low))
         else between(&w, x, w.l.range(asked), one.low, one.high)
@@ -670,7 +679,7 @@ positional fn arms(
   runs(&w, arm.first, arm.end)
   Weaving.enters(&w, row, true, kept)
   w.threads = threads
-  arms(&w, at, own, asked, rows, behind)
+  arms(&w, at, own, asked, rows, end, behind)
   w.l.region = around
   w.l.ends(kept)
   w.threads = threads

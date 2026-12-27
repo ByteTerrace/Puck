@@ -40,6 +40,8 @@ export struct Shortfall {
   is_hole: bool = false
   /// Whether the step holds two units against each other that core never brings together. A fault of the compiler too.
   is_mixed: bool = false
+  /// Whether the step makes a quotient or a root of `unit64` that may lie past the ends of that, with no `sat` around.
+  is_past: bool = false
   is_never: bool = false              /// Whether it cannot hold, whatever the numbers are.
 }
 

@@ -134,7 +134,6 @@ positional fn turns_by(l: &Lowered.Lowered, count: u32, most: u64, do: fn(k: u32
 export positional fn fills(l: &Lowered.Lowered, to: Lowered.Place, type: u32, v: u32, count: u32) {
   let size = max(l.row(type).bytes, 1)
   let known = l.range(count)
-  let one = l.plain(type)
   let is_zero = l.body.value(v).is == .constant and l.range(v) == Bounds.exactly(0)
   if known.is_one() {
     let n = u32(clamp(known.low.near(), 0, greatest(u32)))
@@ -147,16 +146,12 @@ export positional fn fills(l: &Lowered.Lowered, to: Lowered.Place, type: u32, v:
       for k in 0..n { l.stores(v, type, Lowered.behind(to, sat(k * size)), .none) }
       return
     }
-    // What is written is worked out once.
-    let _ = if one.kind == .none then nowhere_yet(&l, v) else l.one(v)
     turns(&l, n, (k) { l.stores(v, type, step(&l, to, k, size), .none) })
     return
   }
   let word = Pir.single(kind = .u64)
   turns_by(&l, l.as_type(count, word), most_of(known), (k) { l.stores(v, type, step(&l, to, k, size), .none) })
 }
-
-positional fn nowhere_yet(l: &Lowered.Lowered, v: u32) -> u32 { return l.all_of(v)[0] else Lowered.nowhere }
 
 positional fn most_of(range: Bounds.Range) -> u64 { return clamp(range.high.near(), 0, 1 << 32) }
 

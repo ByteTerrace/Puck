@@ -486,7 +486,7 @@ positional fn turn(w: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: u3
     var x = s.leaf(a, k)
     var kind = from
     if op == .narrow and from.is_signed() and not to.is_signed() {
-      x = IselWords.converted(&s, .narrow, from, .u64, x)
+      x = IselWords.converted(&s, .narrow, from, .u64, x, IselRanges.Range())
       kind = .u64
     }
     let found = IselWide.widened(&s, kind, x)
@@ -497,14 +497,14 @@ positional fn turn(w: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: u3
   if Leaves.is_pair(from) {
     let wide: Kinds.Kind = if from.is_signed() then .i64 else .u64
     if op == .wrap {
-      s.room.push(&made, IselWords.converted(&s, .wrap, .u64, to, s.leaf(a, sat(2 * k))))
+      s.room.push(&made, IselWords.converted(&s, .wrap, .u64, to, s.leaf(a, sat(2 * k)), IselRanges.Range()))
       return
     }
     let word = IselWide.stopped_word(&s, from, w.pair(a, k))
-    s.room.push(&made, IselWords.converted(&s, op, wide, to, word))
+    s.room.push(&made, IselWords.converted(&s, op, wide, to, word, IselRanges.Range()))
     return
   }
-  s.room.push(&made, IselWords.converted(&s, op, from, to, s.leaf(a, k)))
+  s.room.push(&made, IselWords.converted(&s, op, from, to, s.leaf(a, k), IselRanges.of(&s, a)))
 }
 
 positional fn conversion(w: &Work, step: Pir.Step) {

@@ -352,18 +352,29 @@ export positional fn begun(k: &Proof.Knowledge, spot: u32, type: u32) {
   if is.form != .record { return }
   let parts = types.parts(is.parts)
   for nth in 0..u32(min(length(parts), 64)) {
-    let first = start_of(&k, parts[nth]) else { continue }
-    k.c.hold(k.c.member(spot, nth, parts[nth].type), k.r.new_atom(Bounds.only(first)))
+    let lanes: u32 = types.row(parts[nth].type).is.lanes
+    let first = start_of(&k, parts[nth], 0) else { continue }
+    let there = k.c.member(spot, nth, parts[nth].type)
+    if lanes < 2 {
+      k.c.hold(there, k.r.new_atom(Bounds.only(first)))
+      continue
+    }
+    let whole = k.r.new_atom(Proof.limits(&k, parts[nth].type))
+    for lane in 0..min(lanes, Relations.most_lanes) {
+      let one = start_of(&k, parts[nth], lane) else { break }
+      k.r.narrow(k.r.lane_of(whole, lane), Bounds.only(one))
+    }
+    k.c.hold(there, whole)
   }
 }
 
-// What the member [part] of a struct begins with, or `none` where that is no number that this knows.
-positional fn start_of(k: &Proof.Knowledge, part: Types.Part) -> Edges.End? {
+// What the lane [lane] of the member [part] of a struct begins with, or `none` where that is no number that this knows.
+positional fn start_of(k: &Proof.Knowledge, part: Types.Part, lane: u32) -> Edges.End? {
   let types = &k.types[0] else { return none }
   let row = types.row(part.type)
-  if not Proof.is_number(&k, part.type) or row.is.lanes > 1 or part.by != 0 or row.is.kind.is_fixed() { return none }
+  if not Proof.is_number(&k, part.type) or part.by != 0 or row.is.kind.is_fixed() { return none }
   if part.start == 0 { return Edges.End() }
-  let bytes = types.run(part.start)[0..32] else { return none }
+  let bytes = types.run(part.start)[u64(lane) * number_bytes..][0..number_bytes] else { return none }
   return Types.number_of(row.is.kind, bytes)
 }
 
@@ -383,8 +394,11 @@ positional fn started(k: &Proof.Knowledge, spot: u32) -> Edges.End? {
   let is = types.row(whole.type).is
   if whole.is != .element or is.form != .record or k.c.known(begun_mark(&k, whole.of)) == nowhere { return none }
   let part = types.parts(is.parts)[own.nth] else { return none }
-  return start_of(&k, part)
+  return if types.row(part.type).is.lanes > 1 then none else start_of(&k, part, 0)
 }
+
+// A run of numbers has so many bytes for each ([Types.number_of]).
+const number_bytes: u64 = 32
 
 // Learns what the `where` of the struct or the state [type] says of the members of [own].
 export positional fn told_all(k: &Proof.Knowledge, own: Proof.Holder, type: u32) {

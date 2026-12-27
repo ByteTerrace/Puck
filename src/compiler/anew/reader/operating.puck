@@ -562,6 +562,9 @@ export positional fn beside_due(
   }
   let is = c.s.row(other.type).is
   if is_group {
+    // Products beside lanes of a `fixed64` are of that, as beside a single one: the lanes keep what they say.
+    let own = if other.is_formula then Calling.hint(&c, found.node) else 0
+    if own != 0 and Operators.kind_of(&c, own).is_fixed() { return Operators.bare(&c, own) }
     let lanes = Calling.lanes_in(&c, found.node)
     let type = if is.form == .plain and is.lanes == 1 then Operators.spread(&c, other.type, lanes) else other.type
     return Operators.bare(&c, type)

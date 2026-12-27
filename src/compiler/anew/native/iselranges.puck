@@ -42,6 +42,7 @@ positional fn held(from: Range, low: i128, high: i128) -> Range {
 /// Whether all numbers from [low] to [high] are among those of [kind].
 export positional fn fits(low: i128, high: i128, kind: Kinds.Kind) -> bool {
   let all = limits(kind)
+  if low < 0 and not Leaves.has_sign(kind) { return false }
   return low >= i128(all.low) and high <= i128(all.high)
 }
 
@@ -140,6 +141,16 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
       return made
     }
     extract { return a }
+    raw {
+      let from = s.type_of(reads[0] else 0).kind
+      return if from.sort() == .floating then all else held(all, i128(a.low), i128(a.high))
+    }
+    shift_left, shift_right {
+      if b.low != b.high or b.low < 0 or b.low > 63 { return all }
+      let by = u32(b.low) & 63
+      if step.op == .shift_right { return formed(i128(a.low) >> by, i128(a.high) >> by, kind, false) }
+      return formed(i128(a.low) * (1i128 << by), i128(a.high) * (1i128 << by), kind, true)
+    }
     add { return formed(i128(a.low) + i128(b.low), i128(a.high) + i128(b.high), kind, wraps) }
     subtract { return formed(i128(a.low) - i128(b.high), i128(a.high) - i128(b.low), kind, wraps) }
     multiply {

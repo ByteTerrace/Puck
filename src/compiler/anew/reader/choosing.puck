@@ -124,9 +124,9 @@ positional fn gives_nothing(c: &Writing.Writer, at: u32, ways: [Way], want: u32,
 // Whether a number without a type can be one of the [type]. One that may be `none` is asked where it is taken.
 positional fn takes_numbers(c: &Writing.Writer, type: u32) -> bool {
   let is = c.s.row(type).is
-  if is.form == .maybe or (is.form == .choice and is.marks & .set != .none) { return true }
+  if is.form == .maybe { return true }
   let kind = Operators.kind_of(&c, type)
-  return kind != .none and kind != .bool
+  return kind != .none and kind != .bool and Operators.lanes_of(&c, type) == 1
 }
 
 /// Ends the construct [at], whose [ways] each left it with a value, and returns what that is: of one type, in which all

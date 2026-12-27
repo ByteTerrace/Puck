@@ -51,6 +51,7 @@ struct Work {
   at: u32                        // the step that is taken
   math: u32                      // how many calls are open where one of ShaderMath began, that one too, or 0
   is_text: bool                  // whether the graph becomes WGSL
+  rows: &[u32]                   // of each symbol one more than the row of its function
 }
 
 // Whether shaders have numbers of [type].
@@ -359,6 +360,13 @@ positional fn is_signless(step: Pir.Step) -> bool {
           or op == .remainder)
 }
 
+// The function that [symbol] names. A stage calls many, so this is looked up and not searched.
+positional fn function_of(w: &Work, m: &Pir.Module, symbol: u32) -> Pir.Function? {
+  let row = w.rows[symbol] else { return none }
+  if row == 0 { return none }
+  return m.functions.get(row - 1)
+}
+
 // The function of ShaderMath that does [step], or `none` if there is none by its name.
 positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function? {
   let op = step.op
@@ -391,7 +399,7 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
       CardRules.say(&full, last)
       let name = full.written() else { return none }
       if let symbol = m.find(name) {
-        if let found = m.function(symbol) { return found }
+        if let found = w.function_of(&m, symbol) { return found }
       }
     }
     if not kind.is_signed() or not is_signless(step) { return none }
@@ -659,7 +667,7 @@ positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
       if w.frames.count == 0 { return step }
       w.leave_call(&m, step)
     } else if step.op == .call {
-      let callee = m.function(step.symbol) else {
+      let callee = w.function_of(&m, step.symbol) else {
         w.graph.refuse("calls a function outside the module.")
         break
       }
@@ -812,6 +820,11 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
 // Makes the graph of the stage [f].
 positional fn take_stage(w: &Work, of: &Pir.Module, f: Pir.Function) {
   let g = &w.graph
+  w.rows = g.supply.zeros(of.symbols.count)
+  for k in 0..of.functions.count {
+    let one = of.functions.get(k) else { break }
+    w.rows[one.name] = sat(k + 1) else { continue }
+  }
   g.enter(g.new_block())
   w.begin(&of, f, 0)
   w.take_inputs(&of, f)

@@ -73,8 +73,8 @@ export positional fn open(
 export positional fn close(p: &Press) { p.linker.close() }
 
 /// Links the program whose steps [v] has, which calls the function of the name [begins], holds its bytes to the last
-/// check and takes it into [image]. [m] gets the steps with what the linker needs beside. Returns `false`, and tells why
-/// in [told] or in the messages of [s], where there is none. The image can be read until [close].
+/// check and takes it into [image]. [m] gets the steps with what the linker needs beside. Returns `false`, and tells
+/// why in [told] or in the messages of [s], where there is none. The image can be read until [close].
 export positional fn link_up(
   p: &Press,
   steps: &Pir.Module,
@@ -103,7 +103,7 @@ export positional fn link_up(
   first[0] = start
   if not Placing.link(&l, &m, first, p.is_wide, &p.linked, &cache, &told, &by) { return false }
   // Nothing of the program goes out before its bytes hold what was declared.
-  if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.room) { return false }
+  if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
   return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
 }
 

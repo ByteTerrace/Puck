@@ -352,6 +352,8 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
   let is_positive = x.low.near() >= 0
   match own.op {
     wrap, saturate {
+      // Of a number in other steps than those of the type its ends say nothing.
+      if Proof.unit_of(&k, a) != Proof.unit_of(&k, v) { return }
       let limits = Proof.limits(&k, own.type)
       if x.within(limits) or (own.op == .wrap and k.r.range(v) == x) {
         Proof.same(&k, v, a)
