@@ -644,11 +644,15 @@ positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
 // What the file `edit` of a store said while the sources were changed, and once they were as before: a line for each world.
 struct Edits { changed: [u8] = "" undone: [u8] = "" }
 
+// More ticks than a replay has. The run ends once all replays are over: a world that waits for its new plan falls behind
+// the others, and with the count of the fastest it would be cut off.
+const unreached = "4294967295"
+
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state. A world
 // that [both] gives another plan goes over to that on the way, and back.
 positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
   let words = stack(Lists.List([u8]))
-  m.room.push_all(&words, ["run", store, "--ticks", (recorded[0] else Recorded()).ticks])
+  m.room.push_all(&words, ["run", store, "--ticks", unreached])
   for one in recorded {
     let bytes = m.read(m.room.joined([from, "/saves/", one.digest])) else ""
     if not m.write(m.room.joined([store, "/saves/", one.digest]), bytes, false) { return "" }
@@ -797,6 +801,9 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
   let goes_on = begun and run_to(&m, copy, own, forms[0], "1", [])
   let both = Edits(changed = changed_plans, undone = edit_in(&m, store_in(&m, own)))
   let there = if goes_on then replay(&m, store_in(&m, own), store, recorded, both) else ""
+  if there != "" and not reaches(there, both) {
+    return say(&m, [name, ": no world that `", text.path, "` changes ticks at ", edit_at, ", where the edit comes\n"])
+  }
   if not is_back(expected, there, both, edit_in(&m, store)) {
     return wrong.add(&m, [name, " is another world after an edit that was undone, or the edit left it the same\n"])
   }
@@ -832,6 +839,9 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
   var found = Text()
   let files = stack(Lists.List(Shell.Path))
   if not m.list(folder, false, &files) { return Text() }
+  // Each system lists a folder in its own order. The last file with a tick is edited, so its world has to tick at the edit:
+  // [reaches] says if it does not.
+  m.sort_paths(&files.used())
   for one in files.used() {
     let bytes = m.read(one.text) else ""
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])
@@ -886,6 +896,24 @@ example {
     both,
     "warden 56",
   )
+}
+
+// Whether a world that [both] changed still ticks when the edit comes, by the lines of [part].
+positional fn reaches(part: [u8], both: Edits) -> bool {
+  let from = Texts.parse_u64(text = edit_at) else 0
+  let lines = stack(Texts.Cursor(rest = part))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let tick = Texts.parse_u64(text = Texts.nth_part(line, ' ', 4)) else 0
+    if tick >= from and is_changed(both, Texts.nth_part(line, ' ', 1)) { return true }
+  }
+  return false
+}
+
+example {
+  let both = Edits(changed = "slow 12\nfast 34\n", undone = "slow 56\nfast 34\n")
+  not reaches("world slow 1: tick 50 chain a state b\nworld fast 2: tick 1500 chain c state d\n", both)
+  reaches("world slow 1: tick 100 chain a state b\n", both)
 }
 
 // Whether both say the same states of the worlds, but for those that [both] changed: they have to have others between
