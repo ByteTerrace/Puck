@@ -168,7 +168,7 @@ positional fn enter(w: &Seats.Work, steps: &Lists.List(Unwinding.Step)) {
 
 positional fn exit(w: &Seats.Work) {
   // What an instruction borrowed can be a register of the caller, and behind the return nobody gives it back.
-  if w.borrowed != 0 { w.owes = true }
+  if w.stays.borrowed != 0 { w.owes = true }
   if w.frame.framed { undo(&w) }
   if w.down != 0 or w.pushed != 0 { w.owes = true }
 }
