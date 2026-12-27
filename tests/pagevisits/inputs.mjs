@@ -1,6 +1,6 @@
-// Run with node src/host/web/inputtrials.mjs. Exercise the actual page listeners without a window or devices.
+// What the page makes of input: its own listeners, without a window or a device. README.md says how to run it.
 import { readFileSync } from 'node:fs';
-const page = readFileSync(new URL('./page.js', import.meta.url), 'utf8');
+const page = readFileSync(new URL('../../src/host/web/page.js', import.meta.url), 'utf8');
 const between = (start, end) => {
   const at = page.indexOf(start), past = page.indexOf(end, at);
   if (at < 0 || past < 0) throw Error('missing page code ' + start);
