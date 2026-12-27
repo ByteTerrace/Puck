@@ -1,8 +1,19 @@
 /// Where a test writes into its report what the line with `=>` that it is for claims. Whoever proves such a line reads
 /// it there, and nobody else needs to know the test ([BitProofs], [SameCode]).
 module ReportPlaces
+import Pir
 
 /// Whether both sides of the line are the same, where the right one can take the place of the left one,
 export const used_at: i64 = 24
 /// and before that whether all holds that has to.
 export const asks_at: i64 = 25
+
+/// How far behind the address of its report the step [step] of the test [body] stores, if it does. The address is that
+/// of the report itself, or an offset from it.
+export positional fn place_of(body: &Pir.Body, step: Pir.Step) -> i64? {
+  if step.op != .store { return none }
+  let at = Pir.reads(of = &body, step = step)[1] else Pir.nowhere
+  let from = first(for one in body.steps where one.op == .offset and one.results.at == at { one }) else Pir.Step()
+  if step.extra.count != 0 or from.extra.count != 0 or from.operands.count > 1 { return none }
+  return sat(from.number + step.number)
+}
