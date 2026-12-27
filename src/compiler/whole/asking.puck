@@ -688,7 +688,10 @@ positional fn say_importing(a: &Answer, m: &Shell.Shell, of: u32) {
   NameBook.parse(&m, &a.book.now, marks)
   let all = stack(Lists.List(u32))
   for k in by_path(&a) {
-    if k == of or not (marks[page(&a, k).source] else false) or imports_at(&a, k, own.name) == nowhere or not is_beside(&a, own.source, page(&a, k).source) {
+    if k == of
+        or not (marks[page(&a, k).source] else false)
+        or imports_at(&a, k, own.name) == nowhere
+        or not is_beside(&a, own.source, page(&a, k).source) {
       continue
     }
     a.book.now.table.room.push(&all, k)
@@ -921,7 +924,9 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
         })
         let others = stack(Lists.List(Symbols.Reference))
         for r in some {
-          if not any(for x in listed { x.start == r.start and x.from == r.from }) { a.book.now.table.room.push(&others, r) }
+          if not any(for x in listed { x.start == r.start and x.from == r.from }) {
+            a.book.now.table.room.push(&others, r)
+          }
         }
         some = others.used()
       }
@@ -1123,7 +1128,6 @@ positional fn words_for(effect: u32) -> [u8] {
   return if effect & 1 != 0 then "has a simulation effect (callable from ticks)" else "is pure (callable from ticks)"
 }
 
-
 // What the module of the page [at] says of its function or its constant [name], which is read for that without a proof
 // of what it asks.
 positional fn looked(a: &Answer, m: &Shell.Shell, at: u32, name: [u8]) -> Looked {
@@ -1131,7 +1135,9 @@ positional fn looked(a: &Answer, m: &Shell.Shell, at: u32, name: [u8]) -> Looked
   let e = &a.book.now
   let own = page(&a, at)
   var made = Looked(page = at, name = name)
-  let program = first_position(for one in e.table.programs.used() where any(for k in one.files { k == own.source })) else {
+  let program = first_position(for one in e.table.programs.used() where any(for k in one.files {
+    k == own.source
+  })) else {
     return made
   }
   let p = stack(Sourcing.Program)

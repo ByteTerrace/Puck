@@ -68,7 +68,9 @@ positional fn find_locals(c: &Writing.Writer, w: &Work, room: &Supplies.Supply) 
     if kind == .Name { is_name[token_of(&c, node)] = true else { continue } }
     // The names in the type of a function only say what it takes.
     let is_outside = kind == .ForeignFunction and c.s.child(node, .Block) == nowhere
-    if is_outside or kind == .BehaviourType or kind == .InterfaceFunction { types = max(types, c.s.tree.node(node).next) }
+    if is_outside or kind == .BehaviourType or kind == .InterfaceFunction {
+      types = max(types, c.s.tree.node(node).next)
+    }
     if node < types or not declares(kind) { continue }
     if kind == .Bindings {
       for one in node..max(node, c.s.tree.node(node).next) {
@@ -145,7 +147,8 @@ positional fn own_item(c: &Writing.Writer, run: u32, is_called: bool) -> Mark {
   let what = if is_called then c.s.called(run) else c.s.meaning(run)
   return match what.means {
     type { Mark(use = .types, name = run) }
-    function, script { Mark(use = .calls, name = run) }
+    function { Mark(use = .calls, name = run) }
+    script { Mark(use = if is_called then .calls else .reads, name = run) }
     constant, input, random, cell, pass { Mark(use = .reads, name = run) }
     field { Mark(use = .reads, name = c.s.run("state"), member = run) }
     else { Mark() }
@@ -157,7 +160,8 @@ positional fn item_of(c: &Writing.Writer, home: u32, run: u32) -> Mark {
   let m = &c.s.home_of(c.s.module_named(home))[0] else { return Mark(use = .reads, home = home, name = run) }
   let is_type = any(for one in m.declared.used() { one.name == run })
   let is_constant = any(for one in m.constants.used() { one.name == run })
-  let is_function = not is_constant and any(for one in m.functions.used() { one.name == run and one.marks & .imported == .none })
+  let is_function = not is_constant
+      and any(for one in m.functions.used() { one.name == run and one.marks & .imported == .none })
   return Mark(use = if is_type then .types else if is_function then .calls else .reads, home = home, name = run)
 }
 
@@ -171,16 +175,8 @@ positional fn module_at(c: &Writing.Writer, w: &Work, node: u32) -> u32 {
 
 // The member [name] of what has the type [type].
 positional fn member_of(c: &Writing.Writer, type: u32, name: u32) -> Mark {
-  var is = c.s.row(type).is
-  for _ in 0..4 {
-    let leads = is.form == .reference or is.form == .maybe or (is.form == .view and is.marks & .one != .none)
-    if not leads { break }
-    is = c.s.row(is.of).is
-  }
-  // `Box(3)` is one of `Box`.
-  let whole = c.s.text(is.name)
-  let end = first_position(for b in whole where b == '(') else length(whole)
-  let of = if is.form == .owner then c.s.run("State") else c.s.run(whole[0..end] else "")
+  let is = led_to(&c, type)
+  let of = if is.form == .owner then c.s.run("State") else name_in(&c, is.name)
   let home = if is.form == .owner then is.name else is.home
   if is.form != .record and is.form != .choice and is.form != .owner { return Mark() }
   // What the language gives, such as the two results of `add_carry`, is declared nowhere.
@@ -203,7 +199,9 @@ positional fn mark_all(c: &Writing.Writer, w: &Work) {
           if own.use != .calls or call.name != 0 or c.s.called(run).means == .script {
             // A word of the language is called even where a variable has the name, unless that is code.
             let is_code = w.codes[at] else false
-            if own.use != .none or (c.s.spoken(run).means != .nothing and not is_code) { w.locals[at] = 0 else { break } }
+            if own.use != .none or (c.s.spoken(run).means != .nothing and not is_code) {
+              w.locals[at] = 0 else { break }
+            }
             if not is_local(&w, at) { put(&w, at, own) }
           }
           continue
@@ -220,7 +218,7 @@ positional fn mark_all(c: &Writing.Writer, w: &Work) {
       NamedType { mark_type(&c, &w, node) }
       Match { mark_arms(&c, &w, node) }
       List { mark_rows(&c, &w, node) }
-      else {}
+      else { }
     }
   }
 }
@@ -292,14 +290,60 @@ positional fn selected(c: &Writing.Writer, w: &Work, node: u32) -> Mark {
     return made
   }
   let type = c.s.notes[front].type else 0
+  let of = led_to(&c, type)
   if is_callee(&c, node) {
+    // `tide.ask(..)` asks the question that the world of the input has by the name of the type.
+    if of.marks & .asks != .none {
+      return Mark(use = .calls, home = if of.home == c.s.m.name then 0 else of.home, name = name_in(&c, of.name))
+    }
     let call = c.s.notes[c.s.tree.parent(node)] else Subjects.Noted()
     if call.name != 0 {
-      let of = if call.home == c.s.m.name then 0 else call.home
-      return Mark(use = .calls, lends = call.changes and c.s.row(type).is.form != .owner, home = of, name = call.name)
+      let there = if call.home == c.s.m.name then 0 else call.home
+      return Mark(
+        use = .calls,
+        lends = call.changes and c.s.row(type).is.form != .owner,
+        home = there,
+        name = call.name,
+      )
     }
+    if let script = script_in(&c, if of.form == .owner then of.name else of.home, run) { return script }
   }
-  return member_of(&c, type, run)
+  // The place of a script has the name of that, and what the language says of one that runs has none.
+  let made = led_to(&c, c.s.notes[node].type else 0)
+  if is_script(&c, made.name) {
+    return Mark(use = .reads, home = if made.home == c.s.m.name then 0 else made.home, name = run)
+  }
+  return if is_script(&c, of.name) then Mark() else member_of(&c, type, run)
+}
+
+positional fn is_script(c: &Writing.Writer, name: u32) -> bool {
+  return Texts.ends_with(text = c.s.text(name), end = "'script")
+}
+
+// The script [run] of the module [home], as somebody calls it who has its place, or none.
+positional fn script_in(c: &Writing.Writer, home: u32, run: u32) -> Mark? {
+  let is_own = home == 0 or home == c.s.m.name
+  let m = &c.s.home_of(if is_own then c.s.here else c.s.module_named(home))[0] else { return none }
+  if not any(for one in m.scripts.used() { one.name == run }) { return none }
+  return Mark(use = .calls, home = if is_own then 0 else home, name = run)
+}
+
+// What the type [type] is, or what it leads to.
+positional fn led_to(c: &Writing.Writer, type: u32) -> Types.Type {
+  var is = c.s.row(type).is
+  for _ in 0..4 {
+    let leads = is.form == .reference or is.form == .maybe or (is.form == .view and is.marks & .one != .none)
+    if not leads { break }
+    is = c.s.row(is.of).is
+  }
+  return is
+}
+
+// The name of the declaration of which [name] is one: `Box` of `Box(3)`.
+positional fn name_in(c: &Writing.Writer, name: u32) -> u32 {
+  let whole = c.s.text(name)
+  let end = first_position(for b in whole where b == '(') else length(whole)
+  return c.s.run(whole[0..end] else whole)
 }
 
 // The type that the expression [node] names, or nothing if it is none.
@@ -409,14 +453,18 @@ positional fn follow(c: &Writing.Writer, w: &Work) {
         if c.s.word(node, 0) == "address" { turn(&c, &w, c.s.first(c.s.first(c.s.part(node, 1))), .addresses) }
       }
       Struct { mark_facts(&c, &w, node) }
-      else {}
+      else { }
     }
   }
 }
 
 // The names of the members that a struct is made with.
 positional fn mark_labels(c: &Writing.Writer, w: &Work, node: u32) {
-  let callee = w.marks[last(&c, c.s.first(node))] else Mark()
+  var callee = w.marks[last(&c, c.s.first(node))] else Mark()
+  // `State(..)` makes the state of the module anew.
+  if callee.use == .none and c.s.kind(c.s.first(node)) == .Name and c.s.word(node, 0) == "State" {
+    callee = Mark(use = .types, name = c.s.name(node, 0))
+  }
   if callee.use != .types { return }
   let all = c.s.part(node, 1)
   var one = c.s.first(all)
@@ -448,8 +496,8 @@ positional fn mark_facts(c: &Writing.Writer, w: &Work, node: u32) {
 
 // ---- What it gives
 
-/// A name in the text of a module, from the byte [start] to [end], and what it stands for: the [member] of [name] in the
-/// module [home], or in its own for nothing. A variable has the byte where it is [declared], and one more, and the
+/// A name in the text of a module, from the byte [start] to [end], and what it stands for: the [member] of [name] in
+/// the module [home], or in its own for nothing. A variable has the byte where it is [declared], and one more, and the
 /// others have 0 there.
 export struct Line {
   start: u32 = 0
@@ -462,8 +510,8 @@ export struct Line {
 }
 
 /// Puts what each name in the module of [c] stands for behind [to], as [lines] reads it: what is named, each once, and
-/// then for each name how far it begins behind the last one, its length and its use, and the place of what it names. The
-/// text of the author has [bytes], and what the compiler wrote behind that is nobody's.
+/// then for each name how far it begins behind the last one, its length and its use, and the place of what it names.
+/// The text of the author has [bytes], and what the compiler wrote behind that is nobody's.
 export positional fn write(c: &Writing.Writer, bytes: u32, to: &Lists.List(u8), room: &Supplies.Supply) {
   let tokens = &c.s.tree.tokens
   let w = stack(Work)

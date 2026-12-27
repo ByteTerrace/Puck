@@ -1,10 +1,11 @@
-/// Whether the names of a program stand for the same things after a refactoring: what they stood for before it, with the
-/// new names, is held against what the reader says of the new texts.
+/// Whether the names of a program stand for the same things after a refactoring: what they stood for before it, with
+/// the new names, is held against what the reader says of the new texts.
 ///
 ///     let same = Carrying.turned(all, "Shop", line)       // what a line says once [all] have their new names
 ///     let other = Carrying.first_other(..)                // the first name that stands for something else
 ///     let other = Carrying.changed(..)                    // the first item that names something else
 module Carrying
+import Arenas
 import Grammar
 import Lists
 import NameTable
@@ -167,13 +168,7 @@ struct Item { name: [u8] = "" says: Lists.List([u8]) }
 
 // Puts the items of [side] behind [to], each under the module that [all] says it is in now. What has no name, such as a
 // block of tests, goes along with what stands before it, so all of those are one item under [blocks].
-positional fn put_items(
-  room: &Supplies.Supply,
-  side: &Side,
-  all: [Renamed],
-  blocks: [u8],
-  to: &Lists.List(Item),
-) {
+positional fn put_items(room: &Supplies.Supply, side: &Side, all: [Renamed], blocks: [u8], to: &Lists.List(Item)) {
   var item = Symbols.next_item(&side.tree, side.node, nowhere)
   var next: u64 = 0
   while item != nowhere bound nowhere {
@@ -245,4 +240,68 @@ export positional fn changed(
     if one.says.count != 0 and not any(for had in before.used() { had.name == one.name }) { return one.name }
   }
   return ""
+}
+
+// ---- Examples
+
+// What [first_other] and [told] say of the module in [was] with the names [before] and the one in [now] with [after]: nothing if all
+// is the same, or the item that is not.
+positional fn told_of(was: [u8], before: [NameTable.Line], now: [u8], after: [NameTable.Line], all: [Renamed]) -> [u8] {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let first = stack(Grammar.Parsed)
+  let second = stack(Grammar.Parsed)
+  if not Grammar.read(source = was, to = &first, from = &arena.source) { return "?" }
+  if not Grammar.read(source = now, to = &second, from = &arena.source) { return "?" }
+  let a = stack(Side(tree = first.tree, node = first.tree.child(0, .Module), name = "Shop", lines = before))
+  let b = stack(Side(tree = second.tree, node = second.tree.child(0, .Module), name = "Shop", lines = after))
+  let at = first_other(&room, &a, &b, all) else { return "" }
+  return if told(&room, &b, at) == "Shop.price" then "Shop.price" else "something"
+}
+
+const shop: [u8] = "module Shop\nfn price(of: u32) -> u32 { return of }\n"
+
+example {
+  let own = stack([
+    NameTable.Line(start = 21, end = 23, use = .reads, declared = 22),
+    NameTable.Line(start = 46, end = 48, use = .reads, declared = 22)
+  ])
+  // A function, and what lies behind its name.
+  let fee: [u8] = "module Shop\nfn fee(of: u32) -> u32 { return of }\n"
+  let moved = stack([
+    NameTable.Line(start = 19, end = 21, use = .reads, declared = 20),
+    NameTable.Line(start = 44, end = 46, use = .reads, declared = 20)
+  ])
+  let renamed: [Renamed] = [Renamed(home = "Shop", of = "price", was = "price", now = "fee")]
+  told_of(shop, own, fee, moved, renamed) == ""
+  // Without that name nobody can say what the other word is.
+  told_of(shop, own, fee, moved, []) == "something"
+  // A variable, where the lines were broken anew.
+  let it = stack([
+    NameTable.Line(start = 22, end = 24, use = .reads, declared = 23),
+    NameTable.Line(start = 49, end = 51, use = .reads, declared = 23)
+  ])
+  let broken: [u8] = "module Shop\n\nfn price(it: u32) -> u32 {\n  return it\n}\n"
+  told_of(shop, own, broken, it, [Renamed(was = "of", now = "it")]) == ""
+  // The same words, of which one stands for something else now.
+  let other = stack([own[0], NameTable.Line(start = 46, end = 48, use = .reads, name = "of")])
+  told_of(shop, own, shop, other, []) == "Shop.price"
+  told_of(shop, own, shop, own[0..1], []) == "Shop.price"
+}
+
+example {
+  let line = NameTable.Line(use = .reads, home = "Box", name = "Thing", member = "cost")
+  // A declaration takes its members along, and the same name of another module stays.
+  let all: [Renamed] = [
+    Renamed(home = "Box", of = "Thing", was = "Thing", now = "Good"),
+    Renamed(home = "Lid", of = "Thing", was = "Thing", now = "Bad"),
+    Renamed(home = "Box", of = "Thing", member = "cost", was = "cost", now = "price")
+  ]
+  let now = turned(all, "Shop", line)
+  now.home == "Box" and now.name == "Good" and now.member == "price"
+  // One that lies elsewhere now, and a module with another name.
+  turned([Renamed(home = "Box", of = "Thing", was = "Thing", now = "Thing", to = "Lid")], "Shop", line).home == "Lid"
+  turned([Renamed(home = "Box", was = "Box", now = "Case", is_module = true)], "Shop", line).home == "Case"
 }

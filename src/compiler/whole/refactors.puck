@@ -461,13 +461,7 @@ positional fn side(e: &NameBook.Edition, program: u32, page: u32) -> Carrying.Si
 /// says of the new texts. Looked at are the files with an edit, and those that have one of the [words]: in what is
 /// neither edited nor has a new name nothing can stand for something else. Says what is in the way if not, behind
 /// [what].
-export positional fn is_same(
-  w: &Work,
-  m: &Shell.Shell,
-  all: [Carrying.Renamed],
-  words: [[u8]],
-  what: [u8],
-) -> bool {
+export positional fn is_same(w: &Work, m: &Shell.Shell, all: [Carrying.Renamed], words: [[u8]], what: [u8]) -> bool {
   let t = &w.names.now.table
   let marks = w.names.having(&m, words)
   for at in edited(&w) { marks[at] = true else { break } }
@@ -480,8 +474,7 @@ export positional fn is_same(
       for at in (t.programs.get(program) else Symbols.Program()).files {
         let is_marked = marks[at] else false
         if not is_marked or declares(&w, at, all) != (others == 0) or not is_worse(&w, program, at) { continue }
-        let now = w.after.known_of(program, at)
-        if now.said != "" { Shell.say(now.said) } else { say_mistakes(&w, &m, at) }
+        if not say_new(&w, program, at) { say_mistakes(&w, &m, at) }
         say("Refused (no files written): ", what, "")
         return false
       }
@@ -519,6 +512,28 @@ positional fn declares(w: &Work, at: u32, all: [Carrying.Renamed]) -> bool {
 positional fn is_worse(w: &Work, program: u32, at: u32) -> bool {
   return w.after.known_of(program, at).mistakes > w.names.now.known_of(program, at).mistakes
       or length(w.after.table.tree(at)[0].mistakes) > length(w.names.now.table.tree(at)[0].mistakes)
+}
+
+// Says the mistakes that the source [at] will have in the program [program] and has not now, or all of them if each is
+// like one that it has. Returns `false` if there are none.
+positional fn say_new(w: &Work, program: u32, at: u32) -> bool {
+  let was = w.names.now.known_of(program, at).said
+  let now = w.after.known_of(program, at).said
+  var is_said = false
+  for one in now {
+    if any(for had in was { what_of(had) == what_of(one) }) { continue }
+    Shell.say(one)
+    is_said = true
+  }
+  if not is_said { for one in now { Shell.say(one) } }
+  return length(now) != 0
+}
+
+// The first line of a message, without its place.
+positional fn what_of(said: [u8]) -> [u8] {
+  let line = said[0..Texts.end_of_part(said, '\n')]
+  let at = Texts.find(text = line, part = ": ") else { return line }
+  return line[at..]
 }
 
 // Says what the parser finds wrong with the new text of the source [at].
@@ -676,9 +691,9 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
   return worlds_hold(&w, &m, false) and w.errors == 0
 }
 
-/// Writes the new texts, all of them or none. [renamed] says what has other names now or lies elsewhere, so that what is
-/// known of the names in all other files goes with it. Returns `false` once it said what is in the way: a file outside
-/// of where the command may write, or one that somebody wrote since it was read.
+/// Writes the new texts, all of them or none. [renamed] says what has other names now or lies elsewhere, so that what
+/// is known of the names in all other files goes with it. Returns `false` once it said what is in the way: a file
+/// outside of where the command may write, or one that somebody wrote since it was read.
 export positional fn save(w: &Work, m: &Shell.Shell, renamed: [Carrying.Renamed]) -> bool {
   let all = stack(Lists.List(Overwriting.Rewrite))
   var is_inside = true

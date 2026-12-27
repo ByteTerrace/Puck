@@ -65,7 +65,7 @@ export struct Known {
   /// Whether nothing is wrong with it nor with what it needs. Only names are read, so a proof can fail all the same.
   is_right: bool = false
   mistakes: u32 = 0          /// How many mistakes it has itself, and
-  said: [u8] = ""            /// their words.
+  said: [[u8]] = []          /// their words.
   by: u32 = nowhere          /// The source with the mistake, if one is in the way.
   pages: [[NameTable.Line]] = []  /// The names of each of its pages, and
   json: [u8] = ""                 /// the words that its types have in JSON, each with a blank behind it.
@@ -274,7 +274,8 @@ positional fn begin(b: &Book, m: &Shell.Shell) -> bool {
   return true
 }
 
-/// Reads the programs that [scope] names, or all of the checkout if it names none. Returns `false` once it said why not.
+/// Reads the programs that [scope] names, or all of the checkout if it names none. Returns `false` once it said why
+/// not.
 export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
   if not begin(&b, &m) { return no_memory() }
   // By their numbers in the store of files: those that each program was asked for, and those in which it looks.
@@ -410,10 +411,7 @@ positional fn connect(e: &Edition) {
         let name = g.names.number(page.name, &t.room.from)
         t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
         if page.implements == "" { continue }
-        t.room.push(
-          &g.homes,
-          Home(name = g.names.number(page.implements, &t.room.from), source = at, nth = place),
-        )
+        t.room.push(&g.homes, Home(name = g.names.number(page.implements, &t.room.from), source = at, nth = place))
       }
     }
     t.room.sort(items = &g.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.nth < b.nth) })
@@ -673,11 +671,11 @@ positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, ask
     let source = t.sources.get(at) else { continue }
     to.is_read = true
     to.is_right = length(t.tree(at)[0].mistakes) == 0
-    let said = stack(Lists.List(u8))
+    let said = stack(Lists.List([u8]))
     for one in p.told.used() {
       if one.path != source.path or not is_mistake(one) { continue }
       sat(to.mistakes += 1)
-      t.room.push_all(&said, one.shown)
+      t.room.push(&said, t.room.copy(one.shown))
     }
     to.said = said.used()
     if to.mistakes != 0 { to.is_right = false }
@@ -698,7 +696,11 @@ positional fn read_all(b: &Book, m: &Shell.Shell, e: &Edition, program: u32, ask
     }
     t.room.push_all(&bytes, json.used())
     take_in(&e, at, bytes.used(), &to)
-    if to.mistakes == 0 and not to.is_right { to.by = who_is_wrong(&p, &e, &g, at) } else if not to.is_right { to.by = at }
+    if to.mistakes == 0 and not to.is_right {
+      to.by = who_is_wrong(&p, &e, &g, at)
+    } else if not to.is_right {
+      to.by = at
+    }
     if to.is_right { keep(&b, &m, &e, &g, at, bytes.used()) }
   }
   let_go(&p)
@@ -1087,13 +1089,7 @@ export positional fn item_of(t: &Symbols.Table, page: u32, name: [u8]) -> u32 {
 /// Has the store know what the names stand for in the sources of [to] whose text is that of [Book.now], now that others
 /// that they lead to declare something else: what they stood for, once [all] have their new names. What was edited it
 /// knows from its own reading.
-export positional fn carry(
-  b: &Book,
-  m: &Shell.Shell,
-  to: &Edition,
-  texts: [Symbols.Source],
-  all: [Carrying.Renamed],
-) {
+export positional fn carry(b: &Book, m: &Shell.Shell, to: &Edition, texts: [Symbols.Source], all: [Carrying.Renamed]) {
   if not b.store.is_open { return }
   let t = &to.table
   let changed = stack(Lists.List(u32))
@@ -1128,12 +1124,7 @@ export positional fn carry(
   }
 }
 
-positional fn turned_in(
-  e: &Edition,
-  at: u32,
-  bytes: [u8],
-  all: [Carrying.Renamed],
-) -> [u8] {
+positional fn turned_in(e: &Edition, at: u32, bytes: [u8], all: [Carrying.Renamed]) -> [u8] {
   let source = e.table.sources.get(at) else { return bytes }
   let made = stack(Lists.List(u8))
   let from = stack(Texts.Cursor(rest = bytes))

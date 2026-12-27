@@ -107,8 +107,8 @@ command that asks for more is refused like one without memory. It says what held
 reserves it. With `PUCK_GUARD=1` the addresses that closed arenas have used count too, since nobody gets them again.
 Arenas begin with 1 MiB at most there.
 
-A command over many programs lets each go (`Symbols.let_go`) once its pages have what they
-need. Keep what a later step reads as text or numbers of its own, not as a view into a session.
+A command over many programs reads one after the other and lets each go before the next. Keep what a later step reads
+as text or numbers of its own, not as a view into a program.
 
 ## Several agents on one machine
 
@@ -752,16 +752,20 @@ Use `--compare-path abc` for a folder called `abc` and `--compare-seed abc` for 
 `rename`, `move` and `change` take paths with `--and` between programs, or `--root <file>` and the folders in which
 its modules are looked up. Of two modules of one name the one in the earlier folder counts.
 
-They keep what each name stood for when its module was right last. A mistake elsewhere stops no
-rename: it writes the places of which it is sure, and lists those that it left because nobody can say
-now what they stand for. If nothing else in reach has the new name, only names can change, and nothing is checked
-again. Else those modules are checked in which the new name can mean something else, and the PIR of their functions has
-to be the same up to names, as for each move. That excludes stop messages, links, test blocks and machine code. `move`
-and `change` need the modules that name the declaration to be right, and `change` writes also what is not right
-afterwards.
+The [reader](../compiler/whole/nametable.puck) says what each name stands for, without a proof, also in a module with a
+mistake. So a mistake stops no rename: it writes the places of which it is sure, and lists those that it left because
+nobody can say now what they stand for. Before anything is written, the new texts are read and
+[held against](../compiler/whole/carrying.puck) the old ones: each name has to stand for the same thing, and nothing may
+have a mistake that it had not before. `move` and `change` need the modules that name the declaration to be right, and
+check what they edited with its blocks of tests. For `move` each item has to name the same things as before. `change`
+writes also what is not right afterwards.
 
-What is known of the names goes [along](carriednames.puck) with a rename, so the next one in the same process checks
-nothing again. `--cache-verify` compares that with a check.
+What the names of a file stand for is [kept](../compiler/whole/namebook.puck) in the cache, by its text and by what the
+modules declare that it leads to, and goes along with a rename. So the next command reads only what changed.
+`--cache-verify` reads all that it needs anew, and says where the cache was wrong.
+
+A random source and a script of a world that saves get their old name behind `from`, as a field does, since draws and
+saves go by it.
 
 A file that somebody else wrote since it was read stops all three. They write all files or none. Review references
 outside `.puck` files separately.

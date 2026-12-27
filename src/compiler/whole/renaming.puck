@@ -487,6 +487,14 @@ positional fn module_of(tree: &Grammar.Tree, node: u32, key: bool) -> [u8] {
 
 struct Held { page: u32 = 0 name: [u8] = "" }
 
+// What has the place of the script [n]: the struct that its first parameter leads to, or the state.
+positional fn home_of_script(w: &Refactors.Work, n: Symbols.Name) -> Symbols.Name {
+  let type = w.first_type(n.page, n.item)
+  var made = n
+  made.of = if (type[0] else ' ') == '&' then (type[1..] else "") else "state"
+  return made
+}
+
 // Whether [n], a member, belongs to the state of a module that a world plays, or to a type in one.
 positional fn is_saved(w: &Refactors.Work, n: Symbols.Name) -> bool {
   let t = &w.names.now.table
@@ -533,7 +541,13 @@ positional fn hold(w: &Refactors.Work, to: &Lists.List(Held), page: u32, name: [
 positional fn put_lineage(w: &Refactors.Work, page: u32, node: u32, was: [u8]) {
   let tree = &w.tree(page)[0].tree
   let there = tree.child(node, .Lineage)
-  let end = tree.span(if there == nowhere then node else there).end
+  var end = tree.span(if there == nowhere then node else there).end
+  if there == nowhere and tree.kind(node) == .Script {
+    // It stands in front of what a script asks for and of its block.
+    let fact = tree.child(node, .Fact)
+    let behind = tree.node(if fact == nowhere then tree.child(node, .Block) else fact)
+    end = tree.tokens.token(sat(behind.first - 1)).end
+  }
   w.put(page, end, end, w.names.now.table.room.joined([if there == nowhere then " from " else ", ", was]))
 }
 
@@ -640,6 +654,9 @@ positional fn put_name(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to:
   }
   if n.member != "" and is_saved(&w, one.name) {
     put_lineage(&w, n.page, n.item, was)
+  } else if n.member == "" and (kind == .Random or (kind == .Script and is_saved(&w, home_of_script(&w, n)))) {
+    // What a source draws hangs on its oldest name, and a save has under its name where a script stands.
+    put_lineage(&w, n.page, n.item, was)
   } else if kind == .ForeignFunction {
     // The library of the system goes on having it under its own name.
     let whole = tree.span(n.item)
@@ -664,11 +681,11 @@ positional fn put_local(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to
     if r.is_local and r.declared == own.start { w.put(n.page, r.start, r.end, one.now) }
   }
   if not n.is_parameter { return }
-  let question = w.names.now.table.room.joined([n.of, ".question"])
   for r in w.names.now.table.incoming(n.page) {
     if r.is_local { continue }
     if r.name == n.of and r.use == .calls { put_argument(&w, r.from, r.end, one.was, one.now) }
-    if r.name == question and r.member == one.was { w.put(r.from, r.start, r.end, one.now) }
+    // What an input asks for is a member of its question, which has the name of the function.
+    if r.name == n.of and r.member == one.was { w.put(r.from, r.start, r.end, one.now) }
   }
   // The key of a world has one name, in its head and in each function that it exports.
   for k in 0..w.names.now.table.pages.count {
