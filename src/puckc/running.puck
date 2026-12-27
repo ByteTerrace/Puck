@@ -1635,6 +1635,19 @@ positional fn told_checkpoint(m: &Shell.Shell, log: [u8], name: [u8]) -> &[u8] {
   return digest
 }
 
+// Whether the log says that the world [name] never ticked.
+positional fn never_ticked(m: &Shell.Shell, log: [u8], name: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = log))
+  let front = m.room.joined(["world ", name, " "])
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if Texts.starts_with(text = line, front = front) and Texts.find(text = line, part = ": never ticked") != none {
+      return true
+    }
+  }
+  return false
+}
+
 // Puts what the worlds are given into the store, and notes in its file `data` which object each name stands for. What was
 // given to an earlier run stays, but for a name that is given again. A name without a file has nothing from then on. One
 // that the worlds ask for by [asked] and that has nothing stands there alone, for a page that asks the player for it.
@@ -1786,6 +1799,11 @@ positional fn say_all(
       if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
         Shell.say(name.text)
         Shell.say(" starts with a question, so it has no save of its own\n")
+        continue
+      }
+      if Views.is_zero(of = entry.newer) and never_ticked(&m, log, name.text) {
+        Shell.say(name.text)
+        Shell.say(" never ticked, so it has no save\n")
         continue
       }
       Shell.warn("puckc: `")
