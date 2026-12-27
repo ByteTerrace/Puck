@@ -426,15 +426,18 @@ pass figures: graphics(screen, blend = over) {
       return (shell.color * there, there)
     }
     let side: float32 = if latest(game.now.hero.now.faces) < 0 then -1 else 1
+    // Only the light takes her for a stone. Whoever waits in the shade keeps her colours, so that one finds her.
+    let is_curled = latest(game.is_hers) and latest(game.hers.is_curled)
+    let is_watched = is_curled or latest(game.now.bare) > 0
     let look = Pilot.Look(
       v = (float32(shown(game.now.hero.now.v.x)) * side, float32(shown(game.now.hero.now.v.y))),
       walked = float32(shown(game.now.hero.now.at.x)) * side,
       stands = if latest(game.now.hero.now.stands) then 1 else 0,
-      low = if latest(game.now.hero.now.is_low) or (latest(game.is_hers) and latest(game.hers.is_curled)) then 1 else 0,
+      low = if latest(game.now.hero.now.is_low) or is_curled then 1 else 0,
       wall = if latest(game.now.hero.now.wall) != 0 then 1 else 0,
       landed = float32(shown(game.now.hero.landed)) / float32(Hero.landed_ticks),
       heard = if latest(game.now.hero.early) != 0 then 1 else 0,
-      still = clamp(float32(latest(game.now.hero.still)) / float32(Undermoon.stony), 0, 1),
+      still = if is_watched then clamp(float32(latest(game.now.hero.still)) / float32(Undermoon.stony), 0, 1) else 0,
       clock = float32(shown(game.now.ticks) % 6000) / 60,
     )
     let she = Pilot.drawn(p = (p.x * side, p.y + 1), look = look, sharp = sharp)
@@ -447,7 +450,15 @@ pass figures: graphics(screen, blend = over) {
     // Whoever keeps still long enough is a stone, and is painted as one.
     let paint = if look.still >= 1 then mixed(a = she.color, b = sand, share = 0.6) * 0.6 else she.color
     let color = paint * (pale * moon + haze * 1.4) + paint * danger * bare * 1.1 + she.glows * (1 - look.still)
-    return (color * she.cover + beetle, she.cover)
+    // The moon draws her back with one broad line, so that the eye finds her between dark columns too. A stone has little
+    // of it, and the red takes it away.
+    var rim: float32 = 0
+    if she.cover > 0 {
+      let moonward = p + (-0.062, 0.05)
+      let beside = Pilot.drawn(p = (moonward.x * side, moonward.y + 1), look = look, sharp = sharp)
+      rim = clamp(she.cover - beside.cover, 0, 1) * (1 - look.still * 0.7) * (1 - bare * 0.6)
+    }
+    return (mixed(a = color, b = pale * 1.05, share = rim) * she.cover + beetle, she.cover)
   }
   draw 6, instances = 4
 }
