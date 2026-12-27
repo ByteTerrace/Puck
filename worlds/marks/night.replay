@@ -1,20 +1,31 @@
-# Somebody stamps, melts, keeps a row, and stamps twice on the same place, which has to be as if nothing had been.
+# The second pad should not play. Crop the straight three at the right edge,
+# stamp it twice, then unplug while moving. Inspect each view and hand back.
 world marks
 seed 7
 
 1    gamepad 1
+2    gamepad 2
+3    press 2 west
 20   stick 1 left 1 0
-60   stick 1 left 0 0
-70   press 1 south
-74   release 1 south
-90   press 1 east
-94   release 1 east
-100  press 1 west
-104  release 1 west
-120  press 1 left
-220  release 1 left
-230  press 1 south
-234  release 1 south
+54   leave 2
+110  stick 1 left 0 0
+120  press 1 up
+124  release 1 up
+130  press 1 south
+134  release 1 south
+140  press 1 south
+144  release 1 south
+145  holds marks ead7e613aab199330f780fe1b88264ae
+150  press 1 east
+154  release 1 east
+160  press 1 west
+164  release 1 west
+180  press 1 left
+220  leave 1
+221  holds marks 5176215bc9ef45eb91c58e2e3f233c8a
+230  gamepad 1
+240  press 1 south
+244  release 1 south
 260  press 1 left_shoulder
 264  release 1 left_shoulder
 300  press 1 north
@@ -25,6 +36,14 @@ seed 7
 484  release 1 south
 500  press 1 left_shoulder
 504  release 1 left_shoulder
-600  holds marks 620aad83f0668dae436814d6abae402d
-4000 holds marks 41e706123f40f81f764958ef828e45bb
+530  press 1 left_shoulder
+534  release 1 left_shoulder
+560  press 1 left_shoulder
+564  release 1 left_shoulder
+600  holds marks 92756701babec25d53b9deab1eb3704f
+620  press 1 left_shoulder
+624  release 1 left_shoulder
+660  press 1 start
+664  release 1 start
+4000 holds marks 8a567b9797c65f105e8bc3d6ec3f0753
 4000 end

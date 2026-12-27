@@ -33,7 +33,6 @@ export const total: u32 = 28
 const deals_of_a_ticket: u32 = 4096
 // So many ticks a town that is done, or that failed, is shown.
 const rest: u32 = 300
-const patience: u32 = 600
 // Pearson statistic, seven degrees of freedom only when all kinds have mass.
 // The first reported integer is 101. For an exact transfer of d draws between the two
 // weight-five bins in N = 28m draws, chi-square is 2*d*d/(5m). Thus the first alarm
@@ -99,7 +98,7 @@ export state {
   flash: u32 = 0                             /// ticks left of the light of the last stamp
   last: Press.Best                           /// where the last stamp went
   // The one who plays when nobody does.
-  idle: u32 = patience
+  automatic: bool = true
   goal: Press.Best
   witness: Press.Best
   searched: [u64; slots] = 0
@@ -321,8 +320,8 @@ tick {
   let fresh = now & ~was
   was = now
   // Give a human time to think. Only an explicit handoff resumes the pilot.
-  if now != .none or player.push != 0 { idle = 0 }
-  if (fresh & .start) != .none { idle = patience straight = false }
+  if (fresh & .start) != .none { automatic = true straight = false }
+  if (now & ~Gamepads.Buttons.start) != .none or player.push != 0 { automatic = false }
   if (fresh & (.up | .right_shoulder)) != .none { straight = not straight }
   var step: i32 = 0
   if Gamepads.is_down(gamepad = player, some = .left) or player.push.x < -0.4 { step = -1 }
@@ -375,7 +374,7 @@ tick {
     state.check_offer(i = i, index = index, words = words)
   }
   if phase == .printing and not opens {
-    if idle >= patience {
+    if automatic {
       // A rule-only edit can preserve the entire layout, including both
       // cached answers. A kind number alone does not identify a changed cut.
       for i in 0..slots {
@@ -507,7 +506,7 @@ example {
   let skyline = own.wanted[0]
   let first = own.offers[0]
   tick(own = &own, player = Gamepads.Gamepad(buttons = .left_shoulder))
-  own.idle == patience and own.was == .none
+  own.automatic and own.was == .none
   tick(own = &own, player = Gamepads.Gamepad(buttons = .east | .south))
   own.stamped == 1
   open_ticket(own = &own, _who = 0, number = greatest(u32)) == 1
@@ -733,6 +732,16 @@ example {
   own.wrong.what == .strip and own.wrong.number == 7
   own.check_cut(k = 1, mask = 7, length = 2)
   own.wrong.what == .strip and own.wrong.number == 7 and own.wrong.times == 2
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .east))
+  not own.automatic
+  for _ in 0..4 { tick(own = &own, player = Gamepads.Gamepad(buttons = .start)) }
+  tick(own = &own)
+  own.automatic and own.wrong == Wrong()
 }
 
 world marks {

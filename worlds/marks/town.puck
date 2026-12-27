@@ -254,7 +254,7 @@ pass numbers: graphics(screen) {
         else if done then 9
         else if end then 10
         else if latest(press.straight) then 8
-        else if latest(press.idle) > 0 then 11
+        else if latest(press.automatic) then 11
         else 7
     if end and k >= 3 and k < 7 { return (none_there, at, 0, gold) }
     let bits = if k >= 5 or x < 5 then DotLetters.dots(code = shown(labels[word][x]))
