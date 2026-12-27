@@ -1,22 +1,27 @@
 # The compiler
 
-It takes modules, tells what is wrong with them, and makes programs of those that are right. This page says what its
-parts are and why they are cut as they are. The heads of the modules say the rest.
+It takes modules, tells what is wrong with them, and makes programs of those that are right. Two stand here:
+
+- **What `puckc` links** is in this folder and in those beside [`front`](front): checker, passes, provers, back ends and
+  caches. The heads of its modules say what each is for.
+- **`front`** reads modules anew and proves them, and makes steps of a processor from what it proved. No program is
+  built with it. It takes the grammar, the ranges, the steps ([`Pir`](pir.puck)), their verifier and the interpreter
+  from the modules beside it.
+
+The rest of this page is about `front`: what its parts are and why they are cut as they are.
 
 ```text
 source -> tokens -> tree -> MODULE -> CORE -> KNOWLEDGE -> mistakes
                                         |         |
-                                        |         +-> lifetimes, effects, secrets
-                                        v
-                                   VERSIONS -> PIR -> passes -> bytes of a processor
+                                        v         v
+                                      VERSIONS: LOWERING -> PIR -> verifier -> interpreter
 ```
 
 ## One core
 
 A body is read once, from the tree into [core](front/core.puck): the program as it was meant, in the types of its
-source. Everything that is asked later is asked of that: what a number can be, where a view leads, what has ended, what
-a function may do, what is secret, and which steps a machine takes for it. No walk over the tree has a second idea of
-the flow, and none is needed for a new question.
+source. Everything that is asked later is asked of that: what a number can be, what lies at a place, and which steps a
+machine takes for it. No walk over the tree has a second idea of the flow, and none is needed for a new question.
 
 What makes this small:
 
@@ -26,8 +31,11 @@ What makes this small:
 - **What has to hold is a step.** `check within %i, %n` stands where the source indexes. The elaboration asks no range
   and writes a check wherever one could be needed. Whoever knows the numbers says which hold, and which stay as an
   `else`. What is left over is a mistake with its place.
-- **A struct is one value**, and so are a view, a `T?` and an enum. The single numbers in it (its *atoms*) are values only
-  where somebody asks for one, so a struct of forty members of which two are read is one load and two atoms.
+- **A number that nobody checked is loose.** Whatever a step gives is loose unless [`Core.holds`](front/core.puck) says
+  why it is one of its type, so an op that somebody adds asks for a check by itself. A loose number that is stored or
+  handed on without one is a fault of the compiler, and told as such.
+- **A struct is one value**, and so are a view, a `T?` and an enum. The single numbers in it (its *atoms*) are values
+  only where somebody asks for one, so a struct of forty members of which two are read is one load and two atoms.
 - **A place is a typed address.** A member and an element are found from the place that they lie in, so who may write
   what is read from the way to a place. Bytes are counted when a version is made, and not before.
 - **A way can leave everything around it.** `leave` goes behind any construct that it stands in, with what that gives.
@@ -41,58 +49,89 @@ A truth has one owner, and everybody else asks it.
 
 | Truth | Owner |
 |---|---|
-| What a type is made of, how many bytes it has, whether zero is one of it, whether it hides a secret | [`Types`](front/types.puck), for a written type and for one that was closed alike |
+| What a type is made of, its bytes, whether zero is one of it, whether it hides a secret | [`Types`](front/types.puck), for a written type and for one that was closed alike |
 | What a name means | [`Checking.meaning`](front/checking.puck): one thing in a whole module |
 | In which order declarations are worked out | [`Ordering`](front/ordering.puck), from the names in them |
-| What a number can be, and how two are to each other | `Knowledge`: the checks, the code and the message ask the same facts |
-| Where memory comes from, when it ends, what a function keeps | `Lifetimes`, on the places of core |
-| What a function may do | `Effects`, closed over calls |
-| What is secret | the declared type of each atom and place |
-| Which steps may pass each other | `Orders`: one function of two steps and the effect of their function |
-| What a processor needs | `Processors`: one row for each |
+| What a number can be, and how two are to each other | [`Knowledge`](front/knowledge.puck): checks, code and messages ask the same facts |
+| Which failed check gets which words | [`Proving`](front/proving.puck) |
+| Which type of the machine a number takes, and of which pieces a value is | [`Lowered`](front/lowered.puck) |
+| Which functions a program has, and what each is called | [`Versions`](front/versions.puck) |
 | Which modules of the library the language leans on | [`Relied`](front/relied.puck) |
 
-Secrets have two guards that do not lean on each other. The front end reads the declared types and refuses a branch, an
-index or a division by one. The check of the finished bytes starts from the declared types of the functions again, and
-not from what the front end wrote, and follows the numbers through the instructions.
+When memory ends, what a function may do and where a secret flows have no owner in `front`, and it says nothing of them.
+What the [refused cases](../../cases/README.md) expect of these is told by the checker beside it.
 
 ## Knowledge
 
-`Knowledge` walks the core of a function in the order in which it runs. It keeps a range for each number, differences
-between two (`low + gap <= high`), sums over several, and what the last write left at a place. A fact that a way brings
-along ends with that way: the walk notes what it changed and takes it back.
+`Knowledge` walks the core of a function in the order in which it runs. [`Relations`](front/relations.puck) keeps a
+range for each number, and sums of several that are at most 0. [`Contents`](front/contents.puck) keeps what the last
+write left at a place.
 
 A difference is looked for when somebody asks, backwards from the question, and not worked out for all pairs. A sum of
 more than two is decided by taking one number after another out of the inequalities, with whole numbers and so with
-divisibility. A loop is walked with a guess: what a turn adds says how a number moves, and the guess stands if a turn
-keeps it.
+divisibility.
 
 What memory holds is known by the place, not by the pointer. A write through one root ends what is known behind all
-others that it could lead to. A module that works with addresses knows nothing of memory.
+others that it could lead to. A module that works with addresses knows only of room that its functions made and gave to
+nobody.
 
-The same walk writes the code of a version. So the machine gets what was proved, and nothing is proved twice.
+**A fact ends with its way.** The walk marks where it stands, and goes back to that mark behind each way. A log of every
+write is undone for this. The same holds for a *trial* of a loop: the walk guesses what each turn keeps, walks the turn,
+and drops the guesses that did not hold. Only a walk whose guesses all held says anything. What a trial found out about
+its loop is a row of that turn, no trial writes a result, and what it learned of numbers and places is gone with it.
+
+One fact too many here is a false proof, and nobody sees it. So the rule is also a check. `is_checked` in
+[`Reading`](front/reading.puck) takes a digest of all tables at each mark, and compares behind each way back. What is
+left out of a digest stands beside it by name, with the reason. A new table goes into the log and the digest, or on that
+list.
+
+A proof is kept under the sums that it was asked with, and not under a hash of them: small numbers meet in a hash of 64
+bits. A walk that ends before it is through proves nothing, and is told as a fault of the compiler.
 
 ## Open code and versions
 
-A function that leaves a type, a number or a block open is checked in core and has no code by itself. A version is what
-the walk makes of its core once the types are put in and the blocks are named. A program begins with its roots, and each
-call that is reached asks for a version. A version is kept under a digest of the core that it was made from, of what the
-types are and of the facts of what it calls. A save therefore costs the functions that changed.
+A function that leaves a type, a number or a block open is checked in core and has no code by itself. A program begins
+with its roots, and each call that is reached asks for a version: the function, the types that it is called with, and
+the blocks that it is handed. The walk that proves a function runs again for each version, since more is known once its
+types are.
+
+A block that a call hands over is a function with a name of its own, `total'block1`. It takes what it reads of the
+function around it, and takes and gives what it changes there. Whoever is handed the block takes the same along and
+hands it to each call. So a block can be handed on, also by a function that calls itself, and whether one goes into the
+other is a question of price for the passes.
+
+Tables and texts are written when code first names them. A text is called by a digest of its bytes, a version by its
+place among those of its function. What a function does (its effects) is closed over calls at the end.
+
+## From core to steps
+
+[`Lowering`](front/lowering.puck) writes [PIR](../../spec/pir.md), typed steps in regions, in the linked form that the
+passes work on ([`Edited`](edited.puck)). What was proved is not asked again, and what is never reached has no code.
+
+- **Numbers.** A number has the type of its kind where it is known to be one of that. One that may lie outside, as a sum
+  on the way to a quotient, takes the least type of 32, 64, 128 or 256 bits that has all that it can be. Where only low
+  bits are read, a wrapping step gives them. [`Counting`](front/counting.puck) has the steps for numbers, and
+  [`Quads`](front/quads.puck) those of 256 bits, which are four words.
+- **Values of several numbers are their pieces**, one behind the other. What holds one of several things is the words
+  that it takes in memory. A place is an address and a distance, and has bytes only from here on.
+- **Ways.** If one way alone goes on behind a construct, what comes behind is written into that way, so an early return
+  costs one comparison. Else the ways meet in a *join*: each says where it goes and with which values, and a number says
+  which one it was if they part again. A rest that ends soon is written for each way.
+- **Loops** are asked at their end whether they turn again, and once in front for the first turn.
+- **A value that is read behind a construct** goes along on each way that leads there. In core the reader only names it.
+- **Much memory at once** is written by [`Storing`](front/storing.puck): what is short step by step, and what is long or
+  not known as a loop.
+
+The interpreter refuses a `prove` that is false, and a sum that does not fit and does not say so. What `front` claims in
+the code is asked a second time there.
 
 ## The machine level
 
-[PIR](../../spec/pir.md) is the form of the machine level: typed steps in regions, with a text that people and tests read
-and write. It has no open types and no blocks that are handed over. The passes work on it, the interpreter runs it, and
-the provers of rewrite rules speak of it.
-
-A back end is what is behind one row of `Processors`: how to make the bytes of a function, how a call from outside comes
-in and goes out, how a program starts on each system, how a distance is put into a place, what its text looks like and
-who runs its bytes for a trial. Whoever adds a processor writes that row and the files behind it. A system is a row too:
-how a program starts, ends and finds what it calls.
+[PIR](../../spec/pir.md) is the form of the machine level, with a text that people and tests read and write. It has no
+open types and no blocks that are handed over. The interpreter runs it, and the provers of rewrite rules speak of it.
 
 Plain loads and stores of words that threads share have no order. Order comes from `store_release`, `load_acquire` and
 the atomic steps, which acquire and release and have one order among themselves. A failed exchange only acquires.
-`Orders` says this in one place, and every pass that moves a step past another one asks there.
 
 ## Mistakes
 
@@ -100,14 +139,15 @@ A mistake is told where it is met, with a code, a place, a sentence and where po
 *broken* from there on, and nothing is told of what only follows from that. So one function can tell several mistakes,
 and nobody asks whether something went wrong before.
 
-## Memory and threads
+## Memory
 
 All rows of a module are in lists of their own and name each other by numbers. A module that is read stays as it is, and
-others read its rows where they are. Types and names have numbers in one table of the process, whichever thread enters
-them first: nothing that is written out depends on those numbers. What lasts as long as one function is in an arena that
-begins anew with the next one.
+others read its rows where they are. Types and names have numbers in one table of the process, whichever is entered
+first: nothing that is written out depends on those numbers. What lasts as long as one function is in an arena that
+begins anew with the next one, so what a walk found is read before the next walk.
 
 ## Tests
 
 Tests stand beside the code. The [cases](../../cases) are programs with their verdict, and `puckc explain` shows one for
-each code. The interpreter, both levels of x86-64 and WebAssembly run every example and property and have to agree.
+each code. `front` is held to the checker beside it on all of them, by code and line. Where the two differ, the
+[language reference](../../spec/lang.md) decides.
