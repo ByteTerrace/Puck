@@ -1,5 +1,5 @@
 # What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.
-ambertide tick 36000 holds 72dea58c14b9889509fe95663976a595
+ambertide tick 36000 holds 8f7b2b553ed492f9a66ba1222b697310
 balance tick 36000 holds 3c427c55667c8598bd77a666201ddd0d
 boats tick 36000 holds 2c418207d5020456dde70cf37c29bb7a
 cellar tick 11629 holds e1a317c12fb7bdd2185539e6048dd7ae

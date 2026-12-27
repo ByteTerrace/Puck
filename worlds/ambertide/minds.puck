@@ -143,8 +143,15 @@ export fn think(
       return
     }
   }
+  // A crab goes past those who come, if they have left nobody at home.
+  var guards: u32 = 0
+  for i in 0..army.living[1 - c] { if near(army.at[1 - c][i], away, 16) { wrap(guards += 1) } }
+  let is_bare = guards < 8
   let is_time = match own.temper {
-    crab { tide == .low and ((own.feint == 0 and left <= 1450) or (own.feint != 0 and tick >= u64(own.feint) + 270)) }
+    crab {
+      tide == .low
+          and (is_bare or (own.feint == 0 and left <= 1450) or (own.feint != 0 and tick >= u64(own.feint) + 270))
+    }
     heron { tide == .low and (army.living[c] >= army.living[1 - c] + 8) }
     gull { tide == .low or left < 2200 }
   }
