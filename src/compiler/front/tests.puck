@@ -13,6 +13,7 @@ import Lists
 import Modules
 import Naming
 import Opening
+import Playing
 import Signing
 import Spans
 import Starting
@@ -192,6 +193,7 @@ positional fn body(
     last = if sort == .workload and count > 0 then c.part(block, count - 1) else nowhere,
   )
   for k in 0..c.draft.locals.count { Testing.names(&c, k) }
+  Playing.begin(&c, block)
   Bodies.block(&c, block)
   if not c.draft.is_dead { c.draft.give_back(stack([c.draft.number(c.plain(.u32), 0)])) }
   Starting.keep(&c, at)

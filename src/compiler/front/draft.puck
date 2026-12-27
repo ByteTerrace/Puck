@@ -99,6 +99,8 @@ export struct Draft {
   // The first way that left each construct and began each loop again, by the number of its step.
   lefts_of: Lists.List(u32)
   agains_of: Lists.List(u32)
+  // The first check that goes to the second region of each attempt.
+  fails_of: Lists.List(u32)
   lefts: Lists.List(Left)
   moved: Lists.List(Core.Moved)
   log: Lists.List(Core.Moved)        // Each assignment with the value from before.
@@ -227,8 +229,12 @@ export positional fn call_value(d: &Draft, at: u32, name: u32) {
 /// Asks at [node] what [asks] says of [operands]. Where that does not hold the way goes to the `else` of the
 /// construct [to], if there is one.
 export positional fn check(d: &Draft, asks: Core.Check, operands: [u32], type: u32, node: u32, to: u32) -> u32 {
-  if d.is_dead { return nowhere }
-  return d.put(Core.Step(op = .check, asks = asks, type = type, node = node, to = to), operands)
+  let at = d.put(Core.Step(op = .check, asks = asks, type = type, node = node, to = to), operands)
+  if to == nowhere or d.is_dead { return at }
+  let before = d.fails_of.get(to) else nowhere
+  let left = d.room.put(&d.lefts, Left(step = at, next = before, moved = d.note_moved(d.opened(to))))
+  let _ = d.fails_of.set(index = to, item = left)
+  return at
 }
 
 // Whether what stands in the region [of] is seen from the one that is written.
@@ -249,6 +255,7 @@ export positional fn put(d: &Draft, step: Core.Step, operands: [u32]) -> u32 {
   if own.node == 0 { own.node = d.node }
   d.room.push(&d.lefts_of, nowhere)
   d.room.push(&d.agains_of, nowhere)
+  d.room.push(&d.fails_of, nowhere)
   return d.room.put(&d.steps, own)
 }
 
@@ -388,6 +395,7 @@ positional fn ask_sources(d: &Draft, of: u32, nth: u32) {
   if own.is == .carried {
     let begins = d.reads(step)[own.nth] else nowhere
     if step.op == .loop and begins != nowhere { let _ = d.atom_at(begins, nth) }
+    if step.op == .attempt { d.ask_failed(own.of, own.nth, nth) }
     var at = d.agains_of.get(own.of) else nowhere
     while at != nowhere bound nowhere {
       let one = d.lefts.get(at) else Left()
@@ -403,6 +411,17 @@ positional fn ask_sources(d: &Draft, of: u32, nth: u32) {
     let given = d.reads(d.step(one.step))[own.nth] else nowhere
     if given != nowhere { let _ = d.atom_at(given, nth) }
     at = one.next
+  }
+}
+
+// The same for the value [which] that the second region of the attempt [at] begins with.
+positional fn ask_failed(d: &Draft, at: u32, which: u32, nth: u32) {
+  var way = d.fails_of.get(at) else nowhere
+  while way != nowhere bound nowhere {
+    let one = d.lefts.get(way) else Left()
+    let given = d.operands.get(i64(d.step(one.step).extra) + which) else nowhere
+    if given != nowhere { let _ = d.atom_at(given, nth) }
+    way = one.next
   }
 }
 
@@ -524,10 +543,70 @@ export positional fn enter(d: &Draft, at: u32) -> u32 {
   } else if let before = &d.regions.used()[one.last] {
     before.beside = region
   }
+  let is_second = one.last != 0 and d.step(at).op == .attempt
   one.last = region
   d.region = region
   d.is_dead = false
+  if is_second { d.enter_failed(at) }
   return region
+}
+
+// Has the variables stand for what they did where a check failed that leads to the second region of the attempt [at],
+// which is written now. One on which the checks do not agree is a value that the region begins with, and each check says
+// for all of those what they are, from [Core.Step.extra] on among the operands.
+positional fn enter_failed(d: &Draft, at: u32) {
+  let head = d.fails_of.get(at) else nowhere
+  let names = stack(Lists.List(u32))
+  var way = head
+  while way != nowhere bound nowhere {
+    let left = d.lefts.get(way) else break_off()
+    way = left.next
+    for it in left.moved.each(d.moved.used()) {
+      if not any(for had in names.used() { had == it.local }) { d.room.push(&names, it.local) }
+    }
+  }
+  let begun = d.values.count
+  let merged = stack(Lists.List(u32))
+  for local in names.used() {
+    let own = d.locals.get(local) else Local()
+    var value = nowhere
+    var is_one = true
+    var is_missing = false
+    way = head
+    while way != nowhere bound nowhere {
+      let left = d.lefts.get(way) else break_off()
+      let now = d.stood(left, local, own.value)
+      is_one = is_one and (way == head or now == value)
+      is_missing = is_missing or now == nowhere
+      value = now
+      way = left.next
+    }
+    if is_missing { d.set(local, nowhere) } else if is_one and d.sees(d.value(value).region) { d.set(local, value) } else {
+      let made = d.carry(at, own.type, merged.count, own.name)
+      if let row = &d.values.used()[made] { row.unit = d.value(value).unit }
+      d.set(local, made)
+      d.room.push(&merged, local)
+    }
+  }
+  if merged.count == 0 { return }
+  if let own = &d.regions.used()[d.region] { own.params = Spans.since(at = begun, end = d.values.count) }
+  way = head
+  while way != nowhere bound nowhere {
+    let left = d.lefts.get(way) else break_off()
+    way = left.next
+    let to = d.operands.count
+    for local in merged.used() {
+      // What it stood for when the attempt began is what the log has under the new one.
+      let own = first(for it in d.log.used() where it.local == local { it.value }) else nowhere
+      d.room.push(&d.operands, d.stood(left, local, own))
+    }
+    if let step = &d.steps.used()[left.step] { step.extra = to }
+  }
+}
+
+// What the variable [local] stood for where [left] did, or [otherwise] if nothing had changed it.
+positional fn stood(d: &Draft, left: Left, local: u32, otherwise: u32) -> u32 {
+  return first(for it in left.moved.each(d.moved.used()) where it.local == local { it.value }) else otherwise
 }
 
 /// Ends the region that is written, from which every way has left. Each variable stands again for what it did where the

@@ -83,6 +83,24 @@ positional fn element_of(c: &Checking.Checking, at: Checking.Found, part: Part, 
   )
 }
 
+/// The member in the slot [slot] of the population at [at].
+export positional fn at_slot(c: &Checking.Checking, at: Checking.Found, slot: u32) -> Checking.Found {
+  let of = c.row(at.type).is.of
+  return Checking.Found(is = .place, type = of, value = element_of(&c, at, .members, slot), writes = at.writes)
+}
+
+/// The place of the word [nth] with a bit for each slot that is taken.
+export positional fn row_word(c: &Checking.Checking, at: Checking.Found, nth: u32) -> u32 {
+  return element_of(&c, at, .rows, nth)
+}
+
+/// The name of the member that lives in the slot [slot].
+export positional fn name_at(c: &Checking.Checking, at: Checking.Found, slot: u32) -> u32 {
+  let age = load(&c, element_of(&c, at, .ages, slot), c.plain(.u32))
+  let number = load(&c, part_of(&c, at, .number), c.plain(.u64))
+  return c.draft.make(Typing.names_of(&c, at.type), stack([slot, age, number]))
+}
+
 positional fn load(c: &Checking.Checking, place: u32, type: u32) -> u32 {
   return c.draft.work(Core.Step(op = .load, type = type), stack([place]))
 }

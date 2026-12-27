@@ -11,6 +11,7 @@ import Modules
 import Naming
 import Typing
 import Views
+import Waiting
 
 const nowhere: u32 = Checking.nowhere
 
@@ -21,7 +22,13 @@ export enum Sort { type constant head body }
 export struct Item { sort: Sort = .type at: u32 = 0 }
 
 // An item that is followed: the next node of its source to look at, and the end of that.
-struct Open { item: Item at: u32 = 0 end: u32 = 0 }
+struct Open {
+  item: Item
+  at: u32 = 0
+  end: u32 = 0
+  script: u32 = nowhere     // The script whose text it is in, as the member that this is hangs on some of it,
+  next: u32 = 0             // and the next one to look at.
+}
 
 // What is known of each while names are followed: nothing, that it is open, or that it is done.
 struct Marks { types: &[u8] constants: &[u8] heads: &[u8] bodies: &[u8] }
@@ -54,6 +61,8 @@ export positional fn all(c: &Checking.Checking) -> [Item] {
   m.constants = c.work.zeros(c.m.constants.count)
   m.heads = c.work.zeros(c.m.functions.count)
   m.bodies = c.work.zeros(c.m.functions.count)
+  // What a start gives a script is a part of the state.
+  for own in c.m.scripts.used() { follow(&c, &m, Item(sort = .head, at = own.function), &to) }
   for k in 0..c.m.declared.count { follow(&c, &m, Item(sort = .type, at = k), &to) }
   for k in 0..c.m.constants.count { follow(&c, &m, Item(sort = .constant, at = k), &to) }
   for k in 0..c.m.functions.count { follow(&c, &m, Item(sort = .head, at = k), &to) }
@@ -77,6 +86,8 @@ positional fn opened(c: &Checking.Checking, item: Item) -> Open {
   let from = if item.sort == .body then block else node + 1
   // The signature ends where the block begins, which stands last.
   let until = if is_function and item.sort == .head and block != nowhere then block else end
+  // A state of scripts alone declares nothing.
+  if item.sort == .type and c.kind(node) == .Script { return Open(item = item) }
   return if from == nowhere then Open(item = item) else Open(item = item, at = from, end = until)
 }
 
@@ -88,6 +99,13 @@ positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.L
   while open_ones.count > 0 bound nowhere {
     let last = open_ones.count - 1
     let one = open_ones.get(last) else { break }
+    if one.at >= one.end and one.item.sort == .type {
+      // The members that scripts are come behind all that the source declares.
+      if let next = next_script(&c, one) {
+        if let own = &open_ones.used()[last] { own = next }
+        continue
+      }
+    }
     if one.at >= one.end {
       mark(&m, one.item, 2)
       c.work.push(&to, one.item)
@@ -96,7 +114,8 @@ positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.L
     }
     // One after another, so that what is open is only what leads here.
     let needs = stack(Named)
-    named_by(&c, one.item, one.at, &needs)
+    let script = c.m.scripts.get(one.script) else Modules.Script()
+    if one.script == nowhere or Waiting.hangs_on(&c, script, one.at) { named_by(&c, one.item, one.at, &needs) }
     var next = nowhere
     for k in 0..needs.count {
       let state = mark_of(&m, needs.items[k])
@@ -108,6 +127,24 @@ positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.L
       if let own = &open_ones.used()[last] { own.at = sat(own.at + 1) }
     }
   }
+}
+
+// What goes on behind [one], a type: the text of its next script, or `none`.
+positional fn next_script(c: &Checking.Checking, one: Open) -> Open? {
+  let own = c.m.declared.get(one.item.at) else { return none }
+  let of = if own.sort == .state then 0 else own.name
+  for k in one.next..max(one.next, c.m.scripts.count) {
+    let script = c.m.scripts.get(k) else { return none }
+    if script.of != of or (own.sort != .state and own.sort != .record) { continue }
+    return Open(
+      item = one.item,
+      at = sat(script.node + 1),
+      end = c.tree.node(script.node).next,
+      script = k,
+      next = sat(k + 1),
+    )
+  }
+  return none
 }
 
 // Begins with [item], and with the signature of a body before that.

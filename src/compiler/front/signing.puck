@@ -5,6 +5,7 @@
 /// read by itself, with what is true of its type.
 module Signing
 import Amounts
+import Asking
 import Checking
 import Edges
 import Families
@@ -30,7 +31,7 @@ export positional fn head(c: &Checking.Checking, at: u32) {
   let f = c.m.functions.get(at) else { return }
   if f.state != .unknown or f.whole != nowhere or f.node == nowhere { return }
   match f.role {
-    plain, asked, entry { written(&c, at, f) }
+    plain, asked, entry, script { written(&c, at, f) }
     foreign, heard { foreign(&c, at, f) }
     tick, begin, migrate {
       if let own = &c.m.functions.used()[at] { own.state = .begun }
@@ -168,6 +169,9 @@ positional fn read(c: &Checking.Checking, f: &Modules.Function) {
   clauses(&c, &f, gives, ends)
   Opening.end(&c)
   if f.role == .entry { entry(&c, f) }
+  if f.state == .broken { return }
+  if f.role == .script and f.marks & .exported != .none { exported(&c, f) }
+  if f.role == .plain and f.asker != 0 { Asking.check(&c, f) }
 }
 
 // The type that stands behind the parameters of [node], or [nowhere].
@@ -184,10 +188,18 @@ positional fn params(c: &Checking.Checking, f: &Modules.Function, node: u32) {
   let from = c.m.params.count
   var one = c.first(node)
   var has_block = false
+  let whose = first(for it in c.m.scripts.used() where it.node == f.node) else Modules.Script()
   while one != nowhere bound nowhere {
+    // The struct whose script it is, and the name of that, are no part of what a start gives.
+    if f.role == .script and (one == whose.led or one == whose.named) {
+      one = c.after(node, one)
+      continue
+    }
     let said = c.first(one)
     let type = Typing.in_place(&c, Typing.said(&c, said, .parameter))
     if not c.is_known(type) { f.state = .broken }
+    if Asking.is_asker(&c, said) and f.asker == 0 { f.asker = sat(sat(c.m.params.count - from) + 1) }
+    if f.role == .script and c.is_known(type) { kept(&c, &f, type, one) }
     let name = c.name(one, 0)
     let is_twice = any(for k in from..max(from, c.m.params.count) {
       (c.m.params.get(k) else Modules.Param()).name == name
@@ -202,7 +214,7 @@ positional fn params(c: &Checking.Checking, f: &Modules.Function, node: u32) {
     has_block = has_block or (is_other and is_block)
     let param = Modules.Param(name = name, type = type, node = one, can_miss = is_other and is_block)
     c.kept.push(&c.m.params, param)
-    if f.marks & .exported != .none and c.is_known(type) {
+    if f.marks & .exported != .none and f.role != .script and c.is_known(type) {
       let is = c.row(type).is
       let hands_on = is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)
       if not hands_on { shown(&c, type, one) }
@@ -218,6 +230,62 @@ positional fn params(c: &Checking.Checking, f: &Modules.Function, node: u32) {
     }
     one = c.after(node, one)
   }
+}
+
+// Tells what a start cannot give the script [f] as its parameter [node], since the state would have to keep it.
+positional fn kept(c: &Checking.Checking, f: &Modules.Function, type: u32, node: u32) {
+  let row = c.row(type)
+  let is_exported = f.marks & .exported != .none
+  if row.traits & .kept != .kept {
+    c.tell(
+      if is_exported then .T036 else .T011,
+      c.first(node),
+      if is_exported then "This type cannot cross between worlds\nhelp: Pass a value with no views or references.\nplaceholder: u32"
+          else "A script cannot keep this type across a wait\nhelp: Pass a number or another value the state can hold.\nplaceholder: u32",
+      "",
+      "",
+    )
+    f.state = .broken
+  } else if row.is.facts != 0 {
+    c.tell(
+      .T047,
+      node,
+      "A script cannot keep a proof about the members of this struct\nhelp: Pass the members separately and make the struct in the script.\nplaceholder: ",
+      "",
+      "",
+    )
+    f.state = .broken
+  }
+}
+
+// Tells why no other world can ask for the exported script [f].
+positional fn exported(c: &Checking.Checking, f: Modules.Function) {
+  let own = first(for it in c.m.scripts.used() where it.node == f.node) else Modules.Script()
+  let first = c.tree.node(f.node).first
+  if own.led != nowhere or f.gives == 0 {
+    // Its answer tells the others that it has ended.
+    c.tell_at(
+      .T036,
+      first,
+      if own.led != nowhere then "A script on a member cannot be exported\nplaceholder: "
+          else "An exported script must return an answer\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  let fact = c.child(f.node, .Fact)
+  if fact != nowhere {
+    c.tell(
+      .T047,
+      fact,
+      "The caller in another world cannot prove this condition\nhelp: Check the inputs in the body instead.\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  Asking.whole(&c, f, c.child(f.node, .Parameters), 0)
 }
 
 // Tells why the parameter [node] cannot begin as something, unless it is a block that a call can leave out.

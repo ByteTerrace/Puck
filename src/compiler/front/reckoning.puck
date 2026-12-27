@@ -32,6 +32,10 @@ export positional fn begin(c: &Checking.Checking) {
   c.shades = false
   c.draws = false
   c.is_test = false
+  c.script = nowhere
+  c.played = nowhere
+  c.ticks = nowhere
+  c.row_of_choice = nowhere
 }
 
 /// Tells that [node] is nothing that is known while a module is checked.

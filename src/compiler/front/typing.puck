@@ -4,6 +4,7 @@
 /// The types and the constants that a declaration names are known before it, so nothing here waits for another one.
 module Typing
 import Amounts
+import Asking
 import Bounds
 import Checking
 import Edges
@@ -464,7 +465,12 @@ positional fn named(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Ch
     if own.state == .broken or own.type == 0 { return c.unknown }
     return declared(&c, node, own, at) else c.unknown
   }
+  // A question to another world stands where a test makes one.
+  if (what.means == .function or what.means == .script) and (at == .local or at == .element or at == .said) {
+    return asked(&c, node, what)
+  }
   if words == 1 and given == 0 {
+    if first == Asking.word and what.means == .nothing and at == .parameter { return c.plain(.u32) }
     if what.means == .kind { return of_kind(&c, node, what.at) }
     if let vector = vector_named(&c, first) { return vector }
     if first == "Host" { return host(&c, node, at) }
@@ -480,6 +486,34 @@ positional fn named(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Ch
     if people != 0 { return people }
   }
   no_type(&c, node, words)
+  return c.unknown
+}
+
+/// The type of what asks for the function or the script [there] that [node] names, which is told if nobody can.
+export positional fn asked(c: &Checking.Checking, node: u32, there: Meant) -> u32 {
+  let m = &c.home_of(there.home)[0] else { return c.unknown }
+  let script = m.scripts.get(there.at) else Modules.Script()
+  let at = if there.means == .script then script.function else there.at
+  let f = m.functions.get(at) else { return c.unknown }
+  if there.means == .script and f.marks & .exported == .none {
+    c.tell(
+      .T036,
+      node,
+      "Script `{}` is not exported\nhelp: Export the script so that another world can ask for it.",
+      "",
+      "",
+    )
+    return c.unknown
+  }
+  let made = Asking.record_of(&c, there.home, at)
+  if made != 0 { return made }
+  c.tell(
+    .T036,
+    node,
+    "This function takes no `asker` parameter, so other worlds cannot ask for it\nplaceholder: ",
+    "",
+    "",
+  )
   return c.unknown
 }
 
@@ -1179,6 +1213,18 @@ export struct Constant {
   type: u32 = 0             /// The type that it was given, or 0.
   is_there: bool = false
   is_broken: bool = false   /// Whether something in it was told.
+}
+
+/// The number that [node] is if nothing but numbers, names of constants and operators stand in it, or `none`. Nothing is
+/// told of any other.
+export positional fn quiet_constant(c: &Checking.Checking, node: u32) -> Constant? {
+  if node == nowhere { return none }
+  for at in node..c.tree.node(node).next {
+    let kind = c.kind(at)
+    let is_name = kind == .Name and c.meaning(c.name(at, 0)).means == .constant
+    if kind != .Number and kind != .Group and kind != .Unary and kind != .Binary and not is_name { return none }
+  }
+  return constant(&c, node, .none)
 }
 
 /// The number that [node] is, which only names, numbers and operators make, or `none` for whatever takes code to work

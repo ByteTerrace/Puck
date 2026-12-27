@@ -45,6 +45,18 @@ export positional fn found(c: &Checking.Checking, home: u32, at: u32) -> Checkin
   return Checking.Found(is = .constant, type = own.type, at = place)
 }
 
+/// Keeps the [numbers] of a value of [type] as a constant that no source names, and returns its row.
+export positional fn keep(c: &Checking.Checking, type: u32, numbers: [Edges.End]) -> u32 {
+  let row = Modules.Constant(
+    state = .known,
+    holds = .value,
+    type = type,
+    numbers = c.kept.put_all(&c.m.numbers, numbers),
+    home = c.m.name,
+  )
+  return c.kept.put(&c.m.constants, row)
+}
+
 /// The number [number], whose digits lie in the module [home], with digits in this one.
 export positional fn own_number(c: &Checking.Checking, home: u32, number: Exacts.Number) -> Exacts.Number {
   if home == nowhere or home == c.here { return number }

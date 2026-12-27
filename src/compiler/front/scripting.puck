@@ -1,21 +1,912 @@
-/// Scripts: what the state holds of each, and how other code starts, stops and asks one.
+/// Scripts of a module: what the state holds of each, and how other code starts, stops and asks one.
 ///
 ///     script rest() { wait 3 seconds phase = .working }     // the field `rest` of the state, with `due` and `at`
 ///
 /// The field says at which tick the script goes on, and in `at` where: `none` for one that does not run, `start` for one
-/// that begins with the next pass over the scripts, and then a variant for each `wait`.
+/// that begins with the next pass over the scripts, and then a variant for each `wait` ([Waiting]). A tick ends with a
+/// call for each script that is due.
+///
+/// The code of a script is one function in core, with a [Core.Op.wait] where the source waits. Behind that stands what is
+/// known there: the variables are what the state kept of them, and nothing else is as it was.
 module Scripting
 import Checking
+import Constants
 import Core
+import Draft
+import Edges
+import Lists
 import Modules
 import Naming
+import People
+import Spans
+import Stirring
 import Types
+import Typing
+import Waiting
 
 const nowhere: u32 = Checking.nowhere
 
-/// The script [name] that each struct of the type [type] has, or `none`.
-export positional fn of_struct(c: &Checking.Checking, type: u32, name: [u8]) -> u32? {
-  let run = c.run(name)
-  let of = c.row(type).is.name
-  return first_position(for one in c.m.scripts.used() where one.name == run and one.of == of)
+/// The field with the lower half of the number of the last tick, for the passes that show how long a script waits.
+export const clock_name: [u8] = "_clock"
+
+/// What the parameters of the code of a script are, whose struct each has one.
+export enum Given: u32 { led = 0 number = 1 crowd = 2 slot = 3 }
+
+// ---- Which a module has
+
+/// Gives a module with scripts the state and the `tick` that these need, once all names are entered.
+export positional fn place(c: &Checking.Checking) {
+  if c.m.scripts.count == 0 { return }
+  for k in 0..c.m.scripts.count { Waiting.find(&c, k) }
+  let first = (c.m.scripts.get(0) else Modules.Script()).node
+  // Without a `state` the module has one of its scripts alone.
+  if not any(for one in c.m.declared.used() { one.sort == .state }) {
+    c.kept.push(&c.m.declared, Modules.Declared(name = c.run("State"), node = first, sort = .state))
+  }
+  // Scripts go on in the `tick`, which the module has for them alone if its source has none.
+  if not any(for one in c.m.functions.used() { one.role == .tick }) {
+    let row = Modules.Function(name = c.run("tick"), node = first, home = c.m.name, role = .tick)
+    c.kept.push(&c.m.functions, row)
+  }
+  if Waiting.says_seconds(&c) { Waiting.count_seconds(&c) }
+}
+
+/// Puts the members behind [parts] that the scripts of the struct [of] are, which [node] declares, or those of the
+/// module for 0. Returns whether all are known.
+export positional fn members(c: &Checking.Checking, of: u32, node: u32, parts: &Lists.List(Types.Part)) -> bool {
+  var is_right = true
+  for k in 0..c.m.scripts.count {
+    if (c.m.scripts.get(k) else Modules.Script()).of != of { continue }
+    var part = Waiting.field(&c, k)
+    if not c.is_known(part.type) {
+      is_right = false
+      continue
+    }
+    let own = &c.m.scripts.used()[k] else { break }
+    if any(for one in parts.used() { one.name == part.name }) {
+      if of != 0 {
+        c.tell_at(
+          .N002,
+          c.tree.name_token(own.node) else c.tree.node(own.node).first,
+          "`{b}` has a member `{a}`, and its script needs that name\nhelp: Rename one of them.\nplaceholder: {a}2",
+          c.text(part.name),
+          c.tree.declared(node),
+        )
+      }
+      is_right = false
+      continue
+    }
+    // It begins as one that does not run.
+    let zeros: &[Edges.End] = c.work.zeros(Constants.atoms_in(&c, part.type))
+    part.start = Constants.run_of(&c, zeros)
+    own.field = parts.count
+    c.work.push(&parts, part)
+  }
+  if of == 0 and shows_left(&c) {
+    c.work.push(&parts, Types.Part(name = c.run(clock_name), type = c.plain(.u32)))
+  }
+  if let rows = Stirring.member(&c, parts.used()) {
+    c.work.push(&parts, rows)
+    c.has_rows = true
+  }
+  return is_right
+}
+
+// Whether a pass shows how long a script still waits. No shader knows the tick, so the state then has the lower half of
+// its number in [clock_name].
+positional fn shows_left(c: &Checking.Checking) -> bool {
+  return any(for pass in c.m.passes.used() {
+    any(for at in pass.node..c.tree.node(pass.node).next where c.kind(at) == .Select {
+      Naming.last_name(&c, at) == "ticks_left" and names_own(&c, c.first(at))
+    })
+  })
+}
+
+positional fn names_own(c: &Checking.Checking, node: u32) -> bool {
+  let name = c.run(if c.kind(node) == .Select then Naming.last_name(&c, node) else c.word(node, 0))
+  return any(for one in c.m.scripts.used() { one.name == name })
+}
+
+/// Whether something can begin the script [own] anew while it runs: code of the module that starts its state over, or
+/// for a struct whoever writes a whole one there.
+export positional fn starts_over(c: &Checking.Checking, own: Modules.Script) -> bool {
+  if own.of != 0 { return true }
+  if c.declared(c.run("State")).means != .nothing { return false }
+  for at in 0..c.tree.node(0).next {
+    if c.kind(at) != .Assign { continue }
+    let value = Typing.ungrouped(&c, c.part(at, 1))
+    if c.kind(value) == .Invoke and c.kind(c.first(value)) == .Name and c.word(value, 0) == "State" { return true }
+  }
+  return false
+}
+
+// ---- Where the state holds the structs with scripts
+
+/// Looks where in the state the structs with scripts lie, once all types are known, and tells of a script that can go
+/// on in none.
+export positional fn look(c: &Checking.Checking) {
+  for k in 0..c.m.scripts.count { looked(&c, k) }
+}
+
+// How many of a struct something holds, whether one lies in an enum, which may not have it, and whether one lies in an
+// array of the type. [within] is the population that others are the members of, [is_mixed] if there are several, and
+// [is_apart] says whether one is no such member.
+struct Homes {
+  many: u64 = 0
+  is_hidden: bool = false
+  is_rowed: bool = false
+  within: u32 = 0
+  is_mixed: bool = false
+  is_apart: bool = false
+}
+
+positional fn homes(c: &Checking.Checking, type: u32, of: u32) -> Homes {
+  let all = stack(Homes)
+  count_homes(&c, type, of, 1, &all) else { return all }
+  return all
+}
+
+positional fn count_homes(
+  c: &Checking.Checking,
+  type: u32,
+  of: u32,
+  times: u64,
+  all: &Homes,
+) depth Checking.most_nested bound greatest(u32) {
+  if type == of {
+    all.many = sat(all.many + times)
+    all.is_apart = true
+    return
+  }
+  let is = c.row(type).is
+  if is.form == .population and is.of == of {
+    all.many = sat(all.many + sat(times * is.count))
+    if all.within != 0 and all.within != type { all.is_mixed = true }
+    all.within = type
+    return
+  }
+  if is.form == .array or is.form == .population {
+    if is.form == .array and c.holds(is.of, of) { all.is_rowed = true }
+    count_homes(&c, is.of, of, sat(times * is.count), &all) else { return }
+    return
+  }
+  let is_choice = is.form == .choice or is.form == .maybe
+  if is_choice and c.holds(type, of) { all.is_hidden = true }
+  if is.form != .record { return }
+  for part in c.parts(type) { count_homes(&c, part.type, of, times, &all) else { return } }
+}
+
+/// The struct whose script [own] is, or 0 for one of the module.
+export positional fn struct_of(c: &Checking.Checking, own: Modules.Script) -> u32 {
+  let what = if own.of == 0 then Modules.Meaning() else c.declared(own.of)
+  return if what.means == .type then (c.m.declared.get(what.at) else Modules.Declared()).type else 0
+}
+
+positional fn looked(c: &Checking.Checking, at: u32) {
+  let own = &c.m.scripts.used()[at] else { return }
+  if own.of == 0 { return }
+  let what = c.declared(own.of)
+  let of = if what.means == .type then (c.m.declared.get(what.at) else Modules.Declared()) else Modules.Declared()
+  let type_node = c.first(own.led)
+  if of.sort != .record or of.node == nowhere or of.lanes != 0 {
+    c.tell(
+      .T026,
+      type_node,
+      "Script `{a}` needs a struct of this module, not `{b}`\nnote: Each value of the struct then has a script of its own, which is held in it.\nhelp: Declare the struct here, without lanes.",
+      c.text(own.name),
+      c.tree.text_of(type_node),
+    )
+    let given = c.tree.span(own.led)
+    c.book.more(given.start, given.end, "\nplaceholder: ")
+    return
+  }
+  if c.m.state == 0 or not c.is_known(of.type) { return }
+  let state = c.m.declared.used()
+  let block = first(for one in state where one.sort == .state { one.node }) else nowhere
+  let whole = homes(&c, c.m.state, of.type)
+  var many: u64 = 0
+  var fields: u32 = 0
+  var crowds: u32 = 0
+  var node = c.first(block)
+  for part in c.parts(c.m.state) {
+    while node != nowhere and c.kind(node) != .Field bound nowhere { node = c.after(block, node) }
+    // Behind the fields stand the scripts of the module.
+    if node == nowhere { break }
+    let one = homes(&c, part.type, of.type)
+    let row = c.row(part.type)
+    let is_place = row.traits & .in_place != .none
+    let is_crowd = row.is.form == .population
+    if one.is_hidden or (one.many > 0 and not is_place) {
+      not_held(
+        &c,
+        own,
+        node,
+        if is_place
+            then "`{a}` has script `{b}` and must lie in an array\nnote: In an enum or an optional value it could go while its script runs.\nhelp: Hold the structs themselves, and say in a member which of them are there.\nplaceholder: [{a}; 1]"
+            else "`{a}` has script `{b}` and must lie in an array\nnote: A script goes on in the place where its struct lies.\nhelp: Declare an array of one.\nplaceholder: [{a}; 1]",
+      )
+    } else if is_crowd and homes(&c, row.is.of, of.type).is_rowed {
+      not_held(
+        &c,
+        own,
+        node,
+        "`{a}` has script `{b}` and lies in an array within a member of a population\nnote: A script goes on in a member itself, and in no array that the member holds yet.\nhelp: Hold each `{a}` as a member of its own name, or in a population beside this one.\nplaceholder: [{a}; 1]",
+      )
+    }
+    many = sat(many + one.many)
+    if one.many > 0 {
+      wrap(fields += 1)
+      if is_crowd { wrap(crowds += 1) }
+    }
+    node = c.after(block, node)
+  }
+  own.many = u32(min(many, greatest(u32)))
+  if crowds == 0 and not whole.is_apart and not whole.is_mixed { own.within = whole.within }
+  own.comes = fields > 0 and (fields == crowds or own.within != 0)
+  if many == 0 {
+    c.tell(
+      .T026,
+      type_node,
+      "No array or population of the state holds a `{a}`, so script `{b}` never runs\nhelp: Declare a state field such as `all: [{a}; 4]`.",
+      c.text(own.of),
+      c.text(own.name),
+    )
+    let given = c.tree.span(own.led)
+    c.book.more(given.start, given.end, "\nplaceholder: ")
+  }
+  if own.named == nowhere { return }
+  // Each of them has to be a member of the population that the name says.
+  let named = Typing.said(&c, c.first(own.named), .parameter)
+  if not c.is_known(named) or (members_of(&c, c.m.state, of.type, named) else 0) == many { return }
+  let is = c.row(named).is
+  let is_name = is.form == .record and is.marks & .names != .none
+  c.tell(
+    .T026,
+    own.named,
+    if is_name
+        then "Script `{a}` takes the name of a member of `{b}`, and each struct that has the script must be one\nhelp: Leave the name out, or hold each of these structs in that population alone."
+        else "Script `{a}` cannot begin with this parameter, which no start gives it\nnote: What stands before the struct is the name of that member, as in `for (id, one) in &flock`.\nhelp: Leave it out, or hold each of these structs in that population alone.",
+    c.text(own.name),
+    c.text(is.name),
+  )
+  c.book.more(c.tree.span(own.named).start, c.tree.span(own.led).start, "\nplaceholder: ")
+}
+
+positional fn not_held(c: &Checking.Checking, own: Modules.Script, field: u32, say: [u8]) {
+  c.tell(.T026, c.first(field), say, c.text(own.of), c.text(own.name))
+}
+
+// How many of the struct [of] in [type] are the members of the population whose names are of the type [named].
+positional fn members_of(
+  c: &Checking.Checking,
+  type: u32,
+  of: u32,
+  named: u32,
+) -> u64 depth Checking.most_nested bound greatest(u32) {
+  let is = c.row(type).is
+  if is.form == .population { return if is.of == of and Typing.names_of(&c, type) == named then is.count else 0 }
+  if is.form == .array { return sat((members_of(&c, is.of, of, named) else 0) * is.count) }
+  if is.form != .record { return 0 }
+  var all: u64 = 0
+  for part in c.parts(type) {
+    let own = members_of(&c, part.type, of, named) else 0
+    sat(all += own)
+  }
+  return all
+}
+
+// ---- What code does with one
+
+/// The number of the tick that is played, or of the last one in a test.
+export positional fn clock(c: &Checking.Checking) -> u32 {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  if not c.is_test { return d.pure(Core.Step(op = .clock, type = long), []) }
+  let next = if c.ticks == nowhere then d.number(long, 1) else d.standing(c.ticks)
+  return d.pure(Core.Step(op = .wrap, type = long), stack([d.subtract(next, d.number(long, 1), long)]))
+}
+
+/// The tick that is [lasts] ticks from now.
+export positional fn in_ticks(c: &Checking.Checking, lasts: u32) -> u32 {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  return d.pure(Core.Step(op = .wrap, type = long), stack([d.add(clock(&c), lasts, long)]))
+}
+
+/// Whether the tick [when] has come.
+export positional fn has_come(c: &Checking.Checking, when: u32) -> u32 {
+  return Stirring.ask(&c, .at_most, when, clock(&c))
+}
+
+/// Whether the [script], of a field or a copy, runs, or is started and has not begun.
+export positional fn is_running(c: &Checking.Checking, script: Checking.Found) -> u32 {
+  return Stirring.ask(&c, .unequal, Stirring.tag(&c, script), c.draft.number(c.plain(.u8), Waiting.idle))
+}
+
+/// Whether the script at [script] is due in this tick.
+export positional fn is_due(c: &Checking.Checking, script: Checking.Found) -> u32 {
+  let came = has_come(&c, Stirring.due(&c, script))
+  return c.draft.pure(Core.Step(op = .bits_and, type = c.plain(.bool)), stack([came, is_running(&c, script)]))
+}
+
+/// Has the script at [script] go on from the place [nth] at the tick [when], where it finds [held], the single values of
+/// what that keeps. If it ended, [gives] is what it returned, or [Checking.nowhere].
+export positional fn goes(
+  c: &Checking.Checking,
+  script: Checking.Found,
+  when: u32,
+  nth: u32,
+  held: [u32],
+  gives: u32,
+) {
+  let d = &c.draft
+  Stirring.store(&c, Stirring.member_of(&c, script, Waiting.due).value, when)
+  let at = Stirring.member_of(&c, script, Waiting.stands)
+  let value = if length(d.atoms_of(at.type)) == 1 then d.number(at.type, nth) else d.variant(at.type, nth, held)
+  let _ = d.put(Core.Step(op = .store, type = at.type), stack([at.value, value]))
+  if length(c.parts(script.type)) <= Waiting.answer { return }
+  let last = Stirring.member_of(&c, script, Waiting.answer)
+  let atoms = stack(Lists.List(u32))
+  let types = d.atoms_of(last.type)
+  for k in 0..length(types) {
+    let one = if gives == nowhere then d.number(types[k], 0)
+        else if k == 0 then d.number(types[k], 1)
+        else d.atom(gives, sat(u32(k) - 1))
+    d.room.push(&atoms, one)
+  }
+  let _ = d.put(Core.Step(op = .store, type = last.type), stack([last.value, d.make(last.type, atoms.used())]))
+}
+
+/// Marks the script at [script] as the one that runs. No tick at which one goes on has this number while it runs.
+export positional fn mark(c: &Checking.Checking, script: Checking.Found) {
+  let place = Stirring.member_of(&c, script, Waiting.due).value
+  Stirring.store(&c, place, c.draft.number(c.plain(.u64), Stirring.goes_now))
+}
+
+/// Has the script at [script] begin with [held] when the scripts go on next, or stop.
+export positional fn set(c: &Checking.Checking, script: Checking.Found, starts: bool, held: [u32]) {
+  let nth = if starts then Waiting.begins else Waiting.idle
+  goes(&c, script, c.draft.number(c.plain(.u64), 0), nth, held, nowhere)
+}
+
+/// How many ticks the [script] still waits.
+export positional fn ticks_left(c: &Checking.Checking, script: Checking.Found) -> u32 {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  let now = clock(&c)
+  // One that is due already waits no longer.
+  let last = d.pure(Core.Step(op = .greatest, type = long), stack([Stirring.due(&c, script), now]))
+  let left = d.subtract(last, now, long)
+  return d.pure(Core.Step(op = .least, type = long), stack([left, d.number(long, greatest(u32))]))
+}
+
+// ---- Going on
+
+/// What the code that goes on with a script has at hand: the script, and its struct. One that takes the name of a member
+/// of a population in a struct is told where that population lies, and the slot.
+struct Turn { own: Modules.Script of: u32 crowd: u32 = nowhere slot: u32 = nowhere }
+
+/// Goes on with each script that is due, behind what a `tick` says, however that ended.
+export positional fn go_on(c: &Checking.Checking) {
+  if c.m.scripts.count == 0 or c.m.state == 0 { return }
+  let d = &c.draft
+  d.is_dead = false
+  let state = Checking.Found(is = .place, type = c.m.state, value = c.state, writes = true)
+  let shown = c.run(clock_name)
+  if let at = first_position(for one in c.parts(c.m.state) where one.name == shown) {
+    let word = c.plain(.u32)
+    let now = d.pure(Core.Step(op = .wrap, type = word), stack([clock(&c)]))
+    let _ = d.put(Core.Step(op = .store, type = word), stack([Stirring.member_of(&c, state, at).value, now]))
+  }
+  for own in c.m.scripts.used() {
+    if own.type == 0 { continue }
+    d.node = own.node
+    if own.of == 0 {
+      let way = Stirring.when(&c, is_due(&c, Stirring.member_of(&c, state, own.field)))
+      let _ = d.put(Core.Step(op = .call, node = own.node, number = own.function), [])
+      Stirring.over(&c, way)
+      continue
+    }
+    let of = struct_of(&c, own)
+    if of == 0 { continue }
+    let t = Turn(own = own, of = of)
+    var number: u32 = 0
+    let parts = c.parts(c.m.state)
+    for k in 0..length(parts) {
+      let many = homes(&c, parts[k].type, of).many
+      if many == 0 { continue }
+      each(&c, t, Stirring.member_of(&c, state, sat(u32(k))), d.number(c.plain(.u32), number)) else { return }
+      number = sat(number + u32(min(many, greatest(u32))))
+    }
+  }
+  if c.has_rows { settle(&c, state) else { return } }
+}
+
+// The same in what lies at [at], where the first of the structs is the one with this [number].
+positional fn each(
+  c: &Checking.Checking,
+  t: Turn,
+  at: Checking.Found,
+  number: u32,
+) depth Checking.most_nested bound greatest(u32) {
+  let d = &c.draft
+  let word = c.plain(.u32)
+  if at.type == t.of {
+    one_of(&c, t, at, number, is_due(&c, script_in(&c, t, at)))
+    return
+  }
+  let is = c.row(at.type).is
+  if is.form == .record {
+    var next = number
+    let parts = c.parts(at.type)
+    for k in 0..length(parts) {
+      let many = homes(&c, parts[k].type, t.of).many
+      if many == 0 { continue }
+      each(&c, t, Stirring.member_of(&c, at, sat(u32(k))), next) else { return }
+      next = d.add(next, d.number(word, many), word)
+    }
+  } else if is.form == .population {
+    go_among(&c, t, at, number)
+  } else if is.form == .array {
+    let turn = begin_turns(&c, is.count, [])
+    let nth = d.counter(turn)
+    let many = d.number(word, homes(&c, is.of, t.of).many)
+    let before = d.pure(Core.Step(op = .multiply, type = word), stack([nth, many]))
+    each(&c, t, element_of(&c, at, nth), d.add(number, before, word)) else { return }
+    end_turns(&c, turn)
+  }
+}
+
+// The element [nth] of the array at [at].
+positional fn element_of(c: &Checking.Checking, at: Checking.Found, nth: u32) -> Checking.Found {
+  let d = &c.draft
+  let of = c.row(at.type).is.of
+  let step = Core.Step(op = .element, type = d.place_type(of, true))
+  return Checking.Found(is = .place, type = of, value = d.pure(step, stack([at.value, nth])), writes = true)
+}
+
+// Begins a loop with [count] turns that carries [changed].
+positional fn begin_turns(c: &Checking.Checking, count: u32, changed: [u32]) -> u32 {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  let ends = stack([d.number(long, 0), d.number(long, count)])
+  let at = d.begin_loop(Core.Step(op = .loop, flags = .counts | .made, type = long), ends, long, changed)
+  ends_unless(&c, at, Stirring.ask(&c, .less, d.counter(at), ends[1]))
+  return at
+}
+
+positional fn end_turns(c: &Checking.Checking, at: u32) {
+  c.draft.again(at)
+  c.draft.end()
+  let _ = c.draft.close(at, [])
+}
+
+// Leaves the loop [at] where [asked] does not hold.
+positional fn ends_unless(c: &Checking.Checking, at: u32, asked: u32) {
+  let d = &c.draft
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made), stack([asked]))
+  let _ = d.enter(way)
+  d.leave(way, [])
+  d.end()
+  let _ = d.enter(way)
+  d.leave(at, [])
+  d.end()
+  let _ = d.close(way, [])
+}
+
+positional fn script_in(c: &Checking.Checking, t: Turn, at: Checking.Found) -> Checking.Found {
+  return Stirring.member_of(&c, at, t.own.field)
+}
+
+// Goes on with the script of the struct at [at], which is the one with this [number], where [asked] holds.
+positional fn one_of(c: &Checking.Checking, t: Turn, at: Checking.Found, number: u32, asked: u32) {
+  let d = &c.draft
+  let way = Stirring.when(&c, asked)
+  let all = stack(Lists.List(u32))
+  d.room.push(&all, at.value)
+  d.room.push(&all, number)
+  if t.crowd != nowhere {
+    d.room.push(&all, t.crowd)
+    d.room.push(&all, t.slot)
+  }
+  let _ = d.put(Core.Step(op = .call, node = t.own.node, number = t.own.function), all.used())
+  Stirring.over(&c, way)
+}
+
+// Puts the place of each struct [of] that lies in the member at [at] behind [to].
+positional fn spots(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  of: u32,
+  to: &Lists.List(Checking.Found),
+) depth Checking.most_nested bound greatest(u32) {
+  if at.type == of {
+    c.work.push(&to, at)
+    return
+  }
+  if c.row(at.type).is.form != .record { return }
+  let parts = c.parts(at.type)
+  for k in 0..length(parts) {
+    if c.holds(parts[k].type, of) { spots(&c, Stirring.member_of(&c, at, sat(u32(k))), of, &to) else { return } }
+  }
+}
+
+// A loop over the bits of a word, from the lowest up.
+struct Bits { at: u32 left: u32 slot: u32 }
+
+// Begins to go over the bits [first], which are of the row [row] of a population. It carries [more] too, if that is a
+// variable.
+positional fn begin_bits(c: &Checking.Checking, first: u32, row: u32, more: u32) -> Bits {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  let word = c.plain(.u32)
+  let left = d.declare(Draft.Local(type = long, stands = .value, value = first, changes = true))
+  let changed = stack([left, more])[0..if more == nowhere then 1 else 2]
+  let at = d.begin_loop(Core.Step(op = .loop, flags = .made), [], 0, changed)
+  let now = d.standing(left)
+  ends_unless(&c, at, Stirring.ask(&c, .unequal, now, d.number(long, 0)))
+  let low = d.pure(Core.Step(op = .trailing_zeros, type = word), stack([now]))
+  let start = d.pure(Core.Step(op = .multiply, type = word), stack([row, d.number(word, Stirring.slots)]))
+  return Bits(at = at, left = left, slot = d.add(start, low, word))
+}
+
+// Ends the turn and the loop.
+positional fn end_bits(c: &Checking.Checking, own: Bits) {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  let now = d.standing(own.left)
+  let less = d.pure(Core.Step(op = .wrap, type = long), stack([d.subtract(now, d.number(long, 1), long)]))
+  d.assign(own.left, Stirring.both(&c, .bits_and, now, less))
+  end_turns(&c, own.at)
+}
+
+positional fn slot_of(c: &Checking.Checking, at: Checking.Found, slot: u32) -> Checking.Found {
+  return People.at_slot(&c, at, slot)
+}
+
+// Goes on with the script of [t] in each member of the population at [at] in which it is due. The first of these structs
+// is the one with this [number]. Who goes on is settled before the first member does.
+positional fn go_among(c: &Checking.Checking, t: Turn, at: Checking.Found, number: u32) {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  let word = c.plain(.u32)
+  let zero = d.number(long, 0)
+  let rows = Stirring.rows_of(&c, at.type)
+  if rows == 0 { return }
+  let first = stack(Lists.List(Checking.Found))
+  spots(&c, slot_of(&c, at, d.number(word, 0)), t.of, &first) else { return }
+  let count = first.count
+  // A word for each row and struct.
+  let room = c.typed(Types.Type(form = .array, of = long, count = max(sat(rows * count), 1)))
+  let turns = d.work(Core.Step(op = .stack, type = d.place_type(room, true)), [])
+  let _ = d.put(Core.Step(op = .begin, flags = .made, type = room), stack([turns]))
+  let there_is = d.declare(Draft.Local(type = c.plain(.bool), stands = .value, value = d.number(c.plain(.bool), 0), changes = true))
+  let look = begin_turns(&c, rows, stack([there_is]))
+  var nth = d.counter(look)
+  let mark = Stirring.word(&c, at, d.add(d.number(long, rows), nth, long))
+  let given = Stirring.when(&c, Stirring.ask(&c, .unequal, Stirring.load(&c, mark), zero))
+  Stirring.store(&c, mark, zero)
+  Stirring.over(&c, given)
+  let ready = Stirring.when(&c, has_come(&c, Stirring.load(&c, Stirring.word(&c, at, nth))))
+  let bits = begin_bits(&c, Stirring.load(&c, People.row_word(&c, at, nth)), nth, there_is)
+  let all = stack(Lists.List(Checking.Found))
+  spots(&c, slot_of(&c, at, bits.slot), t.of, &all) else { return }
+  for k in 0..all.count {
+    let script = script_in(&c, t, all.get(k) else Checking.Found())
+    let due = Stirring.when(&c, is_due(&c, script))
+    let begins = Stirring.when(&c, Stirring.ask(&c, .equal, Stirring.due(&c, script), zero))
+    mark(&c, script)
+    Stirring.over(&c, begins)
+    let place = word_of(&c, turns, nth, count, k)
+    Stirring.store(&c, place, Stirring.both(&c, .bits_or, Stirring.load(&c, place), Stirring.bit(&c, bits.slot)))
+    d.assign(there_is, d.number(c.plain(.bool), 1))
+    Stirring.over(&c, due)
+  }
+  end_bits(&c, bits)
+  Stirring.over(&c, ready)
+  end_turns(&c, look)
+  let some = Stirring.when(&c, d.standing(there_is))
+  let go = begin_turns(&c, rows, [])
+  nth = d.counter(go)
+  var left = zero
+  for k in 0..count { left = Stirring.both(&c, .bits_or, left, Stirring.load(&c, word_of(&c, turns, nth, count, k))) }
+  let one = begin_bits(&c, left, nth, nowhere)
+  let bit = Stirring.bit(&c, one.slot)
+  let marks = Stirring.word(&c, at, d.add(d.number(long, rows), nth, long))
+  // Unless its slot was given since then.
+  let is_new = Stirring.both(&c, .bits_and, Stirring.load(&c, marks), bit)
+  let stays = Stirring.when(&c, Stirring.ask(&c, .equal, is_new, zero))
+  var now = t
+  if t.own.within != 0 and t.own.named != nowhere {
+    now.crowd = at.value
+    now.slot = one.slot
+  }
+  all.clear()
+  spots(&c, slot_of(&c, at, one.slot), t.of, &all) else { return }
+  for k in 0..all.count {
+    let there = all.get(k) else { break }
+    let before = d.pure(Core.Step(op = .multiply, type = word), stack([one.slot, d.number(word, count)]))
+    let which = d.add(number, d.add(before, d.number(word, k), word), word)
+    let has = if count == 1 then nowhere
+        else Stirring.when(&c, Stirring.ask(
+          &c,
+          .unequal,
+          Stirring.both(&c, .bits_and, Stirring.load(&c, word_of(&c, turns, nth, count, k)), bit),
+          zero,
+        ))
+    let script = script_in(&c, t, there)
+    let stands = Stirring.ask(&c, .unequal, Stirring.due(&c, script), zero)
+    let asked = d.pure(Core.Step(op = .bits_and, type = c.plain(.bool)), stack([is_due(&c, script), stands]))
+    one_of(&c, now, there, which, asked)
+    if has != nowhere { Stirring.over(&c, has) }
+  }
+  Stirring.over(&c, stays)
+  end_bits(&c, one)
+  end_turns(&c, go)
+  Stirring.over(&c, some)
+}
+
+// The place of the word that [turns] has for the struct [k] of [count] in each member of the row [nth].
+positional fn word_of(c: &Checking.Checking, turns: u32, nth: u32, count: u32, k: u32) -> u32 {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  let start = if count == 1 then nth else d.pure(Core.Step(op = .multiply, type = long), stack([nth, d.number(long, count)]))
+  let step = Core.Step(op = .element, type = d.place_type(long, true))
+  return d.pure(step, stack([turns, d.add(start, d.number(long, k), long)]))
+}
+
+// ---- When the next script of a row goes on
+
+// Settles the rows of each population in what lies at [at] whose members have scripts, once all of these went on.
+positional fn settle(c: &Checking.Checking, at: Checking.Found) depth Checking.most_nested bound greatest(u32) {
+  let is = c.row(at.type).is
+  if is.form == .population {
+    settled(&c, at)
+  } else if is.form == .array {
+    if not (has_rows(&c, is.of) else false) { return }
+    let turn = begin_turns(&c, is.count, [])
+    settle(&c, element_of(&c, at, c.draft.counter(turn))) else { return }
+    end_turns(&c, turn)
+  } else if is.form == .record {
+    let parts = c.parts(at.type)
+    for k in 0..length(parts) {
+      let has = has_rows(&c, parts[k].type) else false
+      if has { settle(&c, Stirring.member_of(&c, at, sat(u32(k)))) else { return } }
+    }
+  }
+}
+
+// Whether a population whose members have scripts lies in [type].
+positional fn has_rows(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound greatest(u32) {
+  let is = c.row(type).is
+  if is.form == .population { return Stirring.rows_of(&c, type) > 0 }
+  if is.form == .array { return has_rows(&c, is.of) else false }
+  return is.form == .record and any(for part in c.parts(type) { has_rows(&c, part.type) else false })
+}
+
+positional fn settled(c: &Checking.Checking, at: Checking.Found) {
+  let d = &c.draft
+  let long = c.plain(.u64)
+  let rows = Stirring.rows_of(&c, at.type)
+  if rows == 0 { return }
+  let look = begin_turns(&c, rows, [])
+  let nth = d.counter(look)
+  let row = Stirring.word(&c, at, nth)
+  let before = Stirring.load(&c, row)
+  let ready = Stirring.when(&c, has_come(&c, before))
+  let soonest = d.declare(Draft.Local(type = long, stands = .value, value = d.number(long, greatest(u64)), changes = true))
+  let bits = begin_bits(&c, Stirring.load(&c, People.row_word(&c, at, nth)), nth, soonest)
+  let all = stack(Lists.List(Checking.Found))
+  Stirring.scripts_in(&c, slot_of(&c, at, bits.slot), &all)
+  for script in all.used() {
+    let was = d.standing(soonest)
+    let sooner = d.pure(Core.Step(op = .least, type = long), stack([was, Stirring.due(&c, script)]))
+    d.assign(soonest, d.pure(Core.Step(op = .select, type = long), stack([is_running(&c, script), sooner, was])))
+  }
+  end_bits(&c, bits)
+  let next = d.standing(soonest)
+  let is_other = Stirring.when(&c, Stirring.ask(&c, .unequal, next, before))
+  Stirring.store(&c, row, next)
+  Stirring.over(&c, is_other)
+  Stirring.over(&c, ready)
+  end_turns(&c, look)
+}
+
+// ---- In the script
+
+/// What has the script [own] whose code begins here: the state, or the struct that it goes on with. The names in front of
+/// its parameters stand for that, and for what names it in its population.
+export positional fn whose(c: &Checking.Checking, own: Modules.Script) -> Checking.Found {
+  let d = &c.draft
+  let state = Checking.Found(is = .place, type = c.m.state, value = c.state, writes = true)
+  if own.of == 0 { return state }
+  let of = struct_of(&c, own)
+  let lent = c.typed(Types.Type(form = .reference, marks = .writes, of = of))
+  let there = d.param(lent, u32(Given.led), c.name(own.led, 0))
+  let number = d.param(c.plain(.u32), u32(Given.number), 0)
+  declare(&c, own.led, Draft.Local(node = own.led, type = of, stands = .place, value = there, writes = true))
+  let found = Checking.Found(is = .place, type = of, value = there, writes = true)
+  if own.named == nowhere { return found }
+  var people = Checking.Found()
+  var slot = number
+  if own.within != 0 {
+    let crowd = c.typed(Types.Type(form = .reference, marks = .writes, of = own.within))
+    let types = &c.types[0] else { return found }
+    let last = max(c.row(own.within).is.count, 1) - 1
+    people = Checking.Found(is = .place, type = own.within, value = d.param(crowd, u32(Given.crowd), 0), writes = true)
+    slot = d.param(types.enter_whole(.u32, 0, last), u32(Given.slot), 0)
+  } else {
+    // It is the only population that has one, so that the number of the struct is its slot.
+    let type = Typing.said(&c, c.first(own.named), .parameter)
+    let parts = c.parts(c.m.state)
+    let nth = first(for k in 0..u32(min(length(parts), 1 << 20)) where names_by(&c, parts[k].type, type)) else { return found }
+    people = Stirring.member_of(&c, state, nth)
+  }
+  let type = Typing.names_of(&c, people.type)
+  declare(&c, own.named, Draft.Local(node = own.named, type = type, stands = .value, value = People.name_at(&c, people, slot)))
+  return found
+}
+
+// Whether [type] is a population whose members have names of the type [named].
+positional fn names_by(c: &Checking.Checking, type: u32, named: u32) -> bool {
+  return c.row(type).is.form == .population and Typing.names_of(&c, type) == named
+}
+
+positional fn declare(c: &Checking.Checking, node: u32, local: Draft.Local) {
+  var own = local
+  own.name = c.name(node, 0)
+  if c.word(node, 0) == "_" { return }
+  Naming.is_free(&c, own.name, c.tree.node(node).first)
+  let _ = c.draft.declare(own)
+}
+
+/// The number of the script for which a state or a struct has [type], or [Checking.nowhere].
+export positional fn numbered(c: &Checking.Checking, type: u32) -> u32 {
+  if type == 0 { return nowhere }
+  return first_position(for one in c.m.scripts.used() where one.type == type) else nowhere
+}
+
+// ---- Mistakes
+
+/// Tells that [node] names a script of the state where the state goes by a parameter. The whole call is [around].
+export positional fn in_function(c: &Checking.Checking, node: u32, around: u32) {
+  let name = c.tree.text_of(node)
+  let own = first(for one in c.draft.locals.used() where one.type == c.m.state and one.stands == .place and not one.is_gone {
+    c.text(one.name)
+  }) else ""
+  if own == "" {
+    c.tell(
+      .N009,
+      node,
+      "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Take a parameter `own: &State` and reach it through `own`.",
+      name,
+      "",
+    )
+    Naming.instead(&c, around, "\nplaceholder: ")
+    return
+  }
+  let parent = c.tree.parent(node)
+  let is_call = c.kind(parent) == .Invoke and c.first(parent) == node
+  c.tell(
+    .N009,
+    node,
+    if is_call
+        then "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Write `{b}.{a}(...)`, where `{b}` is a parameter of type `&State`."
+        else "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Write `{b}.{a}.stop()`, where `{b}` is a parameter of type `&State`.",
+    name,
+    own,
+  )
+  Naming.before(&c, node, "\nplaceholder: {b}.")
+}
+
+// The name of the script in front of the last dot of [node].
+positional fn asked_name(c: &Checking.Checking, node: u32) -> [u8] {
+  let base = c.first(node)
+  return if c.kind(base) == .Select then Naming.last_name(&c, base) else c.tree.text_of(base)
+}
+
+/// Tells that a script has no member [name], which [node] asks.
+export positional fn no_member(c: &Checking.Checking, node: u32, name: [u8]) {
+  c.tell_at(
+    .N010,
+    Naming.last_token(&c, node),
+    "Script `{a}` has no member `{b}`\nnote: It has `running`, `ticks_left` and `stop()`.\nplaceholder: ticks_left",
+    asked_name(&c, node),
+    name,
+  )
+}
+
+/// Tells that [node] asks how long a script waits where nobody knows the tick.
+export positional fn ticks_in_function(c: &Checking.Checking, node: u32) {
+  c.tell_at(
+    .N009,
+    Naming.last_token(&c, node),
+    "Only `begin`, `tick` and scripts of its module know how long `{a}` still waits\nnote: It is worked out from the world's tick, which a function is not given.\nhelp: Pass `{a}.ticks_left` as an argument.",
+    asked_name(&c, node),
+    "",
+  )
+  Naming.instead(&c, node, "\nplaceholder: 0")
+}
+
+/// Tells that the call [node] starts a script that only other worlds start.
+export positional fn is_exported(c: &Checking.Checking, node: u32) {
+  c.tell(
+    .N009,
+    c.first(node),
+    "This module cannot start `{a}`, which it exports\nnote: It runs for the world that asked, and what it returns is the answer.\nhelp: Ask for it from another world, or start a script without `export` here.",
+    c.tree.text_of(c.first(node)),
+    "",
+  )
+  Naming.instead(&c, node, "\nplaceholder: ")
+}
+
+/// Tells that the call [node] starts or stops the script [name] of [base], which is a copy of a struct [whose].
+export positional fn copied(c: &Checking.Checking, node: u32, base: u32, name: [u8], starts: bool, whose: [u8]) {
+  let callee = c.first(node)
+  c.book.c = whose
+  c.tell(
+    .N011,
+    if starts then callee else c.first(callee),
+    if starts
+        then "Cannot start `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}(...)`."
+        else "Cannot stop `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}.stop()`.",
+    name,
+    c.tree.text_of(base),
+  )
+  Naming.instead(&c, node, "\nplaceholder: ")
+}
+
+/// Tells that no script can go on at the `wait` in [node].
+export positional fn no_place(c: &Checking.Checking, node: u32) {
+  c.tell(
+    .E015,
+    node,
+    "The script cannot resume here\nhelp: Move the wait out of the expression or block argument.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+/// Tells that the word [said] is not needed for a loop that waits in each turn.
+export positional fn needless(c: &Checking.Checking, said: u32) {
+  c.tell(.R009, said, "A loop of a script is without a bound where it waits in each turn\nfix: ", "", "")
+}
+
+/// Tells that the loop [node] with the block [body] can turn without a `wait` and without a bound.
+export positional fn no_wait(c: &Checking.Checking, node: u32, body: u32) {
+  c.tell(
+    .R009,
+    node,
+    "This loop can start another turn without waiting\nhelp: Wait on every path to the next turn or bound the loop.",
+    "",
+    "",
+  )
+  Naming.before(&c, body, "\nplaceholder: bound 100 ")
+}
+
+/// Tells that what [node] names cannot be kept at the `wait` [pause], since nothing says its type.
+export positional fn unsaid(c: &Checking.Checking, node: u32, pause: u32) {
+  let name = c.word(node, 1)
+  let value = c.part(node, sat(c.count(node) - 1))
+  if c.kind(value) == .Unary and c.own(value) == "&" {
+    c.tell(
+      .A013,
+      node,
+      "The reference `{a}` cannot be kept across a `wait`\nhelp: Bind the reference again after the wait.\nplaceholder: ",
+      name,
+      "",
+    )
+    let after = c.tree.span(pause).end
+    c.book.more(after, after, "\nplaceholder:  {}")
+    return
+  }
+  c.tell(
+    .A013,
+    node,
+    "`{a}` needs an explicit type to be kept across a `wait`\nhelp: Declare the type that will be saved between ticks.",
+    name,
+    "",
+  )
+  let end = c.tree.tokens.token(sat(c.tree.node(node).first + 1)).end
+  c.book.more(end, end, if c.kind(node) == .For then "\nplaceholder: : u64" else "\nplaceholder: : u32")
 }

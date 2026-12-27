@@ -9,12 +9,14 @@ import Checking
 import Declaring
 import Dispatching
 import Entering
+import Feeding
 import Grammar
 import Modules
 import Ordering
 import Pages
 import Preparing
 import Said
+import Scripting
 import Signing
 import Starting
 import Tests
@@ -71,7 +73,10 @@ export positional fn all(to: &Read, given: Given, with_tests: bool, by: &Pages.S
   let node = given.node
   c.m.is_interface = c.kind(node) == .Interface
   Entering.all(&c, node)
+  Scripting.place(&c)
   for item in Ordering.all(&c) { worked_out(&c, item) }
+  Feeding.all(&c)
+  Scripting.look(&c)
   for k in 0..c.m.functions.count { read_body(&c, k) }
   if with_tests { Tests.all(&c, node) }
   c.m.is_broken = any(for one in c.book.mistakes.used() { not Said.is_remark(one.code) })
@@ -109,18 +114,24 @@ export positional fn read_body(c: &Checking.Checking, at: u32) {
     if let own = &c.m.functions.used()[at] { own.state = .known }
     return
   }
-  let block = c.child(f.node, .Block)
-  if block == nowhere {
+  // A `tick` that only has scripts go on stands at the first of them.
+  let is_bare = f.role == .tick and c.kind(f.node) == .Script
+  let block = if is_bare then nowhere else c.child(f.node, .Block)
+  if block == nowhere and not is_bare {
     if let own = &c.m.functions.used()[at] { own.state = .known }
     return
   }
   // No code has a number without a type, so those of this function go when it is written.
   let digits = c.m.exacts.pool.used
   Starting.begin(&c, at, f)
-  Bodies.block(&c, block)
+  match f.role {
+    tick { Bodies.whole_tick(&c, block) }
+    script { Bodies.script(&c, at, block) }
+    else { Bodies.block(&c, block) }
+  }
   let d = &c.draft
   if not d.is_dead {
-    if f.gives == 0 { d.give_back([]) } else {
+    if f.gives == 0 or f.role == .script { d.give_back([]) } else {
       c.tell_at(
         .A007,
         c.tree.node(f.node).first,

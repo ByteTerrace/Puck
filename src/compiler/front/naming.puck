@@ -356,6 +356,37 @@ export positional fn no_module(c: &Checking.Checking, node: u32, text: [u8]) {
   )
 }
 
+/// The run of the names that the declaration [node] says it had before, or with [is_bare] of those of them whose payload
+/// is dropped.
+export positional fn earlier(c: &Checking.Checking, node: u32, is_bare: bool) -> u32 {
+  let lineage = c.child(node, .Lineage)
+  if lineage == nowhere { return 0 }
+  let all = stack(Lists.List(u32))
+  var one = c.first(lineage)
+  while one != nowhere bound nowhere {
+    if not is_bare or c.word(one, 1) == "(" { c.work.push(&all, c.name(one, 0)) }
+    one = c.after(lineage, one)
+  }
+  return c.list_of(all.used())
+}
+
+/// Tells that the type [node] of an input is neither a type nor a module.
+export positional fn no_owner(c: &Checking.Checking, node: u32) {
+  let name = c.tree.text_of(node)
+  let near = near_module(&c, name)
+  if near != "" {
+    c.tell(.N004, node, "Unknown module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
+    return
+  }
+  c.tell(
+    .N004,
+    node,
+    "Unknown module `{a}`\nnote: An unqualified input type can name a local type or an owner module.\nhelp: Pass the folder containing that module.\nplaceholder: u32",
+    name,
+    "",
+  )
+}
+
 /// Tells that the import at [node] names no module.
 export positional fn missing_import(c: &Checking.Checking, node: u32) {
   let name = c.word(node, 1)

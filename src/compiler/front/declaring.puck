@@ -14,6 +14,7 @@ import Naming
 import Opening
 import Opens
 import Reckoning
+import Scripting
 import Stating
 import Types
 import Typing
@@ -56,7 +57,8 @@ positional fn record(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
   }
   let parts = stack(Lists.List(Types.Part))
   let is_right = members(&c, node, .Member, &parts)
-  if parts.count == 0 and is_right {
+  let has_script = any(for one in c.m.scripts.used() { one.of == own.name })
+  if parts.count == 0 and is_right and not has_script {
     let end = sat(c.tree.span(node).end - 1)
     c.tell(.T010, node, "A struct needs at least one member", "", "")
     c.book.more(end, end, "\nplaceholder:  value: u32 ")
@@ -71,7 +73,7 @@ positional fn record(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
       "",
     )
   }
-  if not is_right { return 0 }
+  if not is_right or not Scripting.members(&c, own.name, node, &parts) { return 0 }
   for open in c.types_in(own.opens) {
     let is_used = any(for one in parts.used() {
       c.holds(one.type, open) or (one.by != 0 and c.holds(one.by, open)) or (one.bits != 0 and c.holds(one.bits, open))
@@ -154,7 +156,7 @@ positional fn member(c: &Checking.Checking, node: u32, at: Typing.Place) -> Type
   var own = Types.Part(
     name = c.name(node, 0),
     type = type,
-    was = earlier(&c, node, false),
+    was = Naming.earlier(&c, node, false),
     called = called(&c, node),
   )
   if not c.is_known(type) or not Typing.keeps(&c, type, c.first(node), at) {
@@ -237,21 +239,6 @@ positional fn begins_by(c: &Checking.Checking, value: u32, own: Types.Part, open
   return made
 }
 
-// ---- The names that parts had
-
-// The run of the names that [node] had before, or with [is_bare] of those of them whose payload is dropped.
-positional fn earlier(c: &Checking.Checking, node: u32, is_bare: bool) -> u32 {
-  let lineage = c.child(node, .Lineage)
-  if lineage == nowhere { return 0 }
-  let all = stack(Lists.List(u32))
-  var one = c.first(lineage)
-  while one != nowhere bound nowhere {
-    if not is_bare or c.word(one, 1) == "(" { c.work.push(&all, c.name(one, 0)) }
-    one = c.after(lineage, one)
-  }
-  return c.list_of(all.used())
-}
-
 // What JSON calls the part [node], as a text behind its name says it, or 0.
 positional fn called(c: &Checking.Checking, node: u32) -> u32 {
   let at = c.tree.own_token_of(id = node, kind = .String, nth = 0) else { return 0 }
@@ -263,6 +250,12 @@ positional fn called(c: &Checking.Checking, node: u32) -> u32 {
 positional fn state(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
   let node = own.node
   let parts = stack(Lists.List(Types.Part))
+  // Scripts without a `state` stand for one that declares nothing.
+  if c.kind(node) != .State {
+    if not Scripting.members(&c, 0, node, &parts) { return 0 }
+    let types = &c.types[0] else { return 0 }
+    return c.typed(Types.Type(form = .record, name = own.name, home = c.m.name, parts = types.enter_parts(parts.used())))
+  }
   if not members(&c, node, .Field, &parts) { return 0 }
   var part = c.first(node)
   var nth: u32 = 0
@@ -273,6 +266,7 @@ positional fn state(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
     }
     part = c.after(node, part)
   }
+  if not Scripting.members(&c, 0, node, &parts) { return 0 }
   let fact = c.child(node, .Fact)
   if fact != nowhere and c.m.is_raw {
     c.tell(
@@ -451,12 +445,12 @@ positional fn variant(c: &Checking.Checking, node: u32, kind: u32, nth: u32) -> 
   let is_gone = c.kind(node) == .Retired
   var own = Types.Part(
     name = c.name(node, if is_gone then 1 else 0),
-    was = earlier(&c, node, false),
+    was = Naming.earlier(&c, node, false),
     called = if is_gone then 0 else called(&c, node),
   )
   if kind == 0 {
     own.number = c.limit(Edges.of(nth))
-    own.bare = earlier(&c, node, true)
+    own.bare = Naming.earlier(&c, node, true)
     return if not is_said or is_gone then own else holding(&c, node, own)
   }
   if not is_said {

@@ -119,6 +119,8 @@ export enum Op {
   cell               /// The place of a cell.
   state              /// The place of the state of the module, where `tick` and `begin` run.
   input              /// The place of the input [Step.number], or that number itself if the world gives one.
+  holder             /// The place of the struct [Step.other] whose member [Step.number] lies at a place.
+  clock              /// The number of the tick that is played.
   load               /// What lies at a place.
   store              /// Puts the second at the first.
   copy               /// Copies what lies at the second place to the first, however much it is.
@@ -146,6 +148,7 @@ export enum Op {
   call               /// Calls the function [Step.number].
   call_block         /// Calls what the parameter [Step.number] is.
   given_block        /// Whether a call hands over something for the parameter [Step.number].
+  turns_left         /// Whether the loop [Step.to] may turn once more, by its `bound`.
   call_at            /// Calls the function at the address that the first operand is, by [Step.sort].
   call_host          /// Calls the function [Step.number] of the table of the host.
   draw               /// Draws from the random source [Step.number], at the index that the operand is.
@@ -164,7 +167,11 @@ export enum Op {
   again              /// Begins the next turn of the loop [Step.to].
   answer             /// Ends a block with what it gives.
   fault              /// Ends the program with a message.
-  wait               /// Ends the tick of a script, which goes on behind it.
+  /// Ends the tick of a script. When it goes on it does so behind this step, with nothing but what the state kept.
+  wait
+  /// Goes on behind the [wait] with the [Step.number] that the operand is, or behind this step for the number 1. For any
+  /// other the function has nothing to do.
+  goes_on
   // ---- Shaders
   shade              /// A step that only a shader has, by its number among those of [Pir.Op].
   sample             /// Reads the snapshot at a place, as [Step.sort] says.
@@ -199,6 +206,9 @@ export enum Check {
   apart              /// Two draws have not the same index.
   falls              /// The depth of a call is less than that of the caller.
   turns              /// The loop has turned no more often than it says.
+  trips              /// The first, how often a loop without a `bound` turns, is no more than such a loop may.
+  /// The first, so many ticks, is at most 4294967295, and the second is above zero: how long a `wait` lasts.
+  lasts
 }
 
 /// One step.
@@ -216,7 +226,9 @@ export struct Step {
   to: u32 = nowhere       /// The construct that it leaves, begins again or, for a check that fails, goes to, or none.
   number: u32 = 0         /// The number that its [op] speaks of,
   other: u32 = 0          /// and another one. Of a [Op.call] these are the types for what the function leaves open.
-  extra: u32 = 0          /// Of a [Op.call] the first of its [Body.handed].
+  /// Of a [Op.call] the first of its [Body.handed]. Of a [Op.check] that goes to an [Op.attempt] where in the operands
+  /// the values begin that the second region of that begins with, as many as that takes.
+  extra: u32 = 0
 }
 
 /// More that is said of a step.
@@ -246,7 +258,8 @@ export enum Maker: u8 {
   constant = 1            /// It is the number [Value.of] among those of the function.
   param = 2               /// The parameter [Value.of] of the function.
   result = 3              /// The step [Value.of] gives it.
-  carried = 4             /// The loop or the block of a call [Value.of] begins each turn with it.
+  /// The loop or the block of a call [Value.of] begins each turn with it, or the second region of an attempt.
+  carried = 4
   atom = 5                /// It is the single value [Value.nth] of the value [Value.of].
   unset = 6               /// A variable without a value.
 }

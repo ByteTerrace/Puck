@@ -138,6 +138,7 @@ export struct Function {
   next: u32 = nowhere       /// and the next version of the same.
   first: u32 = nowhere      /// The first version of it, if it has several.
   twin: u32 = nowhere       /// The second function of its name, for floating-point numbers.
+  asker: u32 = 0            /// One more than the number of the parameter that says who asks, or 0.
   chooses: u32 = nowhere    /// Of one that chooses the constant whose elements say what it calls,
   nth: u32 = 0              /// and which function in an element that is.
   lanes: u32 = 0            /// How many lanes a version is for.
@@ -202,8 +203,8 @@ export struct Input {
   is_owner: bool = false    /// Whether it is the state of another module.
   is_number: bool = false   /// Whether it is a constant of the code of each instance,
   is_begun: bool = false    /// which the source itself gives a value.
-  constant: u32 = nowhere   /// Then that value, in [Module.constants].
-  ask: u32 = nowhere        /// The function by which it asks another world.
+  constant: u32 = nowhere   /// What it is without a world, in [Module.constants].
+  shows: u32 = 0            /// For an array of another world the type of what reading it gives, a view that may be none.
 }
 
 /// A source of random numbers.
@@ -219,7 +220,13 @@ export struct Script {
   led: u32 = nowhere        /// The parameter with that struct,
   named: u32 = nowhere      /// and the one before it that has its name in a population, if there is one.
   type: u32 = 0             /// The type of the field.
-  gives: u32 = 0
+  scope: Spans.Span = Spans.Span()  /// Its names, in [Checking.Checking.scopes],
+  waits: Spans.Span = Spans.Span()  /// its waits, in [Checking.Checking.rests],
+  needs: Spans.Span = Spans.Span()  /// and what of its text the type hangs on ([Waiting.hangs_on]).
+  /// How many of the struct the state holds, and the one population in a struct that all of them are the members of.
+  many: u32 = 0
+  within: u32 = 0
+  comes: bool = false       /// Whether all are members of populations, where one can come and go.
 }
 
 /// A pass over the pixels of a screen or the elements of a buffer.

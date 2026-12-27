@@ -1,0 +1,312 @@
+/// What a state or a struct keeps of each population whose members have scripts, so that a tick finds those that are
+/// due and looks at none of the others: 64 slots are a row, and each row has a tick before which none of its scripts
+/// goes on. Behind the ticks lies a bit for each slot that says whether it was given since the last pass.
+///
+///     state { units: [Unit; ..=70] log: u32 = 0 }      // and `_due: [u64; 4]`, if a `Unit` has a script
+///
+/// Whatever holds the population holds its rows, behind all other members. A tick may be too early, after a removal or
+/// a stop, and is never too late: whoever makes a script due sooner lowers it. A function that is given a member does
+/// not know the population, so that whoever hands it over looks behind the call.
+module Stirring
+import Checking
+import Constants
+import Core
+import Edges
+import Lists
+import Modules
+import People
+import Types
+import Waiting
+
+const nowhere: u32 = Checking.nowhere
+
+/// What stands in place of the tick while a script runs that something can begin anew meanwhile.
+export const goes_now: u64 = 1
+
+/// The member with the rows of all populations that a state or a struct holds itself.
+export const name: [u8] = "_due"
+
+/// How many slots a row has.
+export const slots: u32 = 64
+
+// ---- Which types have scripts
+
+/// Whether a value of [type] holds a script.
+export positional fn waits(c: &Checking.Checking, type: u32) -> bool { return nested_waits(&c, type) else true }
+
+positional fn nested_waits(
+  c: &Checking.Checking,
+  type: u32,
+) -> bool depth Checking.most_nested bound greatest(u32) {
+  let is = c.row(type).is
+  if Waiting.is_script(&c, type) { return true }
+  if is.form == .array or is.form == .population { return nested_waits(&c, is.of) else true }
+  return any(for part in c.parts(type) where part.type != 0 { nested_waits(&c, part.type) else true })
+}
+
+/// How many rows the population [type] has, or 0 for one whose members have no script, and for any other type.
+export positional fn rows_of(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form != .population or not waits(&c, is.of) { return 0 }
+  return is.count / slots + (if is.count % slots == 0 then 0 else 1)
+}
+
+/// The member for the rows of all populations among [parts], or none if no member of theirs has a script.
+export positional fn member(c: &Checking.Checking, parts: [Types.Part]) -> Types.Part? {
+  var all: u32 = 0
+  for one in parts { sat(all += rows_of(&c, one.type)) }
+  if all == 0 { return none }
+  let type = c.typed(Types.Type(form = .array, of = c.plain(.u64), count = sat(2 * all)))
+  // What one of them begins with, all of them do.
+  return Types.Part(name = c.run(name), type = type, start = Constants.run_of(&c, stack([Edges.End()])))
+}
+
+// ---- Where the rows lie
+
+/// The place of the word [nth] of those that belong to the population at [at], or [Checking.nowhere] if it has none
+/// here: those of another module are the business of that one.
+export positional fn word(c: &Checking.Checking, at: Checking.Found, nth: u32) -> u32 {
+  let is = c.row(at.type).is
+  if rows_of(&c, at.type) == 0 or is.home != c.m.name { return nowhere }
+  let called = c.text(is.name)
+  var dot = length(called)
+  while dot > 0 and called[sat(dot - 1)] != '.' bound nowhere { dot -= 1 }
+  let holder = if dot == 0 then c.m.state else declared(&c, c.run(called[0..sat(dot - 1)]))
+  let key = c.run(called[dot..])
+  let due = c.run(name)
+  let all = c.parts(holder)
+  let own = first_position(for one in all where one.name == key) else { return nowhere }
+  let rows = first_position(for one in all where one.name == due) else { return nowhere }
+  var before: u32 = 0
+  for one in all[0..own] { sat(before += rows_of(&c, one.type)) }
+  let d = &c.draft
+  let maker = d.maker(at.value)
+  let whole = d.reads(maker)[0] else nowhere
+  let is_member = maker.op == .member and c.row(d.type_of(whole)).is.of == holder
+  let step = Core.Step(op = .holder, type = d.place_type(holder, true), number = own, other = holder)
+  let there = if is_member then whole else d.pure(step, stack([at.value]))
+  let place = d.pure(
+    Core.Step(op = .member, type = d.place_type(all[rows].type, true), number = rows),
+    stack([there]),
+  )
+  let long = c.plain(.u64)
+  let first = d.number(long, 2 * i256(before))
+  return d.pure(Core.Step(op = .element, type = d.place_type(long, true)), stack([place, d.add(first, nth, long)]))
+}
+
+positional fn declared(c: &Checking.Checking, name_run: u32) -> u32 {
+  let what = c.declared(name_run)
+  return if what.means == .type then (c.m.declared.get(what.at) else Modules.Declared()).type else 0
+}
+
+/// The number of the row that the slot [slot] is in.
+export positional fn row_at(c: &Checking.Checking, slot: u32) -> u32 {
+  let d = &c.draft
+  return d.pure(Core.Step(op = .shift_right, type = c.plain(.u64)), stack([slot, d.number(c.plain(.u32), 6)]))
+}
+
+/// The bit of the slot [slot] in the words of its row.
+export positional fn bit(c: &Checking.Checking, slot: u32) -> u32 {
+  let d = &c.draft
+  let word = c.plain(.u64)
+  let low = d.pure(Core.Step(op = .bits_and, type = c.plain(.u32)), stack([slot, d.number(c.plain(.u32), slots - 1)]))
+  return d.pure(Core.Step(op = .shift_left, type = word), stack([d.number(word, 1), low]))
+}
+
+// ---- Steps on words
+
+/// Reads the word at the place [at].
+export positional fn load(c: &Checking.Checking, at: u32) -> u32 {
+  return c.draft.work(Core.Step(op = .load, type = c.plain(.u64)), stack([at]))
+}
+
+/// Puts the word [value] at the place [at].
+export positional fn store(c: &Checking.Checking, at: u32, value: u32) {
+  let _ = c.draft.put(Core.Step(op = .store, type = c.plain(.u64)), stack([at, value]))
+}
+
+/// The truth value of the comparison [op] of two words.
+export positional fn ask(c: &Checking.Checking, op: Core.Op, a: u32, b: u32) -> u32 {
+  return c.draft.pure(Core.Step(op = op, type = c.plain(.bool)), stack([a, b]))
+}
+
+/// What the step [op] makes of two words.
+export positional fn both(c: &Checking.Checking, op: Core.Op, a: u32, b: u32) -> u32 {
+  return c.draft.pure(Core.Step(op = op, type = c.plain(.u64)), stack([a, b]))
+}
+
+/// Begins code that runs only where [asked] holds. [over] ends it.
+export positional fn when(c: &Checking.Checking, asked: u32) -> u32 {
+  let way = c.draft.begin_way(Core.Step(op = .branch, flags = .made), stack([asked]))
+  let _ = c.draft.enter(way)
+  return way
+}
+
+/// Ends the code that [when] began as [way].
+export positional fn over(c: &Checking.Checking, way: u32) {
+  let d = &c.draft
+  d.leave(way, [])
+  d.end()
+  let _ = d.enter(way)
+  d.leave(way, [])
+  d.end()
+  let _ = d.close(way, [])
+}
+
+// ---- The scripts in a member
+
+/// Puts the place of each script that lies in what is at [at] behind [to], in the order of the members.
+export positional fn scripts_in(
+  c: &Checking.Checking,
+  at: Checking.Found,
+  to: &Lists.List(Checking.Found),
+) depth Checking.most_nested bound greatest(u32) {
+  if Waiting.is_script(&c, at.type) {
+    c.work.push(&to, at)
+    return
+  }
+  let parts = c.parts(at.type)
+  if c.row(at.type).is.form != .record { return }
+  for k in 0..length(parts) {
+    if waits(&c, parts[k].type) { scripts_in(&c, member_of(&c, at, sat(u32(k))), &to) else { return } }
+  }
+}
+
+/// The member [nth] of the struct at [at].
+export positional fn member_of(c: &Checking.Checking, at: Checking.Found, nth: u32) -> Checking.Found {
+  let d = &c.draft
+  let part = c.parts(at.type)[nth] else { return at }
+  let step = Core.Step(op = .member, type = d.place_type(part.type, at.writes), number = nth)
+  return Checking.Found(is = .place, type = part.type, value = d.pure(step, stack([at.value])), writes = at.writes)
+}
+
+/// The number of the place at which the script at [script] stands.
+export positional fn tag(c: &Checking.Checking, script: Checking.Found) -> u32 {
+  let d = &c.draft
+  if script.is == .value { return d.atom(script.value, d.firsts_of(script.type)[Waiting.stands] else 0) }
+  let at = member_of(&c, script, Waiting.stands)
+  return d.work(Core.Step(op = .load, type = d.atoms_of(at.type)[0] else at.type), stack([at.value]))
+}
+
+/// The tick at which it goes on.
+export positional fn due(c: &Checking.Checking, script: Checking.Found) -> u32 {
+  if script.is == .value { return c.draft.atom(script.value, 0) }
+  return load(&c, member_of(&c, script, Waiting.due).value)
+}
+
+// ---- What changes the rows
+
+// Lowers the row of the slot [slot] in the population at [at] to the tick at which the first script of the member at
+// [there] goes on.
+positional fn stir(c: &Checking.Checking, at: Checking.Found, slot: u32, there: Checking.Found) {
+  let row = word(&c, at, row_at(&c, slot))
+  if row == nowhere { return }
+  let all = stack(Lists.List(Checking.Found))
+  scripts_in(&c, there, &all) else { return }
+  for script in all.used() {
+    let own = due(&c, script)
+    let runs = ask(&c, .unequal, tag(&c, script), c.draft.number(c.plain(.u8), Waiting.idle))
+    let sooner = ask(&c, .less, own, load(&c, row))
+    let way = when(&c, c.draft.pure(Core.Step(op = .bits_and, type = c.plain(.bool)), stack([runs, sooner])))
+    store(&c, row, own)
+    over(&c, way)
+  }
+}
+
+/// Notes that the member at [there] was added in the slot [slot] of the population at [at]. It can be a copy of the one
+/// whose script runs just now, and take its place: then that run would take the new member for its own.
+export positional fn came(c: &Checking.Checking, at: Checking.Found, slot: u32, there: Checking.Found) {
+  let rows = rows_of(&c, at.type)
+  if rows == 0 or c.row(at.type).is.home != c.m.name { return }
+  let long = c.plain(.u64)
+  let d = &c.draft
+  let all = stack(Lists.List(Checking.Found))
+  scripts_in(&c, there, &all) else { return }
+  for script in all.used() {
+    let way = when(&c, ask(&c, .equal, due(&c, script), d.number(long, goes_now)))
+    store(&c, member_of(&c, script, Waiting.due).value, d.number(long, 0))
+    over(&c, way)
+  }
+  stir(&c, at, slot, there)
+  let marks = word(&c, at, d.add(d.number(long, rows), row_at(&c, slot), long))
+  store(&c, marks, both(&c, .bits_or, load(&c, marks), bit(&c, slot)))
+}
+
+/// Notes that all members of the population at [at] are others now, whose scripts came with them.
+export positional fn replaced(c: &Checking.Checking, at: Checking.Found) {
+  let rows = rows_of(&c, at.type)
+  let long = c.plain(.u64)
+  let d = &c.draft
+  for k in 0..sat(2 * rows) {
+    let row = word(&c, at, d.number(long, k))
+    if row == nowhere { return }
+    store(&c, row, d.number(long, if k < rows then 0 else greatest(u64)))
+  }
+}
+
+// ---- What a reference leads into
+
+struct Slot { at: Checking.Found slot: u32 = nowhere there: Checking.Found }
+
+// The member of a population that the place [value] leads into, by the way to it, or one without a slot.
+positional fn home(c: &Checking.Checking, value: u32) -> Slot {
+  let d = &c.draft
+  var at = value
+  while at != nowhere bound nowhere {
+    let step = d.maker(at)
+    let base = d.reads(step)[0] else nowhere
+    if step.op == .element and d.maker(base).op == .member and d.maker(base).number == u32(People.Part.members) {
+      let people = d.reads(d.maker(base))[0] else nowhere
+      let type = c.row(d.type_of(people)).is.of
+      if rows_of(&c, type) > 0 {
+        return Slot(
+          at = Checking.Found(is = .place, type = type, value = people, writes = true),
+          slot = d.reads(step)[1] else nowhere,
+          there = Checking.Found(is = .place, type = c.row(type).is.of, value = at, writes = true),
+        )
+      }
+    }
+    if step.op != .element and step.op != .member and step.op != .whole and step.op != .holding { break }
+    at = base
+  }
+  return Slot(at = Checking.Found(), there = Checking.Found())
+}
+
+/// The place of the tick of the row that the member at the place [value] has, or [Checking.nowhere] if that leads into
+/// no member that is known: a reference that the function was given does not.
+export positional fn row_to(c: &Checking.Checking, value: u32) -> u32 {
+  if not c.has_rows { return nowhere }
+  let one = home(&c, value)
+  if one.slot != nowhere { return word(&c, one.at, row_at(&c, one.slot)) }
+  let d = &c.draft
+  var at = value
+  while at != nowhere bound nowhere {
+    if let known = first(for it in c.homes.used() where it.value == at { it.row }) { return known }
+    let step = d.maker(at)
+    if step.op != .element and step.op != .member and step.op != .whole and step.op != .holding { break }
+    at = d.reads(step)[0] else nowhere
+  }
+  return nowhere
+}
+
+/// Notes that the script at the place [value] was started, which is due at once.
+export positional fn started(c: &Checking.Checking, value: u32) {
+  let row = row_to(&c, value)
+  if row != nowhere { store(&c, row, c.draft.number(c.plain(.u64), 0)) }
+}
+
+/// Notes that something may have been written over the scripts of what lies at the place [value], of the type [type].
+export positional fn stirred(c: &Checking.Checking, value: u32, type: u32) {
+  if not c.has_rows or not waits(&c, type) { return }
+  let one = home(&c, value)
+  // A tick that is too early does no harm.
+  if one.slot == nowhere { started(&c, value) } else { stir(&c, one.at, one.slot, one.there) }
+}
+
+/// Looks after a call that was given [value] for a parameter of the type [type]: it may have started what it could write.
+export positional fn handed(c: &Checking.Checking, type: u32, value: u32) {
+  let is = c.row(type).is
+  let is_lent = is.form == .reference and is.marks & .one == .none
+  if is_lent { stirred(&c, value, is.of) }
+  if is.form == .view and is.marks & .writes != .none { stirred(&c, c.draft.atom(value, 0), is.of) }
+}

@@ -20,6 +20,8 @@ export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) 
   Reckoning.begin(&c)
   c.is_constant = false
   c.function = at
+  c.untils.clear()
+  c.homes.clear()
   c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
   c.draws = f.role == .tick or f.role == .begin or f.role == .script
   if f.role == .chosen { return }
@@ -29,7 +31,8 @@ export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) 
     let d = &c.draft
     c.state = d.pure(Core.Step(op = .state, type = d.place_type(c.m.state, true)), [])
   }
-  Stating.enter(&c, f)
+  // What a script begins with lies in the state.
+  if f.role != .script { Stating.enter(&c, f) }
 }
 
 // Notes the names of the variables to whose members something in [block] is assigned.

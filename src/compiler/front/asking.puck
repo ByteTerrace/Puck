@@ -1,0 +1,147 @@
+/// Questions to other worlds. A function that takes an `asker`, or an exported script, can be the type of an input of
+/// another module. That is a record then: whether a question waits, the last one, and the answer in the tick in which it
+/// comes.
+///
+///     export fn cast(own: &State, who: asker in 0..40, size: u32) -> u32 { ... }     // module Tide
+///     input net: Tide.cast                                                           // in another one
+///     if net.ask(size = 20) { ... }
+///
+/// The node carries a question to the world that has the function, and the answer back ([Core] has no step for it).
+module Asking
+import Checking
+import Lists
+import Modules
+import Types
+
+const nowhere: u32 = Checking.nowhere
+
+/// The most places that an input can ask from.
+export const most_places: u32 = 65535
+
+/// The word for the number of who asks, as the type of a parameter.
+export const word: [u8] = "asker"
+
+/// Whether the type [node] of a parameter is the number of who asks.
+export positional fn is_asker(c: &Checking.Checking, node: u32) -> bool {
+  let named = if c.kind(node) == .RangedType then c.first(node) else node
+  if c.kind(named) != .NamedType or c.word(named, 0) != word { return false }
+  return c.meaning(c.name(named, 0)).means == .nothing
+}
+
+/// The type of an input that asks for the function [at] of the module [home], or 0 if nobody can ask for that.
+export positional fn record_of(c: &Checking.Checking, home: u32, at: u32) -> u32 {
+  let m = &c.home_of(home)[0] else { return c.unknown }
+  let to = m.functions.get(at) else { return 0 }
+  if to.state == .broken { return c.unknown }
+  if to.asker == 0 and to.role != .script { return 0 }
+  let types = &c.types[0] else { return 0 }
+  let given = stack(Lists.List(Types.Part))
+  // The state goes before the rest, and a script lies in it.
+  let first: u32 = if to.role == .script then 0 else 1
+  for nth in first..max(first, to.params.count) {
+    if nth + 1 == to.asker { continue }
+    let param = m.params.get(i64(to.params.at) + nth) else { break }
+    c.work.push(&given, Types.Part(name = param.name, type = param.type))
+  }
+  let parts = stack(Lists.List(Types.Part))
+  c.work.push(&parts, Types.Part(name = c.run("asked"), type = c.plain(.u64)))
+  c.work.push(&parts, Types.Part(name = c.run("answered"), type = c.plain(.u64)))
+  c.work.push(&parts, Types.Part(name = c.run("waits"), type = c.plain(.bool)))
+  if to.gives != 0 { c.work.push(&parts, Types.Part(name = c.run("answer"), type = maybe(&c, to.gives))) }
+  if given.count > 0 {
+    let asked = c.typed(Types.Type(
+      form = .record,
+      name = c.run(c.kept.joined([c.text(to.name), ".question"])),
+      home = m.name,
+      parts = types.enter_parts(given.used()),
+    ))
+    c.work.push(&parts, Types.Part(name = c.run("question"), type = maybe(&c, asked)))
+  }
+  return c.typed(Types.Type(
+    form = .record,
+    marks = .asks,
+    name = to.name,
+    home = m.name,
+    parts = types.enter_parts(parts.used()),
+  ))
+}
+
+positional fn maybe(c: &Checking.Checking, of: u32) -> u32 { return c.typed(Types.Type(form = .maybe, of = of)) }
+
+/// What the question of the record [type] says, or 0 if it says nothing.
+export positional fn question_of(c: &Checking.Checking, type: u32) -> u32 {
+  let run = c.run("question")
+  let held = first(for one in c.parts(type) where one.name == run { one.type }) else 0
+  return c.row(held).is.of
+}
+
+/// Whether a value of [type] can go from one world to another. What names a member of a population names nobody there.
+export positional fn crosses(c: &Checking.Checking, type: u32) -> bool {
+  return c.row(type).traits & (.kept | .holds_name) == .kept
+}
+
+/// Tells why no world can ask for the function [f], which has a parameter that says who asks.
+export positional fn check(c: &Checking.Checking, f: Modules.Function) {
+  let all = c.child(f.node, .Parameters)
+  let fact = c.child(f.node, .Fact)
+  let first = c.param_of(f, 0).type
+  let is = c.row(first).is
+  let is_owned = is.form == .reference and is.marks & .writes != .none and is.of == c.m.state and c.m.state != 0
+  if f.asker == 1 or f.marks & .exported == .none or f.marks & .positional != .none or not is_owned or f.opens != 0 {
+    c.tell(
+      .T036,
+      f.node,
+      "A function with `asker` must be exported and take `&State` first\nhelp: Use a named function without open types or a `where` condition.\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  if fact != nowhere {
+    c.tell(
+      .T047,
+      fact,
+      "The caller in another world cannot prove this condition\nhelp: Check the inputs in the body instead.",
+      "",
+      "",
+    )
+    let at = c.tree.span(fact)
+    c.book.more(at.start, at.end, "\nplaceholder: ")
+    return
+  }
+  whole(&c, f, all, 1)
+}
+
+/// Tells what of the function or the script [f] no other world can say or hear, from the parameter [from] on.
+export positional fn whole(c: &Checking.Checking, f: Modules.Function, all: u32, from: u32) {
+  for nth in from..max(from, f.params.count) {
+    let param = c.param_of(f, nth)
+    let type = c.first(param.node)
+    if param.node == nowhere { continue }
+    if is_asker(&c, type) {
+      let is_whole = c.kind(type) == .RangedType and c.limits(param.type).low.near() == 0
+      if nth + 1 == f.asker and is_whole { continue }
+      c.tell(
+        .T035,
+        type,
+        if nth + 1 != f.asker then "Only one parameter can say who asks\nplaceholder: u32"
+            else "An `asker` needs a range starting at zero\nplaceholder: asker in 0..1",
+        "",
+        "",
+      )
+    } else if not crosses(&c, param.type) { no_crossing(&c, param.node) }
+  }
+  let _ = all
+  let is = c.row(f.gives).is
+  if f.gives != 0 and not crosses(&c, if is.form == .maybe then is.of else f.gives) { no_crossing(&c, f.node) }
+}
+
+positional fn no_crossing(c: &Checking.Checking, node: u32) {
+  c.tell(
+    .T036,
+    node,
+    "This type cannot cross between worlds\nhelp: Pass a value with no views or references.\nplaceholder: u32",
+    "",
+    "",
+  )
+}
