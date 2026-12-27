@@ -51,42 +51,57 @@ fn has(row: u32x2, x: u32) -> bool { return (if x < 32 then row.x >> x else row.
 
 fn spot(p: float32x2) -> float32 { return fract(sin_turns(sum(p * (12.9898, 78.233)) * 0.159) * 43758.5) }
 
+// Interpolate the sky between horizontal strips. Only a pair of small quads
+// needs the crescent and only the stars themselves need to twinkle.
 pass sky: graphics(screen, clear = (0.004, 0.006, 0.02, 1)) {
-  vertex(i: vertex_index) -> (position, p: float32x2) {
-    let p = square[i] * (16.0, 9.0)
-    (on_screen(p = p, size = screen_size), p)
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let sea = n >= 16
+    let t = (float32(u32(n) % 16) + (square[i].y + 1) * 0.5) / 16
+    let y = if sea then shore + (9 - shore) * t else shore - (9 + shore) * t
+    let high = abs(shore - y) * (if sea then 2.6 else 1.0) / 14
+    let c = (0.10, 0.055, 0.13) * (1 - high) * (1 - high) + (0.008, 0.014, 0.05) * (0.5 + high)
+    let ink = if sea then c * (0.75, 0.85, 1.0) * (0.95 - t * 0.438) else c
+    (on_screen(p = (square[i].x * 16, y), size = screen_size), ink)
   }
-  fragment(p: float32x2) -> color0 {
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = 32
+}
+
+pass lights: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, light: float32) {
+    let c = square[i]
     let time = float32(latest(press.ticks) % 100000)
-    let sea = p.y > shore
-    // Over the water the same sky lies upside down, shorter and torn by the waves.
-    let depth = max(p.y - shore, 0)
-    let wave = sin_turns(depth * 1.7 / (0.4 + depth * 0.3) - time * 0.003) * 0.12 * depth
-    let q: float32x2 = if sea then (p.x + wave, shore - depth * 2.6) else p
-    let high = clamp((shore - q.y) / 14, 0, 1)
-    var c = (0.10, 0.055, 0.13) * (1 - high) * (1 - high) + (0.008, 0.014, 0.05) * (0.5 + high)
-    // The moon, and stars that stand in squares of their own.
+    if n < 2 {
+      let p = (10.5, if n == 0 then -5.6 else 8.55) + c * (5.3, if n == 0 then 5.3 else 2.03)
+      return (on_screen(p = p, size = screen_size), p, if n == 0 then -1 else -0.5)
+    }
+    let j = float32(n)
+    let a = spot(p = (j, 7))
+    let b = spot(p = (j, 19))
+    let p = ((a - 0.5) * 32, b * 12.0 - 7.45) + c * (0.04 + b * 0.04)
+    let blink = 0.52 + 0.36 * sin_turns(time * 0.004 + a * 40)
+    return (on_screen(p = p, size = screen_size), c, blink)
+  }
+  fragment(at: float32x2, light: float32) -> color0 {
+    if light > 0 {
+      let v = max(1 - sum(at * at), 0)
+      return ((0.8, 0.85, 1.0) * v * v * light, 1)
+    }
+    var q = at
+    if light > -1 {
+      let depth = at.y - shore
+      let time = float32(latest(press.ticks) % 100000)
+      let wave = sin_turns(depth * 1.7 / (0.4 + depth * 0.3) - time * 0.003) * 0.12 * depth
+      q = (at.x + wave, shore - depth * 2.6)
+    }
     let m = q - (10.5, -5.6)
     let r = sqrt(sum(m * m))
     let bite = sqrt(sum((m - (0.45, -0.2)) * (m - (0.45, -0.2))))
-    c += (0.95, 0.9, 0.75) * (1 - smoothstep(0.95, 1.0, r)) * smoothstep(0.85, 1.05, bite)
-    c += (0.2, 0.2, 0.28) * exp(-r * 0.8)
-    if not sea {
-      let place = q * 1.6 - fract(q * 1.6)
-      let chance = spot(p = place)
-      if chance > 0.8 {
-        let d = fract(q * 1.6)
-            - (0.5, 0.5)
-            - ((spot(p = place + (7, 3)) - 0.5) * 0.7, (spot(p = place + (1, 9)) - 0.5) * 0.7)
-        let blink = 0.6 + 0.4 * sin_turns(time * 0.004 + chance * 40)
-        c += (0.8, 0.85, 1.0) * exp(-sum(d * d) * 420) * blink
-      }
-    } else {
-      c = c * (0.75, 0.85, 1.0) * (0.95 - depth * 0.1)
-    }
-    (c, 1)
+    let moon = (0.95, 0.9, 0.75) * (1 - smoothstep(0.95, 1.0, r)) * smoothstep(0.85, 1.05, bite)
+    let halo = (0.2, 0.2, 0.28) * max(exp(-r * 0.8) - 0.02, 0)
+    return ((moon + halo) * -light, 1)
   }
-  draw 6
+  draw 6, instances = 216
 }
 
 // Each window with its wall, and behind them each once more in the water.
@@ -204,10 +219,17 @@ const labels: [[u8; 10]] = [
   "FAULT     ",
 ]
 
+const keys: [u8] = "SPACE STAMP    ENTER NEXT    Q MELT    E BANK    UP CUT 3"
+
 pass numbers: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
     let c = square[i]
     let at = c * 0.5 + (0.5, 0.5)
+    if n >= 80 {
+      let j = min(u32(n) - 80, 56)
+      let p = ((float32(j) - 28) * 0.32, 8.53) + c * (0.13, 0.16)
+      return (on_screen(p = p, size = screen_size), at, DotLetters.dots(code = shown(keys[j])), (0.6, 0.7, 0.86))
+    }
     let k = u32(n) / 10
     let x = u32(n) % 10
     let gold: float32x3 = (1, 0.79, 0.4)
@@ -250,5 +272,5 @@ pass numbers: graphics(screen) {
     if not DotLetters.is_lit(dots = bits, at = at) { discard }
     (ink, 1)
   }
-  draw 6, instances = 80
+  draw 6, instances = 137
 }
