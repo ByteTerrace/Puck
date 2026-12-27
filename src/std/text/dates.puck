@@ -46,7 +46,7 @@ export positional fn moment_of(seconds: u64 in 0..seconds_end) -> Moment {
       / days_of_year
   let in_year = in_era - (days_of_year * year_of_era + year_of_era / 4 - year_of_era / 100) else 0
   let shifted = (5 * in_year + 2) / days_of_five
-  let day = in_year + 1 - (days_of_five * shifted + 2) / 5)
+  let day = in_year + 1 - (days_of_five * shifted + 2) / 5
   let month = if shifted < 10 then shifted + 3 else shifted - 9
   let year = year_of_era + era * years_of_era + (if month <= 2 then 1 else 0)
   return Moment(
