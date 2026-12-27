@@ -269,8 +269,10 @@ positional fn runs(l: &Link, r: &Readers.Reader) -> bool {
     return refuse(&l, "these are no steps, or too many")
   }
   hold(&s)
-  var is_taken = Consoles.find(d.operations, id) != none
-  if not is_taken and atomic_add(u32, address(s.shut), 0) == 0 {
+  var taken: Consoles.Taken = if Consoles.find(d.operations, id) != none then .has else .full
+  if taken != .has and atomic_add(u32, address(s.shut), 0) != 0 {
+    taken = .ends
+  } else if taken != .has {
     if let i = Consoles.place_for(d.operations) {
       let one = &d.operations[i]
       atomic_exchange(u32, address(one.stage), u32(Consoles.Stage.taken))
@@ -284,12 +286,12 @@ positional fn runs(l: &Link, r: &Readers.Reader) -> bool {
       sat(d.count += 1)
       one.number = d.count
       atomic_exchange(u32, address(one.stage), u32(Consoles.Stage.waiting))
-      is_taken = true
+      taken = .has
     }
   }
   let_go(&s)
   ring()
-  return say(&l, .run, [if is_taken then 1 else 0])
+  return say(&l, .run, [u8(taken)])
 }
 
 // Whether [steps] holds nothing but whole steps, and not too many.

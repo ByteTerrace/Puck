@@ -144,7 +144,6 @@ positional fn conditions(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
 
 positional fn fetch(j: &Jobs.Job, method: [u8], url: [u8], body: [u8], response: &HttpRequests.Response) -> bool {
   let headers = j.room.copy(stack([Http.Header(name = "x-ms-blob-type", value = "BlockBlob")]))
-  // S3 signs no other header into a link than the host, and does not mind this one.
   let request = stack(HttpRequests.Request(
     message = Http.Request(method = method, url = url, body = body, sends_zero_length = method != "GET"),
     headers = headers,

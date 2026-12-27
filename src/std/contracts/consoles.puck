@@ -367,16 +367,40 @@ const short_reason: u32 = 200
 
 // ---- Connections
 
+/// What became of an operation that was handed in, as [Kind.run] answers.
+export enum Taken: u8 {
+  full = 0             /// The node has no place for another one.
+  has = 1              /// The node has it.
+  ends = 2             /// The node is about to end and takes nothing more.
+  gone = 3             /// No answer came. Only its outcome on another connection tells whether the node has it.
+}
+
+/// What [answer] says of an operation that was handed in: the kind of the message and a byte. Anything else is no
+/// answer.
+export positional fn taken_of(answer: [u8]) -> Taken {
+  if length(answer) != 2 or answer[0] != u8(Kind.run) { return .gone }
+  return match answer[1] { 0 { .full } 1 { .has } 2 { .ends } else { .gone } }
+}
+
+example {
+  // A node that ends is not one that is full.
+  taken_of([u8(Kind.run), u8(Taken.full)]) == .full
+  taken_of([u8(Kind.run), u8(Taken.has)]) == .has
+  taken_of([u8(Kind.run), u8(Taken.ends)]) == .ends
+  taken_of([u8(Kind.cancel), 1]) == .gone
+  taken_of([]) == .gone
+}
+
 /// What a message is, whose bytes [ConsoleWires] puts on the way. Each side says one at a time, and the node answers
 /// with one of the same kind, or with [Kind.refused].
 export enum Kind: u8 {
   refused = 0          /// Why, as text. The connection ends.
   hello = 1            /// A nonce. The answer has [version], another nonce, and [proof] by the node.
   prove = 2            /// [proof] by the channel. The answer has the number of the process.
-  /// An id, a session and steps. The answer says with one byte whether the node has it: 1, or 0 for no place.
+  /// An id, a session and steps. The answer says with one byte what became of it, a [Taken].
   run = 3
   outcome = 4          /// An id, and for how many ms to wait for the end. The answer is that of [put_answer].
-  cancel = 5           /// An id. The answer is as that of [Kind.run].
+  cancel = 5           /// An id. The answer says with one byte whether the node knows it.
   recent = 6           /// Nothing. The answer has a [Recent] for each operation that the node knows.
 }
 

@@ -1,0 +1,68 @@
+/// Threads of Windows ([Services.Threads]).
+raw module Threads
+import Services
+
+foreign win64 "kernel32.dll" {
+  fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
+  fn CloseHandle(handle: ptr) -> i32
+  fn GetProcessHeap() -> ptr
+  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+  fn GetLastError() -> u32
+}
+foreign win64 "api-ms-win-core-synch-l1-2-0.dll" {
+  fn WaitOnAddress(at: ptr, compare: ptr, size: u64, milliseconds: u32) -> i32
+  fn WakeByAddressSingle(at: ptr)
+  fn WakeByAddressAll(at: ptr)
+}
+
+const holds: Services.Threads = Services.Threads(start = start, wait = wait, wake = wake)
+
+foreign puck { fn body(given: ptr) -> u32 }
+
+struct Begun { work: ptr given: ptr }
+
+foreign win64 {
+  // Gives the memory of [start] back before the work begins, which may never end.
+  fn thread_start(block: ptr) -> u32 {
+    let own = Begun(work = Begun(block).work, given = Begun(block).given)
+    let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = block)
+    return body(at = own.work, given = own.given)
+  }
+}
+
+export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
+  let heap = GetProcessHeap()
+  let block = HeapAlloc(heap = heap, flags = 0, bytes = size(Begun))
+  if block == null { return 8 }
+  let own = &Begun(block)
+  own.work = work
+  own.given = given
+  let thread = CreateThread(
+    security = null,
+    stack = stack,
+    start = address(thread_start),
+    parameter = block,
+    flags = 0x10000,       // STACK_SIZE_PARAM_IS_A_RESERVATION: the pages take memory as they are used.
+    id = null,
+  )
+  if thread == null {
+    let code = GetLastError()
+    let _ = HeapFree(heap = heap, flags = 0, at = block)
+    return max(code, 1)
+  }
+  let _ = CloseHandle(handle = thread)
+  return 0
+}
+
+export fn wait(at: ptr, expected: u32, time: u64) -> bool {
+  let compare = stack([expected])
+  let milliseconds: u32 = if time == greatest(u64) then 0xFFFFFFFF
+      else u32(min(sat(time + 999999) / 1000000, 0xFFFFFFFE))
+  return WaitOnAddress(at = at, compare = address(compare), size = 4, milliseconds = milliseconds) != 0
+      or GetLastError() != 1460      // ERROR_TIMEOUT
+}
+
+export fn wake(at: ptr, count: u32) {
+  if count == 1 { WakeByAddressSingle(at = at) } else { WakeByAddressAll(at = at) }
+}
