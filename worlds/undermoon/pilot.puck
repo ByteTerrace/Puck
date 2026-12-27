@@ -23,7 +23,7 @@ const lavender: float32x3 = (0.4, 0.23, 0.47)
 const ivory: float32x3 = (0.68, 0.56, 0.47)
 const joint: float32x3 = (0.03, 0.028, 0.05)
 const glow: float32x3 = (0.35, 1.05, 0.95)
-const amber: float32x3 = (1, 0.52, 0.16)
+const cream: float32x3 = (0.93, 0.8, 0.62)
 
 // Where her parts are.
 struct Bones {
@@ -92,13 +92,13 @@ fn posed(look: Look) -> Bones {
     bend = (-0.55, 0.02 + c * 0.05),
   )
   let duck = Bones(
-    hip = (-0.12, 0.36),
-    chest = (0.14, 0.56),
-    head = (0.4, 0.66),
-    near = (0.22, 0.09),
-    far = (-0.4 + s * 0.1, 0.08),
-    hand = (0.42, 0.12),
-    back = (0.3, 0.1),
+    hip = (-0.22, 0.36),
+    chest = (0, 0.56),
+    head = (0.2, 0.66),
+    near = (0.12, 0.09),
+    far = (-0.46 + s * 0.1, 0.08),
+    hand = (0.26, 0.12),
+    back = (0.16, 0.1),
     open = 0,
     tip = (-0.2, 0.16),
     bend = (-0.45, -0.16),
@@ -200,7 +200,7 @@ fn shell(p: float32x2, at: float32x2, turns: float32) -> float32x2 {
 /// The color that light falls on, what glows by itself, and how much of the place both cover.
 export struct Painted { color: float32x3 glows: float32x3 cover: float32 }
 
-struct Ink { color: float32x3 glows: float32x3 cover: float32 line: float32 }
+struct Ink { color: float32x3 glows: float32x3 cover: float32 line: float32 near: float32 }
 
 // Lays a part over what is there. At its edge it is dark, so that plates that lie on plates can be told.
 fn laid(on: Ink, d: float32, color: float32x3, sharp: float32) -> Ink {
@@ -212,12 +212,13 @@ fn laid(on: Ink, d: float32, color: float32x3, sharp: float32) -> Ink {
     glows = on.glows * (1 - cover),
     cover = max(on.cover, cover),
     line = max(on.line * (1 - cover * 0.75), 1 - clamp(abs(d + 0.012) * 70, 0, 1)),
+    near = min(on.near, d),
   )
 }
 
 fn painted(p: float32x2, look: Look, sharp: float32) -> Ink {
   let b = posed(look = look)
-  var ink = Ink(color = (0, 0, 0), glows = (0, 0, 0), cover = 0, line = 0)
+  var ink = Ink(color = (0, 0, 0), glows = (0, 0, 0), cover = 0, line = 0, near = 9)
   let shoulder = b.chest + (0, 0.1)
   let dim: float32x3 = (0.5, 0.5, 0.55)
 
@@ -310,6 +311,7 @@ fn painted(p: float32x2, look: Look, sharp: float32) -> Ink {
     ink.glows = ink.glows + (glow * look.heard - ink.glows) * cover
     ink.cover = max(ink.cover, cover)
     ink.line = max(ink.line, cover)
+    ink.near = min(ink.near, feather)
   }
   ink = laid(
     on = ink,
@@ -357,11 +359,35 @@ export fn drawn(p: float32x2, look: Look, sharp: float32) -> Painted {
   return Painted(color = ink.color, glows = ink.glows, cover = ink.cover)
 }
 
-/// The same for her husk, which is empty and glows a little. It turns over by [turned] as it falls.
-export fn husk(p: float32x2, look: Look, turned: float32, sharp: float32) -> float32x3 {
+/// The same for her husk, which is flat and empty, of the color that the [air] has one step further away, with a torn
+/// rim. Whoever is really there has ink, and it has none. It turns over by [turned] as it falls.
+export fn husk(p: float32x2, look: Look, air: float32x3, turned: float32, sharp: float32) -> Painted {
   let s = Angles.sin(turns = turned)
   let c = Angles.cos(turns = turned)
   let q = p - (0, 1)
-  let ink = painted(p = (q.x * c + q.y * s, q.y * c - q.x * s + 1), look = look, sharp = sharp)
-  return amber * (ink.line * 0.75 + ink.cover * 0.07)
+  let on: float32x2 = (q.x * c + q.y * s, q.y * c - q.x * s + 1)
+  let ink = painted(p = on, look = look, sharp = sharp)
+  // The rim is torn: here wide and there narrow.
+  let torn = Angles.sin(turns = on.x * 2.3 + on.y * 1.7) * Angles.sin(turns = on.y * 3.1 - on.x * 1.3)
+  let wide = 0.035 + 0.022 * torn + 0.008 * Angles.sin(turns = on.x * 9 + on.y * 7)
+  let rim = clamp(0.5 + (ink.near + wide) * sharp, 0, 1)
+  // One sees through it, for nobody is in there.
+  let cover = clamp(0.5 - ink.near * sharp, 0, 1) * (0.55 + 0.45 * rim)
+  return Painted(color = air + (cream - air) * rim, glows = (0, 0, 0), cover = cover)
+}
+
+/// The light of the beetle that comes to whoever stands still. At [come] = 0 it is far off, and at 1 it sits on her
+/// head.
+export fn guest(p: float32x2, look: Look, come: float32) -> float32x3 {
+  if come <= 0 { return (0, 0, 0) }
+  let seat = posed(look = look).head + (-0.04, 0.24)
+  let far = (1 - come) * (1 - come)
+  // It comes in bows, each smaller than the last.
+  let at = seat + (Angles.cos(turns = come * 2.3) * far * 1.7, abs(Angles.sin(turns = come * 3.1)) * far * 1.1)
+  let d = p - at
+  let r = sqrt(d.x * d.x + d.y * d.y)
+  let breath = 0.75 + 0.25 * Angles.sin(turns = look.clock * 0.6)
+  let body = clamp((0.05 - r) * 40, 0, 1)
+  let halo = 0.0035 / (r * r + 0.012) - 0.0035 / 0.262
+  return glow * (body + max(halo, 0) * breath) * clamp(come * 6, 0, 1)
 }

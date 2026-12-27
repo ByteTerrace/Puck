@@ -22,6 +22,11 @@
 /// It does not see what begins and ends between two looks, which are a tenth of a second apart, and nobody at all while
 /// a pasture shows nothing: `blind` counts these ticks. What it cannot see itself it has from the books.
 ///
+/// A forged sheep is what the rules of the game do, and no fault. A pasture says which of its sheep are forged, and the
+/// warden takes these out of the books before it judges. So it says `forged` only if all else is as it has to be, and
+/// that is not counted in `wrongs`. A sheep that is there twice and that no pasture calls forged is `doubled`, and
+/// everything else is judged in play as it is without a player.
+///
 /// Its window shows every sheep by its number, all at one instant: the four fields are those that were born in the
 /// west, the east, the moor and the fell, clockwise, and the colour says whose each one is now. They begin as four
 /// plain cloths and mix from day to day. A sheep in two books at once is white, a lost one a black hole, and the one
@@ -46,17 +51,20 @@ export enum Verdict {
   astray
   leapt      /// a sheep went further in a tick than one can run
   blind      /// a pasture has not begun or has stopped, so nobody can say anything
+  forged     /// nothing is wrong, and a forged sheep walks about, as the rules allow
 }
 
 /// What one look at the four pastures found.
 export struct Look {
   verdict: Verdict = .fine
-  mark: u32 = 0           /// the first sheep that it is about, if it is [Verdict.lost] or [Verdict.doubled]
+  /// the first sheep that it is about, if it is [Verdict.lost], [Verdict.doubled] or [Verdict.forged]
+  mark: u32 = 0
   number: u64 = 0         /// which look this is
   wrongs: u32 = 0         /// how many looks found something until now, this one too: `fine` alone is no good news
   copies: u32 = 0         /// sheep in two books at once, on their way
   grazing: u32 = 0
   asleep: u32 = 0
+  forged: u32 = 0         /// forged sheep, which count in none of the others but `grazing`
 }
 
 const pastures: u32 = 4
@@ -73,6 +81,10 @@ input west_held: [[u64; Meadow.words]; 2]?
 input east_held: [[u64; Meadow.words]; 2]?
 input moor_held: [[u64; Meadow.words]; 2]?
 input fell_held: [[u64; Meadow.words]; 2]?
+input west_forged: [Meadow.Forged?; Meadow.most_doubles]?
+input east_forged: [Meadow.Forged?; Meadow.most_doubles]?
+input moor_forged: [Meadow.Forged?; Meadow.most_doubles]?
+input fell_forged: [Meadow.Forged?; Meadow.most_doubles]?
 
 export state {
   now: Look                       // the last look,
@@ -94,6 +106,21 @@ export struct Shown {
   books: [Meadow.Ledger; pastures]
   here: [[u64; Meadow.words]; pastures] = 0
   held: [[[u64; Meadow.words]; 2]; pastures] = 0
+}
+
+// Takes the sheep that the pasture [p] calls forged out of what it shows, as if they had never come. One that is not in
+// its book makes the count wrong. [look] gets how many there were, and the number of the last one.
+fn take_out(of: &Shown, p: u32 in 0..pastures, forged: [Meadow.Forged?; Meadow.most_doubles], look: &Look) {
+  for entry in forged {
+    let one = entry else { continue }
+    sat(look.forged += 1)
+    look.mark = one.mark
+    BitWords.remove(from = &of.here[p], number = one.mark)
+    wrap(of.books[p].come -= 1)
+    wrap(of.books[p].come_sum -= Meadow.weight(mark = one.mark))
+    wrap(of.books[p].come_as -= one.passport)
+    wrap(of.books[p].here_sum -= Meadow.weight(mark = one.mark))
+  }
 }
 
 /// Says what is wrong with what the pastures show, or that nothing is.
@@ -213,7 +240,14 @@ tick {
     wanted = 0
     return
   }
+  whose = shown.here
+  let forgeries = stack(Look)
+  if let all = west_forged { take_out(of = &shown, p = 0, forged = all, look = &forgeries) }
+  if let all = east_forged { take_out(of = &shown, p = 1, forged = all, look = &forgeries) }
+  if let all = moor_forged { take_out(of = &shown, p = 2, forged = all, look = &forgeries) }
+  if let all = fell_forged { take_out(of = &shown, p = 3, forged = all, look = &forgeries) }
   var look = judged(of = shown)
+  look.forged = forgeries.forged
   wrap(looks += 1)
   look.number = looks
   if look.copies != 0 {
@@ -229,15 +263,18 @@ tick {
   if look.verdict != .fine {
     if wrongs == 0 { first_wrong = look }
     sat(wrongs += 1)
+  } else if look.forged != 0 {
+    look.verdict = .forged
+    look.mark = forgeries.mark
   }
   look.wrongs = wrongs
   wanted = match look.verdict {
     fine { 0 }
     lost { sat(look.mark + 1) }
     doubled { sat(look.mark + 1) }
+    forged { sat(look.mark + 1) }
     else { greatest(u32) }
   }
-  whose = shown.here
   most_copies = max(most_copies, look.copies)
   now = look
   log.add(tick = looks, entry = look)
@@ -303,6 +340,29 @@ example {
   judged(of = shown) == Look(verdict = .misweighed, copies = 1)
 }
 
+// A forged sheep is no fault as long as the pasture owns up to it, and hides none that is one.
+example {
+  let shown = stack(Shown)
+  let look = stack(Look)
+  settled(of = &shown)
+  put(of = &shown, p = 1, mark = 6)
+  wrap(shown.books[1].come += 1)
+  wrap(shown.books[1].come_sum += Meadow.weight(mark = 6))
+  wrap(shown.books[1].come_as += 77)
+  judged(of = shown).verdict == .doubled
+  let forged = stack([Meadow.Forged?; Meadow.most_doubles])
+  forged[2] = Meadow.Forged(mark = 6, passport = 77)
+  take_out(of = &shown, p = 1, forged = forged, look = &look)
+  judged(of = shown) == Look() and look.forged == 1 and look.mark == 6 and shown.books[1].come_as == 0
+  // While it walks about a real one is lost.
+  BitWords.remove(from = &shown.here[3], number = 7)
+  judged(of = shown) == Look(verdict = .lost, mark = 7)
+  BitWords.add(to = &shown.here[3], number = 7)
+  // One that a pasture names, and that is in no book of it, is told by the count.
+  take_out(of = &shown, p = 1, forged = forged, look = &look)
+  judged(of = shown).verdict == .miscounted
+}
+
 // ---- The picture
 
 // The west, the east, the moor and the fell.
@@ -363,6 +423,10 @@ world warden {
   port east_held from east.held
   port moor_held from moor.held
   port fell_held from fell.held
+  port west_forged from west.forged
+  port east_forged from east.forged
+  port moor_forged from moor.forged
+  port fell_forged from fell.forged
   Warden(
     west = west,
     east = east,
@@ -376,6 +440,10 @@ world warden {
     east_held = east_held,
     moor_held = moor_held,
     fell_held = fell_held,
+    west_forged = west_forged,
+    east_forged = east_forged,
+    moor_forged = moor_forged,
+    fell_forged = fell_forged,
   )
   Shepherd(west = west_order, east = east_order, moor = moor_order, fell = fell_order)
   export drill = Shepherd.drill

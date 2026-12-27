@@ -1,5 +1,6 @@
 # She runs off the first ledge and presses five ticks too late, so the time goes back and a husk falls into the pit. Then
-# a hop that is pressed five ticks before she lands, a duck, and a stand in the light that passes.
+# a hop that is pressed five ticks before she lands, and a duck in the light that passes. She stays so still that a beetle
+# sits down on her, and it flies away as she runs on.
 world undermoon
 seed 7
 
@@ -15,6 +16,8 @@ seed 7
 205  release 1 south
 240  stick 1 left 0 0
 242  press 1 east
-280  release 1 east
-400  holds undermoon cdc230abfdc1f1dd785bd0aa8c48d131
-420  end
+400  holds undermoon 151b137025105d9fe9637013d724cbe5
+700  holds undermoon 8974355ea249e52d990e5a565e8214b0
+720  release 1 east
+740  stick 1 left 1 0
+780  end

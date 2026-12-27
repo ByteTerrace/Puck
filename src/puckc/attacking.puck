@@ -5,7 +5,9 @@
 /// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
 raw module Attacking
 import Hands
+import Identities
 import Lists
+import Replaying
 import Running
 import Shell
 import Texts
@@ -101,12 +103,17 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     let all = stack(Lists.List(u8))
     let lines = stack(Texts.Cursor(rest = names.used()))
     while length(lines.rest) > 0 bound 4096 {
+      let line = lines.read_part('\n')
+      let is_kept = Texts.nth_part(line, ' ', 1) == "tick" and Texts.nth_part(line, ' ', 3) == "state"
+      if not is_kept and Texts.nth_part(line, ' ', 1) != "waits" { continue }
       if all.count > 0 { m.room.push(&all, '+') }
-      m.room.push_all(&all, Texts.nth_part(lines.read_part('\n'), ' ', 0))
+      m.room.push_all(&all, Texts.nth_part(line, ' ', 0))
     }
     o.plan.world = m.room.copy(all.used())
   }
   var found: u32 = 0
+  var unfinished: u32 = 0
+  let heard = stack(Lists.List(Heard))
   let first_seed = o.plan.seed
   let digits = stack([u8; 16])
   for nth in 0..o.seeds {
@@ -115,8 +122,13 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     let name = m.room.joined([folder, "/", Hands.name_of(o.plan.mood), "-", m.room.decimal(o.plan.seed), ".replay"])
     if not m.write(name, text, false) { return Workspace.cannot(&m, "write", name) }
     let seed = m.room.copy(Hands.seed_of(o.plan.seed, digits))
-    let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, ["--replay", name], stack(Lists.List(u8)))
-        else "  It did not come to its end.\n"
+    let told = stack(Lists.List(u8))
+    let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, ["--record", "--replay", name], &told) else {
+      sat(unfinished += 1)
+      Shell.say(m.room.joined([name, " did not come to its end\n"]))
+      continue
+    }
+    count_heard(&m, told.used(), &heard)
     if ends == quiet {
       Shell.remove(name)
       continue
@@ -124,13 +136,50 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     sat(found += 1)
     Shell.say(m.room.joined([name, " changes ", o.watch, ":\n", ends]))
   }
-  let count = m.room.decimal(o.seeds)
-  if found == 0 {
-    Shell.say(m.room.joined([o.path, ": ", o.watch, " stays as it is with each of ", count, " hands\n"]))
-    return 0
+  // Without this a world that nobody can play would pass as one in which nothing was found.
+  if heard.count == 0 and unfinished == 0 {
+    Shell.warn(m.room.joined([
+      "puckc: nobody played `", o.path, "`, so this says nothing of ", o.watch,
+      ". The devices go to the first of its worlds by name that runs by itself, and that has no seat for them\n"
+    ]))
+    return 2
   }
-  Shell.say(m.room.joined([o.path, ": ", m.room.decimal(found), " of ", count, " hands change ", o.watch, "\n"]))
-  return 1
+  let count = m.room.decimal(o.seeds)
+  if found == 0 and unfinished == 0 {
+    Shell.say(m.room.joined([
+      o.path, ": ", o.watch, " stays with each of ", count, " hands what it is without anybody:\n"
+    ]))
+    Shell.say(quiet)
+  } else {
+    Shell.say(m.room.joined([o.path, ": ", m.room.decimal(found), " of ", count, " hands change ", o.watch]))
+    Shell.say(m.room.joined([", and ", m.room.decimal(unfinished), " did not come to their end\n"]))
+  }
+  for one in heard.used() {
+    Shell.say(m.room.joined(["  `", one.world, "` got something new in ", m.room.decimal(one.ticks), " ticks\n"]))
+  }
+  return if found == 0 and unfinished == 0 then 0 else 1
+}
+
+// In how many ticks of all runs a world got something new from its players.
+struct Heard { world: [u8] ticks: u64 }
+
+// Adds what the worlds heard in the run that said [told].
+positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) {
+  let lines = stack(Texts.Cursor(rest = told))
+  while length(lines.rest) > 0 bound 4096 {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    if line.read_part(' ') != "recorded" { continue }
+    let world = line.read_part(' ')
+    let bytes = m.read(line.rest) else ""
+    let ticks = Replaying.changes_in(bytes[size(Identities.ReplayHead)..] else "")
+    if ticks == 0 { continue }
+    let nth = first_position(for it in to.used() where it.world == world) else {
+      m.room.push(&to, Heard(world = m.room.copy(world), ticks = ticks))
+      continue
+    }
+    let one = &to.used()[nth] else { continue }
+    sat(one.ticks += ticks)
+  }
 }
 
 fn too_long() -> u32 {

@@ -1185,12 +1185,16 @@ pass floors: graphics(screen, clear = (0.026, 0.017, 0.045, 1)) {
 
 // A lamp is a shuttered brass sun. Its hand sweeps through the gold cap, the whole face then opens.
 // Offsetting the stand leaves a space beside it for the walker.
+// Struck at the wrong moment it shakes its head: the light stands where it was caught, and the cap where it had to be
+// flashes. Nothing else tells a player that a lamp has a moment at all.
 pass lamps_on_clay: graphics(screen, blend = over) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, turn: float32, flags: u32) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, turn: float32, flags: u32, caught: float32x2) {
     let k = u32(n / 13)
     let j = u32(n % 13)
     let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
-    if z == 0 or (j == 12 and not latest(small) and (latest(glints[k]) & 4096) == 0) { return (crop, (0, 0), 0, 0) }
+    if z == 0 or (j == 12 and not latest(small) and (latest(glints[k]) & 4096) == 0) {
+      return (crop, (0, 0), 0, 0, (2, 0))
+    }
     let site: float32x2 = sites[j]
     let p = ends[i] * (0.66, 1.2) + (0.17, 0)
     let pos = (if j == 12 and not latest(small) then (0, 2.15) else site + (0.40, 0)) + p
@@ -1208,18 +1212,32 @@ pass lamps_on_clay: graphics(screen, blend = over) {
         break
       }
     }
+    var caught: float32x2 = (2, 0)
+    for back in 0u32..40 {
+      if k * 60 + back >= latest(past.count) { break }
+      let step = (latest(past.next) + 511 - k * 60 - back) % 256
+      if latest(past.entries[step].wish.strike) != .miss { continue }
+      let from = abs(site
+          - (float32(latest(past.entries[step].walker.pos.x)), float32(latest(past.entries[step].walker.pos.y))))
+      if from.x < 0.68 and from.y < 0.68 {
+        caught = (float32(back) / 40, fract(float32(turn) / 25600 + 1 - float32(back) / 100))
+        break
+      }
+    }
     let flags = lit + (if by then 2u32 else 0) + rung * 4
-    return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, float32(turn) / 25600, flags)
+    return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, float32(turn) / 25600, flags, caught)
   }
-  fragment(p: float32x2, turn: float32, flags: u32) -> color0 {
+  fragment(p: float32x2, turn: float32, flags: u32, caught: float32x2) -> color0 {
     let lit = flags & 1 != 0
+    let is_caught = caught.x < 1 and not lit
     let nearby = flags & 2 != 0
     let open = turn < 0.24
     let g = tooth(p)
     let q = p + (g * 0.016, g * 0.026)
     let x = abs(q.x)
     let y = q.y
-    let face = (q.x, (y + 0.42) * 0.61)
+    let shake: float32 = if is_caught then sin_turns(caught.x * 3.5) * 0.035 * (1 - caught.x) else 0
+    let face = (q.x + shake, (y + 0.42) * 0.61)
     let r = length_of(of = face)
     let foot = length_of(of = (q.x, y * 1.56))
     let ray = abs(q.x - y * 0.48)
@@ -1251,9 +1269,12 @@ pass lamps_on_clay: graphics(screen, blend = over) {
       if lit {
         c = if r < 0.115 then gleam else gold
       } else {
-        if open and r < 0.118 { c = gold }
-        if r > 0.127 and face.y < -x * 1.06 { c = gleam }
-        let hand = (sin_turns(turn - 0.12), -cos_turns(turn - 0.12))
+        let at = if is_caught then caught.y else turn
+        if open and r < 0.118 and not is_caught { c = gold }
+        if r > (if is_caught then 0.07 else 0.127) and face.y < -x * 1.06 {
+          c = if is_caught and fract(caught.x * 3) > 0.5 then gold else gleam
+        }
+        let hand = (sin_turns(at - 0.12), -cos_turns(at - 0.12))
         if length_of(of = face - hand * 0.124) < 0.045 { c = if open then outline else cream }
         if r < 0.031 { c = if open then gleam else bronze }
       }
