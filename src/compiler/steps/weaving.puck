@@ -695,6 +695,8 @@ export positional fn binds_all(w: &Loom, which: Spans.Span, values: [u32]) -> u3
 export positional fn says(w: &Loom, v: u32) {
   let x = w.l.now[v] else nowhere
   if x == nowhere or w.l.type_at(v) != 0 or w.l.words_in(v) != 0 { return }
+  // Of an enum with a payload the prover knows which variant it is, and its one word holds the payload too.
+  if w.l.plain(w.l.body.value(v).type).kind == .none { return }
   let type = w.l.c.type(x)
   if not type.kind.is_integer() or type.lanes > 1 or type.kind.bytes() > 16 { return }
   let range = w.l.range(v)
