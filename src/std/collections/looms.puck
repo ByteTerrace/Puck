@@ -49,7 +49,8 @@ export struct Loom {
   snag: Snag? = none
 } where W in 1..=1024, H in 1..=4096
 
-/// Weaves the row of [tick], in the place of the one that is `H` ticks older.
+/// Weaves the row of [tick], in the place of the one that is `H` ticks older. A row that still waits is woven anew, and
+/// the last one counts, as where a tick ahead is predicted again.
 export fn weave(
   to: &Loom(W, H),
   tick: u32,
@@ -163,6 +164,18 @@ example {
   l.unweave(tick = 2, threads = words) == false
   l.weave(tick = 2, threads = words)
   l.unweave(tick = 2, threads = words) == true
+
+  // A prediction that is made again. Only the last one is held against what came, and one that was dropped is not.
+  words[0] = 1
+  l.clear()
+  l.weave(tick = 6, threads = words)
+  l.weave(tick = 7, threads = words)
+  words[0] = 2
+  l.weave(tick = 6, threads = words)
+  l.cut(tick = 7)
+  l.unweave(tick = 6, threads = words) == true
+  l.unweave(tick = 7, threads = words) == none
+  l.looks == 1 and l.snags == 0
 
   // Two things on one thread that changed places are the same thread, unless each is turned in a way of its own.
   let (a, b) = (0x12u64, 0x45u64)
