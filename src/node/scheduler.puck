@@ -114,6 +114,20 @@ struct Kept {
 // and nearly nobody asks for the digest. So the node keeps the sealed inputs instead, and hashes once somebody asks
 // ([freshen]), after [late_most] ticks or as the room is full. After a fault it brings back the state that was hashed last
 // and runs these ticks once more ([run_late]).
+//
+// Nothing proves what that comes to for the world that failed, as the chain is of the inputs. So only a plain tick is kept:
+// one whose state follows from the state before and its input alone. Whatever else changes a state, or what a tick runs
+// with, ends with a hash:
+//
+// - A world that begins ([started]), or comes from a save ([restored], [activate]).
+// - Another plan, also one that undoes an edit, with all that `migrate` and [catch_up] did for it ([move]). The first tick on
+//   it is hashed too: it runs the `begin` of a module that the plan added, which runs once ([compute]).
+// - A plan whose first tick failed: the state on the plan before is hashed ([fail_tick]).
+// - A world that waits for a switch of the boot schedule: [catch_up] runs code with its surroundings ([end_tick]).
+// - A world that is over has no state any more ([clear_out]).
+//
+// Players that come and go, answers, ports and data are all in the input. `puckc run --twice` goes back every few ticks and
+// compares ([prove]).
 struct Late {
   memory: Piece    // In the worlds pool. None for a small state, or without room there: that is hashed after each tick.
   used: u64        // Bytes of the inputs, each behind a u64 with its length. As many as the longest input stay free behind.
@@ -364,14 +378,12 @@ const worlds_most: u32 = Boots.worlds_most
 const maps_most: u32 = 2048
 // Plans and layouts that worlds share. Past that each world opens its own.
 const objects_most: u32 = 4096
-// Three generations, what two of them run with, and a replay that is recorded for each world.
-const spans_most: u32 = 6 * worlds_most
+// Three generations, what two of them run with, a replay that is recorded, and the inputs of late ticks for each world.
+const spans_most: u32 = 7 * worlds_most
 // Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
 const fault_text = 256
 // The least arena whose hash can come late, the most ticks that it does, and the most bytes of inputs for that.
-// No arena is so large, so each tick is hashed at once: the `begin` of a module that an edit added is not run again, and a
-// fault behind it brought back a state without it. 16384 is meant, once every such change ends the late ticks.
-const late_least: u32 = greatest(u32)
+const late_least: u32 = 16384
 const late_most: u32 = 64
 const late_room: u64 = 65536
 // The slots of the present region of each world (`spec/layout.md` §10): 2, 3 or 4. The budget that the composer checks
@@ -1180,6 +1192,18 @@ positional fn run_late(host: Host, w: &World) -> bool {
   is_good = is_good and w.chain == chain
   w.chain = chain
   return is_good
+}
+
+// Goes back to the state that was hashed last, runs the ticks since then once more, and returns whether that comes to the
+// state that w has. Then w has the state of these.
+positional fn prove(host: Host, w: &World) -> bool {
+  let g = &w.generations[w.current]
+  let before = stack([u8; 16])
+  Fingerprints.of_state(world = w.id, t = w.tick, rules = g.rules, arena = arena(&g), out = before)
+  if States.restore(arena = arena(&g), last = last_state(&g), digests = page_digests(&g)) == none { return false }
+  let is_whole = run_late(host, &w)
+  w.freshen()
+  return is_whole and w.hash == before
 }
 
 positional fn is_there(state: WorldState) -> bool {
@@ -3146,6 +3170,7 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   step.state = state
   step.tick = t
   let began = if counted() == 0 then 0 else host.now_ns()
+  let is_plain = t != 1 and w.candidate_state() != .moved and not p.has_fresh()
   let length = host.attempt(
     plan = g.mapped,
     target = address(run_step),
@@ -3164,7 +3189,9 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   }
   p.number(t = t, state = state)
   w.chain_next(&g, t, input)
-  if not w.late.keep_late(input, length(w.around[g.around].input_of())) { w.hash_state(g = &g, t = t, out = w.hash) }
+  if not is_plain or not w.late.keep_late(input, length(w.around[g.around].input_of())) {
+    w.hash_state(g = &g, t = t, out = w.hash)
+  }
   if slot != null {
     // Frames can blend the two halves only if the plan that they show has the same fields.
     let shown = &w.generations[if w.candidate_state() == .moved then w.candidate.left else w.current]
@@ -3211,6 +3238,25 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
     fail_tick(host, &node, &w)
     return
   }
+  // After 1 to 8 ticks, so that one runs again behind others and not only alone.
+  if Boots.is_twice(boot = &Boots.Boot(boot())) and w.late.count > w.tick % 8 {
+    let count = w.late.count
+    if not prove(host, &w) {
+      w.damaged = true
+      say(
+        host,
+        &w,
+        "NOD39 its last # ticks, to tick #, came to another state when they ran again",
+        count,
+        w.tick,
+        "",
+        "",
+        "",
+      )
+      node.become(&w, .stopped)
+      return
+    }
+  }
   node.due_at(i = i, at = w.time())
   if w.asks != node.asking.contains(i) { node.asking.set(number = i, on = w.asks) }
   if node.held.contains(i) and w.switches_left() == 0 { node.held.remove(i) }
@@ -3226,6 +3272,7 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   if w.candidate_state() == .moved {
     leave_plan(host, &node, &w)
   } else if w.switches_left() != 0 and (w.tick == w.offer.at or w.waits()) {
+    w.freshen()
     call_worker(host, &node, &w)      // It waits for the worker now, or a switch that came too late is reported.
   }
 }
@@ -5050,7 +5097,7 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   }
   w.settle(&g, true)
   if not played and boot.record() { start_keeping(host, &node, &w, resumes) }
-  if g.arena >= late_least and w.late.memory.bytes == 0 {
+  if (g.arena >= late_least or boot.is_twice()) and w.late.memory.bytes == 0 {
     let _ = take(host, &node, .worlds, &w.late.memory, sat(late_room + length(w.around[g.around].input_of())))
   }
   w.queue_boot(count(for n in 0..u32(length(switches)) where switches[n].at > t))
