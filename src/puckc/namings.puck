@@ -1,0 +1,570 @@
+/// What programs that stay read declare, and which places name some words of it, as a [Symbols.Table] for whoever renames,
+/// moves or changes a declaration. Only the sources that have one of the words are looked at, and of these only what is
+/// not known is checked:
+///
+///     namings.open(&m, &kept, programs)
+///     namings.gather(&m, ["price"])
+///     for one in namings.table.incoming(page) { ... }
+///     for place in namings.open_places.used() { ... }      // what nobody can say just now
+///
+/// A module that cannot be checked just now, for a mistake in it or in what it needs, still has its places. The grammar
+/// alone says what `Shop.price` stands for, and an item that reads as it did when the module was right last stands for
+/// the same things.
+///
+/// The module is raw because trees lie at addresses.
+raw module Namings
+import Grammar
+import KeptFiles
+import KeptPrograms
+import Lists
+import Mentions
+import Sessions
+import Shell
+import Spans
+import Symbols
+import Texts
+import Views
+
+const nowhere: u32 = Grammar.nowhere
+
+/// A place that has one of the words and of which nobody can say now what it stands for.
+export struct Open {
+  page: u32 = 0
+  token: u32 = 0
+  is_dotted: bool = false      /// Whether a dot stands in front of it,
+  is_called: bool = false      /// a `(` behind it,
+  is_label: bool = false       /// or the value that it names for a call.
+}
+
+/// It is large and stays where it is while it is open.
+export struct Namings {
+  table: Symbols.Table
+  kept_at: ptr                 // The [KeptPrograms.Store].
+  programs: [u32]              /// In [KeptPrograms.Store.programs].
+  files: Lists.List(u32)       /// For each source of the table its number in [KeptFiles.Store.files],
+  modules: Lists.List(u32)     /// and for each page the one in [KeptPrograms.Store.modules].
+  sources: &[u32]              // For each file its source.
+  standing: &[KeptPrograms.Standing]  /// How each page stands, as far as [gather] asked.
+  before: &[bool]              /// Whether something of a page was taken from when it was right last.
+  marks: [bool]                /// The sources that [gather] looked at last.
+  words: Lists.List(Shell.Path)       // What was gathered,
+  open_places: Lists.List(Open)       /// and what of that nobody can say.
+}
+
+/// The store that [n] is of.
+export positional fn store(n: &Namings) -> &[KeptPrograms.Store] where length(result) == 1 {
+  return view_from_pointer(&[KeptPrograms.Store], n.kept_at, 1)
+}
+
+/// Opens [n] for the [programs], which [KeptPrograms.find] found in this round. Returns `false` if the system gives no
+/// memory.
+export positional fn open(n: &Namings, m: &Shell.Shell, kept: &KeptPrograms.Store, programs: [u32]) -> bool {
+  n.kept_at = address(kept)
+  n.programs = programs
+  let t = &n.table
+  if not t.open(by = &m.system) { return false }
+  n.sources = t.room.zeros(kept.files.files.count)
+  Views.fill(to = n.sources, value = nowhere)
+  for program in programs {
+    // What a link may name first are the files of its program, so [Symbols.settle] is told of these alone.
+    t.begin_program()
+    for file in kept.files_in(program) {
+      let had = n.sources[file] else { continue }
+      if had != nowhere { continue }
+      n.sources[file] = t.sources.count else { continue }
+      put_source(&n, &m, &kept, file)
+    }
+  }
+  n.standing = t.room.zeros(t.pages.count)
+  n.before = t.room.zeros(t.pages.count)
+  return not t.room.short
+}
+
+positional fn put_source(n: &Namings, m: &Shell.Shell, kept: &KeptPrograms.Store, file: u32) {
+  let t = &n.table
+  let one = kept.files.files.get(file) else { return }
+  let from = t.pages.count
+  for at in kept.modules_of(file) {
+    let module = kept.module(at)
+    if not module.is_there { continue }
+    t.room.push(&n.modules, at)
+    t.room.push(
+      &t.pages,
+      Symbols.Page(
+        name = module.name,
+        source = t.sources.count,
+        node = module.node,
+        kind = module.kind,
+        implements = module.implements,
+      ),
+    )
+  }
+  t.room.push(&n.files, file)
+  t.room.push(
+    &t.sources,
+    Symbols.Source(
+      path = m.shown(one.path),
+      text = one.text,
+      standard = kept.is_standard(&m, file),
+      file = one.tree,
+      pages = Spans.since(at = from, end = t.pages.count),
+    ),
+  )
+}
+
+/// Gives back what [n] has. The trees are those of the store.
+export positional fn close(n: &Namings) {
+  for k in 0..n.table.sources.count { if let one = &n.table.sources.used()[k] { one.file = 0 } }
+  n.table.close()
+}
+
+/// The page that is the module [at] of the store, or [Grammar.nowhere].
+export positional fn page_of(n: &Namings, at: u32) -> u32 {
+  return first_position(for one in n.modules.used() where one == at) else nowhere
+}
+
+/// Whether the source [at] has one of [words] somewhere.
+export positional fn has_word(n: &Namings, at: u32, words: [Shell.Path]) -> bool {
+  let text = (n.table.sources.get(at) else Symbols.Source()).text
+  return any(for one in words { Texts.find_word(text = text, word = one.text, from = 0) != none })
+}
+
+// ---- Gathering
+
+/// Finds what each place stands for that has one of [words], also in the links of comments. What was gathered before
+/// stays. Returns `false` if the system gives no memory.
+export positional fn gather(n: &Namings, m: &Shell.Shell, words: [Shell.Path]) -> bool {
+  let new = stack(Lists.List(Shell.Path))
+  for one in words {
+    let is_had = one.text == "" or any(for had in n.words.used() { had.text == one.text })
+    if is_had { continue }
+    n.table.room.push(&n.words, one)
+    n.table.room.push(&new, one)
+  }
+  if new.count == 0 { return true }
+  let marks: &[bool] = m.room.zeros(n.table.sources.count)
+  for k in 0..length(marks) { marks[k] = n.has_word(wrap(u32(k)), n.words.used()) }
+  return n.gather_in(&m, marks)
+}
+
+/// Finds what every name in the pages [pages] stands for, and beside that what [gather] would.
+export positional fn gather_all(n: &Namings, m: &Shell.Shell, pages: [u32], words: [Shell.Path]) -> bool {
+  let marks: &[bool] = m.room.zeros(n.table.sources.count)
+  for k in 0..length(marks) { marks[k] = n.has_word(wrap(u32(k)), words) }
+  for at in pages { marks[(n.table.pages.get(at) else Symbols.Page()).source] = true else { continue } }
+  n.words.count = 0
+  return n.gather_in(&m, marks)
+}
+
+// Does [gather] for the sources that [marks] has: at first with what is known, and once more if that is not enough.
+positional fn gather_in(n: &Namings, m: &Shell.Shell, marks: [bool]) -> bool {
+  let t = &n.table
+  n.marks = t.room.copy(marks)
+  let kept = &store(&n)[0]
+  let maps: &[KeptPrograms.Map] = m.room.zeros(length(n.programs))
+  for k in 0..length(maps) { kept.map(&m, (n.programs[k] else nowhere), &maps[k]) }
+  for settled in 0..2 {
+    t.references.count = 0
+    n.open_places.count = 0
+    let wanted: &[bool] = m.room.zeros(t.pages.count)
+    for k in 0..length(maps) { n.take(&m, (n.programs[k] else nowhere), &maps[k], marks, wanted) }
+    let is_enough = not any(for one in wanted { one })
+    if settled == 1 or is_enough { break }
+    for k in 0..length(maps) {
+      let some = stack(Lists.List(u32))
+      for page in 0..length(wanted) {
+        let at = n.modules.get(page) else { break }
+        if wanted[page] and any(for one in files_of(&n, k) { one == kept.module(at).file }) { m.room.push(&some, at) }
+      }
+      if some.count != 0 and not kept.settle(&m, (n.programs[k] else nowhere), some.used(), &maps[k]) { return false }
+    }
+    // A program that was checked later can have changed what is known of a module that both have.
+    for k in 0..length(maps) { kept.map(&m, (n.programs[k] else nowhere), &maps[k]) }
+  }
+  t.members.count = 0
+  for k in 0..t.programs.count {
+    let from = t.members.count
+    for file in files_of(&n, k) {
+      let source = n.sources[file] else { continue }
+      let is_one = marks[source] else false
+      if is_one { t.room.push(&t.members, source) }
+    }
+    if let program = &t.programs.used()[k] { program.files = Spans.since(at = from, end = t.members.count) }
+  }
+  t.settle(links = true)
+  return not t.room.short and not m.room.short
+}
+
+/// The pages that [gather] looked at last.
+export positional fn asked_pages(n: &Namings) -> [u32] {
+  let all = stack(Lists.List(u32))
+  for k in 0..n.table.pages.count {
+    if n.is_marked((n.table.pages.get(k) else Symbols.Page()).source) { n.table.room.push(&all, k) }
+  }
+  return all.used()
+}
+
+/// Whether [gather] looked at the source [at].
+export positional fn is_marked(n: &Namings, at: u32) -> bool { return n.marks[at] else false }
+
+/// The sources of the program with the place [nth] in [Namings.programs].
+export positional fn sources_in(n: &Namings, m: &Shell.Shell, nth: u32) -> [u32] {
+  let all = stack(Lists.List(u32))
+  for file in files_of(&n, nth) { m.room.push(&all, n.sources[file] else nowhere) }
+  return all.used()
+}
+
+/// The address of the `CachedModules.Made` of the page [at], or 0.
+export positional fn made_of(n: &Namings, at: u32) -> u64 {
+  return store(&n)[0].module(n.modules.get(at) else nowhere).made
+}
+
+/// The page with the mistake for which the page [at] cannot be checked: itself or one that it needs, or
+/// [Grammar.nowhere].
+export positional fn blocker(n: &Namings, m: &Shell.Shell, at: u32) -> u32 {
+  let kept = &store(&n)[0]
+  for program in n.programs {
+    let map = stack(KeptPrograms.Map)
+    kept.map(&m, program, &map)
+    let open = stack(Lists.List(u32))
+    let is_had: &[bool] = m.room.zeros(n.table.pages.count)
+    m.room.push(&open, at)
+    var next: u32 = 0
+    while next < open.count bound nowhere {
+      let page = open.get(next) else { break }
+      next += 1
+      let was = is_had[page] else true
+      if was { continue }
+      is_had[page] = true else { continue }
+      let module = n.modules.get(page) else { continue }
+      if (map.of[module] else .unknown) == .wrong { return page }
+      for name in kept.module(module).asks {
+        if let other = map.named(name.text) { m.room.push(&open, n.page_of(other)) }
+      }
+    }
+  }
+  return nowhere
+}
+
+positional fn files_of(n: &Namings, program: u64) -> [u32] {
+  let kept = &store(&n)[0]
+  return kept.files_in(n.programs[program] else nowhere)
+}
+
+// What is needed to find what the names of one page stand for.
+struct Reading { page: u32 program: u32 map: ptr tree: u64 }
+
+positional fn map_of(r: &Reading) -> &[KeptPrograms.Map] where length(result) == 1 {
+  return view_from_pointer(&[KeptPrograms.Map], r.map, 1)
+}
+
+// Takes the places in the sources [marks] of one program. [wanted] gets the pages of which a check would tell more.
+positional fn take(
+  n: &Namings,
+  m: &Shell.Shell,
+  program: u32,
+  map: &KeptPrograms.Map,
+  marks: [bool],
+  wanted: &[bool],
+) {
+  let t = &n.table
+  let kept = &store(&n)[0]
+  for at in kept.modules_in(program) {
+    let module = kept.module(at)
+    let source = n.sources[module.file] else { continue }
+    let is_marked = marks[source] else false
+    if not is_marked or (module.kind != .Module) { continue }
+    let page = n.page_of(at)
+    let stands = map.of[at] else .wrong
+    n.standing[page] = stands else { continue }
+    let tree = kept.tree(module.file)
+    let r = stack(Reading(page = page, program = program, map = address(map), tree = tree))
+    if stands == .exact {
+      n.take_lines(&r, module.names, 0, greatest(u32), 0)
+      continue
+    }
+    let before = n.open_places.count
+    let is_old = n.take_places(&m, &r, module)
+    if is_old { n.before[page] = true else { continue } }
+    if stands == .later and (is_old or n.open_places.count != before) { wanted[page] = true else { continue } }
+  }
+}
+
+positional fn is_asked(n: &Namings, text: [u8]) -> bool { return any(for one in n.words.used() { one.text == text }) }
+
+positional fn number(lines: &Texts.Cursor) -> u32 {
+  let text = lines.read_until('\t') else { return 0 }
+  let value = Texts.parse_u64(text = text) else 0
+  return sat(u32(value))
+}
+
+// The use that the checker gives this number.
+positional fn use_of(number: u32) -> Symbols.Use {
+  return match number {
+    1 { .calls }
+    2 { .addresses }
+    3 { .reads }
+    4 { .writes }
+    else { .types }
+  }
+}
+
+// Puts what [names] says of the bytes [from] to [end] that has one of the words, or all if there are none, where each lies
+// [shift] bytes further on now.
+positional fn take_lines(n: &Namings, r: &Reading, names: [u8], from: u32, end: u32, shift: u32) {
+  let t = &n.table
+  let text = t.text_of(r.page)
+  let tree = &KeptFiles.tree_at(r.tree)[0].tree
+  let node = (t.pages.get(r.page) else Symbols.Page()).node
+  let lines = stack(Texts.Cursor(rest = names))
+  var item = Symbols.next_item(&tree, node, nowhere)
+  var next = Symbols.next_item(&tree, node, item)
+  while lines.rest != "" bound nowhere {
+    let start = number(&lines)
+    let last = number(&lines)
+    let use = number(&lines)
+    let home = lines.read_until('\t') else { break }
+    let name = lines.read_until('\t') else { break }
+    let member = lines.read_until('\n') else { break }
+    if start < from or last > end { continue }
+    let at = wrap(start + shift)
+    let own = text[at..wrap(last + shift)] else ""
+    if n.words.count != 0 and not n.is_asked(own) and not n.is_asked(word_before(text, at)) { continue }
+    while next != nowhere and tree.span(next).start <= at bound nowhere {
+      item = next
+      next = Symbols.next_item(&tree, node, item)
+    }
+    var one = Symbols.Reference(
+      from = r.page,
+      to = r.page,
+      start = at,
+      end = wrap(last + shift),
+      use = use_of(use),
+      item = item,
+      member = t.room.copy(member),
+    )
+    if home == "local" {
+      one.is_local = true
+      one.declared = wrap(u32(Texts.parse_u64(text = name) else 0) + shift)
+      t.room.push(&t.references, one)
+      continue
+    }
+    one.name = t.room.copy(Symbols.written(name))
+    n.put(&r, home, one)
+  }
+}
+
+// The name in front of the dot that stands in front of the byte [at] of [text], or nothing.
+positional fn word_before(text: [u8], at: u32) -> [u8] {
+  if at == 0 or (text[at - 1] else ' ') != '.' { return "" }
+  var from = at - 1
+  while from > 0 bound nowhere {
+    if not Texts.is_name_byte(c = text[from - 1] else ' ') { break }
+    from -= 1
+  }
+  return text[from..at - 1] else ""
+}
+
+// Puts [one], which leads to the module or interface [home], or to its own for nothing: to each that others call so.
+positional fn put(n: &Namings, r: &Reading, home: [u8], one: Symbols.Reference) {
+  let t = &n.table
+  if home == "" {
+    t.room.push(&t.references, one)
+    return
+  }
+  let kept = &store(&n)[0]
+  let name = if home == "host" then "Host" else home
+  for at in kept.modules_in(r.program) {
+    let module = kept.module(at)
+    if (module.kind != .Module and module.kind != .Interface) or (module.name != name and module.implements != name) {
+      continue
+    }
+    var to = one
+    to.to = n.page_of(at)
+    t.room.push(&t.references, to)
+  }
+}
+
+// ---- Without a check
+
+// Finds what the places of a page stand for that nobody could check as it is now. Returns whether that says for some what
+// they stood for when the page was right last.
+positional fn take_places(n: &Namings, m: &Shell.Shell, r: &Reading, module: KeptPrograms.Module) -> bool {
+  let t = &n.table
+  let tree = &KeptFiles.tree_at(r.tree)[0].tree
+  let mistakes = KeptFiles.tree_at(r.tree)[0].mistakes
+  var is_old = false
+  var item = Symbols.next_item(&tree, module.node, nowhere)
+  while item != nowhere bound nowhere {
+    let whole = tree.node(item)
+    let span = tree.span(item)
+    // Of an item that cannot be read the grammar says nothing.
+    let is_read = not any(for one in mistakes { one.start >= span.start and one.start <= span.end })
+    var same: u32? = none
+    var is_looked = false
+    for k in whole.first..max(whole.first, whole.end) {
+      if (tree.tokens.kinds[k] else .End) != .Name { continue }
+      let text = tree.tokens.text(k)
+      let before = if k >= 2 and (tree.tokens.kinds[k - 1] else .End) == .Dot then tree.tokens.text(k - 2) else ""
+      if n.words.count != 0 and not n.is_asked(text) and not n.is_asked(before) { continue }
+      if is_read and (is_head(&tree, item, k) or n.take_plain(&r, item, k)) { continue }
+      if not is_looked {
+        is_looked = true
+        same = item_before(module, tree.tokens.source[span.start..span.end] else "")
+      }
+      let place = tree.tokens.token(k)
+      if let start = same {
+        is_old = true
+        let from = wrap(place.start - span.start + start)
+        n.take_lines(&r, module.names, from, wrap(from + (place.end - place.start)), wrap(span.start - start))
+        continue
+      }
+      t.room.push(
+        &n.open_places,
+        Open(
+          page = r.page,
+          token = k,
+          is_dotted = k > 0 and (tree.tokens.kinds[k - 1] else .End) == .Dot,
+          is_called = (tree.tokens.kinds[k + 1] else .End) == .OpenParen,
+          is_label = is_label(&tree, k),
+        ),
+      )
+    }
+    item = Symbols.next_item(&tree, module.node, item)
+  }
+  return is_old
+}
+
+// The byte where an item with the text [text] began when [module] was right last, or none if there was none.
+positional fn item_before(module: KeptPrograms.Module, text: [u8]) -> u32? {
+  if module.good == 0 { return none }
+  let tree = &KeptFiles.tree_at(module.good)[0].tree
+  let end = tree.node(0).next
+  var page: u32 = 1
+  while page < end bound nowhere {
+    if tree.own_name(page, 1) == module.name {
+      var item = Symbols.next_item(&tree, page, nowhere)
+      while item != nowhere bound nowhere {
+        let span = tree.span(item)
+        if (tree.tokens.source[span.start..span.end] else "") == text { return span.start }
+        item = Symbols.next_item(&tree, page, item)
+      }
+    }
+    page = tree.node(page).next
+  }
+  return none
+}
+
+/// Whether the token [k] is what the item [item], a member or a parameter of it is called.
+export positional fn is_head(tree: &Grammar.Tree, item: u32, k: u32) -> bool {
+  if tree.name_token(item) == k { return true }
+  for at in item..max(item, tree.node(item).next) {
+    let one = tree.node(at)
+    if k < one.first or k >= one.end { continue }
+    if Symbols.is_member(&tree, at) and tree.own_token_of(id = at, kind = .Name, nth = 0) == k { return true }
+  }
+  return false
+}
+
+/// Whether the token [k] says for which parameter or member a value is.
+export positional fn is_label(tree: &Grammar.Tree, k: u32) -> bool {
+  let before = if k == 0 then Grammar.nowhere else k - 1
+  let front = tree.tokens.kinds[before] else .End
+  return (tree.tokens.kinds[k + 1] else .End) == .Assign and (front == .OpenParen or front == .Comma)
+}
+
+/// Whether the item [item] gives the name [name] to a variable or a parameter.
+export positional fn has_local(tree: &Grammar.Tree, item: u32, name: [u8]) -> bool {
+  for at in item..max(item, tree.node(item).next) {
+    let kind = tree.kind(at)
+    let declares = kind == .Let
+        or kind == .Var
+        or kind == .Bindings
+        or kind == .For
+        or kind == .Parameter
+        or kind == .Handed
+        or kind == .Arm
+        or kind == .If
+        or kind == .While
+        or kind == .Where
+    if not declares { continue }
+    // What stands in it by itself, and not in a part of it.
+    var nth: u32 = 0
+    while true bound nowhere {
+      let word = tree.own_name(at, nth)
+      if word == "" { break }
+      if word == name { return true }
+      nth = wrap(nth + 1)
+    }
+    if kind != .Bindings and kind != .Arm { continue }
+    for one in at..max(at, tree.node(at).next) {
+      if tree.kind(one) == .Name and tree.text_of(one) == name { return true }
+    }
+  }
+  return false
+}
+
+/// The item of the page [page] that is called [name], or [Grammar.nowhere].
+export positional fn item_of(n: &Namings, page: u32, name: [u8]) -> u32 {
+  let own = n.table.pages.get(page) else { return nowhere }
+  let tree = &n.table.tree(own.source)[0].tree
+  var item = Symbols.next_item(&tree, own.node, nowhere)
+  while item != nowhere bound nowhere {
+    if tree.kind(item) != .Import and tree.titled(item) == name { return item }
+    item = Symbols.next_item(&tree, own.node, item)
+  }
+  return nowhere
+}
+
+/// Whether the item [item] of the page [page] has the member [name].
+export positional fn has_member(n: &Namings, page: u32, item: u32, name: [u8]) -> bool {
+  let tree = &n.table.tree((n.table.pages.get(page) else Symbols.Page()).source)[0].tree
+  return any(for at in item..max(item, tree.node(item).next) where Symbols.is_member(&tree, at) {
+    tree.own_name(at, 0) == name
+  })
+}
+
+// Puts what the token [k] in the item [item] stands for if its form alone says that: `Shop.price`, `Shop.Sort.food`,
+// `Sort.food` in Shop, and `price` there if nothing in the item has that name too. Returns whether it does.
+positional fn take_plain(n: &Namings, r: &Reading, item: u32, k: u32) -> bool {
+  let t = &n.table
+  let tree = &KeptFiles.tree_at(r.tree)[0].tree
+  let kinds = tree.tokens.kinds
+  let text = tree.tokens.text(k)
+  let place = tree.tokens.token(k)
+  let is_dotted = k >= 2 and (kinds[k - 1] else .End) == .Dot
+  var one = Symbols.Reference(from = r.page, to = r.page, start = place.start, end = place.end, item = item)
+  var page = r.page
+  var home: [u8] = ""
+  if is_dotted {
+    let far = k >= 4 and (kinds[k - 3] else .End) == .Dot
+    let first = if far then sat(k - 4) else k - 2
+    let is_first = (kinds[first] else .End) == .Name and (first == 0 or (kinds[first - 1] else .End) != .Dot)
+    if not is_first { return false }
+    let name = tree.tokens.text(first)
+    let is_own = n.item_of(r.page, name) != nowhere or has_local(&tree, item, name)
+    if not is_own and KeptPrograms.named(&r.map_of()[0], name) != none {
+      home = name
+      page = n.page_of(KeptPrograms.named(&r.map_of()[0], name) else nowhere)
+      one.name = if far then tree.tokens.text(k - 2) else text
+      one.member = if far then text else ""
+    } else if is_own and not far and not has_local(&tree, item, name) {
+      one.name = name
+      one.member = text
+    } else {
+      return false
+    }
+  } else {
+    if is_label(&tree, k) or has_local(&tree, item, text) { return false }
+    one.name = text
+  }
+  let there = n.item_of(page, one.name)
+  if there == nowhere { return false }
+  let kind = n.table.tree((n.table.pages.get(page) else Symbols.Page()).source)[0].tree.kind(there)
+  let is_type = kind == .Struct or kind == .Enum
+  if one.member != "" and not (is_type and n.has_member(page, there, one.member)) { return false }
+  let is_called = (kinds[k + 1] else .End) == .OpenParen
+  one.use = if is_type then .types else if is_called then .calls else .reads
+  n.put(&r, home, one)
+  return true
+}

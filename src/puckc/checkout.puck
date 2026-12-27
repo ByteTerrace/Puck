@@ -15,7 +15,7 @@ import Workspace
 // The launcher, by its files.
 const launcher: [u8] = "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win"
 
-/// The files of a program.
+/// The files of a program, or the paths that name them.
 export struct Listed { files: [Shell.Path] = [] }
 
 positional fn add(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], to: &Lists.List(Listed)) -> bool {
@@ -66,6 +66,13 @@ export positional fn list(
   words: [Shell.Path],
   to: &Lists.List(Listed),
 ) -> bool {
+  let all = stack(Lists.List(Listed))
+  return programs(&m, words, &all) and all(for one in all.used() { add(&m, &l, one.files, &to) })
+}
+
+/// Puts the paths of the programs that [words] name behind [to], or of all that the checkout has. Returns `false` once it
+/// said why not.
+export positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Listed)) -> bool {
   if length(words) > 0 {
     let paths = stack(Lists.List(Shell.Path))
     for k in 0..sat(length(words) + 1) {
@@ -74,7 +81,7 @@ export positional fn list(
         m.room.push(&paths, word)
         continue
       }
-      if paths.count > 0 and not add(&m, &l, paths.used(), &to) { return false }
+      if paths.count > 0 { m.room.push(&to, Listed(files = m.room.copy(paths.used()))) }
       paths.count = 0
     }
     return true
@@ -95,17 +102,17 @@ export positional fn list(
       if nth == 3 { Systems.host(&m, root, .web, &paths) }
       if nth == 4 { Systems.paths(&m, root, launcher, &paths) }
       if nth == 5 { Systems.compiler(&m, root, .windows, &paths) } else { m.room.push(&paths, library) }
-      if not add(&m, &l, paths.used(), &to) { return false }
+      m.room.push(&to, Listed(files = paths.used()))
     }
-  } else if not add(&m, &l, stack([library]), &to) {
+  } else {
     // A page has the library and the worlds alone.
-    return false
+    m.room.push(&to, Listed(files = m.room.copy(stack([library]))))
   }
   let worlds = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([root, "/worlds"]), true, &worlds) { return false }
   let sorted = &worlds.used()
   m.sort_paths(&sorted)
-  for k in 0..length(sorted) { if not add(&m, &l, sorted[k..k + 1], &to) { return false } }
+  for k in 0..length(sorted) { m.room.push(&to, Listed(files = sorted[k..k + 1])) }
   return true
 }
 

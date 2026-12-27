@@ -49,6 +49,9 @@ export struct Shell {
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
   caches: ptr     /// What the program has beside this as long as the command lives, or `null`.
+  kept: ptr       /// The programs that stay read and checked between commands ([Attending]), or `null`.
+  within: [u8]    /// The folder outside of which the command writes nothing but the cache, or nothing for no limit.
+  is_other: bool  /// Whether [rewrite] found a file that somebody else wrote meanwhile.
   running: u64          /// The file that keeps other runs from the store that this one plays, or 0.
 }
 
@@ -201,8 +204,12 @@ export positional fn is_folder(path: [u8]) -> bool {
 /// Why [read], [write], [replace] or [make_folder] failed last, or what [heed] heard, in a few words.
 export positional fn why(m: &Shell) -> [u8] {
   if m.lacks() { return "the system gives no memory" }
+  if m.refused == outside { return m.room.joined(["it lies outside of `", m.within, "`, where alone this may write"]) }
   return m.room.copy(SystemErrors.why(m.refused, Os.system == "win", stack([u8; SystemErrors.longest])))
 }
+
+// What [Shell.refused] says of a file outside of [Shell.within]. No system has this number.
+const outside: u32 = greatest(u32)
 
 /// Has [why] say what the system said last, for somebody who asked it himself. It has to follow at once.
 export positional fn heed(m: &Shell) { m.refused = Os.last_error() }
@@ -280,6 +287,11 @@ const mark_after: u64 = 21600
 /// do, as many systems do not keep it.
 export positional fn mark(path: [u8]) {
   if (unused(path) else 0) > mark_after { Os.mark(path = ended(path, stack([u8; 1024]))) }
+}
+
+/// Tells the versions of the file or folder at [path] apart by its time and size ([Os.version]). It is 0 for nothing.
+export positional fn version(path: [u8]) -> u128 {
+  return Os.version(path = ended(path, stack([u8; 1024]))) else 0
 }
 
 /// For how many seconds nobody wrote the file at [path] or took it, to some hours, or `none` if there is none.
@@ -374,6 +386,11 @@ export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
 // beside its file in any folder, and its bytes are never flushed. What is left to share are the three calls of [Os].
 positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64, aside: [u8]) -> bool {
   if m.lacks() { return false }
+  // What is cached can lie elsewhere, and is not of the program.
+  if lasts and not m.may_write(path) {
+    m.refused = outside
+    return false
+  }
   let above = folders_of(path)
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
   let at = ended(draft, stack([u8; 1024]))
@@ -416,6 +433,59 @@ positional fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: u64) -> b
     Os.sleep_ms(milliseconds = 1)
   }
   return false
+}
+
+/// Whether the command may write to [path] ([Shell.within]).
+export positional fn may_write(m: &Shell, path: [u8]) -> bool {
+  if m.within == "" { return true }
+  let whole = m.whole(path)
+  let n = length(m.within)
+  // Windows takes `d:` for `D:`, and names in any case.
+  let front = whole[0..n] else ""
+  let is_front = if Os.system == "win" then Texts.is_same_word(a = front, b = m.within) else front == m.within
+  return is_front and (whole[n] else '/') == '/'
+}
+
+/// A file that is to have another text: [was] is what it has as far as the caller knows.
+export struct Rewrite { path: [u8] = "" was: [u8] = "" now: [u8] = "" }
+
+/// Gives all files of [all] their new texts, or none. Returns the path of the one that is in the way, or nothing once
+/// all are written. Then [Shell.is_other] says whether somebody else wrote that one, and [why] else says the reason.
+export positional fn rewrite(m: &Shell, all: [Rewrite]) -> [u8] {
+  m.is_other = false
+  let ending = m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])
+  let drafts: &[Path] = m.room.zeros(length(all))
+  for k in 0..length(drafts) {
+    let one = all[k] else { break }
+    drafts[k].text = m.room.joined([one.path, ending])
+    if m.placed(drafts[k].text, one.now, false, true, 0, "") { continue }
+    for other in drafts { if other.text != "" { remove(other.text) } }
+    return one.path
+  }
+  // All that takes time is done, so from here to the end nobody else can write much.
+  var wrong: [u8] = ""
+  for one in all {
+    if (m.read(one.path) else "") == one.was { continue }
+    m.is_other = true
+    wrong = one.path
+    break
+  }
+  var moved: u64 = 0
+  while moved < length(all) and wrong == "" bound greatest(u32) {
+    let to = ended(all[moved].path, stack([u8; 1024]))
+    if m.moved(ended((drafts[moved] else Path()).text, stack([u8; 1024])), to, true, patience) {
+      moved += 1
+    } else {
+      wrong = all[moved].path
+    }
+  }
+  if wrong == "" { return "" }
+  let refused = m.refused
+  for k in 0..length(all) {
+    if k < moved { let _ = m.replace(all[k].path, all[k].was) } else { remove((drafts[k] else Path()).text) }
+  }
+  m.refused = refused
+  return wrong
 }
 
 /// Takes the file at [path] away. Where it matters that it is gone, [remove_files] says why one is not.
