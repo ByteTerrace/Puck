@@ -1,0 +1,4 @@
+module a_Boolean
+fn both(c: secret bool, v: [secret u8; 1]) -> secret bool {
+  return c and v[0] == 0  // says SEC06
+}

@@ -163,7 +163,7 @@ export fn spaced(
   var left: u32 in 0..=tries = tries
   while next < n bound greatest(u32) else { return n } {
     let beside = to[next] else { return n }
-    left = sat(left - 1)
+    left = left - 1
     if left == 0 {
       next += 1
       left = tries

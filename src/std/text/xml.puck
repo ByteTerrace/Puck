@@ -163,7 +163,7 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
       &d.nodes,
       Node(
         name = bare(name),
-        attributes = rest[size..min(end, length(rest))] else "",
+        attributes = rest[size..min(end, length(rest))],
         text = "",
         end = if is_empty then sat(place + 1) else 0,
       ),

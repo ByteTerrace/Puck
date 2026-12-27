@@ -44,6 +44,10 @@ is asked comes from behind; a whole has to be known before its first part; a che
 Facts that help each other belong into one walk, since together they find what no order of two walks finds. No rule turns a
 choice by a secret into a branch, drops an `erase` or gives another number.
 
+A pass or an allocator is near linear. What it costs to compile and what it gains at the run stand side by side as two
+counts, and what makes no code (`check`, `rename`, `ask`) never pays for it. A limit of a pass is set by an experiment:
+one that is never reached goes, one that is reached often shows a poor algorithm, and only what lies between is tuned.
+
 ## Targets
 
 x86-64, ARM64, WebAssembly and shaders are equals. Nothing in front of [`Targets`](targets/targets.puck) knows which
@@ -58,5 +62,8 @@ from there on, and nothing is told of what only follows from that. So one functi
 
 ## Tests
 
-Tests stand beside the code. The [cases](../../cases) are programs with their verdict, and `puckc explain` shows one for
+Tests stand beside the code. "It makes itself" means that `puckc` made by itself makes the same bytes again, with the
+passes, on any number of cores. A change of machine code is counted in instructions, frame accesses and bytes of that link.
+
+The [cases](../../cases) are programs with their verdict, and `puckc explain` shows one for
 each code. Where a case and the compiler differ, the [language reference](../../spec/lang.md) decides.

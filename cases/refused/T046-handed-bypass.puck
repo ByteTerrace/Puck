@@ -1,0 +1,25 @@
+module HandedBypass
+
+fn run_void(x: secret u64, out: &[u64; 1], table: [u8; 256], do: fn(a: secret u64, out: &[u64; 1], table: [u8; 256])) {
+  do(a = x, out = &out, table = table)
+}
+
+fn bad_void(a: u64, out: &[u64; 1], table: [u8; 256]) {
+  if a == 0 {
+    out[0] = 1
+  } else {
+    out[0] = table[a & 255] + (1000 / (a | 1))
+  }
+}
+
+export fn leak(k: secret u64, table: [u8; 256]) -> u64 {
+  let out = stack([u64; 1])
+  run_void(x = k, out = &out, table = table, do = bad_void)  // says T046
+  return out[0]
+}
+
+example {
+  let t = stack([u8; 256])
+  t[5] = 10
+  leak(k = 5, table = t) == 210
+}

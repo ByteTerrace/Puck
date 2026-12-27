@@ -1,0 +1,8 @@
+module Words
+fn open(a: [secret u128]) -> [u128] { return reveal(a) }  // says SEC08
+example {
+  let a = stack([secret u128; 2])
+  a[1] = 19
+  let shown = open(a = a)
+  length(shown) == 2 and shown[1] == 19
+}

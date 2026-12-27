@@ -45,7 +45,7 @@ export fn read(d: &Descriptor, bytes: [u8]) {
           )
           d.count += 1
         }
-        depth = sat(depth + 1)
+        depth = depth + 1
         usage = none
       }
       48 {                                                   // and ends.

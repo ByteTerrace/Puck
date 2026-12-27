@@ -1,0 +1,17 @@
+module BlockBranch
+
+fn apply(x: secret u64, do: fn(a: secret u64) -> u64) -> u64 {
+  return do(a = x)
+}
+
+export fn branch_in_block(k: secret u64, table: [u8; 256]) -> u64 {
+  return apply(x = k, do = (a) {
+    var r: u64 = 0
+    if a == 0 {  // says SEC01
+      r = table[a & 255]
+    } else {
+      r = 1000 / (a | 1)
+    }
+    r
+  })
+}
