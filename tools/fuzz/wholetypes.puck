@@ -7,8 +7,8 @@
 module WholeTypes
 import Decisions
 import Lists
-import Sheets
 import Supplies
+import Texts
 
 /// The kinds of members.
 export enum Sort: u32 {
@@ -71,7 +71,7 @@ export struct Types {
   members: Lists.List(Type)
   shapes: Lists.List(Shape)
   literals: Lists.List(Literal)
-  spelled: Sheets.Sheet
+  spelled: Lists.List(u8)
 }
 
 /// Draws the structs of a program. With [large] the last one has as many members as go by address, or more. With [even]
@@ -81,7 +81,7 @@ export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisi
   t.members = Lists.List(memory = [])
   t.shapes = Lists.List(memory = [])
   t.literals = Lists.List(memory = [])
-  t.spelled.begin(room)
+  t.spelled = Lists.List(memory = [])
   t.room.push(&t.literals, Literal(first = 0, end = 0))
   if even {
     let shape = stack(Shape)
@@ -213,121 +213,142 @@ positional fn put_nothing(t: &Types, count: u32, to: &Lists.List(u32)) { for _ i
 // Draws a literal of the plain type [of] and returns its number.
 positional fn literal(t: &Types, d: &Decisions.Decisions, of: u32) -> u32 {
   let plain = plains[of] else plains[0]
-  let first = t.spelled.text.count
-  if plain.lanes > 1 { t.spelled.put("(") }
+  let first = t.spelled.count
+  if plain.lanes > 1 { t.room.push_all(&t.spelled, "(") }
   for lane in 0..plain.lanes {
-    if lane != 0 { t.spelled.put(", ") }
-    spell(&t.spelled, &d, plain)
+    if lane != 0 { t.room.push_all(&t.spelled, ", ") }
+    spell(&t, &d, plain)
   }
-  if plain.lanes > 1 { t.spelled.put(")") }
-  return t.room.put(&t.literals, Literal(first = first, end = t.spelled.text.count))
+  if plain.lanes > 1 { t.room.push_all(&t.spelled, ")") }
+  return t.room.put(&t.literals, Literal(first = first, end = t.spelled.count))
 }
 
 // Spells a number of one lane of [plain]. A wide one is drawn and spelled 32 bits at a time.
-positional fn spell(to: &Sheets.Sheet, d: &Decisions.Decisions, plain: Plain) {
+positional fn spell(t: &Types, d: &Decisions.Decisions, plain: Plain) {
   if plain.bits == 1 {
-    to.put(if d.below(2) == 0 then "false" else "true")
+    t.room.push_all(&t.spelled, if d.below(2) == 0 then "false" else "true")
     return
   }
   let which = d.below(6)
   if which < 2 {
-    to.put(if which == 0 then "0" else "1")
+    t.room.push_all(&t.spelled, if which == 0 then "0" else "1")
     return
   }
   if which == 2 and plain.is_signed {
-    to.put("least(")
-    to.put(plain.lane)
-    to.put(")")
+    t.room.push_all(&t.spelled, "least(")
+    t.room.push_all(&t.spelled, plain.lane)
+    t.room.push_all(&t.spelled, ")")
     return
   }
   // A negative number has as many digits as a positive one, of which the highest bit is not used.
   let is_less = plain.is_signed and d.below(2) == 1
-  to.put(if is_less then "-0x" else "0x")
+  t.room.push_all(&t.spelled, if is_less then "-0x" else "0x")
   let digits = min(plain.bits / 4, 8)
   for k in 0..max(plain.bits / 32, 1) {
     let drawn = if which == 2 then greatest(u32) else d.word()
     let cut = if digits == 8 then drawn else drawn & ((1u32 << (4 * digits)) - 1)
-    to.hex(if k == 0 and plain.is_signed then cut & ~(8u32 << (4 * (max(digits, 1) - 1))) else cut, digits)
+    t.room.push_all(
+      &t.spelled,
+      Texts.hexadecimal(
+        value = if k == 0 and plain.is_signed then cut & ~(8u32 << (4 * (max(digits, 1) - 1))) else cut,
+        least = max(digits, 1),
+        capitals = true,
+        to = stack([u8; Texts.longest_number]),
+      ),
+    )
   }
 }
 
 /// Writes the name of [type].
-export positional fn write_name(t: &Types, to: &Sheets.Sheet, type: Type) {
+export positional fn write_name(t: &Types, to: &Lists.List(u8), type: Type) {
   match type.sort {
-    plain { to.put((plains[type.of] else plains[0]).name) }
+    plain { t.room.push_all(&to, (plains[type.of] else plains[0]).name) }
     maybe {
-      to.put((plains[type.of] else plains[0]).name)
-      to.put("?")
+      t.room.push_all(&to, (plains[type.of] else plains[0]).name)
+      t.room.push_all(&to, "?")
     }
-    whole { to.count("S", type.of) }
+    whole {
+      t.room.push_all(&to, "S")
+      t.room.push_number(&to, type.of)
+    }
     maybe_whole {
-      to.count("S", type.of)
-      to.put("?")
+      t.room.push_all(&to, "S")
+      t.room.push_number(&to, type.of)
+      t.room.push_all(&to, "?")
     }
-    either { to.count("E", type.of) }
+    either {
+      t.room.push_all(&to, "E")
+      t.room.push_number(&to, type.of)
+    }
   }
 }
 
 /// Writes the value of [type] that has [cells].
-export positional fn write_value(t: &Types, to: &Sheets.Sheet, type: Type, cells: [u32]) depth 16 bound 65536 {
+export positional fn write_value(t: &Types, to: &Lists.List(u8), type: Type, cells: [u32]) depth 16 bound 65536 {
   let tag = cells[0] else 0
   match type.sort {
     plain { write_literal(&t, &to, tag) }
-    maybe { if tag == 0 { to.put("none") } else { write_literal(&t, &to, cells[1] else 0) } }
+    maybe { if tag == 0 { t.room.push_all(&to, "none") } else { write_literal(&t, &to, cells[1] else 0) } }
     whole {
-      to.count("S", type.of)
-      to.put("(")
+      t.room.push_all(&to, "S")
+      t.room.push_number(&to, type.of)
+      t.room.push_all(&to, "(")
       let members = members_of(&t, type.of)
       var at: u32 = 0
       for i in 0..length(members) {
-        to.count(if i == 0 then "m" else ", m", wrap(u32(i)))
-        to.put(" = ")
+        t.room.push_all(&to, if i == 0 then "m" else ", m")
+        t.room.push_number(&to, i)
+        t.room.push_all(&to, " = ")
         write_value(&t, &to, members[i], cells[at..] else [])
         at = sat(at + cells_of(&t, members[i]))
       }
-      to.put(")")
+      t.room.push_all(&to, ")")
     }
     maybe_whole {
       if tag == 0 {
-        to.put("none")
+        t.room.push_all(&to, "none")
       } else {
         write_value(&t, &to, Type(sort = .whole, of = type.of), cells[1..] else [])
       }
     }
     either {
       if tag == 0 {
-        to.put(".none_of")
+        t.room.push_all(&to, ".none_of")
       } else if tag == 1 {
-        to.put(".number(")
+        t.room.push_all(&to, ".number(")
         write_literal(&t, &to, cells[1] else 0)
-        to.put(")")
+        t.room.push_all(&to, ")")
       } else {
-        to.put(".held(")
+        t.room.push_all(&to, ".held(")
         write_value(&t, &to, Type(sort = .whole, of = type.of), cells[2..] else [])
-        to.put(")")
+        t.room.push_all(&to, ")")
       }
     }
   }
 }
 
-positional fn write_literal(t: &Types, to: &Sheets.Sheet, number: u32) {
+positional fn write_literal(t: &Types, to: &Lists.List(u8), number: u32) {
   let one = t.literals.get(number) else Literal(first = 0, end = 0)
-  to.put(t.spelled.text.used()[one.first..one.end] else "")
+  t.room.push_all(&to, t.spelled.used()[one.first..one.end] else "")
 }
 
 /// Writes the structs and the enums that hold them.
-export positional fn write_types(t: &Types, to: &Sheets.Sheet) {
+export positional fn write_types(t: &Types, to: &Lists.List(u8)) {
   for k in 0..t.shapes.count {
-    to.count("struct S", k)
-    to.put(" {")
+    t.room.push_all(&to, "struct S")
+    t.room.push_number(&to, k)
+    t.room.push_all(&to, " {")
     let members = members_of(&t, k)
     for i in 0..length(members) {
-      to.count(" m", wrap(u32(i)))
-      to.put(": ")
+      t.room.push_all(&to, " m")
+      t.room.push_number(&to, i)
+      t.room.push_all(&to, ": ")
       write_name(&t, &to, members[i])
     }
-    to.count(" }\nenum E", k)
-    to.count(" { none_of number(u32) held(S", k)
-    to.put(") }\n")
+    t.room.push_all(&to, " }\nenum E")
+    t.room.push_number(&to, k)
+    t.room.push_all(&to, " { none_of number(u32) held(S")
+    t.room.push_number(&to, k)
+    t.room.push_all(&to, ") }\n")
   }
 }

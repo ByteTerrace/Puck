@@ -3,7 +3,9 @@
 ///
 /// A number of a narrower type lies in all eight words as it would in 256 bits: with its sign, or with zeros.
 module WideNumbers
-import Sheets
+import Lists
+import Supplies
+import Texts
 
 /// The words of a number, the lowest first.
 export const words: u32 = 8
@@ -131,7 +133,7 @@ export positional fn is_less(d: &Desk, type: Type) -> bool {
 export positional fn is_equal(d: &Desk) -> bool { return not any(for i in 0..words { d.a[i] != d.b[i] }) }
 
 /// Writes the number in [a], of [type].
-export positional fn write(to: &Sheets.Sheet, a: [u32], type: Type) {
+export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), a: [u32], type: Type) {
   let is_negative = type.is_signed and is_high(a)
   let own = stack(Desk)
   for i in 0..words { own.b[i] = a[i] else 0 }
@@ -139,28 +141,32 @@ export positional fn write(to: &Sheets.Sheet, a: [u32], type: Type) {
     // The size of the least number is none of its type, so that one is named.
     work(&own, .difference, type)
     if is_high(own.to) {
-      write_name(&to, "least(", type)
-      to.put(")")
+      write_name(&room, &to, "least(", type)
+      room.push_all(&to, ")")
       return
     }
-    to.put("-")
+    room.push_all(&to, "-")
   } else {
     for i in 0..words { own.to[i] = own.b[i] }
   }
-  to.put("0x")
+  room.push_all(&to, "0x")
   var is_begun = false
   for back in 0..words {
     let one = own.to[words - 1 - back]
     if one == 0 and not is_begun and back != words - 1 { continue }
-    to.hex(one, 8)
+    room.push_all(
+      &to,
+      Texts.hexadecimal(value = one, least = 8, capitals = true, to = stack([u8; Texts.longest_number])),
+    )
     is_begun = true
   }
 }
 
 /// Writes [before] and the name of [type].
-export positional fn write_name(to: &Sheets.Sheet, before: [u8], type: Type) {
-  to.put(before)
-  to.count(if type.is_signed then "i" else "u", type.bits)
+export positional fn write_name(room: &Supplies.Supply, to: &Lists.List(u8), before: [u8], type: Type) {
+  room.push_all(&to, before)
+  room.push_all(&to, if type.is_signed then "i" else "u")
+  room.push_number(&to, type.bits)
 }
 
 positional fn load(d: &Desk, a: [u32], b: [u32]) {
