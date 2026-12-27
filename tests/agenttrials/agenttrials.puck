@@ -34,20 +34,11 @@ entry(start: ptr) -> u32 { return Program.run(work = address(command), start = s
 
 // ---- Files
 
-// What the file at [path] holds, or nothing if it cannot be read, as when nobody has written it yet.
-positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
-  return FileSystem.read(path, 1 << 30, &m.room, stack(SystemErrors.Failure)) else ""
-}
-
 // Writes a file with the folders on its way, and says so if it cannot: then nothing behind it holds.
 positional fn write(m: &Program.Program, path: [u8], text: [u8], how: FileSystem.How) {
   let why = stack(SystemErrors.Failure)
   if FileSystem.write(path, text, .visible, how, &why) { return }
   Console.write_error(m.room.joined([why.path, ": ", m.reason(&why), "\n"]))
-}
-
-positional fn is_file(path: [u8]) -> bool {
-  return (FileSystem.kind_of(path, stack(SystemErrors.Failure)) else .absent) == .file
 }
 
 // [path] from the root on, since the runs stand in other folders.
@@ -120,8 +111,8 @@ positional fn play(m: &Program.Program, given: [Environment.Argument]) -> u32 {
   var script: [u8] = ""
   for nth in 1..=9 {
     let path = m.room.joined(["script-", m.room.decimal(nth), ".txt"])
-    if not is_file(path) { continue }
-    script = read(&m, path)
+    if not FileSystem.is_file(path) { continue }
+    script = FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else ""
     let _ = FileSystem.remove(path, stack(SystemErrors.Failure))
     break
   }
@@ -157,7 +148,7 @@ positional fn play(m: &Program.Program, given: [Environment.Argument]) -> u32 {
     if word == "child" {
       start_child(&m)
       for _ in 0..200 {
-        if is_file("child.txt") { break }
+        if FileSystem.is_file("child.txt") { break }
         Time.pause(20)
       }
     }
@@ -347,13 +338,13 @@ positional fn is_state(m: &Program.Program, said: Said, code: u32, state: [u8]) 
 }
 
 positional fn record(m: &Program.Program, b: &Bench, id: [u8], name: [u8]) -> [u8] {
-  return read(&m, m.room.joined([b.folder, "/main/.claude/agents/", id, "/", name]))
+  return FileSystem.read_whole(m.room.joined([b.folder, "/main/.claude/agents/", id, "/", name]), &m.room, stack(SystemErrors.Failure)) else ""
 }
 
 // The number of the program that the stand-in in the worktree [name] has started, or 0 if none comes.
 positional fn child_of(m: &Program.Program, b: &Bench, name: [u8]) -> u32 {
   for _ in 0..200 {
-    let text = read(&m, m.room.joined([b.folder, "/", name, "/child.txt"]))
+    let text = FileSystem.read_whole(m.room.joined([b.folder, "/", name, "/child.txt"]), &m.room, stack(SystemErrors.Failure)) else ""
     let child = u32(Texts.parse_u64(text = text) else 0) else 0
     if child != 0 { return child }
     Time.pause(50)
@@ -435,7 +426,7 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
     Console.write_error("that folder has the trials of another run. Name a new one\n")
     return 2
   }
-  let own = read(&m, own_path(&m))
+  let own = FileSystem.read_whole(own_path(&m), &m.room, stack(SystemErrors.Failure)) else ""
   if own == "" { return 2 }
   for one in names {
     write(&m, m.room.joined([folder, "/bin/", one, Environment.program_end()]), own, FileSystem.How(rights = .program))

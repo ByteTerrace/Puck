@@ -171,17 +171,13 @@ positional fn passes(r: &Run, what: [u8], is_right: bool) {
   hold(&r, what, v.code == (if is_right then 0 else 1), v.said)
 }
 
-positional fn is_file(path: [u8]) -> bool {
-  return FileSystem.kind_of(path, stack(SystemErrors.Failure)) == .file
-}
-
 positional fn try_edits(r: &Run) {
   write(&r, "program/deep.puck", deep)
   write(&r, "program/middle.puck", middle)
   write(&r, "program/top.puck", top)
   passes(&r, "a program passes", true)
   // Without these every check is a first one, and nothing below would say anything of what is kept.
-  let is_kept = is_file(path(&r, "kept/wholes")) and is_file(path(&r, "kept/trials"))
+  let is_kept = FileSystem.is_file(path(&r, "kept/wholes")) and FileSystem.is_file(path(&r, "kept/trials"))
   hold(&r, "what passed is kept", is_kept, "")
   passes(&r, "it passes again", true)
   for one in edits {
@@ -248,11 +244,11 @@ positional fn try_rights(r: &Run) {
 // Holds that `puckc` with [words] writes [file] again, and leaves its rights as they were.
 positional fn stays_closed(r: &Run, what: [u8], words: [[u8]], file: [u8], closed: [u8]) {
   let m = &r.program
-  let before = Verdicts.read(&m, file)
+  let before = FileSystem.read_whole(file, &m.room, stack(SystemErrors.Failure)) else ""
   let said = stack(Lists.List(u8))
   let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
   let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else Children.End(code = 1)
-  let is_written = end.code == 0 and Verdicts.read(&m, file) != before
+  let is_written = end.code == 0 and (FileSystem.read_whole(file, &m.room, stack(SystemErrors.Failure)) else "") != before
   hold(&r, m.room.joined([what, " writes such a file"]), is_written, said.used())
   hold(&r, "  and it is still for its owner alone", rights_of(&r, file) == closed, rights_of(&r, file))
 }
@@ -337,7 +333,7 @@ positional fn process_at(r: &Run, name: [u8], before: [FileSystem.Entry]) -> u32
   let _ = records(&r, &files)
   for one in files.used() {
     if Texts.ends_with(text = one.path, end = ".txt") or any(for had in before { had.path == one.path }) { continue }
-    let text = Verdicts.read(&m, one.path)
+    let text = FileSystem.read_whole(one.path, &m.room, stack(SystemErrors.Failure)) else ""
     let begun = Texts.find(text = text, part = m.room.joined(["\"path\":\"", name, "\""])) else { continue }
     // The first place behind that where a file is ended is of this one.
     if Texts.find(text = text[begun..], part = "\"found\":{") != none { continue }
@@ -384,12 +380,12 @@ positional fn try_ended(r: &Run) {
   while process == 0 and Children.ended(&c, 20) == none unbounded {
     process = looked(&r, slow_one, before.used())
   }
-  hold(&r, "a process begins the slow file", process != 0, Verdicts.read(&m, said))
+  hold(&r, "a process begins the slow file", process != 0, FileSystem.read_whole(said, &m.room, stack(SystemErrors.Failure)) else "")
   if let one = Children.at(process) { let _ = Children.end_process(one) }
   let end = Children.ended(&c, greatest(u32)) else Children.End()
   Children.close(&c)
   let _ = FileSystem.close(&f, &r.why)
-  let text = Verdicts.read(&m, said)
+  let text = FileSystem.read_whole(said, &m.room, stack(SystemErrors.Failure)) else ""
   hold(&r, "the run ends with 1", end.code == 1, text)
   let named = stack(Lists.List(Verdicts.Told))
   Verdicts.told(&m, text, &named)

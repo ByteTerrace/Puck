@@ -34,21 +34,6 @@ export positional fn next_number(r: &Texts.Cursor) -> u32? {
 // The most bytes of a file that the generators read. The metadata of Windows has some 25 million.
 const most: u64 = 1 << 30
 
-/// What the file at [path] holds, or `none` and the reason in [why].
-export positional fn read(m: &Program.Program, path: [u8], why: &SystemErrors.Failure) -> [u8]? {
-  return FileSystem.read(path, most, &m.room, &why)
-}
-
-/// Whether there is a file at [path], or behind a link there, as in the folders of a Linux.
-export positional fn is_file(path: [u8]) -> bool {
-  return FileSystem.kind_behind(path, stack(SystemErrors.Failure)) == .file
-}
-
-/// The value of the variable [name], or nothing.
-export positional fn variable(m: &Program.Program, name: [u8]) -> [u8] {
-  return m.environment.variable(name, &m.room, stack(SystemErrors.Failure)) else ""
-}
-
 /// Puts the paths of the folders right in [folder] behind [to]. One that is not there has none. Returns `false` once it
 /// said why it cannot read their names.
 export positional fn folders_in(m: &Program.Program, folder: [u8], to: &Lists.List(Phrase)) -> bool {
@@ -75,7 +60,7 @@ const sign: [u8] = "/src/std/memory/memory.puck"
 positional fn above(m: &Program.Program, from: [u8]) -> [u8]? {
   var at = from
   for _ in 0..64 {
-    if is_file(m.room.joined([at, sign])) { return at }
+    if FileSystem.is_file(m.room.joined([at, sign])) { return at }
     if at == "" { break }
     at = Paths.folder_of(at)
   }
