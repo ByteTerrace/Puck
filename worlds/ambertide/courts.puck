@@ -7,6 +7,8 @@ export const most: u32 = 1024
 export const whole: u8 = 120
 const cells = across * across
 const flags: u32 = 8
+/// Nobody walks through more water than that.
+export const too_deep: i32 = 900
 const wall: i32 = 1800
 const beat: u32 = 30
 
@@ -184,10 +186,10 @@ export fn send(own: &Armies, court: u32 in 0..2, to: fixed64x2, is_fighting: boo
 fn flood(order: &Order, ground: [[i32; across]; across], water: [[i32; across]; across]) {
   let q = stack([u32 in 0..cells; cells])
   let goal = order.to
-  if order.fresh { order.swim = not order.fighting and height(water, goal) > 900 }
+  if order.fresh { order.swim = not order.fighting and height(water, goal) > too_deep }
   order.fresh = false
   order.distance = 0
-  if not order.swim and height(water, goal) > 900 { return }
+  if not order.swim and height(water, goal) > too_deep { return }
   order.distance[goal] = 1
   q[0] = goal
   var end: u32 in 0..=cells = 1
@@ -197,7 +199,7 @@ fn flood(order: &Order, ground: [[i32; across]; across], water: [[i32; across]; 
     let high = height(ground, k)
     for d in 0..4 {
       let j = beside(k, d)
-      if order.distance[j] != 0 or (not order.swim and height(water, j) > 900) { continue }
+      if order.distance[j] != 0 or (not order.swim and height(water, j) > too_deep) { continue }
       if i64(high) - height(ground, j) > 3000 { continue }
       if end < cells {
         q[end] = j
@@ -312,7 +314,7 @@ positional fn allowed(
   j: u32 in 0..cells,
   swim: bool,
 ) -> bool {
-  return (swim or height(water, j) <= 900) and i64(height(ground, j)) - height(ground, k) <= 3000
+  return (swim or height(water, j) <= too_deep) and i64(height(ground, j)) - height(ground, k) <= 3000
 }
 
 // If the sea has cut every way, approach the near bank. Test live
@@ -400,7 +402,7 @@ fn move(
   var v: fixed64x2 in -1025..=1025 = clamp(stride(aim, pace) + shove)
   if square(v) > pace * pace { v = stride(v, pace) }
   // Cold feet. Only the first soaking can fool a soldier.
-  if depth >= 200 and depth <= 900 and not own.startled[c][i] and aim != 0 {
+  if depth >= 200 and depth <= too_deep and not own.startled[c][i] and aim != 0 {
     own.startled[c][i] = true
     own.hop[c][i] = 6
   }
@@ -408,7 +410,7 @@ fn move(
     v = -stride(aim, 0.125)
     own.hop[c][i] -= 1
   }
-  if depth > 900 {
+  if depth > too_deep {
     // The standing depth supplies the only local indication of current.
     // On level water drift out of the central channel towards the sea.
     var deepest = depth
@@ -465,7 +467,7 @@ fn decide(
     let fight = f == flags or own.orders[c][f].fighting or cell(p, c) == own.orders[c][f].to
     let siege = square(p - shore(own.keeps[1 - c].at)) <= 16.1
     let stop = fight and (m.target < most or siege)
-    if stop and height(water, cell(p, c)) <= 900 and wrap(u32(tick - own.struck[c][i])) >= beat {
+    if stop and height(water, cell(p, c)) <= too_deep and wrap(u32(tick - own.struck[c][i])) >= beat {
       if m.target < most { wrap(out.hits[m.target] += 1) } else { wrap(out.siege += 1) }
       own.struck[c][i] = tick
       wrap(out.given += 1)
@@ -480,7 +482,7 @@ fn settle(own: &Armies, c: u32 in 0..2, incoming: &Volley, water: [[i32; across]
   var n: u32 in 0..=most = 0
   for i in 0..own.living[c] {
     let p = shore(own.at[c][i])
-    let deep = height(water, cell(p, c)) > 900
+    let deep = height(water, cell(p, c)) > too_deep
     let hurt = i64(incoming.hits[i]) * 15
     wrap(taken += incoming.hits[i])
     let left = i64(own.life[c][i]) - hurt - (if deep then 1 else 0)
@@ -606,7 +608,7 @@ example {
   for y in 0..across { sea[y][65] = 901 }
   for t in 1..33 { a.step(tick = t, ground = land, water = sea) }
   a.at[0][0].x == 63.5 and a.life[0][0] == 15
-  sea[60][65] = 900
+  sea[60][65] = too_deep
   for t in 33..81 { a.step(tick = t, ground = land, water = sea) }
   a.at[0][0].x > 65 and a.life[0][0] == 15
   a.fault == .clean
@@ -705,7 +707,7 @@ example {
   route.flood(ground = land, water = sea)
   route.distance[62] == 0
   land[0][63] = 3000
-  sea[0][62] = 900
+  sea[0][62] = too_deep
   route.flood(ground = land, water = sea)
   route.distance[62] == 2
   sea[0][62] = 901
