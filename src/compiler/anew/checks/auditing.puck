@@ -5,12 +5,13 @@
 /// function stands alone, and any number of them can be checked at once.
 ///
 ///     let lies = stack(Summaries.Shapes)
-///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena.source) { return }
+///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena) { return }
 ///     for k in 0..m.functions.count {
 ///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret) { return }
 ///     }
 module Auditing
 import Abodes
+import Arenas
 import Callorder
 import Comparables
 import Core
@@ -98,8 +99,12 @@ positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Mod
 }
 
 positional fn is_same(a: Modules.Kept, b: Modules.Kept) -> bool {
-  return a.words.x == b.words.x and a.words.y == b.words.y and a.words.z == b.words.z and a.words.w == b.words.w
-      and a.more.x == b.more.x and a.more.y == b.more.y
+  return a.words.x == b.words.x
+      and a.words.y == b.words.y
+      and a.words.z == b.words.z
+      and a.words.w == b.words.w
+      and a.more.x == b.more.x
+      and a.more.y == b.more.y
 }
 
 // Has a function whose code nobody reads say what its declaration does.
@@ -175,7 +180,8 @@ positional fn keeps(
 }
 
 /// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
-/// and all else from [from]. `false` says that there was not enough memory.
+/// and all else from [work], which has behind each walk what it had before. `false` says that there was not enough
+/// memory.
 export positional fn summaries(
   types: &Types.Table,
   m: &Modules.Module,
@@ -184,8 +190,9 @@ export positional fn summaries(
   keep: &Supplies.Supply,
   facts: &Summaries.Shapes,
   book: &Said.Book,
-  from: &Memory.Source,
+  work: &Arenas.Arena,
 ) -> bool {
+  let from = &work.source
   let order = stack(Callorder.Order)
   if not order.sort(&m, &from) { return false }
   let room = stack(Supplies.Supply)
@@ -203,6 +210,7 @@ export positional fn summaries(
   let grown: &[u32] = room.zeros(m.functions.count)
   let knew: &[u32] = room.zeros(m.functions.count)
   if room.short { return false }
+  let mark = work.mark()
   var walks: u32 = 0
   for g in 0..order.count {
     let group = order.group(g)
@@ -231,6 +239,7 @@ export positional fn summaries(
         }
         let rows = facts.rows.count
         let says_more = keeps(&types, &m, others, at, &facts, &keep, &from) else { return false }
+        work.reset(mark)
         if says_more { is_more = true }
         // What is new of views is for all to look at, which is another matter than who calls whom.
         if facts.rows.count != rows { is_new = true }

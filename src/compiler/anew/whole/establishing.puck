@@ -41,6 +41,9 @@ export positional fn open(p: &Provers, by: &Pages.System) -> bool {
   return p.is_open
 }
 
+/// Gives back what no walk after this one asks for.
+export positional fn rest(p: &Provers) { if p.is_open { Prover.rest(&p.proof) } }
+
 export positional fn close(p: &Provers) {
   if not p.is_open { return }
   Prover.close(&p.proof)
@@ -157,7 +160,7 @@ positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.
   let facts = stack(Proven.Facts)
   if length(p.shows) == 0 { p.shows = bare(&c) }
   veils(&c, &body, at)
-  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, &facts)
+  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, &c.loose)
   if at == nowhere { return }
   let steps = c.s.m.core.steps.used()

@@ -9,7 +9,7 @@
 /// function `'asks.N'one` calls the block with the frame at one address. With it a failed input is made smaller
 /// ([narrow]). A block that cannot be asked is refused, and nothing passes in silence.
 ///
-/// The cost is that of drawing each input once, and of the text of its frame.
+/// The cost is that of drawing each input once, and of the words of its frame.
 module Trying
 import Core
 import Corners
@@ -105,9 +105,9 @@ export positional fn read(cells: [u8]) -> Kept {
   )
 }
 
-/// Puts behind [text], which has the steps of the program of [v], the functions of all blocks of the modules of [p],
-/// and behind [names] the name of each `'asks.N`. Returns `false`, and says why in the messages of [p], if one of them
-/// cannot be asked.
+/// Puts behind [text] the functions of all blocks of the modules of [p] as text, which goes behind the steps of [v],
+/// and behind [names] the name of each `'asks.N`. The tables of the inputs go into the steps of [v] right away: they
+/// are nearly all of it. Returns `false`, and says why in the messages of [p], if one of them cannot be asked.
 export positional fn put(
   room: &Supplies.Supply,
   p: &Sourcing.Program,
@@ -419,7 +419,7 @@ positional fn put_property(
   let words: u32 = (max(i.bytes, Domains.data_at) - Domains.data_at) / 8
   // The frames, one behind the other: how many words of each are not zero, and then where each of these lies and what
   // it is. A frame has one such word at least.
-  let table = stack(Lists.List(u8))
+  let first = v.o.m.data.count
   var entries: u64 = 0
   let frame: &[u8] = room.zeros(i.bytes)
   let input = stack(Domains.Input)
@@ -428,10 +428,10 @@ positional fn put_property(
   for place in 0..turns {
     if entries >= u64(most_words) and made >= u64(enough) and not drawing.is_all { break }
     let is_made = make_at(&i, &room, drawing, u64(place), &input)
-    if room.short { return refuse(&p, &room, ["out of memory generating test inputs"]) }
+    if room.short or v.o.room.short { return refuse(&p, &room, ["out of memory generating test inputs"]) }
     if not is_made { continue }
     Framing.write(&i, &input, frame)
-    entries = sat(entries + put_frame(&room, &table, frame, words))
+    entries = sat(entries + put_frame(&v, frame, words))
     made = sat(made + 1)
   }
   if made == 0 {
@@ -446,9 +446,11 @@ positional fn put_property(
   }
   put_one(&room, &v, &text, &i, callee.name, name)
   if words > 0 {
-    say(&room, &text, ["\ntable @", name, "'frames u64 ["])
-    room.push_all(&text, table.used())
-    room.push_all(&text, "]\n")
+    let table = v.o.symbol(room.joined([name, "'frames"]))
+    v.o.room.push(
+      &v.o.m.tables,
+      Pir.Table(name = table, type = Pir.single(kind = .u64), count = sat(u32(entries)), at = first),
+    )
   }
   say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
   say(&room, &text, ["  %frame = stack ", room.decimal(i.bytes), "\n"])
@@ -588,23 +590,30 @@ positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [
   say(&room, &text, ["  %code = select %wrong, %failure, %none\n  return %code\n}\n"])
 }
 
-// Puts behind [table] the words of [frame] that are not zero, as [put_copy] reads them, and returns how many words of
-// the table that takes.
-positional fn put_frame(room: &Supplies.Supply, table: &Lists.List(u8), frame: [u8], words: u32) -> u64 {
+// Puts [number] behind the numbers of the tables of [v].
+positional fn put_word(v: &Versions.Versions, number: u64) {
+  let bytes = stack([u8; 8])
+  Views.write_number(&bytes, 0, 8, number)
+  v.o.room.push_all(&v.o.m.data, bytes)
+}
+
+// Puts behind the numbers of the tables of [v] the words of [frame] that are not zero, as [put_copy] reads them, and
+// returns how many words of a table that takes.
+positional fn put_frame(v: &Versions.Versions, frame: [u8], words: u32) -> u64 {
   var count: u32 = 0
   for w in 0..words {
     let at: u32 = sat(Domains.data_at + sat(w * 8))
     if Views.read_number(frame, at, 8, 0u64) != 0 { count = sat(count + 1) }
   }
   if words == 0 { return 0 }
-  if table.count > 0 { room.push_all(&table, ", ") }
-  room.push_all(&table, room.decimal(max(count, 1)))
+  put_word(&v, max(count, 1))
   for w in 0..words {
     let at: u32 = sat(Domains.data_at + sat(w * 8))
     let number: u64 = Views.read_number(frame, at, 8, 0u64)
     // A frame of zeros alone says that its first word is one.
     if number != 0 or (count == 0 and w == 0) {
-      say(&room, &table, [", ", room.decimal(w), ", ", room.decimal(number)])
+      put_word(&v, w)
+      put_word(&v, number)
     }
   }
   return 1 + 2 * u64(max(count, 1))

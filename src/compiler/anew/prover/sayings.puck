@@ -75,7 +75,7 @@ export positional fn given_sum(k: &Proof.Knowledge, claim: Modules.Claim, v: u32
   s.more(claim.plus)
   for term in claim.terms.each(k.heads.terms) {
     if term.of == Modules.amount {
-      Bounding.put_amount(&k, &s, term.atom, 0, term.times)
+      Bounding.put_amount(&k, &s, term.atom, k.given, term.times)
       continue
     }
     let whole = if term.of == Modules.result then v else param_value(&k, term.of)
@@ -114,7 +114,7 @@ export positional fn has_room(k: &Proof.Knowledge, claim: Modules.Claim) -> bool
   for term in claim.terms.each(k.heads.terms) {
     if term.of == Modules.result { continue }
     if term.of == Modules.amount {
-      Bounding.put_amount(&k, &s, term.atom, 0, term.times)
+      Bounding.put_amount(&k, &s, term.atom, k.given, term.times)
       continue
     }
     let whole = param_value(&k, term.of)

@@ -12,24 +12,20 @@ import Spans
 import Types
 
 /// The number in the program [to] of the symbol [symbol] of [from].
-export positional fn name(to: &Output.Output, from: &Output.Output, symbol: u32) -> u32 {
+export positional fn name(to: &Output.Output, from: &Pir.Module, symbol: u32) -> u32 {
   if symbol == 0 { return 0 }
-  return to.symbol(Pir.text(of = &from.m, symbol = symbol))
+  return to.symbol(Pir.text(of = &from, symbol = symbol))
 }
 
 // The number in [to] of the shape [at] of [from].
-positional fn shape(
-  to: &Output.Output,
-  from: &Output.Output,
-  at: u32,
-) -> u32 depth Types.most_deep + 2 bound 1 << 16 {
+positional fn shape(to: &Output.Output, from: &Pir.Module, at: u32) -> u32 depth Types.most_deep + 2 bound 1 << 16 {
   if at == 0 { return 0 }
-  let row = from.m.shapes.get(at) else { return 0 }
+  let row = from.shapes.get(at) else { return 0 }
   var like = row
   like.each = shape(&to, &from, row.each)
   like.many = shape(&to, &from, row.many)
   let parts = stack(Lists.List(u32))
-  let held = row.parts.of(from.m.parts.used()) else []
+  let held = row.parts.of(from.parts.used()) else []
   for part in held { to.now.push(&parts, shape(&to, &from, part)) }
   let made = Pir.shape(of = &to.m, like = like, parts = parts.used(), from = &to.room.from) else {
     to.room.mark_short()
@@ -38,7 +34,7 @@ positional fn shape(
   return made
 }
 
-positional fn params(to: &Output.Output, from: &Output.Output, all: [Pir.Param]) {
+positional fn params(to: &Output.Output, from: &Pir.Module, all: [Pir.Param]) {
   for one in all {
     var row = one
     row.hides = shape(&to, &from, one.hides)
@@ -48,7 +44,7 @@ positional fn params(to: &Output.Output, from: &Output.Output, all: [Pir.Param])
   }
 }
 
-positional fn outcomes(to: &Output.Output, from: &Output.Output, all: [Pir.Outcome]) {
+positional fn outcomes(to: &Output.Output, from: &Pir.Module, all: [Pir.Outcome]) {
   for one in all {
     var row = one
     row.hides = shape(&to, &from, one.hides)
@@ -58,14 +54,14 @@ positional fn outcomes(to: &Output.Output, from: &Output.Output, all: [Pir.Outco
 }
 
 // Puts the push block [block] of [from] into [to], which has it once.
-positional fn push_block(to: &Output.Output, from: &Output.Output, block: u32) {
+positional fn push_block(to: &Output.Output, from: &Pir.Module, block: u32) {
   if block == 0 { return }
   let made = name(&to, &from, block)
   if any(for had in to.m.pushes.used() { had.name == made }) { return }
-  for one in from.m.pushes.used() {
+  for one in from.pushes.used() {
     if one.name != block { continue }
     let members = stack(Lists.List(Pir.Member))
-    let held = one.members.of(from.m.members.used()) else []
+    let held = one.members.of(from.members.used()) else []
     for member in held {
       var row = member
       row.name = name(&to, &from, member.name)
@@ -78,9 +74,9 @@ positional fn push_block(to: &Output.Output, from: &Output.Output, block: u32) {
 }
 
 /// Puts the function [f] of [from] behind those of [to], and returns the number of its name there.
-export positional fn function(to: &Output.Output, from: &Output.Output, f: Pir.Function) -> u32 {
+export positional fn function(to: &Output.Output, from: &Pir.Module, f: Pir.Function) -> u32 {
   let body = stack(Pir.Body)
-  if not Pir.show(of = &from.m, function = f, to = &body) {
+  if not Pir.show(of = &from, function = f, to = &body) {
     to.room.mark_short()
     return 0
   }
@@ -97,7 +93,7 @@ export positional fn function(to: &Output.Output, from: &Output.Output, f: Pir.F
   made.counted = f.counted
   made.calls = f.calls
   params(&to, &from, body.params)
-  outcomes(&to, &from, f.gives.of(from.m.outcomes.used()) else [])
+  outcomes(&to, &from, f.gives.of(from.outcomes.used()) else [])
   for one in body.steps {
     var step = one
     step.symbol = name(&to, &from, one.symbol)
@@ -129,30 +125,39 @@ export positional fn function(to: &Output.Output, from: &Output.Output, f: Pir.F
   return made.name
 }
 
+/// Puts all of [from] behind [to], which has none of its names but as those that [from] calls or takes the address of.
+/// Push blocks go with the functions that read them.
+export positional fn module(to: &Output.Output, from: &Pir.Module) {
+  for one in from.tables.used() { table(&to, &from, one, name(&to, &from, one.name)) }
+  for one in from.cells.used() { to.room.push(&to.m.cells, name(&to, &from, one)) }
+  for one in from.externals.used() { external(&to, &from, one) }
+  for one in from.functions.used() { let _ = function(&to, &from, one) }
+}
+
 /// The same for the external [one].
-export positional fn external(to: &Output.Output, from: &Output.Output, one: Pir.External) {
+export positional fn external(to: &Output.Output, from: &Pir.Module, one: Pir.External) {
   var row = one
   row.name = name(&to, &from, one.name)
   row.library = name(&to, &from, one.library)
   row.symbol = name(&to, &from, one.symbol)
   row.version = name(&to, &from, one.version)
-  row.takes = to.room.put_all(&to.m.types, one.takes.of(from.m.types.used()) else [])
-  row.gives = to.room.put_all(&to.m.types, one.gives.of(from.m.types.used()) else [])
+  row.takes = to.room.put_all(&to.m.types, one.takes.of(from.types.used()) else [])
+  row.gives = to.room.put_all(&to.m.types, one.gives.of(from.types.used()) else [])
   let params_at = to.m.params.count
-  params(&to, &from, one.params.of(from.m.params.used()) else [])
+  params(&to, &from, one.params.of(from.params.used()) else [])
   row.params.at = params_at
   let outcomes_at = to.m.outcomes.count
-  outcomes(&to, &from, one.outcomes.of(from.m.outcomes.used()) else [])
+  outcomes(&to, &from, one.outcomes.of(from.outcomes.used()) else [])
   row.outcomes.at = outcomes_at
   to.room.push(&to.m.externals, row)
 }
 
 /// The same for the table [one], under the number [name] that it has in [to].
-export positional fn table(to: &Output.Output, from: &Output.Output, one: Pir.Table, name: u32) {
+export positional fn table(to: &Output.Output, from: &Pir.Module, one: Pir.Table, name: u32) {
   var row = one
   row.name = name
   row.at = to.m.data.count
   let bytes = u64(one.count) * u64(max(one.type.kind.bytes(), 1))
-  to.room.push_all(&to.m.data, from.m.data.used()[u64(one.at)..][0..bytes] else [])
+  to.room.push_all(&to.m.data, from.data.used()[u64(one.at)..][0..bytes] else [])
   to.room.push(&to.m.tables, row)
 }

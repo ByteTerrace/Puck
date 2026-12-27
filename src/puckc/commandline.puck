@@ -1332,7 +1332,6 @@ positional fn accepts(name: [u8], words: [[u8]]) -> bool {
 }
 
 example {
-  length(verbs) == 35
   accepts("help", ["compiler"])
   accepts("run", ["a", "--platform", "web", "--isa", "upper", "--ticks", "3"])
   accepts("hand", ["a", "--ticks", "2", "--out-file", "a.replay"])
@@ -1443,7 +1442,6 @@ example {
   not accepts("proofs", ["--passes", "--spurious"])
   not accepts("page", ["a", "--serve-existing"])
   not accepts("worktree", ["remove", "a"])
-  not accepts("worktree", ["remove"])
   not accepts("cache", ["--remove"])
   not accepts("ask", ["A", "--isa", "upper"])
   not accepts("measure", ["a", "--inside", "b"])

@@ -315,7 +315,7 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
   s.more(less)
   for term in k.f.falls.each(k.heads.terms) {
     if term.of == Modules.amount {
-      Bounding.put_amount(&k, &s, term.atom, 0, Relations.opposite(term.times))
+      Bounding.put_amount(&k, &s, term.atom, k.given, Relations.opposite(term.times))
       continue
     }
     let whole = Sayings.param_value(&k, term.of)

@@ -468,7 +468,7 @@ positional fn lowers_as(
   }
   // The walk empties the memory in which the facts of the function before lie.
   let facts = stack(Proven.Facts)
-  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, &facts)
+  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, one.given, &facts)
   t.w.l.facts = facts
   // The first proof told of each check that rests on what a choice by a secret asks. One that is left is a fault.
   for short in facts.fails {

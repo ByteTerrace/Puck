@@ -382,11 +382,11 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
     v.misses = v.misses or unit.lacks != nowhere
     for k in 0..unit.externals.count {
       let row = t.o.m.externals.get(i64(unit.externals.at) + i64(k)) else { break }
-      Merging.external(&v.o, &t.o, row)
+      Merging.external(&v.o, &t.o.m, row)
     }
     for k in 0..unit.functions.count {
       let f = t.o.m.functions.get(i64(unit.functions.at) + i64(k)) else { break }
-      let name = Merging.function(&v.o, &t.o, f)
+      let name = Merging.function(&v.o, &t.o.m, f)
       places(&v, nth, k, name)
     }
   }
@@ -442,7 +442,7 @@ positional fn tables(v: &Versions) {
     let t = &worker(entry.worker)[0]
     let one = t.o.m.tables.get(entry.nth) else { continue }
     let name = v.o.symbol(entry.name)
-    if not takes(&v, name) { Merging.table(&v.o, &t.o, one, name) }
+    if not takes(&v, name) { Merging.table(&v.o, &t.o.m, one, name) }
   }
   for entry in cells.used() {
     let name = v.o.symbol(entry.name)
@@ -472,7 +472,7 @@ positional fn asks(v: &Versions) {
     let from = v.handings.count
     for k in 0..want.handed.count {
       var row = t.handed.get(i64(want.handed.at) + i64(k)) else { break }
-      row.symbol = Merging.name(&v.o, &t.o, row.symbol)
+      row.symbol = Merging.name(&v.o, &t.o.m, row.symbol)
       row.taken = v.o.room.put_all(&v.lists, row.taken.each(t.types.used()))
       v.o.room.push(&v.handings, row)
     }
@@ -560,7 +560,10 @@ positional fn orders(v: &Versions) {
   let room: &[u64] = v.o.now.zeros(count)
   let room_ids: &[u32] = v.o.now.zeros(count)
   let had: &[Pir.Function] = v.o.now.zeros(count)
-  if length(keys) != count or length(ids) != count or length(room) != count or length(room_ids) != count
+  if length(keys) != count
+      or length(ids) != count
+      or length(room) != count
+      or length(room_ids) != count
       or length(had) != count {
     return
   }

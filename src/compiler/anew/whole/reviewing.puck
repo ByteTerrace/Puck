@@ -240,7 +240,8 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
   let p = &h.program
   // What was said of no source, as of memory that was not there, can be of any of them.
   let of_sources = count(for one in p.told.used() where not Sourcing.is_remark(one.said))
-  let is_clear = told.is_whole and p.wrong == of_sources
+  // A check that is not proved in a module that is only named is told too, and holds for those whose blocks lead there.
+  let is_clear = told.is_whole and p.wrong == sat(u64(of_sources) + h.unproved.count)
   for at in 0..u32(min(length(v.sources), greatest(u32) - 1)) {
     let is_asked = Verdicts.how_of(&v, at) == .asked
     if not is_asked { continue }

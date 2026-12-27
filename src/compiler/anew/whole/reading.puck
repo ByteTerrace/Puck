@@ -1,6 +1,7 @@
 /// Reads a module: its names, then its types, constants and signatures, each behind what it names, and then the bodies
-/// of its functions and its tests. It stands on top of the reader, the prover and the steps, since it alone has code run:
-/// an item is read, what its code asks is proved, and a number that takes code is run before the next item is read.
+/// of its functions and its tests. It stands on top of the reader, the prover and the steps, since it alone has code
+/// run: an item is read, what its code asks is proved, and a number that takes code is run before the next item is
+/// read.
 ///
 /// Whatever is wrong with one function is told there, and the next one is read as if nothing was. Each item is read
 /// once, so it costs as much as the source is long, and what the code of constants takes to run.
@@ -57,7 +58,6 @@ const nowhere: u32 = Core.nowhere
 // The addresses that each arena of a module begins with.
 const first_bytes: u64 = 1 << 24
 
-
 /// What a module is read in: what stays of it, what lasts as long as one item, and the state between.
 export struct Read {
   kept: Arenas.Arena
@@ -85,7 +85,8 @@ export struct Given {
   types: &[Types.Table]
   others: &[Modules.Shown]
   here: u32
-  proves: bool = true       /// Whether what its constants ask is proved. Who only calls it needs no more than its heads.
+  /// Whether what its constants ask is proved. Who only calls it needs no more than its heads.
+  proves: bool = true
   is_wrong: bool = false    /// Whether a mistake in its text was told, so that something may be missing here.
   crew: Crews.Crew = Crews.Crew()  /// The threads on which bodies are read, none for one after the other.
   /// What a reading before this one asked to have written behind the module ([JsonCode]), and the types that have a
@@ -101,6 +102,9 @@ export struct Given {
   turn: Recalling.Turn = Recalling.Turn()  /// and how its turn is taken where modules are read side by side.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
   imported_whole: [u8] = ""         /// Their [Read.whole], the same way.
+  /// Room for the digits of the numbers without a type, [Spreading.exact_words] of them, whatever they hold. The module
+  /// has its own once it is read, so the next one can take the same room.
+  digits: &[u64]
 }
 
 /// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
@@ -130,7 +134,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.fails = nowhere
   c.nobody = nowhere
   c.missed = nowhere
-  room_for_digits(&c)
+  room_for_digits(&c, given.digits)
   c.s.desk.unknown = c.s.typed(Types.Type(form = .special, name = c.s.run("unknown")))
   c.s.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
   c.s.see(given.others)
@@ -162,9 +166,10 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if not given.is_wrong and c.s.m.stops == 0 {
     let t = &given.types[0] else { return false }
-    let from = &to.work.source
     let tree = &c.s.tree
-    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &from) { return false }
+    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work) {
+      return false
+    }
   }
   if let cache = &given.cache[0] {
     if cache.is_open {
@@ -187,6 +192,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Feeding.unowned(&c)
   Travelling.all(&c, node)
   keep_digits(&c)
+  // The tests are read when all modules are, so until then nothing is proved here.
+  to.proving.rest()
   c.s.m.is_broken = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.remarks(one) })
   if not c.s.m.is_broken {
     nothing_silent(&c.s)
@@ -195,10 +202,9 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   return has_room(&c.s) and not c.work.short
 }
 
-// Puts the digits of the numbers without a type into the scratch of the module, with room for those of one more item.
-positional fn room_for_digits(c: &Writing.Writer) {
+// Puts the digits of the numbers without a type into [words], which has room for those of one more item.
+positional fn room_for_digits(c: &Writing.Writer, words: &[u64]) {
   let had = c.s.m.exacts.pool
-  let words: &[u64] = c.work.zeros(Spreading.exact_words)
   for k in 0..min(had.used, min(length(words), length(had.words))) { words[k] = had.words[k] else { break } }
   c.s.m.exacts.pool = Wholes.Pool(words = words, used = had.used, full = had.full)
 }
@@ -340,7 +346,11 @@ positional fn nothing_silent(s: &Subjects.Subject) {
 }
 
 positional fn has_room(s: &Subjects.Subject) -> bool {
-  return not s.kept.short and not s.code.short and not s.work.short and not s.desk.room.short and not s.book.supply.short
+  return not s.kept.short
+      and not s.code.short
+      and not s.work.short
+      and not s.desk.room.short
+      and not s.book.supply.short
 }
 
 /// Gives back what only the reading of [to] and of its tests need. Who reads no tests does so behind [all], and what
@@ -417,16 +427,18 @@ export positional fn close(to: &Read) {
 }
 
 /// Reads the tests of the module [to]. They can use modules that use this one, so all [others] have to be read by then.
-export positional fn tests(to: &Read, others: &[Modules.Shown], by: &Pages.System) -> bool {
+/// [digits] is what [Given.digits] was.
+export positional fn tests(to: &Read, others: &[Modules.Shown], digits: &[u64], by: &Pages.System) -> bool {
   let c = &to.writer
   c.s.see(others)
-  room_for_digits(&c)
+  room_for_digits(&c, digits)
   Establishing.anew(&to.proving)
   // The numbers in the types of all tests are worked out before the first one is read.
   prepared(&c, &to.machine, c.s.node)
   Tests.all(&c, c.s.node)
   Establishing.constants(&to.proving, &c)
   Establishing.tests(&to.proving, &c)
+  keep_digits(&c)
   let tree = &c.s.tree
   let types = &c.s.desk.types[0] else { return false }
   Effects.isolated(&types, &c.s.m, &tree, &c.s.book)

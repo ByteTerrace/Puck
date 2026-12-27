@@ -165,6 +165,7 @@ export struct Knowledge {
   types: &[Types.Table]
   heads: Modules.Heads
   f: Modules.Function
+  given: u32                       /// The types of the version that is walked, or 0.
   outcomes: &[Proven.Outcome]      /// Of each step that is a check.
   numbers: &[bool]          /// Of each value whether it is one number that a range says something of.
   turns: &[u32]             /// Of each loop the most turns,

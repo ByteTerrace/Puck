@@ -68,7 +68,7 @@ export struct Told {
 }
 
 /// How many blocks a unit has, and whether one of them asks a counter of the processor, so that it can come to
-/// something else each time.
+/// something else each time, or leads to a check that is not proved ([Making.Making.unproved]).
 export struct Tally { examples: u32 = 0 properties: u32 = 0 identities: u32 = 0 asks: bool = false }
 
 /// Takes the file [path] with its [text], whose modules are checked if [is_asked] and else only known by name, and
@@ -175,13 +175,14 @@ export positional fn check_coded(
 // Counts the blocks [all] by their units.
 positional fn tally(h: &Making.Making, room: &Supplies.Supply, all: [Trying.Block], to: &[Tally]) {
   let m = &h.steps
-  // By row whether a function asks a counter itself. There are few such, and in most programs none.
+  // By row whether a function asks a counter itself, or has such a check. There are few, and in most programs none.
   let asks: &[bool] = room.zeros(m.functions.count)
   var are_there = false
   for k in 0..length(asks) {
     let body = stack(Pir.Body)
     if not Pir.show(of = &m, function = m.functions.get(k) else Pir.Function(), to = &body) { continue }
-    asks[k] = any(for step in body.steps { step.op == .stamp })
+    let own = Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name)
+    asks[k] = any(for step in body.steps { step.op == .stamp }) or any(for one in h.unproved.used() { one == own })
     are_there = are_there or asks[k]
   }
   let rows = Merged.by_symbol(&room, &m)

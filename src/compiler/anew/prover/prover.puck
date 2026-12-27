@@ -2,7 +2,7 @@
 /// there ([Relations]) and of what lies in memory ([Contents]). What it finds is in [Proven].
 ///
 ///     let proof = stack(Proof.Knowledge)
-///     if Prover.open(&proof, &system) { Prover.walk(&proof, body, f, heads, types, false, &facts) }
+///     if Prover.open(&proof, &system) { Prover.walk(&proof, body, f, heads, types, false, 0, &facts) }
 ///
 /// **Ways.** What a condition says holds in the region behind it. Behind a construct that holds which holds at the end
 /// of each way out of it ([Meetings]).
@@ -54,6 +54,9 @@ export positional fn open(k: &Proof.Knowledge, by: &Pages.System) -> bool {
   return true
 }
 
+/// Gives back what the last walk found, for who walks again much later.
+export positional fn rest(k: &Proof.Knowledge) { k.arena.reset_keeping(to = 0, spare = 0) }
+
 /// Gives back the memory that [open] took, with all that the last walk found.
 export positional fn close(k: &Proof.Knowledge) {
   k.arena.close()
@@ -61,7 +64,8 @@ export positional fn close(k: &Proof.Knowledge) {
 }
 
 /// Walks the code [body] of the function [f] of a module whose functions say [heads], and fills [to]. What lies in the
-/// memory of one that [is_raw] nobody knows. What it finds lies in the memory of [k] and stays until the next walk.
+/// memory of one that [is_raw] nobody knows. [given] is the run of types that stand where [f] leaves some open, for a
+/// version of it, or 0. What it finds lies in the memory of [k] and stays until the next walk.
 export positional fn walk(
   k: &Proof.Knowledge,
   body: Core.Body,
@@ -69,6 +73,7 @@ export positional fn walk(
   heads: Modules.Heads,
   types: &[Types.Table],
   is_raw: bool,
+  given: u32,
   to: &Proven.Facts,
 ) {
   k.arena.reset(0)
@@ -107,6 +112,7 @@ export positional fn walk(
   k.body = body
   k.f = f
   k.heads = heads
+  k.given = given
   k.types = types
   k.outcomes = k.room.zeros(length(body.steps))
   k.made = k.room.zeros(length(body.values))

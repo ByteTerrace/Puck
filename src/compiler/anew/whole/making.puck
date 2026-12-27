@@ -28,6 +28,7 @@ import Guarding
 import Inspecting
 import Linked
 import Lists
+import Merging
 import Modules
 import Pages
 import Pens
@@ -65,8 +66,8 @@ export struct Order {
   /// that, since a program has all of its modules or none.
   keeps_on: bool = false
   wider: bool = false            /// Whether loops and copies of structs are widened ([Linked.Goal.wider]).
-  /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they
-  /// have the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
+  /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they have
+  /// the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
   crew: Crews.Crew = Crews.Crew()
 }
 
@@ -85,6 +86,9 @@ export struct Making {
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
   texts: Lists.List(u8)            // All files that were added, each behind its names and how it was added.
+  /// The names that functions of modules that are only named have in [steps] where a check in them is not proved. Each
+  /// is told.
+  unproved: Lists.List([u8])
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
   begun: bool
   pressed: bool
@@ -167,13 +171,13 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     )
     return refuse(&h, line)
   }
-  if not all_proved(&h) { return false }
+  // Who reads the blocks of many modules goes on, and holds back those that lead to such a check ([Examining]).
+  if not all_proved(&h) and not order.keeps_on { return false }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
   // The shaders of all stages that were asked go into the steps as tables, before anything is linked.
-  if order.shaders
-      and not ShaderStages.put(&h.versions.o.room, &by, &h.versions.o.m, CardTarget.Order(), &told) {
+  if order.shaders and not ShaderStages.put(&h.versions.o.room, &by, &h.versions.o.m, CardTarget.Order(), &told) {
     return said(&h, "", &told)
   }
   h.steps = h.versions.o.m
@@ -191,9 +195,13 @@ positional fn all_proved(h: &Making) -> bool {
     if one.unproved == nowhere or unit.is_asked or unit.is_known { continue }
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
     let at = Sourcing.place_of(&h.program, one.home, one.unproved, 0)
-    are_proved = refuse(&h, h.room.joined(
-      [at, ": a check in `", name, "` may fail. Its file is only named here: ask for it to see what fails"],
-    ))
+    h.room.push(&h.unproved, name)
+    are_proved = refuse(
+      &h,
+      h.room.joined(
+        [at, ": a check in `", name, "` may fail. Its file is only named here: ask for it to see what fails"],
+      ),
+    )
   }
   return are_proved
 }
@@ -255,14 +263,8 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   h.room.push_all(&all, digest)
   h.room.push(&all, u8(order.target))
   for one in stack([
-    order.windows,
-    order.polishes,
-    order.window,
-    order.examples,
-    order.is_library,
-    order.shaders,
-    order.keeps_on,
-    order.wider,
+    order.windows, order.polishes, order.window, order.examples, order.is_library, order.shaders, order.keeps_on,
+    order.wider
   ]) {
     h.room.push(&all, u8(one))
   }
@@ -357,8 +359,8 @@ positional fn made(h: &Making, order: Order) -> bool {
 /// Where a function lies in the code of a linked program, and how much stack it takes with all that it calls.
 export struct Entry { offset: u32 stack: u64 }
 
-/// Links the program of [steps] with examples into [image] and makes no file of it, for who runs it here
-/// ([Examining]). Once for each [Making], behind [steps] with the same [order].
+/// Links the program of [steps] with examples into [image] and makes no file of it, for who runs it here ([Examining]).
+/// Once for each [Making], behind [steps] with the same [order].
 export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -> bool {
   let by = &system(&h)[0]
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
@@ -388,8 +390,7 @@ export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
 }
 
 /// Makes the steps of all that the asked module exports, for who links them into other code, as the shaders do with
-/// `ShaderMath`. They stand in [Making.steps]. What [Making.cache] has of them from the same sources is not made
-/// again.
+/// `ShaderMath`. They stand in [Making.steps]. What [Making.cache] has of them from the same sources is not made again.
 export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
   let key = stack(Lists.List(u8))
   if h.cache.is_open {
@@ -566,16 +567,19 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
 
 // Whether others call the function [f] of the root module by its name.
 positional fn exported(f: Modules.Function) -> bool {
-  return f.marks & .exported != .none and f.marks & (.imported | .shades) == .none and f.opens == 0
-      and f.role == .plain and f.first == nowhere
+  return f.marks & .exported != .none
+      and f.marks & (.imported | .shades) == .none
+      and f.opens == 0
+      and f.role == .plain
+      and f.first == nowhere
 }
 
 // Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of
-// ISA 2.
+// ISA 2. Only these are text that is read, never the program.
 positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Writer) -> bool {
   let room = &h.room
   let text = stack(Lists.List(u8))
-  if not PirText.write(to = &text, of = &h.versions.o.m, from = &room.from) { return false }
+  room.push_all(&text, "module behind\n")
   if order.examples {
     let tried = stack(Lists.List([u8]))
     if not Trying.put(&room, &h.program, &h.versions, &text, &tried) { return false }
@@ -591,7 +595,12 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
     let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
     Guarding.put(&room, &text, order.windows, older, newer, first)
   }
-  return PirText.read(source = text.used(), to = &h.steps, told = &told, from = &room.from)
+  let behind = stack(Pir.Module)
+  if not PirText.read(source = text.used(), to = &behind, told = &told, from = &room.from) { return false }
+  Merging.module(&h.versions.o, &behind)
+  if room.short or h.versions.o.room.short { return refuse(&h, no_memory) }
+  h.steps = h.versions.o.m
+  return true
 }
 
 // Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, and
@@ -631,13 +640,7 @@ positional fn put_clearing(h: &Making, text: &Lists.List(u8)) {
 }
 
 // The page calls what it finds under the name `entry`: the function [start] of the steps.
-positional fn web(
-  h: &Making,
-  origins: &Inspecting.Origins,
-  root: u32,
-  start: [u8],
-  told: &Texts.Writer,
-) -> bool {
+positional fn web(h: &Making, origins: &Inspecting.Origins, root: u32, start: [u8], told: &Texts.Writer) -> bool {
   let by = &system(&h)[0]
   let m = &h.steps
   if not Inspecting.web(&h.program, &origins, &h.versions, &m, &by) { return false }
@@ -676,8 +679,8 @@ export positional fn reveals(h: &Making) -> [u8] {
   return h.press.linked.reveals.used()
 }
 
-/// How many functions of all modules the check of lifetimes did not judge whole ([Auditing.halves]), each listed
-/// behind [names] as a line `Module.function flags`, where the flags are [Summaries.Gaps].
+/// How many functions of all modules the check of lifetimes did not judge whole ([Auditing.halves]), each listed behind
+/// [names] as a line `Module.function flags`, where the flags are [Summaries.Gaps].
 export positional fn halves(h: &Making, names: &Lists.List(u8)) -> u32 {
   var count: u32 = 0
   for n in 0..h.program.shown.count { count = sat(count + halves_of(&h, n, &names)) }
