@@ -351,7 +351,7 @@ the calling function dearer by more than 15 percent and by more than a cycle.
   of the checkout.
 - The copies add no more than about a hundredth to the code of an image or a program, and 1024 bytes more. Where that
   is not enough, those go in first that save the most cycles.
-- `check` tries its blocks with what the limits say alone, and with `--invited` with the copies too.
+- `check` tries its blocks as they are written, and with `--passes` with the copies too.
 
 ### Loops on several cores
 
