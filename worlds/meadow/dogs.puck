@@ -56,7 +56,7 @@ export struct Crook {
 }
 
 const flight: fixed64 = 0.9
-const thrown: fixed64 = 6.5
+const thrown: fixed64 = 8
 
 input gamepads: [Gamepads.Gamepad?; most]
 input onward: [arrive; most]
@@ -94,6 +94,12 @@ export fn arrive(own: &State, who: asker in 0..most, body: Body) -> bool {
   own.waited[who] = 0
   wrap(own.came += 1)
   return true
+}
+
+/// Puts a shepherd and what the crook strikes there, for the examples of those who only read both.
+export fn put(own: &State, who: u32 in 0..most, at: fixed64x2 in -4..=20, hit: fixed64x2?) {
+  own.at[who] = at
+  own.hit[who] = hit
 }
 
 // One tick of a body that is pushed to [push] and looks to [look]. Whoever [is_going] over is not steered.
@@ -156,6 +162,21 @@ fn run(
   return b
 }
 
+// Where a throw goes: where the stick is pushed, or else straight into the picture.
+fn aimed(camera: Cameras.Camera, push: fixed64x2 in -1..=1) -> fixed64x2 in -1..=1 {
+  let is_pushed = abs(push.x) + abs(push.y) > 0.3
+  let way = Cameras.along(camera, if is_pushed then push else (0, -1))
+  return clamp(way / max(sqrt(way.x * way.x + way.y * way.y), 0.01), -1, 1)
+}
+
+example {
+  let camera = Cameras.begun(at = (4, 4), turn = 0, style = style)
+  let ahead = aimed(camera = camera, push = (0, 0))
+  let beside = aimed(camera = camera, push = (0.4, 0))
+  abs(ahead.x * ahead.x + ahead.y * ahead.y - 1) < 0.01
+  abs(ahead.x * beside.x + ahead.y * beside.y) < 0.01
+}
+
 // One tick of a crook, whose owner stands at [home].
 fn fly(crook: Crook, home: fixed64x2 in -4..=20, rate: u32 in 1..=240) -> Crook {
   var c = crook
@@ -178,7 +199,7 @@ example {
     one = fly(crook = one, home = (5, 5), rate = 60)
     far = max(far, one.at.x)
   }
-  far > 6.5 and far < 7 and one.left == 0
+  far > 7.2 and far < 7.8 and one.left == 0
 }
 
 tick {
@@ -221,9 +242,9 @@ tick {
     )
     at[k] = bodies[k].at
     if crooks[k].left == 0 and not is_going and (gamepad.pressed & .west) != .none {
-      let face = bodies[k].face
-      let long = max(sqrt(face.x * face.x + face.y * face.y), 0.01)
-      crooks[k] = Crook(at = bodies[k].at, way = clamp(face / long * thrown, -16, 16), left = flight)
+      let aim = aimed(camera = bodies[k].camera, push = gamepad.push)
+      bodies[k].face = aim
+      crooks[k] = Crook(at = bodies[k].at, way = clamp(aim * thrown, -16, 16), left = flight)
     } else if crooks[k].left > 0 {
       crooks[k] = fly(crook = crooks[k], home = Highland.kept(at = bodies[k].at), rate = rate)
     }
