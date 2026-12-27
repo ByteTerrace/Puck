@@ -130,7 +130,11 @@ fn run(
   if is_down and (leaps or (soon > body.up and speed > top / 2)) { b.rise = leap }
   b.up = clamp(body.up + b.rise / rate, 0, 4)
 
-  let next = Highland.kept(at = body.at + b.way / rate)
+  let free = body.at + b.way / rate
+  let next = Highland.kept(at = free)
+  // The edge of the grass takes the pace that goes against it. The camera would look on into the rock else.
+  if next.x != free.x { b.way.x = 0 }
+  if next.y != free.y { b.way.y = 0 }
   if Highland.floor_at(at = next) <= b.up + 0.05 {
     b.at = next
   } else {
@@ -325,4 +329,13 @@ example {
     later > runs / 3 and glides.at.x > falls.at.x + 0.1
     glides.up == 0 and glides.opens == 0
   }
+}
+
+// At the edge of the grass the camera stays with the shepherd, who runs against the rock.
+example {
+  var one = fresh(at = (2, 7))
+  for _ in 0..240 {
+    one = run(body = one, push = (0, 1), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 60)
+  }
+  one.at.x == 0.15 and abs(one.camera.spot.position.x - 0.15) < 0.05
 }
