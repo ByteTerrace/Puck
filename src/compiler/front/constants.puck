@@ -29,7 +29,12 @@ export positional fn found(c: &Checking.Checking, home: u32, at: u32) -> Checkin
   let own = m.constants.get(at) else { return c.broken() }
   if own.state != .known { return c.broken() }
   if own.holds == .exact { return Operators.exact(own_number(&c, home, own.exact)) }
-  if own.holds == .value { return Operators.value(&c, valued(&c, home, own.numbers, own.type), own.type) }
+  if own.holds == .value {
+    let made = valued(&c, home, own.numbers, own.type)
+    if c.row(own.type).traits & .entries == .none { return Operators.value(&c, made, own.type) }
+    let from = if home == nowhere or home == c.here then c.m.name else m.name
+    return called_by(&c, own, from, made, c.draft.number(c.plain(.u32), 0))
+  }
   if own.holds != .table { return c.broken() }
   let place = imported(&c, home, at)
   if is_flat(&c, own.type) and own.by == 0 {
@@ -116,7 +121,45 @@ export positional fn element(c: &Checking.Checking, found: Checking.Found, node:
       return Operators.value(&c, valued(&c, nowhere, Spans.Span(at = at, count = each), own.type), own.type)
     }
   }
-  return Operators.value(&c, d.pure(Core.Step(op = .look_up, type = own.type, number = found.at), stack([nth])), own.type)
+  let made = d.pure(Core.Step(op = .look_up, type = own.type, number = found.at), stack([nth]))
+  if c.row(own.type).traits & .entries == .none { return Operators.value(&c, made, own.type) }
+  return called_by(&c, own, if own.home == 0 then c.m.name else own.home, made, nth)
+}
+
+/// The name of the function that calls those at the place [nth] of the constant [name] ([Dispatching]).
+export positional fn chooser_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
+  let last: [u8] = if nth == 0 then "" else c.kept.decimal(nth)
+  return c.run(c.kept.joined([c.text(name), "'call", last]))
+}
+
+// The element [made] of the constant [own] of the module [home] with the number [nth]: each function in it is that
+// number, of the type of the place with the name of the function that chooses there. While a constant is made it is a
+// function still.
+positional fn called_by(
+  c: &Checking.Checking,
+  own: Modules.Constant,
+  home: u32,
+  made: u32,
+  nth: u32,
+) -> Checking.Found {
+  if c.is_constant { return Operators.value(&c, made, own.type) }
+  let d = &c.draft
+  let all = stack(Lists.List(u32))
+  let types = d.atoms_of(own.type)
+  var place: u32 = 0
+  for k in 0..length(types) {
+    var is = c.row(types[k]).is
+    if is.form != .entry {
+      d.room.push(&all, d.atom(made, sat(u32(k))))
+      continue
+    }
+    is.name = chooser_name(&c, own.name, place)
+    is.home = home
+    wrap(place += 1)
+    d.room.push(&all, d.pure(Core.Step(op = .raw, type = c.typed(is)), stack([nth])))
+  }
+  if c.row(own.type).is.form == .entry { return Operators.value(&c, all.get(0) else nowhere, own.type) }
+  return Operators.value(&c, d.make(own.type, all.used()), own.type)
 }
 
 /// What the constant [found] is where its value is asked for. A table that has to be read by its elements has none.

@@ -7,6 +7,7 @@ import Arenas
 import Bodies
 import Checking
 import Declaring
+import Dispatching
 import Entering
 import Grammar
 import Modules
@@ -92,6 +93,12 @@ positional fn worked_out(c: &Checking.Checking, item: Ordering.Item) {
 export positional fn read_body(c: &Checking.Checking, at: u32) {
   let f = c.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
+  if f.role == .chosen {
+    Starting.begin(&c, at, f)
+    Dispatching.write(&c, at)
+    Starting.keep(&c, at)
+    return
+  }
   if f.role == .plain and f.whole == nowhere and f.first == nowhere {
     // One that only works out a number can stand in types.
     let params = f.params.of(c.m.params.used()) else []

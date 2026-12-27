@@ -149,6 +149,9 @@ export enum Op {
   call_at            /// Calls the function at the address that the first operand is, by [Step.sort].
   call_host          /// Calls the function [Step.number] of the table of the host.
   draw               /// Draws from the random source [Step.number], at the index that the operand is.
+  /// Runs the `tick` or the `begin` [Step.number] of a test: with the state at the first operand, as the tick that the
+  /// second one says, and with the inputs at the others. One of these that is 0 is all zeros.
+  play
   // ---- What has to hold
   check              /// Asks what [Step.asks] says of its operands.
   assume             /// Knows it without asking.

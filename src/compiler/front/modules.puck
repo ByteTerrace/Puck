@@ -94,7 +94,7 @@ export enum Role {
   block          /// It has a body that a call hands over.
   foreign        /// It belongs to another program, or is called only at an address.
   heard          /// Foreign code calls it.
-  chosen         /// It calls the one that an element of a constant says.
+  chosen         /// It calls the one that the element of [Function.chooses] says whose number it takes.
   made           /// The checker writes it, and no source.
   asked          /// An interface declares it, and whoever implements that has it.
   pass           /// A shader runs it: a vertex, a fragment or a kernel of a pass.
@@ -118,6 +118,7 @@ export flags Marks: u32 {
   loops = 4096         /// It has a loop without a limit.
   repeats = 8192       /// It lies on a cycle of calls.
   counted = 16384      /// The depth of that is counted while it runs.
+  closed = 32768       /// It is [Function.whole] with the types [Function.given] for what that leaves open.
 }
 
 /// A function.
@@ -137,6 +138,8 @@ export struct Function {
   next: u32 = nowhere       /// and the next version of the same.
   first: u32 = nowhere      /// The first version of it, if it has several.
   twin: u32 = nowhere       /// The second function of its name, for floating-point numbers.
+  chooses: u32 = nowhere    /// Of one that chooses the constant whose elements say what it calls,
+  nth: u32 = 0              /// and which function in an element that is.
   lanes: u32 = 0            /// How many lanes a version is for.
   claims: Spans.Span = Spans.Span()  /// What its `where` says, in [Module.claims].
   ends: Spans.Span = Spans.Span()  /// What it gives back, in [Module.ends].

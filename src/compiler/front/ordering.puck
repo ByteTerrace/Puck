@@ -9,6 +9,7 @@ import Checking
 import Lists
 import Modules
 import Naming
+import Typing
 import Views
 
 const nowhere: u32 = Checking.nowhere
@@ -126,6 +127,16 @@ positional fn named_by(c: &Checking.Checking, item: Item, node: u32, all: &Named
   if kind != .Name and kind != .NamedType { return }
   let text = c.word(node, 0)
   let what = c.declared(c.run(text))
+  // `flock.Id` hangs on how many members there can be, and not on what they are.
+  let people = if kind == .NamedType then Typing.declares_names(&c, node) else nowhere
+  if people != nowhere {
+    for at in c.part(people, 1)..c.tree.node(people).next {
+      if c.kind(at) != .Name and c.kind(at) != .Select { continue }
+      let count = c.declared(c.name(at, 0))
+      if count.means == .constant { all.put(Item(sort = .constant, at = count.at)) }
+    }
+    return
+  }
   if what.means == .type {
     all.put(Item(sort = .type, at = what.at))
     // All structs of a family come together.
@@ -138,7 +149,7 @@ positional fn named_by(c: &Checking.Checking, item: Item, node: u32, all: &Named
   }
   if what.means == .constant { all.put(Item(sort = .constant, at = what.at)) }
   if what.means == .field and kind == .NamedType {
-    // `flock.Id` is the name of a member of a field.
+    // A parameter takes the population `flock`.
     let state = first_position(for one in c.m.declared.used() where one.sort == .state) else nowhere
     if state != nowhere { all.put(Item(sort = .type, at = state)) }
   }

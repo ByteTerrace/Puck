@@ -203,30 +203,76 @@ positional fn population_name(c: &Checking.Checking, node: u32) -> [u8] {
 /// The type of the names of the members of the population [type].
 export positional fn names_of(c: &Checking.Checking, type: u32) -> u32 {
   let is = c.row(type).is
+  return names_in(&c, is.count, is.name, is.home)
+}
+
+positional fn names_in(c: &Checking.Checking, count: u32, name: u32, home: u32) -> u32 {
   let types = &c.types[0] else { return 0 }
-  let slot = types.enter_whole(.u32, 0, max(is.count, 1) - 1)
+  let slot = types.enter_whole(.u32, 0, max(count, 1) - 1)
   let parts = types.enter_parts([
     Types.Part(name = c.run("slot"), type = slot),
     Types.Part(name = c.run("generation"), type = c.plain(.u32)),
     Types.Part(name = c.run("population"), type = c.plain(.u64))
   ])
-  return c.typed(Types.Type(
-    form = .record,
-    marks = .names,
-    count = is.count,
-    name = is.name,
-    home = is.home,
-    parts = parts,
-  ))
+  return c.typed(Types.Type(form = .record, marks = .names, count = count, name = name, home = home, parts = parts))
 }
 
-// The population that the first words of [node] name, a field of the state or a member of a struct, or 0.
+// The population that the first [words] of [node] name, a field of the state or a member of a struct, or 0.
 positional fn population_named(c: &Checking.Checking, node: u32, words: u32) -> u32 {
-  let holder = if words == 1 then c.m.state else type_named(&c, c.name(node, 0))
-  let key = c.name(node, if words == 1 then 0 else 2)
+  let holder = holder_of(&c, node, words)
+  let key = c.name(node, sat(words - 1))
   return first(for one in c.parts(holder) where one.name == key and c.row(one.type).is.form == .population {
     one.type
   }) else 0
+}
+
+// What has the field or the member that the last of the first [words] of [node] names: `flock` of the state, `Camp.army`
+// of a struct, and both also of another module.
+positional fn holder_of(c: &Checking.Checking, node: u32, words: u32) -> u32 {
+  if words == 1 { return c.m.state }
+  let own = type_named(&c, c.name(node, 0))
+  if words == 3 and own != 0 { return own }
+  let m = &c.home_of(c.module_named(c.name(node, 0)))[0] else { return 0 }
+  if words == 3 { return if m.is_state_exported then m.state else 0 }
+  let there = Modules.shown(&m, c.name(node, 2)) else { return 0 }
+  return if there.means == .type then (m.declared.get(there.at) else Modules.Declared()).type else 0
+}
+
+/// The node of the population whose members the type `flock.Id` or `Camp.army.Id` at [node] names, if this module
+/// declares it, or [Checking.nowhere].
+export positional fn declares_names(c: &Checking.Checking, node: u32) -> u32 {
+  let whole = c.tree.node(node)
+  let words = wrap(whole.end - whole.first)
+  if (words != 3 and words != 5) or c.word(node, sat(words - 1)) != "Id" { return nowhere }
+  let first = c.declared(c.name(node, 0))
+  let is_field = words == 3 and first.means == .field
+  let is_member = words == 5 and first.means == .type
+  if not is_field and not is_member { return nowhere }
+  let around = if is_field
+      then (first(for one in c.m.declared.used() where one.sort == .state { one.node }) else nowhere)
+      else (c.m.declared.get(first.at) else Modules.Declared()).node
+  if around == nowhere { return nowhere }
+  let key = c.word(node, if is_field then 0 else 2)
+  var part = c.first(around)
+  while part != nowhere bound nowhere {
+    let is_one = c.kind(part) == .Field or c.kind(part) == .Member
+    if is_one and c.word(part, 0) == key and is_population(&c, c.first(part)) { return c.first(part) }
+    part = c.after(around, part)
+  }
+  return nowhere
+}
+
+// The type of the names that the first words of [node] say in front of `.Id`, or 0. It hangs on how many members there
+// can be, and not on what they are, so that a member can keep the name of another one.
+positional fn names_said(c: &Checking.Checking, node: u32, words: u32) -> u32 {
+  let own = declares_names(&c, node)
+  if own != nowhere {
+    let count = counted(&c, c.part(own, 1), Measures.most_slots)
+    if count == 0 { return c.unknown }
+    return names_in(&c, c.row(count).is.count, c.run(population_name(&c, c.tree.parent(own))), c.m.name)
+  }
+  let people = population_named(&c, node, sat(words - 2))
+  return if people == 0 then 0 else names_of(&c, people)
 }
 
 // The type that the module declares by the name [name], or 0.
@@ -425,9 +471,9 @@ positional fn named(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Ch
     if first == "State" { return state(&c, node, at) }
   }
   // The names of the members of a population, and the population that a parameter takes.
-  if (words == 3 or words == 5) and c.word(node, sat(words - 1)) == "Id" {
-    let people = population_named(&c, node, if words == 3 then 1 else 3)
-    if people != 0 { return names_of(&c, people) }
+  if (words == 3 or words == 5 or words == 7) and c.word(node, sat(words - 1)) == "Id" {
+    let names = names_said(&c, node, words)
+    if names != 0 { return names }
   }
   if (at == .parameter or at == .said) and (words == 1 or words == 3) {
     let people = population_named(&c, node, words)

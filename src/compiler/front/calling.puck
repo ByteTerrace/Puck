@@ -1200,15 +1200,15 @@ export positional fn stands_for(c: &Checking.Checking, has: u32, want: u32) -> b
   return all(for k in 0..length(takes) { c.row(takes[k].type).same == c.row(gives[k].type).same })
 }
 
-/// The function [at] by its name [node], where one of the type [type] is due.
-export positional fn by_its_name(c: &Checking.Checking, at: u32, type: u32, node: u32) -> Core.Handed {
+/// The version of the function [at] that takes what the function type [type] says, with the types for what it leaves
+/// open, or nothing if there is none.
+export positional fn version_by(c: &Checking.Checking, at: u32, type: u32, node: u32) -> Core.Handed {
   let f = c.m.functions.get(at) else { return Core.Handed() }
   let is = c.row(type).is
   let parts = c.listed(is.parts)
-  if f.state == .broken { return Core.Handed() }
   if f.params.count != length(parts) {
-    no_stand(&c, node)
-    return Core.Handed()
+    // The second function of a name is for `float32`.
+    return Core.Handed(is = if f.first == nowhere and f.opens == 0 then .function else .nothing, number = at)
   }
   var of = at
   var given: u32 = 0
@@ -1217,40 +1217,52 @@ export positional fn by_its_name(c: &Checking.Checking, at: u32, type: u32, node
     for k in 0..length(heards) { heards[k] = Heard(type = (parts[k] else Types.Part()).type) }
     let all = versions_of(&c, at)
     let left = chosen(&c, at, all, heards, is.of)
-    if left.wrong != nowhere or not is_one(left.all) {
-      no_stand(&c, node)
-      return Core.Handed()
-    }
+    if left.wrong != nowhere or not is_one(left.all) { return Core.Handed() }
     of = all[tzcnt(left.all)] else at
   } else if f.opens != 0 {
     let t = stack(Opens.Taking)
     t.begin(&c, length(c.types_in(f.opens)))
     for k in 0..length(parts) { t.reads(&c, c.param_of(f, k).type, parts[k].type, 3) }
     if is.of != 0 { t.reads(&c, f.gives, is.of, 3) }
-    if not t.is_whole() or t.clash != nowhere {
-      no_stand(&c, node)
-      return Core.Handed()
-    }
+    if not t.is_whole() or t.clash != nowhere { return Core.Handed() }
     given = c.list_of(t.given)
+  } else if f.twin != nowhere {
+    let takes = all(for k in 0..length(parts) { goes_as(&c, parts[k].type, c.param_of(f, k).type) })
+    if not takes { of = f.twin }
   }
-  let own = c.m.functions.get(of) else { return Core.Handed() }
-  let types = c.types_in(given)
-  for k in 0..length(parts) {
-    if goes_as(&c, parts[k].type, Opens.closed(&c, c.param_of(own, k).type, types, node)) { continue }
-    no_stand(&c, node)
-    return Core.Handed()
-  }
-  let gives = Opens.closed(&c, own.gives, types, node)
-  let is_right = if is.of == 0 then gives == 0 or own.marks & .extra != .none else gives != 0 and goes_as(&c, gives, is.of)
+  let _ = node
+  return Core.Handed(is = .function, number = of, types = given)
+}
+
+/// [type] with the types [given] in place of what it leaves open.
+export positional fn closed(c: &Checking.Checking, type: u32, given: [u32], node: u32) -> u32 {
+  return if type == 0 or length(given) == 0 then type else Opens.closed(&c, type, given, node)
+}
+
+/// The function [at] by its name [node], where one of the type [type] is due.
+export positional fn by_its_name(c: &Checking.Checking, at: u32, type: u32, node: u32) -> Core.Handed {
+  let f = c.m.functions.get(at) else { return Core.Handed() }
+  if f.state == .broken { return Core.Handed() }
+  let is = c.row(type).is
+  let parts = c.listed(is.parts)
+  let found = version_by(&c, at, type, node)
+  let own = c.m.functions.get(found.number) else { return Core.Handed() }
+  let types = c.types_in(found.types)
+  let gives = closed(&c, own.gives, types, node)
+  let is_given = if is.of == 0 then gives == 0 or own.marks & .extra != .none else gives != 0 and goes_as(&c, gives, is.of)
+  let is_right = found.is == .function
+      and own.params.count == length(parts)
+      and is_given
+      and all(for k in 0..length(parts) { goes_as(&c, parts[k].type, closed(&c, c.param_of(own, k).type, types, node)) })
   if not is_right {
     no_stand(&c, node)
     return Core.Handed()
   }
-  return Core.Handed(is = .function, number = of, types = given)
+  return found
 }
 
-// Whether each value of [from] is one of [to] as it is stored.
-positional fn goes_as(c: &Checking.Checking, from: u32, to: u32) -> bool {
+/// Whether each value of [from] is one of [to] as it is stored.
+export positional fn goes_as(c: &Checking.Checking, from: u32, to: u32) -> bool {
   let a = c.row(from)
   let b = c.row(to)
   if a.same == b.same { return true }
@@ -1282,23 +1294,9 @@ export positional fn no_entry(c: &Checking.Checking, node: u32) {
   )
 }
 
-/// The function that calls the element of a constant whose number it takes first, for elements of the type [type].
-/// Which functions stand there [Tables] knows when all constants are read.
-export positional fn chooser(c: &Checking.Checking, type: u32) -> u32 {
-  let known = first_position(for one in c.m.functions.used() where one.role == .chosen and one.given == type) else nowhere
-  if known != nowhere { return known }
-  let is = c.row(type).is
-  let from = c.m.params.count
-  c.kept.push(&c.m.params, Modules.Param(name = c.run("at"), type = type))
-  for part in c.listed(is.parts) { c.kept.push(&c.m.params, Modules.Param(name = part.name, type = part.type)) }
-  return c.kept.put(&c.m.functions, Modules.Function(
-    name = c.run("chosen"),
-    home = c.m.name,
-    role = .chosen,
-    params = Spans.since(at = from, end = c.m.params.count),
-    gives = is.of,
-    given = type,
-  ))
+/// The name of the function that calls those at the place [nth] of the constant [name] ([Dispatching]).
+export positional fn chooser_name(c: &Checking.Checking, name: u32, nth: u32) -> u32 {
+  return Constants.chooser_name(&c, name, nth)
 }
 
 // ---- What the type of an expression is, before it is worked out
@@ -1640,6 +1638,7 @@ export positional fn decimal_in(c: &Checking.Checking, node: u32) -> u32 {
 /// Whether something that [node] can give waits for a type: `none`, a variant without its enum, or a list.
 export positional fn waits(c: &Checking.Checking, node: u32) -> bool {
   let one = Typing.ungrouped(&c, node)
+  if bare_of(&c, one) == .hangs { return true }
   match c.kind(one) {
     Name { return c.word(one, 0) == "none" }
     Dotted, List { return true }

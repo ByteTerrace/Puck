@@ -30,9 +30,12 @@ export positional fn compared(
   let is_number = is_numeric(&c, a) and is_numeric(&c, b)
   if is_number { return numbers(&c, op, a, b, node, x, y) }
   let is_order = op != .equal and op != .unequal
-  if a.is == .exact or b.is == .exact { return unlike(&c, a, b, node, x, y) }
   let from = c.row(a.type)
   let to = c.row(b.type)
+  // What may be none beside a value: both have to be there and the same.
+  let can_miss = from.is.form == .maybe or to.is.form == .maybe
+  if can_miss and not is_order { return with_none(&c, op, a, b, node, x, y) }
+  if a.is == .exact or b.is == .exact or can_miss { return unlike(&c, a, b, node, x, y) }
   if is_order {
     c.tell(
       .T007,
@@ -45,8 +48,6 @@ export positional fn compared(
     )
     return c.broken()
   }
-  // A call that may give none beside a value: both have to be there and the same.
-  if from.is.form == .maybe or to.is.form == .maybe { return with_none(&c, op, a, b, node, x, y) }
   let shows = shows_elements(&c, a) and shows_elements(&c, b)
   if shows { return views(&c, op, a, b, node, x, y) }
   if a.type != b.type and from.same != to.same { return unlike(&c, a, b, node, x, y) }

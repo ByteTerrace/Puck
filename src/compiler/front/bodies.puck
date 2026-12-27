@@ -20,6 +20,7 @@ import Comparing
 import Constants
 import Converting
 import Core
+import Dispatching
 import Draft
 import Edges
 import Exacts
@@ -289,8 +290,16 @@ export positional fn stored(
   if found.is == .constant { return stored(&c, Constants.value_of(&c, found, node), type, node) }
   if is.form == .view { return view_in(&c, found, type, node) }
   if found.is == .place and is.form == .reference { return place_in(&c, found, type, node) }
+  if is.form == .entry and found.is == .function {
+    let at = Dispatching.entry(&c, found.at, type, node)
+    return if at == nowhere then nowhere else c.draft.number(type, at)
+  }
   var own = read(&c, found, node)
   if own.is == .broken { return nowhere }
+  if own.is == .value and not c.is_constant and c.row(own.type).traits & .entries != .none {
+    Dispatching.no_value(&c, node)
+    return nowhere
+  }
   if is.form != .maybe { own = asked(&c, own, node) }
   if is.form == .maybe {
     let from = c.row(own.type).is
@@ -345,7 +354,8 @@ export positional fn some(c: &Checking.Checking, of: u32, type: u32) -> u32 {
 
 // `none` as a value of [type].
 positional fn nothing_of(c: &Checking.Checking, type: u32, node: u32) -> Checking.Found {
-  if c.row(type).is.form != .maybe {
+  // Of what names a member of a population it is the one that names nobody.
+  if c.row(type).is.form != .maybe and c.row(type).is.marks & .names == .none {
     c.tell(
       .T032,
       node,
@@ -1424,6 +1434,11 @@ positional fn side(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn is_missing(c: &Checking.Checking, op: Core.Op, node: u32, around: u32) -> Checking.Found {
   let found = value(&c, node, 0)
   if found.is == .broken { return found }
+  let names = found.is == .value and c.row(found.type).is.marks & .names != .none
+  if names and (op == .equal or op == .unequal) {
+    let nobody = nothing_of(&c, found.type, node)
+    return Comparing.compared(&c, op, found, nobody, around, node, node)
+  }
   if found.is != .value or c.row(found.type).is.form != .maybe {
     c.tell(
       .T032,
@@ -1471,12 +1486,34 @@ positional fn hinted(c: &Checking.Checking, nodes: [u32], want: u32) -> u32 {
   return 0
 }
 
+// What [node] gives as one way of a choice. A place that is lent with `&` stays one: its address goes on.
+positional fn way_value(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
+  let found = expression(&c, node, want)
+  if found.is != .place { return found }
+  if not found.is_lent and c.row(want).is.form != .reference { return read(&c, found, node) }
+  let marks: Types.Marks = if found.writes then .writes else .one
+  return Operators.value(&c, found.value, c.typed(Types.Type(form = .reference, marks = marks, of = found.type)))
+}
+
+// The place to which the reference leads that a choice gave, or [found] if it is none.
+positional fn lent(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.is != .value or c.row(found.type).is.form != .reference { return found }
+  var own = led(&c, found)
+  own.is_lent = own.writes
+  own.is_made = true
+  return own
+}
+
 // Leaves the construct [at] with [found], which [node] gave there.
 positional fn way_out(c: &Checking.Checking, at: u32, found: Checking.Found, want: u32, node: u32) -> Way {
   var own = read(&c, settled(&c, found, want, node), node)
   if c.draft.is_dead { return Way(found = own, node = node) }
   let is_maybe = c.row(want).is.form == .maybe
   if not is_maybe { own = asked(&c, own, node) }
+  if own.is == .value and c.row(own.type).traits & .entries != .none {
+    Dispatching.no_value(&c, node)
+    own = c.broken()
+  }
   var known = own
   // Whatever is no number is what the place asks for, or what it is itself.
   let is_other = own.is != .exact and Operators.kind_of(&c, own.type) == .none
@@ -1565,7 +1602,8 @@ positional fn meeting(c: &Checking.Checking, a: u32, b: u32, node: u32, want: u3
   let p = c.row(a).is
   let q = c.row(b).is
   // What one way only reads the whole only reads.
-  if p.form == .view and q.form == .view and p.of == q.of { return if p.marks & .writes == .none then a else b }
+  let are_places = p.form == q.form and (p.form == .view or p.form == .reference)
+  if are_places and p.of == q.of { return if p.marks & .writes == .none then a else b }
   Operators.apart(&c, a, b, node)
   return 0
 }
@@ -1603,11 +1641,11 @@ positional fn choice(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fo
   let ways = stack([Way; 2])
   for k in 0..2u32 {
     let _ = d.enter(at)
-    ways[k] = way_out(&c, at, value(&c, nodes[k], due), due, nodes[k])
+    ways[k] = way_out(&c, at, way_value(&c, nodes[k], due), due, nodes[k])
     d.end()
   }
   c.fails = fails
-  let found = met(&c, at, ways, due, node)
+  let found = lent(&c, met(&c, at, ways, due, node))
   return if test == nowhere then c.broken() else found
 }
 
@@ -1622,15 +1660,15 @@ positional fn instead(c: &Checking.Checking, node: u32, want: u32) -> Checking.F
   let ways = stack([Way; 2])
   let _ = d.enter(at)
   c.fails = at
-  let tried = fitted(&c, value(&c, x, due), due, x)
+  let tried = fitted(&c, way_value(&c, x, due), due, x)
   c.fails = fails
   ways[0] = way_out(&c, at, tried, due, x)
   d.end()
   let _ = d.enter(at)
-  let other = if c.kind(y) == .Block then c.broken() else value(&c, y, if due != 0 then due else open_type(&c, tried))
+  let other = if c.kind(y) == .Block then c.broken() else way_value(&c, y, if due != 0 then due else open_type(&c, tried))
   ways[1] = way_out(&c, at, other, if due != 0 then due else open_type(&c, tried), y)
   d.end()
-  let found = met(&c, at, ways, due, node)
+  let found = lent(&c, met(&c, at, ways, due, node))
   if tried.is != .broken { surely(&c, at, x) }
   return found
 }
@@ -1986,6 +2024,10 @@ positional fn name_it(
     return
   }
   own = read(&c, own, part)
+  if changes and own.is == .value and c.row(own.type).traits & .entries != .none {
+    Dispatching.no_value(&c, part)
+    own = c.broken()
+  }
   if own.is == .broken {
     local.stands = .nothing
     local.type = c.unknown
@@ -3087,7 +3129,7 @@ positional fn matched(c: &Checking.Checking, node: u32, want: u32, is_value: boo
     c.tell(.T022, node, "Every arm leaves, so this match cannot give a value\nplaceholder: 0", "", "")
     return c.broken()
   }
-  let made = met(&c, at, ways.used(), due, node)
+  let made = lent(&c, met(&c, at, ways.used(), due, node))
   return if is_right then made else c.broken()
 }
 
@@ -3116,7 +3158,7 @@ positional fn value_of_block(
     let kind = c.kind(last)
     if kind == .Value {
       let one = c.first(last)
-      way = way_out(&c, at, value(&c, one, want), want, one)
+      way = way_out(&c, at, way_value(&c, one, want), want, one)
     } else if kind == .Match {
       way = way_out(&c, at, matched(&c, last, want, true), want, last)
     } else if kind == .If and c.count(last) == 3 {
@@ -3954,13 +3996,18 @@ positional fn handed(c: &Checking.Checking, node: u32, own: Draft.Local, args: u
 positional fn chosen(c: &Checking.Checking, node: u32, found: Checking.Found, args: u32, want: u32) -> Checking.Found {
   let is = c.row(found.type).is
   let _ = want
-  let at = Calling.chooser(&c, found.type)
-  if at == nowhere { return c.broken() }
+  let at = Dispatching.chooser(&c, found.value)
+  if at == nowhere {
+    all_of(&c, args)
+    return c.broken()
+  }
   let step = Core.Step(op = .call, type = is.of, node = node, number = at)
   let d = &c.draft
   let parts = c.listed(is.parts)
   let values = stack(Lists.List(u32))
-  d.room.push(&values, found.value)
+  // A constant that is no table has one, which is known.
+  let f = c.m.functions.get(at) else Modules.Function()
+  if f.params.count > length(parts) { d.room.push(&values, found.value) }
   if not take_all(&c, node, parts, args, &values) { return c.broken() }
   return calls(&c, step, values.used())
 }

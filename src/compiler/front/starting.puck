@@ -16,12 +16,13 @@ export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) 
   Opening.end(&c)
   Opening.again(&c, f.opens)
   Signing.name_version(&c, f)
-  Preparing.all(&c, f.node)
+  if f.role != .chosen { Preparing.all(&c, f.node) }
   Reckoning.begin(&c)
   c.is_constant = false
   c.function = at
   c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
   c.draws = f.role == .tick or f.role == .begin or f.role == .script
+  if f.role == .chosen { return }
   let block = c.child(f.node, .Block)
   split_names(&c, block)
   if c.plays and c.m.state != 0 {

@@ -6,6 +6,7 @@ import Bodies
 import Checking
 import Constants
 import Core
+import Dispatching
 import Draft
 import Edges
 import Exacts
@@ -244,6 +245,7 @@ export positional fn constant(c: &Checking.Checking, at: u32) {
       else said(&c, &row, type, part)
   if is_right { row.state = .known }
   let _ = c.m.constants.set(index = at, item = row)
+  Dispatching.declare(&c, at)
 }
 
 // Works out what [node] gives for the constant [own], of which the source says no type.
