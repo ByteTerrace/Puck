@@ -28,3 +28,19 @@ export fn twice(t: &Two) {
   turn(t = &t)
   turn(t = &t)
 }
+example {
+  let one = stack([u8; 1024])
+  let two = stack([u8; 1024])
+  let t = stack(Two)
+  t.first.arena.over(one)
+  t.first.room.open(&t.first.arena.source)
+  t.second.arena.over(two)
+  t.second.room.open(&t.second.arena.source)
+  t.first.room.push(&t.first.given, "a")
+  t.second.room.push(&t.second.given, "b")
+  twice(t = &t)
+  t.second.given.count == 0
+  t.second.names.count == 0
+  t.first.given.count == 1
+  t.first.names.count == 0
+}

@@ -2,6 +2,7 @@
 /// gave back counted as over while the block of the next one ran, and with it the new memory that this one had put into
 /// the list by then. So the list was refused as over (E019), although each call had left it whole.
 module GrownBehindABlock
+import Arenas
 import Growable
 import Heaps
 import Lists
@@ -18,4 +19,16 @@ fn put_twice(to: &Lists.List(u32), times: u32 in 0..=100, from: &Heaps.Heap) -> 
     let _ = put(to = &to, item = i, next = (x) { sat(x + 2) }, from = &from.source)
   }
   return to.get(0) else 7
+}
+example {
+  let memory = stack([u8; 4096])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let heap = stack(Heaps.Heap)
+  heap.source = a.source
+  let list = stack(Lists.List(u32))
+  put_twice(to = &list, times = 0, from = &heap) == 7
+  put_twice(to = &list, times = 20, from = &heap) == 0
+  list.count == 40
+  (list.get(38) else 0) == 19
 }

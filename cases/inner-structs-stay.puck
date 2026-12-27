@@ -48,3 +48,20 @@ export positional fn in_a_loop(s: &Shelf, v: [u8]) -> u64 {
   close_all(&s)
   return n
 }
+example {
+  let left = stack([u8; 4096])
+  let right = stack([u8; 4096])
+  let third = stack([u8; 1024])
+  let s = stack(Shelf)
+  s.left.arena.over(left)
+  s.left.room.open(&s.left.arena.source)
+  s.right.arena.over(right)
+  s.right.room.open(&s.right.arena.source)
+  the_other(&s, "hello") == 5
+  let own = stack(Arenas.Arena)
+  own.over(third)
+  s.left.arena.over(left)
+  s.left.room.open(&s.left.arena.source)
+  moved_out(&s, "hello", &own) == 'h'
+}
+// `in_a_loop` and the like write into a desk that was closed, which faults when it runs: they are only checked.

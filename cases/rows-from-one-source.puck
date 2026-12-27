@@ -29,3 +29,14 @@ export fn first(text: [u8], stays: &Supplies.Supply, scratch: &Arenas.Arena) -> 
   let one = all.get(0) else ""
   return one[0] else 0
 }
+example {
+  let one = stack([u8; 4096])
+  let two = stack([u8; 4096])
+  let a = stack(Arenas.Arena)
+  a.over(one)
+  let scratch = stack(Arenas.Arena)
+  scratch.over(two)
+  let stays = stack(Supplies.Supply)
+  stays.open(&a.source)
+  first(text = "hi", stays = &stays, scratch = &scratch) == 'h'
+}

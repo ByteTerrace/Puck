@@ -72,3 +72,22 @@ fn twice(a: &Arenas.Arena, d: &D, n: u32) -> u64 {
   })
   return d.n
 }
+example {
+  let memory = stack([u8; 1024])
+  let other_memory = stack([u8; 1024])
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(memory)
+  b.over(other_memory)
+  let d = stack(D)
+  inside(a = &a, d = &d, n = 3) == 1
+  other(a = &a, b = &b, d = &d, n = 2) == 0
+  before(a = &a, n = 2) == 0
+  away(a = &a, d = &d, n = 2) == 0
+  fresh(a = &a, d = &d, n = 2)
+  d.n == 0
+  d.v = ""
+  kept(a = &a, d = &d, n = 2) == 0
+  anew(a = &a, d = &d, n = 2) == 0
+  twice(a = &a, d = &d, n = 2) == 4
+}

@@ -13,3 +13,11 @@ tick {
   if d != 0 { q = n / d }
   n = wrap(n + d + 1)
 }
+example {
+  zero(y = 3) == 0
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.n == 9
+  own.q == 1
+}
