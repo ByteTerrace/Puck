@@ -34,6 +34,8 @@ import Xxh128
 /// with, and other jobs can use it until then.
 export struct Box {
   name: [u8] = ""            /// The container.
+  /// Where the container is, by which the notes of a download tell it from another one of this name.
+  address: [u8] = ""
   does: u64 = 0              /// The address of a `fn(job, own, act: u32, call: ptr) -> u32`.
   own: u64 = 0               /// What the service needs for it.
 }
@@ -553,7 +555,25 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
   let count = if size == 0 then 0 else u32(min(1 + sat(size - 1) / part_bytes, most_parts))
   let own = j.room.joined([path, ".part\0"])
   let notes = j.room.joined([path, ".parts\0"])
-  let head = j.room.joined([thing.etag, "\n", j.room.decimal(size), " ", j.room.decimal(part_bytes), "\n"])
+  // A tag only tells the writes of one thing apart. The lengths keep the names apart, which can have any letter.
+  let head = j.room.joined([
+    thing.etag,
+    "\n",
+    j.room.decimal(size),
+    " ",
+    j.room.decimal(part_bytes),
+    " ",
+    j.room.decimal(length(box.address)),
+    " ",
+    j.room.decimal(length(box.name)),
+    " ",
+    j.room.decimal(length(name)),
+    "\n",
+    box.address,
+    box.name,
+    name,
+    "\n"
+  ])
   let is_done: &[u8] = j.room.zeros(count)
   let sums: &[u8] = j.room.zeros(count * Xxh128.digest_bytes)
   if j.room.short or length(is_done) != count { return j.short() }

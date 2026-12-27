@@ -224,7 +224,12 @@ export positional fn open(
     )
   ]))
   if room.short { return j.short() }
-  to = Storage.Box(name = own[0].container else "", does = u64(address(act)), own = u64(address(own)))
+  to = Storage.Box(
+    name = own[0].container else "",
+    address = own[0].endpoint else "",
+    does = u64(address(act)),
+    own = u64(address(own)),
+  )
   return true
 }
 

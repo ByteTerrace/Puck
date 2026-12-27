@@ -348,7 +348,8 @@ export positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64
 const two_parts: u64 = 12 << 20      // One of 8 MiB, and the rest.
 
 // Whether the second part breaks off, and how often a part was asked for.
-struct Half { breaks: bool asked: u32 }
+// And whether what is under the name has other bytes with the same tag and the same size.
+struct Half { breaks: bool asked: u32 is_other: bool }
 cell half
 
 // A service with one thing in it, which gives the parts of it that [half] lets through.
@@ -364,7 +365,7 @@ fn give_halves(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
     return 0
   }
   now.asked = sat(now.asked + 1)
-  TrialRuns.fill(&c.into, c.from)
+  TrialRuns.fill(&c.into, sat(c.from + (if now.is_other then two_parts else 0)))
   c.got = length(c.into)
   return 1
 }
@@ -415,6 +416,35 @@ export positional fn resumed(r: &TrialRuns.Run) {
   now.breaks = false
   let is_whole = Storage.download_file(&j, &box, "one", path, &how, &thing)
   TrialRuns.works(&r, &j, "bytes that are not as noted are fetched again", is_whole and is_right(&j, path, right))
+
+  // Another thing with the same tag and the same size, by its name, its container or the account of that.
+  let others: [Storage.Pair] = [
+    Storage.Pair(name = "two", value = "halves"),
+    Storage.Pair(name = "one", value = "others"),
+    Storage.Pair(name = "one", value = "")
+  ]
+  let wanted = stack([u8; 32])
+  Sha256.begin(h = &h)
+  for k in 0..two_parts >> 20 {
+    TrialRuns.fill(&some, two_parts + (k << 20))
+    Sha256.update(h = &h, data = some)
+  }
+  Sha256.finish(h = &h, out = &wanted)
+  for one in others {
+    now.is_other = false
+    now.breaks = true
+    let _ = Storage.download_file(&j, &box, "one", path, &how, &thing)
+    now.is_other = true
+    now.breaks = false
+    let own = stack(box)
+    if one.value == "" { own.address = "https://other/halves" } else { own.name = one.value }
+    let is_other = Storage.download_file(&j, &own, one.name, path, &how, &thing)
+    let what = j.room.joined([
+      "the parts of another thing are not taken: `", own.address, " ", own.name, " ", one.name, "`"
+    ])
+    TrialRuns.works(&r, &j, what, is_other and is_right(&j, path, wanted))
+  }
+  now.is_other = false
 
   for name in stack([part, notes, j.room.joined([path, "\0"])]) { let _ = Surroundings.remove_file(name) }
   TrialRuns.end_job(&j)
