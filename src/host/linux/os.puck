@@ -42,6 +42,7 @@ foreign sysv "libc.so.6" {
   fn sys_mprotect(address: ptr, length: u64, protection: i32) -> i32 as "mprotect" version "GLIBC_2.2.5"
   fn sys_munmap(address: ptr, length: u64) as "munmap" version "GLIBC_2.2.5"
   fn sys_madvise(address: ptr, length: u64, advice: i32) -> i32 as "madvise" version "GLIBC_2.2.5"
+  fn sys_fchmod(fd: i32, mode: u32) -> i32 as "fchmod" version "GLIBC_2.2.5"
   fn sys_chmod(path: ptr, mode: u32) -> i32 as "chmod" version "GLIBC_2.2.5"
   fn sys_readlink(path: ptr, buffer: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
   fn sys_pipe2(fds: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
@@ -170,6 +171,28 @@ export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path,
 /// Creates a new file for writing that only the user of this process can open (mode 0600). Returns `0` if it already
 /// exists or fails.
 export fn open_private(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 384)) }
+
+/// Creates a new file for writing that those can open who can open the file at [like], for a draft that takes the place
+/// of that one. Until it has these rights nobody else can open it. With no file there it is as with [open_new]. Returns
+/// `0` if it already exists or fails.
+export fn open_like(path: ptr, like: ptr) -> u64 {
+  let mode = rights_of(path = like) else { return if absent() then open_new(path = path) else 0 }
+  let file = open_private(path = path)
+  if file == 0 or sys_fchmod(fd = fd(of = file), mode = mode) == 0 { return file }
+  let code = errno()
+  close(file = file)
+  let _ = remove(path = path)
+  store(i32, sys_errno(), code)
+  return 0
+}
+
+// The rights of the file at [path], or `none` if statx does not say them.
+fn rights_of(path: ptr) -> u32? {
+  let told = stack(256)
+  // statx from the working directory (AT_FDCWD), with STATX_MODE. The mode lies at 28.
+  if sys_syscall(332, -100, path, 0, 2, told) != 0 { return none }
+  return u32(load(u16, told + 28)) & 0x1FF
+}
 
 /// Opens or creates a file for appending (`O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
 /// failure.
@@ -594,8 +617,12 @@ export fn unfit_to_follow(path: ptr) -> u32? { return none }
 /// Returns the thread-local errno masked to 31 bits.
 export fn last_error() -> u32 { return u32(errno() & 0x7FFFFFFF) }
 
-/// Sets mode 0755 on [path], making it executable. Returns `false` on failure.
-export fn make_executable(path: ptr) -> bool { return sys_chmod(path = path, mode = 493) == 0 }
+/// Lets everybody run the file at [path] who can read it. Returns `false` on failure.
+export fn make_executable(path: ptr) -> bool {
+  let mode = rights_of(path = path) else { return false }
+  // 0444
+  return sys_chmod(path = path, mode = mode | ((mode & 0x124) >> 2)) == 0
+}
 
 /// Returns `true` without unregistering unwind data on Linux.
 export fn remove_unwind(rows: ptr) -> bool { return true }

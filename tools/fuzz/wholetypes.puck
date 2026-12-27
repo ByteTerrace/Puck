@@ -50,6 +50,10 @@ const scalars: u32 = 11
 // through the registers than one of words.
 const styles: [[u32]] = [[0, 1, 7, 8], [3, 4, 5, 2, 11], [3, 3, 3, 5], [9, 10, 1, 3, 14]]
 
+// What a struct of [draw] with `even` mixes, as places in [plains], and its most members.
+const evens: [u32; 6] = [1, 0, 9, 15, 16, 8]
+const most_even: u32 = 24
+
 /// The most members, bits and cells of a struct.
 export const most_members: u32 = 12
 const most_bits: u32 = 5000
@@ -71,7 +75,7 @@ export struct Types {
 }
 
 /// Draws the structs of a program. With [large] the last one has as many members as go by address, or more. With [even]
-/// there is one struct, of 8 to 12 words.
+/// there is one struct of 48 to 128 bytes: of words alone, or of numbers and vectors that differ in width.
 export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisions, large: bool, even: bool) {
   t.room = room
   t.members = Lists.List(memory = [])
@@ -82,7 +86,13 @@ export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisi
   if even {
     let shape = stack(Shape)
     shape = Shape()
-    for _ in 0..8 + d.below(5) { add(&t, &shape, Type(of = 1)) }
+    let is_mixed = d.is_so(50)
+    let least = 384 + 64 * d.below(11)
+    for _ in 0..most_even {
+      if shape.bits >= least { break }
+      let of = if is_mixed then evens[d.below(length(evens))] else 1
+      add(&t, &shape, Type(of = of))
+    }
     t.room.push(&t.shapes, shape)
     return
   }

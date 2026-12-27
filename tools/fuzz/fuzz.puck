@@ -4,6 +4,7 @@
 ///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--invited] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
 raw module Fuzz takes Arenas, Bytes, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Verdicts
 import Arenas
+import BeliefPrograms
 import ChoicePrograms
 import ClosingPrograms
 import Console
@@ -58,6 +59,7 @@ fields    Loops that do one thing to all fields of a struct, or to all but one, 
 orders    Loops whose turns store several things one after the other and read what they have stored.
 closing   Loops with one count up and one down that begin anywhere in their type.
 floats    Comparisons of floating-point numbers and their vectors, joined with others, and what they choose between.
+beliefs   What the checker believes of lanes, structs, defaults, enums and counts. One in four breaks a limit.
 """
 
 enum Kind: u8 {
@@ -69,6 +71,7 @@ enum Kind: u8 {
   orders = 14
   closing = 15
   floats = 16
+  beliefs = 17
 }
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
@@ -88,7 +91,8 @@ const kinds: [Named] = [
   Named(kind = .fields, name = "fields", front = "g"),
   Named(kind = .orders, name = "orders", front = "o"),
   Named(kind = .closing, name = "closing", front = "l"),
-  Named(kind = .floats, name = "floats", front = "v")
+  Named(kind = .floats, name = "floats", front = "v"),
+  Named(kind = .beliefs, name = "beliefs", front = "k")
 ]
 
 struct Wish {
@@ -192,6 +196,7 @@ struct Desk {
   order: OrderPrograms.Program
   close: ClosingPrograms.Program
   float: FloatPrograms.Program
+  belief: BeliefPrograms.Program
   choice: ChoicePrograms.Program
   step: StepPrograms.Program
 }
@@ -258,6 +263,12 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.float.draw(desk.room)
     desk.drawn = desk.float.drawn
     return desk.float.sheet.text.used()
+  }
+  if kind == .beliefs {
+    desk.belief.drawn = desk.drawn
+    desk.belief.draw(desk.room)
+    desk.drawn = desk.belief.drawn
+    return desk.belief.sheet.text.used()
   }
   if kind == .rows {
     desk.row.drawn = desk.drawn
@@ -355,6 +366,23 @@ positional fn tell(path: [u8], verdict: &Verdicts.Verdict) {
   Console.write("\n")
 }
 
+// Whether the drawn program [text] says that no compiler may take it.
+positional fn has_to_fail(text: [u8]) -> bool { return Texts.starts_with(text = text, front = BeliefPrograms.must) }
+
+// Whether [text] says of itself that the compiler may, or has to, refuse it with [word].
+positional fn is_foreseen(text: [u8], word: [u8]) -> bool {
+  if not has_to_fail(text) { return Verdicts.may_say(text, word) }
+  let rest = stack(Texts.Cursor(rest = text[length(BeliefPrograms.must)..] else ""))
+  let due = Texts.trimmed(rest.read_part('\n'))
+  return word != "" and word != "X004" and (due == "" or due == word)
+}
+
+// Tells of a program that the compiler took, though it breaks a limit.
+positional fn tell_taken(path: [u8]) {
+  Console.write(Paths.name_of(path))
+  Console.write(": the compiler takes it, though it has to be refused\n")
+}
+
 // Has the compiler check all programs, and tells which it gets wrong. One that ends it hides those behind it, so then
 // each is checked by itself.
 positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> u32 {
@@ -371,7 +399,7 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
     Verdicts.told(&m, text, &files)
     var refused: u32 = 0
     for file in files.used() {
-      if Verdicts.may_say(Verdicts.read(&m, file.path), Verdicts.word_of(Verdicts.told_of(text, file.path))) {
+      if is_foreseen(Verdicts.read(&m, file.path), Verdicts.word_of(Verdicts.told_of(text, file.path))) {
         refused = sat(refused + 1)
         continue
       }
@@ -390,12 +418,26 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
       Console.write(text)
       wrong = 1
     }
+    if wish.kind.kind == .beliefs {
+      for k in first..end {
+        let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
+        if not has_to_fail(Verdicts.read(&m, path)) or Verdicts.told_of(text, path) != "" { continue }
+        tell_taken(path)
+        wrong = sat(wrong + 1)
+      }
+    }
   } else {
     Console.write("the compiler did not get through all programs, so each is checked by itself\n")
     for k in first..end {
       let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
-      if Verdicts.check(&m, wish.puckc, wish.words.used(), path, &one) { continue }
-      if Verdicts.may_say(Verdicts.read(&m, path), one.word) { continue }
+      let is_right = Verdicts.check(&m, wish.puckc, wish.words.used(), path, &one)
+      let source = Verdicts.read(&m, path)
+      if is_right and has_to_fail(source) {
+        tell_taken(path)
+        wrong = sat(wrong + 1)
+        continue
+      }
+      if is_right or is_foreseen(source, one.word) { continue }
       tell(path, &one)
       wrong = sat(wrong + 1)
     }

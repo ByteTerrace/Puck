@@ -83,7 +83,7 @@ export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
         open = bit
         left += 1
       }
-      if left > 1 or length(known) == 0 { return false }
+      if left > 1 { return false }
       if left == 0 {
         is_shown = true
       } else {
@@ -169,8 +169,12 @@ export positional fn solve(c: &Clauses, most: u64, found: &Lists.List(bool), pro
 positional fn search(c: &Clauses, s: &Search, most: u64, proof: &Lists.List(u32)) -> Answer {
   for k in 0..s.first {
     let bits = clause(&c, k)
+    if length(bits) == 0 {
+      finish(&c, &s, k, &proof)
+      return .never
+    }
     watch(&c, &s, k)
-    let bit = bits[0] else 0
+    let bit = bits[0]
     if length(bits) != 1 or is_set(&s, bit) { continue }
     if is_set(&s, bit ^ 1) {
       finish(&c, &s, k, &proof)
@@ -505,6 +509,19 @@ positional fn meets(c: &Clauses, choice: u32) -> bool {
   return all(for k in 0..c.all.count {
     any(for bit in clause(&c, k) { ((choice >> ((bit >> 1) & 31)) & 1 == 1) == (bit & 1 == 0) })
   })
+}
+
+// No bits meet a clause without any, and the clause itself is the proof, wherever it stands.
+example {
+  let a = stack(Asked)
+  open(&a, &stack([u8; 100000]))
+  add(&a.c, [2, 4])
+  add(&a.c, [])
+  add(&a.c, [3])
+  solve(&a.c, 1000, &a.found, &a.proof) == .never
+  holds(&a.c, a.proof.used())
+  a.c.all.truncate(1)
+  not holds(&a.c, a.proof.used())
 }
 
 // Five things do not fit into four places. That takes many conflicts, and too few steps give no answer.

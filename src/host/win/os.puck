@@ -321,6 +321,39 @@ export fn open_private(path: ptr) -> u64 {
   return file
 }
 
+foreign win64 { fn read_rights_of(path: ptr, asked: u32, to: ptr, room: u32, needed: ptr) -> i32 }
+
+// No list of rights is longer.
+const rights_bytes: u32 = 65536
+
+/// Creates a new file for writing that those can open who can open the file at [like], for a draft that takes the place
+/// of that one. With no file there it is as with [open_new]. Returns `0` if it already exists or fails.
+export fn open_like(path: ptr, like: ptr) -> u64 {
+  let reads = symbol(library = "advapi32.dll", name = "GetFileSecurityW")
+  if reads == null { return 0 }
+  let name = stack([u16; 1024])
+  if path_units(like, name) == 0 { return 0 }
+  // SECURITY_ATTRIBUTES with DACL_SECURITY_INFORMATION of the other file.
+  let security = stack(24)
+  let rights = stack(rights_bytes)
+  store(u32, security, 24)
+  store(ptr, security + 8, rights)
+  let is_told = read_rights_of(
+    at = reads,
+    path = address(name),
+    asked = 4,
+    to = rights,
+    room = rights_bytes,
+    needed = stack(8),
+  ) != 0
+  if not is_told {
+    // Where nothing is there, or the disk has no rights, as FAT, there are none to take over.
+    let code = GetLastError()
+    return if absent() or code == 1 or code == 50 then open_new(path = path) else 0
+  }
+  return opened_with(path = path, access = 0x40000000, share = 0, disposition = 1, flags = 0x80, security = security)
+}
+
 /// Opens or creates a file for appending, sharing read, write, and delete access. Returns `0` on failure.
 export fn open_append(path: ptr) -> u64 {
   return opened(path = path, access = 0x100084, share = 7, disposition = 4)      // SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_APPEND_DATA.

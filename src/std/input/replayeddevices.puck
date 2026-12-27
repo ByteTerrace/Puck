@@ -83,7 +83,7 @@ export positional fn play(r: &Replay, ring: &Devices.Ring, tick: u64, rate: u32,
       r.report(&ring, at)
       // The replay owns both ends. Give each line a whole ring, including both halves of a short press.
       if ring.written.value != ring.taken.value { let _ = ring.take(&state) }
-      r.does(&ring, s, at)
+      r.does(&ring, &state, s, at)
     }
     r.waits = r.reader.read_step(&r.step)
   }
@@ -115,7 +115,7 @@ positional fn put(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i32
   return ring.put(kind = kind, code = code, device = 0, value = value, time = wrap(u32(at)))
 }
 
-positional fn does(r: &Replay, ring: &Devices.Ring, s: ReplayFiles.Step, at: u64) {
+positional fn does(r: &Replay, ring: &Devices.Ring, state: &Devices.Connected, s: ReplayFiles.Step, at: u64) {
   let x = i32(clamp(floor(s.at.x), least(i16), greatest(i16)))
   let y = i32(clamp(floor(s.at.y), least(i16), greatest(i16)))
   match s.act {
@@ -146,10 +146,10 @@ positional fn does(r: &Replay, ring: &Devices.Ring, s: ReplayFiles.Step, at: u64
     }
     size { let _ = put(&ring, .window, u16(Devices.Told.size), Controls.pair(y, x), at) }
     blur { let _ = put(&ring, .window, u16(Devices.Told.blur), 0, at) }
-    text { put_text(&ring, .text, s.words, at) }
+    text { put_text(&ring, &state, .text, s.words, at) }
     compose {
       let _ = put(&ring, .composing, 0, i32(min(length(s.words), Devices.composed_most - 1)), at)
-      put_text(&ring, .composing, s.words, at)
+      put_text(&ring, &state, .composing, s.words, at)
     }
     gamepad, leave, press, release, stick, trigger, finger, turn, pull {
       let one = &r.gamepads[s.player]
@@ -166,12 +166,16 @@ positional fn does(r: &Replay, ring: &Devices.Ring, s: ReplayFiles.Step, at: u64
   }
 }
 
-positional fn put_text(ring: &Devices.Ring, kind: Devices.Kind, words: [u8], time: u64) {
+// Has [state] take what the ring holds as often as the text fills it.
+positional fn put_text(ring: &Devices.Ring, state: &Devices.Connected, kind: Devices.Kind, words: [u8], time: u64) {
   var at: u32 = 0
-  while at < length(words) bound Devices.events_most else { return } {
+  while at < length(words) bound ReplayFiles.bytes_most else { return } {
     let one = Utf8.decode(bytes = words, at = at)
     if one.valid and one.scalar < Utf8.scalar_end {
-      let _ = ring.put_scalar(kind = kind, scalar = one.scalar, time = wrap(u32(time)))
+      if not ring.put_scalar(kind = kind, scalar = one.scalar, time = wrap(u32(time))) {
+        let _ = ring.take(&state)
+        let _ = ring.put_scalar(kind = kind, scalar = one.scalar, time = wrap(u32(time)))
+      }
     }
     at = sat(at + max(one.length, 1))
   }
@@ -811,6 +815,19 @@ example {
   t.plays(5)
   not slot.is_here and other.is_here and t.state.keys.moved[0] == 3 and t.state.keys.typed == 2
   t.replay.count == 1 and t.replay.beside[0].act == .end and not t.replay.waits
+}
+
+// A line can write more letters than the ring takes at a time. Each of them is written, or counted as missed.
+example {
+  let t = stack(Stand)
+  t.ring.open(0)
+  let text = stack([u8; 9100])
+  let front = "world any\nseed 1\n1 text "
+  for i in 0..length(text) { text[i] = front[i] else 'a' + u8(i % 26) }
+  t.replay.begin(text)
+  t.plays(1)
+  let count = length(text) - length(front)
+  count > 2 * Devices.events_most and u64(t.state.keys.typed) + t.state.keys.missed == count
 }
 
 // ---- Lines of a stranger

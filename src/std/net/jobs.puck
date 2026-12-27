@@ -134,8 +134,15 @@ export positional fn close_base(b: &Base) {
   system.release(at = address(b), bytes = Pages.whole(bytes = size(Base)) else 0)
 }
 
-/// Has the setting [name] be [value], whatever the variable of that name says.
+/// Has the setting [name] be [value], whatever the variable of that name says. Any thread can do so, and the lock is
+/// not held.
 export positional fn set(b: &Base, name: [u8], value: [u8]) {
+  lock(&b)
+  put_setting(&b, name, value)
+  unlock(&b)
+}
+
+positional fn put_setting(b: &Base, name: [u8], value: [u8]) {
   let own = Setting(name = b.room.copy(name), value = b.room.copy(value))
   let at = first_position(for one in b.settings.used() where one.name == name) else {
     b.room.push(&b.settings, own)
@@ -267,10 +274,22 @@ export positional fn base_of(j: &Job) -> &[Base] where length(result) == 1 {
 const most_ahead = 1000000000
 
 /// The seconds since 1970, as the services count them.
-export positional fn now(j: &Job) -> u64 {
-  let ahead = base_of(&j)[0].ahead
+export positional fn now(j: &Job) -> u64 { return clock_of(&base_of(&j)[0]) }
+
+positional fn clock_of(b: &Base) -> u64 {
+  let ahead = b.ahead
   let now = i64(min(Surroundings.seconds(), 1 << 40))
   return u64(clamp(now + clamp(ahead, -most_ahead, most_ahead), 0, 1 << 41))
+}
+
+/// Has the clock of all jobs of [b] go by that of a service, which said that it is the second [theirs], if they are
+/// [least] seconds apart or more.
+export positional fn learn_clock(b: &Base, theirs: u64, least: u32) {
+  // The second of two that found it wrong finds it right.
+  lock(&b)
+  let off = i64(min(theirs, 1 << 40)) - i64(min(clock_of(&b), 1 << 40))
+  if off <= -i64(least) or off >= i64(least) { b.ahead = sat(b.ahead + off) }
+  unlock(&b)
 }
 
 /// Has the work of [j] be done in [seconds], or else fail as [Why.late]. With 0 there is no such limit.
@@ -304,31 +323,39 @@ export positional fn setting(j: &Job, name: [u8]) -> [u8] {
 /// Returns the setting or the variable [name], or an empty text.
 export positional fn variable(j: &Job, name: [u8]) -> [u8] {
   let b = &base_of(&j)[0]
-  let at = first_position(for one in b.settings.used() where one.name == name) else {
-    if b.is_alone { return "" }
-    let to: &[u8] = j.room.zeros(answer_bytes)
-    let count = Surroundings.variable(j.room.joined([name, "\0"]), &to) else { return "" }
-    return to[0..count] else ""
-  }
-  return (b.settings.used()[at] else Setting()).value
+  lock(&b)
+  let is_set = any(for one in b.settings.used() where one.name == name)
+  let own = first(for one in b.settings.used() where one.name == name { one.value }) else ""
+  unlock(&b)
+  if is_set { return own }
+  if b.is_alone { return "" }
+  let to: &[u8] = j.room.zeros(answer_bytes)
+  let count = Surroundings.variable(j.room.joined([name, "\0"]), &to) else { return "" }
+  return to[0..count] else ""
 }
 
-/// Returns the bytes of the file [path], or `none` if there is none, or if it has more than [most] bytes.
+/// Returns the bytes of the file [path], or `none` if there is none, if it has more than [most] bytes, or if it does
+/// not say how many.
 export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   if file == 0 { return none }
-  let size = Surroundings.size_of(file) else 0
-  let to: &[u8] = j.room.zeros(min(size, most))
+  let size = Surroundings.size_of(file) else greatest(u64)
+  let own = if size <= most then bytes_of(&j, file, size) else ""
+  Surroundings.close_file(file)
+  if length(own) != size { return none }
+  return own
+}
+
+/// Returns the first [size] bytes of the open [file], or fewer if it has not as many or there is no room for them.
+export positional fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
+  let to: &[u8] = j.room.zeros(size)
   var count: u64 = 0
-  var is_read = size <= most and length(to) == size
-  while is_read and count < size bound greatest(u32) {
+  while count < length(to) bound greatest(u32) {
     let got = Surroundings.read_file(file, count, &to[count..]) else 0
-    is_read = got > 0
+    if got == 0 { break }
     count = min(sat(count + got), length(to))
   }
-  Surroundings.close_file(file)
-  if not is_read { return none }
-  return to[..]
+  return to[0..count]
 }
 
 // ---- Why something did not work

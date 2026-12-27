@@ -1,0 +1,669 @@
+/// Programs that rest on what the checker believes: a bound on one lane or on all, what a struct says of its members, a
+/// default at the end of its type, the case that an enum holds, and a count just past a power of two.
+///
+/// About one in three of those that can be wrong is, by a single step: another lane is asked, a limit lies one further,
+/// a question is left out. Such a program says of itself that a compiler has to refuse it, so one that takes it is
+/// found without a run ([must]).
+module BeliefPrograms
+import Decisions
+import Sheets
+import Supplies
+
+/// How a program begins that no compiler may take. The code that it has to say stands behind it, if one is known.
+export const must: [u8] = "// Must be refused:"
+
+const lane_names: [u8] = "xyzw"
+const member_names: [u8] = "abcd"
+const numbers: [[u8]; 4] = ["u8", "u16", "u32", "u64"]
+
+/// A drawn program.
+export struct Program {
+  drawn: Decisions.Decisions
+  sheet: Sheets.Sheet
+  is_wrong: bool    // Whether it breaks one of its limits.
+}
+
+positional fn say(p: &Program, text: [u8]) { p.sheet.put(text) }
+positional fn number(p: &Program, before: [u8], n: u32) { p.sheet.count(before, n) }
+positional fn letter(p: &Program, of: [u8], nth: u32) { p.sheet.put(if nth < length(of) then of[nth..nth + 1] else "") }
+
+// Writes the head of a program that is refused with [code] if it is wrong.
+positional fn begin(p: &Program, code: [u8]) {
+  if p.is_wrong {
+    say(&p, must)
+    if code != "" { say(&p, " ") }
+    say(&p, code)
+    say(&p, "\n")
+  }
+  say(&p, "/// Drawn by tools/fuzz.\nmodule Made\n")
+}
+
+// A table of [size] numbers, of which each is 100 and its place.
+positional fn put_table(p: &Program, size: u32) {
+  number(&p, "const t: [u32; ", size)
+  say(&p, "] = [")
+  for k in 0..min(size, 400) { number(&p, if k == 0 then "" else ", ", 100 + u32(k)) }
+  say(&p, "]\n")
+}
+
+// ---- Lanes
+
+enum Asked: u8 { one = 0 all = 1 none_over = 2 each = 3 by_type = 4 by_struct = 5 }
+
+positional fn draw_asked(p: &Program) -> Asked {
+  return match p.drawn.below(6) { 0 { .one } 1 { .all } 2 { .none_over } 3 { .each } 4 { .by_type } 5 { .by_struct } }
+}
+
+positional fn put_lane(p: &Program, before: [u8], lane: u32) {
+  say(&p, before)
+  letter(&p, lane_names, lane)
+}
+
+positional fn draw_lanes(p: &Program) {
+  let count = 2 + p.drawn.below(3)
+  let size = 2 + p.drawn.below(19)
+  let how = draw_asked(&p)
+  let lane = p.drawn.below(count)
+  let other = (lane + 1 + p.drawn.below(count - 1)) % count
+  let writes = p.drawn.is_so(40)
+  // What is wrong: a limit one too far, another lane that is asked, or one that is written.
+  let fault = p.drawn.below(if writes then 3 else 2)
+  let is_far = p.is_wrong and (fault == 0 or (fault == 1 and (how == .each or how == .by_type)))
+  let is_other = p.is_wrong and fault == 1
+  let limit = if is_far then size + 1 else 1 + p.drawn.below(size)
+  let written = if p.is_wrong and fault == 2 then lane else other
+  // A checker may know less of lanes than there is to know, and never more.
+  if not p.is_wrong { say(&p, "// Right as well: R005\n") }
+  begin(&p, "R005")
+  put_table(&p, size)
+  // What is known of each lane, or 0.
+  let limits = stack([u32; 4])
+  let says_one = how == .one or (how == .by_struct and p.drawn.is_so(60))
+  for k in 0..count {
+    limits[k] = if says_one then (if k == lane then limit else 0)
+        else if how == .each and k != lane then 1 + p.drawn.below(30)
+        else limit
+  }
+  let is_lent = p.drawn.is_so(50)
+  if how == .by_struct {
+    number(&p, "struct B { n: u32 = 5 v: u32x", count)
+    say(&p, " } where ")
+    if says_one {
+      put_lane(&p, "v.", if is_other then other else lane)
+    } else if is_other {
+      put_lane(&p, "v.", other)
+    } else {
+      say(&p, "all(v")
+    }
+    number(&p, " < ", limit)
+    say(&p, if says_one or is_other then "\n" else ")\n")
+    say(
+      &p,
+      if is_lent then "fn f(s: &B, k: u32) -> u32 {\n  let v = s.v\n"
+          else "fn f(s: B, k: u32) -> u32 {\n  let v = s.v\n",
+    )
+  } else {
+    number(&p, "fn f(v: u32x", count)
+    if how == .by_type { number(&p, " in 0..", limit) }
+    say(&p, ", k: u32) -> u32 {\n")
+  }
+  if how != .by_type and how != .by_struct {
+    say(&p, "  if ")
+    match how {
+      one {
+        put_lane(&p, "v.", if is_other then other else lane)
+        number(&p, " < ", limit)
+      }
+      all { number(&p, if is_other then "any(v < " else "all(v < ", limit) }
+      none_over { number(&p, if is_other then "not all(v >= " else "not any(v >= ", limit) }
+      else {
+        say(&p, "all(v < (")
+        for k in 0..count { number(&p, if k == 0 then "" else ", ", limits[k]) }
+        say(&p, "))")
+      }
+    }
+    say(&p, if how == .all or how == .none_over then ") {\n" else " {\n")
+  } else {
+    say(&p, "  if k < 1000 {\n")
+  }
+  if writes {
+    say(&p, "    var w = v\n")
+    put_lane(&p, "    w.", written)
+    put_lane(&p, " = k\n    return wrap(t[w.", lane)
+    put_lane(&p, "] + 1000 * w.", written)
+    say(&p, ")\n")
+  } else {
+    put_lane(&p, if how == .by_struct then "    return wrap(t[s.v." else "    return wrap(t[v.", lane)
+    say(&p, "] + 1000 * k)\n")
+  }
+  say(&p, "  }\n  return 99\n}\n")
+  if p.is_wrong { return }
+  let is_held = how == .by_type or how == .by_struct
+  for _ in 0..1 + p.drawn.below(4) {
+    let k = p.drawn.below(1000)
+    var holds = true
+    let at = stack([u32; 4])
+    for nth in 0..count {
+      let own = min(limits[nth], 100)
+      let x = if own == 0 then p.drawn.below(5000)
+          else p.drawn.below(if is_held then max(own, 1) else min(own, 1000) + 1 + own / 4)
+      at[nth] = x
+      holds = holds and (own == 0 or x < own)
+    }
+    say(&p, "example {\n")
+    if how == .by_struct { say(&p, "  let s = stack(B(v = (") } else { say(&p, "  f(v = (") }
+    for nth in 0..count { number(&p, if nth == 0 then "" else ", ", at[nth]) }
+    if how == .by_struct {
+      say(&p, if is_lent then ")))\n  f(s = &s, k = " else ")))\n  f(s = s, k = ")
+    } else {
+      say(&p, "), k = ")
+    }
+    number(&p, "", k)
+    number(&p, ") == ", if holds then wrap(100 + at[lane] + 1000 * k) else 99)
+    say(&p, "\n}\n")
+  }
+}
+
+// ---- Structs that say something of their members
+
+const most_members: u32 = 4
+
+// The members `a`, `b` and so on rise: each is below the next one or, where it is not [strict], at most that. The last
+// one has [limit] behind it.
+struct Row { count: u32 in 2..=4 = 2 strict: [bool; 4] limit: u32 in 0..=100 = 0 }
+
+positional fn put_op(p: &Program, r: Row, nth: u32 in 0..4) { say(&p, if r.strict[nth] then " < " else " <= ") }
+
+// Numbers that hold what [r] says, up to its limit.
+positional fn draw_row(p: &Program, r: Row, to: &[u32; 4]) {
+  var last = r.limit
+  for back in 0..4 {
+    let nth = 3 - back
+    if nth >= r.count { continue }
+    // Below this one there has to be room for what is strict in front of it.
+    var needs: u32 = 0
+    for k: u32 in 0..nth { if r.strict[k] { needs = needs + 1 } }
+    let most = sat(last - (if r.strict[nth] then 1 else 0))
+    last = sat(most - p.drawn.below(min(sat(most - needs), 100) + 1))
+    to[nth] = last
+  }
+}
+
+positional fn is_held(r: Row, own: [u32; 4]) -> bool {
+  for k in 0..r.count {
+    let next = if k + 1 < r.count then own[k + 1] else r.limit
+    if own[k] > next or (r.strict[k] and own[k] == next) { return false }
+  }
+  return true
+}
+
+// `S(a = 1, b = 2)`, or with the names `x0` and so on.
+positional fn put_made(p: &Program, r: Row, own: [u32; 4], is_named: bool) {
+  say(&p, "S(")
+  for k in 0..r.count {
+    letter(&p, member_names, k)
+    number(&p, if is_named then " = x" else " = ", if is_named then u32(k) else own[k])
+    say(&p, if k + 1 < r.count then ", " else ")")
+  }
+}
+
+// What a function gives whose table is read at [last], beside the distance of two members.
+positional fn told_of(last: u32, low: u32, high: u32, divides: bool) -> u32 {
+  let far = sat(high - low)
+  return wrap(100 + last + (if divides then 1000 / max(far, 1) else far))
+}
+
+enum Act: u8 { literal = 0 made = 1 member = 2 stays = 3 erased = 4 }
+
+positional fn draw_facts(p: &Program) {
+  let r = stack(Row(count = 2 + p.drawn.below(3)))
+  for k in 0..r.count { r.strict[k] = p.drawn.is_so(50) }
+  let act = match p.drawn.below(6) { 0 { Act.literal } 1, 2 { .made } 3 { .member } 4 { .stays } 5 { .erased } }
+  if act == .erased and not p.is_wrong { for k in 0..r.count { r.strict[k] = false } }
+  // Zeros break only what is strict between two members.
+  let broken = p.drawn.below(if act == .erased then r.count - 1 else r.count)
+  if p.is_wrong { r.strict[broken] = true }
+  r.limit = 4 + p.drawn.below(20)
+  let first = stack([u32; 4])
+  let next = stack([u32; 4])
+  draw_row(&p, r, &first)
+  draw_row(&p, r, &next)
+  if p.is_wrong and (act == .literal or act == .stays) {
+    let own = if act == .literal then &next else &first
+    own[broken] = if broken + 1 < r.count then own[broken + 1] else r.limit
+  }
+  let type = numbers[p.drawn.below(4)]
+  let read = p.drawn.below(r.count - 1)
+  let size = r.limit + (if r.strict[r.count - 1] then 0 else 1)
+  let pad = if act == .erased then 0 else p.drawn.below(3)
+  let bytes = 1 + p.drawn.below(20)
+  begin(&p, if act == .erased then "" else "R021")
+  put_table(&p, size)
+  say(&p, "struct S { ")
+  if pad == 1 { number(&p, "pad: [u8; ", bytes) say(&p, "] = 0 ") }
+  for k in 0..r.count {
+    letter(&p, member_names, k)
+    say(&p, ": ")
+    say(&p, type)
+    number(&p, " = ", first[k])
+    say(&p, " ")
+  }
+  if pad == 2 { number(&p, "pad: [u8; ", bytes) say(&p, "] = 0 ") }
+  say(&p, "} where ")
+  for k in 0..r.count {
+    letter(&p, member_names, k)
+    put_op(&p, r, k)
+    if k + 1 < r.count { letter(&p, member_names, k + 1) say(&p, " and ") } else { number(&p, "", r.limit) }
+  }
+  say(&p, if act == .erased then "\nfn f(all: &[S]" else "\nfn f(s: &S")
+  let own = p.drawn.below(r.count)
+  if act == .made { for k in 0..r.count { number(&p, ", x", u32(k)) say(&p, ": ") say(&p, type) } }
+  if act == .member { say(&p, ", x: ") say(&p, type) }
+  say(&p, ") -> u32 {\n")
+  match act {
+    literal {
+      say(&p, "  s = ")
+      put_made(&p, r, next, false)
+      say(&p, "\n")
+    }
+    made {
+      // The question that is wrong is left out, or lets one more through.
+      let is_left_out = p.is_wrong and p.drawn.is_so(50)
+      say(&p, "  if ")
+      var some = false
+      for k in 0..r.count {
+        if is_left_out and k == broken { continue }
+        if some { say(&p, " and ") }
+        some = true
+        number(&p, "x", u32(k))
+        say(&p, if r.strict[k] and not (p.is_wrong and k == broken) then " < " else " <= ")
+        number(&p, if k + 1 < r.count then "x" else "", if k + 1 < r.count then u32(k) + 1 else r.limit)
+      }
+      say(&p, " { s = ")
+      put_made(&p, r, next, true)
+      say(&p, " }\n")
+    }
+    member {
+      // What lies in front is asked too, but for the first one.
+      let at = if p.is_wrong then broken else own
+      say(&p, "  if ")
+      if at > 0 {
+        say(&p, "s.")
+        letter(&p, member_names, at - 1)
+        put_op(&p, r, (at - 1) & 3)
+        say(&p, "x and ")
+      }
+      say(&p, "x")
+      say(&p, if r.strict[at] and not p.is_wrong then " < " else " <= ")
+      if at + 1 < r.count { say(&p, "s.") letter(&p, member_names, at + 1) } else { number(&p, "", r.limit) }
+      say(&p, " { s.")
+      letter(&p, member_names, at)
+      say(&p, " = x }\n")
+    }
+    stays { }
+    erased { say(&p, "  erase(&all)\n  if length(all) == 0 { return 99 }\n  let s = &all[0]\n") }
+  }
+  // The last member is a place of the table, and no member is above the next one.
+  let last = r.count - 1
+  let divides = r.strict[read] and p.drawn.is_so(50)
+  say(&p, "  return wrap(t[s.")
+  letter(&p, member_names, last)
+  say(&p, if divides then "] + 1000 / wrap(u32(s." else "] + wrap(u32(s.")
+  letter(&p, member_names, read + 1)
+  say(&p, " - s.")
+  letter(&p, member_names, read)
+  say(&p, if divides then ")))\n}\n" else ")))\n}\n")
+  if p.is_wrong { return }
+  if act == .erased {
+    say(&p, "example {\n  let all = stack([S; 3])\n  f(all = &all) == 100 and f(all = &all[0..0]) == 99\n}\n")
+    return
+  }
+  for _ in 0..1 + p.drawn.below(3) {
+    let now = stack([u32; 4])
+    now = first
+    say(&p, "example {\n  let s = stack(S)\n  f(s = &s")
+    if act == .literal { now = next }
+    if act == .made {
+      let given = stack([u32; 4])
+      draw_row(&p, r, &given)
+      if p.drawn.is_so(40) { given[p.drawn.below(r.count)] = p.drawn.below(30) }
+      for k in 0..r.count { number(&p, ", x", u32(k)) number(&p, " = ", given[k]) }
+      if is_held(r, given) { now = given }
+    }
+    if act == .member {
+      let x = p.drawn.below(r.limit + 2)
+      number(&p, ", x = ", x)
+      let before = now[own]
+      now[own] = x
+      if not is_held(r, now) { now[own] = before }
+    }
+    number(&p, ") == ", told_of(now[last], now[read], now[read + 1], divides))
+    for k in 0..r.count {
+      say(&p, "\n  s.")
+      letter(&p, member_names, k)
+      number(&p, " == ", now[k])
+    }
+    say(&p, "\n}\n")
+  }
+}
+
+// ---- Defaults at the ends of their types
+
+const whole_types: [[u8]; 11] = ["u8", "u16", "u32", "u64", "u128", "u256", "i8", "i16", "i32", "i64", "i128"]
+const widths: [u32; 11] = [8, 16, 32, 64, 128, 256, 7, 15, 31, 63, 127]
+
+struct End { type: u32 in 0..11 = 0 form: u32 in 0..6 = 0 by: u32 in 0..256 = 0 }
+
+positional fn put_end(p: &Program, e: End) {
+  let type = whole_types[e.type]
+  match e.form {
+    0, 1 { say(&p, "greatest(") say(&p, type) say(&p, ")") }
+    2 { say(&p, "least(") say(&p, type) say(&p, ")") }
+    3 { say(&p, "greatest(") say(&p, type) number(&p, ") - ", e.by % 100) }
+    4 { number(&p, "1 << ", e.by % widths[e.type]) }
+    5 { number(&p, "", e.by % 100) }
+  }
+}
+
+positional fn draw_end(p: &Program, type: u32 in 0..11) -> End {
+  return End(type = type, form = p.drawn.below(6), by = p.drawn.below(256))
+}
+
+positional fn draw_ends(p: &Program) {
+  p.is_wrong = false
+  begin(&p, "")
+  let count = 1 + p.drawn.below(5)
+  let first = stack([End; 5])
+  let next = stack([End; 5])
+  let is_u256 = p.drawn.is_so(40)
+  for k in 0..count {
+    let type = if is_u256 and k == 0 then 5 else p.drawn.below(11)
+    first[k] = draw_end(&p, type)
+    next[k] = draw_end(&p, type)
+  }
+  say(&p, "struct S {")
+  for k in 0..count {
+    number(&p, " m", u32(k))
+    say(&p, ": ")
+    say(&p, whole_types[first[k].type])
+    say(&p, " = ")
+    put_end(&p, first[k])
+    say(&p, "\n ")
+  }
+  say(&p, "}\nconst t: [S; 3] = [S(), S(")
+  for k in 0..count {
+    number(&p, if k == 0 then "m" else ", m", u32(k))
+    say(&p, " = ")
+    put_end(&p, next[k])
+  }
+  say(&p, "), S()]\n")
+  for k in 0..count {
+    let type = whole_types[first[k].type]
+    number(&p, "fn own", u32(k))
+    say(&p, "() -> ")
+    say(&p, type)
+    number(&p, " {\n  let s = stack(S)\n  return s.m", u32(k))
+    number(&p, "\n}\nfn one", u32(k))
+    say(&p, "(at: u32 in 0..3) -> ")
+    say(&p, type)
+    number(&p, " {\n  let all = stack([S; 3])\n  all[1] = S()\n  return all[at].m", u32(k))
+    number(&p, "\n}\nfn row", u32(k))
+    say(&p, "(at: u32 in 0..3) -> ")
+    say(&p, type)
+    number(&p, " { return t[at].m", u32(k))
+    say(&p, " }\nexample {\n")
+    for way: u32 in 0..4 {
+      number(&p, if way == 0 then "  own" else if way == 1 then "  one" else "  row", u32(k))
+      if way == 0 {
+        say(&p, "()")
+      } else {
+        number(&p, "(at = ", if way == 3 then 1 else p.drawn.below(2) * 2)
+        say(&p, ")")
+      }
+      say(&p, " == ")
+      put_end(&p, if way == 3 then next[k] else first[k])
+      say(&p, "\n")
+    }
+    say(&p, "}\n")
+  }
+}
+
+// ---- Enums and what their cases carry
+
+const most_cases: u32 = 6
+const carried: [[u8]; 9] = ["", "u8", "u16", "u32", "u64", "i32", "bool", "u8 in 3..9", "P"]
+
+struct Held { nth: u32 in 0..6 = 0 n: u32 in 0..256 = 0 }
+
+positional fn put_held(p: &Program, kinds: [u32 in 0..9; 6], h: Held) {
+  number(&p, ".c", h.nth)
+  let kind = kinds[h.nth]
+  if kind == 0 { return }
+  say(&p, "(")
+  match kind {
+    1, 2, 3 { number(&p, "", h.n) }
+    4 { number(&p, "", h.n) say(&p, "000000000000") }
+    5 { number(&p, "-", h.n + 1) }
+    6 { say(&p, if h.n % 2 == 1 then "true" else "false") }
+    7 { number(&p, "", 3 + h.n % 6) }
+    8 { number(&p, "P(x = -", h.n + 1) number(&p, ", y = ", h.n) say(&p, "0000000000)") }
+  }
+  say(&p, ")")
+}
+
+// What `told` makes of [h].
+positional fn told(kinds: [u32 in 0..9; 6], h: Held) -> u64 {
+  let n = u64(h.n)
+  let x: u64 = match kinds[h.nth] {
+    0 { 0 }
+    1, 2, 3 { n }
+    4 { n * 1000000000000 }
+    5 { wrap(0 - (n + 1)) }
+    6 { n % 2 }
+    7 { 3 + n % 6 }
+    8 { wrap(n * 10000000000 - (n + 1)) }
+  }
+  return wrap(x * 10 + h.nth)
+}
+
+positional fn put_long(p: &Program, x: u64) {
+  say(&p, "0x")
+  p.sheet.hex(wrap(u32(x >> 32)), 8)
+  p.sheet.hex(wrap(u32(x)), 8)
+}
+
+positional fn draw_cases(p: &Program) {
+  p.is_wrong = false
+  begin(&p, "")
+  let count = 2 + p.drawn.below(5)
+  let kinds = stack([u32 in 0..9; 6])
+  for k in 0..count {
+    // One in two carries the type of the one in front of it.
+    kinds[k] = if k > 0 and p.drawn.is_so(50) then kinds[k - 1] else p.drawn.below(9)
+  }
+  say(&p, "struct P { x: i32 y: u64 }\nenum E {")
+  for k in 0..count {
+    number(&p, " c", u32(k))
+    if kinds[k] != 0 { say(&p, "(") say(&p, carried[kinds[k]]) say(&p, ")") }
+  }
+  say(&p, " }\nfn told(e: E) -> u64 {\n  match e {\n")
+  for k in 0..count {
+    let kind = kinds[k]
+    number(&p, "    c", u32(k))
+    say(&p, if kind == 0 then " { return " else "(n) { return wrap(")
+    say(&p, match kind {
+      0 { "" }
+      6 { "(if n then 1u64 else 0)" }
+      8 { "wrap(wrap(u64(n.x)) + n.y)" }
+      else { "wrap(u64(n))" }
+    })
+    number(&p, if kind == 0 then "" else " * 10 + ", u32(k))
+    say(&p, if kind == 0 then " }\n" else ") }\n")
+  }
+  say(&p, "  }\n}\n")
+  let all = stack([Held; 8])
+  for k in 0..8 { all[k] = Held(nth = p.drawn.below(count), n = p.drawn.below(256)) }
+  say(&p, "struct S { ")
+  for k in 0..3 {
+    number(&p, "e", u32(k))
+    say(&p, ": E = ")
+    put_held(&p, kinds, all[k])
+    if p.drawn.is_so(40) { number(&p, " n", u32(k)) say(&p, ": u8 = 7") }
+    say(&p, " ")
+  }
+  say(&p, "}\nconst t: [E; 5] = [")
+  for k in 0..5 {
+    if k > 0 { say(&p, ", ") }
+    put_held(&p, kinds, all[3 + k])
+  }
+  say(&p, "]\nfn row(i: u32 in 0..5) -> u64 { ")
+  say(&p, if p.drawn.is_so(50) then "return told(e = t[i]) }\n" else "let e = t[i] return told(e = e) }\n")
+  say(
+    &p,
+    "fn moved(i: u32 in 0..5) -> u64 {\n  let s = stack(S)\n  s.e1 = t[i]\n  return wrap(told(e = s.e0) * 3 + told(e = s.e1) * 5 + told(e = s.e2))\n}\n",
+  )
+  say(&p, "example {\n  let s = stack(S)\n  let own = S()\n")
+  for k in 0..3 {
+    number(&p, "  told(e = s.e", u32(k))
+    say(&p, ") == ")
+    put_long(&p, told(kinds, all[k]))
+    number(&p, "\n  own.e", u32(k))
+    say(&p, " == ")
+    put_held(&p, kinds, all[k])
+    say(&p, "\n")
+  }
+  for k in 0..5 {
+    number(&p, "  row(i = ", u32(k))
+    say(&p, ") == ")
+    put_long(&p, told(kinds, all[3 + k]))
+    number(&p, "\n  moved(i = ", u32(k))
+    say(&p, ") == ")
+    put_long(&p, wrap(told(kinds, all[0]) * 3 + told(kinds, all[3 + k]) * 5 + told(kinds, all[2])))
+    say(&p, "\n")
+  }
+  say(&p, "}\n")
+}
+
+// ---- Counts beside a power of two
+
+const counts: [u32; 18] = [
+  63, 64, 65, 127, 128, 129, 255, 256, 257, 258, 1023, 1025, 4096, 4097, 65535, 65536, 65537, 70000
+]
+
+positional fn draw_counts(p: &Program) {
+  let form = p.drawn.below(5)
+  if form == 3 { p.is_wrong = false }
+  let is_wrong = p.is_wrong
+  let count = counts[p.drawn.below(18)]
+  let times = 1 + p.drawn.below(1000)
+  let over: u32 = if is_wrong then 1 else 0
+  match form {
+    0, 1 {
+      // A row that a loop fills, and one that two loops do.
+      let wide = 1 + p.drawn.below(min(200000 / count, 9))
+      let size = if form == 0 then count else count * wide
+      begin(&p, "")
+      number(&p, "fn f(k: u32 in 0..", size)
+      number(&p, ") -> u32 {\n  let t = stack([u32; ", size)
+      if form == 0 {
+        number(&p, "])\n  for i in 0..", count + over)
+        number(&p, " { t[i] = wrap(u32(i) * ", times)
+        say(&p, " + 1) }\n")
+      } else {
+        let is_wide = is_wrong and p.drawn.is_so(50)
+        number(&p, "])\n  for y in 0..", if is_wide then count else count + over)
+        number(&p, " { for x in 0..", if is_wide then wide + 1 else wide)
+        number(&p, " { t[y * ", wide)
+        number(&p, " + x] = wrap(u32(y * ", wide)
+        number(&p, " + x) * ", times)
+        say(&p, " + 1) } }\n")
+      }
+      number(&p, "  var sum: u32 = 0\n  for i in 0..", size)
+      say(&p, " { sum = wrap(sum * 3 + t[i]) }\n  return wrap(t[k] + sum)\n}\n")
+      if is_wrong { return }
+      var sum: u32 = 0
+      for i in 0..size { sum = wrap(sum * 3 + u32(i) * times + 1) }
+      say(&p, "example {\n")
+      for way in 0..3 {
+        let k = if way == 0 then size - 1 else if way == 1 then 0 else p.drawn.below(size)
+        number(&p, "  f(k = ", k)
+        number(&p, ") == ", wrap(k * times + 1 + sum))
+        say(&p, "\n")
+      }
+      say(&p, "}\n")
+    }
+    2 {
+      // Each draw of a tick has an index of its own, or two have the same.
+      let wide = 2 + p.drawn.below(300)
+      let own = if is_wrong then wide - 1 else wide + p.drawn.below(3)
+      if not is_wrong { say(&p, "// Right as well: R019\n") }
+      begin(&p, "R019")
+      say(&p, "random sea\nstate { d: [u32; 16] }\ntick {\n")
+      number(&p, "  for y in 0..", count)
+      number(&p, " {\n    for x in 0..", wide)
+      number(&p, " { d[(y * ", own)
+      number(&p, " + x) & 15] = random_at(sea, u32(y * ", own)
+      say(&p, " + x)) }\n  }\n}\n")
+    }
+    3 {
+      // A `match` with so many arms.
+      let arms = min(count, 300)
+      begin(&p, "")
+      say(&p, "fn f(k: u32) -> u32 {\n  return match k {\n")
+      for k in 0..arms {
+        number(&p, "    ", u32(k))
+        number(&p, " { ", (u32(k) * times) & 0xFFFF)
+        say(&p, " }\n")
+      }
+      say(&p, "    else { 70000 }\n  }\n}\nexample {\n")
+      for way in 0..5 {
+        let k = if way == 0 then arms - 1 else if way == 1 then arms else p.drawn.below(arms + 2)
+        number(&p, "  f(k = ", k)
+        number(&p, ") == ", if k < arms then (k * times) & 0xFFFF else 70000)
+        say(&p, "\n")
+      }
+      say(&p, "}\n")
+    }
+    4 {
+      // A constant table.
+      let size = min(count, 400)
+      begin(&p, "R005")
+      put_table(&p, size)
+      number(&p, "fn f(k: u32 in 0..", size + over)
+      say(&p, ") -> u32 { return t[k] }\n")
+      if is_wrong { return }
+      number(&p, "example { f(k = ", size - 1)
+      number(&p, ") == ", 99 + size)
+      say(&p, " and f(k = 0) == 100 }\n")
+    }
+  }
+}
+
+/// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
+export positional fn draw(p: &Program, room: Supplies.Supply) {
+  p.sheet.begin(room)
+  p.is_wrong = p.drawn.is_so(35)
+  match p.drawn.below(5) {
+    0 { draw_lanes(&p) }
+    1 { draw_facts(&p) }
+    2 { draw_ends(&p) }
+    3 { draw_cases(&p) }
+    4 { draw_counts(&p) }
+  }
+}
+
+example {
+  let r = stack(Row(count = 3, limit = 4))
+  r.strict[0] = true
+  r.strict[2] = true
+  is_held(r, [1, 2, 3, 0])
+      and is_held(r, [0, 3, 3, 0])
+      and not is_held(r, [2, 2, 3, 0])
+      and not is_held(r, [0, 1, 4, 0])
+  let kinds = stack([u32 in 0..9; 6])
+  kinds[1] = 5
+  kinds[2] = 8
+  told(kinds, Held(nth = 0, n = 9)) == 0
+  told(kinds, Held(nth = 1, n = 0)) == wrap(0u64 - 9)
+  told(kinds, Held(nth = 2, n = 2)) == (20000000000 - 3) * 10 + 2
+}

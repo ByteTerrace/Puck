@@ -705,7 +705,7 @@ const rules: [[u8]; Code] = [
   """,
   SEC06 = "A choice by a secret, `if c then a else b` or `c and d`, runs both sides, so each side can run where the other is meant: it writes nothing, calls nothing that does, and cannot fail.",
   SEC07 = "A function that leaves a type open and decides by `==`, `rank` or `hash` of its values is given no secret for that type.",
-  SEC08 = "`erase` takes a view that can be written, of whole numbers or of structs of them, and `reveal` a whole number of up to 64 bits, a truth value or a view of whole numbers.",
+  SEC08 = "`erase` takes a view that can be written, of whole numbers or of structs of them, if zeros are a value of its elements, and `reveal` a whole number of up to 64 bits, a truth value or a view of whole numbers.",
   SEC09 = "A function that holds a secret calls no function by its address.",
   W013 = "A world runs no `raw` module, and a node entry runs only the raw modules it allows.",
   W014 = "An owner input binds an earlier instance of the module it names, never the instance itself or a later one.",

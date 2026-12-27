@@ -1132,7 +1132,7 @@ Node entries must list all transitive raw modules and platform implementations i
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
 
 `erase(&v)` writes zeros over all that a view shows, in any module, and no pass leaves them out, whoever reads them
-afterwards. A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
+afterwards. So zeros have to be [a value](../cases/refused/SEC08-no-zero.puck) of its elements (`SEC08`). A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
 `reveal(x)` gives a secret as a public value, a whole number of up to 64 bits, a truth value or a view of whole numbers.
 It stays a call in the machine code, so each place where a secret becomes public can be found there.
 
