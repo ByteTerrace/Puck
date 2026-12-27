@@ -20,6 +20,8 @@ const grip: fixed64 = 9           // by how much that can change in a second, on
 const float: fixed64 = 2.5        // and in the air
 const leap: fixed64 = 2.1         // how fast one leaves the ground, and how fast that ends
 const fall: fixed64 = 6
+const sink: fixed64 = 0.32        // how fast one with open wings comes down
+const lift: fixed64 = 1.25        // by how much faster than on foot they carry
 const patience: u32 = 3           // ticks that a shepherd waits for the gamepad of the player, which comes a little later
 const halfway: fixed64 = 18
 
@@ -42,6 +44,7 @@ export struct Body {
   up: fixed64 in 0..=4 = 0               /// above the grass
   rise: fixed64 in -16..=16 = 0          /// how far up in a second
   stride: fixed64 = 0                    /// how far this one ever ran, for the steps
+  opens: fixed64 in 0..=1 = 0            /// how far the cloak is open, which is a pair of wings then
   camera: Cameras.Camera
 }
 
@@ -99,13 +102,18 @@ fn run(
   push: fixed64x2 in -1..=1,
   look: fixed64x2 in -1..=1,
   leaps: bool,
+  holds: bool,
   is_going: bool,
   rate: u32 in 1..=240,
 ) -> Body {
   var b = body
   let is_down = body.up <= Highland.floor_at(at = body.at)
   let hard = max(sqrt(push.x * push.x + push.y * push.y), 1)
-  let wish = if is_going then body.way else Cameras.along(body.camera, clamp(push / hard, -1, 1)) * top
+  // The wings open once the leap is over its height, for whoever still holds on.
+  let is_open = holds and not is_down and body.rise <= 0.6
+  b.opens = clamp(body.opens + (if is_open then 7 else -7) / fixed64(rate), 0, 1)
+  let pace = if is_open then top * lift else top
+  let wish = if is_going then body.way else Cameras.along(body.camera, clamp(push / hard, -1, 1)) * pace
   let change: fixed64 = (if is_down then grip else float) / rate
   b.way = clamp(body.way + clamp(wish - body.way, -change, change), -8, 8)
   let speed = sqrt(b.way.x * b.way.x + b.way.y * b.way.y)
@@ -125,6 +133,8 @@ fn run(
     b.at = if Highland.floor_at(at = beside) <= b.up then beside
         else if Highland.floor_at(at = along) <= b.up then along
         else body.at
+    // Whoever glides into a wall kicks off its stones, and gets over it so.
+    if is_open { b.rise = leap * 0.7 }
   }
   if is_going { b.at.x = min(b.at.x, halfway) }
   let ground = Highland.floor_at(at = b.at)
@@ -132,7 +142,7 @@ fn run(
     b.up = ground
     b.rise = 0
   } else {
-    b.rise = clamp(b.rise - fall / rate, -16, 16)
+    b.rise = clamp(b.rise - fall / rate, if is_open then -sink else -16, 16)
   }
   b.stride = body.stride + speed / rate
   b.camera = Cameras.follow(
@@ -205,6 +215,7 @@ tick {
       push = gamepad.push,
       look = gamepad.right_stick,
       leaps = (gamepad.pressed & .south) != .none,
+      holds = (gamepad.buttons & .south) != .none,
       is_going = is_going,
       rate = rate,
     )
@@ -244,8 +255,8 @@ example {
   var fast = fresh(at = (8.5, 4))
   var slow = fast
   for _ in 0..90 {
-    fast = run(body = fast, push = (0, -1), look = (0, 0), leaps = false, is_going = false, rate = 60)
-    slow = run(body = slow, push = (0, -0.3), look = (0, 0), leaps = false, is_going = false, rate = 60)
+    fast = run(body = fast, push = (0, -1), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 60)
+    slow = run(body = slow, push = (0, -0.3), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 60)
   }
   fast.at.x > 10.4 and slow.at.x < 10 and slow.up == 0
 }
@@ -253,6 +264,44 @@ example {
 // The same way over the wall at the pace of a slow pasture.
 example {
   var one = fresh(at = (8, 4))
-  for _ in 0..40 { one = run(body = one, push = (0, -1), look = (0, 0), leaps = false, is_going = false, rate = 20) }
+  for _ in 0..40 {
+    one = run(body = one, push = (0, -1), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 20)
+  }
   one.at.x > 11 and one.up == 0
+}
+
+// Whoever holds on after a leap comes down later and farther away, over the wall too, at the pace of each pasture, and folds
+// the wings.
+example {
+  for rate in stack([60u32, 20]) {
+    let runs = clamp(rate, 20, 60)
+    var falls = fresh(at = (4, 4))
+    var glides = falls
+    var later: u32 = 0
+    for nth in 0..runs * 3 {
+      let is_first = nth == runs / 2
+      let is_held = nth >= runs / 2 and nth < runs * 5 / 2
+      falls = run(
+        body = falls,
+        push = (0, -1),
+        look = (0, 0),
+        leaps = is_first,
+        holds = false,
+        is_going = false,
+        rate = runs,
+      )
+      glides = run(
+        body = glides,
+        push = (0, -1),
+        look = (0, 0),
+        leaps = is_first,
+        holds = is_held,
+        is_going = false,
+        rate = runs,
+      )
+      if glides.up > 0 and falls.up == 0 { later += 1 }
+    }
+    later > runs / 3 and glides.at.x > falls.at.x + 0.1
+    glides.up == 0 and glides.opens == 0
+  }
 }
