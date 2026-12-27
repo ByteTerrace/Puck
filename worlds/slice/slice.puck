@@ -220,7 +220,12 @@ fn follow(own: &State, player: u32 in 0..4, devices: PlayerDevices.State) -> boo
     }
     own.tracks[t].is_seen = true
     own.tracks[t].to = at
-    if touch.ended { own.finish(t) }
+    if touch.cancelled {
+      own.tracks[t] = Track()
+      wrap(own.lost += 1)
+    } else if touch.ended {
+      own.finish(t)
+    }
   }
   return is_any
 }
@@ -426,6 +431,18 @@ example {
   own.pieces[0].pane.high = (0, 0)
   own.audit()
   own.fault.rule == .shape
+}
+
+positional fn finger(y: u16, begins: bool, lifts: bool, cancelled: bool) -> u64 {
+  return PlayerDevices.packed(sort = .finger, id = 1, begins = begins, ends = lifts, x = 32768, y = y, force = 65535, cancelled = cancelled)
+}
+
+example {
+  let own = stack(State)
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.tracks[0].is_seen = false
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(65535, false, true, true), 0, 0, 0)))
+  own.count == 1 and own.lost == 1 and not own.tracks[0].is_on
 }
 
 // ---- Hands on the world

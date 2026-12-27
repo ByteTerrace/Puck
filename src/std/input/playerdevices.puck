@@ -53,13 +53,14 @@ export struct Touch {
   sort: Sort = .none
   id: u8 in 0..64 = 0          /// It has this number until it is let go.
   began: bool = false          /// Since the last tick.
+  cancelled: bool = false      /// Ended by the system or loss of focus, without a lift.
   ended: bool = false          /// Since the last tick. The next tick has it no more.
   x: fixed64 in 0..=1 = 0
   y: fixed64 in 0..=1 = 0
   force: fixed64 in 0..=1 = 0  /// How hard, or 1 where the device does not say.
 }
 
-// A touch in 64 bits: how hard, y and x in 16 bits each, whether it began and ended, its number in 6 and its sort in 8.
+// A touch in 64 bits: how hard, y and x in 16 bits each, whether it began and ended, its number in 6 and a cancellation bit and its sort in 7.
 const force_at: u32 = 48
 const y_at: u32 = 32
 const x_at: u32 = 16
@@ -67,9 +68,23 @@ const began: u64 = 1 << 15
 const ended: u64 = 1 << 14
 
 /// A touch as [State] holds it. [x], [y] and [force] go up to 65,535.
-export fn packed(sort: Sort, id: u32 in 0..64, begins: bool, ends: bool, x: u16, y: u16, force: u16) -> u64 {
+export fn packed(
+  sort: Sort,
+  id: u32 in 0..64,
+  begins: bool,
+  ends: bool,
+  x: u16,
+  y: u16,
+  force: u16,
+  cancelled: bool,
+) -> u64 {
   let front = (u64(force) << force_at) | (u64(y) << y_at) | (u64(x) << x_at)
-  return front | (if begins then began else 0) | (if ends then ended else 0) | (u64(id) << 8) | u8(sort)
+  return front
+      | (if cancelled then 128 else 0)
+      | (if begins then began else 0)
+      | (if ends then ended else 0)
+      | (u64(id) << 8)
+      | u8(sort)
 }
 
 /// Returns the [nth] touch of [devices], or `none` if there are not so many.
@@ -79,12 +94,13 @@ export fn touch(devices: State, nth: u32) -> Touch? {
   let bits = if nth < 4 then devices.touches[lane]
       else if nth < 8 then devices.touches_more[lane]
       else devices.touches_last[lane]
-  let sort = Sort(u8(bits & 0xFF)) else { return none }
+  let sort = Sort(u8(bits & 0x7F)) else { return none }
   if sort == .none { return none }
   return Touch(
     sort = sort,
     id = u8((bits >> 8) & 63),
     began = bits & began != 0,
+    cancelled = bits & 128 != 0,
     ended = bits & ended != 0,
     x = fixed64((bits >> x_at) & 0xFFFF) / 65535,
     y = fixed64((bits >> y_at) & 0xFFFF) / 65535,
@@ -108,7 +124,12 @@ export fn pressed(control: u32 in 1..Controls.most, at: u16) -> u32 in 1.. { ret
 
 example {
   let devices = State(
-    touches = (packed(sort = .pen, id = 7, begins = true, ends = false, x = 65535, y = 0, force = 65535), 0, 0, 0),
+    touches = (
+      packed(sort = .pen, id = 7, begins = true, ends = false, x = 65535, y = 0, force = 65535, cancelled = false),
+      0,
+      0,
+      0
+    ),
     presses = (pressed(control = 30, at = 32768), pressed(control = 511, at = 65535), 0, 0),
   )
   let one = touch(devices = devices, nth = 0) else { return false }

@@ -401,7 +401,8 @@ Losing keyboard focus cancels an unfinished dead key on Linux even if the world 
 
 The mouse, screen and gamepad share twelve contact places per player, in order of arrival. A place stays taken
 through the tick that tells of the end. `PlayerDevices.State.missed_touches` counts new contacts turned away
-since the last tick. They need a fresh begin to take a place.
+since the last tick. They need a fresh begin to take a place. A cancelled contact ends with both `ended` and
+`cancelled` set, including a screen stroke interrupted by blur. An ordinary lift sets only `ended`.
 
 Unless the table binds fingers or pen, a screen drag stands for the left stick in `Given`. When the drag returns to
 its origin or ends, the actual stick takes over immediately, even if it has not moved. A tap stands for south and

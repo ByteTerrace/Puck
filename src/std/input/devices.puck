@@ -134,6 +134,7 @@ export struct Contact {
   sort: PlayerDevices.Sort = .none
   id: u8 in 0..64 = 0
   began: bool = false
+  cancelled: bool = false
   ended: bool = false
   is_told: bool = false        // Whether [Controls] knows of it, by the number [finger].
   finger: u8 in 0..Controls.fingers = 0
@@ -614,11 +615,18 @@ positional fn touched(c: &Contacts, event: &Event) -> u32 in 0..contacts_most? {
     one.y = y
   }
   one.force = force
+  one.cancelled = phase == .cancel
   one.ended = phase == .end or phase == .cancel
   return at
 }
 
-positional fn lift(c: &Contacts) { for i in 0..contacts_most { if c.all[i].sort != .none { c.all[i].ended = true } } }
+positional fn lift(c: &Contacts) {
+  for i in 0..contacts_most {
+    if c.all[i].sort == .none or c.all[i].ended { continue }
+    c.all[i].ended = true
+    c.all[i].cancelled = true
+  }
+}
 
 // Forgets those that were let go, once they were told of.
 positional fn settle(c: &Contacts) {
@@ -1010,6 +1018,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
       x = u16(clamp(one.x, 0, 65535)),
       y = u16(clamp(one.y, 0, 65535)),
       force = one.force,
+      cancelled = one.cancelled,
     )
     count = sat(count + 1)
   }
@@ -1054,6 +1063,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
         x = u16(place.x),
         y = u16(place.y),
         force = one.force,
+        cancelled = one.cancelled,
       )
       count = sat(count + 1)
     }
@@ -1683,4 +1693,27 @@ example {
   let next = stack(TextInput.Text)
   t.state.words_of(words = &next)
   next.missed == 0 and t.state.keys.typed == waiting_most - 128
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.contact, contact_code(sort = .finger, id = 0, phase = .begin), 0, 0, 1)
+  not t.takes()
+  let normal = stack(Connected)
+  normal = t.state
+  normal.touch(stack(Event(
+    kind = .contact,
+    code = contact_code(sort = .finger, id = 0, phase = .end),
+    device = 0,
+    value = 0,
+    time = 2000,
+  )))
+  t.says(.window, u16(Told.blur), 0, 0, 2)
+  not t.takes()
+  let a = t.state.devices_of(player = 0, now = 16000, moves = false)
+  let b = normal.devices_of(player = 0, now = 16000, moves = false)
+  a.touches != b.touches
+  let gone = PlayerDevices.touch(devices = a, nth = 0) else { return false }
+  gone.ended and gone.cancelled
 }
