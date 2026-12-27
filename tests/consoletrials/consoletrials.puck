@@ -569,6 +569,17 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
     let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
     expect(&m, &b, m.room.joined(["late: each tick twice: ", one.says]), code == 0 and not has(told, "NOD39"), told)
   }
+  // Its ticks run once, and nobody may take that for a proof.
+  let t = stack(Talk)
+  let out = m.room.joined([b.folder, "/twice-full"])
+  let words = stack(["run\0tests/rows/full.puck\0--headless\0--console\0--json\0--fresh\0--twice\0--out\0", out, "\0"])
+  let _ = begin(&m, &b, &t, m.room.joined(words))
+  put(&m, &t, "wait 2")
+  let _ = line_of(&m, &t)
+  put(&m, &t, "quit")
+  let _ = close(&t)
+  let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
+  expect(&m, &b, "late: a world without room for that says so", has(told, "its ticks do not run twice"), told)
 }
 
 struct Twice { words: [u8] out: [u8] says: [u8] }

@@ -248,6 +248,33 @@ export fn take_still(a: &Area, to: &Still) -> Step {
   return step
 }
 
+/// Gives up the picture if its scene is not drawn and the frames go to the scene [next] instead: then nobody would ever
+/// draw it. [take_still] gives [Step.failed] after this. The memory of the picture is kept for the next one.
+export fn leave_still(a: &Area, next: u64) {
+  let still = &a.still
+  if still.number == next or still.number == atomic_add(u64, address(a.scene.number), 0) { return }
+  // Once the frame thread has begun it, it comes to an end by itself.
+  let _ = atomic_compare_exchange(u32, at = address(still.step), expected = u32(Step.roomy), value = u32(Step.failed))
+}
+
+// Scene 1 is drawn and a picture of scene 2 waits, which is to come. Then the first player goes back to the world of
+// scene 1 before that.
+example {
+  let a = stack(Area)
+  let to = stack(Still)
+  a.scene.number = 1
+  a.still.number = 2
+  a.still.step = u32(Step.roomy)
+  leave_still(a = &a, next = 2)
+  take_still(a = &a, to = &to) == .roomy
+  leave_still(a = &a, next = 1)
+  take_still(a = &a, to = &to) == .failed and take_still(a = &a, to = &to) == .idle
+  // One that is drawn already is not taken away.
+  a.still.step = u32(Step.drawing)
+  leave_still(a = &a, next = 1)
+  take_still(a = &a, to = &to) == .drawing
+}
+
 /// Whether [take_still] has something new.
 export fn has_still(a: &Area) -> bool { return atomic_add(u32, address(a.still.step), 0) >= u32(Step.stored) }
 

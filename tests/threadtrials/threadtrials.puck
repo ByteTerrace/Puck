@@ -1,12 +1,12 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/node/stages.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/threadtrials.exe
+///     puckc link tests/threadtrials src/node/stages.puck src/node/seats.puck src/node/refusals.puck src/node/players.puck src/node/plans.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PresentBuffers, Program, RegionTrials, RingTrials, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, WakeTrials
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, Plans, PresentBuffers, Program, RegionTrials, RingTrials, Seats, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, TickEnvs, TurnTrials, WakeTrials
 import AtomicBitSets
 import Console
 import Crews
@@ -21,6 +21,7 @@ import SetTrials
 import StampTrials
 import SystemErrors
 import Texts
+import TurnTrials
 import WakeTrials
 
 entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
@@ -47,6 +48,7 @@ fn command(start: ptr) -> u32 {
   if not waking() { is_right = false }
   for sound in stack([false, true]) { if not ring(sound = sound, milliseconds = milliseconds) { is_right = false } }
   for readers in 1u32..=2 { if not stamps(readers = readers, milliseconds = milliseconds) { is_right = false } }
+  if not turns(milliseconds = milliseconds) { is_right = false }
   Console.write(if is_right then "All held.\n" else "Not all held.\n")
   return m.end(if is_right then 0 else 1)
 }
@@ -145,6 +147,21 @@ fn stamps(readers: u32 in 1..=2, milliseconds: u32) -> bool {
   let wrong = StampTrials.end(t = &t, all = &all)
   tell(all.changes, " changes, ")
   tell(all.looks, " looks that found a new count")
+  return told(wrong = wrong, crew = &t.crew)
+}
+
+fn turns(milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(TurnTrials.Trial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[TurnTrials.Trial], memory, 1)[0]
+  Console.write("turns of two players: ")
+  if not TurnTrials.begin(t = &t, milliseconds = milliseconds) {
+    Console.write("the system gives no thread\n")
+    return false
+  }
+  let wrong = TurnTrials.end(t = &t)
+  tell(t.letters, " letters, ")
+  tell(t.turns, " turns held back")
   return told(wrong = wrong, crew = &t.crew)
 }
 
