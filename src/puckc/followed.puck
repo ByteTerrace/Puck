@@ -105,7 +105,11 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   while length(taken.rest) > 0 bound greatest(u32) {
     let said = taken.read_part('\n')
     let end = Texts.find(text = said, part = " accepted ") else { continue }
-    if count_of(before, said[0..end]) == 0 { return "the run after it makes another plan than the last save gave" }
+    // Without the number of the world: some begin while the others play, as the voyages of harbor do.
+    let start = Texts.find(text = said, part = ": plan ") else { continue }
+    if count_of(before, said[start..end] else said) == 0 {
+      return "the run after it makes another plan than the last save gave"
+    }
   }
   return if one.damaged == "" then "" else go_back(&m, &c, folder, root, store.root, one.damaged)
 }

@@ -651,8 +651,31 @@ struct Edits { changed: [u8] = "" undone: [u8] = "" }
 const unreached = "4294967295"
 
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state. A world
-// that [both] gives another plan goes over to that on the way, and back.
+// that [both] gives another plan goes over to that on the way, and back. A node plays one replay of a family at a time,
+// so where a world begins others of one family, as harbor its voyages, they play one after another.
 positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
+  let text = stack(Lists.List(u8))
+  var left = length(recorded)
+  for round in 0..length(recorded) {
+    if left == 0 { continue }
+    let some = stack(Lists.List(Recorded))
+    for i in 0..length(recorded) { if before(recorded, i) == round { m.room.push(&some, recorded[i]) } }
+    left = sat(left - some.count)
+    let said = replay_each(&m, store, from, some.used(), both)
+    if said == "" { return "" }
+    m.room.push_all(&text, said)
+  }
+  return text.used()
+}
+
+// How many before the one at [i] are of its family.
+positional fn before(recorded: [Recorded], i: u64) -> u64 {
+  let own = recorded[i].family else { return 0 }
+  return count(for k in 0..i where recorded[k].family == own)
+}
+
+// The same for worlds of which no two are of one family.
+positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", unreached])
   // Around the switches the node also runs ticks once more, as it does after a fault.
