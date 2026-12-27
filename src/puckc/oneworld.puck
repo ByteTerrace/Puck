@@ -705,7 +705,7 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
     if there != expected {
       let difference = first_apart(expected, there, recorded)
       is_good = wrong.add(&m, [name, " has another chain or state ", forms[k].said, ": ", difference, "\n"])
-      tell_parting(&m, folder, m.room.joined([own, "/apart"]), forms[k], recorded, difference)
+      tell_parting(&m, folder, "", m.room.joined([own, "/apart"]), forms[k], recorded, difference)
     }
     // And a save goes on with another.
     let begun = run(&m, folder, own, forms[0], half, ["--fresh"]) != ""
@@ -734,7 +734,16 @@ positional fn number_in(text: [u8]) -> u32 {
 
 // Plays the worlds of [folder] once more with the code of this processor and with that of [form], up to the tick that
 // [line] says, and names the fields that differ there. [line] is of [first_apart]: `world <name> <id>: tick <n>`.
-positional fn tell_parting(m: &Shell.Shell, folder: [u8], out: [u8], form: Form, recorded: [Recorded], line: [u8]) {
+// With the text of a replay in [tape] they play by that.
+positional fn tell_parting(
+  m: &Shell.Shell,
+  folder: [u8],
+  tape: [u8],
+  out: [u8],
+  form: Form,
+  recorded: [Recorded],
+  line: [u8],
+) {
   let family = Texts.nth_part(line, ' ', 1)
   let tick = number_in(Texts.nth_part(line, ' ', 4))
   if tick == 0 { return }
@@ -749,10 +758,40 @@ positional fn tell_parting(m: &Shell.Shell, folder: [u8], out: [u8], form: Form,
   let count: u64 = (u64(tick) * most + sat(own - 1)) / max(own, 1)
   let one = m.room.joined([out, "/own"])
   let other = m.room.joined([out, "/", form.word])
-  if run_to(&m, folder, one, forms[0], m.room.decimal(count), ["--fresh"])
-      and run_to(&m, folder, other, form, m.room.decimal(count), ["--fresh"]) {
+  let short = m.room.joined([out, "/short.replay"])
+  if tape != "" {
+    Shell.make_folders(short)
+    if not m.write(short, cut_off(&m, tape, count), false) { return }
+  }
+  let are_there = if tape == ""
+      then run_to(&m, folder, one, forms[0], m.room.decimal(count), ["--fresh"])
+          and run_to(&m, folder, other, form, m.room.decimal(count), ["--fresh"])
+      else run_replay(&m, folder, one, short, []) and run_replay(&m, folder, other, short, ["--end", form.word])
+  if are_there {
     let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said)
   }
+}
+
+// What the replay [tape] says up to the tick [last], where it ends. What it holds the worlds to is left out: one of the
+// two codes would not come to it.
+positional fn cut_off(m: &Shell.Shell, tape: [u8], last: u64) -> [u8] {
+  let made = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = tape))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let words = stack(Texts.Cursor(rest = line))
+    // `60+8000` is a time within the tick 60.
+    let when = Texts.nth_part(words.read_part(' '), '+', 0)
+    if let tick = Texts.parse_u64(text = when) {
+      while Texts.starts_with(text = words.rest, front = " ") bound greatest(u32) { let _ = words.read_part(' ') }
+      let act = Texts.nth_part(words.rest, ' ', 0)
+      if tick > last or act == "holds" or act == "end" { continue }
+    }
+    m.room.push_all(&made, line)
+    m.room.push(&made, '\n')
+  }
+  m.room.push_all(&made, m.room.joined([m.room.decimal(last), " end\n"]))
+  return made.used()
 }
 
 // Lines are sorted as text to ignore worker order. Tick 10 comes before
@@ -814,7 +853,8 @@ positional fn replays(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u
 positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [u8]) -> bool {
   let folder = Paths.folder_of(file)
   let name = m.room.joined([Paths.name_of(folder), "/", Paths.name_of(file)])
-  if ReplayFiles.goes_on(m.read(file) else "") {
+  let tape = m.read(file) else ""
+  if ReplayFiles.goes_on(tape) {
     return wrong.add(&m, [name, " has no `end`, so it would be played for ever\n"])
   }
   if not m.clear(out) { return false }
@@ -831,10 +871,9 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
     let is_made = run_to(&m, folder, own, form, "1", ["--fresh"])
     let there = if is_made then replay(&m, store_in(&m, own), store, recorded, Edits()) else ""
     if there == expected { continue }
-    is_good = wrong.add(
-      &m,
-      [name, " has another chain or state ", form.said, ": ", first_apart(expected, there, recorded), "\n"],
-    )
+    let difference = first_apart(expected, there, recorded)
+    is_good = wrong.add(&m, [name, " has another chain or state ", form.said, ": ", difference, "\n"])
+    tell_parting(&m, folder, tape, m.room.joined([own, "/apart"]), form, recorded, difference)
   }
 
   // The same words with a statement more that does nothing are other rules.
