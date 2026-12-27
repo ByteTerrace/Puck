@@ -22,6 +22,12 @@ const danger: float32x3 = (1, 0.09, 0.035)
 const sand: float32x3 = (0.3, 0.21, 0.33)
 
 fn mixed(a: float32x3, b: float32x3, share: float32) -> float32x3 { return a + (b - a) * clamp(share, 0, 1) }
+// How far the morning has come, from 0 to 1.
+fn morning_of(found: u32) -> float32 {
+  if found == 0 { return 0 }
+  return smooth(from = 0, to = 0.45, x = 1 - float32(found) / float32(Undermoon.morning))
+}
+
 fn smooth(from: float32, to: float32, x: float32) -> float32 {
   let t = clamp((x - from) / (to - from), 0, 1)
   return t * t * (3 - 2 * t)
@@ -39,17 +45,21 @@ fn beds(p: float32x2, seed: float32) -> float32 {
   let y = p.y + p.x * 0.06 + rough(at = p * 0.17 + (seed, 0)) * 1.3
   let a = rough(at = (seed + 0.37, y * 0.9))
   let b = rough(at = (seed + 5.21, y * 3.1 + rough(at = p * 0.6) * 0.4))
-  return a * 1.1 + b * 0.55
+  // Two values, with a thin dark parting between some of the beds.
+  let both = a * 1.1 + b * 0.55
+  return if both > 0.05 then 0.55 else if both < -0.42 then -0.75 else -0.1
 }
 
-// How much a column stands in the way at a place of its layer: 1 in the middle of it, with an edge as wide as [soft].
-fn columns_at(p: float32x2, soft: float32) -> float32 {
+// How much a column stands in the way at a place of its layer: 1 in the middle of it, with an edge as wide as [soft]. What is
+// worn off it by [inset] is only paint: the shadow is that of the whole column, so whoever sees stone before the light
+// is safe.
+fn columns_at(p: float32x2, soft: float32, inset: float32) -> float32 {
   var most: float32 = 0
   for k in 0..Canyon.columns {
     let c = Canyon.column(k = k)
     let x = min(p.x - float32(c.left), float32(c.right) - p.x)
     let y = float32(c.top) - p.y
-    most = max(most, clamp(min(x, y) / soft + 0.5, 0, 1))
+    most = max(most, clamp((min(x, y) - inset) / soft + 0.5, 0, 1))
   }
   return most
 }
@@ -60,10 +70,10 @@ fn reaches(p: float32x2, depth: float32, light: float32, soft: float32) -> float
   let share = clamp(1 - depth / light_far, 0.02, 1)
   // It looks at the lane as far to each side as [Undermoon.sight].
   let side = abs(p.x - light) / (float32(Undermoon.sight) * share)
-  let beam = 1 - smooth(from = 0.93, to = 1.02, x = side)
+  let beam = 1 - smooth(from = 0.99, to = 1.01, x = side)
   if beam <= 0 or depth >= column_far { return beam }
   let through = (column_far - depth) / (light_far - depth)
-  return beam * (1 - columns_at(p = p + (from - p) * through, soft = soft))
+  return beam * (1 - columns_at(p = p + (from - p) * through, soft = soft, inset = 0))
 }
 
 pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
@@ -72,10 +82,13 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
     let light = float32(shown(game.now.light))
     let anger = float32(shown(game.now.seen)) / float32(Undermoon.patience)
+    // In the morning the eye closes, and all red goes out of the world.
+    let dawn = morning_of(found = shown(game.now.found))
     let wide: float32x2 = on * (screen_size.x / screen_size.y, -1)
     // The sky, brighter low down, with a pale moon and a dark one.
     var ink = mixed(a = (0.1, 0.075, 0.2), b = night, share = wide.y * 0.7 + 0.35)
-    let moon = wide - ((-1.05, 0.62) - view.eye * (0.002, 0.004))
+    let hour = float32(shown(game.now.moon)) / float32(Undermoon.night)
+    let moon = wide - ((-1.05 - (1 - hour) * 0.25, -0.35 + hour * 1.05) - view.eye * (0.002, 0.004))
     let m = sqrt(moon.x * moon.x + moon.y * moon.y)
     ink = ink + pale * 0.16 * clamp(1 - m * 0.8, 0, 1) * clamp(1 - m * 0.8, 0, 1)
     ink = mixed(a = ink, b = pale * (0.9 + 0.35 * rough(at = moon * 9)), share = (0.17 - m) * 90)
@@ -101,21 +114,21 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
         - (light, float32(Undermoon.height))
     let far = sqrt(e.x * e.x + e.y * e.y)
     let glow = 1 / (1 + far * far * 0.05)
-    ink = ink + danger * glow * (0.5 + anger * 0.7)
-    let lid = abs(e.y) + e.x * e.x * 0.16
+    ink = ink + (danger * (0.5 + anger * 0.7) * (1 - dawn) + pale * 0.7 * dawn) * glow
+    let lid = abs(e.y) * (1 + dawn * 7) + e.x * e.x * 0.16
     ink = mixed(a = ink, b = (1.6, 0.5, 0.25), share = (1.1 + anger - lid) * 3)
-    ink = mixed(a = ink, b = (0.05, 0, 0.02), share = (0.5 - sqrt(e.x * e.x * 5 + e.y * e.y * 0.6)) * 6)
+    ink = mixed(a = ink, b = (0.05, 0, 0.02), share = (0.5 - dawn - sqrt(e.x * e.x * 5 + e.y * e.y * 0.6)) * 6)
 
     // The columns that throw the shadows, dark against it, with a rim where the light goes past them.
     let p = Layers.behind(view = view, on = on, depth = column_far, screen = screen_size)
-    let worn = rough(at = (p.x * 0.7, p.y * 0.35)) * 0.35 + rough(at = p * 2.3) * 0.12
-    let is_column = columns_at(p = p + (worn, worn * 0.7), soft = 0.12)
+    let worn = 0.06 + abs(rough(at = (p.x * 0.35, p.y * 0.5))) * 0.55 + abs(rough(at = p * 2.3)) * 0.16
+    let is_column = columns_at(p = p, soft = 0.12, inset = worn)
     if is_column > 0 {
-      let deep = columns_at(p = p + (worn, worn * 0.7), soft = 1.4)
+      let deep = columns_at(p = p, soft = 1.1, inset = worn)
       let bed = beds(p = p, seed = 3)
       let near_light = clamp(1 - abs(p.x - light) / 20, 0, 1)
       let rock = mixed(a = sand * (0.2 + 0.16 * bed), b = haze, share = 0.45 - p.y * 0.02)
-          + danger * (1 - deep) * near_light * 0.5
+          + (danger * 0.5 * (1 - dawn) + pale * 0.12 * dawn) * (if deep < 0.86 then float32(1) else 0) * near_light
           + pale * smooth(from = 0.55, to = 0.95, x = 1 - deep) * 0.05
       ink = mixed(a = ink, b = rock, share = is_column)
     }
@@ -127,7 +140,7 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
       let q = Layers.behind(view = view, on = on, depth = depth, screen = screen_size)
       dust += reaches(p = q, depth = depth, light = light, soft = 0.5) * clamp(1.1 - q.y * 0.035, 0.2, 1)
     }
-    ink = ink + danger * dust / 7 * (0.2 + anger * 0.12)
+    ink = ink + mixed(a = danger, b = pale * 0.55, share = dawn) * dust / 7 * (0.2 + anger * 0.12)
     (ink, 1)
   }
   draw 6
@@ -165,12 +178,16 @@ pass lane: graphics(screen) {
     if side < 0 or at.y < lo.y or deep < rough(at = (at.x * 2.1, 0.5)) * 0.06 - 0.03 { discard }
     let light = float32(shown(game.now.light))
     let bed = beds(p = at, seed = 1)
-    let top = 1 - smooth(from = 0.08, to = 0.3 + worn * 0.2, x = deep)
     let foot = clamp(1 - deep * 0.09, 0.12, 1)
     let rock: float32x3 = if slat > 0.5 then (0.05, 0.2, 0.19) else sand * (0.34 + 0.3 * bed) * foot
-    var ink = rock * (0.75, 0.7, 1.05) + pale * top * (0.2, 0.17, 0.24)
+    var ink = rock * (0.75, 0.7, 1.05)
     let red = reaches(p = (at.x, max(at.y, hi.y - 0.4)), depth = 0, light = light, soft = 0.25)
-    ink = ink + danger * red * (top * 0.8 + 0.1 * foot * (1 + bed))
+        * (1 - morning_of(found = shown(game.now.found)))
+    ink = ink + danger * red * 0.1 * foot * (1 + bed)
+    // What carries has an edge of cream, and nothing else has it.
+    if deep < 0.13 + rough(at = (at.x * 1.7, 0.9)) * 0.09 {
+      ink = mixed(a = (0.8, 0.7, 0.52), b = (1.1, 0.34, 0.2), share = red)
+    }
     (ink, 1)
   }
   draw 6, instances = length(Canyon.blocks)
@@ -212,7 +229,7 @@ pass rafts: graphics(screen, blend = over) {
     let side = min(at.x - left, right - at.x)
     if deep < 0 or side < torn * clamp(deep * 3, 0, 1) * 0.8 or deep > 0.75 + torn * 1.3 { discard }
     let dark: float32x3 = (0.022, 0.014, 0.06)
-    let edge: float32x3 = (0.36, 0.3, 0.55)
+    let edge: float32x3 = (0.8, 0.7, 0.52)
     return (if deep < 0.09 + torn * 0.06 then edge else if deep < 0.4 + torn * 0.5 then dark else dark * 2.2, 1)
   }
   draw 6, instances = Canyon.columns
@@ -234,6 +251,7 @@ pass living: graphics(screen, blend = over) {
     }
     let p = corners[i] * 1.6
     let red = reaches(p = (x, y + 0.5), depth = 0, light = float32(shown(game.now.light)), soft = 1.2)
+        * (1 - morning_of(found = shown(game.now.found)))
     let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
     (
       (Layers.seen(view = view, at = (x, y + size * 0.75) + p * size, depth = 0, screen = screen_size), 0, 1),
@@ -274,13 +292,13 @@ fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
   return sqrt(q.x * q.x + q.y * q.y) - r
 }
 
-// The one who plays, and the dial.
+// The one who plays, and the egg.
 pass figures: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, n: u32) {
     let hero = (float32(shown(game.now.hero.at.x)), float32(shown(game.now.hero.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
-    let p = corners[i] * 2.2
-    let at: float32x2 = if n == 0 then (float32(Canyon.dial) + 1, 1.6) else hero + (0, 1)
+    let p = corners[i] * 2.4
+    let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2) else hero + (0, 1)
     (
       (
         Layers.seen(
@@ -298,46 +316,77 @@ pass figures: graphics(screen, blend = over) {
   }
   fragment(p: float32x2, n: u32) -> color0 {
     if n == 0 {
-      let r = sqrt(p.x * p.x + p.y * p.y)
-      let ring = min(
-        abs(r - 1.3) - 0.12,
-        min(abs(r - 0.8) - 0.05, capsule(p = p, a = (0, -1.6), b = (0.5, 1), r = 0.07)),
-      )
-      let cover = clamp(0.5 - ring * 40, 0, 1)
-      let bronze: float32x3 = (0.1, 0.42, 0.38)
-      return ((bronze + pale * smooth(from = 0, to = 1.4, x = p.y - p.x) * 0.4) * cover, cover)
+      let y = p.y + 0.62
+      let r = sqrt(p.x * p.x * (1 + y * 0.22) + y * y * 0.62) - 0.46
+      if r > 0.05 { discard }
+      let spots = rough(at = p * 3.1 + (0.4, 0.2))
+      let shell: float32x3 = if p.x + y * 0.5 > 0.12 + rough(at = p * 5) * 0.12 then (0.36, 0.26, 0.42)
+          else (0.92, 0.82, 0.64)
+      return (if r > 0 then (0.018, 0.012, 0.035) else if spots > 0.24 then shell * (0.35, 0.26, 0.4) else shell, 1)
     }
     let v: float32x2 = (float32(latest(game.now.hero.v.x)), float32(latest(game.now.hero.v.y)))
     let is_left = latest(game.now.hero.is_left)
     let low = if latest(game.now.hero.is_down) then float32(0.55) else 1
     let q: float32x2 = (if is_left then -p.x else p.x, (p.y + 1) / low)
     let speed = abs(v.x) / 7.5
-    let step = Angles.sin(turns = float32(shown(game.now.hero.at.x)) * 0.41)
-    let lean = speed * 0.14
+    let step = Angles.sin(turns = float32(shown(game.now.hero.at.x)) * 0.36)
+    let lift = Angles.cos(turns = float32(shown(game.now.hero.at.x)) * 0.36)
     let air = latest(game.now.hero.stands) == 0
-    let stride = if air then float32(0.6) else step * speed
-    let legs = min(
-      capsule(p = q, a = (0, 0.85), b = (stride * 0.42, 0.1 + max(-stride, 0) * 0.2), r = 0.1),
-      capsule(p = q, a = (0, 0.85), b = (-stride * 0.42, 0.1 + max(stride, 0) * 0.2), r = 0.1),
+    let lean = speed * 0.12
+    let stride = if air then float32(0.55) else step * speed
+    let up = if air then float32(0.6) else max(lift, 0) * speed
+    let down = if air then float32(0.2) else max(-lift, 0) * speed
+    // Heavy boots, a slim middle, wide shoulders, a round helmet: a form to know by its outline.
+    let foot: float32x2 = (stride * 0.4, 0.16 + up * 0.22)
+    let other: float32x2 = (-stride * 0.4, 0.16 + down * 0.22)
+    let boots = min(
+      capsule(p = q, a = foot - (0.05, 0), b = foot + (0.12, -0.02), r = 0.15),
+      capsule(p = q, a = other - (0.05, 0), b = other + (0.12, -0.02), r = 0.15),
     )
-    let trunk = capsule(p = q, a = (0, 0.85), b = (lean, 1.35), r = 0.2)
-    let head = capsule(p = q, a = (lean * 1.3, 1.7), b = (lean * 1.3 + 0.04, 1.7), r = 0.2)
-    // A scarf that hangs, or flies behind.
-    let wind = speed + abs(v.y) * 0.03
-    let tail: float32x2 = (
-      lean - 0.3 - wind * 0.6,
-      1.3 - 0.35 * (1 - clamp(wind, 0, 1)) + Angles.sin(turns = float32(shown(game.now.ticks)) * 0.03) * 0.08
+    let hip: float32x2 = (0, 0.78)
+    let legs = min(capsule(p = q, a = hip, b = foot, r = 0.105), capsule(p = q, a = hip, b = other, r = 0.105))
+    let chest: float32x2 = (lean, 1.2)
+    let trunk = min(
+      capsule(p = q, a = hip, b = chest, r = 0.14),
+      capsule(p = q, a = chest, b = chest + (0.05, 0.06), r = 0.25),
     )
-    let scarf = capsule(p = q, a = (lean, 1.47), b = tail, r = 0.075)
-    let body = min(legs, min(trunk, head))
-    let cover = clamp(0.5 - min(body, scarf) * 40, 0, 1)
-    let rim = smooth(from = -0.09, to = -0.02, x = body)
+    let head: float32x2 = (lean * 1.5 + 0.05, 1.66)
+    let helmet = capsule(p = q, a = head, b = head + (0.02, 0.01), r = 0.28)
+    // The pack is a pair of folded wings. In the air they open.
+    let open = if air then float32(1) else speed * 0.25
+    let root: float32x2 = chest + (-0.2, 0.14)
+    let tip: float32x2 = chest
+        + (
+          -0.36 - open * 0.75,
+          -0.72 + open * 0.55 + (if air then Angles.sin(turns = float32(shown(game.now.ticks)) * 0.06) * 0.12 else 0)
+        )
+    let along = clamp(
+      ((q.x - root.x) * (tip.x - root.x) + (q.y - root.y) * (tip.y - root.y))
+          / ((tip.x - root.x) * (tip.x - root.x) + (tip.y - root.y) * (tip.y - root.y)),
+      0,
+      1,
+    )
+    let wing = capsule(p = q, a = root, b = tip, r = 0.13 + 0.14 * along * (1.6 - along))
+    let body = min(min(boots, legs), min(trunk, min(helmet, wing)))
+    let cover = clamp(0.5 - (body - 0.045) * 40, 0, 1)
     let bare = float32(latest(game.now.bare)) / 3
-    var ink: float32x3 = (0.02, 0.024, 0.06) + pale * rim * clamp(0.3 + p.y * 0.3 - p.x * 0.4, 0.05, 0.6)
-    ink = ink + danger * bare * (0.25 + rim)
-    if scarf < body { ink = (0.95, 0.85, 0.66) }
-    let visor = capsule(p = q, a = (lean * 1.3 + 0.08, 1.72), b = (lean * 1.3 + 0.2, 1.72), r = 0.05)
-    if visor < 0 { ink = (0.65, 1.1, 1) }
+    // Two values: the pale moon stands behind to the left, or the red light where it finds a way.
+    let side = (if is_left then float32(-1) else 1) * (q.x - lean) * 0.8 - (q.y - 1) * 0.35 + rough(at = p * 5) * 0.08
+    let is_lit = side < 0.06
+    let mauve: float32x3 = if is_lit then (0.42, 0.13, 0.5) else (0.15, 0.05, 0.24)
+    let ivory: float32x3 = if is_lit then (0.86, 0.68, 0.52) else (0.36, 0.25, 0.36)
+    let coal: float32x3 = (0.035, 0.03, 0.055)
+    var ink = coal
+    if boots < 0 { ink = if q.y < 0.14 + rough(at = p * 6) * 0.03 then ivory else mauve }
+    if trunk < 0 { ink = if q.y > 1.08 then ivory else coal }
+    if wing < 0 { ink = if fract(along * 2.2 + 0.1) < 0.45 then ivory else mauve }
+    if helmet < 0 { ink = mauve }
+    let visor = capsule(p = q, a = head + (0.11, -0.03), b = head + (0.22, -0.03), r = 0.11)
+    if visor < 0 and helmet < 0.02 { ink = (0.5, 1.15, 1.05) }
+    ink = mixed(a = ink, b = ink * 0.45 + danger * 0.75, share = if is_lit then bare else bare * 0.4)
+    if body > -0.012 { ink = (0.018, 0.012, 0.035) }
+    // Whoever is caught is a dark form in a red world.
+    if latest(game.now.rest) > 0 { ink = (0.018, 0.012, 0.035) }
     return (ink * cover, cover)
   }
   draw 6, instances = 2
@@ -362,7 +411,16 @@ pass before: graphics(screen, blend = over) {
     let d = max(column, lip)
     let cover = clamp(d * 14 + 0.5, 0, 1)
     if cover <= 0 { discard }
-    let rim = 1 - smooth(from = 0.03, to = 0.22, x = d)
+    // It never hides the one who plays: there it is torn open.
+    let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
+    let hero: float32x2 = (
+      float32(shown(game.now.hero.at.x)) + float32(shown(game.now.hero.eased.x)),
+      float32(shown(game.now.hero.at.y)) + float32(shown(game.now.hero.eased.y)) + 1
+    )
+    let off = Layers.behind(view = view, on = on, depth = 0, screen = screen_size) - hero
+    let hole = sqrt(off.x * off.x + off.y * off.y) + rough(at = p * 1.3) * 0.7 + rough(at = p * 4) * 0.25
+    if hole < 1.9 { discard }
+    let rim = max(1 - smooth(from = 0.03, to = 0.22, x = d), if hole < 2.02 then 1 else 0)
     let black: float32x3 = (0.008, 0.007, 0.02)
     ((black + haze * rim * 0.7) * cover, cover)
   }

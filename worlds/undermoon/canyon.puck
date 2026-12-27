@@ -19,8 +19,10 @@ export const light_depth: fixed64 = 40
 export const share: fixed64 in 0..=0.75 = Layers.share(light = light_depth, caster = column_depth, receiver = 0)
 
 export const start: fixed64x2 = (2, 0)
-/// Where the dial stands that ends a way through.
-export const dial: fixed64 = 112
+/// Where somebody who was caught begins again, if they were that far.
+export const rests: [fixed64x2] = [(2, 0), (37.5, 2.25), (69, 2.75), (91, 0)]
+/// Where the egg lies that the light has been looking for.
+export const egg: fixed64 = 111
 
 export const blocks: [Hero.Block] = [
   Hero.Block(lo = (-14, -14), hi = (-8, 20)),

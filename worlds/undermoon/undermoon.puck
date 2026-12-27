@@ -1,7 +1,9 @@
 /// A slot canyon at night, seen from the side. Far behind it goes a red light that looks for whoever is there. What
 /// stands between it and the lane throws a shadow onto the lane, and since the light goes one way, each shadow goes the
-/// other. Stay in a shadow, and walk with it. Reach the dial at the far end, and the way begins again with a light that
-/// is quicker.
+/// other. Stay in a shadow, and walk with it. Reach the far end before the pale moon has set, which takes a minute.
+/// There lies an egg, and the light was looking for that and never for you. Another night begins, with a light that is
+/// quicker. Whoever was seen for too long, or fell, goes back to the last high place, and the moon does not wait. Once
+/// it is down, the night is lost.
 ///
 /// A shadow holds. Over the hollow the shadow of a column is a raft, and it goes against the light: so wait until the
 /// light comes, and it builds the way over.
@@ -49,6 +51,10 @@ export const sight: fixed64 = 14
 export const patience: u32 = 120
 // Where the light begins: who stands at the start is in a shadow, and it walks away.
 const dawn: fixed64 = 12
+/// How long a night is.
+export const night: u32 = 3600
+/// How long the morning is, once the egg is found.
+export const morning: u32 = 240
 /// How long the picture holds after somebody was caught.
 export const held: u32 = 40
 
@@ -60,7 +66,11 @@ export struct Game {
   seen: u32 in 0..=patience = 0         /// how much the light has seen
   bare: u32 in 0..=3 = 0                /// how much of the hero is in the light now: feet, chest and head
   rest: u32 in 0..=held = 0             /// ticks until it goes on after somebody was caught
+  moon: u32 in 0..=night = night        /// ticks until the pale moon is down
+  place: u32 in 0..4 = 0                /// the last of [Canyon.rests] that was reached
+  found: u32 in 0..=morning = 0         /// ticks that are left of a morning
   rounds: u32 = 0
+  lost: u32 = 0                         /// nights
   caught: u32 = 0
   fell: u32 = 0
   ticks: u32 = 0
@@ -82,12 +92,19 @@ export state {
 
 begin { for i in 0..length(usual) { commands[i] = usual[i] } }
 
-fn again(own: &Game) {
-  own.hero = Hero.Body(at = Canyon.start)
-  own.seen = 0
-  own.bare = 0
+// A new night, or a new way through.
+fn anew(own: &Game) {
+  own.place = 0
+  own.moon = night
   own.light = dawn
   own.goes = -min(4 + fixed64(min(own.rounds, 8)) / 2, 8)
+  own.again()
+}
+
+fn again(own: &Game) {
+  own.hero = Hero.Body(at = Canyon.rests[own.place])
+  own.seen = 0
+  own.bare = 0
 }
 
 // How fast a shadow goes while the light goes with a speed of 1: the other way.
@@ -104,9 +121,17 @@ export fn advance(own: &Game, wish: Hero.Wish) {
   sat(own.ticks += 1)
   if own.rest > 0 {
     own.rest -= 1
-    if own.rest == 0 { own.again() }
+    if own.rest == 0 { if own.moon == 0 { own.anew() } else { own.again() } }
     return
   }
+  if own.found > 0 {
+    // The light comes to its egg, and nobody has to hide.
+    own.found -= 1
+    own.light = clamp(own.light + clamp(Canyon.egg - own.light, -0.2, 0.2))
+    if own.found == 0 { own.anew() }
+    return
+  }
+  sat(own.moon -= 1)
   // It goes to and fro along the canyon, and lingers over somebody whom it sees.
   let step = if own.bare > 0 then own.goes / 180 else own.goes / 60
   let was = own.light
@@ -131,15 +156,26 @@ export fn advance(own: &Game, wish: Hero.Wish) {
       + (if own.is_lit(up = clamp(top / 2)) then 1 else 0)
       + (if own.is_lit(up = clamp(top - 0.2)) then 1 else 0)
   if own.bare == 0 { sat(own.seen -= 2) } else { own.seen = min(own.seen + own.bare, patience) }
-  if own.seen == patience {
+  let next = own.place + 1
+  if next < length(Canyon.rests) {
+    let at = Canyon.rests[next]
+    if own.hero.at.x >= at.x and own.hero.stands == Hero.grace and own.bare == 0 { own.place = next }
+  }
+  if own.moon == 0 {
+    sat(own.lost += 1)
+    own.rounds = 0
+    own.rest = held
+  } else if own.seen == patience {
     sat(own.caught += 1)
     own.rest = held
   } else if own.hero.at.y < -9 {
     sat(own.fell += 1)
     own.rest = held
-  } else if own.hero.at.x > Canyon.dial and own.hero.stands > 0 {
+  } else if own.hero.at.x > Canyon.egg - 1.5 and own.hero.stands > 0 {
     sat(own.rounds += 1)
-    own.again()
+    own.seen = 0
+    own.bare = 0
+    own.found = morning
   }
 }
 
@@ -232,12 +268,14 @@ tick {
         fault = Fault(rule = .stone, tick = now.ticks, at = p)
       }
     }
-    let chest = now.hero.at + (0, 1)
+    let chest = now.hero.at + (0, now.hero.reach() / 2)
     let light: fixed64x2 = (now.light, height)
     let a = Canyon.is_shaded(at = clamp(chest), light = light)
     if a != Canyon.is_under(at = clamp(chest), light = light)
         and a == Canyon.is_shaded(at = clamp(chest + (0.001, 0)), light = light)
-        and a == Canyon.is_shaded(at = clamp(chest - (0.001, 0)), light = light) {
+        and a == Canyon.is_shaded(at = clamp(chest - (0.001, 0)), light = light)
+        and a == Canyon.is_shaded(at = clamp(chest + (0, 0.001)), light = light)
+        and a == Canyon.is_shaded(at = clamp(chest - (0, 0.001)), light = light) {
       fault = Fault(rule = .shadow, tick = now.ticks, at = now.hero.at)
     }
   }
