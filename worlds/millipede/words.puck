@@ -1,14 +1,14 @@
-/// The few words that the head writes on the ground in light.
+/// The few words that stand below the picture until somebody knows them.
 module Words
 
-export const hint_letters: u32 = 16
+export const hint_letters: u32 = 32
 export const hint_count: u32 = 6
 /// What can be done now, by [Millipede.Hint].
-export const hints: [[u8; hint_letters]] = [
-  "                ",
-  "      WASD      ",
-  "    SPACE  A    ",
-  "   Q X LET GO   ",
-  "  S BACKWARDS   ",
-  "   E Y  LOOK    ",
+export const hints: [[u8; hint_letters]; hint_count] = [
+  "                                ",
+  "          WASD  drive           ",
+  "   SPACE / A  strum the train   ",
+  "   Q / X  let the last car go   ",
+  "      S  play it backwards      ",
+  "   E / Y  look from elsewhere   ",
 ]

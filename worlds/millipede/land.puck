@@ -59,10 +59,43 @@ export struct Land {
   scent_kind: Cars.Kind = .kettle
   hummed: Cars.Kind? = none                      /// What a sleeper near by hums in this tick to itself,
   heard: Cars.Kind? = none                       /// or answers to a note that it waited for.
+  rung: u32? = none                              /// The reed that the head brushed last, out of all of them,
+  rings: Cars.Kind? = none                       /// and what sounds if it did in this tick.
   // Once all sleepers are awake.
   since_all: u32 = 0                             /// So many ticks ago the last one woke.
   dark: fixed64 in 0..=1 = 0                     /// How much of the day gives way to the aurora,
   aurora: fixed64 in 0..=1 = 0                   /// and how far that has spread over the sky.
+}
+
+/// Around each sleeper grows a grove of reeds as tall as towers.
+export const reeds_each: u32 = 18
+/// Where reed [k] of the grove of a sleeper stands, seen from its middle, and how tall it is.
+export positional fn reed(a: u32 in 0..sleepers_most, k: u32 in 0..reeds_each) -> Tx3 where T in fixed64, float32 {
+  let word = Lattices.hash2(seed = 400 + a, x = i32(k), y = 7)
+  let (x, y) = (T((word & 255)) / 255 * 2 - 1, T((word >> 8) & 255) / 255 * 2 - 1)
+  // None stands where the sleeper lies.
+  let out: T = 34 + T((word >> 16) & 63)
+  let far = max(sqrt(x * x + y * y), T(1) / 4)
+  let tall: T = 13 + T((word >> 22) & 31) * (if k % 5 == 0 then T(1) else T(1) / 2)
+  return (x / far * out, y / far * out, tall)
+}
+
+/// A reed that the head comes by rings with a note of the phrase that wakes the sleeper there. So a grove tells what to
+/// play. One grove is looked at in each tick.
+export positional fn ring(land: &Land, train: &Convoy.Train, ticks: u32) {
+  land.rings = none
+  let a = ticks % sleepers_most
+  let one = &land.sleepers[a]
+  let head = train.cars[0].at
+  if Flat.long(one.home - head) > 120 { return }
+  for k in 0..reeds_each {
+    let which = a * reeds_each + k
+    let r: fixed64x3 = reed(a, k)
+    if land.rung == which or Flat.long(one.home + (r.x, r.y) - head) > 13 { continue }
+    land.rung = which
+    land.rings = Cars.Kind(one.wants[min(k % max(one.count, 1), phrase_most - 1)])
+    return
+  }
 }
 
 /// From so far a sleeper hears a train, and one with pipes from twice as far.
@@ -112,36 +145,27 @@ export positional fn hum(land: &Land, train: &Convoy.Train, ticks: u32) {
 }
 
 const stands_after: u32 = 200          // ticks that it takes to stand up
-// Where each of them walks once all are awake: so far before the head, and so far to its right. They keep apart, and
-// the side from which one looks at the train stays free.
+// Where each of them walks: so far before the head, and so far to its right. They keep apart, and the side from which one
+// looks at the train stays free.
 const marches: [fixed64x2; sleepers_most] =
   [(70, 34), (20, 48), (-35, 46), (-88, 52), (155, 16), (100, 78), (-60, 118), (30, 124)]
 
-/// Whoever is awake walks around its home, and once all are awake, beside the train.
-export positional fn walk(land: &Land, train: &Convoy.Train, ticks: u32) {
-  let is_all = land.awake == sleepers_most
+/// Whoever is awake comes along on the far side of the train. To get there it steps over the cars.
+export positional fn walk(land: &Land, train: &Convoy.Train, is_seen_from_right: bool) {
   for i in 0..sleepers_most {
     let one = &land.sleepers[i]
     if not one.is_awake { continue }
+    // Whoever woke first walks in front.
+    let place: u32 = count(for k in 0..sleepers_most where land.sleepers[k].is_awake and land.sleepers[k].since > one.since)
     sat(one.since += 1)
     if one.since < stands_after { continue }
-    var to = one.home + Flat.right(one.way) * 0
-    var fast: fixed64 = 2.4
-    if is_all {
-      let head = &train.cars[0]
-      let off = head.at + head.way * marches[i].x + Flat.right(head.way) * marches[i].y - one.at
-      to = one.at + (Flat.shorter(off.x), Flat.shorter(off.y))
-      fast = clamp(Flat.long(to - one.at) * 0.4, 0, 30)
-    } else {
-      let turn = ticks / 900 + i
-      to = one.home + Lattices.way2(turn % 8) * 42
-    }
-    let off = to - one.at
+    let head = &train.cars[0]
+    let march = marches[min(place, sleepers_most - 1)]
+    let gone = head.at + head.way * march.x + Flat.right(head.way) * (if is_seen_from_right then -march.y else march.y) - one.at
+    let off = (Flat.shorter(gone.x), Flat.shorter(gone.y))
+    let fast: fixed64 = clamp(Flat.long(off) * 0.4, 0, 30)
     if Flat.long(off) < 4 { continue }
     one.way = Flat.unit(one.way + (Flat.unit(off) - one.way) * 0.02)
-    // It does not step onto the train.
-    let gap = Convoy.near(&train, one.at + one.way * 3)
-    if gap < 22 and Convoy.near(&train, one.at) > gap { continue }
     one.at = one.at + one.way * fast / 60
     one.step = one.step + fast / 60
     one.high = one.high + (Dunes.hills(train.seed, one.at) - one.high) * 0.04

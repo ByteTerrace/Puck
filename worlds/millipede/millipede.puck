@@ -268,12 +268,13 @@ tick {
   if is_somebody { by_hand = by_hand + went }
   if Land.board(&land, &train, ticks) { say(own = &state, what = .boarded, kind = .bunks) }
   Land.come_round(&land, &train, ticks)
-  Land.walk(&land, &train, ticks)
+  Land.walk(&land, &train, camera.side < 0)
   Land.light_up(&land)
   land.heard = none
   Land.hum(&land, &train, ticks)
   if ticks % 16 == 1 { Land.sniff(&land, &train) }
   Land.arrange(&land, &train)
+  Land.ring(&land, &train, ticks)
   play(own = &state, leapt = leapt)
   if tune.sung != none { sound_out(own = &state) }
   write_down(own = &state)

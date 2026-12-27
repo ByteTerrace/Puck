@@ -191,6 +191,12 @@ tick {
   if let kind = game.land.hummed {
     strike(own = &state, pitch = low_note(kind, chord), level = 1500, dies = 900, second = 500, times = 3, bend = 0, pan = 5)
   }
+  if let kind = game.land.rings {
+    // A reed: a soft bell, high above.
+    let four = tunes[u32(kind)]
+    let pitch = match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
+    strike(own = &state, pitch = clamp(pitch * 2, 400, 3200), level = 1300, dies = 900, second = 700, times = 3, bend = 0, pan = -6)
+  }
   if let kind = game.land.heard {
     strike(own = &state, pitch = low_note(kind, chord), level = 2600, dies = 1100, second = 1300, times = 2, bend = 0, pan = 5)
   }

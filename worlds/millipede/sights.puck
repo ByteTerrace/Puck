@@ -256,6 +256,10 @@ const squares: u32 = 96
 const row: u32 = squares + 1
 const finest: float32 = 0.6
 // From the lowest line of one stave to that of the next, in metres of height.
+const tints: [float32x3; Land.sleepers_most] = [
+  (0.9, 0.79, 0.62), (0.66, 0.83, 0.72), (0.88, 0.68, 0.68), (0.62, 0.75, 0.86),
+  (0.79, 0.7, 0.88), (0.86, 0.84, 0.58), (0.93, 0.89, 0.86), (0.62, 0.8, 0.82)
+]
 const stave_high: float32 = 7
 const points: u32 = row * row * levels
 
@@ -283,7 +287,7 @@ pass net: compute(points) {
     var far: float32 = 7
     for _ in 0..8 {
       let there = Dunes.hills(seed, at + (sun.x, sun.y) * far)
-      lit = min(lit, clamp((from + 0.9 + sun.z * far - there) * 0.45 + 0.5, 0, 1))
+      lit = min(lit, clamp((from + 1.8 + sun.z * far - there) * 0.4 + 0.5, 0, 1))
       far *= 1.62
     }
     (high, lit, smooth, 0)
@@ -321,35 +325,41 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     let count = max(latest(game.train.count), 1)
     // Once all sleepers are awake it spreads over the whole sky.
     let spread = eye[4].y
-    let each = min(0.034, 0.22 / float32(count)) * (1 + spread * 0.25)
+    let each = min(0.05, 0.26 / float32(count)) * (1 + spread * 0.25)
     let ahead = angle_turns((sin_turns(eye[1].x), -cos_turns(eye[1].x)))
     let time = eye[1].z
     for k in 0..2u32 {
       let depth = float32(k)
       var a = fract(turn - ahead + 0.5) - 0.5
-      let wave = sin_turns(a * 5 + time * 0.021 + depth * 0.4) * 0.018 + sin_turns(a * 13 - time * 0.027 + depth * 0.3) * 0.009
-      a = a + sin_turns(way.z * 1.7 + time * 0.03 + depth * 0.2) * 0.006 + depth * 0.004
+      // One long curtain with folds, which hangs across the whole picture and fades before its upper edge.
+      let bends = sin_turns(a * 3.1 + time * 0.017 + depth * 0.3)
+      let swings = sin_turns(a * 11 - time * 0.03 + bends * 0.35 + depth * 0.4)
+      a = a + swings * 0.006 + sin_turns(way.z * 2.2 + time * 0.03) * 0.004
       let slot = a / each + float32(count) * 0.5
-      if slot < 0 or slot >= float32(count) { continue }
+      let from_end = min(slot, float32(count) - slot)
+      if from_end < 0 { continue }
       let n: u32 = sat(floor(slot))
+      let m: u32 = sat(floor(slot + 0.12))
       let car = latest(game.train.order[min(n, Convoy.longest - 1)])
-      let ink = Cars.colour(u32(latest(game.train.cars[car].kind)))
-      let shine = shown(game.train.cars[car].lit)
-      // Each one hangs in a bow of its own, and the one that sounds comes down.
-      let part = fract(slot)
-      let bow = (part - 0.5) * (part - 0.5) * 0.12
-      let own = sin_turns(float32(n) * 0.38 + time * 0.011) * 0.03
-      let foot = 0.125 + depth * 0.04 + wave * (1 + spread) + own + bow - shine * 0.022 - spread * 0.045
-      let up = (way.z - foot) / (0.34 + shine * 0.2 + depth * 0.1 + own * 2 + spread * 0.5)
+      let next = latest(game.train.order[min(min(m, count - 1), Convoy.longest - 1)])
+      // One colour flows into the next.
+      let part = clamp((fract(slot) - 0.88) / 0.12, 0, 1)
+      let ink = Cels.mix(
+        Cars.colour(u32(latest(game.train.cars[car].kind))),
+        Cars.colour(u32(latest(game.train.cars[next].kind))),
+        part
+      )
+      let shine = Shapes.mix1(shown(game.train.cars[car].lit), shown(game.train.cars[next].lit), part)
+      let foot = 0.1 + depth * 0.022 + bends * 0.016 + swings * 0.007 - spread * 0.02
+      let up = (way.z - foot) / (0.15 + shine * 0.1 + spread * 0.16)
       if up < 0 or up > 1 { continue }
-      let fold = sin_turns(a * 60 + sin_turns(a * 9 + time * 0.03) * 1.4) * 0.5 + 0.5
-      let bright = (1 - up) * (1 - up) * (0.4 + 0.6 * fold)
-      let flat = (floor_of(bright * 6) + 0.6) / 6
-      let edge = min(fract(slot), 1 - fract(slot))
-      // Between two of them the sky is dark.
-      if edge < 0.09 { continue }
-      let much = (0.45 + shine * 2 + spread * 0.35) * (1 - depth * 0.55)
-      c = c + (ink * 1.3 + (0.02, 0.03, 0.05)) * (flat * much * (if up < 0.06 then 1.8 else 1))
+      // Fine rays stand on a bright hem, and are the closer the more the curtain turns away.
+      let ray = sin_turns(a * 210 + swings * 1.1 + bends * 2) * 0.5 + 0.5
+      let fade = (1 - up) * (1 - up)
+      let hem = exp(-up * 14)
+      let flat = (floor_of((fade * (0.35 + 0.65 * ray) + hem * 0.5) * 7) + 0.5) / 7
+      let ends = clamp(from_end * 3, 0, 1)
+      c = c + ink * (flat * ends * (0.42 + shine * 1.5 + spread * 0.5) * (1 - depth * 0.6))
     }
     // The sun.
     let near = Shapes.dot3(way, hour.sun)
@@ -385,36 +395,25 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     // A small moon that nobody has landed on.
     let moon = Shapes.dot3(way, Shapes.unit3((-0.75, -0.5, 0.42)))
     if moon > 0.9992 { c = Cels.mix((0.7, 0.66, 0.72), (0.4, 0.42, 0.5), night) }
-    // Over each sleeper stand the stars of its phrase, the emblems of the cars that it wants from left to right, and a
-    // line from one to the next.
-    if way.z > 0.02 and way.z < 0.4 {
-      let from: float32x2 = (bodies[0].x, bodies[0].y)
-      // Only the nearest one shows its colours. The others are faint, for later.
-      let near_one = latest(game.land.nearest) else Land.sleepers_most
-      for g in 0..Land.sleepers_most {
-        if latest(game.land.sleepers[g].is_awake) { continue }
-        let off = shown(game.land.sleepers[g].at - game.camera.focus) - from
-        let far = Shapes.long2(off)
-        let a = fract(turn - angle_turns(off) + 0.5) - 0.5
-        if abs(a) > 0.1 { continue }
-        let many = float32(latest(game.land.sleepers[g].count))
-        let is_next = g == near_one
-        let size: float32 = if is_next then 0.0042 + 0.0036 * exp(-far / 350) else 0.0022
-        let x = a / size
-        // The nearer ones stand lower, over the back of the sleeper itself.
-        let y = (way.z - 0.065 - 0.02 * clamp(1 - far / 700, 0, 1) - sin_turns(float32(g) * 0.3) * 0.012) / (size * 6.28)
-        if abs(y) > 1.6 or abs(x) > many * 1.4 { continue }
-        let place = x / 2.7 + many * 0.5
-        if place < 0 or place >= many { continue }
+    // Over the nearest sleeper stand the stars of its phrase: the emblems of the cars that it wants from left to right, on
+    // a line. Those that the train has already are full, and the others hollow.
+    let near_one = latest(game.land.nearest) else Land.sleepers_most
+    if way.z > 0.01 and way.z < 0.3 and near_one < Land.sleepers_most {
+      let g = min(near_one, Land.sleepers_most - 1)
+      let off = shown(game.land.sleepers[g].at - game.camera.focus) - (bodies[0].x, bodies[0].y)
+      let far = Shapes.long2(off)
+      let many = float32(latest(game.land.sleepers[g].count))
+      let size = 0.0042 + 0.0036 * exp(-far / 350)
+      let x = (fract(turn - angle_turns(off) + 0.5) - 0.5) / size
+      let y = (way.z - 0.052) / (size * 6.28)
+      let place = x / 2.7 + many * 0.5
+      if abs(y) < 1.6 and place >= 0 and place < many {
         let k: u32 = sat(floor(place))
         let kind = latest(game.land.sleepers[g].wants[min(k, Land.phrase_most - 1)])
-        let q: float32x2 = ((fract(place) - 0.5) * 2.7, y)
+        let d = emblem(kind, ((fract(place) - 0.5) * 2.7, y))
         let has = latest(game.land.fit) > k
-        let d = emblem(kind, q)
-        if not is_next {
-          if d < 0 { c = Cels.mix(c, (0.75, 0.7, 0.88), 0.55) }
-        } else if d < 0 {
-          c = Cars.colour(kind) * (if has then 1.7 else 1.15) + (if has then (0.3, 0.3, 0.3) else (0.06, 0.06, 0.06))
+        if d < 0 {
+          c = if has then Cars.colour(kind) * 1.5 + (0.2, 0.2, 0.2) else if d > -0.2 then Cars.colour(kind) * 1.1 else (0.02, 0.01, 0.05)
         } else if d < 0.14 {
           c = (0.01, 0.005, 0.03)
         } else if abs(y) < 0.07 {
@@ -427,6 +426,30 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     (c, 1)
   }
   draw 3
+}
+
+// Two for each: where it is and how far it is up, from 0 to 1; and where it looks and how it breathes.
+pass stirs: compute(Land.sleepers_most * 2) {
+  kernel(i: element_index) -> float32x4 {
+    let g = min(u32(i) / 2, Land.sleepers_most - 1)
+    let is_awake = latest(game.land.sleepers[g].is_awake)
+    let got = float32(latest(game.land.sleepers[g].got))
+    let since = float32(shown(game.land.sleepers[g].since)) / float_rate
+    let t = clamp(since / 3.2, 0, 1)
+    // It stirs with each note that it knows. Once awake it gets up a little too far, and settles.
+    let up: float32 = if is_awake then t * t * (3 - 2 * t) + sin_turns(clamp(t * 1.4 - 0.4, 0, 1) * 0.5) * 0.12 else got * 0.09
+    if i % 2 == 0 {
+      let off = shown(game.land.sleepers[g].at - game.camera.focus)
+      let sway = sin_turns(shown(game.land.sleepers[g].step) * 0.09) * 0.4 * up
+      return (off.x, off.y, shown(game.land.sleepers[g].high) - 1.6 + up * stands_at + sway, up)
+    }
+    let way = Shapes.unit2(shown(game.land.sleepers[g].way))
+    let breath = if is_awake then eye[4].z else sin_turns(eye[1].z * 0.16 + float32(g) * 0.3) * 0.5 + got * 0.3
+    (way.x, way.y, breath, 0)
+  }
+}
+positional fn sleeper_pose(a: float32x4, b: float32x4) -> Shapes.Pose {
+  return Shapes.Pose(at = (a.x, a.y, a.z), on = (b.x, b.y, 0), side = (-b.y, b.x, 0), up = (0, 0, 1))
 }
 
 pass land: graphics(screen, depth) {
@@ -489,6 +512,15 @@ pass land: graphics(screen, depth) {
     // Chalk, and slate where it is too steep for that.
     let patch = Cels.torn(place * 0.045)
     var paint: float32x3 = if patch > 0.15 then (0.86, 0.79, 0.7) else (0.8, 0.73, 0.66)
+    // Each sleeper has land of another tint around itself, so that one knows where one is.
+    for g in 0..Land.sleepers_most {
+      let home = shown(game.land.sleepers[g].home - game.camera.focus)
+      let off = Shapes.long2(home - (at.x, at.y))
+      if off < 620 {
+        let edge = clamp((560 + patch * 60 - off) / 420, 0, 1)
+        paint = Cels.mix(paint, tints[g] * (if patch > 0.15 then 1.0 else 0.94), floor_of(edge * 4 + 0.5) / 4 * 0.8)
+      }
+    }
     let is_rock = steep + tear * 0.09 > 0.52
     if is_rock {
       let layer = fract(at.z * 0.23 + patch * 0.2)
@@ -538,13 +570,13 @@ pass land: graphics(screen, depth) {
     if woken.w > 0 {
       // The land that woke has the colour of the car that sang to it, laid on as with a broad brush.
       let ink = Cars.colour(kind_of(woken.x))
-      let base = Cels.mix(ink * 1.05, paint, if woken.y < 0.13 then 0.45 else 0.16 + 0.16 * fract(woken.z * 7))
+      let base = Cels.mix(ink, paint, if woken.y < 0.1 then 0.62 else 0.34 + 0.14 * fract(woken.z * 7))
       paint = Cels.mix(paint, base, clamp(woken.w, 0, 1))
     }
     let flat = Shapes.dot3(normal, hour.sun)
     let edge = hour.sun.z * 0.8 - 0.03
-    var lit = Cels.held(flat + tear * 0.035, edge, 0.006 + pixel * 0.02)
-    lit = min(lit, Cels.held(light + tear * 0.1, 0.5, 0.04))
+    var lit = Cels.held(flat + tear * 0.012, edge, 0.006 + pixel * 0.02)
+    lit = min(lit, Cels.held(light + tear * 0.03, 0.5, 0.03))
     // The shade of the train.
     var glow: float32x3 = (0, 0, 0)
     if far < 420 {
@@ -583,6 +615,15 @@ pass land: graphics(screen, depth) {
             if abs(q.y) < 0.62 + tear * 0.06 and abs(q.x) < 0.75 + tear * 0.1 and q.z > -1.9 { paint = paint * 0.55 }
           }
         }
+      }
+    }
+    // The shade of the sleepers, and of what stands around them.
+    if lit > 0 and far < 700 {
+      for g in 0..Land.sleepers_most {
+        let a = stirs[g * 2]
+        if abs(a.x - at.x) > 90 or abs(a.y - at.y) > 90 { continue }
+        let p = sleeper_pose(a, stirs[g * 2 + 1])
+        if not past_box(p, at + (0, 0, 0.05), hour.sun, (0, 0, 3), (15, 5.5, 2.6)) { lit = 0 }
       }
     }
     var c = seen(hour, paint, lit, at, eye_at)
@@ -1073,30 +1114,6 @@ positional fn hide_point(which: u32, u: u32, v: u32, breath: float32) -> float32
   return (t * hide_long * (1 + breath * 0.06), -cos_turns(turn) * wide * bulge, sin_turns(turn) * tall)
 }
 
-// Two for each: where it is and how far it is up, from 0 to 1; and where it looks and how it breathes.
-pass stirs: compute(Land.sleepers_most * 2) {
-  kernel(i: element_index) -> float32x4 {
-    let g = min(u32(i) / 2, Land.sleepers_most - 1)
-    let is_awake = latest(game.land.sleepers[g].is_awake)
-    let got = float32(latest(game.land.sleepers[g].got))
-    let since = float32(shown(game.land.sleepers[g].since)) / float_rate
-    let t = clamp(since / 3.2, 0, 1)
-    // It stirs with each note that it knows. Once awake it gets up a little too far, and settles.
-    let up: float32 = if is_awake then t * t * (3 - 2 * t) + sin_turns(clamp(t * 1.4 - 0.4, 0, 1) * 0.5) * 0.12 else got * 0.09
-    if i % 2 == 0 {
-      let off = shown(game.land.sleepers[g].at - game.camera.focus)
-      let sway = sin_turns(shown(game.land.sleepers[g].step) * 0.09) * 0.4 * up
-      return (off.x, off.y, shown(game.land.sleepers[g].high) - 1.6 + up * stands_at + sway, up)
-    }
-    let way = Shapes.unit2(shown(game.land.sleepers[g].way))
-    let breath = if is_awake then eye[4].z else sin_turns(eye[1].z * 0.16 + float32(g) * 0.3) * 0.5 + got * 0.3
-    (way.x, way.y, breath, 0)
-  }
-}
-positional fn sleeper_pose(a: float32x4, b: float32x4) -> Shapes.Pose {
-  return Shapes.Pose(at = (a.x, a.y, a.z), on = (b.x, b.y, 0), side = (-b.y, b.x, 0), up = (0, 0, 1))
-}
-
 pass sleepers: graphics(screen, depth) {
   vertex(
     i: vertex_index,
@@ -1181,13 +1198,21 @@ pass sleepers: graphics(screen, depth) {
         c = Paints.ink
       }
     }
-    // Its eye: shut, or wide open.
-    let e: float32x2 = (inside.x - 14.2, inside.z - 1.5)
-    if abs(e.x) < 1 and abs(e.y) < 1 and normal.z > -0.9 {
-      if is_awake {
-        let r = Shapes.long2(e)
-        if r < 0.62 { c = if r < 0.26 then Paints.ink else (1.25, 1.02, 0.6) } else if r < 0.76 { c = Paints.ink }
-      } else if abs(e.y + 0.25 - e.x * e.x * 0.5) < 0.1 and abs(e.x) < 0.75 {
+    // Its eye: shut, or wide open. It blinks now and then.
+    let e: float32x2 = (inside.x - 13.4, inside.z - 2.1)
+    if abs(e.x) < 1.5 and abs(e.y) < 1.5 and normal.z > -0.9 {
+      let blinks = fract(eye[1].z * 0.17 + float32(g) * 0.37) < 0.035
+      let r = Shapes.long2(e)
+      if is_awake and not blinks {
+        let pupil = Shapes.long2(e - (0.25, -0.12))
+        if pupil < 0.5 {
+          c = if Shapes.long2(e - (0.42, 0.12)) < 0.15 then (1.2, 1.15, 1) else (0.03, 0.015, 0.06)
+        } else if r < 1.05 {
+          c = (1.2, 1.05, 0.72)
+        } else if r < 1.24 {
+          c = Paints.ink
+        }
+      } else if abs(e.y + 0.35 - e.x * e.x * 0.45) < 0.13 and abs(e.x) < 1.15 {
         c = Paints.ink
       }
     }
@@ -1196,15 +1221,18 @@ pass sleepers: graphics(screen, depth) {
   draw hide_corners, instances = Land.sleepers_most * 2
 }
 
-// Its legs: a thigh, a shin and a foot for each of the six.
-const shanks: u32 = Land.sleepers_most * 6 * 3
+// Its legs: a thigh, a shin and a foot for each of the six. And the trumpets with which it hears, of two pieces each.
+const limbs_each: u32 = 6 * 3 + 2 * 2
+const shanks: u32 = Land.sleepers_most * limbs_each
 pass legs: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, normal: float32x3, is_ink: u32) {
     let ink = u32(n) >= shanks
     let nth = u32(n) % shanks
-    let g = min(nth / 18, Land.sleepers_most - 1)
-    let leg = nth / 3 % 6
-    let part = nth % 3
+    let g = min(nth / limbs_each, Land.sleepers_most - 1)
+    let own = nth % limbs_each
+    let is_horn = own >= 18
+    let leg = own / 3 % 6
+    let part = own % 3
     if not latest(game.land.sleepers[g].is_awake) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
     let breath = stirs[g * 2 + 1].z
     let p = sleeper_pose(stirs[g * 2], stirs[g * 2 + 1])
@@ -1229,7 +1257,18 @@ pass legs: graphics(screen, depth) {
     let from = if part == 0 then hip else if part == 1 then knee else foot + (0, 0, 1.3)
     let to = if part == 0 then knee else if part == 1 then foot else foot - (0, 0, 0.6)
     let wide: float32x2 = if part == 0 then (1.35, 0.8) else if part == 1 then (0.95, 0.55) else (0.8, 1.9)
-    let c = Shapes.bar_corner(from, to, wide + float32x2(more), u32(i))
+    var c = Shapes.bar_corner(from, to, wide + float32x2(more), u32(i))
+    if is_horn {
+      let of = own - 18
+      let left: float32 = if of < 2 then 1 else -1
+      // They turn a little after what they hear.
+      let nods = sin_turns(eye[1].z * 0.21 + float32(g) * 0.3 + left * 0.12) * 0.5 + eye[4].z * 0.7
+      let root = Shapes.placed(p, (10.5, left * 1.6, 4.2))
+      let bow = Shapes.placed(p, (11 - nods * 0.4, left * 3, 8.4))
+      let end = Shapes.placed(p, (13.4 + nods * 0.5, left * 4.6, 11))
+      c = if of % 2 == 0 then Shapes.bar_corner(root, bow, (0.45, 0.55) + float32x2(more), u32(i))
+          else Shapes.bar_corner(bow, end, (0.55, 2.1 + nods * 0.3) + float32x2(more), u32(i))
+    }
     if not Shapes.is_kept(c.at, c.normal, Cameras.place(v), ink) { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0) }
     (Cameras.project(v, c.at), c.at, c.normal, if ink then 1u32 else 0)
   }
@@ -1244,6 +1283,96 @@ pass legs: graphics(screen, depth) {
 }
 
 // ---- What grows and waits
+
+// The groves of tall reeds around the sleepers. Two for each reed: its foot and how tall it is, and which way it leans
+// and how near the train is. A reed is grey until the sleeper wakes, and bends out of the way of the cars.
+const reeds: u32 = Land.sleepers_most * Land.reeds_each
+pass leans: compute(reeds * 2) {
+  kernel(i: element_index) -> float32x4 {
+    let n = u32(i) / 2
+    let g = min(n / Land.reeds_each, Land.sleepers_most - 1)
+    let r: float32x3 = Land.reed(g, n % Land.reeds_each)
+    let at = shown(game.land.sleepers[g].home - game.camera.focus) + (r.x, r.y)
+    if i % 2 == 0 {
+      return (at, Dunes.ground(latest(game.train.seed), at + (eye[3].x, eye[3].y)) - 0.5, r.z)
+    }
+    let time = eye[1].z
+    var lean: float32x2 = (
+      sin_turns(time * 0.09 + r.x * 0.013) * 0.05,
+      sin_turns(time * 0.07 + r.y * 0.017) * 0.05
+    )
+    var near: float32 = 0
+    for c in 0..cars {
+      if latest(game.train.cars[c].mood) != .coupled { continue }
+      let off = at - (bodies[c * 3].x, bodies[c * 3].y)
+      let far = max(Shapes.long2(off), 0.5)
+      if far > 26 { continue }
+      let much = (1 - far / 26) * (1 - far / 26)
+      lean = lean + off / far * (much * 0.9)
+      near = max(near, much + shown(game.train.cars[c].lit) * (1 - far / 26))
+    }
+    (lean, clamp(near, 0, 1), 0)
+  }
+}
+
+// The two pieces of the head of a reed: from where to where along the reed's end, and how wide there. Each grove has a
+// form of its own: balls, pipes, trumpets, tables, beads, firs, plates and bells.
+positional fn head_of(g: u32, piece: u32) -> float32x4 {
+  let a = piece == 0
+  return match g {
+    0 { if a then (-3.4, 0, 0.6, 3) else (0, 3.4, 3, 0.4) }
+    1 { if a then (-14, 0, 1.5, 1.5) else (0, 0.9, 2, 2) }
+    2 { if a then (-5, 0, 0.5, 1.4) else (0, 3.6, 1.4, 4) }
+    3 { if a then (-0.9, 0, 0.7, 5) else (0, 0.8, 5, 4.4) }
+    4 { if a then (-6.5, -2.8, 2.1, 1.3) else (-2, 1.4, 1.5, 0.9) }
+    5 { if a then (-8, -3, 3.8, 1) else (-4, 3, 2.7, 0) }
+    6 { if a then (-6, -5.2, 3.2, 3.2) else (-1, -0.2, 4.4, 4.4) }
+    else { if a then (-5, 0, 3.6, 2) else (0, 1.4, 2, 0.3) }
+  }
+}
+
+pass groves: graphics(screen, depth) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, at: float32x3, normal: float32x3, paint: u32, near: float32) {
+    let ink = u32(n) >= reeds * 3
+    let nth = u32(n) % (reeds * 3)
+    let r = min(nth / 3, reeds - 1)
+    let piece = nth % 3
+    let g = min(r / Land.reeds_each, Land.sleepers_most - 1)
+    let foot = leans[r * 2]
+    let lean = leans[r * 2 + 1]
+    if abs(foot.x) > 1000 or abs(foot.y) > 1000 { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0, 0) }
+    let v = Shapes.view_of(eye[0], eye[1], screen_size)
+    let deep = Cameras.project(v, (foot.x, foot.y, foot.z)).w
+    if deep < 24 { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0, 0) }
+    let more = if ink then Shapes.ink_at(max(deep, 0)) * 1.8 else 0
+    let up = Shapes.unit3((lean.x, lean.y, 1))
+    let top = (foot.x, foot.y, foot.z) + up * foot.w
+    let h = head_of(g, sat(piece - min(piece, 1)))
+    let size = 0.6 + foot.w * 0.022
+    let c = if piece == 0 then Shapes.bar_corner((foot.x, foot.y, foot.z), top, (0.85, 0.42) + float32x2(more), u32(i))
+        else Shapes.bar_corner(top + up * (h.x * size - more), top + up * (h.y * size + more), (h.z, h.w) * size + float32x2(more), u32(i))
+    if not Shapes.is_kept(c.at, c.normal, Cameras.place(v), ink) {
+      return (Shapes.none_at, (0, 0, 0), (0, 0, 0), 0, 0)
+    }
+    let is_awake = latest(game.land.sleepers[g].is_awake)
+    let kind = latest(game.land.sleepers[g].wants[(r % max(latest(game.land.sleepers[g].count), 1)) & 3])
+    let paint = if ink then 1u32 else if piece == 0 then 2 else if is_awake then 4 + kind else 3
+    (Cameras.project(v, c.at), c.at, c.normal, paint, lean.z)
+  }
+  fragment(at: float32x3, normal: float32x3, paint: u32, near: float32) -> color0 {
+    let hour = hour_of(eye[1], eye[2])
+    let eye_at = Cameras.place(Shapes.view_of(eye[0], eye[1], screen_size))
+    if paint == 1 { return (seen(hour, Paints.ink, 1, at, eye_at), 1) }
+    let light: float32 = if Shapes.dot3(normal, hour.sun) > 0.1 then 1 else 0.1
+    let base: float32x3 = if paint == 2 then (0.36, 0.3, 0.46) else if paint == 3 then (0.66, 0.6, 0.7)
+        else Cars.colour(kind_of(float32(paint) - 4)) * 0.92
+    (seen(hour, base, light, at, eye_at) + base * (near * 0.35), 1)
+  }
+  draw Shapes.bar_corners, instances = reeds * 3 * 2
+}
 
 // What grows where the land woke: on a stalk the emblem of the car that sang there. Some stand in each square around the
 // middle.
@@ -1560,29 +1689,25 @@ pass pointer: graphics(screen, depth, blend = over) {
   draw 6, instances = dots
 }
 
-// A few letters of light on the ground in front of the train, for as long as somebody can use them.
-pass writing: graphics(screen, depth, blend = add) {
+// A few words below the picture, for as long as somebody can use them.
+pass writing: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, letter: u32) {
     let hint = latest(game.hint)
     let k = min(u32(n), Words.hint_letters - 1)
-    let nth = u32(hint)
+    let line = min(u32(hint), Words.hint_count - 1)
     if hint == .nothing { return (Shapes.none_at, (0, 0), 0) }
-    let letter = u32(shown(Words.hints[min(nth, Words.hint_count - 1)][k]))
+    let letter = u32(shown(Words.hints[line][k]))
     if letter == ' ' { return (Shapes.none_at, (0, 0), 0) }
-    let v = Shapes.view_of(eye[0], eye[1], screen_size)
     let q = Shapes.flat(u32(i))
-    let on: float32x2 = (v.right.y, -v.right.x)
-    let size: float32 = 1.25 + eye[0].w * 0.012
-    let across = (float32(k) - float32(Words.hint_letters - 1) * 0.5) * size * 1.5 + q.x * size * 0.62
-    let middle: float32x2 = on * (-6.5 - eye[0].w * 0.2) - (v.right.x, v.right.y) * 3
-    let at = middle + v.right * across + on * (-q.y * size * 1.35)
-    let high = Dunes.ground(latest(game.train.seed), at + (eye[3].x, eye[3].y)) + 0.15
-    (Shapes.nearer(Cameras.project(v, (at.x, at.y, high)), 0.02), (q.x * 0.5 + 0.5, q.y * 0.5 + 0.5), letter)
+    let wide = screen_size.x / max(screen_size.y, 1)
+    let high: float32 = 0.024
+    let x = (float32(k) - float32(Words.hint_letters - 1) * 0.5) * high * 1.55 + q.x * high * 0.62
+    ((x / wide, 0.86 + q.y * high, 0, 1), (q.x * 0.5 + 0.5, q.y * 0.5 + 0.5), letter)
   }
   fragment(p: float32x2, letter: u32) -> color0 {
     if not DotLetters.is_lit(dots = DotLetters.dots(code = letter), at = p) { discard }
     let come = clamp(float32(latest(game.hinted)) / 30, 0, 1)
-    ((0.75, 0.5, 0.12) * come, 0)
+    ((0.17, 0.08, 0.3) * come, come)
   }
   draw 6, instances = Words.hint_letters
 }
