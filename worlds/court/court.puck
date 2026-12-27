@@ -345,11 +345,18 @@ fn ahead(own: &State) {
   }
   // A brick goes once nothing touches it any more, so that no push that it still owes is lost.
   var left: u32 in 0..=bricks = 0
+  var removed: u32 in 0..=bricks = 0
   for k in 0..bricks {
     if touched[k] and own.met[k] == 0 { own.met[k] = clock }
-    if own.met[k] != 0 and own.gone[k] == 0 and not touched[k] { own.gone[k] = clock }
+    if own.met[k] != 0 and own.gone[k] == 0 and not touched[k] {
+      own.gone[k] = clock
+      removed += 1
+    }
     if own.gone[k] == 0 { left += 1 }
   }
+  // Check the previous tally before the scan overwrites it. An edit can
+  // corrupt either side even on a tick where no brick leaves.
+  if left + removed != own.left { own.note(what = .bricks, number = own.left) }
   own.left = left
   own.drift[clock] = own.off
   own.contacts[clock] = own.pairs
@@ -805,6 +812,15 @@ example {
   for _ in 0..17 { tick(own = &own, player = Gamepads.Gamepad(push = (1, 0))) }
   for _ in 0..20 { tick(own = &own) }
   own.way[0].y < 0 and own.waiting == 0 and own.losses == 0 and own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.left = bricks - 1
+  own.ahead()
+  own.wrong.what == .bricks and own.wrong.number == bricks - 1 and own.left == bricks
+  own.ahead()
+  own.wrong.times == 1
 }
 
 world court {
