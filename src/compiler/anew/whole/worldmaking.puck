@@ -31,6 +31,7 @@ import CardTarget
 import Composing
 import Crews
 import Depths
+import Edited
 import Files
 import Edges
 import Grammar
@@ -38,6 +39,7 @@ import Inspecting
 import Interfaces
 import Linked
 import Lists
+import Merged
 import Modimage
 import Modules
 import Pages
@@ -60,6 +62,7 @@ import Verifier
 import Versions
 import Views
 import Waiting
+import WebModules
 import WebTarget
 import Worlds
 import WorldStacks
@@ -72,7 +75,12 @@ const shader_math: [u8] = "ShaderMath"
 // The addresses that the arena of a world begins with.
 const first_bytes: u64 = 1 << 24
 
+/// Whether the code of an image goes through WebAssembly and is read back before it becomes machine code, so that what
+/// a browser would be given runs here: in the form that each browser takes, or in the one for wide arithmetic.
+export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
+
 export struct Order {
+  through: Through = .nothing  /// Only for a target with registers: that of the web is WebAssembly already.
   target: Targets.Which = .x64
   windows: bool = true           /// Which system a node runs on.
   crew: Crews.Crew = Crews.Crew()
@@ -993,18 +1001,82 @@ positional fn imaged(
       return refuse(&w, sheet.name, line)
     }
   }
+  let row = Targets.row(order.target)
+  // Holds the steps that are read back, for as long as the image is made of them.
+  let again = stack(Edited.Code)
+  let is_back = row.registers and order.through != .nothing
+  if is_back {
+    let by = &system(&w)[0]
+    if not again.arena.open(by = &by, first = first_bytes) { return refuse(&w, sheet.name, no_memory) }
+    again.room.open(&again.arena.source)
+    again.rows.open(&w.kept.source)
+  }
+  let is_right = emitted(&w, &v, &m, &again, &roots, names, symbols, order, &sheet, &told)
+  if is_back { again.arena.close() }
+  return is_right
+}
+
+// Makes the image of the steps [m], whose functions for others are [roots].
+positional fn emitted(
+  w: &Maker,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  again: &Edited.Code,
+  roots: &Lists.List(u32),
+  names: [[u8]],
+  symbols: [u32],
+  order: Order,
+  sheet: &Composing.Sheet,
+  told: &Texts.Writer,
+) -> bool {
+  let origins = stack(Inspecting.Origins)
+  Inspecting.origins(&origins, &v, &w.room)
+  let row = Targets.row(order.target)
+  if row.registers and order.through != .nothing {
+    // What a page would be given is checked as such, and the machine code that is made of it once more.
+    if not Inspecting.web(&w.program, &origins, &v, &m, &system(&w)[0]) { return false }
+    if not read_back(&w, &m, &again, &roots, order.through, sheet.name, &told) { return false }
+    Inspecting.renumbered(&origins, &v, &m, &w.room)
+  }
   // Behind the shaders, which keep their calls as they are.
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
-  if Targets.row(order.target).registers
+  if row.registers
       and not ByBlock.run(&m, roots.used(), &w.room, &system(&w)[0], &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
   }
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
-  let origins = stack(Inspecting.Origins)
-  Inspecting.origins(&origins, &v, &w.room)
-  let row = Targets.row(order.target)
   if not row.registers { return web(&w, &origins, &v, &m, names, symbols, &sheet, &told) }
   return linked(&w, &origins, &v, &m, roots.used(), order, &sheet, &told)
+}
+
+// Writes [m] as WebAssembly and has it be what a reader makes of that, under the names that the [roots] had.
+positional fn read_back(
+  w: &Maker,
+  m: &Pir.Module,
+  again: &Edited.Code,
+  roots: &Lists.List(u32),
+  through: Through,
+  module: [u8],
+  told: &Texts.Writer,
+) -> bool {
+  let exports = WebTarget.numbered(&w.room, roots.used())
+  let made = stack(WebTarget.Made)
+  let order = WebTarget.Order(is_wide = through == .wide)
+  if not WebTarget.write(&w.room, &system(&w)[0], &m, exports, order, &told, &made) {
+    return refuse(&w, module, Texts.shortened(w = &told))
+  }
+  let names: &[[u8]] = w.room.zeros(roots.count)
+  for k in 0..length(names) { names[k] = Pir.text(of = &m, symbol = roots.get(k) else 0) }
+  let read = stack(Pir.Module)
+  let written = stack(Edited.Written)
+  if not WebModules.read(&w.room, &again, &written, made.bytes, names, &m, &read, &told) {
+    return refuse(&w, module, Texts.shortened(w = &told))
+  }
+  m = read
+  again.hold(&m)
+  for k in 0..length(names) { let _ = roots.set(index = k, item = Merged.symbol_in(&w.room, &m, names[k])) }
+  Merged.keep(&again, &m, roots.used(), false)
+  return not w.room.short or refuse(&w, module, no_memory)
 }
 
 // The functions of the stages of a pass in the versions, by their symbols: [first] is the kernel or the vertex stage,

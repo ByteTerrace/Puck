@@ -51,9 +51,13 @@ export const most_wide = 1 << 20
 // How often [spaced] looks for room beside a place, as many times as the paper does.
 const tries = 30
 
+// One, and the square root of one half, as a `fixed64` has them: its 16 lowest bits are the fraction.
+const one_raw: i64 = 1 << 16
+const half_root: i64 = 46340
+
 // The cells of the grid that [spaced] keeps are so wide that no two places lie in one of them.
 positional fn cell_of(apart: fixed64 in least_apart..=most_apart) -> fixed64 in 0.001..=most_apart {
-  return clamp(from_raw(raw(apart) * 46340 / 65536))
+  return clamp(from_raw(raw(apart) * half_root / one_raw))
 }
 positional fn columns(wide: fixed64 in 0..=most_wide, cell: fixed64 in 0.001..=most_apart) -> u32 in 1.. {
   return u32(floor(wide / cell)) + 1
@@ -68,7 +72,7 @@ export fn cells(size: fixed64x2 in 0..=most_wide, apart: fixed64 in least_apart.
 // Up to twice [apart] to either side, by a word.
 positional fn aside(word: u32, apart: fixed64 in least_apart..=most_apart) -> fixed64 in -2 * most_apart..=2
     * most_apart {
-  let wide: u64 in 0..=4 * most_apart * 65536 = u64(raw(4 * apart))
+  let wide: u64 in 0..=4 * most_apart * one_raw = u64(raw(4 * apart))
   return clamp(from_raw(i64((word * wide) >> bits(u32)) - raw(2 * apart)))
 }
 
@@ -145,9 +149,9 @@ export fn spaced(
   let room = min(length(to), greatest(u32) - 1)
   if u64(wide) * high > length(grid) or room == 0 or size.x == 0 or size.y == 0 { return 0 }
   Views.fill(to = &grid, value = 0)
-  let from = stack(SplitMix64.Stream(seed = (u64(seed.y) << 32) | seed.x))
+  let from = stack(SplitMix64.Stream(seed = (u64(seed.y) << bits(u32)) | seed.x))
   let words = from.next()
-  let first = (u32(words >> 32), wrap(u32(words)))
+  let first = (u32(words >> bits(u32)), wrap(u32(words)))
   let start = (
     Random.between(draw = (0, first.x), low = 0, high = size.x),
     Random.between(draw = (0, first.y), low = 0, high = size.y)
@@ -165,7 +169,7 @@ export fn spaced(
       left = tries
     }
     let draw = from.next()
-    let x = aside(u32(draw >> 32), apart)
+    let x = aside(u32(draw >> bits(u32)), apart)
     let y = aside(wrap(u32(draw)), apart)
     let at: fixed64x2 = beside + (x, y)
     if at.x < 0 or at.y < 0 or at.x >= size.x or at.y >= size.y or x * x + y * y > 4 * apart * apart { continue }

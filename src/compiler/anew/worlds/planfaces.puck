@@ -3,11 +3,13 @@
 /// behind those that it is made of, and all else names them by their places.
 ///
 /// It says what a world or a node can use: inputs, numbers, exported functions and types, scripts, and the types of all
-/// of these. What only another module needs that imports this one is not in it (facts, views that are kept, versions,
-/// constants, private functions): the new reader hands these on as rows.
+/// of these. What only another module needs that imports this one is not in it (views that are kept, versions,
+/// constants, private functions): the new reader hands these on as rows. What a `where` says is in it: the layout of a
+/// state takes it from here, and a node asks it of each state that it loads, on which the proofs rest.
 ///
 /// It costs one look-up for each type of a module and one for each name.
 module Planfaces
+import Amounts
 import Answering
 import Desks
 import Drafts
@@ -19,6 +21,7 @@ import Lists
 import Modules
 import Pens
 import Pir
+import Spans
 import Subjects
 import Types
 import Views
@@ -363,6 +366,81 @@ positional fn function(s: &Subjects.Subject, f: &Face, of: Modules.Function, to:
   to.outside = ""
   to.keeping = Interfaces.keeps_all
   to.asker = of.asker
+  to.facts = claimed(&s, of.claims)
+}
+
+// ---- What a `where` says
+
+// What the claims [all] of a function say.
+positional fn claimed(s: &Subjects.Subject, all: Spans.Span) -> [Interfaces.Fact] {
+  let claims = all.of(s.m.claims.used()) else []
+  let made: &[Interfaces.Fact] = s.kept.zeros(length(claims))
+  for k in 0..min(length(made), length(claims)) {
+    let one = claims[k]
+    made[k] = fact(&s, one.said, one.plus, one.terms.each(s.m.terms.used()))
+  }
+  return made
+}
+
+// What the `where` of a struct or of a state says, which its type has as a run of parts (`Stating.of_struct`).
+positional fn said_of(s: &Subjects.Subject, run: u32) -> [Interfaces.Fact] {
+  let all = s.listed(run)
+  let made: &[Interfaces.Fact] = s.kept.zeros(length(all))
+  for k in 0..min(length(made), length(all)) {
+    let bytes = s.text(all[k].start)
+    let count = length(bytes) / run_lane
+    let terms: &[Modules.Term] = s.kept.zeros((max(count, 1) - 1) / 4)
+    for n in 0..length(terms) {
+      let from = 1 + 4 * u64(n)
+      terms[n] = Modules.Term(
+        of = clamp(number_at(bytes, from)),
+        atom = clamp(number_at(bytes, from + 1)),
+        lane = clamp(number_at(bytes, from + 2)),
+        times = number_at(bytes, from + 3),
+      )
+    }
+    made[k] = fact(&s, all[k].name, number_at(bytes, 0), terms)
+  }
+  return made
+}
+
+positional fn number_at(bytes: [u8], nth: u64) -> i256 {
+  return wrap(i256(Views.read_number(bytes, clamp(sat(nth * run_lane)), u32(run_lane), 0u256)))
+}
+
+// The fact that the [terms] and [plus] are at most 0 together, as an interface has it: with the result first, and each
+// parameter or member by one more than its number.
+positional fn fact(s: &Subjects.Subject, said: u32, plus: i256, terms: [Modules.Term]) -> Interfaces.Fact {
+  let made: &[Interfaces.Term] = s.kept.zeros(length(terms))
+  var count: u64 = 0
+  var more = plus
+  for is_result in stack([true, false]) {
+    for term in terms {
+      if (term.of == Modules.result) != is_result { continue }
+      var of: u32 = if is_result then 0 else wrap(term.of + 1)
+      var leaf = term.atom
+      if term.of == Modules.amount {
+        let is = s.row(term.atom).is
+        if is.form != .open {
+          // A number that is known counts as itself: the greatest that the fact allows.
+          let ends = Amounts.ends(&s.desk, term.atom)
+          let end = (if term.times > 0 then ends.high else ends.low).near()
+          more = wrap(more + i256(end) * term.times)
+          continue
+        }
+        of = Interfaces.capacity + (is.count & 63)
+        leaf = 0
+      }
+      let times = digits(&s, term.times)
+      made[count] = Interfaces.Term(of = of, leaf = leaf, times = times, lane = term.lane) else { break }
+      wrap(count += 1)
+    }
+  }
+  return Interfaces.Fact(said = s.text(said), plus = digits(&s, more), terms = made[0..min(count, length(made))])
+}
+
+positional fn digits(s: &Subjects.Subject, number: i256) -> [u8] {
+  return s.kept.joined([Edges.of(number).decimal(stack([u8; Edges.most_digits]))])
 }
 
 // The type of what a call hands over or gives back. A `T?` there is a value on its way, which no layout keeps.
@@ -570,6 +648,7 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     made.name = s.text(row.is.name)
     made.members = members(&s, &f, row.is.parts)
     made.gone = names(&s, row.is.retired)
+    made.facts = said_of(&s, row.is.facts)
     made.form = if row.is.marks & .asks != .none then .asking
         else if any(for one in made.members where one.begins != 0 or one.bits != 0) then .begun
         else .record

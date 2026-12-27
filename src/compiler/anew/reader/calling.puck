@@ -101,7 +101,8 @@ export positional fn matched(
     }
     return true
   }
-  let hands = any(for k in due.used() { c.s.row(c.s.param_of(f, k).type).is.form == .behaviour })
+  // A block, and in a tick the state that goes along, leave no other order than that of the declaration.
+  let hands = any(for k in due.used() { keeps_order(&c, c.s.param_of(f, k).type) })
   let places: &[u32] = c.work.zeros(due.count)
   if not by_name(&c, args, names, leads == 1 and has == 1, hands, places) { return false }
   for k in 0..length(places) {
@@ -111,6 +112,12 @@ export positional fn matched(
   }
   let _ = node
   return true
+}
+
+// Whether an argument for a parameter of [type] has to stand where the declaration has that one.
+positional fn keeps_order(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  return is.form == .behaviour or (c.plays and is.form == .reference and is.of == c.s.m.state)
 }
 
 // Finds in [args] the argument for each of [names], and puts which one that is into [places]. One that stands

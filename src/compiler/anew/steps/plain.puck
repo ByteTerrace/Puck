@@ -6,7 +6,9 @@ import Bounds
 import Core
 import Counting
 import Edges
+import HostTables
 import Invoking
+import Kinds
 import Lists
 import Lowered
 import Modules
@@ -261,6 +263,7 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       let _ = l.put(Pir.Step(op = .erase), stack([l.one(a), bytes]))
     }
     machine { machines(&w, at, own) }
+    call_host { calls_host(&l, at, own) }
     room { rooms(&l, own) }
     reveal {
       let made = stack(Lists.List(u32))
@@ -273,6 +276,32 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     }
     else { l.lack(at) }
   }
+}
+
+// Calls an entry of the table of the host (`spec/abi.md` §5): its address is loaded from the table, which is the
+// first operand, and called by the convention of Puck with the others.
+positional fn calls_host(l: &Lowered.Lowered, at: u32, own: Core.Step) {
+  let entry = HostTables.entries[own.number] else {
+    l.lack(at)
+    return
+  }
+  let pointer = Pir.single(kind = .ptr)
+  let table = l.body.read(own, 0)
+  let behind = i64(size(HostTables.Head)) + i64(HostTables.entry_bytes * own.number)
+  let reads = stack(Lists.List(u32))
+  l.c.room.push(&reads, l.read(pointer, Lowered.behind(Lowered.Place(base = l.one(table)), behind), .none))
+  for nth in 0..length(entry.takes) {
+    let v = l.body.read(own, u32(clamp(nth + 1, 0, greatest(u32))))
+    let sign = entry.takes[nth]
+    // The letters of [HostTables.Entry]: an address, a `u32` and a `u64`.
+    let kind: Kinds.Kind = if sign == 'p' then .ptr else if sign == '4' then .u32 else .u64
+    l.c.room.push(&reads, if l.type_at(v) != 0 then l.one(v) else l.as_type(v, Pir.single(kind = kind)))
+  }
+  if length(entry.gives) == 0 {
+    let _ = l.put(Pir.Step(op = .call_pointer), reads.used())
+    return
+  }
+  l.sets(own.value, l.give(Pir.Step(op = .call_pointer), reads.used(), l.plain(own.type)))
 }
 
 // Has the room [made] of the frame say how secrets lie in what is kept there, of the type [type].

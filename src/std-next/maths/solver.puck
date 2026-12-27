@@ -216,8 +216,8 @@ positional fn search(c: &Clauses, s: &Search, most: u64, proof: &Lists.List(u32)
 positional fn luby(nth: u64) -> u64 {
   var at = max(nth, 1)
   for _ in 0..64 {
-    let top = 63 - min(lzcnt(at), 63)
-    let whole = 1u64 << (top & 63)
+    let top = bits(u64) - 1 - min(lzcnt(at), bits(u64) - 1)
+    let whole = 1u64 << (top & (bits(u64) - 1))
     if at == wrap(2 * whole - 1) { return whole }
     at = max(wrap(at - whole + 1), 1)
   }
@@ -347,7 +347,7 @@ positional fn back(s: &Search, level: u32) {
 }
 
 // Notes that a clause is used which set a bit, or for one that holds whatever is decided the clause that says so.
-positional fn note(c: &Clauses, s: &Search, place: u32, k: u32) { c.room.push(&s.used, (u64(place) << 32) | k) }
+positional fn note(c: &Clauses, s: &Search, place: u32, k: u32) { c.room.push(&s.used, (u64(place) << bits(u32)) | k) }
 
 // Learns from the clause [wrong] what was decided wrongly, takes that back and sets the opposite.
 positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)) {
@@ -408,7 +408,7 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
   let order: &[u64] = c.room.zeros(touched.count)
   for j in 0..length(order) {
     let k = touched.get(j) else 0
-    order[j] = (u64(s.stamp[k] else 0) << 32) | k
+    order[j] = (u64(s.stamp[k] else 0) << bits(u32)) | k
     mark(&s.met, k, false)
   }
   c.room.sort(order)

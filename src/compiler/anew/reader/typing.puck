@@ -466,6 +466,15 @@ positional fn behaviour(
   var is_right = true
   for k in 0..length(parts) {
     let one = s.part(all, wrap(u32(k)))
+    if s.count(one) > 1 {
+      s.tell(
+        .T033,
+        s.part(one, 1),
+        "Only a function that a module declares by `fn` can have a block that calls leave out\nplaceholder: ",
+        "",
+        "",
+      )
+    }
     let type = nested_said(&s, s.part(one, 0), if is_entry then .parameter else .behaviour) else s.desk.unknown
     parts[k] = Types.Part(name = s.name(one, 0), type = in_place(&s, type))
     is_right = is_right and s.is_known(type) and (is_entry or lends(&s, type, s.part(one, 0)))
