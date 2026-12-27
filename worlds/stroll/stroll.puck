@@ -88,13 +88,16 @@ const usual: [Bindings.Bind] = [
   Bindings.Bind(control = 50, command = swap)
 ]
 
-/// What a player did in a tick, as far as the walk is concerned.
+/// What the player did and what the history strip shows. Only the walker can light a lamp.
+export enum Strike: u8 { none = 0 idle = 1 miss = 2 hit = 3 }
+
 export struct Wish {
   way: fixed64x2 in -1..=1 = (0, 0)
   look: fixed64x2 in -1..=1 = (0, 0)
   is_slow: bool = false
   runs: bool = false
   goes_home: bool = false
+  strike: Strike = .none
   placed: u16 in 0..=lamps = 0  /// A put replaces this step. One plus the lamp number, or zero for a walk.
 }
 
@@ -147,7 +150,6 @@ export state {
   misses: u32 = 0                            /// The light was not at the top.
   idle: u32 = 0                              /// The lamp burned already, or none was near.
   row: u32 = 0                               /// How many hits there were since the last miss.
-  last_hit: u64 = 0
   way_walked: fixed64 = 0
   count: u32 in 0..=line_most = 8
   gap: u32 in 1..=64 = 24                    /// How many ticks one walks behind the one before.
@@ -204,7 +206,9 @@ tick {
   if alone != me.pace { state.blame(rule = .lanes, at = 0, is = 0, due = 0) }
   let went = abs(me.pos - was)
   way_walked = way_walked + went.x + went.y
-  past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
+  let before = strikes
+  let before_hits = hits
+  let before_misses = misses
   near = nearest(of = me.pos)
 
   if Bindings.has_begun(given = told, command = strike) {
@@ -214,6 +218,10 @@ tick {
     let is_there = state.is_near()
     if is_there and not burns_now { state.strike_at(255) }
   }
+  if before != strikes {
+    wish.strike = if before_hits != hits then .hit else if before_misses != misses then .miss else .idle
+  }
+  past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
   state.walk_line()
   state.walk_again()
   state.audit()
@@ -340,7 +348,6 @@ positional fn strike_nearest(own: &State, part: u32 in 0..=256) {
     wrap(own.hits += 1)
     wrap(own.lit += 1)
     wrap(own.row += 1)
-    own.last_hit = own.ticks
   } else {
     wrap(own.misses += 1)
     own.row = 0
@@ -362,6 +369,19 @@ fn finds_way(own: &State) -> Wish {
     return Wish(way = clamp(gap * 5, -1, 1))
   }
   return Wish()
+}
+
+// Two strikes on consecutive ticks must both survive a put and remain visible after the next step.
+example {
+  let own = stack(State)
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.place(0)
+  for i in 0..2 { tick(own = &own, told = Bindings.Given(began = 16, ended = 16)) }
+  own.place(1)
+  tick(own = &own, told = Bindings.Given())
+  let first_step = own.past.last(back = 2) else { return false }
+  let next_step = own.past.last(back = 1) else { return false }
+  first_step.wish.strike == .hit and next_step.wish.strike == .idle and own.fault == Fault()
 }
 
 // ---- Those who follow
@@ -625,7 +645,8 @@ export fn put(own: &State, who: asker in 0..askers, lamp: u32 in 0..lamps) -> bo
 }
 
 positional fn place(own: &State, lamp: u32 in 0..lamps) {
-  let wish = Wish(placed = u16(lamp + 1))
+  var wish = Wish(placed = u16(lamp + 1))
+  if let latest_step = own.past.last(back = 0) { wish.strike = latest_step.wish.strike }
   own.me = walked(from = own.me, wish = wish)
   own.near = lamp
   let _ = own.past.drop_latest()
@@ -735,9 +756,12 @@ pass laid_over: graphics(screen, blend = over) {
       let speed = length_of(of = pace)
       let x = -0.95 + (float32(n) + end.x * 0.4) * 1.9 / 256
       let high = min(speed * 5, 0.3)
-      let is_hit = wrap(latest(ticks) - latest(last_hit)) == u64(255 - u32(n)) and latest(last_hit) != 0
-      let ink: float32x4 = if is_hit then (1, 0.8, 0.2, 1) else (0.3, 0.7, 0.8, 0.6)
-      return ((x, 0.97 - (end.y * 0.5 + 0.5) * (if is_hit then 0.3 else high), 0, 1), ink)
+      let mark = latest(past.entries[at].wish.strike)
+      let ink: float32x4 = if mark == .hit then (1, 0.8, 0.2, 1)
+          else if mark == .miss then (1, 0.2, 0.1, 1)
+          else if mark == .idle then (0.7, 0.65, 0.7, 1)
+          else (0.3, 0.7, 0.8, 0.6)
+      return ((x, 0.97 - (end.y * 0.5 + 0.5) * (if mark != .none then 0.3 else high), 0, 1), ink)
     }
     if n < 384 {
       let nth = u32(n) - 256
