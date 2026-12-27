@@ -43,6 +43,9 @@ foreign win64 "kernel32.dll" {
   fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
   fn LocalFree(at: ptr) -> ptr
 }
+foreign win64 "ntdll.dll" {
+  fn RtlGetLastNtStatus() -> u32
+}
 foreign win64 "advapi32.dll" {
   fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: ptr, revision: u32, to: ptr, bytes: ptr) -> i32
   fn GetFileSecurityW(path: ptr, asked: u32, to: ptr, room: u32, needed: ptr) -> i32
@@ -86,11 +89,18 @@ const no_name: u32 = 123
 const no_more: u32 = 18
 const too_long: u32 = 206
 const no_directory: u32 = 267
+const broken_off: u32 = 995
 const is_directory: u32 = 336
 
-// What Windows said last, of a call that failed.
+// The status behind the number for a refusal where a call found a file by its name that a move took the name from
+// before the call had it open: STATUS_FILE_DELETED.
+const was_replaced: u32 = 0xC0000123
+
+// What Windows said last, of a call that failed. One that came upon [was_replaced] did nothing, and finds the new file
+// when it is made again. Windows gives it the number of a file that the user may not have.
 fn said() -> u32 {
   let code = GetLastError()
+  if code == refuses and RtlGetLastNtStatus() == was_replaced { return broken_off }
   return if code == 0 then 31 else code      // ERROR_GEN_FAILURE, so that a refusal is never a 0.
 }
 
