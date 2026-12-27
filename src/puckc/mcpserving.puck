@@ -16,6 +16,7 @@ import JsonRooms
 import Letters
 import Lists
 import Mcp
+import Nodes
 import Os
 import Paths
 import Shell
@@ -51,6 +52,7 @@ struct Run {
   number: u32 = 0                      // That of the host, by which clients name the run, once it can be asked.
   root: [u8] = ""
   place: ptr = null                    // The [Consoling.Place], once somebody asks.
+  speaks: u32 = 0                      // The version of its console if that is another one, or 0. Then nobody can ask it.
   began: u64 = 0
   asked_to_end: u64 = 0                // When somebody wanted its end, or 0.
 }
@@ -286,8 +288,9 @@ struct Listed {
   run: u32
   is_own: bool as "started"
   store: [u8]
-  worlds: [Told]
-  operations: [Consoling.Before]
+  worlds: [Told] = []
+  operations: [Consoling.Before] = []
+  why: [u8] = ""             // Why nobody can ask it.
 }
 struct All { runs: [Listed] starting: [Consoling.Before] = [] }
 
@@ -324,6 +327,16 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
           store = JsonRooms.as_text(root.text, &m.room),
           worlds = worlds.used(),
           operations = Consoling.operations(&m, &p),
+        ),
+      )
+    } else if p.node.speaks != 0 {
+      m.room.push(
+        &runs,
+        Listed(
+          run = p.node.process,
+          is_own = false,
+          store = JsonRooms.as_text(root.text, &m.room),
+          why = Nodes.why_not(&m.room, p.node.speaks),
         ),
       )
     }
@@ -365,12 +378,14 @@ positional fn named(m: &Shell.Shell, w: &Work, number: u64?) -> Named {
   var there: ptr = null
   var process: u32 = 0
   var count: u32 = 0
+  var speaks: u32 = 0
   for root in roots(&m, &w) {
     let at = new_place(root.text)
     if at == null { break }
     let p = &view_from_pointer(&[Consoling.Place], at, 1)[0]
     let is_meant = Consoling.reach(&m, &p) == "" and (number else p.node.process) == p.node.process
     if is_meant { sat(count += 1) }
+    if p.node.speaks != 0 and (number else p.node.process) == p.node.process { speaks = p.node.speaks }
     if is_meant and count == 1 {
       there = at
       process = p.node.process
@@ -380,7 +395,8 @@ positional fn named(m: &Shell.Shell, w: &Work, number: u64?) -> Named {
   }
   if count == 1 { return Named(at = there, number = process, is_own = false, why = "") }
   drop_place(there)
-  let why = if number != none then "no such run is there for this session; `worlds` lists them"
+  let why = if count == 0 and speaks != 0 then Nodes.why_not(&m.room, speaks)
+      else if number != none then "no such run is there for this session; `worlds` lists them"
       else if count == 0 then "no worlds run that can be asked; `start` some, or run `puckc run <path> --console`"
       else "several runs are there; name one with `run`, by its number from `worlds`"
   return Named(at = null, number = 0, is_own = false, why = why)
@@ -682,6 +698,7 @@ positional fn is_ready(m: &Shell.Shell, r: &Run) -> bool {
       r.number = p.node.process
       return true
     }
+    r.speaks = p.node.speaks
     drop_place(at)
   }
   return false
@@ -810,6 +827,10 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
       }
     }
     all.worlds = told.used()
+  } else if r.speaks != 0 {
+    all.status = .refused
+    all.why = Nodes.why_not(&m.room, r.speaks)
+    end_run(&r)
   } else if Os.now_ns() < c.until {
     return
   } else {
@@ -819,7 +840,7 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
   let value = JsonRooms.text_of(value = all, indent = 0, more = &m.room) else "{}"
   tell(&m, message_of(&c), value, all.status == .refused)
   c = Call()
-  if all.status == .refused { forget(&m, &r) }
+  if all.status == .refused and is_over(&r) { forget(&m, &r) }
 }
 
 struct Stopped { run: u32 status: Consoles.Status code: u32? = none next: [u8] = "" }

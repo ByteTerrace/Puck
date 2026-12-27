@@ -387,8 +387,9 @@ const edits: [Edit] = [
     what = "another name of a function of the library",
     leaves = .plan,
     source = .library,
-    was = "follow",
-    now = "track",
+    // With its bracket, since a world can have a field whose name begins like this, which is a part of its state.
+    was = "follow(",
+    now = "track(",
   ),
   // Each has the value that the other one had.
   Edit(

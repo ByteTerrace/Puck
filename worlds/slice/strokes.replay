@@ -1,0 +1,84 @@
+# Lines that are hard to follow: one within a tick, two that cross, a finger whose number comes again at once, a window
+# that changes its size and loses the keyboard under a finger, a gamepad that leaves with a finger down, and a stick.
+world slice
+seed 7
+
+1    size 1280 720
+1    gamepad 1 deck
+1    gamepad 2 dualsense
+# From top to bottom through the middle: two equal shares.
+10   touch 1 down 640 10
+20   touch 1 move 640 400
+30   touch 1 up 640 710
+120  holds slice dbf154e52537643c9491f83ebc2c1503
+# A line that begins and ends within one tick has only its end, and cuts nothing.
+240  touch 1 down 100 360
+240+4000 touch 1 move 700 360
+240+8000 touch 1 up 1200 360
+# Two fingers cross. The first one is up and down again with the same number within a tick.
+260  touch 1 down 60 60
+260  touch 2 down 1220 60
+270  touch 1 move 640 360
+270  touch 2 move 640 360
+280  touch 1 up 1220 660
+280+1000 touch 1 down 640 700
+280+2000 touch 2 up 60 660
+285  touch 1 up 640 20
+300  holds slice ace7ce98d4416985691985f350cebd62
+# The window becomes narrower under a finger, and then loses the keyboard.
+520  touch 3 down 20 200
+525  size 800 600
+530  touch 3 move 700 200
+535  blur
+540  touch 3 up 780 200
+# The other player draws on the touchpad and leaves before the end. Another gamepad takes the place.
+560  size 1280 720
+560  finger 2 right 0.1 0.1
+570  finger 2 right 0.9 0.9
+571+2000 leave 2
+600  gamepad 2 switch
+# The cursor: over to the left, and a line with the button held.
+620  stick 1 left -1 0.2
+690  stick 1 left 0 0
+700  press 1 south
+705  stick 1 left 1 -0.1
+800  stick 1 left 0 0
+810  release 1 south
+# The mouse.
+830  point 200 80
+831  click left down
+835  point 900 400
+840  point 1200 690
+841  click left up
+# All four seats draw. The thirteenth screen contact cannot fit. Blur cancels the twelve still down.
+849  leave 2
+850  gamepad 2 dualsense
+850  gamepad 3 deck
+850  gamepad 4 dualsense
+851  key e
+860  finger 2 right 0.3 0.05
+860  finger 3 left 0.5 0.05
+860  finger 4 right 0.7 0.05
+860  touch 1 down 100 20
+860  touch 2 down 190 20
+860  touch 3 down 280 20
+860  touch 4 down 370 20
+860  touch 5 down 460 20
+860  touch 6 down 550 20
+860  touch 7 down 640 20
+860  touch 8 down 730 20
+860  touch 9 down 820 20
+860  touch 10 down 910 20
+860  touch 11 down 1000 20
+860  touch 12 down 1090 20
+860  touch 13 down 1180 20
+861  holds slice 6288da224231f148542a702377844d39
+865  finger 2 right 0.3 0.95
+865  finger 3 left 0.5 0.95
+865  finger 4 right 0.7 0.95
+866  finger 2 right up
+866  finger 3 left up
+866  finger 4 right up
+870  blur
+900  holds slice 9c363a3318485eb6c088c3db1b70871e
+900  end
