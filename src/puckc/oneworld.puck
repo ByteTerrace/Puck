@@ -3,6 +3,7 @@
 /// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
 /// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Images.Through]).
 raw module OneWorld
+import Arenas
 import Blueprints
 import Building
 import CodeTables
@@ -650,8 +651,31 @@ struct Edits { changed: [u8] = "" undone: [u8] = "" }
 const unreached = "4294967295"
 
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state. A world
-// that [both] gives another plan goes over to that on the way, and back.
+// that [both] gives another plan goes over to that on the way, and back. A node plays one replay of a family at a time,
+// so where a world begins others of one family, as harbor its voyages, they play one after another.
 positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
+  let text = stack(Lists.List(u8))
+  var left = length(recorded)
+  for round in 0..length(recorded) {
+    if left == 0 { continue }
+    let some = stack(Lists.List(Recorded))
+    for i in 0..length(recorded) { if before(recorded, i) == round { m.room.push(&some, recorded[i]) } }
+    left = sat(left - some.count)
+    let said = replay_each(&m, store, from, some.used(), both)
+    if said == "" { return "" }
+    m.room.push_all(&text, said)
+  }
+  return text.used()
+}
+
+// How many before the one at [i] are of its family.
+positional fn before(recorded: [Recorded], i: u64) -> u64 {
+  let own = recorded[i].family else { return 0 }
+  return count(for k in 0..i where recorded[k].family == own)
+}
+
+// The same for worlds of which no two are of one family.
+positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", unreached])
   // Around the switches the node also runs ticks once more, as it does after a fault.
@@ -684,6 +708,34 @@ positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Record
   return text.used()
 }
 
+// With which save each world of the last run in [store] ended. `run` itself says only of one world of each family how it
+// ended, and of which one can change with a save: that hangs on the order in which they begin.
+positional fn ends_of(m: &Shell.Shell, store: [u8]) -> [u8] {
+  let all = stack(Lists.List(Shell.Path))
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.starts_with(text = line, front = "the host starts") { all.count = 0 }
+    // `world <name> <id>: checkpoint <digest> after tick <n>`
+    if Texts.nth_part(line, ' ', 3) != "checkpoint" or Texts.nth_part(line, ' ', 5) != "after" { continue }
+    m.room.push(&all, Shell.Path(text = line))
+  }
+  m.sort_paths(&all.used())
+  let text = stack(Lists.List(u8))
+  for one in all.used() { m.room.push_all(&text, m.room.joined([one.text, "\n"])) }
+  return text.used()
+}
+
+// The first line of [text] that [other] does not have.
+positional fn line_apart(text: [u8], other: [u8]) -> [u8] {
+  let lines = stack(Texts.Cursor(rest = text))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.find(text = other, part = line) == none { return line }
+  }
+  return "a world is missing"
+}
+
 positional fn lines_of(text: [u8]) -> u64 { return count(for c in text where c == '\n') }
 
 positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u8]) -> bool {
@@ -692,8 +744,10 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
   if not m.clear(m.room.joined([out, "/own/run"])) { return false }
   let whole = run(&m, folder, first, forms[0], ticks, ["--fresh", "--record"])
   let store = store_in(&m, first)
+  let whole_ends = ends_of(&m, store)
   let recorded = recordings(&m, store)
-  let expected = if whole == "" or length(recorded) == 0 then "" else replay(&m, store, store, recorded, Edits())
+  let expected = if whole == "" or whole_ends == "" or length(recorded) == 0 then ""
+      else replay(&m, store, store, recorded, Edits())
   if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
   for k in 1..length(forms) {
@@ -709,8 +763,12 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
     }
     // And a save goes on with another.
     let begun = run(&m, folder, own, forms[0], half, ["--fresh"]) != ""
-    let ended = if begun then run(&m, folder, own, forms[k], half, []) else ""
-    if ended != whole { is_good = wrong.add(&m, [name, " does not go on ", forms[k].said, " as it began: ", ended]) }
+    let is_ended = begun and run(&m, folder, own, forms[k], half, []) != ""
+    let ended = if is_ended then ends_of(&m, store_in(&m, own)) else ""
+    if ended != whole_ends {
+      let apart = line_apart(ended, whole_ends)
+      is_good = wrong.add(&m, [name, " does not go on ", forms[k].said, " as it began: ", apart, "\n"])
+    }
   }
   if is_good {
     tell(
@@ -792,6 +850,16 @@ positional fn cut_off(m: &Shell.Shell, tape: [u8], last: u64) -> [u8] {
   }
   m.room.push_all(&made, m.room.joined([m.room.decimal(last), " end\n"]))
   return made.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let tape = "# Two hands.\nseed 9\n3 one press\n60+8000  one lift\n61 holds court 12\n70 two press\n90 end\n"
+  cut_off(&m, tape, 61) == "# Two hands.\nseed 9\n3 one press\n60+8000  one lift\n61 end\n"
+  cut_off(&m, tape, 2) == "# Two hands.\nseed 9\n2 end\n"
 }
 
 // Lines are sorted as text to ignore worker order. Tick 10 comes before

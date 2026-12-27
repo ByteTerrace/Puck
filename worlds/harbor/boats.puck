@@ -1,67 +1,209 @@
-/// Boats that lie on the mud until the tide lifts them. On a boat afloat each of the crew fishes with a rod of their
-/// own.
+/// A harbor. Boats lie on the mud until the tide lifts them, and on a boat afloat each of the crew fishes with a rod of
+/// their own. Ships in bottles leave from here, and some find a bottle with a ship in it. What they all bring is
+/// weighed, kept in cellars for a while, and thrown back into the sea.
+///
+/// What this stresses: worlds that begin and end. Each voyage is a world that a question began and an answer ended,
+/// with worlds inside of it, and each cellar is a world that sleeps with its fish until somebody opens it. There are
+/// 2,000 fish and never one more or less. `scales` weighs them all at one instant, ten times a second, and `scales.now`
+/// says how many are missing and since when, and at which place the books do not agree.
+///
+/// The dial is `boats.sail(ships = 64)`, how many ships are out at a time. There are 32 nets, so from about that many
+/// on they wait for each other: `tide.book` says how long the worst of them did.
+///
+/// To see the scales tip: `boats.cat()` lets a cat into the harbor, `boats.hole(ship = 3, leaks = true)` makes a ship
+/// leak one fish on each voyage, and `tide.cast(size = 20)` is a stranger with a rod.
 module Boats
+import Cellar
 import Tide
+import Voyage
 
 input sea: Tide.Water?
-input rods: [Tide.cast; crew]
+input rods: [Tide.angle; crew]
+input bottles: [Voyage.sail; ships_most]
+input home: Tide.release
+input doors: Cellar.open
 
 /// How many boats there are.
 export const count: u32 = 4
-const crew: u32 = 40                   // people, spread over the boats
+/// How many people are on them, whose nets are the first places of the sea.
+export const crew: u32 = Tide.rods_most
+/// How many ships there can be. Each has a place in the sea for itself and one for each bottle in it.
+export const ships_most: u32 = 256
+export const cellars: u32 = 8
 const draught: fixed64 = 0.25          // water that a boat needs under it
+const barrel: u32 = 60                 // fish that are weighed at a time
+
+/// One ship as the harbor knows it.
+export struct Ship {
+  trip: u32 = 0
+  brought: u32 = 0         /// what the last voyage brought home
+  is_out: bool = false
+  leaks: bool = false
+}
+
+/// What somebody of the crew has got so far, and has asked for.
+export struct Rod { got: u32 = 0 asked: u32 in 0..=20 = 0 }
+
+/// All that the harbor says it has. The scales read it.
+export struct Book {
+  hold: u32 = 0            /// fish on the quay
+  stored: u32 = 0          /// in the cellars, with those that are carried there or back
+  freed: u32 = 0           /// all that were thrown back until now,
+  freeing: u32 = 0         /// and how many of these the sea has not answered for
+  voyages: u32 = 0
+  sunk: u32 = 0            /// voyages from which nothing came home
+  false_cellars: u32 = 0   /// how often a cellar had another number of fish in it than were put there
+}
 
 export state {
   height: [fixed64; count] = 0
   busy: [u32; crew] = 0      // ticks that each of the crew still needs to land what they caught
-  hold: u32 = 0              // fish aboard
+  hold: u32 = 0              // fish on the quay
   casts: u32 = 0
+  told: [Rod; crew]
+  fleet: u32 in 0..=ships_most = 6
+  ships: [Ship; ships_most]
+  rests: [u32; ships_most] = 0
+  book: Book
+  inside: [u32; cellars] = 0
+  visits: u32 = 0
+  carried: u32 = 0           // fish on the way back from a cellar
+  has_cat: bool = false
 }
 
 fn mud(boat: u32 in 0..count) -> fixed64 { return boat * 0.5 - 1 }
+
+/// How many ships are out at a time.
+export fn sail(own: &State, who: asker in 0..2, ships: u32 in 0..=ships_most) -> bool {
+  own.fleet = ships
+  return true
+}
+
+/// Makes a hole in a ship, or mends it with `leaks = false`.
+export fn hole(own: &State, who: asker in 0..2, ship: u32 in 0..ships_most, leaks: bool) -> bool {
+  own.ships[ship].leaks = leaks
+  return true
+}
+
+/// Lets a cat in. It takes one fish from the quay, tells nobody, and brings it back ten seconds later.
+export script cat(who: asker in 0..1) -> bool {
+  wait until hold > 0
+  sat(hold -= 1)
+  has_cat = true
+  wait 600 ticks
+  sat(hold += 1)
+  has_cat = false
+  return true
+}
 
 tick {
   for i in 0..crew {
     if let caught = rods[i].answer {
       sat(hold += caught)
-      busy[i] = caught
+      wrap(told[i].got += caught)
+      told[i].asked = 0
+      busy[i] = caught * 4
     } else {
       sat(busy[i] -= 1)
     }
   }
+  for i in 0..ships_most {
+    if let brought = bottles[i].answer {
+      sat(hold += brought)
+      ships[i].brought = brought
+      ships[i].is_out = false
+      sat(book.voyages += 1)
+      if brought == 0 { sat(book.sunk += 1) }
+      rests[i] = 60 + i * 7 % 60
+    } else {
+      sat(rests[i] -= 1)
+    }
+    if ships[i].is_out or i >= fleet or rests[i] > 0 { continue }
+    let trip: u32 = wrap(ships[i].trip + 1)
+    if bottles[i].ask(place = place_of(ship = i), trip = trip, depth = 0, leaks = ships[i].leaks) {
+      ships[i].trip = trip
+      ships[i].is_out = true
+    }
+  }
+  // A full barrel goes back to the sea, and some fish go to a cellar or come from it.
+  if home.answer != none { book.freeing = 0 }
+  if hold >= barrel and home.ask(count = barrel) {
+    hold -= barrel
+    book.freeing = barrel
+    wrap(book.freed += barrel)
+  }
+  if let has = doors.answer {
+    if has != inside[wrap(visits - 1) % cellars] { sat(book.false_cellars += 1) }
+    sat(hold += carried)
+    book.stored = sat(book.stored - carried)
+    carried = 0
+  }
+  if hold >= 5 and not doors.waits {
+    let number = visits % cellars
+    let takes = if inside[number] >= 20 then inside[number] else 0
+    if doors.ask(number = number, puts = 5, takes = takes) {
+      hold -= 5
+      book.stored = sat(book.stored + 5)
+      inside[number] = sat(sat(inside[number] + 5) - takes)
+      carried = takes
+      wrap(visits += 1)
+    }
+  }
+  book.hold = hold
   let water = sea else { return }      // No tide has reached this world yet.
   for i in 0..count { height[i] = max(water.level - draught, mud(boat = i)) }
   for i in 0..crew {
     let boat = i % count
     if height[boat] == mud(boat = boat) or busy[i] > 0 { continue }
     // Nobody casts again before the sea has answered them.
-    if rods[i].ask(size = i % 5 + 1) { wrap(casts += 1) }
+    let size = i % 5 + 1
+    if rods[i].ask(place = i, size = size) {
+      told[i].asked = size
+      wrap(casts += 1)
+    }
   }
 }
 
+/// The place in the sea of a ship. The bottles in it have the ones behind that.
+export fn place_of(ship: u32 in 0..ships_most) -> u32 in 0..Tide.nets_most { return crew + ship * Voyage.deepest }
+
 example {
   let own = stack(State)
-  let rods = stack([Tide.cast; crew])
-  tick(own = &own, sea = Tide.Water(level = 0, flow = 0), rods = rods)
+  let rods = stack([Tide.angle; crew])
+  let bottles = stack([Voyage.sail; ships_most])
+  let home = stack(Tide.release)
+  let doors = stack(Cellar.open)
+  let water = Tide.Water(level = 0, flow = 0)
+  tick(own = &own, sea = water, rods = rods, bottles = bottles, home = &home, doors = &doors)
   own.height[1] == -0.25
   rods[1].waits
   not rods[2].waits      // The third boat still lies on the mud.
   own.casts == 20
+  bottles[5].waits and not bottles[6].waits
 
   // The sea answers one of them. The others go on waiting.
   rods[4].waits = false
   rods[4].answer = 3
-  tick(own = &own, sea = Tide.Water(level = 0, flow = 0), rods = rods)
+  tick(own = &own, sea = water, rods = rods, bottles = bottles, home = &home, doors = &doors)
   own.hold == 3
-  own.busy[4] == 3
+  own.busy[4] == 12
   own.casts == 20
 }
 
 world boats {
   rate 60
   port sea from tide.water
-  port rods from tide.cast
-  Boats(sea = sea, rods = rods)
+  port rods from tide.angle
+  port home from tide.release
+  port bottles from new voyage.sail
+  port doors from cellar.open
+  Boats(sea = sea, rods = rods, bottles = bottles, home = home, doors = doors)
   export heights = Boats.height
-  budget { cpu 256 KiB, gpu 1 MiB }
+  export told = Boats.told
+  export ships = Boats.ships
+  export book = Boats.book
+  export sail = Boats.sail
+  export hole = Boats.hole
+  export cat = Boats.cat
+  budget { cpu 1 MiB, gpu 1 MiB }
 }

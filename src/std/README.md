@@ -126,7 +126,9 @@ Which of two neighbours to take:
   [Supports](physics/supports.puck), and [Sweeps](physics/sweeps.puck) how far a sphere or a capsule gets.
   [Segments](physics/segments.puck) and [Cylinders](physics/cylinders.puck) have the exact nearest places.
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
-  [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one.
+  [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one. [Rivers](physics/rivers.puck) lets water run over
+  a map of heights, forwards and back.
+- [Pasts](collections/pasts.puck) for what a world has to remember so that its steps can be taken back.
 - [Datagrams](datagrams.puck) for datagrams between games on several machines.
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
@@ -205,6 +207,9 @@ Which of two neighbours to take:
 - [Cameras](pictures/cameras.puck) follow a body over ground, as state that a tick keeps, and project places for passes.
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
 - [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
+- [Cels](pictures/cels.puck) paints with them by ten rules, so that every game looks like the work of one hand: two values
+  for a form, shade that is a colour, one tear for all edges, ink, air in steps. [Slants](pictures/slants.puck) shows a
+  land from a slant without a vanishing point.
 - [Layers](pictures/layers.puck) puts layers of depth before and behind one another, and says where a light throws the shadow of one onto another.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.

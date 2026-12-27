@@ -1,0 +1,32 @@
+/// Formulas whose exact value needs more than 256 bits, and are worked out all the same: a comparison, an `else` and a
+/// `sat` hold sums, differences and products of up to 512 bits to what they say.
+module Past256
+
+const half: u256 = 1 << 255
+const most: u256 = greatest(u256)
+
+positional fn is_less(x: u256, y: u256) -> bool { return x + y < 5 }
+positional fn is_product_less(x: u256, y: u256) -> bool { return x * y < 5 }
+positional fn is_difference_less(x: u256, y: u256) -> bool { return x - y < 5 }
+positional fn is_five_less(a: u64, b: u64, c: u64, d: u64, e: u64) -> bool { return a * b * c * d * e < 4 }
+positional fn stops(x: u256, y: u256) -> u256 { return sat(x + y) }
+positional fn stops_product(x: u256, y: u256) -> u256 { return sat(x * y) }
+positional fn stops_below(x: i256, y: i256) -> i256 { return sat(x + y) }
+positional fn comes_round(x: u256, y: u256) -> u256 { return wrap(x * y + x) }
+positional fn or_seven(x: u256, y: u256) -> u256 { return x + y else 7 }
+
+example {
+  not is_less(half, half) and is_less(2, 2) and not is_less(2, 3)
+  not is_product_less(half, 2) and not is_product_less(1 << 128, 1 << 128) and is_product_less(2, 2)
+  is_difference_less(0, most) and is_difference_less(4, 0) and not is_difference_less(5, 0)
+  let far = 1u64 << 63
+  not is_five_less(16, far, far, far, far) and is_five_less(3, 1, 1, 1, 1) and not is_five_less(1 << 63, 2, far, 2, far)
+}
+
+example {
+  stops(half, half) == most and stops(2, 3) == 5 and stops(most, 0) == most
+  stops_product(half, 2) == most and stops_product(1 << 128, 1 << 127) == half
+  stops_below(least(i256), -1) == least(i256) and stops_below(greatest(i256), 1) == greatest(i256)
+  comes_round(half, 2) == half and comes_round(most, most) == 0
+  or_seven(half, half) == 7 and or_seven(half, 1) == half + 1
+}
