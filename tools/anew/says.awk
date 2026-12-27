@@ -22,11 +22,12 @@ FNR == NR {
   if ((at = index($0, ".puck:")) == 0) next
   path = substr($0, 1, at + 4); sub(/.*[\/\\]/, "", path)
   if (path != name) next
-  split(substr($0, at + 6), parts, ":"); said = parts[3]; sub(/^ error/, "", said); gsub(/ /, "", said)
-  got[parts[1] " " said] = 1
+  split(substr($0, at + 6), parts, ":"); said = parts[3]; is_info = sub(/^ info/, "", said); sub(/^ error/, "", said); gsub(/ /, "", said)
+  got[parts[1] " " said] = 1; if (is_info) info[parts[1] " " said] = 1
 }
 END {
   if (waiting != "") wants(last + 1, waiting)
-  met = 1; for (one in want) if (!(one in got)) met = 0
-  print (count == 0 ? "none" : code == 0 ? "passes" : code != 4 ? "stops" : met ? "right" : "other") "\t" codes
+  # What is only a remark refuses nothing, so that a program with no other fault is right although it passes.
+  met = 1; remarks = 1; for (one in want) { if (!(one in got)) met = 0; if (!(one in info)) remarks = 0 }
+  print (count == 0 ? "none" : code == 0 && remarks ? "right" : code == 0 ? "passes" : code != 4 ? "stops" : met ? "right" : "other") "\t" codes
 }
