@@ -225,13 +225,19 @@ export positional fn is_crook(p: float32x2) -> bool {
 }
 
 /// The shadow play of what the shepherd wants, [age] seconds after it began: how far on its way the crook is, from 0 to
-/// 1, whether it flies out (1) or back (2) or is in the hand (0), and whether it has just landed.
-export positional fn wish_at(age: float32) -> float32x3 {
+/// 1, whether it flies out (1) or back (2) or is in the hand (0), whether it has just landed, and the light that this
+/// strikes: how far on its way to the wall that is, from 0 to 1, or 2 while the stone there shines.
+export positional fn wish_at(age: float32) -> float32x4 {
   let t = fract(age / 2.8) * 2.8
-  if t < 1.0 { return (t, 1, 0) }
-  if t < 1.5 { return (1, 1, 1) }
-  if t < 2.1 { return ((2.1 - t) / 0.6, 2, 0) }
-  return (0, 0, 0)
+  if t < 1.0 { return (t, 1, 0, 0) }
+  if t < 1.5 { return (1, 1, 1, (t - 1) * 2) }
+  if t < 2.1 { return ((2.1 - t) / 0.6, 2, 0, 2) }
+  return (0, 0, 0, if t < 2.4 then 2 else 0)
+}
+
+/// The same light after a real strike, of which [left] is still to come, from 1 to 0.
+export positional fn light_at(left: float32) -> float32 {
+  return if left <= 0 then 0 else if left > 0.5 then (1 - left) * 2 else 2
 }
 
 // The cloak as the wings of a moth, open by [opens]: both halves are the same. Cream with bars and an eye above, the
