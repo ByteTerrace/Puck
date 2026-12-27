@@ -23,7 +23,7 @@
 /// of 1280 by 720 with 640 to 896 bands. At rest a tick takes 0.6 us and a frame 66 us.
 module shape
 import Gamepads
-import Glass
+import Panes
 import PlayerDevices
 import SplitMix64
 
@@ -48,7 +48,7 @@ const drag: fixed64 = 0.9
 const unit: fixed64 = 0.0000152587890625  // 2^-16, smallest fixed64 representable step
 
 /// A pane, how far it was moved from where it lay in the sheet, and in which tick and by which stroke it was made.
-export struct Piece { pane: Glass.Pane at: fixed64x2 = (0, 0) born: u32 = 0 stroke: u32 = 0 }
+export struct Piece { pane: Panes.Pane at: fixed64x2 = (0, 0) born: u32 = 0 stroke: u32 = 0 }
 
 /// A line that somebody draws, by whom and with what.
 export struct Track {
@@ -120,7 +120,7 @@ export state {
   rays: u32 in 0..=2048 = 0                        /// Refracted bands drawn over the sheet.
   storm_strokes: u32 in 0..=strokes_most = 0
   is_held: bool = false
-  probe: i32x2 in -Glass.half..=Glass.half = i32x2(0)
+  probe: i32x2 in -Panes.half..=Panes.half = i32x2(0)
   audited: u32 = 0                                 /// The pane that this tick counted anew.
   fault: Fault = Fault()
   views: Look = .none
@@ -231,7 +231,7 @@ fn holds_line(devices: PlayerDevices.State) -> bool {
   return devices.gamepad.buttons & .south != .none and PlayerDevices.touch(devices = devices, nth = 0) == none
 }
 
-struct Line { from: i32x2 in -Glass.reach..=Glass.reach to: i32x2 in -Glass.reach..=Glass.reach }
+struct Line { from: i32x2 in -Panes.reach..=Panes.reach to: i32x2 in -Panes.reach..=Panes.reach }
 
 // A line across the whole picture, from one of its sides to another one.
 fn across(one: u32, two: u32) -> Line {
@@ -245,7 +245,7 @@ fn across(one: u32, two: u32) -> Line {
   }
 }
 
-fn place(x: fixed64 in -1..=1, y: fixed64 in -1..=1) -> i32x2 in -Glass.reach..=Glass.reach {
+fn place(x: fixed64 in -1..=1, y: fixed64 in -1..=1) -> i32x2 in -Panes.reach..=Panes.reach {
   return (i32(floor(x * units * 16 / 9)), i32(floor(y * units)))
 }
 
@@ -327,8 +327,8 @@ fn finish(own: &State, t: u32 in 0..tracks_most) {
   let track = own.tracks[t]
   own.tracks[t] = Track()
   if not track.armed or own.phase != .cutting { return }
-  let from = clamp(track.from, -Glass.reach, Glass.reach)
-  let to = clamp(track.to, -Glass.reach, Glass.reach)
+  let from = clamp(track.from, -Panes.reach, Panes.reach)
+  let to = clamp(track.to, -Panes.reach, Panes.reach)
   own.cut_all(from = from, to = to)
 }
 
@@ -342,7 +342,7 @@ fn let_go(own: &State) {
 }
 
 // Cuts all panes that the line goes across, each where it lies now.
-fn cut_all(own: &State, from: i32x2 in -Glass.reach..=Glass.reach, to: i32x2 in -Glass.reach..=Glass.reach) {
+fn cut_all(own: &State, from: i32x2 in -Panes.reach..=Panes.reach, to: i32x2 in -Panes.reach..=Panes.reach) {
   if from == to { return }
   wrap(own.lines_drawn += 1)
   wrap(own.strokes += 1)
@@ -350,7 +350,7 @@ fn cut_all(own: &State, from: i32x2 in -Glass.reach..=Glass.reach, to: i32x2 in 
   let high = max(from, to)
   let limit = if own.storm_strokes == 0 then panes_most else max(own.storm_panes, 1)
   let before = own.count
-  let other = stack(Glass.Pane)
+  let other = stack(Panes.Pane)
   for i in 0..before {
     let piece = &own.pieces[i]
     let x = i32(clamp(floor(piece.at.x), -units, units))
@@ -361,11 +361,11 @@ fn cut_all(own: &State, from: i32x2 in -Glass.reach..=Glass.reach, to: i32x2 in 
       wrap(own.refused += 1)
       break
     }
-    let came = Glass.cut(
+    let came = Panes.cut(
       pane = &piece.pane,
       other = &other,
-      from = (clamp(from.x - x, -Glass.reach, Glass.reach), clamp(from.y - y, -Glass.reach, Glass.reach)),
-      to = (clamp(to.x - x, -Glass.reach, Glass.reach), clamp(to.y - y, -Glass.reach, Glass.reach)),
+      from = (clamp(from.x - x, -Panes.reach, Panes.reach), clamp(from.y - y, -Panes.reach, Panes.reach)),
+      to = (clamp(to.x - x, -Panes.reach, Panes.reach), clamp(to.y - y, -Panes.reach, Panes.reach)),
     )
     if came.how == .missed { continue }
     if came.how != .parted {
@@ -407,14 +407,14 @@ fn go_on(own: &State) {
     cutting {
       own.spread = 0.12
       if own.count < own.shares { return }
-      var smallest: i64 = Glass.sheet
+      var smallest: i64 = Panes.sheet
       var largest: i64 = 1
       for i in 0..own.count {
         smallest = min(smallest, own.pieces[i].pane.twice)
         largest = max(largest, own.pieces[i].pane.twice)
       }
       own.fair = if own.count == own.shares
-          then u32(clamp(clamp(smallest, 0, Glass.sheet) * 100 / max(largest, 1), 0, 100))
+          then u32(clamp(clamp(smallest, 0, Panes.sheet) * 100 / max(largest, 1), 0, 100))
           else 0
       if own.fair >= 80 and not own.demo { wrap(own.won += 1) }
       own.turn_to(.judged)
@@ -478,22 +478,22 @@ fn audit(own: &State) {
     anew += (i64(a.x) + b.x) * (i64(b.y) - a.y)
   }
   if anew != pane.twice { own.blame(rule = .kept, at = nth, is = pane.twice, due = anew) }
-  if twice != Glass.sheet { own.blame(rule = .area, at = own.count, is = twice, due = Glass.sheet) }
-  if pane.twice < Glass.least or (low != pane.low) or (high != pane.high) or not Glass.is_convex(of = pane) {
+  if twice != Panes.sheet { own.blame(rule = .area, at = own.count, is = twice, due = Panes.sheet) }
+  if pane.twice < Panes.least or (low != pane.low) or (high != pane.high) or not Panes.is_convex(of = pane) {
     own.blame(rule = .shape, at = nth, is = pane.count, due = 0)
   }
   // The multiples of the plastic number's powers lie evenly over the sheet.
-  let across = (i64(wrap(own.ticks * 3242174889)) * (2 * Glass.half)) >> 32
-  let along = (i64(wrap(own.ticks * 2447445414)) * (2 * Glass.half)) >> 32
-  own.probe = (clamp(across - Glass.half, -Glass.half, Glass.half), clamp(along - Glass.half, -Glass.half, Glass.half))
+  let across = (i64(wrap(own.ticks * 3242174889)) * (2 * Panes.half)) >> 32
+  let along = (i64(wrap(own.ticks * 2447445414)) * (2 * Panes.half)) >> 32
+  own.probe = (clamp(across - Panes.half, -Panes.half, Panes.half), clamp(along - Panes.half, -Panes.half, Panes.half))
   var deep: u32 = 0
   var near: u32 = 0
   for i in 0..own.count {
     let one = &own.pieces[i].pane
     let is_far = own.probe.x + 8 < one.low.x or own.probe.x - 8 > one.high.x
     if is_far or own.probe.y + 8 < one.low.y or own.probe.y - 8 > one.high.y { continue }
-    if Glass.holds(of = one, at = own.probe, margin = -8) { sat(near += 1) }
-    if Glass.holds(of = one, at = own.probe, margin = 8) { sat(deep += 1) }
+    if Panes.holds(of = one, at = own.probe, margin = -8) { sat(near += 1) }
+    if Panes.holds(of = one, at = own.probe, margin = 8) { sat(deep += 1) }
   }
   if deep > 1 { own.blame(rule = .twice, at = nth, is = deep, due = 1) }
   if near == 0 { own.blame(rule = .hole, at = nth, is = 0, due = 1) }
@@ -503,7 +503,7 @@ example {
   let own = stack(State)
   own.pieces[0].pane.twice = 1
   own.audit()
-  own.fault.rule == .kept and own.fault.due == Glass.sheet
+  own.fault.rule == .kept and own.fault.due == Panes.sheet
 }
 
 example {
@@ -672,8 +672,8 @@ example {
 
 // The visible left and right rims are at 27/64 of half the width.
 example {
-  place(x = -0.421875, y = -0.75) == (-Glass.half, -Glass.half)
-  place(x = 0.421875, y = 0.75) == (Glass.half, Glass.half)
+  place(x = -0.421875, y = -0.75) == (-Panes.half, -Panes.half)
+  place(x = 0.421875, y = 0.75) == (Panes.half, Panes.half)
 }
 
 // The keyboard keeps the seat present while a different pad takes over.
@@ -795,7 +795,7 @@ example {
   let own = stack(State)
   own.set_up(.corner)
   own.count == 8 and own.dust == 0
-  for i in 0..8 { own.pieces[i].pane.twice == Glass.sheet / 8 }
+  for i in 0..8 { own.pieces[i].pane.twice == Panes.sheet / 8 }
   own.audit()
   own.fault == Fault()
 }

@@ -1,7 +1,7 @@
 /// Panes of glass that are cut along straight lines, in whole numbers. A pane is convex, and its corners go around it
 /// one way. A cut puts the two places where the line meets the rim on whole numbers, so the halves have a little more
 /// or less than the pane had: that is the dust, and with it nothing is ever lost.
-module Glass
+module Panes
 import Integers
 
 /// How many corners a pane can have. A cut gives each half at most one more than the pane had.
