@@ -307,7 +307,11 @@ export fn digest(own: &State, who: asker in 0..2) -> u64 { return hash(own.hand,
 
 const unit: float32 = 1.0 / Shores.cell
 const half_seen: float32 = 19
-const hour: Cels.Hour = Cels.noon
+const day: Cels.Hour = Cels.noon
+// Night on the salt. The moon stands where the sun did, so no shadow turns when it comes.
+const night: Cels.Hour = Cels.Hour(key = (0.17, 0.2, 0.42), through = (0.07, 0.07, 0.2), sky = (0.008, 0.006, 0.03))
+// What lives gives this light, and one sees it at night: feet stir it up in the salt, and waves on the shore.
+const living_light: float32x3 = (0.16, 0.92, 0.66)
 // Strokes to a cell.
 const strokes: float32 = 2.6
 
@@ -317,6 +321,23 @@ positional fn corner(i: i32) -> float32x2 {
   let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
   return (float32(nth & 1), float32(nth >> 1))
 }
+// Night does not fall here. It is the shadow of a moth that is larger than the coast, and it goes over it from the right
+// to the left once in two tides. Its wings are swept back and scalloped, and day comes through the two eyes on them.
+// The result says how far a place is within the night, in cells: less than 0 is day. Time that goes back takes it back.
+const whole_day = 2 * Tides.whole_tide
+positional fn dusk_at(at: float32x2, step: u32) -> float32 {
+  let gone = float32(step % whole_day) / whole_day
+  let u = (at.x - at.y) * 0.7071 + gone * 340 - 220
+  let v = abs((at.x + at.y) * 0.7071 - 90)
+  let scallop = abs(fract(v / 17) - 0.5) * 2
+  let wing = 56 - abs(u - v * 0.45) - scallop * scallop * 5
+  let eye_off = far((u - 24, (v - 24) * 1.15))
+  // A ring of day around a dark middle.
+  let eye = max(eye_off - 9.5, 4 - eye_off)
+  return min(wing, eye)
+}
+positional fn hour_of(within: float32) -> Cels.Hour { return if within > 0 then night else day }
+
 positional fn view_at(eye: float32x2) -> Slants.View { return Slants.View(eye = eye, half = half_seen) }
 
 // The land for the picture: its height in cells, how steep it goes up along x and along y, and by how much the sun would
@@ -329,8 +350,8 @@ pass lie: compute(across * across) {
     let west = float32(latest(scene.ground[y][max(x - 1, 0)])) * unit
     let north = float32(latest(scene.ground[min(y + 1, last)][x])) * unit
     let south = float32(latest(scene.ground[max(y - 1, 0)][x])) * unit
-    let flat = far((hour.sun.x, hour.sun.y))
-    let way: float32x2 = (hour.sun.x / flat, hour.sun.y / flat)
+    let flat = far((day.sun.x, day.sun.y))
+    let way: float32x2 = (day.sun.x / flat, day.sun.y / flat)
     var over: float32 = -4
     for k in 1..12 {
       let gone = float32(k) * 0.8
@@ -343,7 +364,7 @@ pass lie: compute(across * across) {
         let share = (if c & 1 == 1 then fx else 1 - fx) * (if c >> 1 == 1 then fy else 1 - fy)
         high += share * float32(latest(scene.ground[cy][cx])) * unit
       }
-      over = max(over, high - here - gone * hour.sun.z / flat)
+      over = max(over, high - here - gone * day.sun.z / flat)
     }
     return (here, (east - west) * 0.5, (north - south) * 0.5, over)
   }
@@ -373,8 +394,9 @@ pass wet: compute(across * across) {
 }
 
 // What the salt, the stone and the earth look like at a place, lit or not.
-struct Spot { at: float32x2 height: float32 slope: float32x2 over: float32 tear: float32 pixel: float32 }
-positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
+struct Spot { at: float32x2 height: float32 slope: float32x2 over: float32 tear: float32 pixel: float32 dusk: float32 }
+positional fn land_paint(s: Spot, track: float32) -> float32x3 {
+  let hour = hour_of(s.dusk)
   let sun = hour.sun
   let long = sqrt(sun.x * sun.x + sun.y * sun.y + sun.z * sun.z)
   let steep = far(s.slope)
@@ -404,15 +426,38 @@ positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
   let low = Cels.held(0.62 - s.height + s.tear * 0.05, 0, 0.02)
   let salt = Cels.mix((0.8, 0.74, 0.8), (0.66, 0.47, 0.55), low)
   let crust = Cels.mix(salt, (0.95, 0.9, 0.84), ridge * (1 - low * 0.6))
-  return Cels.lit(hour, Cels.mix(crust, (0.2, 0.12, 0.24), track.x), light)
+  if track > 0 and s.dusk > 0 { return living_light }
+  return Cels.lit(hour, Cels.mix(crust, (0.2, 0.12, 0.24), track), light)
+}
+// The edge of the night is one between two times, so it is torn and of cream, wherever it runs.
+positional fn with_edge(colour: float32x3, s: Spot) -> float32x3 {
+  return Cels.mix(colour, (0.97, 0.92, 0.82), Cels.rim(off = s.dusk, tear = 0, wide = 0.22, pixel = s.pixel))
+}
+// `Shores.keeps` once more, since a shader reads no table.
+const heart_one: float32x2 = (32.4, 94.6)
+const heart_two: float32x2 = (94.6, 32.4)
+example {
+  abs(heart_one.x - float32(Shores.keeps[0].x)) < 0.001 and abs(heart_one.y - float32(Shores.keeps[0].y)) < 0.001
+  abs(heart_two.x - float32(Shores.keeps[1].x)) < 0.001 and abs(heart_two.y - float32(Shores.keeps[1].y)) < 0.001
+}
+// Amber lights the ground around it, in flat rings.
+positional fn warmed(colour: float32x3, s: Spot) -> float32x3 {
+  if s.dusk <= 0 { return colour }
+  let near = min(far(s.at - heart_one), far(s.at - heart_two)) / 15
+  return colour + Cels.amber * (Cels.glow(near, s.tear) * 0.32)
 }
 
 positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float32) -> float32x3 {
+  let hour = hour_of(s.dusk)
   // The crust at the shore, and lines that run in to it, or out while the tide goes back.
   let crest = depth + s.tear * 0.045
   // Amber burns on the shore as long as it goes back.
   let wide = 0.07 + rewound * 0.09
-  if crest < wide { return if crest < 0.07 then Cels.lit(hour, (0.97, 0.92, 0.82), 1) else Cels.amber }
+  if crest < wide {
+    return if crest >= 0.07 then Cels.amber
+        else if s.dusk > 0 then living_light * (0.75, 0.8, 0.95)
+        else Cels.lit(hour, (0.97, 0.92, 0.82), 1)
+  }
   let run = fract(crest * 2.2 + clock)
   let line: float32 = if crest < 0.62 and run < 0.07 and s.tear > -0.35 then 1 else 0
   let deep = Cels.held(depth + s.tear * 0.05, 0.75, 0.01)
@@ -423,7 +468,7 @@ positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float3
   let shown_sea = Cels.mix(water, (0.85, 0.9, 0.8), glint)
   return Cels.mix(
     Cels.lit(hour, shown_sea, 0.35 + 0.65 * open),
-    Cels.mix((0.93, 0.89, 0.78), Cels.amber, rewound * 2),
+    Cels.mix(if s.dusk > 0 then living_light * 0.5 else (0.93, 0.89, 0.78), Cels.amber, rewound * 2),
     line * 0.75,
   )
 }
@@ -451,6 +496,7 @@ pass land: graphics(screen, depth, clear = (0.019, 0.1, 0.12, 1)) {
       over = over,
       tear = Cels.torn(on * strokes),
       pixel = half_seen * 2 / screen_size.y,
+      dusk = dusk_at(at, latest(scene.steps)) + Cels.torn(on * 0.8) * 0.9,
     )
     // Two feet in each cell where somebody went.
     let (x, y) = (Lattices.whole(at.x + 0.5) & last, Lattices.whole(at.y + 0.5) & last)
@@ -467,7 +513,7 @@ pass land: graphics(screen, depth, clear = (0.019, 0.1, 0.12, 1)) {
       let b = far(p + (0.14, 0.12))
       track = if min(a, b) + spot.tear * 0.03 < 0.13 then 1 else 0
     }
-    return (land_paint(spot, (track, 0, 0)), 1)
+    return (with_edge(warmed(land_paint(spot, track), spot), spot), 1)
   }
   draw 6, instances = cells_drawn
 }
@@ -514,9 +560,10 @@ pass water: graphics(screen, depth) {
       over = over,
       tear = Cels.torn(on * strokes),
       pixel = half_seen * 2 / screen_size.y,
+      dusk = dusk_at(at, latest(scene.steps)) + Cels.torn(on * 0.8) * 0.9,
     )
     let clock = float32(latest(scene.steps) % 1200) / 60
-    return (sea_paint(spot, depth, clock, shown(under)), 1)
+    return (with_edge(sea_paint(spot, depth, clock, shown(under)), spot), 1)
   }
   draw 6, instances = cells_drawn + 1
 }
@@ -636,8 +683,8 @@ pass crowd: graphics(screen, depth) {
     let stride = (at.x - at.y) * 0.55 + (at.x + at.y) * 0.31
     if is_shade {
       let long: float32 = if one.marks & is_two != 0 then 1.0 else 1.75
-      let flat = far((hour.sun.x, hour.sun.y))
-      let off: float32x2 = (-hour.sun.x / flat, -hour.sun.y / flat)
+      let flat = far((day.sun.x, day.sun.y))
+      let off: float32x2 = (-day.sun.x / flat, -day.sun.y / flat)
       let side: float32x2 = (-off.y, off.x)
       let q: float32x2 = (c.x * 1.3 - 0.15, c.y * 2 - 1)
       let on = at + off * q.x * long + side * q.y * 0.42
@@ -676,9 +723,18 @@ pass crowd: graphics(screen, depth) {
       let on = Slants.seen(at, max(heights.x, heights.y))
       let tear = Cels.torn(on * strokes)
       if far(((p.x - 0.45) / 0.7, p.y / 0.9)) + tear * 0.09 > 0.95 { discard }
-      let spot = Spot(at = at, height = max(heights.x, heights.y), slope = slope, over = 2, tear = tear, pixel = pixel)
+      let dusk = dusk_at(at, latest(scene.steps)) + Cels.torn(on * 0.8) * 0.9
+      let spot = Spot(
+        at = at,
+        height = max(heights.x, heights.y),
+        slope = slope,
+        over = 2,
+        tear = tear,
+        pixel = pixel,
+        dusk = dusk,
+      )
       if heights.y > heights.x { return (sea_paint(spot, heights.y - heights.x, 0, 0), 1) }
-      return (land_paint(spot, (0, 0, 0)), 1)
+      return (warmed(land_paint(spot, 0), spot), 1)
     }
     if p.y < slope.x * 0.866 - 0.1 { discard }
     let tear = Cels.torn(p * 7 + (float32(kind & 2) * 3, 0))
@@ -689,9 +745,12 @@ pass crowd: graphics(screen, depth) {
     let rim = if kind & is_picked != 0 then pixel * 1.8 else 0
     if drawn.off > ink + rim { discard }
     if drawn.off > ink { return (Paints.cream, 1) }
-    if drawn.off > 0 { return (Paints.ink, 1) }
+    // At night whoever lives has a line of light instead of one of ink, and the lit side keeps the colour of its army.
+    let is_night = dusk_at(at, latest(scene.steps)) > 0
+    if drawn.off > 0 { return (if is_night then living_light * 0.55 else Paints.ink, 1) }
     let paint = if kind & is_hurt != 0 and tear > 0.15 then Paints.ink else drawn.paint
-    return (Cels.lit(hour, paint, drawn.light), 1)
+    if is_night { return (Cels.mix(Cels.shaded(night, paint), paint * 0.8 + living_light * 0.08, drawn.light), 1) }
+    return (Cels.lit(day, paint, drawn.light), 1)
   }
   draw 6, instances = 2 * most
 }
@@ -744,7 +803,7 @@ pass hearts: graphics(screen, depth) {
     }
     if body < 0 or far(q - (0, 0.98)) < 0.24 { paint = (0.3, 0.07, 0.03) }
     let is_dead = y + tear * 0.2 > life * 7.2 - 0.3
-    return (if is_dead then Cels.shaded(hour, paint * (0.5, 0.45, 0.6)) else paint, 1)
+    return (if is_dead then Cels.shaded(day, paint * (0.5, 0.45, 0.6)) else paint, 1)
   }
   draw 6, instances = 2
 }
