@@ -75,8 +75,8 @@ export positional fn matched(
   let f = c.m.functions.get(at) else { return false }
   let has = c.count(args)
   // One block may be missing.
-  var gone = nowhere
-  if sat(sat(has + leads) + 1) == f.params.count {
+  var gone = if f.role == .test then sat(f.params.count - 1) else nowhere
+  if f.role != .test and sat(sat(has + leads) + 1) == f.params.count {
     gone = first(for k in leads..max(leads, f.params.count) where c.param_of(f, k).can_miss) else nowhere
   }
   let due = stack(Lists.List(u32))

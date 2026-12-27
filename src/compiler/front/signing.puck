@@ -16,6 +16,7 @@ import Naming
 import Opening
 import Opens
 import Pir
+import Preparing
 import Reckoning
 import Spans
 import Stating
@@ -146,6 +147,7 @@ positional fn raw_versions(c: &Checking.Checking, node: u32) {
 // Reads what the function [f] takes and gives, where the names of a version stand for what it is for.
 positional fn read(c: &Checking.Checking, f: &Modules.Function) {
   let node = f.node
+  Preparing.all(&c, node)
   f.opens = Opening.begin(&c, node)
   if f.opens != 0 and c.m.is_raw { f.marks = f.marks | .stays }
   f.state = .begun

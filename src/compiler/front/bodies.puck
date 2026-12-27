@@ -67,7 +67,7 @@ export positional fn expression(
 ) -> Checking.Found depth most_deep bound greatest(u32) {
   c.draft.node = node
   // `if c then 1 else 2` alone says no type, so whoever knows the place has it worked out.
-  if want == 0 and Calling.bare_of(&c, node) == .hangs { return waiting(&c, node) }
+  if want == 0 and Calling.bare_of(&c, node) == .hangs { return waiting(&c, Typing.ungrouped(&c, node)) }
   match c.kind(node) {
     Number { return number(&c, node) }
     Text { return text(&c, node) }
@@ -825,10 +825,17 @@ positional fn selected(c: &Checking.Checking, node: u32) -> Checking.Found {
       return variant(&c, node, nowhere, type)
     }
   }
-  let found = expression(&c, base, 0)
+  let found = lanes_made(&c, expression(&c, base, 0))
   if found.is == .broken { return found }
   if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
   return member(&c, led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node)
+}
+
+// [found], where nobody but itself says its type: lanes in brackets make a vector.
+positional fn lanes_made(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.is != .waiting or c.kind(found.node) != .Group { return found }
+  let own = own_tuple(&c, found.node)
+  return if own.is == .waiting then settled(&c, own, 0, found.node) else own
 }
 
 // What the reference [found] leads to, or [found] itself if it is none.
@@ -1016,7 +1023,7 @@ export positional fn index(c: &Checking.Checking, node: u32) -> u32 {
 positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
   let base = c.first(node)
   let at = c.part(node, 1)
-  let found = expression(&c, base, 0)
+  let found = lanes_made(&c, expression(&c, base, 0))
   if found.is == .broken {
     let _ = expression(&c, at, 0)
     return found
@@ -1199,14 +1206,22 @@ positional fn binary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fo
   let x = c.first(node)
   let y = c.part(node, 1)
   if op.is_comparison() { return compared(&c, op, x, y, node) }
-  var first = value(&c, x, if is_formula_type(&c, want) then want else 0)
+  // A place of `fixed64` says so to a product of a `unit64` and a bare number, and so does one that stands beside it.
+  let beside_x = if is_formula_type(&c, want) then want else formula_in(&c, Calling.hint(&c, y))
+  var first = value(&c, x, beside_x)
   if first.is == .waiting and is_number_node(&c, first.node) {
     // It comes before what stands behind the sign, so the type of that is asked for by its look.
     let type = Calling.hint(&c, y)
     if type != 0 and Operators.kind_of(&c, type) != .none { first = numeric(&c, first.node, Operators.spread(&c, type, 1)) }
   }
-  let second = value(&c, y, if is_formula_type(&c, want) then want else 0)
-  return combined(&c, op, first, second, node, want)
+  let beside_y = if beside_x != 0 then beside_x else formula_in(&c, first.type)
+  let second = value(&c, y, beside_y)
+  return combined(&c, op, first, second, node, if want == 0 then beside_y else want)
+}
+
+// The type [type] if it is a `fixed64`, or 0.
+positional fn formula_in(c: &Checking.Checking, type: u32) -> u32 {
+  return if Operators.kind_of(&c, type) == .fixed64 then Operators.bare(&c, type) else 0
 }
 
 // Whether a place of the type [type] says so to a product in it.
@@ -1252,9 +1267,10 @@ positional fn beside(
   node: u32,
 ) -> Checking.Found {
   if found.is != .waiting { return found }
-  if other.is != .value and other.is != .place and c.kind(found.node) == .Group and Operators.lanes_of(&c, want) < 2 {
-    // The lanes say it where nothing beside them does.
-    return own_tuple(&c, found.node)
+  let is_group = c.kind(found.node) == .Group
+  if other.is != .value and other.is != .place and is_group {
+    // The lanes say it where one of them does.
+    if Calling.hint(&c, found.node) != 0 or Operators.lanes_of(&c, want) < 2 { return own_tuple(&c, found.node) }
   }
   if other.is == .value or other.is == .place {
     let is = c.row(other.type).is
@@ -2176,9 +2192,13 @@ positional fn assign_there(c: &Checking.Checking, node: u32, one: u32) {
   if to.is_there {
     let own = c.draft.locals.get(to.local) else Draft.Local()
     let is = c.row(to.type).is
-    if not own.changes and is.form == .view and is.marks & (.writes | .sized) == .writes | .sized {
-      // All that it shows, as many elements as its type says.
-      let array = c.typed(Types.Type(form = .array, of = is.of, count = is.count, by = is.by))
+    let many = if is.form != .view or own.value == nowhere then Edges.End()
+        else if is.marks & .sized != .none then Edges.of(is.count)
+        else (c.draft.constant(c.draft.atom(own.value, 1)) else Edges.End())
+    if not own.changes and is.marks & .writes != .none and many != Edges.End() {
+      // All that it shows, where it is known how many that are.
+      let shown_count: u32 = clamp(many.near(), 1, greatest(u32))
+      let array = c.typed(Types.Type(form = .array, of = is.of, count = shown_count, by = is.by))
       let first = c.draft.atom(own.value, 0)
       let there = c.draft.pure(Core.Step(op = .whole, type = c.draft.place_type(array, true)), stack([first]))
       write(&c, place(&c, there, array, true), from, node)
@@ -3612,6 +3632,10 @@ export positional fn call(
   }
   // Which argument is for which parameter.
   let taken = Calling.room(&c, f.params.count)
+  if f.role == .test and f.params.count > 0 {
+    // An `example` asks the `property` before it, which writes into the same report.
+    if let last = &taken[length(taken) - 1] { last.value = c.test.report }
+  }
   if not Calling.matched(&c, node, at, args, leads, taken) {
     all_of(&c, args)
     return c.broken()

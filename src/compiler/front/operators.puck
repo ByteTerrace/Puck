@@ -616,15 +616,19 @@ positional fn shifted(
   y: u32,
 ) -> Checking.Found {
   let d = &c.draft
-  let type = bare(&c, a.type)
-  let bits = kind_of(&c, type).width()
-  let lanes = lanes_of(&c, b.type)
-  if b.is != .exact and (not kind_of(&c, b.type).is_integer() or (lanes != 1 and lanes != lanes_of(&c, a.type))) {
+  let lanes = if b.is == .exact then 1 else lanes_of(&c, b.type)
+  let own_lanes = lanes_of(&c, a.type)
+  if b.is != .exact and (not kind_of(&c, b.type).is_integer() or (lanes != 1 and own_lanes != 1 and lanes != own_lanes)) {
     whole_only(&c, op, node)
     return c.broken()
   }
+  let type = spread(&c, bare(&c, a.type), max(lanes, own_lanes))
+  let bits = kind_of(&c, type).width()
   let count = if b.is == .exact then d.number_in(c.plain(.u32), c.m.exacts.end(b.exact), 0) else b.value
-  let first = operand(&c, a, type, op, node)
+  let single = operand(&c, a, bare(&c, a.type), op, node)
+  let all = stack([single, single, single, single])
+  // One number by a count for each lane is a vector of it.
+  let first = if own_lanes == 1 and lanes > 1 then d.pure(Core.Step(op = .vector, type = type), all[0..min(lanes, 4)]) else single
   let number = d.constant(count) else Edges.of(-1)
   let is_known = number.near() >= 0 and number.near() < bits
   if not is_known { let _ = d.check(.shifts, stack([count]), type, y, c.fails) }

@@ -12,12 +12,13 @@ import Grammar
 import Modules
 import Ordering
 import Pages
-import Reckoning
+import Preparing
 import Said
 import Signing
 import Starting
 import Tests
 import Types
+import Typing
 import Wholes
 
 const nowhere: u32 = Checking.nowhere
@@ -77,6 +78,8 @@ export positional fn all(to: &Read, given: Given, with_tests: bool, by: &Pages.S
 }
 
 positional fn worked_out(c: &Checking.Checking, item: Ordering.Item) {
+  if item.sort == .type { Preparing.all(&c, (c.m.declared.get(item.at) else Modules.Declared()).node) }
+  if item.sort == .constant { Preparing.all(&c, (c.m.constants.get(item.at) else Modules.Constant()).node) }
   match item.sort {
     type { Declaring.type(&c, item.at) }
     constant { Reckoning.constant(&c, item.at) }
@@ -89,6 +92,12 @@ positional fn worked_out(c: &Checking.Checking, item: Ordering.Item) {
 export positional fn read_body(c: &Checking.Checking, at: u32) {
   let f = c.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
+  if f.role == .plain and f.whole == nowhere and f.first == nowhere {
+    // One that only works out a number can stand in types.
+    let params = f.params.of(c.m.params.used()) else []
+    let formula = Typing.formula_of(&c, f.node, params)
+    if let own = &c.m.functions.used()[at] { own.formula = formula }
+  }
   if f.first != nowhere {
     if let own = &c.m.functions.used()[at] { own.state = .known }
     return

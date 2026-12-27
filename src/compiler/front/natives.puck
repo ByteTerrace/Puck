@@ -343,6 +343,21 @@ positional fn turned(
   let b = found_at(&c, taken, 1)
   let x = node_at(taken, 0, node)
   let y = node_at(taken, 1, node)
+  if a.is == .exact and b.is == .value and Operators.lanes_of(&c, b.type) == 1 {
+    // A bare number has the type of the count.
+    let at = Operators.constant_in(&c, a.exact, Operators.bare(&c, b.type), x)
+    if at == nowhere { return c.broken() }
+    let all = stack([Checking.Taken(node = x, found = Operators.value(&c, at, Operators.bare(&c, b.type))), Checking.Taken(node = y, found = b)])
+    return turned_by(&c, own, all, node)
+  }
+  return turned_by(&c, own, taken, node)
+}
+
+positional fn turned_by(c: &Checking.Checking, own: Builtins.BuiltIn, taken: [Checking.Taken], node: u32) -> Checking.Found {
+  let a = found_at(&c, taken, 0)
+  let b = found_at(&c, taken, 1)
+  let x = node_at(taken, 0, node)
+  let y = node_at(taken, 1, node)
   let kind = Operators.kind_of(&c, a.type)
   let is_single = Operators.lanes_of(&c, a.type) == 1
   let is_word = a.is == .value and is_single and (kind == .u32 or kind == .u64)

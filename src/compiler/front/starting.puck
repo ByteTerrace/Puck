@@ -4,6 +4,7 @@ import Checking
 import Core
 import Modules
 import Opening
+import Preparing
 import Reckoning
 import Signing
 import Stating
@@ -12,12 +13,13 @@ const nowhere: u32 = Checking.nowhere
 
 /// Begins with the code of the function [f], the one with the number [at].
 export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) {
-  Reckoning.begin(&c)
-  c.is_constant = false
-  c.function = at
   Opening.end(&c)
   Opening.again(&c, f.opens)
   Signing.name_version(&c, f)
+  Preparing.all(&c, f.node)
+  Reckoning.begin(&c)
+  c.is_constant = false
+  c.function = at
   c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
   c.draws = f.role == .tick or f.role == .begin or f.role == .script
   let block = c.child(f.node, .Block)

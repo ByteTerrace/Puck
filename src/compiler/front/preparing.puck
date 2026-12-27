@@ -1,0 +1,56 @@
+/// Works out the numbers in types that are more than a number, a name and what these add up to: `[u8; steps[3]]`, or
+/// `u32 in 0..=wrap(top * top)`. That takes the whole of what an expression can be ([Bodies]), which nothing that reads
+/// a type can call. So it is done before, and [Typing.constant] finds the numbers in [Checking.Checking.worked].
+module Preparing
+import Bodies
+import Checking
+import Exacts
+import Operators
+import Reckoning
+import Typing
+
+const nowhere: u32 = Checking.nowhere
+
+/// Works out what stands in the types of [node], and writes it down. What is no constant stays as it is, and whoever
+/// reads the type tells it.
+export positional fn all(c: &Checking.Checking, node: u32) {
+  c.worked.clear()
+  if node == nowhere { return }
+  for at in node..c.tree.node(node).next {
+    match c.kind(at) {
+      RangedType, Where { each(&c, at, 0) }
+      ArrayType { each(&c, at, 1) }
+      Bound, Between { each(&c, at, 0) }
+      else { }
+    }
+  }
+}
+
+positional fn each(c: &Checking.Checking, node: u32, first: u32) {
+  for k in first..c.count(node) { number(&c, c.part(node, k)) }
+}
+
+positional fn number(c: &Checking.Checking, node: u32) {
+  let kind = c.kind(node)
+  let is_more = kind == .Binary or kind == .Invoke or kind == .Element or kind == .Conditional or kind == .Unary
+  if not is_more or Typing.names_open(&c, node) { return }
+  // Whatever is told of one that is no constant is told again where it is read.
+  let mark = c.book.mark()
+  if let known = Typing.constant(&c, node, .none) { if known.is_there or known.is_broken { c.book.cut(mark) return } }
+  Reckoning.begin(&c)
+  let found = Bodies.expression(&c, node, 0)
+  let own = if found.is == .waiting then Bodies.settled(&c, found, 0, node) else found
+  var made = Checking.Worked(node = node)
+  if own.is == .exact {
+    made.number = own.exact
+    made.is_there = true
+  } else if own.is == .value and Operators.is_whole(&c, own.type) {
+    if let end = c.draft.constant(own.value) {
+      made.number = c.m.exacts.of(end)
+      made.type = own.type
+      made.is_there = true
+    }
+  }
+  c.book.cut(mark)
+  if made.is_there { c.work.push(&c.worked, made) }
+}
