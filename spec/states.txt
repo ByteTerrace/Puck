@@ -10,6 +10,7 @@ fell tick 12000 holds b961b3d351d8d1c95c7b13a55569218c
 gloves tick 36000 holds 5b74d2c839819abc64bb22bd24749eac
 marks tick 36000 holds e9df07a3c7fa66440962878a82ab74ab
 moon tick 9000 holds 1d75b39d54550a50d03ea475193f35d8
+moonbreaker tick 36000 holds 886d6ac3a24434142c5f88e22ebf5013
 moor tick 18000 holds 38d8087e632e8dd8bb89705b1995f253
 nightshift tick 36000 holds 27ee41689bea86ec1555da1b8d3ed4dd
 pinball tick 36000 holds 03c64af7bfa90e227f16a422bcf4cc46

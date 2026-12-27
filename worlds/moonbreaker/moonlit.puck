@@ -1,0 +1,453 @@
+/// One light that moves, and everything that is in its way. A map by angle around the lantern says how far the light
+/// gets, and each point of the air asks it, so hundreds of moths each throw a shadow through the whole picture.
+module Moonlit
+import Lattices
+import Perlin
+
+input game: Moonbreaker
+
+const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+const grain: Lattices.Lattice = Lattices.Lattice(seed = 0x51ab)
+const rays = 2048
+const ember: float32x3 = (1.0, 0.36, 0.07)
+const gold: float32x3 = (1.0, 0.68, 0.24)
+const ice: float32x3 = (0.42, 0.62, 1.0)
+const pieces = 72
+
+fn mixed(a: float32x3, b: float32x3, share: float32) -> float32x3 { return a + (b - a) * clamp(share, 0, 1) }
+
+fn size_of(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
+
+fn rough(at: float32x2) -> float32 {
+  let cell: i32x2 = (sat(floor(at.x)), sat(floor(at.y)))
+  return Perlin.value(on = grain, cell = cell, at = at - (float32(cell.x), float32(cell.y)))
+}
+
+fn chance(n: i32) -> float32 { return float32(Lattices.hash2(seed = 9, x = n, y = 0) % 4096) / 4095 }
+
+// The picture is 32 wide and 18 high, with the ground at 0, and shakes as a whole.
+fn jolt(shake: float32, clock: float32) -> float32x2 {
+  return (sin_turns(clock * 0.37), cos_turns(clock * 0.29)) * shake * shake * 0.5
+}
+
+fn on_screen(p: float32x2, size: float32x2, jolt: float32x2) -> float32x4 {
+  let q = (p - (0, 9) + jolt) * max(size.x / 32, size.y / 18) * 2 / size
+  return (q.x, -q.y, 0, 1)
+}
+
+fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
+  let d = b - a
+  let t = clamp(sum((p - a) * d) / (sum(d * d) + 0.0001), 0, 1)
+  return size_of(p = p - a - d * t) - r
+}
+
+// The hills before and behind: the near ones are black.
+fn hill(x: float32, k: float32) -> float32 {
+  return 0.75
+      + k * 1.15
+      + rough(at = (x * 0.13 + k * 9.3, 0.5)) * (1.6 + k * 1.5)
+      + rough(at = (x * 0.6 + k * 3.1, 0.5)) * 0.35
+}
+
+// Where the [k]th piece of the moon has its middle.
+fn piece(k: i32) -> float32x2 {
+  let r = sqrt((float32(k) + 0.5) / float32(pieces)) * 0.97
+  let a = float32(k) * 0.381966 + chance(n = k) * 0.06
+  return (cos_turns(a), sin_turns(a)) * r
+}
+
+fn moonstone(q: float32x2, look: float32x2, open: float32, sore: float32) -> float32x3 {
+  let r = size_of(p = q)
+  let seas = smoothstep(-0.05, 0.35, rough(at = q * 2.1 + (3.3, 0)) + rough(at = q * 5.3) * 0.4)
+  var ink = mixed(a = (0.95, 0.97, 1.05), b = (0.45, 0.52, 0.72), share = seas * 0.8) * (1.05 - r * r * 0.45)
+  if open > 0 {
+    // The lid goes up from the middle.
+    let lid = abs(q.y) - 0.62 * open * (1 - q.x * q.x * 1.25)
+    if lid < 0 {
+      let e = q - look * 0.3
+      let i = size_of(p = e)
+      let spokes = 0.65 + 0.5 * rough(at = (i * 3, atan_like(p = e) * 9))
+      ink = if i < 0.13 then (0.01, 0, 0.02)
+          else if i < 0.42 then mixed(a = (2.4, 0.5, 0.1), b = (0.75, 0.02, 0.12), share = (i - 0.13) * 3.6) * spokes
+          else (1.1, 0.85, 0.75) * (1.1 - i * 0.5)
+      ink = ink * smoothstep(0, 0.1, -lid)
+    } else {
+      ink = ink * (0.35 + 0.65 * smoothstep(0, 0.16, lid))
+    }
+  }
+  return ink + (1.0, 0.35, 0.15) * sore
+}
+
+fn atan_like(p: float32x2) -> float32 {
+  let a = abs(p.x) + abs(p.y) + 0.0001
+  return if p.y >= 0 then 1 - p.x / a else p.x / a - 1
+}
+
+// How far the light gets along each of the rays.
+pass reach: compute(rays) {
+  kernel(n: element_index) -> float32 {
+    let a = float32(n) / float32(rays)
+    let d: float32x2 = (cos_turns(a), sin_turns(a))
+    let lamp = shown(game.lamp)
+    var far: float32 = 60
+    for i in 0..Moonbreaker.most {
+      if latest(game.moths[i].wing) == 0 { continue }
+      let q = shown(game.moths[i].p) - lamp
+      let along = sum(q * d)
+      if along < 0.5 or along > far { continue }
+      let beside = abs(q.x * d.y - q.y * d.x)
+      if beside < 0.17 { far = along }
+    }
+    return far
+  }
+}
+
+fn colour_of(heat: float32) -> float32x3 {
+  return mixed(a = ember, b = (1.0, 0.5, 0.13), share = heat) * (1.0 + heat * 0.55)
+}
+
+pass air: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, on: float32x2) { ((square[i], 0, 1), square[i]) }
+  fragment(on: float32x2) -> color0 {
+    let clock = float32(shown(game.clock) % 100000)
+    let scale = min(32 / screen_size.x, 18 / screen_size.y) / 2
+    let p = (on.x, -on.y) * screen_size * scale + (0, 9) - jolt(shake = shown(game.shake), clock = clock)
+    let lamp = shown(game.lamp)
+    let heat = shown(game.heat)
+    let moon = shown(game.moon)
+    let is_broken = latest(game.broken) != 0
+    let since = clock - float32(latest(game.broken) % 100000)
+    // The sky
+    let high = clamp(p.y / 18, 0, 1)
+    var ink = mixed(a = (0.05, 0.014, 0.085), b = (0.003, 0.005, 0.028), share = high * 1.25)
+    let cell: i32x2 = (sat(floor(p.x * 2.2)), sat(floor(p.y * 2.2)))
+    let h = float32(Lattices.hash2(seed = 3, x = cell.x, y = cell.y) % 1024) / 1023
+    if h > 0.86 {
+      let s = (fract(p.x * 2.2), fract(p.y * 2.2)) - (0.2 + 0.6 * fract(h * 77), 0.2 + 0.6 * fract(h * 331))
+      let bright = (h - 0.86) * 7 * (if is_broken then clamp(since / 90, 0.35, 3) else 0.35)
+      ink = ink + (0.8, 0.85, 1) * bright * exp(-sum(s * s) * 90) * (0.7 + 0.3 * sin_turns(clock * 0.008 + h * 90))
+    }
+    // The moon, whole
+    let m = (p - moon) / float32(Moonbreaker.moon_size)
+    let mr = size_of(p = m)
+    let open = clamp((float32(shown(game.round)) - float32(Moonbreaker.opens)) / 40, 0, 1)
+    if not is_broken {
+      let hostile = open * 0.9
+      ink = ink + mixed(a = ice * 0.16, b = (0.42, 0.012, 0.05), share = hostile) / (0.5 + mr * mr * 1.3)
+      if mr < 1 {
+        let to = lamp - moon
+        let look = to / max(size_of(p = to), 0.1)
+        ink = moonstone(q = m, look = look, open = open, sore = max(float32(shown(game.sore)) / 34 - 0.4, 0))
+        // The cracks run along the borders of the pieces that it will break into.
+        let hurt = float32(latest(game.hurt)) / float32(Moonbreaker.strong)
+        if hurt > 0 {
+          var a: float32 = 9
+          var b: float32 = 9
+          for k in 0..pieces {
+            let e = size_of(p = m - piece(k = k))
+            if e < a {
+              b = a
+              a = e
+            } else if e < b {
+              b = e
+            }
+          }
+          let wide = (b - a) * 9 + max(0.0, 1.15 - hurt * 1.3 + rough(at = m * 1.7) * 1.4)
+          ink = mixed(a = colour_of(heat = 1) * 1.7, b = ink, share = wide)
+        }
+        ink = ink * smoothstep(0, 0.03, 1 - mr)
+      }
+    }
+    // Hills in the haze
+    for j in 0..3 {
+      let k = float32(2 - j)
+      let edge = hill(x = p.x, k = k) - p.y
+      if edge > 0 {
+        let lit = exp(-edge * 5) * 1.1 / (1 + sum((p - lamp) * (p - lamp)) * 0.05)
+        ink = mixed(a = (0.012, 0.008, 0.03), b = (0.04, 0.014, 0.075), share = k * 0.36)
+            + colour_of(heat = heat) * lit * 0.5
+      }
+    }
+    // The light in the air
+    let q = p - lamp
+    let r = size_of(p = q)
+    let a = fract(atan_turns(p = q) + 1)
+    var open_way: float32 = 0
+    for j in 0..7 {
+      let whole: i32 in 0..=rays = clamp(sat(floor(a * float32(rays))))
+      let ray = (whole + i32(j) * 2 + rays - 6) % rays
+      open_way += smoothstep(-0.25, 0.1, reach[max(ray, 0)] - r + 0.2)
+    }
+    open_way = open_way / 7
+    let smoke = 0.75 + 0.6 * rough(at = p * 0.33 + (clock * 0.004, 0)) + 0.35 * rough(at = p * 0.9 - (clock * 0.007, 0))
+    let fall = 1 / (1 + r * 0.32 + r * r * 0.03)
+    ink = ink + colour_of(heat = heat) * open_way * fall * smoke * (0.95 + heat * 0.25)
+    // The light itself, with a halo that no moth is in the way of.
+    ink = ink + colour_of(heat = heat) * exp(-r * 1.15) * 1.1
+    ink = ink + (1, 0.86, 0.7) * shown(game.flash) * (0.05 + 0.5 * exp(-mr * mr * 0.7))
+    // A blow runs through the air as a ring.
+    let since_blow = float32(34 - i32(latest(game.sore))) + (if latest(game.broken) != 0 then since else 0)
+    let front = mr - 1 - since_blow * 0.075
+    if latest(game.sore) > 0 or is_broken {
+      ink = ink * (1 + 1.6 * exp(-front * front * 30) * exp(-since_blow * 0.035))
+          + (0.5, 0.16, 0.1) * exp(-front * front * 60) * exp(-since_blow * 0.05)
+    }
+    (soft(ink = ink), 1)
+  }
+  draw 6
+}
+
+// A bright colour goes over into white, and not into a flat patch.
+fn soft(ink: float32x3) -> float32x3 {
+  let over = max(max(ink.x, max(ink.y, ink.z)) - 1, 0)
+  let c = ink + float32x3(over * over * 0.06)
+  return c / (float32x3(1) + c * 0.3) * 1.2
+}
+
+// The angle in turns, from -0.5 to 0.5.
+fn atan_turns(p: float32x2) -> float32 {
+  let x = abs(p.x)
+  let y = abs(p.y)
+  let t = min(x, y) / max(max(x, y), 0.00001)
+  let s = t * t
+  let a = t * (0.159145 + s * (-0.0520 + s * (0.0265 - s * 0.0088)))
+  let b = if y > x then 0.25 - a else a
+  let c = if p.x < 0 then 0.5 - b else b
+  return if p.y < 0 then -c else c
+}
+
+// The moon in pieces. Each falls by itself and shows what of the face was on it.
+pass rubble: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, n: u32) {
+    let broken = latest(game.broken)
+    if broken == 0 { return ((2, 2, 0, 1), (0, 0), 0) }
+    let real = float32(shown(game.clock)) - float32(broken)
+    let age = (min(real, 150) / 3 + max(real - 150, 0)) / 60
+    let size = float32(Moonbreaker.moon_size)
+    let c = piece(k = n)
+    let local = square[i] * 0.3
+    let turn = age * (chance(n = n + 100) - 0.5) * 0.9
+    let s = sin_turns(turn)
+    let t = cos_turns(turn)
+    let out = c * (3 + 6 * chance(n = n + 200)) + ((chance(n = n + 300) - 0.5) * 5, 3 * chance(n = n + 400))
+    let at = shown(game.moon)
+        + c * size
+        + out * age
+        - (0, 4.2) * age * age
+        + (local.x * t - local.y * s, local.x * s + local.y * t) * size
+    (
+      on_screen(
+        p = at,
+        size = screen_size,
+        jolt = jolt(shake = shown(game.shake), clock = float32(shown(game.clock) % 100000)),
+      ),
+      c + local,
+      u32(n)
+    )
+  }
+  fragment(q: float32x2, n: u32) -> color0 {
+    if sum(q * q) > 1 { discard }
+    let own = size_of(p = q - piece(k = i32(n % 72)))
+    var other: float32 = 9
+    for k in 0..pieces {
+      if u32(k) != n { other = min(other, size_of(p = q - piece(k = k))) }
+    }
+    if other < own { discard }
+    let hot = clamp(1 - (other - own) * 7, 0, 1)
+    let real = float32(shown(game.clock)) - float32(latest(game.broken))
+    let ink = moonstone(q = q, look = (0, -1), open = 0, sore = 0) * 0.75
+    (soft(ink = ink + colour_of(heat = 1) * hot * 1.8 * exp(-real * 0.006)), 1)
+  }
+  draw 6, instances = pieces
+}
+
+pass moths: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, wing: float32, lit: float32x3) {
+    let m = min(u32(n), Moonbreaker.most - 1)
+    let kind = latest(game.moths[m].wing)
+    if kind == 0 { return ((2, 2, 0, 1), (0, 0), 0, (0, 0, 0)) }
+    let at = shown(game.moths[m].p)
+    let v = shown(game.moths[m].v)
+    let fast = max(size_of(p = v), 0.01)
+    let up: float32x2 = v / fast
+    let size = 0.24 + 0.26 * float32(kind / 64 % 32) / 32
+    let p = square[i]
+    let turned = (up.y, -up.x) * p.x + up * p.y
+    let beat = abs(sin_turns(float32(shown(game.clock) % 6000) * 0.11 + float32(kind % 97) * 0.13))
+    let by = shown(game.lamp) - at
+    let near = 1 / (1 + sum(by * by) * 0.09)
+    let calm: float32x3 = if latest(game.broken) != 0 then gold * 1.5 else (0.05, 0.05, 0.12)
+    (
+      on_screen(
+        p = at + turned * size,
+        size = screen_size,
+        jolt = jolt(shake = shown(game.shake), clock = float32(shown(game.clock) % 100000)),
+      ),
+      p,
+      0.3 + 0.7 * beat,
+      calm + colour_of(heat = shown(game.heat)) * near * 1.15
+    )
+  }
+  fragment(p: float32x2, wing: float32, lit: float32x3) -> color0 {
+    let x = abs(p.x) / wing
+    let fore = size_of(p = ((x - 0.5) / 0.5, (p.y - 0.22 - x * 0.25) / 0.4))
+    let hind = size_of(p = ((x - 0.36) / 0.34, (p.y + 0.36) / 0.36))
+    let body = size_of(p = (p.x / 0.1, p.y / 0.55))
+    let r = min(min(fore, hind), body)
+    if r > 1 { discard }
+    let spot = smoothstep(0.3, 0.2, size_of(p = (x - 0.6, p.y - 0.36)))
+    let ink = if body < 1 then lit * 0.12 else lit * (0.16 + 0.95 * r * r * r) + lit * spot * 0.5
+    (ink, 1)
+  }
+  draw 6, instances = Moonbreaker.most
+}
+
+// She, black before her own light.
+pass she: graphics(screen, blend = over) {
+  vertex(i: vertex_index) -> (position, on: float32x2) { ((square[i], 0, 1), square[i]) }
+  fragment(on: float32x2) -> color0 {
+    let clock = float32(shown(game.clock) % 100000)
+    let scale = min(32 / screen_size.x, 18 / screen_size.y) / 2
+    let p = (on.x, -on.y) * screen_size * scale + (0, 9) - jolt(shake = shown(game.shake), clock = clock)
+    let her = shown(game.her)
+    let lamp = shown(game.lamp)
+    let v = shown(game.her_v)
+    let lean = clamp(v.x * 0.04, -0.6, 0.6)
+    var d: float32 = 9
+    for k in 0..6 {
+      let side: float32 = if k < 3 then -1 else 1
+      let j = float32(k % 3)
+      // A foot stays where it is until she is too far from it.
+      let home = side * (2.6 + j * 2.1)
+      let u = her.x / 5 + j * 0.33 + (if side > 0 then float32(0.5) else 0)
+      let step = u - fract(u)
+      let f = smoothstep(0.7, 1, fract(u))
+      let foot: float32x2 = (
+        (step + f - j * 0.33 - (if side > 0 then float32(0.5) else 0) + 0.5) * 5 + home,
+        0.6 + sin_turns(f * 0.5) * 1.6
+      )
+      let hip = her + (side * (0.3 + j * 0.25), 0.1)
+      let knee = (hip + foot) * 0.5 + (side * (0.9 + j * 0.7), 4.6 + (2 - j) * 0.9)
+      let shin = clamp((p.y - foot.y) / max(knee.y - foot.y, 0.1), 0, 1)
+      d = min(d, capsule(p = p, a = hip, b = knee, r = 0.17))
+      d = min(d, capsule(p = p, a = knee, b = foot, r = 0.03 + 0.12 * shin))
+    }
+    d = min(d, capsule(p = p, a = her + (-0.9 - lean, 0.35), b = her + (0.7 + lean, 0.1), r = 0.72))
+    let face: float32 = if lamp.x < her.x then -1 else 1
+    let head = her + (face * 1.75, 0.35)
+    d = min(d, capsule(p = p, a = head, b = head + (face * 0.2, 0), r = 0.45))
+    for k in 0..2 {
+      let tip = head + (face * (1.7 - float32(k) * 0.7) - v.x * 0.05, 1.5 + float32(k) * 0.6 - v.y * 0.05)
+      let along = clamp((p.y - head.y) / (tip.y - head.y), 0, 1)
+      let comb = if fract(along * 8) < 0.5 then float32(0.3) else 0.06
+      d = min(d, capsule(p = p, a = head, b = tip, r = comb * (1.05 - along)))
+    }
+    // The chain
+    let c = lamp - her
+    let long = max(size_of(p = c), 0.01)
+    let n = c / long
+    let e = p - her
+    let along = sum(e * n)
+    let beside = abs(e.x * n.y - e.y * n.x)
+    if along > 0.5 and along < long - 0.7 {
+      let link = fract(along * 1.9)
+      let ring = abs(size_of(p = ((link - 0.5) * 1.05 / 1.9, beside)) - 0.2) - 0.06
+      d = min(d, ring)
+    }
+    let q = p - lamp
+    let turned: float32x2 = (q.x * -n.y + q.y * n.x, -(q.x * n.x + q.y * n.y))
+    let heat = shown(game.heat)
+    // The lantern: hoops of iron with fire in them, that hangs along its chain.
+    let body = size_of(p = (turned.x * (1.12 + turned.y * 0.16), turned.y * 0.82)) - 0.86 - heat * 0.12
+    if body < 0.03 {
+      let hoop = fract(turned.y * 1.9 + turned.x * turned.x * 0.35 + 0.3) < 0.2 or body > -0.09
+      if hoop { return ((0.03, 0.004, 0.012), 1) }
+      let core = exp(-sum(turned * turned) * 1.6)
+      return (soft(ink = colour_of(heat = heat) * (1.15 + core * 0.8) + float32x3(core * 0.45)), 1)
+    }
+    let by = size_of(p = q)
+    let cover = clamp(0.5 - d / (scale * 2), 0, 1)
+    if cover <= 0 { discard }
+    let eye = size_of(p = p - head - (face * 0.25, 0.12)) < 0.13
+    // Her edge has the light on the side that it is on.
+    let rim = smoothstep(-0.12, 0, d) / (1 + by * by * 0.07)
+    let ink = if eye then (0.5, 1.6, 1.5) else (0.002, 0.002, 0.007) + colour_of(heat = heat) * rim * 0.9
+    (soft(ink = ink) * cover, cover)
+  }
+  draw 6
+}
+
+// The way that the lantern went.
+pass wake: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, side: float32, worn: float32) {
+    let k = min(u32(n), Moonbreaker.trail - 2)
+    let a = shown(game.trace[k])
+    let b = shown(game.trace[k + 1])
+    let d = a - b
+    let long = max(size_of(p = d), 0.001)
+    if long < 0.12 { return ((2, 2, 0, 1), 0, 0) }
+    let across = (-d.y, d.x) / long
+    let at = square[i]
+    let worn = (float32(k) + (if at.x > 0 then float32(0) else 1)) / float32(Moonbreaker.trail)
+    let p = (if at.x > 0 then a else b) + across * at.y * 0.85 * (1 - worn)
+    (
+      on_screen(
+        p = p,
+        size = screen_size,
+        jolt = jolt(shake = shown(game.shake), clock = float32(shown(game.clock) % 100000)),
+      ),
+      at.y,
+      worn
+    )
+  }
+  fragment(side: float32, worn: float32) -> color0 {
+    let thin = 1 - side * side
+    (colour_of(heat = shown(game.heat)) * thin * thin * (1 - worn) * (1 - worn) * 0.55, 1)
+  }
+  draw 6, instances = Moonbreaker.trail - 1
+}
+
+// What burst: wings and dust that go on, and fall.
+const each = 12
+pass sparks: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
+    let b = min(u32(n) / each, Moonbreaker.bursts - 1)
+    let at = latest(game.burst[b].at)
+    let kind = latest(game.burst[b].kind)
+    let age = (float32(shown(game.clock)) - float32(at)) / 60
+    let lasts = (0.35 + 0.75 * chance(n = n)) * (if kind == 1 then float32(1.8) else 1)
+    if at == 0 or age < 0 or age > lasts { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
+    let turn = chance(n = n + 7000)
+    let hard = 2 + 9 * chance(n = n + 14000) * chance(n = n + 21000)
+    let from = latest(game.burst[b].v)
+    let v = (float32(from.x), float32(from.y)) * (0.35 + 0.5 * chance(n = n + 28000))
+        + (cos_turns(turn), sin_turns(turn)) * hard
+    // The air takes the speed out of it.
+    let slow = (1 - exp(-age * 3.2)) / 3.2
+    let place = latest(game.burst[b].p)
+    let p = (float32(place.x), float32(place.y)) + v * slow - (0, 3.5) * age * age
+    let now = v * exp(-age * 3.2) - (0, 7) * age
+    let fast = max(size_of(p = now), 0.01)
+    let ahead = now / fast
+    let left = 1 - age / lasts
+    let q = square[i]
+    let size: float32x2 = (0.07 + fast * 0.022, 0.055) * (0.4 + 0.6 * left) * (if kind == 1 then float32(1.7) else 1)
+    let hot = if kind == 1 then ice * 1.5 + float32x3(0.4)
+        else mixed(a = ember, b = (1, 0.95, 0.75), share = left * left)
+    (
+      on_screen(
+        p = p + ahead * q.x * size.x + (-ahead.y, ahead.x) * q.y * size.y,
+        size = screen_size,
+        jolt = jolt(shake = shown(game.shake), clock = float32(shown(game.clock) % 100000)),
+      ),
+      q,
+      hot * left * 1.5
+    )
+  }
+  fragment(p: float32x2, ink: float32x3) -> color0 {
+    let r = sum(p * p)
+    if r > 1 { discard }
+    (ink * (1 - r), 1)
+  }
+  draw 6, instances = i32(Moonbreaker.bursts) * each
+}
