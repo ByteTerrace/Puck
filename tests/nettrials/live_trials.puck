@@ -2,12 +2,20 @@
 /// nothing that they print names an account:
 ///
 ///     PUCK_LIVE_BLOBS       `https://<account>.blob.core.windows.net`
+///     PUCK_LIVE_ACCOUNT     the name of the account, if that is the address of a Front Door
 ///     PUCK_LIVE_CONTAINER   a container of it that is there
+///     PUCK_LIVE_SIGNED      a container that needs no credential here, since a Front Door signs in to it by itself
 ///     PUCK_LIVE_PREFIX      the folder in it that the run may write to, and empties at its end, such as `trials/`
 ///     PUCK_LIVE_FORBIDDEN   a name in the container that the principal may not write, if its role has a condition
+///     PUCK_LIVE_FOLDERS     `yes` if the account has a hierarchical namespace
+///     PUCK_LIVE_ENCRYPTION  the name of an encryption scope of the account
 ///     PUCK_LIVE_VAULT       `https://<vault>.vault.azure.net`
-///     PUCK_LIVE_CALLER      a token of a caller, with PUCK_LIVE_TENANT, PUCK_LIVE_CLIENT, PUCK_LIVE_IDENTITY (the client
-///                           id of the identity of the machine) and PUCK_LIVE_SCOPE, to go on its behalf
+///     PUCK_LIVE_BLOB_TOKEN  a token for `https://storage.azure.com`, and PUCK_LIVE_VAULT_TOKEN one for
+///                           `https://vault.azure.net`, where this runs without an identity, as at a desk
+///     PUCK_LIVE_CLIENT      an application of PUCK_LIVE_TENANT that trusts the user-assigned identity PUCK_LIVE_IDENTITY of
+///                           the machine that runs this, by its client id, and PUCK_LIVE_SCOPE for what it wants a token
+///     PUCK_LIVE_CALLER      a token of a caller for that application, to go on for them with the same scope
+///     PUCK_LIVE_PUBLIC      a public client of PUCK_LIVE_TENANT, for a device code that nobody types
 ///     PUCK_LIVE_MACHINE     `system`, or the client id of an identity of the machine that runs this
 ///     PUCK_LIVE_MIB         how large the large thing is, or 256
 ///
@@ -16,9 +24,11 @@ raw module LiveTrials
 import Admissions
 import AzureBlobs
 import AzureChains
-import AzureSignatures
+import BlobLinks
 import Credentials
 import Entra
+import EntraApps
+import EntraDevice
 import Http
 import HttpRequests
 import Jobs
@@ -43,7 +53,8 @@ export positional fn all(r: &TrialRuns.Run) {
   azure(&r, &j)
   if is_set(&r, &j, "PUCK_LIVE_VAULT") { vault(&r, &j) }
   machine(&r, &j)
-  caller(&r, &j)
+  application(&r, &j)
+  code(&r, &j)
   j.close()
   base.close_base()
 }
@@ -63,31 +74,91 @@ positional fn hide(r: &TrialRuns.Run, j: &Jobs.Job) {
       room.push(&r.names, room.copy(Texts.nth_part(url.host, '.', 0)))
     }
   }
-  room.push(&r.names, room.copy(j.variable("PUCK_LIVE_CONTAINER")))
+  for name in stack(["PUCK_LIVE_CONTAINER", "PUCK_LIVE_ACCOUNT"]) { room.push(&r.names, room.copy(j.variable(name))) }
 }
 
 positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
   if not is_set(&r, &j, "PUCK_LIVE_BLOBS") or not is_set(&r, &j, "PUCK_LIVE_CONTAINER") { return }
-  TrialRuns.begin(&r, "Azure, by the usual chain")
+  TrialRuns.begin(&r, "Azure, by the usual chain or a given token")
   let who = stack(Credentials.Credential)
-  let options = stack(AzureChains.Options(machine_last = true))
   let grant = stack(Admissions.Grant)
   let want = stack(Credentials.Want(scope = AzureBlobs.scope))
   let from = Surroundings.now()
-  let is_in = AzureChains.usual(&j, &who, &options) and Credentials.get(&j, &who, &want, &grant)
+  let is_in = sign_in(&j, &who, "PUCK_LIVE_BLOB_TOKEN") and Credentials.get(&j, &who, &want, &grant)
   let took = j.room.decimal(sat(Surroundings.now() - from) / 1000000)
   TrialRuns.works(&r, &j, j.room.joined(["a token by: ", Credentials.chosen_name(&who), ", in ", took, " ms"]), is_in)
   if not is_in { return }
   let box = stack(Storage.Box)
-  if not AzureBlobs.open(&j, &box, j.variable("PUCK_LIVE_BLOBS"), j.variable("PUCK_LIVE_CONTAINER"), &who) {
+  let nothing = stack(AzureBlobs.Options(account = j.variable("PUCK_LIVE_ACCOUNT")))
+  if not AzureBlobs.open(&j, &box, j.variable("PUCK_LIVE_BLOBS"), j.variable("PUCK_LIVE_CONTAINER"), &who, &nothing) {
     TrialRuns.works(&r, &j, "open the container", false)
     return
   }
   things(&r, &j, &box)
   large(&r, &j, &box)
   forbidden(&r, &j, &box)
-  azure_links(&r, &j, &box)
+  azure_links(&r, &j, &box, &who)
+  handed_over(&r, &j, &box)
   tidy(&r, &j, &box)
+  if is_set(&r, &j, "PUCK_LIVE_SIGNED") { signed_by_gateway(&r, &j) }
+}
+
+// A container into which Front Door signs in by its own identity, so nobody here has to.
+positional fn signed_by_gateway(r: &TrialRuns.Run, j: &Jobs.Job) {
+  TrialRuns.begin(&r, "without a credential, where a gateway has one")
+  let nobody = stack(Credentials.Credential)
+  let box = stack(Storage.Box)
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How)
+  let to: &[u8] = j.room.zeros(16)
+  let name = name_of(&j, "by-nobody")
+  Credentials.anonymous(&nobody)
+  let place = j.variable("PUCK_LIVE_BLOBS")
+  let is_open = AzureBlobs.open(&j, &box, place, j.variable("PUCK_LIVE_SIGNED"), &nobody, &stack(AzureBlobs.Options))
+  TrialRuns.works(&r, &j, "put", is_open and Storage.put(&j, &box, name, "0123456789", &how, &thing))
+  let got = Storage.get(&j, &box, name, 3, &to[0..4] else [], &how, &thing) else 0
+  TrialRuns.works(&r, &j, "get a range of it", got == 4 and StorageTrials.is_text(to, 4, "3456"))
+  tidy(&r, &j, &box)
+}
+
+// What only the service itself can judge: odd names and metadata, a list of blocks, and a signature that somebody else
+// uses.
+positional fn handed_over(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  TrialRuns.begin(&r, "odd things, and a link in the hands of somebody else")
+  let how = stack(Storage.How(metadata = StorageTrials.odd_metadata(&j)))
+  let thing = stack(Storage.Thing)
+  let name = name_of(&j, "odd/a b//ü.txt")
+  TrialRuns.works(&r, &j, "put with odd metadata", Storage.put(&j, &box, name, "0123456789", &how, &thing))
+  let to: &[u8] = j.room.zeros(4)
+  let count = Storage.get(&j, &box, name, 3, &to, &stack(Storage.How), &thing) else 0
+  TrialRuns.works(&r, &j, "get a range of it", count == 4 and StorageTrials.is_text(to, 4, "3456"))
+  let parts: &[u8] = j.room.zeros(9 << 20)
+  let new = stack(Storage.How(if_none_match = "*"))
+  let large = name_of(&j, "odd/parts")
+  TrialRuns.works(&r, &j, "put in parts, if there is none", Storage.upload(&j, &box, large, parts, &new, &thing))
+  TrialRuns.fails(&r, &j, "and once more", Storage.upload(&j, &box, large, parts, &new, &thing), .unmet, "")
+  let own = stack(Storage.Box)
+  let all = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list, seconds = 600)))
+  let page = stack(Storage.Page(prefix = name_of(&j, "odd/"), things = Lists.List(memory = [])))
+  let nobody = stack(Credentials.Credential)
+  Credentials.anonymous(&nobody)
+  let is_in = AzureBlobs.open_link(&j, &own, all, &nobody) != none and Storage.list(&j, &own, &page)
+  TrialRuns.works(
+    &r,
+    &j,
+    "list with a signature that was handed over",
+    is_in and count(for one in page.things.used() where not one.is_folder) == 2,
+  )
+}
+
+// Makes [to] the token in the variable [name], or else the usual chain.
+positional fn sign_in(j: &Jobs.Job, to: &Credentials.Credential, name: [u8]) -> bool {
+  let token = j.variable(name)
+  if token == "" {
+    return AzureChains.usual(&j, &to, &stack(AzureChains.Options(identity = j.variable("PUCK_LIVE_IDENTITY"))))
+  }
+  Credentials.token(&j.base_of()[0], &to, token, 0)
+  return true
 }
 
 positional fn name_of(j: &Jobs.Job, name: [u8]) -> [u8] { return j.room.joined([j.variable("PUCK_LIVE_PREFIX"), name]) }
@@ -120,7 +191,16 @@ positional fn things(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.fails(&r, &j, "put only if there is none", Storage.put(&j, &box, odd, "x", &new, &thing), .unmet, "")
   let mine = stack(Storage.How(if_match = tag))
   TrialRuns.works(&r, &j, "put over the one that was read", Storage.put(&j, &box, odd, "again", &mine, &thing))
+  let tag_now = j.room.copy(thing.etag)
   TrialRuns.fails(&r, &j, "put over one that changed", Storage.put(&j, &box, odd, "x", &mine, &thing), .unmet, "")
+  let changed = stack(Storage.How(if_none_match = tag_now))
+  let is_new = Storage.get(&j, &box, odd, 0, &to, &changed, &thing) != none
+  TrialRuns.fails(&r, &j, "get only if it changed", is_new, .unchanged, "")
+  let pinned = stack(Storage.How(if_match = tag_now))
+  let piece = Storage.get(&j, &box, odd, 1, &to[0..2] else [], &pinned, &thing) else 0
+  TrialRuns.works(&r, &j, "a range of the one that is meant", piece == 2 and StorageTrials.is_text(to, 2, "ga"))
+  let is_stale = Storage.get(&j, &box, odd, 1, &to[0..2] else [], &mine, &thing) != none
+  TrialRuns.fails(&r, &j, "and not of another one", is_stale, .unmet, "")
   let other = stack(Storage.How(metadata = j.room.copy(stack([Storage.Pair(name = "maker", value = "another")]))))
   let is_noted = Storage.note(&j, &box, odd, &other, &thing) and Storage.look(&j, &box, odd, &nothing, &thing)
   let again = (thing.metadata[0] else Storage.Pair()).value
@@ -161,12 +241,12 @@ positional fn forbidden(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.fails(&r, &j, "put where the condition does not hold", is_put, .refused, "AuthorizationPermissionMismatch")
 }
 
-positional fn fetch(j: &Jobs.Job, url: [u8], response: &HttpRequests.Response) -> bool {
-  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
-  return url != "" and HttpRequests.send(&j, &request, &response)
+positional fn fetch(j: &Jobs.Job, url: Secrets.Secret, response: &HttpRequests.Response) -> bool {
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = Secrets.reveal(url))))
+  return Secrets.is_there(url) and HttpRequests.send(&j, &request, &response)
 }
 
-positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, who: &Credentials.Credential) {
   TrialRuns.begin(&r, "links by a user delegation")
   let response = stack(HttpRequests.Response)
   let one = name_of(&j, "one")
@@ -177,8 +257,8 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     "read by a link, without a sign-in",
     fetch(&j, link, &response) and response.status == 200 and response.body == "1",
   )
-  let far = stack(AzureSignatures.Terms(
-    blob = one,
+  let far = stack(BlobLinks.Terms(
+    name = one,
     permissions = "r",
     addresses = "198.51.100.10",
     correlation = "66666666-6666-4666-8666-666666666666",
@@ -193,16 +273,137 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
   let whom = stack(far)
   whom.addresses = ""
-  whom.agent = "77777777-7777-4777-8777-777777777777"
+  whom.authorized_object_id = "77777777-7777-4777-8777-777777777777"
   let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &whom), &response)
-  // The service writes the agent into its logs and takes the word of whoever has the key for them.
+  // The service judges the signature first, and then whether the role of the signer is one that may say so.
   let what = HttpRequests.header(&response, "x-ms-error-code")
   TrialRuns.hold(
     &r,
-    "a link that names whom it is for (`saoid`)",
-    response.status == 200 and response.body == "1",
+    j.room.joined(["a link that names whom it is for (`saoid`) ", what]),
+    (response.status == 200 and response.body == "1") or what == "AuthorizationPermissionMismatch",
     what,
   )
+  let nobody = stack(Credentials.Credential)
+  let own = stack(Storage.Box)
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How)
+  Credentials.anonymous(&nobody)
+  let headers = stack(BlobLinks.Terms(
+    name = one,
+    permissions = "r",
+    start = sat(j.now() - 60),
+    cache_control = "no-store",
+    content_disposition = "attachment; filename=\"a b.zip\"",
+    content_encoding = "identity",
+    content_language = "de",
+    content_type = "text/x-trial",
+  ))
+  let is_read = fetch(&j, AzureBlobs.delegated_link(&j, &box, &headers), &response)
+  TrialRuns.works(
+    &r,
+    &j,
+    "a link with headers for the answer",
+    is_read
+        and response.body == "1"
+        and HttpRequests.header(&response, "Content-Disposition") == headers.content_disposition
+        and HttpRequests.header(&response, "Cache-Control") == "no-store"
+        and HttpRequests.header(&response, "Content-Language") == "de"
+        and HttpRequests.header(&response, "Content-Type") == "text/x-trial",
+  )
+  let writes = AzureBlobs.delegated_link(&j, &box, &stack(BlobLinks.Terms(name = one, permissions = "wcr")))
+  let is_open = (AzureBlobs.open_link(&j, &own, writes, &nobody) else "") == one
+  let parts: &[u8] = j.room.zeros(9 << 20)
+  let is_up = is_open
+      and Storage.put(&j, &own, one, "2", &how, &thing)
+      and Storage.upload(&j, &own, one, parts, &how, &thing)
+  TrialRuns.works(&r, &j, "a blob is written by a link to it, whole and in parts", is_up)
+  let is_gone = Storage.remove(&j, &own, one, &how)
+  TrialRuns.fails(&r, &j, "and not deleted", is_gone, .refused, "AuthorizationPermissionMismatch")
+  let is_back = Storage.put(&j, &box, one, "1", &how, &thing)
+  let version = j.room.copy(thing.version)
+  if version == "" {
+    TrialRuns.leave_out(&r, "a link to a version", "the account keeps none")
+  } else {
+    let _ = Storage.put(&j, &box, one, "newer", &how, &thing)
+    let terms = stack(BlobLinks.Terms(name = one, version = version, permissions = "r"))
+    let former = AzureBlobs.delegated_link(&j, &box, &terms)
+    TrialRuns.works(&r, &j, "a link to a version", is_back and reads(&j, former, &nobody, one, "1"))
+  }
+  let snapshot = snapshot_of(&j, one, &who)
+  let _ = Storage.put(&j, &box, one, "1", &how, &thing)
+  if snapshot == "" {
+    TrialRuns.leave_out(&r, "a link to a snapshot", "the account makes none")
+  } else {
+    let frozen = stack(BlobLinks.Terms(name = one, snapshot = snapshot, permissions = "r"))
+    let link_to = AzureBlobs.delegated_link(&j, &box, &frozen)
+    let was = if version == "" then "1" else "newer"
+    TrialRuns.works(&r, &j, "a link to a snapshot", reads(&j, link_to, &nobody, one, was))
+    let is_kept = Storage.remove(&j, &box, one, &how)
+    TrialRuns.fails(&r, &j, "delete what has a snapshot", is_kept, .unmet, "SnapshotsPresent")
+    let is_clean = AzureBlobs.remove_with_snapshots(&j, &box, one, &how)
+    TrialRuns.works(&r, &j, "delete it with its snapshot", is_clean and Storage.put(&j, &box, one, "1", &how, &thing))
+  }
+  let folder = j.room.joined([j.variable("PUCK_LIVE_PREFIX"), "deep/in it"])
+  let deep = j.room.joined([folder, "/a.txt"])
+  if is_set(&r, &j, "PUCK_LIVE_FOLDERS") {
+    let is_put = Storage.put(&j, &box, deep, "deep", &how, &thing)
+    let below = stack(BlobLinks.Terms(name = folder, is_folder = true, permissions = "r"))
+    let to_folder = AzureBlobs.delegated_link(&j, &box, &below)
+    TrialRuns.works(&r, &j, "a link to a folder", is_put and reads(&j, to_folder, &nobody, deep, "deep"))
+    let is_out = AzureBlobs.open_link(&j, &own, to_folder, &nobody) != none
+        and Storage.look(&j, &own, one, &how, &thing)
+    TrialRuns.fails(&r, &j, "and to nothing beside it", is_out, .refused, "")
+  }
+  if is_set(&r, &j, "PUCK_LIVE_ENCRYPTION") {
+    let scoped = stack(BlobLinks.Terms(
+      name = deep,
+      permissions = "cw",
+      encryption_scope = j.variable("PUCK_LIVE_ENCRYPTION"),
+    ))
+    let is_scoped = AzureBlobs.open_link(&j, &own, AzureBlobs.delegated_link(&j, &box, &scoped), &nobody) != none
+        and Storage.put(&j, &own, deep, "sealed", &how, &thing)
+    TrialRuns.works(&r, &j, "a link that says what encrypts", is_scoped)
+  }
+  let grant = stack(Admissions.Grant)
+  let claims = stack(JsonTrees.Tree)
+  let is_in = Credentials.get(&j, &who, &stack(Credentials.Want(scope = AzureBlobs.scope)), &grant)
+      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+  let mine = stack(BlobLinks.Terms(name = one, permissions = "r", delegated_user_object_id = claims.text_of("oid")))
+  let personal = AzureBlobs.delegated_link(&j, &box, &mine)
+  TrialRuns.works(&r, &j, "a link for one user, with their token", is_in and reads(&j, personal, &who, one, "1"))
+  let is_alone = reads(&j, personal, &nobody, one, "1")
+  TrialRuns.fails(&r, &j, "and without it", is_alone, .refused, "AuthenticationFailed")
+  let week = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = BlobLinks.week)))
+  TrialRuns.works(&r, &j, "a link for seven days", reads(&j, week, &nobody, one, "1"))
+  let short = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = 3)))
+  Surroundings.sleep(8000)
+  TrialRuns.fails(&r, &j, "one that is over", reads(&j, short, &nobody, one, "1"), .refused, "the link is over")
+}
+
+// Whether [link] opens a container, for [name], and lets read [text] there.
+positional fn reads(j: &Jobs.Job, link: Secrets.Secret, user: &Credentials.Credential, name: [u8], text: [u8]) -> bool {
+  let box = stack(Storage.Box)
+  let to: &[u8] = j.room.zeros(64)
+  let own = AzureBlobs.open_link(&j, &box, link, &user) else { return false }
+  let got = Storage.get(&j, &box, name, 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else { return false }
+  return Texts.starts_with(text = name, front = own) and StorageTrials.is_text(to, got, text)
+}
+
+// Makes a snapshot of the blob [name], which has a plain name, and returns the time that the service calls it by.
+positional fn snapshot_of(j: &Jobs.Job, name: [u8], who: &Credentials.Credential) -> [u8] {
+  let place = j.variable("PUCK_LIVE_BLOBS")
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(
+      method = "PUT",
+      url = j.room.joined([place, "/", j.variable("PUCK_LIVE_CONTAINER"), "/", name, "?comp=snapshot"]),
+      sends_zero_length = true,
+    ),
+    headers = j.room.copy(stack([Http.Header(name = "x-ms-version", value = BlobLinks.version)])),
+  ))
+  let response = stack(HttpRequests.Response)
+  let want = stack(Credentials.Want(scope = AzureBlobs.scope, origin = place))
+  if not Credentials.send(&j, &who, &want, &request, &response) { return "" }
+  return HttpRequests.header(&response, "x-ms-snapshot")
 }
 
 positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
@@ -211,7 +412,12 @@ positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   if prefix == "" { return }
   let page = stack(Storage.Page(prefix = prefix, things = Lists.List(memory = [])))
   var is_done = Storage.list(&j, &box, &page)
-  for one in page.things.used() { is_done = is_done and Storage.remove(&j, &box, one.name, &stack(Storage.How)) }
+  // Backwards, since a folder goes only once it is empty.
+  for i in 0..page.things.count {
+    let at = page.things.count - 1 - i else { break }
+    let one = page.things.get(at) else { break }
+    is_done = is_done and Storage.remove(&j, &box, one.name, &stack(Storage.How))
+  }
   let _ = is_done and Storage.list(&j, &box, &page)
   TrialRuns.works(&r, &j, "nothing is left under its folder", is_done and page.things.count == 0)
 }
@@ -219,25 +425,34 @@ positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
 positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.begin(&r, "Key Vault")
   let who = stack(Credentials.Credential)
-  if not AzureChains.usual(&j, &who, &stack(AzureChains.Options(machine_last = true))) {
-    TrialRuns.works(&r, &j, "the usual chain", false)
+  if not sign_in(&j, &who, "PUCK_LIVE_VAULT_TOKEN") {
+    TrialRuns.works(&r, &j, "a credential", false)
     return
   }
   let place = j.variable("PUCK_LIVE_VAULT")
   let id = j.new_uuid()
   let name = j.room.joined(["puck-identity-test-", id])
-  let is_set = id != "" and KeyVaults.set(&j, place, &who, name, "made up", "text/plain")
+  let is_set = id != "" and KeyVaults.put(&j, place, &who, name, Secrets.lying("made up"), "text/plain")
   TrialRuns.works(&r, &j, "set a secret", is_set)
   if not is_set { return }
   TrialRuns.works(&r, &j, "get it", Secrets.reveal(KeyVaults.get(&j, place, &who, name, "")) == "made up")
-  let all = stack(Lists.List(KeyVaults.Known))
-  let next = stack(Texts.Cursor(rest = ""))
-  var is_listed = KeyVaults.list(&j, place, &who, &all, &next)
-  while is_listed and next.rest != "" bound 100 { is_listed = KeyVaults.list(&j, place, &who, &all, &next) }
-  TrialRuns.works(&r, &j, "list it", is_listed and any(for one in all.used() { one.name == name }))
+  let page = stack(KeyVaults.Page)
+  var found = false
+  while KeyVaults.list(&j, place, &who, &page) bound greatest(u32) {
+    found = any(for one in page.secrets.used() { one.name == name })
+    if found or page.marker == "" { break }
+  }
+  TrialRuns.works(&r, &j, "list it", found)
   TrialRuns.works(&r, &j, "delete it", KeyVaults.remove(&j, place, &who, name))
   let is_there = Secrets.is_there(KeyVaults.get(&j, place, &who, name, ""))
   TrialRuns.fails(&r, &j, "get what is gone", is_there, .absent, "SecretNotFound")
+  let is_back = KeyVaults.put(&j, place, &who, name, Secrets.lying("made up"), "")
+  TrialRuns.fails(&r, &j, "its name stays taken", is_back, .unmet, "ObjectIs")
+  let long: &[u8] = j.room.zeros(25601)
+  for i in 0..length(long) { long[i] = 'a' }
+  let other = j.room.joined([name, "-long"])
+  let is_long = KeyVaults.put(&j, place, &who, other, Secrets.lying(long), "")
+  TrialRuns.fails(&r, &j, "a value that is too long", is_long, .wrong, "SecretTooLarge")
 }
 
 // The identity of the machine that this runs on.
@@ -249,13 +464,9 @@ positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
   let grant = stack(Admissions.Grant)
   let is_system = id == "system"
   let want = stack(Credentials.Want(scope = AzureBlobs.scope))
-  let is_in = ManagedIdentities.user_assigned(
-    &j,
-    &who,
-    if is_system then .system else .client,
-    if is_system then "" else id,
-  )
-      and Credentials.get(&j, &who, &want, &grant)
+  let configured = if is_system then ManagedIdentities.system_assigned(&j, &who)
+      else ManagedIdentities.user_assigned(&j, &who, .client, id)
+  let is_in = configured and Credentials.get(&j, &who, &want, &grant)
   let claims = stack(JsonTrees.Tree)
   let is_own = is_in
       and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
@@ -263,32 +474,103 @@ positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.works(&r, &j, "a token for storage, of that identity", is_own)
 }
 
-// A server that calls a service on behalf of its caller, proved by the identity of the machine.
-positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
-  if not is_set(&r, &j, "PUCK_LIVE_CALLER") { return }
-  TrialRuns.begin(&r, "on behalf of a caller")
-  let app = stack(Entra.App)
+// An application that trusts the identity of the machine: as itself, by a file as a pod has it, and for its caller.
+positional fn application(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_CLIENT") { return }
+  TrialRuns.begin(&r, "an application by its federated credential")
+  let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let grant = stack(Admissions.Grant)
   let options = stack(Entra.Options)
   let want = stack(Credentials.Want(scope = j.variable("PUCK_LIVE_SCOPE")))
-  let is_in = AzureChains.app_with_machine(
+  let tenant = j.variable("PUCK_LIVE_TENANT")
+  let client = j.variable("PUCK_LIVE_CLIENT")
+  let identity = j.variable("PUCK_LIVE_IDENTITY")
+  let claims = stack(JsonTrees.Tree)
+  let is_app = EntraApps.with_managed_identity(&j, &app, tenant, client, identity, "")
+      and Entra.client_credentials(&j, &who, &app, &options)
+      and Credentials.get(&j, &who, &want, &grant)
+      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+  TrialRuns.works(&r, &j, "a token of its own", is_app and claims.text_of("oid") != "")
+  // Another name of the same cloud, as an authority of one's own is one.
+  let other = stack(Entra.Options(authority = "https://login.microsoft.com"))
+  let is_there = Entra.client_credentials(&j, &who, &app, &other) and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.works(&r, &j, "by another host of the authority", is_there)
+  TrialRuns.works(&r, &j, "by a file that has the token", by_file(&r, &j, &want))
+  if j.variable("PUCK_LIVE_CALLER") != "" {
+    let is_in = Entra.on_behalf_of(&j, &who, &app, Secrets.lying(j.variable("PUCK_LIVE_CALLER")), &options)
+        and Credentials.get(&j, &who, &want, &grant)
+    let was = stack(JsonTrees.Tree)
+    let now = stack(JsonTrees.Tree)
+    let is_same = is_in
+        and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
+        and Jwts.claims(&j, Secrets.reveal(grant.value), &now)
+        and was.text_of("oid") != ""
+        and was.text_of("oid") == now.text_of("oid")
+        and was.text_of("aud") != now.text_of("aud")
+    TrialRuns.works(&r, &j, "for its caller: a token for the next service, of the same user", is_same)
+    let is_away = Credentials.get(
+      &j,
+      &who,
+      &stack(Credentials.Want(scope = "https://vault.azure.net/.default")),
+      &grant,
+    )
+    TrialRuns.fails(&r, &j, "for a service that the user gave it no consent for", is_away, .signed_out, "AADSTS65001")
+  }
+  let is_caller = Entra.on_behalf_of(&j, &who, &app, Secrets.lying("made up"), &options)
+      and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.fails(&r, &j, "for somebody without a token", is_caller, .wrong, "AADSTS")
+  // The identity is there, and the application does not trust it for this scope.
+  let machine = stack(Credentials.Credential)
+  let is_trusted = ManagedIdentities.user_assigned(&j, &machine, .client, identity)
+      and EntraApps.with_federated_credential(&j, &app, tenant, client, &machine, AzureBlobs.scope)
+      and Entra.client_credentials(&j, &who, &app, &options)
+      and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.fails(&r, &j, "with a token that is for something else", is_trusted, .refused, "AADSTS")
+}
+
+// Does what the platform does for a pod: writes the token of the identity into a file and names it.
+positional fn by_file(r: &TrialRuns.Run, j: &Jobs.Job, want: &Credentials.Want) -> bool {
+  let machine = stack(Credentials.Credential)
+  let who = stack(Credentials.Credential)
+  let app = stack(EntraApps.App)
+  let grant = stack(Admissions.Grant)
+  let exchange = stack(Credentials.Want(scope = EntraApps.exchange_scope("")))
+  if not ManagedIdentities.user_assigned(&j, &machine, .client, j.variable("PUCK_LIVE_IDENTITY"))
+      or not Credentials.get(&j, &machine, &exchange, &grant) {
+    return false
+  }
+  let path = TrialRuns.write(&r, "pod.token", Secrets.reveal(grant.value))
+  TrialRuns.set(&j, "AZURE_TENANT_ID", j.variable("PUCK_LIVE_TENANT"))
+  TrialRuns.set(&j, "AZURE_CLIENT_ID", j.variable("PUCK_LIVE_CLIENT"))
+  TrialRuns.set(&j, "AZURE_FEDERATED_TOKEN_FILE", path)
+  let is_in = AzureChains.usual(&j, &who, &stack(AzureChains.Options))
+      and Credentials.get(&j, &who, &want, &grant)
+      and Credentials.chosen_name(&who) == "workload identity"
+  let _ = Surroundings.remove_file(j.room.joined([path, "\0"]))
+  TrialRuns.set(&j, "AZURE_FEDERATED_TOKEN_FILE", "")
+  return is_in
+}
+
+fn hold_code(prompt: ptr) -> u32 { return if EntraDevice.prompt_at(prompt).code != "" then 1 else 0 }
+
+positional fn code(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_PUBLIC") { return }
+  TrialRuns.begin(&r, "a device code that nobody types")
+  let who = stack(Credentials.Credential)
+  let grant = stack(Admissions.Grant)
+  let options = stack(Entra.Options(patience = 14, shows_code = u64(address(hold_code))))
+  let want = stack(Credentials.Want(scope = AzureBlobs.scope))
+  let is_in = Entra.device_code(&j, &who, j.variable("PUCK_LIVE_TENANT"), j.variable("PUCK_LIVE_PUBLIC"), &options)
+      and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.fails(&r, &j, "is polled for until its time is over", is_in, .late, "nobody typed")
+  let none_there = Entra.device_code(
     &j,
-    &app,
+    &who,
     j.variable("PUCK_LIVE_TENANT"),
-    j.variable("PUCK_LIVE_CLIENT"),
-    j.variable("PUCK_LIVE_IDENTITY"),
+    "00000000-0000-4000-8000-000000000000",
     &options,
   )
-      and Entra.on_behalf_of(&j, &who, &app, j.variable("PUCK_LIVE_CALLER"), &options)
       and Credentials.get(&j, &who, &want, &grant)
-  let was = stack(JsonTrees.Tree)
-  let now = stack(JsonTrees.Tree)
-  let is_same = is_in
-      and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
-      and Jwts.claims(&j, Secrets.reveal(grant.value), &now)
-      and was.text_of("oid") != ""
-      and was.text_of("oid") == now.text_of("oid")
-      and was.text_of("aud") != now.text_of("aud")
-  TrialRuns.works(&r, &j, "a token for the next service, of the same user", is_same)
+  TrialRuns.fails(&r, &j, "a client that does not exist", none_there, .refused, "AADSTS700016")
 }

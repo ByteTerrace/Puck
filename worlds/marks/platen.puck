@@ -1,0 +1,65 @@
+/// The night printer in stereo at 24 kHz. The press knocks twice at the cursor, a melt hisses, and the teeth of the
+/// paper feed catch as a row leaves.
+module Platen
+
+input press: Marks
+const samples: u32 = 400
+
+export state {
+  sound: [i16x2; samples] = i16x2(0)
+  stamped: u32 = 0
+  melted: u32 = 0
+  row: u32 = 0
+  phase: Marks.Phase = .done
+}
+
+// Use the same short noise burst to drive a dull impact and a bright scrape.
+// All envelopes end in this block. Consecutive stamps never cut one short.
+fn strike(own: &State, seed: u32, at: u32 in 0..64, stamp: bool, melt: bool, feed: bool) {
+  var bits = seed
+  var wood: i32 = 0
+  let pan = i32(at) - 32
+  for i in 0..samples {
+    bits = wrap(1664525 * bits + 1013904223)
+    let air = i32(bits >> 18) - 8192
+    wood = sat(wood + sat(air - wood) / 6)
+    let beat = i32(i)
+    let impact = max(0, 150 - beat, 100 - abs(beat - 215) * 4)
+    let tooth = max(0, 24 - beat % 80)
+    let fade = min(beat * 4, 399 - beat)
+    var level: i64 = 0
+    if stamp { level += i64(wood) * impact / 50 }
+    if melt { level += (i64(air) - wood) * fade / 640 }
+    if feed { level += i64(air) * tooth / 48 }
+    let mono: i32 in -12000..=12000 = clamp(level * min(fade, 12) / 12)
+    own.sound[i] = (mono * (48 - pan) / 80, mono * (48 + pan) / 80)
+  }
+}
+
+tick {
+  sound = i16x2(0)
+  let stamp = press.stamped > stamped
+  let melt = press.melted > melted
+  let feed = press.row > row or (phase == .printing and press.phase != .printing)
+  stamped = press.stamped
+  melted = press.melted
+  row = press.row
+  phase = press.phase
+  if stamp or melt or feed {
+    state.strike(seed = press.dealt, at = press.at, stamp = stamp, melt = melt, feed = feed)
+  }
+}
+
+example {
+  let own = stack(State)
+  own.strike(seed = 7, at = 0, stamp = true, melt = false, feed = true)
+  any(for s in own.sound { abs(i32(s.x)) > 2000 })
+  all(for s in own.sound { abs(i32(s.x)) >= abs(i32(s.y)) })
+  own.sound[0] == 0 and own.sound[samples - 1] == 0
+  own.strike(seed = 7, at = 63, stamp = false, melt = true, feed = false)
+  any(for s in own.sound { abs(i32(s.y)) > 1000 })
+  all(for s in own.sound { abs(i32(s.y)) >= abs(i32(s.x)) })
+  let machine = stack(Marks.State)
+  tick(own = &own, press = &machine)
+  all(for s in own.sound { s == 0 })
+}

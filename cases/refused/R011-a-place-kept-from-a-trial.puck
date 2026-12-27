@@ -1,0 +1,76 @@
+/// What a trial of a loop finds out about a place in memory must not outlast the guess that it was found with.
+module PlaceKeptFromATrial
+
+// The first trial takes `k` for 0, so it knows `v[k]` as `v[0]`. That guess fails, and the loop within writes any place.
+export fn f(n: u32, q: u32 in 0..8) -> u32 {
+  let v = stack([u32; 8])
+  let w = stack([u32; 4])
+  var k: u32 in 0..8 = 0
+  var m: u32 = 0
+  var sum: u32 = 0
+  for i in 0..6 {
+    wrap(sum += w[m])  // says R011
+    v[1] = 0
+    for j in 0..n { v[k] = 1000 }
+    m = v[1]
+    k = q
+  }
+  return sum
+}
+
+module PlaceKeptWithACall
+// The same where the write is in a block that is handed over.
+fn each(n: u32, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+export fn f(n: u32, q: u32 in 0..8) -> u32 {
+  let v = stack([u32; 8])
+  let w = stack([u32; 4])
+  var k: u32 in 0..8 = 0
+  var m: u32 = 0
+  var sum: u32 = 0
+  for i in 0..6 {
+    wrap(sum += w[m])  // says R011
+    v[1] = 0
+    each(n = n, do = (j) { v[k] = 1000 })
+    m = v[1]
+    k = q
+  }
+  return sum
+}
+
+module PlaceKeptWithAReference
+// The same by a function that writes through a view.
+fn put(to: &[u32; 8], k: u32 in 0..8) { to[k] = 1000 }
+export fn f(n: u32, q: u32 in 0..8) -> u32 {
+  let v = stack([u32; 8])
+  let w = stack([u32; 4])
+  var k: u32 in 0..8 = 0
+  var m: u32 = 0
+  var sum: u32 = 0
+  for i in 0..6 {
+    wrap(sum += w[m])  // says R011
+    v[1] = 0
+    for j in 0..n { put(to = v, k = k) }
+    m = v[1]
+    k = q
+  }
+  return sum
+}
+
+module PlaceKeptOfAStruct
+// The same for a member of an element.
+struct Cell { a: u32 b: u32 }
+export fn f(n: u32, q: u32 in 0..8) -> u32 {
+  let v = stack([Cell; 8])
+  let w = stack([u32; 4])
+  var k: u32 in 0..8 = 0
+  var m: u32 = 0
+  var sum: u32 = 0
+  for i in 0..6 {
+    wrap(sum += w[m])  // says R011
+    v[1].b = 0
+    for j in 0..n { v[k].b = 1000 }
+    m = v[1].b
+    k = q
+  }
+  return sum
+}

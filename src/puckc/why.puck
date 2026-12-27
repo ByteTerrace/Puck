@@ -14,6 +14,7 @@ import Lists
 import Located
 import Messages
 import Os
+import Partings
 import Paths
 import Pens
 import PlanDigests
@@ -496,9 +497,11 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
   let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
   if not open_history(&m, &p, &identity, o.tick, &h, data_of(&m, &p, &o, ticks_of(tape), 1)) { return false }
   if tape != "" and not h.take_tape(tape, o.tick) { return refuse(&m, [h.trouble]) }
+  // A replay that is held against a save goes as far as that.
+  if tape != "" and o.tick == 0 { o.tick = h.taped() }
   if is_saved and not restore(&m, &p, root, &last, &h) { return refuse(&m, [h.trouble]) }
   let place = &view_from_pointer(&[Located.Found], large(&m, size(Located.Found)), 1)[0]
-  if not find(&m, &h, field, &place) { return false }
+  if field != "" and not find(&m, &h, field, &place) { return false }
   let is_done = if o.against != "" then compare(&m, &o, &p, &h, field, &place, &identity, tape)
       else after(&m, &o, &p, &h, field, &place)
   h.close()
@@ -554,6 +557,9 @@ positional fn compare(
   identity: &Identities.Identity,
   tape: [u8],
 ) -> bool {
+  if field == "" and tape != "" and Saves.is_store(&m, store_of(&m, &p, o.against)) {
+    return compare_save(&m, &o, &p, &h)
+  }
   let by_seed = is_seed(o.against)
   if by_seed and tape != "" { return refuse(&m, ["A replay fixes the seed. Give edited sources to --against."]) }
   let other = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
@@ -580,6 +586,7 @@ positional fn compare(
     return false
   }
   if tape != "" and not second.take_tape(tape, o.tick) { return refuse(&m, [second.trouble]) }
+  if field == "" { return compare_all(&m, &o, &p, &h, if by_seed then &p else &other, &second) }
   let target = &view_from_pointer(&[Located.Found], large(&m, size(Located.Found)), 1)[0]
   if not find(&m, &second, field, &target) { return false }
   let a = &place.place
@@ -609,6 +616,138 @@ positional fn compare(
     return answer(&m, &second, field, &b, t, o.deeper, if by_seed then nobody else h.units)
   }
   say(&m, [field, " has no difference through tick ", m.room.decimal(o.tick), "."])
+  return true
+}
+
+// Plays both on until any field differs, and says which.
+positional fn compare_all(
+  m: &Shell.Shell,
+  o: &Options,
+  p: &Program,
+  h: &Replays.History,
+  other: &Program,
+  second: &Replays.History,
+) -> bool {
+  if not are_laid_alike(&p, &other) {
+    return refuse(
+      &m,
+      ["The states of the two versions of `", p.plan.family, "` are laid out otherwise. Give a field that both have."],
+    )
+  }
+  let is_seed_given = address(p) == address(other)
+  let seed = if o.seed == "" then "0" else o.seed
+  let front = if is_seed_given then m.room.joined(["with seed ", seed]) else m.room.joined(["in ", p.path])
+  let back = if is_seed_given then m.room.joined(["with seed ", o.against]) else m.room.joined(["in ", other.path])
+  var t: u64 = 0
+  while t <= o.tick unbounded {
+    if h.play_to(t) != .on { return stopped_at(&m, &h, p.path) }
+    if second.play_to(t) != .on { return stopped_at(&m, &second, other.path) }
+    if not Partings.is_same(&h.map, h.memory, second.memory) {
+      say(&m, [p.plan.family, " first differs at tick ", m.room.decimal(t)])
+      let _ = Partings.tell(&m, &h.map, h.memory, second.memory, front, back)
+      return true
+    }
+    wrap(t += 1)
+  }
+  say(&m, [p.plan.family, " has no difference through tick ", m.room.decimal(o.tick), "."])
+  return true
+}
+
+positional fn are_laid_alike(a: &Program, b: &Program) -> bool {
+  let one = stack([u8; 32])
+  let two = stack([u8; 32])
+  Blueprints.arena_digest(it = &a.plan, out = one)
+  Blueprints.arena_digest(it = &b.plan, out = two)
+  return one == two
+}
+
+// ---- Two saves
+
+// The last save of the world of a program in a run, and its tick.
+struct Saved { bytes: [u8] = "" tick: u64 = 0 }
+
+positional fn saved_in(m: &Shell.Shell, p: &Program, out: [u8], to: &Saved) -> bool {
+  let root = store_of(&m, &p, out)
+  let entry = &Installs.World(large(&m, size(Installs.World)))
+  let last = &Identities.Checkpoint(large(&m, size(Identities.Checkpoint)))
+  if not Saves.is_store(&m, root)
+      or not Saves.find(&m, root, p.plan.family, "", &entry)
+      or not Saves.last(&m, root, &entry, &last) {
+    return refuse(&m, ["There is no save of `", p.plan.family, "` in `", root, "`. Give the --out of a run."])
+  }
+  if not is_of(&m, &p, root, m.room.hex(last.plan)) {
+    return refuse(&m, ["The save in `", root, "` belongs to other rules. Give the sources at that save."])
+  }
+  to.tick = last.tick
+  to.bytes = Saves.arena_of(&m, root, &last) else { return refuse(&m, ["The save in `", root, "` is damaged."]) }
+  return true
+}
+
+// Plays the replay of [h] up to the last save of the run that `--against` names, and says in which fields that has something
+// else. The save is all that the run kept of its states, so the first tick at which they parted is not known.
+positional fn compare_save(m: &Shell.Shell, o: &Options, p: &Program, h: &Replays.History) -> bool {
+  let save = stack(Saved)
+  if not saved_in(&m, &p, o.against, &save) { return false }
+  let tick = m.room.decimal(save.tick)
+  if save.tick > o.tick {
+    return refuse(&m, ["The save in `", o.against, "` is at tick ", tick, ". Give --tick ", tick, " or a later one."])
+  }
+  if h.play_to(save.tick) != .on { return stopped_at(&m, &h, p.path) }
+  if Partings.is_same(&h.map, h.memory, save.bytes) {
+    say(&m, [p.plan.family, " is in its save what the replay makes of it at tick ", tick, "."])
+    return true
+  }
+  say(&m, [p.plan.family, " is in its save something else than the replay makes of it at tick ", tick])
+  let _ = Partings.tell(&m, &h.map, h.memory, save.bytes, "in the replay", "in the save")
+  return true
+}
+
+/// Says in which fields the last saves of a world in the runs under [one] and [other] differ, whose sources are in
+/// [path]. [front] and [back] stand behind what each of them holds.
+export positional fn tell_saves(
+  m: &Shell.Shell,
+  path: [u8],
+  world: [u8],
+  one: [u8],
+  other: [u8],
+  front: [u8],
+  back: [u8],
+) -> bool {
+  let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
+  if not compile(&m, path, one, &p) or not choose(&m, &p, world) { return false }
+  let a = stack(Saved)
+  let b = stack(Saved)
+  if not saved_in(&m, &p, one, &a) or not saved_in(&m, &p, other, &b) { return false }
+  if a.tick != b.tick {
+    return refuse(
+      &m,
+      [
+        "The save in `",
+        one,
+        "` is at tick ",
+        m.room.decimal(a.tick),
+        " and that in `",
+        other,
+        "` at tick ",
+        m.room.decimal(b.tick),
+        ". Play both to one tick."
+      ],
+    )
+  }
+  // Nothing is played: the history is only asked where the fields lie.
+  let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
+  identity_of(p.plan.family, "0", &identity)
+  let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
+  let nothing = stack(Lists.List(Replays.Given))
+  if not open_history(&m, &p, &identity, 1, &h, &nothing.used()) { return false }
+  let tick = m.room.decimal(a.tick)
+  if a.bytes == b.bytes {
+    say(&m, [p.plan.family, " is the same in both at tick ", tick, "."])
+  } else {
+    say(&m, [p.plan.family, " differs at tick ", tick])
+    let _ = Partings.tell(&m, &h.map, a.bytes, b.bytes, front, back)
+  }
+  h.close()
   return true
 }
 
@@ -952,7 +1091,10 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
   }
   let is_stop = paths.count == 1 and o.tick == 0 and o.seed == "" and o.against == "" and not o.deeper
-  if not is_stop and (paths.count != 2 or o.tick == 0) {
+  // Two saves need no tick, and two histories no field.
+  let is_saves = paths.count == 1 and o.against != "" and o.tick == 0 and o.seed == "" and o.tape == ""
+  let is_all = paths.count == 1 and o.against != "" and (o.tick != 0 or o.tape != "")
+  if not is_stop and not is_saves and not is_all and (paths.count != 2 or o.tick == 0) {
     let _ = refuse(&m, [example_text])
     return 2
   }
@@ -962,6 +1104,16 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let path = (paths.get(0) else Shell.Path()).text
   let is_done = if is_stop then tell_stop(&m, &o, path)
+      else if is_saves
+      then tell_saves(
+        &m,
+        path,
+        o.world,
+        o.out,
+        o.against,
+        m.room.joined(["in ", o.out]),
+        m.room.joined(["in ", o.against]),
+      )
       else explain(&m, &o, path, (paths.get(1) else Shell.Path()).text)
   return if is_done then 0 else 1
 }

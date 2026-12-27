@@ -69,7 +69,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' = {
   properties: {
     accessTier: 'Hot'
     allowBlobPublicAccess: false
-    // Shared Key is tried against a stand-in. A real account takes tokens alone.
+    // Nothing here goes in by the key of the account.
     allowSharedKeyAccess: false
     defaultToOAuthAuthentication: true
     minimumTlsVersion: 'TLS1_2'
@@ -83,10 +83,10 @@ resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' = {
       cors: {
         corsRules: [
           {
-            allowedHeaders: ['authorization', 'content-type', 'if-match', 'if-none-match', 'x-ms-*']
-            allowedMethods: ['DELETE', 'GET', 'HEAD', 'PUT']
+            allowedHeaders: ['authorization', 'content-type', 'if-match', 'if-none-match', 'range', 'x-ms-*']
+            allowedMethods: ['DELETE', 'GET', 'HEAD', 'POST', 'PUT']
             allowedOrigins: pageOrigins
-            exposedHeaders: ['content-length', 'content-range', 'etag', 'last-modified', 'retry-after', 'www-authenticate', 'x-ms-*']
+            exposedHeaders: ['content-length', 'content-range', 'date', 'etag', 'last-modified', 'retry-after', 'www-authenticate', 'x-ms-*']
             maxAgeInSeconds: 3600
           }
         ]
