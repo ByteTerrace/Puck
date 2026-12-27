@@ -581,9 +581,10 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
   }
   // Its name is short, since the paths in a store are long. What the case before left there is gone.
   let own = m.room.joined([folder, "/o"])
-  let before = stack(Lists.List(Shell.Path))
-  m.list_all(own, "", &before)
-  for one in before.used() { Shell.remove(one.text) }
+  if not m.clear(own) {
+    put(&m, &to, m.room.joined(["cannot clear `", own, "` for its edits\n"]))
+    return
+  }
   for one in asked.used() {
     Shell.remove(log)
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
@@ -721,18 +722,22 @@ export positional fn mend(
 
 // The files under [paths], each a program of its own.
 positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> bool {
-  let missing = Workspace.list(&m, paths, &to)
+  let missing = Workspace.list(&m, paths, &to) else { return false }
   if missing == "" { return true }
   let _ = Workspace.refuse(first = "path not found: `", second = missing, third = "`")
   return false
 }
 
 /// Puts behind [to] what `puckc check --each` checks for [paths]: the files under them, each a program of its own, and
-/// behind these the pages of the folders among them. Returns `false` once it said which path names nothing.
+/// behind these the pages of the folders among them. Returns `false` once it said which path names nothing, or which
+/// folder cannot be read.
 export positional fn files(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> bool {
   if not list(&m, paths, &to) { return false }
   let pages = stack(Lists.List(Shell.Path))
-  for one in paths { if Shell.is_folder(m.whole(one.text)) { m.list_all(m.whole(one.text), ".md", &pages) } }
+  for one in paths {
+    let path = m.whole(one.text)
+    if Shell.is_folder(path) and not m.list_all(path, ".md", &pages) { return false }
+  }
   m.room.push_all(&to, pages.used())
   return true
 }

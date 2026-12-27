@@ -47,7 +47,7 @@ export positional fn run(
   silent: &Lists.List(Boards.Line),
 ) -> bool {
   let folders = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([Workspace.home(&m), "/worlds"]), true, &folders)
+  if not m.list(m.room.joined([Workspace.home(&m), "/worlds"]), true, &folders) { return false }
   let words = stack(Lists.List(Shell.Path))
   for one in folders.used() {
     if words.count > 0 { m.room.push(&words, Shell.Path(text = "--and")) }

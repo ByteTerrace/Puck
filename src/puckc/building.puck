@@ -18,10 +18,11 @@ import Texts
 import Workspace
 
 /// Says that the plans whose digests lie in the folder `w` of [out] run, so that the next ones take over their states.
-/// The objects lie in [folder]. A plan of which something is missing is left out.
-export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], folder: [u8]) {
+/// The objects lie in [folder]. A plan of which something is missing is left out. Returns `false` once it said that the
+/// folder cannot be read: a plan that is made then would begin a world anew.
+export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], folder: [u8]) -> bool {
   let heads = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([out, "/w"]), false, &heads)
+  if not m.list(m.room.joined([out, "/w"]), false, &heads) { return false }
   for head in heads.used() {
     let name = Paths.name_of(head.text)
     if Texts.ends_with(text = name, end = ".part") { continue }
@@ -35,6 +36,7 @@ export positional fn resume(m: &Shell.Shell, s: &Sessions.Session, out: [u8], fo
       Shell.warn(", so nothing is taken over from it\n")
     }
   }
+  return true
 }
 
 /// Says that the plan with this digest, as text, runs as [world]. Returns `false` if it or a layout that it names is
@@ -188,7 +190,7 @@ positional fn work(
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   if kept.is_open { Workspace.keep_library(&library, &known, &kept) }
   Linking.tell(&m, &s, "reading")
-  resume(&m, &s, out, folder)
+  if not resume(&m, &s, out, folder) { return 1 }
   s.makes = true
   if not SessionCache.check(&m, &s, out) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")

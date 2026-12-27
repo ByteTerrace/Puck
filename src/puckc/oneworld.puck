@@ -15,7 +15,6 @@ import Running
 import Shell
 import SourceDigests
 import Texts
-import Twice
 
 // By the words behind `--platform`, and the folder of a store with the code tables of each ([Processors.names]).
 positional struct System { word: [u8] processor: [u8] }
@@ -68,7 +67,7 @@ positional fn say(m: &Shell.Shell, parts: [[u8]]) -> bool {
 positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   for system in systems {
     let folder = m.room.joined([out, "/", system.word])
-    Twice.clear(&m, m.room.joined([folder, "/w"]))
+    if not m.clear(m.room.joined([folder, "/w"])) { return false }
     let words = stack([Shell.Path; 5])
     let texts: [[u8]] = [m.room.joined([home, "/worlds"]), "--platform", system.word, "--out", folder]
     for k in 0..5 { words[k] = Shell.Path(text = texts[k]) }
@@ -80,7 +79,7 @@ positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     if ended != 0 { return say(&m, ["the worlds have no plan for ", system.word, "\n"]) }
   }
   let files = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([out, "/", systems[0].word, "/w"]), false, &files)
+  if not m.list(m.room.joined([out, "/", systems[0].word, "/w"]), false, &files) { return false }
   var differ: u32 = 0
   for file in files.used() {
     let name = Paths.name_of(file.text)
@@ -193,11 +192,11 @@ positional fn same_by_seed(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     return true
   }
   let folder = m.room.joined([out, "/seed"])
-  Twice.clear(&m, m.room.joined([folder, "/w"]))
+  if not m.clear(m.room.joined([folder, "/w"])) { return false }
   let words: [[u8]] = ["compose", m.room.joined([home, "/worlds"]), "--out", folder]
   let ended = run_program(&m, seed, words, m.room.joined([out, "/seed.txt"]))
   let files = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([out, "/", systems[0].word, "/w"]), false, &files)
+  if not m.list(m.room.joined([out, "/", systems[0].word, "/w"]), false, &files) { return false }
   var differ: u32 = 0
   for file in files.used() {
     let name = Paths.name_of(file.text)
@@ -550,7 +549,7 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
   let folder = m.room.joined([out, "/", name])
   let plans = m.room.joined([out, "/plans"])
   // Without the plan before, which would stand in the next one.
-  Twice.clear(&m, m.room.joined([plans, "/w"]))
+  if not m.clear(m.room.joined([plans, "/w"])) { return Made() }
   var is_changed = edit.was == ""
   for file in files {
     // No text has this byte.
@@ -615,7 +614,7 @@ positional fn run_to(m: &Shell.Shell, folder: [u8], out: [u8], form: Form, count
 // The one store that lies under [out].
 positional fn store_in(m: &Shell.Shell, out: [u8]) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([out, "/run"]), true, &all)
+  if not m.list(m.room.joined([out, "/run"]), true, &all) { return "" }
   return (all.get(0) else Shell.Path()).text
 }
 
@@ -677,7 +676,7 @@ positional fn lines_of(text: [u8]) -> u64 { return count(for c in text where c =
 positional fn plays(m: &Shell.Shell, folder: [u8], out: [u8]) -> bool {
   let name = Paths.name_of(folder)
   let first = m.room.joined([out, "/own"])
-  Twice.clear(&m, m.room.joined([out, "/own/run"]))
+  if not m.clear(m.room.joined([out, "/own/run"])) { return false }
   let whole = run(&m, folder, first, forms[0], ticks, ["--fresh", "--record"])
   let store = store_in(&m, first)
   let recorded = recordings(&m, store)
@@ -686,7 +685,7 @@ positional fn plays(m: &Shell.Shell, folder: [u8], out: [u8]) -> bool {
   var is_good = true
   for k in 1..length(forms) {
     let own = m.room.joined([out, "/", forms[k].word])
-    Twice.clear(&m, m.room.joined([own, "/run"]))
+    if not m.clear(m.room.joined([own, "/run"])) { return false }
     // A recording that was made with one code is played with another.
     let is_made = run(&m, folder, own, forms[k], "1", ["--fresh"]) != ""
     let there = if is_made then replay(&m, store_in(&m, own), store, recorded, []) else ""
@@ -735,7 +734,7 @@ const undo_at = "200"
 // the way, and the edit undone. (`puckc states` holds them to what they say.)
 positional fn replays(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(m.room.joined([home, "/worlds"]), ".replay", &files)
+  if not m.list_all(m.room.joined([home, "/worlds"]), ".replay", &files) { return false }
   m.sort_paths(&files.used())
   var is_good = files.count != 0
   for one in files.used() {
@@ -751,7 +750,7 @@ positional fn replays(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
 positional fn replayed(m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
   let folder = Paths.folder_of(file)
   let name = m.room.joined([Paths.name_of(folder), "/", Paths.name_of(file)])
-  Twice.clear(&m, out)
+  if not m.clear(out) { return false }
   let first = m.room.joined([out, "/own"])
   if not run_replay(&m, folder, first, file, ["--record"]) { return say(&m, [name, " was not played\n"]) }
   let store = store_in(&m, first)
@@ -827,7 +826,7 @@ struct Text { path: [u8] = "" bytes: [u8] = "" }
 positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
   var found = Text()
   let files = stack(Lists.List(Shell.Path))
-  m.list(folder, false, &files)
+  if not m.list(folder, false, &files) { return Text() }
   for one in files.used() {
     let bytes = m.read(one.text) else ""
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])

@@ -1,0 +1,172 @@
+/// Trials of what nobody can make again, a world with its saves, a private key and the records of a channel, with a
+/// `puckc` and a `puck-channel` that are started as a person starts them:
+///
+///     losstrials <puckc> <puck-channel> <folder>
+///
+/// It runs in a checkout, works in the folder, which it empties first, and ends with 0 if all held:
+///
+/// - `run --fresh` takes away the worlds of a store. It goes through no link into another folder, and takes nothing
+///   away if there is a folder that it cannot read.
+///
+/// It has the system close files and folders, with `icacls` or `chmod`, so it is of no use for a user who may read all.
+/// To link it for Windows, and for Linux with `src/host/linux` and `--platform linux`:
+///
+///     puckc link tests/losstrials src/puckc/shell.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/losstrials.exe
+///
+/// `src/channel` links with `src/compiler`, `src/std`, `src/node/plans.puck`, `src/node/refusals.puck`,
+/// `src/node/players.puck`, `src/puckc/shell.puck`, `src/puckc/httpconnections.puck`, `src/host/channeldownloads.puck`,
+/// `src/host/release.puck`, `src/host/gates.puck`, `src/host/faults.puck`, `src/host/store` and the folder of the
+/// system.
+raw module LossTrials takes Arenas, Bytes, Cpu, Faults, Gates, LossTrials, Memory, Os, Pages, Shell
+import Lists
+import Os
+import Shell
+import Texts
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+struct Run { shell: Shell.Shell puckc: [u8] channel: [u8] folder: [u8] good: u32 bad: u32 }
+
+positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
+  if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
+  Shell.say(if is_good then "ok   " else "FAIL ")
+  Shell.say(what)
+  Shell.say("\n")
+  if not is_good { Shell.say(said) }
+}
+
+positional fn path(r: &Run, name: [u8]) -> [u8] { return r.shell.room.joined([r.folder, "/", name]) }
+
+fn command(start: ptr) -> u32 {
+  let r = stack(Run)
+  let m = &r.shell
+  if not m.open(start = start) { return 1 }
+  let words = m.arguments() else { return 2 }
+  if length(words) != 3 {
+    Shell.say("losstrials <puckc> <puck-channel> <folder>\n")
+    return 2
+  }
+  r.puckc = m.whole(words[0].text)
+  r.channel = m.whole(words[1].text)
+  r.folder = m.whole(words[2].text)
+  if not m.remove_all(r.folder) { return 1 }
+  Shell.make_folders(path(&r, ""))
+  try_fresh(&r)
+  Shell.say_number(r.good)
+  Shell.say(" held, ")
+  Shell.say_number(r.bad)
+  Shell.say(" did not.\n")
+  return if r.bad == 0 then 0 else 1
+}
+
+// ---- Other programs
+
+struct Ended { code: u32 = greatest(u32) said: [u8] = "" }
+
+// Runs [program] with [words], each with a NUL behind it, and returns what it ended with and all that it said.
+positional fn run(r: &Run, program: [u8], words: [u8]) -> Ended {
+  let m = &r.shell
+  let said = path(&r, "said.txt")
+  Shell.remove(said)
+  let to = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  let code = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = to)
+      else greatest(u32)
+  if to != 0 { Os.close(file = to) }
+  return Ended(code = code, said = m.read(said) else "")
+}
+
+// Has nobody read the file or list the folder at [path], who can still write to it, or lets them again.
+positional fn close(r: &Run, path: [u8], is_folder: bool) {
+  let m = &r.shell
+  let made = if Shell.system == "win"
+      then run(
+        &r,
+        m.room.joined([m.variable("SystemRoot"), "/System32/icacls.exe"]),
+        m.room.joined([path, "\0/deny\0*S-1-1-0:(RD)\0"]),
+      )
+      else run(&r, "/bin/chmod", m.room.joined([if is_folder then "300" else "200", "\0", path, "\0"]))
+  hold(&r, m.room.joined(["(closed ", path, ")"]), made.code == 0, made.said)
+}
+
+positional fn open_again(r: &Run, path: [u8], is_folder: bool) {
+  let m = &r.shell
+  let _ = if Shell.system == "win"
+      then run(
+        &r,
+        m.room.joined([m.variable("SystemRoot"), "/System32/icacls.exe"]),
+        m.room.joined([path, "\0/remove:d\0*S-1-1-0\0"]),
+      )
+      else run(&r, "/bin/chmod", m.room.joined([if is_folder then "700" else "600", "\0", path, "\0"]))
+}
+
+// ---- The worlds of a store
+
+const world = "slice"
+
+// Plays a tick of a world of the checkout, whose store lies in the folder.
+positional fn play(r: &Run, more: [u8]) -> Ended {
+  let words = r.shell.room.joined([
+    "run\0worlds/",
+    world,
+    "\0--headless\0--ticks\0",
+    "1\0--out\0",
+    path(&r, "o"),
+    "\0",
+    more
+  ])
+  return run(&r, r.puckc, words)
+}
+
+// Makes a link at [from] to the folder [to]: a junction on Windows, which needs no right that a user lacks.
+positional fn link(r: &Run, from: [u8], to: [u8]) {
+  let m = &r.shell
+  let shell = m.room.joined([m.variable("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe"])
+  let made = if Shell.system == "win"
+      then run(
+        &r,
+        shell,
+        m.room.joined([
+          "-NoProfile\0-Command\0New-Item\0-ItemType\0Junction\0-Path\0'", from, "'\0-Target\0'", to, "'\0"
+        ]),
+      )
+      else run(&r, "/bin/ln", m.room.joined(["-s\0", to, "\0", from, "\0"]))
+  hold(&r, m.room.joined(["(linked ", from, ")"]), made.code == 0, made.said)
+}
+
+// All files under the folder [name], with what each holds.
+positional fn held(r: &Run, name: [u8]) -> [u8] {
+  let m = &r.shell
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list_all(path(&r, name), "", &files) { return "" }
+  let all = stack(Lists.List(u8))
+  for one in files.used() { m.room.push_all(&all, m.room.joined([one.text, "\n", (m.read(one.text) else "?"), "\n"])) }
+  return all.used()
+}
+
+positional fn try_fresh(r: &Run) {
+  let m = &r.shell
+  let first = play(&r, "")
+  hold(&r, "a world plays", first.code == 0, first.said)
+  let store = m.room.joined(["o/run/", world])
+  let _ = m.write(path(&r, "outside/precious.txt"), "precious", false)
+  let away = path(&r, m.room.joined([store, "/worlds/away"]))
+  link(&r, away, path(&r, "outside"))
+  let fresh = play(&r, "--fresh\0")
+  hold(&r, "`run --fresh` plays beside a link", fresh.code == 0, fresh.said)
+  hold(&r, "and takes nothing away behind it", (m.read(path(&r, "outside/precious.txt")) else "") == "precious", "")
+  hold(&r, "and says that it met it", Texts.find(text = fresh.said, part = "/worlds/away`") != none, fresh.said)
+
+  let closed = path(&r, m.room.joined([store, "/worlds/closed"]))
+  let _ = m.write(m.room.joined([closed, "/own.txt"]), "own", false)
+  let index = m.room.joined([store, "/index-a"])
+  let before = held(&r, index)
+  close(&r, closed, true)
+  let refused = play(&r, "--fresh\0")
+  hold(&r, "`run --fresh` stops at a folder that it cannot read", refused.code != 0, refused.said)
+  hold(&r, "and has taken nothing away", before != "" and held(&r, index) == before, "")
+  open_again(&r, closed, true)
+  Shell.remove(m.room.joined([closed, "/own.txt"]))
+  Shell.remove_folder(closed)
+  // Windows removes the link as a folder, and Linux as a file. Neither touches what it leads to.
+  if Shell.system == "win" { Shell.remove_folder(away) } else { Shell.remove(away) }
+}

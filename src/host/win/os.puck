@@ -473,46 +473,93 @@ export fn remove(path: ptr) -> bool { return at_path(path = path, does = (name) 
 
 foreign puck { fn visit_file(given: ptr, name: ptr) }
 
-// WIN32_FIND_DATAW.
+// WIN32_FIND_DATAW. The tag of a reparse point is the third of [sizes].
 struct FoundFile { attributes: u32 times: [u32; 6] sizes: [u32; 4] name: [u16; 260] short_name: [u16; 14] }
 
-// Calls [does] with the name of each entry in [path] (up to 700 bytes) and whether it is a directory. Returns `false` if
-// the names could not all be read. A directory that is not there has none.
-fn each_entry(path: ptr, does: fn(name: ptr, is_directory: bool)) -> bool {
+// What an entry of a directory is. A [link] leads to a directory somewhere else. One to a file counts as a [file]:
+// whoever deletes it deletes the link.
+enum Entry { file directory link }
+
+positional fn sort_of(found: &FoundFile) -> Entry {
+  if found.attributes & 0x10 == 0 { return .file }
+  // A junction, a mounted disk and a symbolic link have a tag that says that their name stands for another one
+  // (IsReparseTagNameSurrogate). A folder of a cloud drive has a tag without that, and is a directory like others.
+  return if found.attributes & 0x400 != 0 and found.sizes[2] & 0x20000000 != 0 then .link else .directory
+}
+
+// Calls [does] with the name of each entry in [path] and what it is. Returns `false` if the names could not all be read,
+// and [last_error] then says why. A directory that is not there has none.
+fn each_entry(path: ptr, does: fn(name: ptr, sort: Entry)) -> bool {
   let name = stack([u8; 1024])
-  let n = min(Bytes.append_c_string(to = address(name), at = 0, text = path), 700)
+  let n = Bytes.c_string_length(text = path, limit = 1024)
+  // Half a path leads to another directory, and none at all to the root of the disk.
+  if n == 0 or n > 1021 {
+    SetLastError(code = if n == 0 then 123 else too_long)
+    return false
+  }
+  Bytes.copy(to = address(name), from = path, count = n)
   let _ = Bytes.append_c_string(to = address(name), at = n, text = "/*")
   let pattern = stack([u16; 1024])
   if path_units(address(name), pattern) == 0 { return false }
   let found = stack(FoundFile)
   let search = FindFirstFileW(pattern = address(pattern), found = address(found))
   if u64(search) == greatest(u64) { return absent() }
+  var is_told = true
   while true unbounded {
+    // A name with half a character of UTF-16 has no text here.
     if narrow(address(found.name), name) != none {
-      does(name = address(name), is_directory = found.attributes & 0x10 != 0)
+      does(name = address(name), sort = sort_of(&found))
+    } else {
+      is_told = false
     }
     if FindNextFileW(search = search, found = address(found)) == 0 { break }
   }
-  let whole = GetLastError() == 18      // ERROR_NO_MORE_FILES
+  let code = GetLastError()
   FindClose(search = search)
-  return whole
+  let is_whole = code == 18      // ERROR_NO_MORE_FILES
+  SetLastError(code = if is_whole and not is_told then 1113 else code)      // ERROR_NO_UNICODE_TRANSLATION
+  return is_whole and is_told
 }
 
-/// Calls [visit] with [given] and the name of each entry in [path] (up to 700 bytes) that is not a directory. [visit]
-/// may delete the file. Returns `false` if the names could not all be read. A directory that is not there has none.
+/// Calls [visit] with [given] and the name of each entry in [path] that is no directory and leads to none. [visit] may
+/// delete the file. Returns `false` if the names could not all be read, and [last_error] then says why. A directory
+/// that is not there has none.
 export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool {
-  return each_entry(path = path, does = (name, is_directory) {
-    if not is_directory { visit_file(at = visit, given = given, name = name) }
+  return each_entry(path = path, does = (name, sort) {
+    if sort == .file { visit_file(at = visit, given = given, name = name) }
   })
 }
 
-/// Calls [visit] with [given] and the name of each directory in [path] (up to 700 bytes), but for `.` and `..`. Returns
-/// as [each_file] does.
+/// Calls [visit] with [given] and the name of each directory in [path], but for `.` and `..`, and for what [each_link]
+/// gives. Returns as [each_file] does.
 export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool {
-  return each_entry(path = path, does = (name, is_directory) {
+  return each_entry(path = path, does = (name, sort) {
     let text = Bytes.borrow_c_string(p = name)
-    if is_directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
+    if sort == .directory and text != "." and text != ".." { visit_file(at = visit, given = given, name = name) }
   })
+}
+
+/// Calls [visit] with [given] and the name of each entry in [path] that leads to a directory somewhere else: a
+/// junction, a mounted disk or a symbolic link. Returns as [each_file] does.
+export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool {
+  return each_entry(path = path, does = (name, sort) {
+    if sort == .link { visit_file(at = visit, given = given, name = name) }
+  })
+}
+
+/// Whether [path] itself is what [each_link] gives. Returns `none` if Windows does not say.
+export fn is_link(path: ptr) -> bool? {
+  let name = stack([u16; 1024])
+  if path_units(path, name) == 0 { return none }
+  let attributes = GetFileAttributesW(path = address(name))
+  if attributes == 0xFFFFFFFF { return if absent() then false else none }
+  if attributes & 0x410 != 0x410 { return false }
+  // Only a search tells the tag.
+  let found = stack(FoundFile)
+  let search = FindFirstFileW(pattern = address(name), found = address(found))
+  if u64(search) == greatest(u64) { return none }
+  FindClose(search = search)
+  return sort_of(&found) == .link
 }
 
 /// Whether [path] is a directory.

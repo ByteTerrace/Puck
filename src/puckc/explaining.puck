@@ -265,7 +265,7 @@ positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
 // Checks that the [folder] has what [all] ask for and nothing else, and then each program in it. Returns the exit code.
 positional fn check(m: &Shell.Shell, all: [Entry], folder: [u8]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(folder, "", &files)
+  if not m.list_all(folder, "", &files) { return 1 }
   var wrong: u32 = 0
   for one in files.used() {
     if any(for it in all { is_of(&m, folder, it, one.text) }) { continue }

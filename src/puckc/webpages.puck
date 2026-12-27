@@ -113,16 +113,14 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   add(&m.room, &all, "/bootstrap/seed/lines", known)
   let objects = m.room.joined([work, "/node"])
   Shell.make_folders(m.room.joined([objects, "/"]))
-  let before = stack(Lists.List(Shell.Path))
-  m.list(objects, false, &before)
-  for one in before.used() { Shell.remove(one.text) }
+  if not m.clear(objects) { return 1 }
   let plan = Running.node(&m, &l, home, work, objects, false, .web)
   if plan == "" { return 1 }
   add(&m.room, &all, m.room.joined([Running.shipped, "/node"]), m.room.hex(plan))
   let table = m.read(m.room.joined([work, "/code/web/", m.room.hex(plan)])) else ""
   add(&m.room, &all, m.room.joined([Running.shipped, "/code"]), table)
   let made = stack(Lists.List(Shell.Path))
-  m.list(objects, false, &made)
+  if not m.list(objects, false, &made) { return 1 }
   for one in made.used() {
     let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
     add(&m.room, &all, m.room.joined([Running.shipped, "/objects/", Paths.name_of(one.text)]), text)
@@ -136,13 +134,11 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
 // Writes for each folder of worlds a store that a host plays as it is.
 positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [Shell.Path]) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([home, "/worlds"]), true, &folders)
+  if not m.list(m.room.joined([home, "/worlds"]), true, &folders) { return 1 }
   for folder in more { m.room.push(&folders, folder) }
   m.sort_paths(&folders.used())
   // A store keeps what it had before, which no player needs.
-  let before = stack(Lists.List(Shell.Path))
-  m.list_all(m.room.joined([work, "/run"]), "", &before)
-  for one in before.used() { Shell.remove(one.text) }
+  if not m.clear(m.room.joined([work, "/run"])) { return 1 }
   let plays = stack(Lists.List(u8))
   // The page begins with the one that stands first.
   let first = m.room.joined([home, "/worlds/", first_world])
@@ -153,7 +149,7 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
   for one in folders.used() {
     let root = Running.prepare(&m, one.text, work, .web) else { return 1 }
     let own = stack(Lists.List(Shell.Path))
-    m.list_all(root, "", &own)
+    if not m.list_all(root, "", &own) { return 1 }
     let bundle = stack(Lists.List(u8))
     let folder = m.room.joined(["/out/run/", Paths.name_of(root)])
     for file in own.used() {
@@ -164,7 +160,7 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
     }
     // The replays of the worlds lie beside their store, by their names.
     let replays = stack(Lists.List(Shell.Path))
-    m.list_all(one.text, ".replay", &replays)
+    if not m.list_all(one.text, ".replay", &replays) { return 1 }
     for file in replays.used() {
       let text = m.read(file.text) else { return Workspace.cannot(&m, "read", file.text) }
       add(&m.room, &bundle, m.room.joined([folder, "/replays/", Paths.name_of(file.text)]), text)
@@ -180,7 +176,7 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
 // that constants of these name, and their replays. Returns `false`, and says so, if one cannot be read.
 positional fn add_worlds(m: &Shell.Shell, folder: [u8], name: [u8], to: &Lists.List(u8)) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(folder, ".puck", &files)
+  if not m.list_all(folder, ".puck", &files) { return false }
   let beside = stack(Lists.List(Shell.Path))
   for one in files.used() {
     let r = stack(Texts.Cursor(rest = m.read(one.text) else ""))
@@ -202,7 +198,7 @@ positional fn add_worlds(m: &Shell.Shell, folder: [u8], name: [u8], to: &Lists.L
 // says so, if one cannot be read.
 positional fn add_folder(m: &Shell.Shell, folder: [u8], name: [u8], end: [u8], to: &Lists.List(u8)) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(folder, end, &files)
+  if not m.list_all(folder, end, &files) { return false }
   return add_files(&m, files.used(), folder, name, &to)
 }
 

@@ -292,7 +292,7 @@ positional fn put_scheduler(m: &Shell.Shell, s: &Sessions.Session, realm: u64, t
 // [plan].
 positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8]) -> [u8] {
   let files = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([home, shipped, "/objects"]), false, &files)
+  if not m.list(m.room.joined([home, shipped, "/objects"]), false, &files) { return "" }
   for one in files.used() {
     let to = m.room.joined([objects, "/", Paths.name_of(one.text)])
     if Shell.is_file(to) { continue }
@@ -331,18 +331,17 @@ positional fn replaced(m: &Shell.Shell, text: [u8], from: [u8], to: [u8]) -> [u8
 
 // ---- The store
 
-// Takes away the worlds of the store and their saves. The objects stay.
-positional fn clear(m: &Shell.Shell, root: [u8]) {
+// Takes away the worlds of the store and their saves. The objects stay. Returns `false` once it said why it did not. It
+// takes nothing away before it has seen all of it, so that a folder that cannot be read leaves the worlds whole.
+positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  for folder in world_folders {
-    let path = m.room.joined([root, folder])
-    if Shell.is_folder(path) { m.list_all(path, "", &files) }
-  }
+  for folder in world_folders { if not m.list_to_remove(m.room.joined([root, folder]), &files) { return false } }
   for name in world_files {
     m.room.push(&files, Shell.Path(text = m.room.joined([root, name])))
   }
-  for file in files.used() { if Shell.is_file(file.text) { Shell.remove(file.text) } }
+  if not m.remove_files(files.used()) { return false }
   Shell.remove_folder(m.room.joined([root, "/saves"]))
+  return true
 }
 
 // The text of [text] with a NUL behind it, which stays.
@@ -685,12 +684,13 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]
 
 // Says in [saved] of each world of [names] that plays in the page which plan that is, whatever its save has: the last one
 // that the node said it took, or before it said any, the one that the store names. A plan that is made without that has no
-// migration for the state that is there, and the node would refuse it, and each one after it too.
-positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists.List(Saved)) {
+// migration for the state that is there, and the node would refuse it, and each one after it too. Returns `false` once it
+// said that the plans cannot be listed.
+positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists.List(Saved)) -> bool {
   let log = heard(&m, p.root)
   p.from = length(log)
   let objects = stack(Lists.List(Shell.Path))
-  m.list(p.objects, false, &objects)
+  if not m.list(p.objects, false, &objects) { return false }
   for name in names {
     // The log has the first digits.
     var digits: [u8] = ""
@@ -711,6 +711,7 @@ positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists
     let _ = saved.remove_where((one) { one.world == name.text })
     m.room.push(&saved, Saved(world = name.text, plan = plan, before = ""))
   }
+  return true
 }
 
 // The first digits of the plan that the world [name] took, if [line] of the log says that it did, or nothing.
@@ -763,6 +764,7 @@ positional fn follow(m: &Shell.Shell, w: &Watch, s: &Sessions.Session) {
 positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Pens.digest_bytes]) {
   let mark = m.arena.mark()
   let files = stack(Lists.List(Shell.Path))
+  // What cannot be read is said once, and the next build stops at it.
   let _ = Workspace.list(&m, paths, &files)
   m.sort_paths(&files.used())
   let all = stack(Lists.List(u8))
@@ -820,12 +822,14 @@ positional fn edit(
   if Workspace.give(&m, &l, &s, paths) {
     Workspace.keep_library(&l, &library, &kept)
     follow(&m, &watch, &s)
-    Building.resume(&m, &s, p.root, p.objects)
+    let is_resumed = Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
     times[0] = Shell.now()
-    let is_checked = SessionCache.check(&m, &s, p.out) and not m.lacks()
+    let is_checked = is_resumed and SessionCache.check(&m, &s, p.out) and not m.lacks()
     times[1] = Shell.now()
-    if not is_checked {
+    if not is_resumed {
+      // It said why.
+    } else if not is_checked {
       let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     } else if not Messages.say(&m, &s) {
       let now = families(&m, &s)
@@ -1147,7 +1151,7 @@ positional fn make_store(
     let _ = FileErrors.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")
   }
-  if o.fresh { clear(&m, p.root) }
+  if o.fresh and not clear(&m, p.root) { return 1 }
   StorePaths.set_root(at = ended(&m, p.root))
   if ContentStore.enter(create = true) != .good {
     return Workspace.refuse(
@@ -1197,7 +1201,7 @@ positional fn make_store(
   }
   p.seed = m.room.hex(seed)
   if not make_again(&m, &l, &p, paths, saved.used()) { return 1 }
-  if o.joins { join(&m, &p, names, &saved) }
+  if o.joins and not join(&m, &p, names, &saved) { return 1 }
   for one in saved.used() {
     if Building.accept(&m, &s, one.world, one.plan, p.objects) { continue }
     return Workspace.refuse(first = "cannot read the plan of `", second = one.world, third = "`")

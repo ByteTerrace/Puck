@@ -12,6 +12,7 @@ import SystemErrors
 import Supplies
 import Texts
 import Views
+import Xxh128
 
 /// The longest path that a command takes.
 export const longest: u64 = 1000
@@ -417,8 +418,42 @@ positional fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: u64) -> b
   return false
 }
 
-/// Takes the file at [path] away.
+/// Takes the file at [path] away. Where it matters that it is gone, [remove_files] says why one is not.
 export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, stack([u8; 1024]))) }
+
+/// Takes [files] away, and waits a moment for who has one of them open. One that is not there is gone. Returns `false`
+/// once it said which one stays, and then those behind it stay too.
+export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
+  for one in files {
+    let at = ended(one.text, stack([u8; 1024]))
+    let until = sat(Os.now_ns() + patience)
+    while not Os.remove(path = at) and not Os.absent() unbounded {
+      m.heed()
+      if Os.in_use() and Os.now_ns() < until {
+        Os.sleep_ms(milliseconds = 1)
+        continue
+      }
+      warn(m.room.joined(["cannot remove `", one.text, "`: ", m.why(), "\n"]))
+      return false
+    }
+  }
+  return true
+}
+
+/// Takes the folder at [path] away with all that lies in it, as far as nobody has a file there open. It goes by the
+/// rules of [list_to_remove]. Returns `false` once it said why it left the folder as it was.
+export positional fn remove_all(m: &Shell, path: [u8]) -> bool {
+  let folders = stack(Lists.List(Path))
+  let files = stack(Lists.List(Path))
+  if not m.is_own(path) or not m.walk(path, &folders, &files) { return false }
+  for one in files.used() { remove(one.text) }
+  // What lies in a folder comes behind it.
+  while true bound greatest(u32) {
+    let one = folders.pop() else { break }
+    remove_folder(one.text)
+  }
+  return true
+}
 
 /// Takes the folder at [path] away if it is empty.
 export positional fn remove_folder(path: [u8]) { let _ = Os.remove_dir(path = ended(path, stack([u8; 1024]))) }
@@ -435,8 +470,12 @@ fn put_name(given: ptr, name: ptr) {
   m.room.push(&to, Path(text = m.room.joined([front, Bytes.borrow_c_string(p = name)])))
 }
 
-/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to].
-export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.List(Path)) {
+// What a folder is asked for.
+enum Sought { files folders links }
+
+// Puts the paths of what is [sought] right in [folder] behind [to]. Returns `false` once it said that the folder cannot
+// be read. One that is not there has nothing in it.
+positional fn seek(m: &Shell, folder: [u8], sought: Sought, to: &Lists.List(Path)) -> bool {
   let named = stack([Path; 1])
   named[0] = Path(text = folder)
   let n = stack(Names)
@@ -444,26 +483,98 @@ export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.Lis
   n.folder = address(named)
   n.to = address(to)
   let at = ended(if folder == "" then "." else folder, stack([u8; 1024]))
-  let _ = if folders then Os.each_directory(path = at, given = address(n), visit = address(put_name))
-      else Os.each_file(path = at, given = address(n), visit = address(put_name))
+  let is_whole = match sought {
+    files { Os.each_file(path = at, given = address(n), visit = address(put_name)) }
+    folders { Os.each_directory(path = at, given = address(n), visit = address(put_name)) }
+    links { Os.each_link(path = at, given = address(n), visit = address(put_name)) }
+  }
+  m.heed()
+  // Windows says of a path that is too long only that it leads nowhere, and counts from the root on.
+  let is_long = length(folder) > longest or (Os.absent() and length(m.whole(folder)) + 2 > Os.longest_path)
+  if is_long { m.refused = Os.too_long }
+  if is_whole and not is_long and not m.lacks() { return true }
+  m.say_listed("cannot read the folder `", folder, m.room.joined(["`: ", m.why()]))
+  return false
 }
 
-/// Puts the paths of all files under [folder] whose names end with [end] behind [to], in the order of their paths.
-export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) {
-  let from = to.count
-  let waiting = stack(Lists.List(Path))
-  m.room.push(&waiting, Path(text = folder))
-  let files = stack(Lists.List(Path))
-  var next: u32 = 0
-  while next < waiting.count bound greatest(u32) {
-    let one = waiting.used()[next] else { break }
+// The digests of the last things that [list] said, of which [next] gives way first. `run` looks for edits again and again.
+struct Listed { next: u32 last: [u64; 7] }
+cell listed
+
+// Says these three, unless it did so a moment ago.
+positional fn say_listed(m: &Shell, first: [u8], path: [u8], last: [u8]) {
+  let digest = stack([u8; Xxh128.digest_bytes])
+  let text = m.room.joined([first, if path == "" then "." else path, last, "\n"])
+  Xxh128.hash(data = text, out = digest)
+  let own = load(u64, digest[0..size(u64)])
+  let before = &Listed(address(listed))
+  if any(for one in before.last { one == own }) { return }
+  before.last[before.next % length(before.last)] = own
+  before.next = wrap(before.next + 1)
+  warn(text)
+}
+
+/// Puts the paths of the files right in [folder], or with [folders] those of the folders there, behind [to]. A link to
+/// another folder is none of both, and with [folders] this says that it met one. A folder that is not there has nothing
+/// in it. Returns `false` once it said that it cannot read all of the names: then nobody knows what lies there.
+export positional fn list(m: &Shell, folder: [u8], folders: bool, to: &Lists.List(Path)) -> bool {
+  if not folders { return m.seek(folder, .files, &to) }
+  let links = stack(Lists.List(Path))
+  if not m.seek(folder, .folders, &to) or not m.seek(folder, .links, &links) { return false }
+  for one in links.used() { m.say_listed("`", one.text, "` leads to another folder, and nothing goes there") }
+  return true
+}
+
+// Puts [folder] and all folders under it behind [folders], each before what lies in it, and their files behind [files]. It
+// goes into no link. Returns `false` once it said which folders it cannot read, with all that it could.
+positional fn walk(m: &Shell, folder: [u8], folders: &Lists.List(Path), files: &Lists.List(Path)) -> bool {
+  var next = folders.count
+  var is_whole = true
+  m.room.push(&folders, Path(text = folder))
+  while next < folders.count bound greatest(u32) {
+    let one = folders.used()[next] else { break }
     next += 1
-    m.list(one.text, true, &waiting)
-    m.list(one.text, false, &files)
+    let has_folders = m.list(one.text, true, &folders)
+    let has_files = m.list(one.text, false, &files)
+    is_whole = is_whole and has_folders and has_files
   }
+  return is_whole and not m.lacks()
+}
+
+/// Puts the paths of all files under [folder] whose names end with [end] behind [to], in the order of their paths. It
+/// goes into no link and says which it met, but [folder] itself can be one. Returns `false` once it said which folders
+/// it cannot read, with the files of the others behind [to].
+export positional fn list_all(m: &Shell, folder: [u8], end: [u8], to: &Lists.List(Path)) -> bool {
+  let from = to.count
+  let files = stack(Lists.List(Path))
+  let is_whole = m.walk(folder, stack(Lists.List(Path)), &files)
   for one in files.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
-  let found = &to.used()[from..to.count] else { return }
+  let found = &to.used()[from..to.count] else { return is_whole }
   sort_paths(&m, &found)
+  return is_whole
+}
+
+/// Does [list_all] for whoever takes the files away. What lies behind a link belongs to somebody else, so [folder] must
+/// not be one either. Returns `false` once it said why: then nothing may be taken away.
+export positional fn list_to_remove(m: &Shell, folder: [u8], to: &Lists.List(Path)) -> bool {
+  return m.is_own(folder) and m.list_all(folder, "", &to)
+}
+
+/// Takes all files under [folder] away. The folders stay. Returns `false` once it said why a file is still there.
+export positional fn clear(m: &Shell, folder: [u8]) -> bool {
+  let files = stack(Lists.List(Path))
+  return m.list_to_remove(folder, &files) and m.remove_files(files.used())
+}
+
+// Whether [folder] is no link. Else this says what it is.
+positional fn is_own(m: &Shell, folder: [u8]) -> bool {
+  let is_link = Os.is_link(path = ended(folder, stack([u8; 1024]))) else {
+    m.heed()
+    m.say_listed("cannot look at the folder `", folder, m.room.joined(["`: ", m.why()]))
+    return false
+  }
+  if is_link { m.say_listed("`", folder, "` leads to another folder, and nothing is taken away there") }
+  return not is_link
 }
 
 /// Sorts [paths] by their bytes.

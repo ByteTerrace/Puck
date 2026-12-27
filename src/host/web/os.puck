@@ -255,6 +255,12 @@ export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool { return each_ent
 /// Calls [visit] with [given] and the name of each folder in [path].
 export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool { return each_entry(path, true, given, visit) }
 
+/// A page has no folder that leads to another one.
+export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool { return true }
+
+/// Nor is one of them that.
+export fn is_link(path: ptr) -> bool? { return false }
+
 /// Whether [path] is a folder.
 export fn is_directory(path: ptr) -> bool { return folder_is(path = path) != 0 }
 

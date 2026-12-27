@@ -52,9 +52,7 @@ fn command(start: ptr) -> u32 {
   }
   r.puckc = m.whole(words[0].text)
   r.folder = m.shown(words[1].text)
-  let before = stack(Lists.List(Shell.Path))
-  m.list_all(r.folder, "", &before)
-  for one in before.used() { Shell.remove(one.text) }
+  if not m.clear(r.folder) { return 1 }
   try_edits(&r)
   try_files(&r)
   try_ended(&r)
@@ -273,7 +271,7 @@ fn follow(given: ptr) -> u32 {
 positional fn process_at(r: &Run, name: [u8], before: [Shell.Path]) -> u32 {
   let m = &r.shell
   let files = stack(Lists.List(Shell.Path))
-  m.list_all("out/each", "", &files)
+  if not m.list_all("out/each", "", &files) { return 0 }
   for one in files.used() {
     if Texts.ends_with(text = one.text, end = ".txt") or any(for had in before { had.text == one.text }) { continue }
     let text = m.read(one.text) else { continue }
@@ -296,7 +294,10 @@ positional fn try_ended(r: &Run) {
   write(&r, "ended/c_quick.puck", quick)
   let said = path(&r, "ended.txt")
   let before = stack(Lists.List(Shell.Path))
-  m.list_all("out/each", "", &before)
+  if not m.list_all("out/each", "", &before) {
+    hold(&r, "the runs before can be listed", false, "")
+    return
+  }
   let e = stack(Each)
   e.program = m.room.joined([r.puckc, "\0"])
   e.arguments = m.room.joined([
