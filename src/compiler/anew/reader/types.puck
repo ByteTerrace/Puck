@@ -270,7 +270,8 @@ export positional fn plain(t: &Table, kind: Kinds.Kind) -> u32 {
 
 // Waits until no other thread enters something.
 positional fn hold(t: &Table) {
-  while atomic_compare_exchange(u32, at = address(t.busy), expected = 0, value = 1) != 0 bound greatest(u32) { }
+  // Without an end: who gave up and went on would write beside the one that holds it.
+  while atomic_compare_exchange(u32, at = address(t.busy), expected = 0, value = 1) != 0 unbounded { }
 }
 
 positional fn let_go(t: &Table) { let _ = atomic_exchange(u32, address(t.busy), 0) }
@@ -344,9 +345,10 @@ export positional fn types(t: &Table, number: u32) -> [u32] {
 /// Returns the number of the run with these [bytes], or 0 if the system gives no memory.
 export positional fn enter_run(t: &Table, bytes: [u8]) -> u32 {
   t.hold()
-  let number = t.placed_run(bytes)
+  let number = if t.full then 0 else t.placed_run(bytes)
+  let is_full = t.full
   t.let_go()
-  return if t.full then 0 else number
+  return if is_full then 0 else number
 }
 
 /// The same for the run that lists [parts].
@@ -366,8 +368,9 @@ export positional fn enter(t: &Table, it: Type) -> u32 {
   let plain = t.unspelled(it)
   var number = t.placed(plain, 0)
   if plain != it { number = t.placed(it, number) }
+  let is_full = t.full
   t.let_go()
-  return if t.full then 0 else number
+  return if is_full then 0 else number
 }
 
 positional fn placed_run(t: &Table, bytes: [u8]) -> u32 {

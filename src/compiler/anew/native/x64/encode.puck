@@ -548,5 +548,6 @@ export positional fn encode(
     }
   }
   w.n.aside = false
+  if w.differs { s.differs = true }
   if out.fault == .none { finish(&w, &s, &steps, &out) }
 }

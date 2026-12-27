@@ -789,6 +789,10 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
 
 // A line of an `identity`: both sides have the same value where its condition holds.
 positional fn identity(c: &Writing.Writer, node: u32) {
+  if c.test.line != nowhere {
+    if c.test.line == node { claim(&c, node) }
+    return
+  }
   let pair = c.s.first(node)
   let x = c.s.first(pair)
   var asked = nowhere
@@ -812,6 +816,26 @@ positional fn identity(c: &Writing.Writer, node: u32) {
     if other.is == .value { Testing.holds(&c, node, other.value) }
     Testing.answer(&c, false)
   }
+  Branches.leaves(&c, ways)
+  Branches.enters(&c, ways)
+  Branches.leaves(&c, ways)
+  Branches.ends(&c, ways)
+}
+
+// The one line that a test is for: it writes whether the condition holds, and where it does whether both sides are the
+// same.
+positional fn claim(c: &Writing.Writer, node: u32) {
+  let pair = c.s.first(node)
+  let when = IdentityLines.clause(&c, node, "when")
+  var asked = nowhere
+  if when != nowhere {
+    asked = condition(&c, when)
+    if asked != nowhere { Testing.asks(&c, asked) }
+  }
+  let ways = Branches.begins(&c, node, asked)
+  Branches.enters(&c, ways)
+  let held = compared(&c, .equal, c.s.first(pair), c.s.part(pair, 1), pair)
+  if held.is == .value { Testing.says(&c, held.value) }
   Branches.leaves(&c, ways)
   Branches.enters(&c, ways)
   Branches.leaves(&c, ways)
@@ -1733,6 +1757,10 @@ positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
     if given.is == .waiting and state.due == 0 and c.s.kind(given.node) == .Group {
       given = own_lanes(&c, given.node, 0)
     }
+    // A choice of numbers inside one, where no type is due, has the type that its own ways give it.
+    if given.is == .waiting and state.due == 0 and c.s.kind(Typing.ungrouped(&c.s, given.node)) == .Conditional {
+      given = settled(&c, given, 0, part)
+    }
     Choosing.way(&c, &state, k, given)
   }
   return Choosing.choice(&c, &state)
@@ -1777,6 +1805,7 @@ positional fn element(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found
     let _ = expression(&c, at, 0)
     return found
   }
+  found = Indexing.taken(&c, found, base)
   let by = Indexing.counted_by(&c, found)
   var which = nowhere
   if by == 0 {
@@ -1798,7 +1827,7 @@ export positional fn index(c: &Writing.Writer, node: u32) -> u32 {
 
 positional fn slice(c: &Writing.Writer, node: u32) -> Writing.Found {
   let base = c.s.first(node)
-  let found = expression(&c, base, 0)
+  let found = Indexing.taken(&c, expression(&c, base, 0), base)
   let one = c.s.part(node, 1)
   let two = c.s.part(node, 2)
   var from = nowhere

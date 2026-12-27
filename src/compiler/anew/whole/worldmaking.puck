@@ -865,12 +865,21 @@ positional fn digest_of_sources(w: &Maker, with_passes: bool, numbers: [[u8]]) -
       }
       at = max(resume, sat(at + 1))
     }
+    // What a constant of the module takes from a file is a part of its source, so it lies with the module: the same
+    // files beside other modules are another program.
+    for one in w.beside.used() {
+      if one.path != unit.path { continue }
+      w.room.push(&text, if one.file.is_there then 1 else 0)
+      for part in stack([one.file.name, one.file.text]) {
+        w.room.push_number(&text, length(part))
+        w.room.push(&text, 0)
+        w.room.push_all(&text, part)
+      }
+    }
     // The order of the files says nothing.
     w.room.push(&all, digest(&w, text.used()))
   }
   w.room.push_all(&all, numbers)
-  // What a constant takes from a file is a part of the source.
-  for one in w.beside.used() { w.room.push(&all, w.room.joined([one.file.name, "\0", one.file.text])) }
   let sorted: &[[u8]] = w.room.copy(all.used())
   w.room.sort(items = &sorted, less = (a, b) { Views.is_less(a = a, b = b) })
   let joined = stack(Lists.List(u8))

@@ -76,6 +76,12 @@ export positional fn condition(c: &Writing.Writer, nth: u32, holds: u32) {
   if nth < most_conditions and c.test.line == nowhere { write(&c, open(&c, holds), conditions_at + nth) }
 }
 
+/// Writes what has to hold for the one line that the test is for.
+export positional fn asks(c: &Writing.Writer, holds: u32) { write(&c, open(&c, holds), asks_at) }
+
+/// Writes whether its two sides are the same, where that holds.
+export positional fn says(c: &Writing.Writer, same: u32) { write(&c, open(&c, same), used_at) }
+
 /// Writes that the line is at what stands behind its `via` from here on, or no more.
 export positional fn answer(c: &Writing.Writer, begins: bool) {
   write(&c, c.draft.number(c.s.plain(.bool), if begins then 1 else 0), answer_at)

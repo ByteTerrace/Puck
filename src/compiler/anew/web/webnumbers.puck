@@ -519,9 +519,13 @@ export positional fn convert(w: &WebDesk.Work, op: Pir.Op, from: Kinds.Kind, to:
     if WebDesk.parts(from) == 2 {
       w.get_lane(x, from)
       w.help(if to.has_sign() then "stop_us128" else "stop_su128")
-    } else {
+    } else if from.has_sign() {
       get_held(&w, from, x, to.has_sign())
       if to.has_sign() { finish(&w, to) } else { w.long(0) }
+    } else {
+      // A number without a sign fits 128 bits with a sign and without one.
+      w.get_long(x.low, from)
+      w.long(0)
     }
     return
   }

@@ -26,6 +26,7 @@ import Formerly
 import Grammar
 import Lists
 import Machines
+import Made
 import Modules
 import Ordering
 import Pages
@@ -148,7 +149,14 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Answering.place(&c)
   Formerly.all(&c)
   let cores = max(given.crew.cores, 1)
-  if not bodies(&c, &to.machine, given.crew, &by) { return false }
+  let stopped = stack(Made.Stopped)
+  if not bodies(&c, &to.machine, given.crew, &by, &stopped) { return false }
+  // A body in a module with a told mistake can find nothing where that one is, so its stop says nothing new.
+  let is_told = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) })
+  if c.s.m.stops == 0 and stopped.count != 0 and not is_told {
+    c.s.m.stops = stopped.what
+    c.s.m.stops_at = stopped.node
+  }
   if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
@@ -166,6 +174,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
       to.stamp = Recalling.stamp(&c, node, given.imported, cache.compiler, to.machine.has_run, ran)
     }
   }
+  Cycles.number(&c)
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
     if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp, given.turn) { return false }
@@ -281,6 +290,7 @@ positional fn bodies(
   machine: &Machines.Machine,
   crew: Crews.Crew,
   by: &Pages.System,
+  stopped: &Made.Stopped,
 ) -> bool {
   let todo = stack(Lists.List(Spreading.Apart))
   for k in 0..c.s.m.functions.count {
@@ -296,7 +306,7 @@ positional fn bodies(
     let _ = c.s.kept.put_all(&worked, c.s.worked.used())
     c.s.kept.push(&todo, Spreading.Apart(at = k, worked = worked.used()))
   }
-  return Spreading.all(&c, todo.used(), crew, &by)
+  return Spreading.all(&c, todo.used(), crew, &by, &stopped)
 }
 
 // Reads each item behind what it names, and then what stands behind all of them.

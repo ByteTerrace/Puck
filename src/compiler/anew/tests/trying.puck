@@ -198,10 +198,18 @@ export positional fn frame_bytes(
   return if listed(&room, &p, &v, one, &i) == "" then i.bytes else 0
 }
 
+/// Whether the block [one] is tried with every input that there can be anywhere, so that what holds for each of them
+/// always holds.
+export positional fn tries_all(room: &Supplies.Supply, p: &Sourcing.Program, v: &Versions.Versions, one: Block) -> bool {
+  let i = stack(Domains.Inputs)
+  if listed(&room, &p, &v, one, &i) != "" { return false }
+  return Exhausting.every(&i, Domains.cases) != 0
+}
+
 // The `example`, `property` or `identity` that the function [function] of [m] is, if it is one.
 positional fn test_of(m: &Modules.Module, function: u32) -> Modules.Test? {
   for test in m.tests.used() {
-    if test.function != function { continue }
+    if test.function != function or test.line != Core.nowhere { continue }
     if test.sort == .example or test.sort == .property or test.sort == .identity { return test }
   }
   return none

@@ -22,6 +22,7 @@ import Lists
 import Modules
 import Pir
 import Spans
+import Tables
 import Types
 import Views
 import Widths
@@ -33,7 +34,11 @@ export struct Place { base: u32 = nowhere at: i64 = 0 }
 
 /// A piece of a value: its type, and how many bytes behind the beginning of the value it lies in memory. Of what may be
 /// none [flag] is the number of the piece that says whether it is there.
-export struct Piece { type: Pir.Type = Pir.Type() at: u32 = 0 flag: u32 = nowhere }
+/// [kept] is the kind in which a lane lies in memory where the code has a wider one, as on a card.
+export struct Piece { type: Pir.Type = Pir.Type() at: u32 = 0 flag: u32 = nowhere kept: Kinds.Kind = .none }
+
+/// The kind in which a lane of [one] lies in memory.
+export fn lies_as(one: Piece) -> Kinds.Kind { return if one.kept == .none then one.type.kind else one.kept }
 
 /// Where an atom stands in a value.
 export struct Spot {
@@ -540,7 +545,7 @@ export positional fn one(l: &Lowered, v: u32) -> u32 {
   if value.is == .unset { return l.zero(l.class(v)) }
   let had = l.now[v] else nowhere
   if had != nowhere { return had }
-  if l.type_at(v) != 0 { return l.pointer(l.places[v] else Place()) }
+  if l.type_at(v) != 0 { return l.pointer(l.place(v)) }
   // One that stands as words is no single number, and its lowest word is another one.
   if l.words_in(v) > 0 { l.lack(l.at) }
   let run = l.run_of(v)
@@ -762,8 +767,17 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
   if own.kind.bytes() == 32 {
     for k in 0..4u32 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) }
   } else {
-    l.c.room.push(&to, Piece(type = own, at = at))
+    let stored = l.stored_kind(type)
+    let is_wider = l.is_carded() and stored.bytes() > 0 and stored.bytes() < own.kind.bytes()
+    l.c.room.push(&to, Piece(type = own, at = at, kept = if is_wider then stored else .none))
   }
+}
+
+/// The constant that the lane [lane] of the piece [one] is, of a value that lies at [at] of [image].
+export positional fn laid(l: &Lowered, one: Piece, image: [u8], at: u32, lane: u32) -> u32 {
+  let kind = lies_as(one = one)
+  let there = sat(sat(at + one.at) + sat(lane * max(kind.bytes(), 1)))
+  return l.number(Pir.lane(of = one.type), Tables.number_at(image, there, kind))
 }
 
 /// How many pieces a value of [type] has.
@@ -943,7 +957,7 @@ positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to:
   let number = if is_known then l.range(tag).low else Edges.End()
   var found: u32 = 0
   for k in 0..u32(length(parts)) {
-    let own = l.number_of_variant(type, k)
+    let own = Tables.number_of_variant(&types, type, k)
     if is_known and own != number { continue }
     let inner = stack(Lists.List(u32))
     let next = stack(Cursor)
@@ -969,14 +983,6 @@ positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to:
   }
 }
 
-/// The number that says that a value of the enum [type] is its variant [nth].
-export positional fn number_of_variant(l: &Lowered, type: u32, nth: u32) -> Edges.End {
-  let types = &l.types[0] else { return Edges.End() }
-  let is = types.row(type).is
-  let part = types.parts(is.parts)[nth] else Types.Part()
-  return if is.marks & .numbered == .none then Edges.of(nth) else Types.number_of(.i256, types.run(part.number))
-}
-
 // Puts behind [to] the words of the variant [nth] of the enum [type], which holds the pieces [inner].
 positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.List(u32)) {
   let types = &l.types[0] else { return }
@@ -987,7 +993,7 @@ positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.L
   for one in words.used() { l.c.room.push(&to, l.zero(one.type)) }
   let kind = (words.get(0) else Piece()).type
   let size = 8 * u32(max(kind.kind.bytes(), 1))
-  let _ = to.set(index = first, item = l.number(kind, l.number_of_variant(type, nth)))
+  let _ = to.set(index = first, item = l.number(kind, Tables.number_of_variant(&types, type, nth)))
   let part = types.parts(row.is.parts)[nth] else Types.Part()
   let own = stack(Lists.List(Piece))
   if part.type != 0 { l.pieces_of(part.type, row.room, &own) else { return } }

@@ -333,6 +333,42 @@ export positional fn may_end(own: Step) -> bool {
   return own.asks == .turns or own.asks == .calls or (own.asks == .holds and own.other != 0)
 }
 
+/// Which row of the module a number of a step is, if it is one. Whoever puts the code of a body behind that of others
+/// has to number these anew.
+export enum Named: u8 {
+  none = 0
+  function = 1
+  function_after = 2  /// One more than the number of a function, and 0 for no function.
+  constant = 3
+}
+
+/// What [Step.number] and [Step.other] of a step are.
+export struct Numbers { number: Named = .none other: Named = .none }
+
+/// The one place that knows which steps hold the number of a row. It names every op, so that a new one says here.
+export positional fn numbers(s: Step) -> Numbers {
+  return match s.op {
+    call, play { Numbers(number = .function) }
+    address { Numbers(number = .function_after) }
+    table, look_up { Numbers(number = .constant) }
+    check {
+      if s.asks == .calls then Numbers(number = .function)
+      else if s.asks == .claim or s.asks == .falls then Numbers(other = .function)
+      else Numbers()
+    }
+    nothing, add, subtract, multiply, divide, remainder, scale, quotient, negate, absolute, least, greatest, clamp,
+        shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, round_wrap,
+        to_nearest, to_floor, root, whole_root, raw, to_float, rotate_left, rotate_right, swap_bytes, count_ones,
+        leading_zeros, trailing_zeros, deposit, gather, multiply_carryless, checksum, carry, vector, lane, lane_at,
+        insert, total, every, some, direction, equal, unequal, less, at_most, greater, at_least, select, hash, rank,
+        bytes_of, amount, positions, make, variant, member, element, whole, holding, stack, stack_many, text, cell,
+        state, input, holder, clock, load, store, copy, begin, fill, move_elements, is_same, pack, room, erase,
+        reveal, offset, place_at, read, write, exchange, read_acquire, write_release, keep_stores, machine,
+        call_block, given_block, turns_left, call_at, call_host, draw, assume, trust, branch, choose, attempt, loop,
+        leave, again, answer, fault, wait, goes_on, shade, sample, discard, note { Numbers() }
+  }
+}
+
 /// One step.
 export struct Step {
   op: Op = .nothing

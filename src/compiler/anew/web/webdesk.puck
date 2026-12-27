@@ -35,7 +35,7 @@ export struct Open {
   step: u32
   turns: u32 = 0                 // The local that counts the turns, and 1, or 0.
   is_other: bool = false
-  region: u32 = 0                // The region of a switch that is written.
+  unyielded: u32 = 0             // How many regions of a switch have not yielded yet.
 }
 
 /// Where the types that a function takes and gives lie among all.
@@ -96,6 +96,7 @@ export struct Work {
   free: [Lists.List(u32); 5]     // The locals that nothing is in, by the byte of their type from `v128` on.
   spare: Lists.List(Slot)        // Locals that one step needs for itself.
   opens: Lists.List(Open)
+  hides: bool                    // Whether the function has to do with secrets.
   has_atomics: bool              // Whether the function has a step on a word that threads share, and
   waits: u32                     // how many loops are open that have no limit.
   frame: u64                     // The bytes of its stack in memory, and the local with its lowest address.
@@ -363,22 +364,6 @@ export positional fn own(w: &Work, v: u32) {
 }
 
 export positional fn value_type(w: &Work, v: u32) -> Pir.Type { return (w.body.values[v] else Pir.Value()).type }
-
-/// The greatest that the value [v], a number without a sign, can be, where a `prove` or what its parameter says of it
-/// tells that, or `none`.
-export positional fn proved_most(w: &Work, v: u32) -> u64? {
-  if w.value_type(v).kind.has_sign() { return none }
-  let value = w.body.values[v] else { return none }
-  if value.step == nowhere {
-    let param = w.body.params[v] else { return none }
-    return if param.ends.is_said then param.ends.high else none
-  }
-  let step = w.body.steps[value.step] else { return none }
-  if step.op != .prove { return none }
-  let ends = step.extra.each(w.body.numbers)
-  let high = ends[1] else { return none }
-  return if high <= u128(greatest(u64)) then u64(high) else none
-}
 
 export positional fn slot_of(w: &Work, v: u32, nth: u32) -> Slot {
   let first = w.at[v] else { return Slot() }

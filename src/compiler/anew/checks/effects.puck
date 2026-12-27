@@ -18,7 +18,6 @@ import Memory
 import Modules
 import Pir
 import Said
-import ShaderSteps
 import Supplies
 import Types
 
@@ -233,14 +232,16 @@ positional fn walk_one(
     }
     if is_beyond_tests(step) { is_beyond = true }
     var why = lacking(&types, &body, step)
-    if step.op == .call {
-      let to = m.functions.get(step.number) else { continue }
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let number = Callorder.run_by(&body, step, nth) else { continue }
+      let to = m.functions.get(number) else { continue }
       effect = joined(effect, to.effect)
-      is_shaded = is_shaded or to.effect == .gpu or (e.shades[step.number] else false)
-      is_endless = is_endless or (e.endless[step.number] else false)
-      is_beyond = is_beyond or (e.beyond[step.number] else false)
-      why = e.lacks[step.number] else .nothing
-      if step.number == at {
+      is_shaded = is_shaded or to.effect == .gpu or (e.shades[number] else false)
+      is_endless = is_endless or (e.endless[number] else false)
+      is_beyond = is_beyond or (e.beyond[number] else false)
+      if why != .nothing { continue }
+      why = e.lacks[number] else .nothing
+      if number == at {
         why = .recursion
       } else if why == .nothing and to.marks & .unshaded != .none {
         why = .imported
@@ -261,8 +262,8 @@ positional fn walk_one(
   return true
 }
 
-/// Works out what each function of [m] may do, in the order [order]. All comes from [from], and `false` says that
-/// this had not enough.
+/// Works out what each function of [m] may do, in the order [order]. All comes from [from], and `false` says that this
+/// had not enough.
 export positional fn work(
   e: &Effects,
   types: &Types.Table,
@@ -324,8 +325,10 @@ export positional fn work(
   }
   // Whoever reads the tests, or imports the function, has its row alone.
   for k in 0..count {
-    if not (e.beyond[k] else false) { continue }
-    if let f = &m.functions.used()[k] { f.marks = f.marks | .beyond }
+    let f = &m.functions.used()[k] else { break }
+    if (e.beyond[k] else false) { f.marks = f.marks | .beyond }
+    // Anything else that calls what only a shader runs is at fault, and is no shader for that.
+    if (e.shades[k] else false) and f.role == .plain and Callorder.has_code(&m, k) { f.marks = f.marks | .shades }
   }
   return true
 }
@@ -341,13 +344,16 @@ positional fn is_played(f: Modules.Function) -> bool {
   return f.role == .tick or f.role == .begin or f.role == .migrate or f.role == .script
 }
 
-// The first call in [body] of a function that does more than [most] or, with [shaded], that only a shader runs.
-positional fn call_beyond(e: &Effects, m: &Modules.Module, body: &Core.Body, shaded: bool) -> u32 {
+// The first call in [body] that runs a function which does more than the simulation may or, with [shaded], which only a
+// shader runs.
+positional fn call_beyond(e: &Effects, types: &Types.Table, m: &Modules.Module, body: &Core.Body, shaded: bool) -> u32 {
   for step in body.steps {
-    if step.op != .call { continue }
-    let to = m.functions.get(step.number) else { continue }
-    let is_so = if shaded then (e.shades[step.number] else false) else u8(to.effect) & ~u8(Pir.Effect.sim) != 0
-    if is_so { return step.node }
+    for nth in 0..Callorder.runs(&types, &m, step) {
+      let number = Callorder.run_by(&body, step, nth) else { continue }
+      let to = m.functions.get(number) else { continue }
+      let is_so = if shaded then (e.shades[number] else false) else u8(to.effect) & ~u8(Pir.Effect.sim) != 0
+      if is_so { return step.node }
+    }
   }
   return 0
 }
@@ -386,7 +392,7 @@ positional fn simulation(
     }
   }
   let code: Said.Code = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001
-  let site = call_beyond(&e, &m, &body, false)
+  let site = call_beyond(&e, &types, &m, &body, false)
   if site != 0 {
     // What is called stands first in the call.
     let span = tree.span(sat(site + 1))
@@ -510,6 +516,17 @@ positional fn beyond_interface(
   }
 }
 
+// The name of the function that [step] runs and that no test can, or none. Another module is called as its declaration
+// says: what it reaches by name is its own matter.
+positional fn beyond_by(types: &Types.Table, m: &Modules.Module, b: &Core.Body, step: Core.Step) -> u32? {
+  for nth in 0..Callorder.runs(&types, &m, step) {
+    let number = Callorder.run_by(&b, step, nth) else { continue }
+    let to = m.functions.get(number) else { continue }
+    if to.marks & .imported == .none and to.marks & .beyond != .none { return to.name }
+  }
+  return none
+}
+
 /// Tells `X002` for each test of [m] that calls a function that no test can run, as [work] marked it. Tests are read
 /// behind the summaries, once all modules are there, so this is asked then.
 export positional fn isolated(types: &Types.Table, m: &Modules.Module, tree: &Grammar.Tree, book: &Said.Book) {
@@ -520,17 +537,14 @@ export positional fn isolated(types: &Types.Table, m: &Modules.Module, tree: &Gr
     let body = stack(Core.Body)
     if not Core.show(&m.core, f.code, &body) { continue }
     for step in body.steps {
-      if step.op != .call { continue }
-      let to = m.functions.get(step.number) else { continue }
-      // Another module is called as its declaration says: what it reaches by name is its own matter.
-      if to.marks & .imported != .none or to.marks & .beyond == .none { continue }
+      let name = beyond_by(&types, &m, &body, step) else { continue }
       let span = tree.span(step.node)
       let whole = tree.span(f.node)
       let is_timed = tree.tokens.text(tree.node(f.node).first) == "workload"
       let say = if is_timed
           then "`workload` cannot call `{a}`\nnote: It runs in isolation.\nhelp: Call a pure function."
           else "This test cannot call `{a}`\nnote: Tests run in isolation.\nhelp: Test the pure logic separately."
-      book.tell(.X002, span.start, span.end, say, types.run(to.name), "")
+      book.tell(.X002, span.start, span.end, say, types.run(name), "")
       book.more(whole.start, whole.end, "\nplaceholder: ")
       break
     }
@@ -557,7 +571,7 @@ export positional fn check(
       if lacks or f.effect == .node { shader(&e, at, f, &tree, &book) }
     } else if is_shaded {
       // What only a shader can run is told at the call that would run it.
-      let site = call_beyond(&e, &m, &body, true)
+      let site = call_beyond(&e, &types, &m, &body, true)
       let span = tree.span(if site == 0 then f.node else site)
       let say = "`{}` needs a shader\nhelp: Move the calculation into a shader.\nplaceholder: 0"
       book.tell(.E003, span.start, span.end, say, "", "")

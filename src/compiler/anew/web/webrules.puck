@@ -281,9 +281,13 @@ export positional fn is_end(b: &Readers.Reader) -> bool { return (b.rest[0] else
 export positional fn next(b: &Readers.Reader, made: &Next) {
   made = Next()
   var code: u64 = b.byte()
-  // The prefixes. A number behind one that has more bits than a row can have is that of no row.
-  if code >= 0xFC and code <= 0xFE { code = sat((code << 8) + b.leb(32)) }
-  if code > greatest(u16) or (code > 0xFF and code < 0xFC00) { return }
+  // The prefixes. A number behind one that has more than a byte is that of no row, and would read as one of the next
+  // prefix if it were added.
+  if code >= 0xFC and code <= 0xFE {
+    let behind = b.leb(32)
+    if behind > 0xFF { return }
+    code = sat((code << 8) + behind)
+  }
   made.op = Op(u16(code)) else { return }
   made.known = true
   let rule = rule_of(made.op)
@@ -328,4 +332,8 @@ example {
   // The relaxed `i8x16.swizzle` ends in the same byte as `v128.load`.
   next(&b, &one)
   not one.known and b.rest == "" and not b.cut
+  // The same number behind the prefix in front would come to that byte.
+  b.rest = [0xFC, 0x80, 2]
+  next(&b, &one)
+  not one.known and b.rest == ""
 }

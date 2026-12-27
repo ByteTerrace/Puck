@@ -122,6 +122,9 @@ positional fn works(
   let has_secret: &[bool] = notes.zeros(m.symbols.count)
   if length(words) == 0 or not rules(&notes, tables) { return false }
   finds(&m, callees, has_secret)
+  // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
+  // root like itself, stays a function of its own.
+  for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
   let d = &view_from_pointer(&[Desk], address(words), 1)[0]
   d.m = view_from_pointer(&[Pir.Module], address(m), 1)
   d.tables = tables
@@ -583,6 +586,12 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
   of.size = 0
   for step in body.steps {
     let op = step.op
+    // A function that is not done yet waits for this one ([plans]). A caller of this one need not wait for it: with
+    // this code in its place it would find that one done or not as the threads happen to run.
+    if op == .call or op == .split {
+      let other = callees[step.symbol] else Scouting.Callee()
+      if other.row != 0 and not other.is_done and step.symbol != f.name { of.stays = true }
+    }
     if not Scouting.takes_time(op) { continue }
     of.size = sat(of.size + 1)
     if op == .loop { of.has_loops = true }

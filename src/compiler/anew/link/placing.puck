@@ -279,7 +279,8 @@ positional fn piece(
 // Lets the cores make the code of every function of [m] in one go, for the target that all have, so that no core
 // waits for the end of a wave of calls. With a store open the waves ask it first, and few are left to make.
 positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, by: &Pages.System) {
-  if l.crew.call == 0 or l.crew.cores <= 1 or cache.is_open { return }
+  // The second program of a pair that is linked from one module takes what was made for the first.
+  if l.crew.call == 0 or l.crew.cores <= 1 or cache.is_open or length(l.ahead) != 0 { return }
   let jobs = stack(Lists.List(Waves.Job))
   for row in 0..m.functions.count {
     let f = m.functions.get(row) else { break }

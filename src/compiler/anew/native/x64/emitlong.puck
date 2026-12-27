@@ -335,9 +335,12 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // of secrets know to leave nothing ([Lastcheck], [Leaks]): the two ends as addresses, 16 zeros, a step, a comparison
 // and the jump back.
 positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
-  if Features.has(w.features, .avx512) and bytes >= 128 {
-    zero_wide(&w, m, bytes)
-    return
+  if bytes >= 128 {
+    w.differs = true
+    if Features.has(w.features, .avx512) {
+      zero_wide(&w, m, bytes)
+      return
+    }
   }
   let lea = the_lea
   w.three(the_xorps, 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)

@@ -60,6 +60,8 @@ positional fn arm(words: [u32], secret: u128) -> Lastcheck.Why {
 }
 
 const rax: u128 = 1
+const rbp: u128 = 1u128 << 5
+const rsi: u128 = 1u128 << 6
 const rdi: u128 = 1u128 << 7
 const r8: u128 = 1u128 << 8
 const x0: u128 = 1
@@ -125,8 +127,16 @@ const shifts: [u8] = [0x48, 0x39, 0xD7, 0x48, 0xD3, 0xE6, 0x74, 0x00, 0xC3]
 // The same with cmp rsi, rdx.
 const shifts_public: [u8] = [0x48, 0x39, 0xD6, 0x48, 0xD3, 0xE6, 0x74, 0x00, 0xC3]
 
+// xor esi, 1 or sub ebp, 1, and test of the whole; je +0; ret: the number of the operation is that of the register.
+const turns_a_bit: [u8] = [0x83, 0xF6, 0x01, 0x48, 0x85, 0xF6, 0x74, 0x00, 0xC3]
+const takes_one: [u8] = [0x83, 0xED, 0x01, 0x48, 0x85, 0xED, 0x74, 0x00, 0xC3]
+// xor esi, esi in place of that.
+const clears_itself: [u8] = [0x31, 0xF6, 0x48, 0x85, 0xF6, 0x74, 0x00, 0xC3]
+
 example {
   x64(works_out, rdi) == .jump and x64(works_out, r8) == .nothing
+  x64(turns_a_bit, rsi) == .jump and x64(clears_itself, rsi) == .nothing
+  x64(takes_one, rbp) == .jump
   x64(counts, rdi) == .jump and x64(counts, r8) == .nothing
   x64(sets_a_byte, rdi) == .jump and x64(widens_it, rdi) == .nothing
   x64(shifts, rdi) == .jump and x64(shifts_public, rdi) == .nothing

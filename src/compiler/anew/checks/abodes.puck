@@ -39,7 +39,8 @@ export enum Kind: u8 {
 /// One of them.
 export struct Abode {
   kind: Kind = .nothing
-  nth: u32 = 0           /// Which of several of one root, with [earlier] for that of a turn before.
+  nth: u32 = 0           /// Which of several of one root,
+  turn: u32 = 0          /// and of which loop it is what a turn before made: one more than the step of that, or 0.
   root: u32 = 0
   path: u128 = 0
   base: u32 = 0          /// The place with the empty path in the same memory.
@@ -60,9 +61,7 @@ export struct Abode {
   is_seen: bool = false
 }
 
-/// Of [Abode.nth]: that it was made in an earlier turn.
-export const earlier: u32 = 1u32 << 30
-/// Or that it is there still where one way before this ended it and another one did not.
+/// Of [Abode.nth]: that it is there still where one way before this ended it and another one did not.
 export const still: u32 = 1u32 << 31
 
 /// The step [nth] of [path], or 0 behind its end.

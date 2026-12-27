@@ -19,6 +19,7 @@ raw module Examining
 import Arenas
 import Binaries
 import Crews
+import Grammar
 import Hosting
 import Interpreter
 import Lists
@@ -27,6 +28,7 @@ import Modules
 import Pages
 import Paths
 import Pir
+import Said
 import Shell
 import Sourcing
 import Supplies
@@ -59,6 +61,7 @@ export struct Told {
   properties: u32 = 0
   identities: u32 = 0
   failed: u32 = 0
+  unproved: u32 = 0     /// The lines with `=>` of an `identity` that nothing shows to hold.
 }
 
 /// Takes the file [path] with its [text], whose modules are checked if [is_asked] and else only known by name, and
@@ -123,8 +126,49 @@ export positional fn check_coded(
     }
   }
   if room.short { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
+  tell_unproved(&h, &room, all.used(), &told)
   working.close()
   return h.program.wrong == 0
+}
+
+// Whether the node [sides] of [tree] is a `=>`.
+positional fn is_arrow(tree: &Grammar.Tree, sides: u32) -> bool {
+  let token = tree.own_token(sides) else { return false }
+  return tree.kind(sides) == .Binary and tree.tokens.text(token) == "=>"
+}
+
+// Tells each line with `=>` that no block shows to hold: a proof of such a line is not made yet, so it holds only where
+// every version of its `identity` is tried with all inputs that there are. Says how many there are. A block that did not
+// hold has told of itself.
+positional fn tell_unproved(h: &Making.Making, room: &Supplies.Supply, all: [Trying.Block], told: &Told) {
+  if h.program.wrong != 0 { return }
+  let open = stack(Lists.List(u64))
+  for one in all {
+    if one.test.sort != .identity or Trying.tries_all(&room, &h.program, &h.versions, one) { continue }
+    let unit = h.program.units.get(one.version.home) else { continue }
+    let tree = &Sourcing.tree_of(unit)[0] else { continue }
+    let block = tree.child(one.test.node, .Block)
+    let end = tree.node(block).next
+    // The lines of the block are the nodes right under it, and the two sides of each are the node right under the line.
+    var line = wrap(block + 1)
+    while line < end bound greatest(u32) {
+      let sides = wrap(line + 1)
+      let key = (u64(one.version.home) << 32) | u64(line)
+      if is_arrow(&tree, sides) and not any(for had in open.used() { had == key }) { room.push(&open, key) }
+      line = tree.node(line).next
+    }
+  }
+  for key in open.used() {
+    Sourcing.failed(&h.program, wrap(u32(key >> 32)), wrap(u32(key & 0xFFFFFFFF)), 1, .X011, unproved_line, "")
+  }
+  told.unproved = wrap(u32(open.count))
+  if open.count != 0 {
+    Sourcing.complain(
+      &h.program,
+      "puckc",
+      room.joined(["lines with `=>` of an `identity` that are not proved: ", room.decimal(open.count)]),
+    )
+  }
 }
 
 // The name of the function of the block [k] ([Trying]).
@@ -505,6 +549,7 @@ positional fn kept_of(
 // The words of what a block says that does not hold. `{a}` stands for what is noted of it.
 const failed_example: [u8] = "Example failed"
 const noted_example: [u8] = "Example failed\nnote: {a}"
+const unproved_line: [u8] = "Nothing shows that this `=>` holds for every input\nnote: This build of `puckc` proves no such line, and can only try it with all inputs where there are few.\nhelp: Write the line with `==`, or give the parameters ranges so small that every input is tried."
 const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
 const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
 const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
@@ -548,6 +593,6 @@ positional fn tell(
     }
   }
   if one.test.sort == .example and note.count != 0 { text = noted_example }
-  Sourcing.failed(&h.program, one.version.home, one.test.node, line, text, note.used())
+  Sourcing.failed(&h.program, one.version.home, one.test.node, line, .X004, text, note.used())
 }
 

@@ -1,0 +1,185 @@
+/// Between which numbers each value of a function lies, by what its constants, its `prove` steps and what is said of its
+/// parameters tell, carried through sums, products, choices and conversions. PIR has no way to say that a fixed-point sum
+/// fits, which saturates whatever its step claims (`spec/pir.md`), so the selection asks here and leaves out what cannot
+/// happen. A number counts in steps of its type, and the bounds of a vector hold for all its lanes.
+module IselRanges
+import Kinds
+import Leaves
+import Pir
+
+/// The least and the greatest.
+export struct Range { low: i64 = -0x8000000000000000 high: i64 = 0x7FFFFFFFFFFFFFFF }
+
+/// What is known of the two operands of a step.
+export struct Reach { first: Range = Range() second: Range = Range() }
+
+const least_word: i128 = -0x8000000000000000
+const most_word: i128 = 0x7FFFFFFFFFFFFFFF
+
+/// The numbers that [kind] can hold. A fixed-point number but `unit64` leaves the least one out. One of 8 bytes without
+/// a sign has no range here.
+export positional fn limits(kind: Kinds.Kind) -> Range {
+  if kind == .bool { return Range(low = 0, high = 1) }
+  let bytes = kind.bytes()
+  if bytes == 0 or bytes > 8 { return Range() }
+  let is_fixed = kind.sort() == .fixed
+  if bytes == 8 {
+    return if is_fixed and kind != .unit64 then Range(low = -0x7FFFFFFFFFFFFFFF, high = 0x7FFFFFFFFFFFFFFF) else Range()
+  }
+  let all: i128 = 1i128 << ((8 * bytes) & 63)
+  if not Leaves.has_sign(kind) { return held(Range(), 0, all - 1) }
+  let half = all / 2
+  return held(Range(), if is_fixed then 1 - half else 0 - half, half - 1)
+}
+
+// [from] held between [low] and [high].
+positional fn held(from: Range, low: i128, high: i128) -> Range {
+  let under = max(min(i128(from.low), high), low)
+  let over = max(min(i128(from.high), high), low)
+  return Range(low = clamp(under, least_word, most_word), high = clamp(over, least_word, most_word))
+}
+
+/// Whether all numbers from [low] to [high] are among those of [kind].
+export positional fn fits(low: i128, high: i128, kind: Kinds.Kind) -> bool {
+  let all = limits(kind)
+  return low >= i128(all.low) and high <= i128(all.high)
+}
+
+// The numbers from [low] to [high] as a result of [kind]: those of its type where they are not all among them and the
+// step wraps, and else held to its ends.
+positional fn formed(low: i128, high: i128, kind: Kinds.Kind, wraps: bool) -> Range {
+  let all = limits(kind)
+  if wraps and not fits(low, high, kind) { return all }
+  return held(all, low, high)
+}
+
+/// What the value [v] lies between.
+export positional fn of(s: &Leaves.Work, v: u32) -> Range {
+  return Range(
+    low = s.lows[v] else -0x8000000000000000,
+    high = s.highs[v] else 0x7FFFFFFFFFFFFFFF,
+  )
+}
+
+positional fn set(s: &Leaves.Work, v: u32, range: Range) {
+  s.lows[v] = range.low else { return }
+  s.highs[v] = range.high else { return }
+}
+
+// The number with the bits [bits] in a number of [kind].
+positional fn signed(kind: Kinds.Kind, bits: u128) -> i128 {
+  let size: u32 = 8 * min(max(kind.bytes(), 1), 8)
+  let low: u64 = wrap(bits)
+  if not Leaves.has_sign(kind) { return i128(low & (greatest(u64) >> ((64 - size) & 63))) }
+  let up = (64 - size) & 63
+  let raised: i64 = wrap(low << up)
+  return i128(raised >> up)
+}
+
+/// Works out the ranges of all values, where the function has a fixed-point number. Else nothing asks.
+export positional fn work_out(s: &Leaves.Work) {
+  s.lows = []
+  s.highs = []
+  if not any(for one in s.body.values { one.type.kind.sort() == .fixed }) { return }
+  s.lows = s.room.zeros(length(s.body.values))
+  s.highs = s.room.zeros(length(s.body.values))
+  if s.room.short { return }
+  for v: u32 in 0..length(s.body.values) {
+    let value = s.body.values[v] else { return }
+    set(&s, v, limits(value.type.kind))
+    if value.step != Pir.nowhere { continue }
+    let param = s.body.params[v] else { continue }
+    if not param.ends.is_said { continue }
+    let kind = value.type.kind
+    let all = limits(kind)
+    set(&s, v, held(all, signed(kind, u128(param.ends.low)), signed(kind, u128(param.ends.high))))
+  }
+  for step in s.body.steps {
+    if step.results.count != 1 { continue }
+    set(&s, step.results.at, made_by(&s, step))
+  }
+}
+
+positional fn joined(a: Range, b: Range) -> Range { return Range(low = min(a.low, b.low), high = max(a.high, b.high)) }
+
+positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
+  let value = step.results.at
+  let kind = s.type_of(value).kind
+  let all = limits(kind)
+  if kind.bytes() > 8 { return all }
+  let reads = s.body.reads(step)
+  let a = of(&s, reads[0] else Pir.nowhere)
+  let b = of(&s, reads[1] else Pir.nowhere)
+  let wraps = step.mode == .wrap
+  match step.op {
+    constant {
+      var made = Range(low = 0x7FFFFFFFFFFFFFFF, high = -0x8000000000000000)
+      for bits in step.extra.each(s.body.numbers) {
+        let n = signed(kind, bits)
+        if not fits(n, n, kind) { return all }
+        made = joined(made, held(all, n, n))
+      }
+      return if made.low > made.high then all else made
+    }
+    prove {
+      let ends = step.extra.of(s.body.numbers) else []
+      let low = ends[0] else { return a }
+      let high = ends[1] else { return a }
+      return held(a, signed(kind, low), signed(kind, high))
+    }
+    select { return joined(b, of(&s, reads[2] else Pir.nowhere)) }
+    clamp {
+      let c = of(&s, reads[2] else Pir.nowhere)
+      return Range(low = min(max(a.low, b.low), c.low), high = min(max(a.high, b.high), c.high))
+    }
+    least { return Range(low = min(a.low, b.low), high = min(a.high, b.high)) }
+    greatest { return Range(low = max(a.low, b.low), high = max(a.high, b.high)) }
+    vector, insert {
+      var made = a
+      for v in reads { made = joined(made, of(&s, v)) }
+      return made
+    }
+    extract { return a }
+    add { return formed(i128(a.low) + i128(b.low), i128(a.high) + i128(b.high), kind, wraps) }
+    subtract { return formed(i128(a.low) - i128(b.high), i128(a.high) - i128(b.low), kind, wraps) }
+    multiply {
+      let first = s.type_of(reads[0] else 0).kind
+      let second = s.type_of(reads[1] else 0).kind
+      let bits: u32 = if kind.sort() != .fixed then 0 else if first == .unit64 or second == .unit64 then 62 else 16
+      let one = i128(a.low) * i128(b.low)
+      let two = i128(a.low) * i128(b.high)
+      let three = i128(a.high) * i128(b.low)
+      let four = i128(a.high) * i128(b.high)
+      // Downward and upward, which holds whichever way the step rounds.
+      let step_ = (1i128 << (bits & 63)) - 1
+      let low = min(min(one, two), min(three, four)) >> (bits & 63)
+      let high = sat(max(max(one, two), max(three, four)) + step_) >> (bits & 63)
+      return formed(low, high, kind, wraps)
+    }
+    negate { return formed(0 - i128(a.high), 0 - i128(a.low), kind, false) }
+    absolute {
+      let most = max(0 - i128(a.low), i128(a.high))
+      let least = max(max(i128(a.low), 0 - i128(a.high)), 0)
+      return formed(least, most, kind, false)
+    }
+    convert, narrow, wrap, floor, round {
+      let from = s.type_of(reads[0] else 0).kind
+      if from.sort() == .floating or from == .u64 or from == .snorm16 or from == .ptr { return all }
+      let had: u32 = if from.sort() == .fixed then from.fraction() else 0
+      let bits: u32 = if kind.sort() == .fixed then kind.fraction() else 0
+      var low = i128(a.low)
+      var high = i128(a.high)
+      if bits >= had {
+        let by = (bits - had) & 63
+        low = sat(low * (1i128 << by))
+        high = sat(high * (1i128 << by))
+      } else {
+        let by = (had - bits) & 63
+        low = low >> by
+        high = sat(high + (1i128 << by) - 1) >> by
+      }
+      return formed(low, high, kind, step.op == .wrap)
+    }
+    else { return all }
+  }
+}

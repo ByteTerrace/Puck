@@ -43,6 +43,13 @@ export positional fn base(m: &Modules.Module) -> Base {
   )
 }
 
+/// Where the reader stopped in bodies that cores wrote.
+export struct Stopped {
+  count: u32 = 0
+  node: u32 = 0    /// [Modules.Module.stops_at] of the first of them,
+  what: u32 = 0    /// and its [Modules.Module.stops].
+}
+
 /// What the body of the function [at] wrote.
 export struct Made {
   is_done: bool = false       /// Whether a core wrote it.
@@ -62,6 +69,8 @@ export struct Made {
   mistakes: [Said.Mistake] = []
   edits: [Said.Edit] = []
   words: [u8] = []
+  stops: u32 = 0              /// [Modules.Module.stops] and [Modules.Module.stops_at], where the body set them.
+  stops_at: u32 = 0
 }
 
 /// What all joins of a module share.
@@ -70,6 +79,7 @@ export struct Joined {
   /// The number of each constant of another module that has a row here, by the name of that module and its number there.
   constants: Maps.Map(u64, u32)
   homes: Maps.Map(u32, u32)   // The number among the others of each module, by the name that it has itself.
+  stopped: Stopped = Stopped()
 }
 
 /// Begins to join bodies to the module of [c], which has the rows of its declarations.
@@ -114,6 +124,10 @@ export positional fn join(c: &Writing.Writer, j: &Joined, made: &Made) {
     }
   }
   mistakes(&c, made.mistakes, made.edits, made.words)
+  if made.stops != 0 {
+    if j.stopped.count == 0 { j.stopped = Stopped(node = made.stops_at, what = made.stops) }
+    j.stopped.count = sat(j.stopped.count + 1)
+  }
 }
 
 // The number that the function [at] of a body has in the module.
@@ -125,6 +139,16 @@ positional fn function_of(j: &Joined, at: u32, to: [u32]) -> u32 {
 positional fn constant_of(j: &Joined, at: u32, to: [u32]) -> u32 {
   if at == nowhere or at < j.base.constants { return at }
   return to[at - j.base.constants] else at
+}
+
+// The number that [number], of the row [named], has in the module.
+positional fn number_of(j: &Joined, named: Core.Named, number: u32, functions: [u32], constants: [u32]) -> u32 {
+  return match named {
+    none { number }
+    function { function_of(&j, number, functions) }
+    function_after { if number == 0 then 0 else sat(function_of(&j, sat(number - 1), functions) + 1) }
+    constant { constant_of(&j, number, constants) }
+  }
 }
 
 // Each row of another module is there once, whichever body brought it first.
@@ -224,11 +248,9 @@ positional fn code(c: &Writing.Writer, j: &Joined, made: &Made, functions: [u32]
   let steps = to.steps.used()
   for k in 0..out.steps.count {
     if let step = &steps[sat(out.steps.at + k)] {
-      if step.op == .call { step.number = function_of(&j, step.number, functions) }
-      if step.op == .table { step.number = constant_of(&j, step.number, constants) }
-      if step.op != .check { continue }
-      if step.asks == .calls { step.number = function_of(&j, step.number, functions) }
-      if step.asks == .claim or step.asks == .falls { step.other = function_of(&j, step.other, functions) }
+      let held = Core.numbers(step)
+      step.number = number_of(&j, held.number, step.number, functions, constants)
+      step.other = number_of(&j, held.other, step.other, functions, constants)
     }
   }
   let handed = to.handed.used()

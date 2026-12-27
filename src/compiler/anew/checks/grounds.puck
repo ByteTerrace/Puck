@@ -79,12 +79,13 @@ export positional fn known(g: &Grounds, of: Abodes.Abode) -> u32? {
 }
 
 positional fn of_memory(of: Abodes.Abode, seed: u64) -> u64 {
-  let words: u64x4 = (u64(u8(of.kind)), of.root, of.nth, of.way)
+  let words: u64x4 = ((u64(of.turn) << 32) | u8(of.kind), of.root, of.nth, of.way)
   return hash(words, seed)
 }
 
 positional fn is_same_memory(had: Abodes.Abode, at: u32, of: Abodes.Abode) -> bool {
-  return had.base == at and had.kind == of.kind and had.root == of.root and had.nth == of.nth and had.way == of.way
+  return had.base == at and had.kind == of.kind and had.root == of.root and had.nth == of.nth and had.turn == of.turn
+      and had.way == of.way
 }
 
 /// The memory of that kind, root and number, which is made if it is not there.

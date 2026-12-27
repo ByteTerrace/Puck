@@ -7,8 +7,8 @@
 ///     if not s.work(&types, &m, of, &body, [], &arena.source) { return }
 ///     if s.is_secret(&body, value) { ... }
 ///
-/// One function, in as many walks over its steps as a loop takes to settle, which are two or three. A value takes
-/// 24 bytes and a step 14.
+/// One function, in as many walks over its steps as a loop takes to settle, which are two or three. One whose types say
+/// of no secret takes one look at each, and no memory.
 module Secrecies
 import Core
 import Memory
@@ -23,8 +23,33 @@ const nowhere: u32 = Core.nowhere
 export struct Held {
   mask: u64 = 0        /// Which of its numbers are secret ([SecretShapes]).
   shows: u32 = 0       /// The type of what lies behind its address, if something there is secret.
-  root: u32 = 0        /// One more than the value that made the room that it leads into.
   every: bool = false  /// Whether all behind its address counts as secret.
+}
+
+/// The ways out of the constructs of one function: for each step the last that leaves, begins again, answers or fails
+/// to it, and for each of those the one before.
+export struct Exits { lefts: &[u32] = [] nexts: &[u32] = [] }
+
+/// Finds them in [b], in memory of [room]. `false` says that this had not enough.
+export positional fn leaving(b: &Core.Body, room: &Supplies.Supply, to: &Exits) -> bool {
+  let steps = length(b.steps)
+  let lefts: &[u32] = room.zeros(steps)
+  let nexts: &[u32] = room.zeros(steps)
+  if room.short { return false }
+  for k in 0..length(lefts) { lefts[k] = nowhere else { break } }
+  for k in 0..steps {
+    let step = b.step(wrap(k))
+    let at: u32 = wrap(k)
+    let construct = match step.op {
+      leave, again, answer, check { step.to }
+      else { nowhere }
+    }
+    if construct == nowhere { continue }
+    nexts[k] = lefts[construct] else nowhere else { return false }
+    lefts[construct] = at else { return false }
+  }
+  to = Exits(lefts = lefts, nexts = nexts)
+  return true
 }
 
 /// What is known of the values and the steps of one function.
@@ -32,19 +57,19 @@ export struct Secrecies {
   values: &[Held] = []
   ways: &[bool] = []     /// Of a step: a secret chose the way to it.
   counts: &[bool] = []   /// Of a value: a number taken out of a value of several ([is_count]).
-  /// For each step the last that leaves, begins again, answers or fails to it, and for each of those the one before.
-  lefts: &[u32] = []
-  nexts: &[u32] = []
+  exits: Exits
   result: u64 = 0        /// Which numbers of what the function returns are secret.
   holds: bool = false    /// Whether the function holds a secret anywhere.
   changed: bool = false
 }
 
 /// Marks each choice of [b] that goes by a secret, as [s] worked it out, in a copy of its steps, so that a walk of the
-/// prover learns nothing from what it asks: both sides run, and nothing in them may rest on it. Every walk of a function
-/// needs this in front of it. The copy comes from [from], and `false` says that this had not enough.
+/// prover learns nothing from what it asks: both sides run, and nothing in them may rest on it. Every walk of a
+/// function needs this in front of it. The copy comes from [from], and `false` says that this had not enough.
 export positional fn veil(s: &Secrecies, b: &Core.Body, from: &Memory.Source) -> bool {
-  if not any(for step in b.steps { step.op == .branch and step.flags & .choice != .none }) { return true }
+  if not s.holds or not any(for step in b.steps { step.op == .branch and step.flags & .choice != .none }) {
+    return true
+  }
   let supply = stack(Supplies.Supply)
   supply.open(&from)
   let made: &[Core.Step] = supply.zeros(length(b.steps))
@@ -66,13 +91,17 @@ export const secret_place: [u8] = "A secret says here which memory is read or wr
 
 /// Whether a check that asks [asks] asks about a place in memory: an index, the ends of a slice, a length.
 export positional fn asks_place(asks: Core.Check) -> bool {
-  return asks == .within or asks == .ends_within or asks == .ordered or asks == .counts or asks == .long_enough
+  return asks == .within
+      or asks == .ends_within
+      or asks == .ordered
+      or asks == .counts
+      or asks == .long_enough
       or asks == .same_count
 }
 
-/// Whether the check [at] of [body] asks about a place by a secret. Then `SEC02` is what is wrong there, also where
-/// the prover cannot say that the place is one. [body] is the code of the function [of] of [m]. It works the secrets of
-/// the function out, so it is for a check that failed. All comes from [from]; without enough the answer is `false`.
+/// Whether the check [at] of [body] asks about a place by a secret. Then `SEC02` is what is wrong there, also where the
+/// prover cannot say that the place is one. [body] is the code of the function [of] of [m]. It works the secrets of the
+/// function out, so it is for a check that failed. All comes from [from]; without enough the answer is `false`.
 export positional fn picks_place(
   types: &Types.Table,
   m: &Modules.Module,
@@ -174,12 +203,7 @@ export positional fn is_secret_result(s: &Secrecies) -> bool { return s.result !
 
 // Both of two.
 positional fn joined(a: Held, b: Held) -> Held {
-  return Held(
-    mask = a.mask | b.mask,
-    shows = if a.shows != 0 then a.shows else b.shows,
-    root = if a.root != 0 then a.root else b.root,
-    every = a.every or b.every,
-  )
+  return Held(mask = a.mask | b.mask, shows = if a.shows != 0 then a.shows else b.shows, every = a.every or b.every)
 }
 
 // Adds [now] to what is known of the value [at]. Nothing is ever taken back, so the walks come to an end.
@@ -188,7 +212,7 @@ positional fn note(s: &Secrecies, b: &Core.Body, types: &Types.Table, at: u32, n
   let own = &s.values[at] else { return }
   var made = joined(own, now)
   if not is_revealed { made.mask = made.mask | SecretShapes.declared(&types, value.type, []) }
-  if made.mask == own.mask and made.shows == own.shows and made.every == own.every and made.root == own.root {
+  if made.mask == own.mask and made.shows == own.shows and made.every == own.every {
     return
   }
   own = made
@@ -239,7 +263,7 @@ positional fn mark_ways(s: &Secrecies, b: &Core.Body) {
 // What the ways out of the construct [at] give as their result [nth].
 positional fn given_out(s: &Secrecies, b: &Core.Body, types: &Types.Table, at: u32, nth: u32, type: u32) -> Held {
   var made = Held()
-  var way = s.lefts[at] else nowhere
+  var way = s.exits.lefts[at] else nowhere
   while way != nowhere bound greatest(u32) {
     let left = b.step(way)
     if left.op == .leave {
@@ -250,7 +274,7 @@ positional fn given_out(s: &Secrecies, b: &Core.Body, types: &Types.Table, at: u
         made.mask = made.mask | SecretShapes.full(&types, type)
       }
     }
-    way = s.nexts[way] else nowhere
+    way = s.exits.nexts[way] else nowhere
   }
   return made
 }
@@ -261,14 +285,14 @@ positional fn handed_round(s: &Secrecies, b: &Core.Body, call: u32, changed: u32
   var made = Held()
   let begun = b.read(step, wrap(step.operands.count - changed + k))
   if begun != nowhere { made = held(&s, &b, begun) }
-  var way = s.lefts[call] else nowhere
+  var way = s.exits.lefts[call] else nowhere
   while way != nowhere bound greatest(u32) {
     let left = b.step(way)
     if left.op == .answer {
       let v = b.read(left, wrap(left.operands.count - changed + k))
       if v != nowhere { made = joined(made, held(&s, &b, v)) }
     }
-    way = s.nexts[way] else nowhere
+    way = s.exits.nexts[way] else nowhere
   }
   return made
 }
@@ -307,14 +331,14 @@ positional fn look_params(
       var made = Held()
       let begun = b.read(step, k)
       if begun != nowhere { made = held(&s, &b, begun) }
-      var way = s.lefts[at] else nowhere
+      var way = s.exits.lefts[at] else nowhere
       while way != nowhere bound greatest(u32) {
         let left = b.step(way)
         if left.op == .again {
           let v = b.read(left, k)
           if v != nowhere { made = joined(made, held(&s, &b, v)) }
         }
-        way = s.nexts[way] else nowhere
+        way = s.exits.nexts[way] else nowhere
       }
       note(&s, &b, &types, wrap(region.params.at + k), made, false)
     }
@@ -323,13 +347,13 @@ positional fn look_params(
     let second = b.regions[first.beside] else { return }
     for k in 0..second.params.count {
       var made = Held()
-      var way = s.lefts[at] else nowhere
+      var way = s.exits.lefts[at] else nowhere
       while way != nowhere bound greatest(u32) {
         let check = b.step(way)
         if check.op == .check {
           if let v = b.operands[sat(check.extra + k)] { made = joined(made, held(&s, &b, v)) }
         }
-        way = s.nexts[way] else nowhere
+        way = s.exits.nexts[way] else nowhere
       }
       note(&s, &b, &types, wrap(second.params.at + k), made, false)
     }
@@ -407,7 +431,7 @@ positional fn made_by(
       let is = types.row(step.type).is
       let shows = if step.op == .room then SecretShapes.behind(&types, step.type, given)
           else SecretShapes.hiding(&types, is.of, given)
-      return Held(shows = shows, root = sat(v + 1))
+      return Held(shows = shows)
     }
     member, element, whole, holding, holder { return found(&s, &b, &types, step, given) }
     load, read, read_acquire, exchange {
@@ -451,7 +475,6 @@ positional fn made_by(
         let own = held(&s, &b, b.read(step, k))
         if own.mask != 0 { made.mask = made.mask | SecretShapes.bit(sat(u64(first) + k)) }
         made.shows = if made.shows != 0 then made.shows else own.shows
-        made.root = if made.root != 0 then made.root else own.root
         made.every = made.every or own.every
       }
       return made
@@ -475,12 +498,19 @@ positional fn made_by(
         let own = held(&s, &b, b.read(step, k))
         if own.mask != 0 { made.mask = all }
         made.shows = if made.shows != 0 then made.shows else own.shows
-        made.root = if made.root != 0 then made.root else own.root
         made.every = made.every or own.every
       }
       return made
     }
   }
+}
+
+// Whether a value or a step of [body] has a type that says of a secret, or one that is left open and may stand for one.
+// Without such a type nothing in it is a secret.
+positional fn can_hold(types: &Types.Table, body: &Core.Body) -> bool {
+  let some: Types.Traits = .hides | .leads | .open
+  return any(for one in body.values { types.row(one.type).traits & some != .none })
+      or any(for one in body.steps { types.row(one.type).traits & some != .none })
 }
 
 /// Works out which values of [body] are secrets, the code of the function [of] of [m], with the types [given] for those
@@ -494,40 +524,27 @@ export positional fn work(
   given: [u32],
   from: &Memory.Source,
 ) -> bool {
+  s.values = []
+  s.ways = []
+  s.counts = []
+  s.result = 0
+  s.holds = false
+  if not can_hold(&types, &body) { return true }
   let supply = stack(Supplies.Supply)
   supply.open(&from)
   let steps = length(body.steps)
   s.values = supply.zeros(length(body.values))
   s.ways = supply.zeros(steps)
   s.counts = supply.zeros(length(body.values))
-  s.lefts = supply.zeros(steps)
-  s.nexts = supply.zeros(steps)
-  s.result = 0
-  s.holds = false
-  if supply.short { return false }
-  for k in 0..length(s.lefts) { s.lefts[k] = nowhere else { break } }
+  if not leaving(&body, &supply, &s.exits) { return false }
   for k in 0..length(body.values) { s.counts[k] = is_count(&types, &body, wrap(k)) else { break } }
-  for k in 0..steps {
-    let step = body.step(wrap(k))
-    let at: u32 = wrap(k)
-    let to = match step.op {
-      leave, again, answer, check { step.to }
-      else { nowhere }
-    }
-    if to == nowhere { continue }
-    s.nexts[k] = s.lefts[to] else nowhere else { return false }
-    s.lefts[to] = at else { return false }
-  }
   let f = m.functions.get(of) else { return true }
   let params = f.params.each(m.params.used())
   for k in 0..length(body.values) {
     let value = body.values[k] else { continue }
     if value.is != .param { continue }
     let type = (params[value.of] else Modules.Param()).type
-    let made = Held(
-      mask = SecretShapes.declared(&types, type, given),
-      shows = SecretShapes.behind(&types, type, given),
-    )
+    let made = Held(mask = SecretShapes.declared(&types, type, given), shows = SecretShapes.behind(&types, type, given))
     note(&s, &body, &types, wrap(k), made, false)
   }
   s.changed = true

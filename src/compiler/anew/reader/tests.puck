@@ -14,6 +14,7 @@ import Crowding
 import Desks
 import Writing
 import Draft
+import IdentityLines
 import Modules
 import Naming
 import Opening
@@ -95,14 +96,28 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
   let f = c.s.m.functions.get(own.function) else Modules.Function()
   if f.state == .broken and own.function != nowhere { return }
   if f.first == nowhere or sort == .example or sort == .workload {
-    made(&c, &own, node, sort, own.function)
+    made(&c, &own, node, sort, own.function, nowhere)
+    if sort == .identity { claims(&c, &own, node, own.function) }
     return
   }
   var at = f.first
   while at != nowhere bound Calling.most_versions {
     let one = c.s.m.functions.get(at) else { break }
-    if one.marks & .floats == .none and one.state != .broken { made(&c, &own, node, sort, at) }
+    if one.marks & .floats == .none and one.state != .broken {
+      made(&c, &own, node, sort, at, nowhere)
+      if sort == .identity { claims(&c, &own, node, at) }
+    }
     at = one.next
+  }
+}
+
+// Makes a function for each line with `=>` of the `identity` [node], which is about the function [of].
+positional fn claims(c: &Writing.Writer, own: &Owner, node: u32, of: u32) {
+  let block = c.s.child(node, .Block)
+  var line = c.s.first(block)
+  while line != nowhere bound nowhere {
+    if IdentityLines.is_arrow(&c, line) { made(&c, &own, node, .identity, of, line) }
+    line = c.s.after(block, line)
   }
 }
 
@@ -126,8 +141,8 @@ positional fn timed(c: &Writing.Writer, own: &Owner, node: u32) {
   own.workloads = sat(own.workloads + 1)
 }
 
-// Makes the function of the test [node], which is about the function [of].
-positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Trial, of: u32) {
+// Makes the function of the test [node], which is about the function [of], or of its [line] alone.
+positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Trial, of: u32, line: u32) {
   let f = c.s.m.functions.get(of) else Modules.Function()
   let row = stack(Modules.Function(
     name = c.s.run(c.s.tree.titled(own.node)),
@@ -138,7 +153,7 @@ positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Tri
     lanes = f.lanes,
   ))
   let at = c.s.kept.put(&c.s.m.functions, row)
-  let nth = c.s.kept.put(&c.s.m.tests, Modules.Test(function = at, of = of, sort = sort, node = node))
+  let nth = c.s.kept.put(&c.s.m.tests, Modules.Test(function = at, of = of, sort = sort, node = node, line = line))
   Opening.end(&c.s)
   names(&c, f)
   let from = c.s.m.params.count
@@ -165,7 +180,7 @@ positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Tri
   row.params = Spans.since(at = from, end = c.s.m.params.count)
   row.gives = c.s.plain(.u32)
   if let kept = &c.s.m.functions.used()[at] { kept = row }
-  if is_right { body(&c, own, at, row, sort, of) }
+  if is_right { body(&c, own, at, row, sort, of, line) }
   if sort == .property { own.property = nth }
 }
 
@@ -186,7 +201,15 @@ positional fn names(c: &Writing.Writer, f: Modules.Function) {
   }
 }
 
-positional fn body(c: &Writing.Writer, own: Owner, at: u32, row: Modules.Function, sort: Modules.Trial, of: u32) {
+positional fn body(
+  c: &Writing.Writer,
+  own: Owner,
+  at: u32,
+  row: Modules.Function,
+  sort: Modules.Trial,
+  of: u32,
+  only: u32,
+) {
   let f = c.s.m.functions.get(of) else Modules.Function()
   Starting.begin(&c, at, row)
   Opening.end(&c.s)
@@ -202,6 +225,7 @@ positional fn body(c: &Writing.Writer, own: Owner, at: u32, row: Modules.Functio
     sort = sort,
     node = row.node,
     of = of,
+    line = only,
     report = report,
     last = if sort == .workload and count > 0 then c.s.part(block, count - 1) else nowhere,
   )

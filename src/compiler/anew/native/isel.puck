@@ -13,6 +13,7 @@ import Integers
 import IselCalls
 import IselFloats
 import IselLanes
+import IselRanges
 import IselWide
 import IselWords
 import Kinds
@@ -351,7 +352,8 @@ positional fn operator(w: &Work, step: Pir.Step) {
     } else {
       let x = s.leaf(a, k)
       let y = s.leaf(b, if Leaves.is_pair(second) then sat(2 * k) else k)
-      s.room.push(&made, IselWords.binary(&s, step.op, step.mode, type.kind, first, second, x, y))
+      let reach = IselRanges.Reach(first = IselRanges.of(&s, a), second = IselRanges.of(&s, b))
+      s.room.push(&made, IselWords.binary(&s, step.op, step.mode, type.kind, first, second, x, y, reach))
     }
   }
   s.set(value, made.used())
@@ -447,8 +449,9 @@ positional fn clamped(w: &Work, step: Pir.Step) {
       s.room.push(&made, IselFloats.binary(&s, .least, first, s.leaf(high, k)))
     } else {
       let x = s.leaf(a, k)
-      let first = IselWords.binary(&s, .greatest, .proved, kind, kind, kind, x, s.leaf(low, k))
-      s.room.push(&made, IselWords.binary(&s, .least, .proved, kind, kind, kind, first, s.leaf(high, k)))
+      let first = IselWords.binary(&s, .greatest, .proved, kind, kind, kind, x, s.leaf(low, k), IselRanges.Reach())
+      let top = s.leaf(high, k)
+      s.room.push(&made, IselWords.binary(&s, .least, .proved, kind, kind, kind, first, top, IselRanges.Reach()))
     }
   }
   s.set(value, made.used())
@@ -1092,7 +1095,7 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
       let kind = s.type_of(value).kind
       let x = s.leaf(a, 0)
       let y = s.leaf(b, 0)
-      s.set(value, [IselWords.binary(&s, op, .proved, kind, kind, kind, x, y)])
+      s.set(value, [IselWords.binary(&s, op, .proved, kind, kind, kind, x, y, IselRanges.Reach())])
     }
     complement {
       if (w.by[value] else 0) == 0 { w.operator_of_one(step) }
@@ -1222,7 +1225,7 @@ positional fn masked_broad(w: &Work, step: Pir.Step) {
   let stores = step.op == .store_lanes
   let a = w.address(reads[if stores then 1 else 0] else 0)
   let mask = s.leaf(reads[if stores then 2 else 1] else 0, 0)
-  let type = s.type_of((if stores then reads[0] else 0) else step.results.at)
+  let type = s.type_of(if stores then (reads[0] else 0) else step.results.at)
   let disp = sat(i32(sat(i64(a.disp) + step.number)))
   let op: Lir.Op = if stores then .mask_store else .mask_load
   let ins = Lir.Ins(op = op, bytes = 64, scale = a.scale, disp = disp, number = i64(type.kind.bytes()))
@@ -1293,6 +1296,7 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
         else greatest(u64)
     if let v = reads[asked] { w.tests[v] = 1 else { continue } }
   }
+  IselRanges.work_out(&w.s)
   w.plan_conditions()
   w.buffers(&m, kept)
   IselCalls.parameters(&s)

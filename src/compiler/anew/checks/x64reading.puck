@@ -137,6 +137,9 @@ positional fn one(at: u8) -> u128 { return Lastcheck.bit(at) }
 // one is what it was, so only who reads the lowest byte alone reads nothing else ([Lastcheck.Seen.is_low]).
 positional fn is_short(o: Operand) -> bool { return is_byte(o) or o.width == '2' }
 
+// Whether the operand [o] is a number that stands in the instruction.
+positional fn is_number(o: Operand) -> bool { return o.field == 'i' or o.field == 'u' }
+
 positional fn is_byte(o: Operand) -> bool { return o.width == '1' }
 
 // Whether the operand [o] of [i], which begins at [at] of [code], is one of the bytes 8 to 15 of a register. Without a
@@ -342,7 +345,9 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.is_moving = to.has_base or to.has_index
     return true
   }
-  let same = not i.memory and second.field != 0 and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)
+  // With a number the field that would name a second register belongs to the opcode, and can look like the first one.
+  let names_two = second.field != 0 and not is_number(second)
+  let same = not i.memory and names_two and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)
   let clears = same and name == family and (i.member == with_xor or i.member == with_subtract)
   let wipes = same
       and i.veil == 0
@@ -379,7 +384,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   to.compares = name == family and i.member == with_compare and i.size == 8
   let target = general(first, i)
   let source = general(second, i)
-  let has_number = second.field == 'i' or second.field == 'u'
+  let has_number = is_number(second)
   if name == move and target != nowhere and not i.memory and has_number and i.size == 4 {
     to.is_number = true
     to.value = i.immediate & i64(greatest(u32))

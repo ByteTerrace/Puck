@@ -122,7 +122,7 @@ positional fn publish(
   m: &Modules.Module,
   at: u32,
   l: &Lifetimes.Lifetimes,
-  reveals: u64,
+  reveals: [Revealed.Told],
   keep: &Supplies.Supply,
   room: &Supplies.Supply,
 ) -> bool {
@@ -133,12 +133,7 @@ positional fn publish(
     by = Summaries.Entry(rest = u64(u8(l.gaps))),
   )
   room.push(&all, Summaries.row_of(read))
-  for n in 0..min(f.params.count, 16) {
-    let shows = ((reveals >> n) & 1) | (((reveals >> (n + 16)) & 1) << 1)
-    if shows == 0 { continue }
-    let what = Summaries.as_said(Summaries.Entry(rest = n), .reveals)
-    room.push(&all, Summaries.row_of(Summaries.Said(what = what, by = Summaries.Entry(rest = shows))))
-  }
+  for one in reveals { room.push(&all, Summaries.row_of(Revealed.sentence(one))) }
   for one in l.said.used() { if Summaries.verb(one.what) != 0 { room.push(&all, Summaries.row_of(one)) } }
   // What is declared to end is over once all that it reads was read.
   declared(&types, &m, f, &all, &room)
@@ -171,8 +166,9 @@ positional fn keeps(
   room.open(&from)
   let l = stack(Lifetimes.Lifetimes)
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return none }
-  let reveals = Revealed.of_params(&types, &m, others, &body)
-  let is_new = publish(&types, &m, at, &l, reveals, &keep, &room)
+  let reveals = stack(Lists.List(Revealed.Told))
+  if not Revealed.of_params(&types, &m, others, &body, &reveals, &from) { return none }
+  let is_new = publish(&types, &m, at, &l, reveals.used(), &keep, &room)
   if room.short { return none }
   return is_new
 }
@@ -277,10 +273,10 @@ export positional fn function(
   if not Callorder.has_code(&m, at) { return true }
   let f = m.functions.get(at) else { return true }
   let body = stack(Core.Body)
-  if not Core.show(&m.core, f.code, &body) { return true }
+  if not Core.show(&m.core, f.code, &body) { return false }
   let s = stack(Secrecies.Secrecies)
   if not s.work(&types, &m, at, &body, [], &from) { return false }
-  SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book)
+  if not SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book, &from) { return false }
   Comparables.check(&types, &m, &body, &tree, &book)
   let l = stack(Lifetimes.Lifetimes)
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }

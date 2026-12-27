@@ -10,6 +10,7 @@
 module Leaves
 import Chips
 import Features
+import Hidden
 import Kinds
 import Lir
 import Lists
@@ -18,6 +19,23 @@ import Pir
 import Selection
 import Spans
 import Supplies
+
+/// Whether [f], whose steps [body] shows, has to do with secrets: it takes or gives one, keeps a struct that has one in
+/// its frame, or calls a function that takes or gives one. [names] says what each symbol of [m] is.
+export positional fn has_secrets(m: &Pir.Module, names: [Selection.Entry], f: Pir.Function, body: &Pir.Body) -> bool {
+  if Hidden.is_signed(&m, f) { return true }
+  for step in body.steps {
+    if step.op == .stack and step.shape != 0 { return true }
+    if step.op != .call { continue }
+    let one = names[step.symbol] else Selection.Entry()
+    if one.what == .external {
+      if Hidden.is_signed_outside(m.externals.get(one.row) else Pir.External()) { return true }
+    } else if one.what == .function {
+      if Hidden.is_signed(&m, m.functions.get(one.row) else Pir.Function()) { return true }
+    }
+  }
+  return false
+}
 
 /// Some steps of bits on vectors that one instruction works out: what it reads, and its table ([Lir.Op.vector_table]).
 export struct Ternary { a: u32 = 0 b: u32 = 0 c: u32 = 0 table: u8 = 0 }
@@ -34,6 +52,8 @@ export struct Work {
   features: Features.Features  /// What the processor has beside its oldest instructions.
   hides: bool                  /// Whether it has to do with secrets.
   spans: &[Spans.Span]         /// By value of PIR its leaves, in [leaves].
+  lows: &[i64]                 /// By value the least that it can be, and the most: [IselRanges].
+  highs: &[i64]
   leaves: Lists.List(Lir.Arg)
   uses: &[u32]                 /// By value how many operands read it.
   folded: &[u32]               /// By value 1 if a table takes its step, and 2 and the place of its own in [tables].
@@ -79,11 +99,19 @@ export positional fn has_sign(kind: Kinds.Kind) -> bool {
   return sort == .signed or sort == .fixed or sort == .normal
 }
 
+/// Whether the processor has [asked]. Where it does not, one that has would get other code ([Work.differs]), so every
+/// choice of an instruction by a feature asks here.
+export positional fn has(s: &Work, asked: Features.Features) -> bool {
+  if Features.has(s.features, asked) { return true }
+  s.differs = true
+  return false
+}
+
 /// How many vector registers a packed vector of [type] takes on the processor at hand.
 export positional fn pieces(s: &Work, type: Pir.Type) -> u32 {
   let bytes = type.kind.bytes() * u32(type.lanes)
   var holds = u32(max(Chips.row(s.chip).vector_bytes, 16))
-  if s.chip == .x64 and Features.has(s.features, .avx512) { holds = 64 }
+  if bytes > holds and s.chip == .x64 and s.has(.avx512) { holds = 64 }
   return if bytes > holds then bytes / holds else 1
 }
 

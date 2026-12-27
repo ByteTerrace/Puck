@@ -1,6 +1,6 @@
 /// The functions of a module in the order in which summaries are worked out: callees before callers, and those of a
-/// cycle of calls one behind the other as one group (Tarjan, Depth-First Search and Linear Graph Algorithms, 1972).
-/// One walk over all steps and all calls of the module, with a stack of its own instead of calls.
+/// cycle of calls one behind the other as one group (Tarjan, Depth-First Search and Linear Graph Algorithms, 1972). One
+/// walk over all steps and all calls of the module, with a stack of its own instead of calls.
 ///
 ///     let order = stack(Callorder.Order)
 ///     if not order.sort(&m, &arena.source) { return false }
@@ -12,6 +12,7 @@ import Memory
 import Modules
 import Spans
 import Supplies
+import Types
 
 const nowhere: u32 = greatest(u32)
 
@@ -43,6 +44,32 @@ export positional fn callees(of: &Order, at: u32) -> [u32] {
 export positional fn has_code(m: &Modules.Module, at: u32) -> bool {
   let f = m.functions.get(at) else { return false }
   return f.marks & .imported == .none and f.code.regions.count > 0
+}
+
+/// How many functions the call [step] hands over, by their names, as blocks or as it was handed them itself: that many
+/// of [Core.Body.handed] from [Core.Step.extra] on.
+export positional fn handed_by(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> u32 {
+  if step.op != .call { return 0 }
+  let f = m.functions.get(step.number) else { return 0 }
+  return count(for param in f.params.each(m.params.used()) where types.row(param.type).is.form == .behaviour)
+}
+
+/// The function that [step] runs as the one [nth] of [runs]: the one that it calls, or one that it hands over by its
+/// name, which that function can run. None for a block, whose steps stand in the code themselves.
+export positional fn run_by(b: &Core.Body, step: Core.Step, nth: u32) -> u32? {
+  if nth == 0 { return if step.op == .call then step.number else none }
+  let one = b.handed[sat(step.extra + nth) - 1] else { return none }
+  return if one.is == .function then one.number else none
+}
+
+/// The run of the types that the function which [run_by] gives has for what it leaves open.
+export positional fn given_to(b: &Core.Body, step: Core.Step, nth: u32) -> u32 {
+  return if nth == 0 then step.other else (b.handed[sat(step.extra + nth) - 1] else Core.Handed()).types
+}
+
+/// How many functions [step] can run.
+export positional fn runs(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> u32 {
+  return if step.op == .call then sat(handed_by(&types, &m, step) + 1) else 0
 }
 
 // Puts which functions of the module [at] calls behind [to].
