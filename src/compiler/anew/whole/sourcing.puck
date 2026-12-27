@@ -76,6 +76,7 @@ export struct Unit {
   /// By the number of a function whether a value in its code is a secret, as the checks of secrets find it over core.
   secret: &[bool] = []
   stamp: [u8] = ""        /// [Reading.Read.stamp].
+  whole: [u8] = ""        /// [Reading.Read.whole].
   // What was written behind the module so far: the functions, the types that they name, and the constants of those
   // that name files. A reading that begins anew keeps them.
   derived: [Subjects.Derived] = []
@@ -408,7 +409,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   let wrong = p.wrong
   let faulty = p.faulty.count
   // Once more for what tests ask to be written, and once more for what that asks in turn.
-  for _ in 0..most_again {
+  for round in 0..most_again {
     for k in 0..p.units.count {
       if (p.units.get(k) else Unit()).is_asked and not plan(&p, &names, k, 0) { return false }
     }
@@ -418,7 +419,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
         if not read_tests(&p, &names, k, crew, &by) { return false }
       }
     }
-    if not p.again { break }
+    if not p.again or round + 1 == most_again { break }
     forget(&p)
     p.messages.truncate(told)
     p.told.truncate(kept)
@@ -687,6 +688,11 @@ positional fn run(p: &Program, names: &Names, crew: Crews.Crew, by: &Pages.Syste
   return not wave.failed and wave.left == 0 and not p.room.short
 }
 
+positional fn state_of(p: &Program, k: u32) -> u32 {
+  let unit = &p.units.used()[k] else { return 0 }
+  return unit.state
+}
+
 // Takes jobs whose turn it is, the longest first, until none is left.
 fn read_jobs(given: ptr) -> u32 {
   let reader = &view_from_pointer(&[Reader], given, 1)[0]
@@ -709,7 +715,8 @@ fn read_jobs(given: ptr) -> u32 {
     for k in p.done..p.jobs.count {
       let job = p.jobs.get(k) else { break }
       if job.is_taken or (best != nowhere and job.size <= longest) { continue }
-      if not all(for need in job.needs { (p.units.get(need) else Unit()).state == 3 }) { continue }
+      // Only the state is read, under the gate: a whole row would take in what a thread at work writes without it.
+      if not all(for need in job.needs { state_of(&p, need) == 3 }) { continue }
       best = k
       longest = job.size
     }
@@ -748,10 +755,13 @@ positional fn read_one(
   // The stamps of all that it imports, which its own takes in. Many names stand for one module, whose stamp is taken in
   // once.
   let imported = stack(Lists.List(u8))
+  let imported_whole = stack(Lists.List(u8))
   for n in 0..u32(min(length(job.needs), nowhere)) {
     let need = job.needs[n] else { break }
     let other = (p.units.get(need) else Unit()).stamp
     if n < job.relied or not contains(imported.used(), other) { reader.scratch.push_all(&imported, other) }
+    let whole = (p.units.get(need) else Unit()).whole
+    if not contains(imported_whole.used(), whole) { reader.scratch.push_all(&imported_whole, whole) }
   }
   // What is found of a module with a `migrate` hangs on the state before as well, so its stamp takes that in.
   let before = before_of(&p, unit.name)
@@ -766,7 +776,8 @@ positional fn read_one(
   let seen: &[Modules.Shown] = reader.room.zeros(p.units.count)
   if length(seen) < p.units.count { return false }
   for j in 0..p.units.count {
-    let one = p.units.get(j) else { break }
+    // By reference: a thread that reads this unit writes other fields of it.
+    let one = &p.units.used()[j] else { break }
     let is_seen = job.sees[j] else false
     var shown = Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface)
     if is_seen { if let had = p.shown.get(j) { shown = had } }
@@ -815,6 +826,7 @@ positional fn read_one(
         gate = view_from_pointer(&[Crews.Gate], address(wave.store), 1),
       ),
       imported = imported.used(),
+      imported_whole = imported_whole.used(),
       before = before,
     ), &by)
     let c = &to.writer
@@ -830,6 +842,7 @@ positional fn read_one(
     }
     unit.read = u64(place + 4096)
     unit.stamp = to.stamp
+    unit.whole = to.whole
     unit.told = reader.room.copy(Reading.learned(&to))
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
@@ -897,6 +910,7 @@ positional fn forget(p: &Program) {
     unit.read = 0
     unit.state = 0
     unit.stamp = ""
+    unit.whole = ""
     unit.secret = []
     unit.told = []
     if let own = &p.shown.used()[k] { own.module = [] }

@@ -42,17 +42,20 @@ positional fn put(c: &Writing.Writer, to: &Lists.List(u8), number: u64) {
 }
 
 /// The stamp of the module that [c] has read, whose node is [node]. [imported] has the stamps of the modules that it
-/// imports, one behind the other, [compiler] names the build, and [ran_code] says whether a constant took code.
+/// imports, one behind the other, [compiler] names the build, [ran_code] says whether a constant took code, and
+/// [ran_imports] is then [whole] of each import, and else nothing.
 export positional fn stamp(
   c: &Writing.Writer,
   node: u32,
   imported: [u8],
   compiler: [u8],
   ran_code: bool,
+  ran_imports: [u8],
 ) -> [u8] {
   let all = stack(Lists.List(u8))
   c.s.kept.push_all(&all, compiler)
   c.s.kept.push_all(&all, imported)
+  c.s.kept.push_all(&all, ran_imports)
   // The text of the module, around the bodies that nothing outside of them hangs on.
   let text = stack(Lists.List(u8))
   let source = c.s.tree.tokens.source
@@ -92,6 +95,16 @@ export positional fn stamp(
   return made.used()
 }
 
+/// The digest of the whole text of the module that [c] has read, whose node is [node], and of [imported], this for each
+/// module that it imports.
+export positional fn whole(c: &Writing.Writer, node: u32, imported: [u8]) -> [u8] {
+  let span = c.s.tree.span(node)
+  let all = stack(Lists.List(u8))
+  c.s.kept.push_all(&all, imported)
+  digest(&c, &all, c.s.tree.tokens.source[span.start..span.end] else "")
+  return hashed(&c, all.used())
+}
+
 /// The sha-256 of [bytes], in memory of the module.
 export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
   let made = stack(Lists.List(u8))
@@ -103,7 +116,9 @@ export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
 /// source has.
 export positional fn key(c: &Writing.Writer, what: [u8], of: [u8], at: u32) -> [u8] {
   let f = c.s.m.functions.get(at) else { return "" }
-  if f.node == nowhere or length(of) == 0 { return "" }
+  // The head of a generic function has the node of its versions and no code of its own, so it has no key: under one it
+  // would answer for the first of them.
+  if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
   let span = c.s.tree.span(f.node)
   let source = c.s.tree.tokens.source
   let all = stack(Lists.List(u8))

@@ -42,7 +42,7 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if folder == "" { return Checkouts.refuse(first = Codebook.apart, second = "", third = "") }
     return check(&m, all, folder)
   }
-  if Texts.starts_with(text = asked, front = "--") { return Usage.Codebook.unknown(command = "explain", option = asked) }
+  if Texts.starts_with(text = asked, front = "--") { return Usage.unknown(command = "explain", option = asked) }
   let wanted = Codebook.upper(&m, asked)
   let cases = stack(Lists.List(Codebook.Entry))
   for one in all { if one.code == wanted or Codebook.upper(&m, one.key) == wanted { m.room.push(&cases, one) } }

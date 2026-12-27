@@ -275,11 +275,15 @@ positional fn hold(t: &Table) {
 
 positional fn let_go(t: &Table) { let _ = atomic_exchange(u32, address(t.busy), 0) }
 
+// The rows and the runs are read while other threads enter more, without the lock. A number is handed over only once
+// what it stands for is written, and each list grows where it lies, so the memory is read and not the count beside it,
+// which another thread may be writing.
+
 /// The row of the type [number].
-export positional fn row(t: &Table, number: u32) -> Row { return t.rows.used()[number] else Row(is = Type()) }
+export positional fn row(t: &Table, number: u32) -> Row { return t.rows.memory[number] else Row(is = Type()) }
 
 /// The bytes of the run [number].
-export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.used()[number] else "" }
+export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.memory[number] else "" }
 
 /// Between which numbers the count of elements lies that a view of the type [type] can show, or for which there is room
 /// in the frame of a function if [is_room]. That takes a mebibyte at most.
@@ -823,7 +827,7 @@ export positional fn enter_word(t: &Table, number: u64) -> u32 {
 /// and an enum that holds something is first which variant it is and then what each of the variants holds, one behind
 /// the other. What lies in memory alone, as an array, is one.
 export positional fn atoms(t: &Table, type: u32) -> [u32] depth most_deep + 1 bound greatest(u32) {
-  let had = t.atoms_of.get(type) else 0
+  let had = t.noted(&t.atoms_of, type)
   if had != 0 { return t.types(had) }
   let is = t.row(type).is
   let own = stack([type, 0])
@@ -882,7 +886,16 @@ positional fn note_atoms(t: &Table, type: u32, own: [u32], others: [u32]) -> [u3
 /// Where among the [atoms] of the struct or the enum [type] those of each part begin.
 export positional fn firsts(t: &Table, type: u32) -> [u32] {
   let _ = t.atoms(type)
-  return t.types(t.firsts_of.get(type) else 0)
+  return t.types(t.noted(&t.firsts_of, type))
+}
+
+// What [list] has for [type]. Unlike the rows it moves as it grows, and it is filled in place, so it is read under the
+// lock. The run that it gives never changes.
+positional fn noted(t: &Table, list: &Lists.List(u32), type: u32) -> u32 {
+  t.hold()
+  let had = list.get(type) else 0
+  t.let_go()
+  return had
 }
 
 /// Where among the atoms of a value of [type] the atom [nth] of [open] stands, which is the same type before others

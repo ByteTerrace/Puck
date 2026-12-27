@@ -73,7 +73,9 @@ positional fn erases(c: &Writing.Writer, type: u32) -> bool depth Writing.most_n
   if is.form == .plain { return (is.kind.is_integer() or is.kind == .bool) and is.low == 0 }
   if is.form == .open { return is.marks & (.zeroed | .number) == .zeroed }
   if is.form == .array { return erases(&c, is.of) else false }
-  return is.form == .record and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
+  // Zeros have to be a value of the struct: whoever reads it again learns what its `where` says.
+  return is.form == .record and c.s.row(type).traits & .has_zero != .none
+      and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
 }
 
 /// Whether [found], which stands at [node], is a source of memory that can be asked. If not, it is told.
