@@ -2633,7 +2633,9 @@ positional fn assign_there(c: &Checking.Checking, node: u32, one: u32) {
   }
   if let lane = lane_there(&c, one) {
     let single = Operators.lane_of(&c, lane.found.type)
+    let since = c.draft.steps.count
     let made = placed(&c, from, single)
+    People.again(&c, lane.found.value, since, node)
     if made != nowhere { put_lane(&c, lane, made, node) }
     return
   }
@@ -2728,9 +2730,11 @@ positional fn put_target(c: &Checking.Checking, to: Target, made: u32) {
 positional fn write(c: &Checking.Checking, to: Checking.Found, from: u32, node: u32) {
   let d = &c.draft
   let is = c.row(to.type).is
+  let since = d.steps.count
   if c.row(to.type).traits & .in_place == .none {
     let made = placed(&c, from, to.type)
     if made == nowhere { return }
+    People.again(&c, to.value, since, node)
     let _ = d.put(Core.Step(op = .store, type = to.type), stack([to.value, made]))
     Keeping.written(&c, to.value, nowhere, node)
     Stirring.stirred(&c, to.value, to.type)
@@ -2739,6 +2743,7 @@ positional fn write(c: &Checking.Checking, to: Checking.Found, from: u32, node: 
   // `camps[i] = Camp(gold = 9)` has it begin anew there. The values are worked out before the first is written.
   let found = whole(&c, from, if is.form == .array then cell_of(&c, to.type) else to.type)
   keeps_apart(&c, to.value, found)
+  People.again(&c, to.value, since, node)
   fill(&c, to, found, from)
   if found.is != .broken { Stirring.stirred(&c, to.value, to.type) }
 }
@@ -2821,7 +2826,9 @@ positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around
   if let one = lane_there(&c, x) {
     let vector = read(&c, one.found, x)
     let single = Operators.lane_of(&c, one.found.type)
+    let since = d.steps.count
     let made = stepped(&c, op, lane(&c, vector, one.nth), y, node, becomes, single, around)
+    People.again(&c, one.found.value, since, whole)
     if made != nowhere { put_lane(&c, one, made, whole) }
     return
   }
@@ -2832,8 +2839,10 @@ positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around
     return
   }
   let was = read(&c, found, x)
+  let since = d.steps.count
   let made = stepped(&c, op, was, y, node, becomes, found.type, around)
   if made == nowhere { return }
+  People.again(&c, found.value, since, whole)
   let _ = d.put(Core.Step(op = .store, type = found.type), stack([found.value, made]))
   Keeping.written(&c, found.value, nowhere, whole)
 }
@@ -5773,8 +5782,12 @@ positional fn queried(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, a
     changes = true,
   ))
   let is_kept = own.way == .less or own.way == .more or own.way == .first or own.way == .position
-  let carried = stack([result, there])[0..if is_kept then 2 else 1]
-  let turns = begin_each(&c, over, parts, one, Limit(), Past(), carried)
+  let carried = stack(Lists.List(u32))
+  d.room.push(&carried, result)
+  if is_kept { d.room.push(&carried, there) }
+  // What its turns change besides goes along too, as how many words were drawn.
+  for local in assigned(&c, one) { noted(&c, &carried, local) }
+  let turns = begin_each(&c, over, parts, one, Limit(), Past(), carried.used())
   // What `where` picks.
   var picked = nowhere
   if parts.where_ != nowhere {
@@ -6518,11 +6531,11 @@ positional fn state_here(c: &Checking.Checking, node: u32, type: u32) -> Checkin
   }
   let d = &c.draft
   let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
-  let _ = d.put(Core.Step(op = .begin, flags = .made, type = type), stack([at]))
+  let _ = d.put(Core.Step(op = .begin, flags = .made, type = type, number = 1), stack([at]))
   Keeping.begun(&c, at)
   var made = place(&c, at, type, true)
   made.is_made = true
-  let begin = if type == c.m.state then Playing.played(&c, .begin) else nowhere
+  let begin = if type == c.m.state then Playing.begins(&c) else nowhere
   if begin == nowhere { return made }
   let owner = Playing.reads_owner(&c, (c.m.functions.get(begin) else Modules.Function()).node)
   if owner != 0 {

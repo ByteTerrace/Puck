@@ -176,8 +176,8 @@ export struct Row {
   bytes: u32 = 0
   align: u32 = 1
   room: u32 = 0
-  /// Where the parts of a struct lie in it ([Measures.place]), and where the numbers of any type do, a u32 for each. An
-  /// array is one number, whatever it holds.
+  /// Where the parts of a struct or a population lie in it ([Measures.place]), and where the numbers of any type do, a
+  /// u32 for each. An array is one number, whatever it holds.
   offsets: u32 = 0
   spots: u32 = 0
   /// How many types stand in each other there, itself and a number among them.
@@ -525,7 +525,7 @@ positional fn know(t: &Table, row: &Row) {
       (inherited & ~(.begins | .constant | .holds_address)) | .in_place | when(of.has(.addressed), .holds_address)
     }
     population {
-      row.take(pool(of, it.count))
+      t.know_pool(&row, of)
       let taken = (of.traits & (.addressed | .floating | .broken)) | when(of.has(.addressed), .holds_address)
       startable | .peopled | .in_place | taken
     }
@@ -625,11 +625,16 @@ positional fn array(of: Row, count: u32) -> Measures.Extent? {
   return one.array(count)
 }
 
-positional fn pool(of: Row, count: u32) -> Measures.Extent? {
-  let one = extent(of) else { return none }
-  let slots: u32 in 0..=Measures.most_slots = count else { return none }
-  let made = one.pool(slots = slots, makes = of.has(.peopled)) else { return none }
-  return made.all
+// How a population lies, whose members are [of], and where its parts begin: the bits of its slots, their generations, its
+// number, the members, and how many populations these got.
+positional fn know_pool(t: &Table, row: &Row, of: Row) {
+  row.bytes = too_large
+  let one = extent(of) else { return }
+  let slots: u32 in 0..=Measures.most_slots = row.is.count else { return }
+  let made = one.pool(slots = slots, makes = of.has(.peopled)) else { return }
+  row.take(made.all)
+  let number = Measures.numbered(slots = slots)
+  for at in stack([0, Measures.ages(slots = slots), number, made.first, sat(number + 8)]) { t.put(&t.offsets, at) }
 }
 
 positional fn know_plain(t: &Table, row: &Row) -> Traits {

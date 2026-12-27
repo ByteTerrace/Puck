@@ -28,7 +28,7 @@ import Types
 
 const nowhere: u32 = Checking.nowhere
 
-/// The parts of a population, as [Core.Op.member] numbers them.
+/// The parts of a population, as [Core.Op.member] numbers them and [Types.Row.offsets] says where they lie.
 export enum Part: u32 {
   rows = 0        /// A bit for each slot that is taken, in words.
   ages = 1        /// The generation of each slot.
@@ -179,14 +179,31 @@ export positional fn member(c: &Checking.Checking, at: Checking.Found, name: u32
     }
     c.missed = node
   }
-  let there = lives(&c, at, name, node)
-  let _ = d.check(.given, stack([there]), at.type, node, if c.fails == nowhere then c.nobody else c.fails)
-  return Checking.Found(
-    is = .place,
-    type = of,
-    value = element_of(&c, at, .members, d.atom(name, 0)),
-    writes = at.writes,
-  )
+  let alive = lives(&c, at, name, node)
+  let _ = d.check(.given, stack([alive]), at.type, node, if c.fails == nowhere then c.nobody else c.fails)
+  let there = element_of(&c, at, .members, d.atom(name, 0))
+  c.work.push(&c.named, Checking.Named(there = there, at = at, name = name))
+  return Checking.Found(is = .place, type = of, value = there, writes = at.writes)
+}
+
+/// Asks once more whether the member lives in which the place [to] lies, if there is one by its name and something was
+/// called since the step [since]: what a line works out for a member may have removed that, and then its `else` runs.
+export positional fn again(c: &Checking.Checking, to: u32, since: u32, node: u32) {
+  let d = &c.draft
+  let steps = d.steps.used()[since..] else { return }
+  if c.fails == nowhere or d.is_dead or not any(for one in steps { one.op == .call or one.op == .call_block }) {
+    return
+  }
+  var at = to
+  while at != nowhere bound 4096 {
+    if let own = first_position(for one in c.named.used() where one.there == at) {
+      let one = c.named.get(own) else { return }
+      let _ = d.check(.given, stack([lives(&c, one.at, one.name, node)]), one.at.type, node, c.fails)
+    }
+    let step = d.maker(at)
+    if step.op != .member and step.op != .element and step.op != .holding and step.op != .whole { return }
+    at = d.reads(step)[0] else nowhere
+  }
 }
 
 /// Tells that the member which [node] names may be gone.
@@ -433,7 +450,9 @@ export positional fn begin(
   let first = load(&c, element_of(&c, at, .rows, if words > 1 then d.counter(own.outer) else d.number(word, 0)), long)
   own.left = d.declare(Draft.Local(type = long, stands = .value, value = first, changes = true))
   d.room.push(&all, own.left)
-  own.inner = d.begin_loop(Core.Step(op = .loop, flags = .made, node = node), [], 0, all.used())
+  // A turn for each bit that is set.
+  let most = if words > 1 then 64 else max(c.row(at.type).is.count, 1)
+  own.inner = d.begin_loop(Core.Step(op = .loop, flags = .made, node = node, other = most), [], 0, all.used())
   if own.outer == nowhere { own.outer = own.inner }
   let left = d.standing(own.left)
   let has = d.pure(Core.Step(op = .unequal, type = c.plain(.bool)), stack([left, d.number(long, 0)]))

@@ -129,6 +129,9 @@ export struct Set { by: u32 = nowhere script: u32 = nowhere node: u32 = nowhere 
 /// How often the block that is written drew from the random source [source] by now: the variable [local].
 export struct Counted { source: u32 = nowhere local: u32 = nowhere }
 
+/// That the place [there] is the member of the population [at] which has the name [name], if that lives.
+export struct Named { there: u32 at: Found name: u32 }
+
 /// That the call by the step [step] of the function [function] does not show that it is less deep than that.
 export struct Loose { function: u32 = nowhere step: u32 = nowhere }
 
@@ -171,6 +174,7 @@ export struct Checking {
   /// The one that a member which is gone goes to, where its script is started, stopped or asked: nobody runs then.
   nobody: u32
   missed: u32               /// The node of the last member that goes there, or [nowhere].
+  named: Lists.List(Named)  /// The members of populations whose places were looked up by their names.
   around: Lists.List(Around)
   split: Lists.List(u32)    /// The names of the variables to whose members something is assigned.
   plays: bool               /// Whether the fields of the state go by their names here, as in `tick`.

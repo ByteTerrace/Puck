@@ -35,6 +35,16 @@ export positional fn named(c: &Checking.Checking, name: [u8]) -> u32 {
   return if name == "tick" then played(&c, .tick) else if name == "begin" then played(&c, .begin) else nowhere
 }
 
+/// The function that `stack(State)` plays, which is the `begin` of the module, or [Checking.nowhere]. A test that calls
+/// `begin` anywhere has it when it says.
+export positional fn begins(c: &Checking.Checking) -> u32 {
+  let node = c.test.node
+  let calls = any(for at in node..max(node, c.tree.node(node).next) {
+    c.kind(at) == .Invoke and c.kind(c.first(at)) == .Name and c.word(at, 0) == "begin"
+  })
+  return if calls then nowhere else played(&c, .begin)
+}
+
 /// The name of the first input with the state of another module that the code of [node] reads, or 0.
 export positional fn reads_owner(c: &Checking.Checking, node: u32) -> u32 {
   for at in node..max(node, c.tree.node(node).next) {

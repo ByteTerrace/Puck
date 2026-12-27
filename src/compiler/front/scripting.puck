@@ -26,9 +26,6 @@ import Waiting
 
 const nowhere: u32 = Checking.nowhere
 
-/// The field with the lower half of the number of the last tick, for the passes that show how long a script waits.
-export const clock_name: [u8] = "_clock"
-
 /// What the parameters of the code of a script are, whose struct each has one.
 export enum Given: u32 { led = 0 number = 1 crowd = 2 slot = 3 }
 
@@ -83,7 +80,7 @@ export positional fn members(c: &Checking.Checking, of: u32, node: u32, parts: &
     c.work.push(&parts, part)
   }
   if of == 0 and shows_left(&c) {
-    c.work.push(&parts, Types.Part(name = c.run(clock_name), type = c.plain(.u32)))
+    c.work.push(&parts, Types.Part(name = c.run(Modules.clock_name), type = c.plain(.u32)))
   }
   if let rows = Stirring.member(&c, parts.used()) {
     c.work.push(&parts, rows)
@@ -93,7 +90,7 @@ export positional fn members(c: &Checking.Checking, of: u32, node: u32, parts: &
 }
 
 // Whether a pass shows how long a script still waits. No shader knows the tick, so the state then has the lower half of
-// its number in [clock_name].
+// its number in [Modules.clock_name].
 positional fn shows_left(c: &Checking.Checking) -> bool {
   return any(for pass in c.m.passes.used() {
     any(for at in pass.node..c.tree.node(pass.node).next where c.kind(at) == .Select {
@@ -391,7 +388,7 @@ export positional fn go_on(c: &Checking.Checking) {
   let d = &c.draft
   d.is_dead = false
   let state = Checking.Found(is = .place, type = c.m.state, value = c.state, writes = true)
-  let shown = c.run(clock_name)
+  let shown = c.run(Modules.clock_name)
   if let at = first_position(for one in c.parts(c.m.state) where one.name == shown) {
     let word = c.plain(.u32)
     let now = d.pure(Core.Step(op = .wrap, type = word), stack([clock(&c)]))
@@ -541,7 +538,7 @@ positional fn begin_bits(c: &Checking.Checking, first: u32, row: u32, more: u32)
   let word = c.plain(.u32)
   let left = d.declare(Draft.Local(type = long, stands = .value, value = first, changes = true))
   let changed = stack([left, more])[0..if more == nowhere then 1 else 2]
-  let at = d.begin_loop(Core.Step(op = .loop, flags = .made), [], 0, changed)
+  let at = d.begin_loop(Core.Step(op = .loop, flags = .made, other = Stirring.slots), [], 0, changed)
   let now = d.standing(left)
   ends_unless(&c, at, Stirring.ask(&c, .unequal, now, d.number(long, 0)))
   let low = d.pure(Core.Step(op = .trailing_zeros, type = word), stack([now]))

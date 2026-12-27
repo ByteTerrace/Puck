@@ -170,6 +170,9 @@ export struct Function {
 /// Whether the depth that [f] states is a number, by which its calls are counted while they run.
 export positional fn counts(f: Function) -> bool { return f.depth != 0 and f.falls.count == 0 }
 
+/// The field with the lower half of the number of the last tick, for the passes that show how long a script waits.
+export const clock_name: [u8] = "_clock"
+
 /// Functions that call each other round and round.
 export struct Cycle {
   depth: u32 = 0            /// How many calls of those that count them can be open at once, or 0 where none does,

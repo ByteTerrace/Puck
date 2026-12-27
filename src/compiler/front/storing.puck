@@ -4,8 +4,10 @@ module Storing
 import Bounds
 import Core
 import Edges
+import Kinds
 import Lists
 import Lowered
+import Modules
 import Pir
 import Types
 import Views
@@ -202,11 +204,90 @@ export positional fn moves(l: &Lowered.Lowered, to: Lowered.Place, from: Lowered
   l.region = outer
 }
 
-/// Has what lies at [to] begin as its type [type] says. All of it is zeros by now if [is_zero].
-export positional fn begins(l: &Lowered.Lowered, to: Lowered.Place, type: u32, is_zero: bool) {
-  let row = l.row(type)
-  if not is_zero { clears(&l, to, row.bytes) }
+/// Has what lies at [to] begin as its type [type] says. All of it is zeros by now if [is_zero]. If it [numbers] them
+/// the populations in it get a number each, else they keep the one that they have.
+export positional fn begins(l: &Lowered.Lowered, to: Lowered.Place, type: u32, is_zero: bool, numbers: bool) {
+  if not is_zero { blanks(&l, type, to) else { return } }
   starts(&l, type, to) else { return }
+  if numbers { numbered(&l, type, to, 0, Lowered.nowhere) else { return } }
+}
+
+// Writes zeros over a value of [type] that lies at [to], but for what goes on when it begins anew: the number of a
+// population and the generations of its slots, so that the name of a member from before leads to nobody, and the tick
+// that the state shows a pass, which no source declares.
+positional fn blanks(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound 1 << 20 {
+  let types = &l.types[0] else { return }
+  let row = types.row(type)
+  let offsets = types.types(row.offsets)
+  if row.is.form == .population {
+    let first = offsets[3] else 0
+    clears(&l, to, offsets[1] else 0)
+    clears(&l, Lowered.behind(to, first), sat(row.bytes - first))
+    return
+  }
+  if row.is.form == .array and row.traits & .peopled != .none {
+    let one = begin(&l, row.is.count)
+    blanks(&l, row.is.of, step(&l, to, one.k, types.row(row.is.of).bytes))
+    ends(&l, one)
+    return
+  }
+  // What lies between two of these goes at once.
+  var from: u32 = 0
+  let parts = if row.is.form == .record then types.parts(row.is.parts) else []
+  for k in 0..length(parts) {
+    let is_clock = types.run(parts[k].name) == Modules.clock_name
+    if types.row(parts[k].type).traits & .peopled == .none and not is_clock { continue }
+    let at = offsets[k] else 0
+    clears(&l, Lowered.behind(to, from), sat(at - from))
+    if not is_clock { blanks(&l, parts[k].type, Lowered.behind(to, at)) }
+    from = sat(at + types.row(parts[k].type).bytes)
+  }
+  clears(&l, Lowered.behind(to, from), sat(row.bytes - from))
+}
+
+// How many populations lie in a value of [type], but for those that the members of one hold.
+positional fn peoples(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep + 1 bound 1 << 20 {
+  let types = &l.types[0] else { return 0 }
+  let row = types.row(type)
+  if row.traits & .peopled == .none { return 0 }
+  if row.is.form == .population { return 1 }
+  if row.is.form == .array { return sat(peoples(&l, row.is.of) * row.is.count) }
+  var all: u64 = 0
+  for one in types.parts(row.is.parts) { all = sat(all + peoples(&l, one.type)) }
+  return all
+}
+
+// Gives each population in the value of [type] at [to] a number of its own, as a world does with those of its
+// instances: in the upper half of 64 bits, from [first] on in the order in which they lie, and [more] on top of that if
+// there is such a number.
+positional fn numbered(l: &Lowered.Lowered, type: u32, to: Lowered.Place, first: u64, more: u32) depth Types.most_deep
+    + 1 bound 1 << 20 {
+  let types = &l.types[0] else { return }
+  let row = types.row(type)
+  if row.traits & .peopled == .none { return }
+  let offsets = types.types(row.offsets)
+  let word = Pir.single(kind = .u64)
+  if row.is.form == .population {
+    let own = l.constant(word, wrap(first << 32))
+    let number = if more == Lowered.nowhere then own else l.both(.add, .wrap, more, own)
+    l.write(number, Lowered.behind(to, offsets[2] else 0), .none)
+    return
+  }
+  if row.is.form == .array {
+    let each: u64 = wrap(peoples(&l, row.is.of) << 32)
+    let one = begin(&l, row.is.count)
+    let by = l.both(.multiply, .wrap, l.into(one.k, word), l.constant(word, each))
+    let next = if more == Lowered.nowhere then by else l.both(.add, .wrap, more, by)
+    numbered(&l, row.is.of, step(&l, to, one.k, types.row(row.is.of).bytes), first, next)
+    ends(&l, one)
+    return
+  }
+  var before = first
+  let parts = types.parts(row.is.parts)
+  for k in 0..length(parts) {
+    numbered(&l, parts[k].type, Lowered.behind(to, offsets[k] else 0), before, more)
+    before = sat(before + peoples(&l, parts[k].type))
+  }
 }
 
 // Writes the numbers with which a value of [type] begins that are not zero.
@@ -358,3 +439,61 @@ export positional fn bytes_of(l: &Lowered.Lowered, type: u32) -> u32 { return l.
 
 /// The core's name for no value.
 export const nothing: u32 = Core.nowhere
+
+// ---- Chosen elements of a block
+
+const vector_bytes: u32 = 32
+const word_bytes: u32 = 8
+
+/// Puts those of the [count] numbers of [bytes] bytes at [from] to the front of [to] whose bits the `u64` [chosen] has,
+/// in their order, and zeros behind them. Returns how many there are. A block goes in vectors of 32 bytes, or where it
+/// has fewer in words, and each part begins where the ones before it end. All of it is read before anything is written.
+export positional fn packs(
+  l: &Lowered.Lowered,
+  to: Lowered.Place,
+  from: Lowered.Place,
+  chosen: u32,
+  count: u32,
+  bytes: u32,
+) -> u32 {
+  let word = Pir.single(kind = .u32)
+  let long = Pir.single(kind = .u64)
+  let size = sat(count * bytes)
+  let is_whole = size >= vector_bytes
+  let each = if is_whole then vector_bytes else word_bytes
+  let lanes: u32 in 1..=32 = clamp(each / max(bytes, 1), 1, 32)
+  let kind: Kinds.Kind = if bytes == 1 then .u8 else if bytes == 2 then .u16 else if bytes == 4 then .u32 else .u64
+  let type = if is_whole then Pir.vector(kind = kind, lanes = wrap(u8(lanes))) else long
+  let parts = stack(Lists.List(u32))
+  for k in 0..size / each { l.c.room.push(&parts, l.read(type, Lowered.behind(from, sat(k * each)), .none)) }
+  let most: u64 = (1u64 << lanes) - 1
+  var before = l.zero(word)
+  for k in 0..parts.count {
+    let down = if k == 0 then chosen else l.both(.shift_right, .proved, chosen, l.constant(long, u128(sat(k * lanes))))
+    let which = l.of_one(.wrap, l.both(.bits_and, .proved, down, l.constant(long, most)), word)
+    let part = parts.get(k) else 0
+    let bits = if is_whole then which else of_each_byte(&l, which, bytes)
+    let made = l.give(Pir.Step(op = if is_whole then .lanes_squeeze else .bytes_pack), stack([part, bits]), type)
+    let there = if k == 0 then to else step(&l, to, below(&l, before, sat(k * lanes)), bytes)
+    l.write(made, there, .none)
+    if k == 0 { for more in 1..parts.count { l.write(l.zero(type), Lowered.behind(to, sat(more * each)), .none) } }
+    let own = l.of_one(.count_ones, which, word)
+    before = if k == 0 then own else l.both(.add, .proved, before, own)
+  }
+  return before
+}
+
+// The number [x], which is at most [most].
+positional fn below(l: &Lowered.Lowered, x: u32, most: u32) -> u32 {
+  let extra = l.c.room.put_all(&l.c.numbers, stack([0u128, u128(most)]))
+  return l.give(Pir.Step(op = .prove, extra = extra), stack([x]), Pir.single(kind = .u32))
+}
+
+// A bit for each byte of numbers of [bytes], of which [which] has a bit for each.
+positional fn of_each_byte(l: &Lowered.Lowered, which: u32, bytes: u32) -> u32 {
+  if bytes <= 1 { return which }
+  let word = Pir.single(kind = .u32)
+  let first: u32 = if bytes == 2 then 0x55 else if bytes == 4 then 0x11 else 1
+  let set = l.both(.deposit, .proved, which, l.constant(word, first))
+  return l.both(.multiply, .proved, set, l.constant(word, (1u32 << min(bytes, 8)) - 1))
+}

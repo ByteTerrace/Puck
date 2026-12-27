@@ -114,10 +114,15 @@ positional fn meant(kind: Kinds.Kind) -> Kinds.Kind {
 /// The number [v] in steps of which [unit] are the number 1, in [type]: its low bits, if that does not have it.
 export positional fn in_steps(l: &Lowered.Lowered, v: u32, unit: Edges.End, type: Pir.Type) -> u32 {
   let has = l.unit(v)
-  let x = l.as_type(v, type)
-  if has == unit { return x }
+  if has == unit { return l.as_type(v, type) }
   let by = unit.quotient(has)
-  return times(&l, x, by)
+  let own = l.body.value(v)
+  if own.is == .constant { return l.number(type, (l.body.numbers[own.of] else Edges.End()).times(by)) }
+  // The steps of a fixed-point number are a whole number, and only as such they can be counted so many times.
+  if type.kind.is_fixed() {
+    return l.stored(times(&l, l.as_type(v, Pir.vector(kind = .i64, lanes = type.lanes)), by), type)
+  }
+  return times(&l, l.as_type(v, type), by)
 }
 
 // [x] times the number [by], which is above zero, with the low bits of what comes of it.
@@ -559,15 +564,37 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   if result.kind.is_float() {
     return l.both(own.op.machine(), .proved, l.as_type(a, result), l.as_type(b, broad(&l, b, result)))
   }
-  var type = holding(&l, hull(&l, a, b), a)
+  let by = l.range_here(b)
+  let all = hull(&l, a, b)
+  var type = holding(&l, all, a)
+  // The least number of a type over -1 is none of it, and what is left of it by -1 is worked out by the same step.
+  let is_far = type.kind.is_signed()
+      and by.low.near() <= -1
+      and by.high.near() >= -1
+      and l.range(a).low == Bounds.full(type.kind).low
+  if is_far and own.op == .remainder and type.kind.bytes() >= 8 and result.lanes <= 1 {
+    return l.into(left_of(&l, l.as_type(a, type), divisor(&l, b, type)), result)
+  }
+  if is_far { type = holding(&l, all.join(Bounds.Range(low = l.range(a).low.more(-1), high = all.high)), a) }
   type.lanes = result.lanes
   let x = widened(&l, l.as_type(a, broad(&l, a, type)), type)
   let y = divisor(&l, b, broad(&l, b, type))
-  let by = l.range_here(b)
-  // The least number of a type over -1 is none of it.
-  let is_far = type.kind.is_signed() and by.low.near() <= -1 and by.high.near() >= -1
-  let near = if is_far then proved(&l, x, l.range(a)) else x
+  let near = if by.low.near() <= -1 and by.high.near() >= -1 then proved(&l, x, l.range(a)) else x
   return l.into(l.both(own.op.machine(), .proved, near, y), result)
+}
+
+// What is left of [x] by [y], two numbers of 64 or 128 bits with a sign, where the least number stands beside -1: what is
+// left of their sizes, with the sign of [x].
+positional fn left_of(l: &Lowered.Lowered, x: u32, y: u32) -> u32 {
+  let type = l.c.type(x)
+  let bare = Pir.single(kind = type.kind.unsigned_of())
+  let zero = l.zero(type)
+  let is_below = l.both(.less, .proved, x, zero)
+  let p = l.of_one(.wrap, l.chosen(is_below, l.both(.subtract, .wrap, zero, x), x), bare)
+  let q = l.of_one(.wrap, l.chosen(l.both(.less, .proved, y, zero), l.both(.subtract, .wrap, zero, y), y), bare)
+  let some = claimed(&l, q, Bounds.full(bare.kind), true)
+  let rest = l.of_one(.wrap, l.both(.remainder, .proved, p, some), type)
+  return l.chosen(is_below, l.both(.subtract, .wrap, zero, rest), rest)
 }
 
 positional fn extreme(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {

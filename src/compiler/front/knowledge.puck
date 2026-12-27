@@ -3060,11 +3060,12 @@ positional fn is_less_deep(k: &Knowledge, own: Core.Step) -> bool {
   return not s.is_far and k.r.proves(&s)
 }
 
-/// The most turns that the loop [at] takes, by its header or by what is known of its ends, or 0 where that has no end.
+/// The most turns that the loop [at] takes, by its header, by what is known of its ends or by who made it, or 0 where
+/// it has no end.
 export positional fn most_turns(k: &Knowledge, at: u32) -> u32 {
   let own = k.body.step(at)
   if own.flags & .limited != .none { return own.number }
-  if own.flags & .counts == .none { return 0 }
+  if own.flags & .counts == .none { return if own.flags & .made != .none then own.other else 0 }
   let from = k.made[k.body.read(own, 0)] else Bounds.any
   let until = k.made[k.body.read(own, sat(own.operands.count - 1))] else Bounds.any
   return clamp(until.high.minus(from.low).near(), 1, greatest(u32))

@@ -128,7 +128,9 @@ export enum Op {
   load               /// What lies at a place.
   store              /// Puts the second at the first.
   copy               /// Copies what lies at the second place to the first, however much it is.
-  begin              /// Has what lies at a place begin as its type says.
+  /// Has what lies at a place begin as its type says. The populations in it keep their numbers for a [Step.number] of
+  /// 0, and get one each for 1, as where a test makes a state.
+  begin
   fill               /// Puts the second into every element of the array at the first, or of as many as the third says.
   move_elements      /// Copies as many elements as the third says from the second place to the first.
   is_same            /// Whether as many elements at two places are the same as the third says.
@@ -329,8 +331,8 @@ export struct Step {
   to: u32 = nowhere       /// The construct that it leaves, begins again or, for a check that fails, goes to, or none.
   number: u32 = 0         /// The number that its [op] speaks of,
   /// and another one. Of a [Op.call] these are the types for what the function leaves open. Of a [Op.loop] it is the
-  /// most turns that the proof found, or 0 where it found no end, and of a [Check.turns] what is said past the last
-  /// one.
+  /// most turns that the proof found or that whoever made it says, or 0 where it has no end, and of a [Check.turns]
+  /// what is said past the last one.
   other: u32 = 0
   /// Of a [Op.call] the first of its [Body.handed]. Of a [Op.check] that goes to an [Op.attempt] where in the operands
   /// the values begin that the second region of that begins with, as many as that takes.

@@ -1875,11 +1875,9 @@ positional fn bounds(w: &Lowering, at: u32, own: Core.Step, row: u32, turns_once
     return
   }
   if own.flags & .counts == .none {
-    // One in a script that waits in each turn never gets to the next one here.
-    if turns_once {
-      step.number = 1
-      step.traits = step.traits | .ends
-    }
+    // One in a script that waits in each turn never gets to the next one here. One without an end has no number.
+    step.number = if turns_once then 1 else i64(own.other)
+    step.traits = step.traits | .ends
     return
   }
   let from = w.l.range(w.l.body.read(own, 0))
@@ -2324,7 +2322,7 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
       // Room is zeros where it is made, and so where the step behind that begins with it. What begins anew is not.
       let maker = l.body.value(a)
       let is_fresh = maker.is == .result and maker.of + 1 == at and l.body.step(maker.of).op == .stack
-      Storing.begins(&l, l.place(a), own.type, is_fresh)
+      Storing.begins(&l, l.place(a), own.type, is_fresh, own.number != 0)
     }
     load { l.loads(own.value, l.body.value(own.value).type, l.place(a), .none) }
     store { l.stores(b, own.type, l.place(a), .none) }
@@ -2332,6 +2330,11 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
     fill { Storing.fills(&l, l.place(a), own.type, b, l.body.read(own, 2)) }
     move_elements { Storing.moves(&l, l.place(a), l.place(b), own.type, l.body.read(own, 2)) }
     is_same { l.set(own.value, same(&w, l.place(a), l.place(b), own.number, l.body.read(own, 2))) }
+    pack {
+      let chosen = l.as_type(l.body.read(own, 2), Pir.single(kind = .u64))
+      let bytes = l.row(own.other).bytes
+      l.sets(own.value, Storing.packs(&l, l.place(a), l.place(b), chosen, own.number, bytes))
+    }
     text {
       l.sets(
         own.value,
