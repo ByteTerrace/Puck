@@ -37,7 +37,9 @@ export positional fn change(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   return code
 }
 
-positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page { return w.names.table.pages.get(at) else Symbols.Page() }
+positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
+  return w.names.table.pages.get(at) else Symbols.Page()
+}
 
 // Takes [text], a list in brackets, apart. Returns `false` if it is none.
 positional fn split(w: &Refactors.Work, m: &Shell.Shell, text: [u8], to: &Lists.List(Param)) -> bool {

@@ -70,8 +70,8 @@ export positional fn list(
   return programs(&m, words, &all) and all(for one in all.used() { add(&m, &l, one.files, &to) })
 }
 
-/// Puts the paths of the programs that [words] name behind [to], or of all that the checkout has. Returns `false` once it
-/// said why not.
+/// Puts the paths of the programs that [words] name behind [to], or of all that the checkout has. Returns `false` once
+/// it said why not.
 export positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Listed)) -> bool {
   if length(words) > 0 {
     let paths = stack(Lists.List(Shell.Path))

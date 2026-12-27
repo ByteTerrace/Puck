@@ -1,6 +1,6 @@
-/// Programs that stay read and checked from one command to the next of the same process ([Attending]). A program is either
-/// all sources of some paths, or a root file and the folders in which its modules are looked up. Of each module stays
-/// what its names stood for when it was right last, so a rename has them also while somebody writes elsewhere.
+/// Programs that stay read and checked from one command to the next of the same process. A program is either all
+/// sources of some paths, or a root file and the folders in which its modules are looked up. Of each module stays what
+/// its names stood for when it was right last, so a rename has them also while somebody writes elsewhere.
 ///
 ///     let at = kept.find(&m, words) else { return 1 }        // finds the files, and reads those that changed
 ///     kept.settle(&m, at, [module])                          // checks what these need and nobody has checked yet
@@ -61,7 +61,7 @@ export struct Program {
   files: Lists.List(u32)       /// In [KeptFiles.Store.files], first those that were asked for.
   named: u32 = 0               /// How many those are.
   modules: Lists.List(u32)     /// In [Store.modules].
-  missing: Lists.List(Missing) /// What code asks for and nobody has.
+  missing: Lists.List(Missing)  /// What code asks for and nobody has.
 }
 
 /// A name of a module that is nowhere, and a file that asks for it.
@@ -188,7 +188,8 @@ positional fn read_modules(s: &Store, m: &Shell.Shell, file: u32) {
     let kind = tree.kind(node)
     if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
       let name = tree.own_name(node, 1)
-      let had = first(for k in own.used() where s.module(k).name == name and s.module(k).kind == kind { k }) else nowhere
+      let had = first(for k in own.used() where s.module(k).name == name and s.module(k).kind == kind { k })
+          else nowhere
       let place = if had == nowhere then s.modules.count else had
       if had == nowhere {
         s.room.push(&s.modules, Module(file = file, name = s.room.copy(name), kind = kind, asks = []))
@@ -485,7 +486,7 @@ export positional fn settle(s: &Store, m: &Shell.Shell, program: u32, wanted: [u
         if not is_near or (map.of[at] else .wrong) != .later { continue }
         let is_ready = turn == most_rounds
             or (if others == 0 then one.tree != s.tree(one.file)
-              else all(for name in one.asks { is_known(&map, name.text, at) }))
+                else all(for name in one.asks { is_known(&map, name.text, at) }))
         if not is_ready { continue }
         count += 1 else { break }
         spread(&s, &m, &map, at, &some)

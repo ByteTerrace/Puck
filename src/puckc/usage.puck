@@ -734,6 +734,16 @@ const lines: [Line] = [
     false,
     "                                          new one from each line. Nothing is written if more than names would change."
   ),
+  (
+    "rename",
+    false,
+    "                                          --root <file> <folder>... in the place of paths names a program by its root"
+  ),
+  (
+    "rename",
+    false,
+    "                                          and the folders for its modules, an earlier one first, also for change and move."
+  ),
   ("change", false, "puckc change <function> <parameters> [<path>... [--and <path>...]...]"),
   (
     "change",

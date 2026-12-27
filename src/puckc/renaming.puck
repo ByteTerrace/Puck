@@ -127,7 +127,11 @@ positional fn is_readable(w: &Refactors.Work, all: [Wish]) -> bool {
     let span = file.tree.span(item)
     let mistakes = file.mistakes
     if not any(for m in mistakes { m.start >= span.start and m.start <= span.end }) { continue }
-    Refactors.say("No files changed: ", w.line(one.name.page, start), " has a mistake, so nobody can say what it declares")
+    Refactors.say(
+      "No files changed: ",
+      w.line(one.name.page, start),
+      " has a mistake, so nobody can say what it declares",
+    )
     return false
   }
   return true
@@ -289,7 +293,9 @@ positional fn list_wanted(w: &Refactors.Work, text: [u8], to: &Lists.List(Asked)
   }
 }
 
-positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page { return w.names.table.pages.get(at) else Symbols.Page() }
+positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page {
+  return w.names.table.pages.get(at) else Symbols.Page()
+}
 
 positional fn text_of(w: &Refactors.Work, n: Symbols.Name) -> [u8] {
   let own = stack(n)
@@ -856,7 +862,11 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
       sat(line += 1)
       let is_one = any(for one in all { is_named(&w, own, one) })
       if is_one {
-        Refactors.say("  look at ", m.shown(page.text), w.names.table.room.joined([":", w.names.table.room.decimal(line)]))
+        Refactors.say(
+          "  look at ",
+          m.shown(page.text),
+          w.names.table.room.joined([":", w.names.table.room.decimal(line)]),
+        )
       }
     }
   }

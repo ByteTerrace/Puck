@@ -41,8 +41,8 @@ export struct Work {
 /// Which programs a command is about, and where it may write.
 export struct Scope { root: [u8] = "" paths: Lists.List(Shell.Path) }
 
-/// Takes the words of the command [command] apart: `--root` with a file, and paths with `--and` between programs. Returns
-/// `false` once it said which option there is not.
+/// Takes the words of the command [command] apart: `--root` with a file, and paths with `--and` between programs.
+/// Returns `false` once it said which option there is not.
 export positional fn read_scope(m: &Shell.Shell, command: [u8], words: [Shell.Path], to: &Scope) -> bool {
   var at: u64 = 0
   while at < length(words) bound Views.most {
@@ -342,7 +342,14 @@ export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Sa
         let part = behind(start, length(module))
         if home != module { let _ = Alterations.put(&w.names.table, &w.edits, k, start, part, home) }
         if one.now == one.was { continue }
-        let _ = Alterations.put(&w.names.table, &w.edits, k, behind(part, 1), behind(part, sat(length(name) + 1)), one.now)
+        let _ = Alterations.put(
+          &w.names.table,
+          &w.edits,
+          k,
+          behind(part, 1),
+          behind(part, sat(length(name) + 1)),
+          one.now,
+        )
       }
     }
   }
@@ -389,12 +396,15 @@ export positional fn check(w: &Work, m: &Shell.Shell, words: [Shell.Path], also:
   return w.are_exact(&m, w.names.asked_pages())
 }
 
-/// Whether the [pages] were checked as they are now. Else it says what is in the way.
+/// Whether the [pages] are right as they are now, which it checks where nobody knows. Else it says what is in the way.
 export positional fn are_exact(w: &Work, m: &Shell.Shell, pages: [u32]) -> bool {
+  if not w.names.settle(&m, pages) { return no_memory() }
   var is_whole = true
   for at in pages {
     if (w.names.standing[at] else .wrong) == .exact or page(&w, at).kind != .Module { continue }
-    if is_whole { say("No files changed: this has to know what every name stands for, and that nobody can say now of", "", "") }
+    if is_whole {
+      say("No files changed: this has to know what every name stands for, and that nobody can say now of", "", "")
+    }
     is_whole = false
     say("  ", page(&w, at).name, why_not(&w, &m, at))
   }

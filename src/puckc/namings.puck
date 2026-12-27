@@ -1,6 +1,6 @@
-/// What programs that stay read declare, and which places name some words of it, as a [Symbols.Table] for whoever renames,
-/// moves or changes a declaration. Only the sources that have one of the words are looked at, and of these only what is
-/// not known is checked:
+/// What programs that stay read declare, and which places name some words of it, as a [Symbols.Table] for whoever
+/// renames, moves or changes a declaration. Only the sources that have one of the words are looked at, and of these
+/// only what is not known is checked:
 ///
 ///     namings.open(&m, &kept, programs)
 ///     namings.gather(&m, ["price"])
@@ -195,6 +195,29 @@ positional fn gather_in(n: &Namings, m: &Shell.Shell, marks: [bool]) -> bool {
   return not t.room.short and not m.room.short
 }
 
+/// Checks the pages [pages] as far as nothing wrong is in the way, for somebody to whom it is not enough that [gather]
+/// knows what they name. [Namings.standing] says how they stand then. Returns `false` if the system gives no memory.
+export positional fn settle(n: &Namings, m: &Shell.Shell, pages: [u32]) -> bool {
+  let kept = &store(&n)[0]
+  for k in 0..length(n.programs) {
+    let program = n.programs[k] else { break }
+    let some = stack(Lists.List(u32))
+    for page in pages {
+      let at = n.modules.get(page) else { continue }
+      if any(for one in files_of(&n, k) { one == kept.module(at).file }) { m.room.push(&some, at) }
+    }
+    if some.count == 0 { continue }
+    let map = stack(KeptPrograms.Map)
+    if not kept.settle(&m, program, some.used(), &map) { return false }
+    for page in pages {
+      let at = n.modules.get(page) else { continue }
+      let stands = map.of[at] else { continue }
+      if stands != .unknown { n.standing[page] = stands else { continue } }
+    }
+  }
+  return true
+}
+
 /// The pages that [gather] looked at last.
 export positional fn asked_pages(n: &Namings) -> [u32] {
   let all = stack(Lists.List(u32))
@@ -259,14 +282,7 @@ positional fn map_of(r: &Reading) -> &[KeptPrograms.Map] where length(result) ==
 }
 
 // Takes the places in the sources [marks] of one program. [wanted] gets the pages of which a check would tell more.
-positional fn take(
-  n: &Namings,
-  m: &Shell.Shell,
-  program: u32,
-  map: &KeptPrograms.Map,
-  marks: [bool],
-  wanted: &[bool],
-) {
+positional fn take(n: &Namings, m: &Shell.Shell, program: u32, map: &KeptPrograms.Map, marks: [bool], wanted: &[bool]) {
   let t = &n.table
   let kept = &store(&n)[0]
   for at in kept.modules_in(program) {

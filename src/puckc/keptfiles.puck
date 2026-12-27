@@ -1,5 +1,5 @@
-/// The sources that a command has read, by their paths, for the next command of the same process ([Attending]): a file is
-/// read again only once its time or its size is another one.
+/// The sources that a command has read, by their paths, for the next command of the same process: a file is read again
+/// only once its time or its size is another one.
 ///
 ///     files.begin_round()
 ///     let at = files.number(path)
@@ -252,8 +252,8 @@ positional fn folder_number(s: &Store, path: [u8]) -> u32 {
   return s.folders.count - 1 else 0
 }
 
-/// Puts the numbers of all sources under [path] behind [to], in the order of their paths in each folder. A folder is read
-/// again only if something came into it or went. Returns `false` once it said which folder cannot be read.
+/// Puts the numbers of all sources under [path] behind [to], in the order of their paths in each folder. A folder is
+/// read again only if something came into it or went. Returns `false` once it said which folder cannot be read.
 export positional fn list(s: &Store, m: &Shell.Shell, path: [u8], to: &Lists.List(u32)) -> bool {
   let open = stack(Lists.List(u32))
   m.room.push(&open, folder_number(&s, path))

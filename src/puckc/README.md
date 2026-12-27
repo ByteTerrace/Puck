@@ -834,11 +834,17 @@ Prefix a directory named in hex with `./` to distinguish it from a seed.
 
 ## Renaming
 
-`rename`, `move` and `change` check the programs in scope before and after
-the edit. A rename or move must preserve function PIR,
-pass output and save compatibility up to names. This comparison excludes
-stop messages, links, test blocks and machine code. `change` deliberately
-rewrites calls and requires only a successful check. Review references
+`rename`, `move` and `change` take paths with `--and` between programs, or `--root <file>` and the folders in which
+its modules are looked up. Of two modules of one name the one in the earlier folder counts.
+
+They [keep](keptprograms.puck) what each name stood for when its module was right last. A mistake elsewhere stops no
+rename: it writes the places of which it is [sure](namings.puck), and lists those that it left because nobody can say
+now what they stand for. If nothing else in reach has the new name, only names can change, and nothing is checked
+again. Else the edited files are checked as they will be. Then, and for each move, the PIR of the functions has to be
+the same up to names. That excludes stop messages, links, test blocks and machine code. `move` and `change` need the
+modules that name the declaration to be right, and `change` writes also what is not right afterwards.
+
+A file that somebody else wrote since it was read stops all three. They write all files or none. Review references
 outside `.puck` files separately.
 
 ## Native code
