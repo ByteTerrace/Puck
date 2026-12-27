@@ -10,7 +10,6 @@ import Utf16
 // ---- Windows
 
 foreign c {
-  fn get_variable(name: ptr, to: ptr, count: u32) -> u32
   fn make_pipe(reader: ptr, writer: ptr, security: ptr, bytes: u32) -> i32
   fn set_flags(handle: ptr, mask: u32, flags: u32) -> i32
   fn begin_program(
@@ -55,35 +54,9 @@ foreign c {
   fn set_group(process: i32, group: i32) -> i32
   fn open_as(path: ptr, flags: i32, mode: u32) -> i32
   fn move_place(file: i32, bytes: ptr, count: u64, place: i64) -> i64
-  fn get_text(name: ptr) -> ptr
 }
 
 fn libc(name: ptr) -> ptr { return Os.symbol(library = "libc.so.6", name = name) }
-
-/// Writes a variable of more than 1023 bytes to [to], such as a search path or a key. Returns -1 if there is none.
-export positional fn long_variable(name: ptr, to: ptr, room: u64) -> i64 {
-  if Os.system != "win" {
-    let gets = libc(name = "getenv")
-    if gets == null { return -1 }
-    let value = get_text(at = gets, name = name)
-    if value == null { return -1 }
-    let text = Bytes.borrow_c_string(p = value)
-    if length(text) > room { return -1 }
-    Bytes.copy(to = to, from = address(text), count = length(text))
-    return i64(length(text))
-  }
-  let gets = kernel(name = "GetEnvironmentVariableW")
-  if gets == null { return -1 }
-  let wanted = stack([u16; 256])
-  let _ = Utf16.from_utf8(text = Bytes.borrow_c_string(p = name), to = &wanted[0..255]) else { return -1 }
-  let units = stack([u16; 32768])
-  let count = get_variable(at = gets, name = address(wanted), to = address(units), count = 32768)
-  if count == 0 or count >= 32768 { return -1 }
-  let text = Utf16.to_utf8(units = units[0..count], to = &view_from_pointer(&[u8], to, min(room, greatest(u32)))) else {
-    return -1
-  }
-  return i64(length(text))
-}
 
 /// Reads or writes [count] bytes at [place] of [file], without the place that the handle has of its own. Returns how
 /// many, or -1.

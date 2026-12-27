@@ -1,0 +1,60 @@
+/// The Git repository that a folder belongs to, as its files tell it. Nothing here runs Git.
+raw module Repositories
+import Paths
+import Shell
+import Texts
+
+/// The repository that a folder belongs to.
+export struct Home {
+  top: [u8] = ""      /// The worktree that the folder lies in, or nothing if it lies in none,
+  git: [u8] = ""      /// the folder that Git has for that worktree,
+  common: [u8] = ""   /// and the one for all of them.
+  main: [u8] = ""     /// The main checkout.
+}
+
+/// Finds the worktree that [from] lies in, and the main checkout of its repository.
+export positional fn home_of(m: &Shell.Shell, from: [u8]) -> Home {
+  var top = m.whole(from)
+  while top != "" bound 256 {
+    let mark = m.room.joined([top, "/.git"])
+    if Shell.is_folder(mark) { return Home(top = top, git = mark, common = mark, main = top) }
+    if let text = m.read(mark) {
+      // A worktree beside the main checkout has a file with the way to its folder, and that one the way to the common one.
+      let r = stack(Texts.Cursor(rest = Texts.trimmed(text)))
+      if r.consume_prefix("gitdir:") {
+        let git = behind(&m, top, Texts.trimmed(r.rest))
+        let common = m.read(m.room.joined([git, "/commondir"])) else ""
+        let all = if common == "" then git else behind(&m, git, Texts.trimmed(common))
+        let main = if Paths.name_of(all) == ".git" then Paths.folder_of(all) else all
+        return Home(top = top, git = git, common = all, main = main)
+      }
+    }
+    top = Paths.folder_of(top)
+  }
+  return Home()
+}
+
+// The path [path] as it is meant from [folder].
+positional fn behind(m: &Shell.Shell, folder: [u8], path: [u8]) -> [u8] {
+  let to: &[u8] = m.room.zeros(sat(length(folder) + length(path) + 2))
+  return Paths.whole(path = path, here = folder, to = &to) else ""
+}
+
+/// The commit that the worktree [home] is at, or nothing if its files do not tell it.
+export positional fn commit_of(m: &Shell.Shell, home: Home) -> [u8] {
+  let head = Texts.trimmed(m.read(m.room.joined([home.git, "/HEAD"])) else "")
+  let r = stack(Texts.Cursor(rest = head))
+  return if r.consume_prefix("ref: ") then commit_named(&m, home, Texts.trimmed(r.rest)) else head
+}
+
+/// The commit that the reference [name] of the repository [home] leads to, such as `refs/heads/shapes`, or nothing.
+export positional fn commit_named(m: &Shell.Shell, home: Home, name: [u8]) -> [u8] {
+  if let own = m.read(m.room.joined([home.common, "/", name])) { return Texts.trimmed(own) }
+  let packed = stack(Texts.Cursor(rest = m.read(m.room.joined([home.common, "/packed-refs"])) else ""))
+  while packed.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = Texts.trimmed(packed.read_part('\n'))))
+    let commit = line.read_part(' ')
+    if line.rest == name { return commit }
+  }
+  return ""
+}

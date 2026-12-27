@@ -23,7 +23,7 @@ What is refused changes nothing, says why and ends with 2.
 
 ## Build it
 
-    bootstrap/seed/puckc link tools/agents src/std src/puckc/shell.puck src/puckc/letters.puck src/net/native/processes.puck src/host/faults.puck src/host/gates.puck src/host/linux src/host/children/linux --platform linux --out out/agents/puck-agents
+    bootstrap/seed/puckc link tools/agents src/std src/puckc/shell.puck src/puckc/letters.puck src/puckc/repositories.puck src/net/native/processes.puck src/host/faults.puck src/host/gates.puck src/host/linux src/host/children/linux --platform linux --out out/agents/puck-agents
 
 For Windows take `src/host/win`, `src/host/children/win`, `--platform windows` and `out/agents/puck-agents.exe`.
 To check it, give `check` the same paths.
@@ -84,9 +84,9 @@ for is denied, the agent hears that, and the turn goes on.
 - **Claude Code** reports what a session has cost so far, as it estimates it. Its tokens are those of the agent itself,
   without the agents below it. A run that is started from within a session of Claude Code gets the variables of that one.
 - **Codex** counts the tokens of the whole session. The turn has what the count rose by. If it reports tokens that went
-  into the cache, `input` is left out, as nobody says whether they are part of the others. Its sandbox can refuse the
-  agent a commit in a worktree, whose Git folder lies outside. Give what is missing behind `--`, as
-  `-- --config <key>=<value>`.
+  into the cache, `input` is left out, as nobody says whether they are part of the others. In a worktree
+  whose [settings](../../.codex/config.toml) have the profile `puck` it may commit: `puck-agents` names the two Git
+  folders, which lie outside of the worktree. Give what else is missing behind `--`, as `-- --config <key>=<value>`.
 - **Antigravity** has `--input-format stream-json` too, which takes no message while a turn runs. `agy acp` does, but it
   passes by `--settings`, so rules for one run alone cannot be given. Those of
   `~/.gemini/antigravity-cli/settings.json` hold, where on Windows a rule has to match the whole line of a command:

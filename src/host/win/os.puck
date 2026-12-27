@@ -530,15 +530,15 @@ export fn working_directory(to: &[u8; 1024]) -> [u8]? {
   return narrow(address(name), &to)
 }
 
-/// Writes the environment variable [name] to [to], with a NUL behind it. Returns it without the NUL, or `none` if there
-/// is none or it is too long.
-export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
+/// Writes the environment variable [name] to [to] and returns it, or `none` if there is none or [to] is too short. No
+/// variable has more than 32,767 units of UTF-16.
+export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   let wanted = stack([u16; 256])
   if wide(name, wanted) == null { return none }
-  let value = stack([u16; 1024])
-  let units = GetEnvironmentVariableW(name = address(wanted), value = address(value), size = 1024)
-  if units == 0 or units >= 1024 { return none }
-  return narrow(address(value), &to)
+  let value = stack([u16; 32768])
+  let units = GetEnvironmentVariableW(name = address(wanted), value = address(value), size = 32768)
+  if units == 0 or units >= 32768 { return none }
+  return Utf16.to_utf8(units = value[0..units], to = &to)
 }
 
 /// Has [to] take memory from this system.

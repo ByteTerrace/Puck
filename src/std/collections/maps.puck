@@ -128,11 +128,12 @@ fn forget(from: &Map(K, V), key: K) -> u32? where K in any, V in any {
 /// Removes [key] and returns its value, or `none` if absent. Preserves order by shifting every following entry one
 /// place toward the front and repairing its index.
 export fn remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
-  let at = from.forget(key) else { return none }
   let entries = from.entries.used()
-  from.index.move_down(gap = at, past = from.entries.count, hash = (number, seed) {
-    hash_at(entries = entries, at = number, seed = seed)
-  })
+  let at = from.index.remove_and_shift(
+    hash = (seed) { hash(key, seed) },
+    same = (n) { is_key(entries = entries, at = n, key = key) },
+    hash_at = (number, seed) { hash_at(entries = entries, at = number, seed = seed) },
+  ) else { return none }
   let entry = from.entries.remove(at) else { return none }
   return entry.value
 }

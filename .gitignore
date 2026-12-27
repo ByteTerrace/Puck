@@ -1,4 +1,6 @@
 # what puckc and the worlds write
 /out/
+# the worktrees of all agents
+/.worktrees/
 # the runs of puck-agents
 /.claude/agents/*/

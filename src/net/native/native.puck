@@ -78,11 +78,7 @@ fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
 fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
 
 fn variable(name: ptr, to: ptr, room: u64) -> i64 {
-  // [Os.variable] gives none that is longer.
-  let own = stack([u8; 1024])
-  let value = Os.variable(name = name, to = &own) else { return Processes.long_variable(name, to, room) }
-  if length(value) > room { return -1 }
-  Bytes.copy(to = to, from = address(value), count = length(value))
+  let value = Os.variable(name = name, to = &space_at(to, room)) else { return -1 }
   return told(length(value))
 }
 

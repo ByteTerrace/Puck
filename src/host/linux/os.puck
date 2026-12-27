@@ -364,15 +364,13 @@ export fn working_directory(to: &[u8; 1024]) -> [u8]? {
   return Bytes.borrow_c_string(p = address(to))
 }
 
-/// Writes the environment variable [name] to [to], with a NUL behind it. Returns it without the NUL, or `none` if there
-/// is none or it is too long.
-export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
+/// Writes the environment variable [name] to [to] and returns it, or `none` if there is none or [to] is too short.
+export fn variable(name: ptr, to: &[u8]) -> [u8]? {
   let value = sys_getenv(name = name)
   if value == null or load(u8, value) == 0 { return none }
-  let n = Bytes.c_string_length(text = value, limit = 1023)
-  if n >= 1023 { return none }
-  let _ = Bytes.append_c_string(to = address(to), at = 0, text = value)
-  return to[0..n]
+  let text = Bytes.borrow_c_string(p = value)
+  Views.copy(to = to, from = text) else { return none }
+  return to[0..length(text)]
 }
 
 /// Has [to] take memory from this system.

@@ -7,6 +7,36 @@
   "enabledMcpjsonServers": [
     "puck"
   ],
+  "hooks": {
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/bootstrap/seed/puckc",
+            "args": [
+              "worktree",
+              "--hook"
+            ]
+          }
+        ]
+      }
+    ],
+    "WorktreeRemove": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/bootstrap/seed/puckc",
+            "args": [
+              "worktree",
+              "--hook"
+            ]
+          }
+        ]
+      }
+    ]
+  },
   "outputStyle": "Concise",
   "permissions": {
     "deny": [

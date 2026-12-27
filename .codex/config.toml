@@ -1,3 +1,14 @@
+# Codex may commit. Its workspace profile alone keeps `.git` and `.agents` from being written.
+# The Git folders of a linked worktree lie outside of it: `puck-agents` names them for each run, and the app grants its own.
+default_permissions = "puck"
+
+[permissions.puck]
+extends = ":workspace"
+
+[permissions.puck.filesystem.":workspace_roots"]
+".git" = "write"
+".agents" = "write"
+
 [mcp_servers.puck]
 command = "bootstrap/seed/puckc"
 args = ["mcp"]

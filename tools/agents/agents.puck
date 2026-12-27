@@ -1,6 +1,6 @@
 /// `puck-agents`: runs Claude Code, Codex and Antigravity without a terminal, and writes down what they do in a store
 /// that all worktrees of a repository share. See the [README](README.md).
-raw module Agents takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Letters, Memory, Os, Pages, Processes, Shell, Stores, Supervising
+raw module Agents takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Letters, Memory, Os, Pages, Processes, Repositories, Shell, Stores, Supervising
 import Children
 import Clis
 import JsonRooms
@@ -10,6 +10,7 @@ import Paths
 import Processes
 import Readings
 import Records
+import Repositories
 import Shell
 import Spellings
 import Stores
@@ -139,7 +140,7 @@ positional fn done(m: &Shell.Shell, w: &Wish, verb: [u8], words: [Shell.Path]) -
   }
   let wrong = read_words(&m, &w, own, words)
   if wrong != "" { return refuse(&m, &w, [wrong]) }
-  let home = Stores.home_of(&m, "")
+  let home = Repositories.home_of(&m, "")
   if home.top == "" and verb != "probe" {
     return refuse(&m, &w, ["`", m.here, "` lies in no Git repository, so there is no store"])
   }
@@ -265,7 +266,7 @@ const wrong_limit = "`--timeout-minutes` takes a whole number from 1 to 525600"
 
 // ---- start
 
-positional fn start(m: &Shell.Shell, w: &Wish, home: Stores.Home, store: [u8]) -> u32 {
+positional fn start(m: &Shell.Shell, w: &Wish, home: Repositories.Home, store: [u8]) -> u32 {
   if w.cli == "" { return refuse(&m, &w, ["say which CLI with `--cli claude`, `--cli codex` or `--cli agy`"]) }
   let cli = Clis.named(w.cli) else {
     return refuse(&m, &w, ["there is no CLI `", w.cli, "`: take `claude`, `codex` or `agy`"])
@@ -279,7 +280,7 @@ positional fn start(m: &Shell.Shell, w: &Wish, home: Stores.Home, store: [u8]) -
   }
   let worktree = if w.worktree == "" then home.top else m.whole(w.worktree)
   if not Shell.is_folder(worktree) { return refuse(&m, &w, ["there is no folder `", worktree, "`"]) }
-  let other = Stores.home_of(&m, worktree)
+  let other = Repositories.home_of(&m, worktree)
   if other.common != home.common or other.common == "" {
     return refuse(
       &m,
@@ -287,7 +288,7 @@ positional fn start(m: &Shell.Shell, w: &Wish, home: Stores.Home, store: [u8]) -
       ["`", worktree, "` is no worktree of the repository at `", home.main, "`, whose store you would ask for the run"],
     )
   }
-  if Supervising.find_program(&m, Clis.name_of(cli)) == "" { return refuse(&m, &w, [Supervising.missing(&m, cli)]) }
+  if m.find_program(Clis.name_of(cli)) == "" { return refuse(&m, &w, [Supervising.missing(&m, cli)]) }
   let id = made_run(&m, &w, store, Clis.name_of(cli))
   if id == "" {
     if w.name != "" and Shell.is_folder(m.room.joined([store, "/", w.name])) {
@@ -304,7 +305,7 @@ positional fn start(m: &Shell.Shell, w: &Wish, home: Stores.Home, store: [u8]) -
     model = w.model,
     effort = w.effort,
     arguments = texts_of(&m, w.others.used()),
-    base = Stores.commit_of(&m, other),
+    base = Repositories.commit_of(&m, other),
     created = now,
   )
   let claim = Records.Turn(created = now, minutes = limit.minutes)
@@ -398,7 +399,7 @@ positional fn send(m: &Shell.Shell, w: &Wish, store: [u8], seen: &Stores.Seen) -
   if wrong == "" and not Shell.is_folder(s.worktree) {
     wrong = m.room.joined(["its worktree `", s.worktree, "` is gone"])
   }
-  if wrong == "" and Supervising.find_program(&m, Clis.name_of(s.cli)) == "" { wrong = Supervising.missing(&m, s.cli) }
+  if wrong == "" and m.find_program(Clis.name_of(s.cli)) == "" { wrong = Supervising.missing(&m, s.cli) }
   if wrong != "" {
     Os.close(file = lock)
     return refuse(&m, &w, ["cannot go on with `", w.id, "`: ", wrong])
@@ -644,7 +645,7 @@ positional fn probe(m: &Shell.Shell, w: &Wish, store: [u8]) -> u32 {
   for nth in 0..Clis.count {
     let cli = Clis.nth(nth)
     let it = stack(Records.Found(cli = cli, product = Clis.product_of(cli)))
-    it.path = Supervising.find_program(&m, Clis.name_of(cli))
+    it.path = m.find_program(Clis.name_of(cli))
     it.is_installed = it.path != ""
     if it.is_installed {
       let version = asked(&m, it.path, "--version")

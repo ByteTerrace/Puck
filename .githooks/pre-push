@@ -1,0 +1,33 @@
+#!/bin/sh
+# Holds the rules of AGENTS.md for every tool that pushes: nothing goes to `main`, no push rewrites or drops commits that
+# the remote has, and no commit goes out with a Co-Authored-By trailer. Deleting another branch is allowed.
+#
+# Once in each clone: git config core.hooksPath .githooks
+# The owner can say PUCK_ALLOW_MAIN_PUSH=1 or PUCK_ALLOW_FORCE_PUSH=1 for one push.
+
+zero="0000000000000000000000000000000000000000"
+
+# Git names the remote in $1. The trailers of commits that it has already are not looked at. A remote that was never
+# fetched, or an address in its place, has no refs here. What any remote has counts as published then.
+published="--remotes=$1"
+[ -n "$(git for-each-ref --count=1 "refs/remotes/$1/")" ] || published="--remotes"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "$remote_ref" ] && continue
+
+    if [ "$remote_ref" = "refs/heads/main" ] && [ "${PUCK_ALLOW_MAIN_PUSH:-0}" != "1" ]; then
+        echo "pre-push: main takes no direct push and is not deleted. Push another branch." >&2
+        exit 1
+    fi
+
+    [ "$local_sha" = "$zero" ] && continue
+
+    # A commit of the remote that this clone does not have cannot be an ancestor either.
+    if [ "$remote_sha" != "$zero" ] && [ "${PUCK_ALLOW_FORCE_PUSH:-0}" != "1" ] &&
+        ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
+        echo "pre-push: $remote_ref has commits that this push would drop. Fetch and merge them." >&2
+        exit 1
+    fi
+done
+
+exit 0
