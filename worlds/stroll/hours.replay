@@ -1,5 +1,4 @@
-# 80 minutes. The clock of the input wraps after 71 minutes and 35 seconds, in tick 257,698: a double press, a long one
-# and a walk go over that place.
+# 80 minutes. The u32 clock wraps 630 microseconds after tick 257698. A double press, a hold and a walk cross it.
 world stroll
 seed 7
 
