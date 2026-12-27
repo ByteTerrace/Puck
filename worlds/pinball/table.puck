@@ -689,8 +689,9 @@ export fn play(
     run.turn(i = i, v = v)
     run.scan(i)
   }
-  run.look_around()
+  run.start_pairs()
   var now: unit64 in 0..=1 = 0
+
   for _ in 0..budget {
     var first: unit64 in 0..=1 = 1
     var who: u32 in 0..=most = n
@@ -918,4 +919,44 @@ example {
   let report = play(all = &all, count = 3, left = bat(false, false), right = bat(true, false), budget = 10, legs = legs)
   legs[0].what == .gate and legs[1].what == .scoop and legs[2].what == .drain
   report.left == 0 and all[1].body.v.y < 0 and all[1].since == 1
+}
+
+fn start_pairs(run: &Run) {
+  let n = run.count
+  run.look_around()
+  // An incomplete list is a fault, never authority to fly through an omitted neighbour.
+  if run.report.is_blind {
+    for i in 0..n {
+      for k in 0..i {
+        if not any(run.low[k] > run.high[i]) and not any(run.high[k] < run.low[i]) { run.meet(i = i, k = k, now = 0) }
+      }
+    }
+  }
+}
+
+// 132 overlapping bounds have 8,646 pairs. Even the last two have to meet.
+example {
+  let all = stack([Course; most])
+  for i in 0..132 {
+    let x = (i % 12) * 0.6 - 3.3
+    let row: u32 in 0..11 = i / 12 else { return false }
+    let y = row * 0.6 - 3
+    all[i].body = Body(p = (x, y), v = (0, 32), kind = .meteor)
+  }
+  all[131].body.v.x = -1
+  let run = stack(Run(
+    all = &all,
+    count = 132,
+    left = bat(false, false),
+    right = bat(true, false),
+    legs = stack([Leg; 1]),
+    when = stack([unit64 in 0..=1; most]),
+    mate = stack([u32 in 0..=most; most]),
+    low = stack([fixed64x2; most]),
+    high = stack([fixed64x2; most]),
+  ))
+  for i in 0..132 { run.scan(i) }
+  run.start_pairs()
+  run.report.is_blind
+  run.all[130].next.what == .ball(131)
 }
