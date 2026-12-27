@@ -1,4 +1,4 @@
-/// Trials of what nobody can make again, a world with its saves, and a private key, with a
+/// Trials of what nobody can make again, a world with its saves, a private key and the records of a channel, with a
 /// `puckc` and a `puck-channel` that are started as a person starts them:
 ///
 ///     losstrials <puckc> <puck-channel> <folder>
@@ -9,17 +9,19 @@
 ///   away if there is a folder that it cannot read.
 /// - `run` begins no new world where it cannot read the entry of the one that is there.
 /// - `key` keeps a key that it cannot read, and nobody else can read the one that it makes.
+/// - `serve` writes over no report that it cannot list, and lets no old head in where it cannot read the last one.
 ///
 /// It has the system close files and folders, with `icacls` or `chmod`, so it is of no use for a user who may read all.
 /// To link it for Windows, and for Linux with `src/host/linux` and `--platform linux`:
 ///
-///     puckc link tests/losstrials src/puckc/shell.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/losstrials.exe
+///     puckc link tests/losstrials src/puckc/shell.puck src/puckc/httpconnections.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/losstrials.exe
 ///
 /// `src/channel` links with `src/compiler`, `src/std`, `src/node/plans.puck`, `src/node/refusals.puck`,
 /// `src/node/players.puck`, `src/puckc/shell.puck`, `src/puckc/httpconnections.puck`, `src/host/channeldownloads.puck`,
 /// `src/host/release.puck`, `src/host/gates.puck`, `src/host/faults.puck`, `src/host/store` and the folder of the
 /// system.
-raw module LossTrials takes Arenas, Bytes, Cpu, Faults, Gates, LossTrials, Memory, Os, Pages, Shell
+raw module LossTrials takes Arenas, Bytes, Cpu, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Shell
+import HttpConnections
 import Lists
 import Os
 import Shell
@@ -56,6 +58,7 @@ fn command(start: ptr) -> u32 {
   try_fresh(&r)
   try_entries(&r)
   try_key(&r)
+  try_channel(&r)
   Shell.say_number(r.good)
   Shell.say(" held, ")
   Shell.say_number(r.bad)
@@ -218,4 +221,153 @@ positional fn try_key(r: &Run) {
   hold(&r, "`key` fails at a key that it cannot read", refused.code != 0, refused.said)
   open_again(&r, file, false)
   hold(&r, "and leaves it as it was", (m.read(file) else "") == secret, "")
+}
+
+// ---- A channel
+
+const port: u32 in 1..=65535 = 17311
+const server = "127.0.0.1:17311"
+
+struct Server { program: [u8] arguments: [u8] to: u64 process: u32 done: u32 }
+
+fn serve(given: ptr) -> u32 {
+  let s = &view_from_pointer(&[Server], given, 1)[0]
+  let _ = Os.run_program_told(
+    path = address(s.program),
+    arguments = s.arguments,
+    to = s.to,
+    started = address(s.process),
+  )
+  atomic_exchange(u32, address(s.done), 1)
+  Os.wake(at = address(s.done), count = 1)
+  return 0
+}
+
+struct Answer { status: u32 = 0 body: [u8] = "" }
+
+// Asks the server for [target], with the lines [headers].
+positional fn ask(r: &Run, method: [u8], target: [u8], headers: [u8], body: [u8]) -> Answer {
+  let m = &r.shell
+  let c = stack(HttpConnections.Connection)
+  for _ in 0..100 {
+    if c.connect(0x7F000001, port) { break }
+    Os.sleep_ms(milliseconds = 50)
+  }
+  let head = m.room.joined([
+    method,
+    " ",
+    target,
+    " HTTP/1.1\r\nHost: ",
+    server,
+    "\r\n",
+    headers,
+    "Content-Length: ",
+    m.room.decimal(length(body)),
+    "\r\n\r\n"
+  ])
+  let h = stack(HttpConnections.Head)
+  var all = Answer()
+  if c.send(head) and c.send(body) and c.read_head(&m, &h) == .none {
+    all = Answer(status = h.status, body = c.read_body(&m, h.length else 0) else "")
+  }
+  c.close()
+  return all
+}
+
+positional fn status_is(r: &Run, what: [u8], a: Answer, status: u32) {
+  let said = r.shell.room.joined(["     ", r.shell.room.decimal(a.status), " ", a.body, "\n"])
+  hold(&r, what, a.status == status, said)
+}
+
+positional fn try_channel(r: &Run) {
+  let m = &r.shell
+  let root = path(&r, "keys/root.key")
+  let made = run(&r, r.channel, m.room.joined(["root\0", root, "\0"]))
+  let public = Texts.trimmed(made.said)
+  let own = run(&r, r.channel, m.room.joined(["key\0", path(&r, "keys/signer.key"), "\0"]))
+  let _ = m.write(path(&r, "keys/signer.txt"), own.said, false)
+  let words = m.room.joined(["certify\0", root, "\0", path(&r, "keys/signer.txt"), "\0trials\0", "4000000000\0"])
+  let certificate = run(&r, r.channel, words)
+  hold(&r, "a root certifies a signer", certificate.code == 0, certificate.said)
+  let _ = m.write(path(&r, "keys/certificate"), certificate.said, false)
+
+  let s = stack(Server)
+  s.program = m.room.joined([r.channel, "\0"])
+  s.arguments = m.room.joined(["serve\0", path(&r, "store"), "\0", public, "\0", server, "\0"])
+  s.to = Os.open_append(path = address(m.room.joined([path(&r, "server.txt"), "\0"])))
+  if not Os.thread(start = address(serve), given = address(s), stack = 1 << 20) {
+    hold(&r, "the server starts", false, "")
+    return
+  }
+  try_heads(&r)
+  try_reports(&r)
+  while atomic_add(u32, address(s.done), 0) == 0 unbounded {
+    let process = atomic_add(u32, address(s.process), 0)
+    if process != 0 { Os.end_process(process = process) }
+    let _ = Os.wait_u32(at = address(s.done), expected = 0, timeout = 100000000)
+  }
+  if s.to != 0 { Os.close(file = s.to) }
+}
+
+// Publishes [text] as an object for all processors.
+positional fn publish(r: &Run, text: [u8]) -> Ended {
+  let m = &r.shell
+  let _ = m.write(path(&r, "object"), text, false)
+  return run(
+    &r,
+    r.channel,
+    m.room.joined([
+      "publish\0",
+      server,
+      "\0trials\0",
+      path(&r, "keys/signer.key"),
+      "\0",
+      path(&r, "keys/certificate"),
+      "\0object:all=",
+      path(&r, "object"),
+      "\0"
+    ]),
+  )
+}
+
+positional fn try_heads(r: &Run) {
+  let none_yet = ask(&r, "GET", "/c/trials/head", "", "")
+  status_is(&r, "a channel without a head says so", none_yet, 404)
+  let one = publish(&r, "one")
+  hold(&r, "a first head is published", one.code == 0, one.said)
+  let was = ask(&r, "GET", "/c/trials/head", "", "").body
+  let two = publish(&r, "two")
+  hold(&r, "and one that follows it", two.code == 0, two.said)
+  let last = ask(&r, "GET", "/c/trials/head", "", "").body
+
+  let head = path(&r, "store/heads/trials")
+  close(&r, head, false)
+  status_is(&r, "a head that cannot be read is not said to be absent", ask(&r, "GET", "/c/trials/head", "", ""), 500)
+  let put = ask(&r, "PUT", "/c/trials/head", "If-None-Match: *\r\n", was)
+  status_is(&r, "and no old one takes its place", put, 500)
+  open_again(&r, head, false)
+  let now = ask(&r, "GET", "/c/trials/head", "", "").body
+  hold(&r, "the head is the last one", now == last and now != was, "")
+}
+
+positional fn report(r: &Run, outcome: [u8]) -> [u8] {
+  let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+  let one = "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001"
+  return r.shell.room.joined([
+    "puck-report 1\nworld ", zeros, "\nnode ", zeros, "\nepoch 0\nrelease ", zeros, "\nplan ", zeros,
+    "\noutcome accepted ", outcome, "\nsignature ecdsa-p384-sha384 ", one, one, "\n"
+  ])
+}
+
+positional fn try_reports(r: &Run) {
+  let m = &r.shell
+  let first = report(&r, "1")
+  status_is(&r, "a report is taken", ask(&r, "POST", "/r/trials", "", first), 201)
+  let folder = path(&r, "store/reports/trials")
+  close(&r, folder, true)
+  let other = ask(&r, "POST", "/r/trials", "", report(&r, "2"))
+  status_is(&r, "none is taken while the others cannot be listed", other, 500)
+  status_is(&r, "and nobody is told that there are none", ask(&r, "GET", "/r/trials", "", ""), 500)
+  open_again(&r, folder, true)
+  hold(&r, "the first one is as it was", (m.read(m.room.joined([folder, "/1"])) else "") == first, "")
 }

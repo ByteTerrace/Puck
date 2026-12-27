@@ -411,8 +411,10 @@ positional fn collect(
   for who in Processors.names {
     if who == "" { continue }
     let path = m.room.joined([folder, "/code/", who, "/", digits])
-    if not Shell.is_file(path) { continue }
-    let table = product(&m, folder, (m.read(path) else "")[0..64] else "") else { return false }
+    if Shell.is_absent(path) { continue }
+    // Without this one the release would go out, and nobody with such a processor could play it.
+    let line = m.read(path) else { return cannot(&m, "read", path) == 0 }
+    let table = product(&m, folder, line[0..64] else "") else { return false }
     has_code = true
     m.room.push(&tables, Publishing.Product(kind = "code", name = who, plan = digits, bytes = table))
     if not collect_for(&m, folder, m.room.copy(name), bytes, table, who, &to) { return false }

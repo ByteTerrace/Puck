@@ -193,6 +193,17 @@ export positional fn is_file(path: [u8]) -> bool {
   return not is_folder(path)
 }
 
+/// Whether the system says that nothing is at [path]. Of what is there and cannot be read both this and [is_file] say
+/// `false`.
+export positional fn is_absent(path: [u8]) -> bool {
+  // [ended] would lead nowhere.
+  if length(path) > longest { return false }
+  let file = Os.open_read(path = ended(path, stack([u8; 1024])))
+  if file == 0 { return Os.absent() }
+  Os.close(file = file)
+  return false
+}
+
 /// Whether there is a folder at [path].
 export positional fn is_folder(path: [u8]) -> bool {
   return Os.is_directory(path = ended(if path == "" then "." else path, stack([u8; 1024])))
