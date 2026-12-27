@@ -1,0 +1,21 @@
+# 80 minutes. The clock of the input wraps after 71 minutes and 35 seconds, in tick 257,698: a double press, a long one
+# and a walk go over that place.
+world stroll
+seed 7
+
+1      gamepad 1 deck
+100    stick 1 left 1 0
+200    stick 1 left 0 0
+100000 key w down
+100090 key w up
+257660 key h down
+257690 stick 1 left 0.7 0.7
+257694 press 1 east
+257696 release 1 east
+257700 press 1 east
+257730 release 1 east
+257740 key h up
+257760 stick 1 left 0 0
+257800 holds stroll c93970ba61dad954307444e550027739
+288000 holds stroll e20fb013be9b4e2c04efdd31fe419040
+288000 end

@@ -393,16 +393,23 @@ The first three can also be `[T?; n]`, with one place for each of n players. A p
 no device, gives `none`. A connected gamepad at rest is present. Omit the command of a single record that is all zeros, and
 that of optional ones if all are `none`. What went down since the last tick that took it counts, also if it is up again.
 A place whose device has left hears the end of what that one held, and passes nothing on: what a gamepad did in the tick
-in which it left is no press of the next one there.
+in which it left is no press of the next one there, even if it arrives in the same tick. Keep the changes of the
+keyboard, mouse and screen. Forget unfinished pad gestures and end commands that depended on the old pad.
+`PlayerDevices.State.pad_left` marks this turn even if the keyboard keeps the seat present.
+This cancellation applies to the player’s own controls too. Unplugging cannot complete a tap to trade places.
 
-A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 4,096 queued
-characters. The current composition has its own 128 bytes on every writing tick, even during a long paste.
+A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 8,192 queued
+characters. `TextInput.Text.missed` counts whole characters refused for lack of room since the previous delivery,
+saturating at the maximum u32. Leaving the writing field clears both queue and count. The current composition has its own 128 bytes on every writing tick, even during a long paste.
 Commit a composition once, even when a browser reports the same edit at both the end of composition and input.
 Losing keyboard focus cancels an unfinished dead key on Linux even if the world keeps writing.
 
 The mouse, screen and gamepad share twelve contact places per player, in order of arrival. A place stays taken
 through the tick that tells of the end. `PlayerDevices.State.missed_touches` counts new contacts turned away
-since the last tick. They need a fresh begin to take a place.
+since the last tick. They need a fresh begin to take a place. A cancelled contact ends with both `ended` and
+`cancelled` set, including a screen stroke interrupted by blur. An ordinary lift sets only `ended`.
+`PlayerDevices.State.blurred` tells the keyboard player of a loss of focus since the last tick, so a world
+can cancel a gesture held by a key too.
 
 Unless the table binds fingers or pen, a screen drag stands for the left stick in `Given`. When the drag returns to
 its origin or ends, the actual stick takes over immediately, even if it has not moved. A tap stands for south and
