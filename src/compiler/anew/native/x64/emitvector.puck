@@ -479,6 +479,7 @@ const the_por: Instructions.Named = Seats.named("por")
 const the_porq: Instructions.Named = Seats.named("porq")
 const the_psadbw: Instructions.Named = Seats.named("psadbw")
 const the_pshufb: Instructions.Named = Seats.named("pshufb")
+const the_pshufd: Instructions.Named = Seats.named("pshufd")
 const the_pternlogd: Instructions.Named = Seats.named("pternlogd")
 const the_pxor: Instructions.Named = Seats.named("pxor")
 const the_pxorq: Instructions.Named = Seats.named("pxorq")
@@ -618,7 +619,15 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = c.defined(i)[0] else { return true }
       let from = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm15)
       let to = w.vector_target(d)
-      w.pair_with(the_permq, i.size, to, from, i.number)
+      w.pair_with(if i.disp == 4 then the_pshufd else the_permq, i.size, to, from, i.number)
+      w.put(d, to)
+    }
+    vector_beside {
+      let d = c.defined(i)[0] else { return true }
+      let low = w.vector_held(c.used(i)[0] else Lir.Arg(), Seats.xmm14)
+      let high = w.vector_held(c.used(i)[1] else Lir.Arg(), Seats.xmm15)
+      let to = w.vector_target(d)
+      three_with(&w, "palignr", 16, to, high, low, i.number)
       w.put(d, to)
     }
     else { return false }

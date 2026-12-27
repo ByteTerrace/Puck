@@ -121,7 +121,7 @@ positional fn works(
   let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)
   let has_secret: &[bool] = notes.zeros(m.symbols.count)
   if length(words) == 0 or not rules(&notes, tables) { return false }
-  finds(&m, callees, has_secret)
+  finds(&m, &notes, callees, has_secret)
   // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
   // root like itself, stays a function of its own.
   for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
@@ -381,7 +381,12 @@ positional fn is_marked(params: [Pir.Param], gives: [Pir.Outcome]) -> bool {
 }
 
 // Notes what is known of each function without its callees.
-positional fn finds(m: &Pir.Module, callees: &[Scouting.Callee], has_secret: &[bool]) {
+positional fn finds(
+  m: &Pir.Module,
+  notes: &Supplies.Supply,
+  callees: &[Scouting.Callee],
+  has_secret: &[bool],
+) {
   for k in 0..m.tables.count {
     let one = m.tables.get(k) else { break }
     if let of = &callees[one.name] { of.table = k + 1 }
@@ -400,6 +405,24 @@ positional fn finds(m: &Pir.Module, callees: &[Scouting.Callee], has_secret: &[b
     of.stays = secret or f.stage != .none or f.inbound != .puck or f.depth != 0 or f.calls != 0 or f.takes.count != 0
         or f.effect == .gpu
     of.size = greatest(u32)
+  }
+  // What calls a function that works with secrets is held to the last check for that, which follows no call of the
+  // system. So it stays a function of its own: what runs first in a program calls the system, and would take it in.
+  let works: &[bool] = notes.zeros(m.functions.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let steps = f.steps.of(m.steps.used()) else []
+    Pools.note(&works, k, (has_secret[f.name] else true) or holds_secrets(steps, has_secret))
+  }
+  for f in m.functions.used() {
+    for step in Spans.each(span = f.steps, items = m.steps.used()) {
+      if step.op != .call { continue }
+      let row = (callees[step.symbol] else Scouting.Callee()).row
+      let is_one = if row == 0 then (has_secret[step.symbol] else true) else (works[row - 1] else true)
+      if not is_one { continue }
+      if let of = &callees[f.name] { of.stays = true }
+      break
+    }
   }
   for one in m.functions.used() {
     for step in Spans.each(span = one.steps, items = m.steps.used()) {
@@ -446,12 +469,16 @@ positional fn orders(m: &Pir.Module, room: &Supplies.Supply, callees: [Scouting.
 // Whether [f] is walked through, and what is known of its steps.
 positional fn is_taken(f: Pir.Function, body: &Pir.Body, has_secret: [bool]) -> bool {
   if f.stage != .none or f.effect == .gpu or f.takes.count != 0 or (has_secret[f.name] else true) { return false }
-  for step in body.steps {
-    // A buffer that hides secrets, and what hands them over.
-    if (step.op == .stack and step.shape != 0) or step.op == .reveal { return false }
-    if step.op == .call and (has_secret[step.symbol] else true) { return false }
-  }
-  return true
+  return not holds_secrets(body.steps, has_secret)
+}
+
+// Whether one of [steps] is a buffer that hides secrets, or hands them over.
+positional fn holds_secrets(steps: [Pir.Step], has_secret: [bool]) -> bool {
+  return any(for step in steps {
+    (step.op == .stack and step.shape != 0)
+        or step.op == .reveal
+        or (step.op == .call and (has_secret[step.symbol] else true))
+  })
 }
 
 // Works on the function in the row [at].
@@ -552,7 +579,7 @@ export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.Sys
   notes.open(&rows.from)
   let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)
   let has_secret: &[bool] = notes.zeros(m.symbols.count)
-  finds(&m, callees, has_secret)
+  finds(&m, &notes, callees, has_secret)
   var fits = true
   for at in 0..m.functions.count {
     let one = m.functions.get(at) else { break }
