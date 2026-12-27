@@ -4,6 +4,7 @@ module AStateOfAnotherModule
 input plan: Plan
 input walls: Walls
 input gate: Gate
+input holder: Holder
 
 fn here() -> u32 { return 1 }
 
@@ -17,6 +18,12 @@ fn there() -> u32 { return 2 }
 example {
   let gate = stack(Gate.State)
   not gate.turned
+}
+
+// A module without a `begin` has none, also where its own tests run that of a further one.
+example {
+  let holder = stack(Holder.State)
+  holder.held == 0
 }
 
 module Walls
@@ -38,6 +45,21 @@ export state {
 }
 
 begin { turned = not plan.turned }
+
+module Holder
+input walls: Walls
+
+export state {
+  held: u32 = 0
+}
+
+fn one() -> u32 { return 1 }
+
+example {
+  let floor = stack(Walls.State)
+  let own = stack(State)
+  floor.set[0] and own.held == 0
+}
 
 module Plan
 

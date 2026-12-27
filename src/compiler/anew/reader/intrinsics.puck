@@ -172,8 +172,8 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
       if other.state == type {
         let functions = other.functions.used()
         for k in 0..length(functions) {
-          // Its own `begin`, and not one of a further module that its tests brought to it.
-          if functions[k].role != .begin or functions[k].home != other.name { continue }
+          // Its own `begin`, as [Playing.played] has it.
+          if functions[k].role != .begin or functions[k].marks & .imported != .none { continue }
           begin = Calling.imported(&c, from, wrap(u32(k)))
           inputs = length(other.inputs.used())
           break
