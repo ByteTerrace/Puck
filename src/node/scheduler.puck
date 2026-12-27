@@ -369,7 +369,9 @@ const spans_most: u32 = 6 * worlds_most
 // Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
 const fault_text = 256
 // The least arena whose hash can come late, the most ticks that it does, and the most bytes of inputs for that.
-const late_least: u32 = 16384
+// No arena is so large, so each tick is hashed at once: the `begin` of a module that an edit added is not run again, and a
+// fault behind it brought back a state without it. 16384 is meant, once every such change ends the late ticks.
+const late_least: u32 = greatest(u32)
 const late_most: u32 = 64
 const late_room: u64 = 65536
 // The slots of the present region of each world (`spec/layout.md` §10): 2, 3 or 4. The budget that the composer checks
