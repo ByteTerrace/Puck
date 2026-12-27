@@ -80,7 +80,7 @@ export positional fn expression(
   match c.kind(node) {
     Number { return number(&c, node) }
     Text { return text(&c, node) }
-    Name { return name(&c, node) }
+    Name { return no_address(&c, node, name(&c, node)) }
     Group {
       if c.count(node) == 1 { return expression(&c, c.first(node), want) }
       return waiting(&c, node)
@@ -101,8 +101,8 @@ export positional fn expression(
       c.is_low = low
       return found
     }
-    Select { return selected(&c, node, want) }
-    Element { return element(&c, node, want) }
+    Select { return no_address(&c, node, selected(&c, node, want)) }
+    Element { return no_address(&c, node, element(&c, node, want)) }
     Part { return slice(&c, node) }
     Handed {
       c.tell(.T022, node, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
@@ -110,6 +110,14 @@ export positional fn expression(
     }
     else { return c.broken() }
   }
+}
+
+// [found], which [node] reads. Only a raw module works with an address: any other could reach what nobody proved with it.
+positional fn no_address(c: &Checking.Checking, node: u32, found: Checking.Found) -> Checking.Found {
+  let is_read = found.is == .value or found.is == .place
+  if c.m.is_raw or not is_read or Operators.kind_of(&c, found.type) != .ptr { return found }
+  Rooms.needs_raw(&c, node, "Using a pointer")
+  return c.broken()
 }
 
 // Whether the call [node] is a conversion.
@@ -5074,6 +5082,16 @@ positional fn at_address(c: &Checking.Checking, node: u32, type: u32, one: u32) 
     return c.broken()
   }
   Rooms.needs_raw(&c, node, c.kept.joined(["`", Typing.told(&c, type), "(...)`"]))
+  if c.row(type).traits & .holds_view != .none {
+    c.tell(
+      .T031,
+      node,
+      "`{a}` contains a view, so it cannot be read directly at an address\nhelp: Pass the struct itself.\nplaceholder: stack({a})",
+      Typing.told(&c, type),
+      "",
+    )
+    return c.broken()
+  }
   let step = Core.Step(op = .place_at, type = d.place_type(type, true))
   return place(&c, d.pure(step, stack([found.value])), type, true)
 }
@@ -5713,6 +5731,8 @@ positional fn elements_here(c: &Checking.Checking, node: u32, type: u32) -> Chec
   let count = index(&c, size)
   if count == nowhere { return c.broken() }
   let _ = d.check(.counts, stack([count]), view, size, nowhere)
+  let check = d.check(.counts, stack([count]), view, node, nowhere)
+  if let own = &d.steps.used()[check] { own.sort = 1 }
   let at = d.work(Core.Step(op = .stack_many, type = d.place_type(of, true), node = size), stack([count]))
   return Operators.value(&c, d.make(view, stack([at, count])), view)
 }

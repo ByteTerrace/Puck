@@ -2997,7 +2997,7 @@ positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
     within { return is_least(&k, a, 0) and k.r.is_less(a, 1, b) }
     ends_within { return is_least(&k, a, 0) and k.r.is_less(a, 0, b) }
     ordered, limits, long_enough { return at_most(&k, a, b) }
-    counts { return fits(&k, a, count_limits(&k, own.type)) }
+    counts { return fits(&k, a, count_limits(&k, own)) }
     same_count { return k.r.is_less(a, 0, b) and k.r.is_less(b, 0, a) }
     nibble { return fits(&k, a, Bounds.between(0, 15)) }
     nonzero {
@@ -3137,9 +3137,9 @@ positional fn cut_in(k: &Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) 
 }
 
 // How many elements a view of the type [type] can have.
-positional fn count_limits(k: &Knowledge, type: u32) -> Bounds.Range {
+positional fn count_limits(k: &Knowledge, own: Core.Step) -> Bounds.Range {
   let types = &k.types[0] else { return Bounds.any }
-  return types.limits(types.atoms(type)[1] else 0)
+  return types.count_limits(own.type, own.sort != 0)
 }
 
 // By how many bits the shift of the check [own] can go.
@@ -3298,7 +3298,7 @@ positional fn learns(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
       k.r.learn_less(b, 0, a)
     }
     nibble { k.r.narrow(a, Bounds.between(0, 15)) }
-    counts { k.r.narrow(a, count_limits(&k, own.type)) }
+    counts { k.r.narrow(a, count_limits(&k, own)) }
     nonzero { k.r.narrow(a, k.r.range(a).without(Edges.End())) }
     shifts {
       is_from(&k, a, 0)

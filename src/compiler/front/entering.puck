@@ -9,6 +9,7 @@ import Lists
 import Modules
 import Naming
 import Operators
+import Rooms
 import Spans
 import Texts
 import Types
@@ -28,7 +29,6 @@ export positional fn all(c: &Checking.Checking, node: u32) {
 positional fn enter(c: &Checking.Checking, node: u32) {
   match c.kind(node) {
     Raw { c.m.is_raw = true }
-    Takes { c.m.implements = c.name(node, 1) }
     Import { imported(&c, node) }
     Struct {
       if Families.is_one(&c, node) { Families.enter(&c, node) } else { declared(&c, node, .record) }
@@ -40,6 +40,7 @@ positional fn enter(c: &Checking.Checking, node: u32) {
     Constant { constant(&c, node) }
     Function, InterfaceFunction { function(&c, node) }
     Foreign {
+      if c.child(node, .ForeignFunction) == nowhere { Rooms.needs_raw(&c, node, "A `foreign` declaration") }
       var one = c.first(node)
       while one != nowhere bound nowhere {
         if c.kind(one) == .ForeignFunction { foreign(&c, node, one) }
@@ -52,6 +53,7 @@ positional fn enter(c: &Checking.Checking, node: u32) {
     Entry { block(&c, node, .entry, "entry") }
     Script { script(&c, node) }
     Cell {
+      Rooms.needs_raw(&c, node, "A `cell`")
       let name = named(&c, node)
       if is_new(&c, name, node) { put(&c, name, .cell, c.kept.put(&c.m.cells, name), node) }
     }

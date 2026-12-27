@@ -2129,7 +2129,7 @@ positional fn tested(w: &Lowering, at: u32, own: Core.Step) -> u32 {
     }
     counts {
       let types = &l.types[0] else { return l.truth(true) }
-      return within(&l, a, types.limits(types.atoms(own.type)[1] else 0))
+      return within(&l, a, types.count_limits(own.type, own.sort != 0))
     }
     widens { return within(&l, a, Bounds.full(l.plain(l.body.value(a).type).kind)) }
     divides {

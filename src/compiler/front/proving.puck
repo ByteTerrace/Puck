@@ -830,6 +830,17 @@ positional fn counts(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.S
     return
   }
   let most = c.limits(c.count_type(c.row(own.type).is.of)).high
+  if own.sort != 0 {
+    let types = &c.desk.types[0] else { return }
+    c.tell(
+      .R008,
+      own.node,
+      "Cannot prove the stack buffer fits in 1048576 bytes\nnote: There is room for at most {a} elements.\nhelp: Limit the length or use a buffer supplied by the caller.",
+      c.kept.copy(types.count_limits(own.type, true).high.decimal(stack([u8; Edges.most_digits]))),
+      "",
+    )
+    return
+  }
   c.tell(
     .R011,
     own.node,

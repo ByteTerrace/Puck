@@ -6,6 +6,7 @@ module Reading
 import Arenas
 import Bodies
 import Checking
+import Conforming
 import Cycles
 import Declaring
 import Dispatching
@@ -83,6 +84,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.speak()
   let node = given.node
   c.m.is_interface = c.kind(node) == .Interface
+  Conforming.begin(&c, node)
   Entering.all(&c, node)
   Scripting.place(&c)
   let items = Ordering.all(&c)
@@ -98,7 +100,10 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   for k in 0..c.m.functions.count { read_body(&c, k) }
   Cycles.all(&c)
   c.m.is_broken = given.is_wrong or any(for one in c.book.mistakes.used() { not Said.is_remark(one.code) })
-  if not c.m.is_broken { nothing_silent(&c) }
+  if not c.m.is_broken {
+    nothing_silent(&c)
+    Conforming.all(&c, node)
+  }
   return has_room(&c)
 }
 

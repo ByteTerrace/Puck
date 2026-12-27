@@ -144,6 +144,20 @@ export positional fn made(
       c.tell(.T001, x, "`{a}` needs a view of whole numbers here\nplaceholder: \"\"", c.word(node, 0), "")
       return c.broken()
     }
+    // Bytes of a view can be any, and of no other type is each a value.
+    let row = c.row(type)
+    let is_total = if row.is.form == .choice then row.is.marks & .set != .none
+        else row.is.low == 0 and row.is.kind.is_integer()
+    if not is_total {
+      c.tell(
+        .T031,
+        node,
+        "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.",
+        Typing.told(&c, type),
+        "",
+      )
+      return c.broken()
+    }
     if own.does == .store and not place.writes {
       c.tell(
         .N011,

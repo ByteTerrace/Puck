@@ -592,7 +592,7 @@ positional fn foreign(c: &Checking.Checking, at: u32, f: Modules.Function) {
       .E012,
       all,
       "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.",
-      "A `foreign` block",
+      "A `foreign` declaration",
       "",
     )
   }

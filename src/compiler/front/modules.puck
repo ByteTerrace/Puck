@@ -278,7 +278,8 @@ export struct Module {
   stops: u32                /// What went wrong in the compiler itself, as a run, or 0,
   stops_at: u32             /// and at which node.
   implements: u32           /// The interface that it implements, or 0,
-  is_interface: bool        /// or whether it is one itself.
+  is_interface: bool        /// or whether it is one itself,
+  is_platform: bool         /// and one for a system, so that only a raw module implements it.
   state: u32                /// The type of its state, or 0.
   is_state_exported: bool
   meanings: Lists.List(Meaning)  /// What each of its names stands for.
