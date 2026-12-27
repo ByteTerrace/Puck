@@ -101,6 +101,8 @@ export enum Op {
   select             /// The second if the first holds, else the third. Both are there.
   hash               /// Hashes the first, from the second as the seed.
   rank               /// A word that has the order of the type.
+  bytes_of           /// How many bytes the type takes, as one of the type [Step.other].
+  amount             /// The number of a type that is one, which hangs on what is left open.
   positions          /// Which steps of a loop held, as bits: it is only in [Lifted].
   // ---- Values of several
   make               /// A value of a struct, a view or what may be none, of all its atoms.
@@ -110,9 +112,12 @@ export enum Op {
   element            /// The place of an element behind the first, by the second.
   holding            /// The place of what the variant [Step.number] of the enum at a place holds.
   stack              /// Room of the frame for its type, or for as many as the operand says.
+  stack_many         /// Room of the frame for as many elements of the type of its place as the operand says.
   text               /// The place of the bytes [Step.number] among the texts.
   table              /// The place of the constant [Step.number], whose elements can be shown.
   cell               /// The place of a cell.
+  state              /// The place of the state of the module, where `tick` and `begin` run.
+  input              /// The place of the input [Step.number], or that number itself if the world gives one.
   load               /// What lies at a place.
   store              /// Puts the second at the first.
   copy               /// Copies what lies at the second place to the first, however much it is.
@@ -120,6 +125,7 @@ export enum Op {
   fill               /// Puts the second into every element of the array at the first, or of as many as the third says.
   move_elements      /// Copies as many elements as the third says from the second place to the first.
   is_same            /// Whether as many elements at two places are the same as the third says.
+  pack               /// Puts chosen elements of a block at the front of another one.
   look_up            /// The element of a constant table that the operands say, in the column [Step.number].
   room               /// Asks the source at the first for as many elements as the second says.
   erase              /// Writes zeros over all that a view shows, which stays.
@@ -138,6 +144,7 @@ export enum Op {
   // ---- Calls
   call               /// Calls the function [Step.number].
   call_block         /// Calls what the parameter [Step.number] is.
+  given_block        /// Whether a call hands over something for the parameter [Step.number].
   call_at            /// Calls the function at the address that the first operand is, by [Step.sort].
   call_host          /// Calls the function [Step.number] of the table of the host.
   draw               /// Draws from the random source [Step.number], at the index that the operand is.
@@ -169,6 +176,9 @@ export enum Check {
   within             /// The first is no less than 0 and less than the second.
   ends_within        /// The first is no less than 0 and at most the second: the end of a slice.
   ordered            /// The first is at most the second.
+  long_enough        /// As many bytes as the first says lie within those that the second counts.
+  limits             /// The first is at most the second: the ends of a `clamp`.
+  nibble             /// It is one of 0 to 15.
   same_count         /// The two are equal: how many elements two sides have.
   nonzero            /// It is not zero.
   divides            /// The first divided by the second is a number of their type: it is not the least one by -1.
@@ -179,6 +189,7 @@ export enum Check {
   claim              /// What the function [Step.other] asks in its clause [Step.number] holds for the operands.
   widens             /// The low bits of the first are what the wider type would have.
   scales             /// All of a formula fits 256 bits.
+  whole_steps        /// Both fall on whole steps of the type.
   lives              /// What the place leads to is still there.
   apart              /// Two draws have not the same index.
   falls              /// The depth of a call is less than that of the caller.
@@ -199,7 +210,8 @@ export struct Step {
   region: u32 = 0         /// The first region that belongs to it, or 0.
   to: u32 = nowhere       /// The construct that it leaves, begins again or, for a check that fails, goes to, or none.
   number: u32 = 0         /// The number that its [op] speaks of,
-  other: u32 = 0          /// and another one.
+  other: u32 = 0          /// and another one. Of a [Op.call] these are the types for what the function leaves open.
+  extra: u32 = 0          /// Of a [Op.call] the first of its [Body.handed].
 }
 
 /// More that is said of a step.
@@ -245,6 +257,8 @@ export struct Value {
   name: u32 = 0           /// What the source calls it, as a run of the types.
   first: u32 = nowhere    /// The first atom of it that somebody asked for,
   next: u32 = nowhere     /// and the next one of the same value.
+  /// Whether its number may lie outside of its type, as that of a sum. What is stored or handed over never does.
+  is_loose: bool = false
 }
 
 /// A region: steps that run one after another.
@@ -267,6 +281,13 @@ export struct Way {
   is_rest: bool = false
 }
 
+/// What a call hands over for a parameter that is a function.
+export enum Hands { nothing block function param }
+
+/// What a call hands over for one: the region of a block, the number of a function or that of a parameter that is handed
+/// on. The [types] are those that a function by its name leaves open.
+export struct Handed { is: Hands = .nothing number: u32 = 0 types: u32 = 0 }
+
 /// A variable that has another value where a way leaves a construct than where that began.
 export struct Moved { local: u32 = 0 value: u32 = 0 }
 
@@ -278,6 +299,7 @@ export struct Body {
   operands: [u32]
   numbers: [Edges.End]
   ways: [Way]
+  handed: [Handed]
 }
 
 /// The rows that the bodies of all functions of a module lie in.
@@ -288,6 +310,7 @@ export struct Rows {
   operands: Lists.List(u32)
   numbers: Lists.List(Edges.End)
   ways: Lists.List(Way)
+  handed: Lists.List(Handed)
 }
 
 /// Where the code of a function lies among [Rows].
@@ -298,6 +321,7 @@ export struct Code {
   operands: Spans.Span = Spans.Span()
   numbers: Spans.Span = Spans.Span()
   ways: Spans.Span = Spans.Span()
+  handed: Spans.Span = Spans.Span()
 }
 
 /// The code that lies at [code].
@@ -308,6 +332,7 @@ export positional fn show(of: &Rows, code: Code, to: &Body) -> bool {
   to.operands = code.operands.of(of.operands.used()) else { return false }
   to.numbers = code.numbers.of(of.numbers.used()) else { return false }
   to.ways = code.ways.of(of.ways.used()) else { return false }
+  to.handed = code.handed.of(of.handed.used()) else { return false }
   return true
 }
 

@@ -1,0 +1,172 @@
+/// Numbers that a type takes, such as how many elements it has room for:
+///
+///     export struct Queue { items: [T; N] head: u32 in 0..N = 0 count: u32 in 0..=N = 0 } where T in any, N in 1..=4096
+///
+/// `Queue(u32, 32)` is a struct as any other, whose array has 32 elements. In the declaration and in a function for
+/// every `N` the number is left open as the type `T` is ([Opens]): it stands among those types, and so does what is
+/// made of it, as the `(N + 63) / 64` of `[u64; (N + 63) / 64]`. Each is a row of the types ([Types.Form.measure]), and
+/// an array or a number with limits says in [Types.Type.by] which of them it goes by.
+module Amounts
+import Bounds
+import Checking
+import Edges
+import Lists
+import Pir
+import Types
+import Views
+
+/// The type that the number [count] is.
+export positional fn number(c: &Checking.Checking, count: u32) -> u32 {
+  let end = c.limit(Edges.of(count))
+  return c.typed(Types.Type(form = .measure, count = count, low = end, high = end))
+}
+
+/// Whether [type] is a number, also one that is left open.
+export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .measure or (is.form == .open and is.marks & .number != .none)
+}
+
+/// Which number [type] is, or `none` where that hangs on one that is left open.
+export positional fn known(c: &Checking.Checking, type: u32) -> u32? {
+  let is = c.row(type).is
+  return if is.form == .measure and is.by == 0 then is.count else none
+}
+
+/// Between which numbers the number [type] lies.
+export positional fn ends(c: &Checking.Checking, type: u32) -> Bounds.Range {
+  let is = c.row(type).is
+  if is.low == 0 { return Bounds.full(.u32) }
+  return Bounds.between(word(c.text(is.low)), word(c.text(is.high)))
+}
+
+positional fn word(bytes: [u8]) -> i256 { return Views.read_number(bytes, 0, 8, 0u64) }
+
+/// The types that [run] lists.
+export positional fn listing(c: &Checking.Checking, run: u32) -> [u32] { return c.types_in(run) }
+
+/// The number that [op] makes of the known numbers [a] and [b], or `none` if it is none that a type can take.
+export positional fn work(op: Pir.Op, a: u32, b: u32) -> u32? {
+  let made = Bounds.number(op, Edges.of(a), Edges.of(b)) else { return none }
+  let number: u32 = made.near() else { return none }
+  return if made.held() == none then none else number
+}
+
+/// The number that [op] makes of the numbers [a] and [b], or 0 if that may be none that a type can take: one below zero
+/// or past the greatest `u32`, or a quotient by zero. A [loose] one is the formula of a function, whose numbers are
+/// known better where it is asked for: [closed] works it out again there.
+export positional fn worked(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32, loose: bool) -> u32 {
+  if a == 0 or b == 0 { return 0 }
+  if let one = known(&c, a) {
+    if let other = known(&c, b) {
+      let count = work(op, one, other) else { return 0 }
+      return number(&c, count)
+    }
+  }
+  let by = ends(&c, b)
+  let divides = op == .divide or op == .remainder
+  var range = if divides and by.low.near() < 1 then Bounds.any else Bounds.result(op, ends(&c, a), by)
+  let full = Bounds.full(.u32)
+  if not range.within(full) {
+    if not loose { return 0 }
+    range = full
+  }
+  return c.typed(Types.Type(
+    form = .measure,
+    lanes = u8(op),
+    count = clamp(range.high.near(), 0, greatest(u32)),
+    low = c.limit(range.low),
+    high = c.limit(range.high),
+    by = c.list_of([a, b]),
+  ))
+}
+
+/// Which operation the number [is] is made by.
+export positional fn op_of(is: Types.Type) -> Pir.Op { return Pir.Op(wrap(u8(is.lanes))) else .nothing }
+
+/// The type [is] once what its [Types.Type.by] lists became [by]: a number that is known is one of its limits then, or
+/// how many elements it has.
+export positional fn closed(c: &Checking.Checking, is: Types.Type, by: [u32]) -> Types.Type {
+  var made = is
+  let first = by[0] else 0
+  let second = by[1] else 0
+  if is.form == .measure { return c.row(worked(&c, op_of(is), first, second, false)).is }
+  if is.form != .plain {
+    made.count = clamp(ends(&c, first).high.near(), 0, greatest(u32))
+    made.by = if known(&c, first) == none then c.list_of([first]) else 0
+    return made
+  }
+  if first != 0 { made.low = c.limit(ends(&c, first).low) }
+  if second != 0 { made.high = c.limit(ends(&c, second).high) }
+  let low = if first == 0 or known(&c, first) != none then 0 else first
+  let high = if second == 0 or known(&c, second) != none then 0 else second
+  made.by = if low == 0 and high == 0 then 0 else c.list_of([low, high])
+  return made
+}
+
+/// The numbers by which the type [type] goes: of an array its length, and of a number its least and its greatest value,
+/// or 0 for one of these that is known.
+export positional fn by(c: &Checking.Checking, type: u32) -> [u32] { return listing(&c, c.row(type).is.by) }
+
+/// The number [type] as a message tells it: which one it is, or between which it can lie.
+export positional fn told(c: &Checking.Checking, type: u32) -> [u8] {
+  if let count = known(&c, type) { return c.kept.decimal(count) }
+  let all = ends(&c, type)
+  let low = c.kept.decimal(clamp(all.low.near(), 0, greatest(u32)))
+  let high = c.kept.decimal(clamp(all.high.near(), 0, greatest(u32)))
+  return c.kept.joined(["`", text(&c, type), "`, which lies in `", low, "..=", high, "`"])
+}
+
+/// The number [type] as a source would write it.
+export positional fn text(c: &Checking.Checking, type: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  write(&c, &to, type, false) else { return "..." }
+  return to.used()
+}
+
+positional fn write(
+  c: &Checking.Checking,
+  to: &Lists.List(u8),
+  type: u32,
+  inside: bool,
+) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .open {
+    c.kept.push_all(&to, c.text(is.name))
+    return
+  }
+  if let count = known(&c, type) {
+    c.kept.push_number(&to, count)
+    return
+  }
+  let op = op_of(is)
+  let of = listing(&c, is.by)
+  let is_named = op == .least or op == .greatest
+  let sign = if op == .add then " + "
+      else if op == .subtract then " - "
+      else if op == .multiply then " * "
+      else if op == .divide then " / "
+      else if op == .remainder then " % "
+      else ", "
+  if is_named { c.kept.push_all(&to, if op == .least then "min(" else "max(") } else if inside { c.kept.push(&to, '(') }
+  write(&c, &to, of[0] else 0, not is_named) else { c.kept.push_all(&to, "...") }
+  c.kept.push_all(&to, sign)
+  write(&c, &to, of[1] else 0, not is_named) else { c.kept.push_all(&to, "...") }
+  if is_named or inside { c.kept.push(&to, ')') }
+}
+
+/// Whether every number of the type [type] is one of the type [to] whatever numbers are left open.
+export positional fn is_narrower(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let want = by(&c, to)
+  let is = by(&c, type)
+  if not c.limits(type).within(c.limits(to)) and length(want) == 0 { return false }
+  if length(want) != 2 { return true }
+  let own = c.limits(type)
+  let low = if length(is) == 2 and is[0] != 0 then is[0] else 0
+  let high = if length(is) == 2 and is[1] != 0 then is[1] else 0
+  let fits_low = (want[0] == 0 and not own.low.is_below(c.limits(to).low))
+      or (want[0] != 0 and (low == want[0] or ends(&c, want[0]).high.is_within(own.low)))
+  let fits_high = (want[1] == 0 and not c.limits(to).high.is_below(own.high))
+      or (want[1] != 0 and (high == want[1] or own.high.is_within(ends(&c, want[1]).low)))
+  return fits_low and fits_high
+}

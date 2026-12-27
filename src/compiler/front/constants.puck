@@ -1,0 +1,254 @@
+/// Constants, as the rows of a module have them ([Modules.Constant]), and what code makes of one.
+///
+/// A constant is a number without a type, the numbers of a value, or a table. A table whose elements are single numbers
+/// lies in the module as an array does in memory, so it is a place that nobody writes to. One whose elements are
+/// several numbers has a column for each of these, and is read element by element ([Core.Op.look_up]).
+module Constants
+import Bounds
+import Checking
+import Core
+import Edges
+import Exacts
+import Kinds
+import Lists
+import Modules
+import Operators
+import Spans
+import Types
+import Views
+import Wholes
+
+const nowhere: u32 = Checking.nowhere
+
+/// The most elements that a table has.
+export const most: u32 = 1 << 24
+
+/// The constant [at] of the module [home], as [Checking.Checking.home_of] numbers that, where code names it.
+export positional fn found(c: &Checking.Checking, home: u32, at: u32) -> Checking.Found {
+  let m = &c.home_of(home)[0] else { return c.broken() }
+  let own = m.constants.get(at) else { return c.broken() }
+  if own.state != .known { return c.broken() }
+  if own.holds == .exact { return Operators.exact(own_number(&c, home, own.exact)) }
+  if own.holds == .value { return Operators.value(&c, valued(&c, home, own.numbers, own.type), own.type) }
+  if own.holds != .table { return c.broken() }
+  let place = imported(&c, home, at)
+  if is_flat(&c, own.type) and own.by == 0 {
+    let array = c.typed(Types.Type(form = .array, of = own.type, count = own.count))
+    let step = Core.Step(op = .table, type = c.draft.place_type(array, false), number = place)
+    return Checking.Found(is = .place, type = array, value = c.draft.pure(step, []))
+  }
+  return Checking.Found(is = .constant, type = own.type, at = place)
+}
+
+/// The number [number], whose digits lie in the module [home], with digits in this one.
+export positional fn own_number(c: &Checking.Checking, home: u32, number: Exacts.Number) -> Exacts.Number {
+  if home == nowhere or home == c.here { return number }
+  let m = &c.home_of(home)[0] else { return number }
+  let top = Wholes.words(pool = &m.exacts.pool, a = number.top)
+  let bottom = Wholes.words(pool = &m.exacts.pool, a = number.bottom)
+  let pool = &c.m.exacts.pool
+  return Exacts.Number(
+    top = pool.of(words = top, is_negative = number.top.size < 0),
+    bottom = pool.of(words = bottom, is_negative = false),
+  )
+}
+
+/// The constant [at] of the module [home] among those that the code of this one can name: a row here says where it is.
+export positional fn imported(c: &Checking.Checking, home: u32, at: u32) -> u32 {
+  if home == nowhere or home == c.here { return at }
+  let m = &c.home_of(home)[0] else { return at }
+  let name = m.name
+  let all = c.m.constants.used()
+  let had = first_position(for one in all where one.home == name and one.there == at and one.home != 0)
+  if let one = had { return one }
+  var own = m.constants.get(at) else { return at }
+  own.home = name
+  own.there = at
+  own.node = nowhere
+  return c.kept.put(&c.m.constants, own)
+}
+
+/// Whether each element of the type [type] is single numbers one behind the other, as it lies in memory.
+export positional fn is_flat(c: &Checking.Checking, type: u32) -> bool {
+  var of = type
+  while c.row(of).is.form == .array bound Checking.most_nested { of = c.row(of).is.of }
+  let is = c.row(of).is
+  return (is.form == .plain and is.kind != .ptr) or (is.form == .choice and c.row(of).traits & .holds == .none)
+}
+
+/// Whether [found] is a table that is read element by element.
+export positional fn is_table(c: &Checking.Checking, found: Checking.Found) -> bool {
+  let _ = &c
+  return found.is == .constant
+}
+
+positional fn row_of(c: &Checking.Checking, found: Checking.Found) -> Modules.Constant {
+  return c.m.constants.get(found.at) else Modules.Constant()
+}
+
+/// How many elements the table [found] has.
+export positional fn count_of(c: &Checking.Checking, found: Checking.Found) -> u32 { return row_of(&c, found).count }
+
+/// The enum whose variants are the numbers of the elements of the table [found], or 0.
+export positional fn by_of(c: &Checking.Checking, found: Checking.Found) -> u32 { return row_of(&c, found).by }
+
+/// The element [nth] of the table [found], in the place [node] of the source.
+export positional fn element(c: &Checking.Checking, found: Checking.Found, node: u32, nth: u32) -> Checking.Found {
+  if nth == nowhere { return c.broken() }
+  let own = row_of(&c, found)
+  let d = &c.draft
+  if own.by == 0 {
+    let count = d.number(c.plain(.u64), own.count)
+    let _ = d.check(.within, stack([nth, count]), found.type, c.part_or(node, 1), c.fails)
+  }
+  if is_flat(&c, own.type) {
+    let array = c.typed(Types.Type(form = .array, of = own.type, count = own.count))
+    let whole = d.pure(Core.Step(op = .table, type = d.place_type(array, false), number = found.at), [])
+    let at = if own.by == 0 then nth else d.pure(Core.Step(op = .raw, type = c.plain(.u64)), stack([nth]))
+    let there = d.pure(Core.Step(op = .element, type = d.place_type(own.type, false)), stack([whole, at]))
+    return Checking.Found(is = .place, type = own.type, value = there)
+  }
+  if let known = d.constant(nth) {
+    let k = known.near()
+    if k >= 0 and k < own.count and own.home == 0 and c.row(own.type).traits & .entries == .none {
+      let each = atoms_in(&c, own.type)
+      let at: u32 = sat(own.numbers.at + sat(u32(k)) * each)
+      return Operators.value(&c, valued(&c, nowhere, Spans.Span(at = at, count = each), own.type), own.type)
+    }
+  }
+  return Operators.value(&c, d.pure(Core.Step(op = .look_up, type = own.type, number = found.at), stack([nth])), own.type)
+}
+
+/// What the constant [found] is where its value is asked for. A table that has to be read by its elements has none.
+export positional fn value_of(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  if found.is != .constant { return found }
+  c.tell(
+    .T011,
+    node,
+    "The table `{}` cannot be shown as a view\nhelp: Only one whose elements are single numbers can. Go over this one with `for`.\nplaceholder: []",
+    "",
+    "",
+  )
+  return c.broken()
+}
+
+/// How many numbers a value of [type] is where each lane of a vector is one.
+export positional fn atoms_in(c: &Checking.Checking, type: u32) -> u32 {
+  var count: u32 = 0
+  for one in c.draft.atoms_of(type) { sat(count += max(c.row(one).is.lanes, 1)) }
+  return count
+}
+
+// The value of the type [type] that the numbers [span] of the module [home] are.
+positional fn valued(c: &Checking.Checking, home: u32, span: Spans.Span, type: u32) -> u32 {
+  let m = &c.home_of(home)[0] else { return nowhere }
+  let numbers: &[Edges.End] = c.work.zeros(span.count)
+  for k in 0..length(numbers) { numbers[k] = m.numbers.get(i64(span.at) + i64(k)) else Edges.End() }
+  return value_in(&c, numbers, type)
+}
+
+/// The value of the type [type] that the [numbers] are, one for each lane of each of its atoms.
+export positional fn value_in(c: &Checking.Checking, numbers: [Edges.End], type: u32) -> u32 {
+  let d = &c.draft
+  let all = stack(Lists.List(u32))
+  var at: u64 = 0
+  let types = d.atoms_of(type)
+  var before = nowhere
+  for one in types {
+    let is = c.row(one).is
+    let lanes = max(is.lanes, 1)
+    if is.form == .reference {
+      // The address of a text is the run of its bytes.
+      let run = numbers[at] else Edges.End()
+      before = if run == Edges.End() then d.number(one, 0)
+          else d.pure(Core.Step(op = .text, type = one, number = clamp(run.near(), 0, greatest(u32))), [])
+      d.room.push(&all, before)
+    } else if lanes == 1 {
+      d.room.push(&all, d.number_in(one, numbers[at] else Edges.End(), 0))
+    } else {
+      let single = Operators.spread(&c, one, 1)
+      let parts = stack([u32; 4])
+      for k in 0..min(lanes, 4) { parts[k] = d.number_in(single, numbers[at + k] else Edges.End(), 0) }
+      d.room.push(&all, d.pure(Core.Step(op = .vector, type = one), parts[0..min(lanes, 4)]))
+    }
+    at += lanes else { break }
+  }
+  return d.make(type, all.used())
+}
+
+/// What the member [part] of a struct begins with where nobody gives it a value.
+export positional fn begun(c: &Checking.Checking, part: Types.Part) -> u32 {
+  let numbers: &[Edges.End] = c.work.zeros(atoms_in(&c, part.type))
+  if part.start != 0 { read_run(&c, part.start, numbers) }
+  return value_in(&c, numbers, part.type)
+}
+
+/// Reads the numbers of the run [run], as [Types.Part.start] has them, into [to].
+export positional fn read_run(c: &Checking.Checking, run: u32, to: &[Edges.End]) {
+  let bytes = c.text(run)
+  for k in 0..min(length(to), length(bytes) / 32) {
+    to[k] = Edges.of(wrap(i256(Views.read_number(bytes, sat(u32(32 * k)), 32, 0u256))))
+  }
+}
+
+/// The run that has [numbers], for [Types.Part.start].
+export positional fn run_of(c: &Checking.Checking, numbers: [Edges.End]) -> u32 {
+  let bytes: &[u8] = c.work.zeros(32 * length(numbers))
+  for k in 0..length(numbers) { Views.write_number(&bytes, sat(u32(32 * k)), 32, numbers[k].bits()) }
+  return c.run(bytes)
+}
+
+/// The numbers that the value [at] is if all of it is known, one for each lane of each atom, or `false`.
+export positional fn known(c: &Checking.Checking, at: u32, to: &Lists.List(Edges.End)) -> bool {
+  let d = &c.draft
+  let types = d.atoms_of(d.type_of(at))
+  for k in 0..length(types) {
+    let one = d.atom(at, sat(u32(k)))
+    let is = c.row(types[k]).is
+    let step = d.maker(one)
+    if let number = d.constant(one) {
+      for _ in 0..max(is.lanes, 1) { c.work.push(&to, number) }
+    } else if step.op == .text {
+      c.work.push(&to, Edges.of(step.number))
+    } else if step.op == .vector {
+      for lane in d.reads(step) { c.work.push(&to, d.constant(lane) else { return false }) }
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+/// The text [bytes], as a view of its bytes.
+export positional fn text(c: &Checking.Checking, bytes: [u8]) -> Checking.Found {
+  let d = &c.draft
+  let byte = c.plain(.u8)
+  let view = c.typed(Types.Type(form = .view, of = byte))
+  let place = d.place_type(byte, false)
+  let first = if length(bytes) == 0 then d.number(place, 0)
+      else d.pure(Core.Step(op = .text, type = place, number = c.run(bytes)), [])
+  return Operators.value(&c, d.make(view, stack([first, d.number(c.plain(.u64), length(bytes))])), view)
+}
+
+/// The [values] of a list as a view of a constant, if all of them are known single numbers of the type [of], or `none`.
+export positional fn shown(c: &Checking.Checking, values: [u32], of: u32) -> Checking.Found? {
+  if not is_flat(&c, of) or c.row(of).is.form == .array or c.row(of).is.lanes > 1 { return none }
+  let numbers = stack(Lists.List(Edges.End))
+  for one in values { if not known(&c, one, &numbers) { return none } }
+  let count = u32(min(length(values), most))
+  let at = c.kept.put_all(&c.m.numbers, numbers.used())
+  let row = c.kept.put(&c.m.constants, Modules.Constant(
+    state = .known,
+    holds = .table,
+    type = of,
+    numbers = at,
+    count = count,
+  ))
+  let d = &c.draft
+  let array = c.typed(Types.Type(form = .array, of = of, count = count))
+  let whole = d.pure(Core.Step(op = .table, type = d.place_type(array, false), number = row), [])
+  let long = c.plain(.u64)
+  let first = d.pure(Core.Step(op = .element, type = d.place_type(of, false)), stack([whole, d.number(long, 0)]))
+  let view = c.typed(Types.Type(form = .view, of = of))
+  return Operators.value(&c, d.make(view, stack([first, d.number(long, count)])), view)
+}

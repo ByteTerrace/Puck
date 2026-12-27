@@ -145,7 +145,7 @@ export struct Part {
   /// The names that it had before, and of these the ones whose payload is dropped.
   was: u32 = 0
   bare: u32 = 0
-  /// What it begins with, 16 bytes for each lane of each of its [Row.leaves], or none.
+  /// What it begins with, 32 bytes for each lane of each of its [atoms], or none.
   start: u32 = 0
   /// The number of a variant, as [Type.low], and whether its payload can be left out.
   number: u32 = 0

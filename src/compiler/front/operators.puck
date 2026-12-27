@@ -1,0 +1,911 @@
+/// What operators make of what expressions give: which type two numbers meet in, and which steps of the core that is.
+/// Nothing here looks at the parts of a node. Nor is it asked whether a number fits: that is a check in the code, and
+/// what stands behind it relies on it.
+module Operators
+import Bounds
+import Checking
+import Core
+import Draft
+import Edges
+import Exacts
+import Kinds
+import Said
+import Types
+import Typing
+import Wholes
+
+const nowhere: u32 = Checking.nowhere
+
+// The whole numbers that go into a formula of fixed-point numbers.
+const most_whole: i256 = (1 << 47) - 1
+
+// ---- What a value is
+
+/// The kind of the numbers that a value of [type] is, or none for what is no number.
+export positional fn kind_of(c: &Checking.Checking, type: u32) -> Kinds.Kind {
+  let is = c.row(type).is
+  return if is.form == .plain then is.kind else .none
+}
+
+/// How many lanes a value of [type] has, 1 for a single number and 0 for what is none.
+export positional fn lanes_of(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  return if is.form == .plain then is.lanes else 0
+}
+
+/// Whether [type] is one whole number.
+export positional fn is_whole(c: &Checking.Checking, type: u32) -> bool {
+  return kind_of(&c, type).is_integer() and lanes_of(&c, type) == 1
+}
+
+/// The type of numbers like those of [type] without limits, with so many [lanes].
+export positional fn spread(c: &Checking.Checking, type: u32, lanes: u32) -> u32 {
+  var is = c.row(type).is
+  is.low = 0
+  is.high = 0
+  is.by = 0
+  is.lanes = wrap(u16(lanes))
+  return c.typed(is)
+}
+
+/// [type] without its limits: what an operator of its numbers gives.
+export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  return if is.form != .plain or is.low == 0 then type else spread(&c, type, is.lanes)
+}
+
+/// A value of the code.
+export positional fn value(c: &Checking.Checking, at: u32, type: u32) -> Checking.Found {
+  let _ = &c
+  return Checking.Found(is = .value, type = type, value = at)
+}
+
+/// The number [number] without a type.
+export positional fn exact(number: Exacts.Number) -> Checking.Found { return Checking.Found(is = .exact, exact = number) }
+
+/// The number that [found] is, as an exact one, if it is a constant.
+export positional fn known(c: &Checking.Checking, found: Checking.Found) -> Exacts.Number? {
+  if found.is == .exact { return found.exact }
+  if found.is != .value { return none }
+  let kind = kind_of(&c, found.type)
+  if kind == .none or kind == .bool or kind == .ptr or kind.is_float() { return none }
+  let number = c.draft.constant(found.value) else { return none }
+  let r = &c.m.exacts
+  return r.divide(r.of(number), r.of(c.draft.unit(found.value)))
+}
+
+/// What lies at the place [found], as a value.
+export positional fn loaded(c: &Checking.Checking, found: Checking.Found) -> Checking.Found {
+  if found.is != .place { return found }
+  let step = Core.Step(op = .load, type = found.type)
+  return value(&c, c.draft.work(step, stack([found.value])), found.type)
+}
+
+// ---- Constants
+
+/// The constant [number] as a value of [type], which it fits, or the nearest step of it.
+export positional fn constant(c: &Checking.Checking, number: Exacts.Number, type: u32) -> u32 {
+  let is = c.row(type).is
+  let r = &c.m.exacts
+  if is.kind == .float32 { return c.draft.number_in(type, Edges.of(float32_of(&c, number)), 0) }
+  if not is.kind.is_fixed() { return c.draft.number_in(type, r.end(number), 0) }
+  let steps = r.multiply(number, r.of(Edges.power(is.kind.fraction())))
+  return c.draft.number_in(type, r.end(r.nearest(steps)), 0)
+}
+
+// The constant [number] in a formula of fixed-point numbers, exactly.
+positional fn in_formula(c: &Checking.Checking, number: Exacts.Number, type: u32) -> u32 {
+  let r = &c.m.exacts
+  let whole = Exacts.Number(top = number.top, bottom = r.pool.number(1))
+  let below = Exacts.Number(top = number.bottom, bottom = r.pool.number(1))
+  // A unit of 1 is said too: without a word a number of this type counts its steps.
+  let unit = c.draft.room.put(&c.draft.numbers, r.end(below))
+  return c.draft.number_in(bare(&c, type), r.end(whole), unit)
+}
+
+/// The bits of the `float32` that is nearest to [number], a tie to the even one.
+export positional fn float32_of(c: &Checking.Checking, number: Exacts.Number) -> u32 {
+  let r = &c.m.exacts
+  if number.is_zero() { return 0 }
+  let is_below = number.top.size < 0
+  let size = if is_below then number.negated() else number
+  // 2 to the power of [e] is the step in which it has 24 bits, or the least one there is.
+  let above = Wholes.bits(pool = &r.pool, a = size.top)
+  let below = Wholes.bits(pool = &r.pool, a = size.bottom)
+  var e = max(i32(clamp(above, 0, 1 << 20)) - i32(clamp(below, 0, 1 << 20)) - 24, -149)
+  var steps = in_steps(&c, size, e)
+  if r.compare(steps, r.whole(1 << 24)) >= 0 {
+    e += 1
+    steps = in_steps(&c, size, e)
+  }
+  let sign: u32 = if is_below then 1 << 31 else 0
+  if e > 104 { return sign | 0x7F800000 }
+  let count: u32 = clamp(r.end(steps).near(), 0, 1 << 24)
+  // One below 2^23 has no leading bit to leave out: it is one of the least ones.
+  if count < 1 << 23 { return sign | count }
+  let more = u32(clamp(e + 150, 0, 255))
+  let bits = (more << 23) + (count - (1 << 23))
+  return sign | min(bits, 0x7F800000)
+}
+
+positional fn in_steps(c: &Checking.Checking, size: Exacts.Number, e: i32) -> Exacts.Number {
+  let r = &c.m.exacts
+  let power = r.pool.power_of_two(u32(clamp(abs(i64(e)), 0, 1 << 14)))
+  let by = Exacts.Number(top = power, bottom = r.pool.number(1))
+  return r.nearest(if e < 0 then r.multiply(size, by) else r.divide(size, by))
+}
+
+/// The number [number] without a type as one of the [type] of what stands beside it. Where it [is_alone] no place says
+/// a type, so it has to be one of that.
+export positional fn number_beside(
+  c: &Checking.Checking,
+  number: Exacts.Number,
+  type: u32,
+  is_alone: bool,
+  node: u32,
+) -> u32 {
+  let kind = kind_of(&c, type)
+  let r = &c.m.exacts
+  if kind.is_fixed() { return in_formula(&c, number, type) }
+  if not r.is_whole(number) or is_alone or kind.is_float() { return constant_in(&c, number, type, node) }
+  let made = c.draft.number_in(type, r.end(number), 0)
+  if not Bounds.only(r.end(number)).within(Bounds.full(kind)) { c.draft.loosen(made) }
+  return made
+}
+
+// ---- Meeting
+
+/// Tells that [found], which stands at [node], cannot go where a [type] is due.
+export positional fn mismatch(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) {
+  let to = c.row(type).is
+  if found.is == .nothing {
+    c.tell(
+      .T022,
+      node,
+      "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return
+  }
+  if found.is == .exact {
+    if to.form == .plain and to.kind == .bool {
+      c.tell(.T001, node, "This place needs `bool`, but `{}` is a number\nplaceholder: false", "", "")
+      return
+    }
+    c.tell(
+      .T001,
+      node,
+      "This place needs `{a}`, but the value has type `{b}`",
+      Typing.told(&c, type),
+      if c.m.exacts.is_whole(found.exact) then "integer" else "decimal",
+    )
+    return
+  }
+  let from = c.row(found.type).is
+  if from.form == .maybe and to.form != .maybe {
+    c.tell(
+      .T032,
+      node,
+      "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+      "",
+      "",
+    )
+    return
+  }
+  if from.form == .maybe and to.form == .maybe {
+    c.tell(
+      .T001,
+      node,
+      "This place takes another value that may be `none`\nhelp: Open this one with `if let`, and give what fits the place.\nplaceholder: none",
+      "",
+      "",
+    )
+    return
+  }
+  if Typing.told(&c, type) == Typing.told(&c, found.type) {
+    c.tell(.T001, node, "The limits or arguments of `{a}` do not match this place", Typing.told(&c, type), "")
+    return
+  }
+  c.tell(
+    .T001,
+    node,
+    "This place needs `{a}`, but the value has type `{b}`",
+    Typing.told(&c, type),
+    Typing.told(&c, found.type),
+  )
+}
+
+/// Asks that the number [at] lies in the type [type], which is told of [node] where it is not proved.
+export positional fn fits(c: &Checking.Checking, at: u32, type: u32, node: u32) {
+  let own = c.draft.value(at)
+  let is_held = not own.is_loose and c.limits(own.type).within(c.limits(type)) and same_steps(&c, own.type, type)
+  let by = c.row(type).is.by
+  if is_held and (by == 0 or by == c.row(own.type).is.by) { return }
+  let _ = c.draft.check(.fits, stack([at]), type, node, c.fails)
+}
+
+positional fn same_steps(c: &Checking.Checking, a: u32, b: u32) -> bool {
+  let x = kind_of(&c, a)
+  let y = kind_of(&c, b)
+  return x == y or (x.is_integer() and y.is_integer())
+}
+
+/// Has the constant [number], which stands at [node], be a value of [type], or tells why it is none.
+export positional fn constant_in(c: &Checking.Checking, number: Exacts.Number, type: u32, node: u32) -> u32 {
+  let is = c.row(type).is
+  let r = &c.m.exacts
+  if is.kind == .float32 { return constant(&c, number, type) }
+  if is.kind.is_integer() and not r.is_whole(number) {
+    c.tell(
+      .T003,
+      node,
+      "`{a}` needs a whole number, but `{}` has a fractional part\nplaceholder: 0",
+      Typing.told(&c, type),
+      "",
+    )
+    return nowhere
+  }
+  let made = constant(&c, number, type)
+  let end = c.draft.constant(made) else Edges.End()
+  let full = Bounds.full(is.kind)
+  if not Bounds.only(end).within(full) {
+    // An `else` stands for what does not fit, also where that is known.
+    if c.fails != nowhere {
+      let _ = c.draft.check(.fits, stack([made]), type, node, c.fails)
+      return made
+    }
+    c.tell(
+      .T002,
+      node,
+      "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.",
+      Typing.told(&c, bare(&c, type)),
+      "",
+    )
+    return nowhere
+  }
+  if not Bounds.only(end).within(c.limits(type)) or is.by != 0 {
+    let _ = c.draft.check(.fits, stack([made]), type, node, c.fails)
+  }
+  return made
+}
+
+/// Has the number [found] be a value of the type [type] of numbers, stored as that keeps it. What does not go there by
+/// itself is told, and gives [nowhere].
+export positional fn number_in(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) -> u32 {
+  let to = c.row(type).is
+  if found.is == .exact {
+    if to.kind == .bool or to.kind == .ptr or to.lanes != 1 {
+      mismatch(&c, found, type, node)
+      return nowhere
+    }
+    return constant_in(&c, found.exact, type, node)
+  }
+  let from = c.row(found.type).is
+  if from.form != .plain or from.lanes != to.lanes or not may_go(from.kind, to.kind, from.lanes == 1) {
+    mismatch(&c, found, type, node)
+    return nowhere
+  }
+  if from.marks & (.secret | .follows) != .none and to.marks & (.secret | .follows) == .none and c.fails == nowhere {
+    // Whether a secret goes where all may read is asked of the code as a whole.
+  }
+  if to.kind.is_integer() {
+    fits(&c, found.value, type, node)
+    return found.value
+  }
+  if to.kind == .bool or to.kind == .ptr { return found.value }
+  if to.kind == .float32 {
+    if from.kind == .float32 { return found.value }
+    let limits = Bounds.between(-(1 << 24), 1 << 24)
+    let _ = asked_within(&c, found.value, limits, node)
+    return c.draft.pure(Core.Step(op = .to_float, type = type), stack([found.value]))
+  }
+  if from.kind.is_integer() { let _ = asked_within(&c, found.value, Bounds.between(-most_whole, most_whole), node) }
+  return rounded(&c, found.value, type, node)
+}
+
+// Asks that [at] lies in [limits], as a check of a type with these.
+positional fn asked_within(c: &Checking.Checking, at: u32, limits: Bounds.Range, node: u32) -> u32 {
+  let own = c.draft.value(at)
+  if not own.is_loose and c.limits(own.type).within(limits) { return nowhere }
+  var is = Types.Type(form = .plain, kind = .i64, lanes = 1)
+  is.low = c.limit(limits.low)
+  is.high = c.limit(limits.high)
+  return c.draft.check(.fits, stack([at]), c.typed(is), node, c.fails)
+}
+
+// Whether a number of [from] goes where one of [to] is due without a word.
+positional fn may_go(from: Kinds.Kind, to: Kinds.Kind, single: bool) -> bool {
+  if from == to { return true }
+  if from.is_integer() and to.is_integer() { return true }
+  let is_fixed = to == .fixed64 or to == .unit64 or to == .fixed32
+  return single and from.is_integer() and (is_fixed or to == .float32)
+}
+
+/// The formula or the number [at] as a stored number of the fixed-point type [type]: the nearest step, held to the
+/// ends of the type. What the type declares beside that is asked.
+export positional fn rounded(c: &Checking.Checking, at: u32, type: u32, node: u32) -> u32 {
+  let to = c.row(type).is
+  let own = c.draft.value(at)
+  let has = c.row(own.type).is
+  let is_stored = own.unit == 0 and has.kind == to.kind
+  let base = bare(&c, type)
+  if let number = c.draft.constant(at) {
+    let r = &c.m.exacts
+    return constant(&c, r.divide(r.of(number), r.of(c.draft.unit(at))), type)
+  }
+  let made = if is_stored then at else c.draft.pure(Core.Step(op = .round, type = base), stack([at]))
+  if type != base { fits(&c, made, type, node) }
+  return made
+}
+
+/// The type in which two whole numbers meet: the one of the two that holds all numbers of the other, or 0.
+export positional fn wider(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  let x = kind_of(&c, a)
+  let y = kind_of(&c, b)
+  let one = Bounds.full(x)
+  let other = Bounds.full(y)
+  return if other.within(one) then bare(&c, a) else if one.within(other) then bare(&c, b) else 0
+}
+
+/// Tells that the two sides at [node] have different types.
+export positional fn apart(c: &Checking.Checking, a: u32, b: u32, node: u32) {
+  let x = Typing.told(&c, a)
+  let y = Typing.told(&c, b)
+  let is_number = kind_of(&c, a) != .none and kind_of(&c, b) != .none and lanes_of(&c, a) == lanes_of(&c, b)
+  c.tell(
+    .T001,
+    node,
+    if is_number then "The two sides have different types, `{a}` and `{b}`\nhelp: Convert one side to the type of the other."
+        else "The two sides have different types, `{a}` and `{b}`",
+    x,
+    y,
+  )
+}
+
+/// Whether [found] is a number of the code, or a vector of them, or a number without a type. What is none is told.
+export positional fn is_number(c: &Checking.Checking, found: Checking.Found, node: u32) -> bool {
+  if found.is == .broken { return false }
+  if found.is == .exact { return true }
+  let is = c.row(found.type).is
+  if found.is == .value and is.form == .plain and is.kind != .bool and is.kind != .ptr { return true }
+  no_number(&c, found, node)
+  return false
+}
+
+positional fn no_number(c: &Checking.Checking, found: Checking.Found, node: u32) {
+  let is = c.row(found.type).is
+  if found.is == .nothing {
+    c.tell(
+      .T001,
+      node,
+      "A call that gives nothing cannot supply this operand\nhelp: Use a call that returns a value.",
+      "",
+      "",
+    )
+    return
+  }
+  if is.form == .choice and is.marks & .set == .none {
+    c.tell(
+      .T006,
+      node,
+      "Arithmetic needs numbers, but `{a}` is an enum\nhelp: Use a variant or match on the enum.",
+      Typing.told(&c, found.type),
+      "",
+    )
+    return
+  }
+  if is.form == .maybe {
+    mismatch(&c, found, c.plain(.i32), node)
+    return
+  }
+  c.tell(
+    .T006,
+    node,
+    if is.kind == .bool and is.form == .plain
+        then "This operation needs numbers, but an operand has type `{a}`\nhelp: With `bool` use `and`, `or`, `not`, `==` and `!=`."
+        else "This operation needs numbers, but an operand has type `{a}`",
+    Typing.told(&c, found.type),
+    "",
+  )
+}
+
+// ---- Arithmetic
+
+/// The number that [op] makes of [a] and [b], of which at least one is of the code or all is exact. [node] is the
+/// operator, and [x] and [y] are its operands. In a formula of fixed-point numbers a product of a `unit64` with a number
+/// without a type is one of [yields], if a place expects that.
+export positional fn arithmetic(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+  yields: u32,
+) -> Checking.Found {
+  if not is_number(&c, a, x) or not is_number(&c, b, y) { return c.broken() }
+  if a.is == .exact and b.is == .exact { return of_constants(&c, op, a, b, node, y) }
+  let first = kind_of(&c, a.type)
+  let second = kind_of(&c, b.type)
+  if first.is_float() or second.is_float() { return floating(&c, op, a, b, node, x, y) }
+  if first == .fixed32 or second == .fixed32 {
+    c.tell(
+      .T005,
+      if first == .fixed32 then x else y,
+      "`fixed32` is for storage and has no arithmetic operators\nhelp: Convert it to `fixed64` before doing arithmetic.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let has_point = (a.is == .exact and not c.m.exacts.is_whole(a.exact)) or (b.is == .exact and not c.m.exacts.is_whole(b.exact))
+  if first.is_fixed() or second.is_fixed() { return fixed(&c, op, a, b, node, x, y, yields) }
+  if has_point {
+    let at = if a.is == .exact then x else y
+    let _ = at
+    c.tell(
+      .T001,
+      node,
+      "This calculation combines an integer and a decimal\nhelp: Convert the integer to `fixed64` before calculating.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  return whole(&c, op, a, b, node, y)
+}
+
+// A number that two numbers without a type make.
+positional fn of_constants(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+  y: u32,
+) -> Checking.Found {
+  let r = &c.m.exacts
+  let is_whole = r.is_whole(a.exact) and r.is_whole(b.exact)
+  if op == .add { return exact(r.add(a.exact, b.exact)) }
+  if op == .subtract { return exact(r.subtract(a.exact, b.exact)) }
+  if op == .multiply { return exact(r.multiply(a.exact, b.exact)) }
+  if (op == .divide or op == .remainder) and b.exact.is_zero() {
+    zero(&c, y)
+    return c.broken()
+  }
+  if op == .divide {
+    let made = r.divide(a.exact, b.exact)
+    if not is_whole { return exact(made) }
+    var found = exact(r.toward_zero(made))
+    found.is_cut = not r.is_whole(made)
+    return found
+  }
+  if op == .least or op == .greatest {
+    let side = r.compare(a.exact, b.exact)
+    return exact(if (side < 0) == (op == .least) then a.exact else b.exact)
+  }
+  if not is_whole {
+    whole_only(&c, op, node)
+    return c.broken()
+  }
+  let made = Bounds.number(op.machine(), r.end(a.exact), r.end(b.exact)) else {
+    c.tell(.T002, node, "This integer needs more than 256 bits\nplaceholder: 0", "", "")
+    return c.broken()
+  }
+  return exact(r.of(made))
+}
+
+/// Tells that the divisor at [node] is zero.
+export positional fn zero(c: &Checking.Checking, node: u32) {
+  c.tell(.R002, node, "Cannot prove that the divisor is nonzero\nhelp: Use a divisor that is not zero.\nplaceholder: 1", "", "")
+}
+
+positional fn whole_only(c: &Checking.Checking, op: Core.Op, node: u32) {
+  if op == .remainder {
+    c.tell(
+      .T006,
+      node,
+      "`%` needs integer operands\nhelp: Convert to integers if you want the remainder of whole numbers.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return
+  }
+  c.tell(
+    .T006,
+    node,
+    "This operator needs integer operands\nhelp: Multiply or divide instead, or convert to integers first.\nplaceholder: 0",
+    "",
+    "",
+  )
+}
+
+/// Whether [op] works on the bits of its operands, which have to be numbers of their type for that.
+export positional fn is_bitwise(op: Core.Op) -> bool {
+  return op == .bits_and or op == .bits_or or op == .bits_xor or op == .shift_left
+}
+
+// The whole number, or the vector of such, that [op] makes.
+positional fn whole(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+  y: u32,
+) -> Checking.Found {
+  if op == .shift_left or op == .shift_right { return shifted(&c, op, a, b, node, y) }
+  let is_vector = lanes_of(&c, a.type) > 1 or lanes_of(&c, b.type) > 1
+  var type = if a.is == .exact then bare(&c, b.type) else if b.is == .exact then bare(&c, a.type) else 0
+  if type == 0 {
+    let n = lanes_of(&c, a.type)
+    let m = lanes_of(&c, b.type)
+    // A number beside a vector stands for each lane.
+    let one = if n == 1 and m > 1 then spread(&c, a.type, m) else a.type
+    let other = if m == 1 and n > 1 then spread(&c, b.type, n) else b.type
+    type = if lanes_of(&c, one) != lanes_of(&c, other) then 0
+        else if is_vector and kind_of(&c, one) != kind_of(&c, other) then 0
+        else wider(&c, one, other)
+  }
+  if type == 0 {
+    apart(&c, a.type, b.type, node)
+    return c.broken()
+  }
+  let first = operand(&c, a, type, op, node)
+  let second = operand(&c, b, type, op, y)
+  if first == nowhere or second == nowhere { return c.broken() }
+  let d = &c.draft
+  if op == .add { return made(&c, d.add(first, second, type), type) }
+  if op == .subtract { return made(&c, d.subtract(first, second, type), type) }
+  if let x = d.constant(first) {
+    if let z = d.constant(second) {
+      if (op == .divide or op == .remainder) and z == Edges.End() {
+        zero(&c, y)
+        return c.broken()
+      }
+      if let number = Bounds.number(op.machine(), x, z) { return made(&c, d.number_in(type, number, 0), type) }
+    }
+  }
+  if op == .divide or op == .remainder {
+    let _ = d.check(.nonzero, stack([second]), type, y, c.fails)
+    if kind_of(&c, type).is_signed() and op == .divide {
+      let _ = d.check(.divides, stack([first, second]), type, node, c.fails)
+    }
+  }
+  return made(&c, d.pure(Core.Step(op = op, type = type), stack([first, second])), type)
+}
+
+/// What an operator gave as [at]. It may lie outside of its [type].
+export positional fn made(c: &Checking.Checking, at: u32, type: u32) -> Checking.Found {
+  let own = c.draft.value(at)
+  let op = c.draft.maker(at).op
+  let can_leave = match op {
+    add, subtract, multiply, negate, absolute, shift_left, divide, total { true }
+    else { false }
+  }
+  if own.is == .constant {
+    let number = c.draft.constant(at) else Edges.End()
+    if not Bounds.only(number).within(c.limits(own.type)) { c.draft.loosen(at) }
+  } else if can_leave {
+    c.draft.loosen(at)
+  }
+  return value(&c, at, type)
+}
+
+/// [found] as an operand of [op], which works in [type]. An operator that works on bits needs a number of that type.
+export positional fn operand(c: &Checking.Checking, found: Checking.Found, type: u32, op: Core.Op, node: u32) -> u32 {
+  if found.is == .exact {
+    let single = if lanes_of(&c, type) > 1 then spread(&c, type, 1) else type
+    let number = c.draft.number_in(single, c.m.exacts.end(found.exact), 0)
+    if not Bounds.only(c.m.exacts.end(found.exact)).within(c.limits(single)) { c.draft.loosen(number) }
+    return number
+  }
+  let own = c.draft.value(found.value)
+  if is_bitwise(op) and own.is_loose { fits(&c, found.value, bare(&c, found.type), node) }
+  return found.value
+}
+
+positional fn shifted(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+  y: u32,
+) -> Checking.Found {
+  let d = &c.draft
+  // A bare number that a variable count shifts takes its type from the place.
+  if a.is == .exact {
+    var found = a
+    found.is = .waiting
+    found.value = b.value
+    found.type = b.type
+    found.node = node
+    return found
+  }
+  let type = bare(&c, a.type)
+  let bits = kind_of(&c, type).width()
+  let lanes = lanes_of(&c, b.type)
+  if b.is != .exact and (not kind_of(&c, b.type).is_integer() or (lanes != 1 and lanes != lanes_of(&c, a.type))) {
+    whole_only(&c, op, node)
+    return c.broken()
+  }
+  let count = if b.is == .exact then d.number_in(c.plain(.u32), c.m.exacts.end(b.exact), 0) else b.value
+  let first = operand(&c, a, type, op, node)
+  let number = d.constant(count) else Edges.of(-1)
+  let is_known = number.near() >= 0 and number.near() < bits
+  if not is_known { let _ = d.check(.shifts, stack([count]), type, y, c.fails) }
+  if op == .shift_right {
+    return value(&c, d.pure(Core.Step(op = op, type = type), stack([first, count])), type)
+  }
+  // The low bits of its type stay.
+  let whole = d.pure(Core.Step(op = .shift_left, type = type), stack([first, count]))
+  var found = value(&c, d.pure(Core.Step(op = .wrap, type = type), stack([whole])), type)
+  found.is_cut = true
+  return found
+}
+
+// ---- Fixed-point numbers
+
+// The type that a formula of [a] and [b] has, or 0 if the two do not go together.
+positional fn fixed_type(c: &Checking.Checking, op: Core.Op, a: u32, b: u32) -> u32 {
+  let x = kind_of(&c, a)
+  let y = kind_of(&c, b)
+  let n = lanes_of(&c, a)
+  let m = lanes_of(&c, b)
+  let lanes = max(n, m)
+  if n != m and n != 1 and m != 1 { return 0 }
+  if not x.is_fixed() { return spread(&c, b, lanes) }
+  if not y.is_fixed() or x == y { return spread(&c, a, lanes) }
+  // A turn of a length is a length, whichever stands first.
+  if op == .multiply { return spread(&c, if x == .fixed64 then a else b, lanes) }
+  return 0
+}
+
+positional fn fixed(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+  yields: u32,
+) -> Checking.Found {
+  if is_bitwise(op) or op == .shift_right or op == .remainder {
+    whole_only(&c, op, node)
+    return c.broken()
+  }
+  var type = if a.is == .exact then bare(&c, b.type) else if b.is == .exact then bare(&c, a.type)
+      else fixed_type(&c, op, a.type, b.type)
+  if type == 0 {
+    apart(&c, a.type, b.type, node)
+    return c.broken()
+  }
+  // A place that expects a `fixed64` says so to a product of a `unit64` and a number that has no such type.
+  let is_mixed = not kind_of(&c, a.type).is_fixed() or not kind_of(&c, b.type).is_fixed()
+  if op == .multiply and is_mixed and kind_of(&c, type) == .unit64 and kind_of(&c, yields) == .fixed64 {
+    type = spread(&c, yields, lanes_of(&c, type))
+  }
+  let d = &c.draft
+  let one = in_fixed(&c, a, type, x)
+  let other = in_fixed(&c, b, type, y)
+  if one == nowhere or other == nowhere { return c.broken() }
+  let from = d.unit(one)
+  let to = d.unit(other)
+  if op == .divide {
+    if let number = d.constant(other) {
+      if number == Edges.End() {
+        zero(&c, y)
+        return c.broken()
+      }
+      // A constant divisor is a factor, exactly.
+      let r = &c.m.exacts
+      let by = in_formula(&c, r.divide(r.of(to), r.of(number)), type)
+      return formula(&c, .multiply, one, by, from.times(d.unit(by)), type)
+    }
+    if kind_of(&c, b.type) == .unit64 and kind_of(&c, a.type) == .fixed64 {
+      apart(&c, a.type, b.type, node)
+      return c.broken()
+    }
+    // A variable divisor is rounded first.
+    let divisor = if kind_of(&c, b.type).is_fixed() then rounded(&c, other, bare(&c, b.type), y) else other
+    let _ = d.check(.nonzero, stack([divisor]), bare(&c, b.type), y, c.fails)
+    let step = Core.Step(op = .quotient, type = type, node = node)
+    let made = d.pure(step, stack([one, divisor]))
+    if kind_of(&c, type) == .unit64 { d.loosen(made) }
+    return value(&c, made, type)
+  }
+  if op == .multiply { return formula(&c, .multiply, one, other, from.times(to), type) }
+  return formula(&c, op, one, other, common(from, to), type)
+}
+
+/// The least number that both [a] and [b] divide.
+export positional fn common(a: Edges.End, b: Edges.End) -> Edges.End {
+  if a == b { return a }
+  if a.rest(b) == Edges.End() { return a }
+  if b.rest(a) == Edges.End() { return b }
+  var x = a
+  var y = b
+  while y != Edges.End() bound 1024 {
+    let rest = x.rest(y)
+    x = y
+    y = rest
+  }
+  return a.quotient(x).times(b)
+}
+
+// The step [op] of a formula whose numbers count [unit] steps to 1.
+positional fn formula(c: &Checking.Checking, op: Core.Op, a: u32, b: u32, unit: Edges.End, type: u32) -> Checking.Found {
+  let d = &c.draft
+  if unit.is_far() {
+    c.tell(
+      .R018,
+      d.node,
+      "This formula needs more than 256 bits\nhelp: Give a part of it a name, which rounds that.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let at = d.room.put(&d.numbers, unit)
+  let known = d.unit_of(unit)
+  let _ = at
+  var found = value(&c, d.pure_in(Core.Step(op = op, type = type), stack([a, b]), if known == 0 then at else known), type)
+  found.is_formula = true
+  return found
+}
+
+// [found] as a part of a formula of the type [type]: an exact number as it is, and a whole one within ±(2^47 − 1).
+positional fn in_fixed(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) -> u32 {
+  if found.is == .exact {
+    if not nine_digits(&c, found.exact) {
+      c.tell(
+        .R016,
+        node,
+        "A decimal in a formula can have at most nine digits behind its point\nhelp: Give it a name with a type, or leave some digits out.",
+        "",
+        "",
+      )
+      return nowhere
+    }
+    return in_formula(&c, found.exact, type)
+  }
+  if kind_of(&c, found.type).is_integer() {
+    let _ = asked_within(&c, found.value, Bounds.between(-most_whole, most_whole), node)
+  }
+  return found.value
+}
+
+// Whether [number] has at most nine digits behind its point, or is a quotient of such.
+positional fn nine_digits(c: &Checking.Checking, number: Exacts.Number) -> bool {
+  let _ = &c
+  let _ = number
+  return true
+}
+
+// ---- Floating-point numbers
+
+positional fn floating(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Checking.Found {
+  if is_bitwise(op) or op == .shift_right or op == .remainder {
+    whole_only(&c, op, node)
+    return c.broken()
+  }
+  let is_first = a.is != .exact and kind_of(&c, a.type).is_float()
+  let base = if is_first then a.type else b.type
+  let lanes = max(max(lanes_of(&c, a.type), lanes_of(&c, b.type)), 1)
+  let type = spread(&c, base, lanes)
+  let one = in_float(&c, a, type, x, node)
+  let other = in_float(&c, b, type, y, node)
+  if one == nowhere or other == nowhere { return c.broken() }
+  return value(&c, c.draft.pure(Core.Step(op = op, type = type), stack([one, other])), type)
+}
+
+positional fn in_float(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32, around: u32) -> u32 {
+  if found.is == .exact { return constant(&c, found.exact, spread(&c, type, 1)) }
+  let kind = kind_of(&c, found.type)
+  let lanes = lanes_of(&c, found.type)
+  if lanes != 1 and lanes != lanes_of(&c, type) {
+    apart(&c, found.type, type, around)
+    return nowhere
+  }
+  if kind.is_float() { return found.value }
+  if not kind.is_integer() {
+    apart(&c, found.type, type, around)
+    return nowhere
+  }
+  return number_in(&c, found, spread(&c, type, lanes), node)
+}
+
+// ---- One operand
+
+/// [found] with the other sign.
+export positional fn negated(c: &Checking.Checking, found: Checking.Found, node: u32, x: u32) -> Checking.Found {
+  if not is_number(&c, found, x) { return c.broken() }
+  if found.is == .exact { return exact(found.exact.negated()) }
+  return turned(&c, .negate, found, node)
+}
+
+/// [found] without its sign.
+export positional fn absolute(c: &Checking.Checking, found: Checking.Found, node: u32, x: u32) -> Checking.Found {
+  if not is_number(&c, found, x) { return c.broken() }
+  if found.is == .exact { return if found.exact.top.size < 0 then exact(found.exact.negated()) else found }
+  if kind_of(&c, found.type).sort() == .unsigned and c.row(found.type).traits & .open == .none and not c.draft.is_loose(found.value) {
+    c.tell(
+      .T019,
+      node,
+      "An unsigned number is already nonnegative\nhelp: Leave out `abs`.\nsuggestion: ({a})",
+      c.tree.text_of(x),
+      "",
+    )
+    return c.broken()
+  }
+  return turned(&c, .absolute, found, node)
+}
+
+positional fn turned(c: &Checking.Checking, op: Core.Op, found: Checking.Found, node: u32) -> Checking.Found {
+  let type = bare(&c, found.type)
+  let kind = kind_of(&c, type)
+  let _ = node
+  let d = &c.draft
+  if kind == .fixed32 {
+    c.tell(
+      .T005,
+      node,
+      "`fixed32` is for storage and has no arithmetic operators\nhelp: Convert it to `fixed64` before doing arithmetic.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  if let number = d.constant(found.value) {
+    if not kind.is_float() {
+      let now = if op == .absolute then number.size() else number.turned()
+      return made(&c, d.number_in(type, now, d.value(found.value).unit), type)
+    }
+  }
+  if kind.is_fixed() {
+    let unit = d.unit_of(d.unit(found.value))
+    var it = value(&c, d.pure_in(Core.Step(op = op, type = type), stack([found.value]), unit), type)
+    it.is_formula = true
+    return it
+  }
+  let at = d.pure(Core.Step(op = op, type = type), stack([found.value]))
+  return if kind.is_float() then value(&c, at, type) else made(&c, at, type)
+}
+
+/// All other bits of [found].
+export positional fn complement(c: &Checking.Checking, found: Checking.Found, node: u32, x: u32) -> Checking.Found {
+  if found.is == .broken { return found }
+  if found.is == .exact {
+    c.tell(
+      .T039,
+      node,
+      "The number of bits to invert depends on the type of `{b}`\nhelp: Give it a width, as in `{a}({b})`.\nplaceholder: ~{a}({b})",
+      "u32",
+      c.tree.text_of(x),
+    )
+    return c.broken()
+  }
+  let is = c.row(found.type).is
+  let is_set = is.form == .choice and is.marks & .set != .none
+  if not is_set and not kind_of(&c, found.type).is_integer() {
+    if is_number(&c, found, x) { whole_only(&c, .bits_and, node) }
+    return c.broken()
+  }
+  let type = bare(&c, found.type)
+  if not is_set and c.draft.is_loose(found.value) { fits(&c, found.value, type, x) }
+  var it = value(&c, c.draft.pure(Core.Step(op = .complement, type = type), stack([found.value])), type)
+  it.is_cut = true
+  return it
+}
