@@ -28,6 +28,7 @@ calls, as a linked program has it. Without it nothing tries those, so take it be
 | `orders` | Do up to five things a turn, one after the other, to three rows of numbers or of structs, over up to 300 elements: store a whole element, one field or each field, some only where a number is odd, made of what the rows hold at that moment and of numbers, which can be another one in each field. Rows often lie over each other, and in some loops one goes back while the others go on |
 | `closing` | Go up with one count and down with another, of 8 to 64 bits, until they meet, over two rows that often lie over each other. They begin anywhere: at the ends of a row, around each other, at the ends of their type. The question adds something to one of them, and it and the steps go over an end by `wrap`, stay there by `sat`, or are plain |
 | `floats` | Compare floating-point numbers, vectors of them and whole numbers, join that by `and`, `or` and `not`, and choose numbers, lanes and branches by it. Names of truth values are asked again and again, also in questions that stand in each other with nothing between, and some numbers are none. All of them are halves, and nothing is worked out with them |
+| `beliefs` | Rest on what the checker believes: a bound on one lane or on all, a `where` over two to four members, defaults at the ends of types of 8 to 256 bits, enums whose cases carry the same type or others, as defaults and in tables, and counts just past a power of two. About one in five breaks one limit and says `// Must be refused:`, with the code if one is known. A compiler that takes it is wrong, whatever another one says |
 
 ## A model that shares a fault with the compiler
 
@@ -41,6 +42,12 @@ pass. No reader can see that from the code. Three things stand against it:
    works on [32-bit words](widenumbers.puck) in plain steps. That of [machines](machineprograms.puck)
    adds and shifts one bit after the other, and works no flag out in a way that the programs have.
 3. Answers of Python stay as examples of those steps.
+
+## Programs that have to be refused
+
+A program that runs and gives the right number says nothing of a check that is missing. So `beliefs` breaks a limit on
+purpose: it asks another lane than the one that it reads, lets one more through, or leaves a question out. The rule
+decides there and not the other compiler, since both can lack the same check.
 
 ## Decisions
 
