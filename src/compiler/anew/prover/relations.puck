@@ -1117,7 +1117,8 @@ positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> i
   return if to.is_far then none else of_s
 }
 
-/// Notes that the value [value] is what its step makes of a number where that is held to [ends].
+/// Notes that the value [value] is what its step makes of a number where that is held to [ends], which are the same
+/// wherever the walk comes by.
 export positional fn held_to(r: &Relations, value: u32, ends: Bounds.Range) {
   for k in 0..r.stops.count {
     if (r.stops.get(k) else Stop()).value == value { return }
@@ -1155,8 +1156,8 @@ export positional fn free_stops(r: &Relations) {
   }
 }
 
-// How great [s] is at most where the term [own] is the number that the step [step] holds to the ends of its type: that
-// is the number itself, or the end that it goes past.
+// How great [s] is at most where the term [own] is the number that the step [step] holds to the ends of its type or to
+// two others: that is the number itself, or the end that it goes past.
 positional fn stops(
   r: &Relations,
   s: &Sum,
@@ -1207,7 +1208,7 @@ positional fn splits(
   let value = r.body.value(own.atom)
   if own.atom >= length(r.body.values) or value.is != .result or steps < 1 { return Edges.most }
   let step = r.body.step(value.of)
-  if step.op == .saturate or step.op == .round { return stops(&r, &s, own, step, steps, goal) }
+  if step.op == .saturate or step.op == .round or step.op == .clamp { return stops(&r, &s, own, step, steps, goal) }
   let is_both = match step.op {
     least { own.times < 0 }
     greatest, absolute { own.times > 0 }
@@ -1463,7 +1464,7 @@ positional fn is_split(r: &Relations, atom: u32, is_up: bool) -> bool {
   let value = r.body.value(atom)
   if value.is != .result { return false }
   return match r.body.step(value.of).op {
-    saturate, round { true }
+    saturate, round, clamp { true }
     least { not is_up and value.type != 0 }
     greatest, absolute { is_up and value.type != 0 }
     select { value.type != 0 }
@@ -1484,7 +1485,9 @@ positional fn short_splits(
   let open = Shorts.Top(is_open = true)
   let own = Term(atom = s.atoms[nth], times = s.times[nth])
   let step = r.body.step(r.body.value(own.atom).of)
-  if step.op == .saturate or step.op == .round { return short_stops(&r, &s, own, step, steps, goal, has_goal) }
+  if step.op == .saturate or step.op == .round or step.op == .clamp {
+    return short_stops(&r, &s, own, step, steps, goal, has_goal)
+  }
   let from: u32 = if step.op == .select then 1 else 0
   let sum = stack(Sum)
   let next = stack(Shorts.Short)

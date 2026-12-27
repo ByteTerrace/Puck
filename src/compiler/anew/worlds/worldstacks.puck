@@ -27,7 +27,11 @@ import Texts
 const nowhere: u32 = Pir.nowhere
 
 // What a call takes beside the values: where it goes back to, and what it saves for those that called it.
-const each_call: u64 = 160
+const saved_each_call: u64 = 160
+// A browser keeps a local for values that have no place here ([bytes_of]), so a small function takes more of its stack
+// than of any processor's. This is above the most that the worlds showed of it, 136 bytes in a function and all below.
+const browser_locals: u64 = 144
+const each_call: u64 = saved_each_call + browser_locals
 const word: u64 = 8
 
 // The bytes that a value is counted with.
@@ -135,8 +139,8 @@ example {
   let d = stack(Depths.Work)
   measure(&m, &d, &arena.source)
   // A parameter each, and a buffer in the second, over the call of the first. All else is read by the next step alone.
-  let expected: [u64] = [168, 160 + 8 + 115 + 168]
+  let expected: [u64] = [312, 304 + 8 + 115 + 312]
   d.stacks == expected
   let out = d.outside[1] else { return false }
-  out.count == 1 and (d.all_outside.get(out.at) else Depths.Outside(symbol = 0, stack = 0)).stack == 283
+  out.count == 1 and (d.all_outside.get(out.at) else Depths.Outside(symbol = 0, stack = 0)).stack == 427
 }

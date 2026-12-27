@@ -7,6 +7,7 @@
 /// Each of up to 20,000 heads is read once.
 module Signing
 import Enquiring
+import Calling
 import Core
 import Desks
 import Drawing
@@ -19,8 +20,10 @@ import Modules
 import Naming
 import Opening
 import Opens
+import Operators
 import Pir
 import Reckoning
+import Settling
 import Spans
 import Stating
 import Subjects
@@ -500,6 +503,22 @@ positional fn is_clause(kind: Grammar.SyntaxKind) -> bool {
   return kind == .Fact or kind == .Depth or kind == .Bound or kind == .Ends
 }
 
+// Whether the end [node] of the range of a result, which a parameter says, has the type of the result [gives]; where
+// not, it is told.
+positional fn shares_type(c: &Writing.Writer, node: u32, gives: u32) -> bool {
+  let has = Operators.kind_of(&c, Calling.hint(&c, node))
+  let due = Operators.kind_of(&c, Settling.inner_of(&c, gives))
+  if has == .none or due == .none or has == due { return true }
+  c.s.tell(
+    .T035,
+    node,
+    "The upper bound `{a}` has a different type from the `{b}` result\nplaceholder: 0",
+    c.s.tree.text_of(node),
+    Typing.told(&c.s, Settling.inner_of(&c, gives)),
+  )
+  return false
+}
+
 positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends: u32) {
   var part = c.s.first(f.node)
   let has_some = ends != nowhere or any(for at in f.node..c.s.tree.node(f.node).next { is_clause(c.s.kind(at)) })
@@ -526,7 +545,8 @@ positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends
   }
   if ends != nowhere {
     let one = if c.s.kind(gives) == .MaybeType then c.s.first(gives) else gives
-    let is_right = Stating.ends(&c, ends, one, Typing.sides_of(&c.s, one).is_inclusive, f.params.count)
+    let is_right = shares_type(&c, ends, f.gives)
+        and Stating.ends(&c, ends, one, Typing.sides_of(&c.s, one).is_inclusive, f.params.count)
     if not is_right { f.state = .broken }
   }
   while part != nowhere bound nowhere {

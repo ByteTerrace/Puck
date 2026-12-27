@@ -64,6 +64,7 @@ export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32
       else nowhere
   if simple != nowhere { return p.stand(simple) }
   if not row.range.is_known { row.range = range_of(&p, &row, own[0..count]) }
+  if row.type.lanes > 1 { row.each = lanes_of(&p, &row, own[0..count]) }
   if op == .offset or op == .index {
     let base = p.node(first)
     row.from = if base.from != nowhere then base.from else first
@@ -397,7 +398,225 @@ export positional fn carried(p: &Pools.Pool, op: Pir.Op, type: Pir.Type, kids: [
   row.type = bool_type
   row.number = 1
   row.range = Pools.full(bool_type)
-  return Carried(word = made, carry = p.ask(&row, [made], []))
+  let out = p.ask(&row, [made], [])
+  return if type.kind == .u64 and not is_product then shorter(&p, op, made, out) else Carried(word = made, carry = out)
+}
+
+// ---- Long numbers that are none
+
+// Steps works out in four words what may need more than 128 bits by its types alone. Once more is known, by a constant
+// that came in with a call, most of it has room in 128 bits, and the upper words only repeat the sign. They are known by
+// what they were made of: 64 bits of one number of 128, from some bit on, with the sign behind its last one.
+
+/// The 64 bits of the `i128` [of] from the bit [at] on.
+export struct Slice { of: u32 = nowhere at: u32 in 0..=127 = 0 }
+
+const whole_type: Pir.Type = Pir.Type(kind = .i128, lanes = 1)
+const word_type: Pir.Type = Pir.Type(kind = .u64, lanes = 1)
+// From this bit on a number has nothing but its sign.
+const sign_at: u32 = 127
+const word_bits: u32 = 64
+const top_bit: i128 = 1 << 63
+// How many choices and sums are looked through, one in the other.
+const most_choices: u32 = 3
+// How many words a chain of carries may have.
+const most_words: u32 = 4
+
+positional fn slice_of(p: &Pools.Pool, n: u32) -> Slice? {
+  let one = p.node(n)
+  if one.op != .wrap or one.type != word_type { return none }
+  let from = p.bare(p.kid(n, 0))
+  if p.type(from) == Pir.single(kind = .i64) {
+    // The same bits, once without a sign.
+    if p.node(from).op != .wrap { return none }
+    return slice_in(&p, p.bare(p.kid(from, 0)))
+  }
+  return slice_in(&p, from)
+}
+
+// The low word of [x], as a slice of what that was shifted from.
+positional fn slice_in(p: &Pools.Pool, x: u32) -> Slice? {
+  if p.type(x) != whole_type { return none }
+  let one = p.node(x)
+  if one.op == .shift_right {
+    if let by = p.value(p.kid(x, 1)) { if by >= 0 and by <= sign_at { return Slice(of = p.bare(p.kid(x, 0)), at = clamp(by)) } }
+  }
+  return Slice(of = x)
+}
+
+// The number [x] without its lowest [by] bits.
+positional fn shifted(p: &Pools.Pool, x: u32, by: u32) -> u32 {
+  if by == 0 { return x }
+  let from = p.node(x)
+  var at = by
+  var of = x
+  if from.op == .shift_right {
+    if let had = p.value(p.kid(x, 1)) {
+      if had >= 0 and had <= sign_at {
+        at = min(u32(clamp(had, 0, sign_at)) + by, sign_at)
+        of = p.bare(p.kid(x, 0))
+      }
+    }
+  }
+  return two(&p, .shift_right, .proved, whole_type, of, p.number(whole_type, at))
+}
+
+positional fn sliced(p: &Pools.Pool, x: u32, at: u32) -> u32 { return one(&p, .wrap, word_type, shifted(&p, x, at)) }
+
+// Whether [n] is the lowest word of [x]. The words of a sum are sums of words.
+positional fn is_low(p: &Pools.Pool, x0: u32, n0: u32, left: u32 in 0..=3) -> bool depth left + 1 {
+  let x = p.bare(x0)
+  let n = p.bare(n0)
+  if let is = p.value(x) { return p.is_constant(n) and p.node(n).range.low == is & greatest(u64) }
+  if let from = slice_of(&p, n) {
+    let own = slice_in(&p, x) else { return false }
+    if from.of == own.of and from.at == own.at { return true }
+  }
+  let one = p.node(x)
+  if one.op == .convert and p.type(p.kid(x, 0)) == word_type { return p.bare(p.kid(x, 0)) == n }
+  if left == 0 or (one.op != .add and one.op != .subtract) or one.mode == .saturate { return false }
+  let had = p.node(n)
+  let is_first = had.op == (if one.op == .add then .add_carry else .subtract_borrow) and p.is_truth(p.kid(n, 2), false)
+  if not is_first and (had.op != one.op or had.mode == .saturate) { return false }
+  let (a, b) = (p.kid(x, 0), p.kid(x, 1))
+  let (c, d) = (p.kid(n, 0), p.kid(n, 1))
+  if is_low(&p, a, c, left - 1) and is_low(&p, b, d, left - 1) { return true }
+  return one.op == .add and is_low(&p, a, d, left - 1) and is_low(&p, b, c, left - 1)
+}
+
+// The `i128` that has the words [low] and [high], or nothing where they are not known to be of one.
+positional fn joined(p: &Pools.Pool, low: u32, high: u32, left: u32 in 0..=most_choices) -> u32? depth left + left + 1 {
+  if p.is_constant(high) and p.is_constant(low) {
+    let bits = ((p.lanes(high)[0] else 0) << word_bits) | (p.lanes(low)[0] else 0)
+    return p.constant(whole_type, [bits])
+  }
+  // A word alone, with nothing above it.
+  if is_zero(&p, high) { return one(&p, .convert, whole_type, low) }
+  let above = p.node(high)
+  let below = p.node(low)
+  if above.op == .select and below.op == .select and left > 0 and p.kid(high, 0) == p.kid(low, 0) {
+    let yes = joined(&p, p.bare(p.kid(low, 1)), p.bare(p.kid(high, 1)), left - 1) else { return none }
+    let no = joined(&p, p.bare(p.kid(low, 2)), p.bare(p.kid(high, 2)), left - 1) else { return none }
+    return choice(&p, p.kid(high, 0), yes, no)
+  }
+  // The first two words of a sum or a difference are those of the numbers that their words are of.
+  if above.op == below.op and (above.op == .add_carry or above.op == .subtract_borrow) and left > 0 {
+    if before_it(&p, high) != low or not p.is_truth(p.kid(low, 2), false) { return none }
+    let a = joined(&p, p.bare(p.kid(low, 0)), p.bare(p.kid(high, 0)), left - 1) else { return none }
+    let b = joined(&p, p.bare(p.kid(low, 1)), p.bare(p.kid(high, 1)), left - 1) else { return none }
+    return two(&p, if above.op == .add_carry then .add else .subtract, .wrap, whole_type, a, b)
+  }
+  let up = slice_of(&p, high) else { return none }
+  if up.at < word_bits { return none }
+  // Where the upper word has the sign alone, the lower one may begin at any bit of the upper half.
+  if up.at == sign_at {
+    var own = Slice()
+    if let had = slice_of(&p, low) { own = had } else if left > 0 { own = second(&p, low, left) else Slice() }
+    if own.of == up.of and own.at + word_bits >= sign_at { return shifted(&p, up.of, own.at) }
+  }
+  let x = shifted(&p, up.of, up.at - word_bits)
+  return if is_low(&p, x, low, 3) then x else none
+}
+
+// The word of the sum or difference whose carry goes into the word [n] of the same one, or [nowhere].
+positional fn before_it(p: &Pools.Pool, n: u32) -> u32 {
+  let one = p.node(n)
+  if one.op != .add_carry and one.op != .subtract_borrow { return nowhere }
+  let carry = p.node(p.kid(n, 2))
+  if carry.op != .nothing or carry.kids.count != 1 { return nowhere }
+  let had = p.kid(p.kid(n, 2), 0)
+  return if p.node(had).op == one.op then had else nowhere
+}
+
+// The second word [n] of a sum or a difference as a slice of that.
+positional fn second(p: &Pools.Pool, n: u32, left: u32 in 1..=most_choices) -> Slice? depth left + left {
+  let low = before_it(&p, n)
+  if low == nowhere { return none }
+  let x = joined(&p, low, n, left - 1) else { return none }
+  let own = slice_in(&p, x) else { return none }
+  return Slice(of = own.of, at = min(own.at + word_bits, sign_at))
+}
+
+// Whether the word [n] repeats the sign of the `i128` [x].
+positional fn is_sign(p: &Pools.Pool, x: u32, n: u32, left: u32 in 0..=most_choices) -> bool depth left + 1 {
+  let of = p.node(x)
+  if p.is_constant(n) {
+    let is = p.node(n).range.low
+    return (is == 0 and of.range.low >= 0) or (is == greatest(u64) and of.range.high < 0)
+  }
+  let had = p.node(n)
+  if of.op == .select and had.op == .select and left > 0 and p.kid(x, 0) == p.kid(n, 0) {
+    return is_sign(&p, p.bare(p.kid(x, 1)), p.bare(p.kid(n, 1)), left - 1)
+        and is_sign(&p, p.bare(p.kid(x, 2)), p.bare(p.kid(n, 2)), left - 1)
+  }
+  let from = slice_of(&p, n) else { return false }
+  let own = slice_in(&p, x) else { return false }
+  return from.at == sign_at and from.of == own.of
+}
+
+// [n] with its highest bit turned round, if it is made so: long numbers with a sign are compared as those without one.
+positional fn turned_top(p: &Pools.Pool, n: u32) -> u32? {
+  if let is = p.value(n) { return p.number(word_type, if is >= top_bit then is - top_bit else is + top_bit) }
+  if p.node(n).op != .bits_xor { return none }
+  return if p.value(p.kid(n, 1)) == top_bit then p.bare(p.kid(n, 0)) else none
+}
+
+// What the word [made] and the carry [out] of a chain are, if the numbers of the chain are of 128 bits: from the third
+// word on a sum that fits has its sign alone, and what is borrowed by the last word says which number is less.
+positional fn shorter(p: &Pools.Pool, op: Pir.Op, made: u32, out: u32) -> Carried {
+  let plain = Carried(word = made, carry = out)
+  let firsts = stack([u32; most_words])
+  let seconds = stack([u32; most_words])
+  // From this word back to the first.
+  var at = made
+  var count: u32 = 0
+  while count < most_words bound most_words {
+    let one = p.node(at)
+    if one.op != op or one.type != word_type { return plain }
+    firsts[count] = p.bare(p.kid(at, 0))
+    seconds[count] = p.bare(p.kid(at, 1))
+    count += 1
+    let carry = p.bare(p.kid(at, 2))
+    if p.is_truth(carry, false) { break }
+    let from = p.node(carry)
+    if from.op != .nothing or from.kids.count != 1 { return plain }
+    at = p.kid(carry, 0)
+  }
+  if count < 3 or not p.is_truth(p.bare(p.kid(at, 2)), false) { return plain }
+  let last = count - 1
+  let a = joined(&p, firsts[last], firsts[last - 1], most_choices) else { return plain }
+  let b = joined(&p, seconds[last], seconds[last - 1], most_choices) else { return plain }
+  for k in 1..last - 1 {
+    if not is_sign(&p, a, firsts[k], most_choices) or not is_sign(&p, b, seconds[k], most_choices) {
+      return plain
+    }
+  }
+  let (x, y) = (firsts[0], seconds[0])
+  if is_sign(&p, a, x, most_choices) and is_sign(&p, b, y, most_choices) {
+    let sum: Pir.Op = if op == .add_carry then .add else .subtract
+    let fits = Pools.within(exact(sum, p.node(a).range, p.node(b).range), Pools.full(whole_type))
+    if not fits { return plain }
+    return Carried(word = sliced(&p, two(&p, sum, .proved, whole_type, a, b), sign_at), carry = out)
+  }
+  if op != .subtract_borrow { return plain }
+  let top = turned_top(&p, x) else { return plain }
+  let other = turned_top(&p, y) else { return plain }
+  if not is_sign(&p, a, top, most_choices) or not is_sign(&p, b, other, most_choices) { return plain }
+  return Carried(word = made, carry = two(&p, .less, .proved, bool_type, a, b))
+}
+
+// The word that two shifted ones make together, if both are slices of one number: the bits of the upper one follow those
+// of the lower one, or both have the sign alone.
+positional fn funnel(p: &Pools.Pool, a0: u32, b0: u32) -> u32? {
+  let is_turned = p.node(a0).op == .shift_left
+  let a = if is_turned then b0 else a0
+  let b = if is_turned then a0 else b0
+  if p.node(a).op != .shift_right or p.node(b).op != .shift_left or p.type(a) != word_type { return none }
+  let down = p.value(p.bare(p.kid(a, 1))) else { return none }
+  let up = p.value(p.bare(p.kid(b, 1))) else { return none }
+  if down <= 0 or up <= 0 or down + up != word_bits { return none }
+  let x = joined(&p, p.bare(p.kid(a, 0)), p.bare(p.kid(b, 0)), most_choices) else { return none }
+  return sliced(&p, x, clamp(down))
 }
 
 // ---- Truth values
@@ -669,6 +888,19 @@ positional fn summed(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32) -> u32 {
     }
     if op == .shift_right and x.low >= 0 and y.low == y.high and y.low >= 0 and y.low < 126 {
       if x.high >> y.low == 0 { return zero(&p, type) }
+    }
+  }
+  if kind == .u64 and op == .bits_or { if let made = funnel(&p, a, b) { return made } }
+  if op == .rotate_left or op == .rotate_right {
+    // Bits that are all the same.
+    if let had = slice_of(&p, a) { if had.at == sign_at { return a } }
+  }
+  if op == .shift_right and kind == .i64 and p.node(a).op == .wrap {
+    // The upper word of a number, and then its sign.
+    if let had = slice_in(&p, p.bare(p.kid(a, 0))) {
+      if had.at >= word_bits and y.low == y.high and y.low >= 0 {
+        return one(&p, .wrap, type, shifted(&p, had.of, min(had.at + u32(clamp(y.low, 0, 63)), sign_at)))
+      }
     }
   }
   let fits = exact(op, x, y)
@@ -1042,15 +1274,46 @@ positional fn ones(n: i128) -> i128 {
 positional fn range_of(p: &Pools.Pool, row: &Pools.Node, kids: [u32]) -> Pools.Range {
   let all = Pools.full(row.type)
   if not all.is_known { return all }
-  let op = row.op
   let first = kids[0] else { return all }
+  if row.op == .extract { return Pools.meets(all, p.each(first)) }
   let second = kids[1] else first
   let third = kids[2] else first
-  let a = p.node(first).range
-  let b = p.node(second).range
   let had = p.type(first)
-  if op == .select { return Pools.meets(all, Pools.joins(b, p.node(third).range)) }
-  if op.is_binary() and (row.type.kind.is_integer() or not op.within(.multiply, .divide)) and had == row.type {
+  if row.op.within(.count_ones, .trailing_zeros) { return between(0, i128(had.kind.bytes()) * 8) }
+  if had.lanes != 1 { return all }
+  return given_by(&row, all, had.kind, p.node(first).range, p.node(second).range, p.node(third).range)
+}
+
+// The same for each lane of a vector, if the step works on each lane for itself.
+positional fn lanes_of(p: &Pools.Pool, row: &Pools.Node, kids: [u32]) -> Pools.Range {
+  let all = Pools.full(Pools.lane(row.type))
+  if not all.is_known or length(kids) == 0 { return all }
+  if row.op == .vector {
+    var found = p.each(kids[0])
+    for n in kids { found = Pools.joins(found, p.each(n)) }
+    return Pools.meets(all, found)
+  }
+  let first = kids[0]
+  let second = kids[1] else first
+  let third = kids[2] else first
+  // One number may stand for all lanes, and only behind the first operand.
+  if row.op != .select and p.type(first).lanes != row.type.lanes { return all }
+  return given_by(&row, all, p.type(first).kind, p.each(first), p.each(second), p.each(third))
+}
+
+// What the step [row] makes of numbers between [a], [b] and [c], the first of which is a [had]. Its results lie in [all].
+positional fn given_by(
+  row: &Pools.Node,
+  all: Pools.Range,
+  had: Kinds.Kind,
+  a: Pools.Range,
+  b: Pools.Range,
+  c: Pools.Range,
+) -> Pools.Range {
+  let op = row.op
+  let kind = row.type.kind
+  if op == .select { return Pools.meets(all, Pools.joins(b, c)) }
+  if op.is_binary() and (kind.is_integer() or not op.within(.multiply, .divide)) and had == kind {
     let made = exact(op, a, b)
     if not made.is_known or op == .rotate_left or op == .rotate_right { return all }
     if row.mode == .saturate {
@@ -1061,9 +1324,7 @@ positional fn range_of(p: &Pools.Pool, row: &Pools.Node, kids: [u32]) -> Pools.R
     return if row.mode == .proved and is_sum then Pools.meets(all, made) else all
   }
   if op == .convert or op == .wrap or op == .narrow {
-    let is_number = had.lanes == 1 and had.kind.is_integer() and row.type.kind.is_integer()
-    return if is_number and Pools.within(a, all) then a else all
+    return if had.is_integer() and kind.is_integer() and Pools.within(a, all) then a else all
   }
-  if op.within(.count_ones, .trailing_zeros) { return between(0, i128(had.kind.bytes()) * 8) }
   return all
 }

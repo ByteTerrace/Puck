@@ -68,6 +68,7 @@ export struct Node {
   slot: u32 = nowhere          /// Of the address of a buffer its number among the buffers.
   range: Range = Range()       /// What is always so,
   seen: Range = Range()        /// and what is so behind the conditions that hold now.
+  each: Range = Range()        /// Of a vector where each of its lanes always lies. [range] says nothing of one.
   truth: u8 = 0                /// Whether it is known to hold now (1) or not to (2).
   stands: u32 = nowhere        /// What stands for it now: a number that a condition says it is.
   alias: u32 = nowhere         /// What stands for it everywhere, as the start of what a loop never changes.
@@ -343,6 +344,13 @@ export positional fn constant(p: &Pool, type: Pir.Type, lanes: [u128]) -> u32 {
     let is: i128 = Evaluator.number(type.kind, lanes[0]) else least(i128)
     like.range = Range(is_known = true, low = is, high = is)
   }
+  if type.lanes > 1 and full(lane(type)).is_known {
+    for k in 0..length(lanes) {
+      let is: i128 = Evaluator.number(type.kind, lanes[k]) else least(i128)
+      let own = Range(is_known = true, low = is, high = is)
+      like.each = if k == 0 then own else joins(like.each, own)
+    }
+  }
   return p.ask(&like, [], lanes)
 }
 
@@ -416,6 +424,16 @@ export positional fn full(type: Pir.Type) -> Range {
   if kind.sort() != .signed and kind.sort() != .fixed { return Range() }
   let half = 1i128 << (bytes * 8 - 1)
   return Range(is_known = true, low = -half, high = half - 1)
+}
+
+/// The type of one lane of [type].
+export positional fn lane(type: Pir.Type) -> Pir.Type { return Pir.single(kind = type.kind) }
+
+/// Between which numbers [n] always lies, or each of its lanes.
+export positional fn each(p: &Pool, n: u32) -> Range {
+  let one = p.node(n)
+  if one.type.lanes <= 1 { return one.range }
+  return if one.each.is_known then one.each else full(lane(one.type))
 }
 
 export positional fn meets(a: Range, b: Range) -> Range {

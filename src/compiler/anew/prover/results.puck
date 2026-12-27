@@ -381,8 +381,15 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
       in_order(&k, b, v)
     }
     clamp {
+      let high = k.body.read(own, 2)
+      // Between two constants it is held as a type holds a number. An end that is only known here can be another one
+      // elsewhere.
+      if k.body.value(b).is == .constant and k.body.value(high).is == .constant {
+        let ends = Bounds.Range(low = y.low, high = Proof.range_of(&k, high).high)
+        if x.within(ends) { Proof.same(&k, v, a) } else { k.r.held_to(v, ends) }
+      }
       in_order(&k, b, v)
-      in_order(&k, v, k.body.read(own, 2))
+      in_order(&k, v, high)
     }
     absolute {
       if Proof.unit_of(&k, a) != Proof.unit_of(&k, v) { return }
