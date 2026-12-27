@@ -284,7 +284,7 @@ positional fn say_parted(
     if not parted.is_there { continue }
     is_there = true
     let when = m.room.decimal(parted.first)
-    Shell.say(m.room.joined([name, " changes ", one.says, " after tick ", when, ":\n"]))
+    Shell.say(m.room.joined([name, " changes ", one.says, " after tick ", when, " of `", one.world, "`:\n"]))
     say_lines(&m, parted.one)
     Shell.say(" without anybody:\n")
     say_lines(&m, parted.other)
