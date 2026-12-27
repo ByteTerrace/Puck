@@ -915,7 +915,8 @@ pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
     let haze = Basin.air(s, toward)
     if way.z < far_range { c = Basin.mix((0.16, 0.08, 0.22), haze, 0.62) * (1 - 0.6 * s.night) }
     if way.z < near_range { c = Basin.mix((0.09, 0.04, 0.14), haze, 0.36) * (1 - 0.5 * s.night) }
-    // No land lies so low. Whoever sees this looks through a tear into the rock, and that is dark.
+    // No land lies so low. This shows only in slivers at the edge of a tear, as the planes of the land are coarser than
+    // the land that decides about it, and there it is the dark inside of the rock.
     if way.z < -0.07 { c = Basin.seen(Basin.cast, s, 0, 0) }
     (c, 1)
   }
@@ -981,7 +982,18 @@ pass land: graphics(screen, depth) {
     if deep < v.far - 0.12 and at.z > v.spot.z - 0.2 {
       let on = Cameras.project(v, at)
       let off: float32x2 = (on.x / max(on.w, 0.01) * screen_size.x / screen_size.y, on.y / max(on.w, 0.01) - 0.2)
-      if Basin.long2(off) + Basin.tear(off * 1.5) * 0.22 < 0.95 { discard }
+      if Basin.long2(off) + Basin.tear(off * 1.5) * 0.22 < 0.95 {
+        // Only where one gets to see something: the look has to come out of the rock again, not far behind the shepherd.
+        let from = Cameras.place(v)
+        let way = (at - from) / max(deep, 0.05)
+        var is_open = false
+        for k in 1..13u32 {
+          let far = deep + (v.far + 1 - deep) * float32(k) / 12
+          let there = from + way * far
+          if there.z > Highland.height((there.x, there.y), shared[1].w) + 0.08 { is_open = true }
+        }
+        if is_open { discard }
+      }
     }
     let eye = Cameras.place(v)
     let toward = Basin.dot2(Basin.unit2((at.x - eye.x, at.y - eye.y)), (s.way.x, s.way.y))
