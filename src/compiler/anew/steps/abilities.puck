@@ -1,0 +1,103 @@
+/// What each function of the program may do (`spec/pir.md` §4): what its own steps do, and what those do that it
+/// calls.
+///
+/// One walk over all steps, and then a list of the functions that have changed, each of which is told to its callers: at
+/// most a few times each, since there are few effects.
+module Abilities
+import Lists
+import Output
+import Pir
+
+// That the function [caller] calls the one whose list this row is in, and the next row of that list.
+struct Calls { caller: u32 = 0 next: u32 = 0 }
+
+positional fn joined(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
+  if a == b or b == .pure { return a }
+  if a == .pure { return b }
+  if a == .node or b == .node { return .node }
+  if a == .gpu or b == .gpu { return .gpu }
+  return .present
+}
+
+/// Has each function of the program of [o] say what it does.
+export positional fn settle(o: &Output.Output) {
+  o.renew()
+  let all = o.m.functions.used()
+  let symbols = u64(o.m.symbols.count)
+  // Of each symbol one more than the function that has it, or the external.
+  let functions: &[u32] = o.now.zeros(symbols)
+  let externals: &[u32] = o.now.zeros(symbols)
+  for k in 0..u32(min(length(all), greatest(u32) - 1)) { functions[all[k].name] = k + 1 else { } }
+  let outside = o.m.externals.used()
+  for k in 0..u32(min(length(outside), greatest(u32) - 1)) { externals[outside[k].name] = k + 1 else { } }
+  let callers: &[u32] = o.now.zeros(length(all))
+  let is_listed: &[bool] = o.now.zeros(length(all))
+  let calls = stack(Lists.List(Calls))
+  let changed = stack(Lists.List(u32))
+  for k in 0..u32(min(length(all), greatest(u32) - 1)) {
+    let f = all[k]
+    var made = f.effect
+    let body = stack(Pir.Body)
+    if Pir.show(of = &o.m, function = f, to = &body) {
+      for value in body.values { if value.type.kind.is_float() { made = joined(made, .floats) } }
+      for step in body.steps {
+        match step.op {
+          load, store, stack, offset, index, load_lanes, store_lanes, fault { made = joined(made, .sim) }
+          address {
+            // Where the code of a function lies only a node may ask.
+            let is_code = (functions[step.symbol] else 0) != 0 or (externals[step.symbol] else 0) != 0
+            made = if is_code then .node else joined(made, .sim)
+          }
+          call {
+            let to = functions[step.symbol] else 0
+            if to != 0 {
+              if let first = &callers[to - 1..][0..1] {
+                o.now.push(&calls, Calls(caller = k, next = first[0]))
+                first[0] = calls.count
+              }
+            }
+            let other = externals[step.symbol] else 0
+            if other != 0 {
+              let found = outside[other - 1] else { continue }
+              made = joined(made, found.effect)
+            }
+          }
+          convert {
+            // Only a node makes an address of a number.
+            let to = body.values[step.results.at] else Pir.Value()
+            if to.type.kind == .ptr { made = .node }
+          }
+          call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire,
+              store_release { made = .node }
+          pause, stamp, processor, enabled_state, keep_stores, erase { made = .node }
+          else { if step.op.within(.sha_rounds, .aes_inverse_mix) { made = .node } }
+        }
+      }
+      for value in body.values { if value.type.kind == .ptr and made == .pure { made = .sim } }
+    }
+    all[k].effect = made
+    if made != .pure {
+      o.now.push(&changed, k)
+      is_listed[k] = true else { }
+    }
+  }
+  while changed.count > 0 bound greatest(u32) {
+    let k = changed.pop() else { return }
+    is_listed[k] = false else { return }
+    let changed_one = all[k] else { return }
+    let effect = changed_one.effect
+    var at = callers[k] else 0
+    while at != 0 bound greatest(u32) {
+      let one = calls.get(at - 1) else { break }
+      at = one.next
+      let own = &all[one.caller] else { continue }
+      let made = joined(own.effect, effect)
+      if made == own.effect { continue }
+      own.effect = made
+      if not (is_listed[one.caller] else true) {
+        o.now.push(&changed, one.caller)
+        is_listed[one.caller] = true else { }
+      }
+    }
+  }
+}

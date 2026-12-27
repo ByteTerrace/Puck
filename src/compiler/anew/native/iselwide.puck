@@ -1,0 +1,200 @@
+/// Chooses the instructions for numbers of 128 bits, which are two words with the low one first, and for the steps
+/// that work with a carry. The quotient, and the product that stops at the ends, are routines of the compiler.
+module IselWide
+import Kinds
+import Leaves
+import Lir
+import Notes
+import Pir
+
+const most: u64 = 0x7FFFFFFFFFFFFFFF
+const lowest: u64 = 0x8000000000000000
+
+/// The two words of a number of 128 bits.
+export struct Pair {
+  low: Lir.Arg = Lir.Arg()
+  high: Lir.Arg = Lir.Arg()
+}
+
+// [x] with [y] and a carry by [member] of the family of add, and whether that left 64 bits without a sign, or with one.
+positional fn carried(s: &Leaves.Work, member: u8, signed: bool, x: Lir.Arg, y: Lir.Arg, carry: Lir.Arg) -> Pair {
+  let made = s.code.word(&s.room)
+  let over = s.code.word(&s.room)
+  s.put(Lir.Ins(op = .overflows, member = member, signed = signed), [made, over], [x, y, carry])
+  return Pair(low = made, high = over)
+}
+
+positional fn sum(s: &Leaves.Work, member: u8, signed: bool, x: Pair, y: Pair) -> Pair {
+  let low = s.carried(member, false, x.low, y.low, Lir.number(0))
+  let high = s.carried(member, signed, x.high, y.high, low.high)
+  return Pair(low = low.low, high = high.low)
+}
+
+// [x] + [y] or [x] - [y], stopped at the ends.
+positional fn stopped(s: &Leaves.Work, member: u8, signed: bool, x: Pair, y: Pair) -> Pair {
+  let low = s.carried(member, false, x.low, y.low, Lir.number(0))
+  let high = s.carried(member, signed, x.high, y.high, low.high)
+  let over = high.high
+  var end_low = Lir.number(if member == 0 then greatest(u64) else 0)
+  var end_high = end_low
+  if signed {
+    let side = s.shifted(2, 8, x.high, Lir.number(63))
+    end_low = s.alu(6, 8, side, Lir.number(greatest(u64)))
+    end_high = s.alu(6, 8, side, Lir.number(most))
+  }
+  let ins = Lir.Ins(cond = .unequal, size = 4)
+  return Pair(
+    low = s.select(ins, over, Lir.number(0), end_low, low.low),
+    high = s.select(ins, over, Lir.number(0), end_high, high.low),
+  )
+}
+
+positional fn product(s: &Leaves.Work, mode: Pir.Mode, signed: bool, x: Pair, y: Pair) -> Pair {
+  let low = s.code.word(&s.room)
+  let high = s.code.word(&s.room)
+  if mode == .saturate {
+    let name = if signed then "wide mul_sat_i128" else "wide mul_sat_u128"
+    s.routine(name, [x.low, x.high, y.low, y.high], [0, 2], [low, high])
+    return Pair(low = low, high = high)
+  }
+  s.put(Lir.Ins(op = .wide, clobbers = 5, clobber = .during), [low, high], [x.low, y.low])
+  let first = s.make(Lir.Ins(op = .multiply), [x.low, y.high])
+  let second = s.make(Lir.Ins(op = .multiply), [x.high, y.low])
+  return Pair(low = low, high = s.alu(0, 8, high, s.alu(0, 8, first, second)))
+}
+
+// The size of [x], and in [sign] all bits set where it is below 0.
+positional fn size(s: &Leaves.Work, x: Pair, sign: Lir.Arg) -> Pair {
+  let turned = Pair(low = s.alu(6, 8, x.low, sign), high = s.alu(6, 8, x.high, sign))
+  return s.sum(5, false, turned, Pair(low = sign, high = sign))
+}
+
+positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair) -> Pair {
+  var a = x
+  var b = y
+  var first = Lir.number(0)
+  var second = Lir.number(0)
+  if signed {
+    first = s.shifted(2, 8, x.high, Lir.number(63))
+    second = s.shifted(2, 8, y.high, Lir.number(63))
+    a = s.size(x, first)
+    b = s.size(y, second)
+  }
+  let made: [Lir.Arg; 4] = [
+    s.code.word(&s.room),
+    s.code.word(&s.room),
+    s.code.word(&s.room),
+    s.code.word(&s.room)
+  ]
+  s.routine("wide divide", [a.low, a.high, b.low, b.high], [0, 2, 8, 9], made)
+  let found = if op == .divide then Pair(low = made[0], high = made[1]) else Pair(low = made[2], high = made[3])
+  if not signed { return found }
+  // A quotient is below 0 where one of the two is, and a rest where the first one is.
+  let sign = if op == .divide then s.alu(6, 8, first, second) else first
+  return s.size(found, sign)
+}
+
+// Whether [x] is less than [y].
+positional fn is_less(s: &Leaves.Work, signed: bool, x: Pair, y: Pair) -> Lir.Arg {
+  var a = x.high
+  var b = y.high
+  if signed {
+    a = s.alu(6, 8, a, Lir.number(lowest))
+    b = s.alu(6, 8, b, Lir.number(lowest))
+  }
+  let low = s.carried(5, false, x.low, y.low, Lir.number(0))
+  return s.carried(5, false, a, b, low.high).high
+}
+
+/// Whether [x] and [y] compare as [op] says.
+export positional fn compare(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair) -> Lir.Arg {
+  if op == .equal or op == .unequal {
+    let low = s.alu(6, 8, x.low, y.low)
+    let high = s.alu(6, 8, x.high, y.high)
+    let any = s.alu(1, 8, low, high)
+    let cond: Notes.Condition = if op == .equal then .equal else .unequal
+    return s.make(Lir.Ins(op = .set, cond = cond), [any, Lir.number(0)])
+  }
+  let turned = op == .greater or op == .at_most
+  let made = s.is_less(signed, if turned then y else x, if turned then x else y)
+  if op == .less or op == .greater { return made }
+  return s.alu(6, 4, made, Lir.number(1))
+}
+
+/// The result of the operator [op] on [x] and [y] of [kind] by [mode].
+export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: Kinds.Kind, x: Pair, y: Pair) -> Pair {
+  let signed = kind.is_signed()
+  if op == .add or op == .subtract {
+    let member: u8 = if op == .add then 0 else 5
+    if mode == .saturate { return s.stopped(member, signed, x, y) }
+    return s.sum(member, false, x, y)
+  }
+  if op == .multiply { return s.product(mode, signed, x, y) }
+  if op == .divide or op == .remainder { return s.quotient(op, signed, x, y) }
+  if op == .bits_and or op == .bits_or or op == .bits_xor {
+    let member: u8 = if op == .bits_and then 4 else if op == .bits_or then 1 else 6
+    return Pair(low = s.alu(member, 8, x.low, y.low), high = s.alu(member, 8, x.high, y.high))
+  }
+  if op == .least or op == .greatest {
+    let less = s.is_less(signed, x, y)
+    let ins = Lir.Ins(cond = if op == .least then .unequal else .equal, size = 4)
+    return Pair(
+      low = s.select(ins, less, Lir.number(0), x.low, y.low),
+      high = s.select(ins, less, Lir.number(0), x.high, y.high),
+    )
+  }
+  if op == .shift_left or op == .shift_right {
+    let member: u8 = if op == .shift_left then 0 else if signed then 2 else 1
+    let low = s.code.word(&s.room)
+    let high = s.code.word(&s.room)
+    s.put(Lir.Ins(op = .shift_pair, member = member, clobbers = 5, clobber = .during), [low, high], [
+      x.low,
+      x.high,
+      y.low
+    ])
+    return Pair(low = low, high = high)
+  }
+  s.refuse(.kind)
+  return x
+}
+
+/// The result of [op] on [x] of [kind].
+export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, x: Pair) -> Pair {
+  let zero = Pair(low = Lir.number(0), high = Lir.number(0))
+  if op == .negate { return s.sum(5, false, zero, x) }
+  if op == .absolute { return s.size(x, s.shifted(2, 8, x.high, Lir.number(63))) }
+  if op == .complement {
+    let all = Lir.number(greatest(u64))
+    return Pair(low = s.alu(6, 8, x.low, all), high = s.alu(6, 8, x.high, all))
+  }
+  s.refuse(.kind)
+  return x
+}
+
+/// The nearest square root of [x] as an `i64`, which stops at the most of that (`spec/pir.md` §3).
+export positional fn root(s: &Leaves.Work, x: Pair) -> Lir.Arg {
+  let ins = Lir.Ins(op = .root, member = 1, clobbers = 7, clobber = .during)
+  let top: u64 = 1u64 << 62
+  // A number of 2^126 or more has a root past the most.
+  let held = s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(top), Lir.number(0), x.high)
+  let made = s.make(ins, [x.low, held])
+  let capped = s.select(Lir.Ins(cond = .above), made, Lir.number(most), Lir.number(most), made)
+  return s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(top), Lir.number(most), capped)
+}
+
+/// The number [a] of [from], which is a word or less, as two words.
+export positional fn widened(s: &Leaves.Work, from: Kinds.Kind, a: Lir.Arg) -> Pair {
+  let low = s.whole(a, from)
+  let high = if Leaves.has_sign(from) then s.shifted(2, 8, low, Lir.number(63)) else Lir.number(0)
+  return Pair(low = low, high = high)
+}
+
+/// The word with a sign or without one, by that of [from], that is nearest to [x].
+export positional fn stopped_word(s: &Leaves.Work, from: Kinds.Kind, x: Pair) -> Lir.Arg {
+  if not from.is_signed() {
+    return s.select(Lir.Ins(cond = .unequal), x.high, Lir.number(0), Lir.number(greatest(u64)), x.low)
+  }
+  let side = s.shifted(2, 8, x.low, Lir.number(63))
+  let end = s.alu(6, 8, s.shifted(2, 8, x.high, Lir.number(63)), Lir.number(most))
+  return s.select(Lir.Ins(cond = .unequal), x.high, side, end, x.low)
+}

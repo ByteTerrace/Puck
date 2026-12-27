@@ -1,0 +1,175 @@
+/// Reads the body of a function: each statement goes to the module of its kind, and whatever is an expression goes to
+/// [Expressing]. Those modules cannot import this one, so they take [read] and call it for a block, a statement or an
+/// expression that stands inside theirs.
+///
+/// It costs one step for each node of the tree.
+module Bodies
+import Assignments
+import Bindings
+import Branches
+import Core
+import Exits
+import Expressing
+import Grammar
+import Indexing
+import Launches
+import Lines
+import Lineups
+import Loops
+import Matches
+import Operating
+import Pauses
+import Rooms
+import Settling
+import Testing
+import Writing
+import Written
+
+const nowhere: u32 = Core.nowhere
+
+// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and each of
+// those takes a few.
+const most_deep: u32 = 1600
+
+/// What [node] is: it does what a block or a statement says, and gives what an expression gives, where a value of the
+/// type [want] is due, or of any type for 0.
+export positional fn read(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  let kind = c.s.kind(node)
+  if kind == .Block {
+    Lineups.block(&c, node, read)
+    return Writing.Found(is = .nothing)
+  }
+  // A `match` is a statement where it stands on its own in a block, and a value anywhere else.
+  let is_line = kind != .Match or c.s.kind(c.s.tree.parent(node)) == .Block
+  if is_line and is_statement(kind) {
+    let sense = c.sense
+    c.sense = Writing.Sense()
+    stated(&c, node)
+    c.sense = sense
+    return Writing.Found(is = .nothing)
+  }
+  return Expressing.expression(&c, node, want, read)
+}
+
+positional fn is_statement(kind: Grammar.SyntaxKind) -> bool {
+  return match kind {
+    Let, Var, Assign, If, For, While, Match, Return, Break, Continue { true }
+    Call, Value, Discard, Wait, Until, Identity { true }
+    else { false }
+  }
+}
+
+positional fn stated(c: &Writing.Writer, node: u32) depth most_deep bound greatest(u32) {
+  c.draft.node = node
+  if c.is_test {
+    if c.s.kind(c.s.tree.parent(node)) == .Block { Testing.on_its_own(&c, node) }
+    Testing.begin(&c, node)
+  }
+  match c.s.kind(node) {
+    Let, Var { Bindings.bind(&c, node, read) }
+    Assign { Assignments.assign(&c, node, read) }
+    If { Branches.branch(&c, node, read) }
+    For { Loops.each(&c, node, read) }
+    While { Loops.turn(&c, node, read) }
+    Match { let _ = Matches.matched(&c, node, 0, false, read) }
+    Return { Exits.give_back(&c, node, read) }
+    Break { Exits.leave_loop(&c, node, false) }
+    Continue { Exits.leave_loop(&c, node, true) }
+    Call { Lines.call_alone(&c, node, read) }
+    Value { Lines.alone(&c, node, read) }
+    Discard {
+      if not c.shades {
+        c.s.tell(
+          .E013,
+          node,
+          "Only a fragment stage can `discard`\nhelp: Move the test into the fragment stage.\nplaceholder: ",
+          "",
+          "",
+        )
+      } else {
+        c.draft.stop(Core.Step(op = .discard), [])
+      }
+    }
+    Wait { if c.script == nowhere { Rooms.no_script(&c, node) } else { Pauses.wait(&c, node, read) } }
+    Until { if c.script == nowhere { Rooms.no_script(&c, node) } else { Pauses.until(&c, node, read) } }
+    Identity { same(&c, node) }
+    else { }
+  }
+}
+
+// A line of an `identity`: both sides have the same value where its condition holds.
+positional fn same(c: &Writing.Writer, node: u32) depth most_deep bound greatest(u32) {
+  let d = &c.draft
+  let pair = c.s.first(node)
+  let x = c.s.first(pair)
+  let y = c.s.part(pair, 1)
+  var asked = nowhere
+  var way = nowhere
+  var part = c.s.after(node, pair)
+  while part != nowhere bound nowhere {
+    let word = c.s.tree.tokens.text(sat(c.s.tree.node(part).first - 1))
+    if word == "when" { asked = Settling.condition(&c, part, read) } else if word == "via" { way = part }
+    part = c.s.after(node, part)
+  }
+  let at = d.begin_way(
+    Core.Step(op = .branch, flags = .made, node = node),
+    stack([if asked == nowhere then d.number(c.s.plain(.bool), 1) else asked]),
+  )
+  let _ = d.enter(at)
+  let held = Operating.compared(&c, .equal, x, y, pair, read)
+  if held.is == .value { Testing.holds(&c, node, held.value) }
+  if way != nowhere {
+    // Another way to the value in the middle of `g(f(x)) == x`, which is what `f(x)` gives.
+    let inner = c.s.first(c.s.first(c.s.part(x, 1)))
+    let other = if inner == nowhere then c.broken()
+        else Operating.compared(&c, .equal, inner, way, node, read)
+    if other.is == .value { Testing.holds(&c, node, other.value) }
+  }
+  d.leave(at, [])
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, [])
+  d.end()
+  let _ = d.close(at, [])
+}
+
+// ---- What the rest of the reader asks for, which reads with [read]
+
+/// What [node] gives, where a value of the type [want] is due.
+export positional fn expression(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  return Expressing.expression(&c, node, want, read)
+}
+
+/// Does what the statements of [node] say, and ends their names.
+export positional fn block(c: &Writing.Writer, node: u32) { Lineups.block(&c, node, read) }
+
+/// The value of the type [type] that the block [node] ends with, or [nowhere].
+export positional fn block_value(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  return Matches.block_value(&c, node, type, read)
+}
+
+/// What a name without a type stands for where its value is [found].
+export positional fn named_value(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  return Bindings.named_value(&c, found, node)
+}
+
+/// The tuple that is written at [node], of the types that it has by itself.
+export positional fn own_tuple(c: &Writing.Writer, node: u32) -> Writing.Found {
+  return Written.own_tuple(&c, node, read)
+}
+
+/// The parts of the `for` [node].
+export positional fn parts_of(c: &Writing.Writer, node: u32) -> Loops.Each { return Loops.parts_of(&c, node) }
+
+/// The value of the index or length [node], or [nowhere].
+export positional fn index(c: &Writing.Writer, node: u32) -> u32 { return Indexing.index(&c, node, read) }
+
+/// Writes what the `tick` says, and then goes on with the scripts that are due.
+export positional fn whole_tick(c: &Writing.Writer, node: u32) { Launches.whole_tick(&c, node, read) }
+
+/// Writes the code of the script that the function [at] goes on with, whose text is the block [node].
+export positional fn script(c: &Writing.Writer, at: u32, node: u32) { Launches.script(&c, at, node, read) }

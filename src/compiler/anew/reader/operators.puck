@@ -775,8 +775,8 @@ positional fn whole(
     type = if lanes_of(&c, one) != lanes_of(&c, other) then 0
         else if is_vector and kind_of(&c, one) != kind_of(&c, other) then 0
         else wider(&c, one, other)
-    // Two of which neither has all numbers of the other: a sum of both is exact. The bits that one of them sets hang on a
-    // type, but for those that a `wrap` takes.
+    // Two of which neither has all numbers of the other: a sum of both is exact. The bits that one of them sets hang
+    // on a type, but for those that a `wrap` takes.
     let is_exact = (op != .bits_or and op != .bits_xor) or c.sense.is_low
     // A number that is known goes beside any type that has it.
     if type == 0 and is_exact and lanes_of(&c, one) == 1 and lanes_of(&c, other) == 1 {
@@ -978,7 +978,8 @@ positional fn fixed(
     type = spread(&c, yields, lanes_of(&c, type))
   }
   let d = &c.draft
-  // A whole number beside a product is only how often that is taken. Any other number has the type of what is beside it.
+  // A whole number beside a product is only how often that is taken. Any other number has the type of what is beside
+  // it.
   let is_scale = op == .multiply or op == .divide
   if a.is == .exact and not (is_scale and c.s.m.exacts.is_whole(a.exact)) and is_past_unit(&c, a.exact, type, x) {
     return c.broken()

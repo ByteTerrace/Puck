@@ -46,7 +46,7 @@ positional fn gives(k: &Proof.Knowledge, v: u32, range: Bounds.Range) {
   counted(&k, v)
   if own.unit == 0 and not own.is_loose { Bounding.between_ends(&k, v, own.type) }
   let is_fresh = own.is == .result and k.body.step(own.of).flags & .fresh != .none
-  if not is_fresh { Whereabouts.told_by(&k, Proof.Holder(value = v), own.type) else { return } }
+  if not is_fresh { Whereabouts.told_by(&k, Proof.Holder(value = v), own.type) }
 }
 
 // The length of a view is no more than a view of its elements can have.

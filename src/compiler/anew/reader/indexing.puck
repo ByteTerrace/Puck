@@ -1,0 +1,191 @@
+/// Elements and slices of what shows several.
+module Indexing
+import Constants
+import Core
+import Dotting
+import Operators
+import Settling
+import Types
+import Typing
+import Writing
+import Written
+
+const nowhere: u32 = Writing.nowhere
+
+/// What a base of `[..]` shows: a view, or an array at a place, as the place of its first element and their number.
+export struct Shown {
+  address: u32 = nowhere count: u32 = nowhere of: u32 = 0 writes: bool = false is_there: bool = false
+}
+
+export positional fn shown(c: &Writing.Writer, found: Writing.Found, node: u32) -> Shown {
+  let d = &c.draft
+  if found.is == .place and c.s.row(found.type).is.form == .array {
+    return Shown(
+      address = found.value,
+      count = c.elements(found.type),
+      of = c.s.row(found.type).is.of,
+      writes = found.writes,
+      is_there = true,
+    )
+  }
+  if c.s.row(found.type).is.form != .view or (found.is != .place and found.is != .value) { return Shown() }
+  let own = Settling.load(&c, found, node)
+  if own.is != .value { return Shown() }
+  let is = c.s.row(own.type).is
+  return Shown(
+    address = d.atom(own.value, 0),
+    count = Settling.count_in(&c, own.value),
+    of = is.of,
+    writes = is.marks & .writes != .none,
+    is_there = true,
+  )
+}
+
+/// The place of the first element that [all] shows, also of an array.
+export positional fn first_of(c: &Writing.Writer, all: Shown) -> u32 {
+  let d = &c.draft
+  let step = Core.Step(op = .element, type = d.place_type(all.of, all.writes))
+  return d.pure(step, stack([all.address, d.number(c.s.plain(.u64), 0)]))
+}
+
+/// The number that [node] gives as an index or an end, or [nowhere] if it is none, which is told.
+export positional fn index(
+  c: &Writing.Writer,
+  node: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> u32 {
+  let long = c.s.plain(.u64)
+  let sense = c.sense
+  c.sense = Writing.Sense(meets = true, is_free = true, ends = long)
+  let found = Settling.asked(&c, Settling.settled(&c, Settling.value(&c, node, 0, read), long, node, read), node)
+  c.sense = sense
+  if found.is == .broken { return nowhere }
+  if found.is == .exact {
+    if c.s.m.exacts.is_whole(found.exact) { return c.draft.number_in(long, c.s.m.exacts.end(found.exact), 0) }
+  } else if found.is == .value and Operators.is_whole(&c, found.type) {
+    return found.value
+  }
+  c.s.tell(
+    .T001,
+    node,
+    "An index or a length must be an integer\nhelp: Count the elements from zero.\nplaceholder: 0",
+    "",
+    "",
+  )
+  return nowhere
+}
+
+/// `v[i]`: an element, a row, a lane, or the member of a population.
+export positional fn element(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found {
+  let base = c.s.first(node)
+  let at = c.s.part(node, 1)
+  let found = Written.lanes_made(&c, read(c = &c, node = base, want = Dotting.due_in_lanes(&c, base, want)), read)
+  if found.is == .broken {
+    let _ = read(c = &c, node = at, want = 0)
+    return found
+  }
+  if found.is == .constant { return Constants.element(&c, found, node, looked_up(&c, found, at, read)) }
+  let is = c.s.row(found.type).is
+  if is.form == .population { return Dotting.member_named(&c, found, node, read) }
+  if is.form == .plain and is.lanes > 1 { return lane_named(&c, Settling.load(&c, found, base), node, read) }
+  let all = shown(&c, found, base)
+  if not all.is_there {
+    if found.is == .exact or found.is == .waiting {
+      no_elements(&c, base, "integer")
+    } else {
+      no_elements(&c, base, Typing.told(&c.s, found.type))
+    }
+    return c.broken()
+  }
+  let d = &c.draft
+  // The row of a table can have an element for each variant of an enum. Every one of these has one.
+  let by = (if is.form == .array then c.s.types_in(is.given)[0] else 0) else 0
+  let which = if by == 0 then index(&c, at, read) else Settling.placed(&c, at, by, read)
+  if which == nowhere { return c.broken() }
+  let nth = if by == 0 then which else d.pure(Core.Step(op = .raw, type = c.s.plain(.u64)), stack([which]))
+  if by == 0 { let _ = d.check(.within, stack([nth, all.count]), found.type, at, c.fails) }
+  let there = d.pure(Core.Step(op = .element, type = d.place_type(all.of, all.writes)), stack([all.address, nth]))
+  return Settling.place(&c, there, all.of, all.writes)
+}
+
+/// The number of the element of the table [found] that [node] says: a number, or a variant if an enum has the length.
+export positional fn looked_up(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  node: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> u32 {
+  let by = Constants.by_of(&c, found)
+  if by == 0 { return index(&c, node, read) }
+  return Settling.placed(&c, node, by, read)
+}
+
+export positional fn no_elements(c: &Writing.Writer, node: u32, type: [u8]) {
+  c.s.tell(.T020, node, "A value of type `{a}` has no elements", type, "")
+}
+
+export positional fn lane_named(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  node: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found {
+  if found.is != .value { return c.broken() }
+  let at = c.s.part(node, 1)
+  let nth = index(&c, at, read)
+  if nth == nowhere { return c.broken() }
+  let d = &c.draft
+  let lanes = Operators.lanes_of(&c, found.type)
+  if let known = d.constant(nth) {
+    if known.near() >= 0 and known.near() < lanes { return Settling.lane(&c, found, sat(u32(known.near()))) }
+  }
+  let _ = d.check(.within, stack([nth, d.number(c.s.plain(.u32), lanes)]), found.type, at, c.fails)
+  let single = Operators.spread(&c, found.type, 1)
+  let made = d.pure_in(Core.Step(op = .lane_at, type = single), stack([found.value, nth]), d.value(found.value).unit)
+  return Settling.part_of(&c, found, made, single)
+}
+
+/// `v[a..b]`: a part of a view.
+export positional fn slice(
+  c: &Writing.Writer,
+  node: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found {
+  let base = c.s.first(node)
+  let found = read(c = &c, node = base, want = 0)
+  if found.is == .broken { return found }
+  let own = if found.is == .constant then Constants.value_of(&c, found, base) else found
+  let all = shown(&c, own, base)
+  if not all.is_there {
+    no_elements(&c, base, if own.is == .exact then "integer" else Typing.told(&c.s, own.type))
+    return c.broken()
+  }
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  let one = c.s.part(node, 1)
+  let two = c.s.part(node, 2)
+  let is_whole = one == nowhere
+  let start = if is_whole then d.number(long, 0) else index(&c, one, read)
+  let last = if two == nowhere then all.count else index(&c, two, read)
+  if start == nowhere or last == nowhere { return c.broken() }
+  let sign = c.s.tree.tokens.text(sat(c.s.tree.node(two).first - 1))
+  let is_inclusive = two != nowhere and sign == "..="
+  let stop = if is_inclusive then d.add(last, d.number(long, 1), long) else last
+  if two != nowhere {
+    let _ = d.check(.ends_within, stack([stop, all.count]), found.type, two, c.fails)
+  }
+  if not is_whole {
+    // The start is asked of what it is beside the end that is written, or beside all that is shown.
+    let _ = d.check(.positive, stack([start]), found.type, one, c.fails)
+    let _ = d.check(.ordered, stack([start, stop]), found.type, one, c.fails)
+  }
+  let type = d.place_type(all.of, all.writes)
+  let first = d.pure(Core.Step(op = .element, type = type), stack([all.address, start]))
+  let view = c.s.typed(Types.Type(form = .view, marks = if all.writes then .writes else .none, of = all.of))
+  return Operators.value(&c, d.make(view, stack([first, d.subtract(stop, start, long)])), view)
+}

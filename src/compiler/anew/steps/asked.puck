@@ -1,0 +1,402 @@
+/// The checks of a function in its steps: what one that stays asks while the program runs, and what one that was
+/// proved leaves behind for those who come later, a `prove` where it stood.
+///
+///     let x = items[i]          %j = prove %i, 0, 4294967294 at most %n less 1
+///
+/// The calls that a cycle counts are asked here too.
+module Asked
+import Bounds
+import Core
+import Counting
+import Edges
+import Lists
+import Lowered
+import Modules
+import Pir
+import Relations
+import Types
+import Views
+import Weaving
+
+const nowhere: u32 = Lowered.nowhere
+
+// ---- Calls that are counted
+
+// Whether the function here goes on with the counts of the cycle that [f] lies on too.
+export positional fn goes_on_with(w: &Weaving.Loom, f: Modules.Function) -> bool {
+  return f.cycle != 0 and f.cycle == w.l.f.cycle and Modules.is_counted(w.counts)
+}
+
+// So many [by] less than [left].
+export positional fn less(w: &Weaving.Loom, left: u32, by: u32) -> u32 {
+  if by == 0 { return left }
+  let word = Pir.single(kind = .u32)
+  return w.l.both(.subtract, .wrap, left, w.l.constant(word, by))
+}
+
+// Whether the function here can be called once more: by how [deep] that is, and by how many calls there can be [in_all],
+// of which this takes one. Returns [nowhere] where nothing says so.
+export positional fn has_call(w: &Weaving.Loom, deep: bool, in_all: bool) -> u32 { return has_call_of(&w, w.l.f, deep, in_all) }
+
+// The same of [f], which lies on the same cycle.
+positional fn has_call_of(w: &Weaving.Loom, f: Modules.Function, deep: bool, in_all: bool) -> u32 {
+  let word = Pir.single(kind = .u32)
+  var asked = nowhere
+  if deep and w.counts.depth != 0 and Modules.counts(f) {
+    asked = w.l.both(.unequal, .proved, w.deeper, w.l.zero(word))
+  }
+  if not in_all or w.counts.total == 0 or f.most_calls == 0 { return asked }
+  let left = w.l.give(Pir.Step(op = .load), stack([w.remains]), word)
+  let some = w.l.both(.unequal, .proved, left, w.l.zero(word))
+  asked = if asked == nowhere then some else w.l.both(.bits_and, .proved, asked, some)
+  let now = w.l.give(Pir.Step(op = .select), stack([asked, less(&w, left, 1), left]), word)
+  let _ = w.l.put(Pir.Step(op = .store), stack([now, w.remains]))
+  return asked
+}
+
+// Ends the program unless [asked] holds, with what the run [says].
+export positional fn ends_unless(w: &Weaving.Loom, asked: u32, says: u32) {
+  if asked == nowhere { return }
+  let around = w.l.region
+  let kept = w.l.undone.count
+  let row = w.l.put(Pir.Step(op = .branch, answers = .mostly), stack([asked]))
+  Weaving.enters(&w, row, false, kept)
+  let _ = w.l.put(Pir.Step(op = .yield), [])
+  Weaving.enters(&w, row, true, kept)
+  let at = Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .text, number = says))
+  let _ = w.l.put(Pir.Step(op = .fault), stack([at]))
+  let _ = w.l.put(Pir.Step(op = .yield), [])
+  w.l.region = around
+  w.l.ends(kept)
+}
+
+// Ends the program where the check [own] at [at] does not hold: a loop turns too often, or a function is called too often.
+export positional fn ends_by(w: &Weaving.Loom, at: u32, own: Core.Step) {
+  w.l.at = at
+  if own.asks == .turns or own.asks == .holds {
+    ends_unless(&w, tested(&w, at, own), own.other)
+    return
+  }
+  let f = w.l.heads.functions[own.number] else { return }
+  if not goes_on_with(&w, f) { return }
+  ends_unless(&w, has_call_of(&w, f, true, false), f.too_deep)
+  ends_unless(&w, has_call_of(&w, f, false, true), f.too_many)
+}
+
+// Whether the loop [at] may turn once more.
+export positional fn has_turn(w: &Weaving.Loom, at: u32) -> u32 {
+  let head = first(for one in w.heads.used() where one.step == at) else Weaving.Head()
+  let half = Pir.single(kind = .u32)
+  let most = w.l.body.step(at).number
+  return w.l.both(
+    .less,
+    .proved,
+    if head.index == nowhere then w.l.zero(half) else head.index,
+    w.l.constant(half, most),
+  )
+}
+
+// ---- What a check asks
+
+// Whether what the check [own] asks holds, worked out where it runs.
+export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
+  let l = &w.l
+  l.at = at
+  let a = l.body.read(own, 0)
+  let b = l.body.read(own, 1)
+  let word = Pir.single(kind = .u64)
+  match own.asks {
+    given, holds { return l.as_type(a, Pir.single(kind = .bool)) }
+    fits { return fits(&l, at, own, a) }
+    within, ends_within {
+      let op: Pir.Op = if own.asks == .within then .less else .at_most
+      let range = l.range(a)
+      if range.within(Bounds.full(.i64)) or range.within(Bounds.full(.u64)) {
+        // As one without a sign, less than nothing is past every end.
+        return l.both(op, .proved, l.as_type(a, word), l.as_type(b, word))
+      }
+      let core: Core.Op = if own.asks == .within then .less else .at_most
+      return l.both(.bits_and, .proved, Counting.beside(&l, .at_least, a, 0, Edges.End()), Counting.ask(&l, core, a, b))
+    }
+    ordered, limits, long_enough { return Counting.ask(&l, .at_most, a, b) }
+    same_count { return Counting.ask(&l, .equal, a, b) }
+    nonzero { return in_lanes(&l, .unequal, a, Edges.End()) }
+    positive { return in_lanes(&l, .at_least, a, Edges.End()) }
+    nibble { return within(&l, a, Bounds.between(0, 15)) }
+    shifts {
+      let width: i256 = if own.sort != 0 then 256 else max(l.plain(own.type).kind.width(), 1)
+      return within(&l, a, Bounds.between(0, width - 1))
+    }
+    counts {
+      let types = &l.types[0] else { return l.truth(true) }
+      return within(&l, a, types.count_limits(own.type, own.sort != 0))
+    }
+    widens { return within(&l, a, Bounds.full(l.plain(l.body.value(a).type).kind)) }
+    divides {
+      let x = l.one(a)
+      let y = l.one(b)
+      let least = Bounds.full(l.plain(own.type).kind).low
+      let is_least = l.both(.equal, .proved, x, l.number(l.c.type(x), least))
+      let is_down = l.both(.equal, .proved, y, l.number(l.c.type(y), Edges.of(-1)))
+      return l.of_one(.complement, l.both(.bits_and, .proved, is_least, is_down), Pir.single(kind = .bool))
+    }
+    calls {
+      let f = l.heads.functions[own.number] else { return l.truth(true) }
+      let asked = if goes_on_with(&w, f) then has_call_of(&w, f, true, true) else nowhere
+      return if asked == nowhere then l.truth(true) else asked
+    }
+    turns { return has_turn(&w, own.number) }
+    claim { return claimed(&w, at, own) }
+    whole_steps { return whole_steps(&l, own, a, b) }
+    lasts {
+      let long = Counting.beside(&l, .at_most, a, 0, Edges.of(greatest(u32)))
+      return l.both(.bits_and, .proved, long, Counting.beside(&l, .greater, b, 0, Edges.End()))
+    }
+    trips { return Counting.beside(&l, .at_most, a, 0, Edges.power(32)) }
+    apart { return Counting.ask(&l, .unequal, a, b) }
+    falls { return Counting.ask(&l, .less, a, b) }
+    keeps { return kept(&w, at, own, a) }
+    else {
+      l.lack(at)
+      return l.truth(true)
+    }
+  }
+}
+
+// Whether both numbers fall on whole steps of the type of the check [own].
+positional fn whole_steps(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
+  let kind = l.plain(own.type).kind
+  let due = if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
+  var found = l.truth(true)
+  for v in stack([a, b]) {
+    if v == nowhere { continue }
+    let has = l.unit(v)
+    if has == due { continue }
+    let by = l.ratio(has, due)
+    if by == Edges.of(1) { continue }
+    if l.words_in(v) > 0 {
+      l.lack(l.at)
+      continue
+    }
+    let x = l.one(v)
+    let type = l.c.type(x)
+    let rest = l.both(.remainder, .proved, x, l.number(type, by))
+    found = l.both(.bits_and, .proved, found, l.both(.equal, .proved, rest, l.zero(type)))
+  }
+  return found
+}
+
+// Whether [v] is one whole number of at most 64 bits, of which a `prove` can say something.
+positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool {
+  if v == nowhere or l.type_at(v) != 0 { return false }
+  let is = l.body.value(v).is
+  if is == .none or is == .unset { return false }
+  let type = l.class(v)
+  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8 and l.words_in(v) == 0
+}
+
+// Has [v] stand for the same number with what a check in front proved of it: that it lies in [all], and is not zero if
+// it [is_some]. All that reads it from here on rests on that.
+positional fn rests(l: &Lowered.Lowered, v: u32, all: Bounds.Range, is_some: bool) {
+  if not is_counted(&l, v) or l.body.value(v).is == .constant { return }
+  let x = l.one(v)
+  let full = Bounds.full(l.c.type(x).kind)
+  var near = l.range_here(v).meet(all).meet(full)
+  if is_some { near = near.without(Edges.End()) }
+  if near.is_empty() or (full.within(near) and not is_some) { return }
+  let made = Counting.claimed(&l, x, near, is_some or near.excludes_zero())
+  if made != x { l.set(v, made) }
+}
+
+// The same for [a], of which a check proved that it and [less] more are at most [b], and that it lies in [all]. A
+// number that is not known says so by naming it.
+positional fn below(l: &Lowered.Lowered, a: u32, b: u32, less: i64, all: Bounds.Range) {
+  if not is_counted(&l, a) or not is_counted(&l, b) { return }
+  let top = l.range_here(b).high.more(-less)
+  let ends = all.meet(Bounds.up_to(top))
+  if l.body.value(b).is == .constant {
+    rests(&l, a, ends, false)
+    return
+  }
+  if l.body.value(a).is == .constant { return }
+  let x = l.one(a)
+  let y = l.one(b)
+  let type = l.c.type(x)
+  let near = l.range_here(a).meet(ends).meet(Bounds.full(type.kind))
+  if near.is_empty() { return }
+  let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
+  let extra = l.c.room.put_all(&l.c.numbers, numbers)
+  let made = l.give(Pir.Step(op = .prove, extra = extra, number = less), stack([x, y]), type)
+  l.set(a, made)
+}
+
+// Leaves in the code what was proved of the check [own] at [at], where it stands.
+export positional fn traces(w: &Weaving.Loom, at: u32, own: Core.Step) {
+  let l = &w.l
+  l.at = at
+  let a = l.body.read(own, 0)
+  if a == nowhere { return }
+  let b = l.body.read(own, 1)
+  let from_zero = Bounds.from(Edges.End())
+  match own.asks {
+    within { below(&l, a, b, 1, from_zero) }
+    ends_within { below(&l, a, b, 0, from_zero) }
+    ordered, limits, long_enough { below(&l, a, b, 0, Bounds.any) }
+    fits {
+      let types = &l.types[0] else { return }
+      if l.plain(own.type).kind.is_integer() { rests(&l, a, types.limits(own.type), false) }
+    }
+    nonzero { rests(&l, a, Bounds.any, true) }
+    positive { rests(&l, a, from_zero, false) }
+    nibble { rests(&l, a, Bounds.between(0, 15), false) }
+    shifts {
+      let width: i256 = if own.sort != 0 then 256 else max(l.plain(own.type).kind.width(), 1)
+      rests(&l, a, Bounds.between(0, width - 1), false)
+    }
+    counts {
+      let types = &l.types[0] else { return }
+      rests(&l, a, types.count_limits(own.type, own.sort != 0), false)
+    }
+    else { }
+  }
+}
+
+// Whether what a function asks of a call holds, by the check [own] at [at].
+positional fn claimed(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
+  let l = &w.l
+  let f = l.heads.functions[own.other] else Modules.Function()
+  let claim = l.heads.claims[i64(f.claims.at) + own.number] else Modules.Claim()
+  let all = stack(Lists.List(Counting.Counted))
+  var plus = claim.plus
+  var nth: u32 = 0
+  for term in claim.terms.each(l.heads.terms) {
+    let v = l.body.read(own, nth)
+    wrap(nth += 1)
+    if v != nowhere {
+      l.c.room.push(&all, Counting.part_of(&l, v, term.lane, term.times))
+      continue
+    }
+    // A number that the function leaves open is one that the call says.
+    plus = with_open(&w, plus, term, own.type) else {
+      l.lack(at)
+      return l.truth(true)
+    }
+  }
+  return Counting.is_no_more(&l, all.used(), plus)
+}
+
+// [plus] and what the [term] counts of the number left open that it names, for which the run [given] of types has one.
+positional fn with_open(w: &Weaving.Loom, plus: i256, term: Modules.Term, given: u32) -> i256? {
+  let types = &w.l.types[0] else { return none }
+  let is = types.row(term.atom).is
+  let said = if is.form == .open then types.types(given)[is.count] else term.atom else { return none }
+  let known = types.row(said).is
+  if term.of != Modules.amount or known.form != .measure or known.by != 0 { return none }
+  return plus + term.times * known.count else none
+}
+
+// Whether what a struct says of its members holds, by the check [own] at [at] of the value or the place [v].
+positional fn kept(w: &Weaving.Loom, at: u32, own: Core.Step, v: u32) -> u32 {
+  let l = &w.l
+  let types = &l.types[0] else { return l.truth(true) }
+  let is = types.row(own.type).is
+  let says = types.run((types.parts(is.facts)[own.number] else Types.Part()).start)
+  let atoms = types.atoms(own.type)
+  let firsts = types.firsts(own.type)
+  let is_place = l.type_at(v) != 0
+  let nothing: [u32] = []
+  let pieces = if is_place then nothing else l.all_of(v)
+  let all = stack(Lists.List(Counting.Counted))
+  var plus = Types.number_of(.i256, says[0..32] else "").near()
+  // The constant, and then the member, the atom in that, the lane and how often it counts, for each.
+  for nth in 0..(max(length(says) / 32, 1) - 1) / 4 {
+    let part = says[32 + 128 * nth..] else ""
+    let which: u32 = wrap(u32(Views.read_number(part, 0, 8, 0u64)))
+    let atom: u32 = wrap(u32(Views.read_number(part, 32, 8, 0u64)))
+    let lane: u32 = wrap(u32(Views.read_number(part, 64, 8, 0u64)))
+    let times = Types.number_of(.i256, part[96..128] else "").near()
+    if which == Modules.amount {
+      let term = Modules.Term(of = which, atom = atom, times = times)
+      plus = with_open(&w, plus, term, is.given) else {
+        l.lack(at)
+        return l.truth(true)
+      }
+      continue
+    }
+    let number = sat((firsts[which] else 0) + atom)
+    let spot = l.spot(own.type, number)
+    let x = if is_place then l.read(spot.type, Lowered.behind(l.place(v), spot.at), .loose)
+        else l.read_spot(spot, pieces)
+    let limits = types.limits(atoms[number] else 0)
+    l.c.room.push(
+      &all,
+      Counting.Counted(x = if lane == 0 then x else l.lane(x, sat(lane - 1)), range = limits, times = times),
+    )
+  }
+  return Counting.is_no_more(&l, all.used(), plus)
+}
+
+// Whether the number [v] is one of the type of the check [own].
+positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 {
+  let types = &l.types[0] else { return l.truth(true) }
+  let all = types.limits(own.type)
+  let type = l.plain(own.type)
+  let truth = Pir.single(kind = .bool)
+  let maker = l.body.maker(v)
+  let is_word = type.lanes == 1 and (type.kind == .u32 or type.kind == .u64 or type.kind == .i32 or type.kind == .i64)
+  let op: Pir.Op = match maker.op {
+    add { .add_carry }
+    subtract { .subtract_borrow }
+    multiply { .multiply_carry }
+    else { .nothing }
+  }
+  if op != .nothing and is_word and all == Bounds.full(type.kind) {
+    let x = l.body.read(maker, 0)
+    let y = l.body.read(maker, 1)
+    if l.range(x).within(all) and l.range(y).within(all) and l.unit(x) == Edges.of(1) and l.unit(y) == Edges.of(1) {
+      // The word is what goes on, and the processor says whether it is past an end.
+      let made = l.fresh(type)
+      let over = l.fresh(truth)
+      let reads = stack(Lists.List(u32))
+      l.c.room.push(&reads, l.as_type(x, type))
+      l.c.room.push(&reads, l.as_type(y, type))
+      if op != .multiply_carry { l.c.room.push(&reads, l.truth(false)) }
+      let _ = l.c.append(Pir.Step(op = op), reads.used(), stack([made, over]), l.region)
+      l.set(v, made)
+      return l.of_one(.complement, over, truth)
+    }
+  }
+  // A formula counts finer steps than the type that it goes to, whose ends are then the last of these within it.
+  let has = l.unit(v)
+  let due = if type.kind.is_fixed() then Edges.power(clamp(type.kind.fraction(), 0, 255)) else Edges.of(1)
+  if has == due { return within(&l, v, all) }
+  let by = due.held() else {
+    l.lack(at)
+    return l.truth(true)
+  }
+  let low = Relations.floor(all.low.times(has).turned(), max(by, 1)).turned()
+  return within(&l, v, Bounds.Range(low = low, high = Relations.floor(all.high.times(has), max(by, 1))))
+}
+
+// Whether each lane of the number [v] lies in [all]. What is known of it is not asked.
+positional fn within(l: &Lowered.Lowered, v: u32, all: Bounds.Range) -> u32 {
+  let range = l.range(v)
+  if range.high.is_below(all.low) or all.high.is_below(range.low) { return l.truth(false) }
+  var found = nowhere
+  if not all.low.is_within(range.low) { found = in_lanes(&l, .at_least, v, all.low) }
+  if not range.high.is_within(all.high) {
+    let test = in_lanes(&l, .at_most, v, all.high)
+    found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
+  }
+  return if found == nowhere then l.truth(true) else found
+}
+
+// Whether the comparison [op] holds of each lane of the number [v] and of [number].
+positional fn in_lanes(l: &Lowered.Lowered, op: Pir.Op, v: u32, number: Edges.End) -> u32 {
+  var found = nowhere
+  for k in 0..max(l.class(v).lanes, 1) {
+    let test = Counting.beside(&l, op, v, k, number)
+    found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
+  }
+  return if found == nowhere then l.truth(true) else found
+}

@@ -1,0 +1,178 @@
+/// Gives each value of [Lir] code a place: a register for its whole range, or a slot of the frame.
+///
+/// A linear scan over the ranges in the order of their starts (Poletto and Sarkar, Linear Scan Register Allocation,
+/// TOPLAS 1999). It was taken because it is linear but for a scan over 14 registers at each value, and because what it
+/// weighs is what counts in a loop: where no register is free, the value that is read least for its loops goes to the
+/// frame, also one that has a register already, since no code is written yet. Splitting ranges (Wimmer and Franz, CGO
+/// 2010) would save reloads around calls; it fits behind the same answers, [Homes], if a program shows the need.
+///
+/// r10, r11, xmm14 and xmm15 are never given out: the encoder loads and stores through them.
+module Allot
+import LiveRanges
+import Lir
+import Lists
+import Supplies
+
+/// Where a value lives: in register [register], or at [slot] bytes into the slots of the frame.
+export struct Home { in_register: bool = false register: u8 = 0 slot: u32 = 0 }
+
+/// The places of all values.
+export struct Homes {
+  of: &[Home]
+  slots: u32           /// The bytes that the slots take.
+  used: u32            /// The registers that are used, vector registers from bit 16 on.
+}
+
+// Those that a call may change first, then those that a function has to leave as they were: rbx and r12 to r15.
+const generals: [u8] = [1, 6, 7, 8, 9, 2, 0, 3, 12, 13, 14, 15]
+const vectors: [u8] = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+
+struct Scan {
+  held: [u32; 32]      // By register the value and 1 that has it,
+  until: [u32; 32]     // and where the range of that ends.
+}
+
+positional fn fits(vector: bool, register: u8) -> bool {
+  return if vector then register >= 16 and register < 30
+      else register < 16 and register != 4 and register != 5 and register != 10 and register != 11
+}
+
+/// Chooses the places of the values of [c], whose ranges are [lives].
+export positional fn choose(c: &Lir.Code, lives: &LiveRanges.Lives, room: &Supplies.Supply, to: &Homes) {
+  let count = c.regs.count
+  let of: &[Home] = room.zeros(count)
+  // The values by the instruction that their range starts in: a chain for each.
+  let points = u64(c.ins.count) + 1
+  let first: &[u32] = room.zeros(points)
+  let next: &[u32] = room.zeros(count)
+  let spilled: &[bool] = room.zeros(count)
+  if room.short { return }
+  to.of = of
+  for j in 0..count {
+    let k: u32 = sat(count - 1 - j)
+    let r = lives.ranges[k] else { continue }
+    if r.end <= r.start { continue }
+    let at = r.start / 4
+    next[k] = first[at] else { continue }
+    first[at] = wrap(k + 1) else {}
+  }
+  let scan = stack(Scan)
+  for at in 0..points {
+    var chain = first[at] else 0
+    while chain != 0 bound count {
+      let v = chain - 1
+      chain = next[v] else 0
+      scan.give(&c, &lives, &to, spilled, v)
+    }
+  }
+  to.lay(&c, &lives, room = &room, spilled = spilled, first = first, next = next)
+}
+
+positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, spilled: &[bool], v: u32) {
+  let r = lives.ranges[v] else { return }
+  let own = c.regs.used()[v] else { return }
+  let lost = lives.lost_in(r.start, r.end)
+  var wish: u8 = own.wish
+  if own.like != 0 {
+    let other = to.of[own.like - 1] else Home()
+    if other.in_register { wish = other.register }
+  }
+  var chosen: u8 = 255
+  if wish < 32 and fits(own.vector, wish) and (lost >> wish) & 1 == 0 and s.free(wish, r.start) { chosen = wish }
+  let order = if own.vector then vectors else generals
+  if chosen == 255 {
+    for k in order {
+      if (lost >> (k & 31)) & 1 == 0 and s.free(k, r.start) {
+        chosen = k
+        break
+      }
+    }
+  }
+  if chosen == 255 {
+    // The holder that costs least goes to the frame, if it costs less than this one.
+    var least = r.weight
+    for k in order {
+      if (lost >> (k & 31)) & 1 != 0 { continue }
+      let holder = s.held[k & 31]
+      if holder == 0 { continue }
+      let weight = (lives.ranges[holder - 1] else LiveRanges.Range()).weight
+      if weight < least {
+        least = weight
+        chosen = k
+      }
+    }
+    if chosen == 255 {
+      spilled[v] = true else {}
+      return
+    }
+    let holder = s.held[chosen & 31]
+    if holder != 0 {
+      spilled[holder - 1] = true else {}
+      if let home = &to.of[holder - 1] { home.in_register = false }
+    }
+  }
+  s.held[chosen & 31] = wrap(v + 1)
+  s.until[chosen & 31] = r.end
+  if let home = &to.of[v] { home = Home(in_register = true, register = chosen) }
+  to.used = to.used | (1u32 << (chosen & 31))
+}
+
+positional fn size_class(bytes: u8) -> u32 in 0..3 { return if bytes > 16 then 2 else if bytes > 8 then 1 else 0 }
+
+positional fn free(s: &Scan, register: u8, start: u32) -> bool {
+  return s.held[register & 31] == 0 or s.until[register & 31] <= start
+}
+
+// Gives the values in the frame their slots. A slot is used again once the range of its value has ended.
+positional fn lay(
+  to: &Homes,
+  c: &Lir.Code,
+  lives: &LiveRanges.Lives,
+  room: &Supplies.Supply,
+  spilled: [bool],
+  first: [u32],
+  next: [u32],
+) {
+  let points = length(first)
+  // By instruction the slots that are free again from there on.
+  let ends: &[u32] = room.zeros(u64(points) + 1)
+  let chained: &[u32] = room.zeros(length(spilled))
+  if room.short { return }
+  // Free slots of 8, 16 and 32 bytes.
+  let spare = stack([Lists.List(u32); 3])
+  for at in 0..points {
+    var done = ends[at] else 0
+    while done != 0 bound length(spilled) {
+      let v = done - 1
+      done = chained[v] else 0
+      let slot = (to.of[v] else Home()).slot
+      if let list = &spare[size_class((c.regs.used()[v] else Lir.Reg()).bytes)] { room.push(&list, slot) }
+    }
+    var chain = first[at] else 0
+    while chain != 0 bound length(spilled) {
+      let v = chain - 1
+      chain = next[v] else 0
+      if not (spilled[v] else false) { continue }
+      let bytes = (c.regs.used()[v] else Lir.Reg()).bytes
+      var slot: u32 = 0
+      var found = false
+      if let list = &spare[size_class(bytes)] {
+        if list.count > 0 {
+          slot = list.used()[list.count - 1] else 0
+          list.truncate(sat(list.count - 1))
+          found = true
+        }
+      }
+      if not found {
+        slot = to.slots
+        to.slots = sat(to.slots + max(u32(bytes), 8))
+      }
+      if let home = &to.of[v] { home = Home(slot = slot) }
+      let r = lives.ranges[v] else { continue }
+      // The first instruction that does not read it any more.
+      let free = min(u64(r.end) / 4 + 1, u64(points))
+      chained[v] = ends[free] else 0
+      ends[free] = wrap(v + 1) else {}
+    }
+  }
+}

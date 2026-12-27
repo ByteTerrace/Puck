@@ -1,0 +1,407 @@
+/// Choices that give a value, and `else` behind an expression: the ways and what they meet in.
+module Choosing
+import Bounds
+import Calling
+import Core
+import Dispatching
+import Draft
+import Edges
+import Exacts
+import Operating
+import Operators
+import Settling
+import Stirring
+import Types
+import Typing
+import Writing
+import Written
+
+const nowhere: u32 = Writing.nowhere
+
+/// What one way of a choice gave, and where among the operands of the code that stands, for the way that leaves with
+/// it.
+export struct Way { found: Writing.Found = Writing.Found() node: u32 = nowhere left: u32 = nowhere }
+
+/// The type that the ways [nodes] of a choice are due to have where no place says one: that of the first which says it,
+/// if something in another one waits for a type.
+export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 {
+  if want != 0 { return want }
+  for one in nodes {
+    // Products beside a `fixed64` are of that.
+    let type = Operating.formula_in(&c, Calling.hint(&c, one))
+    if type != 0 and Operators.lanes_of(&c, type) == 1 { return type }
+  }
+  var waits = false
+  var misses = false
+  for one in nodes {
+    waits = waits or Calling.waits(&c, one)
+    misses = misses or Settling.is_none(&c, Typing.ungrouped(&c.s, one))
+  }
+  if not waits { return 0 }
+  for one in nodes {
+    let type = Calling.hint(&c, one)
+    if type != 0 { return if misses and c.s.row(type).is.form != .maybe then Typing.optional(&c.s, type) else type }
+  }
+  return 0
+}
+
+/// Has the way [node] of a choice be all of what a place takes if the whole choice is that.
+export positional fn hands_place(c: &Writing.Writer, node: u32, is_placed: bool) {
+  c.in_place = if is_placed then Typing.ungrouped(&c.s, node) else nowhere
+}
+
+/// What [node] gives as one way of a choice. A place that is lent with `&` stays one: its address goes on.
+export positional fn way_value(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found {
+  let found = read(c = &c, node = node, want = want)
+  // Another way shows elements, and so does this one.
+  if found.is == .place and c.s.row(found.type).is.form == .array and c.s.row(want).is.form == .view {
+    let made = Settling.view_in(&c, found, want, node)
+    return if made == nowhere then c.broken() else Operators.value(&c, made, want)
+  }
+  if found.is != .place { return found }
+  if c.draft.maker(found.value).op == .table and c.s.row(found.type).is.form == .array {
+    // Of tables of several lengths a view shows either.
+    let view = c.s.typed(Types.Type(form = .view, of = c.s.row(found.type).is.of))
+    let at = Settling.view_in(&c, found, view, node)
+    return if at == nowhere then c.broken() else Operators.value(&c, at, view)
+  }
+  if not found.is_lent and c.s.row(want).is.form != .reference { return Settling.load(&c, found, node) }
+  let marks: Types.Marks = if found.writes then .writes else .one
+  if c.row_of_choice != nowhere {
+    // The row of the member goes the same way as its address.
+    let row = Stirring.row_to(&c, found.value)
+    if row != nowhere { c.draft.assign(c.row_of_choice, row) }
+  }
+  return Operators.value(&c, found.value, c.s.typed(Types.Type(form = .reference, marks = marks, of = found.type)))
+}
+
+/// Has the ways of a choice say in a variable which row the scripts of the member are in that each gives, if some
+/// population of the module has rows. Returns the one of the choice around.
+export positional fn begin_rows(c: &Writing.Writer) -> u32 {
+  let was = c.row_of_choice
+  if not c.has_rows or c.function == nowhere { return was }
+  let d = &c.draft
+  let place = d.place_type(c.s.plain(.u64), true)
+  // A word that nobody reads stands for the row where a reference leads into no member.
+  let nobody = d.work(Core.Step(op = .stack, type = place), [])
+  c.row_of_choice = d.declare(Draft.Local(type = place, stands = .value, value = nobody, changes = true))
+  return was
+}
+
+/// Notes for the reference [found] that a choice gave what its ways said of the row.
+export positional fn end_rows(c: &Writing.Writer, was: u32, found: Writing.Found) {
+  let own = c.row_of_choice
+  c.row_of_choice = was
+  if own == nowhere or own == was { return }
+  let row = c.draft.standing(own)
+  if found.is != .value or c.s.row(found.type).is.form != .reference or row == nowhere { return }
+  if was != nowhere { c.draft.assign(was, row) }
+  c.work.push(&c.homes, Writing.Home(value = found.value, row = row))
+}
+
+/// The place to which the reference leads that a choice gave, or [found] if it is none.
+export positional fn lent(c: &Writing.Writer, found: Writing.Found) -> Writing.Found {
+  if found.is != .value or c.s.row(found.type).is.form != .reference { return found }
+  var own = Settling.led(&c, found)
+  own.is_lent = own.writes
+  own.is_made = true
+  return own
+}
+
+/// Leaves the construct [at] with [found], which [node] gave there.
+export positional fn way_out(
+  c: &Writing.Writer,
+  at: u32,
+  found: Writing.Found,
+  want: u32,
+  node: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Way {
+  var own = Settling.load(
+    &c, Settling.settled(&c, if want == 0 then Written.lanes_made(&c, found, read) else found, want, node, read), node
+  )
+  if c.draft.is_dead { return Way(found = own, node = node) }
+  let is_maybe = c.s.row(want).is.form == .maybe
+  if not is_maybe { own = Settling.asked(&c, own, node) }
+  if own.is == .value and c.s.row(own.type).traits & .entries != .none {
+    Dispatching.no_value(&c, node)
+    own = c.broken()
+  }
+  var known = own
+  // Whatever is no number is what the place asks for, or what it is itself.
+  let is_other = own.is != .exact and Operators.kind_of(&c, own.type) == .none
+  if want != 0 and own.is != .broken and own.is != .nothing and (is_maybe or is_other) {
+    known.value = Settling.stored(&c, own, want, node, read)
+    known.type = want
+    // A number without a type has that of the place from here on.
+    known.is = if known.value == nowhere then .broken else .value
+  }
+  c.draft.leave(at, stack([if known.is == .value then known.value else nowhere]))
+  // What the way gives is the last operand that was put.
+  let left = wrap(c.draft.operands.count - 1)
+  return Way(found = known, node = node, left = left)
+}
+
+/// Ends the construct [at], whose [ways] each left it with a value, and returns what that is: of one type, in which all
+/// of them meet.
+export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, node: u32) -> Writing.Found {
+  let d = &c.draft
+  var type: u32 = 0
+  var is_right = true
+  var is_exact = true
+  var is_formula = false
+  var is_cut = false
+  var count: u32 = 0
+  for one in ways {
+    if one.found.is == .broken { is_right = false }
+    if one.left == nowhere { continue }
+    wrap(count += 1)
+    if one.found.is == .nothing {
+      if is_right { Operators.mismatch(&c, one.found, want, one.node) }
+      is_right = false
+    }
+    if not is_right or one.found.is != .value { continue }
+    is_exact = false
+    is_formula = is_formula or one.found.is_formula
+    is_cut = is_cut or one.found.is_cut
+    let next = meeting(&c, type, one.found.type, node)
+    if next == 0 { is_right = false } else { type = next }
+  }
+  if is_right and count > 0 and type == 0 and is_exact { type = type_of_numbers(&c, ways, want, node) }
+  if not is_right or type == 0 {
+    // The variables that the ways changed stand for something all the same.
+    let _ = d.close(at, [])
+    return c.broken()
+  }
+  let is_fixed = Operators.kind_of(&c, type).is_fixed()
+  let is_instead = d.step(at).op == .attempt
+  let is_free = c.sense.is_free or c.sense.is_low or c.is_for_several()
+  let has_point = is_fixed or Operators.kind_of(&c, type).is_float()
+  var is_quotient = false
+  var past = nowhere
+  var far = Exacts.Number()
+  for one in ways {
+    if one.left == nowhere { continue }
+    is_quotient = is_quotient or one.found.is_quotient
+    // The other ways have fractions, and this one left its own out.
+    if has_point and not Operators.kind_of(&c, one.found.type).is_fixed() {
+      if Operators.dropped(&c, one.found, Operators.kind_of(&c, type), node) { is_right = false }
+    }
+    var own = one.found.value
+    if one.found.is == .exact {
+      // It is the number that it is, whatever the type of the others has. Whoever takes the choice asks whether that
+      // fits, since here all ways are over and none of them runs what is written now.
+      own = Operators.number_beside(&c, one.found.exact, type, false, one.node)
+      // What stands behind an `else` is alone in its place.
+      let is_alone = is_instead and Operators.is_written(&c, one.node)
+      if own == nowhere or (is_fixed and not is_alone and Operators.is_too_long(&c, one.node)) { is_right = false }
+      let _ = d.operands.set(index = one.left, item = own)
+    }
+    let says_none = (one.found.is == .exact and one.found.by == 0) or one.found.past != nowhere
+    if says_none and Operators.kind_of(&c, type).is_integer() and not is_free {
+      let end = c.s.m.exacts.end(one.found.exact)
+      if end.is_far() or not Bounds.only(end).within(Bounds.full(Operators.kind_of(&c, type))) {
+        past = if one.found.past != nowhere then one.found.past else one.node
+        far = one.found.exact
+      }
+    }
+  }
+  let shown_count = same_count(&c, ways, type)
+  let given = d.close(at, stack([type]))
+  if not is_right { return c.broken() }
+  for one in ways { if one.left != nowhere { Operators.widens(&c, one.found, type, one.node) } }
+  var made = d.operands.get(given.at) else nowhere
+  if shown_count != nowhere and made != nowhere { made = d.make(type, stack([d.atom(made, 0), shown_count])) }
+  // The construct counts what its ways give in one unit by now ([Draft.close]).
+  if is_fixed and made != nowhere and d.unit(made) != Edges.power(Operators.kind_of(&c, type).fraction()) {
+    is_formula = true
+  }
+  var found = Operators.value(&c, made, type)
+  found.is_formula = is_formula
+  found.is_cut = is_cut
+  found.is_quotient = is_quotient and not has_point
+  found.past = past
+  found.exact = far
+  return found
+}
+
+/// How many elements the view of [type] shows that the [ways] gave, where all of them show as many and that is known,
+/// or [nowhere].
+export positional fn same_count(c: &Writing.Writer, ways: [Way], type: u32) -> u32 {
+  let is = c.s.row(type).is
+  if is.form != .view or is.marks & .sized != .none { return nowhere }
+  let d = &c.draft
+  var count = nowhere
+  for one in ways {
+    if one.left == nowhere { continue }
+    let own = d.operands.get(one.left) else nowhere
+    if own == nowhere or c.s.row(d.type_of(own)).is.marks & .sized != .none { return nowhere }
+    let now = d.atom(own, 1)
+    let known = d.constant(now) else { return nowhere }
+    if count != nowhere and d.constant(count) != known { return nowhere }
+    count = now
+  }
+  return count
+}
+
+/// The type in which [a], or nothing for 0, and [b] meet, or 0 if they do not, which is told.
+export positional fn meeting(c: &Writing.Writer, a: u32, b: u32, node: u32) -> u32 {
+  if a == 0 { return if Operators.kind_of(&c, b) == .none then b else Operators.bare(&c, b) }
+  if a == b { return a }
+  let x = Operators.kind_of(&c, a)
+  let y = Operators.kind_of(&c, b)
+  if Operators.lanes_of(&c, a) == Operators.lanes_of(&c, b) {
+    if x == y and x != .none { return a }
+    if x.is_integer() and y.is_integer() and Operators.lanes_of(&c, a) == 1 {
+      let type = Operators.wider(&c, a, b)
+      if type != 0 { return type }
+      let both = Operators.together(&c, a, b)
+      if both != 0 { return both }
+    }
+    if x.is_fixed() and y.is_integer() { return a }
+    if y.is_fixed() and x.is_integer() { return Operators.bare(&c, b) }
+  }
+  if Settling.goes_to(&c, b, a) { return a }
+  if Settling.goes_to(&c, a, b) { return b }
+  let p = c.s.row(a).is
+  let q = c.s.row(b).is
+  // What one way only reads the whole only reads. A view whose type says how many it shows is none that does not.
+  let is_as_long = p.marks & .sized == q.marks & .sized and (p.marks & .sized == .none or p.count == q.count)
+  let are_places = p.form == q.form and ((p.form == .view and is_as_long) or p.form == .reference)
+  if are_places and p.of == q.of { return if p.marks & .writes == .none then a else b }
+  Operators.apart(&c, a, b, node)
+  return 0
+}
+
+/// The type of a choice of which each way is a number without one.
+export positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32, node: u32) -> u32 {
+  let kind = Operators.kind_of(&c, want)
+  if kind != .none and kind != .bool and kind != .ptr and Operators.lanes_of(&c, want) == 1 {
+    return Operators.bare(&c, want)
+  }
+  for one in ways {
+    if one.left == nowhere or c.s.m.exacts.is_whole(one.found.exact) { continue }
+    c.s.tell(
+      .T039,
+      one.node,
+      "This decimal needs a type\nhelp: Say it here or where the value goes.\nplaceholder: fixed64({})",
+      "",
+      "",
+    )
+    return 0
+  }
+  let _ = node
+  return c.s.plain(.i32)
+}
+
+/// `if c then a else b`.
+export positional fn choice(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found {
+  let d = &c.draft
+  let is_placed = c.in_place == node
+  let test = Settling.condition(&c, c.s.first(node), read)
+  let nodes = stack([c.s.part(node, 1), c.s.part(node, 2)])
+  let due = hinted(&c, nodes, want)
+  let fails = c.fails
+  let rows = begin_rows(&c)
+  let at = d.begin_way(
+    Core.Step(op = .branch, flags = .choice, node = node),
+    stack([if test == nowhere then d.number(c.s.plain(.bool), 1) else test]),
+  )
+  let ways = stack([Way; 2])
+  for k in 0..2u32 {
+    let _ = d.enter(at)
+    hands_place(&c, nodes[k], is_placed)
+    ways[k] = way_out(&c, at, way_value(&c, nodes[k], due, read), due, nodes[k], read)
+    d.end()
+  }
+  c.fails = fails
+  let made = met(&c, at, ways, due, node)
+  end_rows(&c, rows, made)
+  return if test == nowhere then c.broken() else lent(&c, made)
+}
+
+/// `a else b`: what fails in `a` gives `b`.
+export positional fn instead(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found {
+  let d = &c.draft
+  let is_placed = c.in_place == node
+  let x = c.s.first(node)
+  let y = c.s.part(node, 1)
+  var due = hinted(&c, stack([x, y]), want)
+  if want == 0 and c.s.row(due).is.form == .maybe and not Settling.is_none(
+    &c, Typing.ungrouped(&c.s, y)
+  ) { due = c.s.row(due).is.of }
+  let fails = c.fails
+  let rows = begin_rows(&c)
+  let at = d.begin_way(Core.Step(op = .attempt, flags = .choice, node = node), [])
+  let ways = stack([Way; 2])
+  let _ = d.enter(at)
+  c.fails = at
+  hands_place(&c, x, is_placed)
+  let tried = fitted(&c, way_value(&c, x, due, read), due, x, read)
+  c.fails = fails
+  ways[0] = way_out(&c, at, tried, due, x, read)
+  d.end()
+  let _ = d.enter(at)
+  hands_place(&c, y, is_placed)
+  let other = if c.s.kind(y) == .Block then c.broken()
+      else way_value(&c, y, if due != 0 then due else open_type(&c, tried), read)
+  ways[1] = way_out(&c, at, other, if due != 0 then due else open_type(&c, tried), y, read)
+  d.end()
+  let made = met(&c, at, ways, due, node)
+  end_rows(&c, rows, made)
+  if tried.is != .broken { Settling.surely(&c, at, x) }
+  return lent(&c, made)
+}
+
+export positional fn open_type(c: &Writing.Writer, found: Writing.Found) -> u32 {
+  let _ = &c
+  return if found.is == .value or found.is == .place then found.type else 0
+}
+
+/// [found], which an `else` stands behind: what may be `none` is opened, also where the place could take that, and a
+/// number has to fit the place, or its own type where no place says one.
+export positional fn fitted(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  want: u32,
+  node: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found {
+  let own = Settling.settled(&c, found, want, node, read)
+  if own.is == .broken { return own }
+  if own.is == .value and c.s.row(own.type).is.form == .maybe {
+    return fitted_number(&c, Settling.opened(&c, own, node), want, node)
+  }
+  return fitted_number(&c, own, want, node)
+}
+
+export positional fn fitted_number(c: &Writing.Writer, own: Writing.Found, place: u32, node: u32) -> Writing.Found {
+  if own.is != .value and own.is != .exact { return own }
+  // Where `none` can stand it has to fit what else can.
+  let want = if c.s.row(place).is.form == .maybe then c.s.row(place).is.of else place
+  let kind = Operators.kind_of(&c, want)
+  let from = Operators.kind_of(&c, own.type)
+  if want != 0 and kind != .none and (own.is == .exact or from != .none) {
+    // The place has the last word on a formula: only a number that has to fit is asked here.
+    if own.is_formula and c.s.row(want).is.low == 0 { return own }
+    let at = Operators.number_in(&c, own, want, node)
+    return if at == nowhere then c.broken() else Operators.value(&c, at, want)
+  }
+  Settling.in_own(&c, own, node)
+  return own
+}

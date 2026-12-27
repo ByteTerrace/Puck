@@ -64,7 +64,7 @@ export positional fn carried_by(k: &Proof.Knowledge, own: Core.Step) -> u32 {
 }
 
 // The first of the [carried] values with which a turn in the region [region] begins. A block takes others before them.
-positional fn begun_with(k: &Proof.Knowledge, region: u32, carried: u32) -> u32 {
+export positional fn begun_with(k: &Proof.Knowledge, region: u32, carried: u32) -> u32 {
   let params = (k.body.regions[region] else Core.Region()).params
   return sat(params.at + sat(params.count - carried))
 }
@@ -207,7 +207,7 @@ export positional fn gathers(k: &Proof.Knowledge, own: Core.Step, over: u32) {
 }
 
 // Whether the step [own] is a loop that counts.
-positional fn is_counting(own: Core.Step) -> bool { return own.op == .loop and own.flags & .counts != .none }
+export positional fn is_counting(own: Core.Step) -> bool { return own.op == .loop and own.flags & .counts != .none }
 
 // Lists the numbers of the value [v] behind the row [from], unless they stand there. A turn begins with [v] as the
 // value [which] of those that go on, and the first turn with [first].
@@ -649,7 +649,7 @@ positional fn goes_on(k: &Proof.Knowledge, v: u32, now: u32, is_worked: bool) ->
   let own = k.body.maker(v)
   if Core.is_way(own.op) {
     let at = k.body.value(v).of
-    for nth in at..behind(&k, at, own) {
+    for nth in at..Proof.behind(&k, at, own) {
       let way = k.body.step(nth)
       if way.op != .leave or way.to != at { continue }
       let does = goes_on(&k, k.body.read(way, sat(v - own.value)), now, is_worked) else true

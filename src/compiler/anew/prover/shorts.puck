@@ -1,0 +1,108 @@
+/// A sum of at most four atoms whose factors and number are all of 64 bits, which is what nearly every sum is. A proof
+/// asks this form first ([Relations]) and goes on with that of 256 bits only where something does not fit here.
+///
+/// Every operation that can go past 64 bits says so: it gives `none`, or `false`, and never a number that is held to an
+/// end.
+///
+/// Each costs a few operations of 64 bits. A common divisor is looked for only where no factor is 1 or -1.
+module Shorts
+import Edges
+
+/// The most atoms of one.
+export const most: u32 = 4
+
+export struct Short {
+  atoms: [u32; 4]
+  times: [i64; 4]
+  count: u32 in 0..=4
+  plus: i64
+}
+
+/// How great a sum is at most: [at], or nothing that anybody knows where it [is_open].
+export struct Top { at: i64 = 0 is_open: bool = false }
+
+/// The number [n] if it is one of 64 bits with an opposite.
+export positional fn whole(n: i256) -> i64? {
+  if n <= i256(least(i64)) or n > i256(greatest(i64)) { return none }
+  return wrap(i64(n))
+}
+
+/// The same of the end [end].
+export positional fn held(end: Edges.End) -> i64? {
+  let n = end.held() else { return none }
+  return whole(n)
+}
+
+/// The greatest whole number that is no more than [a] over [by], which is above zero.
+export positional fn floor(a: i64, by: i64) -> i64 {
+  if by <= 1 { return a }
+  let made = a / by
+  return if a < 0 and a % by != 0 then sat(made - 1) else made
+}
+
+/// [times] without its sign. The least number, which has no opposite, stays.
+export positional fn size(times: i64) -> i64 {
+  return if times >= 0 or times == least(i64) then times else -times
+}
+
+/// Adds the atom [atom] so many [times]. Returns `false` where that does not fit.
+export positional fn put(s: &Short, atom: u32, times: i64) -> bool {
+  if times == 0 { return true }
+  if times == least(i64) { return false }
+  for k in 0..s.count {
+    if s.atoms[k] != atom { continue }
+    let now = s.times[k] + times else { return false }
+    if now == least(i64) { return false }
+    if now != 0 {
+      s.times[k] = now
+      return true
+    }
+    let last = sat(s.count - 1)
+    let moved = s.atoms[last] else { return false }
+    let by = s.times[last] else { return false }
+    s.atoms[k] = moved
+    s.times[k] = by
+    s.count = max(s.count, 1) - 1
+    return true
+  }
+  let at = s.count
+  if at >= most { return false }
+  s.atoms[at] = atom else { return false }
+  s.times[at] = times else { return false }
+  s.count = sat(at + 1)
+  return true
+}
+
+/// The greatest number by which both [a] and [b] can be divided, neither of which is below zero.
+export positional fn common(a: i64, b: i64) -> i64 {
+  if a == 1 or b == 1 { return 1 }
+  var x = a
+  var y = b
+  while y > 0 bound 128 {
+    let rest = x % y
+    x = y
+    y = rest
+  }
+  return x
+}
+
+/// What the factors of all atoms of [s] have in common, or 1 for a sum without any.
+export positional fn factor(s: &Short) -> i64 {
+  var by: i64 = 0
+  for k in 0..s.count {
+    let one = size(s.times[k])
+    if one == 1 { return 1 }
+    by = common(by, one)
+  }
+  return max(by, 1)
+}
+
+/// The lower of two ends.
+export positional fn lower(a: Top, b: Top) -> Top {
+  if a.is_open { return b }
+  if b.is_open { return a }
+  return if b.at < a.at then b else a
+}
+
+/// Whether [a] is known to be at most [goal].
+export positional fn is_at_most(a: Top, goal: i64) -> bool { return not a.is_open and a.at <= goal }

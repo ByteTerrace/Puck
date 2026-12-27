@@ -1,0 +1,208 @@
+/// What the head of a function says of the values that it takes, in the form that PIR has for it (`spec/pir.md`,
+/// "Functions that rest on what they say of their parameters"): between which numbers one lies, that one is at most
+/// another, and how much can be read behind an address. The function rests on it, and each call shows it, so both are
+/// made here of the declaration alone and can not differ.
+///
+///     fn nth(i: u32, items: [u32]) -> u32 where i < 8
+///
+/// takes `%i: u32 in 0 to 7`, `%items: ptr 4 by %n` and `%n: u64`, and a call has a `prove` and an `offset` in front.
+///
+/// One walk over the parameters and one over the claims of a function.
+module Claiming
+import Bounds
+import Counting
+import Edges
+import Lists
+import Lowered
+import Modules
+import Pir
+import Types
+
+const nowhere: u32 = Lowered.nowhere
+
+/// What is said of one value that a function takes.
+export struct Said {
+  param: Pir.Param = Pir.Param()
+  hidden: u32 = 0            /// The type that lies behind the address, if some of it is secret, or 0.
+}
+
+/// Whether nobody who calls [f] can be asked for what its head says: a host, foreign code, a test or a pointer calls
+/// it. Such a function rests on nothing.
+export positional fn is_bare(f: Modules.Function, is_addressed: bool) -> bool {
+  let is_called_outside = f.role != .plain and f.role != .chosen and f.role != .made
+  return is_addressed or is_called_outside or f.convention != .puck or f.library != 0
+}
+
+/// Puts behind [to] the types of the values that a value of [type] is where it is handed over (`spec/abi.md` §1).
+export positional fn leaves(l: &Lowered.Lowered, type: u32, to: &Lists.List(Pir.Type)) {
+  if type == 0 { return }
+  let is = l.row(type).is
+  let all = stack(Lists.List(Lowered.Piece))
+  let inner = if is.form == .maybe then is.of else type
+  l.pieces_of(inner, 0, &all)
+  for one in all.used() { l.c.room.push(&to, one.type) }
+  if is.form == .maybe and not is_view(&l, is.of) { l.c.room.push(&to, Pir.single(kind = .bool)) }
+}
+
+/// Whether a value of [type] is an address and a length.
+export positional fn is_view(l: &Lowered.Lowered, type: u32) -> bool {
+  let is = l.row(type).is
+  return is.form == .view and is.marks & .sized == .none
+}
+
+// Whether [type] is one whole number of at most 64 bits.
+positional fn is_word(type: Pir.Type) -> bool {
+  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
+}
+
+/// Puts behind [to] what the head of [f] says of each value that it takes for its parameters, of which [types_] are the
+/// types with 0 for a function. The first of these values is the one [first] of all. With [bare] nothing is said but
+/// what an address has behind it for whoever writes about secrets.
+export positional fn list(
+  l: &Lowered.Lowered,
+  f: Modules.Function,
+  types_: [u32],
+  first: u32,
+  bare: bool,
+  to: &Lists.List(Said),
+) {
+  let types = &l.types[0] else { return }
+  // Of each parameter that is one value which one it is.
+  let at: &[u32] = l.c.room.zeros(u64(f.params.count))
+  let begins = to.count
+  for nth in 0..f.params.count {
+    at[nth] = nowhere else { break }
+    let type = types_[nth] else { break }
+    if type == 0 { continue }
+    let all = stack(Lists.List(Pir.Type))
+    leaves(&l, type, &all)
+    let is = l.row(type).is
+    let here = to.count - begins
+    for k in 0..all.count {
+      var said = Said()
+      if not bare and k == 0 {
+        if is.form == .reference {
+          said.param.holds = l.row(is.of).bytes
+        } else if is.form == .view {
+          let size = l.row(is.of).bytes
+          if is.marks & .sized != .none {
+            said.param.holds = sat(size * is.count)
+          } else {
+            said.param.holds = size
+            said.param.times = sat(first + here + 1)
+          }
+        }
+      }
+      l.c.room.push(&to, said)
+    }
+    let own = all.get(0) else Pir.Type()
+    if all.count != 1 or not is_word(own) { continue }
+    at[nth] = here else { break }
+    if bare or is.form != .plain { continue }
+    let full = Bounds.full(own.kind)
+    ends(&to, sat(begins + here), own, types.limits(type).meet(full))
+  }
+  if bare { return }
+  for k in 0..f.claims.count {
+    let claim = l.heads.claims[i64(f.claims.at) + k] else { break }
+    if claim.of_result or claim.is_end { continue }
+    let terms = claim.terms.each(l.heads.terms)
+    let a = terms[0] else { continue }
+    if a.atom != 0 or a.lane != 0 { continue }
+    let x = at[a.of] else { continue }
+    if x == nowhere { continue }
+    let row = &to.used()[sat(begins + x)] else { continue }
+    if length(terms) == 1 {
+      // x + plus <= 0, or -x + plus <= 0.
+      if a.times != 1 and a.times != -1 { continue }
+      let all = stack(Lists.List(Pir.Type))
+      leaves(&l, types_[a.of] else 0, &all)
+      let own = all.get(0) else { continue }
+      let range = if a.times == 1 then Bounds.up_to(Edges.of(sat(0 - claim.plus)))
+          else Bounds.from(Edges.of(claim.plus))
+      var had = Bounds.full(own.kind)
+      if row.param.ends.is_said {
+        had = Bounds.between(number_of(own, row.param.ends.low), number_of(own, row.param.ends.high))
+      }
+      ends(&to, sat(begins + x), own, had.meet(range))
+      continue
+    }
+    if length(terms) != 2 { continue }
+    let b = terms[1] else { continue }
+    if b.atom != 0 or b.lane != 0 or a.times + b.times != 0 or (a.times != 1 and a.times != -1) { continue }
+    let y = at[b.of] else { continue }
+    if y == nowhere { continue }
+    // The one that counts once and `plus` more are at most the one that counts against it.
+    let low = if a.times == 1 then x else y
+    let high = if a.times == 1 then y else x
+    let less: i32 = claim.plus else { continue }
+    let under = &to.used()[sat(begins + low)] else { continue }
+    let top = Pir.Top(of = sat(first + high), less = less)
+    if under.param.top.of == nowhere {
+      under.param.top = top
+    } else if under.param.second_top.of == nowhere {
+      under.param.second_top = top
+    }
+  }
+}
+
+// The number whose bits are [bits] in a number of [type], a whole one.
+positional fn number_of(type: Pir.Type, bits: u64) -> i256 {
+  let size = 8 * u32(min(type.kind.bytes(), 8))
+  let is_below = type.kind.is_signed() and size > 0 and (bits >> (max(size, 1) - 1)) & 1 != 0
+  return if is_below then i256(bits) - (1i256 << size) else i256(bits)
+}
+
+// Has the value [at] of [to] lie in [range], if that is less than all that its [type] has.
+positional fn ends(to: &Lists.List(Said), at: u32, type: Pir.Type, range: Bounds.Range) {
+  let full = Bounds.full(type.kind)
+  if range.is_empty() or full.within(range) { return }
+  let row = &to.used()[at] else { return }
+  row.param.ends = Pir.Ends(
+    is_said = true,
+    low = wrap(u64(Bounds.bits(type.kind, range.low.near()))),
+    high = wrap(u64(Bounds.bits(type.kind, range.high.near()))),
+  )
+}
+
+/// Has the values [operands] of a call show what [said] says of them: each gets a `prove` for its numbers, and after
+/// that each address an `offset` that says what lies behind it.
+export positional fn vouches(l: &Lowered.Lowered, said: [Said], operands: &Lists.List(u32)) {
+  let count = u32(min(min(length(said), u64(operands.count)), 1 << 16))
+  for k in 0..count {
+    let own = said[k] else { break }
+    let one = own.param
+    if not one.ends.is_said and one.top.of == nowhere { continue }
+    var x = operands.get(k) else { continue }
+    let type = l.c.type(x)
+    if not is_word(type) { continue }
+    let full = Bounds.full(type.kind)
+    let range = if one.ends.is_said then Bounds.between(number_of(type, one.ends.low), number_of(type, one.ends.high))
+        else full
+    if one.ends.is_said and one.top.of == nowhere { x = Counting.claimed(&l, x, range, range.excludes_zero()) }
+    for top in stack([one.top, one.second_top]) {
+      if top.of == nowhere { continue }
+      let y = operands.get(top.of) else { continue }
+      if l.known(x) != none and l.known(y) != none { continue }
+      let numbers = stack([Bounds.bits(type.kind, range.low.near()), Bounds.bits(type.kind, range.high.near())])
+      let extra = l.c.room.put_all(&l.c.numbers, numbers)
+      x = l.give(Pir.Step(op = .prove, extra = extra, number = i64(top.less)), stack([x, y]), type)
+    }
+    let _ = operands.set(index = k, item = x)
+  }
+  // The numbers come first, by which the bytes are counted.
+  for k in 0..count {
+    let own = said[k] else { break }
+    let one = own.param
+    if one.holds == 0 { continue }
+    let at = operands.get(k) else { continue }
+    let reads = stack(Lists.List(u32))
+    l.c.room.push(&reads, at)
+    if one.times != nowhere {
+      let times = operands.get(one.times) else { continue }
+      l.c.room.push(&reads, times)
+    }
+    let made = l.give(Pir.Step(op = .offset, holds = one.holds), reads.used(), Pir.single(kind = .ptr))
+    let _ = operands.set(index = k, item = made)
+  }
+}

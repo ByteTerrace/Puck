@@ -1,0 +1,233 @@
+/// The constant tables of the program: the bytes of texts, the numbers of constants and of their columns, and the names
+/// of cells. Each has one table however often it is read.
+///
+/// A table that there is already is found by its hash.
+module Tables
+import Edges
+import Growable
+import Indexes
+import Kinds
+import Lists
+import Modules
+import Output
+import Pir
+import Types
+
+const nowhere: u32 = greatest(u32)
+
+/// The table of a constant, or of one of its columns, that has code by now.
+export struct Tabled { home: u32 = 0 constant: u32 = 0 column: u32 = 0 symbol: u32 = 0 }
+
+/// The bytes of a run as a table.
+export struct Written { run: u32 = 0 symbol: u32 = 0 }
+
+export struct Tables {
+  numbers: Lists.List(Tabled)
+  numbers_index: Indexes.Index
+  texts: Lists.List(Written)
+  texts_index: Indexes.Index
+}
+
+/// The table of the bytes of the run [run]. Two programs give it one name, which its bytes say.
+export positional fn text_table(t: &Tables, o: &Output.Output, run: u32) -> u32 {
+  if let at = t.texts_index.find(
+    hash = (seed) { hash(run, seed) },
+    same = (n) { (t.texts.get(n) else Written()).run == run },
+  ) {
+    return (t.texts.get(at) else Written()).symbol
+  }
+  let bytes = o.text(run)
+  let name = stack(Lists.List(u8))
+  o.now.push_all(&name, "'text")
+  o.digits(bytes, &name)
+  let made = o.symbol(name.used())
+  bytes_table(&o, made, bytes)
+  let next: u32 in 0..=Indexes.most = t.texts.count else { return made }
+  o.room.push(&t.texts, Written(run = run, symbol = made))
+  let _ = Growable.find_or_insert(
+    into = &t.texts_index,
+    hash = (seed) { hash(run, seed) },
+    number = next,
+    same = (n) { (t.texts.get(n) else Written()).run == run },
+    from = &o.room.from,
+  )
+  return made
+}
+
+positional fn bytes_table(o: &Output.Output, name: u32, bytes: [u8]) {
+  let at = o.m.data.count
+  o.room.push_all(&o.m.data, bytes)
+  // A table has one number at least.
+  if length(bytes) == 0 { o.room.push(&o.m.data, 0) }
+  o.room.push(
+    &o.m.tables,
+    Pir.Table(
+      name = name,
+      type = Pir.single(kind = .u8),
+      count = max(u32(min(length(bytes), greatest(u32))), 1),
+      at = at,
+    ),
+  )
+}
+
+/// The table of the constant [at] of the module [home]: all of it for a [column] of 0, one of the numbers of each
+/// element, or for [nowhere] the bytes to which the addresses in it lead.
+export positional fn table(t: &Tables, o: &Output.Output, home: u32, at: u32, column: u32) -> u32 {
+  let m = &(o.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
+  let own = m.constants.get(at) else { return 0 }
+  if own.there != nowhere {
+    let there = first_position(for one in o.others where one.own == own.home or one.name == own.home) else { return 0 }
+    return table_of(&t, &o, u32(there), own.there, column)
+  }
+  return table_of(&t, &o, home, at, column)
+}
+
+positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column: u32) -> u32 {
+  let key = Tabled(home = home, constant = at, column = column)
+  if let had = t.numbers_index.find(
+    hash = (seed) { hash(column, hash(at, hash(home, seed))) },
+    same = (n) { is_of(t.numbers.get(n) else Tabled(), key) },
+  ) {
+    return (t.numbers.get(had) else Tabled()).symbol
+  }
+  let m = &(o.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
+  let own = m.constants.get(at) else { return 0 }
+  let types = &o.types[0] else { return 0 }
+  let name = stack(Lists.List(u8))
+  if home != o.root {
+    o.now.push_all(&name, o.text(o.name_of(home)))
+    o.now.push_all(&name, ".")
+  }
+  o.now.push_all(&name, o.text(own.name))
+  if own.name == 0 {
+    o.now.push_all(&name, "'const")
+    o.now.push_number(&name, at)
+  }
+  if column == nowhere {
+    o.now.push_all(&name, "'text")
+  } else if column > 0 {
+    o.now.push_all(&name, "'")
+    o.now.push_number(&name, column - 1)
+  }
+  let made = o.symbol(name.used())
+  notes(&t, &o, Tabled(home = home, constant = at, column = column, symbol = made))
+  let numbers = own.numbers.of(m.numbers.used()) else []
+  let atoms = types.atoms(own.type)
+  // Where each atom of an element begins among its numbers, and how many there are.
+  let firsts = stack(Lists.List(u32))
+  var width: u32 = 0
+  for one in atoms {
+    o.now.push(&firsts, width)
+    width = sat(width + max(types.row(one).is.lanes, 1))
+  }
+  let count = u32(length(numbers) / max(width, 1))
+  if column == nowhere {
+    let bytes = stack(Lists.List(u8))
+    for k in 0..length(atoms) {
+      if types.row(atoms[k]).is.form != .reference { continue }
+      for row in 0..count {
+        let number = numbers[u64(row) * width + (firsts.get(k) else 0)] else Edges.End()
+        let _ = placed(&o, home, number, &bytes)
+      }
+    }
+    bytes_table(&o, made, bytes.used())
+    return made
+  }
+  let first = o.m.data.count
+  if column == 0 {
+    // All of it as it lies in memory: each element is numbers of one kind, also where it is an array of these.
+    var cell = own.type
+    while types.row(cell).is.form == .array bound Types.most_deep { cell = types.row(cell).is.of }
+    let kind = types.row(cell).is.kind
+    for number in numbers { put_number(&o, kind, number) }
+    o.room.push(
+      &o.m.tables,
+      Pir.Table(name = made, type = Pir.single(kind = kind), count = max(u32(length(numbers)), 1), at = first),
+    )
+    return made
+  }
+  let which = column - 1
+  let type = atoms[which] else 0
+  let is_place = types.row(type).is.form == .reference
+  let is = types.row(type).is
+  let kind: Kinds.Kind = if is_place then .u32 else if is.form == .tag then .u8 else is.kind
+  let lanes = max(is.lanes, 1)
+  let bytes = stack(Lists.List(u8))
+  // The addresses of all columns in front lead to bytes in front of those of this one.
+  if is_place {
+    for k in 0..which {
+      if types.row(atoms[k] else 0).is.form != .reference { continue }
+      for row in 0..count {
+        let _ = placed(&o, home, numbers[u64(row) * width + (firsts.get(k) else 0)] else Edges.End(), &bytes)
+      }
+    }
+  }
+  for row in 0..count {
+    for lane in 0..lanes {
+      let number = numbers[u64(row) * width + (firsts.get(which) else 0) + lane] else Edges.End()
+      put_number(&o, kind, if is_place then Edges.of(placed(&o, home, number, &bytes)) else number)
+    }
+  }
+  // The lanes of a vector lie one behind the other, and are looked up one by one.
+  o.room.push(
+    &o.m.tables,
+    Pir.Table(name = made, type = Pir.single(kind = kind), count = max(sat(count * lanes), 1), at = first),
+  )
+  return made
+}
+
+positional fn is_of(one: Tabled, key: Tabled) -> bool {
+  return one.home == key.home and one.constant == key.constant and one.column == key.column
+}
+
+positional fn notes(t: &Tables, o: &Output.Output, one: Tabled) {
+  let next: u32 in 0..=Indexes.most = t.numbers.count else { return }
+  o.room.push(&t.numbers, one)
+  let _ = Growable.find_or_insert(
+    into = &t.numbers_index,
+    hash = (seed) { hash(one.column, hash(one.constant, hash(one.home, seed))) },
+    number = next,
+    same = (n) { is_of(t.numbers.get(n) else Tabled(), one) },
+    from = &o.room.from,
+  )
+}
+
+// Puts the number [number] of [kind] behind the bytes of the tables.
+positional fn put_number(o: &Output.Output, kind: Kinds.Kind, number: Edges.End) {
+  let bits = number.bits()
+  for k in 0..max(kind.bytes(), 1) { o.room.push(&o.m.data, wrap(u8(bits >> (8 * k)))) }
+}
+
+// Puts what the address [number] in a constant leads to behind [to], and returns where that begins.
+positional fn placed(o: &Output.Output, home: u32, number: Edges.End, to: &Lists.List(u8)) -> u32 {
+  let at = to.count
+  let near = number.near()
+  if near > 0 {
+    o.now.push_all(&to, o.text(u32(clamp(near, 0, greatest(u32)))))
+    return at
+  }
+  if near == 0 { return at }
+  let m = &(o.others[home] else Modules.Shown(name = 0)).module[0] else { return at }
+  let own = m.constants.get(-1 - clamp(near, -greatest(u32), -1)) else { return at }
+  let types = &o.types[0] else { return at }
+  while to.count % 16 != 0 bound 16 { o.now.push(&to, 0) }
+  let from = to.count
+  let kind = types.row(types.atoms(own.type)[0] else 0).is.kind
+  for one in own.numbers.each(m.numbers.used()) {
+    let bits = one.bits()
+    for k in 0..max(kind.bytes(), 1) { o.now.push(&to, wrap(u8(bits >> (8 * k)))) }
+  }
+  return from
+}
+
+/// The name of the cell that the module [home] calls [name].
+export positional fn cell(o: &Output.Output, home: u32, name: u32) -> u32 {
+  let to = stack(Lists.List(u8))
+  o.now.push_all(&to, o.text(o.name_of(home)))
+  o.now.push_all(&to, ".")
+  o.now.push_all(&to, o.text(name))
+  let made = o.symbol(to.used())
+  // A module has a handful of cells.
+  if not any(for had in o.m.cells.used() { had == made }) { o.room.push(&o.m.cells, made) }
+  return made
+}

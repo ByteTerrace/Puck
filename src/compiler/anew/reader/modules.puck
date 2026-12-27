@@ -303,6 +303,7 @@ export struct Module {
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
   core: Core.Rows
+  asked: Lists.List(Core.Code)  /// What the code of constants asks, among [core]: who reads proves it.
   /// The numbers of constants. The address of a text or of numbers that a constant shows is where they begin in
   /// [bytes].
   numbers: Lists.List(Edges.End)

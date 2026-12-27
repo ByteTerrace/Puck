@@ -2,7 +2,7 @@
 /// walk asks: what type a number has, which atom stands for it, between which numbers it lies.
 ///
 /// [Prover] walks. [Results] says what each step makes, [Premises] what a condition says, [Whereabouts] what lies in
-/// memory, [Meetings] what is known behind a construct, [Recurrences] what holds in every turn, [Verdicts] what becomes
+/// memory, [Meetings] what is known behind a construct, [Recurrences] what holds in every turn, [Rulings] what becomes
 /// of each check, [Sayings] what a claim of a function says, and [Bounding] whether a number is proved to lie
 /// somewhere.
 ///
@@ -28,22 +28,6 @@ export const nowhere: u32 = Core.nowhere
 // How many of these can be open at once. A loop takes seven for each turn that is walked, and the parser lets nothing
 // stand deeper than 100 in each other.
 export const most_deep: u32 = 2400
-
-/// A check that may fail and has no `else`, or a step that leaves the function with less than it promises.
-export struct Failure {
-  step: u32 = nowhere
-  first: Bounds.Range = Bounds.Range()    /// Between which numbers its first operand lies there,
-  second: Bounds.Range = Bounds.Range()   /// and its second one.
-  holds_low: bool = false                 /// Whether the first is known to be no less than its type begins with.
-  claim: u32 = nowhere                    /// The claim among those of the module that a result may break,
-  has_room: bool = false                  /// and whether any number at all could be as it says.
-  /// Whether nobody asked what the step needs: a number that may lie outside of its type is stored or handed over. That
-  /// is a fault of the compiler.
-  is_hole: bool = false
-  /// Whether the step holds two units against each other that core never brings together. A fault of the compiler too.
-  is_mixed: bool = false
-  is_never: bool = false                  /// Whether it cannot hold, whatever the numbers are.
-}
 
 /// A construct that is walked.
 export struct Open {
@@ -169,7 +153,7 @@ export struct Knowledge {
   reached: &[bool]          /// Of each step whether something gets there.
   uses: Lists.List(Facts.Use)  // In the order of their steps.
   uncut: &[bool]            /// Of each step that cuts a number to its type whether that was one of it already.
-  fails: Lists.List(Failure)
+  fails: Lists.List(Facts.Shortfall)
   opened: Lists.List(Open)
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
@@ -251,7 +235,8 @@ export positional fn range_of(k: &Knowledge, v: u32) -> Bounds.Range {
   let value = k.body.value(v)
   if value.is != .result { return own }
   let op = k.body.step(value.of).op
-  if op != .add and op != .subtract and op != .negate and op != .multiply and op != .shift_left { return own }
+  let is_sum = op == .add or op == .subtract or op == .negate or op == .multiply or op == .shift_left or op == .scale
+  if not is_sum { return own }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
   k.r.add(&s, v, 0, 1)
@@ -289,6 +274,7 @@ export positional fn same(k: &Knowledge, v: u32, a: u32) {
   let own = k.body.value(a)
   let maker = if own.is == .result then k.body.step(own.of).op else .nothing
   let is_sum = maker == .add or maker == .subtract or maker == .negate or maker == .multiply or maker == .shift_left
+      or maker == .scale
   if own.is != .constant and not is_sum {
     k.r.join(v, a)
     return

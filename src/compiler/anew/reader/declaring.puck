@@ -28,16 +28,20 @@ const nowhere: u32 = Core.nowhere
 const longest_name: u64 = 64
 
 /// Works out the type [at] of [Modules.Module.declared].
-export positional fn type(c: &Writing.Writer, at: u32) {
+export positional fn type(
+  c: &Writing.Writer,
+  at: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) {
   let own = c.s.m.declared.get(at) else { return }
   if own.state != .unknown { return }
   Reckoning.begin(&c)
   let row = stack(own)
   row.state = .broken
   let type = match own.sort {
-    record { record(&c, &row) }
-    state { state(&c, &row) }
-    choice, flags { choice(&c, &row) }
+    record { record(&c, &row, run) }
+    state { state(&c, &row, run) }
+    choice, flags { choice(&c, &row, run) }
   }
   Opening.end(&c.s)
   if type != 0 and c.s.is_known(type) and own.state != .broken {
@@ -52,7 +56,11 @@ export positional fn type(c: &Writing.Writer, at: u32) {
 
 // ---- Structs
 
-positional fn record(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
+positional fn record(
+  c: &Writing.Writer,
+  own: &Modules.Declared,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> u32 {
   let node = own.node
   if own.lanes == 0 {
     own.opens = Opening.begin(&c.s, node)
@@ -60,7 +68,7 @@ positional fn record(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     Opening.give(&c.s, c.s.run(Families.word_of(&c.s, c.s.child(node, .Where))), .lanes, own.lanes)
   }
   let parts = stack(Lists.List(Types.Part))
-  let is_right = members(&c, node, .Member, &parts)
+  let is_right = members(&c, node, .Member, &parts, run)
   let has_script = any(for one in c.s.m.scripts.used() { one.of == own.name })
   if parts.count == 0 and is_right and not has_script {
     let end = sat(c.s.tree.span(node).end - 1)
@@ -136,12 +144,18 @@ positional fn retired_names(c: &Writing.Writer, node: u32) -> u32 {
 }
 
 // Reads the members of [node], which are of the [kind], behind [to]. Returns whether all are known.
-positional fn members(c: &Writing.Writer, node: u32, kind: Grammar.SyntaxKind, to: &Lists.List(Types.Part)) -> bool {
+positional fn members(
+  c: &Writing.Writer,
+  node: u32,
+  kind: Grammar.SyntaxKind,
+  to: &Lists.List(Types.Part),
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   var is_right = true
   var part = c.s.first(node)
   while part != nowhere bound nowhere {
     if c.s.kind(part) == kind {
-      let own = member(&c, part, if kind == .Field then .field else .member)
+      let own = member(&c, part, if kind == .Field then .field else .member, run)
       if any(for one in to.used() { one.name == own.name }) and kind == .Member {
         Naming.taken(&c.s, c.s.tree.node(part).first, c.s.text(own.name), "a member")
         is_right = false
@@ -157,7 +171,12 @@ positional fn members(c: &Writing.Writer, node: u32, kind: Grammar.SyntaxKind, t
   return is_right
 }
 
-positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.Part {
+positional fn member(
+  c: &Writing.Writer,
+  node: u32,
+  at: Typing.Place,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> Types.Part {
   let type = Typing.said(&c.s, c.s.first(node), at)
   var own = Types.Part(
     name = c.s.name(node, 0),
@@ -209,7 +228,7 @@ positional fn member(c: &Writing.Writer, node: u32, at: Typing.Place) -> Types.P
     own.start = Constants.run_of(&c, stack([Edges.End(), Edges.End()]))
     return own
   }
-  own.start = Reckoning.start(&c, value, type)
+  own.start = Reckoning.start(&c, value, type, run)
   if own.bits != 0 and own.start != 0 { UsedBits.begins(&c, value, own) }
   return own
 }
@@ -255,7 +274,11 @@ positional fn called(c: &Writing.Writer, node: u32) -> u32 {
 
 // ---- The state
 
-positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
+positional fn state(
+  c: &Writing.Writer,
+  own: &Modules.Declared,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> u32 {
   let node = own.node
   let parts = stack(Lists.List(Types.Part))
   // Scripts without a `state` stand for one that declares nothing.
@@ -270,7 +293,7 @@ positional fn state(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
       parts = types.enter_parts(parts.used()),
     ))
   }
-  if not members(&c, node, .Field, &parts) { return 0 }
+  if not members(&c, node, .Field, &parts, run) { return 0 }
   var part = c.s.first(node)
   var nth: u32 = 0
   while part != nowhere bound nowhere {
@@ -376,7 +399,11 @@ positional fn nested_unsaid(c: &Writing.Writer, type: u32) -> bool depth Desks.m
 
 // ---- Enums
 
-positional fn choice(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
+positional fn choice(
+  c: &Writing.Writer,
+  own: &Modules.Declared,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> u32 {
   let node = own.node
   let is_set = own.sort == .flags
   let first = c.s.first(node)
@@ -407,7 +434,7 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
     let is_gone = c.s.kind(part) == .Retired
     if is_gone or c.s.kind(part) == .EnumValue {
       if is_gone and not is_set { retired_variant(&c, part) }
-      let one = variant(&c, part, if counts then kind else 0, all.count)
+      let one = variant(&c, part, if counts then kind else 0, all.count, run)
       if one.number == 0 {
         is_right = false
       } else if is_twice(&c, node, part, one, all.used(), gone.used(), counts) {
@@ -460,7 +487,13 @@ positional fn retired_variant(c: &Writing.Writer, node: u32) {
 
 // The variant [node], in numbers of the type [kind], or one that has the number [nth] by its place for 0. Without a
 // number something in it is wrong.
-positional fn variant(c: &Writing.Writer, node: u32, kind: u32, nth: u32) -> Types.Part {
+positional fn variant(
+  c: &Writing.Writer,
+  node: u32,
+  kind: u32,
+  nth: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> Types.Part {
   let first = c.s.first(node)
   let is_said = first != nowhere and c.s.kind(first) != .Lineage
   let is_gone = c.s.kind(node) == .Retired
@@ -472,7 +505,7 @@ positional fn variant(c: &Writing.Writer, node: u32, kind: u32, nth: u32) -> Typ
   if kind == 0 {
     own.number = c.s.limit(Edges.of(nth))
     own.bare = Naming.earlier(&c.s, node, true)
-    return if not is_said or is_gone then own else holding(&c, node, own)
+    return if not is_said or is_gone then own else holding(&c, node, own, run)
   }
   if not is_said {
     c.s.tell(
@@ -488,13 +521,18 @@ positional fn variant(c: &Writing.Writer, node: u32, kind: u32, nth: u32) -> Typ
     return own
   }
   let numbers = stack(Lists.List(Edges.End))
-  if not Reckoning.value(&c, first, kind, &numbers) { return own }
+  if not Reckoning.value(&c, first, kind, &numbers, run) { return own }
   own.number = c.s.limit(numbers.get(0) else Edges.End())
   return own
 }
 
 // The variant [own], which [node] declares, with what it holds.
-positional fn holding(c: &Writing.Writer, node: u32, own: Types.Part) -> Types.Part {
+positional fn holding(
+  c: &Writing.Writer,
+  node: u32,
+  own: Types.Part,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> Types.Part {
   let first = c.s.first(node)
   var made = own
   if c.s.kind(first) == .Number {
@@ -524,7 +562,7 @@ positional fn holding(c: &Writing.Writer, node: u32, own: Types.Part) -> Types.P
   if row.traits & .begins != .none { made.begins = 1 }
   let value = c.s.after(node, first)
   if value == nowhere or c.s.kind(value) == .Lineage { return made }
-  made.start = Reckoning.start(&c, value, made.type)
+  made.start = Reckoning.start(&c, value, made.type, run)
   made.begins = 1
   return made
 }

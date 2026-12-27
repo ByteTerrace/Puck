@@ -1,0 +1,80 @@
+/// What a function does with the memory that it is handed: its summary for [Lifetimes], which lies in the rows of its
+/// module as [Modules.Kept], so that whoever imports the module reads it too. The parameters are bits, the 32nd for all
+/// from there on, and [outer] stands for memory that nobody takes back, as a state.
+///
+/// The first row is of the function, and one for each parameter follows.
+module Summaries
+import Modules
+import Types
+
+/// The bit of memory that lasts as long as the program.
+export const outer: u64 = 1u64 << 63
+/// The bits of the parameters.
+export const params: u64 = 0xFFFF_FFFF
+
+/// The bit of the parameter [nth].
+export positional fn param_bit(nth: u64) -> u64 { return 1u64 << u32(min(nth, 31)) }
+
+/// Whether a value of [type] can lead to memory.
+export positional fn leads(types: &Types.Table, type: u32) -> bool {
+  return types.row(type).traits & (.addressed | .holds_view | .holds_address) != .none
+}
+
+/// What a function says of all of its parameters.
+export struct Whole {
+  result: u64 = 0   /// What the result can lead to.
+  ends: u64 = 0     /// Whose memory it gives back.
+  since: u32 = 0    /// One more than the parameter that says from which mark on it does, or 0.
+}
+
+/// What it says of one of them.
+export struct Each {
+  into: u64 = 0     /// What may hold a view of it behind the call: parameters, or [outer].
+  late: u64 = 0     /// Which parameters it reads after it gave this one's memory back.
+}
+
+/// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own
+/// module, among [others].
+positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
+  let f = m.functions.get(at) else { return [] }
+  if f.marks & .imported == .none { return f.keeps.of(m.kept.used()) else [] }
+  for k in 0..length(others) {
+    let one = &others[k]
+    if one.own != f.home and one.name != f.home { continue }
+    let there = &one.module[0] else { return [] }
+    let own = there.functions.get(f.there) else { return [] }
+    return own.keeps.of(there.kept.used()) else []
+  }
+  return []
+}
+
+/// Whether nobody knows what the function [at] keeps: it keeps all that it is handed, and may give any of it back.
+export positional fn is_unknown(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> bool {
+  return length(rows(&m, others, at)) == 0
+}
+
+/// What the function [at] says of all its parameters.
+export positional fn whole(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> Whole {
+  let all = rows(&m, others, at)
+  if length(all) == 0 { return Whole(result = params) }
+  let words = all[0].words
+  return Whole(result = words.x, ends = words.y, since = wrap(u32(words.z & 0xFF)))
+}
+
+/// What it says of its parameter [nth].
+export positional fn each(m: &Modules.Module, others: &[Modules.Shown], at: u32, nth: u32) -> Each {
+  let all = rows(&m, others, at)
+  if length(all) == 0 { return Each(into = outer) }
+  let row = all[sat(min(nth, 31) + 1)] else { return Each() }
+  return Each(into = row.words.x, late = row.words.y)
+}
+
+/// The row of a function that says [of] of all its parameters.
+export positional fn row_of(of: Whole) -> Modules.Kept {
+  return Modules.Kept(words = u64x4(of.result, of.ends, u64(of.since), 0))
+}
+
+/// The row that says [of] of one parameter.
+export positional fn row_for(of: Each) -> Modules.Kept {
+  return Modules.Kept(words = u64x4(of.into, of.late, 0, 0))
+}

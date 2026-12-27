@@ -109,14 +109,15 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
       let nth = next[at] else 0
       if nth < length(all) {
         next[at] = sat(nth + 1) else { return false }
-        let to = all[nth] else continue
+        let to = all[nth] else { continue }
         if (met[to] else 0) == 0 {
           path[deep] = at else { return false }
           wrap(deep += 1)
           at = to
           is_new = true
-        } else if is_open[to] else false {
-          low[at] = min(low[at] else 0, met[to] else 0) else { return false }
+        } else {
+          let is_waiting = is_open[to] else false
+          if is_waiting { low[at] = min(low[at] else 0, met[to] else 0) else { return false } }
         }
         continue
       }

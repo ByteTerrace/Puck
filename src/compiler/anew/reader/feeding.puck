@@ -11,6 +11,7 @@ import Asking
 import Constants
 import Core
 import Edges
+import Lists
 import Modules
 import Naming
 import Operators
@@ -23,20 +24,27 @@ import Writing
 const nowhere: u32 = Core.nowhere
 
 /// Works out the types of all inputs. The types, the constants and the signatures of the module are known.
-export positional fn all(c: &Writing.Writer) {
+export positional fn all(
+  c: &Writing.Writer,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) {
   for k in 0..c.s.m.inputs.count {
     let own = c.s.m.inputs.get(k) else { break }
     if own.node == nowhere { continue }
-    Preparing.all(&c, own.node)
+    Preparing.all(&c, own.node, run)
     Reckoning.begin(&c)
     let row = stack(own)
-    typed(&c, &row)
+    typed(&c, &row, run)
     let _ = Reckoning.end(&c)
     let _ = c.s.m.inputs.set(index = k, item = row)
   }
 }
 
-positional fn typed(c: &Writing.Writer, own: &Modules.Input) {
+positional fn typed(
+  c: &Writing.Writer,
+  own: &Modules.Input,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) {
   own.type = c.s.desk.unknown
   let node = c.s.first(own.node)
   if is_owner(&c, node) {
@@ -74,7 +82,7 @@ positional fn typed(c: &Writing.Writer, own: &Modules.Input) {
   let is_bare = row.is.form == .choice and row.traits & .holds == .none
   own.is_number = row.is.form == .plain or is_bare
   if own.is_number {
-    if row.traits & .addressed != .none { cannot_come(&c, node) } else { begin(&c, &own) }
+    if row.traits & .addressed != .none { cannot_come(&c, node) } else { begin(&c, &own, run) }
     return
   }
   if c.s.count(own.node) > 1 { no_default(&c, own.node) }
@@ -157,7 +165,11 @@ positional fn question(c: &Writing.Writer, node: u32) -> u32? {
 // ---- Numbers and data
 
 // Notes what the number [own] is where the world says nothing.
-positional fn begin(c: &Writing.Writer, own: &Modules.Input) {
+positional fn begin(
+  c: &Writing.Writer,
+  own: &Modules.Input,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) {
   let is = c.s.row(own.type).is
   if is.kind.bytes() > 16 {
     cannot_come(&c, c.s.first(own.node))
@@ -166,7 +178,7 @@ positional fn begin(c: &Writing.Writer, own: &Modules.Input) {
   let value = c.s.part(own.node, 1)
   own.is_begun = value != nowhere
   if own.is_begun {
-    let run = Reckoning.start(&c, value, own.type)
+    let run = Reckoning.start(&c, value, own.type, run)
     if run == 0 { return }
     let numbers: &[Edges.End] = c.s.work.zeros(Constants.atoms_in(&c, own.type))
     Constants.read_run(&c, run, numbers)

@@ -152,7 +152,7 @@ export positional fn go_back(c: &Contents, to: Mark) {
     if let one = &c.held.used()[at] { one.is_over = false }
   }
   for k in 0..sat(c.held.count - to.held) {
-    let one = c.held.get(sat(sat(c.held.count - k) - 1)) else { break }
+    let one = c.held.get(sat(i64(sat(c.held.count - k)) - 1)) else { break }
     let _ = c.last.set(index = one.spot, item = one.before)
   }
   c.held.truncate(to.held)

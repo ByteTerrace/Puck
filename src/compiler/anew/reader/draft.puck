@@ -755,8 +755,8 @@ export positional fn enter(d: &Draft, at: u32) -> u32 {
 }
 
 // Has the variables stand for what they did where a check failed that leads to the second region of the attempt [at],
-// which is written now. One on which the checks do not agree is a value that the region begins with, and each check says
-// for all of those what they are, from [Core.Step.extra] on among the operands.
+// which is written now. One on which the checks do not agree is a value that the region begins with, and each check
+// says for all of those what they are, from [Core.Step.extra] on among the operands.
 positional fn enter_failed(d: &Draft, at: u32) {
   let head = d.fails_of.get(at) else nowhere
   let logged = d.log.count
@@ -804,7 +804,8 @@ positional fn enter_failed(d: &Draft, at: u32) {
     way = left.next
     let to = d.operands.count
     for local in merged.used() {
-      // What it stood for when the attempt began is what the log has under the new one, and not what it was before that.
+      // What it stood for when the attempt began is what the log has under the new one, and not what it was before
+      // that.
       let since = d.log.used()[logged..] else []
       let own = first(for it in since where it.local == local { it.value }) else nowhere
       d.room.push(&d.operands, d.stood(left, local, own))

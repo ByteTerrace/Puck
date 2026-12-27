@@ -1,0 +1,132 @@
+/// Has each node that is an expression be read by the module for its kind. Whatever reads a part of it calls the
+/// reader that was handed over, which comes back here.
+module Expressing
+import Building
+import Builtins
+import Calling
+import Choosing
+import Dotting
+import Indexing
+import Invocations
+import Matches
+import Operating
+import Operators
+import Referring
+import Settling
+import Typing
+import Writing
+import Written
+
+const nowhere: u32 = Writing.nowhere
+
+// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and each of
+// those takes a few.
+const most_deep: u32 = 1600
+
+/// What [node] gives, where a value of the type [want] is due, or of any type for 0.
+export positional fn expression(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  if c.makes != 0 {
+    let type = c.makes
+    c.makes = 0
+    return made_there(&c, node, type, read)
+  }
+  let sense = c.sense
+  if Operators.kind_of(&c, Settling.inner_of(&c, want)).is_integer() {
+    c.sense.meets = true
+    c.sense.is_free = true
+    c.sense.ends = Operators.bare(&c, Settling.inner_of(&c, want))
+  }
+  let found = expressed(&c, node, want, read)
+  c.sense = sense
+  return found
+}
+
+export positional fn expressed(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  c.draft.node = node
+  // `if c then 1 else 2` alone says no type, so whoever knows the place has it worked out.
+  if want == 0 and Calling.bare_of(&c, node) == .hangs { return Settling.waiting(&c, Typing.ungrouped(&c.s, node)) }
+  match c.s.kind(node) {
+    Number { return Written.number(&c, node) }
+    Text { return Written.text(&c, node) }
+    Name { return Settling.no_address(&c, node, Referring.name(&c, node)) }
+    Group {
+      if c.s.count(node) == 1 { return read(c = &c, node = c.s.first(node), want = want) }
+      return Settling.waiting(&c, node)
+    }
+    Dotted, List { return Settling.waiting(&c, node) }
+    Unary { return Operating.unary(&c, node, want, read) }
+    Binary { return Operating.binary(&c, node, want, read) }
+    Conditional { return Choosing.choice(&c, node, want, read) }
+    Match { return Matches.matched(&c, node, want, true, read) }
+    Instead { return Choosing.instead(&c, node, want, read) }
+    Invoke {
+      let ends = c.sense.ends
+      if not is_reached(&c, node) { c.sense = Writing.Sense() }
+      c.sense.is_low = c.sense.is_low and is_converted(&c, node)
+      return Invocations.invoke(
+        &c, node, if want == 0 and ends != 0 and Calling.gives_open(&c, node) then ends else want, read
+      )
+    }
+    Select, Element, Part {
+      // The number that is taken out of something, or a part of it, hangs on all of that.
+      c.sense = Writing.Sense()
+      return if c.s.kind(node) == .Part then Indexing.slice(&c, node, read)
+          else Settling.no_address(
+            &c,
+            node,
+            if c.s.kind(node) == .Select then Dotting.selected(
+              &c, node, want, read
+            ) else Indexing.element(&c, node, want, read),
+          )
+    }
+    Handed {
+      c.s.tell(
+        .T022, node, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", ""
+      )
+      return c.broken()
+    }
+    else { return c.broken() }
+  }
+}
+
+/// Whether the call [node] is a conversion.
+export positional fn is_converted(c: &Writing.Writer, node: u32) -> bool {
+  let means = if c.s.kind(c.s.first(node)) == .Name then c.s.called(c.s.name(c.s.first(node), 0)).means else .nothing
+  return means == .kind or means == .given
+}
+
+/// Whether a `wrap` around the call [node] reaches what stands in the brackets of that too: a conversion, or what the
+/// language has that gives a number of the same width.
+export positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
+  let callee = c.s.first(node)
+  if c.s.kind(callee) != .Name { return false }
+  let what = c.s.called(c.s.name(callee, 0))
+  return what.means == .kind or what.means == .given or (what.means == .built_in and Builtins.row(what.at).passes)
+}
+
+/// What the node [node], which waited for a type, makes of [type]: a variant, a call of one, lanes or a list.
+export positional fn made_there(
+  c: &Writing.Writer,
+  node: u32,
+  type: u32,
+  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  let is_made = c.makes_kept
+  c.draft.node = node
+  match c.s.kind(node) {
+    Dotted { return Building.variant(&c, node, nowhere, type, read) }
+    Invoke { return Building.variant(&c, c.s.first(node), c.s.part(node, 1), type, read) }
+    Group { return Written.tuple(&c, node, type, read) }
+    List { return Written.list(&c, node, type, is_made, read) }
+    else { return c.broken() }
+  }
+}

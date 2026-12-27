@@ -1,0 +1,346 @@
+/// Chooses the instructions for whole and fixed-point numbers of up to 64 bits (`spec/arithmetic.md` §2 and §3): one
+/// leaf in, one leaf out. Each is a few instructions whose number does not hang on how much the function does.
+module IselWords
+import Kinds
+import Leaves
+import Lir
+import Notes
+import Pir
+
+const most: u64 = 0x7FFFFFFFFFFFFFFF
+const lowest: u64 = 0x8000000000000000
+// The least value of a fixed-point number but `unit64`, which leaves the least of its bits out.
+const floor_fixed: u64 = 0x8000000000000001
+const most_32: u64 = 0x7FFFFFFF
+const lowest_32: u64 = 0xFFFFFFFF80000001
+
+positional fn is_fixed(kind: Kinds.Kind) -> bool { return kind.sort() == .fixed }
+
+positional fn greater(signed: bool) -> Notes.Condition { return if signed then .greater else .above }
+positional fn smaller(signed: bool) -> Notes.Condition { return if signed then .less else .below }
+
+// [a] held between [low] and [high], compared by their sign if [signed].
+positional fn hold(s: &Leaves.Work, a: Lir.Arg, low: u64, high: u64, signed: bool) -> Lir.Arg {
+  let over = Lir.Ins(cond = greater(signed), size = 8)
+  let top = s.select(over, a, Lir.number(high), Lir.number(high), a)
+  let under = Lir.Ins(cond = smaller(signed), size = 8)
+  return s.select(under, top, Lir.number(low), Lir.number(low), top)
+}
+
+// What a fixed-point result of [kind] that is right in 64 bits is after its ends.
+positional fn fixed_ends(s: &Leaves.Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
+  if kind == .fixed32 { return s.hold(a, lowest_32, most_32, true) }
+  if kind != .fixed64 { return a }
+  return s.select(Lir.Ins(cond = .less, size = 8), a, Lir.number(floor_fixed), Lir.number(floor_fixed), a)
+}
+
+// What the low bytes of [a] make of a whole number of [kind] that is narrower than the registers.
+positional fn narrowed(s: &Leaves.Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
+  if kind.bytes() >= 4 or kind == .bool { return a }
+  return s.extend(a, kind.bytes(), Leaves.has_sign(kind), 4)
+}
+
+// The ends of whole numbers of [kind], which has less than 64 bits.
+positional fn low_end(kind: Kinds.Kind) -> u64 {
+  if not kind.is_signed() { return 0 }
+  return wrap(0u64 - (1u64 << ((8 * kind.bytes() - 1) & 63)))
+}
+
+positional fn high_end(kind: Kinds.Kind) -> u64 {
+  let bits = 8 * min(kind.bytes(), 8)
+  let all = greatest(u64) >> (sat(64 - bits) & 63)
+  return if kind.is_signed() then all >> 1 else all
+}
+
+positional fn add_or_subtract(
+  s: &Leaves.Work,
+  member: u8,
+  mode: Pir.Mode,
+  kind: Kinds.Kind,
+  a: Lir.Arg,
+  b: Lir.Arg,
+) -> Lir.Arg {
+  let size = Leaves.size_of(kind)
+  if is_fixed(kind) and mode != .wrap {
+    if kind == .fixed32 {
+      let x = s.whole(a, .i32)
+      let y = s.whole(b, .i32)
+      return s.fixed_ends(s.alu(member, 8, x, y), kind)
+    }
+    let made = s.make(Lir.Ins(op = .saturate, member = member, signed = true), [a, b])
+    return s.fixed_ends(made, kind)
+  }
+  if mode == .saturate and kind.is_integer() {
+    if kind.bytes() >= 8 { return s.make(Lir.Ins(op = .saturate, member = member, signed = kind.is_signed()), [a, b]) }
+    let x = s.whole(a, kind)
+    let y = s.whole(b, kind)
+    let made = s.alu(member, 8, x, y)
+    // A difference of numbers without a sign is below 0 where it has one.
+    return s.hold(made, low_end(kind), high_end(kind), true)
+  }
+  let made = s.alu(member, size, a, b)
+  return if mode == .wrap then s.narrowed(made, kind) else made
+}
+
+positional fn product(s: &Leaves.Work, mode: Pir.Mode, kind: Kinds.Kind, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
+  let size = Leaves.size_of(kind)
+  if mode != .saturate {
+    let made = s.make(Lir.Ins(op = .multiply, size = size), [a, b])
+    return if mode == .wrap then s.narrowed(made, kind) else made
+  }
+  if kind.bytes() < 8 {
+    let x = s.whole(a, kind)
+    let y = s.whole(b, kind)
+    let made = s.make(Lir.Ins(op = .multiply), [x, y])
+    // The product of two numbers of 32 bits without a sign can have the top bit, and is never below 0.
+    if not kind.is_signed() {
+      let high = high_end(kind)
+      return s.select(Lir.Ins(cond = .above), made, Lir.number(high), Lir.number(high), made)
+    }
+    return s.hold(made, low_end(kind), high_end(kind), true)
+  }
+  let low = s.code.word(&s.room)
+  let high = s.code.word(&s.room)
+  s.put(Lir.Ins(op = .wide, signed = kind.is_signed(), clobbers = 5, clobber = .during), [low, high], [a, b])
+  if not kind.is_signed() {
+    return s.select(Lir.Ins(cond = .unequal), high, Lir.number(0), Lir.number(greatest(u64)), low)
+  }
+  let sign = s.shifted(2, 8, low, Lir.number(63))
+  let turned = s.alu(6, 8, a, b)
+  let side = s.shifted(2, 8, turned, Lir.number(63))
+  let end = s.alu(6, 8, side, Lir.number(most))
+  return s.select(Lir.Ins(cond = .unequal), high, sign, end, low)
+}
+
+positional fn fixed_product(
+  s: &Leaves.Work,
+  kind: Kinds.Kind,
+  first: Kinds.Kind,
+  second: Kinds.Kind,
+  a: Lir.Arg,
+  b: Lir.Arg,
+) -> Lir.Arg {
+  let x = s.whole(a, if first == .fixed32 then .i32 else .i64)
+  let y = s.whole(b, if second == .fixed32 then .i32 else .i64)
+  let bits: i64 = if first == .unit64 or second == .unit64 then 62 else 16
+  let made = s.make(Lir.Ins(op = .fixed_multiply, number = bits, clobbers = 5, clobber = .during), [x, y])
+  return s.fixed_ends(made, kind)
+}
+
+positional fn quotient(
+  s: &Leaves.Work,
+  op: Pir.Op,
+  kind: Kinds.Kind,
+  a: Lir.Arg,
+  b: Lir.Arg,
+) -> Lir.Arg {
+  if is_fixed(kind) {
+    let x = s.whole(a, if kind == .fixed32 then .i32 else .i64)
+    let y = s.whole(b, if kind == .fixed32 then .i32 else .i64)
+    let bits: i64 = i64(kind.fraction())
+    let ins = Lir.Ins(op = .fixed_divide, number = bits, clobbers = 7, clobber = .during)
+    return s.fixed_ends(s.make(ins, [x, y]), kind)
+  }
+  let first = s.code.word(&s.room)
+  let rest = s.code.word(&s.room)
+  // Numbers of less than 4 bytes are divided in 4, where no quotient of theirs is too large.
+  let ins = Lir.Ins(
+    op = .divide,
+    size = Leaves.size_of(kind),
+    signed = kind.is_signed(),
+    clobbers = 5,
+    clobber = .during,
+  )
+  s.put(ins, [first, rest], [a, b])
+  return if op == .divide then first else rest
+}
+
+/// The result of [op] on [a] and [b], which are of the kinds [first] and [second], as [kind] by [mode].
+export positional fn binary(
+  s: &Leaves.Work,
+  op: Pir.Op,
+  mode: Pir.Mode,
+  kind: Kinds.Kind,
+  first: Kinds.Kind,
+  second: Kinds.Kind,
+  a: Lir.Arg,
+  b: Lir.Arg,
+) -> Lir.Arg {
+  let size = Leaves.size_of(kind)
+  let signed = Leaves.has_sign(kind)
+  return match op {
+    add { s.add_or_subtract(0, mode, kind, a, b) }
+    subtract { s.add_or_subtract(5, mode, kind, a, b) }
+    multiply {
+      if is_fixed(kind) then s.fixed_product(kind, first, second, a, b) else s.product(mode, kind, a, b)
+    }
+    divide, remainder { s.quotient(op, kind, a, b) }
+    least, greatest {
+      let ins = Lir.Ins(cond = if op == .least then smaller(signed) else greater(signed), size = size)
+      s.select(ins, a, b, a, b)
+    }
+    bits_and { s.alu(4, size, a, b) }
+    bits_or { s.alu(1, size, a, b) }
+    bits_xor { s.alu(6, size, a, b) }
+    shift_left {
+      let made = s.shifted(0, size, a, b)
+      s.narrowed(made, kind)
+    }
+    shift_right { s.shifted(if signed then 2 else 1, size, a, b) }
+    rotate_left, rotate_right {
+      let ins = Lir.Ins(
+        op = .rotate,
+        member = if op == .rotate_left then 0 else 1,
+        size = size,
+        clobbers = 2,
+        clobber = .during,
+      )
+      s.make(ins, [a, b])
+    }
+    deposit { s.make(Lir.Ins(op = .deposit, size = size), [a, b]) }
+    gather { s.make(Lir.Ins(op = .gather, size = size), [a, b]) }
+    checksum { s.make(Lir.Ins(op = .checksum), [a, b]) }
+    else {
+      s.refuse(.shader)
+      a
+    }
+  }
+}
+
+/// The result of [op] on [a] of [kind].
+export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, a: Lir.Arg) -> Lir.Arg {
+  let size = Leaves.size_of(kind)
+  if op == .negate {
+    if kind == .unit64 {
+      return s.make(Lir.Ins(op = .saturate, member = 5, signed = true), [Lir.number(0), a])
+    }
+    return s.make(Lir.Ins(op = .negate, size = size), [a])
+  }
+  if op == .absolute {
+    let made = s.make(Lir.Ins(op = .absolute, size = size), [a])
+    if kind != .unit64 { return made }
+    return s.select(Lir.Ins(cond = .equal), made, Lir.number(lowest), Lir.number(most), made)
+  }
+  if op == .complement {
+    if kind == .bool { return s.alu(6, 4, a, Lir.number(1)) }
+    let made = s.make(Lir.Ins(op = .invert, size = size), [a])
+    return s.narrowed(made, kind)
+  }
+  if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
+    let member: u8 = if op == .count_ones then 0 else if op == .leading_zeros then 1 else 2
+    return s.make(Lir.Ins(op = .count, member = member, size = size), [a])
+  }
+  if op == .swap_bytes {
+    let turned = s.make(Lir.Ins(op = .count, member = 3, size = size), [a])
+    return if kind.bytes() == 2 then s.shifted(1, 4, turned, Lir.number(16)) else turned
+  }
+  if op == .whole_root {
+    let ins = Lir.Ins(op = .root, clobbers = 7, clobber = .during)
+    return s.make(ins, [a, Lir.number(0)])
+  }
+  if op == .root {
+    let bits = kind.fraction()
+    let x = s.whole(a, if kind == .fixed32 then .i32 else .i64)
+    let low = s.shifted(0, 8, x, Lir.number(bits))
+    let high = s.shifted(1, 8, x, Lir.number(sat(64 - bits)))
+    let ins = Lir.Ins(op = .root, member = 1, clobbers = 7, clobber = .during)
+    return s.fixed_ends(s.make(ins, [low, high]), kind)
+  }
+  s.refuse(.shader)
+  return a
+}
+
+// The number nearest to [a] / 2^[bits], or the one below with [down].
+positional fn rounded(s: &Leaves.Work, a: Lir.Arg, bits: u32, down: bool) -> Lir.Arg {
+  let by = Lir.number(bits & 63)
+  let below = s.shifted(2, 8, a, by)
+  if down { return below }
+  // One more where the rest is more than half a step, or half and the number below odd. Nothing can overflow.
+  let rest = s.alu(4, 8, a, Lir.number((1u64 << (bits & 63)) - 1))
+  let odd = s.alu(4, 8, below, Lir.number(1))
+  let half = (1u64 << (sat(bits - 1) & 63)) - 1
+  let sum = s.alu(0, 8, s.alu(0, 8, rest, odd), Lir.number(half))
+  let more = s.shifted(1, 8, sum, by)
+  return s.alu(0, 8, below, more)
+}
+
+// [a] times 2^[bits], stopped at the ends of a word with a sign.
+positional fn scaled(s: &Leaves.Work, a: Lir.Arg, bits: u32) -> Lir.Arg {
+  let by = Lir.number(bits & 63)
+  let up = s.shifted(0, 8, a, by)
+  let back = s.shifted(2, 8, up, by)
+  let side = s.shifted(2, 8, a, Lir.number(63))
+  let end = s.alu(6, 8, side, Lir.number(most))
+  return s.select(Lir.Ins(cond = .unequal), back, a, end, up)
+}
+
+// The number [a] of the whole kind [from], which is a word, stopped at what a word with a sign holds.
+positional fn signed_word(s: &Leaves.Work, a: Lir.Arg, from: Kinds.Kind) -> Lir.Arg {
+  if from != .u64 and from != .ptr { return s.whole(a, from) }
+  return s.select(Lir.Ins(cond = .below), a, Lir.number(lowest), a, Lir.number(most))
+}
+
+/// [a] of [from] as [to], by the step [op]: `convert`, `round`, `floor`, `narrow`, `wrap` or `raw`. Both are words or
+/// less, and no `float32` is among them but by `raw`.
+export positional fn converted(s: &Leaves.Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: Lir.Arg) -> Lir.Arg {
+  if op == .wrap {
+    if to.bytes() >= 8 { return s.whole(a, from) }
+    if to.bytes() == 4 { return s.extend(a, 4, false, 4) }
+    return s.extend(a, to.bytes(), to.is_signed(), 4)
+  }
+  if op == .raw {
+    if to == .fixed64 {
+      return s.select(Lir.Ins(cond = .less), a, Lir.number(floor_fixed), Lir.number(floor_fixed), a)
+    }
+    return a
+  }
+  if op == .floor { return s.rounded(s.whole(a, if from == .fixed32 then .i32 else .i64), from.fraction(), true) }
+  if op == .round { return s.rounded(s.whole(a, if from == .fixed32 then .i32 else .i64), from.fraction(), false) }
+  if op == .narrow {
+    if from.sort() == .fixed { return s.hold(s.whole(a, .i64), lowest_32, most_32, true) }
+    let x = s.whole(a, from)
+    if from.is_signed() {
+      // A number with a sign holds all of one without a sign that is as wide but where it is below 0.
+      if to.bytes() >= 8 {
+        if to.is_signed() { return x }
+        return s.select(Lir.Ins(cond = .less), x, Lir.number(0), Lir.number(0), x)
+      }
+      return s.hold(x, low_end(to), high_end(to), true)
+    }
+    if to.bytes() >= 8 and not to.is_signed() { return x }
+    let high = high_end(to)
+    return s.select(Lir.Ins(cond = .above), x, Lir.number(high), Lir.number(high), x)
+  }
+  // `convert` keeps the number, and rounds or stops it where the new kind asks.
+  if to == .ptr or from == .ptr and to.is_integer() { return a }
+  if to.is_integer() {
+    // Only to a wider one, or from none without a sign to a wider one with a sign.
+    return s.whole(a, from)
+  }
+  let bits = to.fraction()
+  if from.is_integer() or from == .bool {
+    let made = s.scaled(s.signed_word(a, from), bits)
+    return s.fixed_ends(made, to)
+  }
+  if from == .snorm16 {
+    let x = s.extend(a, 2, true, 8)
+    let low = wrap(0u64 - 32767)
+    let held = s.select(Lir.Ins(cond = .less), x, Lir.number(low), Lir.number(low), x)
+    let up = s.shifted(0, 8, held, Lir.number(16))
+    // No quotient lies halfway, since 32767 is odd: half of it on the side of the number rounds it.
+    let side = s.shifted(2, 8, up, Lir.number(63))
+    let half = s.alu(5, 8, s.alu(6, 8, side, Lir.number(16383)), side)
+    let first = s.code.word(&s.room)
+    let rest = s.code.word(&s.room)
+    let ins = Lir.Ins(op = .divide, signed = true, clobbers = 5, clobber = .during)
+    s.put(ins, [first, rest], [s.alu(0, 8, up, half), Lir.number(32767)])
+    return first
+  }
+  let x = s.whole(a, if from == .fixed32 then .i32 else .i64)
+  let had = from.fraction()
+  if bits >= had {
+    let made = if bits == had then x else s.scaled(x, sat(bits - had))
+    return s.fixed_ends(made, to)
+  }
+  return s.fixed_ends(s.rounded(x, sat(had - bits), false), to)
+}

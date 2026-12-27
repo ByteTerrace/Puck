@@ -1,14 +1,13 @@
-/// Runs code of the modules while one of them is checked: a function that a constant calls, or a block that makes one.
-/// Each gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has
+/// Runs code of the modules while one of them is read: the code that makes a constant, with all that it calls. Each gets the steps of a processor with all that it calls ([Versions]), and the interpreter takes them. What has
 /// code once keeps it for the next run.
 ///
-///     let row = machine.function(at, types) else { return none }
+///     let row = machine.code(&body, type) else { return none }
 ///     if not machine.readies() { return none }
 ///     machine.hands(type, bytes)               // an argument as it lies in memory
 ///     if machine.runs(row) { machine.reads(type, &bytes) }
 ///
 /// What a function takes and gives goes as it lies in memory. So nobody else has to know of which pieces a value is in
-/// the code ([Lowering.handed_pieces]). The interpreter holds every claim in the code, so a run that goes against one
+/// the code ([Weaving.handed_pieces]). The interpreter holds every claim in the code, so a run that goes against one
 /// ends without a result.
 module Machines
 import Arenas
@@ -23,6 +22,7 @@ import Supplies
 import Types
 import Versions
 import Views
+import Weaving
 
 const nowhere: u32 = greatest(u32)
 
@@ -58,14 +58,6 @@ export positional fn close(m: &Machine) {
 
 /// Whether a function that something was asked of has no code since a mistake in it was told.
 export positional fn follows(m: &Machine) -> bool { return m.made.misses }
-
-/// The row of the function [function] of the module that is checked, for the [types] in place of those that it leaves
-/// open, or `none` if it has no code.
-export positional fn function(m: &Machine, function: u32, types: u32) -> u32? {
-  let name = m.made.asked(m.made.root, function, types)
-  m.made.makes_runs()
-  return m.made.row_of(name)
-}
 
 /// The row of a function for [body], which takes nothing and gives a value of [type], or `none` if that has no code.
 export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
@@ -116,7 +108,7 @@ export positional fn hands(m: &Machine, type: u32, bytes: [u8]) {
 
 positional fn pieces(m: &Machine, type: u32) -> [Lowered.Piece] {
   m.made.w.l.types = m.made.types
-  return Lowering.handed_pieces(&m.made.w.l, type)
+  return Weaving.handed_pieces(&m.made.w.l, type)
 }
 
 /// Runs the function in the row [row] with what it was handed, and returns whether it came to its end.

@@ -1,0 +1,252 @@
+/// What the language does with addresses by names of its own, and with the bytes of a view: it reads and writes numbers
+/// there, makes views of an address, and changes words that threads share.
+module Addressing
+import Builtins
+import Core
+import Edges
+import Kinds
+import Operators
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// The type that the first argument [node] of the call [around] names, or the one of a mistake, which is told.
+export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.BuiltIn, node: u32) -> u32 {
+  let type = Typing.type_in(&c.s, node)
+  if type == 0 {
+    c.s.tell(.T018, node, "`{a}` needs the type first, as in `{a}(u32, ...)`", c.s.word(around, 0), "")
+    return c.s.desk.unknown
+  }
+  if not c.s.is_known(type) { return c.s.desk.unknown }
+  let row = c.s.row(type)
+  if own.does == .claim {
+    if row.is.form == .view { return type }
+    c.s.tell(.T018, node, "`view_from_pointer` needs the type of a view first, as in `[u8]`", "", "")
+    return c.s.desk.unknown
+  }
+  if own.does == .share or own.does == .swap_if {
+    let is_order = own.op == .load_acquire or own.op == .store_release
+    let kind = if row.is.form == .choice then row.is.kind else Operators.kind_of(&c, type)
+    let is_word = kind == .u32 or kind == .u64 or (is_order and (kind == .u8 or kind == .u16))
+    let is_right = is_word and row.traits & .holds == .none and row.is.lanes <= 1 and row.is.low == 0
+    if is_right { return type }
+    c.s.tell(
+      .T024,
+      node,
+      if is_order then "`{a}` needs `u8`, `u16`, `u32`, `u64` or an enum or flags stored in one of them, but found `{}`"
+          else "`{a}` needs `u32` or `u64`, but found `{}`",
+      c.s.word(around, 0),
+      "",
+    )
+    return c.s.desk.unknown
+  }
+  let is_flags = row.is.form == .choice and row.is.marks & .set != .none
+  let is_number = row.is.form == .plain and (row.is.kind.is_integer() or c.s.m.is_raw)
+  if (is_number and row.is.low == 0) or is_flags { return type }
+  if is_number {
+    c.s.tell(
+      .T031,
+      node,
+      "Some bit patterns are invalid for `{a}` with a range\nhelp: Read it without the range and compare it before use.",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return c.s.desk.unknown
+  }
+  if row.is.form == .record {
+    c.s.tell(
+      .N008,
+      node,
+      "Cannot load or store struct `{a}` directly\nhelp: Access members through `{a}(p)`.\nplaceholder: u32",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return c.s.desk.unknown
+  }
+  c.s.tell(
+    .T031,
+    node,
+    "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.",
+    Typing.told(&c.s, type),
+    "",
+  )
+  return c.s.desk.unknown
+}
+
+// The address that an operand is, or the first byte of the view that it is, with how many elements that has.
+struct There { address: u32 = nowhere count: u32 = nowhere of: u32 = 0 writes: bool = true is_there: bool = false }
+
+positional fn there(c: &Writing.Writer, found: Writing.Found) -> There {
+  let d = &c.draft
+  let is = c.s.row(found.type).is
+  if found.is == .value and is.form == .plain and is.kind == .ptr {
+    return There(address = found.value, is_there = true)
+  }
+  if found.is == .place and is.form == .array {
+    let step = Core.Step(op = .element, type = d.place_type(is.of, found.writes))
+    let first = d.pure(step, stack([found.value, d.number(c.s.plain(.u64), 0)]))
+    return There(address = first, count = c.elements(found.type), of = is.of, writes = found.writes, is_there = true)
+  }
+  let own = Operators.loaded(&c, found)
+  if own.is != .value or is.form != .view { return There() }
+  return There(
+    address = d.atom(own.value, 0),
+    count = if is.marks & .sized != .none then c.elements(own.type) else d.atom(own.value, 1),
+    of = is.of,
+    writes = is.marks & .writes != .none,
+    is_there = true,
+  )
+}
+
+/// What the call [node] of [own] gives, of numbers of the type [type]. The first of [taken] says that, unless it only
+/// keeps stores.
+export positional fn made(
+  c: &Writing.Writer,
+  node: u32,
+  own: Builtins.BuiltIn,
+  type: u32,
+  taken: [Writing.Taken],
+) -> Writing.Found {
+  let d = &c.draft
+  let first = taken[if own.does == .keep then 0 else 1] else Writing.Taken(node = node)
+  let place = there(&c, first.found)
+  let x = first.node
+  if not place.is_there {
+    c.s.tell(
+      .T001,
+      x,
+      if c.s.m.is_raw then "`{a}` needs an address or a view here\nplaceholder: null"
+          else "`{a}` needs a view of numbers here\nplaceholder: \"\"",
+      c.s.word(node, 0),
+      "",
+    )
+    return c.broken()
+  }
+  if own.does == .keep {
+    let _ = d.put(Core.Step(op = .keep_stores), stack([place.address]))
+    return Writing.Found(is = .nothing)
+  }
+  if place.of != 0 and own.does != .load and own.does != .store {
+    c.s.tell(
+      .T001,
+      x,
+      "`{a}` needs an address\nhelp: Take the address of the word with `address(...)`.\nplaceholder: null",
+      c.s.word(node, 0),
+      "",
+    )
+    return c.broken()
+  }
+  if place.of != 0 {
+    let kind = Operators.kind_of(&c, place.of)
+    if not kind.is_integer() or (c.s.row(place.of).is.low != 0 and own.does == .store) {
+      c.s.tell(.T001, x, "`{a}` needs a view of whole numbers here\nplaceholder: \"\"", c.s.word(node, 0), "")
+      return c.broken()
+    }
+    // Bytes of a view can be any, and of no other type is each a value.
+    let row = c.s.row(type)
+    let is_total = if row.is.form == .choice then row.is.marks & .set != .none
+        else row.is.low == 0 and row.is.kind.is_integer()
+    if not is_total {
+      c.s.tell(
+        .T031,
+        node,
+        "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.",
+        Typing.told(&c.s, type),
+        "",
+      )
+      return c.broken()
+    }
+    if own.does == .store and not place.writes {
+      c.s.tell(
+        .N011,
+        x,
+        "`store` requires a writable view\nhelp: Pass a writable view (`&[u8]`) as the destination.\nplaceholder: ",
+        "",
+        "",
+      )
+      return c.broken()
+    }
+    // The view is long enough for one such number.
+    let long = c.s.plain(.u64)
+    let each = d.number(long, c.s.row(place.of).bytes)
+    let bytes = d.pure(Core.Step(op = .multiply, type = long), stack([place.count, each]))
+    let due = d.number(long, c.s.row(type).bytes)
+    let _ = d.check(.long_enough, stack([due, bytes]), type, x, c.fails)
+  } else {
+    Writing.reaches_node(&c)
+  }
+  let value = (taken[2] else Writing.Taken()).value
+  match own.does {
+    load { return Operators.value(&c, d.work(Core.Step(op = .read, type = type), stack([place.address])), type) }
+    store {
+      let _ = d.put(Core.Step(op = .write, type = type), stack([place.address, value]))
+      return Writing.Found(is = .nothing)
+    }
+    swap_if {
+      let other = (taken[3] else Writing.Taken()).value
+      let step = Core.Step(op = .exchange, sort = u8(own.op), type = type)
+      return Operators.value(&c, d.work(step, stack([place.address, value, other])), type)
+    }
+    else { }
+  }
+  if own.op == .load_acquire {
+    return Operators.value(&c, d.work(Core.Step(op = .read_acquire, type = type), stack([place.address])), type)
+  }
+  if own.op == .store_release {
+    let _ = d.put(Core.Step(op = .write_release, type = type), stack([place.address, value]))
+    return Writing.Found(is = .nothing)
+  }
+  let step = Core.Step(op = .exchange, sort = u8(own.op), type = type)
+  var made = Operators.value(&c, d.work(step, stack([place.address, value])), type)
+  // What was there before is only for who asks.
+  made.can_drop = true
+  return made
+}
+
+/// `view_from_pointer([T], p, n)`: a view of the type [type] of so many elements at an address, as [taken] says them.
+export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writing.Taken]) -> Writing.Found {
+  let d = &c.draft
+  let at = taken[1] else Writing.Taken(node = node)
+  let found = at.found
+  let size = taken[2] else Writing.Taken(node = node)
+  let many = size.value
+  let is = c.s.row(type).is
+  if found.is != .value or Operators.kind_of(&c, found.type) != .ptr or many == nowhere {
+    Operators.mismatch(&c, found, c.s.plain(.ptr), at.node)
+    return c.broken()
+  }
+  let writes = is.marks & .writes != .none
+  let step = Core.Step(op = .place_at, type = d.place_type(is.of, writes))
+  let first = d.pure(step, stack([found.value]))
+  let own = c.s.typed(Types.Type(form = .view, marks = is.marks & .writes, of = is.of))
+  let _ = d.check(.counts, stack([many]), own, size.node, c.fails)
+  return Operators.value(&c, d.make(own, stack([first, many])), own)
+}
+
+/// `address(x)`: where [found] lies, which stands at [x].
+export positional fn address(c: &Writing.Writer, node: u32, x: u32, found: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let type = c.s.plain(.ptr)
+  if found.is == .broken { return found }
+  if found.is == .function {
+    return Operators.value(&c, d.pure(Core.Step(op = .address, type = type, number = sat(found.at + 1)), []), type)
+  }
+  let place = there(&c, found)
+  if place.is_there and place.of != 0 {
+    return Operators.value(&c, d.pure(Core.Step(op = .address, type = type), stack([place.address])), type)
+  }
+  if found.is == .place {
+    return Operators.value(&c, d.pure(Core.Step(op = .address, type = type), stack([found.value])), type)
+  }
+  let _ = node
+  c.s.tell(
+    .N008,
+    x,
+    "Cannot take the address of this expression\nhelp: Pass a function, table, cell, or memory-backed place.\nplaceholder: null",
+    "",
+    "",
+  )
+  return c.broken()
+}

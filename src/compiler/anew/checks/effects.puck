@@ -1,0 +1,371 @@
+/// What each function may do (`spec/pir.md` §4), and what has to be refused for it: `E001` and `E002` where the
+/// simulation would depend on the machine, `E003` where a shader lacks something or what only a shader has runs
+/// elsewhere, and `E018` for a script that nothing starts.
+///
+/// One walk over the code of each function, callees first ([Callorder]), and the functions of a cycle as one. The
+/// effect of a function of this module is written into [Modules.Function.effect], so whoever reads a signature has it.
+///
+///     let effects = stack(Effects.Effects)
+///     if not effects.work(&types, &m, &order, &tree, &arena.source) { return }
+///     effects.check(&types, &m, &tree, &book)
+module Effects
+import Callorder
+import Core
+import Grammar
+import Kinds
+import Memory
+import Modules
+import Pir
+import Said
+import ShaderSteps
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+/// Why no shader can run a function.
+export enum Lack: u8 {
+  nothing = 0
+  hashes = 1
+  ranks = 2
+  reveals = 3
+  picks_bits = 4
+  unit_vector = 5
+  long_product = 6
+  integers = 7
+}
+
+/// What is known of the functions of a module beside their effects.
+export struct Effects {
+  shades: &[bool] = []    /// Whether only a shader can run it.
+  endless: &[bool] = []   /// Whether it has a loop without a bound, or calls what has one.
+  lacks: &[Lack] = []     /// Why no shader can run it.
+  marks: &[u32] = []      /// The node where that is, or calls what says it.
+}
+
+/// The effect of the function [at] of [m].
+export positional fn of(m: &Modules.Module, at: u32) -> Pir.Effect {
+  return (m.functions.get(at) else Modules.Function(effect = .node)).effect
+}
+
+// What does both.
+positional fn both(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
+  return Pir.Effect(u8(a) | u8(b)) else .node
+}
+
+// What a value of [type] in a function makes of that: neither floating-point numbers nor bare addresses are the same
+// on all machines.
+positional fn of_type(types: &Types.Table, type: u32) -> Pir.Effect {
+  let row = types.row(type)
+  var made: Pir.Effect = if row.traits & .floating != .none then .floats else .pure
+  if row.traits & .holds_address != .none { return .node }
+  if row.traits & .addressed != .none { made = both(made, .sim) }
+  return made
+}
+
+// What the step [step] does by itself. [in_table] says that what it reads lies in a constant, which is looked up.
+positional fn of_step(step: Core.Step, in_table: bool) -> Pir.Effect {
+  return match step.op {
+    load, element, member, whole, holding, holder { if in_table then .pure else .sim }
+    stack, stack_many, store, copy, begin, fill, move_elements, is_same, pack, cell, state, input, fault, offset,
+        place_at, read, write {
+      .sim
+    }
+    room, erase, call_at, call_host, exchange, read_acquire, write_release, keep_stores, machine { .node }
+    address { if step.number != 0 then .node else .sim }
+    shade, sample, discard { .gpu }
+    else { .pure }
+  }
+}
+
+// Whether the `while` at [node] says that it has no bound, which stands behind its condition.
+positional fn is_unbounded(tree: &Grammar.Tree, node: u32) -> bool {
+  let second = tree.node(sat(node + 1)).next
+  return second < tree.node(node).next and tree.tokens.text(tree.node(second).first) == "unbounded"
+}
+
+// Why no shader can do the step [step], or nothing. What is not named here the back end of shaders judges.
+positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> Lack {
+  match step.op {
+    hash { return .hashes }
+    rank { return .ranks }
+    reveal { return .reveals }
+    deposit, gather { return .picks_bits }
+    direction { return .unit_vector }
+    saturate {
+      let v = b.read(step, 0)
+      let of = if v == nowhere then Core.Step() else b.maker(v)
+      let kind = types.row((b.values[v] else Core.Value()).type).is.kind
+      return if of.op == .multiply and Kinds.bytes(of = kind) == 16 then .long_product else .nothing
+    }
+    rotate_left, rotate_right, swap_bytes, whole_root, count_ones, leading_zeros, trailing_zeros {
+      let kind = types.row(step.type).is.kind
+      return if kind == .u32 or kind == .u64 then .nothing else .integers
+    }
+    else { return .nothing }
+  }
+}
+
+// Works out what the function [at] does, apart from what the functions of its own group do.
+positional fn one(
+  e: &Effects,
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  tree: &Grammar.Tree,
+  from: &Memory.Source,
+) -> bool {
+  let f = &m.functions.used()[at] else { return true }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return true }
+  var effect = f.effect
+  var is_shaded = f.marks & .shades != .none or effect == .gpu
+  var is_endless = false
+  var lack: Lack = .nothing
+  var mark: u32 = 0
+  let supply = stack(Supplies.Supply)
+  supply.open(&from)
+  let in_table: &[bool] = supply.zeros(length(body.values))
+  if supply.short { return false }
+  for value in body.values { effect = both(effect, of_type(&types, value.type)) }
+  for k in 0..length(body.steps) {
+    let step = body.step(wrap(k))
+    let first = body.read(step, 0)
+    let is_there = first != nowhere and (in_table[first] else false)
+    if step.op == .table or step.op == .text or (is_there and step.op != .load) {
+      for n in 0..step.count { in_table[sat(step.value + n)] = true else { break } }
+    }
+    effect = both(effect, of_step(step, is_there))
+    if step.op == .shade or step.op == .sample or step.op == .discard { is_shaded = true }
+    if step.op == .loop and step.node != 0 and tree.kind(step.node) == .While and is_unbounded(&tree, step.node) {
+      is_endless = true
+      effect = .node
+    }
+    var why = lacking(&types, &body, step)
+    if step.op == .call {
+      let to = m.functions.get(step.number) else { continue }
+      effect = both(effect, to.effect)
+      is_shaded = is_shaded or to.effect == .gpu or (e.shades[step.number] else false)
+      is_endless = is_endless or (e.endless[step.number] else false)
+      why = e.lacks[step.number] else .nothing
+    }
+    if why != .nothing and lack == .nothing {
+      lack = why
+      mark = step.node
+    }
+  }
+  f.effect = effect
+  e.shades[at] = is_shaded else { return false }
+  e.endless[at] = is_endless else { return false }
+  e.lacks[at] = lack else { return false }
+  e.marks[at] = mark else { return false }
+  return true
+}
+
+/// Works out what each function of [m] may do, in the order [order]. All comes from [from], and `false` says that
+/// this had not enough.
+export positional fn work(
+  e: &Effects,
+  types: &Types.Table,
+  m: &Modules.Module,
+  order: &Callorder.Order,
+  tree: &Grammar.Tree,
+  from: &Memory.Source,
+) -> bool {
+  let supply = stack(Supplies.Supply)
+  supply.open(&from)
+  let count = m.functions.count
+  e.shades = supply.zeros(count)
+  e.endless = supply.zeros(count)
+  e.lacks = supply.zeros(count)
+  e.marks = supply.zeros(count)
+  if supply.short { return false }
+  // What another module declares has said all of itself.
+  for k in 0..count {
+    let f = m.functions.get(k) else { break }
+    if Callorder.has_code(&m, k) { continue }
+    e.shades[k] = f.effect == .gpu or f.marks & .shades != .none else { continue }
+  }
+  for g in 0..order.count {
+    let group = order.group(g)
+    var effect: Pir.Effect = .pure
+    var is_shaded = false
+    var is_endless = false
+    var lack: Lack = .nothing
+    for k in group {
+      if not Callorder.has_code(&m, k) { continue }
+      if not one(&e, &types, &m, k, &tree, &from) { return false }
+      effect = both(effect, of(&m, k))
+      is_shaded = is_shaded or (e.shades[k] else false)
+      is_endless = is_endless or (e.endless[k] else false)
+      if lack == .nothing { lack = e.lacks[k] else .nothing }
+    }
+    if length(group) < 2 { continue }
+    for k in group {
+      if not Callorder.has_code(&m, k) { continue }
+      if let f = &m.functions.used()[k] { f.effect = effect }
+      e.shades[k] = is_shaded else { continue }
+      e.endless[k] = is_endless else { continue }
+      e.lacks[k] = lack else { continue }
+    }
+  }
+  return true
+}
+
+// Whether every machine has to come to the same state by what [f] does.
+positional fn is_played(f: Modules.Function) -> bool {
+  return f.role == .tick or f.role == .begin or f.role == .migrate or f.role == .script
+}
+
+// The first call in [body] of a function that does more than [most] or, with [shaded], that only a shader runs.
+positional fn call_beyond(e: &Effects, m: &Modules.Module, body: &Core.Body, shaded: bool) -> u32 {
+  for step in body.steps {
+    if step.op != .call { continue }
+    let to = m.functions.get(step.number) else { continue }
+    let is_so = if shaded then (e.shades[step.number] else false) else u8(to.effect) & ~u8(Pir.Effect.sim) != 0
+    if is_so { return step.node }
+  }
+  return 0
+}
+
+positional fn simulation(
+  e: &Effects,
+  m: &Modules.Module,
+  at: u32,
+  f: Modules.Function,
+  body: &Core.Body,
+  tree: &Grammar.Tree,
+  types: &Types.Table,
+  book: &Said.Book,
+) {
+  let is_endless = e.endless[at] else false
+  if is_endless {
+    for part in f.node..max(f.node, tree.node(f.node).next) {
+      if tree.kind(part) != .While or not is_unbounded(&tree, part) { continue }
+      let span = tree.span(part)
+      book.tell(
+        .E002,
+        span.start,
+        span.end,
+        "The simulation runs no loop without a bound\nhelp: Name the most turns that the loop can take.\nplaceholder: bound 64",
+        "",
+        "",
+      )
+      return
+    }
+  }
+  let code: Said.Code = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then .E002 else .E001
+  let site = call_beyond(&e, &m, &body, false)
+  if site != 0 {
+    // What is called stands first in the call.
+    let span = tree.span(sat(site + 1))
+    book.tell(
+      code,
+      span.start,
+      span.end,
+      "The simulation cannot call `{}`\nnote: What it does depends on the machine: it reads an address, calls the system or counts with floating-point numbers.",
+      "",
+      "",
+    )
+    return
+  }
+  let span = tree.span(f.node)
+  book.tell(
+    code,
+    span.start,
+    span.end,
+    "The simulation cannot run `{a}`\nnote: A calculation or a call here depends on the machine.\nhelp: Keep addresses, system calls and floating-point arithmetic out of the simulation.\nplaceholder: ",
+    types.run(f.name),
+    "",
+  )
+}
+
+positional fn reason(lack: Lack) -> [u8] {
+  return match lack {
+    nothing { "an operation that depends on the machine" }
+    hashes { "`hash`" }
+    ranks { "`rank`" }
+    reveals { "`reveal`" }
+    picks_bits { "`deposit` and `extract` in the function body" }
+    unit_vector { "`unit_vector` in the function body" }
+    long_product { "`sat` around a product of 128 bits in the function body" }
+    integers { "this operation on integers in the function body" }
+  }
+}
+
+positional fn shader(e: &Effects, at: u32, f: Modules.Function, tree: &Grammar.Tree, book: &Said.Book) {
+  let is_recursive = f.cycle != 0 and f.cycle != greatest(u32)
+  let lack: Lack = e.lacks[at] else .nothing
+  let mark = e.marks[at] else 0
+  let span = tree.span(if is_recursive or mark == 0 then f.node else mark)
+  let what = if is_recursive then "recursion" else reason(lack)
+  book.tell(.E003, span.start, span.end, "A shader cannot use {a}", what, "")
+  book.more(
+    span.start,
+    span.end,
+    if is_recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
+        else "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0",
+  )
+}
+
+// Tells `E018` for each script of [m] that no call in the module names. One walk over the calls for each script.
+positional fn idle(m: &Modules.Module, tree: &Grammar.Tree, book: &Said.Book) {
+  for script in m.scripts.used() {
+    let node = script.node
+    if node == nowhere { continue }
+    let token = sat(tree.node(node).first + 1)
+    let name = tree.tokens.text(token)
+    var is_started = false
+    var at: u32 = 0
+    let end = tree.node(0).next
+    while at < end bound greatest(u32) {
+      if at == node {
+        // A script that starts itself again was started by somebody.
+        at = max(tree.node(node).next, sat(at + 1))
+        continue
+      }
+      if tree.kind(at) == .Invoke and tree.tokens.text(sat(tree.node(sat(at + 1)).end - 1)) == name {
+        is_started = true
+        break
+      }
+      wrap(at += 1)
+    }
+    if is_started { continue }
+    let span = tree.tokens.token(token)
+    let say = "Nothing starts script `{a}`\nnote: A script waits for a call before its first turn."
+    book.tell(.E018, span.start, span.end, say, name, "")
+    book.more(span.start, span.end, "\nhelp: Start it from `begin` or in `tick` with `if not {a}.running { {a}() }`.")
+  }
+}
+
+/// Tells into [book] what the effects that [work] found refuse in [m].
+export positional fn check(
+  e: &Effects,
+  types: &Types.Table,
+  m: &Modules.Module,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+) {
+  for at in 0..m.functions.count {
+    if not Callorder.has_code(&m, at) { continue }
+    let f = m.functions.get(at) else { break }
+    let body = stack(Core.Body)
+    if not Core.show(&m.core, f.code, &body) { continue }
+    let is_shaded = e.shades[at] else false
+    if f.role == .pass or (is_shaded and not is_played(f) and f.role != .test) {
+      let is_recursive = f.cycle != 0 and f.cycle != greatest(u32)
+      let lacks = (e.lacks[at] else .nothing) != .nothing
+      if is_recursive or lacks or f.effect == .node { shader(&e, at, f, &tree, &book) }
+    } else if is_shaded {
+      // What only a shader can run is told at the call that would run it.
+      let site = call_beyond(&e, &m, &body, true)
+      let span = tree.span(if site == 0 then f.node else site)
+      let say = "Cannot run `{}` here\nhelp: Move the calculation into a shader.\nplaceholder: 0"
+      book.tell(.E003, span.start, span.end, say, "", "")
+    }
+    if is_played(f) and u8(f.effect) & ~u8(Pir.Effect.sim) != 0 and not is_shaded {
+      simulation(&e, &m, at, f, &body, &tree, &types, &book)
+    }
+  }
+  idle(&m, &tree, &book)
+}

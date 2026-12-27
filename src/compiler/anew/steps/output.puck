@@ -1,0 +1,118 @@
+/// The program that comes of it all: the one module of steps ([Pir]), the memory in which it lasts, and the modules
+/// that it is made of. Names get their symbols here, and types that hold secrets their shapes.
+///
+/// A symbol and a shape are each found by their hash, so the cost is that of their bytes.
+module Output
+import Arenas
+import Lists
+import Modules
+import Pages
+import Pir
+import Sha256
+import Supplies
+import Types
+
+export struct Output {
+  kept: Arenas.Arena
+  room: Supplies.Supply     /// What lasts as long as the program.
+  work: Arenas.Arena
+  now: Supplies.Supply      /// What lasts as long as one function.
+  m: Pir.Module
+  types: &[Types.Table]
+  others: &[Modules.Shown]
+  root: u32                 /// The module whose functions keep their names.
+}
+
+const first_bytes: u64 = 1 << 24
+
+/// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
+export positional fn open(
+  o: &Output,
+  types: &[Types.Table],
+  others: &[Modules.Shown],
+  root: u32,
+  by: &Pages.System,
+) -> bool {
+  if not o.kept.open(by = &by, first = first_bytes) { return false }
+  if not o.work.open(by = &by, first = first_bytes) { return false }
+  o.room.open(&o.kept.source)
+  o.now.open(&o.work.source)
+  o.types = types
+  o.others = others
+  o.root = root
+  o.m.name = o.symbol(o.text(o.name_of(root)))
+  return true
+}
+
+/// Gives back all memory.
+export positional fn close(o: &Output) {
+  o.work.close()
+  o.kept.close()
+}
+
+/// Forgets what lasts as long as one function.
+export positional fn renew(o: &Output) {
+  o.work.reset(0)
+  o.now.open(&o.work.source)
+}
+
+/// The bytes of the run [run] of the types.
+export positional fn text(o: &Output, run: u32) -> [u8] {
+  let types = &o.types[0] else { return "" }
+  return types.run(run)
+}
+
+/// The run that is the name of the module [home].
+export positional fn name_of(o: &Output, home: u32) -> u32 {
+  return (o.others[home] else Modules.Shown(name = 0)).name
+}
+
+/// The number of the name [name] in the module.
+export positional fn symbol(o: &Output, name: [u8]) -> u32 {
+  let made = Pir.symbol(of = &o.m, name = name, from = &o.room.from) else {
+    o.room.mark_short()
+    return 0
+  }
+  return made
+}
+
+/// Puts behind [to] sixteen digits that say what [bytes] are, and no other bytes.
+export positional fn digits(o: &Output, bytes: [u8], to: &Lists.List(u8)) {
+  let digest = stack([u8; 32])
+  Sha256.hash(data = bytes, out = &digest)
+  for k in 0..8 {
+    let all = "0123456789abcdef"
+    o.now.push(&to, all[digest[k] >> 4])
+    o.now.push(&to, all[digest[k] & 15])
+  }
+}
+
+positional fn made_shape(o: &Output, like: Pir.Shape, parts: [u32]) -> u32 {
+  let made = Pir.shape(of = &o.m, like = like, parts = parts, from = &o.room.from) else {
+    o.room.mark_short()
+    return 0
+  }
+  return made
+}
+
+/// The shape of the type [type], which says which of its bytes are secrets (`spec/pir.md` §3.7).
+export positional fn shape(o: &Output, type: u32) -> u32 depth Types.most_deep + 1 bound 1 << 16 {
+  let types = &o.types[0] else { return 0 }
+  let row = types.row(type)
+  let is = row.is
+  if is.form == .record {
+    let inner = stack(Lists.List(u32))
+    for part in types.parts(is.parts) { o.now.push(&inner, shape(&o, part.type)) }
+    return made_shape(&o, Pir.Shape(align = row.align), inner.used())
+  }
+  if is.form == .array {
+    return made_shape(&o, Pir.Shape(each = shape(&o, is.of), count = is.count), [])
+  }
+  if is.form == .plain {
+    let one = Pir.vector(kind = is.kind, lanes = wrap(u8(max(is.lanes, 1))))
+    return made_shape(&o, Pir.Shape(type = one, secret = is.marks & .secret != .none), [])
+  }
+  // What has no members that could be told apart is as secret as its most secret byte.
+  let byte = Pir.Shape(type = Pir.single(kind = .u8), secret = row.traits & .hides != .none)
+  return made_shape(&o, Pir.Shape(each = made_shape(&o, byte, []), count = max(row.bytes, 1)), [])
+}

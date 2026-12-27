@@ -27,10 +27,10 @@ import Proof
 import Recurrences
 import Relations
 import Results
+import Rulings
 import Sayings
 import Spans
 import Types
-import Verdicts
 import Whereabouts
 
 const nowhere: u32 = Core.nowhere
@@ -156,7 +156,7 @@ positional fn holds_all_asked(k: &Proof.Knowledge) {
     if k.body.step(at).op != .check or not (k.reached[at] else false) { continue }
     if (k.outcomes[at] else .failed) != .unreached { continue }
     k.outcomes[at] = .failed else { continue }
-    k.room.push(&k.fails, Proof.Failure(step = at, is_hole = true))
+    k.room.push(&k.fails, Facts.Shortfall(step = at, is_hole = true))
   }
 }
 
@@ -167,6 +167,7 @@ positional fn shows(k: &Proof.Knowledge, to: &Facts.Facts) {
   to.outcomes = k.outcomes
   to.reached = k.reached
   to.turns = k.turns
+  to.fails = k.fails.used()
   to.counted = k.counted_turns
   to.is_void = k.is_void
   to.is_whole = k.is_whole
@@ -224,7 +225,7 @@ positional fn step(k: &Proof.Knowledge, at: u32) -> u32 depth most_deep bound gr
     again { Recurrences.again(&k, own) }
     answer { Recurrences.again(&k, own) }
     fault, discard { }
-    check { Verdicts.asked(&k, at, own) }
+    check { Rulings.asked(&k, at, own) }
     assume { Premises.holds(&k, k.body.read(own, 0), true) }
     trust {
       let one = Proof.Trusted(spot = Whereabouts.spot_of(&k, k.body.read(own, 0)), type = own.type)
@@ -269,6 +270,25 @@ positional fn mixes(k: &Proof.Knowledge, own: Core.Step) -> bool {
         not is_one_unit(&k, k.body.read(own, nth), sat(to.value + nth))
       })
     }
+    again, answer {
+      // What goes on to the next turn.
+      let to = k.body.step(own.to)
+      let carried = Recurrences.carried_by(&k, to)
+      let before = sat(own.operands.count - carried)
+      let first = Recurrences.begun_with(&k, to.region, carried)
+      return any(for which in 0..carried {
+        not is_one_unit(&k, k.body.read(own, sat(before + which)), sat(first + which))
+      })
+    }
+    loop {
+      // What the first turn begins with. The counter is no operand beside the value that it begins at.
+      let carried = Recurrences.carried_by(&k, own)
+      let first = Recurrences.begun_with(&k, own.region, carried)
+      let counts: u32 = if Recurrences.is_counting(own) then 1 else 0
+      return any(for which in counts..max(counts, carried) {
+        not is_one_unit(&k, k.body.read(own, which), sat(first + which))
+      })
+    }
     else { return false }
   }
 }
@@ -282,7 +302,7 @@ positional fn is_one_unit(k: &Proof.Knowledge, a: u32, b: u32) -> bool {
 
 // Says that the step [own] at [at] mixes units, and learns nothing from it.
 positional fn mixed(k: &Proof.Knowledge, at: u32, own: Core.Step) {
-  if Proof.is_sure(&k) { k.room.push(&k.fails, Proof.Failure(step = at, is_hole = true, is_mixed = true)) }
+  if Proof.is_sure(&k) { k.room.push(&k.fails, Facts.Shortfall(step = at, is_hole = true, is_mixed = true)) }
   if own.op == .check {
     Proof.comes(&k, at, .failed)
     return
@@ -328,7 +348,7 @@ positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     let due = due_limits(&k, own, nth, value.type)
     if not value.is_loose and Proof.limits(&k, value.type).within(due) { continue }
     if Bounding.fits(&k, v, due) or Bounding.by_lanes(&k, v, due) { continue }
-    k.room.push(&k.fails, Proof.Failure(step = at, first = Proof.range_of(&k, v), is_hole = true))
+    k.room.push(&k.fails, Facts.Shortfall(step = at, first = Proof.range_of(&k, v), is_hole = true))
   }
 }
 
@@ -431,7 +451,7 @@ positional fn choose(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth 
 positional fn left(k: &Proof.Knowledge, at: u32, own: Core.Step) {
   if k.r.is_idle { return }
   if own.to == nowhere {
-    Verdicts.promised(&k, at, own)
+    Rulings.promised(&k, at, own)
     k.r.is_idle = true
     return
   }
@@ -547,7 +567,7 @@ positional fn tries(
   let moving = k.moving.count
   let guessed = k.guesses.count
   let others = k.found.count
-  for trial in 0..most_trials {
+  for trial in 0..Recurrences.most_trials {
     let lengths = Recurrences.lengths_of(&k)
     let digest = if k.is_checked then Recurrences.digest(&k, found) else 0
     for nth in found.moving.at..sat(found.moving.at + found.moving.count) {

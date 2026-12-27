@@ -1,0 +1,145 @@
+/// Where each value of [Lir] code is needed, and what each register loses to an instruction that writes it by itself.
+///
+/// A value has one range: from where it is first written to where it is last read. Instruction `n` reads at the point
+/// `4n` and writes at `4n + 1`, so what it defines can take the register of what it is the last to read. A value that
+/// lives when a loop begins and is read in the loop lives to the end of the loop, since the next turn reads it again.
+/// The code is structured, so this needs no sets and no rounds: it is one walk over the instructions, and then for each
+/// value one walk up the loops around its end.
+///
+/// Ranges without holes cost a register here and there; they make the walk linear and the choice simple.
+module LiveRanges
+import Lir
+import Lists
+import Supplies
+
+/// The range of a value: from [start] up to but not with [end]. A value that nobody names has [end] 0.
+export struct Range {
+  start: u32 = Lir.none_such
+  end: u32 = 0
+  weight: u32 = 0      /// What it would cost to keep it in the frame: its uses, ten times as many for each loop.
+}
+
+/// The registers that are written at the points from [from] up to [to].
+export struct Lost { from: u32 = 0 to: u32 = 0 registers: u32 = 0 }
+
+/// What is known of a function.
+export struct Lives {
+  ranges: &[Range]
+  lost: Lists.List(Lost)   /// In the order of the code, none over another.
+  table: &[u32]            /// The registers of each stretch of 2^k entries of [lost], level by level.
+  levels: u32
+}
+
+const costs: [u32; 4] = [1, 10, 100, 1000]
+
+/// Finds the ranges of all values of [c] into [to].
+export positional fn find(c: &Lir.Code, room: &Supplies.Supply, to: &Lives) {
+  let ranges: &[Range] = room.zeros(c.regs.count)
+  for k in 0..length(ranges) { ranges[k] = Range() }
+  to.ranges = ranges
+  // The innermost loop of each instruction, from 1, and how deep that lies.
+  let inner: &[u32] = room.zeros(c.ins.count)
+  let deep: &[u32] = room.zeros(c.loops.count)
+  if room.short { return }
+  for n in 0..c.loops.count {
+    let one = c.loops.used()[n] else { break }
+    let above = if one.parent == Lir.none_such then 0 else (deep[one.parent] else 0)
+    deep[n] = sat(above + 1) else {}
+    // Loops are numbered from the outside in, so the inner one writes last.
+    for i in one.head..=min(one.end, sat(c.ins.count - 1)) { inner[i] = wrap(n + 1) else { break } }
+  }
+  for n in 0..min(c.ins.count, 1 << 29) {
+    let i = c.ins.used()[n] else { break }
+    let around = inner[n] else 0
+    let depth = if around == 0 then 0 else (deep[around - 1] else 0)
+    let cost = costs[min(depth, 3)]
+    let at = wrap(4 * n)
+    let reads = wrap(at + 1)
+    let writes = if i.op == .call then wrap(at + 3) else wrap(at + 1)
+    for one in c.used(i) {
+      if one.what != .value { continue }
+      if let r = &to.ranges[one.value] {
+        r.end = max(r.end, reads)
+        r.start = min(r.start, at)
+        r.weight = sat(r.weight + cost)
+      }
+    }
+    for one in c.defined(i) {
+      if one.what != .value { continue }
+      if let r = &to.ranges[one.value] {
+        r.start = min(r.start, writes)
+        r.end = max(r.end, wrap(writes + 1))
+        r.weight = sat(r.weight + cost)
+      }
+    }
+    if i.clobbers != 0 {
+      let from = if i.clobber == .after then wrap(at + 2) else at
+      let until = if i.clobber == .after then wrap(at + 3) else wrap(at + 4)
+      room.push(&to.lost, Lost(from = from, to = until, registers = i.clobbers))
+    }
+  }
+  // A value that lives into a loop lives through it.
+  for k in 0..length(to.ranges) {
+    let r = to.ranges[k]
+    if r.end <= r.start { continue }
+    var end = r.end
+    var around = inner[(end - 1) / 4] else 0
+    while around != 0 bound c.loops.count {
+      let one = c.loops.used()[around - 1] else { break }
+      if wrap(4 * one.head) <= r.start { break }
+      end = max(end, sat(sat(4 * one.end) + 4))
+      around = if one.parent == Lir.none_such then 0 else wrap(one.parent + 1)
+    }
+    to.ranges[k].end = end
+  }
+  to.build(&room)
+}
+
+// The table that answers [lost_in] at once.
+positional fn build(l: &Lives, room: &Supplies.Supply) {
+  let count = l.lost.count
+  if count == 0 { return }
+  var levels: u32 = 1
+  while levels < 31 and (1u64 << levels) <= count { levels = wrap(levels + 1) }
+  let table: &[u32] = room.zeros(u64(levels) * count)
+  if room.short { return }
+  l.table = table
+  l.levels = levels
+  for k in 0..count { l.table[k] = (l.lost.used()[k] else Lost()).registers else { break } }
+  for level in 1..levels {
+    let half = 1u64 << ((level - 1) & 31)
+    let below = u64(level - 1) * count
+    for k in 0..count {
+      let a = l.table[below + k] else 0
+      let b = if u64(k) + half < count then (l.table[below + k + half] else 0) else 0
+      l.table[u64(level) * count + k] = a | b else { break }
+    }
+  }
+}
+
+/// The registers that are lost somewhere from the point [start] up to [end].
+export positional fn lost_in(l: &Lives, start: u32, end: u32) -> u32 {
+  let all = l.lost.used()
+  // The first entry that ends behind the start, and the first that begins at the end or behind it.
+  var low: u64 = 0
+  var high = length(all)
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if (all[middle] else Lost()).to <= start { low = middle + 1 } else { high = middle }
+  }
+  let from = low
+  high = length(all)
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if (all[middle] else Lost()).from < end { low = middle + 1 } else { high = middle }
+  }
+  if low <= from { return 0 }
+  let span = low - from
+  var level: u32 = 0
+  while level < 30 and (2u64 << level) <= span { level = wrap(level + 1) }
+  let row = u64(level) * length(all)
+  let size = 1u64 << (level & 31)
+  let a = l.table[row + from] else 0xFFFFFFFF
+  let b = if low >= size then (l.table[row + (low - size)] else 0xFFFFFFFF) else 0
+  return a | b
+}

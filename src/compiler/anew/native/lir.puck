@@ -1,0 +1,245 @@
+/// The form between PIR and the bytes: the instructions of the processor on values that have no place yet. Selection
+/// writes it, [LiveRanges] finds where each value is needed, [Allot] gives each a place, and `Encode` writes the notes.
+///
+/// An instruction is a few machine instructions that behave as one: it reads all it uses before it writes what it
+/// defines, so a value that dies at an instruction can lend its register to one that begins there. Registers that it
+/// writes by itself stand in [Ins.clobbers]. The order of the list is the order of the code, but for what is [Ins.cold].
+///
+/// All tables are lists by number, so each question of the back end is a look-up.
+module Lir
+import Kinds
+import Lists
+import Notes
+import Operations
+import Spans
+import Supplies
+
+/// In place of a number: there is none.
+export const none_such: u32 = greatest(u32)
+
+/// What an instruction does. `d` is what it defines and `u0`, `u1` .. what it uses.
+export enum Op: u8 {
+  label = 0            /// [Ins.label] is here; [Ins.number] is the most turns of a loop that begins there, or 0.
+  jump = 1
+  jcc = 2              /// Goes to [Ins.label] if [Ins.cond] holds of the flags.
+  compare = 3          /// Sets the flags of u0 - u1.
+  moves = 4            /// Gives each d the u at the same place, all at once. It leaves the flags alone.
+  step = 5             /// d = u0 + [Ins.number], without the flags.
+  params = 6           /// Defines what the function is given.
+  leave = 7            /// Returns what it uses.
+  call = 8
+  alu = 9              /// d = u0 (add or and sub xor, by [Ins.member]) u1.
+  multiply = 10        /// d = the low half of u0 * u1.
+  negate = 11
+  invert = 12
+  shift = 13           /// d = u0 shifted by u1: [Ins.member] is 0 left, 1 down with zeros, 2 down with the sign.
+  rotate = 14          /// [Ins.member] 0 up, 1 down.
+  extend = 15          /// d = the low [Ins.number] bytes of u0, extended by [Ins.signed] to [Ins.size].
+  set = 16             /// d = 1 if u0 and u1 compare as [Ins.cond] says, or 0.
+  select = 17          /// d = u2 if u0 and u1 compare as [Ins.cond] says, or else u3.
+  load = 18            /// d = the [Ins.bytes] at u0 + u1 * [Ins.scale] + [Ins.disp].
+  store = 19           /// Writes u2 to u0 + u1 * [Ins.scale] + [Ins.disp].
+  address = 20         /// d = u0 + u1 * [Ins.scale] + [Ins.disp].
+  count = 21           /// [Ins.member]: 0 popcnt, 1 lzcnt, 2 tzcnt, 3 bswap.
+  absolute = 22
+  saturate = 23        /// d = u0 (add or sub by [Ins.member]) u1, stopped at the ends of 64 bits of [Ins.signed].
+  overflows = 24       /// d0 = u0 (op by [Ins.member]) u1 with the carry u2, d1 = whether that left the type.
+  divide = 25          /// d0 = the quotient of u0 by u1, d1 = the rest; either may be left out.
+  wide = 26            /// d0, d1 = the low and the high word of u0 * u1, by [Ins.signed].
+  carryless = 27       /// The same without carries.
+  checksum = 28        /// d = CRC-32C of the word u1 on u0.
+  deposit = 29         /// d = the low bits of u0 at the set bits of u1.
+  gather = 30          /// The other way.
+  fixed_multiply = 31  /// d = u0 * u1 / 2^[Ins.number], rounded to even and stopped at the ends.
+  fixed_divide = 32    /// d = u0 * 2^[Ins.number] / u1 the same way.
+  root = 33            /// d = the square root of u0 + u1 * 2^64, rounded down, or to the nearest if [Ins.member] is 1.
+  shift_pair = 34      /// d0, d1 = the words u0, u1 shifted by u2, by [Ins.member] as for [Op.shift].
+  zero_bytes = 35      /// Writes zeros over u1 bytes (a multiple of 8) from the address u0 on.
+  atomic = 36          /// d = what was at u0+u1; [Ins.member] 0 exchange, 1 add, 2 and, 3 or, 4 xor, 5 compare.
+  stamp = 37           /// d = counter [Ins.number] of the processor, which it writes to u0+u1 too.
+  pause = 38
+  fault = 39           /// Ends the program with the message at u0+u1.
+  xcr0 = 40
+  cpuid = 41           /// d0..d3 = what CPUID says of the leaf u0 and the subleaf u1.
+  float = 42           /// d = u0 (by [Ins.member] of `$fss`) u1.
+  float_compare = 43   /// The flags of `ucomiss` u0, u1.
+  float_set = 44       /// d = 1 if u0 == u1, or != with [Ins.member] 1, where a NaN is equal to nothing.
+  to_float = 45        /// d = the `float32` next to the number u0, divided by [Ins.number] if that is not 1.
+  float_bits = 46      /// d = the bits of u0 changed by [Ins.member]: 0 kept, 1 without the sign, 2 sign turned.
+  float_root = 47
+  vector = 48          /// d = u0 (the vector instruction [Ins.row]) u1, in [Ins.bytes].
+  vector_unary = 49    /// d = the instruction [Ins.row] of u0.
+  vector_immediate = 50  /// d = the instruction [Ins.row] of u0 and the number [Ins.number].
+  vector_choose = 51   /// d = u1 in the bytes where u2 has no top bit, u0 where it has.
+  broadcast = 52       /// d = the low [Ins.number] bytes of the general u0 in every lane.
+  lane_get = 53        /// d = lane [Ins.number] of [Ins.disp] bytes of the vector u0, extended by [Ins.signed].
+  lanes_build = 54     /// d = the vector of its operands, each in a lane of [Ins.disp] bytes.
+  top_bits = 55        /// d = the top bits of the lanes of u0, [Ins.disp] bytes each: 1, 4 or 8.
+  sha = 56             /// The instruction [Ins.row] on u0, u1 and, for two rounds of SHA-256, u2.
+  bytes_pack = 57      /// d = the bytes of u0 whose bit of u1 is set, side by side from the lowest.
+  lane_scatter = 58    /// d = the lanes u1.. whose bit of u0 is set, side by side from the lowest, and zeros.
+  to_vector = 59       /// d = the general u0 as the low word of a vector.
+  from_vector = 60     /// The other way.
+  nothing = 61
+}
+
+/// Which registers an instruction writes by itself, and when.
+export enum Clobber: u8 {
+  none = 0
+  during = 1           /// Nothing that it uses or defines may live there.
+  after = 2            /// As for a call: what lives beyond it may not be there; its operands and results may.
+}
+
+/// One instruction.
+export struct Ins {
+  op: Op = .nothing
+  size: u8 = 8             /// The bytes that it works on: 4 or 8, or those of its vectors.
+  bytes: u8 = 8            /// The bytes that it reads or writes in memory.
+  member: u8 = 0
+  cond: Notes.Condition = .equal
+  signed: bool = false
+  cold: bool = false       /// It stands behind the body.
+  clobber: Clobber = .none
+  row: u16 = 0             /// The row of an instruction of the processor, for the vector forms.
+  scale: u8 = 1
+  first: u32 = 0           /// Its operands stand from here on in [Code.args], what it defines first.
+  defines: u32 = 0
+  uses: u32 = 0
+  label: u32 = 0
+  disp: i32 = 0
+  number: i64 = 0
+  clobbers: u32 = 0        /// A bit for each register, the vector registers from bit 16 on.
+  call: u32 = 0
+  statement: u32 = 0       /// Where in the source it comes from, or 0.
+}
+
+/// What an operand is.
+export enum What: u8 {
+  none = 0             /// Nothing: an index that is not there.
+  value = 1            /// The register [Arg.value].
+  number = 2           /// [Arg.number].
+  buffer = 3           /// The address of buffer [Arg.value], [Arg.past] bytes in.
+  symbol = 4           /// The address of symbol [Arg.value], [Arg.past] bytes in.
+  contents = 5         /// The 8 bytes at symbol [Arg.value].
+}
+
+/// An operand.
+export struct Arg {
+  what: What = .none
+  value: u32 = 0
+  past: i32 = 0
+  number: u64 = 0
+}
+
+/// A value of the machine: a register of this form.
+export struct Reg {
+  vector: bool = false     /// Whether it goes into a vector register.
+  bytes: u8 = 8            /// 8, 16 or 32.
+  wish: u8 = 255           /// The register that a convention has for it, as in [Assembler], or 255.
+  like: u32 = 0            /// A value and 1 whose register would save a move, or 0.
+}
+
+/// A loop: the instructions from [head] to [end], which is the last, in the loop [parent], or [none_such].
+export struct Loop { head: u32 = 0 end: u32 = 0 parent: u32 = none_such }
+
+/// Whom a call calls, and where the convention has its operands.
+export struct Call {
+  arguments: Spans.Span = Spans.Span()  /// Places of the operands, in [Code.places].
+  results: Spans.Span = Spans.Span()
+  target: u32 = none_such  /// The symbol to call, or [none_such] for an address that is the last operand.
+  thunk: u32 = none_such   /// Or the one to call with the address in r11.
+  through: bool = false    /// Whether the address of the target lies at the symbol.
+}
+
+/// The code of a function.
+export struct Code {
+  ins: Lists.List(Ins)
+  args: Lists.List(Arg)
+  regs: Lists.List(Reg)
+  calls: Lists.List(Call)
+  places: Lists.List(Operations.Place)
+  buffers: Lists.List(u32)   /// The bytes of each buffer, a multiple of 16.
+  loops: Lists.List(Loop)
+  labels: u32
+  loop: u32 = none_such      /// The loop that instructions go to now.
+  cold: bool                 /// Whether they go behind the body,
+  statement: u32             /// and where in the source they come from.
+}
+
+/// A new register.
+export positional fn reg(c: &Code, room: &Supplies.Supply, vector: bool, bytes: u8) -> Arg {
+  let number = room.put(&c.regs, Reg(vector = vector, bytes = bytes))
+  return Arg(what = .value, value = number)
+}
+
+/// A new general register.
+export positional fn word(c: &Code, room: &Supplies.Supply) -> Arg { return c.reg(&room, false, 8) }
+
+/// A number as an operand.
+export positional fn number(of: u64) -> Arg { return Arg(what = .number, number = of) }
+
+/// A new label.
+export positional fn label(c: &Code) -> u32 {
+  let made = c.labels
+  wrap(c.labels += 1)
+  return made
+}
+
+/// Adds an instruction that defines [defs] and uses [uses]. Returns its place.
+export positional fn add(c: &Code, room: &Supplies.Supply, ins: Ins, defs: [Arg], uses: [Arg]) -> u32 {
+  var made = ins
+  made.first = c.args.count
+  made.defines = u32(min(length(defs), 4096))
+  made.uses = u32(min(length(uses), 4096))
+  made.cold = c.cold
+  made.statement = c.statement
+  room.push_all(&c.args, defs)
+  room.push_all(&c.args, uses)
+  return room.put(&c.ins, made)
+}
+
+/// Puts the label [at] here.
+export positional fn bind(c: &Code, room: &Supplies.Supply, at: u32) {
+  let _ = c.add(&room, Ins(op = .label, label = at), [], [])
+}
+
+/// Goes on at the label [to].
+export positional fn jump(c: &Code, room: &Supplies.Supply, to: u32) {
+  let _ = c.add(&room, Ins(op = .jump, label = to), [], [])
+}
+
+/// Goes on at [to] if [cond] holds.
+export positional fn jump_if(c: &Code, room: &Supplies.Supply, cond: Notes.Condition, to: u32) {
+  let _ = c.add(&room, Ins(op = .jcc, cond = cond, label = to), [], [])
+}
+
+/// Sets the flags of [a] - [b] in [size] bytes.
+export positional fn compare(c: &Code, room: &Supplies.Supply, size: u8, a: Arg, b: Arg) {
+  let _ = c.add(&room, Ins(op = .compare, size = size), [], [a, b])
+}
+
+/// A loop begins here. Returns its number.
+export positional fn open_loop(c: &Code, room: &Supplies.Supply) -> u32 {
+  let made = room.put(&c.loops, Loop(head = c.ins.count, parent = c.loop))
+  c.loop = made
+  return made
+}
+
+/// The loop [number] ends with the last instruction.
+export positional fn close_loop(c: &Code, number: u32) {
+  if let one = &c.loops.used()[number] {
+    one.end = sat(c.ins.count - 1)
+    c.loop = one.parent
+  }
+}
+
+/// The operands that [i] defines.
+export positional fn defined(c: &Code, i: Ins) -> [Arg] {
+  return c.args.used()[i.first..u64(i.first) + i.defines] else []
+}
+
+/// The operands that it uses.
+export positional fn used(c: &Code, i: Ins) -> [Arg] {
+  let from = u64(i.first) + i.defines
+  return c.args.used()[from..from + i.uses] else []
+}

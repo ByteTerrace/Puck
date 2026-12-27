@@ -56,9 +56,8 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
   if one.step == nowhere { return }
   // Of a way that leaves the loop which a trial is for nothing stays.
   if any(for it in k.turning.used() { it.is_trial and it.step >= to }) { return }
-  let first = first(for it in ways_since(&k, one.ways.at) where it.of == to and it.is_failure == is_failure) else {
-    Proof.Way()
-  }
+  let first = first(for it in ways_since(&k, one.ways.at) where it.of == to and it.is_failure == is_failure)
+      else Proof.Way()
   var way = Proof.Way(of = to, step = step, is_failure = is_failure)
   way.facts.at = k.facts.count
   if first.of == nowhere {

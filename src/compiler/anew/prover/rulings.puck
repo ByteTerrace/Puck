@@ -1,10 +1,11 @@
 /// What becomes of each check: whether it holds here, what is noted for one that may fail, and what is known from there
 /// on. One proof for each check, and some hundred checks in a long function.
-module Verdicts
+module Rulings
 import Bounding
 import Bounds
 import Core
 import Edges
+import Facts
 import Intervals
 import Kinds
 import Meetings
@@ -41,7 +42,7 @@ export positional fn promised(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     }) else nowhere
     k.room.push(
       &k.fails,
-      Proof.Failure(
+      Facts.Shortfall(
         step = at,
         first = if of == nowhere then Bounds.any else Proof.range_of(&k, of),
         claim = which,
@@ -85,7 +86,14 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
       let _ = Bounding.past(&k, a, own.type, false, &s)
       low_holds = not s.is_far and k.r.proves(&s)
     }
-    k.room.push(&k.fails, Proof.Failure(step = at, first = first, second = second, holds_low = low_holds))
+    var row = Facts.Shortfall(step = at, first = first, second = second, holds_low = low_holds)
+    if own.asks == .widens { row.cut = cut_at(&k, a, own.type) }
+    if own.asks == .lasts {
+      // Seconds times ticks a second: the ticks a second are the second factor of what made the number.
+      let rate = k.body.read(k.body.maker(a), 1)
+      if rate != nowhere { row.third = Proof.range_of(&k, rate) }
+    }
+    k.room.push(&k.fails, row)
   }
   let known = k.r.mark()
   learns(&k, own, a, b)
@@ -249,7 +257,7 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     shift_right, shift_left, divide, remainder, add, subtract, multiply, negate, absolute, least, greatest, clamp { }
     bits_or, bits_xor, select { }
     branch, choose, attempt {
-      for at in own.of..behind(&k, own.of, step) {
+      for at in own.of..Proof.behind(&k, own.of, step) {
         let way = k.body.step(at)
         if way.op != .leave or way.to != own.of or not (k.reached[at] else false) { continue }
         let found = cut_in(&k, k.body.read(way, own.nth), wide, kind)

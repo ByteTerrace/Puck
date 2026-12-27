@@ -1,0 +1,811 @@
+/// What the steps of a function are written into, and how the ways of its constructs meet.
+///
+/// **Ways.** In core a way can leave everything around it. In [Pir] a region ends where it ends, with values for the
+/// step that it belongs to. So each construct is written in one of two manners:
+///
+/// - If one way alone goes on behind it, what comes behind is written *into* that way. An early return costs a
+///   comparison and nothing else.
+///
+///       if n == 0 { return 7 }        %r = if eq %n, 0 { yield 7 }
+///       return work(n)                     else { %w = call @work(%n) yield %w }
+///                                     return %r
+///
+/// - Else its ways meet in a *join*. Each says where it goes and with which values ([Exit]). Once all of them are
+///   written the join has a place for each value of each of these goals, where goals that cannot both be meant share
+///   places, and a number that says which one it is if there are several.
+///
+/// A join is asked for its goals and places at each way, and a construct has few of both.
+module Weaving
+import Claiming
+import Core
+import Desks
+import Lists
+import Lowered
+import Modules
+import Opens
+import Pir
+import Secrecies
+import SecretShapes
+import Spans
+
+const nowhere: u32 = Lowered.nowhere
+
+// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and what comes
+// behind an early return stands in it.
+export const most_deep: u32 = 12000
+
+// Where a way goes. Of a step of core so many times [sorts], and one of these behind it.
+export const sorts: u32 = 4
+
+export const behind_it: u32 = 0
+
+export const again_in: u32 = 1
+
+export const failed_in: u32 = 2
+
+// Out of the function, or of the block.
+export const away: u32 = nowhere - 1
+
+/// That a way leaves the join that is open: the step that ends its region, or none for the region in which the join
+/// began, where it goes, and with which values. The question at the end of a turn goes either of two ways: on [if_so],
+/// and else to [other].
+export struct Exit {
+  row: u32 = nowhere
+  to: u32 = nowhere
+  values: Spans.Span = Spans.Span()
+  if_so: u32 = nowhere
+  other: u32 = nowhere
+  others: Spans.Span = Spans.Span()
+}
+
+/// A step with regions that is the last of its region: what it gives is what the step [end] behind it hands on.
+export struct Tail { row: u32 = nowhere end: u32 = nowhere }
+
+/// Ways that meet.
+export struct Join {
+  region: u32 = 0
+  exits: u32 = 0            // Where its rows begin.
+  tails: u32 = 0
+  top: u32 = nowhere        // The step with regions that is the last in its own region,
+  direct: u32 = nowhere     // or the one way out if there is none.
+  is_loop: bool = false
+}
+
+/// Where ways of a join go, and in which of its places each value stands.
+export struct Goal { to: u32 = nowhere at: Spans.Span = Spans.Span() }
+
+/// What a join came to.
+export struct Closed {
+  goals: Spans.Span = Spans.Span()   // In [Loom.goals].
+  places: Spans.Span = Spans.Span()  // In [Loom.values].
+  which: u32 = nowhere               // The value that says which goal it is, by its number.
+}
+
+/// What a step names that [Versions] has a name for.
+export enum Names {
+  function       /// The function [Link.number] of the module, for the types [Link.other] and what [Link.handed] says.
+  again          /// The function itself, as it goes on with the counts of its cycle.
+  relied         /// A function of the library that the language calls: [Link.number] of [Relied].
+  text           /// The bytes of the run [Link.number].
+  table          /// The constant [Link.number], and of that the column [Link.other].
+  cell           /// The cell [Link.number].
+  hidden         /// No name but a shape: that of the type [Link.number], some of which is secret.
+}
+
+/// That the step [row] names something.
+export struct Link {
+  row: u32 = 0
+  is: Names = .function
+  number: u32 = 0
+  other: u32 = 0
+  handed: Spans.Span = Spans.Span()  /// In [Loom.handed].
+  veiled: u64 = 0                    /// Which of the values that blocks change are secrets, a bit for each.
+}
+
+/// What a function was handed for one of its parameters that is a function, or hands on for one of those that it calls:
+/// what [symbol] names, or for a call the block of the [region], or the function [function] for the types [given]. It
+/// takes values of the types [taken] behind its arguments, which it reads around it, and of those that blocks change
+/// [count] from [from] on, which it gives back behind its result. A bit of [veiled] says that the value of [taken] with
+/// that number is a secret, and past the 64th each is taken to be one if any is.
+export struct Handing {
+  param: u32 = 0
+  symbol: u32 = 0
+  region: u32 = 0
+  function: u32 = nowhere
+  given: u32 = 0
+  taken: Spans.Span = Spans.Span()   // In [Loom.types], or for what the function was handed in [Loom.taken].
+  veiled: u64 = 0
+  from: u32 = 0
+  count: u32 = 0
+}
+
+/// The first function of the library that the language calls.
+export const folds_word: u32 = 0
+
+export const equal_bytes: u32 = 1
+
+export struct Loom {
+  l: Lowered.Lowered
+  desk: Desks.Desk           /// Room for types that something is put into.
+  given: u32                /// The types for what the function leaves open, as a run.
+  ways: &[u32]              // Of each step with regions how many ways go on behind it,
+  fails: &[u32]             // and how many checks go to its second region.
+  goes_out: &[bool]         // Whether a way in it leaves something around it.
+  stands_in: &[u32]         // The region that each step stands in.
+  nests: &[bool]            // Whether what comes behind it is written into the way that goes on.
+  opened: &[u32]            // In which join.
+  is_small: &[bool]
+  used: &[bool]             // Of each value whether somebody reads it.
+  /// The values made within each step with regions that are read behind it, though it does not give them: one way alone
+  /// goes on there, so they are there. In [Loom.values].
+  brought: &[Spans.Span]
+  indexed: &[bool]          // Of each loop whether somebody asks how often it has turned.
+  last_read: &[u32]         // Of each value the last step that reads it.
+  needed: &[bool]           // What [rewrites] is after, for as long as that runs.
+  exits: Lists.List(Exit)
+  tails: Lists.List(Tail)
+  joins: Lists.List(Join)
+  goals: Lists.List(Goal)
+  values: Lists.List(u32)
+  types: Lists.List(Pir.Type)
+  heads: Lists.List(Head)   // The loops that are open.
+  links: Lists.List(Link)
+  handed: Lists.List(Handing)
+  changed: Lists.List(Pir.Type)  /// Of each call that hands something over the types of what that changes.
+  blocks: Lists.List(u32)   /// The regions of the blocks that calls hand over, which have to be written too.
+  /// What the function was handed, with the types of what that takes and of what it changes. Whoever begins sets it.
+  handings: [Handing]
+  says: Lists.List(Claiming.Said)  /// What the head of the function says of each value that it takes, in their order.
+  secrets: Secrecies.Secrecies     /// Which values of the function are secrets. Whoever begins has had it worked out.
+  addressed: [bool]         /// Of each function of the module whether somebody takes its address.
+  veiled: u64               /// Which of the values that blocks change are secrets. Whoever begins sets it.
+  changed_veiled: u64       // The same of the call that [hands_over] last looked at.
+  is_bare: bool             /// Whether nobody who calls the function is asked for what its head says.
+  taken: [Pir.Type]
+  threads_: [Pir.Type]
+  held: Spans.Span          // What stands for the values of [taken], in [values],
+  threads: Spans.Span       // and what stands now for those that blocks change.
+  self: u32                 // Where the state of the module lies, where the function is a tick,
+  env: u32                  // and what the node says of that.
+  older: u32                // Where the state before lies, where the function takes that over.
+  /// What is counted of the cycle of calls that the function goes on with. Whoever begins sets it. Then it takes behind
+  /// all else how many of its calls can still be open, and where the number of all that are left lies.
+  counts: Modules.Cycle
+  deeper: u32
+  remains: u32
+  inputs: [Modules.Input]   /// What the module has of these, by which a tick and a test that plays it read them,
+  scripts: [Modules.Script]  /// and its scripts.
+  module: [u8]              /// What the module is called.
+}
+
+/// A loop whose turn is written.
+export struct Head {
+  step: u32 = nowhere
+  row: u32 = nowhere
+  index: u32 = nowhere      // The value that counts its turns.
+  test: u32 = nowhere       // The branch that asks whether it turns again, if it is asked at the end.
+}
+
+// Puts behind [to] the type of each parameter of [f] with the types [given] put into it, or 0 for a function.
+export positional fn param_types(w: &Loom, f: Modules.Function, given: u32, to: &Lists.List(u32)) {
+  for nth in 0..f.params.count {
+    let param = w.l.heads.params[i64(f.params.at) + nth] else { break }
+    let is_function = w.l.row(param.type).is.form == .behaviour
+    w.l.c.room.push(to, if is_function then 0 else param_type(&w, param, given))
+  }
+}
+
+// Says of the value [at] that the function takes, which is the piece [nth] of [v] of the type [type], whether it is a
+// secret, and if it is an address whether secrets lie behind it.
+export positional fn marks_secret(w: &Loom, v: u32, nth: u32, type: u32, at: u32) {
+  while w.says.count <= at bound greatest(u32) { w.l.c.room.push(&w.says, Claiming.Said()) }
+  let said = &w.says.used()[at] else { return }
+  if v != nowhere { said.param.secret = w.secrets.is_secret_atom(&w.l.body, v, nth) }
+  let is = w.l.row(type).is
+  let types = &w.l.types[0] else { return }
+  if nth != 0 { return }
+  said.hidden = SecretShapes.behind(&types, type, [])
+  if said.hidden == 0 { return }
+  said.param.reads = if is.form == .view then is.marks & .writes == .none else is.marks & .one != .none
+}
+
+// The bit [nth] of [bits], and past the last one whether any is set.
+export positional fn has_bit(bits: u64, nth: u32) -> bool {
+  return if nth < 64 then (bits >> nth) & 1 != 0 else bits != 0
+}
+
+// Says that the value [at] that the function takes is a secret.
+export positional fn veils(w: &Loom, at: u32) {
+  while w.says.count <= at bound greatest(u32) { w.l.c.room.push(&w.says, Claiming.Said()) }
+  let said = &w.says.used()[at] else { return }
+  said.param.secret = true
+}
+
+// How many variables the blocks of the call [own] change.
+export positional fn changed_by(own: Core.Step) -> u32 { return if own.type == 0 then own.count else sat(own.count - 1) }
+
+// The type of the parameter [param] with the types [given] put into it.
+export positional fn param_type(w: &Loom, param: Modules.Param, given: u32) -> u32 {
+  return if given == 0 then param.type else Opens.closed(&w.desk, param.type, w.desk.types_in(given), nowhere)
+}
+
+export positional fn param_value(w: &Loom, nth: u32) -> u32 {
+  let all = w.l.body.values
+  return first(for v in 0..u32(min(length(all), greatest(u32) - 1)) where all[v].is == .param and all[v].of == nth)
+      else nowhere
+}
+
+// Has the value [v] of the type [type] be the values [own] that were handed over.
+export positional fn takes(l: &Lowered.Lowered, v: u32, type: u32, own: [u32]) {
+  let is = l.row(type).is
+  if is.form != .maybe {
+    if l.type_at(v) != 0 { l.sets(v, own[0] else nowhere) } else { l.set_run(v, own) }
+    return
+  }
+  let to = stack(Lists.List(u32))
+  let count = length(own)
+  if Claiming.is_view(&l, is.of) {
+    // One that is not there has a length that no view has.
+    let word = Pir.single(kind = .u64)
+    l.c.room.push(&to, l.both(.unequal, .proved, own[1] else l.zero(word), l.constant(word, greatest(u64))))
+    l.c.room.push_all(&to, own)
+  } else {
+    l.c.room.push(&to, own[max(count, 1) - 1] else l.truth(false))
+    l.c.room.push_all(&to, own[0..max(count, 1) - 1] else [])
+  }
+  l.set_run(v, to.used())
+}
+
+// Puts behind [to] the values that the value [v] is as one of [type] that is handed over.
+export positional fn gives(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.List(u32)) {
+  if type == 0 { return }
+  let is = l.row(type).is
+  let own = l.plain(type)
+  if own.kind != .none and own.kind.bytes() < 32 {
+    l.c.room.push(&to, if l.type_at(v) != 0 then l.one(v) else l.as_type(v, own))
+    return
+  }
+  let all = l.pieces_as(v, type)
+  if is.form != .maybe {
+    l.c.room.push_all(&to, all)
+    return
+  }
+  let flag = all[0] else l.truth(false)
+  if Claiming.is_view(&l, is.of) {
+    let word = Pir.single(kind = .u64)
+    l.c.room.push(&to, all[1] else l.zero(Pir.single(kind = .ptr)))
+    l.c.room.push(&to, l.chosen(flag, all[2] else l.zero(word), l.constant(word, greatest(u64))))
+    return
+  }
+  l.c.room.push_all(&to, all[1..] else [])
+  l.c.room.push(&to, flag)
+}
+
+/// The pieces of a value of [type] with their places in memory, in the order in which [gives] hands them over. Of a
+/// view that may be none its length says that too, so there are none of that type here.
+export positional fn handed_pieces(l: &Lowered.Lowered, type: u32) -> [Lowered.Piece] {
+  let all = stack(Lists.List(Lowered.Piece))
+  let is = l.row(type).is
+  if is.form == .maybe and Claiming.is_view(&l, is.of) { return all.used() }
+  l.pieces_of(type, 0, &all)
+  if is.form != .maybe { return all.used() }
+  let to = stack(Lists.List(Lowered.Piece))
+  l.c.room.push_all(&to, all.used()[1..] else [])
+  l.c.room.push(&to, all.get(0) else Lowered.Piece())
+  return to.used()
+}
+
+// ---- What is where, and who needs what
+
+export positional fn region(w: &Loom, number: u32) -> Core.Region { return w.l.body.regions[number] else Core.Region() }
+
+// The first region of the step [at].
+export positional fn region_of(w: &Loom, at: u32) -> Core.Region { return region(&w, w.l.body.step(at).region) }
+
+// Where the region ends in which the step [at] stands.
+export positional fn end_around(w: &Loom, at: u32) -> u32 { return region(&w, w.stands_in[at] else 0).end }
+
+export positional fn is_whole(w: &Loom, v: u32) -> bool { return w.l.whole[v] else true }
+
+export positional fn is_nested(w: &Loom, at: u32) -> bool { return w.nests[at] else false }
+
+export positional fn goes_soon(w: &Loom, at: u32) -> bool { return w.is_small[at] else false }
+
+export positional fn behind(w: &Loom, at: u32) -> u32 { return Core.behind(&w.l.body, at) }
+
+export positional fn is_reached(w: &Loom, at: u32) -> bool { return w.l.facts.is_reached(at) }
+
+// Whether the check at [at] may fail, so that it has to be asked. Of what nobody found out it may.
+export positional fn is_open(w: &Loom, at: u32) -> bool {
+  let found = w.l.facts.outcome(at)
+  return found == .open or found == .failed
+}
+
+export positional fn is_proved(w: &Loom, at: u32) -> bool { return w.l.facts.outcome(at) == .proved }
+
+export positional fn is_marked(w: &Loom, v: u32) -> bool { return w.used[v] else true }
+
+// ---- Joins
+
+export positional fn begin_join(w: &Loom, is_loop: bool) {
+  w.l.c.room.push(&w.joins, Join(region = w.l.region, exits = w.exits.count, tails = w.tails.count, is_loop = is_loop))
+}
+
+export positional fn join(w: &Loom) -> Join { return w.joins.get(i64(w.joins.count) - 1) else Join() }
+
+// Ends the region that is written with the way [one].
+export positional fn exits(w: &Loom, one: Exit) {
+  var own = one
+  let now = join(&w)
+  if w.threads.count > 0 and own.to != nowhere {
+    // What blocks change goes along on every way.
+    own.values = with_threads(&w, own.values)
+    if own.other != nowhere { own.others = with_threads(&w, own.others) }
+  }
+  if w.l.region != now.region { own.row = w.l.put(Pir.Step(op = .yield), []) }
+  let at = w.l.c.room.put(&w.exits, own)
+  if own.row == nowhere { if let row = &w.joins.used()[sat(w.joins.count - 1)] { row.direct = at } }
+}
+
+positional fn with_threads(w: &Loom, values: Spans.Span) -> Spans.Span {
+  let all = stack(Lists.List(u32))
+  w.l.c.room.push_all(&all, values.each(w.values.used()))
+  w.l.c.room.push_all(&all, w.threads.each(w.values.used()))
+  return w.l.c.room.put_all(&w.values, all.used())
+}
+
+// Has the step [row] with regions, the last of the region that is written, hand on what its ways give.
+export positional fn tail(w: &Loom, row: u32) {
+  if w.l.region == join(&w).region {
+    if let own = &w.joins.used()[sat(w.joins.count - 1)] { own.top = row }
+    return
+  }
+  let end = w.l.put(Pir.Step(op = .yield), [])
+  w.l.c.room.push(&w.tails, Tail(row = row, end = end))
+}
+
+// Nothing gets to the end of the region that is written.
+export positional fn dead(w: &Loom) { exits(&w, Exit()) }
+
+// The types of [values], behind those of [Loom.types].
+positional fn typed(w: &Loom, values: Spans.Span) -> Spans.Span {
+  let at = w.types.count
+  for v in values.each(w.values.used()) { w.l.c.room.push(&w.types, w.l.c.type(v)) }
+  return Spans.since(at = at, end = w.types.count)
+}
+
+// Gives each goal of the join that is open a place for each of its values. The first places can be those of a loop,
+// for what it carries.
+export positional fn close(w: &Loom) -> Closed {
+  let own = w.joins.pop() else Join()
+  let goals = w.goals.count
+  let slots = stack(Lists.List(Pir.Type))
+  for at in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(at) else { break }
+    if one.to != nowhere { goal(&w, goals, &slots, one.to, one.values) }
+  }
+  let count = sat(w.goals.count - goals)
+  let is_several = count > 1
+  let places = w.values.count
+  if own.direct != nowhere {
+    // One way alone gets out, and stands where the join began.
+    let one = w.exits.get(own.direct) else Exit()
+    let made = w.l.c.room.put_all(&w.values, one.values.each(stack_of(&w)))
+    cut(&w, own)
+    return Closed(goals = Spans.Span(at = goals, count = count), places = made)
+  }
+  if own.top == nowhere {
+    cut(&w, own)
+    return Closed()
+  }
+  let tag = Pir.single(kind = if count == 2 then .bool else .u32)
+  for at in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(at) else { break }
+    let row = stack(Lists.List(u32))
+    let nth = goal_of(&w, goals, one.to)
+    let there = (w.goals.get(nth) else Goal()).at
+    for k in 0..slots.count {
+      let which = first_position(for it in there.each(w.values.used()) where it == k) else nowhere
+      let value = if which == nowhere or one.to == nowhere then nowhere
+          else (w.values.get(i64(one.values.at) + which) else nowhere)
+      w.l.c.room.push(&row, if value == nowhere then w.l.zero(slots.get(k) else Pir.Type()) else value)
+    }
+    if is_several { w.l.c.room.push(&row, w.l.constant(tag, if one.to == nowhere then 0 else sat(nth - goals))) }
+    w.l.c.set_reads(one.row, row.used())
+  }
+  if is_several { w.l.c.room.push(&slots, tag) }
+  for at in own.tails..max(own.tails, w.tails.count) {
+    let one = w.tails.get(at) else { break }
+    let made = given(&w, one.row, slots.used())
+    w.l.c.set_reads(one.end, w.l.c.gives(one.row))
+    let _ = made
+  }
+  let made = given(&w, own.top, slots.used())
+  let all = w.l.c.room.put_all(&w.values, w.l.c.gives(own.top))
+  let _ = made
+  let _ = places
+  cut(&w, own)
+  let which = if is_several then (w.values.get(i64(all.at) + slots.count - 1) else nowhere) else nowhere
+  return Closed(
+    goals = Spans.Span(at = goals, count = count),
+    places = Spans.Span(at = all.at, count = if is_several then sat(slots.count - 1) else slots.count),
+    which = which,
+  )
+}
+
+positional fn stack_of(w: &Loom) -> [u32] { return w.values.used() }
+
+positional fn cut(w: &Loom, own: Join) {
+  w.exits.truncate(own.exits)
+  w.tails.truncate(own.tails)
+}
+
+// Has the step [row] give a value of each of [types].
+positional fn given(w: &Loom, row: u32, types: [Pir.Type]) -> u32 {
+  let all = stack(Lists.List(u32))
+  for type in types { w.l.c.room.push(&all, w.l.fresh(type)) }
+  w.l.c.set_gives(row, all.used())
+  let step = w.l.c.step(row)
+  if step.op == .branch and length(types) == 0 and step.other != 0 {
+    // Without a result a branch needs no second region that does nothing.
+    let ends = w.l.c.ends(step.other)
+    if ends.first == ends.last and w.l.c.step(ends.first).op == .yield {
+      if let own = &w.l.c.steps.used()[row] { own.other = 0 }
+    }
+  }
+  return all.count
+}
+
+// Notes the goal [to] with values like [values], if it is new, and gives each of them a place.
+positional fn goal(w: &Loom, from: u32, slots: &Lists.List(Pir.Type), to: u32, values: Spans.Span) {
+  if goal_of(&w, from, to) < w.goals.count { return }
+  let at = stack(Lists.List(u32))
+  for v in values.each(w.values.used()) {
+    let type = w.l.c.type(v)
+    // Goals do not meet, so what one has no use for another one can have.
+    var place = nowhere
+    for k in 0..slots.count {
+      if slots.get(k) != type or any(for had in at.used() { had == k }) { continue }
+      place = k
+      break
+    }
+    if place == nowhere { place = w.l.c.room.put(&slots, type) }
+    w.l.c.room.push(&at, place)
+  }
+  let span = w.l.c.room.put_all(&w.values, at.used())
+  w.l.c.room.push(&w.goals, Goal(to = to, at = span))
+}
+
+positional fn goal_of(w: &Loom, from: u32, to: u32) -> u32 {
+  for k in from..w.goals.count { if (w.goals.get(k) else Goal()).to == to { return k } }
+  return w.goals.count
+}
+
+// The values that [closed] has for its goal [nth]. What blocks change stands behind them, and is that from here on.
+export positional fn values_for(w: &Loom, closed: Closed, nth: u32) -> [u32] {
+  let one = w.goals.get(i64(closed.goals.at) + nth) else { return [] }
+  let to = stack(Lists.List(u32))
+  for k in 0..one.at.count {
+    let place = w.values.get(i64(one.at.at) + k) else k
+    w.l.c.room.push(&to, w.values.get(i64(closed.places.at) + place) else nowhere)
+  }
+  let threads = w.threads.count
+  if threads > 0 and to.count >= threads {
+    let from = to.count - threads
+    w.threads = w.l.c.room.put_all(&w.values, to.used()[from..] else [])
+    to.truncate(from)
+  }
+  return to.used()
+}
+
+// Whether the way that was taken leads to the goal [nth] of [closed], and to none before that.
+export positional fn is_goal(w: &Loom, closed: Closed, nth: u32) -> u32 {
+  let type = w.l.c.type(closed.which)
+  return if type.kind == .bool then w.l.of_one(.complement, closed.which, type)
+      else w.l.both(.equal, .proved, closed.which, w.l.constant(type, nth))
+}
+
+// Begins to write the first region of the step [row], or the second one. What the region before it gave values of the
+// core is taken back, down to the [kept] rows that there were.
+export positional fn enters(w: &Loom, row: u32, is_second: bool, kept: u32) {
+  w.l.ends(kept)
+  let region = w.l.c.region(row)
+  if let own = &w.l.c.steps.used()[row] { if is_second { own.other = region } else { own.region = region } }
+  w.l.region = region
+}
+
+// ---- Which values go along
+
+// Puts behind [to] what stands for the value [v] of core where a way hands it on as [as_].
+export positional fn hands(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
+  if not is_marked(&w, as_) and not is_whole(&w, as_) and w.l.body.value(as_).first == nowhere { return }
+  if v == nowhere { return }
+  let type = w.l.body.value(as_).type
+  if w.l.type_at(as_) != 0 {
+    w.l.c.room.push(&to, w.l.one(v))
+    return
+  }
+  let class = w.l.class(as_)
+  if class.kind != .none and class.kind.bytes() < 32 {
+    w.l.c.room.push(&to, w.l.as_type(v, class))
+    return
+  }
+  if class.kind.bytes() == 32 {
+    let words = w.l.words_in(as_)
+    for k in 0..max(class.lanes, 1) {
+      w.l.c.room.push_all(&to, w.l.long_lane(v, k, words))
+    }
+    return
+  }
+  let _ = type
+  if is_whole(&w, as_) {
+    w.l.c.room.push_all(&to, w.l.all_of(v))
+    return
+  }
+  var atom = w.l.body.value(as_).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    if is_marked(&w, atom) { hands_atom(&w, w.l.atom(v, one.nth), atom, &to) }
+    atom = one.next
+  }
+}
+
+// The same for an atom, which is a number or a place.
+positional fn hands_atom(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
+  let class = w.l.class(as_)
+  if v == nowhere {
+    if class.kind.bytes() == 32 {
+      for _ in 0..w.l.words_in(as_) * max(class.lanes, 1) { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) }
+    } else {
+      w.l.c.room.push(&to, w.l.zero(class))
+    }
+    return
+  }
+  if w.l.type_at(as_) != 0 {
+    w.l.c.room.push(&to, w.l.one(v))
+  } else if class.kind.bytes() == 32 {
+    for k in 0..max(class.lanes, 1) { w.l.c.room.push_all(&to, w.l.long_lane(v, k, w.l.words_in(as_))) }
+  } else {
+    w.l.c.room.push(&to, w.l.as_type(v, class))
+  }
+}
+
+// Puts behind [to] the types of what [hands] puts for the value [v].
+export positional fn held_as(w: &Loom, v: u32, to: &Lists.List(Pir.Type)) {
+  if not is_marked(&w, v) and not is_whole(&w, v) and w.l.body.value(v).first == nowhere { return }
+  let type = w.l.body.value(v).type
+  if w.l.type_at(v) != 0 {
+    w.l.c.room.push(&to, Pir.single(kind = .ptr))
+    return
+  }
+  let class = w.l.class(v)
+  let word = Pir.single(kind = .u64)
+  if class.kind.bytes() == 32 {
+    for _ in 0..w.l.words_in(v) * max(class.lanes, 1) { w.l.c.room.push(&to, word) }
+    return
+  }
+  if class.kind != .none {
+    w.l.c.room.push(&to, class)
+    return
+  }
+  if is_whole(&w, v) {
+    let all = stack(Lists.List(Lowered.Piece))
+    w.l.pieces_of(type, 0, &all)
+    for one in all.used() { w.l.c.room.push(&to, one.type) }
+    return
+  }
+  var atom = w.l.body.value(v).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    if is_marked(&w, atom) {
+      let own = if w.l.type_at(atom) != 0 then Pir.single(kind = .ptr) else w.l.class(atom)
+      let words = if own.kind.bytes() == 32 then w.l.words_in(atom) * max(own.lanes, 1) else 0
+      for _ in 0..words { w.l.c.room.push(&to, word) }
+      if words == 0 { w.l.c.room.push(&to, own) }
+    }
+    atom = one.next
+  }
+}
+
+// Has the value [v] be those of [values] from [from] on that [held_as] says, and returns where the next one begins.
+export positional fn holds(w: &Loom, v: u32, values: [u32], from: u32) -> u32 {
+  if not is_marked(&w, v) and not is_whole(&w, v) and w.l.body.value(v).first == nowhere { return from }
+  let types = stack(Lists.List(Pir.Type))
+  held_as(&w, v, &types)
+  let end = sat(from + types.count)
+  let own = values[from..end] else { return end }
+  if w.l.type_at(v) != 0 {
+    w.l.sets(v, own[0] else nowhere)
+    return end
+  }
+  let class = w.l.class(v)
+  if class.kind != .none and class.kind.bytes() < 32 {
+    w.l.set(v, own[0] else nowhere)
+    return end
+  }
+  if class.kind != .none or is_whole(&w, v) {
+    w.l.set_run(v, own)
+    return end
+  }
+  var next: u64 = 0
+  var atom = w.l.body.value(v).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    if is_marked(&w, atom) {
+      let words = if w.l.type_at(atom) == 0 then w.l.words_in(atom) * max(w.l.class(atom).lanes, 1) else 0
+      if words > 0 {
+        w.l.set_run(atom, own[next..][0..words] else [])
+        next = sat(next + words)
+      } else {
+        w.l.sets(atom, own[next] else nowhere)
+        next = sat(next + 1)
+      }
+    }
+    atom = one.next
+  }
+  return end
+}
+
+// Has what the construct [at] gives be [values].
+export positional fn binds(w: &Loom, at: u32, values: [u32]) {
+  let own = w.l.body.step(at)
+  let next = binds_all(&w, Spans.Span(at = own.value, count = own.count), values)
+  if next >= length(values) { return }
+  let all = stack(Lists.List(u32))
+  w.l.c.room.push_all(&all, brought_by(&w, at))
+  var from = next
+  for v in all.used() { from = holds(&w, v, values, from) }
+}
+
+// Has the values of the core from [which] on be [values], and returns how many of these they are.
+export positional fn binds_all(w: &Loom, which: Spans.Span, values: [u32]) -> u32 {
+  var next: u32 = 0
+  for nth in 0..which.count { next = holds(&w, sat(which.at + nth), values, next) }
+  return next
+}
+
+export positional fn brought_by(w: &Loom, at: u32) -> [u32] {
+  return (w.brought[at] else Spans.Span()).of(w.values.used()) else []
+}
+
+// Gives what the ways out of the loop [at] need a place among what it carries, and ends its turn. The loop is the step
+// [row], and begins with [begins] for its [params].
+export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], params: [u32], index: u32) -> Closed {
+  let own = w.joins.pop() else Join()
+  let goals = w.goals.count
+  let again = sorts * min(at, 1 << 29) + again_in
+  let slots = stack(Lists.List(Pir.Type))
+  let carried = stack(Lists.List(u32))
+  for v in begins {
+    w.l.c.room.push(&carried, slots.count)
+    w.l.c.room.push(&slots, w.l.c.type(v))
+  }
+  w.l.c.room.push(&w.goals, Goal(to = again, at = w.l.c.room.put_all(&w.values, carried.used())))
+  // First the goals that a question at the end leads to beside another turn: they share a place with what is carried
+  // only where both are one value.
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    if one.other != nowhere { beside(&w, own, goals, &slots, one) }
+  }
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    if one.to != nowhere { goal(&w, goals, &slots, one.to, one.values) }
+  }
+  // Another turn is no goal of what comes behind.
+  let count = sat(w.goals.count - goals)
+  let is_several = count > 2
+  let truth = Pir.single(kind = .bool)
+  let tag = Pir.single(kind = if count == 3 then .bool else .u32)
+  let ends = sat(slots.count + (if is_several then 1 else 0))
+  let last = stack(Lists.List(u32))
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    let to = stack(Lists.List(u32))
+    let nth = goal_of(&w, goals, one.to)
+    let there = (w.goals.get(nth) else Goal()).at
+    let other = if one.other == nowhere then Spans.Span()
+        else (w.goals.get(goal_of(&w, goals, one.other)) else Goal()).at
+    for k in 0..slots.count {
+      var value = nowhere
+      if one.to != nowhere { value = value_at(&w, there, one.values, k) }
+      if value == nowhere { value = value_at(&w, other, one.others, k) }
+      w.l.c.room.push(&to, if value == nowhere then w.l.zero(slots.get(k) else truth) else value)
+    }
+    if is_several {
+      let which = if one.other != nowhere then goal_of(&w, goals, one.other) else nth
+      w.l.c.room.push(&to, w.l.constant(tag, if one.to == nowhere then 0 else sat(max(which, goals + 1) - goals - 1)))
+    }
+    w.l.c.room.push(&to, if one.if_so != nowhere then one.if_so else w.l.truth(one.to == again))
+    if one.row == nowhere { w.l.c.room.push_all(&last, to.used()) } else { w.l.c.set_reads(one.row, to.used()) }
+  }
+  if is_several { w.l.c.room.push(&slots, tag) }
+  let gives = stack(Lists.List(Pir.Type))
+  w.l.c.room.push_all(&gives, slots.used())
+  w.l.c.room.push(&gives, truth)
+  for n in own.tails..max(own.tails, w.tails.count) {
+    let one = w.tails.get(n) else { break }
+    let _ = given(&w, one.row, gives.used())
+    w.l.c.set_reads(one.end, w.l.c.gives(one.row))
+  }
+  if own.top != nowhere {
+    let _ = given(&w, own.top, gives.used())
+    w.l.c.room.push_all(&last, w.l.c.gives(own.top))
+  }
+  if last.count == 0 { for type in gives.used() { w.l.c.room.push(&last, w.l.zero(type)) } }
+  let _ = w.l.put(Pir.Step(op = .next, traits = .optional), last.used())
+  // What it carries beside what it began with begins as zeros.
+  let starts = stack(Lists.List(u32))
+  let all = stack(Lists.List(u32))
+  if index != nowhere { w.l.c.room.push(&all, index) }
+  w.l.c.room.push_all(&starts, begins)
+  w.l.c.room.push_all(&all, params)
+  for k in u32(min(length(begins), 1 << 20))..max(u32(min(length(begins), 1 << 20)), slots.count) {
+    let type = slots.get(k) else { break }
+    w.l.c.room.push(&starts, w.l.zero(type))
+    w.l.c.room.push(&all, w.l.fresh(type))
+  }
+  w.l.c.set_reads(row, starts.used())
+  w.l.c.set_params(w.l.region, all.used())
+  let _ = given(&w, row, slots.used())
+  let made = w.l.c.room.put_all(&w.values, w.l.c.gives(row))
+  cut(&w, own)
+  let _ = ends
+  return Closed(
+    goals = Spans.Span(at = sat(goals + 1), count = sat(count - 1)),
+    places = Spans.Span(at = made.at, count = if is_several then sat(slots.count - 1) else slots.count),
+    which = if is_several then (w.values.get(i64(made.at) + slots.count - 1) else nowhere) else nowhere,
+  )
+}
+
+// The value of [values] whose place, one of [there], is [k], or [nowhere].
+positional fn value_at(w: &Loom, there: Spans.Span, values: Spans.Span, k: u32) -> u32 {
+  let which = first_position(for it in there.each(w.values.used()) where it == k) else { return nowhere }
+  return w.values.get(i64(values.at) + which) else nowhere
+}
+
+// Notes the goal to which the question of [one] leads beside another turn.
+positional fn beside(w: &Loom, own: Join, from: u32, slots: &Lists.List(Pir.Type), one: Exit) {
+  if goal_of(&w, from, one.other) < w.goals.count { return }
+  let at = stack(Lists.List(u32))
+  for nth in 0..one.others.count {
+    let type = w.l.c.type(w.values.get(i64(one.others.at) + nth) else nowhere)
+    var place = nowhere
+    for k in 0..slots.count {
+      if slots.get(k) != type or any(for had in at.used() { had == k }) { continue }
+      if not is_alike(&w, own, one.other, nth, k) { continue }
+      place = k
+      break
+    }
+    if place == nowhere { place = w.l.c.room.put(&slots, type) }
+    w.l.c.room.push(&at, place)
+  }
+  w.l.c.room.push(&w.goals, Goal(to = one.other, at = w.l.c.room.put_all(&w.values, at.used())))
+}
+
+// Whether each question that leads to [other] has as the value [nth] for that what it carries at [k].
+positional fn is_alike(w: &Loom, own: Join, other: u32, nth: u32, k: u32) -> bool {
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    if one.other != other { continue }
+    let carried = w.values.get(i64(one.values.at) + k) else nowhere
+    let given = w.values.get(i64(one.others.at) + nth) else nowhere
+    if k >= one.values.count or carried != given { return false }
+  }
+  return true
+}
+
+// A step like [row] that gives one value of [type] and names what [link] says.
+export positional fn linked(w: &Loom, row: Pir.Step, type: Pir.Type, link: Link) -> u32 {
+  let made = w.l.give(row, [], type)
+  var own = link
+  own.row = w.l.c.maker(made)
+  w.l.c.room.push(&w.links, own)
+  return made
+}
+
+// The bits from [from] up to before [end], and the last one for all past it.
+export positional fn bits_between(from: u32, end: u32) -> u64 {
+  var all: u64 = 0
+  for k in from..max(from, min(end, sat(from + 64))) { all = all | (1u64 << min(k, 63)) }
+  return all
+}

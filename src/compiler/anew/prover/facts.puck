@@ -22,6 +22,27 @@ export enum Outcome: u8 {
 /// That the step [step] knows more of its operand [value] than was known where that was made.
 export struct Use { step: u32 = 0 value: u32 = 0 range: Bounds.Range = Bounds.any }
 
+/// A check that may fail and has no `else`, or a step that leaves the function with less than it promises. It says what
+/// was known there, and whoever tells mistakes puts that into words: the walk only fills rows.
+export struct Shortfall {
+  step: u32 = greatest(u32)
+  first: Bounds.Range = Bounds.any    /// Between which numbers its first operand lies there,
+  second: Bounds.Range = Bounds.any   /// and its second one.
+  holds_low: bool = false             /// Whether the first is known to be no less than its type begins with.
+  claim: u32 = greatest(u32)          /// The claim among those of the module that a result may break,
+  has_room: bool = false              /// and whether any number at all could be as it says.
+  /// Of a check that a wider type would have the same low bits, the step that cuts the number.
+  cut: u32 = greatest(u32)
+  /// Of a check of a `wait` by seconds, between which numbers the ticks a second are.
+  third: Bounds.Range = Bounds.any
+  /// Whether nobody asked what the step needs: a number that may lie outside of its type is stored or handed over. That
+  /// is a fault of the compiler.
+  is_hole: bool = false
+  /// Whether the step holds two units against each other that core never brings together. A fault of the compiler too.
+  is_mixed: bool = false
+  is_never: bool = false              /// Whether it cannot hold, whatever the numbers are.
+}
+
 export struct Facts {
   ranges: [Bounds.Range]    /// Of each value where it is made, or [Bounds.any] where nobody knows.
   numbers: [bool]           /// Of each value whether it is one number that a range says something of.
@@ -30,6 +51,7 @@ export struct Facts {
   reached: [bool]           /// Of each step.
   turns: [u32]              /// Of each loop the most turns that it takes,
   counted: [bool]           /// where this says that somebody knows them.
+  fails: [Shortfall]        /// In the order in which the walk came by them.
   is_void: bool             /// Whether nothing that a call hands over is as the function asks.
   /// Whether the walk got to the end. Of one that did not nothing here counts.
   is_whole: bool

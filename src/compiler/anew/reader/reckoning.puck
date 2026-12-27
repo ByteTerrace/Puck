@@ -12,15 +12,13 @@ import Dispatching
 import Draft
 import Edges
 import Lists
-import Mentions
 import Modules
 import Naming
 import Operators
-import Running
+import Referring
 import Spans
 import Types
 import Typing
-import Verdicts
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -47,10 +45,10 @@ export positional fn begin(c: &Writing.Writer) {
   c.s.told = c.s.book.mistakes.count
 }
 
-/// Ends what [begin] began: asks what each number needs where it stands, and tells what does not hold. Of what nobody
-/// knows that is told where nothing else is. Returns whether all is right.
+/// Ends what [begin] began: keeps what is to be proved, and tells of what nobody knows where nothing else is told.
+/// Returns whether all is known.
 export positional fn end(c: &Writing.Writer) -> bool {
-  let is_right = constant_code(&c)
+  to_prove(&c)
   let told = c.s.book.mistakes.count
   for node in c.s.unsure.used() {
     let at = c.s.tree.span(node)
@@ -60,18 +58,26 @@ export positional fn end(c: &Writing.Writer) -> bool {
   }
   let has_all = c.s.unsure.count == 0
   c.s.unsure.clear()
-  return is_right and has_all
+  return has_all
 }
 
-/// Asks what the code that was written for a constant, a default or a number in a type asks of its numbers, and tells
-/// what does not hold. Returns whether all of it does.
-export positional fn constant_code(c: &Writing.Writer) -> bool {
+/// Keeps the code that was written for a constant, a default or a number in a type, if it asks something of its
+/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]).
+export positional fn to_prove(c: &Writing.Writer) {
   let d = &c.draft
-  if not c.s.proves or not any(for one in d.steps.used() { one.op == .check }) { return true }
+  if not c.s.proves or not any(for one in d.steps.used() { one.op == .check }) { return }
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
-  let body = stack(Core.Body)
-  d.show(&body)
-  return Verdicts.constant(&c.s, body)
+  let to = &c.s.m.core
+  let code = Core.Code(
+    steps = c.s.kept.put_all(&to.steps, d.steps.used()),
+    values = c.s.kept.put_all(&to.values, d.values.used()),
+    regions = c.s.kept.put_all(&to.regions, d.regions.used()),
+    operands = c.s.kept.put_all(&to.operands, d.operands.used()),
+    numbers = c.s.kept.put_all(&to.numbers, d.numbers.used()),
+    ways = c.s.kept.put_all(&to.ways, d.ways.used()),
+    handed = c.s.kept.put_all(&to.handed, d.handed.used()),
+  )
+  c.s.kept.push(&c.s.m.asked, code)
 }
 
 /// Tells that [node] is nothing that is known while a module is checked.
@@ -90,42 +96,57 @@ export positional fn unknown(c: &Writing.Writer, node: u32) {
 
 /// Puts the numbers behind [to] that [node] gives as a value of the type [type], one for each lane of each of its
 /// atoms. Returns whether it is known, and tells why not.
-export positional fn value(c: &Writing.Writer, node: u32, type: u32, to: &Lists.List(Edges.End)) -> bool {
+export positional fn value(
+  c: &Writing.Writer,
+  node: u32,
+  type: u32,
+  to: &Lists.List(Edges.End),
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   let from = c.draft.steps.count
   // It can run by itself, so nothing in it was worked out for what stands in front.
   c.draft.rests()
   c.gives = type
   let at = if c.s.kind(node) == .Block then Bodies.block_value(&c, node, type) else Bodies.placed(&c, node, type)
-  return at != nowhere and numbers(&c, at, from, node, &to)
+  return at != nowhere and numbers(&c, at, from, node, &to, run)
 }
 
 // Puts the numbers behind [to] that the value [at] is, which [node] gives by the steps from [from] on.
-positional fn numbers(c: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool {
+positional fn numbers(
+  c: &Writing.Writer,
+  at: u32,
+  from: u32,
+  node: u32,
+  to: &Lists.List(Edges.End),
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   let first = to.count
   // Where a `return` can end it, what stands at its end is not all of it.
   let steps = c.draft.steps.used()[from..] else []
   let returns = any(for own in steps { own.op == .leave and own.to == nowhere })
   if not returns and Constants.known(&c, at, &to) { return true }
   to.truncate(first)
-  if Running.value(&c, at, from, &to) { return true }
-  to.truncate(first)
-  if not Running.follows(&c) { c.s.kept.push(&c.s.unsure, node) }
-  return false
+  return run(&c, at, from, node, &to)
 }
 
 /// The run of the numbers that [node] gives as a value of [type], for what begins with it ([Types.Part.start]), or 0.
-export positional fn start(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+export positional fn start(
+  c: &Writing.Writer,
+  node: u32,
+  type: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> u32 {
   let all = stack(Lists.List(Edges.End))
   let row = c.s.row(type)
-  if row.is.form != .array { return if value(&c, node, type, &all) then Constants.run_of(&c, all.used()) else 0 }
+  if row.is.form != .array { return if value(&c, node, type, &all, run) then Constants.run_of(&c, all.used()) else 0 }
   // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
   let inner = Typing.ungrouped(&c.s, node)
   let is_named = c.s.kind(inner) == .Name or c.s.kind(inner) == .Select
   if is_named and of_table(&c, Bodies.expression(&c, inner, 0), type, &all) {
     return Constants.run_of(&c, all.used())
   }
-  let is_right = if c.s.kind(inner) == .List then listed(&c, inner, type, &all)
-      else value(&c, node, cell_of(&c, type), &all)
+  let is_right = if c.s.kind(inner) == .List then listed(&c, inner, type, &all, run)
+      else value(&c, node, cell_of(&c, type), &all, run)
   return if is_right then Constants.run_of(&c, all.used()) else 0
 }
 
@@ -163,9 +184,10 @@ positional fn listed(
   node: u32,
   type: u32,
   to: &Lists.List(Edges.End),
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let is = c.s.row(type).is
-  let made = elements(&c, node, is.of, &to) else 0
+  let made = elements(&c, node, is.of, &to, run) else 0
   if made == is.count { return true }
   if made != 0 { count_wrong(&c, node, is.count, made) }
   return false
@@ -178,6 +200,7 @@ positional fn elements(
   node: u32,
   of: u32,
   to: &Lists.List(Edges.End),
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) -> u32 depth Desks.most_nested bound greatest(u32) {
   var made: u32 = 0
   var is_right = true
@@ -188,7 +211,7 @@ positional fn elements(
   }
   while part != nowhere bound nowhere {
     if c.s.kind(part) == .For {
-      let count = turned(&c, part, of, &to) else 0
+      let count = turned(&c, part, of, &to, run) else 0
       is_right = is_right and count != 0
       made = sat(made + count)
     } else if c.s.kind(part) == .Argument {
@@ -201,7 +224,7 @@ positional fn elements(
       )
       is_right = false
     } else {
-      is_right = (element(&c, part, of, &to) else false) and is_right
+      is_right = (element(&c, part, of, &to, run) else false) and is_right
       wrap(made += 1)
     }
     part = c.s.after(node, part)
@@ -215,19 +238,20 @@ positional fn element(
   node: u32,
   of: u32,
   to: &Lists.List(Edges.End),
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let is = c.s.row(of).is
   let inner = Typing.ungrouped(&c.s, node)
-  if is.form != .array { return value(&c, node, of, &to) }
+  if is.form != .array { return value(&c, node, of, &to, run) }
   if is.given != 0 {
     // A row with an element for each variant of an enum.
     let row = stack(Modules.Constant())
     let by = c.s.types_in(is.given)[0] else 0
-    if not (by_variants(&c, &row, is.of, by, inner) else false) { return false }
+    if not (by_variants(&c, &row, is.of, by, inner, run) else false) { return false }
     c.s.work.push_all(&to, row.numbers.of(c.s.m.numbers.used()) else [])
     return true
   }
-  if c.s.kind(inner) == .List { return listed(&c, inner, of, &to) else false }
+  if c.s.kind(inner) == .List { return listed(&c, inner, of, &to, run) else false }
   if c.s.kind(inner) == .Text and c.s.row(is.of).is.kind == .u8 {
     let bytes = c.s.tree.tokens.value(c.s.tree.node(inner).first)
     if length(bytes) != is.count {
@@ -255,6 +279,7 @@ positional fn turned(
   node: u32,
   of: u32,
   to: &Lists.List(Edges.End),
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) -> u32 depth Desks.most_nested bound greatest(u32) {
   let parts = Bodies.parts_of(&c, node)
   let d = &c.draft
@@ -278,13 +303,13 @@ positional fn turned(
   var made: u32 = 0
   for i in low..max(low, high) bound Constants.most {
     let names = d.locals.count
-    let _ = Mentions.declare(
+    let _ = Referring.declare(
       &c,
       Draft.Local(node = node, type = type, stands = .value, value = d.number(type, i), counts = true),
       token,
     )
     let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
-    let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
+    let is_right = if last == body then value(&c, body, of, &to, run) else (element(&c, last, of, &to, run) else false)
     d.end_names(names)
     if not is_right { return 0 }
     wrap(made += 1)
@@ -306,7 +331,11 @@ positional fn count_wrong(c: &Writing.Writer, node: u32, need: u32, has: u32) {
 // ---- Constants
 
 /// Works out the constant [at].
-export positional fn constant(c: &Writing.Writer, at: u32) {
+export positional fn constant(
+  c: &Writing.Writer,
+  at: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) {
   let own = c.s.m.constants.get(at) else { return }
   if own.state != .unknown or own.node == nowhere { return }
   begin(&c)
@@ -315,8 +344,8 @@ export positional fn constant(c: &Writing.Writer, at: u32) {
   let type = if own.is_said then c.s.first(own.node) else nowhere
   let part = c.s.part(own.node, sat(c.s.count(own.node) - 1))
   let is_known = if part == nowhere or part == type then false
-      else if type == nowhere then unsaid(&c, &row, part)
-      else said(&c, &row, type, part)
+      else if type == nowhere then unsaid(&c, &row, part, run)
+      else said(&c, &row, type, part, run)
   let is_right = end(&c)
   if is_known and is_right { row.state = .known }
   let _ = c.s.m.constants.set(index = at, item = row)
@@ -324,7 +353,12 @@ export positional fn constant(c: &Writing.Writer, at: u32) {
 }
 
 // Works out what [node] gives for the constant [own], of which the source says no type.
-positional fn unsaid(c: &Writing.Writer, own: &Modules.Constant, node: u32) -> bool {
+positional fn unsaid(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  node: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   let inner = Typing.ungrouped(&c.s, node)
   if c.s.kind(inner) == .Block {
     c.s.tell(.T022, inner, "A constant made by {a} needs a type\nhelp: Give its type after the name.", "a block", "")
@@ -332,7 +366,7 @@ positional fn unsaid(c: &Writing.Writer, own: &Modules.Constant, node: u32) -> b
     c.s.book.more(end, end, "\nplaceholder: : u32")
     return false
   }
-  if c.s.kind(inner) == .List { return table_unsaid(&c, &own, inner) }
+  if c.s.kind(inner) == .List { return table_unsaid(&c, &own, inner, run) }
   var found = Bodies.expression(&c, node, 0)
   if found.is == .place {
     // It has the table of another name.
@@ -355,7 +389,7 @@ positional fn unsaid(c: &Writing.Writer, own: &Modules.Constant, node: u32) -> b
   let made = Bodies.named_value(&c, found, node)
   if made.is != .value { return false }
   own.type = made.type
-  return keeps(&c, &own, made.value, node)
+  return keeps(&c, &own, made.value, node, run)
 }
 
 // Has [own] be the constant [at] by another name.
@@ -378,24 +412,36 @@ positional fn same(c: &Writing.Writer, own: &Modules.Constant, at: u32) -> bool 
 }
 
 // Keeps the numbers of the value [at] in [own].
-positional fn keeps(c: &Writing.Writer, own: &Modules.Constant, at: u32, node: u32) -> bool {
+positional fn keeps(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  at: u32,
+  node: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   if not Typing.keeps(&c.s, own.type, node, .constant) { return false }
   let all = stack(Lists.List(Edges.End))
-  if not numbers(&c, at, 0, node, &all) { return false }
+  if not numbers(&c, at, 0, node, &all, run) { return false }
   own.holds = .value
   own.numbers = c.s.kept.put_all(&c.s.m.numbers, all.used())
   return true
 }
 
-positional fn said(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: u32) -> bool {
+positional fn said(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  type: u32,
+  node: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   let kind = c.s.kind(type)
   let inner = Typing.ungrouped(&c.s, node)
-  if kind == .ArrayType { return array(&c, &own, type, node) }
+  if kind == .ArrayType { return array(&c, &own, type, node, run) }
   if kind == .ViewType and c.s.kind(inner) == .List {
     let of = Typing.said(&c.s, c.s.first(type), .element)
     if not c.s.is_known(of) or not can_hold(&c, of, c.s.first(type)) { return false }
     let all = stack(Lists.List(Edges.End))
-    let count = elements(&c, inner, of, &all) else 0
+    let count = elements(&c, inner, of, &all, run) else 0
     return count != 0 and holds(&c, &own, of, count, 0, all.used())
   }
   let to = Typing.said(&c.s, type, .constant)
@@ -410,7 +456,7 @@ positional fn said(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: 
     if found.is == .broken { return false }
     own.type = to
     let made = Bodies.stored(&c, found, to, node)
-    return made != nowhere and keeps(&c, &own, made, node)
+    return made != nowhere and keeps(&c, &own, made, node, run)
   }
   if c.s.row(to).traits & .constant == .none {
     c.s.tell(
@@ -425,7 +471,7 @@ positional fn said(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: 
   own.type = to
   c.gives = to
   let made = if c.s.kind(inner) == .Block then Bodies.block_value(&c, inner, to) else Bodies.placed(&c, node, to)
-  return made != nowhere and keeps(&c, &own, made, node)
+  return made != nowhere and keeps(&c, &own, made, node, run)
 }
 
 positional fn holds(
@@ -463,7 +509,13 @@ positional fn can_hold(c: &Writing.Writer, of: u32, node: u32) -> bool {
 }
 
 // A table with as many elements as its type says: a number, or the variants of an enum.
-positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: u32) -> bool {
+positional fn array(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  type: u32,
+  node: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   let size = c.s.part(type, 1)
   let by = if c.s.kind(size) == .Name or c.s.kind(size) == .Select then Typing.type_in(&c.s, size) else 0
   let inner = Typing.ungrouped(&c.s, node)
@@ -474,8 +526,8 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
     if not can_hold(&c, is.of, c.s.first(type)) { return false }
     let all = stack(Lists.List(Edges.End))
     if c.s.kind(inner) == .List {
-      if not (listed(&c, inner, whole, &all) else false) { return false }
-    } else if not (element(&c, node, whole, &all) else false) {
+      if not (listed(&c, inner, whole, &all, run) else false) { return false }
+    } else if not (element(&c, node, whole, &all, run) else false) {
       return false
     }
     return holds(&c, &own, is.of, is.count, 0, all.used())
@@ -498,7 +550,7 @@ positional fn array(c: &Writing.Writer, own: &Modules.Constant, type: u32, node:
     )
     return false
   }
-  return by_variants(&c, &own, of, by, inner) else false
+  return by_variants(&c, &own, of, by, inner, run) else false
 }
 
 positional fn by_variants(
@@ -507,6 +559,7 @@ positional fn by_variants(
   of: u32,
   by: u32,
   node: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let parts = c.s.parts(by)
   let count = u32(min(length(parts), 1 << 16))
@@ -535,7 +588,7 @@ positional fn by_variants(
       is_right = false
     }
     let from = all.count
-    if not (element(&c, c.s.first(part), of, &all) else false) { is_right = false }
+    if not (element(&c, c.s.first(part), of, &all, run) else false) { is_right = false }
     if let place = &places[nth] { place = Spans.Span(at = from, count = max(sat(all.count - from), 1)) }
     part = c.s.after(node, part)
   }
@@ -584,7 +637,12 @@ positional fn unnamed(c: &Writing.Writer, node: u32, by: u32) {
 }
 
 // A table without a type: its elements say one, if somebody only here reads it.
-positional fn table_unsaid(c: &Writing.Writer, own: &Modules.Constant, node: u32) -> bool {
+positional fn table_unsaid(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  node: u32,
+  run: fn(w: &Writing.Writer, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool,
+) -> bool {
   let first = c.s.first(node)
   var of: u32 = 0
   if first != nowhere and not own.is_exported and c.s.kind(first) != .For {
@@ -611,6 +669,6 @@ positional fn table_unsaid(c: &Writing.Writer, own: &Modules.Constant, node: u32
   }
   if not can_hold(&c, of, node) { return false }
   let all = stack(Lists.List(Edges.End))
-  let count = elements(&c, node, of, &all) else 0
+  let count = elements(&c, node, of, &all, run) else 0
   return count != 0 and holds(&c, &own, of, count, 0, all.used())
 }
