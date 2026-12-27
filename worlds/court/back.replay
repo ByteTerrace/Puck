@@ -3,12 +3,15 @@ world court
 seed 9
 
 1    gamepad 1
+2    gamepad 2
+3    press 2 west
 30   stick 1 left 1 0
 90   stick 1 left -0.6 0
 150  stick 1 left 0 0
 200  press 1 left_shoulder
-320  release 1 left_shoulder
-321  holds court f5511174624d167fa2d0a31343cc9e9b
+230  leave 2
+260  release 1 left_shoulder
+321  holds court ae305dde1e1a7eb51bc04090126ca9ef
 330  stick 1 left 0.8 0
 400  press 1 north
 402  release 1 north
@@ -20,11 +23,13 @@ seed 9
 462  release 1 north
 480  stick 1 left 0 0
 500  press 1 right_shoulder
+515  leave 1
+516  holds court 6dfc713163dc756b53640857f4a488a9
+525  gamepad 1
 560  press 1 north
 562  release 1 north
 580  press 1 north
 582  release 1 north
-1100 release 1 right_shoulder
-1500 holds court aaefa605aa5a688e72ca92bff7beb94c
-6000 holds court 2dbbf30e3881a8484ae49a90a91d5cc4
+1500 holds court 576734792f3b5a2e1e47a71ed600349e
+6000 holds court 99f01c1e55b3526f829658e5e769ae73
 6000 end

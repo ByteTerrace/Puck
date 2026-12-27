@@ -7,6 +7,7 @@ import Bounces
 import Gamepads
 import Histories
 import DotLetters
+import Vectors
 
 input court: Court
 input player: Gamepads.Gamepad
@@ -55,18 +56,16 @@ fn find_contacts(own: &State, places: [fixed64x2; Court.most], n: u32 in 0..=Cou
     if Court.is_lost(at = places[a]) { continue }
     // All against all, so that this says what is there even if the broad phase does not.
     for b in a + 1..n {
+      if Court.is_lost(at = places[b]) { continue }
       let from: fixed64x2 = places[a] - places[b]
       if any(abs(from) >= fixed64x2(2 * Bounces.radius)) { continue }
       let by = Bounces.apart(from = clamp(from), size = 2 * Bounces.radius)
       if by == 0 { continue }
       let deep = Bounces.depth(by = by)
       if deep > best.deep { best = Pair(a = a, b = b, deep = deep, since = own.ticks) }
+      let normal = Vectors.unit(v = from) else { continue }
       if own.drawn < most_drawn {
-        own.contacts[own.drawn] = Contact(
-          at = places[b] + from / 2,
-          out = by / max(deep * deep, 0.001) * 2,
-          deep = deep,
-        )
+        own.contacts[own.drawn] = Contact(at = places[b] + from / 2, out = normal * 1.0, deep = deep)
         own.drawn += 1
       }
     }
@@ -74,6 +73,18 @@ fn find_contacts(own: &State, places: [fixed64x2; Court.most], n: u32 in 0..=Cou
   if best.a == own.pair.a and best.b == own.pair.b { best.since = own.pair.since }
   own.pair = best
   own.says = (own.drawn, thousand(v = best.deep), best.since)
+}
+
+example {
+  let own = stack(State)
+  let places = stack([fixed64x2; Court.most])
+  places[0] = (0, Bounces.lost)
+  places[1] = (0, Bounces.lost + 0.1)
+  own.find_contacts(places = places, n = 2)
+  own.drawn == 0 and own.pair == Pair()
+  places[1] = (0, Bounces.lost - 0.1)
+  own.find_contacts(places = places, n = 2)
+  own.drawn == 1
 }
 
 fn thousand(v: fixed64) -> u32 { return sat(round(min(abs(v), 1000) * 1000)) }
@@ -185,7 +196,8 @@ pass marks: graphics(screen, blend = over) {
     }
     if which == .paths {
       let ball = min(k / steps, traced - 1)
-      let age = (latest(ticks) + steps - k % steps) % steps
+      // A page has no remainder of 64 bits. As the steps are a power of two, the count may wrap.
+      let age = wrap(latest(ticks) + steps - k % steps) % steps
       let spot = latest(traces[ball][k % steps])
       let p = (float32(spot.x), float32(spot.y)) + c * (0.09 - 0.001 * float32(age))
       let turns = float32(ball) / float32(traced)

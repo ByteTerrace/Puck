@@ -22,12 +22,12 @@ export const paddle_radius: fixed64 = 3
 export const paddle_y: fixed64 = 10.6
 
 /// How often the balls move in a tick. Speeds are those of one of these slices.
-export const slices: u32 = 4
+export const slices: u32 = 8
 /// Energies are written times this, since those of a slice are small.
-export const scale: fixed64 = 4096
+export const scale: fixed64 = 16384
 // The push rises with the square of how deep two solids are in each other. So it begins and ends softly, and a slice that
 // falls between the last one apart and the first one in touch costs little energy. A ball that a wall stops gets 0.14 deep.
-const stiff: fixed64 = 0.5
+const stiff: fixed64 = 0.125
 
 // What pushes a disc away from a solid that it is [deep] in, along [out].
 positional fn push(out: unit64x2, deep: fixed64 in 0..=reach) -> fixed64x2 { return out * (deep * deep * stiff) }
@@ -42,9 +42,19 @@ export fn apart(from: fixed64x2 in -64..=64, size: fixed64 in 0..=8) -> fixed64x
 
 /// What pushes a disc at [at] back into the court.
 export fn by_walls(at: fixed64x2 in -reach..=reach) -> fixed64x2 {
-  let side = max(abs(at.x) + radius - wide, 0)
+  // Below the picture the walls flare out. Release the spring before the
+  // drain. The y push is the slope times the x strength, the other part of
+  // the gradient of the same cubic potential.
+  let below = max(at.y - 10, 0)
+  let side = max(abs(at.x) + radius - wide - below * below / 8, 0)
   let up = max(-at.y + radius - tall, 0)
-  return (if at.x > 0 then -side * side * stiff else side * side * stiff, up * up * stiff)
+  let strength = side * side * stiff
+  return (if at.x > 0 then -strength else strength, up * up * stiff + strength * below / 4)
+}
+
+/// The downward component along the flare belongs to the side spring.
+export fn wall_energy(at: fixed64x2 in -reach..=reach, by: fixed64x2) -> fixed64 {
+  return stored(by = (by.x, 0)) + (if at.y < 0 then stored(by = (0, by.y)) else 0)
 }
 
 /// What pushes a disc at [at] out of the brick [of].
@@ -99,8 +109,8 @@ export fn stored(by: fixed64x2) -> fixed64 {
 
 example {
   let by = apart(from = (0.2, 0), size = 0.4)
-  abs(by.x - 0.02) < 0.0001 and by.y == 0
+  abs(by.x - 0.005) < 0.0001 and by.y == 0
   abs(depth(by = by) - 0.2) < 0.001
-  // The integral of half the square up to a depth of 0.2 is 0.004 / 3.
+  // Integrate the quadratic spring up to depth 0.2, then multiply by the energy scale.
   abs(stored(by = by) - 5.4613) < 0.1
 }

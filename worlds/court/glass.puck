@@ -1,0 +1,87 @@
+/// A tick of stereo at 24 kHz. A brittle crack where the pane went, a low knock at the rim, a muffled thud on a miss.
+/// Gather the fragments backwards on return. At most one burst per tick, even when the whole bottom row breaks
+/// together.
+module Glass
+import Bounces
+
+input court: Court
+const samples: u32 = 400
+
+export state {
+  sound: [i16x2; samples] = i16x2(0)
+  previous: u32 in 0..=Court.bricks = Court.bricks
+  columns: u32 = 0
+  on_rim: bool = false
+  stopped: bool = false
+}
+
+// Strike two short resonators with the same puff of air. The short delays
+// give glass its edge. Wood and the miss keep only the low part of the noise.
+fn burst(own: &State, seed: u32, pan: i32 in -16..=16, sharp: bool, miss: bool, back: bool) {
+  var bits = seed
+  var low: i32 = 0
+  let ring = stack([i32; 11])
+  let chip = stack([i32; 7])
+  for i in 0..samples {
+    bits = wrap(bits * 1664525 + 1013904223)
+    let air = i32(bits >> 18) - 8192
+    let slow = if miss then 24 else 8
+    low = sat(low + sat(air - low) / slow)
+    var value = sat(low * 3)
+    if sharp {
+      let impulse = if i < 28 then air else 0
+      let a = i % 11
+      let b = i % 7
+      ring[a] = sat(impulse + sat(ring[a] * 15) / 16)
+      chip[b] = sat(impulse - sat(chip[b] * 7) / 8)
+      value = sat(ring[a] + chip[b]) / 3
+    }
+    let envelope = min(i * 40, samples - 1 - i)
+    let mono: i32 in -12000..=12000 = clamp(i64(value) * envelope / samples)
+    let j = if back then samples - 1 - i else i
+    own.sound[j] = (mono * (20 - pan) / 36, mono * (20 + pan) / 36)
+  }
+}
+
+tick {
+  sound = i16x2(0)
+  var touching = false
+  for i in 0..court.balls {
+    let p = court.at[i]
+    if p.y < 7 or Court.is_lost(at = p) { continue }
+    if Bounces.by_paddle(paddle = court.paddle, at = clamp(p)) != 0 {
+      touching = true
+      break
+    }
+  }
+  let knock = touching and not on_rim
+  on_rim = touching
+  let miss = court.waiting > 0 and not stopped and court.left > Court.bricks - court.goal
+  stopped = court.waiting > 0
+  let sharp = previous != court.left
+  if not sharp and not knock and not miss { return }
+  var pan: i32 in -16..=16 = clamp(round(court.paddle))
+  if sharp {
+    // Centroid of just the panes that changed, in either direction.
+    var total: u32 = 0
+    for k in 0..Court.bricks {
+      if court.gone[k] != 0 { sat(total += 2 * (k % Court.columns) + 1) }
+    }
+    let amount = max(abs(i32(previous) - i32(court.left)), 1)
+    pan = clamp(abs(i64(total) - i64(columns)) / amount - 16)
+    columns = total
+  }
+  let key = min(previous, court.left)
+  previous = court.left
+  state.burst(seed = key, pan = pan, sharp = sharp, miss = miss, back = court.is_back)
+}
+
+example {
+  let there = stack(State)
+  let back = stack(State)
+  there.burst(seed = 5, pan = -15, sharp = true, miss = false, back = false)
+  back.burst(seed = 5, pan = -15, sharp = true, miss = false, back = true)
+  any(for v in there.sound { abs(i32(v.x)) > 2000 and abs(i32(v.y)) < 1000 })
+  for i in 0..samples { there.sound[i] == back.sound[samples - 1 - i] }
+  there.sound[0] == 0 and there.sound[samples - 1] == 0
+}
