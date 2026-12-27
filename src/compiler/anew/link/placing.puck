@@ -26,7 +26,6 @@ import Linked
 import Lists
 import Pages
 import Pir
-import Pushes
 import Routines
 import Selection
 import Sha256
@@ -647,7 +646,7 @@ positional fn put_veneer(
     told.write("room puckc bug linking calls beyond this target's range. Report with a minimal program")
     return none
   }
-  Pushes.fill_to(&l.room, &to.text, max(out.line, 1), 0xCC)
+  Supplies.fill_to(&l.room, &to.text, max(out.line, 1), 0xCC)
   let offset = to.text.count
   l.room.push_all(&to.text, out.bytes)
   for x in out.references.used() {
@@ -702,7 +701,7 @@ positional fn lay_out(
     let one = p.order[k] else { break }
     if (p.stand[k] else k) != k { continue }
     // Each begins on a multiple of 16 at least, as an export of an image has to (`spec/image.md` §2).
-    Pushes.fill_to(&l.room, &to.text, max(one.line, 16), 0xCC)
+    Supplies.fill_to(&l.room, &to.text, max(one.line, 16), 0xCC)
     let offset = to.text.count
     p.offsets[k] = offset else { break }
     l.room.push_all(&to.text, one.bytes)
@@ -771,7 +770,7 @@ positional fn lay_out(
 
 positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Program) {
   for table in m.tables.used() {
-    Pushes.fill_to(&l.room, &to.tables, 16, 0)
+    Supplies.fill_to(&l.room, &to.tables, 16, 0)
     enter(&l.room, &to.tables_at, table.name, wrap(to.tables.count + 1))
     let bytes = Spans.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
     l.room.push_all(&to.tables, bytes.each(m.data.used()))
@@ -793,7 +792,7 @@ positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Progr
     Views.is_less(a = name_in(texts, spans, a.symbol), b = name_in(texts, spans, b.symbol))
   })
   for x in all {
-    Pushes.fill_to(&l.room, &to.tables, u32(max(min(length(x.bytes), 4096), 1)), 0)
+    Supplies.fill_to(&l.room, &to.tables, u32(max(min(length(x.bytes), 4096), 1)), 0)
     enter(&l.room, &to.tables_at, x.symbol, wrap(to.tables.count + 1))
     l.room.push_all(&to.tables, x.bytes)
   }

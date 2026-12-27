@@ -68,6 +68,9 @@ export struct Read {
   /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
   /// store.
   stamp: [u8] = ""
+  /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
+  lies: Summaries.Shapes
+  seen_lies: u32             // How many of its rows came from other modules.
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
@@ -89,8 +92,8 @@ export struct Given {
   beside: [Subjects.Beside] = []  /// The files beside the source, which its constants can name.
   /// The descriptor of the state that a running world has of this module, which its `migrate` reads, or nothing.
   before: [u8] = []
-  /// What is known of where views lie, for all modules of the program ([Auditing.summaries]), one list or none.
-  lies: &[Summaries.Shapes] = []
+  /// What the modules that this one sees learned of where views lie ([learned]).
+  lies: [Summaries.Lies] = []
   cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none,
   turn: Recalling.Turn = Recalling.Turn()  /// and how its turn is taken where modules are read side by side.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
@@ -107,6 +110,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.desk.room.open(&to.kept.source)
   c.s.work.open(&to.work.source)
   c.work.open(&to.work.source)
+  for row in given.lies { to.lies.note(&c.s.kept, row) }
+  to.seen_lies = to.lies.rows.count
   c.s.tree = given.tree
   c.s.desk.types = given.types
   c.s.book = given.book
@@ -144,13 +149,11 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
-  if let lies = &given.lies[0] {
-    if not given.is_wrong and c.s.m.stops == 0 {
-      let t = &given.types[0] else { return false }
-      let from = &to.work.source
-      let tree = &c.s.tree
-      if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &lies, &c.s.book, &from) { return false }
-    }
+  if not given.is_wrong and c.s.m.stops == 0 {
+    let t = &given.types[0] else { return false }
+    let from = &to.work.source
+    let tree = &c.s.tree
+    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &from) { return false }
   }
   if let cache = &given.cache[0] {
     if cache.is_open { to.stamp = Recalling.stamp(&c, node, given.imported, cache.compiler, to.machine.has_run) }
@@ -382,6 +385,9 @@ export positional fn bare(to: &Read) {
   to.writer.s.m.core = no_code()
   to.code.close()
 }
+
+/// What the module of [to] learned of where views lie, beside what it was given. It goes with [close].
+export positional fn learned(to: &Read) -> [Summaries.Lies] { return to.lies.rows.used()[to.seen_lies..] else [] }
 
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {

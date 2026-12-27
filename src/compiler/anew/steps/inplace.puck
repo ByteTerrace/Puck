@@ -216,7 +216,7 @@ positional fn writes_there(c: &Edited.Code, at: u32, size: u32) -> bool {
     }
     next = c.place(next).after
   }
-  let there = c.fresh(Pir.single(kind = .ptr), nowhere, "result", at)
+  let there = c.fresh(Pir.single(kind = .ptr), nowhere, "result'", at)
   let row = Pir.Step(op = .offset, number = first, holds = size, mark = c.step(at).mark)
   let _ = c.add(row, stack([address]), stack([there]), at)
   let reads = stack(Lists.List(u32))

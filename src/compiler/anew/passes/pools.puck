@@ -423,7 +423,9 @@ export positional fn full(type: Pir.Type) -> Range {
   if kind.sort() == .unsigned { return Range(is_known = true, high = (1i128 << (bytes * 8)) - 1) }
   if kind.sort() != .signed and kind.sort() != .fixed { return Range() }
   let half = 1i128 << (bytes * 8 - 1)
-  return Range(is_known = true, low = -half, high = half - 1)
+  // The least number of the bits is none of these types (spec/arithmetic.md 2).
+  let has_least = kind != .fixed64 and kind != .fixed32
+  return Range(is_known = true, low = if has_least then -half else 1 - half, high = half - 1)
 }
 
 /// The type of one lane of [type].

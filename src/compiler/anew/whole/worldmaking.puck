@@ -776,15 +776,29 @@ positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
     w.room.push(&key, 0)
     w.room.push_all(&key, one.name)
     w.room.push(&key, 0)
-    for value in one.values {
-      let bits = value.bits()
-      let low: u64 = wrap(bits)
-      let high: u64 = wrap(bits >> 64)
-      w.room.push_number(&key, low)
-      w.room.push_number(&key, high)
-    }
+    w.room.push_number(&key, wrap(u32(length(one.values))))
+    w.room.push(&key, 0)
+    for value in one.values { put_bits(&w.room, &key, value.bits()) }
   }
   return key.used()
+}
+
+// Puts the number [bits] behind [to] in as many bytes for each number, so that where one ends does not hang on it.
+positional fn put_bits(room: &Supplies.Supply, to: &Lists.List(u8), bits: u256) {
+  for byte in 0..32u32 { room.push(&to, wrap(u8((bits >> (8 * byte)) & 0xFF))) }
+}
+
+// Numbers whose halves written one behind the other in digits would be the same text.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = stack(Lists.List(u8))
+  let other = stack(Lists.List(u8))
+  put_bits(&room, &one, (23 << 64) | 1)
+  put_bits(&room, &other, (3 << 64) | 12)
+  one.count == 32 and one.used() != other.used()
 }
 
 // Makes the code of a sheet with the numbers [own]: for that long the inputs of the module have them.

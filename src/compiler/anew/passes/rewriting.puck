@@ -27,8 +27,6 @@ const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
 
 /// How many places in memory are remembered at once.
 export const most_held: u32 = 48
-// How many calls are remembered. Each new one is compared with all of them.
-const most_said: u32 = 32
 // How many writes of a loop are told apart. One with more may write anywhere.
 const most_writes: u64 = 32
 // How many steps a loop has that is written out, over all of its turns, and how many turns.
@@ -56,9 +54,6 @@ export struct Order {
   /// How many steps a function may have with what goes in. Registers are chosen for all of it at once, so a loop loses
   /// them to code beside it. One of at most [most] steps goes in all the same.
   whole: u32 = 2048
-  says: bool = false           /// Whether a call that gives what one before it gave is left out,
-  fronts: bool = false         /// whether loads go in front of loops though they may not run,
-  joins: bool = false          /// and whether what two ways know of memory is known behind them.
 }
 
 /// A place in memory of which it is known what lies there.
@@ -70,21 +65,6 @@ export struct Held {
   value: u32 = nowhere
   item: u32 = nowhere          /// The store that put it there, as long as nothing can have read it.
   still: u32 = 0               /// The stretch of steps in which that is so.
-  /// The condition under which it is known, or [nowhere] for always, and whether that has to hold or not to.
-  asks: u32 = nowhere
-  holds: bool = true
-}
-
-/// A load that stands in front of the open loop [loop] and that nothing in the loop writes to.
-export struct Front { loop: u32 = 0 base: u32 = 0 at: i64 = 0 type: Pir.Type = Pir.Type() value: u32 = 0 }
-
-/// What a function gave that does nothing but give numbers: the same again, as long as nothing was written that it
-/// reads.
-export struct Said {
-  symbol: u32 = 0
-  reads: Spans.Span = Spans.Span()
-  gives: Spans.Span = Spans.Span()
-  written: u32 = 0             /// How often something had been written then.
 }
 
 /// What an open loop writes.
@@ -114,10 +94,6 @@ export struct Walker {
   bodies: [Pir.Body]
   order: Order
   held: Lists.List(Held)
-  /// Loads in front of open loops.
-  fronts: Lists.List(Front)
-  said: Lists.List(Said)       /// Calls that need not be made again.
-  written: u32                 /// How often memory was written so far.
   ids: u32
   still: u32
   cells: Lists.List(u32)       // What each cell is now.
@@ -143,9 +119,6 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   let p = &w.p
   p.begin(m, length(body.steps))
   w.held = Lists.List(memory = [])
-  w.fronts = Lists.List(memory = [])
-  w.said = Lists.List(memory = [])
-  w.written = 0
   w.cells = Lists.List(memory = [])
   w.types = Lists.List(memory = [])
   w.was = Lists.List(memory = [])
@@ -205,7 +178,7 @@ positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
   for v in body.operands { Pools.note(&uses, v, sat((uses[v] else 0) + 1)) }
   g.uses = uses
   g.is_node = is_node
-  Scouting.scout(&g.scout, &room, &g.body, w.callees, is_node)
+  Scouting.scout(&g.scout, &room, &g.body, w.callees, is_node, true)
   g.first_cell = w.cells.count
   g.first_buffer = w.buffers.count
   for one in g.scout.cells.used() {
@@ -250,8 +223,6 @@ positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth 250 bound
       branch(&w, &g, step)
     } else if step.op == .loop {
       loop_(&w, &g, step, at)
-    } else if step.op == .call and is_said(&w, &g, step) {
-      // It gives what it gave before.
     } else if step.op == .call and goes_in(&w, &g, step) {
       inline_(&w, &g, step)
     } else {
@@ -312,7 +283,7 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     call, call_pointer, split {
       if op == .call { shows(&w, step, reads) }
       item(&w, &g, step, reads, false)
-      if op == .call { called(&w, &g, step, reads) } else { forgets(&w) }
+      if op == .call { called(&w, step, reads) } else { forgets(&w) }
       p.bars()
     }
     discard, fault {
@@ -328,8 +299,8 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   }
 }
 
-// Forgets what the call [step] of [reads] can have written, and notes what it gave if it gives nothing but numbers.
-positional fn called(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32]) {
+// Forgets what the call [step] of [reads] can have written.
+positional fn called(w: &Walker, step: Pir.Step, reads: [u32]) {
   let p = &w.p
   let one = w.callees[step.symbol] else Scouting.Callee()
   if not one.is_done or one.goes_beyond { forgets(&w) }
@@ -338,33 +309,6 @@ positional fn called(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32]) {
     let place = Folds.place(&p, reads[touch.param] else 0)
     drops(&w, Scouting.Write(base = place.base, at = wrap(place.at + touch.at), bytes = touch.bytes))
   }
-  if one.goes_beyond or length(one.touches) != 0 or step.results.count == 0 { return }
-  let from = p.kids.count
-  for n in reads { p.room.push(&p.kids, p.bare(n)) }
-  let own = Spans.since(at = from, end = p.kids.count)
-  let first = p.kids.count
-  for k in 0..step.results.count { p.room.push(&p.kids, node_of(&g, wrap(step.results.at + k))) }
-  let gives = Spans.since(at = first, end = p.kids.count)
-  if w.said.count >= most_said { let _ = w.said.remove(index = 0) }
-  p.room.push(&w.said, Said(symbol = step.symbol, reads = own, gives = gives, written = w.written))
-}
-
-// Whether the call [step] gives what one before it gave, and then has its results be that.
-positional fn is_said(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
-  let p = &w.p
-  if not w.order.says or step.extra.count != 0 or w.said.count == 0 { return false }
-  let reads = Pir.reads(of = &g.body, step = step)
-  for back in 0..w.said.count {
-    let one = w.said.get(i64(w.said.count) - 1 - back) else { break }
-    if one.symbol != step.symbol or one.reads.count != length(reads) { continue }
-    if one.written != w.written and (w.callees[step.symbol] else Scouting.Callee()).reads { continue }
-    let had = p.listed(one.reads)
-    let is_same = all(for k in 0..length(reads) { had[k] == p.bare(p.stand(node_of(&g, reads[k]))) else false })
-    if not is_same or not all(for n in p.listed(one.gives) { p.is_seen(n) }) { continue }
-    gives(&w, &g, step, one.gives)
-    return true
-  }
-  return false
 }
 
 // A call shows in writing what the function rests on that it calls.
@@ -517,7 +461,6 @@ positional fn forgets(w: &Walker) { drops(&w, Scouting.Write()) }
 
 // Forgets what the write [way] can have changed.
 positional fn drops(w: &Walker, way: Scouting.Write) {
-  wrap(w.written += 1)
   var kept: u32 = 0
   for k in 0..w.held.count {
     let one = w.held.get(k) else { break }
@@ -573,52 +516,13 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   }
   for k in 0..w.held.count {
     let one = &w.held.used()[k] else { break }
-    if one.base == place.base and one.at == by and one.type == type {
-      let truth: u8 = if one.holds then 1 else 2
-      if one.asks == nowhere or p.node(one.asks).truth == truth { return p.stand(one.value) }
-    }
+    if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
     if one.item != nowhere and meets(&w, one.base, one.at, Scouting.bytes_of(one.type), place.base, by, Scouting.bytes_of(type)) {
       one.item = nowhere
     }
   }
-  var value = from_front(&w, step, type, place.base, by)
-  if value == nowhere {
-    value = loads(&w, step, type, place.base, by, in_front(&w, place.base, by, Scouting.bytes_of(type)))
-  }
+  let value = loads(&w, step, type, place.base, by, in_front(&w, place.base, by, Scouting.bytes_of(type)))
   hold(&w, place.base, by, type, value, nowhere)
-  return value
-}
-
-// The value of these bytes from in front of the outermost loop that does not write them, or [nowhere]. The load may
-// stand there whether or not it is certain to run, since the bytes can be read for the whole call.
-positional fn from_front(w: &Walker, step: Pir.Step, type: Pir.Type, base: u32, at: i64) -> u32 {
-  let p = &w.p
-  let bytes = Scouting.bytes_of(type)
-  let of = p.node(base)
-  if not w.order.fronts or of.op != .nothing or at < 0 or at + bytes > of.holds { return nowhere }
-  var r = p.here
-  var nth = w.loops.count
-  var loop = nowhere
-  while r != of.early and nth > 0 bound 4096 {
-    let one = w.loops.get(nth - 1) else { break }
-    if one.region != r {
-      r = p.region(r).parent
-      continue
-    }
-    let is_written = one.is_any or any(for way in Spans.each(span = one.writes, items = w.loop_writes.used()) {
-      reaches(&w, way, base, at, bytes)
-    })
-    if is_written { break }
-    loop = r
-    nth -= 1
-    r = p.region(r).parent
-  }
-  if loop == nowhere { return nowhere }
-  for one in w.fronts.used() {
-    if one.loop == loop and one.base == base and one.at == at and one.type == type { return one.value }
-  }
-  let value = loads(&w, step, type, base, at, p.region(loop).parent)
-  p.room.push(&w.fronts, Front(loop = loop, base = base, at = at, type = type, value = value))
   return value
 }
 
@@ -658,7 +562,7 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   }
   for k in 0..w.held.count {
     let one = w.held.get(k) else { break }
-    if one.base != place.base or one.at != by or one.asks != nowhere { continue }
+    if one.base != place.base or one.at != by { continue }
     // What lies there already is not written again, and what nobody read was written for nothing.
     if one.type == type and p.stand(one.value) == plain { return }
     if one.item != nowhere and one.still == w.still and Scouting.bytes_of(one.type) == bytes {
@@ -864,78 +768,32 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
     p.room.push(&to, w.cells.get(cell.cell) else 0)
     p.room.push(&cells, cell.cell)
   }
-  let real = from.count
-  let joined = stack(Lists.List(Held))
-  common(&w, asks, yes_held, &from, &to, &joined)
-  let made = meet(&w, step, asks, one, two, from.used(), to.used(), real, start)
-  for k in 0..made.count {
+  common(&w, yes_held)
+  let made = meet(&w, step, asks, one, two, from.used(), to.used(), start)
+  for k in step.results.count..made.count {
     let n = p.listed(made)[k] else { break }
-    if k < step.results.count { continue }
     if let cell = cells.get(k - step.results.count) { set_cell(&w, cell, n) }
-    if k < real { continue }
-    let known = joined.get(k - real) else { break }
-    if n == nowhere { continue }
-    hold(&w, known.base, known.at, known.type, n, nowhere)
-    if let last = &w.held.used()[sat(i64(w.held.count) - 1)] {
-      last.asks = known.asks
-      last.holds = known.holds
-    }
   }
   return Spans.Span(at = made.at, count = min(made.count, step.results.count))
 }
 
-// Leaves what is known behind the branch that asked [asks], of what its first side knew at its end, [yes], and the
-// second one knows now. What was so in front of both stays. Where each side knows the same bytes by another value,
-// these become one: they stand in [from] and [to], and in [joined] what is known by them then. Of bytes that one side
-// alone knows that is known where the same is asked again.
-positional fn common(
-  w: &Walker,
-  asks0: u32,
-  yes: [Held],
-  from: &Lists.List(u32),
-  to: &Lists.List(u32),
-  joined: &Lists.List(Held),
-) {
-  let p = &w.p
-  let no = p.room.copy(w.held.used())
-  // A condition is noted without what turns it round.
-  let is_turned = p.node(asks0).op == .complement
-  let asks = if is_turned then p.kid(asks0, 0) else asks0
-  let is_met: &[bool] = p.room.zeros(length(yes))
-  w.held.clear()
-  for k in 0..length(no) {
-    var one = no[k]
+// Leaves what is known behind a branch: what was so in front of both sides, of which the first one knew [yes] at its end
+// and the second one knows [w.held]. Each list has its rows in the order in which they were noted ([Held.id]), so one
+// way through both finds what they have in common.
+positional fn common(w: &Walker, yes: [Held]) {
+  var kept: u32 = 0
+  var at: u64 = 0
+  for k in 0..w.held.count {
+    var one = w.held.get(k) else { break }
+    while (yes[at] else one).id < one.id bound most_held { at = sat(at + 1) }
+    let other = yes[at] else { break }
+    if other.id != one.id { continue }
+    // One of the sides may have read it.
     one.item = nowhere
-    if let same = first_position(for it in yes where it.id == one.id) {
-      Pools.note(&is_met, same, true)
-      p.room.push(&w.held, one)
-      continue
-    }
-    if not w.order.joins or one.asks != nowhere or not p.is_seen(one.base) { continue }
-    var first = nil(&w, one.type)
-    if let nth = first_position(
-      for it in yes where it.base == one.base and it.at == one.at and it.type == one.type and it.asks == nowhere
-    ) {
-      Pools.note(&is_met, nth, true)
-      first = yes[nth].value
-    } else {
-      one.asks = asks
-      one.holds = is_turned
-    }
-    p.room.push(&from, first)
-    p.room.push(&to, one.value)
-    p.room.push(&joined, one)
+    let _ = w.held.set(index = kept, item = one)
+    kept = sat(kept + 1)
   }
-  for k in 0..length(yes) {
-    var one = yes[k]
-    if not w.order.joins or (is_met[k] else true) or one.asks != nowhere or not p.is_seen(one.base) { continue }
-    one.item = nowhere
-    one.asks = asks
-    one.holds = not is_turned
-    p.room.push(&from, one.value)
-    p.room.push(&to, nil(&w, one.type))
-    p.room.push(&joined, one)
-  }
+  w.held.truncate(kept)
 }
 
 // Forgets what stands in a region that is closed.
@@ -944,7 +802,6 @@ positional fn hides(w: &Walker) {
   for k in 0..w.held.count {
     var one = w.held.get(k) else { break }
     if not w.p.is_seen(one.base) or not w.p.is_seen(one.value) { continue }
-    if one.asks != nowhere and not w.p.is_seen(one.asks) { continue }
     one.item = nowhere
     let _ = w.held.set(index = kept, item = one)
     kept = sat(kept + 1)
@@ -971,8 +828,7 @@ positional fn is_outside(w: &Walker, n: u32, start: u32) -> bool {
 }
 
 // What a branch gives for [from] of its first side and [to] of its second one, as nodes in a list. The branch becomes
-// an item where one has to be. Behind the first [real] ones stand those that only spare a load if one comes: no branch
-// is made for them, and [nowhere] stands for them then.
+// an item where one has to be.
 positional fn meet(
   w: &Walker,
   step: Pir.Step,
@@ -981,7 +837,6 @@ positional fn meet(
   two: u32,
   from: [u32],
   to: [u32],
-  real: u32,
   start: u32,
 ) -> Spans.Span {
   let p = &w.p
@@ -992,12 +847,11 @@ positional fn meet(
   let is_empty = p.region(one).first == nowhere and p.region(two).first == nowhere
   let is_foreseen = step.answers == .mostly or step.answers == .apart
   var open: u64 = 0
-  for k in 0..min(length(made), real) {
+  for k in 0..length(made) {
     let a = p.bare(from[k] else 0)
     let b = p.bare(to[k] else 0)
     if a != b { open += 1 }
   }
-  var real_sides: u32 = 0
   let is_little = is_empty and not is_foreseen and open <= 2 and work_since(&w, start) <= 2
   for k in 0..length(made) {
     let a = p.stand(from[k] else 0)
@@ -1009,30 +863,19 @@ positional fn meet(
       made[k] = if a == b and p.is_seen(a) then a else x
       continue
     }
-    if k >= real {
-      if is_empty {
-        made[k] = nowhere
-        continue
-      }
-      p.room.push(&sides, a)
-      p.room.push(&others, b)
-      p.room.push(&places, k)
-      continue
-    }
     let is_bool = type.kind == .bool and type.lanes <= 1
     let is_said = is_bool and (p.is_constant(x) or p.is_constant(y)) and is_outside(&w, x, start) and is_outside(&w, y, start)
     if is_said or (is_little and p.is_seen(x) and p.is_seen(y)) {
       made[k] = Folds.choice(&p, asks, x, y)
       continue
     }
-    real_sides = sat(real_sides + 1)
     p.room.push(&sides, a)
     p.room.push(&others, b)
     p.room.push(&places, k)
   }
   if is_empty and sides.count == 0 { return p.room.put_all(&p.kids, made) }
   // A side with nothing in it stands last.
-  let is_turned = p.region(one).first == nowhere and p.region(two).first != nowhere and real_sides == 0
+  let is_turned = p.region(one).first == nowhere and p.region(two).first != nowhere and sides.count == 0
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)
   if is_turned { row.step.answers = .learnt }
@@ -1175,7 +1018,6 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   let ways = ways_of(&w, &g, step.region, region)
   if ways.is_any {
     w.held.clear()
-    wrap(w.written += 1)
   }
   for way in Spans.each(span = ways.writes, items = w.loop_writes.used()) { drops(&w, way) }
   // The cells that a turn changes are carried.

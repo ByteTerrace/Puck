@@ -3,7 +3,6 @@
 module Arm64Instructions
 import Bits
 import Features
-import Fields
 import Texts
 
 // A line of the table is a name as the manual writes it, the operands, and the 32 bits from the highest one down.
@@ -651,7 +650,7 @@ export positional fn signed_field(row: u16, word: u32, letter: u8) -> i64 in -21
   let bits = bits_in(row, letter)
   let raw: i64 = field(row, word, letter)
   if bits == 0 or bits >= 32 { return raw }
-  return clamp(Fields.signed(wrap(u64(raw)), bits), -2147483648, 4294967295)
+  return clamp(Bits.signed(wrap(u64(raw)), bits), -2147483648, 4294967295)
 }
 
 /// [word] with the low bits of [value] in the field [letter].

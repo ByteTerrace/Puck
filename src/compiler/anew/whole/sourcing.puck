@@ -131,7 +131,6 @@ export struct Reader {
   work: Arenas.Arena
   room: Supplies.Supply    /// Of [kept],
   scratch: Supplies.Supply /// and of [work].
-  lies: Summaries.Shapes   /// What the module under way sees of where views lie, and learns.
   is_open: bool
 }
 
@@ -773,20 +772,17 @@ positional fn read_one(
     if is_seen { if let had = p.shown.get(j) { shown = had } }
     seen[j] = shown else { break }
   }
+  // And what those that it sees learned of where views lie.
+  let lies = stack(Lists.List(Summaries.Lies))
+  for n in p.order.used() {
+    let is_seen = job.sees[n] else false
+    if not is_seen { continue }
+    let other = p.units.get(n) else { continue }
+    reader.scratch.push_all(&lies, other.told)
+  }
   // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
   // the reading before told goes with it.
   while true bound most_readings {
-    // And what those learned of views. Each reading begins with that alone: what a reading learns lies in the memory of
-    // its module, which goes when that is closed.
-    let none = stack(Summaries.Shapes)
-    reader.lies = none
-    for n in p.order.used() {
-      let is_seen = job.sees[n] else false
-      if not is_seen { continue }
-      let other = p.units.get(n) else { continue }
-      for row in other.told { reader.lies.note(&reader.room, row) }
-    }
-    let known = reader.lies.rows.count
     let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
     if u64(place) == 0 {
       without_memory(&p, &wave, unit.path)
@@ -812,7 +808,7 @@ positional fn read_one(
       derived = unit.derived,
       derived_types = unit.types,
       beside = beside.used(),
-      lies = view_from_pointer(&[Summaries.Shapes], address(reader.lies), 1),
+      lies = lies.used(),
       cache = p.cache,
       turn = Recalling.Turn(
         crew = wave.crew,
@@ -826,12 +822,15 @@ positional fn read_one(
       Crews.hold(wave.crew, &wave.gate)
       let is_written = written(&p, k, &to)
       Crews.let_go(wave.crew, &wave.gate)
+      // Nobody else sees this module before it is done, so no other one shows what is closed here.
+      Reading.close(&to)
+      if let slot = &p.shown.used()[k] { slot.module = [] }
       if not is_written { return false }
       continue
     }
     unit.read = u64(place + 4096)
     unit.stamp = to.stamp
-    unit.told = reader.room.copy(reader.lies.rows.used()[known..] else [])
+    unit.told = reader.room.copy(Reading.learned(&to))
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
     if not names.reads_tests { Reading.settle(&to, &by) }
@@ -849,7 +848,7 @@ positional fn without_memory(p: &Program, wave: &Wave, path: [u8]) {
   Crews.let_go(wave.crew, &wave.gate)
 }
 
-// Writes behind the module of the unit [k] what the reading [to] asks for, and closes that. Returns `false` if it
+// Writes behind the module of the unit [k] what the reading [to] asks for. Returns `false` if it
 // cannot, which leaves a message where it is more than memory.
 positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
   let unit = &p.units.used()[k] else { return false }
@@ -878,7 +877,6 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
   let front = source[0..last] else source
   let rest = source[last..] else ""
   let joined = p.room.joined([front, "\n", unit.filed, w.text.used(), "\n", rest])
-  Reading.close(&to)
   let made = p.kept.take(size(Grammar.Parsed))
   if made == null { return false }
   let parsed = &view_from_pointer(&[Grammar.Parsed], made, 1)[0]
@@ -939,10 +937,10 @@ positional fn read_tests(
   if not run(&p, &names, crew, &by) { return false }
   let to = &view_from_pointer(&[Reading.Read], ptr(one.read), 1)[0]
   if not Reading.tests(&to, p.shown.used(), &by) { return false }
-  // What only tests ask to be written is there for the next reading. The module is closed with that, so it is unread.
+  // What only tests ask to be written is there for the next reading. The modules that import this one show it, so it
+  // stays open until [forget] closes all of them together.
   if JsonCode.is_wanted(&to.writer) {
     if not written(&p, k, &to) { return false }
-    if let unit = &p.units.used()[k] { unit.read = 0 }
     p.again = true
   }
   return true

@@ -97,6 +97,7 @@ export struct Scout {
   writes: Lists.List(Write)    /// In the order of the steps, as [changes].
   changes: Lists.List(Change)
   accesses: Lists.List(Access)
+  splits: bool                 /// Whether [cells] and what leads to them is asked for.
   reads: bool                  /// Whether memory is read that is no own buffer and no table,
   goes_beyond: bool            /// and whether something is done that no [Write] says.
   keeps: u64                   /// As [Callee.keeps], of the function itself.
@@ -106,7 +107,17 @@ export struct Scout {
 export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=8160 { return type.kind.bytes() * max(u32(type.lanes), 1) }
 
 /// Looks through [b], which calls some of the functions [known], by their symbols. Of code for nodes [is_node] says so.
-export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known: [Callee], is_node: bool) {
+/// Without [splits] no buffer is taken apart: who asks only what a function does to the memory of others needs no
+/// [Scout.cells], and none of the lists that they are found by.
+export positional fn scout(
+  s: &Scout,
+  room: &Supplies.Supply,
+  b: &Pir.Body,
+  known: [Callee],
+  is_node: bool,
+  splits: bool,
+) {
+  s.splits = splits
   s.reads = false
   s.goes_beyond = false
   s.keeps = 0
@@ -119,9 +130,9 @@ export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, know
   for v in 0..length(origins) { origins[v] = Origin(base = wrap(u32(v))) }
   s.origins = origins
   s.buffer_of = room.zeros(length(b.values))
-  s.cell_of = room.zeros(length(b.steps))
+  s.cell_of = if splits then room.zeros(length(b.steps)) else []
   for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), known, is_node) }
-  parts(&s, &room)
+  if splits { parts(&s, &room) }
 }
 
 // The number that the value [v] is, if it is a constant.
@@ -251,6 +262,7 @@ positional fn called(
 
 // Notes a load or a store at [address].
 positional fn touches(s: &Scout, room: &Supplies.Supply, address: u32, step: Pir.Step, type: Pir.Type, at: u32) {
+  if not s.splits { return }
   let from = s.origins[address] else { return }
   let which = s.buffer_of[from.base] else { return }
   if which == 0 { return }

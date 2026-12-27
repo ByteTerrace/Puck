@@ -30,7 +30,6 @@ import Pir
 import Processors
 import Routines
 import Selection
-import Splitting
 import Supplies
 import Texts
 import Thunks
@@ -122,20 +121,7 @@ export positional fn compile(
   let lives = stack(LiveRanges.Lives)
   LiveRanges.find(&s.code, s.chip, &s.room, &lives)
   let homes = stack(Allot.Homes)
-  if not s.room.short { Allot.choose(&s.code, &lives, s.chip, &s.room, Allot.Pieces(under = [], framed = []), &homes) }
-  // What found no register is split where it is used, and all is chosen once more.
-  let pieces = stack(Allot.Pieces(under = [], framed = []))
-  if not s.room.short and Splitting.split(&s.code, &homes, &s.room, &pieces) {
-    let again = stack(LiveRanges.Lives)
-    LiveRanges.find(&s.code, s.chip, &s.room, &again)
-    for v in 0..length(pieces.under) {
-      let under = pieces.under[v] else { break }
-      if under != 0 and not s.room.short { again.cover(&s.room, under - 1, wrap(u32(v))) }
-    }
-    let anew = stack(Allot.Homes)
-    if not s.room.short { Allot.choose(&s.code, &again, s.chip, &s.room, pieces[0], &anew) }
-    homes = anew[0]
-  }
+  if not s.room.short { Allot.choose(&s.code, &lives, s.chip, &s.room, Allot.Pieces(under = [], framed = [], stores = []), &homes) }
   if s.room.short {
     s.refuse(.room)
     return

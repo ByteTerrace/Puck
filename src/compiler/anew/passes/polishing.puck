@@ -30,11 +30,6 @@ export struct Order {
   leaf: u32 = 80               /// The same in loops, for one without loops and calls.
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
   known: u32 = 480             /// How many may be left of one of whose arguments some are known.
-  /// Three rules that are off until what one of them does wrong is found: calls that give what they gave, loads in
-  /// front of loops from bytes that can always be read, and what two ways know of memory.
-  says: bool = false
-  fronts: bool = false
-  joins: bool = false
   /// The symbols of the functions that somebody calls from outside. What none of them reaches is left out. Without any
   /// all functions stay.
   roots: [u32] = []
@@ -510,9 +505,6 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last
   let order = d.order
   w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)
   w.order.known = order.known
-  w.order.says = order.says
-  w.order.fronts = order.fronts
-  w.order.joins = order.joins
   Rewriting.walk(&w, d.m, f, body)
   if w.fails or w.p.room.short { return .failed }
   let to = stack(Pourings.Rows)
@@ -600,7 +592,7 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
   let room = stack(Supplies.Supply)
   room.open(&h.work.source)
   let s = stack(Scouting.Scout)
-  Scouting.scout(&s, &room, &body, callees, f.effect == .node)
+  Scouting.scout(&s, &room, &body, callees, f.effect == .node, false)
   of.reads = s.reads
   of.goes_beyond = s.goes_beyond
   of.keeps = s.keeps

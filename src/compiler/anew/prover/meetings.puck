@@ -424,7 +424,7 @@ positional fn takes(k: &Proof.Knowledge, at: u32, one: Proof.Open, own: Core.Ste
       // A way can hand on a whole number where the construct gives a `fixed64`.
       let range = if there == nowhere or Proof.unit_of(&k, there) != Proof.unit_of(&k, truth) then Bounds.any
           else range_in(&k, way, there)
-      Proof.keeps_way(&k, Proof.Taken(value = truth, step = at, range = range, writes = k.c.writes, way = way))
+      k.room.push(&k.takens, Proof.Taken(value = truth, step = at, range = range, writes = k.c.writes, way = way))
       is_kept = true
     }
   }
@@ -463,15 +463,12 @@ positional fn took_one(k: &Proof.Knowledge, v: u32) -> u32 {
   }
   let row = k.takens.get(at) else { return nowhere }
   let way = row.way
-  // Each comparison asks this again of the choices that are open (`Premises.asks_again`), and what it says is the same.
-  if k.r.takes_way(row.nth) {
-    for nth in 0..way.ranges.count {
-      let it = k.ranges.get(i64(way.ranges.at) + nth) else { break }
-      k.r.narrow(it.atom, it.range)
-    }
-    goes_on_with(&k, way)
-    for nth in 0..way.facts.count { learns_kept(&k, sat(way.facts.at + nth)) }
+  for nth in 0..way.ranges.count {
+    let it = k.ranges.get(i64(way.ranges.at) + nth) else { break }
+    k.r.narrow(it.atom, it.range)
   }
+  goes_on_with(&k, way)
+  for nth in 0..way.facts.count { learns_kept(&k, sat(way.facts.at + nth)) }
   if k.c.writes == row.writes {
     for nth in 0..way.held.count {
       let it = k.held.get(i64(way.held.at) + nth) else { break }

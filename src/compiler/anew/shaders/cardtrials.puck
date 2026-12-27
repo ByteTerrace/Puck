@@ -9,7 +9,7 @@
 raw module CardTrials
 import Arenas
 import Evaluator
-import Fields
+import Bits
 import Floats
 import Kinds
 import Lists
@@ -59,7 +59,7 @@ positional fn low_bits(v: u64, bits: u32) -> u64 {
 
 positional fn signed(v: u64, bits: u32) -> i64 {
   // A lane of 32 bits or less has its sign in bit 31.
-  return Fields.signed(v, if bits <= 32 then 32 else 64)
+  return Bits.signed(v, if bits <= 32 then 32 else 64)
 }
 
 // Notes what stands in front of the code, and returns where the first block begins, or 0.

@@ -8,6 +8,7 @@
 /// Costs a few walks over the instructions.
 module Splitting
 import Allot
+import LiveRanges
 import Lir
 import Lists
 import Supplies
@@ -26,6 +27,7 @@ struct Work {
   under: Lists.List(Copy) // For each piece its value, in `to` and `from`.
   before: Lists.List(Copy)
   behind: Lists.List(Copy)
+  stores: Lists.List(u32)  // Where the copies of `behind` come to lie.
   part: u32
 }
 
@@ -52,8 +54,8 @@ positional fn count(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) {
         w.piece[v] = 0 else { continue }
         room.push(&w.found, v)
       }
-      w.seen[v] = sat((w.seen[v] else 0) + 1) else { continue }
-      if turn == 0 { w.used[v] = sat((w.used[v] else 0) + 1) else { continue } }
+      w.seen[v] = sat((w.seen[v]) + 1) else { continue }
+      if turn == 0 { w.used[v] = sat((w.used[v]) + 1) else { continue } }
     }
   }
 }
@@ -139,6 +141,7 @@ positional fn weave(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
     while back < w.behind.count bound greatest(u32) {
       let one = w.behind.used()[back] else { break }
       if one.at != n { break }
+      room.push(&w.stores, made.count)
       put_copy(&c, &room, &made, i, one)
       back = sat(back + 1)
     }
@@ -198,14 +201,14 @@ export positional fn split(c: &Lir.Code, homes: &Allot.Homes, room: &Supplies.Su
     wrap(w.part += 1)
     w.found.truncate(0)
     if next.head == n {
-      for k in n..=next.end { w.count(&c, &room, k) }
+      for k in n..sat(next.end + 1) { w.count(&c, &room, k) }
       w.cut(&c, &room, true)
       let head = c.ins.used()[n] else { break }
       for v in w.found.used() {
         let made = w.piece[v] else { continue }
         if made != 0 { room.push(&w.before, Copy(at = n, to = made - 1, from = v)) }
       }
-      for k in n..=next.end { w.rename(&c, &room, k) }
+      for k in n..sat(next.end + 1) { w.rename(&c, &room, k) }
       n = sat(next.end + 1)
       continue
     }
@@ -237,6 +240,33 @@ export positional fn split(c: &Lir.Code, homes: &Allot.Homes, room: &Supplies.Su
     framed[one.from] = true else { continue }
   }
   weave(&w, &c, &room)
-  to = Allot.Pieces(under = under, framed = framed)
+  to = Allot.Pieces(under = under, framed = framed, stores = w.stores.used())
   return not room.short
+}
+
+/// Takes away each copy back to a value that nothing reads before the value is written again, by [lives], which are of
+/// the code with its pieces. A value of a stretch is often not asked any more behind it.
+export positional fn prune(c: &Lir.Code, lives: &LiveRanges.Lives, room: &Supplies.Supply, pieces: Allot.Pieces) {
+  // By value the first of its stretches that has not ended yet, and 1: the copies come in the order of the code.
+  let at: &[u32] = room.zeros(c.regs.count)
+  if room.short { return }
+  let segments = lives.segments.used()
+  for n in pieces.stores {
+    let i = c.ins.used()[n] else { continue }
+    let to = c.defined(i)[0] else { continue }
+    let v = to.value
+    var k = at[v] else { continue }
+    if k == 0 { k = lives.first[v] else { continue } }
+    let here = sat(n * LiveRanges.points)
+    while k != 0 bound greatest(u32) {
+      let one = segments[k - 1] else { break }
+      if one.to > here { break }
+      k = one.next
+    }
+    at[v] = k else { continue }
+    if k == 0 { continue }
+    let one = segments[k - 1] else { continue }
+    if one.to > sat(here + LiveRanges.points) { continue }
+    c.ins.used()[n] = Lir.Ins(cold = i.cold, statement = i.statement) else { continue }
+  }
 }

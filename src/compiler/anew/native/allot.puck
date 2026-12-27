@@ -25,8 +25,9 @@ export struct Save { register: u8 = 0 bytes: u8 = 8 slot: u32 = 0 next: u32 = 0 
 
 /// What [Splitting] asks of the second choice. By value: the one that a piece holds a copy of, and 1, or 0, and
 /// whether it stays in the frame since pieces of it go into registers. Neither is joined with another, and a piece
-/// that gets no register lies where its value does. Both are empty at the first choice.
-export struct Pieces { under: [u32] framed: [bool] }
+/// that gets no register lies where its value does. [stores] are the instructions, in their order, that write a piece
+/// back to its value. All are empty at the first choice.
+export struct Pieces { under: [u32] framed: [bool] stores: [u32] }
 
 /// The places of all values.
 export struct Homes {

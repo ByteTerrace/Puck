@@ -31,6 +31,7 @@ import Shell
 import Sourcing
 import Supplies
 import Texts
+import Trapping
 import Trying
 
 // The addresses that the arena of a run begins with.
@@ -46,6 +47,8 @@ const report_bytes: u32 = 4096
 const most_steps: u64 = 10000000
 
 const not_tried: [u8] = "this block was not tried to its end: no machine code runs here, and the interpreter gave up"
+
+const lost: [u8] = "puckc bug finding what a test came to. Report a minimal program"
 
 // A cell of the interpreter has so many bytes.
 const cell_bytes: u32 = 64
@@ -101,6 +104,8 @@ export positional fn check_coded(
   room.open(&working.source)
   let all = stack(Lists.List(Trying.Block))
   Trying.blocks(&room, &h.program, &h.versions, &all)
+  // Without all blocks and what came of each, nothing says that they held.
+  if room.short { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
   if all.count != 0 {
     // Whether each block did not hold in the interpreter, so that it is not told of twice.
     let failed: &[bool] = room.zeros(all.count)
@@ -108,7 +113,7 @@ export positional fn check_coded(
     let left: &[bool] = room.zeros(all.count)
     run_all(&h, &room, all.used(), failed, left, &told, crew, &by)
     if Hosting.is_there(host) and not room.short {
-      run_coded(&h, &room, order, host, all.used(), failed, &told)
+      run_coded(&h, &room, order, host, all.used(), failed, &told, crew, &by)
     } else {
       for k in 0..length(left) {
         if not left[k] { continue }
@@ -117,6 +122,7 @@ export positional fn check_coded(
       }
     }
   }
+  if room.short { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
   working.close()
   return h.program.wrong == 0
 }
@@ -169,8 +175,8 @@ fn try_some(given: ptr) -> u32 {
   let room = stack(Supplies.Supply)
   room.open(&tester.kept.source)
   let m = &view_from_pointer(&[Pir.Module], t.module, 1)[0]
-  let rows = view_from_pointer([u32], t.rows, t.symbols)
-  let cells = view_from_pointer([u32], t.cells, t.symbols)
+  let rows = view_from_pointer([u32], t.rows, min(t.symbols, most_blocks))
+  let cells = view_from_pointer([u32], t.cells, min(t.symbols, most_blocks))
   let outcomes = view_from_pointer(&[Outcome], t.outcomes, min(t.count, most_blocks))
   let r = stack(Interpreter.Run)
   r.module = m
@@ -190,7 +196,11 @@ fn try_some(given: ptr) -> u32 {
       continue
     }
     out.stop = run(&r, &room, row - 1)
-    out.kept = Trying.read(kept_of(&room, &m, cells, k, r.cells))
+    if let kept = kept_of(&room, &m, cells, k, r.cells) {
+      out.kept = kept
+    } else {
+      out.stop = .none
+    }
     // What stopped in the middle left calls open.
     if out.stop != .done { Interpreter.unwind(&r, 0) }
   }
@@ -277,7 +287,81 @@ positional fn run_all(
   }
 }
 
-// Links the program and runs as machine code the blocks that held in the interpreter.
+// What came of a block as machine code.
+struct Ran {
+  way: Hosting.Way = .returned
+  kept: Trying.Kept = Trying.Kept()
+  is_run: bool = false
+  text: u64 = 0        // The address of the words of a fault, in the memory of the core that ran it,
+  count: u32 = 0       // and how many bytes they have.
+}
+
+// What the cores that run machine code share, none of which writes but its own results.
+struct Runs {
+  host: ptr
+  offsets: ptr         // Where the function of each block lies in the code,
+  stacks: ptr          // how much stack it takes,
+  cells: ptr           // and at which byte of the cells what it kept lies.
+  results: ptr
+  count: u32
+  next: u32
+  by: ptr
+  is_short: u32
+}
+
+// What one core runs code with: a copy of the program of its own, so its cells are its own.
+struct Runner { runs: ptr spot: ptr seat: u32 kept: Arenas.Arena }
+
+fn run_some(given: ptr) -> u32 {
+  let one = &view_from_pointer(&[Runner], given, 1)[0]
+  let all = &view_from_pointer(&[Runs], one.runs, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], all.by, 1)[0]
+  let host = &view_from_pointer(&[Hosting.Host], all.host, 1)[0]
+  let spot = &view_from_pointer(&[Hosting.Spot], one.spot, 1)[0]
+  if not one.kept.open(by = &by, first = first_bytes) {
+    atomic_exchange(u32, address(all.is_short), 1)
+    return 0
+  }
+  let room = stack(Supplies.Supply)
+  room.open(&one.kept.source)
+  let offsets = view_from_pointer([u32], all.offsets, min(all.count, most_blocks))
+  let stacks = view_from_pointer([u64], all.stacks, min(all.count, most_blocks))
+  let cells = view_from_pointer([u64], all.cells, min(all.count, most_blocks))
+  let results = view_from_pointer(&[Ran], all.results, min(all.count, most_blocks))
+  let report: &[u8] = room.zeros(report_bytes)
+  let ended = stack(Hosting.Ended)
+  ended.text = words_of(&room)
+  ended.seat = one.seat
+  Hosting.enter_seat(host, one.seat)
+  while true bound most_blocks {
+    let k = atomic_add(u32, address(all.next), 1)
+    let to = &results[k] else { break }
+    if not to.is_run { continue }
+    Hosting.clear(spot)
+    for n in 0..length(report) { report[n] = 0 }
+    ended.stack = sat((stacks[k] else 0) + u64(report_bytes))
+    Hosting.run(host, spot, offsets[k] else 0, report, &ended)
+    let memory = Hosting.cells(spot)
+    let at = cells[k] else 0
+    let bytes = memory[at..sat(at + u64(cell_bytes))] else {
+      atomic_exchange(u32, address(all.is_short), 1)
+      break
+    }
+    to.kept = Trying.read(bytes)
+    to.way = ended.way
+    if ended.way != .returned {
+      let said: &[u8] = room.zeros(min(ended.count, report_bytes))
+      for n in 0..length(said) { said[n] = ended.text[n] else { break } }
+      to.text = u64(address(said))
+      to.count = wrap(u32(length(said)))
+    }
+  }
+  if room.short { atomic_exchange(u32, address(all.is_short), 1) }
+  return 0
+}
+
+// Links the program and runs as machine code the blocks that held in the interpreter, on the cores of [crew], and tells
+// of those that do not hold, in their order.
 positional fn run_coded(
   h: &Making.Making,
   room: &Supplies.Supply,
@@ -286,42 +370,100 @@ positional fn run_coded(
   all: [Trying.Block],
   failed: [bool],
   told: &Told,
+  crew: Crews.Crew,
+  by: &Pages.System,
 ) {
   let image = stack(Binaries.Image)
   if not Making.program(&h, order, &image) { return }
-  let reason = stack(Texts.Writer(to = words_of(&room)))
-  let spot = Hosting.lay(host, &image, &room, &reason) else {
-    Sourcing.complain(&h.program, "puckc", room.copy(Texts.shortened(w = &reason)))
-    return
-  }
+  let count: u32 = u32(min(length(all), most_blocks))
   let m = &h.steps
   let cells = numbered_cells(&room, &m)
-  let report: &[u8] = room.zeros(report_bytes)
-  let ended = stack(Hosting.Ended)
-  ended.text = words_of(&room)
-  for k in 0..length(all) {
-    let one = all[k] else { break }
-    let is_told = failed[k] else true
-    if is_told { continue }
-    let entry = Making.entry_at(&h, asking(&room, wrap(u32(k)))) else {
+  let offsets: &[u32] = room.zeros(count)
+  let stacks: &[u64] = room.zeros(count)
+  let places: &[u64] = room.zeros(count)
+  let results: &[Ran] = room.zeros(count)
+  if room.short { return }
+  for k in 0..count {
+    let was_told = failed[k] else true
+    if was_told { continue }
+    let entry = Making.entry_at(&h, asking(&room, k)) else {
       Sourcing.complain(&h.program, "puckc", "puckc bug finding native test code. Report a minimal program")
+      return
+    }
+    let names = stack(Lists.List([u8]))
+    Trying.cell_names(&room, k, &names)
+    let name = names.get(0) else { return }
+    let number = cells[(Pir.find(of = &m, name = name) else 0)] else 0
+    if number == 0 {
+      Sourcing.complain(&h.program, "puckc", lost)
+      return
+    }
+    offsets[k] = entry.offset else { break }
+    stacks[k] = entry.stack else { break }
+    places[k] = u64(number - 1) * u64(cell_bytes) else { break }
+    if let one = &results[k] { one.is_run = true }
+  }
+  let many = min(min(max(crew.cores, 1), count), Trapping.seats)
+  let words: &[u64] = room.zeros((size(Runs) + size(Hosting.Host)) / 8 + 2)
+  let held: &[u64] = room.zeros(u64(many) * (size(Runner) / 8 + 1))
+  let lies: &[u64] = room.zeros(u64(many) * (size(Hosting.Spot) / 8 + 1))
+  if room.short or many == 0 or length(words) == 0 or u64(length(held)) * 8 < u64(many) * size(Runner)
+      or u64(length(lies)) * 8 < u64(many) * size(Hosting.Spot) {
+    return
+  }
+  let spots = view_from_pointer(&[Hosting.Spot], address(lies), many)
+  let shared = &view_from_pointer(&[Runs], address(words), 1)[0]
+  let own_host = address(words) + size(Runs)
+  let kept_host = &view_from_pointer(&[Hosting.Host], own_host, 1)[0]
+  kept_host = host
+  shared.host = own_host
+  shared.offsets = address(offsets)
+  shared.stacks = address(stacks)
+  shared.cells = address(places)
+  shared.results = address(results)
+  shared.count = count
+  shared.by = address(by)
+  let runners = view_from_pointer(&[Runner], address(held), many)
+  let cores = stack(Lists.List(u64))
+  var laid: u32 = 0
+  for k in 0..many {
+    let reason = stack(Texts.Writer(to = words_of(&room)))
+    let spot = Hosting.lay(host, &image, &room, &reason) else {
+      Sourcing.complain(&h.program, "puckc", room.copy(Texts.shortened(w = &reason)))
       break
     }
-    Hosting.clear(spot)
-    for n in 0..length(report) { report[n] = 0 }
-    ended.stack = sat(entry.stack + u64(report_bytes))
-    Hosting.run(host, spot, entry.offset, report, &ended)
-    let kept = Trying.read(kept_of(&room, &m, cells, wrap(u32(k)), Hosting.cells(spot)))
-    if ended.way == .returned and kept.what == 0 { continue }
-    told.failed = sat(told.failed + 1)
-    let how: [u8] = match ended.way {
-      returned { "" }
-      fault { room.joined([" failed in native code: ", (ended.text[0..ended.count] else "")]) }
-      endless { room.joined([" timed out in native code: ", (ended.text[0..ended.count] else "")]) }
-    }
-    tell(&h, &room, one, kept, how, " in native code")
+    spots[k] = spot else { break }
+    let one = &runners[k] else { break }
+    one.runs = address(shared)
+    one.spot = address(spots) + u64(k) * size(Hosting.Spot)
+    one.seat = k
+    room.push(&cores, u64(address(one)))
+    laid = sat(laid + 1)
   }
-  Hosting.close(host, spot)
+  if laid == many { Crews.try_run(crew, address(run_some), cores.used()) }
+  if shared.is_short != 0 or (laid == many and shared.next < count) {
+    Sourcing.complain(&h.program, "puckc", "out of memory running tests")
+  } else if laid == many {
+    for k in 0..count {
+      let got = results[k] else { break }
+      let one = all[k] else { break }
+      if not got.is_run or (got.way == .returned and got.kept.what == 0) { continue }
+      told.failed = sat(told.failed + 1)
+      let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
+      let how: [u8] = match got.way {
+        returned { "" }
+        fault { room.joined([" failed in native code: ", said]) }
+        endless { room.joined([" timed out in native code: ", said]) }
+      }
+      tell(&h, &room, one, got.kept, how, " in native code")
+    }
+  }
+  for k in 0..laid {
+    let one = &runners[k] else { break }
+    one.kept.close()
+    let spot = spots[k] else { break }
+    Hosting.close(host, spot)
+  }
 }
 
 // Room for the words of a reason, in memory of the run.
@@ -341,25 +483,23 @@ positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32) -> Inte
   return stop
 }
 
-// The bytes of the cells of the block at [nth], one behind the other, of all the cells [memory].
+// What the block at [nth] kept, of all the cells [memory], or `none` where its cell is not to be found, which is no
+// sign that it held.
 positional fn kept_of(
   room: &Supplies.Supply,
   m: &Pir.Module,
   cells: [u32],
   nth: u32,
   memory: [u8],
-) -> [u8] {
+) -> Trying.Kept? {
   let names = stack(Lists.List([u8]))
   Trying.cell_names(&room, nth, &names)
-  let all = stack(Lists.List(u8))
-  for name in names.used() {
-    let number = cells[(Pir.find(of = &m, name = name) else 0)] else 0
-    if number == 0 { continue }
-    let from = u64(number - 1) * u64(cell_bytes)
-    let bytes = memory[from..from + u64(cell_bytes)] else { continue }
-    room.push_all(&all, bytes)
-  }
-  return all.used()
+  let name = names.get(0) else { return none }
+  let number = cells[(Pir.find(of = &m, name = name) else 0)] else 0
+  if number == 0 { return none }
+  let from = u64(number - 1) * u64(cell_bytes)
+  let bytes = memory[from..from + u64(cell_bytes)] else { return none }
+  return Trying.read(bytes)
 }
 
 // The words of what a block says that does not hold. `{a}` stands for what is noted of it.

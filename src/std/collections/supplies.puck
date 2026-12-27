@@ -312,6 +312,20 @@ property(value: u64, shift: u32 in 0..64) {
   text.used() == Texts.decimal(value >> shift, stack([u8; Texts.longest_number]))
 }
 
+/// Puts all bytes of [item] behind [to], the lowest first.
+export positional fn push_bytes(of: &Supply, to: &Lists.List(u8), item: T) where T in u16, u32, u64 {
+  let bytes = stack([u8; size(T)])
+  store(T, bytes, item)
+  of.push_all(&to, bytes)
+}
+
+/// Puts so many of [with] behind [to] that its length is a multiple of [step].
+export positional fn fill_to(of: &Supply, to: &Lists.List(u8), step: u32 in 1.., with: u8) {
+  let over = to.count % step
+  if over == 0 { return }
+  for _ in over..step { of.push(&to, with) }
+}
+
 /// Appends [number] to [to] in minimal unsigned LEB128 encoding for [Readers.leb]. Each byte carries seven data bits,
 /// least significant group first. A shortage can leave a partial encoding.
 export positional fn push_leb(of: &Supply, to: &Lists.List(u8), number: u64) {

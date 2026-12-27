@@ -367,9 +367,13 @@ positional fn is_free(c: &Edited.Code, p: &Plan) -> bool {
 
 // ---- New steps
 
+// The name of what stands here has a `'`, as that of all that the compiler adds (`Lowered.hidden`): no name of a source
+// has one, so the steps can be written as text and read again.
+const added_name: [u8] = "wide'"
+
 positional fn fresh(c: &Edited.Code, type: Pir.Type) -> u32 {
   wrap(c.copies += 1)
-  return c.fresh(type, nowhere, "wide", c.copies)
+  return c.fresh(type, nowhere, added_name, c.copies)
 }
 
 // A step like [row] with one result of [type]: before [Plan.before], or at the end of [region].

@@ -219,6 +219,12 @@ export positional fn fresh(l: &Lowered, type: Pir.Type) -> u32 {
   return l.c.fresh(type, nowhere, "t.", l.c.values.count)
 }
 
+/// A value that the compiler adds beside those of the source, a parameter as a rule. Its name has a `'`, which no name
+/// of a source has, so that the two stay apart where steps are written as text and read again.
+export positional fn hidden(l: &Lowered, type: Pir.Type, name: [u8], number: u32) -> u32 {
+  return l.c.fresh(type, nowhere, l.c.room.joined([name, "'"]), number)
+}
+
 /// The same for the piece [nth] of what the source calls by the run [name], or for all of it for [nowhere].
 export positional fn named(l: &Lowered, type: Pir.Type, name: u32, nth: u32) -> u32 {
   let types = &l.types[0] else { return l.fresh(type) }

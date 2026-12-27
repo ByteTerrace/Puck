@@ -34,7 +34,7 @@ import Pir
 import Sorts
 import Spans
 import Tables
-import TextOrder
+import Views
 import Types
 import Weaving
 import Workers
@@ -426,8 +426,8 @@ positional fn tables(v: &Versions) {
     }
     t.merged_cells = t.o.m.cells.count
   }
-  v.o.now.sort(items = &new.used(), less = (a, b) { TextOrder.is_before(a.name, b.name) })
-  v.o.now.sort(items = &cells.used(), less = (a, b) { TextOrder.is_before(a.name, b.name) })
+  v.o.now.sort(items = &new.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  v.o.now.sort(items = &cells.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   for entry in new.used() {
     let t = &worker(entry.worker)[0]
     let one = t.o.m.tables.get(entry.nth) else { continue }
@@ -451,7 +451,7 @@ positional fn asks(v: &Versions) {
     }
     t.merged_wants = t.wants.count
   }
-  v.o.now.sort(items = &all.used(), less = (a, b) { TextOrder.is_before(a.name, b.name) })
+  v.o.now.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   for entry in all.used() {
     let t = &worker(entry.worker)[0]
     let want = t.wants.get(entry.nth) else { continue }

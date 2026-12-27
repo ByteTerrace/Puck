@@ -24,13 +24,13 @@ export positional fn takes_params(w: &Weaving.Loom) {
   let heads = w.l.f.params
   if w.l.f.role == .migrate {
     // What the state was before stands in front.
-    w.older = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "old", 0)
+    w.older = w.l.hidden(Pir.single(kind = .ptr), "old", 0)
     w.l.c.room.push(&params, w.older)
   }
   if is_played(w.l.f) {
     // The state of the module, and what the node says of the tick (`spec/abi.md` §1).
-    w.self = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "self", 0)
-    w.env = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "env", 0)
+    w.self = w.l.hidden(Pir.single(kind = .ptr), "self", 0)
+    w.env = w.l.hidden(Pir.single(kind = .ptr), "env", 0)
     w.l.c.room.push(&params, w.self)
     w.l.c.room.push(&params, w.env)
   }
@@ -74,11 +74,11 @@ export positional fn takes_params(w: &Weaving.Loom) {
   }
   takes_handed(&w, &params)
   if w.counts.depth != 0 {
-    w.deeper = w.l.c.fresh(Pir.single(kind = .u32), nowhere, "depth", 0)
+    w.deeper = w.l.hidden(Pir.single(kind = .u32), "depth", 0)
     w.l.c.room.push(&params, w.deeper)
   }
   if w.counts.total != 0 {
-    w.remains = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "calls", 0)
+    w.remains = w.l.hidden(Pir.single(kind = .ptr), "calls", 0)
     w.l.c.room.push(&params, w.remains)
   }
   w.l.c.set_params(w.l.region, params.used())
