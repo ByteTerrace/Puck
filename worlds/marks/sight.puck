@@ -1,0 +1,178 @@
+/// What lies behind the night printer, drawn over its picture. `marks.show(view = 1)` or the left shoulder button switches it.
+///
+/// It reads the printer and never writes to it, and does nothing at rest.
+module Sight
+import Bits
+import Gamepads
+import Histories
+import Letters
+import Press
+import Town
+
+input press: Marks
+input player: Gamepads.Gamepad
+
+export enum View: u8 {
+  none = 0
+  odds = 1            /// How often each kind came beside how often it should, and chi-square over the last 256 ticks.
+  marks = 2           /// Where the light of each row begins and where it ends: what is stored, in place of what is lit.
+  gains = 3           /// What the row would be worth with the chosen strip at each place. The one who plays by itself sees this.
+  draws = 4           /// The places of chance that the three strips came from, and the sheets.
+}
+const views: u32 = 5
+const past: u32 = 256
+const windows: u32 = Press.wide * Marks.rows
+
+export state {
+  view: View = .none
+  was_down: bool = false
+  ticks: u32 = 0
+  odd: Histories.History(u32, past)
+  gains: [i32; Press.wide] = 0
+  now: i32 = 0                               /// what the row is worth as it is
+  marks: [u32x2; Marks.rows] = u32x2(0)
+  share: [fixed64; Press.kinds] = 0          /// how often a kind came, against how often it should
+  says: u32x3 = (0, 0, 0)
+}
+
+tick {
+  let is_down = Gamepads.is_down(gamepad = player, some = .left_shoulder)
+  if is_down and not was_down { view = match view { none { .odds } odds { .marks } marks { .gains } gains { .draws } draws { .none } } }
+  was_down = is_down
+  if view == .none { return }
+  wrap(ticks += 1)
+  odd.add(tick = press.ticks, entry = u32(press.odd) else greatest(u32))
+  match view {
+    none {}
+    odds {
+      for kind in 0..Press.kinds {
+        let due = u128(press.drawn) * press.weights[kind]
+        share[kind] = if due == 0 then 0 else fixed64(min(u128(press.seen[kind]) * Marks.total * 1024 / due, 4096)) / 1024
+      }
+      says = (wrap(press.drawn), u32(press.odd) else 0, u32(press.worst_odd) else 0)
+    }
+    marks {
+      for y in 0..Marks.rows { marks[y] = (wrap(press.marks[y]), press.marks[y] >> 32) }
+      var all: u32 = 0
+      for row in press.marks { wrap(all += popcount(row)) }
+      says = (all, press.row, press.wrong.times)
+    }
+    gains {
+      let row = press.marks[press.row]
+      let wanted = press.wanted[press.row]
+      let kind = press.offers[press.slot].kind
+      now = Press.worth(lit = Bits.prefix_xor(marks = row), wanted = wanted)
+      for at in 0..Press.wide {
+        gains[at] = Press.worth(lit = Bits.prefix_xor(marks = row ^ Press.marks(kind = kind, at = at)), wanted = wanted)
+      }
+      says = (sat(now), sat(max(for g in gains { g }) else 0), popcount(wanted))
+    }
+    draws { says = (press.dealt, press.stamped, press.melted) }
+  }
+}
+
+/// Draws the view with a number of [View], and returns how many there are.
+export fn show(own: &State, _who: asker in 0..8, view: u32 in 0..views) -> u32 {
+  own.view = match view { 0 { .none } 1 { .odds } 2 { .marks } 3 { .gains } 4 { .draws } }
+  return views
+}
+
+const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+const none_there: float32x4 = (2, 2, 0, 1)
+
+fn on_screen(p: float32x2, size: float32x2) -> float32x4 { return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1) }
+
+pass signs: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
+    let k = u32(n)
+    let c = square[i]
+    let which = latest(view)
+    if which == .odds {
+      if k < 2 { return (on_screen(p = (0, -2.4) + c * (15.4, 4.5), size = screen_size), (0, 0, 0.02, if k == 0 then 0.8 else 0)) }
+      if k < 2 + 2 * Press.kinds {
+        // For each kind a column as high as it should be, and before it one as high as it is.
+        let j = k - 2
+        let kind = j / 2
+        let due = float32(latest(press.weights[kind])) * 0.6
+        let high = if j % 2 == 0 then due else due * latest(share[kind])
+        let x = -13 + float32(kind) * 1.7
+        let half = if j % 2 == 0 then 0.62 else 0.36
+        let ink: float32x4 = if j % 2 == 0 then (0.3, 0.4, 0.6, 0.6) else (1, 0.75, 0.3, 1)
+        return (on_screen(p = (x + c.x * half, 1.2 - high * (0.5 - 0.5 * c.y)), size = screen_size), ink)
+      }
+      let t = k - 2 - 2 * Press.kinds
+      if t < past {
+        let odd = min(float32(latest(odd.entries[(latest(odd.next) + t) % past])), 100)
+        let hot = clamp(odd / 30, 0, 1)
+        let x = 1.2 + float32(t) * 0.054
+        return (on_screen(p = (x + c.x * 0.027, 1.2 - max(odd * 0.07, 0.03) * (0.5 - 0.5 * c.y)), size = screen_size), (0.3 + 0.7 * hot, 1 - 0.7 * hot, 0.5, 1))
+      }
+      // The line that chance does not go over.
+      if t == past { return (on_screen(p = (8.1, -5.8) + c * (6.9, 0.02), size = screen_size), (1, 0.2, 0.2, 1)) }
+      return (none_there, (0, 0, 0, 0))
+    }
+    if which == .marks and k < windows {
+      let y = k / Press.wide
+      let x = k % Press.wide
+      let row = latest(marks[y])
+      let half = if x < 32 then row.x >> x else row.y >> (x & 31)
+      if half & 1 == 0 { return (none_there, (0, 0, 0, 0)) }
+      let before = popcount(if x < 32 then row.x & ((1 << (x & 31)) - 1) else row.x) + (if x < 32 then 0 else popcount(row.y & ((1 << (x & 31)) - 1)))
+      let p = Town.first + (float32(x) - 0.5, -float32(y)) * Town.step + c * (0.05, 0.31)
+      return (on_screen(p = p, size = screen_size), if before % 2 == 0 then (0.2, 1, 0.5, 1) else (1, 0.25, 0.6, 1))
+    }
+    if which == .gains and k < Press.wide {
+      let gain = float32(latest(gains[k]) - latest(now))
+      let good = gain > 0
+      let foot = Town.first.y - (float32(latest(press.row)) + 0.6) * Town.step.y
+      let p = (Town.first.x + float32(k) * Town.step.x + c.x * 0.18, foot - 1.6 - gain * 0.12 * (0.5 - 0.5 * c.y) - 0.03 * c.y)
+      return (on_screen(p = p, size = screen_size), if good then (0.3, 1, 0.5, 0.95) else (1, 0.3, 0.35, 0.8))
+    }
+    return (none_there, (0, 0, 0, 0))
+  }
+  fragment(ink: float32x4) -> color0 { (ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w) }
+  draw 6, instances = windows
+}
+
+const label: u32 = 8
+const number: u32 = 10
+const line: u32 = label + number
+const labels: [[u8; label]] = [
+  "        ", "        ", "        ",
+  "DRAWS   ", "CHI2    ", "WORST   ",
+  "MARKS   ", "ROW     ", "FAULTS  ",
+  "NOW     ", "BEST    ", "WANTED  ",
+  "DEALT   ", "STAMPED ", "MELTED  ",
+]
+
+pass words: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
+    let which = latest(view)
+    let c = square[i]
+    let at = c * 0.5 + (0.5, 0.5)
+    if which == .none { return (none_there, at, 0, (0, 0, 0)) }
+    let k = u32(n)
+    let row = k / line
+    let x = k % line
+    if row < 3 {
+      let three = latest(says)
+      let value = if row == 0 then three.x else if row == 1 then three.y else three.z
+      let bits = if x < label then Letters.dots(code = shown(labels[u32(which) * 3 + row][x]))
+          else Letters.digit(value = value, place = line - 1 - x, least = 1)
+      let p = (-15.2 + float32(x) * 0.36, 6.6 + float32(row) * 0.6) + c * (0.15, 0.2)
+      return (on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
+    }
+    // The place of chance under each strip on offer: the ticket, and behind it the number of the draw.
+    let s = row - 3
+    if which != .draws or s >= Marks.slots { return (none_there, at, 0, (0, 0, 0)) }
+    let index = latest(press.offers[min(s, Marks.slots - 1)].words)
+    let bits = Letters.digit(value = if x < 9 then index.x % 1000000000 else index.y % 1000000000, place = (17 - x) % 9, least = 9)
+    let p = (-12.6 + 9.5 * float32(s) + float32(x % 9) * 0.36, if x < 9 then -7.1 else -6.5) + c * (0.15, 0.2)
+    return (on_screen(p = p, size = screen_size), at, bits, (0.6, 0.9, 1))
+  }
+  fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if not Letters.is_lit(dots = bits, at = at) { discard }
+    (ink, 1)
+  }
+  draw 6, instances = 6 * line
+}

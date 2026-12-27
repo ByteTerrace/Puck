@@ -1,0 +1,188 @@
+/// The picture of the night printer: houses by the sea whose windows a brass press lights, and what the water makes of
+/// them.
+module Town
+import Letters
+import Press
+
+input press: Marks
+
+const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+/// How wide a window is with its wall, and how high.
+export const step: float32x2 = (0.46, 0.62)
+/// The middle of the first window of the street, from the middle of the picture.
+export const first: float32x2 = (-14.49, 4.2)
+const shore: float32 = 4.62
+const cells: u32 = Press.wide * Marks.rows
+const none_there: float32x4 = (2, 2, 0, 1)
+
+// A shader has no numbers of 64 bits, so each row comes in two halves.
+state {
+  wanted: [u32x2; Marks.rows] = u32x2(0)
+  hint: u32x2 = (0, 0)                       // the windows that the next stamp turns
+}
+
+fn halves(row: u64) -> u32x2 { return (wrap(row), row >> 32) }
+
+tick {
+  for y in 0..Marks.rows { wanted[y] = halves(row = press.wanted[y]) }
+  hint = halves(
+    row = if press.phase == .printing then Press.windows(kind = press.offers[press.slot].kind, at = press.at) else 0,
+  )
+}
+
+fn on_screen(p: float32x2, size: float32x2) -> float32x4 { return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1) }
+
+// Whether bit [x] is set in a row of two halves.
+fn has(row: u32x2, x: u32) -> bool { return (if x < 32 then row.x >> x else row.y >> (x & 31)) & 1 == 1 }
+
+fn spot(p: float32x2) -> float32 { return fract(sin_turns(sum(p * (12.9898, 78.233)) * 0.159) * 43758.5) }
+
+pass sky: graphics(screen, clear = (0.004, 0.006, 0.02, 1)) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p = square[i] * (16.0, 9.0)
+    (on_screen(p = p, size = screen_size), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let time = float32(latest(press.ticks) % 100000)
+    let sea = p.y > shore
+    // Over the water the same sky lies upside down, shorter and torn by the waves.
+    let depth = p.y - shore
+    let wave = sin_turns(depth * 1.7 / (0.4 + depth * 0.3) - time * 0.003) * 0.12 * depth
+    let q: float32x2 = if sea then (p.x + wave, shore - depth * 2.6) else p
+    let high = clamp((shore - q.y) / 14, 0, 1)
+    var c = (0.10, 0.055, 0.13) * (1 - high) * (1 - high) + (0.008, 0.014, 0.05) * (0.5 + high)
+    // The moon, and stars that stand in squares of their own.
+    let m = q - (10.5, -5.6)
+    let r = sqrt(sum(m * m))
+    let bite = sqrt(sum((m - (0.45, -0.2)) * (m - (0.45, -0.2))))
+    c += (0.95, 0.9, 0.75) * (1 - smoothstep(0.95, 1.0, r)) * smoothstep(0.85, 1.05, bite)
+    c += (0.2, 0.2, 0.28) * exp(-r * 0.8)
+    if not sea {
+      let place = q * 1.6 - fract(q * 1.6)
+      let chance = spot(p = place)
+      if chance > 0.8 {
+        let d = fract(q * 1.6)
+            - (0.5, 0.5)
+            - ((spot(p = place + (7, 3)) - 0.5) * 0.7, (spot(p = place + (1, 9)) - 0.5) * 0.7)
+        let blink = 0.6 + 0.4 * sin_turns(time * 0.004 + chance * 40)
+        c += (0.8, 0.85, 1.0) * exp(-sum(d * d) * 420) * blink
+      }
+    } else {
+      c = c * (0.75, 0.85, 1.0) * (0.95 - depth * 0.1)
+    }
+    (c, 1)
+  }
+  draw 6
+}
+
+// Each window with its wall, and behind them each once more in the water.
+pass windows: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x4, wall: float32) {
+    let k = u32(n) % cells
+    let x = k % Press.wide
+    let y = min(k / Press.wide, Marks.rows - 1)
+    let is_water = u32(n) >= cells
+    let is_house = has(row = latest(wanted[y]), x = x)
+    let is_lit = latest(press.lit[y][x])
+    if not is_house and not is_lit { return (none_there, (0, 0), (0, 0, 0, 0), 0) }
+    let c = square[i]
+    // Light that stands where no house is: a red lantern in the air.
+    let warm = spot(p = (float32(x) * 0.37 + 1, float32(y) * 0.61))
+    var ink: float32x3 = (0.03, 0.035, 0.07)
+    if is_lit { ink = if is_house then (1, 0.62 + 0.2 * warm, 0.25 + 0.3 * warm * warm) else (1, 0.16, 0.12) }
+    if latest(press.phase) == .failed { ink = ink * (0.45, 0.5, 0.9) }
+    if latest(press.phase) == .done and is_lit and is_house {
+      ink = ink * (1.15 + 0.35 * sin_turns(float32(latest(press.since)) * 0.02 - float32(x + y) * 0.03))
+    }
+    let wall: float32 = if is_house then 1 else 0
+    if not is_water {
+      let p = first + (float32(x), -float32(y)) * step + c * step * 0.5
+      return (on_screen(p = p, size = screen_size), c, (ink, 1), wall)
+    }
+    let down = 0.16 + float32(y) * 0.24
+    let time = float32(latest(press.ticks) % 100000)
+    let sway = sin_turns(down * 0.9 - time * 0.004) * 0.05 * (1 + down)
+    let p = (first.x + float32(x) * step.x + sway, shore + down) + c * (step.x * 0.5, 0.12)
+    let fade = 0.55 * (1 - down / 4.4)
+    return (on_screen(p = p, size = screen_size), c, (ink, fade), wall)
+  }
+  fragment(p: float32x2, ink: float32x4, wall: float32) -> color0 {
+    let pane = max(abs(p.x) - 0.56, abs(p.y) - 0.58)
+    let inside = 1 - smoothstep(-0.05, 0.08, pane)
+    // The cross of the window, and the light that falls on the wall around it.
+    let bar = smoothstep(0.03, 0.12, min(abs(p.x), abs(p.y + 0.1)))
+    let glass = inside * (0.72 + 0.28 * bar) * ink.w
+    let around = wall * ink.w
+    let c = (ink.x, ink.y, ink.z) * glass
+        + ((0.016, 0.018, 0.04) + (ink.x, ink.y, ink.z) * 0.07) * around * (1 - inside)
+    (c, max(glass, around))
+  }
+  draw 6, instances = 2 * cells
+}
+
+// The press: a rail over the row, and the light that the strip would throw.
+pass rail: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
+    let c = square[i]
+    if latest(press.phase) != .printing { return (none_there, c, (0, 0, 0)) }
+    let y = first.y - float32(latest(press.row)) * step.y
+    let time = float32(latest(press.ticks) % 100000)
+    let flash = float32(latest(press.flash)) / 20
+    if n < 2 {
+      let side: float32 = if n == 0 then -0.33 else 0.33
+      let p = (0.0, y + side) + c * (15.3, 0.035)
+      return (on_screen(p = p, size = screen_size), c, (0.6, 0.4, 0.15) * (0.6 + flash))
+    }
+    let x = min(u32(n - 2), Press.wide - 1)
+    if not has(row = latest(hint), x = x) { return (none_there, c, (0, 0, 0)) }
+    let p = (first.x + float32(x) * step.x, y) + c * step * 0.5
+    return (on_screen(p = p, size = screen_size), c, (0.25, 0.75, 0.8) * (0.4 + 0.15 * sin_turns(time * 0.02)))
+  }
+  fragment(p: float32x2, ink: float32x3) -> color0 { (ink * (1 - 0.4 * max(abs(p.x), abs(p.y))), 1) }
+  draw 6, instances = 2 + Press.wide
+}
+
+// The three strips on offer stand above the town, the chosen one in the light.
+pass offers: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
+    let c = square[i]
+    let s = min(u32(n) / 16, Marks.slots - 1)
+    let x = u32(n) % 16
+    let kind = latest(press.offers[s].kind)
+    let is_chosen = latest(press.slot) == s
+    let ink: float32x3 = if is_chosen then (0.3, 0.95, 1) else (0.18, 0.3, 0.42)
+    if x == 15 {
+      let p = (-9.5 + 9.5 * float32(s), -7.55) + c * (3.2, 0.02)
+      return (on_screen(p = p, size = screen_size), c, ink * 0.7)
+    }
+    let long = Press.reach[kind]
+    // The two kinds with gaps are told by what lies between.
+    if x >= long or (kind == 6 and x == 2) or (kind == 7 and x % 2 == 1) { return (none_there, c, (0, 0, 0)) }
+    let p = (-9.5 + 9.5 * float32(s) + (float32(x) - float32(long - 1) * 0.5) * step.x, -8.05) + c * step * (0.42, 0.45)
+    return (on_screen(p = p, size = screen_size), c, ink)
+  }
+  fragment(p: float32x2, ink: float32x3) -> color0 { (ink * (0.9 - 0.4 * p.y * p.y), 1) }
+  draw 6, instances = 16 * Marks.slots
+}
+
+const digits: u32 = 4
+// The score on the left, and on the right how many sheets of paper are left.
+pass numbers: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
+    let c = square[i]
+    let at = c * 0.5 + (0.5, 0.5)
+    let place = u32(n) % digits
+    let is_paper = u32(n) >= digits
+    let value: u32 = if is_paper then latest(press.paper) else sat(u32(latest(press.score)))
+    let x: float32 = if is_paper then 15.2 else -12.8
+    let p = (x - 0.66 * float32(place), -8.1) + c * (0.27, 0.36)
+    let low = is_paper and value < 15
+    let ink: float32x3 = if low then (1, 0.3, 0.2) else if is_paper then (0.9, 0.85, 0.7) else (1, 0.72, 0.3)
+    (on_screen(p = p, size = screen_size), at, Letters.digit(value = value, place = place, least = 1), ink)
+  }
+  fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if not Letters.is_lit(dots = bits, at = at) { discard }
+    (ink, 1)
+  }
+  draw 6, instances = 2 * digits
+}
