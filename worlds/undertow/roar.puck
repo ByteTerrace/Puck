@@ -8,6 +8,7 @@ const hertz: u32 = 178956
 const bells = 6
 // Notes that go with one another in any order.
 const notes: [u32; 6] = [392, 440, 523, 587, 659, 784]
+const song: [u32; 16] = [392, 392, 523, 0, 392, 392, 587, 0, 659, 587, 523, 440, 392, 0, 392, 0]
 
 export struct Bell { phase: u32 = 0 pace: u32 = 0 level: i32 = 0 }
 
@@ -27,6 +28,7 @@ export state {
   caught: u32 = 0
   phase: Undertow.Phase = .rest
   hurt_at: u32 = 0
+  beat_at: u32 = 0
 }
 
 // A soft bow in place of a sine, from -1024 to 1024.
@@ -47,6 +49,16 @@ tick {
   if game.phase == .fall and game.caught > caught {
     state.strike(hertz_of = notes[(game.caught / 12) % 6] * (1 + min(game.caught / 72, 2)), level = 900000)
   }
+  // They sing as they carry her, and they know one song.
+  if game.phase == .dark and game.since > Undertow.gathered and game.since % 16 == 0 and game.stop == 0 {
+    let note = song[(game.since / 16) % 16]
+    if note > 0 {
+      state.strike(hertz_of = note, level = 1500000)
+      state.strike(hertz_of = note / 2, level = 1100000)
+    }
+  }
+  if game.beat_at != beat_at { blow = 240000 }
+  beat_at = game.beat_at
   if game.hurt_at != hurt_at { state.strike(hertz_of = 98, level = 3600000) }
   if game.phase == .drain and phase == .fall {
     blow = 1000000
@@ -65,6 +77,7 @@ tick {
         hang { 0 }
         fall { 1100 + near * 3 }
         drain { 900 }
+        dark { 200 }
       }
   let want_silk: i64 = if phase == .haul then pull else 0
   let pitch: u32 = clamp(46 + pull * 70 / 1024)

@@ -51,7 +51,8 @@ positional fn film(c: float32x3) -> float32x3 { return c / (float32x3(1) + c * 0
 
 // 0 the eye and the clock. 1 where it looks and the height of the wall. 2 what is right of it and the front. 3 the
 // curl, the flood, the pull, how much shines. 4 where she stands, how much the threads hold, the shaking, the flash.
-pass shared: compute(5) {
+// 5 how far she lies on her back, how far out they carried her, how bright her lamp is, and how long ago her wings beat.
+pass shared: compute(6) {
   kernel(i: element_index) -> float32x4 {
     let clock = float32(shown(game.ticks)) / 60
     let mx = shown(game.x)
@@ -72,6 +73,12 @@ pass shared: compute(5) {
     if i == 2 { return (unit3(cross3((0, 0, 1), on)), shown(game.front)) }
     if i == 3 { return (shown(game.curl), shown(game.flood), pull, if is_down then shown(game.held) else pull) }
     let holds = if phase == .haul then 1 else if phase == .hang then clamp(1 - since / 8, 0, 1) else 0
+    if i == 5 {
+      let beat = if latest(game.beat_at) == 0 then 1000 else float32(latest(game.ticks)) - float32(latest(game.beat_at))
+      if phase != .dark { return (0, 0, 1, beat) }
+      let flicker = if since < 40 and fract(since * 0.13) < 0.5 then 0.5 else 0
+      return (smoothstep(30, 110, since), shown(game.carried), flicker, 1000)
+    }
     let flash = if phase == .drain then clamp(1 - since / 26, 0, 1) * shown(game.held) else 0
     return (mx, holds, shake, flash)
   }
@@ -316,7 +323,16 @@ pass sand: graphics(screen, depth) {
     c = c + glow * thread * 0.55 * exp(far * 0.035)
     // Her lamp lies warm on it.
     let l = long2((p.x - mx, p.y * 0.8 - 0.4))
-    c = c + amber * (0.55 * exp(-l * l * 0.16) + 0.1 * exp(-l * 0.3)) * (0.35 + 0.4 * hollow + 0.25 * max(ribs, 0))
+    c = c
+        + amber
+            * shared[5].z
+            * (0.55 * exp(-l * l * 0.16) + 0.1 * exp(-l * 0.3))
+            * (0.35 + 0.4 * hollow + 0.25 * max(ribs, 0))
+    // A beat of her wings runs over the sand as a ring.
+    if shared[5].w < 34 {
+      let off = long2((p.x - mx, p.y)) - shared[5].w * 0.45
+      c = c + mix(cream, glow, 0.5) * exp(-off * off * 1.4) * (1 - shared[5].w / 34) * 0.9
+    }
     // Foam as far as the flood stands.
     let edge = shared[3].y + (noise((p.x * 0.5, clock * 0.4)) - 0.5) * 4 + (noise((p.x * 2, clock)) - 0.5) * 0.9
     if p.y < edge and shared[3].y > shared[2].w - 60 {
@@ -373,7 +389,15 @@ positional fn hit(home: float32x3, ray: float32x3, a: float32x3, b: float32x3, c
 }
 
 // The light on a body: the moon from behind the sea, the sea itself, and the lamp on her back.
-positional fn lit(ink: float32x3, n: float32x3, at: float32x3, d: float32x3, shine: float32, mx: float32) -> float32x3 {
+positional fn lit(
+  ink: float32x3,
+  n: float32x3,
+  at: float32x3,
+  d: float32x3,
+  shine: float32,
+  mx: float32,
+  on: float32,
+) -> float32x3 {
   let moon = clamp(dot3(n, (-0.42, -0.55, 0.72)), 0, 1)
   let sea = clamp(-n.y * 0.6 + 0.4, 0, 1)
   let rim = pow(1 - abs(dot3(n, d)), 3)
@@ -385,7 +409,7 @@ positional fn lit(ink: float32x3, n: float32x3, at: float32x3, d: float32x3, shi
       * ((0.075, 0.05, 0.15)
           + (0.62, 0.6, 0.85) * steps
           + (0.02, 0.4, 0.42) * sea * (0.12 + shine * 0.8)
-          + amber * lamp * 1.5)
+          + amber * lamp * 1.5 * on)
       + ((0.3, 0.3, 0.55) + glow * shine * 0.9) * rim * 0.7
 }
 
@@ -505,7 +529,7 @@ pass army: graphics(screen, depth) {
     let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
     let at = p + (shared[0].x, shared[0].y, shared[0].z)
     let colour: float32x3 = (ink.x, ink.y, ink.z)
-    let seen = lit(colour, n, at, unit3(p), shared[3].w, shared[4].x) + colour * ink.w
+    let seen = lit(colour, n, at, unit3(p), shared[3].w, shared[4].x, shared[5].z) + colour * ink.w
     let far = clamp((-at.y - 12) / 70, 0, 0.7)
     ((film(mix(seen, (0.12, 0.05, 0.15), if ink.w > 0 then 0 else far)), 1), (0, 0, near, t * deep))
   }
@@ -581,7 +605,7 @@ pass whale: graphics(screen, depth) {
     var colour: float32x3 = (ink.x, ink.y, ink.z)
     // A pale throat with pleats.
     if ink.w == 0 and n.z < -0.25 { colour = if fract(n.z * 9) < 0.3 then (0.16, 0.2, 0.36) else (0.5, 0.5, 0.62) }
-    ((film(lit(colour, n, at, unit3(p), 0.5, shared[4].x) + colour * ink.w), 1), (0, 0, near, t * deep))
+    ((film(lit(colour, n, at, unit3(p), 0.5, shared[4].x, 1) + colour * ink.w), 1), (0, 0, near, t * deep))
   }
   draw 6, instances = whale_parts
 }
@@ -597,6 +621,18 @@ positional fn hand(side: float32, pull: float32, holds: float32, clock: float32,
   let hauls: float32x3 = (side * (0.5 + 0.22 * pull), -0.75 + 1.25 * pull, 2.45 + 0.45 * pull + shiver)
   let cast: float32x3 = (side * 0.95, -1, 2.35)
   return rest + (hauls - rest) * smoothstep(0, 0.12, pull) * holds + (cast - rest) * thrown * (1 - holds)
+}
+
+// She lies back, for [lie] from 0 to 1.
+positional fn laid(p: float32x3, lie: float32) -> float32x3 {
+  let c = cos_turns(lie * 0.24)
+  let s = sin_turns(lie * 0.24)
+  return (p.x, p.y * c + p.z * s, p.z * c - p.y * s)
+}
+// Where they hold her, [out] towards the sea. They do not walk in step.
+positional fn borne(lie: float32, out: float32, clock: float32) -> float32x3 {
+  let hop = abs(sin_turns(clock * 1.7)) * 0.12 + sin_turns(clock * 0.85) * 0.04
+  return (0, out - 1.1 * lie, (1.32 + hop) * lie)
 }
 
 pass moth: graphics(screen, depth) {
@@ -643,7 +679,7 @@ pass moth: graphics(screen, depth) {
       ink = if side < 0 then (1, 0.9, 0.78, 0) else shell
     } else if k == 2 {
       egg = ball(head + (side * 0.17, -0.17, 0.03), (0.1, 0.12, 0.13))
-      ink = (1, 0.55, 0.12, 1.6)
+      ink = (1, 0.55, 0.12, 1.6 * shared[5].z)
     } else if k == 3 {
       egg = bone(hip, knee, 0.155)
     } else if k == 4 {
@@ -681,7 +717,7 @@ pass moth: graphics(screen, depth) {
             0.22 + j2 * 0.105 - j2 * j2 * 0.011
           )
       egg = bone(p, q, if k == 19 then 0.055 else 0.03)
-      ink = if k == 19 then (1, 0.6, 0.2, 1.4) else (0.95, 0.8, 0.62, 0)
+      ink = if k == 19 then (1, 0.6, 0.2, 1.4 * shared[5].z) else (0.95, 0.8, 0.62, 0)
     } else if k == 20 {
       // The lamp on her back, and the frame that holds it.
       if side < 0 {
@@ -689,12 +725,16 @@ pass moth: graphics(screen, depth) {
       } else {
         egg = ball((0, 0.24 + lean * 0.8, 1.5 - 0.1 * pull), (0.23, 0.13, 0.27))
       }
-      ink = if side < 0 then (1, 0.6, 0.18, 2.4 + 0.5 * sin_turns(clock * 0.8)) else steel
+      ink = if side < 0 then (1, 0.6, 0.18, (2.4 + 0.5 * sin_turns(clock * 0.8)) * shared[5].z) else steel
     } else {
       egg = ball((side * 0.2, 0.12 + lean * 0.5, 1.18 - 0.1 * pull), (0.09, 0.12, 0.16))
       ink = shell
     }
-    egg.at = egg.at + (shared[4].x + drift * egg.at.z * 0.12, 0, 0)
+    let lie = shared[5].x
+    egg.at = laid(egg.at, lie) + borne(lie, shared[5].y, clock) + (shared[4].x + drift * egg.at.z * 0.12, 0, 0)
+    egg.a = laid(egg.a, lie)
+    egg.b = laid(egg.b, lie)
+    egg.c = laid(egg.c, lie)
     let e = eye_of(shared[0], shared[1], shared[2], screen_size)
     let at = corner_of(e, egg, square[i])
     let there = project(e, at)
@@ -716,7 +756,10 @@ pass moth: graphics(screen, depth) {
     let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
     let at = p + (shared[0].x, shared[0].y, shared[0].z)
     let colour: float32x3 = (ink.x, ink.y, ink.z)
-    ((film(lit(colour, n, at, unit3(p), shared[3].w, shared[4].x) + colour * ink.w), 1), (0, 0, near, t * deep))
+    (
+      (film(lit(colour, n, at, unit3(p), shared[3].w, shared[4].x, shared[5].z) + colour * ink.w), 1),
+      (0, 0, near, t * deep)
+    )
   }
   draw 6, instances = moth_parts
 }
@@ -748,21 +791,28 @@ pass wings: graphics(screen, depth) {
     // At rest they are half closed. They open with what she holds, and beat once when she lets go.
     let phase = latest(game.phase)
     let since = float32(shown(game.since))
-    let beat = if phase == .hang then sin_turns(min(since / 30, 1) * 0.5) * 0.16 else 0
-    let open = 0.13
+    let gust = shared[5].w
+    let beat = if gust < 26 then sin_turns(gust / 26) * 0.12
+        else if phase == .hang then sin_turns(min(since / 30, 1) * 0.5) * 0.16
+        else 0
+    let lie = shared[5].x
+    let spread = 0.13
         - 0.075 * pull * holds
         + beat
         + sin_turns(clock * (0.3 + pull * 0.2)) * 0.012
         + sin_turns(clock * 8) * 0.004 * pull
+    // Carried, they lie over the crowd as a blanket.
+    let open = spread * (1 - lie) - 0.02 * lie
     let lift = turn * (1 + 0.25 * pull * holds)
     let flat = cos_turns(lift) * far
     let up = sin_turns(lift) * far
     let lean = pull * 0.34 * holds
-    let at: float32x3 = (
-      shared[4].x + side * (0.14 + flat * cos_turns(open)) + shown(game.drift) * 0.2,
+    let stood: float32x3 = (
+      side * (0.14 + flat * cos_turns(open)) + shown(game.drift) * 0.2,
       0.2 + lean * 0.9 + flat * sin_turns(open) + far * far * 0.05,
       1.62 - 0.1 * pull + up
     )
+    let at = laid(stood, lie) + borne(lie, shared[5].y, clock) + (shared[4].x, 0, 0) - (0, 0, lie * far * far * 0.12)
     let e = eye_of(shared[0], shared[1], shared[2], screen_size)
     (project(e, at), (cos_turns(turn), sin_turns(turn)) * far, at)
   }
@@ -803,7 +853,8 @@ pass wings: graphics(screen, depth) {
     let to: float32x3 = (shared[4].x, 0.6, 1.5) - at
     let lamp = 1 / (0.35 + sum(to * to) * 0.9)
     // The light of the moon and of the sea comes through them.
-    let c = ink * ((0.2, 0.15, 0.34) + (0.1, 0.55, 0.55) * shine * 0.6 + amber * lamp * 0.75) + fire
+    let c = ink * ((0.2, 0.15, 0.34) + (0.1, 0.55, 0.55) * shine * 0.6 + amber * lamp * 0.75 * shared[5].z)
+        + fire * (0.12 + 0.88 * shared[5].z)
     (film(c), 1)
   }
   draw 6 * wing_out * wing_around, instances = 2
@@ -868,7 +919,7 @@ pass halos: graphics(screen, depth, blend = add) {
       let pull = shared[3].z
       var at: float32x3 = (shared[4].x, 0.62 + pull * 0.27, 1.45)
       var size: float32 = 1.1
-      var ink = amber * 0.42
+      var ink = amber * 0.42 * shared[5].z
       if k > 0 and k < 3 {
         at = hand(side, pull, shared[4].y, clock, 0) + (shared[4].x, 0.2, 0)
         size = 0.4 + 0.9 * pull
@@ -1001,7 +1052,9 @@ pass answer: graphics(screen, blend = over) {
     let white = sheet * smoothstep(0, 0.35, flash) * 0.9
     let red = hurt * hurt * 0.5
     let c = (0.86, 1, 0.97) * white + alarm * red
-    (c, clamp(max(white, max(dark, red)), 0, 1))
+    // It goes dark over her, and comes back for the next one.
+    let gone = if latest(game.phase) == .dark then smoothstep(400, 465, float32(shown(game.since))) else 0
+    (c * (1 - gone), clamp(max(max(white, gone), max(dark, red)), 0, 1))
   }
   draw 3
 }
