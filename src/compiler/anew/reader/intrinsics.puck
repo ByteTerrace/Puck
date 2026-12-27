@@ -482,6 +482,8 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let to = Operators.kind_of(&c, type)
     made.is_cut = of.is == .value
         and (from == to or (from.is_integer() and not Bounds.full(from).within(Bounds.full(to))))
+    // `sat(u32(n))` says its width also where `n` has it already, so it is not one that somebody forgot.
+    if made.is == .value and (of.is != .value or made.value != of.value) { c.draft.says_type(made.value) }
     let is_other = lanes == 1 and is_number
     if becomes != .wrap or not is_other { return made }
     // To its place it goes from the type that the source says, which is meant.
