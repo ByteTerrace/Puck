@@ -5,7 +5,9 @@
 #
 #   link           the seed links the new compiler: `make` (whole/selfmaking) and `puckc` (whole/commanding)
 #   x64 wide web   cases and src/std for that target, without and with the passes, and what differs between the two
-#   cases          all three of them
+#   arm            the same for ARM64 programs of Linux. $ARM_RUN stands in front of each and runs it, as `qemu-aarch64`
+#                  or `podman exec -w <this folder> <container>`; without one they are made and not run
+#   cases          x64, wide and web
 #   faulty         cases/refused: whether each gets the code that it says on the line that it says it of
 #   same           the compiler made by itself with the passes against the one of the seed: exit codes, messages and bytes
 #   self           time and most memory of the self-link by today's compiler and by the new one, 1 and 6 threads, 3 times
@@ -62,6 +64,7 @@ first() { grep -v ': \(error \)\{0,1\}\(E018\|T043\|X005\|D002\):' "$1" | grep -
 one() {
   flat=$(echo "$4" | tr '/' '-'); flat=${flat%.puck}; at=$o/try/$1; p=$at/$flat$exe; said=$at/$flat.txt
   passes=; [ "$3" = - ] || passes=$3
+  [ $2 = arm ] && passes="$passes --linux"
   timeout $make_time "${BY:-$make}" $2 $p $4 $passes -- @$o/std.list > $said 2>&1; code=$?; how=
   sum=-; [ $code = 0 ] && sum=$(cksum < $p | tr ' ' '-')
   case $code in 0) ;; 4) how=refused ;; 124) how=slow ;; *) how="stops $code" ;; esac
@@ -70,6 +73,8 @@ one() {
   elif [ -z "$how" ]; then
     if [ $2 = web ]; then
       if [ "$node" ]; then timeout $run_time "$node" --stack-size=7000 $here/case.mjs $p > $said 2>&1; code=$?; else code=none; fi
+    elif [ $2 = arm ]; then
+      if [ "${ARM_RUN:-}" ]; then timeout $run_time $ARM_RUN ./$p > $said 2>&1 < /dev/null; code=$?; else code=none; fi
     else timeout $run_time ./$p > $said 2>&1 < /dev/null; code=$?; fi
     case $code in 0) how=right ;; 1) how=wrong ;; none) how=made ;; 124) how=endless ;; *) how="ends $code" ;; esac
     [ "$how" = right ] && { grep -Eq '^ *(example|property|identity)' $4 || how=bare; }
@@ -190,7 +195,7 @@ what() {
   case $1 in link) rm -f $o/bin/*; linked; commands ;; same | self | ticks) ;; *) linked ;; esac
   case $1 in
     link) ;;
-    x64 | wide | web) target $1 ;;
+    x64 | wide | arm | web) target $1 ;;
     cases) for one in x64 wide web; do target $one; done ;;
     faulty) refused ;;
     same) linked; same ;;
