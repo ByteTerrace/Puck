@@ -24,6 +24,7 @@ const has: [Has] = [
   ("cache", "--older --remove"),
   ("worktree", "--remove --hook"),
   ("seed", "--make"),
+  ("mcp", "--tool-timeout"),
   ("check", "--links --root --each --fix --json --unjudged --platform --passes --scribble --update-cases --worker"),
   ("link", "--platform --isa --root --out-file --subsystem --reveals --product --company --version --version-text --description"),
   ("build", "--out --platform"),
