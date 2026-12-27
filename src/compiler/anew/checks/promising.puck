@@ -35,7 +35,7 @@ export struct Maker {
 }
 
 /// Begins anew, for code of ARM64 if [is_arm] and else of x86-64. All comes from the source of [room].
-export fn begin(p: &Maker, is_arm: bool, room: &Supplies.Supply) {
+export positional fn begin(p: &Maker, is_arm: bool, room: &Supplies.Supply) {
   p.room = room
   p.stretches = Lists.List(memory = [])
   p.shaped = Lists.List(memory = [])
@@ -201,7 +201,7 @@ positional fn signature(
 }
 
 /// Says what the function [of] of [m] takes and gives.
-export fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {
+export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {
   let f = m.functions.get(of) else { return }
   let taken = stack(Lists.List(Word))
   let given = stack(Lists.List(Word))
@@ -232,7 +232,7 @@ positional fn preserved(is_arm: bool) -> u128 {
 }
 
 /// Says that the instruction behind which the code is at [next] calls the function [callee] of [m].
-export fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, callee: u32, next: u32) {
+export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, callee: u32, next: u32) {
   let f = m.functions.get(callee) else { return }
   let taken = stack(Lists.List(Word))
   let given = stack(Lists.List(Word))
@@ -264,7 +264,7 @@ export fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, callee: u32,
 
 /// Says that the call behind which the code is at [next] is the routine that writes zeros over the bytes at its first
 /// operand, as many as its second says.
-export fn erases(p: &Maker, next: u32) {
+export positional fn erases(p: &Maker, next: u32) {
   let first: u32 = general(p.is_arm, 0, false)
   let second: u32 = general(p.is_arm, 1, false)
   p.room.push(&p.called, Lastcheck.Called(
@@ -278,7 +278,7 @@ export fn erases(p: &Maker, next: u32) {
 }
 
 /// Says that the call behind which the code is at [next] is the routine that gives back a secret as a public value.
-export fn reveals(p: &Maker, next: u32) {
+export positional fn reveals(p: &Maker, next: u32) {
   let first: u32 = general(p.is_arm, 0, false)
   p.room.push(&p.called, Lastcheck.Called(
     next = next,
@@ -291,7 +291,7 @@ export fn reveals(p: &Maker, next: u32) {
 
 /// Says that the [bytes] bytes of the frame from [at] on, counted from the stack pointer of the entry, are a buffer.
 /// Where the buffers lie only whoever laid the frame out knows; nothing of secrets is taken from that.
-export fn buffers(p: &Maker, at: i64, bytes: i64) {
+export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   var from = sat(at + i64(Lastcheck.half_words) * 8)
   let end = sat(from + bytes)
   while from < end bound greatest(u32) {
@@ -306,7 +306,7 @@ export fn buffers(p: &Maker, at: i64, bytes: i64) {
 }
 
 /// Ends the promise: it shows what was told since [begin].
-export fn ends(p: &Maker) {
+export positional fn ends(p: &Maker) {
   p.promise.stretches = p.stretches.used()
   p.promise.calls = p.called.used()
   p.promise.buffers = p.buffered

@@ -15,6 +15,7 @@ import Crews
 import Cycles
 import Declaring
 import Dividing
+import Predecessor
 import Entering
 import Feeding
 import Grammar
@@ -81,6 +82,8 @@ export struct Given {
   /// name there.
   derived: [Subjects.Derived] = []
   derived_types: [u32] = []
+  /// The descriptor of the state that a running world has of this module, which its `migrate` reads, or nothing.
+  before: [u8] = []
   /// What is known of where views lie, for all modules of the program ([Auditing.summaries]), one list or none.
   lies: &[Lists.List(Summaries.Lies)] = []
   cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none.
@@ -121,6 +124,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Entering.all(&c, node)
   Scripting.place(&c)
   let items = Ordering.all(&c)
+  if length(given.before) > 0 { c.older = Predecessor.read(&c.s, given.before) }
   to.machine.begin(c.s.desk.types, c.s.others, c.s.here, &by)
   ordered(&c, &to.machine, &to.proving, items)
   let cores = max(given.crew.cores, 1)
@@ -355,6 +359,11 @@ positional fn worked_out(c: &Writing.Writer, machine: &Machines.Machine, item: O
 export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
+  // Without the state before there is nothing for a `migrate` to take over, and nobody knows what it reads.
+  if f.role == .migrate and c.older == 0 {
+    if let own = &c.s.m.functions.used()[at] { own.state = .known }
+    return
+  }
   if f.role != .chosen and f.first == nowhere { prepared(&c, &machine, f.node) }
   Bodywork.written(&c, at)
 }

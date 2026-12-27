@@ -7,6 +7,7 @@ import Core
 import Dispatching
 import Draft
 import Edges
+import Successors
 import Kinds
 import Lists
 import Operators
@@ -162,6 +163,8 @@ export positional fn goes_to(c: &Writing.Writer, from: u32, to: u32) -> bool {
   if a.is.form == .plain and b.is.form == .plain {
     return a.is.kind == b.is.kind and a.is.lanes == b.is.lanes and c.s.limits(from).within(c.s.limits(to))
   }
+  // Inside `migrate` what comes from the state before goes into what is like it now.
+  if c.older != 0 and Successors.are_same(&c.s, from, to) { return true }
   return false
 }
 

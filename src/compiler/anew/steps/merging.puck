@@ -8,6 +8,7 @@ module Merging
 import Lists
 import Output
 import Pir
+import Spans
 import Types
 
 /// The number in the program [to] of the symbol [symbol] of [from].
@@ -85,6 +86,20 @@ export positional fn function(to: &Output.Output, from: &Output.Output, f: Pir.F
   to.room.push_all(&to.m.operands, body.operands)
   to.room.push_all(&to.m.numbers, body.numbers)
   to.room.push_all(&to.m.names, body.names)
+  for one in body.distances {
+    var row = one
+    row.shape = shape(&to, &from, one.shape)
+    to.room.push(&to.m.distances, row)
+  }
+  for one in body.fillers {
+    var row = one
+    row.symbol = name(&to, &from, one.symbol)
+    row.shape = shape(&to, &from, one.shape)
+    to.room.push(&to.m.fillers, row)
+  }
+  // [Pir.finish] does not close these two.
+  made.params = Spans.since(at = made.params.at, end = to.m.params.count)
+  made.gives = Spans.since(at = made.gives.at, end = to.m.outcomes.count)
   Pir.finish(of = &to.m, function = &made)
   to.room.push(&to.m.functions, made)
   return made.name

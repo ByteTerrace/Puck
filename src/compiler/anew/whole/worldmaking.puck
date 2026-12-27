@@ -66,13 +66,22 @@ export struct Order {
   target: Targets.Which = .x64
   windows: bool = true           /// Which system a node runs on.
   crew: Crews.Crew = Crews.Crew()
+  /// The plan of the world as it runs, or nothing, and the descriptors of the states that its blocks have. With it a
+  /// `migrate` takes over what such a state has, and the new plan says how.
+  before: [u8] = []
+  layouts: [[u8]] = []
+  before_table: [u8] = []    /// The digest of the code table of that plan for this processor, or nothing,
+  before_before: [u8] = []   /// and of the one that it names as the table before it.
 }
+
+// A module with a `migrate`: what that says, and whether a state of the running plan waits for it.
+export struct Taking { name: [u8] said: [u8] takes: bool }
 
 /// An image of code, by its digest.
 export struct Image { digest: [u8] = [] bytes: [u8] = [] }
 
 // A file that was added, which the reading for the numbers takes again.
-struct Added { path: [u8] text: [u8] }
+export struct Added { path: [u8] text: [u8] }
 
 // A number that an instance has in place of the one of its module: of the instance [instance] the input [input] of the
 // module, with the text [said] of a world and the text [type] of its type until [values] are worked out.
@@ -89,6 +98,8 @@ export struct Maker {
   cache: BuildCaches.Cache
   made: Composing.Composed        /// The plan, once [compose] returned `true`,
   images: Lists.List(Image)      /// and the images that it names.
+  takings: Lists.List(Taking)
+  blocks: u64                    // How many blocks the running plan has.
 }
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
@@ -140,6 +151,14 @@ const no_memory: [u8] = "the system gives no memory"
 /// where there is none.
 export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   let by = &system(&w)[0]
+  w.takings.clear()
+  w.blocks = 0
+  if length(order.before) > 0 {
+    let at = first_position(for home in w.homes.used() where home.tree.own_name(home.at, 1) == name) else {
+      return refuse(&w, name, "no file declares a world or a node with this name")
+    }
+    if not running(&w, sat(u32(at)), order) { return false }
+  }
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
   let homes = w.homes.used()
   let own = first_position(for home in homes where home.tree.own_name(home.at, 1) == name) else {
@@ -164,6 +183,96 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   tell(&w, &work, name)
   if not is_checked or w.program.wrong > 0 { return false }
   return composed(&w, &work, name, order)
+}
+
+// ---- What runs
+
+const two_before: [u8] = "a `migrate` reads one layout, and the running world has two for this module"
+
+// Finds for each instance of the home number [own] whose module has a `migrate` the state that the running plan has of
+// it, unless that was taken over before. It goes by the text of the declaration, since the modules are read after.
+positional fn running(w: &Maker, own: u32, order: Order) -> bool {
+  let p = stack(Pens.Pen)
+  p.read(order.before, &w.kept.source)
+  let plan = stack(Blueprints.Plan)
+  if not Blueprints.pass(&p, &plan) { return refuse(&w, "puckc", "the running plan cannot be read") }
+  w.blocks = length(plan.blocks)
+  let layouts: &[[u8]] = w.room.zeros(length(order.layouts))
+  for k in 0..length(layouts) { layouts[k] = digest(&w, order.layouts[k] else "") else { break } }
+  let t = &Sourcing.table(&w.program)[0] else { return refuse(&w, "puckc", no_memory) }
+  let home = w.homes.get(own) else { return false }
+  let tree = &home.tree
+  let end = tree.node(home.at).next
+  // By the number of a unit the descriptor that its `migrate` reads.
+  let found: &[[u8]] = w.room.zeros(w.program.units.count)
+  for id in home.at..max(home.at, end) {
+    if tree.kind(id) != .Instance { continue }
+    let has_key = tree.own_token_of(id = id, kind = .Colon, nth = 0) != none
+    let module = tree.own_name(id, if has_key then 1 else 0)
+    let k = first_position(for unit in w.program.units.used() where t.run(unit.name) == module) else { continue }
+    let said = migration(&w, sat(u32(k)))
+    if said == "" { continue }
+    note_taking(&w, module, said, false)
+    let key = tree.own_name(id, 0)
+    let lineage = tree.child(id, .Lineage)
+    for block in plan.blocks {
+      let was = lineage != nowhere
+          and any(for nth in 0..64 { block.key != "" and tree.own_name(lineage, nth) == block.key })
+      if block.key != key and not was { continue }
+      let mark = migrated_mark(&w, block.key, said)
+      if any(for x in plan.migrations { x.from == mark }) { continue }
+      let text = first_position(for name in layouts where name == block.layout) else { continue }
+      let state = order.layouts[text] else continue
+      if let place = &found[k] {
+        if length(place) > 0 and place != state { return refuse(&w, module, two_before) }
+        place = state
+      }
+    }
+  }
+  for k in 0..length(found) {
+    let state = found[k] else { break }
+    if length(state) == 0 { continue }
+    let unit = w.program.units.get(k) else { continue }
+    let module = t.run(unit.name)
+    note_taking(&w, module, migration(&w, sat(u32(k))), true)
+    Sourcing.runs(&w.program, module, state)
+  }
+  return true
+}
+
+positional fn note_taking(w: &Maker, module: [u8], said: [u8], takes: bool) {
+  let at = first_position(for one in w.takings.used() where one.name == module) else {
+    w.room.push(&w.takings, Taking(name = module, said = said, takes = takes))
+    return
+  }
+  if takes { let _ = w.takings.set(index = at, item = Taking(name = module, said = said, takes = true)) }
+}
+
+// The tokens of the `migrate` of the module of the unit [k], or nothing if it has none.
+positional fn migration(w: &Maker, k: u32) -> [u8] {
+  let unit = w.program.units.get(k) else { return "" }
+  let file = &Sourcing.file_of(&w.program, k)[0] else { return "" }
+  let tree = &file.tree
+  let block = tree.child(unit.node, .Migrate)
+  if block == nowhere { return "" }
+  let text = stack(Lists.List(u8))
+  for n in tree.node(block).first..max(tree.node(block).first, tree.node(block).end) {
+    w.room.push_all(&text, tree.tokens.text(n))
+    w.room.push(&text, ' ')
+  }
+  return text.used()
+}
+
+// By which a plan knows that the state of the block [key] was taken over by a `migrate` that says [said].
+positional fn migrated_mark(w: &Maker, key: [u8], said: [u8]) -> [u8] {
+  let mark = stack(Lists.List(u8))
+  w.room.push_all(&mark, "puck.migrated.v1\0")
+  let two = stack([u8; 2])
+  store(u16, two, wrap(u16(length(key))))
+  w.room.push_all(&mark, two)
+  w.room.push_all(&mark, key)
+  w.room.push_all(&mark, said)
+  return digest(&w, mark.used())
 }
 
 // Tells what is wrong with the declaration.
@@ -238,6 +347,12 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   asked.pictures = digest_of_sources(&w, true, said.used())
   asked.processor = if not row.registers then .web else if row.chip == .arm64 then .arm64 else .x86_64
   asked.graphics = if not row.registers then Composing.graphics_web else Composing.graphics_vulkan
+  asked.before = order.before
+  asked.before_table = order.before_table
+  asked.before_before = order.before_before
+  asked.layouts = order.layouts
+  let kinds: &[[u8]] = w.room.zeros(w.blocks)
+  asked.kinds = kinds
   Composing.compose(of = &work, order = &asked, to = &w.made, from = &w.kept.source)
   tell(&w, &work, name)
   if w.made.stop == .none { return true }
@@ -479,7 +594,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   sheet.state = state.used()
   sheet.tick = Blueprints.none
   sheet.begin = Blueprints.none
-  sheet.migrated = ""
+  sheet.migrated = first(for one in w.takings.used() where one.name == name { one.said }) else ""
   sheet.migrate = Blueprints.none
   shows(&w, &s, sheet)
   if not passes(&w, &s, sheet) { return false }
@@ -553,6 +668,14 @@ positional fn imaged(
     let f = s.m.functions.get(n) else { break }
     if f.role != .begin or f.marks & .imported != .none { continue }
     sheet.begin = roots.count
+    w.room.push(&roots, v.asked(k, n, 0))
+  }
+  // What takes over the state before stands behind that, where one waits for it.
+  let takes = any(for one in w.takings.used() { one.takes and one.name == sheet.name })
+  for n in 0..s.m.functions.count {
+    let f = s.m.functions.get(n) else { break }
+    if not takes or f.role != .migrate or f.marks & .imported != .none { continue }
+    sheet.migrate = roots.count
     w.room.push(&roots, v.asked(k, n, 0))
   }
   v.make()

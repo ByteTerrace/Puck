@@ -1,0 +1,182 @@
+/// The state that `migrate` reads as `old`. All that is known of it is its descriptor (`spec/layout.md` §4), so its
+/// structs and enums have no name of their own ([Successors.name]), and nothing says what they begin with.
+module Predecessor
+import Edges
+import Successors
+import Kinds
+import Layouts
+import Lists
+import Pir
+import Readers
+import Subjects
+import Types
+
+// How many bytes of a descriptor stand before its types.
+const types_at: u64 = 32
+
+/// The type of the state before, or 0 if [text] is no descriptor of one. It costs one walk over the types of it.
+export positional fn read(s: &Subjects.Subject, text: [u8]) -> u32 {
+  let l = stack(Layouts.Layout)
+  if not opened(&s, &l, text) { return 0 }
+  let known: &[u32] = s.kept.zeros(length(l.types))
+  // A type stands behind all that are in it.
+  for k in 0..min(length(known), length(l.types)) { known[k] = type(&s, l, wrap(u32(k)), known) }
+  return known[l.root] else 0
+}
+
+/// Whether the descriptors [a] and [b] say the same but for what the fields begin with.
+export positional fn are_alike(s: &Subjects.Subject, a: [u8], b: [u8]) -> bool {
+  return said(&s, a) == said(&s, b)
+}
+
+// The types that the descriptor [text] says, or nothing if it is none.
+positional fn said(s: &Subjects.Subject, text: [u8]) -> [u8] {
+  let l = stack(Layouts.Layout)
+  if not opened(&s, &l, text) { return "" }
+  return text[types_at..wrap(length(text) - length(l.image))] else ""
+}
+
+positional fn opened(s: &Subjects.Subject, l: &Layouts.Layout, text: [u8]) -> bool {
+  let types: &[Layouts.Type] = s.kept.zeros(length(text) / 4)
+  return l.open(types = types, text = text) == .none
+}
+
+// The type at [nth] of the layout [l], which is made of those in [known]. A population has none by itself, since it is
+// called like the field that holds it.
+positional fn type(s: &Subjects.Subject, l: Layouts.Layout, nth: u32, known: [u32]) -> u32 {
+  let one = l.types[nth] else { return 0 }
+  let r = stack(Readers.Reader)
+  r.open(l.text[one.from..] else "")
+  if one.kind == .array {
+    return s.typed(Types.Type(form = .array, of = known[one.of] else 0, count = one.count))
+  }
+  if one.kind == .vector {
+    let of = l.types[one.of] else { return 0 }
+    let lanes: u8 = clamp(one.count, 1, 32)
+    if of.bounds == 0 { return s.typed(Types.Type(form = .plain, kind = kind(of), lanes = lanes)) }
+    return limited(&s, l, of, lanes)
+  }
+  if one.kind == .handle {
+    let name = s.run(r.string())
+    return name_type(&s, name, r.word())
+  }
+  if one.kind == .record { return record(&s, l, one, known) }
+  if one.kind == .named { return choice(&s, l, one, known) }
+  if one.kind == .pool { return 0 }
+  return if one.bounds == 0 then s.plain(kind(one)) else limited(&s, l, one, 1)
+}
+
+positional fn kind(of: Layouts.Type) -> Kinds.Kind { return Kinds.Kind(wrap(u8(u32(of.kind)))) else .none }
+
+// The type of the names of the members of the population [name], of which there are at most [count].
+positional fn name_type(s: &Subjects.Subject, name: u32, count: u32) -> u32 {
+  let last = Edges.of(if count == 0 then 0 else count - 1)
+  let slot = s.typed(Types.Type(
+    form = .plain,
+    kind = .u32,
+    lanes = 1,
+    low = s.limit(Edges.of(0)),
+    high = s.limit(last),
+  ))
+  let types = &s.desk.types[0] else { return 0 }
+  let parts = stack([Types.Part; 3])
+  parts[0] = Types.Part(name = s.run("slot"), type = slot)
+  parts[1] = Types.Part(name = s.run("generation"), type = s.plain(.u32))
+  parts[2] = Types.Part(name = s.run("population"), type = s.plain(.u64))
+  return s.typed(Types.Type(
+    form = .record,
+    marks = .names,
+    count = count,
+    name = name,
+    home = s.run(""),
+    parts = types.enter_parts(parts),
+  ))
+}
+
+// The type of [lanes] numbers of the type [of], which says its least and its greatest.
+positional fn limited(s: &Subjects.Subject, l: Layouts.Layout, of: Layouts.Type, lanes: u8) -> u32 {
+  let ends = l.text[of.bounds..] else ""
+  let low = end(kind(of), ends[0..of.bytes] else "")
+  let high = end(kind(of), ends[of.bytes..2 * u64(of.bytes)] else "")
+  return s.typed(Types.Type(form = .plain, kind = kind(of), lanes = lanes, low = s.limit(low), high = s.limit(high)))
+}
+
+// The number of [kind] whose lowest [bytes] these are.
+positional fn end(kind: Kinds.Kind, bytes: [u8]) -> Edges.End {
+  let last = bytes[wrap(length(bytes) - 1)] else 0
+  let fill: u8 = if last >= 128 and kind.sort() != .unsigned then 255 else 0
+  var bits: u256 = 0
+  var k: u32 = 32
+  while k > 0 bound 32 {
+    k -= 1
+    bits = (bits << 8) | u256(bytes[k] else fill)
+  }
+  return Edges.read(kind, wrap(i256(bits)))
+}
+
+positional fn record(s: &Subjects.Subject, l: Layouts.Layout, one: Layouts.Type, known: [u32]) -> u32 {
+  let r = stack(Readers.Reader)
+  r.open(l.text[one.of..] else "")
+  let parts: &[Types.Part] = s.kept.zeros(one.count)
+  let own = stack(Layouts.Field)
+  for k in 0..length(parts) {
+    Layouts.next_field(r = &r, to = &own)
+    let key = s.run(own.key)
+    let of = l.types[own.type] else { return 0 }
+    var type = known[own.type] else 0
+    if of.kind == .pool {
+      let member = known[of.of] else 0
+      type = s.typed(Types.Type(form = .population, of = member, count = of.count, name = key, home = s.run("")))
+    }
+    let each = l.types[of.of] else of
+    var bits: u32 = 0
+    if of.used != 0 {
+      let count: u32 = clamp(Layouts.used_bits(of = of, each = each))
+      let word = s.limit(Edges.of(count))
+      bits = s.typed(Types.Type(form = .measure, count = count, low = word, high = word))
+    }
+    parts[k] = Types.Part(name = key, type = type, was = names(&s, own.was), bits = bits) else { break }
+  }
+  let types = &s.desk.types[0] else { return 0 }
+  return s.typed(Types.Type(form = .record, name = s.run(Successors.name), parts = types.enter_parts(parts)))
+}
+
+positional fn choice(s: &Subjects.Subject, l: Layouts.Layout, one: Layouts.Type, known: [u32]) -> u32 {
+  let r = stack(Readers.Reader)
+  one.open_variants(text = l.text, r = &r)
+  let of = l.types[one.of] else { return 0 }
+  let types = &s.desk.types[0] else { return 0 }
+  let lists = stack([u32; 2])
+  let said = stack(Layouts.Variant)
+  for list in 0..2 {
+    let parts: &[Types.Part] = s.kept.zeros(r.entries())
+    for k in 0..length(parts) {
+      Layouts.next_variant(r = &r, form = one.form, to = &said)
+      var own = Types.Part(name = s.run(said.key), number = s.limit(Edges.of(said.number)), was = names(&s, said.was))
+      if said.type != Layouts.nothing { own.type = known[said.type] else 0 }
+      if one.form.says_values() { own.bare = names(&s, said.bare) }
+      parts[k] = own
+    }
+    if one.form == .optional and list == 0 {
+      return s.typed(Types.Type(form = .maybe, of = (parts[1] else Types.Part()).type))
+    }
+    lists[list] = types.enter_parts(parts)
+  }
+  return s.typed(Types.Type(
+    form = .choice,
+    kind = kind(of),
+    marks = if one.form == .flags then .set else if one.form == .payloads then .none else .numbered,
+    name = s.run(Successors.name),
+    parts = lists[0],
+    retired = lists[1],
+  ))
+}
+
+// The names in [list], which something had before, as a run.
+positional fn names(s: &Subjects.Subject, list: [u8]) -> u32 {
+  let r = stack(Readers.Reader)
+  r.open(list)
+  let all = stack(Lists.List(u32))
+  for _ in 0..r.half() { s.work.push(&all, s.run(r.string())) }
+  return if all.count == 0 then 0 else s.list_of(all.used())
+}

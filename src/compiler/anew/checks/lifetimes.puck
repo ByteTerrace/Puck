@@ -15,8 +15,12 @@
 /// summary, with the source that decides it, and a caller that knows what that source says ends them. What the members
 /// of a struct show of each other is a fact of the module ([Summaries.Lies]).
 ///
-/// It does not follow, and lets pass: one element of a row put back by number; what a function of another module puts
-/// into a struct; a call through a table of functions, beyond that it keeps all; a mark that a block or a callee makes
+/// A function also says what it reads of what its parameters showed when it was called, which a caller may not have
+/// ended, and which members it leaves with other views. An element put back through the reference that changed it is as
+/// it was.
+///
+/// It does not follow, and lets pass: a loop over a row after each element was written again; what a function of
+/// another module puts into a struct; a call through a table of functions, beyond that it keeps all; a mark that a block or a callee makes
 /// for itself; views in memory more than two deep; more than 63 places, 8 things given back or 4 blocks moved.
 ///
 ///     let lives = stack(Lifetimes.Lifetimes)
@@ -73,9 +77,16 @@ export struct State {
   written: u64 = 0
   moved: u64 = 0
   renewed: u64 = 0
+  rewritten: u64 = 0   /// The places that a callee wrote, so that what is read there is what it put,
+  first: Held = Held() /// and what was stored through references and may be taken back.
+  second: Held = Held()
   ended: u32 = 0
   is_reached: bool = false
 }
+
+// A view that was stored through a reference, where a later step puts back what was there: what the places [to] hold
+// beside the rest. [at] is one more than the step of the store, or 0 for none.
+struct Held { at: u32 = 0 to: u64 = 0 what: u64 = 0 }
 
 // What the sources at some places do with a block that moves, and the entry by which a caller would know it, or 0.
 struct Decided { says: Givers.Says = .nothing asks: u32 = 0 }
@@ -99,6 +110,8 @@ export struct Lifetimes {
   knows: u32 = 0
   moves: u64x4 = u64x4(0)  /// What the function moves of what it is handed ([Summaries.Whole.moves]),
   wrote: u64 = 0           /// and into which of its parameters it writes, a bit for each.
+  writes: &[u64] = []      /// Of each parameter the members under it that it writes ([Summaries.Each.writes]).
+  exit_dead: u64 = 0       /// What is over on some way out.
   faulted: u32 = 0
   count: u32 = 0          /// How many places there are.
   references: u32 = 0
@@ -108,12 +121,27 @@ export struct Lifetimes {
   ends: u64x4 = u64x4(0)  /// whose memory is given back,
   late: u64x4 = u64x4(0)  /// what is read behind that,
   since: u32 = 0          /// and from which mark on.
+  reads: u64x4 = u64x4(0) /// What it reads of what it was handed.
+}
+
+// What a parameter showed, as one side of two that may be the same.
+positional fn either(a: Held, b: Held) -> Held {
+  if a.at == 0 { return b }
+  if a.at != b.at { return a }
+  return Held(at = a.at, to = a.to | b.to, what = a.what | b.what)
 }
 
 positional fn joined(a: State, b: State) -> State {
   if not a.is_reached { return b }
   if not b.is_reached { return a }
+  var first = either(a.first, if b.first.at == a.second.at then Held() else b.first)
+  var second = either(a.second, if b.second.at == a.first.at then Held() else b.second)
+  if a.first.at != 0 and a.first.at == b.second.at { first = either(first, b.second) }
+  if a.second.at != 0 and a.second.at == b.first.at { second = either(second, b.first) }
   return State(
+    rewritten = a.rewritten | b.rewritten,
+    first = first,
+    second = second,
     dead = a.dead | b.dead,
     gone = a.gone | b.gone,
     written = a.written & b.written,
@@ -127,7 +155,8 @@ positional fn joined(a: State, b: State) -> State {
 // Whether a turn ends as it began.
 positional fn is_settled(a: State, b: State) -> bool {
   return a.dead == b.dead and a.gone == b.gone and a.written == b.written and a.ended == b.ended
-      and a.moved == b.moved and a.renewed == b.renewed
+      and a.moved == b.moved and a.renewed == b.renewed and a.rewritten == b.rewritten and a.first.at == b.first.at
+      and a.first.what == b.first.what and a.second.at == b.second.at and a.second.what == b.second.what
 }
 
 positional fn value_of(l: &Lifetimes, v: u32) -> Core.Value { return l.body.values[v] else Core.Value() }
@@ -172,17 +201,17 @@ positional fn place(l: &Lifetimes, of: Abodes.Abode) -> u32 {
 positional fn is_of(a: Abodes.Abode, b: Abodes.Abode) -> bool {
   let is_param = a.kind == .place or (a.kind == .found and not a.is_own)
   let also = b.kind == .place or (b.kind == .found and not b.is_own)
-  let may_be = a.elem == 0 or b.elem == 0 or a.elem == b.elem
+  let may_be = Abodes.may_be(a.elem, b.elem)
   return a.root == b.root and is_param == also and (is_param or a.kind != .room) and may_be
 }
 
-// The places [of] with the element [nth] of the array that lies there, one more than its number.
+// The places [of] with the element [nth] of the array that lies there, as [Abodes.Abode.elem] names it.
 positional fn elements(l: &Lifetimes, of: u64, nth: u32) -> u64 {
   var made = of & Abodes.outer
   for k in 0..l.count {
     if of & Abodes.bit(k) == 0 { continue }
     var one = abode(&l, k)
-    if (one.kind != .place and one.kind != .local) or one.elem != 0 or one.path == 0 {
+    if (one.kind != .place and one.kind != .local) or one.elem != 0 {
       made = made | Abodes.bit(k)
       continue
     }
@@ -190,6 +219,17 @@ positional fn elements(l: &Lifetimes, of: u64, nth: u32) -> u64 {
     made = made | Abodes.bit(place(&l, one))
   }
   return made
+}
+
+// The value that names the element that the index [v] means: a conversion is the number that it converts.
+positional fn index_of(l: &Lifetimes, v: u32) -> u32 {
+  var at = whole_of(&l, v)
+  while true bound greatest(u32) {
+    let step = l.body.maker(at)
+    if step.op != .raw and step.op != .wrap and step.op != .saturate { break }
+    at = whole_of(&l, l.body.read(step, 0))
+  }
+  return at
 }
 
 // Whether no element lies on the way to the place [v] yet.
@@ -237,7 +277,11 @@ positional fn contents(l: &Lifetimes, of: u64) -> u64 {
           and is_of(one, other) and Abodes.begins(one.path, other.path))
       // An element that was written shows no longer what was put by a number that is not known.
       if one.elem != 0 and other.elem == 0 and l.now.written & Abodes.bit(k) != 0 { is_under = n == k }
-      if is_under { own = own | (l.holds[n] else 0) }
+      if is_under {
+        own = own | (l.holds[n] else 0)
+        if l.now.first.to & Abodes.bit(n) != 0 { own = own | l.now.first.what }
+        if l.now.second.to & Abodes.bit(n) != 0 { own = own | l.now.second.what }
+      }
       if l.now.renewed & Abodes.bit(n) != 0 and is_of(one, other) and is_along(one.path, other.path) {
         is_renewed = true
       }
@@ -245,7 +289,8 @@ positional fn contents(l: &Lifetimes, of: u64) -> u64 {
     if one.kind == .found {
       own = own | Abodes.bit(k)
     } else if one.kind == .place or (one.kind == .local and one.path != 0) {
-      if l.now.written & Abodes.bit(k) == 0 {
+      let is_new = is_overwritten(&l, k)
+      if not is_new {
         var was = one
         was.kind = .found
         was.is_own = one.kind == .local
@@ -256,14 +301,30 @@ positional fn contents(l: &Lifetimes, of: u64) -> u64 {
         let other = abode(&l, n)
         if other.kind != .found or other.root != one.root or other.is_own != (one.kind == .local) { continue }
         let is_single = one.elem == 0 and other.elem != 0 and Abodes.begins(one.path, other.path)
-        let is_any = one.elem != 0 and other.elem == 0 and other.path == one.path
-            and l.now.written & Abodes.bit(k) == 0
+        // Of another element that may be this one, what was found there may be found here.
+        let is_any = one.elem != 0 and other.elem != one.elem and Abodes.may_be(one.elem, other.elem)
+            and other.path == one.path and not is_new
         if is_single or is_any { own = own | Abodes.bit(n) }
       }
     }
     made = made | (if is_renewed then own & ~l.now.moved else own)
   }
   return made
+}
+
+// Whether the function has put a view into the place [k], or into a struct around it, on every way here.
+positional fn is_overwritten(l: &Lifetimes, k: u32) -> bool {
+  if l.now.written & Abodes.bit(k) != 0 { return true }
+  if l.now.written == 0 { return false }
+  let one = abode(&l, k)
+  for n in 0..l.count {
+    let other = abode(&l, n)
+    if l.now.written & Abodes.bit(n) != 0 and other.kind == one.kind and other.root == one.root
+        and other.elem == one.elem and Abodes.begins(other.path, one.path) {
+      return true
+    }
+  }
+  return false
 }
 
 // Whether one of the two paths begins the other.
@@ -340,6 +401,16 @@ positional fn ender_of(l: &Lifetimes, of: u64) -> u32 {
   return by
 }
 
+// Notes what of [what] is memory that the caller's views showed, so that it may not have ended that before the call.
+positional fn note_read(l: &Lifetimes, what: u64) {
+  for k in 0..l.count {
+    if what & ~l.now.rewritten & Abodes.bit(k) == 0 { continue }
+    let one = abode(&l, k)
+    if one.kind != .found or one.is_own { continue }
+    l.reads = Summaries.entered(l.reads, Summaries.entry(one.root, true, one.path))
+  }
+}
+
 // Holds the use of the value [v] at the step [at] to what was given back.
 positional fn use_of(l: &Lifetimes, at: u32, v: u32, how: Why) {
   let what = leads(&l, v)
@@ -348,6 +419,7 @@ positional fn use_of(l: &Lifetimes, at: u32, v: u32, how: Why) {
   if refs(&l, v) & l.now.gone != 0 { fault(&l, Fault(why = .expired, at = at, value = v)) }
   let is_stale = l.stale[v] else false
   if is_stale { fault(&l, Fault(why = .again, at = at, value = v)) }
+  note_read(&l, what)
   if l.now.ended == 0 { return }
   // What it was handed and reads behind the end may lie in what it gave back: its callers know.
   for k in 0..l.count {
@@ -368,7 +440,11 @@ positional fn use_of(l: &Lifetimes, at: u32, v: u32, how: Why) {
 
 // Puts a view that leads to [what] into the places [to]. A write to one member of one struct takes all that was there.
 positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
-  let is_one = is_member and to & (to - min(1, to)) == 0
+  var is_one = to & (to - min(1, to)) == 0
+  if is_one and not is_member {
+    // One element by its number or its index is one view too.
+    is_one = to != 0 and to != Abodes.outer and abode(&l, u32(tzcnt(to))).elem != 0
+  }
   for k in 0..l.count {
     if to & Abodes.bit(k) == 0 { continue }
     let had = l.holds[k] else { continue }
@@ -377,7 +453,7 @@ positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
       l.holds[k] = made else { continue }
       l.changed = true
     }
-    if is_one and abode(&l, k).path != 0 and l.now.written & Abodes.bit(k) == 0 {
+    if is_one and (abode(&l, k).path != 0 or abode(&l, k).elem != 0) {
       l.now.written = l.now.written | Abodes.bit(k)
     }
     let at = abode(&l, k)
@@ -385,8 +461,8 @@ positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
     for n in 0..l.count {
       let other = abode(&l, n)
       if n == k or other.kind != at.kind or other.root != at.root or other.path != at.path { continue }
-      // To the elements, where the number is not known; to the array, where it is.
-      if (at.elem == 0) == (other.elem == 0) { continue }
+      // From the array to the elements; from an element to the array and to each that may be the same.
+      if other.elem == at.elem or not Abodes.may_be(at.elem, other.elem) { continue }
       let had_there = l.holds[n] else { continue }
       if had_there | what != had_there {
         l.holds[n] = had_there | what else { continue }
@@ -489,16 +565,139 @@ positional fn kin(l: &Lifetimes, of: u64) -> u64 {
   return made
 }
 
+// Notes that the function writes at the place [of], for the parameter that it lies in.
+positional fn note_write(l: &Lifetimes, of: Abodes.Abode, members: u64) {
+  if of.kind != .place and (of.kind != .found or of.is_own) { return }
+  let nth = min(of.root, 15)
+  let had = l.writes[nth] else { return }
+  let made = had | (if of.path != 0 then Abodes.bit(of.path & 0xFF) else members)
+  if made != had {
+    l.writes[nth] = made else { return }
+    l.changed = true
+  }
+}
+
+// The places under one of [to] that lie behind the members [members] of it.
+positional fn under(l: &Lifetimes, to: u64, members: u64) -> u64 {
+  var made: u64 = 0
+  if members == 0 { return made }
+  for n in 0..l.count {
+    if to & Abodes.bit(n) == 0 { continue }
+    let at = abode(&l, n)
+    let depth: u32 = if at.path == 0 then 0u32 else if at.path < 0x100 then 8u32
+        else if at.path < 0x10000 then 16u32 else 24u32
+    let is_own = at.kind == .local or at.is_own
+    for k in 0..l.count {
+      let one = abode(&l, k)
+      if one.kind != .found or one.is_own != is_own or one.root != at.root or not Abodes.begins(at.path, one.path)
+          or not Abodes.may_be(one.elem, at.elem) {
+        continue
+      }
+      if members & (1 | Abodes.bit((one.path >> depth) & 0xFF)) != 0 { made = made | Abodes.bit(k) }
+    }
+  }
+  return made
+}
+
 // The step [step] at [at] puts what leads to [what] at the place that it reads first.
 positional fn write_to(l: &Lifetimes, at: u32, step: Core.Step, what: u64) {
   let to = l.body.read(step, 0)
   let into = leads(&l, to)
   if what != 0 and escapes(&l, what, into) { fault(&l, Fault(why = .stored, at = at)) }
-  put_in(&l, into, what, l.body.maker(to).op == .member)
+  if not held_back(&l, at, step, into, what) { put_in(&l, into, what, l.body.maker(to).op == .member) }
   for k in 0..l.count {
+    if into & Abodes.bit(k) == 0 { continue }
     let one = abode(&l, k)
-    if into & Abodes.bit(k) != 0 and one.kind == .place { l.wrote = l.wrote | Abodes.bit(one.root) }
+    if one.kind == .place { l.wrote = l.wrote | Abodes.bit(one.root) }
+    note_write(&l, one, 1)
   }
+}
+
+// ---- What is put back
+
+// The member step that the store [step] writes through, if it is one of a member.
+positional fn stored_to(l: &Lifetimes, step: Core.Step) -> Core.Step? {
+  if step.op != .store { return none }
+  let target = l.body.maker(l.body.read(step, 0))
+  if target.op != .member { return none }
+  return target
+}
+
+// Whether [v] is what was loaded from the member [nth] of [base] before the step [before].
+positional fn is_loaded(l: &Lifetimes, v: u32, base: u32, nth: u32, before: u32) -> bool {
+  let one = value_of(&l, whole_of(&l, v))
+  if one.is != .result or one.of >= before { return false }
+  let load = l.body.step(one.of)
+  if load.op != .load { return false }
+  let from = l.body.maker(l.body.read(load, 0))
+  return from.op == .member and from.number == nth and whole_of(&l, l.body.read(from, 0)) == base
+}
+
+// Takes the store [step] at [at] out of what the places hold for good, if it is one of the two halves of a view that is
+// put back by the reference that changed it. Returns whether it is.
+positional fn held_back(l: &Lifetimes, at: u32, step: Core.Step, into: u64, what: u64) -> bool {
+  let target = stored_to(&l, step) else { return false }
+  let base = whole_of(&l, l.body.read(target, 0))
+  let value = l.body.read(step, 1)
+  // The second half puts back what was there, so nothing of the first stays.
+  if is_back(&l, l.now.first, value, base, target.number) {
+    l.now.first = Held()
+    return true
+  }
+  if is_back(&l, l.now.second, value, base, target.number) {
+    l.now.second = Held()
+    return true
+  }
+  if what == 0 or into == 0 { return false }
+  var is_taken_back = false
+  for k in sat(at + 1)..u32(length(l.body.steps)) {
+    let later = l.body.step(k)
+    let other = stored_to(&l, later) else { continue }
+    if other.number == target.number and whole_of(&l, l.body.read(other, 0)) == base
+        and is_loaded(&l, l.body.read(later, 1), base, target.number, at) {
+      is_taken_back = true
+      break
+    }
+  }
+  if not is_taken_back { return false }
+  let made = Held(at = sat(at + 1), to = into, what = what)
+  if l.now.first.at == 0 or l.now.first.at == made.at {
+    l.now.first = either(made, l.now.first)
+  } else if l.now.second.at == 0 or l.now.second.at == made.at {
+    l.now.second = either(made, l.now.second)
+  } else {
+    return false
+  }
+  return true
+}
+
+// Whether the store of [value] to the member [nth] of [base] takes back what [held] says.
+positional fn is_back(l: &Lifetimes, held: Held, value: u32, base: u32, nth: u32) -> bool {
+  if held.at == 0 { return false }
+  let step = l.body.step(wrap(held.at - 1))
+  let target = stored_to(&l, step) else { return false }
+  return target.number == nth and whole_of(&l, l.body.read(target, 0)) == base
+      and is_loaded(&l, value, base, nth, wrap(held.at - 1))
+}
+
+// Has what was not taken back stay for good: of all, or with [within] of those whose reference is made in the steps
+// behind [from] and before [to].
+positional fn settle(l: &Lifetimes, held: Held, within: bool, from: u32, to: u32) -> Held {
+  if held.at == 0 { return held }
+  if within {
+    let target = stored_to(&l, l.body.step(wrap(held.at - 1))) else { return held }
+    let base = value_of(&l, whole_of(&l, l.body.read(target, 0)))
+    if base.is != .result or base.of <= from or base.of >= to { return held }
+  }
+  put_in(&l, held.to, held.what, false)
+  return Held()
+}
+
+// A way out of the function.
+positional fn leaves(l: &Lifetimes) {
+  l.now.first = settle(&l, l.now.first, false, 0, 0)
+  l.now.second = settle(&l, l.now.second, false, 0, 0)
+  l.exit_dead = l.exit_dead | l.now.dead | l.now.moved
 }
 
 // ---- References
@@ -879,7 +1078,9 @@ positional fn refilled(l: &Lifetimes, at: u32, of: u64) {
     var is_under = false
     for n in 0..l.count {
       let to = abode(&l, n)
-      if of & Abodes.bit(n) != 0 and is_of(one, to) and Abodes.begins(to.path, one.path) { is_under = true }
+      // What one element was filled with is not there for another one that may only be the same.
+      let is_it = one.elem < Abodes.by_value and to.elem < Abodes.by_value or one.elem == to.elem or to.elem == 0
+      if of & Abodes.bit(n) != 0 and is_of(one, to) and is_it and Abodes.begins(to.path, one.path) { is_under = true }
     }
     if not is_under { continue }
     l.now.written = l.now.written & ~Abodes.bit(k)
@@ -887,6 +1088,35 @@ positional fn refilled(l: &Lifetimes, at: u32, of: u64) {
     l.now.dead = l.now.dead & ~Abodes.bit(k)
     if let row = &l.abodes[k] { row.born = at }
   }
+}
+
+// Ends the views in the members of the structs at [of], which have a source of their own, also where the function
+// itself has put them there.
+positional fn over(l: &Lifetimes, types: &Types.Table, of: u64, by: u32, facts: [Summaries.Lies]) -> u64 {
+  var made: u64 = 0
+  let count = l.count
+  for n in 0..count {
+    if of & Abodes.bit(n) == 0 { continue }
+    let from = abode(&l, n)
+    if (from.kind != .place and from.kind != .local) or from.type == 0 or from.path != 0
+        or not Givers.has_source(&types, from.type) {
+      continue
+    }
+    for fact in facts {
+      if fact.how != .taken or fact.type != from.type { continue }
+      var member = from
+      member.path = fact.view
+      let at = place(&l, member)
+      l.now.written = l.now.written & ~Abodes.bit(at)
+      member.kind = .found
+      member.is_own = from.kind == .local
+      let shown = place(&l, member)
+      if let row = &l.abodes[shown] { row.ender = by }
+      made = made | Abodes.bit(shown)
+    }
+  }
+  l.now.dead = l.now.dead | made
+  return made
 }
 
 // Gives back what the callee of the call [step] does, and holds it to what that reads behind it.
@@ -897,6 +1127,7 @@ positional fn ended_by(
   at: u32,
   step: Core.Step,
   f: Modules.Function,
+  others: &[Modules.Shown],
   whole: Summaries.Whole,
   facts: [Summaries.Lies],
 ) {
@@ -923,6 +1154,11 @@ positional fn ended_by(
     if entry == 0 { continue }
     let of = meant(&l, &types, &m, f, step, entry)
     ended = ended | give_back(&l, of, at, mark, facts)
+    // A whole struct that is given back and not written shows nothing that can be used, whatever was put there.
+    if whole.since == 0 and entry >> 8 == 0 and entry & 0x10 == 0
+        and Summaries.each(&m, others, step.number, entry & 0xF).writes == 0 {
+      ended = ended | over(&l, &types, of, at, facts)
+    }
     if whole.since == 0 and not moves_of(whole.moves, entry & 0xF) {
       ended = ended | drop_shown(&l, &types, of, at, facts, entry & 0x40 != 0)
     }
@@ -957,7 +1193,19 @@ positional fn calls(
 ) {
   let f = m.functions.get(step.number) else { return }
   let whole = Summaries.whole(&m, others, step.number)
+  // What it reads of what it is handed is judged by what lies there now.
+  for n in 0..Summaries.most_entries {
+    let entry = Summaries.entry_at(whole.reads, n)
+    if entry == 0 { continue }
+    let read = meant(&l, &types, &m, f, step, entry)
+    if read & (l.now.dead | l.now.moved) != 0 {
+      let by = ender_of(&l, read & (l.now.dead | l.now.moved))
+      fault(&l, Fault(why = .inside, at = at, by = by, callee = step.number, param = entry & 0xF))
+    }
+    note_read(&l, read)
+  }
   var gives: u64 = 0
+  var filled: u64 = 0
   var k: u32 = 0
   for n in 0..f.params.count {
     let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
@@ -973,6 +1221,12 @@ positional fn calls(
     }
     let what = leads(&l, v)
     let said = Summaries.each(&m, others, step.number, n)
+    if said.writes != 0 {
+      filled = filled | under(&l, what, said.writes)
+      for j in 0..l.count {
+        if what & Abodes.bit(j) != 0 { note_write(&l, abode(&l, j), said.writes) }
+      }
+    }
     keeps(&l, &types, &m, at, step, f, n, what, said.into, false, &lies, &room)
     if said.shown != 0 {
       keeps(&l, &types, &m, at, step, f, n, contents(&l, what), said.shown, true, &lies, &room)
@@ -981,8 +1235,11 @@ positional fn calls(
     if whole.result & Summaries.inside(Summaries.param_bit(n)) != 0 { gives = gives | contents(&l, what) }
   }
   let facts = lies.used()
-  ended_by(&l, &types, &m, at, step, f, whole, facts)
+  ended_by(&l, &types, &m, at, step, f, others, whole, facts)
   let gone = moved_by(&l, &types, &m, at, step, f, whole, facts)
+  // What the callee has put there is what is there now, whatever it gave back before.
+  l.now.dead = l.now.dead & ~filled
+  l.now.rewritten = l.now.rewritten | filled
   if step.type == 0 or step.count == 0 or not Summaries.leads(&types, step.type) { return }
   var made = gives & ~gone
   if gives != 0 {
@@ -1215,6 +1472,9 @@ positional fn turns_again(l: &Lifetimes, step: Core.Step) {
       }
     }
   }
+  // In the next turn such a reference is another one.
+  l.now.first = settle(&l, l.now.first, true, step.to, behind)
+  l.now.second = settle(&l, l.now.second, true, step.to, behind)
   if let row = &l.back[step.to] { row = joined(row, l.now) }
 }
 
@@ -1255,10 +1515,14 @@ positional fn plain(
       let around = types.row(row.is.of)
       if step.op == .element and around.is.form == .population { by = by | refer(&l, at, row.is.of) }
       var to = if step.op == .member then members(&l, from, sat(step.number + 1)) else from
-      if step.op == .element and is_first_array(&l, first) {
-        if let nth = Nosmaller.number(&l.body, l.body.read(step, 1)) {
-          if nth >= 0 and nth < 255 { to = elements(&l, from, wrap(u32(nth) + 1)) }
+      // Only rows that can show something are told apart, so that the places last.
+      if step.op == .element and is_first_array(&l, first) and Summaries.leads(&types, types.row(made.type).is.of) {
+        let index = index_of(&l, l.body.read(step, 1))
+        var elem: u32 = sat(Abodes.by_value + index)
+        if let nth = Nosmaller.number(&l.body, index) {
+          if nth >= 0 and nth < 255 { elem = wrap(u32(nth) + 1) }
         }
+        if elem < Abodes.by_value or l.count < 40 { to = elements(&l, from, elem) }
       }
       flow(&l, step.value, to, by)
     }
@@ -1300,6 +1564,7 @@ positional fn plain(
       var all: u64 = 0
       for k in 0..step.operands.count {
         let what = leads(&l, l.body.read(step, k))
+        for j in 0..l.count { if what & Abodes.bit(j) != 0 { note_write(&l, abode(&l, j), 1) } }
         if what & locals(&l) != 0 and step.op != .call_block { fault(&l, Fault(why = .stored, at = at)) }
         all = all | what
       }
@@ -1314,6 +1579,7 @@ positional fn plain(
           use_of(&l, at, first, .given)
           returned(&l, at, first)
         }
+        leaves(&l)
       } else {
         let to = l.body.step(step.to)
         hands_on(&l, step, to.value, to.count)
@@ -1563,6 +1829,9 @@ export positional fn walk(
   l.faults = supply.zeros(16)
   l.undo = supply.zeros(steps)
   l.known = supply.zeros(16)
+  l.writes = supply.zeros(16)
+  l.exit_dead = 0
+  l.reads = u64x4(0)
   l.knows = 0
   l.moves = u64x4(0)
   l.wrote = 0
@@ -1587,6 +1856,7 @@ export positional fn walk(
   }
   l.now = State(is_reached = true)
   walk_region(&l, &types, &m, others, 0, &facts, &room)
+  if l.now.is_reached { leaves(&l) }
   return true
 }
 
@@ -1607,5 +1877,13 @@ export positional fn each(l: &Lifetimes, nth: u32) -> Summaries.Each {
     // What is put back where it came from stays as it was.
     if holds & shown != 0 { kept = kept | (there & ~(itself | shown)) }
   }
-  return Summaries.Each(into = into, shown = kept)
+  var writes = l.writes[min(nth, 15)] else 0
+  // A member that may show what is over by then is not one that was filled.
+  let over_at_end = l.exit_dead & ~Abodes.outer
+  for k in 0..l.count {
+    let one = abode(&l, k)
+    if (one.kind != .place and one.kind != .found) or one.is_own or one.root != nth { continue }
+    if (l.holds[k] else 0) & over_at_end != 0 { writes = writes & ~(1 | Abodes.bit(one.path & 0xFF)) }
+  }
+  return Summaries.Each(into = into, shown = kept, writes = writes)
 }

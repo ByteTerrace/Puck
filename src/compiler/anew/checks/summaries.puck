@@ -3,7 +3,7 @@
 /// of 32 for a view or a reference that was handed over, and the 16 above them for what that shows, the 16th for
 /// all from there on. [outer] stands for memory that nobody takes back, as a state.
 ///
-/// Four rows are of the function, and one for each parameter follows.
+/// Five rows are of the function, and one for each parameter follows.
 module Summaries
 import Modules
 import Types
@@ -56,6 +56,8 @@ export struct Whole {
   /// that of the source, or 0 where it does so whatever the source is. With a source it does so only if that frees what
   /// it moves, which the caller may know.
   moves: u64x4 = u64x4(0)
+  /// What it reads of what its parameters showed when it was called, as entries. A caller may not have ended that.
+  reads: u64x4 = u64x4(0)
 }
 
 /// What it says of one of them.
@@ -63,6 +65,9 @@ export struct Each {
   into: u64 = 0     /// What may hold a view of it behind the call: parameters, or [outer].
   shown: u64 = 0    /// What may hold a view of what it shows.
   reveals: u64 = 0  /// Whether it shows the parameter to all, 1, and what that shows, 2 ([Revealed]).
+  /// The first members under it that the function writes, a bit for each, one more than its number, and bit 0 for
+  /// all of it. Only those whose views are all still there when it returns.
+  writes: u64 = 0
 }
 
 /// The entry [nth] of [all], or 0.
@@ -141,7 +146,7 @@ positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Mo
 /// What the function [at] says of all its parameters. Of one without a summary the result can lead to all of them.
 export positional fn whole(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> Whole {
   let all = rows(&m, others, at)
-  if length(all) < 4 { return Whole(result = params) }
+  if length(all) < 5 { return Whole(result = params) }
   let words = all[0].words
   return Whole(
     result = words.x,
@@ -149,30 +154,32 @@ export positional fn whole(m: &Modules.Module, others: &[Modules.Shown], at: u32
     ends = all[1].words,
     late = all[2].words,
     moves = all[3].words,
+    reads = all[4].words,
   )
 }
 
 /// What it says of its parameter [nth].
 export positional fn each(m: &Modules.Module, others: &[Modules.Shown], at: u32, nth: u32) -> Each {
   let all = rows(&m, others, at)
-  if length(all) < 4 { return Each(into = outer, shown = outer) }
-  let row = all[sat(min(nth, 15) + 4)] else { return Each() }
-  return Each(into = row.words.x, shown = row.words.y, reveals = row.words.z)
+  if length(all) < 5 { return Each(into = outer, shown = outer) }
+  let row = all[sat(min(nth, 15) + 5)] else { return Each() }
+  return Each(into = row.words.x, shown = row.words.y, reveals = row.words.z, writes = row.words.w)
 }
 
-/// The row [nth] of the four that say [of] of all the parameters of a function.
+/// The row [nth] of the five that say [of] of all the parameters of a function.
 export positional fn row_of(of: Whole, nth: u32) -> Modules.Kept {
   let first: u64x4 = (of.result, u64(of.since), 0, 0)
   return Modules.Kept(words = match nth {
     0 { first }
     1 { of.ends }
     2 { of.late }
-    else { of.moves }
+    3 { of.moves }
+    else { of.reads }
   })
 }
 
 /// The row that says [of] of one parameter.
 export positional fn row_for(of: Each) -> Modules.Kept {
-  let words: u64x4 = (of.into, of.shown, of.reveals, 0)
+  let words: u64x4 = (of.into, of.shown, of.reveals, of.writes)
   return Modules.Kept(words = words)
 }

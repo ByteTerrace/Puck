@@ -60,7 +60,7 @@ positional fn open_rows(types: &Types.Table, m: &Modules.Module, at: u32, keep: 
   var whole = declared(&types, &m, f)
   if not is_read { whole.result = Summaries.params }
   let first = m.kept.count
-  for k in 0..4 { keep.push(&m.kept, Summaries.row_of(whole, k)) }
+  for k in 0..5 { keep.push(&m.kept, Summaries.row_of(whole, k)) }
   for _ in 0..min(f.params.count, 16) {
     let each = if is_read then Summaries.Each()
         else Summaries.Each(into = Summaries.outer, shown = Summaries.outer)
@@ -85,6 +85,8 @@ positional fn publish(
     if ends != 0 { whole.ends = Summaries.entered(whole.ends, ends) }
     let late = Summaries.entry_at(l.late, k)
     if late != 0 { whole.late = Summaries.entered(whole.late, late) }
+    let read = Summaries.entry_at(l.reads, k)
+    if read != 0 { whole.reads = Summaries.entered(whole.reads, read) }
   }
   if whole.since == 0 { whole.since = l.since }
   // That it writes where it gives back says to a caller that what is read there later is something else.
@@ -109,11 +111,11 @@ positional fn publish(
   var is_new = false
   for k in 0..f.keeps.count {
     var made = Modules.Kept()
-    if k < 4 {
+    if k < 5 {
       made = Summaries.row_of(whole, k)
     } else {
-      var each = l.each(wrap(k - 4))
-      let nth = u32(min(k - 4, 15))
+      var each = l.each(wrap(k - 5))
+      let nth = u32(min(k - 5, 15))
       each.reveals = ((reveals >> nth) & 1) | (((reveals >> (nth + 16)) & 1) << 1)
       if is_raw {
         each.into = each.into | Summaries.outer

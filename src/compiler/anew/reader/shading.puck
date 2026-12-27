@@ -69,10 +69,18 @@ export positional fn made(
   }
   let type = Operators.spread(&c, base, if own.op == .shade_angle then 1 else lanes)
   let d = &c.draft
-  let one = Operators.number_in(&c, first, Operators.spread(&c, base, max(Operators.lanes_of(&c, first.type), 1)), node)
-  if one == nowhere { return c.broken() }
+  // A single number beside a vector stays one: who makes the steps has it stand in all lanes.
+  let all = stack([u32; 3])
+  let count = min(length(found), 3)
+  for k in 0..count {
+    let one = found[k] else { return c.broken() }
+    let wide = max(if one.is == .value then Operators.lanes_of(&c, one.type) else 1, 1)
+    let at = Operators.number_in(&c, one, Operators.spread(&c, base, wide), node)
+    if at == nowhere { return c.broken() }
+    all[k] = at
+  }
   let step = Core.Step(op = .shade, type = type, number = u32(u8(own.op)))
-  return Operators.value(&c, d.work(step, stack([one])), type)
+  return Operators.value(&c, d.work(step, all[0..count]), type)
 }
 
 // ---- Corners, the screen and what earlier passes made

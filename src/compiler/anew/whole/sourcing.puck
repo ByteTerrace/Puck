@@ -28,6 +28,7 @@ import Reading
 import Recalling
 import Relied
 import Said
+import Sha256
 import Spreading
 import Subjects
 import Summaries
@@ -59,6 +60,9 @@ export struct Unit {
   stamp: [u8] = ""        /// [Reading.Read.stamp].
 }
 
+// The descriptor of the state of the module [name] as a running world has it.
+export struct Before { name: u32 = 0 state: [u8] = [] }
+
 export struct Program {
   kept: Arenas.Arena
   room: Supplies.Supply    /// What lasts as long as the program.
@@ -67,6 +71,7 @@ export struct Program {
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
   lies: Lists.List(Summaries.Lies)
+  befores: Lists.List(Before)
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
   /// What is wrong, a line for each: `file:line:column: CODE: message`.
@@ -128,6 +133,17 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
     }
     id = max(tree.node(id).next, id + 1)
   }
+}
+
+/// Says that a running world has the state [state] of the module [name], which its `migrate` takes over. Said before
+/// [read].
+export positional fn runs(p: &Program, name: [u8], state: [u8]) {
+  let t = &table(&p)[0] else { return }
+  p.room.push(&p.befores, Before(name = t.enter_run(name), state = p.room.copy(state)))
+}
+
+positional fn before_of(p: &Program, name: u32) -> [u8] {
+  return first(for one in p.befores.used() where one.name == name { one.state }) else []
 }
 
 // Whether [stamps], of 32 bytes each, have [one].
@@ -263,6 +279,13 @@ positional fn read_unit(
     }
     id += 1
   }
+  // What is found of a module with a `migrate` hangs on the state before as well, so its stamp takes that in.
+  let before = before_of(&p, unit.name)
+  if length(before) > 0 {
+    let digest: &[u8] = p.room.zeros(Sha256.digest_bytes)
+    if let out = &digest[0..Sha256.digest_bytes] { Sha256.hash(data = before, out = out) }
+    p.room.push_all(&imported, digest)
+  }
   // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
   // the reading before told goes with it.
   var derived: [Subjects.Derived] = []
@@ -294,6 +317,7 @@ positional fn read_unit(
       lies = view_from_pointer(&[Lists.List(Summaries.Lies)], address(p.lies), 1),
       cache = p.cache,
       imported = imported.used(),
+      before = before,
     ), &by)
     let c = &to.writer
     if is_whole and JsonCode.is_wanted(&c) {

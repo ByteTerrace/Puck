@@ -1,0 +1,657 @@
+/// What the words of a shader of [Cards] give, found out without a card. [run] goes through the SPIR-V of a compute
+/// stage as the standard says it, on whole numbers and on `float32` where they are converted.
+///
+/// Each step of PIR that CardSteps lets into a shader becomes one here, by itself, with ShaderMath beside it as a
+/// build has it. What its words give is held against [Evaluator], which is what the tick comes to. So a step for which
+/// nobody lays code, or other code, fails.
+///
+/// The module is raw because the memory of [ShaderLinks] is reached by addresses.
+raw module CardTrials
+import Arenas
+import Evaluator
+import Floats
+import Kinds
+import Lists
+import Merged
+import Pages
+import Pir
+import PirText
+import ShaderLinks
+import Cards
+import CardSteps
+import CardSpirv
+import Steps
+import Supplies
+import Texts
+import Verifier
+
+// ---- The card
+
+// Where a pointer leads: the storage class of its variable, or the binding of a buffer, and the word there.
+const push_constant: u32 = 9
+const storage_buffer: u32 = 12
+const at_binding: u32 = 33
+
+// A shader that runs. Each id has four lanes, one after another.
+struct Card {
+  words: [u32]
+  lanes: &[u64]
+  bits: &[u32]           // The bits of a lane of the type or the value that has the id.
+  counts: &[u32]         // The lanes of the type that has the id, where it is a vector.
+  labels: &[u32]         // Where the block with the id begins.
+  storage: &[u32]        // Of a variable its storage class,
+  binding: &[u32]        // and of a buffer its binding.
+  pushed: [u32]
+  shown: [u32]
+  computed: &[u32]
+}
+
+positional fn word(c: &Card, at: u32) -> u32 { return c.words[at] else 0 }
+positional fn lane(c: &Card, id: u32, k: u32 in 0..4) -> u64 { return c.lanes[u64(id) * 4 + k] else 0 }
+positional fn width(c: &Card, id: u32) -> u32 { return c.bits[id] else 0 }
+
+positional fn put(c: &Card, id: u32, k: u32 in 0..4, value: u64) { c.lanes[u64(id) * 4 + k] = value else { return } }
+
+positional fn low_bits(v: u64, bits: u32) -> u64 {
+  return if bits == 1 then v & 1 else if bits <= 32 then v & 0xFFFFFFFF else v
+}
+
+positional fn signed(v: u64, bits: u32) -> i64 {
+  let half: i32 = wrap(v)
+  let whole: i64 = wrap(v)
+  return if bits <= 32 then half else whole
+}
+
+// Notes what stands in front of the code, and returns where the first block begins, or 0.
+positional fn prepare(c: &Card) -> u32 {
+  var at: u32 = 5
+  var first: u32 = 0
+  while at < length(c.words) bound 65536 {
+    let head = c.word(at)
+    let count = max(head >> 16, 1)
+    let (a, b, d) = (c.word(wrap(at + 1)), c.word(wrap(at + 2)), c.word(wrap(at + 3)))
+    let code = CardSpirv.Code(wrap(u16(head))) else .none
+    if code == .type_bool { c.bits[a] = 1 else { return 0 } }
+    if code == .type_int or code == .type_float { c.bits[a] = b else { return 0 } }
+    if code == .type_vector { c.counts[a] = d else { return 0 } }
+    if code == .type_vector or code == .type_struct { c.bits[a] = c.width(b) else { return 0 } }
+    if code == .constant or code == .constant_true or code == .constant_false or code == .constant_composite {
+      c.bits[b] = c.width(a) else { return 0 }
+    }
+    if code == .constant_true { c.put(b, 0, 1) }
+    if code == .constant { c.put(b, 0, d | (if count > 4 then u64(c.word(wrap(at + 4))) << 32 else 0)) }
+    if code == .constant_composite {
+      for k in 0..min(sat(count - 3), 4) { c.put(b, k, c.lane(c.word(wrap(at + 3 + k)), 0)) }
+    }
+    if code == .variable { c.storage[b] = d else { return 0 } }
+    if code == .decorate and b == at_binding { c.binding[a] = d else { return 0 } }
+    if code == .label {
+      c.labels[a] = at else { return 0 }
+      if first == 0 { first = at }
+    }
+    at = wrap(at + count)
+  }
+  return first
+}
+
+// What an instruction gives for one lane of its operands, which have [bits], or `none` for one that is not here or has
+// no result.
+positional fn one(code: CardSpirv.Code, x: u64, y: u64, bits: u32) -> u64? {
+  let (p, q) = (signed(x, bits), signed(y, bits))
+  match code {
+    u_convert, bitcast { return x }
+    s_convert { return wrap(u64(p)) }
+    s_negate { return wrap(0 - x) }
+    i_add { return wrap(x + y) }
+    i_sub { return wrap(x - y) }
+    i_mul { return wrap(x * y) }
+    u_div { return x / y else none }
+    s_div {
+      let made = p / q else { return none }
+      return wrap(u64(made))
+    }
+    u_mod { return x % y else none }
+    bitwise_or, logical_or { return x | y }
+    bitwise_xor, logical_not_equal { return x ^ y }
+    bitwise_and, logical_and { return x & y }
+    complement, logical_not { return ~x }
+    bit_count { return popcount(x) }
+    logical_equal, i_equal { return if x == y then 1 else 0 }
+    i_not_equal { return if x != y then 1 else 0 }
+    u_greater_than { return if x > y then 1 else 0 }
+    u_greater_than_equal { return if x >= y then 1 else 0 }
+    u_less_than { return if x < y then 1 else 0 }
+    u_less_than_equal { return if x <= y then 1 else 0 }
+    s_greater_than { return if p > q then 1 else 0 }
+    s_greater_than_equal { return if p >= q then 1 else 0 }
+    s_less_than { return if p < q then 1 else 0 }
+    s_less_than_equal { return if p <= q then 1 else 0 }
+    shift_left_logical, shift_right_logical, shift_right_arithmetic {
+      // A shift by all bits or more has no result.
+      if y >= bits { return none }
+      if code == .shift_left_logical { return x << (y & 63) }
+      return if code == .shift_right_logical then x >> (y & 63) else wrap(u64(p >> (y & 63)))
+    }
+    signed_to_float { return raw(float32(p)) }
+    unsigned_to_float { return raw(float32(x)) }
+    f_mul {
+      let a: u32 = wrap(x)
+      let b: u32 = wrap(y)
+      return raw(float32_from_raw(a) * float32_from_raw(b))
+    }
+    else { return none }
+  }
+}
+
+positional fn math(of: u32, x: u64, y: u64, bits: u32) -> u64? {
+  let (p, q) = (signed(x, bits), signed(y, bits))
+  if of == u16(CardSpirv.Math.u_min) { return min(x, y) }
+  if of == u16(CardSpirv.Math.u_max) { return max(x, y) }
+  if of == u16(CardSpirv.Math.s_min) { return wrap(u64(min(p, q))) }
+  if of == u16(CardSpirv.Math.s_max) { return wrap(u64(max(p, q))) }
+  if of == u16(CardSpirv.Math.s_abs) { return if p < 0 then wrap(0 - x) else x }
+  // Without a set bit both give all ones, and they are there for 32 bits only.
+  if of == u16(CardSpirv.Math.find_u_msb) and bits == 32 { return if x == 0 then greatest(u64) else 63 - lzcnt(x) }
+  if of == u16(CardSpirv.Math.find_i_lsb) and bits == 32 { return if x == 0 then greatest(u64) else tzcnt(x) }
+  return none
+}
+
+// Runs the element 0 of the compute stage [c]. Returns `false` where it takes something that is not here, or that the
+// standard gives no result, or does not end.
+positional fn run(c: &Card) -> bool {
+  var at = c.prepare()
+  var here: u32 = 0
+  var before: u32 = 0
+  let kept = stack([u64; 64])
+  if at == 0 { return false }
+  for _ in 0..200000 {
+    let head = c.word(at)
+    let count = max(head >> 16, 1)
+    let next: u32 = wrap(at + count)
+    let (a, b, d, e) = (c.word(wrap(at + 1)), c.word(wrap(at + 2)), c.word(wrap(at + 3)), c.word(wrap(at + 4)))
+    let code = CardSpirv.Code(wrap(u16(head))) else { return false }
+    if code == .leave { return true }
+    if code == .branch or code == .branch_conditional {
+      let to = if code == .branch then a else if c.lane(a, 0) != 0 then b else d
+      at = c.labels[to] else { return false }
+      continue
+    }
+    if code == .label {
+      before = here
+      here = a
+      // All phis read what was there before any of them.
+      var last = next
+      var nth: u32 = 0
+      while c.word(last) & 0xFFFF == u16(CardSpirv.Code.phi) and nth < 16 bound 16 {
+        var from: u32 = 0
+        for k in 0..2 { if c.word(wrap(last + 4 + 2 * k)) == before { from = c.word(wrap(last + 3 + 2 * k)) } }
+        if from == 0 { return false }
+        for k in 0..4 { kept[4 * nth + k] = c.lane(from, k) }
+        nth += 1
+        last = wrap(last + 7)
+      }
+      for i in 0..nth {
+        let own: u32 = wrap(next + 7 * i)
+        for k in 0..4 { c.put(c.word(wrap(own + 2)), k, kept[4 * i + k]) }
+        c.bits[c.word(wrap(own + 2))] = c.width(c.word(wrap(own + 1))) else { return false }
+      }
+      at = last
+      continue
+    }
+    at = next
+    if code == .selection_merge or code == .loop_merge { continue }
+    if code == .access_chain {
+      let is_buffer = (c.storage[d] else 0) == storage_buffer
+      c.put(b, 0, if is_buffer then (c.binding[d] else 0) else push_constant)
+      c.put(b, 1, c.lane(c.word(wrap(next - 1)), 0))
+      continue
+    }
+    if code == .store {
+      c.computed[c.lane(a, 1)] = wrap(c.lane(b, 0)) else { return false }
+      continue
+    }
+    let bits = c.width(a)
+    c.bits[b] = bits else { return false }
+    if code == .load {
+      // The only input is the number of the element, which is 0.
+      let index = c.lane(d, 1)
+      if (c.storage[d] else 0) != 0 { continue }
+      let from = if c.lane(d, 0) == push_constant then c.pushed else c.shown
+      let found = from[index] else { return false }
+      c.put(b, 0, found)
+      continue
+    }
+    if code == .composite_construct {
+      for k in 0..min(sat(count - 3), 4) { c.put(b, k, c.lane(c.word(wrap(at - count + 3 + k)), 0)) }
+      continue
+    }
+    if code == .composite_extract {
+      c.put(b, 0, c.lane(d, min(e, 3)))
+      continue
+    }
+    if code == .select {
+      for k in 0..4 { c.put(b, k, c.lane(if c.lane(d, 0) != 0 then e else c.word(wrap(at - 1)), k)) }
+      continue
+    }
+    if code == .u_mul_extended {
+      let all = mul_wide(c.lane(d, 0), c.lane(e, 0))
+      c.put(b, 0, wrap(all))
+      c.put(b, 1, wrap(all >> 64))
+      continue
+    }
+    if code == .s_mul_extended {
+      let all = mul_wide(signed(c.lane(d, 0), 64), signed(c.lane(e, 0), 64))
+      c.put(b, 0, wrap(u64(all)))
+      c.put(b, 1, wrap(u64(all >> 64)))
+      continue
+    }
+    // The set and the function of GLSL stand in front of its operands.
+    let first = if code == .ext_inst then c.word(wrap(at - count + 5)) else d
+    let second = if code == .ext_inst then c.word(wrap(at - 1)) else e
+    let own = c.width(first)
+    for k in 0..clamp(c.counts[a] else 0, 1, 4) {
+      let (x, y) = (c.lane(first, k), c.lane(second, k))
+      var made: u64 = 0
+      if code == .ext_inst {
+        made = math(e, x, y, own) else { return false }
+      } else {
+        made = one(code, x, y, own) else { return false }
+      }
+      c.put(b, k, low_bits(made, bits))
+    }
+  }
+  return false
+}
+
+// ---- One step as a shader
+
+// Those that a step works on here.
+const kinds: [Kinds.Kind] = [.i32, .u32, .i64, .u64, .i128, .u128, .fixed64, .unit64, .float32]
+
+// Puts the names that [text] has between its marks into [w]: `$0` is the first of [names].
+positional fn fill(w: &Texts.Writer, text: [u8], names: [[u8]]) {
+  var skips = false
+  for k in 0..length(text) {
+    if skips {
+      skips = false
+    } else if text[k] == '$' {
+      w.write(names[(text[k + 1] else 0) & 15] else "")
+      skips = true
+    } else {
+      w.write(text[k..k + 1])
+    }
+  }
+}
+
+// The operand $0 of the kind $1 from the words that begin at $2.
+const operand: [u8] = """
+  %$0at0 = const u32 $2
+  %$0at1 = const u32 $3
+  %$0at2 = const u32 $4
+  %$0at3 = const u32 $5
+  %$0w0 = shown %$0at0
+  %$0w1 = shown %$0at1
+  %$0w2 = shown %$0at2
+  %$0w3 = shown %$0at3
+  %$0u0 = convert u64, %$0w0
+  %$0u1 = convert u64, %$0w1
+  %$0u2 = convert u64, %$0w2
+  %$0u3 = convert u64, %$0w3
+  %$0t1 = shl.wrap %$0u1, %half
+  %$0t3 = shl.wrap %$0u3, %half
+  %$0low = or %$0u0, %$0t1
+  %$0high = or %$0u2, %$0t3
+"""
+
+const front: [u8] = """
+module m
+
+push Frame size 8 {
+  0 now: u32
+  4 work: u32
+}
+
+fn @k(%id: u32x3 @global_id) -> (u64x2 @element(1)) effect gpu stage compute local(64, 1, 1) push Frame {
+  %half = const u64 32
+  %one = const u64 1
+  %zero = const u64 0
+"""
+
+const wide_operand: [u8] = """
+  %$0a = convert u128, %$0low
+  %$0b = convert u128, %$0high
+  %$0n = const u128 64
+  %$0c = shl.wrap %$0b, %$0n
+"""
+
+// Writes what makes the operand [name] of [kind] of the words from [at] on.
+positional fn take(w: &Texts.Writer, name: [u8], kind: Kinds.Kind, at: u32 in 0..=8) {
+  let digits = stack(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"])
+  fill(&w, operand, [name, "", digits[at], digits[at + 1], digits[at + 2], digits[at + 3]])
+  if kind.bytes() == 16 { fill(&w, wide_operand, [name]) }
+  let how: [u8] = if kind == .u128 then "  %$0v = or %$0a, %$0c\n"
+      else if kind == .i128 then "  %$0d = or %$0a, %$0c\n  %$0v = wrap i128, %$0d\n"
+      else if kind == .u64 then "  %$0v = or %$0low, %zero\n"
+      else if kind == .bool then "  %$0a = and %$0low, %one\n  %$0v = eq %$0a, %one\n"
+      else if kind.is_fixed() then "  %$0a = wrap i64, %$0low\n  %$0v = raw $1, %$0a\n"
+      else if kind == .float32 then "  %$0a = wrap u32, %$0low\n  %$0v = raw $1, %$0a\n"
+      else "  %$0v = wrap $1, %$0low\n"
+  fill(&w, how, [name, kind.name()])
+  // Behind a loop it has its own type, where a conversion can leave that of the bits.
+  fill(&w, "  %$0 = loop bound 1 carry(%$0l: $1 = %$0v) -> ($1) {\n    next %$0l\n  }\n", [name, kind.name()])
+}
+
+// Writes what makes two words of 64 bits of the result `%r` of [kind].
+positional fn give(w: &Texts.Writer, kind: Kinds.Kind) {
+  let how: [u8] = if kind == .bool then "  %low = select %r, %one, %zero\n"
+      else if kind == .u64 then "  %low = or %r, %zero\n"
+      else if kind == .u32 then "  %low = convert u64, %r\n"
+      else if kind.is_fixed() then "  %raw = raw i64, %r\n  %low = wrap u64, %raw\n"
+      else if kind == .float32 then "  %raw = raw u32, %r\n  %low = convert u64, %raw\n"
+      else if kind == .i32 then "  %raw = wrap u32, %r\n  %low = convert u64, %raw\n"
+      else "  %low = wrap u64, %r\n"
+  w.write(how)
+  let above: [u8] = if kind.bytes() != 16 then "  %high = or %zero, %zero\n"
+      else "  %n = const $0 64\n  %up = shr %r, %n\n  %high = wrap u64, %up\n"
+  fill(&w, above, [kind.name()])
+}
+
+// A step and the kinds that it has to do with. The third operand is of the same as the second.
+struct Case {
+  op: Pir.Op = .nothing
+  mode: Pir.Mode = .proved
+  first: Kinds.Kind = .none
+  second: Kinds.Kind = .none
+  to: Kinds.Kind = .none
+  count: u32 in 0..=3 = 0
+}
+
+// What the verifier or a shader wants to have proved of the operands.
+positional fn divides(k: Case) -> bool { return k.op == .remainder or (k.op == .divide and k.first != .float32) }
+positional fn shifts(k: Case) -> bool { return k.op == .shift_left or k.op == .shift_right }
+positional fn is_above(k: Case) -> bool {
+  return (k.op == .root and k.first != .float32) or (k.op == .remainder and k.first.is_signed())
+}
+
+positional fn is_shade(op: Pir.Op) -> bool { return op.within(.shade_root, .shade_nearest) }
+
+positional fn text_of(w: &Texts.Writer, k: Case) {
+  let row = Steps.all[u8(k.op) - 1] else { return }
+  let carries = k.op.has_carry()
+  w.write(front)
+  take(&w, "a", k.first, 0)
+  if k.count > 1 { take(&w, "b", k.second, 4) }
+  if k.count > 2 { take(&w, "c", if carries then .bool else k.second, 8) }
+  if is_above(k) { fill(&w, "  %p = prove %a, 0, $0\n", [most_of(k.first)]) }
+  if divides(k) {
+    fill(
+      &w,
+      if k.second == .unit64 then "  %q = prove %b, 0.0000000000000000003, $0\n"
+          else if k.second == .fixed64 then "  %q = prove %b, 0.00002, $0\n"
+          else "  %q = prove %b, 1, $0\n",
+      [most_of(k.second)],
+    )
+  }
+  if shifts(k) {
+    let bytes = k.second.bytes()
+    fill(&w, "  %q = prove %b, 0, $0\n", [if bytes == 4 then "31" else if bytes == 8 then "63" else "127"])
+  }
+  w.write(if carries then "  %r, %over = " else "  %r = ")
+  w.write(row.text)
+  w.write(if k.mode == .wrap then ".wrap " else if k.mode == .saturate then ".sat " else " ")
+  if row.gives == .said { fill(&w, if is_shade(k.op) then ": $0 " else "$0, ", [k.to.name()]) }
+  w.write(if is_above(k) then "%p" else "%a")
+  if k.count > 1 { w.write(if divides(k) or shifts(k) then ", %q" else ", %b") }
+  if k.count > 2 { w.write(", %c") }
+  w.write("\n")
+  give(&w, k.to)
+  if carries { w.write("  %most = select %over, %one, %zero\n") }
+  fill(&w, "  %v = vec u64x2, %low, %$0\n  return %v\n}\n", [if carries then "most" else "high"])
+}
+
+// The greatest number of [kind] as the text has it.
+positional fn most_of(kind: Kinds.Kind) -> [u8] {
+  return match kind {
+    i32 { "2147483647" }
+    u32 { "4294967295" }
+    i64 { "9223372036854775807" }
+    u64 { "18446744073709551615" }
+    i128 { "170141183460469231731687303715884105727" }
+    u128 { "340282366920938463463374607431768211455" }
+    fixed64 { "140737488355327.99998" }
+    unit64 { "1.9999999999999999997" }
+    else { "" }
+  }
+}
+
+// ---- The trial
+
+struct Bench {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  library: u64           // Where the [ShaderLinks.Library] lies.
+  merge: Merged.Merge
+  told: Texts.Writer
+  shader: [u32]
+  tried: u32             // How many results were held against the tick.
+}
+
+// Makes the shader of [k] and its text for a page. Returns `false` if there is none.
+positional fn makes(b: &Bench, k: Case) -> bool {
+  let text = stack(Texts.Writer(to = stack([u8; 8192])))
+  text_of(&text, k)
+  let own = stack(Pir.Module)
+  let empty = stack(Merged.Merge)
+  let from = &b.arena.source
+  b.told.clear()
+  if not PirText.read(source = text.written() else "", to = &own, told = &b.told, from = &from) { return false }
+  b.merge = empty
+  b.merge.room.open(&from)
+  b.merge.stages = true
+  Merged.begin(&b.merge, "m")
+  Merged.add(&b.merge, &own, true, 0, [])
+  if not ShaderLinks.library_at(b.library)[0].link(&b.merge) { return false }
+  let spot = stack(Cards.Spot)
+  let m = &b.merge.to
+  if (Cards.write_text(of = &m, entry = "k", from = &from, told = &b.told, at = &spot) else "") == "" { return false }
+  b.shader = Cards.write(of = &m, entry = "k", from = &from, told = &b.told, at = &spot) else { return false }
+  return Verifier.verify(of = &m, told = &b.told, from = &from)
+}
+
+// Numbers at which a step goes wrong first: zero, the ends of each type and what lies beside them, and halves.
+const ends: [u128] = [
+  0,
+  1,
+  2,
+  3,
+  7,
+  32768,
+  98304,
+  0x7FFFFFFF,
+  0x80000000,
+  0xFFFFFFFF,
+  0x100000000,
+  1 << 62,
+  0x7FFFFFFFFFFFFFFF,
+  0x8000000000000000,
+  0xFFFFFFFFFFFFFFFE,
+  0xFFFFFFFFFFFFFFFF,
+  1 << 64,
+  (1 << 127) - 1,
+  1 << 127,
+  greatest(u128) - 6,
+  greatest(u128)
+]
+
+// Number [n] of those that are tried: an end, or one of any length, with ones or zeros above.
+positional fn number(n: u64) -> u128 {
+  if n % 2 == 0 { return ends[n / 2 % length(ends)] }
+  let a = hash(n)
+  let drawn = ((u128(a) << 64) | hash(a)) >> (a & 127)
+  return if a & 128 == 0 then drawn else ~drawn
+}
+
+// [bits] as the operand of [kind] that the shader makes of them.
+positional fn cut(kind: Kinds.Kind, bits: u128) -> u128 {
+  let low = Evaluator.bits(kind, Evaluator.number(kind, bits))
+  // The least `i64` is no `fixed64`.
+  return if kind == .fixed64 and low == 1 << 63 then low + 1 else if kind == .bool then bits & 1 else low
+}
+
+positional fn put_words(to: &[u32; 12], at: u32 in 0..=8, value: u128) {
+  for k in 0..4 { to[at + k] = wrap(value >> (32 * k)) }
+}
+
+const pairs: u64 = 40
+
+// Whether the shader of [k] comes to what the tick does, for each pair of numbers for which that comes to something.
+positional fn agrees(b: &Bench, k: Case) -> bool {
+  let ids = b.shader[3] else { return false }
+  let shown = stack([u32; 12])
+  let computed = stack([u32; 4])
+  let c = stack(Card)
+  c.words = b.shader
+  c.pushed = [0, 0]
+  let step = Pir.Step(op = k.op, mode = k.mode)
+  let type = Pir.single(kind = k.to)
+  let most = Evaluator.bits(k.second, (i256(1) << (8 * min(k.second.bytes(), 16))) - 1)
+  var tried: u32 = 0
+  for n in 0..pairs {
+    var x = cut(k.first, number(n))
+    var y = cut(k.second, number(n * 5 + n / 7 + 1))
+    let third = if k.op.has_carry() then Kinds.Kind.bool else k.second
+    let z = cut(third, number(n * 3 + 2))
+    // What is proved of them holds.
+    let above = if k.second.is_signed() or k.second.is_fixed() then most >> 1 else most
+    if divides(k) { y = max(y & above, 1) }
+    if shifts(k) { y = y % (8 * max(k.second.bytes(), 1)) }
+    if is_above(k) and not (k.first == .u128) {
+      x = x & (Evaluator.bits(k.first, greatest(i128)) >> (if k.first.bytes() == 16 then 0 else 1))
+    }
+    let known = stack([x, y, z])
+    let first = stack(Evaluator.Known(type = Pir.single(kind = k.first), lanes = known[0..1]))
+    let second = stack(Evaluator.Known(type = Pir.single(kind = k.second), lanes = known[1..2]))
+    let other = stack(Evaluator.Known(type = Pir.single(kind = third), lanes = known[2..3]))
+    let wanted = stack([u128; 2])
+    let count = if k.to == .float32
+        then Floats.evaluate(step = step, type = type, a = &first, b = &second, c = &other, to = &wanted)
+        else Evaluator.evaluate(
+          step = step,
+          type = type,
+          a = &first,
+          b = &second,
+          c = &other,
+          proved = [],
+          to = &wanted,
+        )
+    if count == 0 { continue }
+    put_words(&shown, 0, x)
+    put_words(&shown, 4, y)
+    put_words(&shown, 8, z)
+    c.shown = shown
+    let mark = b.arena.mark()
+    c.lanes = b.room.zeros(u64(ids) * 4)
+    c.bits = b.room.zeros(ids)
+    c.counts = b.room.zeros(ids)
+    c.labels = b.room.zeros(ids)
+    c.storage = b.room.zeros(ids)
+    c.binding = b.room.zeros(ids)
+    c.computed = &computed
+    let is_done = c.run()
+    b.arena.reset(mark)
+    if not is_done { return false }
+    let low = u64(computed[0]) | (u64(computed[1]) << 32)
+    let high = u64(computed[2]) | (u64(computed[3]) << 32)
+    let own = if k.op.has_carry() then wanted[0] | (wanted[1] << 64) else wanted[0]
+    if (u128(high) << 64) | low != own { return false }
+    sat(tried += 1)
+  }
+  sat(b.tried += tried)
+  return tried > 0
+}
+
+// Whether [k] is a step that a shader can take. Its count and its result are set here.
+positional fn is_one(k: &Case) -> bool {
+  let row = Steps.all[u8(k.op) - 1] else { return false }
+  k.count = u32(min(count(for c in row.form where c == 'v'), 3))
+  let a = Pir.single(kind = k.first)
+  let b = Pir.single(kind = k.second)
+  if row.gives != .said { k.to = if k.op.has_carry() then k.first else row.gives.given(a, b).kind }
+  let to = Pir.single(kind = k.to)
+  let types = stack([a, b, if k.op.has_carry() then Pir.single(kind = .bool) else b])
+  let step = Pir.Step(op = k.op, mode = k.mode)
+  return k.count > 0
+      and k.op != .select
+      and (k.mode == .proved or row.gives == .both)
+      and Verifier.takes(step, types[0..k.count], to)
+      and CardSteps.does(step, a, if k.count > 1 then b else a, to) != .nothing
+}
+
+// Tries all that shaders do with a first operand of [kind]. Returns how many steps there were, or 0 if one is wrong.
+positional fn tries(b: &Bench, kind: Kinds.Kind) -> u32 {
+  var all: u32 = 0
+  let k = stack(Case)
+  for number in u8(Pir.Op.add)..=u8(Pir.Op.raw) {
+    let op = Pir.Op(number)
+    let is_said = Steps.all[number - 1].gives == .said
+    for mode in stack([Pir.Mode.proved, .wrap, .saturate]) {
+      for nth in 0..length(kinds) {
+        // What is no conversion has one result, and takes the kind of the first for the second, or beside that the other
+        // one of fixed point.
+        let is_mixed = nth == 1 and kind.is_fixed()
+        if not is_said and nth != 0 and not is_mixed { continue }
+        let other: Kinds.Kind = if kind == .fixed64 then .unit64 else .fixed64
+        k = Case(
+          op = op,
+          mode = mode,
+          first = kind,
+          second = if is_mixed and not is_said then other else kind,
+          to = kinds[nth],
+        )
+        if not is_one(&k) { continue }
+        let mark = b.arena.mark()
+        // Each card rounds a `float32` in its own way, so there only the code has to be there.
+        if not makes(&b, k) or (kind != .float32 and not agrees(&b, k)) { return 0 }
+        b.arena.reset(mark)
+        all += 1
+      }
+    }
+  }
+  return all
+}
+
+// What the check of ShaderMath and one step need.
+struct Room { part: [u8; 1048576] }
+struct Rooms { code: [Room; 2] bench: [Room; 4] tree: [Room; 1] draft: [Room; 1] scratch: [Room; 1] }
+
+// Gives [arena] the memory of [rooms].
+positional fn lend(arena: &Arenas.Arena, rooms: &[Room]) {
+  arena.over(view_from_pointer(&[u8], address(rooms), length(rooms) * size(Room)))
+}
+
+property(nth: u64 in 0..length(kinds)) {
+  let rooms = stack(Rooms)
+  let b = stack(Bench)
+  lend(&b.arena, &rooms.bench)
+  b.room.open(&b.arena.source)
+  b.told = Texts.Writer(to = b.room.zeros(512))
+  b.library = u64(b.arena.take(size(ShaderLinks.Library)))
+  if b.library == 0 { return false }
+  let l = &ShaderLinks.library_at(b.library)[0]
+  lend(&l.arena, &rooms.tree)
+  lend(&l.checked.checking.kept_arena, &rooms.code)
+  lend(&l.checked.checking.draft.code.arena, &rooms.draft)
+  lend(&l.checked.checking.scratch, &rooms.scratch)
+  for arena in 0..4 {
+    let own = if arena == 0 then &l.types.arena
+        else if arena == 1 then &l.types.rows_room
+        else if arena == 2 then &l.types.runs_room
+        else &l.types.work
+    own.over(view_from_pointer(&[u8], b.arena.take(65536), 65536))
+  }
+  // This system gives nothing, so all of it lies in what was lent.
+  let system = view_from_pointer(&[Pages.System], b.arena.take(size(Pages.System)), 1)
+  l.make(&system[0], &b.told)
+  tries(&b, kinds[nth]) >= 25
+}
+

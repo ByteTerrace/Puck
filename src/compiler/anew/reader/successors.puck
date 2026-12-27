@@ -1,0 +1,99 @@
+/// Which types of the state before go into those of the new one, inside `migrate`. A type of the old state has no name
+/// of its own ([Predecessor]), so one with the same parts, or an enum whose variants are all still there, is taken for
+/// the new one.
+module Successors
+import Lists
+import Modules
+import Subjects
+import Types
+
+/// What a struct or an enum of the state before is called.
+export const name: [u8] = "old"
+
+// The deepest that types lie in each other.
+const most_nested: u32 = 64
+
+/// Whether a value of the type [from], which comes from the state before, is one of the type [to].
+export positional fn are_same(s: &Subjects.Subject, from: u32, to: u32) -> bool {
+  return nested(&s, from, to, 0)
+}
+
+// Whether [is] says a struct or an enum of the state before. Those that the language has have a name too, and no home.
+positional fn is_before(s: &Subjects.Subject, is: Types.Type) -> bool {
+  return is.home == 0 and s.text(is.name) == name
+}
+
+// Whether [from] is the type of the names of a population of the state before that is [to] now: it was called the same,
+// or is declared `from` that, and has no less room.
+positional fn are_names(s: &Subjects.Subject, from: u32, to: u32) -> bool {
+  let a = s.row(from).is
+  let b = s.row(to).is
+  if a.marks & .names == .none or b.marks & .names == .none or a.count > b.count { return false }
+  let was = s.text(a.name)
+  return was == s.text(key(&s, b.name)) or any(for one in earlier(&s, b.name) { s.text(one) == was })
+}
+
+// What the population with the name [all] is called in memory, where no struct has a name: `army` of `Camp.army`.
+positional fn key(s: &Subjects.Subject, all: u32) -> u32 {
+  let text = s.text(all)
+  let point = first_position(for it in text where it == '.') else { return all }
+  return s.run(text[point + 1..])
+}
+
+// The names that the field or the member had before that holds the population with the name [all].
+positional fn earlier(s: &Subjects.Subject, all: u32) -> [u32] {
+  let own = key(&s, all)
+  let text = s.text(all)
+  var holder = s.m.state
+  if own != all {
+    let struct_ = text[0..length(text) - length(s.text(own)) - 1] else { return [] }
+    let what = s.meaning(s.run(struct_))
+    holder = if what.means == .type then (s.m.declared.get(what.at) else Modules.Declared()).type else 0
+  }
+  return first(for one in s.parts(holder) where one.name == own { s.types_in(one.was) }) else []
+}
+
+positional fn nested(s: &Subjects.Subject, from: u32, to: u32, deep: u32) -> bool depth 64 bound greatest(u32) {
+  if from == to or s.row(from).same == s.row(to).same { return true }
+  if deep >= most_nested { return false }
+  if are_names(&s, from, to) { return true }
+  let a = s.row(from).is
+  let b = s.row(to).is
+  if a.form != b.form { return false }
+  if a.form == .array { return a.count == b.count and (nested(&s, a.of, b.of, deep + 1) else false) }
+  if a.form == .maybe { return nested(&s, a.of, b.of, deep + 1) else false }
+  if a.form == .record {
+    if a.marks & .names != .none or b.marks & .names != .none { return false }
+    if not is_before(&s, a) and not is_before(&s, b) { return false }
+    let ones = s.parts(from)
+    let others = s.parts(to)
+    if length(ones) != length(others) { return false }
+    return all(for k in 0..length(ones) {
+      ones[k].name == others[k].name
+          and holds_bits(&s, ones[k], others[k])
+          and (nested(&s, ones[k].type, others[k].type, deep + 1) else false)
+    })
+  }
+  if a.form != .choice { return false }
+  if not is_before(&s, a) or a.kind != b.kind or (a.marks & .set) != (b.marks & .set) { return false }
+  for one in s.parts(from) {
+    let next = successor(&s, s.parts(to), one.name) else { continue }
+    if next.number != one.number or (next.type == 0) != (one.type == 0) { return false }
+    if one.type != 0 and not (nested(&s, one.type, next.type, deep + 1) else false) { return false }
+  }
+  return s.row(from).bytes == s.row(to).bytes and s.row(from).room == s.row(to).room
+}
+
+// Whether the member [to] uses all the bits that [from] did. One that does not say it uses all of its array.
+positional fn holds_bits(s: &Subjects.Subject, from: Types.Part, to: Types.Part) -> bool {
+  if to.bits == 0 { return true }
+  let now = s.row(to.bits).is.count
+  let is = s.row(from.type).is
+  let all: u64 = wrap(u64(is.count) * s.row(is.of).bytes * 8)
+  return (if from.bits == 0 then all else u64(s.row(from.bits).is.count)) <= now
+}
+
+/// The one of [all] that has the key [wanted] or had it before.
+export positional fn successor(s: &Subjects.Subject, all: [Types.Part], wanted: u32) -> Types.Part? {
+  return first(for one in all where one.name == wanted or any(for was in s.types_in(one.was) { was == wanted }))
+}

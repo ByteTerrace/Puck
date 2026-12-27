@@ -2,13 +2,17 @@
 /// function, each a bit of a set. The 64th bit is [outer], memory that nobody takes back.
 ///
 /// A place is a root and a path of members from there, up to three of them. So `d.a` and `d.text` are two places of one
-/// parameter `d`, and a write to one says nothing of the other. An element of an array by a number that the code writes
-/// out is a place of its own, in the first array on the way; one by any other number may be each of them, and is the
-/// array.
+/// parameter `d`, and a write to one says nothing of the other. An element of an array is a place of its own, in the
+/// first array on the way, named by the number that the code writes out or by the value that is its index: in core a
+/// value never changes. Two written numbers are two elements; any other two may be one.
 module Abodes
 
 /// The bit of memory that lasts as long as the program.
 export const outer: u64 = 1u64 << 63
+
+/// Where the numbers of elements end that the code writes out. Behind it an element is named by the value that is its
+/// index.
+export const by_value: u32 = 256
 
 /// How many places are told apart. Those behind are all the last one.
 export const most: u32 = 63
@@ -28,13 +32,19 @@ export struct Abode {
   is_own: bool = false   /// Of a `found` one: whether the root is room of the function and no parameter.
   root: u32 = 0
   path: u32 = 0          /// The members from the root on, a byte each: one more than the number, the first lowest.
-  elem: u32 = 0          /// One more than the number of the element on the way, or 0 where it may be any.
+  elem: u32 = 0          /// One more than the number of the element on the way, [by_value] and more for the value
+                         /// that is its index, or 0 where it may be any.
   type: u32 = 0          /// The struct at the root, if there is one.
   born: u32 = 0          /// The step that made it, or that last had a callee write there.
   source: u64 = 0        /// Of a `room` what it was taken from,
   lies: u64 = 0          /// and where that has its memory.
   ender: u32 = 0         /// The step that gave its memory back.
   kin: u64 = 0           /// Of a `room` the others that it grew from or that grew from it: they can lie in one place.
+}
+
+/// Whether an element named [a] may be the one named [b].
+export positional fn may_be(a: u32, b: u32) -> bool {
+  return a == 0 or b == 0 or a == b or a >= by_value or b >= by_value
 }
 
 /// The bit of the place [at].
