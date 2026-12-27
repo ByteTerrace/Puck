@@ -12,7 +12,8 @@
 ///   within eight units of a pane, and strictly deeper than eight units in at most one pane.
 /// - A touch that did not begin now was there in the tick before.
 ///
-/// The dial is [storm]: so many panes, and so many strokes in each tick. [look] lays views over the picture, and
+/// [storm] sets panes, strokes per tick and light. [light] adjusts the graphics load alone.
+/// [look] lays views over the picture, and
 /// changes nothing else. [hold] stops the glass, and [arrange] puts it into a situation that is hard to cut.
 module shape
 import Gamepads
@@ -104,6 +105,7 @@ export state {
   settles: u32 in 0..=120 = 0                      /// For how many ticks the panes still move.
   quiet: u32 = 0                                   /// For how many ticks nobody has played.
   storm_panes: u32 in 0..=panes_most = 0
+  rays: u32 in 0..=2048 = 0                        /// Refracted bands drawn over the sheet.
   storm_strokes: u32 in 0..=strokes_most = 0
   is_held: bool = false
   probe: i32x2 in -Glass.half..=Glass.half = i32x2(0)
@@ -571,10 +573,29 @@ export fn storm(
   strokes: u32 in 0..=strokes_most,
 ) -> bool {
   if strokes != 0 and panes < 2 { return false }
+  own.drive(panes = panes, strokes = strokes)
+  return true
+}
+
+fn drive(own: &State, panes: u32 in 0..=panes_most, strokes: u32 in 0..=strokes_most) {
   own.storm_panes = panes
   own.storm_strokes = strokes
+  own.rays = (strokes + 1) / 2
   own.renew()
   own.turn_to(.cutting)
+}
+
+example {
+  let own = stack(State)
+  own.drive(panes = panes_most, strokes = strokes_most)
+  own.rays == 2048
+  own.drive(panes = 0, strokes = 0)
+  own.rays == 0 and own.count == 1
+}
+
+/// Set the number of overlapping bands independently of the cuts. A storm starts with one per two lines.
+export fn light(own: &State, who: asker in 0..askers, rays: u32 in 0..=2048) -> bool {
+  own.rays = rays
   return true
 }
 
@@ -604,6 +625,7 @@ export fn stroke(
 /// Begins with a new sheet in the situation [scene]. Returns how many panes it has.
 export fn arrange(own: &State, who: asker in 0..askers, scene: Scene) -> u32 {
   own.storm_strokes = 0
+  own.rays = 0
   own.renew()
   own.turn_to(.cutting)
   own.set_up(scene)
@@ -661,9 +683,10 @@ fn long(of: float32x2) -> float32 { return sqrt(of.x * of.x + of.y * of.y) }
 // Each pane is a fan of triangles around its first corner. Of each point the fragment knows how far the rim is.
 pass panes: graphics(screen, clear = (0.03, 0.035, 0.06, 1)) {
   vertex(i: vertex_index, n: instance_index) -> (position, rim: float32x3, ink: float32x3) {
+    if u32(n) >= latest(count) { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0)) }
     let corners = latest(pieces[n].pane.count)
     let turn = u32(i) / 3
-    if u32(n) >= latest(count) or turn + 2 >= corners { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0)) }
+    if turn + 2 >= corners { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0)) }
     let k = u32(i) % 3
     let a: float32x2 = (float32(latest(pieces[n].pane.corners[0].x)), float32(latest(pieces[n].pane.corners[0].y)))
     let nb = min(turn + 1, 9)
@@ -699,6 +722,26 @@ pass panes: graphics(screen, clear = (0.03, 0.035, 0.06, 1)) {
     return (ink * shine * lead + (0.02, 0.02, 0.03) * (1 - lead), 1)
   }
   draw 24, instances = 4096
+}
+
+// A family of refracted wavefronts. Every band crosses the sheet, even when all the panes are small.
+pass caustics: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
+    if u32(n) >= latest(rays) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
+    let at: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let turn = float32(n) * 0.618034
+    let way: float32x2 = (cos_turns(turn), sin_turns(turn))
+    let p: float32x2 = (sum(at * way), sum(at * (-way.y, way.x)))
+    let phase_at = float32(latest(ticks) % 2048) / 2048
+    let tint = hue(turns = 0.45 + 0.16 * sin_turns(turn))
+    return ((at * 0.75, 0, 1), p + (phase_at, fract(turn)), tint)
+  }
+  fragment(p: float32x2, ink: float32x3) -> color0 {
+    let d = abs(p.x + 0.24 * sin_turns(p.y + 0.24 * cos_turns(p.x * 2)))
+    let focus = 1 - smoothstep(0, 0.012, d)
+    return (ink * focus * 0.06, 0)
+  }
+  draw 6, instances = 2048
 }
 
 // The lines that are being drawn.
@@ -779,9 +822,10 @@ world slice {
   shape(players = players)
   export fault = shape.fault
   export storm = shape.storm
-  export look = shape.look
   export hold = shape.hold
   export stroke = shape.stroke
   export arrange = shape.arrange
+  export light = shape.light
+  export look = shape.look
   budget { cpu 8 MiB, gpu 8 MiB, tick 2000 us @ deck, frame 8 ms @ deck, bake 0 }
 }
