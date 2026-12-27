@@ -17,9 +17,13 @@ export enum Fault {
   drill_permutation
   regenerated
   card
+  starts
+  conversion
+  extent
 }
 
 export struct Report {
+  checked: u32 = 0
   mask: u32 = 0
   first: Fault = .clean
   place: u32 = 0
@@ -93,6 +97,7 @@ export fn inspect(
   }
   if drill and n > 0 and spoil == .regenerated { wrap(keys[n - 1] += 1) }
   for i in 0..n {
+    wrap(r.checked += 1)
     let id = ids[i]
     if id >= n {
       r.note(what = lost, place = i, expected = n - 1, found = id)
@@ -136,19 +141,24 @@ fn trial(seed: u32, n: u32 in 1..=limit, spoil: Fault) -> Report {
 export fn run(seed: u32, ranges: u32 in 0..=64, cap: u32 in 1..=limit, spoil: Fault) -> Report {
   let n = size_of(seed = mix(seed), cap = cap)
   let reports = stack([Report; 64])
+  var checked: u32 = 0
   var mask: u32 = 0
   var first: u32 = 64
   for i in 0..ranges {
     let r = trial(seed = mix(wrap(seed + i)), n = n, spoil = if i == 0 then spoil else .clean)
     reports[i] = r
+    wrap(checked += r.checked)
     mask = mask | r.mask
     first = min(first, if r.mask != 0 then i else 64)
   }
-  var result = Report()
+  let result = stack([Report; 1])
   // Encode range and offset in a single place, independent of this tick's length.
-  if first < 64 { result = reports[first] wrap(result.place += first * limit) }
-  result.mask = mask
-  return result
+  if first < 64 { result[0] = reports[first] wrap(result[0].place += first * limit) }
+  result[0].mask = mask
+  result[0].checked = checked
+  if spoil == .extent and checked > 0 { result[0].checked -= 1 }
+  coverage(r = &result[0], wanted = ranges * n)
+  return result[0]
 }
 
 example {
@@ -177,4 +187,17 @@ example {
   r.first == .permutation
   r.place == 1
   r.mask == bit(.permutation)
+}
+
+// Count keys at inspection, independently of the requested number of ranges.
+fn coverage(r: &Report, wanted: u32) {
+  if r.checked != wanted { r.note(what = .extent, place = r.checked, expected = wanted, found = r.checked) }
+}
+
+example {
+  let r = stack(Report)
+  r.checked = 65
+  r.coverage(wanted = 130)
+  r.first == .extent and r.expected == 130 and r.found == 65
+  run(seed = 7, ranges = 2, cap = 32, spoil = .clean).checked == 64
 }
