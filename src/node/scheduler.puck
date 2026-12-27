@@ -2439,6 +2439,9 @@ positional fn serve_capture(
     }
     if node.still_slot != 0 { return false }      // Another session has one made.
     let g = &w.generations[w.current]
+    if Views.is_zero(of = g.frame) {
+      return answered(&node, &o, &room, step, at, "", "that world draws nothing: it has no pass")
+    }
     let slot = PresentBuffers.pin_latest(region = g.region(), count = g.present)
     if slot == null or PresentBuffers.Slot(slot).tick != w.tick {
       if slot != null { PresentBuffers.unpin(slot = slot) }
@@ -5325,6 +5328,8 @@ positional fn save_last(host: Host, node: &State) {
     let w = &node.worlds[at]
     if node.is_over(&w) { continue }
     keep_replay(host, &w)
+    // `puckc` reads this line.
+    if w.has_state() and w.tick == 0 { log_world(host, &w, "never ticked, so it has no save") }
     if not w.has_state() or w.damaged or w.tick <= w.resumed { continue }
     if w.tick == w.saved {
       log_checkpoint(host, &w, w.from, "")

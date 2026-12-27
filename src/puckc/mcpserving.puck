@@ -78,6 +78,8 @@ struct Work {
   session: [u8; Consoles.id_bytes]
   folder: [u8]                         // Where the runs of this session lie,
   lock: u64                            // and the file there that is held as long as this lives.
+  program: [u8]                        // The file of this program, with a NUL behind it, and when it was written
+  written: u64                         // as this began, or 0 if nobody knows ([is_replaced]).
   client: [u8; 64]
   client_bytes: u32 in 0..=64
   seconds: u32                         // How long the client waits for a tool, if the command line says so.
@@ -114,6 +116,8 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   clean(&m, m.room.joined([home, "/out/mcp"]))
   Shell.make_folders(m.room.joined([w.folder, "/"]))
   w.lock = Os.lock_file(path = address(m.room.joined([w.folder, "/lock\0"])))
+  w.program = m.room.joined([m.own_path(), "\0"])
+  w.written = Os.marked(path = address(w.program)) else 0
   let _ = Os.listen_quit()
   if not InputLines.begin(&w.lines, message_most, &m.system) { return 1 }
   while Os.times_asked() == 0 unbounded {
@@ -275,7 +279,7 @@ positional fn roots(m: &Shell.Shell, w: &Work) -> [Shell.Path] {
 }
 
 struct Told {
-  world: [u8] tick: u64 rate: u32 state: Consoles.State is_shown: bool as "shown" is_paused: bool as "paused"
+  world: [u8] tick: u64 rate: u32 state: Consoles.State is_shown: bool as "front" is_paused: bool as "paused"
 }
 struct Listed {
   run: u32
@@ -573,7 +577,21 @@ positional fn words_for(m: &Shell.Shell, of: Mcp.Message, paths: [Shell.Path], o
   return words.used()
 }
 
+// Whether another program lies in the place of this one by now. What a run of that one writes this one may not read, as
+// the format of a plan can have changed.
+positional fn is_replaced(w: &Work) -> bool {
+  return w.written != 0 and (Os.marked(path = address(w.program)) else w.written) != w.written
+}
+
 positional fn start(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
+  if is_replaced(&w) {
+    refuse(
+      &m,
+      of,
+      "another `puckc` lies in the place of this server by now, and this one could not read what that one runs. Start the server anew, in Claude Code by `/mcp`",
+    )
+    return
+  }
   // One that ended by itself makes room, once nobody asks for it any more.
   for k in 0..runs_most {
     let one = &w.runs[k]
