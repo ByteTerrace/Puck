@@ -662,8 +662,11 @@ positional fn attempt(
   w.hides = s.hides
   w.features = s.features
   w.n.hides = s.hides
-  // A vector of 32 bytes that only comes from a call and is handed on needs the long moves too.
-  w.n.vexed = s.vexed or any(for one in s.code.regs.used() { one.bytes >= 32 })
+  // An instruction without VEX has to keep the upper half of its register, so behind code that left something there each
+  // waits for the one before it. All functions have VEX, then, but for those with an instruction that has no such form:
+  // they clear the upper halves where they begin, unless they have vectors of 32 bytes themselves.
+  let has_old = any(for i in s.code.ins.used() { EmitVector.is_old(i) })
+  w.n.vexed = not has_old or any(for one in s.code.regs.used() { one.bytes >= 32 })
   w.n.broad = any(for one in s.code.regs.used() { one.bytes == 64 })
   w.n.labels = s.code.labels
   let direct: &[bool] = s.room.zeros(s.code.regs.count)
@@ -683,6 +686,7 @@ positional fn attempt(
   w.direct = direct
   let steps = stack(Lists.List(Unwinding.Step))
   enter(&w, &steps)
+  if not w.n.vexed { Seats.bare(&w, the_zeroupper) }
   let first = w.n.here()
   var statement: u32 = 0
   var last = Lir.Ins()

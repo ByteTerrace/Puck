@@ -42,7 +42,6 @@ positional fn said(op: Lir.Op, member: Pir.Op, width: u32, signed: bool, size: u
 
 // A vector register of [bytes] that [ins] defines.
 positional fn made(s: &Leaves.Work, ins: Lir.Ins, bytes: u8, uses: [Lir.Arg]) -> Lir.Arg {
-  s.vexed = s.vexed or bytes >= 32
   return s.make_vector(ins, bytes, uses)
 }
 
@@ -73,7 +72,6 @@ positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Li
   let before = s.symbols.count
   let symbol = s.named(.table, name.used(), u32(bytes))
   if symbol == before { s.room.push(&s.pooled, Selection.Pooled(symbol = symbol, bytes = data)) }
-  s.vexed = s.vexed or bytes >= 32
   let load = Lir.Ins(op = .load, bytes = bytes)
   return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg()])
 }
