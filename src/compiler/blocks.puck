@@ -1629,11 +1629,33 @@ positional fn is_late(c: &Edited.Code, w: &Work, number: u32, into: u32, at: u32
     }
     for k in 0..length(uses) {
       if not leads_to(&c, &w, uses[k].block, to) { continue }
+      // The uses stand in the order in which they were noted: a call reads what it was given before all that fills
+      // its later arguments.
       if k > j and not is_apart(&c, first, uses[k].step) { return false }
+      if k < j and comes_behind(&c, first, uses[k].step) { return false }
       if around != nowhere and here != nowhere and stands_under(&c, uses[k].step, around) { return false }
     }
   }
   return true
+}
+
+// Whether the code has the step [at] further on than the step [first], in the same region or in one around.
+positional fn comes_behind(c: &Edited.Code, first: u32, at: u32) -> bool {
+  var here = first
+  while here != nowhere bound nowhere {
+    var there = at
+    while there != nowhere and c.place(there).region != c.place(here).region bound nowhere { there = owner(&c, there) }
+    if there != nowhere {
+      var next = c.place(here).after
+      while next != nowhere bound nowhere {
+        if next == there { return true }
+        next = c.place(next).after
+      }
+      return false
+    }
+    here = owner(&c, here)
+  }
+  return false
 }
 
 // How many of [values], from the first on, one call gives, or one side of a branch, [depth] branches further in.

@@ -25,7 +25,7 @@
 /// | Disk | Who reads meanwhile | `stored` |
 /// |---|---|---|
 /// | Linux, its own disks | one file or the other, whole ("If newpath already exists, it will be atomically replaced, so that there is no point at which another process attempting to access newpath will find it missing", [rename](https://man7.org/linux/man-pages/man2/rename.2.html)) | the draft and each folder are flushed ("Calling fsync() does not necessarily ensure that the entry in the directory containing the file has also reached disk. For that an explicit fsync() on a file descriptor for the directory is also needed.", [fsync](https://man7.org/linux/man-pages/man2/fsync.2.html)) |
-/// | NTFS and ReFS | the same for who opens it then, and who has the old file open keeps that ("Any subsequent opens of the target name will open the renamed file, not the replaced file", [rename](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)) | the draft is flushed, moved by a handle that writes through, and flushed again with each folder ("File data and metadata in the file cache will be written, and the underlying storage is synchronized to flush its cache. Windows file systems supported: NTFS, ReFS, FAT, exFAT", [flush](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex)) |
+/// | NTFS and ReFS | the same for who opens it then, and who has the old file open keeps that ("Any subsequent opens of the target name will open the renamed file, not the replaced file", [rename](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)). Windows refuses who has found the old file by its name and not opened it yet, and is asked again, up to `attempts` times | the draft is flushed, moved by a handle that writes through, and flushed again with each folder ("File data and metadata in the file cache will be written, and the underlying storage is synchronized to flush its cache. Windows file systems supported: NTFS, ReFS, FAT, exFAT", [flush](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex)) |
 /// | FAT and exFAT | nothing says that it is one step, and a file that somebody has open stays: `held` | flushed in the same way. Nothing says what a loss of power in the midst of the move leaves |
 /// | A share or a disk over a network | what its server does ("On NFS filesystems, you can not assume that if the operation failed, the file was not renamed", [rename](https://man7.org/linux/man-pages/man2/rename.2.html)) | what its server says to the flush |
 /// | A page of the web | one file or the other: only this page has its files | it waits until the browser has kept all changes as one, asked for `strict` ("only after verifying that all outstanding changes have been successfully written to a persistent storage medium", as [a hint](https://w3c.github.io/IndexedDB/#transaction-durability)). A page that keeps nothing says `not_supported` |
@@ -97,6 +97,32 @@ positional fn refuse(why: &SystemErrors.Failure, kind: SystemErrors.Kind, path: 
 
 positional fn is_broken_off(code: u32) -> bool { return code != 0 and kind_from(code) == .broken_off }
 
+// How often a call goes to the system that is broken off each time. Of a file that others replace all the time, each one
+// has to come upon another moment in which it goes.
+const attempts: u32 = 64
+
+// What [asks] gives, asked again for as long as it is broken off before it did anything.
+fn asked(asks: fn() -> Services.Answer) -> Services.Answer {
+  var own = asks()
+  for _ in 1..attempts {
+    if not is_broken_off(own.code) { break }
+    own = asks()
+  }
+  return own
+}
+
+positional fn look(path: [u8], follows: bool) -> Services.Answer {
+  return asked(asks = () { Disk.kind_of(path = path, follows = follows) })
+}
+
+positional fn flush_named(path: [u8]) -> u32 {
+  return asked(asks = () { Services.Answer(code = Disk.flush_at(path = path)) }).code
+}
+
+positional fn open_as(path: [u8], use: Services.Use) -> Services.Answer {
+  return asked(asks = () { Disk.open(path = path, use = use) })
+}
+
 // Whether the system says that nothing is there. Windows says it also where a part of the way is a file.
 positional fn is_gone(code: u32) -> bool {
   let kind = kind_from(code)
@@ -123,7 +149,7 @@ export positional fn kind_behind(path: [u8], why: &SystemErrors.Failure) -> Serv
 }
 
 positional fn kind_at(path: [u8], follows: bool, why: &SystemErrors.Failure) -> Services.Kind? {
-  let own = Disk.kind_of(path = path, follows = follows)
+  let own = look(path, follows)
   if own.code == 0 { return Services.Kind(u32(own.value) else 0) else .other }
   if is_gone(own.code) { return .absent }
   let _ = refused(&why, own.code, path)
@@ -212,7 +238,7 @@ export positional fn find_program(
       let _ = refuse(&why, .no_memory, name)
       return none
     }
-    if Disk.may_run(path = path) == 0 { return path }
+    if asked(asks = () { Services.Answer(code = Disk.may_run(path = path)) }).code == 0 { return path }
   }
   let _ = refuse(&why, .absent, name)
   return none
@@ -234,7 +260,7 @@ example {
 /// file had, so it takes a pipe too, and what a system makes up while it is read. More than [most] bytes are refused as
 /// `too_large`.
 export positional fn read(path: [u8], most: u64, room: &Supplies.Supply, why: &SystemErrors.Failure) -> [u8]? {
-  let own = Disk.open(path = path, use = .reads)
+  let own = open_as(path, .reads)
   if own.code != 0 {
     let _ = refused(&why, own.code, path)
     return none
@@ -314,7 +340,7 @@ positional fn write_by(
   room: &[u8],
 ) -> bool {
   if not may_name(path, &why) { return false }
-  let there = Disk.kind_of(path = path, follows = false)
+  let there = look(path, false)
   if there.code != 0 and not is_gone(there.code) { return refused(&why, there.code, path) }
   if there.code == 0 {
     if there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
@@ -332,7 +358,7 @@ positional fn write_by(
     draft = draft_beside(path, nth, &room) else { return refuse(&why, .other, path) }
     made = Disk.create(path = draft, rights = how.rights, like = like)
     if made.code == 0 { break }
-    if kind_from(made.code) == .there_already { continue }
+    if kind_from(made.code) == .there_already or is_broken_off(made.code) { continue }
     if nth != 0 or not is_gone(made.code) { break }
     if not make_all(folder, old_part, &why) { return false }
   }
@@ -408,7 +434,9 @@ positional fn placed(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &Syste
   for nth in 0..=waits {
     done = Disk.move(from = from, to = to, replaces = over == .anything, lasts = lasts == .stored)
     if done.code == 0 { return true }
-    if done.value != 0 or kind_from(done.code) != .held or nth == waits { break }
+    if done.value != 0 or nth == waits { break }
+    if is_broken_off(done.code) { continue }
+    if kind_from(done.code) != .held { break }
     Startup.pause(milliseconds = pause)
   }
   let _ = refused(&why, done.code, to)
@@ -422,15 +450,15 @@ positional fn placed(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &Syste
 /// disks it says `elsewhere`, and copies nothing. A link moves as such, but nothing takes the place of one.
 export positional fn move(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &SystemErrors.Failure) -> bool {
   if not may_name(to, &why) { return false }
-  let there = Disk.kind_of(path = to, follows = false)
+  let there = look(to, false)
   if there.code == 0 and there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, to) }
   if there.code == 0 and there.value == u32(Services.Kind.folder) {
     return refuse(&why, if over == .nothing then .there_already else .is_folder, to)
   }
   if lasts == .stored {
-    let own = Disk.kind_of(path = from, follows = false)
+    let own = look(from, false)
     if own.code != 0 { return refused(&why, own.code, from) }
-    let code = if own.value == u32(Services.Kind.link) then 0 else Disk.flush_at(path = from)
+    let code = if own.value == u32(Services.Kind.link) then 0 else flush_named(from)
     if code != 0 { return refused(&why, code, from) }
   }
   if not placed(from, to, lasts, over, &why) { return false }
@@ -445,7 +473,7 @@ export positional fn move(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &
 /// Takes the file at [path] away. Of a link it takes the link and not what that leads to. A folder is refused with
 /// `is_folder`.
 export positional fn remove(path: [u8], why: &SystemErrors.Failure) -> bool {
-  let code = Disk.remove(path = path)
+  let code = asked(asks = () { Services.Answer(code = Disk.remove(path = path)) }).code
   return code == 0 or refused(&why, code, path)
 }
 
@@ -472,7 +500,7 @@ export positional fn create_folders(path: [u8], lasts: Lasts, why: &SystemErrors
 /// Takes the folder at [path] away, which has to be empty. A link to one is refused with `is_link`: [remove] takes
 /// that.
 export positional fn remove_folder(path: [u8], why: &SystemErrors.Failure) -> bool {
-  let own = Disk.kind_of(path = path, follows = false)
+  let own = look(path, false)
   if own.code == 0 and own.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
   let code = Disk.remove_folder(path = path)
   return code == 0 or refused(&why, code, path)
@@ -483,7 +511,7 @@ positional fn make_all(folder: [u8], old_part: &[u64; 1], why: &SystemErrors.Fai
   let rules = Startup.rules()
   var one = folder
   while true bound longest else { return refuse(&why, .too_long, folder) } {
-    let own = Disk.kind_of(path = one, follows = true)
+    let own = look(one, true)
     if own.code == 0 {
       if own.value != u32(Services.Kind.folder) { return refuse(&why, .is_no_folder, one) }
       break
@@ -531,7 +559,7 @@ positional fn flush_folders(folder: [u8], from: u64, why: &SystemErrors.Failure)
 }
 
 positional fn flush_folder(folder: [u8], why: &SystemErrors.Failure) -> bool {
-  let code = Disk.flush_at(path = folder)
+  let code = flush_named(folder)
   return code == 0 or refused(&why, code, folder)
 }
 
@@ -542,10 +570,10 @@ export positional fn open(f: &File, path: [u8], use: Services.Use, why: &SystemE
   f = File()
   if use != .reads {
     if use != .goes_on and not may_name(path, &why) { return false }
-    let there = Disk.kind_of(path = path, follows = false)
+    let there = look(path, false)
     if there.code == 0 and there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
   }
-  let own = Disk.open(path = path, use = use)
+  let own = open_as(path, use)
   if own.code != 0 { return refused(&why, own.code, path) }
   f = File(number = own.value, path = path, is_new = use != .reads and use != .goes_on)
   return true
@@ -565,7 +593,7 @@ export positional fn lock(f: &File, path: [u8], milliseconds: u32, why: &SystemE
   if not may_name(path, &why) { return false }
   let until = sat(Startup.now() + u64(milliseconds) * 1000000)
   while true unbounded {
-    let there = Disk.kind_of(path = path, follows = false)
+    let there = look(path, false)
     if there.code == 0 and there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
     let own = Disk.lock(path = path)
     if own.code == 0 {

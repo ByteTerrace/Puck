@@ -1268,6 +1268,17 @@ property(keys: [u64]) {
 // keys, starts a move, shifts a predecessor or closes the gap. Finish the pending move before falling back. Equal
 // keys never cross, so a later stable sort preserves their original order.
 fn insert(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> bool where T in any, I in any {
+  let most = min(length(all.keys) * (places_each + 1), Views.most)
+  return insert_within(all = all, most = most, number = number, carries = carries)
+}
+
+// Does what [insert] says in [most] steps, or ends without the order but with all pairs.
+fn insert_within(
+  all: Pairs(T, I),
+  most: u64 in 0..=Views.most,
+  number: fn(it: T) -> u64,
+  carries: fn() -> bool,
+) -> bool where T in any, I in any {
   let keys = all.keys
   let ids = all.ids
   let n = length(keys)
@@ -1278,7 +1289,7 @@ fn insert(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> 
   var moves = false  // Whether a displaced key is waiting for its final slot.
   var own = keys[0]
   var id = ids[0]
-  for _ in 0..min(n * (places_each + 1), Views.most) {
+  for _ in 0..most {
     if moves {
       let before = wrap(free - 1)
       let other = keys[before] else own
@@ -1320,7 +1331,31 @@ fn insert(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> 
       i += 1
     }
   }
+  // The steps can end while a pair waits for its place.
+  if moves {
+    keys[free] = own else { return false }
+    if carries() { ids[free] = id }
+    return false
+  }
   return i >= n
+}
+
+// Wherever the steps end, no pair is lost, and the order is there if it says so.
+property(seed: u64, n: u32 in 0..=24, most: u32 in 0..=80) {
+  let keys = stack([u64; 24])
+  let ids = stack([u32; 24])
+  draw_pairs(seed = seed, width = 3, keys = keys, ids = ids)
+  let is_done = insert_within(
+    all = Pairs(keys = keys[0..n], ids = ids[0..n]),
+    most = most,
+    number = (it) { it },
+    carries = () { true },
+  )
+  for i in 0..n {
+    any(for id in ids[0..n] where id == i)
+    keys[i] == hash(ids[i], seed) >> 61
+  }
+  not is_done or not any(for i in 1..n where keys[i] < keys[i - 1])
 }
 
 // Combine a small batch of keys and IDs into records for comparison sorting.

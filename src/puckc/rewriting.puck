@@ -62,7 +62,7 @@ export positional fn write(m: &Shell.Shell, all: &[Rewrite]) -> Outcome {
 
 fn draft_one(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Rewrite], given, 1)[0]
-  let file = Os.open_new(path = address(one.draft))
+  let file = Os.open_like(path = address(one.draft), like = address(one.place))
   if file != 0 {
     one.is_drafted = Os.write(file = file, bytes = one.now)
     if not one.is_drafted { one.refused = Os.last_error() }

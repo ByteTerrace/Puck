@@ -402,6 +402,7 @@ positional fn try_threads(r: &Run) {
     let code = Threads.start(work = address(write_often), given = address(writers) + k * size(Writer), stack = 1 << 20)
     if code != 0 { s.failed = 1000 }
   }
+  let missed = stack(SystemErrors.Failure)
   let mark = r.program.arena.mark()
   while load_acquire(u32, address(s.going)) != 0 and s.failed < 1000 unbounded {
     if let text = FileSystem.read(s.shared_path, text_bytes + 1, &r.program.room, &r.why) {
@@ -409,12 +410,14 @@ positional fn try_threads(r: &Run) {
       if (length(text) != 0 and length(text) != text_bytes) or any(for c in text { c != first }) { sat(s.torn += 1) }
     } else {
       sat(s.missed += 1)
+      missed = r.why
     }
     r.program.arena.reset(mark)
     r.program.room.open(&r.program.arena.source)
     Time.pause(0)
   }
   hold(&r, "two threads write one file, and none of them fails", s.failed == 0)
+  if s.missed != 0 { r.why = missed }
   hold(&r, "who reads it meanwhile always finds one", s.missed == 0)
   hold(&r, "and never a part", s.torn == 0)
   hold(&r, "of two that make a file where nothing is one does", s.won == rounds and count_of(&r, "once") == rounds)
