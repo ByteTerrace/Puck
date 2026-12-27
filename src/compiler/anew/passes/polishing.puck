@@ -6,6 +6,7 @@
 /// type open. A function that the walks cannot take stays as it was too, and [Polish.left] counts those.
 raw module Polishing
 import Arenas
+import Clearings
 import Crews
 import Forks
 import Lists
@@ -537,6 +538,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last
   w.order.known = order.known
   Rewriting.walk(&w, d.m, f, body)
   if w.fails or w.p.room.short { return .failed }
+  Clearings.run(&w.p)
   let to = stack(Pourings.Rows)
   if not Pourings.pour(&w.p, &body, &to) { return .failed }
   let kept = stack(Supplies.Supply)

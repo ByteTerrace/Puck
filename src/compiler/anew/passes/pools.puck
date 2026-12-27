@@ -594,6 +594,17 @@ export positional fn put(p: &Pool, row: &Item, reads: [u32], r: u32) -> u32 {
   return made
 }
 
+/// Puts the step [row], which reads [reads], behind the item [before] of the region [r].
+export positional fn put_behind(p: &Pool, row: &Item, reads: [u32], r: u32, before: u32) -> u32 {
+  row.reads = p.room.put_all(&p.kids, reads)
+  row.region = r
+  row.next = (p.items.get(before) else Item()).next
+  let made = p.room.put(&p.items, row)
+  if let one = &p.items.used()[before] { one.next = made }
+  if let own = &p.regions.used()[r] { if own.last == before { own.last = made } }
+  return made
+}
+
 /// Opens a region within the one that the walk is in, and goes there.
 export positional fn opens(p: &Pool, is_loop: bool) -> u32 {
   let above = p.region(p.here)

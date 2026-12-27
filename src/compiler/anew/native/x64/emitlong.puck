@@ -29,7 +29,9 @@ const the_lfence: Instructions.Named = Seats.named("lfence")
 const the_mov: Instructions.Named = Seats.named("mov")
 const the_movdqu64: Instructions.Named = Seats.named("movdqu64")
 const the_movq: Instructions.Named = Seats.named("movq")
+const the_movupd: Instructions.Named = Seats.named("movupd")
 const the_movups: Instructions.Named = Seats.named("movups")
+const the_mulx: Instructions.Named = Seats.named("mulx")
 const the_mul: Instructions.Named = Seats.named("mul")
 const the_mulsd: Instructions.Named = Seats.named("mulsd")
 const the_neg: Instructions.Named = Seats.named("neg")
@@ -91,9 +93,27 @@ positional fn divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let defs = c.defined(i)
   let uses = c.used(i)
-  let from = w.held(uses[1] else Lir.Arg())
-  w.get(Seats.rax, uses[0] else Lir.Arg())
-  w.one(name(if i.signed then "imul" else "mul"), 8, from)
+  var first = uses[0] else { return }
+  var second = uses[1] else { return }
+  if not i.signed {
+    // This form takes one factor in rdx and gives both words where they are wanted.
+    if w.register_of(second) == Seats.rdx {
+      let turned = first
+      first = second
+      second = turned
+    }
+    let other = w.held(second)
+    w.get(Seats.rdx, first)
+    let low = w.target(defs[0] else Lir.Arg())
+    let high = w.target(defs[1] else Lir.Arg())
+    w.three(the_mulx, 8, high, low, other)
+    w.put(defs[0] else Lir.Arg(), low)
+    w.put(defs[1] else Lir.Arg(), high)
+    return
+  }
+  let from = w.held(second)
+  w.get(Seats.rax, first)
+  w.one(name("imul"), 8, from)
   w.put(defs[0] else Lir.Arg(), Seats.rax)
   w.put(defs[1] else Lir.Arg(), Seats.rdx)
 }
@@ -407,11 +427,20 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let mov = the_mov
   let m = w.place(from, Lir.Arg(), 1, 0)
   if bytes.what == .number and bytes.number <= 128 {
-    for k in 0..16u32 {
-      if u64(k) * 8 >= bytes.number { break }
+    let end = u32(bytes.number)
+    var at: u32 = 0
+    if end >= 16 { w.three(the_xorps, 16, Seats.xmm15, Seats.xmm15, Seats.xmm15) }
+    while at < end bound 32 {
+      let left = end - at
+      let size: u8 = if left >= 32 and w.n.vexed then 32 else if left >= 16 then 16 else 8
       var one = m
-      one.disp = sat(m.disp + i32(8 * k))
-      w.into_number(mov, 8, one, 0)
+      one.disp = sat(m.disp + i32(at))
+      if size == 8 {
+        w.into_number(mov, 8, one, 0)
+      } else {
+        w.into(if size == 32 then the_movupd else the_movups, size, one, Seats.xmm15)
+      }
+      at = sat(at + size)
     }
     return
   }
