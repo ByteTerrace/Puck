@@ -1,0 +1,12 @@
+// puckc run --headless --fresh --out out/own --replay cases/function-called-begin.replay
+/// A function may be called `begin` where the module has no such block. It runs where it is called, and nobody plays it
+/// as that block. `puckc why cases/function-called-begin.puck A.n --tick 3 --seed 7` says 3, as the run here holds.
+module A
+state { n: u32 = 0 }
+fn begin(own: &State) { wrap(own.n += 1) }
+tick { begin(own = &state) }
+world cut {
+  rate 60
+  A()
+  budget { cpu 64 KiB, gpu 0 }
+}
