@@ -17,6 +17,7 @@
 /// capture)`: `Cells.verdict` names the one rank that the card finds wrong.
 module Cells
 import Drill
+import Findings
 import Sorts
 import Morton
 import Gamepads
@@ -573,30 +574,21 @@ pass audit: compute(16384) {
   }
 }
 pass blocks: compute(256) {
-  kernel(i: element_index) -> u32x3 {
-    var bad: u32 = 0
-    var first: u32 = 16384
-    var checked: u32 = 0
+  kernel(i: element_index) -> u32x4 {
+    var row = Findings.unseen
     for j in 0..64 {
       let t = u32(i) * 64 + j
-      if t < latest(living) { checked += 1 }
-      if audit[t] != 0 { bad += 1 first = min(first, t) }
+      if t < latest(living) { row = Findings.seen(row, t, audit[t]) }
     }
-    return (checked, bad, first)
+    return row
   }
 }
 pass verdict: compute(1) {
   kernel(i: element_index) -> u32x4 {
-    var bad: u32 = 0
-    var first: u32 = 16384
-    var checked: u32 = 0
-    for j in 0..256 {
-      let b = blocks[j]
-      wrap(checked += b.x)
-      wrap(bad += b.y)
-      first = min(first, b.z)
-    }
-    return (checked, bad, first, if first < 16384 then latest(order[first]) else 16384)
+    var all = Findings.unseen
+    for j in 0..256 { all = Findings.joined(all, blocks[j]) }
+    let first = min(all.z, 16384)
+    return (all.x, all.y, first, if first < 16384 then latest(order[first]) else 16384)
   }
 }
 
