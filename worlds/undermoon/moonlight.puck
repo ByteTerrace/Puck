@@ -99,16 +99,27 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     ink = mixed(a = ink, b = (0.05, 0.035, 0.12), share = (0.27 - o) * 90)
     if o > 0.27 or other.y < other.x * 0.25 { ink = mixed(a = ink, b = (0.3, 0.24, 0.42), share = (0.022 - ring) * 90) }
 
-    // The far rim and the towers before it.
-    for k in 0..3 {
-      let depth: float32 = 130 - float32(k) * 38
+    // The far rim and the towers before it, the nearest first: what a tower covers is not worked out, and most of a
+    // picture is covered. This was more than half of what the pass took.
+    var land: float32x3 = (0, 0, 0)
+    var open: float32 = 1
+    for near in 0..3 {
+      if open <= 0 { continue }
+      let k = float32(2 - i32(near))
+      let depth: float32 = 130 - k * 38
       let p = Layers.behind(view = view, on = on, depth = depth, screen = screen_size)
-      let step = rough(at = (p.x * 0.045 + float32(k) * 7.7, 0.5))
-      let tower = whole((step * 1.6 + 0.5) * 5) * 6 - 4 - float32(k) * 7 + rough(at = p * 0.3) * 1.6
-      let air = 0.8 - float32(k) * 0.2
-      let rock = mixed(a = sand * (0.16 + 0.07 * beds(p = p * 0.3, seed = float32(k))), b = haze, share = air)
-      ink = mixed(a = ink, b = rock, share = (tower - p.y) * 4)
+      let step = rough(at = (p.x * 0.045 + k * 7.7, 0.5))
+      let base = whole((step * 1.6 + 0.5) * 5) * 6 - 4 - k * 7
+      // The rough edge is no wider than this to both sides.
+      if p.y >= base + 1.6 { continue }
+      let cover = clamp((base + rough(at = p * 0.3) * 1.6 - p.y) * 4, 0, 1)
+      if cover <= 0 { continue }
+      let air = 0.8 - k * 0.2
+      let rock = mixed(a = sand * (0.16 + 0.07 * beds(p = p * 0.3, seed = k)), b = haze, share = air)
+      land = land + rock * cover * open
+      open = open * (1 - cover)
     }
+    ink = ink * open + land
 
     // Who carries the light: she walks behind the canyon on six long legs, with a lantern for a belly. A foot stays
     // where it was put until it is its turn to step. When she has found her egg she bows.
@@ -171,8 +182,11 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
 
     // The columns that throw the shadows, dark against it, with a rim where the light goes past them.
     let p = Layers.behind(view = view, on = on, depth = column_far, screen = screen_size)
-    let worn = 0.06 + abs(rough(at = (p.x * 0.35, p.y * 0.5))) * 0.55 + abs(rough(at = p * 2.3)) * 0.16
-    let is_column = columns_at(p = p, soft = 0.12, inset = worn)
+    // What is worn off only takes away, so where the whole column is not there nothing is.
+    let is_about = columns_at(p = p, soft = 0.12, inset = 0) > 0
+    let worn = if is_about then 0.06 + abs(rough(at = (p.x * 0.35, p.y * 0.5))) * 0.55 + abs(rough(at = p * 2.3)) * 0.16
+        else 0
+    let is_column = if is_about then columns_at(p = p, soft = 0.12, inset = worn) else 0
     if is_column > 0 {
       let deep = columns_at(p = p, soft = 1.1, inset = worn)
       // Only the side that looks at the light has it on.
@@ -467,7 +481,10 @@ pass before: graphics(screen, blend = over) {
     )
     let cell = whole(p.x / 26)
     let middle = (cell + 0.5) * 26 + rough(at = (cell * 1.37 + 0.4, 0.3)) * 14
-    let width = 0.7 + 0.5 * rough(at = (cell * 2.1 + 0.2, 0.7)) + (p.y - 5) * (p.y - 5) * 0.018
+    let flare = (p.y - 5) * (p.y - 5) * 0.018
+    // Nothing can stand here, so nothing has to be worked out: the noises below add no more than this.
+    if abs(p.x - middle) > 1.6 + flare and p.y > 1.5 { discard }
+    let width = 0.7 + 0.5 * rough(at = (cell * 2.1 + 0.2, 0.7)) + flare
     let flutes = rough(at = (p.x * 1.6, p.y * 0.25)) * 0.35
     let column = width + flutes - abs(p.x - middle)
     let lip = -0.6 + rough(at = (p.x * 0.23, 0.4)) * 1.6 + rough(at = (p.x * 1.1, 0.8)) * 0.4 - p.y
