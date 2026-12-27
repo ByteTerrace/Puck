@@ -44,6 +44,7 @@ export struct Derived { does: u8 = 0 type: u32 = 0 made: [u8] = "" }
 /// A look-up of a name takes one step in a map, and of a type one row of the table of the process.
 export struct Subject {
   kept: Supplies.Supply     /// What lasts as long as the module.
+  code: Supplies.Supply     /// The rows of its bodies, which nothing reads once their steps are made.
   work: Supplies.Supply     /// What lasts as long as the item that is read.
   tree: Grammar.Tree
   node: u32                 /// The node of the module.

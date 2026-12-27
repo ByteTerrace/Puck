@@ -36,6 +36,13 @@ export positional fn fit(s: &Subjects.Subject, body: &Core.Body, own: Core.Step,
     Phrasing.needs(&s, node, Kinds.Kind(own.sort) else kind, got, from)
     return
   }
+  // The product of four lanes takes 32 bits of each factor, and asks that where it is made. What a place asks of a
+  // product is asked of what was made there.
+  if kind == .u64 and to.lanes == 4 and s.own(node) == "*" and maker.node != node {
+    let say = "Multiplication of four `u64` lanes needs both factors below 2^32 in every lane\nhelp: Work on one lane at a time.\nplaceholder: "
+    s.tell(.T034, node, say, "", "")
+    return
+  }
   // One that may leave the type is told of that first.
   if to.low != 0 and (got.within(Bounds.full(kind)) or not kind.is_integer()) {
     Phrasing.ranged(&s, node, kind, got, s.limits(own.type))

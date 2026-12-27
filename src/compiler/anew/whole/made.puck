@@ -213,13 +213,13 @@ positional fn code(c: &Writing.Writer, j: &Joined, made: &Made, functions: [u32]
   let body = &made.code
   let to = &c.s.m.core
   let out = Core.Code(
-    steps = c.s.kept.put_all(&to.steps, body.steps),
-    values = c.s.kept.put_all(&to.values, body.values),
-    regions = c.s.kept.put_all(&to.regions, body.regions),
-    operands = c.s.kept.put_all(&to.operands, body.operands),
-    numbers = c.s.kept.put_all(&to.numbers, body.numbers),
-    ways = c.s.kept.put_all(&to.ways, body.ways),
-    handed = c.s.kept.put_all(&to.handed, body.handed),
+    steps = c.s.code.put_all(&to.steps, body.steps),
+    values = c.s.code.put_all(&to.values, body.values),
+    regions = c.s.code.put_all(&to.regions, body.regions),
+    operands = c.s.code.put_all(&to.operands, body.operands),
+    numbers = c.s.code.put_all(&to.numbers, body.numbers),
+    ways = c.s.code.put_all(&to.ways, body.ways),
+    handed = c.s.code.put_all(&to.handed, body.handed),
   )
   let steps = to.steps.used()
   for k in 0..out.steps.count {

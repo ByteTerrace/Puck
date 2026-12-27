@@ -60,6 +60,7 @@ const first_bytes: u64 = 1 << 24
 /// What a module is read in: what stays of it, what lasts as long as one item, and the state between.
 export struct Read {
   kept: Arenas.Arena
+  code: Arenas.Arena         /// The rows of the bodies, apart so that they can go first ([bare]).
   work: Arenas.Arena
   writer: Writing.Writer
   machine: Machines.Machine  /// What runs the code of constants. It opens with the first run.
@@ -98,9 +99,11 @@ export struct Given {
 /// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
 export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not to.kept.open(by = &by, first = first_bytes) { return false }
+  if not to.code.open(by = &by, first = first_bytes) { return false }
   if not to.work.open(by = &by, first = first_bytes) { return false }
   let c = &to.writer
   c.s.kept.open(&to.kept.source)
+  c.s.code.open(&to.code.source)
   c.s.desk.room.open(&to.kept.source)
   c.s.work.open(&to.work.source)
   c.work.open(&to.work.source)
@@ -316,7 +319,7 @@ positional fn nothing_silent(s: &Subjects.Subject) {
 }
 
 positional fn has_room(s: &Subjects.Subject) -> bool {
-  return not s.kept.short and not s.work.short and not s.desk.room.short and not s.book.supply.short
+  return not s.kept.short and not s.code.short and not s.work.short and not s.desk.room.short and not s.book.supply.short
 }
 
 /// Gives back what only the reading of [to] and of its tests need. Who reads no tests does so behind [all], and what
@@ -332,11 +335,26 @@ export positional fn settle(to: &Read) {
   to.kept.reset_keeping(to = mark, spare = 0)
 }
 
+/// Gives back the bodies of [to], for who has made the steps of all that it asks for: nothing shows them again.
+export positional fn bare(to: &Read) {
+  to.writer.s.m.core = Core.Rows(
+    steps = Lists.List(memory = []),
+    values = Lists.List(memory = []),
+    regions = Lists.List(memory = []),
+    operands = Lists.List(memory = []),
+    numbers = Lists.List(memory = []),
+    ways = Lists.List(memory = []),
+    handed = Lists.List(memory = []),
+  )
+  to.code.close()
+}
+
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {
   to.machine.close()
   to.proving.close()
   to.work.close()
+  to.code.close()
   to.kept.close()
 }
 

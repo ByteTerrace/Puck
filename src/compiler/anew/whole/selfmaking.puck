@@ -1,7 +1,7 @@
 /// The compiler as a program that can make itself, and the root that pulls in every part, so that whoever links it has
 /// checked them all.
 ///
-///     selfmaking link|x64|wide|web|shaders <out> [--polish] [--halves] <sources>.. [-- @<list>]
+///     selfmaking link|x64|wide|web|shaders <out> [--polish] [--halves] [--linux|--windows] <sources>.. [-- @<list>]
 ///
 /// `link` makes the program that begins at the `entry` of the sources, as for the compiler itself, and writes beside it
 /// `<out>.map`, a line for each function with where it lies in the code. The other words make a program that runs the
@@ -20,6 +20,7 @@ import Lists
 import Making
 import OwnCode
 import Modimage
+import Os
 import Pir
 import PirText
 import Planfaces
@@ -59,6 +60,8 @@ fn command(start: ptr) -> u32 {
   var is_asked = true
   var polishes = false
   var names_halves = false
+  // The system that the program is for: the one that makes it, unless a word names the other.
+  var system: [u8] = Os.system
   for k in 2..length(all) {
     let one = all[k].text
     if one == halves_switch {
@@ -67,6 +70,10 @@ fn command(start: ptr) -> u32 {
     }
     if one == polish_switch {
       polishes = true
+      continue
+    }
+    if one == linux_switch or one == windows_switch {
+      system = one[2..]
       continue
     }
     if one == "--" {
@@ -94,6 +101,7 @@ fn command(start: ptr) -> u32 {
       else if word == "shaders" then Making.Order(target = .x64, examples = true, shaders = true, crew = crew)
       else Making.Order(target = .x64, examples = true, crew = crew)
   order.polishes = polishes
+  order.windows = system != linux_name
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
   if not is_made { return 4 }
@@ -115,6 +123,12 @@ const polish_switch: [u8] = "--polish"
 const cache_pack: [u8] = "selfmaking.cache"
 
 const halves_switch: [u8] = "--halves"
+
+const linux_switch: [u8] = "--linux"
+const windows_switch: [u8] = "--windows"
+
+// As [Os.system] and the switch call it.
+const linux_name: [u8] = "linux"
 
 // Says how many functions lifetimes did not judge whole, and with [names] which.
 positional fn tell_halves(m: &Shell.Shell, h: &Making.Making, names: bool) {

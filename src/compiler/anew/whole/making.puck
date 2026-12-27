@@ -317,6 +317,8 @@ positional fn made(h: &Making, order: Order) -> bool {
   if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
+  // All steps are made: a program that runs no examples asks no body again.
+  if not order.examples and not deepens(order) { Sourcing.bare(&h.program) }
   if not by_block(&h, calls, &by, &told) { return said(&h, "", &told) }
   if order.polishes and not branched(&h, &told) { return false }
   let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {

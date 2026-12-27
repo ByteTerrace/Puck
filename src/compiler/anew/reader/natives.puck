@@ -133,6 +133,7 @@ positional fn extreme(
       want,
     )
     if all.is == .broken { return all }
+    if all.is == .value and not Operators.runs_on_four(&c, all.type, node) { return c.broken() }
   }
   return all
 }

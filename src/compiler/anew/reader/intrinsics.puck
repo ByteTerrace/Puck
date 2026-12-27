@@ -507,6 +507,7 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     )
     return c.broken()
   }
+  if becomes == .saturate and is_whole and not Operators.runs_on_four(&c, found.type, node) { return c.broken() }
   let says_type = is_number
       and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
   let is_own = is_own_width(&c, node, found, want)

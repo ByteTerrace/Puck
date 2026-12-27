@@ -74,13 +74,13 @@ positional fn copied(c: &Writing.Writer) -> Core.Code {
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
   let to = &c.s.m.core
   return Core.Code(
-    steps = c.s.kept.put_all(&to.steps, d.steps.used()),
-    values = c.s.kept.put_all(&to.values, d.values.used()),
-    regions = c.s.kept.put_all(&to.regions, d.regions.used()),
-    operands = c.s.kept.put_all(&to.operands, d.operands.used()),
-    numbers = c.s.kept.put_all(&to.numbers, d.numbers.used()),
-    ways = c.s.kept.put_all(&to.ways, d.ways.used()),
-    handed = c.s.kept.put_all(&to.handed, d.handed.used()),
+    steps = c.s.code.put_all(&to.steps, d.steps.used()),
+    values = c.s.code.put_all(&to.values, d.values.used()),
+    regions = c.s.code.put_all(&to.regions, d.regions.used()),
+    operands = c.s.code.put_all(&to.operands, d.operands.used()),
+    numbers = c.s.code.put_all(&to.numbers, d.numbers.used()),
+    ways = c.s.code.put_all(&to.ways, d.ways.used()),
+    handed = c.s.code.put_all(&to.handed, d.handed.used()),
   )
 }
 

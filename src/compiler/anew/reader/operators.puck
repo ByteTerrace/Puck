@@ -892,7 +892,19 @@ positional fn whole(
       let _ = d.check(.divides, stack([first, second]), type, node, c.fails)
     }
   }
+  if op == .multiply { halves_of_four(&c, type, first, second, node) }
   return value(&c, d.pure(Core.Step(op = op, type = type), stack([first, second])), type)
+}
+
+// A processor multiplies only the lower halves of four lanes of 64 bits, so both factors [first] and [second] of the
+// product [node] are asked to be no more than that in every lane.
+positional fn halves_of_four(c: &Writing.Writer, type: u32, first: u32, second: u32, node: u32) {
+  if c.shades or lanes_of(&c, type) != 4 or kind_of(&c, type) != .u64 { return }
+  var is = c.s.row(bare(&c, type)).is
+  is.low = c.s.limit(Edges.End())
+  is.high = c.s.limit(Edges.of(greatest(u32)))
+  let halves = c.s.typed(is)
+  for one in stack([first, second]) { fits(&c, one, halves, node) }
 }
 
 // The smallest signed type of 128 or 256 bits that has all numbers of the types [a] and [b].
@@ -958,9 +970,9 @@ export positional fn operand(c: &Writing.Writer, found: Writing.Found, type: u32
   return found.value
 }
 
-// Whether an operation that no processor has for four lanes of 64 bits can run on [type]; where not, it is told. A
-// shader works on each lane by itself.
-positional fn runs_on_four(c: &Writing.Writer, type: u32, node: u32) -> bool {
+/// Whether an operation that no processor has for four lanes of 64 bits can run on [type]; where not, it is told. A
+/// shader works on each lane by itself.
+export positional fn runs_on_four(c: &Writing.Writer, type: u32, node: u32) -> bool {
   if c.shades or lanes_of(&c, type) != 4 or kind_of(&c, type) != .u64 { return true }
   c.s.tell(.T034, node, "This operation cannot run on four `u64` lanes at once", "", "")
   return false
@@ -993,7 +1005,10 @@ positional fn shifted(
       else single
   let number = d.constant(count) else Edges.of(-1)
   // By one number for all lanes, which is written, a processor can do it.
-  if (d.constant(count) == none or lanes > 1) and not runs_on_four(&c, type, node) { return c.broken() }
+  // A count that has a name in the code is a value, though its number is known.
+  let said = Typing.ungrouped(&c.s, y)
+  let is_value = c.s.kind(said) == .Name and d.find(c.s.name(said, 0)) != nowhere
+  if (d.constant(count) == none or is_value or lanes > 1) and not runs_on_four(&c, type, node) { return c.broken() }
   // One number is shifted down exactly, also by more bits than its type has. Lanes work in their width.
   let is_far = op == .shift_right and lanes == 1 and own_lanes == 1
   let is_known = number.near() >= 0 and number.near() < (if is_far then 256 else bits)
@@ -1278,6 +1293,7 @@ positional fn in_float(c: &Writing.Writer, found: Writing.Found, type: u32, node
 
 /// [found] with the other sign.
 export positional fn negated(c: &Writing.Writer, found: Writing.Found, node: u32, x: u32) -> Writing.Found {
+  if found.is == .value and not runs_on_four(&c, found.type, node) { return c.broken() }
   if not is_number(&c, found, x) { return c.broken() }
   var made = if found.is == .exact then known_by(found.exact.negated(), found.by) else turned(&c, .negate, found, node)
   made.is_quotient = found.is_quotient
