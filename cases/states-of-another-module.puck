@@ -1,0 +1,46 @@
+// `stack(G.State)` runs the `begin` of its module. One that reads the state of a further module does not run: the state
+// is as its fields say.
+module AStateOfAnotherModule
+input plan: Plan
+input walls: Walls
+input gate: Gate
+
+fn here() -> u32 { return 1 }
+
+example {
+  let floor = stack(Walls.State)
+  floor.set[0] and not floor.set[1] and floor.set[2]
+}
+
+fn there() -> u32 { return 2 }
+
+example {
+  let gate = stack(Gate.State)
+  not gate.turned
+}
+
+module Walls
+input plan: Plan
+
+export state {
+  set: [bool; 4]
+}
+
+begin {
+  for k in 0..4 { set[k] = k % 2 == 0 }
+}
+
+module Gate
+input plan: Plan
+
+export state {
+  turned: bool = false
+}
+
+begin { turned = not plan.turned }
+
+module Plan
+
+export state {
+  turned: bool = false
+}

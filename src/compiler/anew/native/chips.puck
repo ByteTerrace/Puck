@@ -22,6 +22,9 @@ export struct Row {
   changed: u64 = 0             /// Those that a call may change.
   results: [u8] = []           /// Where a routine of the compiler gives its results, in their order.
   lanes_of_routines: [u8] = [] /// Where the routine for a direction takes the lanes and gives them back.
+  /// Whether an instruction works on values of the frame in registers that no value has there, and not in some that the
+  /// encoder keeps for itself. Then a place where all are taken costs two moves for each that it has to have.
+  borrows: bool = false
   reach: i64 = 1 << 31         /// How many bytes a call by its place goes back or forth.
 
   // What follows is the convention of this language (`spec/abi.md` §1). The last check reads it, which takes nothing
@@ -64,6 +67,7 @@ export const rows: [Row] = [
     changed = 0xFFFF0FC7,
     results = [0, 2, 8, 9],
     lanes_of_routines = [7, 6, 8, 9],
+    borrows = true,
     arguments = [7, 6, 2, 1, 8, 9],
     gives = [0, 2, 1, 6, 7, 8, 9],
     // rbx, rsp, rbp and r12 to r15.

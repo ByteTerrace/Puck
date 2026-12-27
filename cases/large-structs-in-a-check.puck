@@ -1,0 +1,26 @@
+// `check` runs blocks as machine code that a build has lowered in the same way: large structs go by their address
+// there too.
+module LargeStructsInACheck
+import Contacts
+import Supports
+import Transforms
+
+fn here() -> u32 { return 1 }
+
+example {
+  let end = greatest(fixed64)
+  let box = Supports.Core.box((0.5, 0.5, 0.5))
+  let still: unit64x4 = (0, 0, 0, 1)
+  let cube = Contacts.Solid(
+    core = box,
+    radius = 0,
+    place = Transforms.Transform(position = (end - 0.25, 0, 0), rotation = still),
+  )
+  let point = Contacts.Solid(
+    core = .point,
+    radius = 0,
+    place = Transforms.Transform(position = (end, 0, 0), rotation = still),
+  )
+  let g = cube.gap(point) else { return }
+  g.signed_distance == -0.25 and g.point_on_a == (end, 0, 0) and g.point_on_b == (end, 0, 0)
+}

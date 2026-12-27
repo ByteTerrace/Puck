@@ -259,15 +259,17 @@ export positional fn close_loop(c: &Code, number: u32) {
   }
 }
 
-// Whether [op] does no more than give what it defines: it writes no memory, orders nothing and cannot stop the program.
-positional fn only_gives(op: Op) -> bool {
-  match op {
+// Whether [i] does no more than give what it defines: it writes no memory, orders nothing and cannot stop the program.
+positional fn only_gives(i: Ins) -> bool {
+  match i.op {
+    // PIR leads only to memory that is there.
+    load { return i.order == 0 }
     step, alu, multiply, negate, invert, shift, rotate, extend, set, select, address, count, absolute, saturate,
         overflows, wide, carryless, checksum, deposit, gather, fixed_multiply, root, shift_pair, float, float_set,
         to_float, float_bits, float_root, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get,
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
         vector_order, vector_beside, mask_compare, mask_choose { return true }
-    label, jump, jcc, compare, moves, params, leave, call, load, store, divide, float_compare, fixed_divide, zero_bytes,
+    label, jump, jcc, compare, moves, params, leave, call, store, divide, float_compare, fixed_divide, zero_bytes,
         atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store { return false }
   }
 }
@@ -296,7 +298,7 @@ export positional fn drop_unread(c: &Code, room: &Supplies.Supply) {
       if one.what != .value { continue }
       if (reads[one.value] else 1) == 0 { one = Arg() } else { is_read = true }
     }
-    if i.defines == 0 or is_read or not only_gives(i.op) { continue }
+    if i.defines == 0 or is_read or not only_gives(i) { continue }
     for one in c.used(i) {
       if one.what != .value { continue }
       let had = reads[one.value] else { continue }

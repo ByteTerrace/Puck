@@ -183,6 +183,8 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   if begin == nowhere { return made }
   let owner = (c.s.m.functions.get(begin) else Modules.Function()).owner_read
   if owner != 0 {
+    // Another module's state whose `begin` reads an owner begins as its fields say (`spec/lang.md`, tests).
+    if type != c.s.m.state { return made }
     c.s.tell(
       .X005,
       node,

@@ -14,6 +14,7 @@ import Edges
 import Modules
 import Naming
 import Operators
+import Playing
 import Preparing
 import Reckoning
 import Said
@@ -36,6 +37,14 @@ export positional fn all(
     typed(&c, &row)
     let _ = Reckoning.end(&c)
     let _ = c.s.m.inputs.set(index = k, item = row)
+  }
+  // Read here, where the inputs are known and the source is at hand: a test of another module asks it
+  // ([Intrinsics.state_here]).
+  for k in 0..c.s.m.functions.count {
+    let f = c.s.m.functions.get(k) else { break }
+    if f.role != .begin or f.node == nowhere { continue }
+    let owner = Playing.reads_owner(&c, f.node)
+    if let own = &c.s.m.functions.used()[k] { own.owner_read = owner }
   }
 }
 

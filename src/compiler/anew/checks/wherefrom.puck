@@ -19,9 +19,9 @@ import Types
 const most_copies: u32 = 3
 const most_shown: u32 = 2
 
-/// Which list a row is: that of the places of which a source may be a copy, itself among them, or that of the sources
-/// from which the memory of a view may be.
-export enum Which: u8 { copies = 0 givers = 1 }
+/// Which list a row is: that of the places of which a source may be a copy, itself among them, that of the sources from
+/// which the memory of a view may be, or that of the views that may show the same, itself among them.
+export enum Which: u8 { copies = 0 givers = 1 views = 2 }
 
 /// One question and where its answer lies.
 export struct Row { type: u32 = 0 which: Which = .copies path: u128 = 0 ways: Spans.Span = Spans.Span() }
@@ -81,24 +81,34 @@ export positional fn givers(
   path: u128,
 ) -> [u128] {
   if let had = known(&k, &facts, type, path, .givers) { return had }
-  let views = stack(Lists.List(u128))
-  k.room.push(&views, path)
   let taken = stack(Lists.List(u128))
-  var next: u32 = 0
-  for _ in 0..=most_shown {
-    let end = views.count
-    for nth in next..end {
-      let one = views.get(nth) else 0
-      along_facts(&k, &types, &facts, type, one, .taken, &taken)
-      along_facts(&k, &types, &facts, type, one, .shows, &views)
-    }
-    next = end
-  }
+  for one in views(&k, &types, &facts, type, path) { along_facts(&k, &types, &facts, type, one, .taken, &taken) }
   let all = stack(Lists.List(u128))
   for one in taken.used() {
     for way in copies(&k, &types, &facts, type, one) { if not has(&all, way) { k.room.push(&all, way) } }
   }
   return note(&k, type, path, .givers, all.used())
+}
+
+/// The ways to the views that the one at [path] in memory of [type] may have been read from, and first that itself.
+export positional fn views(
+  k: &Known,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  type: u32,
+  path: u128,
+) -> [u128] {
+  if let had = known(&k, &facts, type, path, .views) { return had }
+  let all = stack(Lists.List(u128))
+  k.room.push(&all, path)
+  var next: u32 = 0
+  for _ in 0..most_shown {
+    let end = all.count
+    for nth in next..end { along_facts(&k, &types, &facts, type, all.get(nth) else 0, .shows, &all) }
+    if all.count == end { break }
+    next = end
+  }
+  return note(&k, type, path, .views, all.used())
 }
 
 // Puts the ways of [Summaries.Lies.source] of all facts [how] into [to] that say something of [path] in memory of

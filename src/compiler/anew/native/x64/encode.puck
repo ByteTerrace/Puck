@@ -384,7 +384,7 @@ positional fn settle_in(w: &Seats.Work, s: &Leaves.Work, homes: &Allot.Homes, li
   if s.room.short { return }
   let costs = w.costs
   let readers = stack(Lists.List(u32))
-  keep_read(&w, &s, &lives, costs, &readers, n, loop.end)
+  keep_read(&w, &s, &homes, &lives, costs, &readers, n, loop.end)
   for v in readers.used() { costs[v] = 0 else { break } }
 }
 
@@ -392,6 +392,7 @@ positional fn settle_in(w: &Seats.Work, s: &Leaves.Work, homes: &Allot.Homes, li
 positional fn keep_read(
   w: &Seats.Work,
   s: &Leaves.Work,
+  homes: &Allot.Homes,
   lives: &LiveRanges.Lives,
   costs: &[u32],
   readers: &Lists.List(u32),
@@ -425,6 +426,9 @@ positional fn keep_read(
     }
     if best == Lir.none_such { return }
     costs[best] = 0 else { return }
+    // What works in registers for a moment has to find one still.
+    let is_general = not (w.regs[best] else Lir.Reg()).vector
+    if is_general and homes.strain_through(&s.code, &lives, n, end) >= Allot.own_cost * most { continue }
     let kind = if (w.regs[best] else Lir.Reg()).vector then w.vectors else w.generals
     let had = w.stays.find(Lir.Arg(what = .value, value = best))
     var r = w.stays.free_through(kind, end)
@@ -438,6 +442,7 @@ positional fn keep_read(
       let _ = w.move(Notes.register(r), from)
     }
     w.stays.keep(r, best, end)
+    if is_general { homes.takes_through(n, end) }
   }
 }
 

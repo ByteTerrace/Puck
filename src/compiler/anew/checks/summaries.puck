@@ -26,6 +26,7 @@ export enum Verb: u32 {
   gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
   splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
   takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
+  grows = 13    /// The block that the function took grew from the second, or that from it: whoever ends one ends both.
   sides = 12    /// What is put is said once more for either answer to that parameter, a `bool` ([side]).
   reveals = 9   /// What of a parameter is shown to all, in the form of its own that [Revealed] gives it.
 }
