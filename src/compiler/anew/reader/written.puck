@@ -127,11 +127,14 @@ export positional fn tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Found {
   for k in 0..state.found.count {
     // A formula goes on as it is, and is rounded where the whole goes.
     let found = state.found.get(k) else c.broken()
-    let goes_on = found.is == .value
+    let is_exact = c.sense.exact_lanes and found.is == .exact and Operators.kind_of(&c, one).is_fixed()
+    let goes_on = is_exact or (found.is == .value
         and found.is_formula
         and Operators.kind_of(&c, found.type).is_fixed()
-        and Operators.bare(&c, found.type) == Operators.bare(&c, one)
-    let own = if goes_on then found.value else Settling.stored(&c, found, one, state.nodes.get(k) else node)
+        and Operators.bare(&c, found.type) == Operators.bare(&c, one))
+    let own = if is_exact then Operators.in_fixed(&c, found, one, state.nodes.get(k) else node)
+        else if goes_on then found.value
+        else Settling.stored(&c, found, one, state.nodes.get(k) else node)
     is_right = is_right and own != nowhere
     is_formula = is_formula or goes_on
     c.draft.room.push(&all, own)

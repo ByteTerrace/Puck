@@ -75,12 +75,7 @@ export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool 
     scale { l.sets(v, scaled(&l, own, a)) }
     quotient { l.sets(v, quotient(&l, own, a, b)) }
     root { l.sets(v, root(&l, own, a)) }
-    whole_root {
-      let found = if l.range(a).within(Bounds.full(.u64))
-          then l.of_one(.whole_root, l.as_type(a, Pir.single(kind = .u64)), Pir.single(kind = .u64))
-          else long_root(&l, l.as_type(a, Pir.single(kind = .u128)))
-      l.sets(v, l.into(found, l.class(v)))
-    }
+    whole_root { l.sets(v, l.into(rooted(&l, a), l.class(v))) }
     raw { l.sets(v, bits(&l, own, a)) }
     to_float { l.sets(v, floated(&l, own, a)) }
     vector { vector(&l, own) }
@@ -96,6 +91,13 @@ export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool 
   }
   let _ = at
   return true
+}
+
+// The root of the number [a], rounded down, in 64 bits.
+positional fn rooted(l: &Lowered.Lowered, a: u32) -> u32 {
+  let word = Pir.single(kind = .u64)
+  if l.range(a).within(Bounds.full(.u64)) { return l.of_one(.whole_root, l.as_type(a, word), word) }
+  return long_root(&l, l.as_type(a, Pir.single(kind = .u128)))
 }
 
 // The root of [square], a number of 128 bits, rounded down, in 64. PIR takes it of 64 bits only. Without its lowest
@@ -331,6 +333,8 @@ positional fn lane_by_words(
       )
     }
     wrap, raw { gives(&l, &made, l.long_lane(a, lane, words)) }
+    // The root of a number of at most 128 bits has 64, and stands in words where who reads it wants those.
+    whole_root { gives(&l, &made, l.widened(rooted(&l, a), words)) }
     saturate {
       let x = l.long_lane(a, lane, words)
       // Without a sign it is not below any end, whatever its range says.

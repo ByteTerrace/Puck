@@ -600,6 +600,7 @@ export positional fn rests_first(c: &Writing.Writer, state: &Compared, first: Wr
 export positional fn wants_second(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
   state.first = side(&c, first, state.x)
   let has = if state.first.is == .value or state.first.is == .place then Operators.bare(&c, state.first.type) else 0
+  c.sense.exact_lanes = state.first.is == .value and state.first.is_formula and c.s.kind(state.y) == .Group
   return if Calling.waits(&c, state.y) and has != 0 then has else formula_in(&c, state.first.type)
 }
 

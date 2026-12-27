@@ -544,6 +544,17 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
       it.type
     }) else own.type
     type = if is_said then want else is_one
+    // With neither there is nothing to say how many.
+    if not is_said and c.s.count(args) == 0 {
+      c.s.tell(
+        .T041,
+        node,
+        "Nothing here says which number of lanes `{a}` has\nhelp: Hand over a value whose type says it, or give the place of the result such a type.\nplaceholder: 0",
+        c.s.word(c.s.first(node), 0),
+        "",
+      )
+      return Call(made = c.broken())
+    }
   }
   return Call(what = .record, type = type)
 }

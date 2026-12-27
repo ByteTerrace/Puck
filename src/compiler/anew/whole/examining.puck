@@ -7,14 +7,19 @@
 ///     h.close()
 ///
 /// All modules are read once, in one program, on the cores of the crew, so the same files give the same messages on any
-/// number of them. A module in which something is wrong, and all that name it, run no block, and the others do. Each block runs in the interpreter, by itself, with cells that are zeros, so one that faults stops
-/// no other. What a block would do as machine code is not tried here: whoever links the program gets the last check for
-/// secrets of its code.
+/// number of them. A module in which something is wrong, and all that name it, run no block, and the others do.
 ///
-/// The cost is that of reading the program, and of each block the steps that it runs.
+/// Each block runs in the interpreter, by itself, with cells that are zeros, so one that faults stops no other. With
+/// [check_coded] the blocks that hold there then run as machine code of this processor too, in the same process, and
+/// the program passes the last check for secrets on the way.
+///
+/// The cost is that of reading the program, of each block the steps that it runs, and for machine code that of linking
+/// the program once.
 raw module Examining
 import Arenas
+import Binaries
 import Crews
+import Hosting
 import Interpreter
 import Lists
 import Making
@@ -25,6 +30,7 @@ import Pir
 import Shell
 import Sourcing
 import Supplies
+import Texts
 import Trying
 
 // The addresses that the arena of a run begins with.
@@ -68,36 +74,68 @@ export positional fn add(m: &Shell.Shell, h: &Making.Making, path: [u8], text: [
 /// Checks all asked modules of [h] and runs their blocks. Returns `false`, with what is wrong in the messages of
 /// [Making.program], if something does not hold.
 export positional fn check(h: &Making.Making, crew: Crews.Crew, told: &Told, by: &Pages.System) -> bool {
-  if not Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew)) { return false }
+  return check_coded(&h, crew, &told, Hosting.Host(place = null, release = null, call = null, enter = null,
+      windows = false), &by)
+}
+
+/// Does what [check] does, and runs the blocks as machine code with [host] too, where that can run code.
+export positional fn check_coded(
+  h: &Making.Making,
+  crew: Crews.Crew,
+  told: &Told,
+  host: Hosting.Host,
+  by: &Pages.System,
+) -> bool {
+  let order = Making.Order(examples = true, keeps_on = true, crew = crew, windows = host.windows)
+  if not Making.steps(&h, order) { return false }
   let working = stack(Arenas.Arena)
   if not working.open(by = &by, first = first_bytes) {
     Sourcing.complain(&h.program, "puckc", "the system gives no memory to run the blocks")
     return false
   }
-  run_all(&h, &working, &told)
+  let room = stack(Supplies.Supply)
+  room.open(&working.source)
+  let all = stack(Lists.List(Trying.Block))
+  Trying.blocks(&room, &h.program, &h.versions, &all)
+  if all.count != 0 {
+    // Whether each block did not hold in the interpreter, so that it is not told of twice.
+    let failed: &[bool] = room.zeros(all.count)
+    run_all(&h, &room, all.used(), failed, &told)
+    if Hosting.is_there(host) and not room.short { run_coded(&h, &room, order, host, all.used(), failed, &told) }
+  }
   working.close()
   return h.program.wrong == 0
 }
 
-// Runs each block of the program in the interpreter and tells of those that do not hold.
-positional fn run_all(h: &Making.Making, working: &Arenas.Arena, told: &Told) {
-  let room = stack(Supplies.Supply)
-  room.open(&working.source)
-  let m = &h.steps
-  let all = stack(Lists.List(Trying.Block))
-  Trying.blocks(&room, &h.program, &h.versions, &all)
-  if all.count == 0 { return }
-  // By symbol the row of each function and the number of each cell, from 1.
-  let rows: &[u32] = room.zeros(m.symbols.count)
+// The name of the function of the block [k] ([Trying]).
+positional fn asking(room: &Supplies.Supply, k: u32) -> [u8] { return room.joined(["'asks.", room.decimal(k)]) }
+
+// By symbol the number of each cell of [m], from 1.
+positional fn numbered_cells(room: &Supplies.Supply, m: &Pir.Module) -> &[u32] {
   let cells: &[u32] = room.zeros(m.symbols.count)
-  for k in 0..m.functions.count {
-    let f = m.functions.get(k) else { break }
-    rows[f.name] = sat(k + 1) else { continue }
-  }
   for k in 0..m.cells.count {
     let name = m.cells.get(k) else { break }
     cells[name] = sat(k + 1) else { continue }
   }
+  return cells
+}
+
+// Runs each block of the program in the interpreter and tells of those that do not hold, which it marks in [failed].
+positional fn run_all(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  all: [Trying.Block],
+  failed: &[bool],
+  told: &Told,
+) {
+  let m = &h.steps
+  // By symbol the row of each function, from 1.
+  let rows: &[u32] = room.zeros(m.symbols.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    rows[f.name] = sat(k + 1) else { continue }
+  }
+  let cells = numbered_cells(&room, &m)
   let r = stack(Interpreter.Run)
   r.module = m
   r.memory = room.zeros(report_bytes)
@@ -107,15 +145,15 @@ positional fn run_all(h: &Making.Making, working: &Arenas.Arena, told: &Told) {
     Sourcing.complain(&h.program, "puckc", "the system gives no memory to run the blocks")
     return
   }
-  for k in 0..all.count {
-    let one = all.get(k) else { break }
+  for k in 0..length(all) {
+    let one = all[k] else { break }
     match one.test.sort {
       example { told.examples = sat(told.examples + 1) }
       property { told.properties = sat(told.properties + 1) }
       identity { told.identities = sat(told.identities + 1) }
       else {}
     }
-    let name: [u8] = room.joined(["'asks.", room.decimal(k)])
+    let name = asking(&room, wrap(u32(k)))
     let row = rows[(Pir.find(of = &m, name = name) else 0)] else 0
     if row == 0 {
       Sourcing.complain(&h.program, "puckc", "a fault of puckc: a block has no function")
@@ -123,13 +161,68 @@ positional fn run_all(h: &Making.Making, working: &Arenas.Arena, told: &Told) {
     }
     let stop = run(&r, &room, row - 1)
     let is_done = stop == .done
-    let kept = Trying.read(kept_of(&r, &room, &m, cells, k))
+    let kept = Trying.read(kept_of(&room, &m, cells, wrap(u32(k)), r.cells))
     if is_done and kept.what == 0 { continue }
+    failed[k] = true else { break }
     told.failed = sat(told.failed + 1)
-    tell(&h, &room, one, kept, stop)
+    let how: [u8] = if is_done then "" else if stop == .tired then " takes more steps than are tried"
+        else " stopped in the interpreter before its end"
+    tell(&h, &room, one, kept, how, "")
     // What stopped in the middle left calls open.
     if not is_done { Interpreter.unwind(&r, 0) }
   }
+}
+
+// Links the program and runs as machine code the blocks that held in the interpreter.
+positional fn run_coded(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  order: Making.Order,
+  host: Hosting.Host,
+  all: [Trying.Block],
+  failed: [bool],
+  told: &Told,
+) {
+  let image = stack(Binaries.Image)
+  if not Making.program(&h, order, &image) { return }
+  let reason = stack(Texts.Writer(to = words_of(&room)))
+  let spot = Hosting.lay(host, &image, &room, &reason) else {
+    Sourcing.complain(&h.program, "puckc", room.copy(Texts.shortened(w = &reason)))
+    return
+  }
+  let m = &h.steps
+  let cells = numbered_cells(&room, &m)
+  let report: &[u8] = room.zeros(report_bytes)
+  let ended = stack(Hosting.Ended)
+  ended.text = words_of(&room)
+  for k in 0..length(all) {
+    let one = all[k] else { break }
+    if failed[k] else true { continue }
+    let entry = Making.entry_at(&h, asking(&room, wrap(u32(k)))) else {
+      Sourcing.complain(&h.program, "puckc", "a fault of puckc: a block has no machine code")
+      break
+    }
+    Hosting.clear(spot)
+    for n in 0..length(report) { report[n] = 0 }
+    ended.stack = sat(entry.stack + u64(report_bytes))
+    Hosting.run(host, spot, entry.offset, report, &ended)
+    let kept = Trying.read(kept_of(&room, &m, cells, wrap(u32(k)), Hosting.cells(spot)))
+    if ended.way == .returned and kept.what == 0 { continue }
+    told.failed = sat(told.failed + 1)
+    let how: [u8] = match ended.way {
+      returned { "" }
+      fault { room.joined([" faulted as machine code: ", ended.text[0..ended.count] else ""]) }
+      endless { room.joined([" never ended as machine code: ", ended.text[0..ended.count] else ""]) }
+    }
+    tell(&h, &room, one, kept, how, " as machine code")
+  }
+  Hosting.close(host, spot)
+}
+
+// Room for the words of a reason, in memory of the run.
+positional fn words_of(room: &Supplies.Supply) -> &[u8] {
+  let made: &[u8] = room.zeros(4096)
+  return made
 }
 
 // Runs the function in row [row] on cells that are zeros, to its end or to what stops it.
@@ -143,13 +236,13 @@ positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32) -> Inte
   return stop
 }
 
-// The bytes of the cells of the block at [nth], one behind the other.
+// The bytes of the cells of the block at [nth], one behind the other, of all the cells [memory].
 positional fn kept_of(
-  r: &Interpreter.Run,
   room: &Supplies.Supply,
   m: &Pir.Module,
   cells: [u32],
   nth: u32,
+  memory: [u8],
 ) -> [u8] {
   let names = stack(Lists.List([u8]))
   Trying.cell_names(&room, nth, &names)
@@ -158,14 +251,22 @@ positional fn kept_of(
     let number = cells[(Pir.find(of = &m, name = name) else 0)] else 0
     if number == 0 { continue }
     let from = u64(number - 1) * u64(cell_bytes)
-    let bytes = r.cells[from..from + u64(cell_bytes)] else { continue }
+    let bytes = memory[from..from + u64(cell_bytes)] else { continue }
     room.push_all(&all, bytes)
   }
   return all.used()
 }
 
-// Says which block did not hold, and for which input.
-positional fn tell(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block, kept: Trying.Kept, stop: Interpreter.Stop) {
+// Says which block did not hold, and for which input. [how] says how it did not come to its end, or nothing, and
+// [where_] by what it was run, or nothing for the interpreter.
+positional fn tell(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  one: Trying.Block,
+  kept: Trying.Kept,
+  how: [u8],
+  where_: [u8],
+) {
   let word: [u8] = match one.test.sort {
     property { "the `property`" }
     identity { "the `identity`" }
@@ -174,16 +275,15 @@ positional fn tell(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block,
   let text = stack(Lists.List(u8))
   room.push_all(&text, word)
   var line: u32 = 1
-  if stop == .tired {
-    room.push_all(&text, " takes more steps than are tried")
-  } else if stop != .done {
-    room.push_all(&text, " stopped in the interpreter before its end")
+  if how != "" {
+    room.push_all(&text, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {
     room.push_all(&text, if kept.what == Trying.too_few
       then " cannot be tried: too few inputs can be made"
       else " cannot be tried: too few inputs meet one of its conditions")
   } else {
     room.push_all(&text, " does not hold")
+    room.push_all(&text, where_)
     line = kept.what
     if kept.input != Trying.no_input {
       room.push_all(&text, " for ")

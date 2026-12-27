@@ -21,6 +21,7 @@ import Memory
 import Notes
 import Seats
 import Unwinding
+import X64Needs
 
 // How far apart a large frame is touched: less than a page, so that no touch skips the page that guards the stack, and
 // not a whole one, so that the touches do not all fall into one set of the first cache.
@@ -247,6 +248,12 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
 positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwinding.Step), out: &Emitted.Code) {
   w.n.gather()
   let notes = w.n.body.used()
+  // An instruction that the target does not have is not written.
+  if let name = X64Needs.lacking(notes, s.features) {
+    out.missing = name
+    out.fault = .lacks
+    return
+  }
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
   let code: &[u8] = s.room.zeros(64 * u64(length(notes)) + 64)
   let placed: &[Assembler.Placed] = s.room.zeros(length(notes))

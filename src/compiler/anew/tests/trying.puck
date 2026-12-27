@@ -11,8 +11,10 @@
 ///
 /// The cost is that of drawing each input once, and of the text of its frame.
 module Trying
+import Core
 import Corners
 import Domains
+import Edges
 import Enrolling
 import Exhausting
 import Framing
@@ -303,12 +305,12 @@ positional fn spell(
 // ---- The functions
 
 // The name of the block's own function in the steps, and how many values it takes.
-struct Callee { name: [u8] = "" takes: u32 = 0 row: u32 = 0 }
+struct Callee { name: [u8] = "" takes: u32 = 0 }
 
 positional fn callee_of(v: &Versions.Versions, one: Block) -> Callee? {
   let row = v.row_of(one.version.symbol) else { return none }
   let f = v.o.m.functions.get(row) else { return none }
-  return Callee(name = Pir.text(of = &v.o.m, symbol = one.version.symbol), takes = f.params.count, row = row)
+  return Callee(name = Pir.text(of = &v.o.m, symbol = one.version.symbol), takes = f.params.count)
 }
 
 // An `example` takes the address of its report, for each of its parameters.
@@ -359,6 +361,13 @@ positional fn put_property(
     return refuse(&p, &room, ["a fault of puckc: a `", sort, "` of `", about, "` takes other values than are drawn"])
   }
   let is_identity = one.test.sort == .identity
+  if is_identity and never_anywhere(&m, one.test) != 0 {
+    return refuse(&p, &room, [
+      "an `identity` of `",
+      about,
+      "` cannot be tried: a condition of it is false in every version, so that no input ever meets it"
+    ])
+  }
   let drawing = drawing_of(&i, one.test.sort)
   let words: u32 = (max(i.bytes, Domains.data_at) - Domains.data_at) / 8
   // The frames, one behind the other: how many words of each are not zero, and then where each of these lies and what
@@ -428,7 +437,7 @@ positional fn put_property(
   say(&room, &text, ["  %scarce = const u32 ", if is_scarce then room.decimal(too_few) else "0", "\n"])
   var other: [u8] = "%scarce"
   if is_identity {
-    let left = excused(&v, &m, one.version, one.test)
+    let left = never_met(&m, one.version.function)
     let need: u64 = if drawing.is_all then 1 else u64(enough)
     say(&room, &text, ["  %need = const u32 ", room.decimal(need), "\n"])
     say(&room, &text, ["  %short = const u32 ", room.decimal(rarely_met), "\n"])
@@ -568,42 +577,99 @@ positional fn put_counting(room: &Supplies.Supply, text: &Lists.List(u8)) {
   }
 }
 
-// Whether the code of the test in the row [row] knows without any input that its condition [nth] does not hold: that
-// says something of the types alone, such as `bits(T) <= 64`.
-positional fn is_never(v: &Versions.Versions, row: u32, nth: u32) -> bool {
-  let body = stack(Pir.Body)
-  let own = v.o.m.functions.get(row) else { return false }
-  if not Pir.show(of = &v.o.m, function = own, to = &body) { return false }
-  let store = first(for s in body.steps where s.op == .store and s.number == i64(sat(conditions_at + nth))) else {
-    return false
+// What a truth value of a condition is by constants alone, with the types of its version known.
+enum Known { false_ true_ unknown }
+
+positional fn known_of(truth: bool) -> Known { return if truth then .true_ else .false_ }
+
+// What [value] of [body] is whatever the block gets. `a and b` is a branch, whose ways give the truth.
+positional fn constant_of(body: &Core.Body, value: u32) -> Known depth Domains.deepest bound Core.nowhere {
+  let own = body.value(value)
+  if own.is == .constant {
+    let number = body.numbers[own.of] else Edges.End()
+    return known_of(number != Edges.End())
   }
-  let operand: u32 = Pir.reads(of = &body, step = store)[0] else Pir.nowhere
-  let value = body.values[operand] else { return false }
-  let made = body.steps[value.step] else { return false }
-  if made.op != .constant or made.extra.count != 1 { return false }
-  return (body.numbers[made.extra.at] else 1) == 0
+  if own.is != .result { return .unknown }
+  let step = body.step(own.of)
+  let a = body.read(step, 0)
+  let b = body.read(step, 1)
+  if step.op == .reveal { return constant_of(&body, a) else .unknown }
+  if step.op == .complement {
+    let was = constant_of(&body, a) else .unknown
+    return if was == .unknown then .unknown else known_of(was == .false_)
+  }
+  if step.op == .bits_and or step.op == .bits_or {
+    let x = constant_of(&body, a) else .unknown
+    let y = constant_of(&body, b) else .unknown
+    let decides: Known = if step.op == .bits_and then .false_ else .true_
+    if x == decides or y == decides { return decides }
+    return if x == y then x else .unknown
+  }
+  if step.op.is_comparison() {
+    let x = body.value(a)
+    let y = body.value(b)
+    if x.is != .constant or y.is != .constant { return .unknown }
+    let left = body.numbers[x.of] else Edges.End()
+    let right = body.numbers[y.of] else Edges.End()
+    return known_of(match step.op {
+      equal { left == right }
+      unequal { left != right }
+      less { left.is_below(right) }
+      at_most { not right.is_below(left) }
+      greater { right.is_below(left) }
+      else { not left.is_below(right) }
+    })
+  }
+  if step.op != .branch { return .unknown }
+  let condition = constant_of(&body, a) else .unknown
+  // What each of its two regions leaves it with.
+  let first = body.regions[step.region] else { return .unknown }
+  let one = constant_of(&body, left_with(&body, own.of, step.region)) else .unknown
+  let other = constant_of(&body, left_with(&body, own.of, first.beside)) else .unknown
+  if condition == .true_ { return one }
+  if condition == .false_ { return other }
+  return if one == other then one else .unknown
 }
 
-// The conditions, a bit each, that this version of the `identity` [test] cannot meet by its types while another version
-// of the same block can: those leave it out on purpose.
-positional fn excused(
-  v: &Versions.Versions,
-  m: &Modules.Module,
-  one: Workers.Version,
-  test: Modules.Test,
-) -> u32 {
+// The value with which the region [region] leaves the step [at].
+positional fn left_with(body: &Core.Body, at: u32, region: u32) -> u32 {
+  let own = body.regions[region] else { return Core.nowhere }
+  for k in own.first..max(own.first, own.end) {
+    let step = body.step(k)
+    if step.op == .leave and step.to == at { return body.read(step, 0) }
+  }
+  return Core.nowhere
+}
+
+// The conditions of the `identity` whose function is [function] of [m], a bit each, that are false by constants alone:
+// by the types of its version, which may be left out on purpose.
+positional fn never_met(m: &Modules.Module, function: u32) -> u32 {
+  let f = m.functions.get(function) else { return 0 }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return 0 }
   var all: u32 = 0
-  let row = v.row_of(one.symbol) else { return 0 }
-  for nth in 0..most_conditions {
-    if not is_never(&v, row, nth) { continue }
-    for k in 0..v.all.count {
-      let other = v.all.get(k) else { break }
-      if other.home != one.home or other.function == one.function { continue }
-      let of = test_of(&m, other.function) else { continue }
-      if of.node != test.node { continue }
-      let there = v.row_of(other.symbol) else { continue }
-      if not is_never(&v, there, nth) { all = all | (1u32 << nth) }
+  for k in 0..wrap(u32(length(body.steps))) {
+    let step = body.step(k)
+    if step.op != .write { continue }
+    // The report is written at so many bytes behind its beginning.
+    let place = body.maker(body.read(step, 0))
+    if place.op != .offset { continue }
+    let at = body.value(body.read(place, 1))
+    if at.is != .constant { continue }
+    let number = body.numbers[at.of] else Edges.End()
+    for nth in 0..most_conditions {
+      if number != Edges.of(sat(conditions_at + nth)) { continue }
+      if (constant_of(&body, body.read(step, 1)) else .unknown) == .false_ { all = all | (1u32 << nth) }
     }
+  }
+  return all
+}
+
+// The conditions that every version of the block [test] of [m] leaves out, so that nobody ever tries them.
+positional fn never_anywhere(m: &Modules.Module, test: Modules.Test) -> u32 {
+  var all: u32 = greatest(u32)
+  for other in m.tests.used() {
+    if other.node == test.node { all = all & never_met(&m, other.function) }
   }
   return all
 }

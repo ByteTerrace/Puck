@@ -45,7 +45,7 @@ positional fn enter(c: &Writing.Writer, node: u32) {
     }
     Function, InterfaceFunction { function(&c, node) }
     Foreign {
-      if c.s.child(node, .ForeignFunction) == nowhere { Rooms.needs_raw(&c.s, node, "A `foreign` declaration") }
+      foreign_block(&c, node)
       var one = c.s.first(node)
       while one != nowhere bound nowhere {
         if c.s.kind(one) == .ForeignFunction { foreign(&c, node, one) }
@@ -54,7 +54,10 @@ positional fn enter(c: &Writing.Writer, node: u32) {
     }
     Tick { block(&c, node, .tick, "tick") }
     Begin { block(&c, node, .begin, "begin") }
-    Migrate { block(&c, node, .migrate, "migrate") }
+    Migrate {
+      block(&c, node, .migrate, "migrate")
+      once_each(&c, node)
+    }
     Entry { block(&c, node, .entry, "entry") }
     Script { script(&c, node) }
     Cell {
@@ -113,9 +116,99 @@ export positional fn is_new(c: &Writing.Writer, name: u32, node: u32) -> bool {
   return false
 }
 
+// Tells of a field that a `migrate` assigns a second time, where both stand in its own block.
+positional fn once_each(c: &Writing.Writer, node: u32) {
+  let block = c.s.child(node, .Block)
+  if block == nowhere { return }
+  var line = c.s.first(block)
+  while line != nowhere bound nowhere {
+    let target = c.s.first(line)
+    if c.s.kind(line) == .Assign and c.s.kind(target) == .Name {
+      var before = c.s.first(block)
+      while before != line and before != nowhere bound nowhere {
+        let other = c.s.first(before)
+        if c.s.kind(before) == .Assign and c.s.kind(other) == .Name and c.s.word(other, 0) == c.s.word(target, 0) {
+          c.s.tell(
+            .A002,
+            target,
+            "`migrate` assigns state field `{a}` more than once\nhelp: Compute the final value in a local variable and assign the state field once.\nplaceholder: ",
+            c.s.word(target, 0),
+            "",
+          )
+          return
+        }
+        before = c.s.after(block, before)
+      }
+    }
+    line = c.s.after(block, line)
+  }
+}
+
+// What a block of foreign functions says of all of them, with functions in it or without.
+positional fn foreign_block(c: &Writing.Writer, node: u32) {
+  let convention = c.s.word(node, 1)
+  let has_library = c.s.word(node, 2) != "{"
+  if c.s.child(node, .ForeignFunction) == nowhere {
+    Rooms.needs_raw(&c.s, node, "A `foreign` declaration")
+    let token = sat(c.s.tree.node(node).first + 1)
+    if convention != "c" and convention != "win64" and convention != "sysv" and convention != "puck" {
+      c.s.tell_at(
+        .N005,
+        token,
+        "Unknown calling convention `{a}`\nnote: Valid calling conventions are `c`, `win64`, `sysv`, and `puck`.\nhelp: Use `c`, `win64`, `sysv`, or `puck`.\nplaceholder: c",
+        convention,
+        "",
+      )
+    } else if convention == "puck" and has_library {
+      c.s.tell_at(
+        .N005,
+        sat(token + 1),
+        "`foreign puck` declaration cannot specify a library name\nnote: A Puck call through a pointer receives its target address at the call site.\nhelp: Remove the library name.\nplaceholder: ",
+        "",
+        "",
+      )
+    }
+  }
+  if (convention == "win64" or convention == "sysv") and not reaches_system(&c) {
+    c.s.tell(
+      .E009,
+      node,
+      "This module cannot select the `{a}` calling convention\nhelp: Use the portable `c` convention here.\nplaceholder: c",
+      convention,
+      "",
+    )
+  }
+}
+
+// Whether the module is only for one system: it begins a program, has functions of a library, or implements what an
+// interface asks of each system.
+positional fn reaches_system(c: &Writing.Writer) -> bool {
+  if c.s.child(c.s.node, .Entry) != nowhere or c.s.m.implements != 0 { return true }
+  var one = c.s.first(c.s.node)
+  while one != nowhere bound nowhere {
+    if c.s.kind(one) == .Foreign and c.s.word(one, 2) != "{" { return true }
+    one = c.s.after(c.s.node, one)
+  }
+  return false
+}
+
 positional fn imported(c: &Writing.Writer, node: u32) {
   let name = c.s.name(node, 1)
   let at = c.s.module_named(name)
+  if at != nowhere {
+    // Others call a module that implements an interface by that.
+    var asked: u32 = 0
+    if let other = &c.s.home_of(at)[0] { asked = other.implements }
+    if asked != 0 and asked != name {
+      c.s.tell_at(
+        .N004,
+        sat(c.s.tree.node(node).first + 1),
+        "Module `{a}` implements an interface, and others call it by that\nhelp: Import `{b}` in its place.\nsuggestion: {b}",
+        c.s.text(name),
+        c.s.text(asked),
+      )
+    }
+  }
   if any(for one in c.s.m.sees.used() { one.name == name and one.is_imported }) {
     c.s.tell(.N002, node, "Redundant `import {a}`\nhelp: Remove the duplicate `import`.\nplaceholder: ", c.s.text(name), "")
     return

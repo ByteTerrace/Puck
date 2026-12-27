@@ -87,8 +87,25 @@ positional fn tell_fault(
   which: Targets.Which,
   chosen: Selection.Fault,
   made: Emitted.Fault,
+  missing: u128,
 ) -> bool {
   let target = Targets.row(which).name
+  if made == .lacks {
+    // The first letter of the instruction's name is in the low byte.
+    let letters = stack([u8; 16])
+    var count: u32 = 0
+    for k in 0..16u32 {
+      let letter: u8 = wrap(u8((missing >> (8 * k)) & 0xFF))
+      if letter == 0 { break }
+      letters[count] = letter else { break }
+      count = sat(count + 1)
+    }
+    told.write("room `")
+    told.write(name)
+    told.write("` needs the instruction `")
+    told.write(letters[0..count])
+    return begins(&told, "`, which ", target, " does not have: a fault of puckc")
+  }
   if chosen == .shader {
     return begins(&told, "PIR08 A step of shaders cannot be compiled for a processor, in `", name, "`")
   }
@@ -178,13 +195,15 @@ export positional fn function(
   w.s.room.open(&b.working.source)
   Targets.prepare(which, &w, names, goal.platform, goal.executable)
   if not Pir.show(of = &m, function = f, to = &w.s.body) {
-    return tell_fault(&told, name, which, .room, .none)
+    return tell_fault(&told, name, which, .room, .none, 0)
   }
   w.s.hides = holds(&m, names, f, &w.s.body)
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
   Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
-  if w.s.fault != .none or out.fault != .none { return tell_fault(&told, name, which, w.s.fault, out.fault) }
+  if w.s.fault != .none or out.fault != .none {
+    return tell_fault(&told, name, which, w.s.fault, out.fault, out.missing)
+  }
   let room = stack(Supplies.Supply)
   room.open(&b.emitting.source)
   let symbols = w.s.symbols.used()
@@ -194,16 +213,16 @@ export positional fn function(
     room.push(&called, one.name)
     room.push(&sorts, one.sort)
   }
-  if not keep(&room, &out, called.used(), sorts.used(), &made) { return tell_fault(&told, name, which, .room, .none) }
+  if not keep(&room, &out, called.used(), sorts.used(), &made) { return tell_fault(&told, name, which, .room, .none, 0) }
   let constants = stack(Lists.List(Linked.Pooled))
   for one in w.s.pooled.used() {
-    let own = symbols[one.symbol] else { return tell_fault(&told, name, which, .room, .none) }
+    let own = symbols[one.symbol] else { return tell_fault(&told, name, which, .room, .none, 0) }
     room.push(&constants, Linked.Pooled(name = room.copy(own.name), bytes = room.copy(one.bytes)))
   }
   made.constants = constants.used()
   made.differs = w.s.differs
   made.points = any(for step in f.steps.each(m.steps.used()) { step.op == .call_pointer })
-  if room.short { return tell_fault(&told, name, which, .room, .none) }
+  if room.short { return tell_fault(&told, name, which, .room, .none, 0) }
   return true
 }
 
@@ -270,8 +289,8 @@ export positional fn other(
   } else {
     return missing(&m, names, name, &told)
   }
-  if out.fault != .none { return tell_fault(&told, name, which, .none, out.fault) }
-  if not keep(&room, &out, called, sorts, &made) { return tell_fault(&told, name, which, .room, .none) }
+  if out.fault != .none { return tell_fault(&told, name, which, .none, out.fault, out.missing) }
+  if not keep(&room, &out, called, sorts, &made) { return tell_fault(&told, name, which, .room, .none, 0) }
   return true
 }
 

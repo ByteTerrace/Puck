@@ -21,6 +21,7 @@ import Crews
 import Deepening
 import Guarding
 import Inspecting
+import Linked
 import Lists
 import Modules
 import Pages
@@ -110,7 +111,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.image = []
   let p = &h.program
   h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
-  if Targets.row(order.target).upper { Sourcing.needs(&p, Guarding.asker) }
+  if Targets.is_above(order.target) { Sourcing.needs(&p, Guarding.asker) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples, order.crew, &by) { return false }
   if p.wrong > 0 and not order.keeps_on { return false }
@@ -124,13 +125,14 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.begun = true
   h.versions.crew = order.crew
   asks(&h, order, &asked)
-  if Targets.row(order.target).upper and (asked.older == 0 or asked.newer == 0) {
+  if Targets.is_above(order.target) and (asked.older == 0 or asked.newer == 0) {
     return refuse(&h, "a program for ISA 2 asks `src/std/cpu.puck` what it lacks, which is not among the sources")
   }
   h.versions.make()
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
-    return refuse(&h, "a fault of puckc: a function has a step that has no code")
+    let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
+    return refuse(&h, h.room.joined(["a fault of puckc: the function `", name, "` has a step that has no code"]))
   }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "a fault of puckc: its steps are wrong: ", &told)
@@ -166,7 +168,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   let row = Targets.row(order.target)
-  if order.examples or row.upper or deepens(order) {
+  if order.examples or Targets.is_above(order.target) or deepens(order) {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
@@ -189,6 +191,36 @@ export positional fn make(h: &Making, order: Order) -> bool {
   }
   h.image = file
   return true
+}
+
+/// Where a function lies in the code of a linked program, and how much stack it takes with all that it calls.
+export struct Entry { offset: u32 stack: u64 }
+
+/// Links the program of [steps] with examples into [image] and makes no file of it, for who runs it here
+/// ([Examining]). Once for each [Making], behind [steps] with the same [order].
+export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -> bool {
+  let by = &system(&h)[0]
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  if h.pressed { return refuse(&h, "a fault of puckc: a program is linked twice") }
+  let origins = stack(Inspecting.Origins)
+  Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
+  if not h.press.open(order.target, order.windows, order.crew, &by) { return refuse(&h, no_memory) }
+  h.pressed = true
+  let m = stack(Pir.Module)
+  if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {
+    return true
+  }
+  return said(&h, "", &told)
+}
+
+/// Where the function [name] of the steps lies in the program of [program], or `none` where it has no code there.
+export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
+  if not h.pressed { return none }
+  let symbol = Pir.find(of = &h.steps, name = name) else { return none }
+  let row = Linked.entry(&h.press.linked.placed_at, symbol)
+  if row == 0 { return none }
+  let one = &h.press.linked.functions.used()[row - 1] else { return none }
+  return Entry(offset = one.offset, stack = one.stack)
 }
 
 /// Makes the steps of all that the asked module exports, for who links them into other code, as the shaders do with
@@ -233,6 +265,8 @@ const shader_math: [u8] = "ShaderMath"
 
 // The function that runs the examples. No source can say a name that begins so, so it is no function of theirs.
 const runner: [u8] = "'examples"
+// And the one that clears the cells between them.
+const clearer: [u8] = "'examples.clear"
 
 // The function that a program of [order] calls.
 positional fn begins(order: Order) -> [u8] { return if order.examples then runner else "entry" }
@@ -291,7 +325,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     asks_stages(&h)
     asks_math(&h)
   }
-  if Targets.row(order.target).upper {
+  if Targets.is_above(order.target) {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
   }
@@ -385,7 +419,7 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
     Deepening.put(&room, &text, Binaries.machine(Targets.row(order.target).chip).libc, first)
     first = Deepening.first
   }
-  if Targets.row(order.target).upper {
+  if Targets.is_above(order.target) {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
     let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
     Guarding.put(&room, &text, order.windows, older, newer, first)
@@ -394,16 +428,18 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
 }
 
 // Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, and
-// returns 0 if all of them held and else 1.
+// returns 0 if all of them held and else 1. In front of each block it calls another one that puts zeros into all cells
+// of the program, so that the two together grow with the blocks and the cells and not with one times the other.
 positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
   let room = &h.room
+  put_clearing(&h, &text)
   room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
-  room.push_all(&text, "  %all.0 = const u32 0\n  %bytes = const u64 64\n")
+  room.push_all(&text, "  %all.0 = const u32 0\n")
   var nth: u32 = 0
   for name in tried {
     nth = sat(nth + 1)
-    put_clearing(&h, nth, &text)
     let got: [u8] = room.decimal(nth)
+    room.push_all(&text, room.joined(["  %new.", got, " = call @", clearer, "() -> (u32)\n"]))
     room.push_all(&text, room.joined(["  %got.", got, " = call @", name, "(%report) -> (u32)\n"]))
     let before: [u8] = room.decimal(sat(nth - 1))
     room.push_all(&text, room.joined(["  %all.", got, " = or %all.", before, ", %got.", got, "\n"]))
@@ -413,16 +449,18 @@ positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
   room.push_all(&text, "\n}\n")
 }
 
-// Puts zeros into all cells before the example [nth], which finds them as a program of its own would.
-positional fn put_clearing(h: &Making, nth: u32, text: &Lists.List(u8)) {
+// Puts the function that clears all cells of the program, so that a block finds them as a program of its own would.
+positional fn put_clearing(h: &Making, text: &Lists.List(u8)) {
   let room = &h.room
   let m = &h.versions.o.m
+  room.push_all(&text, room.joined(["\nfn @", clearer, "() -> (u32) effect node {\n  %bytes = const u64 64\n"]))
   for k in 0..m.cells.count {
     let cell = m.cells.get(k) else { break }
-    let name: [u8] = room.joined(["%cell.", room.decimal(nth), ".", room.decimal(k)])
+    let name: [u8] = room.joined(["%cell.", room.decimal(k)])
     room.push_all(&text, room.joined(["  ", name, " = address @", Pir.text(of = &m, symbol = cell), "\n"]))
     room.push_all(&text, room.joined(["  erase ", name, ", %bytes\n"]))
   }
+  room.push_all(&text, "  %none = const u32 0\n  return %none\n}\n")
 }
 
 // The page calls what it finds under the name `entry`: the function [start] of the steps.

@@ -368,7 +368,10 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
   let is_array = row.is.form == .array
   let can = if is_array then row.traits & .can_start != .none and not is_unsaid(&c, row.is.of)
       else row.traits & .begins != .none
-  if can or row.is.form == .population or (row.traits & .in_place != .none and not is_unsaid(&c, own.type)) { return }
+  // An element of which the members do not begin as its `where` says, and so no array of them does.
+  let fails = is_array and c.s.row(row.is.of).is.form == .record and c.s.row(row.is.of).is.marks & .fails != .none
+  let holds = row.traits & .in_place != .none and not is_unsaid(&c, own.type) and not fails
+  if can or row.is.form == .population or holds { return }
   if is_array {
     let of = c.s.first(c.s.first(node))
     c.s.tell(

@@ -1,18 +1,18 @@
 /// What a line of `rules` has to be, and what the compiler reads of a block of them. A rule says what an expression can
-/// become, as `x * a => x << log(a) when power(a)` does, for every type that fits. An `identity` ([Equations]) says
+/// become, as `x * a => x << log(a) when power(a)` does, for every type that fits. An `identity` (`Equations`) says
 /// that of what one function gives, so its line is code: the checker writes it, and the interpreter tries it. A rule
 /// speaks of the operators, and no numbers of one type can show that it holds. So nothing is written for it, and it is
 /// read here, once for the left side, then for what stands behind `when`, and then for the right side:
 ///
 /// - Each name stands in the head of the block. One with `: const` is a constant, and what is made of constants alone
-///   is worked out exactly ([Rewrites.replace]). The left side has every name that the rest uses.
+///   is worked out exactly (`Rewrites.replace`). The left side has every name that the rest uses.
 /// - What the left side joins has one type there, since code is like that. What the right side joins must have one by
 ///   that, or by what `when` asks: `bits(x) == bits(y) and unsigned(x) and unsigned(y)`.
 /// - Each word stands where it has an answer: `once` behind `when`, `log(a)` with a constant.
 /// - The right side is lower than the left one in one order for all rules ([RuleOrder]), so that no rules go round in a
 ///   circle.
 ///
-/// Whether a rule is right is not asked here. [RuleTrials] tries those of the library.
+/// Whether a rule is right is not asked here. `RuleTrials` tries those of the library.
 ///
 /// The block is a constant with a line of text for each rule, in which each name is the one letter that [Rules.read]
 /// knows it by. It is text and no list of terms, since a compiler that is made by an older one can number its

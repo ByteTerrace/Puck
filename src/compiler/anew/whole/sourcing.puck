@@ -249,6 +249,7 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
     let one = p.units.get(k) else { break }
     p.room.push(&p.shown, Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
     entered(&p, &names.modules, one.name, k)
+    twice(&p, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
   }
   for k in 0..p.units.count {
@@ -306,6 +307,36 @@ positional fn comments(p: &Program) {
   }
 }
 
+// Tells of the unit [k] that another one of its file has its name.
+positional fn twice(p: &Program, k: u32) {
+  let one = p.units.get(k) else { return }
+  if not one.is_asked { return }
+  for n in 0..k {
+    let other = p.units.get(n) else { break }
+    if other.name != one.name or other.file != one.file { continue }
+    let t = &table(&p)[0] else { return }
+    let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+    place(&p, one.path, file.tree.tokens.source, file.tree.span(one.node).start)
+    p.room.push_all(&p.messages, "N002: Duplicate module or interface name `")
+    p.room.push_all(&p.messages, t.run(one.name))
+    p.room.push_all(&p.messages, "`\n")
+    p.wrong = sat(p.wrong + 1)
+    return
+  }
+}
+
+// Tells that the `import` [node] of the unit [k] leads to the unit [at], which is read for the sake of this one.
+positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
+  let one = p.units.get(k) else { return }
+  let t = &table(&p)[0] else { return }
+  let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+  place(&p, one.path, file.tree.tokens.source, file.tree.span(node).start)
+  p.room.push_all(&p.messages, "N013: Import cycle: `")
+  p.room.push_all(&p.messages, t.run((p.units.get(at) else Unit()).name))
+  p.room.push_all(&p.messages, "` imports this module in turn\n")
+  p.wrong = sat(p.wrong + 1)
+}
+
 // Whether something of the module [node] calls what has the name [word].
 positional fn calls(tree: &Grammar.Tree, node: u32, word: [u8]) -> bool {
   let whole = tree.node(node)
@@ -352,6 +383,9 @@ positional fn read_unit(
     }
     let at = named(&names, &t, &tree, id)
     if at != nowhere and at != k {
+      if unit.is_asked and tree.kind(id) == .Import and (p.units.get(at) else Unit()).state == 1 {
+        cycle(&p, k, id, at)
+      }
       if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
       // Many names stand for one module, whose stamp is taken in once.
       let other = (p.units.get(at) else Unit()).stamp

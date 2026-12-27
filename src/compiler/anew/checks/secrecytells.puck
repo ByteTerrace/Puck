@@ -41,6 +41,7 @@ struct Walk {
   home: u32 = 0           /// The node of the function.
   worst: Worst
   shown: &[Revealed.Shown] = []  /// What was shown to all so far,
+  until: &[u32] = []             /// up to which step each can still be read through what showed it,
   showed: u32 = 0                /// and how much of it.
 }
 
@@ -83,6 +84,7 @@ positional fn goes(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, v
     find(&w, at, why)
     return
   }
+  if Secrecies.is_count(&types, &w.body, v) { return }
   // A view that is missing or not there has no memory behind it.
   let has = types_of_view(&w, &types, type_of(&w, v))
   if has == 0 and known.shows == 0 { return }
@@ -300,7 +302,88 @@ positional fn members_made(w: &Walk, types: &Types.Table, at: u32, step: Core.St
 positional fn was_shown(w: &Walk, at: u32, v: u32) -> bool {
   if w.showed == 0 or v == nowhere { return false }
   let to = Revealed.origin(&w.body, v) else { return false }
-  return Revealed.is_shown(w.shown[0..w.showed] else [], to, at)
+  for k in 0..w.showed {
+    if at >= (w.until[k] else greatest(u32)) { continue }
+    if Revealed.is_shown(w.shown[k..sat(k + 1)] else [], to, at) { return true }
+  }
+  return false
+}
+
+// The value that [v] is, or is an atom of.
+positional fn whole_of(b: &Core.Body, v: u32) -> u32 {
+  var at = v
+  while true bound greatest(u32) {
+    let one = b.values[at] else { break }
+    if one.is != .atom { break }
+    at = one.of
+  }
+  return at
+}
+
+// Whether a value of [type] can hold a view.
+positional fn can_show(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  return row.is.form == .view or row.is.form == .reference or row.traits & .holds_view != .none
+}
+
+// Whether the call [step] can put a view that it is handed where its caller still has it.
+positional fn can_keep(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> bool {
+  let f = m.functions.get(step.number) else { return true }
+  return any(for param in f.params.each(m.params.used()) {
+    SecretShapes.writes(&types, param.type) and can_show(&types, types.row(param.type).is.of)
+  })
+}
+
+// Behind which step nobody reads what the step [at] showed to all: the last that reads the view that it gave, or what
+// was made of it. A view that is stored, carried round a loop or handed out of a construct or the function can be read
+// for good. So a buffer can take the next secret once nothing looks at what was revealed of it.
+positional fn read_until(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32) -> u32 {
+  let first = w.body.step(at)
+  let made = stack([u32; 32])
+  var count: u32 = 0
+  for n in 0..first.count {
+    let v = sat(first.value + n)
+    if not can_show(&types, type_of(&w, v)) { continue }
+    made[count] = v else { return greatest(u32) }
+    wrap(count += 1)
+  }
+  if first.op == .call and can_keep(&types, &m, first) { return greatest(u32) }
+  var last = at
+  let steps = u32(min(length(w.body.steps), 1 << 30))
+  for k in sat(at + 1)..max(sat(at + 1), steps) {
+    let step = w.body.step(k)
+    var reads = false
+    for n in 0..step.operands.count {
+      let v = w.body.read(step, n)
+      if v == nowhere { continue }
+      let own = whole_of(&w.body, v)
+      if not any(for j in 0..count { made[j] == own }) { continue }
+      reads = true
+      let is_put = n > 0 and (step.op == .store or step.op == .write or step.op == .fill or step.op == .exchange)
+      if is_put or step.op == .leave or step.op == .again or step.op == .answer or step.op == .loop {
+        return greatest(u32)
+      }
+    }
+    if not reads { continue }
+    if step.op == .call_block or step.op == .call_at or step.op == .call_host { return greatest(u32) }
+    if step.op == .call and can_keep(&types, &m, step) { return greatest(u32) }
+    last = k
+    for n in 0..step.count {
+      let v = sat(step.value + n)
+      let is_within = step.op == .element or step.op == .member or step.op == .whole or step.op == .holding
+      if not is_within and not can_show(&types, type_of(&w, v)) { continue }
+      made[count] = v else { return greatest(u32) }
+      wrap(count += 1)
+    }
+  }
+  // A read within a loop that began behind what showed it is read again in its next turns.
+  var until = sat(last + 1)
+  for k in sat(at + 1)..max(sat(at + 1), last) {
+    if w.body.step(k).op != .loop { continue }
+    let end = w.body.behind(k)
+    if last < end { until = max(until, end) }
+  }
+  return until
 }
 
 // Holds the step [at] to writing no secret into memory that was shown to all.
@@ -545,11 +628,18 @@ export positional fn check(
   let shown = stack([Revealed.Shown; 16])
   let showed = stack([u32; 1])
   w.shown = shown
+  let until = stack([u32; 16])
+  w.until = until
   for at in 0..length(body.steps) {
     look(&w, &types, &m, wrap(at), of)
     behind_shown(&w, &types, &m, wrap(at), w.body.step(wrap(at)))
     Revealed.note(&types, &m, others, &w.body, wrap(at), shown, &showed)
-    w.showed = showed[0]
+    let now = min(showed[0], 16)
+    if now > w.showed {
+      let read = read_until(&w, &types, &m, wrap(at))
+      for n in w.showed..now { until[n] = read else { break } }
+      w.showed = now
+    }
   }
   if w.worst.step != nowhere { say(&w, &tree, &book) }
 }

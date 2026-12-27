@@ -96,6 +96,15 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
     return Due()
   }
   if c.is_test {
+    if is_empty and c.test.sort != .workload and not is_behind_else(&c, node) {
+      c.s.tell(
+        .A007,
+        node,
+        "This test returns without a condition\nhelp: Say when the test passes.\nplaceholder: return true",
+        "",
+        "",
+      )
+    }
     if is_empty { Testing.returned(&c, node, nowhere) }
     return if is_empty then Due() else Due(reads = .condition, part = part)
   }
@@ -181,4 +190,15 @@ export positional fn tick_ends(c: &Writing.Writer) {
   c.draft.end()
   let _ = c.draft.close(c.played, [])
   c.played = nowhere
+}
+
+// Whether [node] stands behind an `else`, where a test can end with nothing to say: what is not there is no fault of
+// what is tested.
+positional fn is_behind_else(c: &Writing.Writer, node: u32) -> bool {
+  var at = node
+  while at != 0 bound nowhere {
+    if c.s.tree.tokens.text(sat(c.s.tree.node(at).first - 1)) == "else" { return true }
+    at = c.s.tree.parent(at)
+  }
+  return false
 }

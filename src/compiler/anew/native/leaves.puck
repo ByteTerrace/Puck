@@ -9,6 +9,7 @@
 /// right in its low 4 bytes, and what lies above those is not said.
 module Leaves
 import Chips
+import Features
 import Kinds
 import Lir
 import Lists
@@ -27,7 +28,7 @@ export struct Work {
   names: [Selection.Entry]
   platform: Pir.Convention
   executable: bool             /// Whether it is a program, which calls the system by itself.
-  upper: bool                  /// Whether the processor has what the upper target has.
+  features: Features.Features  /// What the processor has beside its oldest instructions.
   hides: bool                  /// Whether it has to do with secrets.
   spans: &[Spans.Span]         /// By value of PIR its leaves, in [leaves].
   leaves: Lists.List(Lir.Arg)

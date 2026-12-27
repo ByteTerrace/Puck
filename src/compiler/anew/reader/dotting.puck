@@ -245,10 +245,30 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     let word = c.s.word(base, 0)
     let what = c.s.meaning(c.s.name(base, 0))
     if word == "old" and what.means == .nothing { return Behind(made = earlier(&c, node)) }
-    if what.means == .type or what.means == .kind { return of_type(&c, node, what) }
+    if what.means == .type or what.means == .kind {
+      let is = c.s.row(want).is
+      if what.means == .type and is.form == .choice and is.marks & (.set | .optional) == .none
+          and (c.s.m.declared.get(what.at) else Modules.Declared()).type == want {
+        c.s.tell(
+          .T037,
+          base,
+          "Redundant enum qualifier `{}`\nhelp: This place already gives the enum type.\nfix: ",
+          c.s.word(base, 0),
+          "",
+        )
+      }
+      return of_type(&c, node, what)
+    }
     // A stage's `screen_size` is a value that nobody declares.
     let is_screen = c.shades and word == "screen_size"
     if (what.means == .nothing and not is_screen) or what.means == .module { return Behind(made = of_module(&c, node)) }
+  }
+  // A field goes by its own name. `state` stands for the whole, which a method takes.
+  let around = c.s.tree.parent(node)
+  let is_method = c.s.kind(around) == .Invoke and c.s.first(around) == node
+  if c.s.kind(base) == .Name and Designating.is_state(&c, base) and not is_method {
+    Naming.no_state(&c.s, base)
+    return Behind(made = c.broken())
   }
   // `Lists.Sort.food` names the variant of an enum of another module.
   if c.s.kind(base) == .Select and c.s.kind(c.s.first(base)) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {

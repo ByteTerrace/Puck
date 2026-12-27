@@ -247,7 +247,8 @@ positional fn encode(
   }
   let out = stack(Lists.List(u8))
   room.push_all(&out, magic)
-  let isa: u32 = if target.upper then 2 else 1
+  // The image format holds two levels of a processor, 1 and 2, and nothing else in the compiler does.
+  let isa: u32 = if Targets.is_above(linked.which) then 2 else 1
   let flags: u32 = (if face.is_raw then flag_raw else 0) | Binaries.machine(target.chip).image
   for n in stack([header_bytes, flags, isa, page]) { Pushes.number(&room, &out, n) }
   room.push_all(&out, face.binding)

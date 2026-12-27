@@ -473,14 +473,19 @@ positional fn set_held(d: &Draft, given: u32, type: u32, unit: Edges.End, index:
 positional fn settle_unit(d: &Draft, head: u32, k: u32, type: u32) -> u32 {
   if not d.row(type).is.kind.is_fixed() { return 0 }
   var unit = Edges.of(1)
+  var is_formula = false
   var way = head
   while way != nowhere bound nowhere {
     let left = d.lefts.get(way) else Left()
     way = left.next
     let given = d.reads(d.step(left.step))[k] else nowhere
-    if given != nowhere { unit = common_unit(unit, d.unit(given)) }
+    if given != nowhere {
+      unit = common_unit(unit, d.unit(given))
+      is_formula = is_formula or d.value(given).unit != 0
+    }
   }
-  let index = d.unit_index(type, unit)
+  // What a formula gives stays one, also where it counts the steps of the type.
+  let index = if is_formula then d.unit_of(unit) else d.unit_index(type, unit)
   way = head
   while way != nowhere bound nowhere {
     let left = d.lefts.get(way) else Left()

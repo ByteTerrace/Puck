@@ -17,8 +17,8 @@
 /// numbers of its own has shaders with those numbers too. What a card has no instruction for is taken from `ShaderMath`
 /// (src/compiler/shader_math.puck), which has to be among the sources then.
 ///
-/// No image goes out before the last check for secrets ([Inspecting]). What is not made yet is refused with words:
-/// questions to other worlds, and code for a target whose code nobody places.
+/// No image goes out before the last check for secrets ([Inspecting]). What is not made yet is refused with words: code
+/// for a target whose code nobody places.
 ///
 /// It costs the reading of the program, a second time if an instance gives a number, and then one making of code for
 /// each module of the world and for each different row of numbers.
@@ -615,9 +615,6 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   sheet.migrate = Blueprints.none
   shows(&w, &s, &sheet)
   sheet.passes = []
-  if any(for one in s.m.functions.used() { one.asker != 0 and one.marks & .imported == .none }) {
-    return refuse(&w, name, "a question to another world has no code yet")
-  }
   return true
 }
 
@@ -699,7 +696,8 @@ positional fn imaged(
   }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
-    return refuse(&w, sheet.name, "a fault of puckc: its steps are wrong")
+    let line = w.room.joined(["a fault of puckc: its steps are wrong: ", Texts.shortened(w = &told)])
+    return refuse(&w, sheet.name, line)
   }
   if not passes(&w, &v, &s, stages, order, &sheet) { return false }
   let m = stack(Pir.Module)
@@ -865,7 +863,7 @@ positional fn goal(order: Order) -> Linked.Goal {
   let row = Targets.row(order.target)
   return Linked.Goal(
     which = row.base,
-    wide = if row.upper then order.target else row.base,
+    wide = if Targets.is_above(order.target) then order.target else row.base,
     platform = if order.windows then .win64 else .sysv,
   )
 }

@@ -242,6 +242,17 @@ positional fn kept_value(c: &Writing.Writer, keep: Writing.Keep, node: u32, over
     return nowhere
   }
   if one.sort == .tick and c.s.text(one.name) == Waiting.wakes { return over }
+  // The state has room for it before the first `wait`, and there its fields would break what its type says.
+  if c.s.row(one.type).is.form == .record and c.s.row(one.type).is.marks & .fails != .none {
+    c.s.tell(
+      .A013,
+      one.node,
+      "Cannot keep `{a}` across a `wait`\nnote: Before the first wait, the saved fields would break the relation in their type.\nhelp: Give the fields valid defaults or create the value after the wait.\nplaceholder: ",
+      c.s.text(one.name),
+      "",
+    )
+    return nowhere
+  }
   let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
   let own = d.locals.get(local) else {
     // An end that is known is worked out again.

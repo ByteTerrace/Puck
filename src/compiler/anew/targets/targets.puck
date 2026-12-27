@@ -1,6 +1,11 @@
 /// The one door to all targets (`out/board/sketch.md`, "Targets"): a row for each, and what goes by it. x86-64 and
 /// ARM64 are processors with registers, and share the way to their encoders; WebAssembly has none and goes its own way
 /// from PIR, in `anew/web`, as shaders do in `anew/shaders`.
+///
+/// What one adds. A level of a processor that there is: a `Which` and a row with its [Features] and its `base`. An
+/// extension: a name in `Features`, the rows of the instruction tables that need it (`x64/needs.puck`, `+name` in
+/// `Arm64Instructions`), and the row that has it. A processor: a row in `Chips`, `Processors` and here, an encoder that
+/// [compile] calls, and the thunks and routines of the `match`es below. The image format of `link` holds two levels.
 module Targets
 import Allot
 import Arm64Instructions
@@ -13,6 +18,7 @@ import Conventions
 import Emitter
 import Emitted
 import Encode
+import Features
 import Isel
 import Leaves
 import LiveRanges
@@ -49,7 +55,7 @@ export struct Row {
   name: [u8] = ""
   chip: Chips.Chip = .x64      /// Its processor, where it has one.
   registers: bool = true
-  upper: bool = false
+  features: Features.Features = .none  /// What its processors have beside the oldest instructions.
   vector_bytes: u8 = 16        /// The widest vector that its instructions take.
   way: Way = .image
   base: Which = .x64           /// The target whose code runs on every machine of its processor.
@@ -59,8 +65,8 @@ export struct Row {
 
 /// The rows by the number of their [Which].
 export const rows: [Row] = [
-  Row(name = "x64", chip = .x64, vector_bytes = 32, told = "x86-64"),
-  Row(name = "x64 wide", chip = .x64, upper = true, vector_bytes = 64, told = "x86-64"),
+  Row(name = "x64", chip = .x64, features = Features.isa1, vector_bytes = 32, told = "x86-64"),
+  Row(name = "x64 wide", chip = .x64, features = Features.isa2, vector_bytes = 64, told = "x86-64"),
   Row(name = "arm64", chip = .arm64, way = .objects, base = .arm64, processor = .arm64, told = "ARM64"),
   Row(name = "web", registers = false, way = .module, processor = .web, told = "WebAssembly"),
   Row(name = "shader", registers = false, way = .none, processor = .web, told = "shaders")
@@ -68,6 +74,13 @@ export const rows: [Row] = [
 
 /// The row of [which].
 export positional fn row(which: Which) -> Row { return rows[u8(which)] }
+
+/// Whether [which] takes instructions that its base does not have. Such code runs only behind a check of the processor,
+/// beside the code of the base.
+export positional fn is_above(which: Which) -> bool {
+  let of = row(which)
+  return not Features.has(row(of.base).features, of.features)
+}
 
 /// Has [w] make code for the processor of [which]. [names] says what the symbols of the module are, [platform] is the
 /// convention of the system, and a program, which calls the functions of the system by itself, is [executable].
@@ -80,7 +93,7 @@ export positional fn prepare(
 ) {
   let of = row(which)
   w.s.chip = of.chip
-  w.s.upper = of.upper
+  w.s.features = of.features
   w.s.names = names
   w.s.platform = platform
   w.s.executable = executable

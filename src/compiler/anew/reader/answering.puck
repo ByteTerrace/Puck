@@ -127,8 +127,7 @@ export positional fn write(c: &Writing.Writer, at: u32) {
     record = Enquiring.record_of(&c.s, c.s.here, f.chooses),
     node = f.node,
   )
-  let script = first_position(for one in c.s.m.scripts.used() where one.function == f.chooses)
-  if let nth = script {
+  if let nth = first_position(for one in c.s.m.scripts.used() where one.function == f.chooses) {
     run(&c, asked, sat(u32(nth)))
   } else {
     answer(&c, asked)
@@ -218,5 +217,6 @@ positional fn run(c: &Writing.Writer, a: Asked, nth: u32) {
   d.leave(way, stack([Scripting.is_running(&c, field)]))
   d.end()
   let given = d.close(way, stack([bool_type]))
-  d.give_back(stack([d.operands.get(given.at) else nowhere]))
+  let gives = d.operands.get(given.at) else nowhere
+  d.give_back(stack([gives]))
 }

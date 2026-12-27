@@ -239,7 +239,8 @@ positional fn missed(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Mis
 // Whether [v] is a number as it is stored, in steps of which [due] are 1, and not what a formula works out.
 positional fn is_stored(k: &Proof.Knowledge, v: u32, due: Edges.End) -> bool {
   let own = k.body.value(v)
-  if own.is == .constant or k.r.unit_of(v) != due { return false }
+  // A formula says its unit, also where that is the one of its type.
+  if own.is == .constant or own.unit != 0 or k.r.unit_of(v) != due { return false }
   let op = k.body.maker(v).op
   return op != .add
       and op != .subtract
@@ -250,15 +251,15 @@ positional fn is_stored(k: &Proof.Knowledge, v: u32, due: Edges.End) -> bool {
       and op != .greatest
       and op != .clamp
       and op != .select
+      and op != .total
 }
 
 // Whether the sum [s], which counts steps of which [unit] are 1, is a whole number of steps of which [due] are 1,
 // whatever its atoms are.
 positional fn is_whole_steps(s: &Relations.Sum, unit: Edges.End, due: Edges.End) -> bool {
   if s.is_far { return false }
-  let ratio = unit.quotient(due)
-  if ratio.times(due) != unit { return false }
-  let by = ratio.held() else { return false }
+  // So many steps of the formula are the least that fall on whole ones: 1 for whole numbers, and 5 for tenths.
+  let by = unit.quotient(Divisors.common(unit, due)).held() else { return false }
   if by < 2 { return by == 1 }
   return s.plus % by == 0 and all(for term in s.used() { term.times % by == 0 })
 }

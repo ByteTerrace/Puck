@@ -8,6 +8,7 @@
 ///
 /// It costs one look-up for each type of a module and one for each name.
 module Planfaces
+import Answering
 import Desks
 import Drafts
 import Edges
@@ -50,7 +51,8 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
 
 // ---- What the plan has by its place
 
-/// The numbers among the functions of the module of those that others call, in the order of [write]: the `tick` first.
+/// The numbers among the functions of the module of those that others call, in the order of [write], the `tick` first,
+/// and behind them those that answer ([Answering]).
 export positional fn exports(s: &Subjects.Subject) -> [u32] {
   let all = stack(Lists.List(u32))
   for k in 0..s.m.functions.count {
@@ -58,6 +60,10 @@ export positional fn exports(s: &Subjects.Subject) -> [u32] {
   }
   for k in 0..s.m.functions.count {
     if is_shown(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
+  }
+  // Those that answer other worlds stand behind what a module shows, in the order in which they were added.
+  for k in 0..s.m.functions.count {
+    if Answering.answers(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
   }
   return all.used()
 }
@@ -216,6 +222,7 @@ positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [Interfaces.Lane] {
 // Whether others call [one] itself, and no instance of it.
 positional fn is_shown(one: Modules.Function) -> bool {
   return one.marks & .exported != .none
+      and not Answering.answers(one)
       and one.marks & .imported == .none
       and one.whole == nowhere
       and one.first == nowhere

@@ -389,7 +389,8 @@ export positional fn step(w: &Weaving.Loom, own: Core.Step) -> bool {
   }
   if own.op == .to_float {
     let from = shot_of(&w, a) else { return false }
-    if from.what != number or is_latest(from) { return false }
+    // A whole number is shown as one, so it is converted here as any other.
+    if from.what != number or is_latest(from) or not w.l.plain(w.l.body.value(a).type).kind.is_fixed() { return false }
     w.l.set(own.value, w.l.one(a))
     notes(&w, own.value, from)
     return true

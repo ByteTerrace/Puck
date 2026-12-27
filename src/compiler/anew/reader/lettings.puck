@@ -169,6 +169,18 @@ export positional fn names(
     let _ = Designating.declare(&c, local, token)
     return
   }
+  // What may be none is opened before a name is given to it, unless the name says that it may be.
+  // An `if let` opens one layer of what it tests, and may name what still may be none.
+  let binds = c.s.kind(node) == .Let or c.s.kind(node) == .Var
+  if binds and type == 0 and own.is == .value and c.s.row(own.type).is.form == .maybe {
+    c.s.tell(
+      .T032,
+      part,
+      "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+      "",
+      "",
+    )
+  }
   if type == 0 {
     local.type = own.type
     local.is_cut = own.is_cut

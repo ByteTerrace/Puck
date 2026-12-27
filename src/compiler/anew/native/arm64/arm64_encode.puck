@@ -19,6 +19,7 @@ import Arm64Instructions
 import Arm64Moves
 import Chips
 import Emitted
+import Features
 import Integers
 import Leaves
 import Lir
@@ -30,6 +31,7 @@ import Pir
 import Selection
 import Spans
 import Unwinding
+import Views
 
 const x8: u32 = 8
 const x13: u32 = 13
@@ -857,7 +859,7 @@ positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let third = if compares then w.read(arg(&s, i, 2), x8) else 0
   let is_wide = wide(i.size)
   let letter: [u8] = if is_wide then "Xm,Xd,[n]" else "Wm,Wd,[n]"
-  if s.upper {
+  if Features.has(s.features, .lse) {
     let name: [u8] = match i.member {
       0 { "swpal" }
       1 { "ldaddal" }
@@ -1220,6 +1222,12 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
     out.fault = if w.m.n.room.short then .room else if w.m.n.far then .frame else .instruction
     return
   }
+  if w.m.lacks != 0 {
+    let name = Arm64Instructions.name_of(u16(min(w.m.lacks - 1, 0xFFFF)))
+    out.missing = Views.read_number(name, 0, 16, 0u128)
+    out.fault = .lacks
+    return
+  }
   let bytes = room([u8; w.m.n.bytes.count], &from) else {
     out.fault = .room
     return
@@ -1262,6 +1270,7 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes)
   w.homes = homes.of
   w.regs = s.code.regs.used()
   w.m.n.labels = s.code.labels
+  w.m.features = s.features
   let cold = w.m.n.new_label()
   if not lay_out(&w, &s, &homes) {
     w.refused = true

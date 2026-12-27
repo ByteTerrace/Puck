@@ -387,9 +387,7 @@ positional fn next_cut(c: &Writing.Writer, state: &Invoked) -> u32 {
   let one = argument(&c, &state, 0)
   state.sense = c.sense
   if state.conversion != 0 {
-    let is_single = state.is_placed and Operators.kind_of(&c, state.want).is_integer()
-        and Operators.lanes_of(&c, state.want) == 1
-    c.sense = Writing.Sense(cuts = cuts, is_low = cuts, unplaced = cuts and not is_single, meets = true)
+    c.sense = Writing.Sense(cuts = cuts, is_low = cuts, unplaced = cuts, meets = true)
     return state.converted
   }
   let is_number = state.is_placed and Operators.kind_of(&c, state.want).is_integer()
@@ -405,9 +403,12 @@ positional fn lacks_width(c: &Writing.Writer, one: u32, becomes: Core.Op) -> boo
   if Calling.bare_of(&c, one) == .no { return false }
   let inner = Typing.ungrouped(&c.s, one)
   if becomes == .saturate and c.s.kind(inner) != .Binary and c.s.kind(inner) != .Invoke { return false }
+  // Behind the condition of a choice, which says nothing of the width of what is chosen.
+  var past: u32 = 0
   for at in one..max(one, c.s.tree.node(one).next) {
+    if c.s.kind(at) == .Conditional { past = max(past, c.s.tree.node(c.s.first(at)).next) }
     // A local that is a number without a type, the end of a type and the length of a table have types of their own.
-    if c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) != nowhere { return false }
+    if at >= past and c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) != nowhere { return false }
     if c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Name {
       let what = c.s.meaning(c.s.name(c.s.first(at), 0))
       let does = if what.means == .built_in then Builtins.row(what.at).does else .nothing
@@ -503,7 +504,7 @@ positional fn begins_values(c: &Writing.Writer, state: &Invoked) {
   }
   // Among numbers that go beside each other a `fixed64` says so to the products of the others.
   let is_told = (own.passes or own.does == .square) and Operating.is_formula_type(&c, state.want)
-  var due = if is_told then state.want else 0
+  var due = if is_told then taken_as(&c, &state) else 0
   if due == 0 and (own.does == .extreme or own.does == .clamp) {
     for one in state.taken { due = if due == 0 then Operating.formula_in(&c, Calling.hint(&c, one.node)) else due }
   }
@@ -580,7 +581,15 @@ export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.F
         else 0
     if look != 0 { other = Writing.Found(is = .value, type = look) }
   }
-  return Operating.beside_due(&c, given, other, state.want, Operating.formula_in(&c, other.type))
+  return Operating.beside_due(&c, given, other, taken_as(&c, &state), Operating.formula_in(&c, other.type))
+}
+
+// The type that the place says to what is taken: what `min`, `max` and `clamp` take has no limits of that place,
+// which hold for what they give.
+positional fn taken_as(c: &Writing.Writer, state: &Invoked) -> u32 {
+  let does = Builtins.row(state.at).does
+  if state.want == 0 or (does != .extreme and does != .clamp) { return state.want }
+  return Operators.bare(&c, state.want)
 }
 
 positional fn ends_values(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
@@ -588,7 +597,7 @@ positional fn ends_values(c: &Writing.Writer, state: &Invoked) -> Writing.Found 
   let taken = state.taken
   for k in 0..length(taken) {
     let one = &taken[k] else { break }
-    one.found = Settling.settled(&c, state.found[k] else Writing.Found(), state.want, one.node)
+    one.found = Settling.settled(&c, state.found[k] else Writing.Found(), taken_as(&c, &state), one.node)
   }
   if any(for it in taken { it.found.is == .broken }) { return c.broken() }
   // `clamp(x)` takes the ends of the place that it is all of, and in a formula those of the type of that.

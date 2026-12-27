@@ -28,6 +28,9 @@ export struct Tables {
   texts_index: Indexes.Index
 }
 
+/// In the place of a run: what is said where a check fails that was to be proved, and so has no words of its own.
+export const unproved: u32 = greatest(u32)
+
 /// The table of the bytes of the run [run]. Two programs give it one name, which its bytes say.
 export positional fn text_table(t: &Tables, o: &Output.Output, run: u32) -> u32 {
   if let at = t.texts_index.find(
@@ -36,7 +39,7 @@ export positional fn text_table(t: &Tables, o: &Output.Output, run: u32) -> u32 
   ) {
     return (t.texts.get(at) else Written()).symbol
   }
-  let bytes = o.text(run)
+  let bytes: [u8] = if run == unproved then "a check of the compiler does not hold" else o.text(run)
   let name = stack(Lists.List(u8))
   o.now.push_all(&name, "'text")
   o.digits(bytes, &name)

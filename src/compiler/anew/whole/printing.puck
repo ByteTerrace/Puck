@@ -48,10 +48,10 @@ export struct Press {
 /// Opens [p] for programs of the target [which]. Returns `false` if the system gives no memory.
 export positional fn open(p: &Press, which: Targets.Which, windows: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
   p.windows = windows
-  p.is_wide = Targets.row(which).upper
+  p.is_wide = Targets.is_above(which)
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
   let goal = Linked.Goal(
-    which = if p.is_wide then .x64 else which,
+    which = if p.is_wide then Targets.row(which).base else which,
     wide = which,
     platform = platform,
     executable = true,
@@ -64,8 +64,43 @@ export positional fn open(p: &Press, which: Targets.Which, windows: bool, crew: 
 /// Gives back all memory, and with that the file.
 export positional fn close(p: &Press) { p.linker.close() }
 
-/// Makes the file of the program whose steps [v] has, which calls the function of the name [begins]. Returns `none`,
-/// and tells why in [told] or in the messages of [s], where there is none. The file can be read until [close].
+/// Links the program whose steps [v] has, which calls the function of the name [begins], holds its bytes to the last
+/// check and takes it into [image]. [m] gets the steps with what the linker needs beside. Returns `false`, and tells why
+/// in [told] or in the messages of [s], where there is none. The image can be read until [close].
+export positional fn link_up(
+  p: &Press,
+  steps: &Pir.Module,
+  s: &Sourcing.Program,
+  o: &Inspecting.Origins,
+  v: &Versions.Versions,
+  begins: [u8],
+  cache: &BuildCaches.Cache,
+  by: &Pages.System,
+  told: &Texts.Writer,
+  m: &Pir.Module,
+  image: &Binaries.Image,
+) -> bool {
+  let l = &p.linker
+  m = steps
+  put_exit(&p, &m)
+  if not OwnCode.fill(&m, &by, &l.room, &p.own) {
+    told.write("the system gives no memory for the digests of the code")
+    return false
+  }
+  let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
+  l.first = Merged.symbol_in(&l.room, &m, begins)
+  l.prepare(&m)
+  if p.is_wide { guarded(&p, &m) }
+  let first = stack([u32; 1])
+  first[0] = start
+  if not Placing.link(&l, &m, first, p.is_wide, &p.linked, &cache, &told, &by) { return false }
+  // Nothing of the program goes out before its bytes hold what was declared.
+  if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.room) { return false }
+  return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
+}
+
+/// Makes the file of the program of [linked]. Returns `none`, and tells why, where there is none. The file can be read
+/// until [close].
 export positional fn made(
   p: &Press,
   steps: &Pir.Module,
@@ -78,25 +113,9 @@ export positional fn made(
   by: &Pages.System,
   told: &Texts.Writer,
 ) -> &[u8]? {
-  let l = &p.linker
   let m = stack(Pir.Module)
-  m = steps
-  put_exit(&p, &m)
-  if not OwnCode.fill(&m, &by, &l.room, &p.own) {
-    told.write("the system gives no memory for the digests of the code")
-    return none
-  }
-  let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
-  l.first = Merged.symbol_in(&l.room, &m, begins)
-  l.prepare(&m)
-  if p.is_wide { guarded(&p, &m) }
-  let first = stack([u32; 1])
-  first[0] = start
-  if not Placing.link(&l, &m, first, p.is_wide, &p.linked, &cache, &told, &by) { return none }
-  // Nothing of the program goes out before its bytes hold what was declared.
-  if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.room) { return none }
   let image = stack(Binaries.Image)
-  if not Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told) { return none }
+  if not link_up(&p, &steps, &s, &o, &v, begins, &cache, &by, &told, &m, &image) { return none }
   let file = write(&p, &image, window, &told) else { return none }
   if not OwnCode.waits(&m) { return file }
   // The digest is of all of the file, so it is there first without that.

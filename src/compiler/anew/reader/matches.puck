@@ -45,7 +45,8 @@ export positional fn last_value(c: &Writing.Writer, node: u32) -> u32 {
     if c.s.kind(last) == .Value { return c.s.first(last) }
     if c.s.kind(last) == .Match { return last }
     if c.s.kind(last) != .If or c.s.count(last) != 3 { break }
-    at = c.s.part(last, 1)
+    // Of an `if let` the second, since the first looks at a name that only it has.
+    at = c.s.part(last, if c.s.kind(c.s.first(last)) == .Let then 2 else 1)
   }
   return node
 }

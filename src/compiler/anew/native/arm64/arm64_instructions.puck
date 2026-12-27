@@ -2,6 +2,7 @@
 /// writes them by, [read] reads them by and `Arm64Listing` prints them by. No other module has the bits of one.
 module Arm64Instructions
 import Bits
+import Features
 import Fields
 import Texts
 
@@ -37,7 +38,8 @@ import Texts
 //     the register `m`, extended as `o` says, and shifted by 3 bits where `s` is set.
 //   - `=` stands in front of text that is printed as it is.
 // - Behind the bits can stand what it does: `!` writes the flags, `?` reads them, and `>` with the letters of fields
-//   names the general registers that it writes, where that is not the first operand alone.
+//   names the general registers that it writes, where that is not the first operand alone. A last word `+lse` says
+//   which of `Features` the processor needs for it.
 // - A last word with `~` marks another name for a row further down, which is printed in its place: the manual calls it
 //   an alias. With `/` it is a row of its own. Both can say when the row holds: `sp` where `d` or `n` is 31, `nm` where
 //   `n` and `m` are the same, `lsl` where `s` is one less than `r`, `c14` for a condition below 14, `nmc` for the last
@@ -307,18 +309,18 @@ const lines: [[u8]] = [
   "stlrh Wd,[n] 01_001000_1_0_0_11111_1_11111_nnnnn_ddddd >",
   "stlr Wd,[n] 10_001000_1_0_0_11111_1_11111_nnnnn_ddddd >",
   "stlr Xd,[n] 11_001000_1_0_0_11111_1_11111_nnnnn_ddddd >",
-  "casal Wm,Wd,[n] 10_001000_1_1_1_mmmmm_1_11111_nnnnn_ddddd >m",
-  "casal Xm,Xd,[n] 11_001000_1_1_1_mmmmm_1_11111_nnnnn_ddddd >m",
-  "ldaddal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_000_00_nnnnn_ddddd >d",
-  "ldaddal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_000_00_nnnnn_ddddd >d",
-  "ldclral Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_001_00_nnnnn_ddddd >d",
-  "ldclral Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_001_00_nnnnn_ddddd >d",
-  "ldeoral Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_010_00_nnnnn_ddddd >d",
-  "ldeoral Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_010_00_nnnnn_ddddd >d",
-  "ldsetal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_011_00_nnnnn_ddddd >d",
-  "ldsetal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_011_00_nnnnn_ddddd >d",
-  "swpal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_1_000_00_nnnnn_ddddd >d",
-  "swpal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_1_000_00_nnnnn_ddddd >d",
+  "casal Wm,Wd,[n] 10_001000_1_1_1_mmmmm_1_11111_nnnnn_ddddd >m +lse",
+  "casal Xm,Xd,[n] 11_001000_1_1_1_mmmmm_1_11111_nnnnn_ddddd >m +lse",
+  "ldaddal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_000_00_nnnnn_ddddd >d +lse",
+  "ldaddal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_000_00_nnnnn_ddddd >d +lse",
+  "ldclral Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_001_00_nnnnn_ddddd >d +lse",
+  "ldclral Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_001_00_nnnnn_ddddd >d +lse",
+  "ldeoral Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_010_00_nnnnn_ddddd >d +lse",
+  "ldeoral Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_010_00_nnnnn_ddddd >d +lse",
+  "ldsetal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_011_00_nnnnn_ddddd >d +lse",
+  "ldsetal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_011_00_nnnnn_ddddd >d +lse",
+  "swpal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_1_000_00_nnnnn_ddddd >d +lse",
+  "swpal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_1_000_00_nnnnn_ddddd >d +lse",
   // Floats (C4.1.97.31 to C4.1.97.35), and between them and whole numbers (C4.1.97.28).
   "fmov Fd,Fn 000_11110_zz_1_000000_10000_nnnnn_ddddd >",
   "fabs Fd,Fn 000_11110_zz_1_000001_10000_nnnnn_ddddd >",
@@ -517,6 +519,7 @@ export struct Row {
   reads_flags: bool
   is_alias: bool       /// Whether it is another name for a row further down.
   holds: Holds
+  needs: Features.Features  /// What a processor has to have for it.
 }
 
 // The number of the field with [letter], or 16.
@@ -565,11 +568,16 @@ positional fn parsed(line: [u8]) -> Row {
     reads_flags = false,
     is_alias = false,
     holds = .always,
+    needs = .none,
   )
   var names = false
   for k in 3..5 {
     let more = Texts.nth_part(line, ' ', k)
     let first = more[0] else ' '
+    if first == '+' {
+      if more == "+lse" { r.needs = .lse }
+      continue
+    }
     if first == '~' or first == '/' {
       r.is_alias = first == '~'
       r.holds = holds_of(more)

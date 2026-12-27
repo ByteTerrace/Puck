@@ -68,6 +68,20 @@ export positional fn held(s: &Secrecies, b: &Core.Body, at: u32) -> Held {
   return made
 }
 
+/// Whether the value [at] is a number taken out of a value of several, as the length of a view is. It leads into no
+/// memory, whatever the view shows.
+export positional fn is_count(types: &Types.Table, b: &Core.Body, at: u32) -> bool {
+  let one = b.values[at] else { return false }
+  if one.is != .atom { return false }
+  let row = types.row(one.type)
+  return row.is.form == .plain and row.is.kind != .ptr
+}
+
+// The type of what lies behind the operand [v], whose held is [own].
+positional fn behind_of(types: &Types.Table, b: &Core.Body, v: u32, own: Held) -> u32 {
+  return if v == nowhere or is_count(&types, &b, v) then 0 else own.shows
+}
+
 /// Whether some number of the value [at] is a secret.
 export positional fn is_secret(s: &Secrecies, b: &Core.Body, at: u32) -> bool { return mask(&s, &b, at) != 0 }
 
@@ -358,7 +372,7 @@ positional fn made_by(
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
         if own.mask != 0 { made.mask = made.mask | SecretShapes.bit(sat(u64(first) + k)) }
-        made.shows = if made.shows != 0 then made.shows else own.shows
+        made.shows = if made.shows != 0 then made.shows else behind_of(&types, &b, b.read(step, k), own)
         made.root = if made.root != 0 then made.root else own.root
         made.every = made.every or own.every
       }
@@ -382,7 +396,7 @@ positional fn made_by(
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
         if own.mask != 0 { made.mask = all }
-        made.shows = if made.shows != 0 then made.shows else own.shows
+        made.shows = if made.shows != 0 then made.shows else behind_of(&types, &b, b.read(step, k), own)
         made.root = if made.root != 0 then made.root else own.root
         made.every = made.every or own.every
       }

@@ -3,8 +3,6 @@
 /// row and names no register (`out/design.md`, "Seam of a back end"). The processor's own encoder is chosen by
 /// `Targets`.
 module Chips
-import Aapcs64
-import Conventions
 import Kinds
 import Lir
 import Operations
@@ -114,90 +112,156 @@ export const rows: [Row] = [
 /// The row of [chip].
 export positional fn row(chip: Chip) -> Row { return rows[u8(chip)] }
 
+/// How the words of a call go to their places: the general registers in their order, those of the results, and how
+/// many vector registers from [Row.vector_base] on take and give `float32`. With [positional] every word has a
+/// position, which names its register of either sort or its slot, as Windows has it (`spec/abi.md` §2).
+export struct Passing {
+  arguments: [u8] = []
+  results: [u8] = []
+  vectors: u8 = 8
+  positional: bool = false
+}
+
+/// The conventions of a foreign system that pass words otherwise than the processor's row says.
+export struct Foreign { chip: Chip = .x64 convention: Pir.Convention = .puck passing: Passing = Passing() }
+
+/// The rows of those. Its results lie as this language has them, since the thunk moves the one there is.
+export const foreign: [Foreign] = [
+  Foreign(
+    chip = .x64,
+    convention = .win64,
+    passing = Passing(arguments = [1, 2, 8, 9], results = [0, 2, 1, 6, 7, 8, 9], vectors = 4, positional = true),
+  )
+]
+
+/// How a function of [convention] on [chip] takes and gives words.
+export positional fn passing(chip: Chip, convention: Pir.Convention) -> Passing {
+  for one in foreign { if one.chip == chip and one.convention == convention { return one.passing } }
+  let own = row(chip)
+  return Passing(arguments = own.arguments, results = own.gives, vectors = own.vector_arguments)
+}
+
 /// Gives the words of a call their places, one after the other: the arguments, then behind [begin_results] the
-/// results, whose slots on the stack lie behind those of the arguments. x86-64 asks [Conventions], ARM64 [Aapcs64].
+/// results, whose slots on the stack lie behind those of the arguments.
 export struct Locator {
   chip: Chip = .x64
-  x64: Conventions.Locator   /// Where x86-64 counts,
-  arm64: Aapcs64.Places      /// and where ARM64 does.
-  stacked: u32 = 0           /// How many slots of 8 bytes on the stack.
+  convention: Pir.Convention = .puck  /// That of the arguments given last, by which the results go too.
+  general: u32 = 0         /// How many general registers are taken, or positions,
+  vectors: u32 = 0         /// how many vector registers,
+  stacked: u32 = 0         /// and how many slots of 8 bytes on the stack.
 }
 
 /// A locator for [chip], which has given nothing yet.
-export positional fn locator(chip: Chip) -> Locator {
-  return Locator(
-    chip = chip,
-    x64 = Conventions.Locator(general = 0, vectors = 0, stacked = 0),
-    arm64 = Aapcs64.Places(),
-  )
-}
+export positional fn locator(chip: Chip) -> Locator { return Locator(chip = chip) }
 
 /// The place of the next argument, which is of [kind].
 export positional fn take(l: &Locator, convention: Pir.Convention, kind: Kinds.Kind) -> Operations.Place {
-  match l.chip {
-    x64 {
-      let place = l.x64.take(convention, kind)
-      l.stacked = l.x64.stacked
-      return place
-    }
-    arm64 {
-      let place = Aapcs64.place(&l.arm64, kind)
-      l.stacked = l.arm64.stacked
-      return place
-    }
+  l.convention = convention
+  let by = passing(l.chip, convention)
+  if not by.positional { return l.next(by, by.arguments, kind) }
+  let at = l.general
+  wrap(l.general += 1)
+  let general = by.arguments[at] else {
+    l.stacked = l.general
+    return Operations.Place(number = at, in_register = false)
   }
+  let number = if kind == .float32 then wrap(u32(row(l.chip).vector_base) + at) else u32(general)
+  return Operations.Place(number = number, in_register = true)
 }
 
 /// Has [give] begin with the first result.
 export positional fn begin_results(l: &Locator) {
-  Aapcs64.begin_results(&l.arm64)
-  l.x64.begin_results()
+  l.general = 0
+  l.vectors = 0
 }
 
 /// The place of the next result, which is of [kind].
 export positional fn give(l: &Locator, kind: Kinds.Kind) -> Operations.Place {
-  match l.chip {
-    x64 {
-      let place = l.x64.give(kind)
-      l.stacked = l.x64.stacked
-      return place
+  let by = passing(l.chip, l.convention)
+  return l.next(by, by.results, kind)
+}
+
+// The next register of the sort of [kind], and where there is none, the next slot.
+positional fn next(l: &Locator, by: Passing, generals: [u8], kind: Kinds.Kind) -> Operations.Place {
+  if kind == .float32 {
+    if l.vectors < u32(by.vectors) {
+      let number: u32 = wrap(u32(row(l.chip).vector_base) + l.vectors)
+      wrap(l.vectors += 1)
+      return Operations.Place(number = number, in_register = true)
     }
-    arm64 {
-      let place = Aapcs64.place(&l.arm64, kind)
-      l.stacked = l.arm64.stacked
-      return place
-    }
+  } else if let register = generals[l.general] {
+    wrap(l.general += 1)
+    return Operations.Place(number = register, in_register = true)
   }
+  let number = l.stacked
+  wrap(l.stacked += 1)
+  return Operations.Place(number = number, in_register = false)
 }
 
-// On x86-64 some instructions have their registers fixed (Intel SDM Vol. 2): DIV and MUL rax and rdx, shifts by cl
-// rcx, CMPXCHG rax, and CPUID the four of rax to rbx.
-positional fn x64_by_itself(i: Lir.Ins) -> u64 {
-  if i.op == .divide or i.op == .wide or i.op == .fixed_multiply or i.op == .shift_pair { return 5 }
-  if i.op == .fixed_divide or i.op == .root or i.op == .stamp or i.op == .xcr0 { return 7 }
-  if i.op == .rotate { return 2 }
-  if i.op == .saturate { return if i.signed then 1 else 0 }
-  if i.op == .overflows { return if i.member == 7 and not i.signed then 5 else 0 }
-  if i.op == .atomic { return if i.member == 5 or (i.member >= 2 and i.number == 0) then 1 else 0 }
-  if i.op == .cpuid { return 0xF }
-  // SHA256RNDS2 takes the words of its two rounds in xmm0, which is named nowhere.
-  if i.op == .sha and i.member == u8(rank(Pir.Op.sha_rounds)) { return 1u64 << 16 }
-  return 0
+/// Registers that instructions of one sort write by themselves: those of [op] whose member is from [from] to [to],
+/// whose numbers have the sign that [sign] says, and, with [unused], whose number is 0.
+export struct Own {
+  chip: Chip = .x64
+  op: Lir.Op = .nothing
+  from: u8 = 0
+  to: u8 = 255
+  sign: Sign = .either
+  unused: bool = false
+  registers: u64 = 0
 }
 
-// The sequences of ARM64 that are longer than its own scratch registers serve take x0 to x12 (`ArmEncode`).
-positional fn arm64_by_itself(i: Lir.Ins) -> u64 {
-  if i.op == .fixed_multiply or i.op == .fixed_divide or i.op == .root or i.op == .shift_pair { return 0x1FFF }
-  if i.op == .carryless or i.op == .deposit or i.op == .gather { return 0x1FFF }
-  if i.op == .vector_unary and i.member == u8(Pir.Op.lanes_roots) { return 0x1FFF }
-  if i.op == .bytes_pack or i.op == .lane_scatter or i.op == .sha { return 0x1FFF }
-  return 0
-}
+/// Which signs a row of [Own] holds for.
+export enum Sign: u8 { either = 0 signed = 1 unsigned = 2 }
+
+// x0 to x12, which the sequences of ARM64 that are longer than its own scratch registers serve take (`ArmEncode`).
+const long_sequences: u64 = 0x1FFF
+
+/// The rows of both processors. On x86-64 some instructions have their registers fixed (Intel SDM Vol. 2): DIV and MUL
+/// rax and rdx, shifts by cl rcx, CMPXCHG rax, CPUID the four of rax to rbx, and SHA256RNDS2 takes the words of its
+/// two rounds in xmm0, which is named nowhere.
+export const by_themselves: [Own] = [
+  Own(op = .divide, registers = 5),
+  Own(op = .wide, registers = 5),
+  Own(op = .fixed_multiply, registers = 5),
+  Own(op = .shift_pair, registers = 5),
+  Own(op = .fixed_divide, registers = 7),
+  Own(op = .root, registers = 7),
+  Own(op = .stamp, registers = 7),
+  Own(op = .xcr0, registers = 7),
+  Own(op = .rotate, registers = 2),
+  Own(op = .saturate, sign = .signed, registers = 1),
+  Own(op = .overflows, from = 7, to = 7, sign = .unsigned, registers = 5),
+  Own(op = .atomic, from = 5, to = 5, registers = 1),
+  Own(op = .atomic, from = 2, unused = true, registers = 1),
+  Own(op = .cpuid, registers = 0xF),
+  Own(op = .sha, from = u8(rank(Pir.Op.sha_rounds)), to = u8(rank(Pir.Op.sha_rounds)), registers = 1u64 << 16),
+  Own(chip = .arm64, op = .fixed_multiply, registers = long_sequences),
+  Own(chip = .arm64, op = .fixed_divide, registers = long_sequences),
+  Own(chip = .arm64, op = .root, registers = long_sequences),
+  Own(chip = .arm64, op = .shift_pair, registers = long_sequences),
+  Own(chip = .arm64, op = .carryless, registers = long_sequences),
+  Own(chip = .arm64, op = .deposit, registers = long_sequences),
+  Own(chip = .arm64, op = .gather, registers = long_sequences),
+  Own(
+    chip = .arm64,
+    op = .vector_unary,
+    from = u8(rank(Pir.Op.lanes_roots)),
+    to = u8(rank(Pir.Op.lanes_roots)),
+    registers = long_sequences,
+  ),
+  Own(chip = .arm64, op = .bytes_pack, registers = long_sequences),
+  Own(chip = .arm64, op = .lane_scatter, registers = long_sequences),
+  Own(chip = .arm64, op = .sha, registers = long_sequences)
+]
 
 /// The registers that [i] writes by itself on [chip], beside what [Lir.Ins.clobbers] says.
 export positional fn by_itself(chip: Chip, i: Lir.Ins) -> u64 {
-  return match chip {
-    x64 { x64_by_itself(i) }
-    arm64 { arm64_by_itself(i) }
+  var found: u64 = 0
+  for one in by_themselves {
+    if one.op != i.op or one.chip != chip or i.member < one.from or i.member > one.to { continue }
+    if one.sign != .either and (one.sign == .signed) != i.signed { continue }
+    if one.unused and i.number != 0 { continue }
+    found = found | one.registers
   }
+  return found
 }

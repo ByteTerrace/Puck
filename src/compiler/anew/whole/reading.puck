@@ -5,6 +5,7 @@
 /// Whatever is wrong with one function is told there, and the next one is read as if nothing was. Each item is read
 /// once, so it costs as much as the source is long, and what the code of constants takes to run.
 module Reading
+import Answering
 import Arenas
 import Auditing
 import BuildCaches
@@ -129,6 +130,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if length(given.before) > 0 { c.older = Predecessor.read(&c.s, given.before) }
   to.machine.begin(c.s.desk.types, c.s.others, c.s.here, &by)
   ordered(&c, &to.machine, &to.proving, items)
+  // What answers another world stands behind a signature, so all of those are known.
+  Answering.place(&c)
   let cores = max(given.crew.cores, 1)
   let hands = Spreading.hands(&c.s.kept, cores)
   to.hands = hands
@@ -366,6 +369,7 @@ export positional fn read_body(c: &Writing.Writer, machine: &Machines.Machine, a
     if let own = &c.s.m.functions.used()[at] { own.state = .known }
     return
   }
-  if f.role != .chosen and f.first == nowhere { prepared(&c, &machine, f.node) }
+  // One that answers has the node of the function that it stands for, whose numbers were worked out with that.
+  if f.role != .chosen and f.first == nowhere and not Answering.answers(f) { prepared(&c, &machine, f.node) }
   Bodywork.written(&c, at)
 }

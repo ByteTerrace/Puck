@@ -204,7 +204,7 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
         }
         if Weaving.is_proved(&w, at) {
           Asked.traces(&w, at, own)
-        } else if own.to == nowhere and Core.may_end(own) {
+        } else if own.to == nowhere and (Core.may_end(own) or is_left_open(&w, at, own)) {
           Asked.ends_by(&w, at, own)
         }
       }
@@ -419,7 +419,27 @@ positional fn is_hidden_choice(w: &Weaving.Loom, own: Core.Step) -> bool {
   if own.flags & .choice == .none or first.beside == 0 or not w.secrets.is_secret(&w.l.body, cond) { return false }
   if w.l.range(cond).is_one() { return false }
   let other = Weaving.region(&w, first.beside)
+  // A side that may end the program runs only where it is taken. With a secret that is a jump, which the look at the
+  // bytes refuses.
+  if asks_inside(&w, first) or asks_inside(&w, other) { return false }
   return Weaving.is_reached(&w, first.first) and Weaving.is_reached(&w, other.first)
+}
+
+// Whether the check [own] at [at], which leads nowhere, was not proved. Then it is asked where it runs: the code of a
+// constant runs before its proof, and nothing that nobody told of may become a wrong number.
+positional fn is_left_open(w: &Weaving.Loom, at: u32, own: Core.Step) -> bool {
+  return own.to == nowhere and own.asks != .lives and Weaving.is_open(&w, at)
+}
+
+// Whether a step of [region] is a check that is asked where it runs.
+positional fn asks_inside(w: &Weaving.Loom, region: Core.Region) -> bool {
+  for at in region.first..max(region.first, region.end) {
+    let own = w.l.body.step(at)
+    if own.op == .check and Weaving.is_reached(&w, at) and (Core.may_end(own) or is_left_open(&w, at, own)) {
+      return true
+    }
+  }
+  return false
 }
 
 // Runs both sides of the choice [own] at [at] one behind the other and takes one of what they give, without a jump

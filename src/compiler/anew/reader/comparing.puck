@@ -36,7 +36,25 @@ export positional fn compared(
   let to = c.s.row(b.type)
   // What may be none beside a value: both have to be there and the same.
   let can_miss = from.is.form == .maybe or to.is.form == .maybe
-  if can_miss and not is_order { return with_none(&c, op, a, b, node, x, y) }
+  if can_miss and not is_order {
+    // Lanes are compared one by one, and `none` has none.
+    let inner = c.s.row(if from.is.form == .maybe then from.is.of else to.is.of).is
+    // That is of what a call gives beside a value: a member that lies somewhere is read, and two that may be none are
+    // held against each other as they are.
+    let made = Typing.ungrouped(&c.s, if from.is.form == .maybe then x else y)
+    let is_call = (from.is.form == .maybe) != (to.is.form == .maybe) and c.s.kind(made) == .Invoke
+    if is_call and inner.form == .plain and inner.lanes > 1 {
+      c.s.tell(
+        .T032,
+        node,
+        "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+        "",
+        "",
+      )
+      return c.broken()
+    }
+    return with_none(&c, op, a, b, node, x, y)
+  }
   if a.is == .exact or b.is == .exact or can_miss { return unlike(&c, a, b, node, x, y) }
   if is_order {
     c.s.tell(
@@ -352,8 +370,11 @@ positional fn asks_whole_steps(
 ) {
   let d = &c.draft
   let own = Edges.power(Operators.kind_of(&c, base).fraction())
-  let is_first = d.value(left).unit != 0 and d.unit(left).rest(own) == Edges.End() and d.unit(left) != own
-  let is_second = d.value(right).unit != 0 and d.unit(right).rest(own) == Edges.End() and d.unit(right) != own
+  // A unit finer than that of the type, or that of a constant which need not fall on the steps of the type at all.
+  let is_first = d.value(left).unit != 0 and d.unit(left) != own
+      and (d.unit(left).rest(own) == Edges.End() or d.value(left).is == .constant)
+  let is_second = d.value(right).unit != 0 and d.unit(right) != own
+      and (d.unit(right).rest(own) == Edges.End() or d.value(right).is == .constant)
   let _ = a.is == b.is
   if is_first or is_second { let _ = d.check(.whole_steps, stack([left, right]), base, node, nowhere) }
 }

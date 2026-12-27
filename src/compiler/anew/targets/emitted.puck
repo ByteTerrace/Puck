@@ -24,6 +24,7 @@ export enum Fault: u8 {
   room = 1             /// The source had no room.
   instruction = 2      /// A note fits no instruction of the processor.
   frame = 3            /// The frame is too large for the processor.
+  lacks = 4            /// An instruction was to be written that the target does not have ([Code.missing]).
 }
 
 /// The code of one function.
@@ -38,4 +39,5 @@ export struct Code {
   line: u32            /// What the first byte is to lie on a multiple of.
   body: u32            /// Where the body ends and what seldom runs begins.
   fault: Fault
+  missing: u128        /// The letters of that instruction's name, the first one in the low byte.
 }

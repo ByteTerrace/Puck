@@ -148,6 +148,10 @@ positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Tri
       undrawable(&c, node, one, type, sort)
       is_right = false
     }
+    // Nobody calls the block, so nothing is left out of what it takes.
+    if c.s.count(one) > 1 {
+      c.s.tell(.T033, one, "No call leaves out a parameter of a block of tests\nhelp: Remove the default value.", "", "")
+    }
     c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.name(one, 0), type = type, node = one))
     one = c.s.after(list, one)
   }
@@ -200,10 +204,30 @@ positional fn body(c: &Writing.Writer, own: Owner, at: u32, row: Modules.Functio
   Crowding.begin(&c, row)
   Playing.begin(&c, block)
   Bodies.block(&c, block)
+  if sort == .workload and count > 0 {
+    let line = c.s.part(block, count - 1)
+    let name = c.s.text(f.name)
+    if not calls(&c, line, name) {
+      c.s.tell(
+        .X008,
+        line,
+        "This `workload` must end with a call to `{a}`\nnote: Only that call is timed. The lines in front of it prepare its arguments.\nhelp: Make the call the last line of the block.\nplaceholder: ",
+        name,
+        "",
+      )
+    }
+  }
   if not c.draft.is_dead { c.draft.give_back(stack([c.draft.number(c.s.plain(.u32), 0)])) }
   Starting.keep(&c, at)
   c.is_test = false
   c.test = Writing.Test()
+}
+
+// Whether a call of [name] stands in [node].
+positional fn calls(c: &Writing.Writer, node: u32, name: [u8]) -> bool {
+  return any(for at in node..max(node, c.s.tree.node(node).next) {
+    c.s.kind(at) == .Invoke and c.s.tree.tokens.text(sat(c.s.tree.node(c.s.first(at)).end - 1)) == name
+  })
 }
 
 // ---- What can be drawn
@@ -230,14 +254,17 @@ export positional fn is_drawn(
   if is.form == .plain { return is_number(&c, type) or is.kind == .snorm16 }
   if is.form == .reference {
     let of = c.s.row(is.of).is
-    return of.form == .population
+    return (of.form == .population and c.s.row(of.of).traits & .peopled == .none)
         or (of.form == .record and is.of != c.s.m.state and (is_drawn(&c, is.of, true) else false))
   }
-  if is.form == .population { return true }
+  // Members that hold populations of their own cannot be drawn, and a struct holds none.
+  if is.form == .population { return c.s.row(is.of).traits & .peopled == .none }
   if is.form == .array { return lies and (is_drawn(&c, is.of, true) else false) }
   if is.form == .record {
     if not lies and row.traits & .in_place != .none { return false }
-    return all(for one in c.s.parts(type) { is_drawn(&c, one.type, lies) else false })
+    return all(for one in c.s.parts(type) {
+      c.s.row(one.type).is.form != .population and (is_drawn(&c, one.type, lies) else false)
+    })
   }
   if is.form == .maybe { return (lies or c.s.row(is.of).is.form != .view) and (is_drawn(&c, is.of, lies) else false) }
   if is.form == .choice {

@@ -1,5 +1,6 @@
 /// Writes the body of one function, which needs nothing but the declarations and runs no code, so that any core can.
 module Bodywork
+import Answering
 import Bodies
 import Core
 import Dispatching
@@ -15,6 +16,10 @@ const nowhere: u32 = Core.nowhere
 export positional fn written(c: &Writing.Writer, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.state != .begun or f.node == nowhere or f.role == .test { return }
+  if Answering.answers(f) {
+    Answering.write(&c, at)
+    return
+  }
   if f.role == .chosen {
     Starting.begin(&c, at, f)
     Dispatching.write(&c, at)

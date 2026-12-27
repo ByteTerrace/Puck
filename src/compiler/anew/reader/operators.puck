@@ -808,6 +808,8 @@ positional fn whole(
   }
   widens(&c, a, type, node)
   widens(&c, b, type, y)
+  held_beside(&c, a, b, node)
+  held_beside(&c, b, a, y)
   let is_free = c.sense.is_free and not needs_width(op)
   if not is_free and (not stands_beside(&c, a, type, node) or not stands_beside(&c, b, type, node)) {
     return c.broken()
@@ -845,6 +847,20 @@ positional fn whole(
     }
   }
   return value(&c, d.pure(Core.Step(op = op, type = type), stack([first, second])), type)
+}
+
+// Where a constant of another type of whole numbers stands beside what a `min` or a `max` gives, what that took has
+// to be of its type.
+positional fn held_beside(c: &Writing.Writer, found: Writing.Found, other: Writing.Found, node: u32) {
+  if found.is != .value or other.is != .exact or other.type == 0 { return }
+  if kind_of(&c, other.type) == kind_of(&c, found.type) { return }
+  let made = c.draft.maker(found.value)
+  if made.op != .least and made.op != .greatest { return }
+  for k in 0..2 {
+    let one = c.draft.read_of(found.value, k)
+    if one == nowhere or not c.draft.is_loose(one) { continue }
+    fits(&c, one, bare(&c, c.draft.type_of(one)), node)
+  }
 }
 
 // Whether [found], one side of what [node] works out in the [type], can stand there. A number without a type is one of

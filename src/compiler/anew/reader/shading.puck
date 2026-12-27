@@ -178,6 +178,8 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
     return c.broken()
   }
   if one.is == .broken { return one }
+  // A struct of a constant table is the same in every snapshot, and its members are converted where they are read.
+  if one.is == .value and c.s.row(one.type).is.form == .record and is_of_table(&c, one.value) { return one }
   // What a variant holds is read from one tick, which only a snapshot has.
   let row = c.s.row(one.type)
   if row.is.form == .choice and row.traits & .holds != .none
@@ -228,6 +230,23 @@ positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
   let x = c.s.row(c.draft.type_of(a)).is
   let y = c.s.row(c.draft.type_of(b)).is
   return x.kind == y.kind and x.lanes == y.lanes
+}
+
+/// Whether the struct value [whole] is one that a constant table or a constant has, which no `shown` changes.
+export positional fn is_of_table(c: &Writing.Writer, whole: u32) -> bool {
+  let d = &c.draft
+  var at = whole
+  while true bound nowhere {
+    let own = d.value(at)
+    if own.is == .atom {
+      at = own.of
+    } else if d.maker(at).op == .make {
+      at = d.reads(d.maker(at))[0] else nowhere
+    } else {
+      break
+    }
+  }
+  return d.maker(at).op == .look_up or d.value(at).is == .constant
 }
 
 // The value that [at] is a lane of, or [at] itself. A lane of what a place holds is what a place holds.

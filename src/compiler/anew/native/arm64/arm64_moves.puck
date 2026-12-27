@@ -7,6 +7,7 @@
 module Arm64Moves
 import Arm64Assembler
 import Arm64Instructions
+import Features
 import Lists
 import Unwinding
 
@@ -22,6 +23,8 @@ export struct Work {
   returned: bool                     /// and whether it was given back and the code behind has it still.
   n: Arm64Assembler.Notes
   wrong: bool          /// Whether an instruction was asked for that the table does not have.
+  features: Features.Features  /// What the processor has beside its oldest instructions,
+  lacks: u32           /// and the row and 1 of the first instruction asked for that it does not have.
 }
 
 /// Conditions, by their numbers (Arm ARM C1.2.4). The opposite of one differs in the lowest bit.
@@ -160,6 +163,8 @@ export positional fn i(w: &Work, row: u16, fields: [u8], values: [u32]) {
     w.wrong = true
     return
   }
+  let own = Arm64Instructions.rows[row] else { return }
+  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = sat(u32(row) + 1) }
   w.n.put(Arm64Instructions.made(row, fields, values))
 }
 

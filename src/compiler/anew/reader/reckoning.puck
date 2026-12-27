@@ -291,7 +291,10 @@ positional fn element(
 ) -> bool depth Desks.most_nested bound greatest(u32) {
   let is = c.s.row(of).is
   let inner = Typing.ungrouped(&c.s, node)
-  if is.form != .array { return value(&c, node, of, &to) }
+  if is.form != .array {
+    fresh(&c)
+    return value(&c, node, of, &to)
+  }
   if is.given != 0 {
     // A row with an element for each variant of an enum.
     let row = stack(Modules.Constant())
@@ -320,6 +323,38 @@ positional fn element(
     c.s.book.more(end, end, "\nfix: ]")
   }
   return false
+}
+
+// Begins the draft anew for the next element of a list, so that what stands in it, and what a run of the element
+// copies of it, is as long as that element and not as all the elements in front of it. All that an element can see of
+// those are the counters of the loops around it, which are numbers: they are declared again, each under its old number.
+// Where a name stands for anything else the draft stays as it is.
+positional fn fresh(c: &Writing.Writer) {
+  let d = &c.draft
+  let count = d.locals.count
+  let held: &[Draft.Local] = c.s.work.zeros(count)
+  let numbers: &[Edges.End] = c.s.work.zeros(count)
+  if length(held) != count or length(numbers) != count { return }
+  for k in 0..count {
+    let own = d.locals.get(k) else { return }
+    held[k] = own else { return }
+    if own.is_gone or own.value == nowhere { continue }
+    numbers[k] = d.constant(own.value) else { return }
+  }
+  // What this draft asks of its numbers is kept before it goes.
+  to_prove(&c)
+  let is_broken = d.is_broken
+  d.begin(c.s.desk.types, c.s.work)
+  d.is_broken = is_broken
+  for k in 0..count {
+    var own = held[k] else { return }
+    if own.is_gone {
+      own.value = nowhere
+    } else if own.value != nowhere {
+      own.value = d.number_in(own.type, numbers[k] else Edges.End(), 0)
+    }
+    let _ = d.declare(own)
+  }
 }
 
 // `for i in 0..6 { .. }` in a list: the elements that its turns give. Returns how many these are.
@@ -357,6 +392,7 @@ positional fn turned(
       token,
     )
     let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
+    if last == body { fresh(&c) }
     let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
     d.end_names(names)
     if not is_right { return 0 }

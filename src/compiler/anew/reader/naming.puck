@@ -279,7 +279,7 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
 }
 
 // Tells that `state` is no value where its fields have names of their own.
-positional fn no_state(s: &Subjects.Subject, node: u32) {
+export positional fn no_state(s: &Subjects.Subject, node: u32) {
   let parent = s.tree.parent(node)
   if s.m.state == 0 and s.kind(parent) == .Unary {
     s.tell(

@@ -16,6 +16,7 @@ import Pir
 import Relations
 import Types
 import Views
+import Tables
 import Weaving
 
 const nowhere: u32 = Lowered.nowhere
@@ -76,8 +77,13 @@ export positional fn ends_unless(w: &Weaving.Loom, asked: u32, says: u32) {
 // often.
 export positional fn ends_by(w: &Weaving.Loom, at: u32, own: Core.Step) {
   w.l.at = at
-  if own.asks == .turns or own.asks == .holds {
+  if own.asks == .turns or (own.asks == .holds and own.other != 0) {
     ends_unless(&w, tested(&w, at, own), own.other)
+    return
+  }
+  // A check that somebody was to prove has no words of its own.
+  if own.asks != .calls {
+    ends_unless(&w, tested(&w, at, own), Tables.unproved)
     return
   }
   let f = w.l.heads.functions[own.number] else { return }
