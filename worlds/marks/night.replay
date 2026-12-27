@@ -15,14 +15,14 @@ seed 7
 134  release 1 south
 140  press 1 south
 144  release 1 south
-145  holds marks ead7e613aab199330f780fe1b88264ae
+145  holds marks 6aab99258f41e2c2ebbb13a2a62dc7d1
 150  press 1 east
 154  release 1 east
 160  press 1 west
 164  release 1 west
 180  press 1 left
 220  leave 1
-221  holds marks 5176215bc9ef45eb91c58e2e3f233c8a
+221  holds marks 9518b066decaa24b36ecc937e1da1218
 230  gamepad 1
 240  press 1 south
 244  release 1 south
@@ -40,10 +40,10 @@ seed 7
 534  release 1 left_shoulder
 560  press 1 left_shoulder
 564  release 1 left_shoulder
-600  holds marks 92756701babec25d53b9deab1eb3704f
+600  holds marks 5873e628df0f73bb3d97c16e3685f128
 620  press 1 left_shoulder
 624  release 1 left_shoulder
 660  press 1 start
 664  release 1 start
-4000 holds marks 4628191239931ca56752768a8bf3ea7e
+4000 holds marks 9a895b186d50b8156b02d9a1fb2091fe
 4000 end
