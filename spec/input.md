@@ -393,8 +393,9 @@ A place whose device has left hears the end of what that one held, and passes no
 in which it left is no press of the next one there, even if it arrives in the same tick. Keep the changes of the
 keyboard, mouse and screen. Forget unfinished pad gestures and end commands that depended on the old pad.
 
-A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 4,096 queued
-characters. The current composition has its own 128 bytes on every writing tick, even during a long paste.
+A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 8,192 queued
+characters. `TextInput.Text.missed` counts whole characters refused for lack of room since the previous delivery,
+saturating at the maximum u32. Leaving the writing field clears both queue and count. The current composition has its own 128 bytes on every writing tick, even during a long paste.
 Commit a composition once, even when a browser reports the same edit at both the end of composition and input.
 Losing keyboard focus cancels an unfinished dead key on Linux even if the world keeps writing.
 

@@ -126,8 +126,8 @@ const changes_most: u32 = 128
 export const contacts_most: u32 = PlayerDevices.touches_most
 /// How much of what an input method has not decided yet is known.
 export const composed_most: u32 = 256
-// As many characters as one ring can bring, so that a long paste waits for the ticks that take it.
-const waiting_most: u32 = events_most
+// One full ring can arrive while a previous paste is still waiting.
+const waiting_most: u32 = events_most * 2
 
 /// A finger, the tip of a pen or the mouse. [sort] is none where nobody touches.
 export struct Contact {
@@ -206,6 +206,7 @@ export struct Keys {
   waiting: [u32; waiting_most]
   first: u32
   typed: u32
+  missed: u32
   composed: [u8; composed_most]            /// What an input method has not decided yet, in UTF-8.
   composed_count: u32 in 0..=composed_most
   caret: u32
@@ -298,6 +299,7 @@ positional fn renew(state: &Connected) {
     keys.second = false
     keys.second_with_mouse = false
     keys.typed = 0
+    keys.missed = 0
     keys.composed_count = 0
     for i in 0..contacts_most { keys.contacts.all[i] = Contact() }
     // The next one knows nothing of the layout yet.
@@ -867,7 +869,10 @@ positional fn write(k: &Keys, event: &Event) {
   }
   // Keys that write nothing send control characters. They are told as keys.
   if scalar < ' ' or scalar == 0x7F { return }
-  if k.typed >= waiting_most { return }
+  if k.typed >= waiting_most {
+    sat(k.missed += 1)
+    return
+  }
   k.waiting[wrap(k.first + k.typed) % waiting_most] = scalar
   k.typed = min(k.typed + 1, waiting_most)
 }
@@ -1189,6 +1194,8 @@ export fn given_of(
 /// Puts what was typed into [words], as much as there is room for.
 export fn words_of(state: &Connected, words: &TextInput.Text) {
   let k = &state.keys
+  words.missed = k.missed
+  k.missed = 0
   for i in 0..min(k.typed, TextInput.typed_most) {
     let scalar = k.waiting[k.first % waiting_most]
     if scalar < Utf8.scalar_end and not words.type(scalar) { break }
@@ -1209,6 +1216,7 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
 /// Forgets what was typed, where nobody wrote.
 export fn forget_words(state: &Connected) {
   state.keys.typed = 0
+  state.keys.missed = 0
   state.keys.composed_count = 0
   state.keys.caret = 0
 }
@@ -1656,4 +1664,23 @@ example {
   let binds = stack([Bindings.Bind(control = 256), Bindings.Bind(control = 357)])
   let heard = t.state.given_of(reader = &reader, binds = binds, player = 0, now = 16000)
   heard.began == 0 and heard.touched == 30
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  for i in 0..65 { t.ring.put_scalar(kind = .text, scalar = 'a', time = 0) }
+  not t.takes()
+  t.state.words_of(words = stack(TextInput.Text))
+  for i in 0..events_most { t.ring.put_scalar(kind = .text, scalar = 'b', time = 1) }
+  not t.takes()
+  t.state.keys.typed == events_most + 1
+  for i in 0..events_most { t.ring.put_scalar(kind = .text, scalar = 0x1F41F, time = 2) }
+  not t.takes()
+  let text = stack(TextInput.Text)
+  t.state.words_of(words = &text)
+  text.missed == 1 and text.typed_bytes[0] == 'a' and text.typed_bytes[1] == 'b'
+  let next = stack(TextInput.Text)
+  t.state.words_of(words = &next)
+  next.missed == 0 and t.state.keys.typed == waiting_most - 128
 }
