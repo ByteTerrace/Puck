@@ -442,6 +442,32 @@ fn play(own: &State, roll: u32) {
     budget = own.budget,
     legs = &own.legs,
   )
+  // The flippers share the clock of the discs. Never advance either past the point where play stopped.
+  // If the pile stopped a stroke, try the tick against stationary rubber. Charge both attempts.
+  if own.told.left > 0 {
+    let attempt = own.told
+    own.left = own.left.brake()
+    own.right = own.right.brake()
+    for i in 0..n { all[i] = Table.Course(body = own.bodies[i]) }
+    if attempt.events < own.budget {
+      own.told = Table.play(
+        all = &all,
+        count = n,
+        left = own.left,
+        right = own.right,
+        budget = clamp(own.budget - attempt.events),
+        legs = &own.legs,
+      )
+      sat(own.told.events += attempt.events)
+      sat(own.told.jams += attempt.jams)
+      sat(own.told.unsure += attempt.unsure)
+      own.told.is_blind = own.told.is_blind or attempt.is_blind
+    } else {
+      own.told.legs = 0
+      own.told.left = 1
+    }
+    own.told.stalled = true
+  }
   // Who is still there moves up, in the same order.
   var kept: u32 in 0..=Table.most = 0
   for i in 0..n {
@@ -570,4 +596,22 @@ example {
   own.bodies[3].p.y = -15
   own.let_in(0)
   own.count == 5 and own.balls() == 4
+}
+
+// A full event budget in the glasses used to leave the flippers one tick ahead of the rest of the table.
+example {
+  let own = stack(State)
+  own.stage(who = 0, scene = .avalanche, seed = 5)
+  own.budget = 1
+  let tip = own.left.rail.b
+  own.left = Field.flip(before = own.left.spring, right = false, down = true)
+  own.enter(Table.Body(p = (-4, 18.2)))
+  own.enter(Table.Body(p = (0, -6)))
+  own.enter(Table.Body(p = (2, 25)))
+  own.play(1)
+  own.told.stalled and own.told.left == 1 and own.told.legs == 0
+  own.left.rail.b == tip and own.count == 63 and own.bodies[60].p == (-4, 18.2)
+  own.budget = 4096
+  own.play(1)
+  own.told.left == 0 and own.ledger.drained == 1 and own.ledger.sunk == 1
 }

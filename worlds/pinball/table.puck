@@ -100,7 +100,7 @@ export struct Course {
   /// How many events it had, and whether it had so many that it stands still for the rest of the tick.
   met: u32 = 0
   jammed: bool = false
-  /// Whether a flipper pressed it so often against something that it is let through until the next tick.
+  /// Whether pressure against a flipper stopped the stroke.
   pinned: bool = false
 }
 
@@ -133,6 +133,8 @@ export struct Report {
   cut: u32 = 0
   /// Bodies that met so much that they stood still for the rest of the tick, which takes momentum.
   jams: u32 = 0
+  /// Flipper pressure stopped play, or the stroke was cancelled and played again at rest.
+  stalled: bool = false
   /// Whether the broad phase could not tell all pairs.
   is_blind: bool = false
   /// How many legs there were, whether or not there was room for all.
@@ -242,7 +244,7 @@ fn scan(run: &Run, i: u32 in 0..most) {
     }
     run.offer(i = i, found = rail.cast(at = b.p, by = by, radius = r), share = rest, what = .rail(k))
   }
-  if high.y > Field.highest and not run.all[i].pinned {
+  if high.y > Field.highest {
     for k in 0..2 {
       let bat = if k == 0 then run.left else run.right
       run.offer(i = i, found = bat.cast(at = b.p, by = b.v, radius = r, since = c.since), share = 0, what = .bat(k))
@@ -429,6 +431,7 @@ fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, bat: bool) {
     sat(c.met += 1)
     if c.met > 4 * patience {
       c.pinned = true
+      run.report.stalled = true
       sat(run.report.jams += 1)
     }
   }
@@ -708,6 +711,7 @@ export fn play(
     now = first
     run.happen(i = who, now = now)
     sat(run.report.events += 1)
+    if run.report.stalled { run.report.left = clamp(1 - now) break }
   }
   if run.report.events >= budget and any(for i in 0..n { all[i].next.at < 1 }) { run.report.left = clamp(1 - now) }
   let end: unit64 in 0..=1 = if run.report.left == 0 then 1 else now
