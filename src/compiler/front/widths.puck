@@ -86,8 +86,11 @@ export positional fn plain(w: &Widths, type: u32) -> Types.Type {
   let types = &w.types[0] else { return Types.Type() }
   let row = types.row(type)
   if row.is.form == .tag { return Types.Type(form = .plain, kind = .u8, lanes = 1) }
-  // A function in a constant is the number of the element that has it.
-  if row.is.form == .entry { return Types.Type(form = .plain, kind = .u32, lanes = 1) }
+  // A function in a constant is the number of the element that has it, and a type can take a number.
+  let is_word = row.is.form == .entry
+      or row.is.form == .measure
+      or (row.is.form == .open and row.is.marks & .number != .none)
+  if is_word { return Types.Type(form = .plain, kind = .u32, lanes = 1) }
   let is_number = row.is.form == .plain or (row.is.form == .choice and row.traits & .holds == .none)
   return if is_number and row.is.kind != .ptr then row.is else Types.Type()
 }

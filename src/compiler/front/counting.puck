@@ -153,6 +153,7 @@ positional fn words_for(l: &Lowered.Lowered, own: Core.Step) -> u32 {
   let reads = l.body.reads(own)
   let a = reads[0] else { return 0 }
   if not is_number(&l, a) and own.op != .select { return 0 }
+  if l.plain(l.body.value(v).type).kind.is_float() or l.plain(l.body.value(a).type).kind.is_float() { return 0 }
   match own.op {
     // The low bits of the operands say these, so they need no more words than what comes of them.
     add, subtract, multiply, negate, shift_left, bits_and, bits_or, bits_xor, complement, wrap, raw, select, scale {
@@ -1032,7 +1033,7 @@ positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, t
   let is_over = LongNumbers.compared(&l, .greater, whole, l.number_words(last, 4), false)
   let q = l.chosen(is_over, l.number(long, last), l.narrowed(whole, long))
   let near_ = l.into(l.of_one(.root, q, half), long)
-  if is_whole { return l.stored(l.into(near_, half), type) }
+  if is_whole { return counted_in(&l, l.into(near_, half), type) }
   let one = l.constant(long, 1)
   let is_less = l.both(.greater, .proved, l.both(.multiply, .wrap, near_, near_), q)
   let x = l.both(.subtract, .wrap, near_, l.chosen(is_less, one, l.zero(long)))
@@ -1044,7 +1045,12 @@ positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, t
   let is_more = l.both(.bits_or, .proved, LongNumbers.compared(&l, .greater, four, d, false), is_tie)
   let is_there = l.both(.bits_and, .proved, l.both(.equal, .proved, q, middle), is_more)
   let is_up = l.both(.bits_or, .proved, l.both(.greater, .proved, q, middle), is_there)
-  return l.stored(near(&l, l.both(.add, .wrap, x, l.chosen(is_up, one, l.zero(long))), half, limit), type)
+  return counted_in(&l, near(&l, l.both(.add, .wrap, x, l.chosen(is_up, one, l.zero(long))), half, limit), type)
+}
+
+// The number of [type] that counts [x] steps. One that may lie past the ends of a fixed-point type is a whole number.
+positional fn counted_in(l: &Lowered.Lowered, x: u32, type: Pir.Type) -> u32 {
+  return if type.kind.is_fixed() then l.stored(x, type) else l.into(x, type)
 }
 
 positional fn bits(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
@@ -1121,6 +1127,18 @@ export positional fn ask(l: &Lowered.Lowered, op: Core.Op, a: u32, b: u32) -> u3
 }
 
 positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
+  let made = compared_each(&l, own, a, b)
+  let lanes = l.c.type(made).lanes
+  if own.value == nowhere or lanes <= 1 or l.plain(l.body.value(own.value).type).lanes > 1 { return made }
+  // What is compared as a whole, as values of a type that was left open, is the same if all lanes are.
+  var whole = l.lane(made, 0)
+  for k in 1..lanes {
+    whole = l.both(if own.op == .unequal then .bits_or else .bits_and, .proved, whole, l.lane(made, k))
+  }
+  return whole
+}
+
+positional fn compared_each(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let op = own.op.machine()
   let x = l.plain(l.body.value(a).type)
   if x.kind == .none { return by_pieces(&l, own, a, b) }

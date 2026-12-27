@@ -293,6 +293,10 @@ positional fn lowers(v: &Versions, nth: u32) {
   let m = &shown.module[0] else { return }
   let f = stack(Modules.Function)
   f = m.functions.get(one.function) else { return }
+  if f.library != 0 or m.is_interface {
+    outside(&v, one, f, m.is_interface)
+    return
+  }
   let body = stack(Core.Body)
   let is_whole = (is_sound(&v, one.home) else false) and not f.is_wrong
   if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
@@ -301,6 +305,30 @@ positional fn lowers(v: &Versions, nth: u32) {
     return
   }
   lowers_as(&v, nth, one, &m, &body, &f)
+}
+
+// Declares the version [one] of the function [f], which a library has, or for an interface whoever implements it.
+positional fn outside(v: &Versions, one: Version, f: Modules.Function, interface_: bool) {
+  let m = &(v.others[one.home] else Modules.Shown(name = 0)).module[0] else { return }
+  v.w.l.types = v.types
+  let types = stack(Lists.List(Pir.Type))
+  for param in f.params.each(m.params.used()) { Lowering.leaves(&v.w.l, param.type, &types) }
+  let takes = v.room.put_all(&v.m.types, types.used())
+  types.count = 0
+  Lowering.leaves(&v.w.l, f.gives, &types)
+  let row = Pir.External(
+    name = one.symbol,
+    convention = f.convention,
+    effect = if interface_ then f.effect else .node,
+    variadic = f.marks & .variadic != .none,
+    versioned = f.version != 0,
+    library = symbol(&v, text(&v, if interface_ then name_of(&v, one.home) else f.library)),
+    symbol = symbol(&v, text(&v, if interface_ then f.name else f.symbol)),
+    version = if f.version == 0 then 0 else symbol(&v, text(&v, f.version)),
+    takes = takes,
+    gives = v.room.put_all(&v.m.types, types.used()),
+  )
+  v.room.push(&v.m.externals, row)
 }
 
 /// Makes the code of [body], which takes nothing and gives a value of the type [type], as a function of the module
@@ -774,6 +802,11 @@ positional fn joined(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
   return .present
 }
 
+// What the function with the name [name] may do that lies outside of the program, or `none` for any other.
+positional fn outside_effect(v: &Versions, name: u32) -> Pir.Effect? {
+  return first(for one in v.m.externals.used() where one.name == name { one.effect })
+}
+
 positional fn effect_of(v: &Versions, f: Pir.Function) -> Pir.Effect {
   var made = f.effect
   let body = stack(Pir.Body)
@@ -781,9 +814,22 @@ positional fn effect_of(v: &Versions, f: Pir.Function) -> Pir.Effect {
   for value in body.values { if value.type.kind.is_float() { made = joined(made, .floats) } }
   for step in body.steps {
     match step.op {
-      load, store, stack, offset, index, address, load_lanes, store_lanes { made = joined(made, .sim) }
-      call { if let other = Pir.function(of = &v.m, symbol = step.symbol) { made = joined(made, other.effect) } }
+      load, store, stack, offset, index, load_lanes, store_lanes { made = joined(made, .sim) }
+      address {
+        // Where the code of a function lies only a node may ask.
+        let is_code = Pir.function(of = &v.m, symbol = step.symbol) != none or outside_effect(&v, step.symbol) != none
+        made = if is_code then .node else joined(made, .sim)
+      }
+      call {
+        if let other = Pir.function(of = &v.m, symbol = step.symbol) { made = joined(made, other.effect) }
+        if let other = outside_effect(&v, step.symbol) { made = joined(made, other) }
+      }
       fault { made = joined(made, .sim) }
+      convert {
+        // Only a node makes an address of a number.
+        let to = body.values[step.results.at] else Pir.Value()
+        if to.type.kind == .ptr { made = .node }
+      }
       call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire,
           store_release { made = .node }
       pause, stamp, processor, enabled_state, keep_stores, erase { made = .node }

@@ -168,6 +168,7 @@ export struct Lowering {
   threads: Spans.Span       // and what stands now for those that blocks change.
   self: u32                 // Where the state of the module lies, where the function is a tick,
   env: u32                  // and what the node says of that.
+  older: u32                // Where the state before lies, where the function takes that over.
   /// What is counted of the cycle of calls that the function goes on with. Whoever begins sets it. Then it takes behind
   /// all else how many of its calls can still be open, and where the number of all that are left lies.
   counts: Modules.Cycle
@@ -201,6 +202,7 @@ export positional fn writes(w: &Lowering, region: u32) {
   let all = stack(Lists.List(u32))
   if closed.goals.count > 0 {
     w.l.c.room.push_all(&all, values_for(&w, closed, 0))
+    if region == 0 and w.l.f.role == .migrate { w.l.c.room.push(&all, w.l.zero(Pir.single(kind = .u32))) }
   } else {
     nothing_given(&w, region, &all)
   }
@@ -357,6 +359,11 @@ positional fn has_turn(w: &Lowering, at: u32) -> u32 {
 positional fn takes_params(w: &Lowering) {
   let params = stack(Lists.List(u32))
   let heads = w.l.f.params
+  if w.l.f.role == .migrate {
+    // What the state was before stands in front.
+    w.older = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "old", 0)
+    w.l.c.room.push(&params, w.older)
+  }
   if is_played(w.l.f) {
     // The state of the module, and what the node says of the tick (`spec/abi.md` §1).
     w.self = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "self", 0)
@@ -405,7 +412,9 @@ positional fn takes_params(w: &Lowering) {
 }
 
 // Whether [f] is code of an instance, which gets the state and what the world says of the tick.
-positional fn is_played(f: Modules.Function) -> bool { return f.role == .tick or f.role == .begin or f.role == .script }
+positional fn is_played(f: Modules.Function) -> bool {
+  return f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
+}
 
 // Whether [f] goes on with a script that each of a struct has.
 positional fn of_struct(w: &Lowering, f: Modules.Function) -> bool {
@@ -451,6 +460,10 @@ positional fn takes_block(w: &Lowering, region: u32) {
   let read = stack(Lists.List(u32))
   captures(&w, region, &read)
   for v in read.used() { takes_as(&w, v, &params) }
+  if asks_env(&w, region) {
+    w.env = w.l.fresh(Pir.single(kind = .ptr))
+    w.l.c.room.push(&params, w.env)
+  }
   let at = w.values.count
   for type in w.taken { w.l.c.room.push(&w.values, w.l.fresh(type)) }
   w.held = Spans.since(at = at, end = w.values.count)
@@ -510,6 +523,14 @@ positional fn captured(w: &Lowering, own: Core.Region, v: u32, to: &Lists.List(u
   }
   if not any(for had in to.used() { had == v }) { w.l.c.room.push(&to, v) }
 }
+
+// Whether something in the region [region] reads what the node says of the tick.
+positional fn asks_env(w: &Lowering, region: u32) -> bool {
+  let own = region(&w, region)
+  return any(for at in own.first..max(own.first, own.end) { reads_env(w.l.body.step(at).op) })
+}
+
+positional fn reads_env(op: Core.Op) -> bool { return op == .clock or op == .draw or op == .input }
 
 // Whether something in the region [region] calls what the function itself was handed, or hands it on.
 positional fn passes_on(w: &Lowering, region: u32) -> bool {
@@ -635,6 +656,11 @@ positional fn nothing_given(w: &Lowering, region: u32, to: &Lists.List(u32)) {
 export positional fn gives_types(w: &Lowering, region: u32, to: &Lists.List(Pir.Type)) {
   // What a script answers goes into the state.
   if region == 0 and w.l.f.role == .script { return }
+  // The state before is taken over by what a migration returns, which is 0.
+  if region == 0 and w.l.f.role == .migrate {
+    w.l.c.room.push(&to, Pir.single(kind = .u32))
+    return
+  }
   if region == 0 {
     leaves(&w.l, w.l.f.gives, &to)
     return
@@ -2355,8 +2381,8 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
     }
     look_up { looks_up(&w, own, a) }
     state {
-      let is_own = own.number == 0 and is_played(l.f)
-      if is_own { l.set_place(own.value, Lowered.Place(base = w.self)) } else { l.lack(at) }
+      if not is_played(l.f) or (own.number != 0 and l.f.role != .migrate) { l.lack(at) }
+      l.set_place(own.value, Lowered.Place(base = if own.number == 0 then w.self else w.older))
     }
     clock { l.set(own.value, Ticking.tick_number(&l, w.env)) }
     input { inputs(&w, at, own) }
@@ -2581,8 +2607,10 @@ positional fn same(w: &Lowering, a: Lowered.Place, b: Lowered.Place, type: u32, 
       or own.kind == .fixed32
       or own.kind == .bool
       or own.kind == .unit64
-  if not is_plain or own.kind.bytes() == 32 or own.lanes != 1 { return Storing.same(&l, a, b, type, count) }
-  // Numbers without bytes between them are the same if their bytes are.
+  let is_one = is_plain and own.kind.bytes() < 32 and own.lanes == 1
+  // Numbers without bytes between them are the same if their bytes are, and what holds an array is compared at all only
+  // if it is made of such.
+  if not is_one and l.row(type).traits & .in_place == .none { return Storing.same(&l, a, b, type, count) }
   let range = l.range(count)
   let bytes = l.both(.multiply, .proved, l.as_type(count, word), l.constant(word, max(l.row(type).bytes, 1)))
   let most = Bounds.Range(low = Edges.End(), high = range.high.times(Edges.of(max(l.row(type).bytes, 1))))
@@ -2666,9 +2694,11 @@ positional fn element(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> Lo
       at = clamp(i256(from.at) + clamp(bytes, -(1 << 40), 1 << 40), least(i64), greatest(i64)),
     )
   }
-  let x = l.one(b)
+  // Which one it is was proved to lie there, so of a longer number the lowest word is all of it.
+  let word = Pir.single(kind = .u64)
+  let x = if l.words_in(b) > 0 then l.as_type(b, word) else l.one(b)
   let has = l.c.type(x)
-  let index = if has.kind.bytes() < 4 or has.kind.bytes() > 8 then l.into(x, Pir.single(kind = .u64)) else x
+  let index = if has.kind.bytes() < 4 or has.kind.bytes() > 8 then l.into(x, word) else x
   let made = l.give(Pir.Step(op = .index, number = size), stack([from.base, index]), Pir.single(kind = .ptr))
   return Lowered.Place(base = made, at = from.at)
 }
@@ -2780,6 +2810,19 @@ positional fn calls(w: &Lowering, at: u32, own: Core.Step) {
     wrap(nth += 1)
     if v != nowhere { gives(&l, v, param_type(&w, param, own.other), &operands) }
   }
+  let is_variadic = f.marks & .variadic != .none
+  if is_variadic {
+    let more = l.body.reads(own)[nth..] else []
+    for v in more { gives(&l, v, l.body.value(v).type, &operands) }
+  }
+  if f.marks & .led != .none {
+    // The address leads there, and nothing else is known of it.
+    let traits: Pir.Traits = if is_variadic then .variadic else .none
+    let row = Pir.Step(op = .call_pointer, convention = f.convention, traits = traits)
+    let made = gives_all(&l, row, operands.used(), results.used())
+    if own.type != 0 and own.count > 0 { takes(&l, own.value, own.type, made) }
+    return
+  }
   var link = Link(number = own.number, other = own.other)
   let threads = stack(Lists.List(Pir.Type))
   if blocks > 0 { link.handed = hands_over(&w, own, f, &operands, &threads) }
@@ -2885,6 +2928,7 @@ positional fn hands_over(
         captures(&w, one.number, &read)
         let taken = stack(Lists.List(u32))
         for v in read.used() { hands(&w, v, v, &taken) }
+        if asks_env(&w, one.number) { l.c.room.push(&taken, w.env) }
         let passes = passes_on(&w, one.number)
         if passes { l.c.room.push_all(&taken, w.held.each(w.values.used())) }
         for v in taken.used() {

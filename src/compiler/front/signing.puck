@@ -642,7 +642,10 @@ positional fn foreign(c: &Checking.Checking, at: u32, f: Modules.Function) {
   own.state = .begun
   let from = c.m.params.count
   let is_called_at = not is_written and not has_library
-  if is_called_at { c.kept.push(&c.m.params, Modules.Param(name = c.run("at"), type = c.plain(.ptr))) }
+  if is_called_at {
+    own.marks = own.marks | .led
+    c.kept.push(&c.m.params, Modules.Param(name = c.run("at"), type = c.plain(.ptr)))
+  }
   var one = if list == nowhere then nowhere else c.first(list)
   while one != nowhere bound nowhere {
     let type = Typing.said(&c, c.first(one), .parameter)

@@ -121,7 +121,7 @@ export positional fn plain(l: &Lowered, type: u32) -> Pir.Type {
     choice { if l.row(type).traits & .holds != .none then Pir.Type() else Pir.single(kind = is.kind) }
     tag { Pir.single(kind = .u8) }
     reference, owner { Pir.single(kind = .ptr) }
-    entry { Pir.single(kind = .u32) }
+    entry, measure { Pir.single(kind = .u32) }
     special { if l.row(type).leaves == 0 then Pir.Type() else Pir.single(kind = .ptr) }
     else { Pir.Type() }
   }
@@ -203,8 +203,13 @@ export positional fn put(l: &Lowered, row: Pir.Step, operands: [u32]) -> u32 {
 }
 
 /// The constant whose lanes all have the bits [bits]. All constants stand at the beginning, so every step can read
-/// them.
+/// them. An address that is known is made of the number that it is.
 export positional fn constant(l: &Lowered, type: Pir.Type, bits: u128) -> u32 {
+  if type.kind == .ptr and bits != 0 { return l.of_one(.convert, l.standing(Pir.single(kind = .u64), bits), type) }
+  return l.standing(type, bits)
+}
+
+positional fn standing(l: &Lowered, type: Pir.Type, bits: u128) -> u32 {
   let all = l.constants.used()
   for n in 0..min(length(all), 48) {
     let one = all[length(all) - 1 - n]
