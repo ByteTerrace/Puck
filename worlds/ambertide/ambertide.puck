@@ -30,6 +30,7 @@ const is_two = 2
 const is_picked = 4
 const is_striking = 8
 const is_hurt = 16
+const hop_from = 8
 
 /// What the picture reads. The past of the sea and the maps of the armies are large, and it does not need them.
 export struct Scene {
@@ -58,7 +59,7 @@ export state {
   armies: Courts.Armies
   captains: [Minds.Captain; 2]
   calls: [u32; 2]                         /// ticks for which the captain of a court still holds the tide back
-  idle: u32 = 0                           /// ticks since somebody last touched the pad
+  idle: u32 = patience                    /// ticks since somebody last touched the pad
   over: u32 = 0                           /// ticks since a keep fell
   sent_to: fixed64x2 = (0, 0)
   sent_at: u32 = 0
@@ -66,6 +67,9 @@ export state {
   scene: Scene
   commands: [Bindings.Bind; 24]
 }
+
+// Who leaves the pad alone for so long is played for, and so is a world that nobody has touched yet.
+const patience: u32 = 2700
 
 const walk = 0
 const gather = 4
@@ -100,6 +104,7 @@ fn make(own: &State, seed: u32) {
   own.eye = Slants.seen(own.hand, 1)
   own.gathers = 0
   own.is_back = false
+  own.asks_back = false
   own.under = 0
   let spots = stack([fixed64x2; 2])
   for c in 0..2 { spots[c] = Shores.keeps[c] }
@@ -108,7 +113,6 @@ fn make(own: &State, seed: u32) {
     own.captains[c] = Minds.Captain()
     own.calls[c] = 0
   }
-  own.idle = 0
   own.over = 0
   own.sent_at = 0
   own.picks = 0
@@ -138,6 +142,8 @@ positional fn portray(own: &State) {
         marks = marks | is_striking
       }
       if own.armies.life[c][i] < 60 { marks = marks | is_hurt }
+      // The one hop back of somebody who has cold feet.
+      marks = marks | (u32(own.armies.hop[c][i]) << hop_from)
       own.scene.bodies[k] = Body(at = own.armies.at[c][i], way = own.armies.way[c][i], marks = marks)
     }
   }
@@ -201,8 +207,7 @@ tick {
     sent_to = hand
     sent_at = ticks
   }
-  // Who has not touched the pad for a while is played for.
-  if idle > 900 { command(&state, 0) }
+  if idle >= patience { command(&state, 0) }
   command(&state, 1)
 
   // The tide goes a step in two ticks, and back four times as fast.
@@ -650,17 +655,15 @@ pass crowd: graphics(screen, depth) {
     // They wade, or swim with only the upper part to be seen.
     let sunk = clamp(surface - ground.x, 0, 0.75)
     let p: float32x2 = (c.x * 2.4 - 1.2, c.y * 2.3 - 0.25)
-    let stands = Slants.placed(view = view, at = at, height = ground.x + 0.1, across = 400, screen = screen_size)
-    let up = Slants.placed(
-      view = view,
-      at = at,
-      height = ground.x + 0.1 + p.y / 0.866,
-      across = 400,
-      screen = screen_size,
-    )
+    let hop = float32((one.marks >> hop_from) & 7)
+    let foot = ground.x + 0.1 + hop * (6 - hop) * 0.07
+    let stands = Slants.placed(view = view, at = at, height = foot, across = 400, screen = screen_size)
+    let up = Slants.placed(view = view, at = at, height = foot + p.y / 0.866, across = 400, screen = screen_size)
     let place: float32x4 = (stands.x + p.x / half_seen * screen_size.y / screen_size.x, up.y, up.z + 0.002, 1)
-    let flip: float32 = if right < -0.001 then -1
-        else if right > 0.001 then 1
+    // Who hops back still looks at the water.
+    let looks = if hop > 0 then -right else right
+    let flip: float32 = if looks < -0.001 then -1
+        else if looks > 0.001 then 1
         else if one.marks & is_two != 0 then -1
         else 1
     return (place, (p.x * flip, p.y), at, (sunk, 0), (ground.x, surface), one.marks, stride)
@@ -746,18 +749,22 @@ pass hearts: graphics(screen, depth) {
   draw 6, instances = 2
 }
 
-// The ring of the hand, on whatever lies there.
+// The ring of the hand, on whatever lies there, and one that closes where it has just sent somebody.
 const around = 64
 pass rings: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let c = corner(i)
-    let is_ink = n < around
-    let wide = max(0.7, float32(shown(gathers)))
+    let is_ink = (n / around) & 1 == 0
+    let since = float32(min(u32(wrap(latest(ticks) - latest(sent_at))), 999))
+    let is_sent = n >= 2 * around
+    if is_sent and (latest(sent_at) == 0 or since > 34) { return ((2, 2, 0, 1), (0, 0, 0)) }
+    let wide = if is_sent then 3.4 - since * 0.09 else max(0.7, float32(shown(gathers)))
     let turn = (float32(n % around) + c.x) / around
     let pixel = half_seen * 2 / screen_size.y
     let edge: float32 = if is_ink then 2.6 * pixel else 1.1 * pixel
     let r = wide + (c.y * 2 - 1) * edge
-    let at = shown(hand) + (cos_turns(turn) * r, sin_turns(turn) * r)
+    let middle: float32x2 = (float32(latest(sent_to.x)), float32(latest(sent_to.y)))
+    let at = (if is_sent then middle else shown(hand)) + (cos_turns(turn) * r, sin_turns(turn) * r)
     let (x, y) = (clamp(Lattices.whole(at.x + 0.5), 0, last), clamp(Lattices.whole(at.y + 0.5), 0, last))
     let high = max(lie[y * across + x].x, wet[y * across + x]) + (if is_ink then 0.3 else 0.34)
     return (
@@ -766,7 +773,7 @@ pass rings: graphics(screen, depth) {
     )
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = 2 * around
+  draw 6, instances = 4 * around
 }
 
 // The tide as a strip: what was, on the left, as far as it can be brought back, and what comes, on the right.
@@ -821,7 +828,7 @@ pass words: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
     let nowhere: float32x4 = (2, 2, 0, 1)
     let c = corner(i)
-    let is_long_idle = latest(idle) > 900
+    let is_long_idle = latest(idle) >= patience
     let is_over = latest(over) != 0
     let is_told = is_over or is_long_idle or latest(ticks) < 1500
     let first = if is_over then (if latest(scene.keeps[1].life) <= 0 then 2 else 3) else if is_long_idle then 4 else 0
@@ -883,6 +890,7 @@ world ambertide {
   export point = Ambertide.point
   export hurry = Ambertide.hurry
   export armies = Ambertide.report
+  export order = Ambertide.order
   export digest = Ambertide.digest
   export torn = Ambertide.torn
   export ends = Ambertide.ends
