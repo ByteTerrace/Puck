@@ -62,7 +62,7 @@ positional fn read_imports(
     let name = WebBytes.text_of(&b)
     let sort = b.byte()
     if sort == u8(WebBytes.Sort.function) {
-      let shape = w.shapes.get(clamp(b.leb(32))) else WebReader.Shape()
+      let shape = w.shape_at(b.leb(32))
       if w.functions.count == 0 {
         w.must(library == "env" and name == "fault" and shape.takes == "l" and shape.gives == "", "bad `fault` import")
         room.push(&w.functions, WebReader.Function(shape = shape))
@@ -156,10 +156,8 @@ positional fn read_section(
     functions {
       for _ in 0..s.leb(32) bound greatest(u32) {
         if s.cut { break }
-        let shape = w.shapes.get(clamp(s.leb(32))) else {
-          w.refuse("a function refers to a missing type")
-          break
-        }
+        let shape = w.shape_at(s.leb(32))
+        if w.refusal != "" { break }
         let name = room.joined(["f", room.decimal(w.functions.count)])
         let symbol = Merged.symbol_in(&room, &m, name)
         room.push(&w.functions, WebReader.Function(shape = shape, name = symbol))

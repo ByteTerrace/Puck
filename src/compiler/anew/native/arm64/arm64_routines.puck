@@ -294,6 +294,9 @@ positional fn next_word(w: &Arm64Moves.Work) {
   return_now(&w)
 }
 
+// -1/2 as a `unit64`.
+const minus_half: u64 = 0xE000000000000000
+
 // What the lane in `x0` is of a vector of length 1, by the sum of the squares of all lanes in `x2:x1`: the root of a
 // quotient of 124 bits, to the nearest step of 2 to the -62. The quotient comes in two words by [next_word], the root
 // of it rounded down, and one more where the root leaves more than itself, or as much and the quotient left something.
@@ -304,6 +307,13 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   w.jump_if_zero(0, true, false, some)
   return_now(&w)
   w.n.bind(some)
+  // Four lanes of the least number have squares that make 2^128, which reads 0 in two words, and nothing else does.
+  let summed = w.n.new_label()
+  r3(&w, orr_r, 3, 1, 2)
+  w.jump_if_zero(3, true, false, summed)
+  w.set_number(0, minus_half)
+  return_now(&w)
+  w.n.bind(summed)
   // A frame of its own, the second of the routine, with its record lowest and what it keeps above.
   w.declare(.room, 0, 1, way_frame)
   w.declare(.saves, fp, 1, 0)

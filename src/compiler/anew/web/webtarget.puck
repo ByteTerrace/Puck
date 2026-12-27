@@ -15,6 +15,7 @@ import Arenas
 import Depths
 import Evaluator
 import Indexes
+import Leaves
 import Lists
 import ModuleHeads
 import Pages
@@ -262,6 +263,7 @@ export positional fn make(
   w.plan = p.desk
   w.room.open(&scratch.from)
   w.asked = w.room.zeros(length(p.desk.helps))
+  w.hides = Leaves.has_secrets(&m, p.desk.names, f, &body)
   let code = stack(Lists.List(u8))
   WebCode.write(&w, f, &body, &code)
   part.refusal = w.refusal

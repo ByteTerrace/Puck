@@ -96,6 +96,7 @@ export struct Work {
   free: [Lists.List(u32); 5]     // The locals that nothing is in, by the byte of their type from `v128` on.
   spare: Lists.List(Slot)        // Locals that one step needs for itself.
   opens: Lists.List(Open)
+  hides: bool                    // Whether the function has to do with secrets.
   has_atomics: bool              // Whether the function has a step on a word that threads share, and
   waits: u32                     // how many loops are open that have no limit.
   frame: u64                     // The bytes of its stack in memory, and the local with its lowest address.

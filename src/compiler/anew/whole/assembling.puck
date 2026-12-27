@@ -46,8 +46,19 @@ export struct Asked {
 /// A world or a node of the asked sources.
 export struct Named { name: [u8] = "" is_node: bool = false }
 
-/// A plan that was made: its digest and that of its rules, 32 bytes each, and its bytes.
-export struct Planned { digest: [u8] = "" rules: [u8] = "" plan: [u8] = "" }
+/// A file beside a source that a constant of it names, and the digest of its bytes, or nothing where there is none.
+export struct Beside { path: [u8] = "" digest: [u8] = "" }
+
+/// A plan that was made: its digest and that of its rules, 32 bytes each, and its bytes. [table] is the digest of its
+/// code table as text, [said] what was said of making it, and [beside] the files that were read beside the sources.
+export struct Planned {
+  digest: [u8] = ""
+  rules: [u8] = ""
+  plan: [u8] = ""
+  table: [u8] = ""
+  said: [u8] = ""
+  beside: [Beside] = []
+}
 
 const sign: [u8] = "/src/std/memory/memory.puck"
 
@@ -143,7 +154,8 @@ positional fn refuse(first: [u8], second: [u8], code: u32) -> u32 {
   return code
 }
 
-positional fn processor(asked: &Asked) -> [u8] {
+/// The folder of the code tables of the processor that [asked] makes for.
+export positional fn processor(asked: &Asked) -> [u8] {
   return Processors.names[u32(if asked.is_web then Processors.Processor.web else .x86_64)]
 }
 
@@ -213,6 +225,40 @@ export positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [S
       }
     }
   }
+}
+
+// The files beside [sources] that the constants of [w] name, as they are now.
+positional fn beside_of(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [Source]) -> [Beside] {
+  let all = stack(Lists.List(Beside))
+  for one in sources {
+    let names = stack(Lists.List([u8]))
+    Worldmaking.beside_names(&w, one.path, &names)
+    let folder = Paths.folder_of(one.path)
+    for name in names.used() {
+      let at: [u8] = if folder == "" then name else m.room.joined([folder, "/", name])
+      m.room.push(&all, Beside(path = at, digest = digest_at(&m, at)))
+    }
+  }
+  return all.used()
+}
+
+/// The digest of the file at [path] as text, or nothing where there is none.
+export positional fn digest_at(m: &Shell.Shell, path: [u8]) -> [u8] {
+  let bytes = m.read(path) else { return "" }
+  return digest_of(&m, bytes)
+}
+
+/// Has the folder of [asked] lead from the plan [plan] of [one] to its code table [table], and from its [rules] to it.
+export positional fn leads(
+  m: &Shell.Shell,
+  asked: &Asked,
+  one: Named,
+  plan: [u8],
+  table: [u8],
+  rules: [u8],
+) -> bool {
+  if not lead(&m, m.room.joined([asked.out, "/code/", processor(&asked), "/", plan]), table) { return false }
+  return one.is_node or lead(&m, m.room.joined([asked.out, "/rules/", m.room.hex(rules)]), plan)
 }
 
 // Puts the worlds and nodes that the asked sources declare into [to], in the order of the sources.
@@ -303,6 +349,7 @@ export positional fn made(
     return false
   }
   add_all(&m, &w, sources)
+  to.beside = beside_of(&m, &w, sources)
   let order = stack(Worldmaking.Order(
     target = if asked.is_web then .web else .x64_wide,
     windows = asked.is_windows,
@@ -314,6 +361,7 @@ export positional fn made(
   resume(&m, one.name, &asked, folder, &order)
   let is_made = Worldmaking.compose(&w, one.name, order)
   Shell.say(w.program.messages.used())
+  to.said = m.room.copy(w.program.messages.used())
   if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
   let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
   Worldmaking.close(&w)
@@ -358,8 +406,8 @@ positional fn write(
   if plan == "" or table == "" { return false }
   let rules = stack([u8; Pens.digest_bytes])
   PlanDigests.rules(plan = w.made.plan, out = &rules)
-  if not lead(&m, m.room.joined([asked.out, "/code/", processor(&asked), "/", plan]), table) { return false }
-  if not one.is_node and not lead(&m, m.room.joined([asked.out, "/rules/", m.room.hex(rules)]), plan) { return false }
+  if not leads(&m, &asked, one, plan, table, rules) { return false }
+  to.table = table
   let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
   if not Texts.read_hex(text = plan, to = &digest) { return false }
   to.digest = digest

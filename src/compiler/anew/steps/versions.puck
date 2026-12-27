@@ -526,7 +526,7 @@ export positional fn table(v: &Versions, home: u32, row: u32, column: u32) -> u3
   let at = first_worker(&v)
   if at == 0 { return 0 }
   let t = &worker(at)[0]
-  return hands_table(&v, at, Tables.table(&t.tables, &t.o, home, row, column))
+  return hands_table(&v, at, Tables.table(&t.tables, &t.o, home, row, column, Pir.Type()))
 }
 
 /// The pieces of a value of [type] in the order in which a function that is made hands them over

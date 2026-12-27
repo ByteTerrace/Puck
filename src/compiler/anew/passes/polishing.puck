@@ -583,6 +583,12 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
   of.size = 0
   for step in body.steps {
     let op = step.op
+    // A function that is not done yet waits for this one ([plans]). A caller of this one need not wait for it: with
+    // this code in its place it would find that one done or not as the threads happen to run.
+    if op == .call or op == .split {
+      let other = callees[step.symbol] else Scouting.Callee()
+      if other.row != 0 and not other.is_done and step.symbol != f.name { of.stays = true }
+    }
     if not Scouting.takes_time(op) { continue }
     of.size = sat(of.size + 1)
     if op == .loop { of.has_loops = true }

@@ -20,6 +20,7 @@ import Pir
 import Sampled
 import Shots
 import Staging
+import Tables
 import Weaving
 
 const nowhere: u32 = Pir.nowhere
@@ -273,13 +274,13 @@ positional fn fetches(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
     l.set(own.value, Staging.computed(&l, w.stage.pushed, from.index, back, there.words, from.offset / 4, plain))
     return
   }
-  let types = &l.types[0] else { return }
-  let atoms = types.atoms(type)
+  let pieces = stack(Lists.List(Lowered.Piece))
+  l.pieces_of(type, 0, &pieces)
   let found = stack(Lists.List(u32))
-  for k in 0..u32(min(length(atoms), 1 << 16)) {
-    let spot = l.spot(type, k)
-    let skip = sat(from.offset + u32(clamp(spot.at, 0, 1 << 30))) / 4
-    l.c.room.push(&found, Staging.computed(&l, w.stage.pushed, from.index, back, there.words, skip, spot.type))
+  for k in 0..pieces.count {
+    let one = pieces.get(k) else { break }
+    let skip = sat(from.offset + one.at) / 4
+    l.c.room.push(&found, Staging.computed(&l, w.stage.pushed, from.index, back, there.words, skip, one.type))
   }
   l.set_run(own.value, found.used())
 }
@@ -292,44 +293,50 @@ export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32)
   let type = l.body.value(v).type
   let known = l.heads.constants[constant] else Modules.Constant()
   let numbers = Modules.numbers_of(&l.heads, known)
-  let atoms = types.atoms(type)
-  var width: u32 = 0
-  for one in atoms { width = sat(width + max(types.row(one).is.lanes, 1)) }
-  let count = u32(min(length(numbers) / max(width, 1), u64(most_chosen)))
-  if count == 0 {
+  // A card has no address of a text, and no numbers of 256 bits.
+  for atom in types.atoms(type) {
+    if types.row(atom).is.form == .reference or l.plain(atom).kind.bytes() == 32 {
+      l.lack(l.at)
+      return
+    }
+  }
+  let width = max(Tables.numbers_in(&types, type), 1)
+  let rows = length(numbers) / width
+  if rows == 0 or rows > most_chosen {
     l.lack(l.at)
     return
+  }
+  let count = u32(rows)
+  let size = types.row(type).bytes
+  let image: &[u8] = l.c.room.zeros(u64(count) * size)
+  if length(image) != u64(count) * size { return }
+  let addresses = stack(Lists.List(u32))
+  for row in 0..count {
+    let _ = Tables.lays(&types, type, numbers, sat(u64(row) * width), &image, sat(row * size), row, &addresses, &l.c.room)
   }
   let conds = stack(Lists.List(u32))
   for i in 0..count {
     l.c.room.push(&conds, l.both(.equal, .proved, index, l.constant(l.c.type(index), i)))
   }
+  let pieces = stack(Lists.List(Lowered.Piece))
+  l.pieces_of(type, 0, &pieces)
   let made = stack(Lists.List(u32))
-  var first: u32 = 0
-  for atom in atoms {
-    let is = types.row(atom).is
-    let lanes = max(u32(is.lanes), 1)
-    let own_type = l.plain(atom)
-    // What is called is said by the number of the element, and a card has no address.
-    if is.form == .entry or is.form == .reference or own_type.kind.bytes() == 32 {
-      if is.form != .entry { l.lack(l.at) }
-      l.c.room.push(&made, l.zero(own_type))
-    } else {
-      let part = Pir.lane(of = own_type)
-      let parts = stack(Lists.List(u32))
-      for k in 0..lanes {
-        let at = u64(first) + u64(k)
-        var found = l.number(part, numbers[u64(count - 1) * width + at] else Edges.End())
-        for j in 0..count - 1 {
-          let i = count - 2 - j
-          let here = l.number(part, numbers[u64(i) * width + at] else Edges.End())
-          found = l.chosen(conds.get(i) else nowhere, here, found)
-        }
-        l.c.room.push(&parts, found)
+  for nth in 0..pieces.count {
+    let one = pieces.get(nth) else { break }
+    let parts = stack(Lists.List(u32))
+    for lane in 0..max(u32(one.type.lanes), 1) {
+      var found = l.laid(one, image, sat((count - 1) * size), lane)
+      for j in 0..count - 1 {
+        let i = count - 2 - j
+        found = l.chosen(conds.get(i) else nowhere, l.laid(one, image, sat(i * size), lane), found)
       }
-      l.c.room.push(&made, l.vector(parts.used(), own_type))
+      l.c.room.push(&parts, found)
     }
-    first = sat(first + lanes)
+    if one.type.lanes > 1 {
+      l.c.room.push(&made, l.vector(parts.used(), one.type))
+    } else {
+      l.c.room.push(&made, parts.get(0) else nowhere)
+    }
   }
   let kind = l.plain(type).kind
   if kind != .none and kind.bytes() < 32 { l.sets(v, made.get(0) else nowhere) } else { l.set_run(v, made.used()) }
@@ -382,15 +389,15 @@ positional fn load(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
     notes(&w, own.value, kept)
     return
   }
-  // A struct is its numbers, each read by itself.
-  let types = &l.types[0] else { return }
-  let atoms = types.atoms(type)
+  // A struct is its pieces, each read by itself.
+  let pieces = stack(Lists.List(Lowered.Piece))
+  l.pieces_of(type, 0, &pieces)
   let found = stack(Lists.List(u32))
-  for k in 0..u32(min(length(atoms), 1 << 16)) {
-    let spot = l.spot(type, k)
-    let stored = l.stored_kind(atoms[k])
-    var one = field(from, stored, max(u32(spot.type.lanes), 1))
-    one.offset = sat(one.offset + u32(clamp(spot.at, 0, 1 << 30)))
+  for k in 0..pieces.count {
+    let piece = pieces.get(k) else { break }
+    let stored = Lowered.lies_as(one = piece)
+    var one = field(from, stored, max(u32(piece.type.lanes), 1))
+    one.offset = sat(one.offset + piece.at)
     let placed = Sampled.placed(&l, one)
     l.c.room.push(&found, Sampled.read(&l, frame(&w), placed, shown_as(from, stored)))
   }

@@ -118,8 +118,8 @@ fn less_s128 llll i _
 g1 g3 <s g1 g3 = g0 g2 <u &w |w
 fn neg_128 ll ll _
 0 g0 - 0 g1 - g0 0 != wide -
-fn abs_128 ll ll _
-g1 0 <s if g0 g1 @neg_128 return end g0 g1
+fn abs_128 ll ll l
+g1 63 >>s s2 g0 g2 ^ g2 - g1 g2 ^ g2 - g0 g2 ^ g2 <u wide -
 fn shl_128 lll ll _
 g2 64 >=u if 0 g0 g2 64 - << return end
 g0 g2 << g1 g2 << g0 1 >>u 63 g2 - >>u |

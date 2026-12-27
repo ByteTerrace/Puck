@@ -869,8 +869,8 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
       w.op_to(.memory_fill, 0)
     }
     reveal {
-      w.get(w.lane_of(w.operand(step, 0), 0).low)
-      w.set(w.slot_of(step.results.at, 0))
+      get_all(&w, w.operand(step, 0))
+      set_all(&w, step.results.at)
     }
     // The processor says that it does not have them, so only a test asks for these.
     sha_rounds { by_whole(&w, step, "sha_rounds") }
@@ -988,134 +988,19 @@ positional fn squeeze(w: &WebDesk.Work, step: Pir.Step) {
 
 positional fn leave(w: &WebDesk.Work, step: Pir.Step) {
   if w.frame != 0 {
+    // What a function with secrets kept in memory does not stay behind (`spec/secrets.md` §1).
+    if w.hides {
+      w.get_local(w.frame_local)
+      w.word(0)
+      w.long(wrap(w.frame))
+      w.op_to(.memory_fill, 0)
+    }
     w.get_local(w.frame_local)
     w.long(wrap(w.frame))
     w.op(.i64_add)
     w.op_to(.global_set, WebBytes.global_stack)
   }
   for v in w.body.reads(step) { get_all(&w, v) }
-}
-
-const not_lowered: [u8] = "puckc bug translating an operation. Report with a minimal program"
-
-// Writes a step that gives something of its own, in locals that it has already.
-positional fn work_out(w: &WebDesk.Work, step: Pir.Step) {
-  let op = step.op
-  match op {
-    load { read(&w, step) }
-    store { store_value(&w, w.operand(step, 0), w.lane_of(w.operand(step, 1), 0).low, step.number) }
-    call { call(&w, step) }
-    call_pointer { call_pointer(&w, step) }
-    split { split(&w, step) }
-    stack { stack_room(&w, step) }
-    address {
-      get_address(&w, step.symbol)
-      w.set(w.slot_of(step.results.at, 0))
-    }
-    offset {
-      w.get(w.lane_of(w.operand(step, 0), 0).low)
-      w.long(step.number)
-      w.op(.i64_add)
-      w.set(w.slot_of(step.results.at, 0))
-    }
-    index {
-      let to = w.slot_of(step.results.at, 0)
-      w.get(w.lane_of(w.operand(step, 0), 0).low)
-      go_to_element(&w, w.operand(step, 1), step.number, to)
-    }
-    lookup {
-      let place = w.scratch(.i64)
-      get_address(&w, step.symbol)
-      go_to_element(&w, w.operand(step, 0), w.value_type(step.results.at).kind.bytes(), place)
-      load_value(&w, step.results.at, place, 0)
-    }
-    fault {
-      w.get(w.lane_of(w.operand(step, 0), 0).low)
-      w.op_to(.call, WebBytes.fault_function)
-      w.op(.unreachable)
-    }
-    exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if { exchange(&w, step) }
-    load_acquire, store_release { in_order(&w, step) }
-    stamp {
-      // No clock of the processor.
-      get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
-      w.long(0)
-      w.op_at(.i64_store, 0)
-      set_nothing(&w, step)
-    }
-    add_carry, subtract_borrow, multiply_carry { carry(&w, step) }
-    multiply_wide {
-      by_help(&w, step, if w.value_type(w.operand(step, 0)).kind.has_sign() then "mul_wide_s" else "mul_wide")
-    }
-    multiply_carryless { by_help(&w, step, "clmul") }
-    bytes_pack { by_help(&w, step, "pack_bytes") }
-    checksum { by_help(&w, step, "crc32") }
-    disjoint { is_apart(&w, step) }
-    direction { direct(&w, step) }
-    vector, insert { WebVectors.assemble(&w, step) }
-    extract {
-      w.get_packed_lane(w.operand(step, 0), clamp(step.number))
-      w.set(w.slot_of(step.results.at, 0))
-    }
-    // There is no processor to ask: code that does takes the way without its instructions.
-    processor, enabled_state { set_nothing(&w, step) }
-    // Nobody waits there for another thread, and no engine leaves out a store.
-    pause, keep_stores { }
-    erase {
-      // Zeros over so many bytes of the memory 0.
-      w.get(w.lane_of(w.operand(step, 0), 0).low)
-      w.word(0)
-      w.get(w.lane_of(w.operand(step, 1), 0).low)
-      w.op_to(.memory_fill, 0)
-    }
-    reveal {
-      w.get(w.lane_of(w.operand(step, 0), 0).low)
-      w.set(w.slot_of(step.results.at, 0))
-    }
-    // The processor says that it does not have them, so only a test asks for these.
-    sha_rounds { by_whole(&w, step, "sha_rounds") }
-    sha_first { by_whole(&w, step, "sha_first") }
-    sha_second { by_whole(&w, step, "sha_second") }
-    sha1_choose { by_whole(&w, step, "sha1_choose") }
-    sha1_parity { by_whole(&w, step, "sha1_parity") }
-    sha1_majority { by_whole(&w, step, "sha1_majority") }
-    sha1_parity_late { by_whole(&w, step, "sha1_parity_late") }
-    sha1_next_e { by_whole(&w, step, "sha1_next_e") }
-    sha1_msg1 { by_whole(&w, step, "sha1_msg1") }
-    sha1_msg2 { by_whole(&w, step, "sha1_msg2") }
-    aes_round { by_whole(&w, step, "aes_round") }
-    aes_last_round { by_whole(&w, step, "aes_last_round") }
-    aes_inverse_round { by_whole(&w, step, "aes_inverse_round") }
-    aes_inverse_last_round { by_whole(&w, step, "aes_inverse_last_round") }
-    aes_key_words { by_whole(&w, step, "aes_key_words") }
-    aes_inverse_mix { by_whole(&w, step, "aes_inverse_mix") }
-    // [Deposits] and [Packs] have made other steps of these.
-    deposit, gather, lanes_squeeze { w.refuse(not_lowered) }
-    root {
-      // That of 128 bits has 64.
-      if w.value_type(w.operand(step, 0)).kind.bytes() == 16 {
-        by_whole(&w, step, "near_root")
-      } else {
-        each_lane(&w, step)
-      }
-    }
-    else {
-      if op.within(.lanes_equal, .lanes_least)
-          or op.within(.lanes_above, .lanes_squeeze)
-          or op.within(.lanes_and, .lanes_spread) {
-        across(&w, step)
-      } else if op.within(.add, .rotate_right)
-          or op.within(.negate, .trailing_zeros)
-          or op.is_comparison()
-          or op.within(.select, .clamp)
-          or op.within(.convert, .raw) {
-        each_lane(&w, step)
-      } else {
-        w.refuse(if op.within(.shade_root, .shade_nearest) then "a shader operation appears outside a shader"
-            else "WebAssembly does not support this operation")
-      }
-    }
-  }
 }
 
 positional fn read(w: &WebDesk.Work, step: Pir.Step) {

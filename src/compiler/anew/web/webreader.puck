@@ -145,6 +145,15 @@ export positional fn refuse(w: &Work, why: [u8]) { if w.refusal == "" { w.refusa
 
 export positional fn must(w: &Work, holds: bool, why: [u8]) { if not holds { w.refuse(why) } }
 
+/// The type [number] of the module, which has to be there.
+export positional fn shape_at(w: &Work, number: u64) -> Shape {
+  let shape = w.shapes.get(clamp(number)) else {
+    w.refuse("a function refers to a missing type")
+    return Shape()
+  }
+  return shape
+}
+
 export positional fn type_of(letter: u8) -> Pir.Type {
   if letter == 'v' { return Pir.vector(kind = .u64, lanes = 2) }
   return Pir.single(kind = if letter == 'l' then .u64 else if letter == 'f' then .float32 else .u32)
@@ -1002,7 +1011,7 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRu
     call_indirect {
       w.must(w.has_table and n.more == 0, "an indirect call uses a missing table")
       let to = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
-      w.call_shape(&c, w.shapes.get(clamp(n.number)) else Shape(), Pir.Step(op = .call_pointer), to, true)
+      w.call_shape(&c, w.shape_at(n.number), Pir.Step(op = .call_pointer), to, true)
     }
     drop { let _ = w.take(0) }
     select { w.select(&c) }

@@ -9,6 +9,7 @@ import Lists
 import Lowered
 import Modules
 import Pir
+import Tables
 import Types
 import Views
 
@@ -351,33 +352,23 @@ positional fn arrays_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.P
   ends(&l, one)
 }
 
-// Writes the numbers of [run], 32 bytes for each lane of each atom, as a value of [type].
+// Writes the numbers of [run], 32 bytes for each, as a value of [type].
 positional fn begins_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) {
   let types = &l.types[0] else { return }
-  let atoms = types.atoms(type)
-  var next: u64 = 0
-  for nth in 0..u32(min(length(atoms), 1 << 20)) {
-    let own = l.plain(atoms[nth])
-    let spot = l.spot(type, nth)
+  let numbers: &[Edges.End] = l.c.room.zeros(min(length(run) / 32, 1 << 20))
+  for k in 0..length(numbers) { numbers[k] = Types.number_of(.i256, run[32 * min(k, 1 << 40)..][0..32] else "") }
+  let image: &[u8] = l.c.room.zeros(u64(types.row(type).bytes))
+  // Nothing begins with an address.
+  let addresses = stack(Lists.List(u32))
+  let _ = Tables.lays(&types, type, numbers, 0, &image, 0, Lowered.nowhere, &addresses, &l.c.room)
+  let all = stack(Lists.List(Lowered.Piece))
+  l.pieces_of(type, 0, &all)
+  for k in 0..all.count {
+    let one = all.get(k) else { break }
     let lanes = stack(Lists.List(u32))
-    for _ in 0..max(own.lanes, 1) {
-      let number = Types.number_of(.i256, run[32 * min(next, 1 << 40)..][0..32] else "")
-      if own.kind.bytes() < 32 {
-        l.c.room.push(&lanes, l.number(Pir.lane(of = own), number))
-      } else {
-        long(&l, number, Lowered.behind(to, spot.at))
-      }
-      wrap(next += 1)
-    }
-    if own.kind.bytes() >= 32 { continue }
-    l.write(l.vector(lanes.used(), own), Lowered.behind(to, spot.at), .none)
-  }
-}
-
-positional fn long(l: &Lowered.Lowered, number: Edges.End, to: Lowered.Place) {
-  for k in 0..4u32 {
-    let bits: u64 = wrap(u64(number.bits() >> (64 * k)))
-    l.write(l.constant(Pir.single(kind = .u64), bits), Lowered.behind(to, 8 * k), .none)
+    for lane in 0..max(u32(one.type.lanes), 1) { l.c.room.push(&lanes, l.laid(one, image, 0, lane)) }
+    let made = if lanes.count == 1 then (lanes.get(0) else Lowered.nowhere) else l.vector(lanes.used(), one.type)
+    l.write(made, Lowered.behind(to, one.at), .none)
   }
 }
 

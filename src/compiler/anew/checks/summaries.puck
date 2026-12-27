@@ -36,10 +36,14 @@ export flags Gaps: u8 {
   none = 0
   places = 1       /// It has to do with so many places that it was left before its end ([Lifetimes]).
   turns = 2        /// A loop was still finding more when it was left.
-  deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back.
+  deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
+                   /// so late a parameter.
 }
 
-/// What an entry says beside the parameter, which has the lowest four bits.
+/// The last parameter that an entry can name, in its lowest four bits. Who speaks of one behind it is not judged whole.
+export const most_param: u32 = 14
+
+/// What an entry says beside the parameter.
 export const shown: u64 = 0x10
 export const deep: u64 = 0x20
 export const over: u64 = 0x80

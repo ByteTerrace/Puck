@@ -341,51 +341,38 @@ positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
   }
   let within = l.range_here(a).meet(Bounds.between(0, max(all_of_it, 1) - 1))
   let index = Counting.proved(&l, l.one(a), within)
-  let atoms = types.atoms(type)
+  // A column for each piece and each lane of one, so that the variants of an enum, which lie in one place, are one.
+  let pieces = stack(Lists.List(Lowered.Piece))
+  l.pieces_of(type, 0, &pieces)
   let made = stack(Lists.List(u32))
-  for nth in 0..u32(min(length(atoms), 1 << 20)) {
-    let is_place = l.row(atoms[nth]).is.form == .reference
-    let word = Pir.single(kind = .u64)
-    let own_type = l.plain(atoms[nth])
-    if l.row(atoms[nth]).is.form == .entry {
-      // What is called is said by the number of the element, so no table has it.
-      w.l.c.room.push(&made, l.zero(own_type))
+  for nth in 0..pieces.count {
+    let piece = pieces.get(nth) else { break }
+    let lanes = stack(Lists.List(u32))
+    let part = Pir.lane(of = piece.type)
+    // A column of addresses says where among the bytes of the table each begins.
+    let is_place = part.kind == .ptr
+    let cell = if is_place then Pir.single(kind = .u32) else part
+    for k in 0..max(u32(piece.type.lanes), 1) {
+      let at = sat(piece.at + sat(k * cell.kind.bytes()))
+      let column = Weaving.Link(is = .table, number = own.number, other = sat(at + 1))
+      w.l.c.room.push(&lanes, linked_by(&w, stack([index]), cell, column))
+    }
+    if piece.type.lanes > 1 {
+      w.l.c.room.push(&made, l.vector(lanes.used(), piece.type))
       continue
     }
-    let column = Weaving.Link(is = .table, number = own.number, other = nth + 1)
-    // A number of 256 bits stands as four words, and a vector as its lanes: each is looked up by itself.
-    let is_long = not is_place and own_type.kind.bytes() == 32
-    if not is_place and (own_type.lanes > 1 or is_long) {
-      let parts = stack(Lists.List(u32))
-      let each: u32 = max(u32(own_type.lanes), 1) * (if is_long then 4 else 1)
-      let part = if is_long then word else Pir.lane(of = own_type)
-      let count = Edges.of(each)
-      let range = within
-      let first = l.both(.multiply, .proved, l.into(index, word), l.constant(word, each))
-      for k in 0..each {
-        let at = l.both(.add, .proved, first, l.constant(word, k))
-        let here = Bounds.Range(low = range.low.times(count).more(k), high = range.high.times(count).more(k))
-        w.l.c.room.push(&parts, linked_by(&w, stack([Counting.proved(&l, at, here)]), part, column))
-      }
-      if is_long {
-        w.l.c.room.push_all(&made, parts.used())
-      } else {
-        w.l.c.room.push(&made, l.vector(parts.used(), own_type))
-      }
-      continue
-    }
-    let x = linked_by(&w, stack([index]), if is_place then Pir.single(kind = .u32) else own_type, column)
+    let x = lanes.get(0) else nowhere
     if not is_place {
       w.l.c.room.push(&made, x)
       continue
     }
-    // The column says where among the bytes of the table that begins.
     let base = Weaving.linked(
       &w,
       Pir.Step(op = .address),
       Pir.single(kind = .ptr),
       Weaving.Link(is = .table, number = own.number, other = nowhere),
     )
+    let word = Pir.single(kind = .u64)
     w.l.c.room.push(
       &made,
       l.give(Pir.Step(op = .index, number = 1), stack([base, l.into(x, word)]), Pir.single(kind = .ptr)),
