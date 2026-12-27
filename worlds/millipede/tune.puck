@@ -1,6 +1,6 @@
 /// The tune of the train. A light runs along it, and each car plays as it comes by: so another order is another tune,
-/// who drives faster plays faster, and who backs up plays it backwards. A strum has all cars play at once, one behind the
-/// other.
+/// who drives faster plays faster, and who backs up plays it backwards. A strum has all cars play at once, one behind
+/// the other.
 module Tune
 import Cars
 import Convoy
@@ -23,12 +23,14 @@ export positional fn bar(count: u32 in 1..=Convoy.longest) -> u32 in 4..=16 { re
 export const echo_after: u32 = 18
 // Ticks from one note to the next, by how fast the train goes.
 positional fn gear(fast: fixed64) -> u32 in 6..=echo_after {
-  return if fast < 4 then echo_after else if fast < 11 then echo_after * 2 / 3
-      else if fast < 21 then echo_after / 2 else echo_after / 3
+  return if fast < 4 then echo_after
+      else if fast < 11 then echo_after * 2 / 3
+      else if fast < 21 then echo_after / 2
+      else echo_after / 3
 }
 
-/// One tick of the tune: when a note is due, the next car plays and lights up. [leapt] is a car that a strum had leap in
-/// this tick.
+/// One tick of the tune: when a note is due, the next car plays and lights up. [leapt] is a car that a strum had leap
+/// in this tick.
 export positional fn play(tune: &Tune, train: &Convoy.Train, leapt: u32?) {
   tune.sung = none
   tune.is_strum = false

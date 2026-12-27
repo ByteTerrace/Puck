@@ -1,9 +1,10 @@
 /// The cars of the moon, and the train that some of them are: how they follow each other, how they stand on the ground,
 /// how they couple, and how they roll.
 ///
-/// A train goes on one path, of which a point lies each [step] metres. The head lays new points down in front of it, and
-/// the tail takes up those behind. So there is no error that could add up from car to car, and driving backwards, where
-/// the tail lays the points, is as steady as driving forwards. Up and down each car is a body on springs: see [ride].
+/// A train goes on one path, of which a point lies each [step] metres. The head lays new points down in front of it,
+/// and the tail takes up those behind. So there is no error that could add up from car to car, and driving backwards,
+/// where the tail lays the points, is as steady as driving forwards. Up and down each car is a body on springs: see
+/// [ride].
 ///
 /// A lost car has motors of its own. It sleeps until a train comes by, and then trots to the tail: see [heel].
 module Convoy
@@ -194,8 +195,7 @@ export positional fn seat(train: &Train, c: u32 in 0..most) {
     w.way = Flat.unit(goes) * sign
     // The outer wheel has the longer way.
     let turns: fixed64 = train.cars[c].speed * sign * Flat.long(goes) / 9.42
-    w.spins = if w.load > 0.05 then clamp(turns)
-        else clamp(w.spins + (train.pull * sign * 3.5 - w.spins) * 0.04)
+    w.spins = if w.load > 0.05 then clamp(turns) else clamp(w.spins + (train.pull * sign * 3.5 - w.spins) * 0.04)
     w.spin = wrap(w.spin + unit64(clamp(w.spins / rate, -0.1, 0.1)))
   }
 }
@@ -438,7 +438,8 @@ export positional fn near(train: &Train, at: fixed64x2) -> fixed64 {
 }
 
 /// One tick of a car that is not in the train. All its wheels steer, so it can trot in any direction while it turns
-/// around: it keeps clear of the others, gets behind the tail, and couples there. [calls] says from how far away it wakes.
+/// around: it keeps clear of the others, gets behind the tail, and couples there. [calls] says from how far away it
+/// wakes.
 export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> Did {
   let car = &train.cars[c]
   let at = car.at

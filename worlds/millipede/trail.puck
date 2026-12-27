@@ -1,5 +1,5 @@
-/// What the train leaves behind it: tracks, dust and steam, and the land that its notes woke. The train never asks for any
-/// of it.
+/// What the train leaves behind it: tracks, dust and steam, and the land that its notes woke. The train never asks for
+/// any of it.
 module Trail
 import Cars
 import Convoy
@@ -11,13 +11,12 @@ import Pcg32
 export const puffs_most: u32 = 320
 export const ruts_most: u32 = 640
 
-
 /// The land is woken in squares of so many metres,
 export const cell = 4
 /// and so many of them are once around.
 export const cells: u32 = Dunes.size / cell
-/// A square that is awake has the kind of the car that woke it and 1 in its low four bits, and above them when that was, in
-/// eighths of `tick`s that begin anew after nine minutes. One that sleeps is 0.
+/// A square that is awake has the kind of the car that woke it and 1 in its low four bits, and above them when that
+/// was, in eighths of `tick`s that begin anew after nine minutes. One that sleeps is 0.
 export const all_cells: u32 = cells * cells
 export const born_per: u32 = 8
 export const borns: u32 = 4096
@@ -67,7 +66,13 @@ export positional fn sparkle(trail: &Trail, at: fixed64x3, ticks: u32) {
 }
 
 /// The note of a car wakes the land around it, so far as [reach].
-export positional fn wake(trail: &Trail, kind: u32 in 0..Cars.kinds, at: fixed64x2, reach: fixed64 in 0..=60, ticks: u32) {
+export positional fn wake(
+  trail: &Trail,
+  kind: u32 in 0..Cars.kinds,
+  at: fixed64x2,
+  reach: fixed64 in 0..=60,
+  ticks: u32,
+) {
   let middle = at / cell
   let wide = i32(floor(reach / cell)) + 1
   let (x0, y0) = (Lattices.whole(middle.x), Lattices.whole(middle.y))

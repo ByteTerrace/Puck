@@ -489,4 +489,3 @@ export const rounds: [Round; kinds * rounds_each] = [
   no_round,
   no_round
 ]
-

@@ -1,7 +1,7 @@
-/// What one hears: the note of each car as the light comes by it, the motors, the wheels on the ground, and what happens.
-/// The chord changes with every 16 notes, and each car keeps its place in the chord, so that any order of cars goes
-/// together. Each sleeper that is awake adds a part to that: a bass, a beat, a pad, bells. So the music of the end is that
-/// of everybody who was woken. A tick is 400 pairs of samples at 24 kHz.
+/// What one hears: the note of each car as the light comes by it, the motors, the wheels on the ground, and what
+/// happens. The chord changes with every 16 notes, and each car keeps its place in the chord, so that any order of cars
+/// goes together. Each sleeper that is awake adds a part to that: a bass, a beat, a pad, bells. So the music of the end
+/// is that of everybody who was woken. A tick is 400 pairs of samples at 24 kHz.
 module Musicbox
 import Cars
 import Tune
@@ -102,21 +102,56 @@ fn accompany(own: &State, game: Millipede.State) {
   if awake >= 3 and at == 0 {
     for k in 0..3u32 {
       let kind = Cars.Kind(if k == 0 then 1 else if k == 1 then 8 else 3)
-      strike(own = &own, pitch = min(low_note(kind, chord) * 2, 4000), level = 700, dies = 2600, second = 900, times = 3, bend = 0,
-        pan = i32(k) * 6 - 6)
+      strike(
+        own = &own,
+        pitch = min(low_note(kind, chord) * 2, 4000),
+        level = 700,
+        dies = 2600,
+        second = 900,
+        times = 3,
+        bend = 0,
+        pan = i32(k) * 6 - 6,
+      )
     }
   }
   if awake >= 4 and at % 3 == 1 {
     let four = tunes[1 + at % 8]
     let pitch = match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
-    strike(own = &own, pitch = clamp(pitch * 2, 400, 3200), level = 620, dies = 520, second = 300, times = 3, bend = 0, pan = 9)
+    strike(
+      own = &own,
+      pitch = clamp(pitch * 2, 400, 3200),
+      level = 620,
+      dies = 520,
+      second = 300,
+      times = 3,
+      bend = 0,
+      pan = 9,
+    )
   }
   if awake >= 5 and at % 2 == 1 { own.shaker = 1700 }
   if awake >= 6 and (at == 3 or at == 11) {
-    strike(own = &own, pitch = min(root * 3 / 2, 4000), level = 1900, dies = 240, second = 900, times = 2, bend = 0, pan = 3)
+    strike(
+      own = &own,
+      pitch = min(root * 3 / 2, 4000),
+      level = 1900,
+      dies = 240,
+      second = 900,
+      times = 2,
+      bend = 0,
+      pan = 3,
+    )
   }
   if awake >= 7 and at % 8 == 2 {
-    strike(own = &own, pitch = min(low_note(.ear, chord) * 4, 4000), level = 900, dies = 900, second = 1500, times = 2, bend = 120, pan = -9)
+    strike(
+      own = &own,
+      pitch = min(low_note(.ear, chord) * 4, 4000),
+      level = 900,
+      dies = 900,
+      second = 1500,
+      times = 2,
+      bend = 120,
+      pan = -9,
+    )
   }
 }
 
@@ -124,18 +159,52 @@ fn accompany(own: &State, game: Millipede.State) {
 fn sing(own: &State, kind: Cars.Kind, pitch: u32 in 1..=4000, pan: i32 in -16..=16, is_loud: bool) {
   let more: i32 in 4..=6 = if is_loud then 6 else 4
   match kind {
-    head { strike(own = &own, pitch = pitch, level = 650 * more, dies = 260, second = 1500, times = 2, bend = 0, pan = 0) }
-    kettle { strike(own = &own, pitch = pitch, level = 620 * more, dies = 100, second = 2600, times = 3, bend = -700, pan = pan) }
-    fernery { strike(own = &own, pitch = pitch, level = 560 * more, dies = 150, second = 900, times = 4, bend = 0, pan = pan) }
-    slosh { strike(own = &own, pitch = pitch, level = 620 * more, dies = 110, second = 500, times = 2, bend = 2200, pan = pan) }
-    ear { strike(own = &own, pitch = pitch, level = 300 * more, dies = 420, second = 200, times = 2, bend = 0, pan = pan) }
+    head {
+      strike(own = &own, pitch = pitch, level = 650 * more, dies = 260, second = 1500, times = 2, bend = 0, pan = 0)
+    }
+    kettle {
+      strike(
+        own = &own,
+        pitch = pitch,
+        level = 620 * more,
+        dies = 100,
+        second = 2600,
+        times = 3,
+        bend = -700,
+        pan = pan,
+      )
+    }
+    fernery {
+      strike(own = &own, pitch = pitch, level = 560 * more, dies = 150, second = 900, times = 4, bend = 0, pan = pan)
+    }
+    slosh {
+      strike(own = &own, pitch = pitch, level = 620 * more, dies = 110, second = 500, times = 2, bend = 2200, pan = pan)
+    }
+    ear {
+      strike(own = &own, pitch = pitch, level = 300 * more, dies = 420, second = 200, times = 2, bend = 0, pan = pan)
+    }
     pipes {
       strike(own = &own, pitch = pitch, level = 420 * more, dies = 520, second = 2400, times = 2, bend = 0, pan = pan)
-      strike(own = &own, pitch = min(pitch * 3 / 2, 4000), level = 320 * more, dies = 480, second = 2400, times = 2, bend = 0, pan = pan)
+      strike(
+        own = &own,
+        pitch = min(pitch * 3 / 2, 4000),
+        level = 320 * more,
+        dies = 480,
+        second = 2400,
+        times = 2,
+        bend = 0,
+        pan = pan,
+      )
     }
-    lamp { strike(own = &own, pitch = pitch, level = 370 * more, dies = 620, second = 1500, times = 3, bend = 0, pan = pan) }
-    flea { strike(own = &own, pitch = pitch, level = 500 * more, dies = 70, second = 1200, times = 2, bend = 4000, pan = pan) }
-    bunks { strike(own = &own, pitch = pitch, level = 540 * more, dies = 200, second = 700, times = 5, bend = 0, pan = pan) }
+    lamp {
+      strike(own = &own, pitch = pitch, level = 370 * more, dies = 620, second = 1500, times = 3, bend = 0, pan = pan)
+    }
+    flea {
+      strike(own = &own, pitch = pitch, level = 500 * more, dies = 70, second = 1200, times = 2, bend = 4000, pan = pan)
+    }
+    bunks {
+      strike(own = &own, pitch = pitch, level = 540 * more, dies = 200, second = 700, times = 5, bend = 0, pan = pan)
+    }
   }
 }
 
@@ -182,6 +251,21 @@ tick {
         pan = -pan,
       )
     }
+    // Who has come to live in the bunks sings along: the more of them, the fuller.
+    if kind == .bunks and game.land.asleep > 0 {
+      let many = min(game.land.asleep, Land.beds * 2)
+      strike(own = &state, pitch = pitch, level = 220 * many, dies = 1000, second = 900, times = 2, bend = 0, pan = -10)
+      strike(
+        own = &state,
+        pitch = min(pitch * 3 / 2, 4000),
+        level = 180 * many,
+        dies = 1000,
+        second = 700,
+        times = 2,
+        bend = 0,
+        pan = 10,
+      )
+    }
     // A strum is loud and dry, one car right behind the other.
     let is_strum = game.tune.is_strum
     // Each note begins with a tick, as from a plectrum.
@@ -191,22 +275,58 @@ tick {
   accompany(own = &state, game = game)
   // A sleeper hums low in its sleep, and answers when it hears a note of its own.
   if let kind = game.land.hummed {
-    strike(own = &state, pitch = low_note(kind, chord), level = 1500, dies = 900, second = 500, times = 3, bend = 0, pan = 5)
+    strike(
+      own = &state,
+      pitch = low_note(kind, chord),
+      level = 1500,
+      dies = 900,
+      second = 500,
+      times = 3,
+      bend = 0,
+      pan = 5,
+    )
   }
   if let kind = game.land.answers {
     // An answer to a strum: deep and wide, with its fifth.
     let deep = low_note(kind, chord)
     strike(own = &state, pitch = deep, level = 3600, dies = 420, second = 2000, times = 2, bend = 0, pan = -4)
-    strike(own = &state, pitch = min(deep * 3 / 2, 4000), level = 2200, dies = 380, second = 1500, times = 3, bend = 0, pan = 6)
+    strike(
+      own = &state,
+      pitch = min(deep * 3 / 2, 4000),
+      level = 2200,
+      dies = 380,
+      second = 1500,
+      times = 3,
+      bend = 0,
+      pan = 6,
+    )
   }
   if let kind = game.land.rings {
     // A reed: a soft bell, high above.
     let four = tunes[u32(kind)]
     let pitch = match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
-    strike(own = &state, pitch = clamp(pitch * 2, 400, 3200), level = 1300, dies = 900, second = 700, times = 3, bend = 0, pan = -6)
+    strike(
+      own = &state,
+      pitch = clamp(pitch * 2, 400, 3200),
+      level = 1300,
+      dies = 900,
+      second = 700,
+      times = 3,
+      bend = 0,
+      pan = -6,
+    )
   }
   if let kind = game.land.heard {
-    strike(own = &state, pitch = low_note(kind, chord), level = 2600, dies = 1100, second = 1300, times = 2, bend = 0, pan = 5)
+    strike(
+      own = &state,
+      pitch = low_note(kind, chord),
+      level = 2600,
+      dies = 1100,
+      second = 1300,
+      times = 2,
+      bend = 0,
+      pan = 5,
+    )
   }
 
   sat(since += 1)
@@ -286,7 +406,8 @@ tick {
       }
     }
     // The motors hum, louder the more is asked of them, and the wheels grind.
-    let motor = (wave(hum) + wave(wrap(hum * 3)) / 3) * (260 + revs / 9 + i32(min(kettles, 4)) * 60) / 4096 + wave(whine) * revs / 60000
+    let motor = (wave(hum) + wave(wrap(hum * 3)) / 3) * (260 + revs / 9 + i32(min(kettles, 4)) * 60) / 4096
+        + wave(whine) * revs / 60000
     let sand = slow * pace / 260
     let ring = (wave(metal) + wave(wrap(metal * 3 / 2 + metal / 7))) * clank / 12000
     let knock = slow * thud / 9000

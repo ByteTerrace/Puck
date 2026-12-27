@@ -1,15 +1,15 @@
-/// You drive a song over a moon that sleeps. A train without rails, with a motor in every wheel, goes from one lost car to
-/// the next. Each of them wakes as the train comes by, trots to the tail and couples there. A light runs along the train
-/// and each car plays its note, so the order in which they came is the tune: it stands in the sky as an aurora, and it
-/// wakes the land beside the way in the colours of the cars.
+/// You drive a song over a moon that sleeps. A train without rails, with a motor in every wheel, goes from one lost car
+/// to the next. Each of them wakes as the train comes by, trots to the tail and couples there. A light runs along the
+/// train and each car plays its note, so the order in which they came is the tune: it stands in the sky as an aurora,
+/// and it wakes the land beside the way in the colours of the cars.
 ///
-/// The stick steers and drives: up is on, and down is back, which plays the tune backwards. The lowest button (Space) is a
-/// strum: the cars leap one behind the other, each with its note. The left button (Q) lets go of the last car, which
-/// comes along again when the train is back later. The upper one (E) changes the view.
+/// The stick steers and drives: up is on, and down is back, which plays the tune backwards. The lowest button (Space)
+/// is a strum: the cars leap one behind the other, each with its note. The left button (Q) lets go of the last car,
+/// which comes along again when the train is back later. The upper one (E) changes the view.
 ///
-/// Eight sleepers lie buried in the hills, each with a phrase of some notes that shines on its back and in the sky above
-/// it. Who plays that near by wakes it. It gets up, walks around, and has a part of its own in the music from then on. Once
-/// all are awake, they come along.
+/// Eight sleepers lie buried in the hills, each with a phrase of some notes that shines on its back and in the sky
+/// above it. Who plays that near by wakes it. It gets up, walks around, and has a part of its own in the music from
+/// then on. Once all are awake, they come along.
 ///
 /// [Convoy] has the cars and how they move, [Land] what they find, [Trail] what they leave, and [Pilot] who drives if
 /// nobody does. Here all of that comes together in a tick.
@@ -33,7 +33,9 @@ const rate = 60
 /// So many ticks without a touch, and the train drives itself: 45 seconds, in which somebody can look around.
 export const patience: u32 = 45 * rate
 
-export enum Said: u32 { nothing = 0 coupled = 1 parted = 2 bumped = 3 woke = 4 strummed = 5 called = 6 boarded = 7 landed = 8 }
+export enum Said: u32 {
+  nothing = 0 coupled = 1 parted = 2 bumped = 3 woke = 4 strummed = 5 called = 6 boarded = 7 landed = 8
+}
 /// What happened, and in which tick. [kind] is that of a car that it happened to.
 export struct Event { what: Said = .nothing kind: Cars.Kind = .head at: u32 = 0 }
 /// More than one thing can happen in a tick, and none of them is lost.
@@ -190,9 +192,7 @@ begin {
 
 tick {
   sat(ticks += 1)
-  let is_touched = pad.push != (0, 0)
-      or pad.pressed != .none
-      or pad.right_stick != (0, 0)
+  let is_touched = pad.push != (0, 0) or pad.pressed != .none or pad.right_stick != (0, 0)
   quiet = if is_touched then 0 else sat(quiet + 1)
   var hand = Pilot.Hand(
     push = pad.push,
@@ -339,7 +339,13 @@ fn sound_out(own: &State) {
     own.say(what = .woke, kind = Cars.Kind(own.land.sleepers[one].wants[0]))
     own.camera.shake = 1
     for k in 0..own.land.sleepers[one].count {
-      Trail.wake(&own.trail, own.land.sleepers[one].wants[k], own.land.sleepers[one].at, 60 - fixed64(k) * 11, own.ticks)
+      Trail.wake(
+        &own.trail,
+        own.land.sleepers[one].wants[k],
+        own.land.sleepers[one].at,
+        60 - fixed64(k) * 11,
+        own.ticks,
+      )
     }
     Trail.sparkle(
       &own.trail,

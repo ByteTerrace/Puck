@@ -1,6 +1,6 @@
-/// Whoever drives if nobody does. It chooses the sleeper whose phrase it can play soonest, lets go of the cars that are in
-/// the way of that, passes the ones that are missing in their order, and drives by. It sees the same train as a player, and
-/// gives the same commands.
+/// Whoever drives if nobody does. It chooses the sleeper whose phrase it can play soonest, lets go of the cars that are
+/// in the way of that, passes the ones that are missing in their order, and drives by. It sees the same train as a
+/// player, and gives the same commands.
 module Pilot
 import Cars
 import Convoy
@@ -72,7 +72,8 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
   }
   // A train that has no room for the rest of the phrase gets shorter first.
   let is_long = pilot.goal == .car
-      and train.count + land.sleepers[pilot.sleeper].count > Convoy.longest + Land.fits(&land, &train, pilot.sleeper).tail
+      and train.count + land.sleepers[pilot.sleeper].count > Convoy.longest
+              + Land.fits(&land, &train, pilot.sleeper).tail
   if is_long and pilot.rests == 0 {
     pilot.rests = 30
     return Hand(push = (0, -0.6), parts = true)
