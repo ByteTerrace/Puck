@@ -18,7 +18,6 @@
 module Wilds
 import BlueNoise
 import Flows
-import Fnv
 import Gamepads
 import Histories
 import Land
@@ -820,25 +819,42 @@ example {
   own.was_water[120][15] == 8 and own.made[120][15] == 2000
 }
 
-/// The digest of all that is simulated. The view is no part of it, so it is the same whatever somebody looks at.
+/// The digest of the simulation, excluding pictures, history and checks.
 export fn digest(own: &State, who: asker in 0..2) -> u64 {
-  var all = Fnv.start
+  var all = hash(own.seed)
+  all = hash(own.ticks, hash(own.steps, hash(own.pace, hash(own.credit, all))))
   for y in 0..across {
     for x in 0..across {
-      all = Fnv.word(hash = all, word = (u64(wrap(u32(own.ground[y][x]))) << 32) | wrap(u32(own.water[y][x])))
+      all = hash(own.made[y][x], all)
+      all = hash(own.ground[y][x], all)
+      all = hash(own.water[y][x], all)
     }
   }
-  for i in 0..most_clouds {
-    all = Fnv.word(hash = all, word = wrap(u64(raw(own.clouds[i].at.x)) + u64(own.clouds[i].load)))
-  }
-  for i in 0..most_leaves {
-    all = Fnv.word(hash = all, word = wrap(u64(raw(own.leaves[i].at.x) ^ raw(own.leaves[i].at.y))))
-  }
-  for i in 0..most_trees { all = Fnv.word(hash = all, word = wrap(u64(raw(own.trees[i].size)))) }
-  all = Fnv.word(hash = all, word = wrap(u64(raw(own.boat.at.x))))
-  all = Fnv.word(hash = all, word = wrap(u64(raw(own.boat.at.y))))
-  all = Fnv.word(hash = all, word = own.luck[0].state)
-  return Fnv.word(hash = all, word = wrap(u64(own.sky)))
+  all = hash(own.sky, hash(own.sack, all))
+  for i in 0..most_clouds { all = hash(own.clouds[i], all) }
+  all = hash(own.tree_count, all)
+  for i in 0..most_trees { all = hash(own.trees[i], all) }
+  for i in 0..most_leaves { all = hash(own.leaves[i], all) }
+  all = hash(own.put, all)
+  for i in 0..4 { all = hash(own.finds[i], all) }
+  for i in 0..most_chests { all = hash(own.chests[i], all) }
+  all = hash(own.idle, all)
+  all = hash(own.boat, all)
+  all = hash(own.luck[0], all)
+  for i in 0..6 { all = hash(own.pending[i], all) }
+  all = hash(own.order, all)
+  return if own.order == .nothing then all else hash(own.order_at, all)
+}
+
+example {
+  let own = stack(State)
+  let before = own.digest(who = 0)
+  own.clouds[0].at.y += 1
+  own.digest(who = 1) != before
+  own.clouds[0].at.y -= 1
+  own.digest(who = 0) == before
+  own.rain(who = 1, x = 0, y = 0)
+  own.digest(who = 0) != before
 }
 
 // Whatever somebody does to any land, nothing is lost, and what is broken is found: [Spoil.before], the probes and the
