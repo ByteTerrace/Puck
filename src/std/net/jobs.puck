@@ -322,22 +322,28 @@ export positional fn variable(j: &Job, name: [u8]) -> [u8] {
   return to[0..count] else ""
 }
 
-/// Returns the bytes of the file [path], or `none` if there is none, or if it has more than [most] bytes.
+/// Returns the bytes of the file [path], or `none` if there is none, if it has more than [most] bytes, or if it does
+/// not say how many.
 export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   if file == 0 { return none }
-  let size = Surroundings.size_of(file) else 0
-  let to: &[u8] = j.room.zeros(min(size, most))
+  let size = Surroundings.size_of(file) else greatest(u64)
+  let own = if size <= most then bytes_of(&j, file, size) else ""
+  Surroundings.close_file(file)
+  if length(own) != size { return none }
+  return own
+}
+
+/// Returns the first [size] bytes of the open [file], or fewer if it has not as many or there is no room for them.
+export positional fn bytes_of(j: &Job, file: u64, size: u64) -> [u8] {
+  let to: &[u8] = j.room.zeros(size)
   var count: u64 = 0
-  var is_read = size <= most and length(to) == size
-  while is_read and count < size bound greatest(u32) {
+  while count < length(to) bound greatest(u32) {
     let got = Surroundings.read_file(file, count, &to[count..]) else 0
-    is_read = got > 0
+    if got == 0 { break }
     count = min(sat(count + got), length(to))
   }
-  Surroundings.close_file(file)
-  if not is_read { return none }
-  return to[..]
+  return to[0..count]
 }
 
 // ---- Why something did not work

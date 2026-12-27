@@ -481,8 +481,10 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
   }
   var is_done = false
   if size <= wanted_part(&how) {
+    // From the file that said its size, for another one can lie there by now.
+    let bytes = j.bytes_of(file, size)
     Surroundings.close_file(file)
-    let bytes = j.file(path, 1 << 30) else { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
+    if length(bytes) != size { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
     return put(&j, &box, name, bytes, &how, &thing)
   }
   let w = stack(Work(
