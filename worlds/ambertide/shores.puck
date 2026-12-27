@@ -99,11 +99,9 @@ property(seed: u32, x: i32 in 0..across, y: i32 in 0..across) {
 property(seed: u32) {
   height(seed, 63, 64) < low_water + 200
   height(seed, 63, 64) < high_water - 3000
-  height(seed, 63 + 12, 64 + 12) < low_water - 500 or height(seed, 63 + 9, 64 + 15) < low_water - 500 or height(
-    seed,
-    63 + 15,
-    64 + 9,
-  ) < low_water - 500
+  height(seed, 63 + 12, 64 + 12) < low_water - 500
+      or height(seed, 63 + 9, 64 + 15) < low_water - 500
+      or height(seed, 63 + 15, 64 + 9) < low_water - 500
   var is_easy = true
   for i in 0..30 {
     let (x, y) = (33 + i32(i), 94 - i32(i))

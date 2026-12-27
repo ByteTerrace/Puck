@@ -79,8 +79,8 @@ export positional fn lit(hour: Hour, paint: float32x3, light: float32) -> float3
   return mix(shaded(hour, paint), paint * hour.key, light)
 }
 
-/// A colour behind [far] of the air, from 0 to 1, in [steps] flat steps. [sunward] is 1 where one looks at the sun and 0
-/// where it is behind. Add [torn] to `far` for a step with a torn edge.
+/// A colour behind [far] of the air, from 0 to 1, in [steps] flat steps. [sunward] is 1 where one looks at the sun and
+/// 0 where it is behind. Add [torn] to `far` for a step with a torn edge.
 export fn air(hour: Hour, colour: float32x3, far: float32, sunward: float32, steps: float32) -> float32x3 {
   let level = clamp(far, 0, 1) * steps
   return mix(colour, mix(hour.far_air, hour.near_air, sunward), (level - fract(level)) / max(steps, 1))

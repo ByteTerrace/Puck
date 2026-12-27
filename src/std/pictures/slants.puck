@@ -1,6 +1,6 @@
 /// A land seen from a slant, without a vanishing point: a step to the right on the land is as long everywhere, so a
-/// thousand soldiers can be read as one can read a map. One looks along the diagonal of the grid, so a cell is a lozenge,
-/// twice as wide as it is high.
+/// thousand soldiers can be read as one can read a map. One looks along the diagonal of the grid, so a cell is a
+/// lozenge, twice as wide as it is high.
 ///
 /// A place has x and y in cells and a height in the same measure. On the picture u goes to the right and v up, in cells
 /// too. [seen] goes there, and [under] back to the land for a height that one knows.
@@ -31,7 +31,9 @@ export positional fn under(on: Tx2, height: T) -> Tx2 where T in fixed64, float3
 }
 
 /// Where a push on a stick goes on the land: right is right and up is away, as far on the picture whichever way it is.
-export positional fn pushed(right: fixed64 in -4..=4, up: fixed64 in -4..=4) -> fixed64x2 { return under((right, up), 0) }
+export positional fn pushed(right: fixed64 in -4..=4, up: fixed64 in -4..=4) -> fixed64x2 {
+  return under((right, up), 0)
+}
 
 /// The place for a vertex, with its depth: what is nearer covers what is farther, for [across] cells at most.
 export fn placed(view: View, at: float32x2, height: float32, across: float32, screen: float32x2) -> float32x4 {

@@ -2,7 +2,8 @@
 /// four phases ([Rivers]), and wipes out the tracks that it covers. All of that can be taken back, bit for bit, and the
 /// tracks come back with it: the salt remembers who went there.
 ///
-/// Whoever walks on the salt has a time of their own. What they tread now is written into whatever moment the coast has.
+/// Whoever walks on the salt has a time of their own. What they tread now is written into whatever moment the coast
+/// has.
 module Tides
 import Pasts
 import Rivers
@@ -28,7 +29,8 @@ export struct Sea {
   water: [[i32 in 0..=deepest; across]; across]
   same_ground: [[i32 in -highest..=highest; across]; across]
   was_water: [[i32 in 0..=deepest; across]; across]
-  /// A bit for each cell where somebody of a court went since the sea was there last: the lower half of a row, the upper.
+  /// A bit for each cell where somebody of a court went since the sea was there last: the lower half of a row, the
+  /// upper.
   tracks: [[[u64; 2]; across]; 2]
   /// Where they went since the last look.
   trod: [[[u64; 2]; across]; 2]
@@ -54,7 +56,9 @@ export positional fn turn(step: u32) -> Turn {
   return if t < falls_until then .falls else if t < low_until then .low else if t < rises_until then .rises else .high
 }
 /// The steps until the ford goes under again.
-export positional fn until_flood(step: u32) -> u32 in 0..whole_tide { return (low_until + whole_tide - step % whole_tide) % whole_tide }
+export positional fn until_flood(step: u32) -> u32 in 0..whole_tide {
+  return (low_until + whole_tide - step % whole_tide) % whole_tide
+}
 
 /// The coast of a seed at the beginning, when the sea has just begun to fall.
 export fn begin_coast(own: &Sea, seed: u32) {

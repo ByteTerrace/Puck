@@ -133,7 +133,9 @@ positional fn portray(own: &State) {
       }
       var marks: u32 = is_there | (if c == 1 then is_two else 0)
       if own.armies.picked[c][i] and c == 0 { marks = marks | is_picked }
-      if own.armies.struck[c][i] != 0 and wrap(u32(own.ticks - own.armies.struck[c][i])) < 9 { marks = marks | is_striking }
+      if own.armies.struck[c][i] != 0 and wrap(u32(own.ticks - own.armies.struck[c][i])) < 9 {
+        marks = marks | is_striking
+      }
       if own.armies.life[c][i] < 60 { marks = marks | is_hurt }
       own.scene.bodies[k] = Body(at = own.armies.at[c][i], way = own.armies.way[c][i], marks = marks)
     }
@@ -226,7 +228,11 @@ tick {
   for c in 0..2 {
     for i in 0..armies.living[c] {
       let at = armies.at[c][i]
-      sea.tread(court = c, x = clamp(Lattices.whole(at.x + 0.5), 0, last), y = clamp(Lattices.whole(at.y + 0.5), 0, last))
+      sea.tread(
+        court = c,
+        x = clamp(Lattices.whole(at.x + 0.5), 0, last),
+        y = clamp(Lattices.whole(at.y + 0.5), 0, last),
+      )
     }
   }
   over = if armies.keeps[0].life <= 0 or armies.keeps[1].life <= 0 then sat(over + 1) else 0
@@ -268,7 +274,13 @@ export fn report(own: &State, who: asker in 0..2) -> Report {
   )
 }
 /// Picks and sends as the hand does. The answer is how many go.
-export fn order(own: &State, who: asker in 0..2, from: i32x2 in 0..across, wide: i32 in 1..=180, to: i32x2 in 0..across) -> u32 {
+export fn order(
+  own: &State,
+  who: asker in 0..2,
+  from: i32x2 in 0..across,
+  wide: i32 in 1..=180,
+  to: i32x2 in 0..across,
+) -> u32 {
   own.picks = Courts.pick(own = &own.armies, court = 0, at = (fixed64(from.x), fixed64(from.y)), wide = fixed64(wide))
   own.armies.send(court = 0, to = (fixed64(to.x), fixed64(to.y)), is_fighting = true)
   own.idle = 0
@@ -407,24 +419,15 @@ positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float3
 const cells_drawn = last * last
 
 pass land: graphics(screen, depth, clear = (0.019, 0.1, 0.12, 1)) {
-  vertex(i: vertex_index, n: instance_index) -> (
-    position,
-    at: float32x2,
-    height: float32,
-    slope: float32x2,
-    over: float32,
-  ) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, at: float32x2, height: float32, slope: float32x2, over: float32,) {
     let c = corner(i)
     let (x, y) = (clamp(n % last + i32(c.x > 0.5), 0, last), clamp(n / last + i32(c.y > 0.5), 0, last))
     let it = lie[y * across + x]
     let at: float32x2 = (float32(x), float32(y))
-    let place = Slants.placed(
-      view = view_at(shown(eye)),
-      at = at,
-      height = it.x,
-      across = 400,
-      screen = screen_size,
-    )
+    let place = Slants.placed(view = view_at(shown(eye)), at = at, height = it.x, across = 400, screen = screen_size)
     return (place, at, it.x, (it.y, it.z), it.w)
   }
   fragment(at: float32x2, height: float32, slope: float32x2, over: float32) -> color0 {
@@ -459,7 +462,10 @@ pass land: graphics(screen, depth, clear = (0.019, 0.1, 0.12, 1)) {
 
 // The last one is the open sea beyond the map.
 pass water: graphics(screen, depth) {
-  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, surface: float32, height: float32, over: float32) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, at: float32x2, surface: float32, height: float32, over: float32) {
     let c = corner(i)
     let view = view_at(shown(eye))
     if n == cells_drawn {
@@ -520,7 +526,13 @@ positional fn oval(p: float32x2, at: float32x2, size: float32x2) -> float32 {
 // Less than 0 is within it, and [paint] is what it has there.
 struct Drawn { off: float32 paint: float32x3 light: float32 }
 positional fn over_it(d: Drawn, off: float32, paint: float32x3, light: float32) -> Drawn {
-  return if off < 0.02 then Drawn(off = min(d.off, off), paint = if off < 0 then paint else d.paint, light = if off < 0 then light else d.light) else Drawn(off = min(d.off, off), paint = d.paint, light = d.light)
+  return if off < 0.02
+      then Drawn(
+        off = min(d.off, off),
+        paint = if off < 0 then paint else d.paint,
+        light = if off < 0 then light else d.light,
+      )
+      else Drawn(off = min(d.off, off), paint = d.paint, light = d.light)
 }
 const lavender: float32x3 = (0.33, 0.15, 0.42)
 const ivory: float32x3 = (0.97, 0.85, 0.66)
@@ -566,7 +578,7 @@ positional fn beetle(p: float32x2, stride: float32, lunge: float32, tear: float3
   let front: float32x2 = (0.42 + lunge * 0.28, 0.4 + lunge * 0.05)
   let horn = min(
     beside(p, front, front + (0.3, 0.12)) - 0.075,
-    beside(p, front + (0.3, 0.12), front + (0.36, 0.42)) - 0.05
+    beside(p, front + (0.3, 0.12), front + (0.36, 0.42)) - 0.05,
   )
   d = over_it(d, horn, steel, 1)
   d = over_it(d, oval(p, front, (0.23, 0.2)), steel, Cels.held(p.y - front.y + tear * 0.02, -0.02, 0.03))
@@ -579,7 +591,7 @@ positional fn beetle(p: float32x2, stride: float32, lunge: float32, tear: float3
     d,
     dome,
     if is_rim then steel else if seam < 0.025 then cobalt * 0.35 else cobalt,
-    Cels.held(q.y - q.x * 0.35 + tear * 0.05, 0.19, 0.03)
+    Cels.held(q.y - q.x * 0.35 + tear * 0.05, 0.19, 0.03),
   )
   let gleam_at: float32x2 = (-0.17, 0.4)
   d = over_it(d, oval(q, gleam_at, (0.12, 0.05)), steel, 1)
@@ -588,15 +600,10 @@ positional fn beetle(p: float32x2, stride: float32, lunge: float32, tear: float3
 
 // First the shadows of all, as paint of the ground on which they lie, and then who throws them.
 pass crowd: graphics(screen, depth) {
-  vertex(i: vertex_index, n: instance_index) -> (
-    position,
-    p: float32x2,
-    at: float32x2,
-    slope: float32x2,
-    heights: float32x2,
-    kind: u32,
-    stride: float32,
-  ) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, p: float32x2, at: float32x2, slope: float32x2, heights: float32x2, kind: u32, stride: float32,) {
     let is_shade = n < most
     let k = if is_shade then n else n - most
     let one = latest(scene.bodies[clamp(k, 0, most - 1)])
@@ -637,24 +644,21 @@ pass crowd: graphics(screen, depth) {
     let sunk = clamp(surface - ground.x, 0, 0.75)
     let p: float32x2 = (c.x * 2.4 - 1.2, c.y * 2.3 - 0.25)
     let stands = Slants.placed(view = view, at = at, height = ground.x + 0.1, across = 400, screen = screen_size)
-    let up = Slants.placed(view = view, at = at, height = ground.x + 0.1 + p.y / 0.866, across = 400, screen = screen_size)
-    let place: float32x4 = (
-      stands.x + p.x / half_seen * screen_size.y / screen_size.x,
-      up.y,
-      up.z + 0.002,
-      1
+    let up = Slants.placed(
+      view = view,
+      at = at,
+      height = ground.x + 0.1 + p.y / 0.866,
+      across = 400,
+      screen = screen_size,
     )
-    let flip: float32 = if right < -0.001 then -1 else if right > 0.001 then 1 else if one.marks & is_two != 0 then -1 else 1
+    let place: float32x4 = (stands.x + p.x / half_seen * screen_size.y / screen_size.x, up.y, up.z + 0.002, 1)
+    let flip: float32 = if right < -0.001 then -1
+        else if right > 0.001 then 1
+        else if one.marks & is_two != 0 then -1
+        else 1
     return (place, (p.x * flip, p.y), at, (sunk, 0), (ground.x, surface), one.marks, stride)
   }
-  fragment(
-    p: float32x2,
-    at: float32x2,
-    slope: float32x2,
-    heights: float32x2,
-    kind: u32,
-    stride: float32,
-  ) -> color0 {
+  fragment(p: float32x2, at: float32x2, slope: float32x2, heights: float32x2, kind: u32, stride: float32) -> color0 {
     let pixel = half_seen * 2 / screen_size.y
     if kind & is_there == 0 { discard }
     // A shadow has no stride of its own, and that of a body is never quite 0.
@@ -710,7 +714,7 @@ pass hearts: graphics(screen, depth) {
     let y = p.y
     let off = max(
       max(max(-y - 0.2, x * 0.93 + y * 0.18 - 2.5), -x * 0.96 + y * 0.12 - 2.4),
-      max(x * 0.55 + y * 0.83 - 5.6, -x * 0.72 + y * 0.69 - 4.7)
+      max(x * 0.55 + y * 0.83 - 5.6, -x * 0.72 + y * 0.69 - 4.7),
     )
     if off > Cels.line(0.12, pixel) * 1.3 { discard }
     if off > 0 { return (Paints.ink, 1) }
@@ -783,7 +787,9 @@ pass clock: graphics(screen) {
     let is_kept = -off < float32(latest(scene.kept))
     if abs(at.x) * wide < 1.6 { return (Paints.ink, 1) }
     let paper: float32x3 = if is_past and not is_kept then (0.45, 0.38, 0.42) else Paints.cream
-    let sea_in: float32x3 = if is_past and is_kept then Cels.amber else if is_past then (0.2, 0.22, 0.27) else (0.045, 0.27, 0.28)
+    let sea_in: float32x3 = if is_past and is_kept then Cels.amber
+        else if is_past then (0.2, 0.22, 0.27)
+        else (0.045, 0.27, 0.28)
     return (if y + tear * 0.05 < top then sea_in else paper, 1)
   }
   draw 6

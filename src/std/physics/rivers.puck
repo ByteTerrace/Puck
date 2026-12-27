@@ -351,7 +351,12 @@ fn all_half_back(
     b[i] = wrap(b[i] - by)
   }
 }
-fn all_back(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.Lane(N)) where N in 1..=Pasts.most_words {
+fn all_back(
+  p: &Pairs,
+  n: u32 in 0..=most_pairs,
+  takes_soil: bool,
+  lane: &Pasts.Lane(N),
+) where N in 1..=Pasts.most_words {
   if takes_soil {
     all_half_back(p = &p, is_soil = true, n = n, low = -highest, high = highest, lane = &lane)
   }
