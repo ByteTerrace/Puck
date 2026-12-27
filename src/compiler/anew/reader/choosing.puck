@@ -154,6 +154,15 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
       if Operators.dropped(&c, one.found, Operators.kind_of(&c, type), node) { is_right = false }
     }
     var own = one.found.value
+    // A number that has a type by itself is never cut to that of another way, in a `wrap` neither: nobody asked.
+    if one.found.is == .exact and one.found.by != 0 and Operators.kind_of(&c, type).is_integer() {
+      let end = c.s.m.exacts.end(one.found.exact)
+      if end.is_far() or not Bounds.only(end).within(Bounds.full(Operators.kind_of(&c, type))) {
+        Operators.outside(&c, type, one.node)
+        is_right = false
+        continue
+      }
+    }
     if one.found.is == .exact {
       // It is the number that it is, whatever the type of the others has. Whoever takes the choice asks whether that
       // fits, since here all ways are over and none of them runs what is written now.

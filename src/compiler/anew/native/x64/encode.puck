@@ -351,10 +351,20 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
     return
   }
   // An instruction has 15 bytes at most, and the gap in front of a loop 63.
-  let code: &[u8] = s.room.zeros(64 * u64(length(notes)) + 64)
   let placed: &[Assembler.Placed] = s.room.zeros(length(notes))
   let labels: &[u32] = s.room.zeros(w.n.labels)
-  let tables: &[Assembler.Table] = s.room.zeros(0)
+  let tables: &[Assembler.Table] = s.room.zeros(s.code.tables)
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    if i.op != .table { continue }
+    let count: u32 = wrap(u32(i.number))
+    let ways: &[u32] = s.room.zeros(count)
+    for j in 0..length(ways) { ways[j] = wrap(u32(j)) }
+    tables[i.label] = Assembler.Table(ways = ways, arms = count, is_long = true) else { break }
+  }
+  var behind: u64 = 0
+  for one in tables { behind = sat(behind + Assembler.bytes_of(one) + 4) }
+  let code: &[u8] = s.room.zeros(sat(64 * u64(length(notes)) + 64 + behind))
   if s.room.short or w.n.supply.short {
     out.fault = .room
     return
@@ -382,6 +392,14 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
   }
   for o in w.n.outside.used() {
     let p = placed[o.note] else { continue }
+    // A table lies behind the code of this function, so its distance is known here.
+    if o.table {
+      let to = tables[o.symbol] else { continue }
+      let past = to.at - (p.at + p.size) else { continue }
+      let place = &code[u64(p.at) + p.field..] else { continue }
+      store(u32, place, past) else { continue }
+      continue
+    }
     w.n.supply.push(&out.references, Emitted.Reference(
       at = sat(p.at + p.field),
       next = sat(p.at + p.size),
@@ -409,6 +427,15 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
       let at = (placed[k] else end).at
       w.n.supply.push(&out.told, Emitted.Told(at = at, mark = .reaches, number = one.buffer - 1))
     }
+  }
+  // Which jump goes through which table, for who reads the bytes.
+  for k in 1..length(notes) {
+    let one = notes[k]
+    if one.what != .jump or one.row != Notes.table_way or u64(wrap(one.number)) & 0xFFFFFFFF != 0 { continue }
+    let to = tables[one.disp] else { continue }
+    let jump = placed[sat(u64(k) - 1)] else { continue }
+    let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
+    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
   }
   out.steps = steps
   let whole: u8 = u8(min(steps.count, 15))

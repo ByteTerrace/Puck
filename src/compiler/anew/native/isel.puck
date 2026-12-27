@@ -716,6 +716,9 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   s.code.bind(&s.room, done)
 }
 
+// From so many runs on a table goes to the way with one jump through memory, where halving asks three times and more.
+const runs_for_table: u32 = 6
+
 // Numbers that lead to one way: those from the start of a run up to that of the next.
 struct Run { start: u32 = 0 goes: u32 = 0 }
 
@@ -778,7 +781,22 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
     last = goes
   }
   if last != fallback { s.room.push(&runs, Run(start = wrap(u32(length(list))), goes = fallback)) }
-  w.search(s.leaf(k, 0), Leaves.size_of(kind), runs.used())
+  let size = Leaves.size_of(kind)
+  if s.chip == .x64 and runs.count >= runs_for_table and length(list) <= Pir.most_ways {
+    let at = s.leaf(k, 0)
+    s.code.compare(&s.room, size, at, Lir.number(length(list)))
+    s.code.jump_if(&s.room, .above_or_equal, fallback)
+    let first_way = s.code.ways.count
+    for j in 0..length(list) {
+      let way = list[j] else { break }
+      s.room.push(&s.code.ways, labels.used()[way] else fallback)
+    }
+    let ins = Lir.Ins(op = .table, number = i64(length(list)), disp = wrap(i32(first_way)), label = s.code.tables)
+    wrap(s.code.tables += 1)
+    s.put(ins, [], [at])
+  } else {
+    w.search(s.leaf(k, 0), size, runs.used())
+  }
   region = step.region
   var nth: u32 = 0
   while region != 0 bound greatest(u32) {

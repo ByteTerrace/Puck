@@ -17,6 +17,7 @@
 /// the first one and reads no module: it costs one digest of the sources.
 raw module Making
 import Arenas
+import Auditing
 import Binaries
 import BuildCaches
 import ByBlock
@@ -38,6 +39,7 @@ import Resources
 import Sha256
 import ShaderStages
 import Sourcing
+import Summaries
 import Supplies
 import Targets
 import Texts
@@ -187,13 +189,13 @@ export positional fn steps(h: &Making, order: Order) -> bool {
 // Holds the steps to their rules behind a pass.
 positional fn verified(h: &Making, told: &Texts.Writer) -> bool {
   if Verifier.verify(of = &h.steps, told = &told, from = &h.room.from) { return true }
-  return said(h, "puckc bug optimizing code. Report with the smallest failing program. ", &told)
+  return said(&h, "puckc bug optimizing code. Report with the smallest failing program. ", &told)
 }
 
 // Makes one step of the branches that ask one number ([Polishing.ways]), behind all that changes steps.
 positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
-  if not Polishing.ways(&h.steps, &h.room, &system(h)[0]) { return refuse(h, "out of memory") }
-  return verified(h, &told)
+  if not Polishing.ways(&h.steps, &h.room, &system(h)[0]) { return refuse(&h, no_memory) }
+  return verified(&h, &told)
 }
 
 // Has large structs go by their address (`spec/abi.md` §1), where the program has [calls] called from outside.
@@ -630,6 +632,27 @@ positional fn web(
 export positional fn reveals(h: &Making) -> [u8] {
   if not h.pressed { return h.recalled }
   return h.press.linked.reveals.used()
+}
+
+/// How many functions of all modules the check of lifetimes did not judge whole ([Auditing.halves]), each listed
+/// behind [names] as a line `Module.function flags`, where the flags are [Summaries.Gaps].
+export positional fn halves(h: &Making, names: &Lists.List(u8)) -> u32 {
+  let types = &Sourcing.table(&h.program)[0] else { return 0 }
+  var count: u32 = 0
+  for n in 0..h.program.shown.count {
+    let one = h.program.shown.get(n) else { break }
+    let own = &one.module[0] else { continue }
+    let all = stack(Lists.List(u32))
+    Auditing.halves(&own, &all, &h.room)
+    count = sat(count + all.count)
+    for k in all.used() {
+      let f = own.functions.get(k) else { continue }
+      let why = Summaries.gaps(f.keeps.of(own.kept.used()) else [])
+      let number = h.room.decimal(u64(u8(why)))
+      h.room.push_all(names, h.room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
+    }
+  }
+  return count
 }
 
 /// Gives back all memory, and with that all that was made.

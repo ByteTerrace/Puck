@@ -1,6 +1,7 @@
 /// Writes the x86-64 notes of the instructions of [Lir] on whole numbers that take few instructions. A result is
 /// worked out in its own register where nothing that is still to be read lies there, and else in a scratch one.
 module EmitWords
+import Assembler
 import Instructions
 import Lir
 import Notes
@@ -14,6 +15,7 @@ const the_add: Instructions.Named = Seats.named("add")
 const the_bswap: Instructions.Named = Seats.named("bswap")
 const the_bt: Instructions.Named = Seats.named("bt")
 const the_imul: Instructions.Named = Seats.named("imul")
+const the_jmp: Instructions.Named = Seats.named("jmp")
 const the_lea: Instructions.Named = Seats.named("lea")
 const the_mov: Instructions.Named = Seats.named("mov")
 const the_mul: Instructions.Named = Seats.named("mul")
@@ -114,6 +116,22 @@ positional fn memory_flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.into(alu_row(7), i.size, m, register)
   } else {
     w.memory(alu_row(7), i.size, register, m)
+  }
+}
+
+// The jump through a table: the distance of each way back from the table stands there in 4 bytes. r10 takes that
+// and r11 the address.
+positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let which = w.held(c.used(i)[0] else Lir.Arg(), Seats.r10)
+  w.n.reach_table(i.label)
+  w.n.add(Assembler.Note(row = the_lea.row, size = 8, a = Seats.r11, b = Assembler.memory, count = 2))
+  w.memory(the_mov, 4, Seats.r10, Seats.Mem(base = Seats.r11, index = which, scale = 4))
+  w.pair(alu_row(5), 8, Seats.r11, Seats.r10)
+  w.one(the_jmp, 8, Seats.r11)
+  let ways: u32 = wrap(u32(i.number))
+  for k in 0..ways {
+    let label = c.ways.get(i64(i.disp) + k) else { return }
+    w.n.may_go(label, i.label, k, 0, sat(k + 1) == ways)
   }
 }
 
@@ -430,6 +448,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
   let uses = c.used(i)
   match i.op {
     nothing { }
+    table { table(&w, &c, i) }
     label { w.n.bind(i.label, wrap(i.number)) }
     jump { w.n.jump(i.label) }
     jcc { w.n.jump_if_so(i.cond, i.label) }

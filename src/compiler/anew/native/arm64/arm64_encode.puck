@@ -1054,7 +1054,7 @@ positional fn all_at_once(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   match i.op {
-    nothing, float_compare { }
+    nothing, float_compare, table { }
     label { w.m.n.bind(i.label) }
     jump { w.m.jump(i.label) }
     jcc { w.m.jump_if(condition(i.cond), i.label) }

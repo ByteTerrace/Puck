@@ -49,18 +49,33 @@ struct Graph {
 // One operand that is a value, in the chain of its value.
 struct Ref { at: u32 = 0 writes: bool = false next: u32 = 0 }
 
-positional fn ends_block(op: Lir.Op) -> bool { return op == .jump or op == .jcc or op == .leave or op == .fault }
+positional fn ends_block(op: Lir.Op) -> bool {
+  return op == .jump or op == .jcc or op == .leave or op == .fault or op == .table
+}
 
-// The blocks that one can go to, each and 1, or 0.
-struct Ways { one: u32 = 0 two: u32 = 0 }
-positional fn after(c: &Lir.Code, g: &Graph, b: u32) -> Ways {
-  let end = g.head[u64(b) + 1] else { return Ways() }
-  let i = c.ins.used()[sat(end - 1)] else { return Ways() }
-  if i.op == .leave or i.op == .fault { return Ways() }
-  let fall = g.fall[b] else 0
-  if i.op != .jump and i.op != .jcc { return Ways(one = fall) }
-  let to = g.label[i.label] else 0
-  return Ways(one = to, two = if i.op == .jcc then fall else 0)
+// The last instruction of the block [b].
+positional fn last_of(c: &Lir.Code, g: &Graph, b: u32) -> Lir.Ins {
+  let end = g.head[u64(b) + 1] else { return Lir.Ins(op = .leave) }
+  return c.ins.used()[sat(end - 1)] else Lir.Ins(op = .leave)
+}
+
+// How many blocks the code can go to from [b].
+positional fn exits(c: &Lir.Code, g: &Graph, b: u32) -> u32 {
+  let i = last_of(&c, &g, b)
+  if i.op == .leave or i.op == .fault { return 0 }
+  if i.op == .table { return wrap(u32(i.number)) }
+  return if i.op == .jcc then 2 else 1
+}
+
+// The [k]th of them and 1, or 0 where there is none.
+positional fn exit(c: &Lir.Code, g: &Graph, b: u32, k: u32) -> u32 {
+  let i = last_of(&c, &g, b)
+  if i.op == .table {
+    let label = c.ways.get(i64(i.disp) + k) else { return 0 }
+    return g.label[label] else 0
+  }
+  if (i.op == .jump or i.op == .jcc) and k == 0 { return g.label[i.label] else 0 }
+  return g.fall[b] else 0
 }
 
 positional fn cut(c: &Lir.Code, room: &Supplies.Supply, g: &Graph) -> u32 {
@@ -103,9 +118,8 @@ positional fn cut(c: &Lir.Code, room: &Supplies.Supply, g: &Graph) -> u32 {
     }
   }
   for b in 0..blocks {
-    let ways = after(&c, &g, b)
-    for k in 0..2u32 {
-      let to = if k == 0 then ways.one else ways.two
+    for k in 0..exits(&c, &g, b) {
+      let to = exit(&c, &g, b, k)
       if to == 0 { continue }
       let n = g.from[to - 1] else { continue }
       g.from[to - 1] = sat(n + 1) else { continue }
@@ -121,9 +135,8 @@ positional fn cut(c: &Lir.Code, room: &Supplies.Supply, g: &Graph) -> u32 {
   g.into = room.zeros(sum)
   if room.short { return 0 }
   for b in 0..blocks {
-    let ways = after(&c, &g, b)
-    for k in 0..2u32 {
-      let to = if k == 0 then ways.one else ways.two
+    for k in 0..exits(&c, &g, b) {
+      let to = exit(&c, &g, b, k)
       if to == 0 { continue }
       let at = sat((g.from[to - 1] else 0) - 1)
       g.from[to - 1] = at else { continue }
