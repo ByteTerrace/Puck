@@ -91,6 +91,28 @@ tick {
   faults = sat(u32(report.wrong.count))
 }
 
+// Two commands of the lander take eight ticks here. Then the lander is moved by the least that there is.
+example {
+  let own = stack(State)
+  let tape = stack([u8; Orbit.duration])
+  let theirs = stack(Orbit.Ship)
+  let era: u32 = 1
+  for n in 0u32..2 {
+    tape[n] = 5
+    Orbit.move(ship = &theirs, command = 5)
+    for _ in 0..parts { tick(own = &own, beat = Orbit.Beat(era = era, age = n + 1, ship = theirs), tape = tape) }
+  }
+  own.report.checks == 2 and own.faults == 0
+  tape[2] = 0
+  Orbit.move(ship = &theirs, command = 0)
+  theirs.x.p += from_raw(1)
+  for _ in 0..parts { tick(own = &own, beat = Orbit.Beat(era = era, age = 3, ship = theirs), tape = tape) }
+  own.report.checks == 3 and own.report.wrong.what == .position and own.report.wrong.number == 0
+  // One flight later it has all three to fly at once, and comes to the last of them part by part.
+  for _ in 0..parts + 1 { tick(own = &own, beat = Orbit.Beat(era = 2, age = 3, ship = theirs), tape = tape) }
+  own.flown == 3 and own.report.checks == 4 and own.report.behind == 3
+}
+
 world twin {
   rate 240
   port beat from moon.beat

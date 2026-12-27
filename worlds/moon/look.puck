@@ -1,5 +1,6 @@
 /// A view of Flight. All tracks, particles and instruments belong here.
 module Look
+import DotLetters
 import Orbit
 input flight: Flight
 input pad_input: Gamepads.Gamepad
@@ -294,6 +295,45 @@ pass rendezvous: graphics(screen) {
     (c, 1)
   }
   draw 6, instances = 4
+}
+
+// What a lens shows, in words and numbers. No instance is drawn while the lens is closed.
+const titles: [[u8; 12]; 3] = ["REMAINDERS  ", "BRANCHES    ", "TAPE        "]
+const rows: [[u8; 6]; 3] = ["BEST  ", "COST/K", "WORK/K"]
+
+pass words: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
+    let c = quad[i]
+    let at = c * 0.5 + (0.5, 0.5)
+    let k = u32(n)
+    let which = shown(mode)
+    let nothing: float32x4 = (2, 2, 0, 1)
+    if which == 0 { return (nothing, at, 0, (0, 0, 0)) }
+    let row = if k < 12 then 0 else (k - 12) / 12 + 1
+    let x = if k < 12 then k else (k - 12) % 12
+    var bits: u32 = 0
+    if row == 0 {
+      bits = DotLetters.dots(code = shown(titles[min(which - 1, 2)][x]))
+    } else if which == 2 {
+      let r = min(row - 1, 2)
+      let cost = min(abs(float32(shown(flight.forecast.cost))) / 1000, 999999.0)
+      let value = if r == 0 then shown(flight.forecast.branch)
+          else if r == 1 then sat(floor(cost))
+          else shown(flight.forecast.work) / 1000
+      bits = if x < 6 then DotLetters.dots(code = shown(rows[r][x]))
+          else DotLetters.digit(value = value, place = 11 - x, least = 1)
+    } else {
+      return (nothing, at, 0, (0, 0, 0))
+    }
+    let p: float32x2 = (-1.05 + float32(x) * 0.034, -0.72 + float32(row) * 0.052)
+    let ink: float32x3 = if row == 0 then (1, 0.72, 0.3) else (0.72, 0.9, 1)
+    (((p + c * (0.0142, 0.017)) * fit(size = screen_size), 0, 1), at, bits, ink)
+  }
+  fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if not DotLetters.is_lit(dots = bits, at = at) { discard }
+    (ink, 1)
+  }
+  draw 6, instances = 48
 }
 
 // The thin hand beside the tank marks safe closing speed. A second hand tracks lateral speed.

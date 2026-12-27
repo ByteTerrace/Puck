@@ -318,3 +318,32 @@ example {
   )
   r.count == 2 and r.tick == 9 and r.what == .velocity and r.expected == 0 and r.got == 3932160
 }
+
+// The same speed and place with a remainder that went too far: the sums still agree, and only the rule of it can tell.
+example {
+  let speed: Axis = Axis(p = from_raw(9), v = from_raw(1091))
+  let whole = stack([Axis; 2])
+  whole[0] = speed
+  whole[0].pull.remainder = 76
+  whole[0].travel.remainder = 736
+  whole[1] = Axis(p = from_raw(8), v = from_raw(1092))
+  whole[1].pull.remainder = 16
+  whole[1].travel.remainder = 7936
+  let faults = stack([Report; 2])
+  for k in 0..2 {
+    let ledger = stack(Ledger)
+    ledger.audit(
+      report = &faults[k],
+      at = 1,
+      number = k,
+      i = 0,
+      before = Axis(),
+      after = whole[k],
+      origin = 0,
+      speed = 0,
+      acceleration = 1,
+    )
+  }
+  faults[0].what == .impulse_remainder and faults[0].count == 1 and faults[0].expected == 59
+  faults[1].what == .distance_remainder and faults[1].count == 1 and faults[1].expected == 7199
+}

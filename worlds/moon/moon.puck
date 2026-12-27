@@ -308,6 +308,30 @@ example {
   own.wrong.got == first and own.wrong.tick == 2
 }
 
+// Each rule of a flight says its own name when it is broken.
+example {
+  let dry = stack(State)
+  dry.launch(_who = 0, course = .manual)
+  dry.run.ship.fuel = 5
+  dry.advance(command = 4)
+  dry.wrong.what == .fuel and dry.wrong.expected == Orbit.tank - 1 and dry.wrong.got == 4
+
+  // A flight that burned is no free fall, and does not come down after 600 ticks.
+  let late = stack(State)
+  late.launch(_who = 0, course = .manual)
+  for i in 0..10 { late.advance(command = 4) }
+  late.wrong.count == 0
+  late.course = .fall
+  for i in 10..600 { late.advance(command = 0) }
+  late.wrong.what == .ground and late.wrong.tick == 0 and late.wrong.number == 599
+
+  let far = stack(State)
+  far.launch(_who = 0, course = .manual)
+  far.run.ship.y.v = greatest(fixed64)
+  far.advance(command = 0)
+  far.wrong.what == .overflow
+}
+
 world moon {
   rate 60
   seat gamepad

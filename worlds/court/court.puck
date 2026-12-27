@@ -6,7 +6,8 @@
 /// What it is hard on: contacts, and whether a tick can be undone. Up to 2,048 balls push each other, the bricks and
 /// the paddle. Each round is played to its end and then back to its first tick, which has to give the first state again
 /// to the last bit. `Court.wrong` says what did not hold, and `court.serve(balls = 2048)` turns up how many balls there
-/// are.
+/// are. On the laptop with the least card about 1,000 fit into a tick. With 2,048 one takes 8 ms, and 38 on the way
+/// home, which goes four ticks in one. `BroadPhase.pairs` takes most of it.
 ///
 /// What is only looked at has an instance of its own, `CourtLens`, and never a field here. So [digest] has all of this
 /// state, no view can change a round, and two machines with other views still agree on the court.
