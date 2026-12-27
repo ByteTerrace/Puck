@@ -5,7 +5,7 @@
 ///     let is_open = AzureBlobs.open(&j, &box, "https://<account>.blob.core.windows.net", "saves", &who, &options)
 ///
 /// What opens a container is a principal with a role ([Entra], [ManagedIdentities]), a link that somebody handed over
-/// ([BlobLinks.sas]), or nothing where it is public ([Credentials.anonymous]). The key of an account is left out on
+/// ([open_link]), or nothing where it is public ([Credentials.anonymous]). The key of an account is left out on
 /// purpose: take a principal, or a link by one.
 ///
 /// The endpoint can have any name: that of the account, or one of Azure Front Door or another network before it. The
@@ -365,7 +365,8 @@ positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
     }
   }
   let _ = HttpRequests.fail_with_status(&j, &q.response, q.what, code, all.used())
-  j.add(advice(code))
+  j.add(if BlobLinks.is_over(&j, &s.who) then ": the link is over, so ask whoever made it for another one"
+      else advice(code))
   return false
 }
 
@@ -530,6 +531,8 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
           modified = Dates.read_http(text = d.text_of(known, "Last-Modified")) else 0,
           kind = d.text_of(known, "Content-Type"),
           version = d.text_of(at, "VersionId"),
+          // An account with a hierarchical namespace lists each folder as a blob without bytes too.
+          is_folder = d.text_of(known, "ResourceType") == "directory",
         ),
       )
     }
@@ -648,31 +651,37 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   if c.name != "" and wanted.may & .list != Storage.May(0) {
     return j.fail(.wrong, ["a link: only one for all of the container can list it"])
   }
-  let terms = stack(BlobLinks.Terms(
-    blob = c.name,
-    permissions = letters(&j, wanted.may),
-    expiry = if wanted.seconds == 0 then 0 else sat(j.now() + wanted.seconds),
-    addresses = wanted.addresses,
-    version_id = wanted.version,
-    correlation = wanted.correlation,
-  ))
-  c.url = signed_address(&j, &s, &terms)
+  // A second time if the service has shown that the clock of this machine is wrong.
+  for _ in 0..2 {
+    let ahead = j.base_of()[0].ahead
+    let terms = stack(BlobLinks.Terms(
+      name = c.name,
+      permissions = letters(&j, wanted.may),
+      expiry = sat(j.now() + (if wanted.seconds == 0 then hour else wanted.seconds)),
+      addresses = wanted.addresses,
+      version = wanted.version,
+      correlation = wanted.correlation,
+    ))
+    c.url = signed_address(&j, &s, &terms)
+    if j.base_of()[0].ahead == ahead { break }
+    j.clear()
+  }
   return Secrets.is_there(c.url)
 }
 
-/// Returns the address of the blob or the container that [terms] say, signed by the principal of [box] (a user
-/// delegation SAS), for what [Storage.link] has no word for: a start, whom the service takes for the one who asks
-/// ([BlobLinks.Terms.authorized_object_id]), or the only user who may take it. The account and the container are those
-/// of [box]. Without an expiry it holds for an hour, and at most seven days. An empty secret once the job says why not.
+/// Returns the address of the blob, the folder or the container that [terms] say, signed by the principal of [box] (a
+/// user delegation SAS). [Storage.link] does the same for what is asked for most. Without an expiry it holds for an
+/// hour, and it ends within seven days. An empty secret once the job says why not.
 export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &BlobLinks.Terms) -> Secrets.Secret {
   j.clear()
   let s = &service_of(&j, &box)[0] else { return Secrets.Secret() }
-  return signed_address(&j, &s, &stack(terms))
+  let own = stack(terms)
+  if own.expiry == 0 { own.expiry = sat(max(j.now(), own.start) + hour) }
+  return signed_address(&j, &s, &own)
 }
 
-// Fills in what [t] leaves open, signs it for the account, and returns its address at the endpoint.
+// Signs [t] for the account, and returns its address at the endpoint.
 positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> Secrets.Secret {
-  let now = j.now()
   // Every principal has a token, which goes as it is. A link and nobody have something else, and neither can sign.
   if s.who.applies != 0 {
     let _ = j.fail(
@@ -684,24 +693,26 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> 
     )
     return Secrets.Secret()
   }
-  t.account = s.account
-  t.container = s.container
-  t.is_open = Texts.starts_with(text = s.origin, front = "http:")
-  if t.expiry == 0 { t.expiry = sat(max(now, t.start) + hour) }
-  if t.account == "" {
+  if s.account == "" {
     let _ = j.fail(
       .wrong,
       ["a link is signed for the account, and the endpoint does not name it: say it in `AzureBlobs.Options.account`"],
     )
     return Secrets.Secret()
   }
-  if t.blob != "" and not is_named(&j, t.blob) { return Secrets.Secret() }
+  if t.name != "" and not is_named(&j, t.name) { return Secrets.Secret() }
+  let now = j.now()
   if not BlobLinks.check(&j, &t, now) { return Secrets.Secret() }
   let d = stack(BlobLinks.DelegationKey)
   if not delegation(&j, &s, now, t.expiry, &d) { return Secrets.Secret() }
-  let pairs = BlobLinks.sign(&j, &t, &d)
+  let at = stack(BlobLinks.Place(
+    account = s.account,
+    container = s.container,
+    is_open = Texts.starts_with(text = s.origin, front = "http:"),
+  ))
+  let pairs = BlobLinks.sign(&j, &at, &t, &d)
   if not Secrets.is_there(pairs) { return Secrets.Secret() }
-  let url = address_of(&j, &s, t.blob, Secrets.reveal(pairs))
+  let url = address_of(&j, &s, t.name, Secrets.reveal(pairs))
   if j.room.short {
     let _ = j.short()
     return Secrets.Secret()
@@ -709,8 +720,11 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> 
   return Secrets.lying(url)
 }
 
-// Gets the key of a user delegation for this account, a kept one if that holds until [until]. The role of the principal
-// has to allow `generateUserDelegationKey` on the account, which is more than a role on a container.
+// Gets the key of a user delegation for this account, a kept one if that holds until [until].
+//
+// A key begins in the past, by as much as the .NET SDK advises for clocks that do not agree. It ends seven days after the
+// clock of the service at most, and a second more has it refused, against its page not counted from the start. So it is
+// asked for an hour less, unless a link needs that hour.
 positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &BlobLinks.DelegationKey) -> bool {
   // The settings of a credential tell it from every other one of this base. A chain has no key that does.
   let name = Credentials.name_of(
@@ -721,20 +735,25 @@ positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &Bl
   let kept = stack(Admissions.Grant)
   let is_kept = Credentials.recall(&j, name, &kept) and kept.expires >= until
   if not is_kept {
-    // The clocks of the two need not agree. Where all seven days are wanted there is no room for that.
-    let start = max(sat(now - 300), sat(until - BlobLinks.week))
-    let end = min(sat(start + BlobLinks.week), Dates.seconds_end - 1)
+    let end = min(max(until, sat(now + (BlobLinks.week - hour))), Dates.seconds_end - 1)
     kept.expires = end
     let body = stack(Lists.List(u8))
     let to = stack([u8; Dates.longest])
     j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><KeyInfo>")
-    Xml.put_element(&j.room, &body, "Start", Dates.rfc3339(seconds = min(start, end), to = &to))
+    Xml.put_element(&j.room, &body, "Start", Dates.rfc3339(seconds = min(sat(now - 15 * 60), end), to = &to))
     Xml.put_element(&j.room, &body, "Expiry", Dates.rfc3339(seconds = end, to = &to))
     j.room.push_all(&body, "</KeyInfo>")
     let q = stack(Sent)
     let url = j.room.joined([s.endpoint, "/?restype=service&comp=userdelegationkey"])
     prepare(&j, &q, "getting the key of a user delegation", "POST", url, body.used())
-    if not send(&j, &s, &q) { return false }
+    let is_sent = send(&j, &s, &q)
+    learn_clock(&j, &q.response, if is_sent then 5 else 1)
+    if not is_sent {
+      if j.why == .refused {
+        j.add(". The role `Storage Blob Delegator` on the account, and not on the container, gives one")
+      }
+      return false
+    }
     kept.value = Secrets.lying(q.response.body)
   }
   let answer = stack(Xml.Document)
@@ -754,4 +773,46 @@ positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &Bl
   }
   if not is_kept { Credentials.remember(&j, name, &kept, false) }
   return true
+}
+
+// Has the clock of all jobs go by that of the service, which wrote [response], if they are [least] seconds apart or more.
+positional fn learn_clock(j: &Jobs.Job, response: &HttpRequests.Response, least: u32) {
+  let theirs = Dates.read_http(text = HttpRequests.header(&response, "Date")) else { return }
+  let off = i64(min(theirs, 1 << 40)) - i64(min(j.now(), 1 << 40))
+  if off > -i64(least) and off < i64(least) { return }
+  let b = &j.base_of()[0]
+  b.lock()
+  b.ahead = sat(b.ahead + off)
+  b.unlock()
+}
+
+/// Opens the container that [link] leads into, with what the link lets do. Returns the name of the blob or the folder
+/// that it is for, or an empty name if it is for all of the container, and `none` once the job says why not. A link to
+/// a version or a snapshot reads that one. [user] goes along: the one that the link is bound to, or
+/// [Credentials.anonymous] with any other link ([BlobLinks.sas]).
+export positional fn open_link(
+  j: &Jobs.Job,
+  to: &Storage.Box,
+  link: Secrets.Secret,
+  user: &Credentials.Credential,
+) -> [u8]? {
+  j.clear()
+  to = Storage.Box()
+  let r = stack(Texts.Cursor(rest = Secrets.reveal(link)))
+  let place = r.read_part('?')
+  let url = stack(Urls.Url)
+  if not Urls.read(text = place, to = &url) or url.fragment != "" {
+    let _ = j.fail(.wrong, ["a link: it is an address with a signature behind a `?`"])
+    return none
+  }
+  let who = stack(Credentials.Credential)
+  if not BlobLinks.sas(&j, &who, Secrets.lying(r.rest), &user) { return none }
+  // A stand-in on this machine has the account ahead of the container.
+  let path = stack(Texts.Cursor(rest = url.path))
+  for _ in 0..if is_here(url.host) then 2 else 1 { let _ = path.read_part('/') }
+  let endpoint = place[0..sat(length(place) - length(path.rest))]
+  let container = path.read_part('/')
+  if not open(&j, &to, endpoint, container, &who, &stack(Options)) { return none }
+  let name: &[u8] = j.room.zeros(length(path.rest))
+  return Urls.decode(text = path.rest, form = false, to = &name)
 }

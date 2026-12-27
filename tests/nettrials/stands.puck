@@ -252,7 +252,7 @@ export struct Ticket {
 }
 
 struct Claims {
-  aud: [u8] sub: [u8] kind: [u8] scp: [u8] = "" nonce: [u8] = "" nbf: u64 exp: u64 serial: u64
+  aud: [u8] sub: [u8] oid: [u8] kind: [u8] scp: [u8] = "" nonce: [u8] = "" nbf: u64 exp: u64 serial: u64
 }
 
 positional fn put_base64(t: &Talk, to: &Lists.List(u8), bytes: [u8]) {
@@ -270,6 +270,7 @@ export positional fn issue(t: &Talk, ticket: &Ticket) -> [u8] {
     value = Claims(
       aud = ticket.audience,
       sub = ticket.subject,
+      oid = ticket.subject,
       kind = ticket.kind,
       scp = ticket.scope,
       nonce = ticket.nonce,

@@ -877,6 +877,7 @@ positional fn boxes(r: &TrialRuns.Run) {
     let links = TrialRuns.count(&r, "by delegation")
     TrialRuns.hold(&r, "one user delegation key for all links", keys == 1 and links >= 2, "")
     delegated(&r, &j, &box)
+    links(&r, &j, &box)
     StorageTrials.large(&r, &j, &box, .blobs, if r.is_small then 32 << 20 else 256 << 20)
     let how = stack(Storage.How)
     let thing = stack(Storage.Thing)
@@ -906,6 +907,16 @@ positional fn boxes(r: &TrialRuns.Run) {
     let part: &[u8] = j.room.zeros(4)
     let got = Storage.get(&j, &box, "from", 3, &part, &how, &thing) else 0
     TrialRuns.works(&r, &j, "a range", got == 4 and StorageTrials.is_text(part, 4, "3456"))
+    let unusual = stack(Storage.Page(prefix = "no-etag", things = Lists.List(memory = [])))
+    TrialRuns.works(
+      &r,
+      &j,
+      "a list with a blob without a tag, and with a folder of the service",
+      Storage.list(&j, &box, &unusual)
+          and unusual.things.count == 2
+          and (unusual.things.get(0) else Storage.Thing(etag = "?")).etag == ""
+          and (unusual.things.get(1) else Storage.Thing()).is_folder,
+    )
     let large: &[u8] = j.room.zeros(9 << 20)
     let _ = TrialRuns.tell(&r, .blobs, "lose?times=3")
     let is_joined = Storage.upload(&j, &box, "in parts", large, &how, &thing)
@@ -919,7 +930,9 @@ positional fn boxes(r: &TrialRuns.Run) {
     let guest = stack(Credentials.Credential)
     let own = stack(Storage.Box)
     let page = stack(Storage.Page(things = Lists.List(memory = [])))
-    let is_in = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)))
+    let nobody = stack(Credentials.Credential)
+    Credentials.anonymous(&nobody)
+    let is_in = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)), &nobody)
         and open(&r, &j, &own, "tokens", &guest)
         and Storage.list(&j, &own, &page)
     TrialRuns.works(&r, &j, "a signature that was handed over", is_in and page.things.count > 0)
@@ -977,13 +990,13 @@ positional fn other_names(r: &TrialRuns.Run) {
   let all = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list, seconds = 600)))
   let page = stack(Storage.Page(things = Lists.List(memory = [])))
   let guest = stack(Credentials.Credential)
-  let is_listed = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)))
+  Credentials.anonymous(&nobody)
+  let is_listed = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)), &nobody)
       and AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &guest, &said)
       and Storage.list(&j, &box, &page)
   TrialRuns.works(&r, &j, "by a signature", is_listed and page.things.count == 1)
   let second = Storage.link(&j, &box, "public.txt", &hour)
   TrialRuns.fails(&r, &j, "a link by a link", Secrets.is_there(second), .wrong, "signed by a principal")
-  Credentials.anonymous(&nobody)
   let is_public = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &nobody, &none_said)
   let got = Storage.get(&j, &box, "public.txt", 0, &to, &how, &thing) else 0
   TrialRuns.works(
@@ -1028,7 +1041,7 @@ positional fn other_names(r: &TrialRuns.Run) {
 
 positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let terms = stack(BlobLinks.Terms(
-    blob = "plain",
+    name = "plain",
     permissions = "r",
     addresses = "127.0.0.1-127.0.0.9",
     correlation = "66666666-6666-4666-8666-666666666666",
@@ -1106,6 +1119,179 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
   TrialRuns.hold(&r, "is told so once and not tried again", TrialRuns.count(&r, "kept out") == before + 1, "")
   TrialRuns.teach(&r, "limited", "")
+}
+
+// Whether [link] opens a container, for [name], and lets read [text] there.
+positional fn reads(j: &Jobs.Job, link: Secrets.Secret, user: &Credentials.Credential, name: [u8], text: [u8]) -> bool {
+  let box = stack(Storage.Box)
+  let to: &[u8] = j.room.zeros(64)
+  let own = AzureBlobs.open_link(&j, &box, link, &user) else { return false }
+  let got = Storage.get(&j, &box, name, 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else { return false }
+  return Texts.starts_with(text = name, front = own) and StorageTrials.is_text(to, got, text)
+}
+
+// All that a user delegation SAS can say, made here and used by somebody else.
+positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  TrialRuns.begin(&r, "links by a user delegation, and whoever gets one")
+  let how = stack(Storage.How)
+  let thing = stack(Storage.Thing)
+  let nobody = stack(Credentials.Credential)
+  Credentials.anonymous(&nobody)
+  let _ = Storage.put(&j, &box, "folder/in it/ü.txt", "deep", &how, &thing)
+      and Storage.put(&j, &box, "folderless", "x", &how, &thing)
+  let one = AzureBlobs.delegated_link(&j, &box, &stack(BlobLinks.Terms(name = "folder/in it/ü.txt", permissions = "r")))
+  TrialRuns.works(&r, &j, "one to a blob opens it", reads(&j, one, &nobody, "folder/in it/ü.txt", "deep"))
+  let whole = AzureBlobs.delegated_link(&j, &box, &stack(BlobLinks.Terms(permissions = "lwcr")))
+  TrialRuns.works(&r, &j, "one to the container", reads(&j, whole, &nobody, "folder/in it/ü.txt", "deep"))
+  let own = stack(Storage.Box)
+  let name = AzureBlobs.open_link(&j, &own, whole, &nobody) else "no"
+  let large: &[u8] = j.room.zeros(9 << 20)
+  TrialRuns.works(
+    &r,
+    &j,
+    "and lets write in parts",
+    name == "" and Storage.upload(&j, &own, "by a link", large, &how, &thing) and thing.size == length(large),
+  )
+  let folder = AzureBlobs.delegated_link(
+    &j,
+    &box,
+    &stack(BlobLinks.Terms(name = "folder/in it", is_folder = true, permissions = "r")),
+  )
+  TrialRuns.works(&r, &j, "one to a folder", reads(&j, folder, &nobody, "folder/in it/ü.txt", "deep"))
+  let is_out = AzureBlobs.open_link(&j, &own, folder, &nobody) != none
+      and Storage.look(&j, &own, "folderless", &how, &thing)
+  TrialRuns.fails(&r, &j, "and to nothing beside it", is_out, .refused, "")
+  for terms in stack([
+    BlobLinks.Terms(name = "plain", version = "2026-01-01T00:00:00.1234567Z", permissions = "r"),
+    BlobLinks.Terms(name = "plain", snapshot = "2026-01-01T00:00:00.1234567Z", permissions = "r"),
+    BlobLinks.Terms(
+      name = "plain",
+      permissions = "r",
+      cache_control = "no-store",
+      content_disposition = "attachment; filename=\"a b.zip\"",
+      content_encoding = "identity",
+      content_language = "de",
+      content_type = "text/plain",
+      encryption_scope = "own",
+      unauthorized_object_id = "77777777-7777-4777-8777-777777777777",
+    )
+  ]) {
+    let link = AzureBlobs.delegated_link(&j, &box, &stack(terms))
+    let what = if terms.version != "" then "a version"
+        else if terms.snapshot != "" then "a snapshot"
+        else "other headers"
+    TrialRuns.works(&r, &j, j.room.joined(["one with ", what]), reads(&j, link, &nobody, "plain", "plain"))
+    if terms.cache_control == "" { continue }
+    let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = Secrets.reveal(link))))
+    let response = stack(HttpRequests.Response)
+    let is_read = HttpRequests.send(&j, &request, &response)
+    TrialRuns.works(
+      &r,
+      &j,
+      "which the answer has",
+      is_read
+          and HttpRequests.header(&response, "Content-Disposition") == terms.content_disposition
+          and HttpRequests.header(&response, "Cache-Control") == "no-store",
+    )
+  }
+  for bad in stack([
+    BlobLinks.Terms(name = "plain", permissions = "r", content_type = "text/plain\nr"),
+    BlobLinks.Terms(name = "plain\nr", permissions = "r"),
+    BlobLinks.Terms(version = "2026-01-01T00:00:00.1234567Z", permissions = "r"),
+    BlobLinks.Terms(name = "a", version = "a", snapshot = "b", permissions = "r"),
+    BlobLinks.Terms(name = "a", permissions = "r", addresses = "192.0.2.9-192.0.2.1"),
+    BlobLinks.Terms(name = "a", permissions = "r", correlation = "x"),
+    BlobLinks.Terms(name = "a", permissions = "r", start = sat(j.now() + 60), expiry = sat(j.now() + 60)),
+    BlobLinks.Terms(
+      name = "a",
+      permissions = "r",
+      authorized_object_id = "77777777-7777-4777-8777-777777777777",
+      unauthorized_object_id = "77777777-7777-4777-8777-777777777777",
+    )
+  ]) {
+    let is_made = Secrets.is_there(AzureBlobs.delegated_link(&j, &box, &stack(bad)))
+    TrialRuns.fails(&r, &j, "one that contradicts itself", is_made, .wrong, "")
+  }
+  let later = AzureBlobs.delegated_link(
+    &j,
+    &box,
+    &stack(BlobLinks.Terms(name = "plain", permissions = "r", start = sat(j.now() + 600))),
+  )
+  TrialRuns.fails(&r, &j, "one that begins later", reads(&j, later, &nobody, "plain", "plain"), .refused, "time frame")
+  // The clock of the machine is ahead, and the key of the service would end too late.
+  let fresh = &TrialRuns.new_job(&r)[0] else { return }
+  let app = stack(Entra.App)
+  let who = stack(Credentials.Credential)
+  let mine = stack(Storage.Box)
+  Entra.app_with_secret(&fresh, &app, EntraStand.tenant, EntraStand.app, EntraStand.app_secret)
+  let is_open = Entra.application(&fresh, &who, &app, &stack(Entra.Options)) and open(&r, &fresh, &mine, "tokens", &who)
+  let week = stack(Storage.Link(may = .read, seconds = BlobLinks.week))
+  let base = &fresh.base_of()[0]
+  let right = base.ahead
+  base.ahead = sat(right + 7)
+  let long = Storage.link(&fresh, &mine, "plain", &week)
+  TrialRuns.works(
+    &r,
+    &fresh,
+    "one of seven days, by a clock that is ahead",
+    is_open and reads(&fresh, long, &nobody, "plain", "plain") and base.ahead < right + 7,
+  )
+  base.ahead = sat(right - 3600)
+  Credentials.forget_all(&fresh)
+  let short = Storage.link(&fresh, &mine, "plain", &stack(Storage.Link(may = .read, seconds = 60)))
+  TrialRuns.works(
+    &r,
+    &fresh,
+    "one of a minute, by a clock that is behind",
+    reads(&fresh, short, &nobody, "plain", "plain"),
+  )
+  Credentials.forget_all(&fresh)
+  TrialRuns.teach(&r, "no delegator", "yes")
+  let refused = Secrets.is_there(Storage.link(&fresh, &mine, "plain", &week))
+  TrialRuns.fails(&r, &fresh, "a principal without the role for it", refused, .refused, "Storage Blob Delegator")
+  TrialRuns.teach(&r, "no delegator", "")
+  TrialRuns.end_job(&fresh)
+  // One that only one user may use, with a token of their own.
+  let user = stack(Credentials.Credential)
+  let ticket = TrialRuns.tell(&r, .entra, j.room.joined([
+      "issue?audience=",
+      "https%3A%2F%2Fstorage.azure.com",
+      "&subject=88888888-8888-4888-8888-888888888888&kind=",
+    ]))
+  let claims = stack(JsonTrees.Tree)
+  let _ = Jwts.claims(&j, ticket, &claims)
+  Credentials.token(&j.base_of()[0], &user, ticket, 0)
+  let personal = AzureBlobs.delegated_link(
+    &j,
+    &box,
+    &stack(BlobLinks.Terms(name = "plain", permissions = "r", delegated_user_object_id = claims.text_of("oid"))),
+  )
+  TrialRuns.works(&r, &j, "one for a single user, who comes along", reads(&j, personal, &user, "plain", "plain"))
+  let is_alone = reads(&j, personal, &nobody, "plain", "plain")
+  TrialRuns.fails(&r, &j, "and who does not", is_alone, .refused, "AuthenticationFailed")
+  let brief = Storage.link(&j, &box, "plain", &stack(Storage.Link(may = .read, seconds = 60)))
+  TrialRuns.step(&r, &j, 120)
+  TrialRuns.fails(&r, &j, "one that is over", reads(&j, brief, &nobody, "plain", "plain"), .refused, "the link is over")
+  for bad in stack([
+    "",
+    "https://assets.example.com/saves/a",
+    "https://assets.example.com/saves/a?comp=metadata&sig=a",
+    "http://assets.example.com/saves/a?sig=a",
+    "https://assets.example.com/?sig=a",
+    "https://assets.example.com/saves/a?sig=a#b",
+    "saves/a?sig=a",
+  ]) {
+    let is_taken = AzureBlobs.open_link(&j, &own, Secrets.lying(bad), &nobody) != none
+    TrialRuns.fails(&r, &j, "what is no link", is_taken, .wrong, "")
+  }
+  let far = AzureBlobs.open_link(
+    &j,
+    &own,
+    Secrets.lying("https://assets.example.com/saves/a%20b/c?sr=b&sig=a%3D"),
+    &nobody,
+  )
+      else ""
+  TrialRuns.works(&r, &j, "the name in a link", far == "a b/c" and own.name == "saves")
 }
 
 positional fn vaults(r: &TrialRuns.Run) {

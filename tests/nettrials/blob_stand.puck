@@ -196,7 +196,7 @@ positional fn list(t: &Stands.Talk, box: [u8]) {
       &t,
       200,
       "application/xml",
-      "<EnumerationResults><Blobs><Blob><Name>no-etag</Name><Properties><Content-Length>0</Content-Length></Properties></Blob></Blobs><NextMarker/></EnumerationResults>",
+      "<EnumerationResults><Blobs><Blob><Name>no-etag</Name><Properties><Content-Length>0</Content-Length></Properties></Blob><Blob><Name>no-etag/in it</Name><Properties><ResourceType>directory</ResourceType><Content-Length>0</Content-Length></Properties></Blob></Blobs><NextMarker/></EnumerationResults>",
     )
     return
   }
@@ -338,8 +338,22 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
   let kind = Stands.asked(&t, "sr")
+  // A link to a folder is signed for the folder, whose name has as many parts as the link says.
+  var signed = a.name
+  if kind == "d" {
+    let r = stack(Texts.Cursor(rest = a.name))
+    let depth = Texts.parse_u64(text = Stands.asked(&t, "sdd")) else 0
+    for _ in 0..min(depth, 64) { let _ = r.read_part('/') }
+    signed = a.name[0..sat(length(a.name) - length(r.rest) - (if r.rest == "" then 0 else 1))] else ""
+  }
   let place = if kind == "c" then j.room.joined(["/blob/", account, "/", a.box])
-      else j.room.joined(["/blob/", account, "/", a.box, "/", a.name])
+      else j.room.joined(["/blob/", account, "/", a.box, "/", signed])
+  let is_one = if kind == "bv" then Stands.asked(&t, "versionid")
+      else if kind == "bs" then Stands.asked(&t, "snapshot")
+      else ""
+  if (kind == "bv" or kind == "bs") and is_one == "" {
+    return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "It does not say which version.")
+  }
   let order = stack(Texts.Cursor(rest = "racwdxyltfmeopi"))
   for c in Stands.asked(&t, "sp") {
     let _ = order.read_until(c) else {
@@ -372,7 +386,7 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
     "\n",
     kind,
     "\n",
-    Stands.asked(&t, "versionid"),
+    is_one,
     "\n",
     Stands.asked(&t, "ses"),
     "\n",
@@ -425,6 +439,18 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
       "This request is not authorized to perform this operation using this permission.",
     )
   }
+  let from_when = Dates.read_rfc3339(text = Stands.asked(&t, "st")) else 0
+  if from_when > now or (Dates.read_rfc3339(text = Stands.asked(&t, "skt")) else greatest(u64)) > now {
+    return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature not valid in the specified time frame.")
+  }
+  for one in stack([
+    Http.Header(name = "Cache-Control", value = Stands.asked(&t, "rscc")),
+    Http.Header(name = "Content-Disposition", value = Stands.asked(&t, "rscd")),
+    Http.Header(name = "Content-Encoding", value = Stands.asked(&t, "rsce")),
+    Http.Header(name = "Content-Language", value = Stands.asked(&t, "rscl"))
+  ]) {
+    if one.value != "" { Stands.put_header(&t, one.name, one.value) }
+  }
   Stands.tally(&t, "by delegation")
   return true
 }
@@ -448,8 +474,23 @@ positional fn delegation_key(t: &Stands.Talk) {
   let from = Dates.read_rfc3339(text = d.text_of(0, "Start")) else 0
   let until = Dates.read_rfc3339(text = d.text_of(0, "Expiry")) else 0
   let now = Stands.now(&t)
-  if from == 0 or until <= now or until > now + 7 * 86400 or until > sat(from + 7 * 86400) {
-    let _ = Stands.refuse_xml(&t, 400, "InvalidXmlNodeValue", "a key holds for seven days at most")
+  Stands.put_header(
+    &t,
+    "Date",
+    j.room.copy(Dates.http(seconds = min(now, Dates.seconds_end - 1), to = &stack([u8; Dates.longest]))),
+  )
+  if Stands.text_of(&Stands.stand_of(&t)[0], "no delegator") != "" {
+    let _ = Stands.refuse_xml(
+      &t,
+      403,
+      "AuthorizationPermissionMismatch",
+      "This request is not authorized to perform this operation using this permission.",
+    )
+    return
+  }
+  // The real service counts seven days from its own clock, and not from the start.
+  if from == 0 or until <= now or until > now + 7 * 86400 {
+    let _ = Stands.refuse_xml(&t, 400, "InvalidXmlNodeValue", "a key ends within seven days")
     return
   }
   Stands.tally(&t, "delegation key")

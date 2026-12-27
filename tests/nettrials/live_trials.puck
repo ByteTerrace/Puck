@@ -5,6 +5,8 @@
 ///     PUCK_LIVE_CONTAINER   a container of it that is there
 ///     PUCK_LIVE_PREFIX      the folder in it that the run may write to, and empties at its end, such as `trials/`
 ///     PUCK_LIVE_FORBIDDEN   a name in the container that the principal may not write, if its role has a condition
+///     PUCK_LIVE_FOLDERS     `yes` if the account has a hierarchical namespace
+///     PUCK_LIVE_ENCRYPTION  the name of an encryption scope of the account
 ///     PUCK_LIVE_VAULT       `https://<vault>.vault.azure.net`
 ///     PUCK_LIVE_CALLER      a token of a caller, with PUCK_LIVE_TENANT, PUCK_LIVE_CLIENT, PUCK_LIVE_IDENTITY (the client
 ///                           id of the identity of the machine) and PUCK_LIVE_SCOPE, to go on its behalf
@@ -95,7 +97,7 @@ positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
   things(&r, &j, &box)
   large(&r, &j, &box)
   forbidden(&r, &j, &box)
-  azure_links(&r, &j, &box)
+  azure_links(&r, &j, &box, &who)
   handed_over(&r, &j, &box)
   tidy(&r, &j, &box)
 }
@@ -116,21 +118,18 @@ positional fn handed_over(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let large = name_of(&j, "odd/parts")
   TrialRuns.works(&r, &j, "put in parts, if there is none", Storage.upload(&j, &box, large, parts, &new, &thing))
   TrialRuns.fails(&r, &j, "and once more", Storage.upload(&j, &box, large, parts, &new, &thing), .unmet, "")
-  let guest = stack(Credentials.Credential)
   let own = stack(Storage.Box)
   let all = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list, seconds = 600)))
   let page = stack(Storage.Page(prefix = name_of(&j, "odd/"), things = Lists.List(memory = [])))
-  let is_in = BlobLinks.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)))
-      and AzureBlobs.open(
-        &j,
-        &own,
-        j.variable("PUCK_LIVE_BLOBS"),
-        j.variable("PUCK_LIVE_CONTAINER"),
-        &guest,
-        &stack(AzureBlobs.Options),
-      )
-      and Storage.list(&j, &own, &page)
-  TrialRuns.works(&r, &j, "list with a signature that was handed over", is_in and page.things.count == 2)
+  let nobody = stack(Credentials.Credential)
+  Credentials.anonymous(&nobody)
+  let is_in = AzureBlobs.open_link(&j, &own, all, &nobody) != none and Storage.list(&j, &own, &page)
+  TrialRuns.works(
+    &r,
+    &j,
+    "list with a signature that was handed over",
+    is_in and count(for one in page.things.used() where not one.is_folder) == 2,
+  )
 }
 
 positional fn name_of(j: &Jobs.Job, name: [u8]) -> [u8] { return j.room.joined([j.variable("PUCK_LIVE_PREFIX"), name]) }
@@ -209,7 +208,7 @@ positional fn fetch(j: &Jobs.Job, url: Secrets.Secret, response: &HttpRequests.R
   return Secrets.is_there(url) and HttpRequests.send(&j, &request, &response)
 }
 
-positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, who: &Credentials.Credential) {
   TrialRuns.begin(&r, "links by a user delegation")
   let response = stack(HttpRequests.Response)
   let one = name_of(&j, "one")
@@ -221,7 +220,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     fetch(&j, link, &response) and response.status == 200 and response.body == "1",
   )
   let far = stack(BlobLinks.Terms(
-    blob = one,
+    name = one,
     permissions = "r",
     addresses = "198.51.100.10",
     correlation = "66666666-6666-4666-8666-666666666666",
@@ -246,6 +245,127 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     (response.status == 200 and response.body == "1") or what == "AuthorizationPermissionMismatch",
     what,
   )
+  let nobody = stack(Credentials.Credential)
+  let own = stack(Storage.Box)
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How)
+  Credentials.anonymous(&nobody)
+  let headers = stack(BlobLinks.Terms(
+    name = one,
+    permissions = "r",
+    start = sat(j.now() - 60),
+    cache_control = "no-store",
+    content_disposition = "attachment; filename=\"a b.zip\"",
+    content_encoding = "identity",
+    content_language = "de",
+    content_type = "text/x-trial",
+  ))
+  let is_read = fetch(&j, AzureBlobs.delegated_link(&j, &box, &headers), &response)
+  TrialRuns.works(
+    &r,
+    &j,
+    "a link with headers for the answer",
+    is_read
+        and response.body == "1"
+        and HttpRequests.header(&response, "Content-Disposition") == headers.content_disposition
+        and HttpRequests.header(&response, "Cache-Control") == "no-store"
+        and HttpRequests.header(&response, "Content-Language") == "de"
+        and HttpRequests.header(&response, "Content-Type") == "text/x-trial",
+  )
+  let writes = AzureBlobs.delegated_link(&j, &box, &stack(BlobLinks.Terms(name = one, permissions = "wcr")))
+  let is_open = (AzureBlobs.open_link(&j, &own, writes, &nobody) else "") == one
+  let parts: &[u8] = j.room.zeros(9 << 20)
+  let is_up = is_open
+      and Storage.put(&j, &own, one, "2", &how, &thing)
+      and Storage.upload(&j, &own, one, parts, &how, &thing)
+  TrialRuns.works(&r, &j, "a blob is written by a link to it, whole and in parts", is_up)
+  let is_gone = Storage.remove(&j, &own, one, &how)
+  TrialRuns.fails(&r, &j, "and not deleted", is_gone, .refused, "AuthorizationPermissionMismatch")
+  let is_back = Storage.put(&j, &box, one, "1", &how, &thing)
+  let version = j.room.copy(thing.version)
+  if version == "" {
+    TrialRuns.leave_out(&r, "a link to a version", "the account keeps none")
+  } else {
+    let _ = Storage.put(&j, &box, one, "newer", &how, &thing)
+    let terms = stack(BlobLinks.Terms(name = one, version = version, permissions = "r"))
+    let former = AzureBlobs.delegated_link(&j, &box, &terms)
+    TrialRuns.works(&r, &j, "a link to a version", is_back and reads(&j, former, &nobody, one, "1"))
+  }
+  let snapshot = snapshot_of(&j, one, &who)
+  let _ = Storage.put(&j, &box, one, "1", &how, &thing)
+  if snapshot == "" {
+    TrialRuns.leave_out(&r, "a link to a snapshot", "the account makes none")
+  } else {
+    let frozen = stack(BlobLinks.Terms(name = one, snapshot = snapshot, permissions = "r"))
+    let link_to = AzureBlobs.delegated_link(&j, &box, &frozen)
+    let was = if version == "" then "1" else "newer"
+    TrialRuns.works(&r, &j, "a link to a snapshot", reads(&j, link_to, &nobody, one, was))
+    let is_kept = Storage.remove(&j, &box, one, &how)
+    TrialRuns.fails(&r, &j, "delete what has a snapshot", is_kept, .unmet, "SnapshotsPresent")
+    let is_clean = AzureBlobs.remove_with_snapshots(&j, &box, one, &how)
+    TrialRuns.works(&r, &j, "delete it with its snapshot", is_clean and Storage.put(&j, &box, one, "1", &how, &thing))
+  }
+  let folder = j.room.joined([j.variable("PUCK_LIVE_PREFIX"), "deep/in it"])
+  let deep = j.room.joined([folder, "/a.txt"])
+  if is_set(&r, &j, "PUCK_LIVE_FOLDERS") {
+    let is_put = Storage.put(&j, &box, deep, "deep", &how, &thing)
+    let below = stack(BlobLinks.Terms(name = folder, is_folder = true, permissions = "r"))
+    let to_folder = AzureBlobs.delegated_link(&j, &box, &below)
+    TrialRuns.works(&r, &j, "a link to a folder", is_put and reads(&j, to_folder, &nobody, deep, "deep"))
+    let is_out = AzureBlobs.open_link(&j, &own, to_folder, &nobody) != none
+        and Storage.look(&j, &own, one, &how, &thing)
+    TrialRuns.fails(&r, &j, "and to nothing beside it", is_out, .refused, "")
+  }
+  if is_set(&r, &j, "PUCK_LIVE_ENCRYPTION") {
+    let scoped = stack(BlobLinks.Terms(
+      name = deep,
+      permissions = "cw",
+      encryption_scope = j.variable("PUCK_LIVE_ENCRYPTION"),
+    ))
+    let is_scoped = AzureBlobs.open_link(&j, &own, AzureBlobs.delegated_link(&j, &box, &scoped), &nobody) != none
+        and Storage.put(&j, &own, deep, "sealed", &how, &thing)
+    TrialRuns.works(&r, &j, "a link that says what encrypts", is_scoped)
+  }
+  let grant = stack(Admissions.Grant)
+  let claims = stack(JsonTrees.Tree)
+  let is_in = Credentials.get(&j, &who, &stack(Credentials.Want(scope = AzureBlobs.scope)), &grant)
+      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+  let mine = stack(BlobLinks.Terms(name = one, permissions = "r", delegated_user_object_id = claims.text_of("oid")))
+  let personal = AzureBlobs.delegated_link(&j, &box, &mine)
+  TrialRuns.works(&r, &j, "a link for one user, with their token", is_in and reads(&j, personal, &who, one, "1"))
+  let is_alone = reads(&j, personal, &nobody, one, "1")
+  TrialRuns.fails(&r, &j, "and without it", is_alone, .refused, "AuthenticationFailed")
+  let week = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = BlobLinks.week)))
+  TrialRuns.works(&r, &j, "a link for seven days", reads(&j, week, &nobody, one, "1"))
+  let short = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = 3)))
+  Surroundings.sleep(8000)
+  TrialRuns.fails(&r, &j, "one that is over", reads(&j, short, &nobody, one, "1"), .refused, "the link is over")
+}
+
+// Whether [link] opens a container, for [name], and lets read [text] there.
+positional fn reads(j: &Jobs.Job, link: Secrets.Secret, user: &Credentials.Credential, name: [u8], text: [u8]) -> bool {
+  let box = stack(Storage.Box)
+  let to: &[u8] = j.room.zeros(64)
+  let own = AzureBlobs.open_link(&j, &box, link, &user) else { return false }
+  let got = Storage.get(&j, &box, name, 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else { return false }
+  return Texts.starts_with(text = name, front = own) and StorageTrials.is_text(to, got, text)
+}
+
+// Makes a snapshot of the blob [name], which has a plain name, and returns the time that the service calls it by.
+positional fn snapshot_of(j: &Jobs.Job, name: [u8], who: &Credentials.Credential) -> [u8] {
+  let place = j.variable("PUCK_LIVE_BLOBS")
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(
+      method = "PUT",
+      url = j.room.joined([place, "/", j.variable("PUCK_LIVE_CONTAINER"), "/", name, "?comp=snapshot"]),
+      sends_zero_length = true,
+    ),
+    headers = j.room.copy(stack([Http.Header(name = "x-ms-version", value = BlobLinks.version)])),
+  ))
+  let response = stack(HttpRequests.Response)
+  let want = stack(Credentials.Want(scope = AzureBlobs.scope, origin = place))
+  if not Credentials.send(&j, &who, &want, &request, &response) { return "" }
+  return HttpRequests.header(&response, "x-ms-snapshot")
 }
 
 positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
@@ -254,7 +374,12 @@ positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   if prefix == "" { return }
   let page = stack(Storage.Page(prefix = prefix, things = Lists.List(memory = [])))
   var is_done = Storage.list(&j, &box, &page)
-  for one in page.things.used() { is_done = is_done and Storage.remove(&j, &box, one.name, &stack(Storage.How)) }
+  // Backwards, since a folder goes only once it is empty.
+  for i in 0..page.things.count {
+    let at = page.things.count - 1 - i else { break }
+    let one = page.things.get(at) else { break }
+    is_done = is_done and Storage.remove(&j, &box, one.name, &stack(Storage.How))
+  }
   let _ = is_done and Storage.list(&j, &box, &page)
   TrialRuns.works(&r, &j, "nothing is left under its folder", is_done and page.things.count == 0)
 }

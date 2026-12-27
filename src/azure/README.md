@@ -45,10 +45,16 @@ is public, and what Front Door signs in to by itself, takes `Credentials.anonymo
 
 ## Links
 
-A link is a user delegation SAS. The principal that opened the container gets a key for that from the service, which holds
-for seven days and is kept. Its role has to allow that on the account, as `Storage Blob Delegator` does.
-`Storage.link` returns a `Secrets.Secret`, since whoever has the address has the right that is in it, and
-`AzureBlobs.delegated_link` takes all that such a signature can say. `BlobLinks.sas` is the credential of whoever got one.
+A link is a user delegation SAS. The principal that opened the container gets a key for that from the service, which is
+kept in memory for as long as it holds. Its role has to allow that on the account, as `Storage Blob Delegator` does, and
+the link lets nobody do what the principal may not.
+
+- `Storage.link` makes one for a blob or the container: what it lets do, how long, from where.
+- `AzureBlobs.delegated_link` takes all that such a signature can say ([`BlobLinks.Terms`](blob_links.puck)): a version, a
+  snapshot or a folder, a start, headers for the answer, and the one user who may use it, with a token beside it.
+- `AzureBlobs.open_link` opens a container with a link that somebody handed over.
+
+A link is a `Secrets.Secret`, since whoever has the address has the right that is in it.
 
 The key of an account opens nothing here and signs nothing, on purpose: whoever has it may do anything, and it never ends.
 Take a principal with a role, and a link by it for whoever has none. The account can be set to refuse its keys.

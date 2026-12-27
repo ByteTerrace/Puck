@@ -51,7 +51,8 @@ export struct Thing {
   kind: [u8] = ""            /// What it holds, such as `text/plain`.
   version: [u8] = ""         /// The version that the service keeps of it, if it keeps some.
   metadata: [Pair] = []
-  is_folder: bool = false    /// Whether it stands for all names up to a [Page.delimiter].
+  /// Whether it stands for all names up to a [Page.delimiter], or is a folder of the service.
+  is_folder: bool = false
 }
 
 /// How something is done. The empty one will do for most.

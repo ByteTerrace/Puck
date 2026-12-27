@@ -1,6 +1,10 @@
 /// Links to blobs and containers: addresses that let whoever has them do some things for some time (shared access
 /// signatures, SAS). One is signed with a key that the service gives a principal for some days ("Create a user
-/// delegation SAS"), so it can do no more than the principal and ends with it. [AzureBlobs] makes them.
+/// delegation SAS"), so it can do no more than the principal, also if that loses a role later. To take back all links
+/// of an account, revoke its delegation keys. [AzureBlobs] makes links and opens them.
+///
+/// Not here are what the newest version of the service has beside this, headers and parameters that a request has to
+/// have (`srh`, `srq`), and a user of another tenant (`skdutid`).
 ///
 /// The key of an account signs nothing here, and no request either, since whoever has it may do anything for ever. A
 /// principal with a role does all of that ([Entra], [ManagedIdentities]).
@@ -37,48 +41,69 @@ positional fn mac(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secr
 
 // ---- One that was handed over
 
-/// A shared access signature that somebody handed over: what stands behind the `?` of such an address, with or without
-/// it. The service judges what it allows and for how long. Only what belongs to a signature may stand in it, since its
-/// parameters go with every request.
-export positional fn sas(j: &Jobs.Job, to: &Credentials.Credential, signature: Secrets.Secret) -> bool {
+// The signature, and whoever goes along with it.
+struct Handed { signature: Secrets.Secret user: Credentials.Credential }
+
+foreign puck {
+  fn put_on(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32
+  fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32
+}
+
+/// A shared access signature that somebody handed over: what stands behind the `?` of a link, with or without it. The
+/// service judges what it allows and for how long. Its parameters go with every request, so nothing foreign may stand
+/// among them. [user] goes along with it: the one that it is bound to ([Terms.delegated_user_object_id]), or
+/// [Credentials.anonymous] with any other.
+export positional fn sas(
+  j: &Jobs.Job,
+  to: &Credentials.Credential,
+  signature: Secrets.Secret,
+  user: &Credentials.Credential,
+) -> bool {
   j.clear()
   to = Credentials.Credential()
   let r = stack(Texts.Cursor(rest = Secrets.reveal(signature)))
   let _ = r.consume_prefix("?")
-  let bare = r.rest
-  if not is_signature(bare) {
-    return j.fail(
-      .wrong,
-      ["shared access signature: it takes what stands behind the `?` of the address, with a `sig` and nothing foreign"],
-    )
+  if not is_signature(r.rest) {
+    return j.fail(.wrong, ["a link: behind its `?` there have to be a `sig` and nothing foreign"])
   }
   let room = &j.base_of()[0].room
-  let own = room.copy(stack([Secrets.kept(bare, &room)]))
+  let own = room.copy(stack([Handed(signature = Secrets.kept(r.rest, &room), user = user)]))
   if room.short { return j.short() }
   to = Credentials.Credential(
-    name = "shared access signature",
-    gives = u64(address(give_signature)),
+    name = "a link",
+    gives = u64(address(give_user)),
     applies = u64(address(apply_signature)),
+    hears = u64(address(hear_user)),
     own = u64(address(own)),
     is_kept = false,
   )
   return true
 }
 
-fn give_signature(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
-  Credentials.grant_at(to)[0].value = view_from_pointer(&[Secrets.Secret], own, 1)[0]
-  return 1
+fn give_user(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let wanted = &Credentials.want_at(want)[0]
+  let handed = &view_from_pointer(&[Handed], own, 1)[0]
+  let is_got = Credentials.get(&Jobs.at_address(job)[0], &handed.user, &wanted, &Credentials.grant_at(to)[0])
+  // It is this credential that puts the grant on, also if a chain has found it.
+  wanted.giver = 0
+  return if is_got then 1 else 0
 }
 
-// All parameters of a signature begin with `s`, or with `rsc` for the headers of the answer. Of those that choose what
-// a request does, `snapshot` alone does so too.
+fn hear_user(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
+  let user = &view_from_pointer(&[Handed], own, 1)[0].user
+  if user.hears == 0 { return 0 }
+  return hear(at = ptr(user.hears), job = job, own = ptr(user.own), want = want, response = response)
+}
+
+// All parameters of a signature begin with `s`, or with `rsc` for the headers of the answer. A link to a version or a
+// snapshot says which one beside that. Nothing else may choose what a request does.
 positional fn is_signature(query: [u8]) -> bool {
   if any(for c in query { c <= ' ' or c >= 127 or c == '#' or c == '?' }) { return false }
   let r = stack(Texts.Cursor(rest = query))
   while r.rest != "" bound greatest(u32) {
     let name = Texts.nth_part(r.read_part('&'), '=', 0)
     let is_own = Texts.starts_with(text = name, front = "s") or Texts.starts_with(text = name, front = "rsc")
-    if not is_own or name == "snapshot" or not all(for c in name { c >= 'a' and c <= 'z' }) { return false }
+    if not (is_own or name == "versionid") or not all(for c in name { c >= 'a' and c <= 'z' }) { return false }
   }
   return (Urls.value_of(pairs = query, name = "sig") else "") != ""
 }
@@ -95,8 +120,7 @@ example {
     "sig=a&sig=b",
     "sig=a&comp=metadata",
     "sig=a&%63omp=metadata",
-    "sig=a&snapshot=x",
-    "sig=a&s%6eapshot=x",
+    "sig=a&s%69=x",
     "sig=a#b",
     "sig=a b",
     "x?sig=a",
@@ -107,36 +131,75 @@ example {
 
 fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
+  let handed = &view_from_pointer(&[Handed], own, 1)[0]
   let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
   let url = asked.message.url
-  let text = Secrets.reveal(Credentials.grant_at(grant)[0].value)
+  let text = Secrets.reveal(handed.signature)
   // A second try finds it there already. Elsewhere in the address it would be the name of something.
-  if Texts.ends_with(text = url, end = text) { return 1 }
-  asked.message.url = j.room.joined([url, if Texts.find(text = url, part = "?") == none then "?" else "&", text])
+  if not Texts.ends_with(text = url, end = text) {
+    asked.message.url = j.room.joined([url, if Texts.find(text = url, part = "?") == none then "?" else "&", text])
+  }
+  if j.room.short { let _ = j.short() return 0 }
+  if handed.user.applies != 0 {
+    return put_on(
+      at = ptr(handed.user.applies),
+      job = job,
+      own = ptr(handed.user.own),
+      want = want,
+      request = request,
+      grant = grant,
+    )
+  }
+  let token = j.room.joined(["Bearer ", Secrets.reveal(Credentials.grant_at(grant)[0].value)])
+  Credentials.put_header(&j, &asked, "Authorization", token)
   if j.room.short { let _ = j.short() return 0 }
   return 1
 }
 
+/// Whether [who] is a link whose end is over by the clock of [j]. The service says so in words that nobody knows.
+export positional fn is_over(j: &Jobs.Job, who: &Credentials.Credential) -> bool {
+  if who.applies != u64(address(apply_signature)) { return false }
+  let signature = Secrets.reveal(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature)
+  let end = Urls.value_of(pairs = signature, name = "se") else { return false }
+  let text = Urls.decode(text = end, form = false, to = &j.room.zeros(length(end))) else { return false }
+  return j.now() >= (Dates.read_rfc3339(text = text) else greatest(u64))
+}
+
 // ---- One that is made
 
-/// What a link lets whoever has it do.
-export struct Terms {
+/// Where a link leads to, beside its [Terms].
+export struct Place {
   account: [u8] = ""
   container: [u8] = ""
-  blob: [u8] = ""              /// Empty for all of the container.
+  is_open: bool = false        /// Whether it works without TLS, as only a stand-in of a test needs.
+}
+
+/// What a link lets whoever has it do. As in `BlobSasBuilder` of the .NET SDK, what is empty is not said.
+export struct Terms {
+  name: [u8] = ""              /// The blob or the folder, or empty for all of the container.
+  /// Whether [name] is a folder, for all that lies in it. Only an account with a hierarchical namespace has folders.
+  is_folder: bool = false
+  version: [u8] = ""           /// Which version of the blob, as [Storage.Thing.version] says it.
+  snapshot: [u8] = ""          /// Or which snapshot of it, by the time that the service calls it.
   /// The letters of the service, such as `r` for read, `cw` for write, `d` for delete and `l` for list.
   permissions: [u8] = ""
   start: u64 = 0               /// The second since 1970 from which on it holds, or 0 for at once.
-  expiry: u64 = 0
+  expiry: u64 = 0              /// The one at which it ends.
   addresses: [u8] = ""         /// `a.b.c.d` or `a.b.c.d-e.f.g.h`: from where only.
-  is_open: bool = false        /// Whether it works without TLS, as only a stand-in of a test needs.
-  version_id: [u8] = ""
-  // Each of these is a UUID:
-  correlation: [u8] = ""       /// What the logs of the service show with each use (`scid`).
-  /// Whom the service takes for the one who asks (`saoid`). It believes a principal whose role is `Storage Blob Data
-  /// Owner`, and refuses the link of any other.
+  cache_control: [u8] = ""     /// This and the next four are headers that the answer to a read has instead of its own.
+  content_disposition: [u8] = ""        /// Such as `attachment; filename="a.zip"`, for a browser that has to save it.
+  content_encoding: [u8] = ""
+  content_language: [u8] = ""
+  content_type: [u8] = ""
+  encryption_scope: [u8] = ""  /// What encrypts a blob that is written by it.
+  correlation: [u8] = ""       /// A UUID that the logs of the service show with each use (`scid`).
+  /// The object id of whom the service takes for the one who asks (`saoid`). It believes a principal whose role is
+  /// `Storage Blob Data Owner`, and refuses the link of any other.
   authorized_object_id: [u8] = ""
-  delegated_user_object_id: [u8] = ""   /// The only user who may use it, with a token of their own (`sduoid`).
+  /// The same, and the service looks whether the lists of access of the folder let that one in (`suoid`).
+  unauthorized_object_id: [u8] = ""
+  /// The object id of the only user who may use it, with a token of their own beside it (`sduoid`).
+  delegated_user_object_id: [u8] = ""
 }
 
 /// The key that the service gives a principal ("Get User Delegation Key").
@@ -207,9 +270,25 @@ export positional fn check(j: &Jobs.Job, t: &Terms, now: u64) -> bool {
   if t.addresses != "" and not is_range(t.addresses) {
     return j.fail(.wrong, ["a link: its addresses are `a.b.c.d` or `a.b.c.d-e.f.g.h`, the lower one first"])
   }
-  for id in stack([t.correlation, t.authorized_object_id, t.delegated_user_object_id]) {
+  for id in stack([t.correlation, t.authorized_object_id, t.unauthorized_object_id, t.delegated_user_object_id]) {
     if id != "" and Uuids.read(id) == none {
       return j.fail(.wrong, ["a link: the correlation and the users in one are UUIDs"])
+    }
+  }
+  if t.authorized_object_id != "" and t.unauthorized_object_id != "" {
+    return j.fail(.wrong, ["a link: it can name one user of the two kinds"])
+  }
+  let kinds = count(for is_one in stack([t.is_folder, t.version != "", t.snapshot != ""]) where is_one)
+  if kinds > 1 or (kinds == 1 and t.name == "") {
+    return j.fail(.wrong, ["a link: it is for a folder, a version or a snapshot, by a name, and for one of them"])
+  }
+  // A line break would move the lines that are signed.
+  for text in stack([
+    t.version, t.snapshot, t.encryption_scope, t.cache_control, t.content_disposition, t.content_encoding,
+    t.content_language, t.content_type
+  ]) {
+    if any(for c in text { c < ' ' or c == 127 }) {
+      return j.fail(.wrong, ["a link: a header, a version, a snapshot or a scope has a line break in it"])
     }
   }
   return true
@@ -220,16 +299,23 @@ positional fn time_text(j: &Jobs.Job, seconds: u64) -> [u8] {
   return j.room.copy(Dates.rfc3339(seconds = min(seconds, Dates.seconds_end - 1), to = &stack([u8; Dates.longest])))
 }
 
+// What a link is for, in the words of `sr`.
 positional fn resource_kind(t: &Terms) -> [u8] {
-  return if t.blob == "" then "c" else if t.version_id != "" then "bv" else "b"
+  return if t.name == "" then "c"
+      else if t.is_folder then "d"
+      else if t.version != "" then "bv"
+      else if t.snapshot != "" then "bs"
+      else "b"
 }
 
-positional fn protocols(t: &Terms) -> [u8] { return if t.is_open then "https,http" else "https" }
-
-positional fn canonical(j: &Jobs.Job, t: &Terms) -> [u8] {
-  if t.blob == "" { return j.room.joined(["/blob/", t.account, "/", t.container]) }
-  return j.room.joined(["/blob/", t.account, "/", t.container, "/", t.blob])
+// How many folders deep [name] lies (`sdd`).
+positional fn depth(name: [u8]) -> u64 {
+  return count(for i in 0..length(name) where name[i] != '/' and (i == 0 or name[i - 1] == '/'))
 }
+
+example { depth("a") == 1 and depth("a/b/c") == 3 and depth("/a/b/") == 2 }
+
+positional fn protocols(at: &Place) -> [u8] { return if at.is_open then "https,http" else "https" }
 
 positional fn lines(j: &Jobs.Job, texts: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
@@ -241,14 +327,14 @@ positional fn lines(j: &Jobs.Job, texts: [[u8]]) -> [u8] {
 }
 
 // What is signed, by the layout of version 2025-07-05. From 2026-04-06 on there are two lines more.
-positional fn string_to_sign(j: &Jobs.Job, t: &Terms, d: &DelegationKey) -> [u8] {
+positional fn string_to_sign(j: &Jobs.Job, at: &Place, t: &Terms, d: &DelegationKey) -> [u8] {
   return lines(
     &j,
     [
       t.permissions,
       time_text(&j, t.start),
       time_text(&j, t.expiry),
-      canonical(&j, &t),
+      j.room.joined(["/blob/", at.account, "/", at.container, if t.name == "" then "" else "/", t.name]),
       d.object,
       d.tenant,
       d.start,
@@ -256,21 +342,21 @@ positional fn string_to_sign(j: &Jobs.Job, t: &Terms, d: &DelegationKey) -> [u8]
       d.service,
       d.version,
       t.authorized_object_id,
-      "",                          // signedUnauthorizedUserObjectId
+      t.unauthorized_object_id,
       t.correlation,
       "",                          // signedKeyDelegatedUserTenantId
       t.delegated_user_object_id,
       t.addresses,
-      protocols(&t),
+      protocols(&at),
       version,
       resource_kind(&t),
-      t.version_id,
-      "",                          // signedEncryptionScope
-      "",                          // rscc, rscd, rsce, rscl and rsct
-      "",
-      "",
-      "",
-      ""
+      if t.snapshot != "" then t.snapshot else t.version,
+      t.encryption_scope,
+      t.cache_control,
+      t.content_disposition,
+      t.content_encoding,
+      t.content_language,
+      t.content_type
     ],
   )
 }
@@ -284,22 +370,26 @@ positional fn put(j: &Jobs.Job, to: &Lists.List(u8), name: [u8], value: [u8]) {
   for c in value { j.room.push_all(&to, Urls.encoded(c, false, &one)) }
 }
 
-/// Returns the parameters of a signature for [t], which [check] has found good, with the key [d]. An empty secret once
-/// the job says why not.
-export positional fn sign(j: &Jobs.Job, t: &Terms, d: &DelegationKey) -> Secrets.Secret {
-  let signature = mac(&j, d.value, string_to_sign(&j, &t, &d))
+/// Returns the parameters of a link to [at] for [t], which [check] has found good, signed with [d]. An empty secret
+/// once the job says why not.
+export positional fn sign(j: &Jobs.Job, at: &Place, t: &Terms, d: &DelegationKey) -> Secrets.Secret {
+  let signature = mac(&j, d.value, string_to_sign(&j, &at, &t, &d))
   if not Secrets.is_there(signature) and not j.room.short {
     let _ = j.fail(.failed, ["a link: the key that the service gave to sign it is no Base64"])
     return Secrets.Secret()
   }
   let all = stack(Lists.List(u8))
+  put(&j, &all, "versionid", t.version)
+  put(&j, &all, "snapshot", t.snapshot)
   put(&j, &all, "sv", version)
   put(&j, &all, "sr", resource_kind(&t))
+  if t.is_folder { put(&j, &all, "sdd", j.room.decimal(depth(t.name))) }
   put(&j, &all, "sp", t.permissions)
   put(&j, &all, "st", time_text(&j, t.start))
   put(&j, &all, "se", time_text(&j, t.expiry))
   put(&j, &all, "sip", t.addresses)
-  put(&j, &all, "spr", protocols(&t))
+  put(&j, &all, "spr", protocols(&at))
+  put(&j, &all, "ses", t.encryption_scope)
   put(&j, &all, "skoid", d.object)
   put(&j, &all, "sktid", d.tenant)
   put(&j, &all, "skt", d.start)
@@ -307,9 +397,14 @@ export positional fn sign(j: &Jobs.Job, t: &Terms, d: &DelegationKey) -> Secrets
   put(&j, &all, "sks", d.service)
   put(&j, &all, "skv", d.version)
   put(&j, &all, "saoid", t.authorized_object_id)
+  put(&j, &all, "suoid", t.unauthorized_object_id)
   put(&j, &all, "scid", t.correlation)
   put(&j, &all, "sduoid", t.delegated_user_object_id)
-  put(&j, &all, "versionid", t.version_id)
+  put(&j, &all, "rscc", t.cache_control)
+  put(&j, &all, "rscd", t.content_disposition)
+  put(&j, &all, "rsce", t.content_encoding)
+  put(&j, &all, "rscl", t.content_language)
+  put(&j, &all, "rsct", t.content_type)
   put(&j, &all, "sig", Secrets.reveal(signature))
   if j.room.short {
     let _ = j.short()
