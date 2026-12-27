@@ -1056,41 +1056,65 @@ positional fn vaults(r: &TrialRuns.Run) {
     is_set = is_set and KeyVaults.put(&j, place, &who, name, Secrets.lying("a \"word\"\n"), "text/plain")
   }
   TrialRuns.works(&r, &j, "set, with the tenant and the scope of its challenge", is_set)
+  TrialRuns.hold(&r, "and asks for that once for all of them", TrialRuns.count(&r, "vault asked") == 1, "")
   let got = KeyVaults.get(&j, place, &who, "second", "")
   TrialRuns.works(&r, &j, "get", Secrets.reveal(got) == "a \"word\"\n")
   let page = stack(KeyVaults.Page)
   let is_listed = KeyVaults.list(&j, place, &who, &page)
       and page.secrets.count == 2
-      and Secrets.is_there(page.marker)
+      and page.marker != ""
       and KeyVaults.list(&j, place, &who, &page)
       and page.secrets.count == 1
-      and not Secrets.is_there(page.marker)
+      and page.marker == ""
   TrialRuns.works(&r, &j, "list all pages", is_listed)
   TrialRuns.teach(&r, "bad vault page", "yes")
-  let bad = KeyVaults.list(&j, place, &who, &page)
+  let is_led = KeyVaults.list(&j, place, &who, &page) and KeyVaults.list(&j, place, &who, &page)
+  TrialRuns.fails(&r, &j, "a next page at another place", is_led, .failed, "another place")
+  TrialRuns.teach(&r, "bad vault page", "")
+  TrialRuns.teach(&r, "vault moved", "yes")
+  let asked = TrialRuns.count(&r, "vault asked")
+  let other = KeyVaults.get(&j, place, &who, "second", "")
   TrialRuns.fails(
     &r,
     &j,
-    "reject another origin before returning its marker",
-    bad or page.secrets.count != 1 or Secrets.is_there(page.marker),
-    .failed,
-    "nextLink",
+    "a vault that moved to a tenant that is not allowed",
+    Secrets.is_there(other) or TrialRuns.count(&r, "vault asked") != asked + 1,
+    .refused,
+    "tenant",
   )
-  TrialRuns.teach(&r, "bad vault page", "")
-  TrialRuns.teach(&r, "vault moved", "yes")
-  let other = KeyVaults.get(&j, place, &who, "second", "")
-  TrialRuns.fails(&r, &j, "a fresh challenge sees a tenant change", Secrets.is_there(other), .refused, "tenant")
   TrialRuns.teach(&r, "vault moved", "")
-  let reflected = KeyVaults.put(&j, place, &who, "reflection", Secrets.lying("brief"), "")
-  TrialRuns.hold(
+  TrialRuns.works(
     &r,
-    "a short reflected secret only appears in the private error body",
-    not reflected
-        and Texts.find(text = j.reason(), part = "brief") == none
-        and Jobs.code(&j) == ""
-        and Texts.find(text = Secrets.reveal(j.error_body), part = "brief") != none,
-    "",
+    &j,
+    "and moved back",
+    Secrets.is_there(KeyVaults.get(&j, place, &who, "second", "")) and KeyVaults.remove(&j, place, &who, "none"),
   )
+  let reflected = KeyVaults.put(&j, place, &who, "reflection", Secrets.lying("brief"), "")
+  TrialRuns.fails(
+    &r,
+    &j,
+    "an answer that repeats the secret",
+    reflected or Texts.find(text = j.reason(), part = "brief") != none,
+    .wrong,
+    "BadParameter",
+  )
+  let fresh = &TrialRuns.new_job(&r)[0] else { return }
+  let another = stack(Credentials.Credential)
+  let is_new = Entra.application(&fresh, &another, &app, &stack(Entra.Options))
+  for resource in stack(["https://vault.azure.net.example", "https://management.azure.com", "https://azure.net"]) {
+    TrialRuns.teach(&r, "vault resource", resource)
+    let got_it = KeyVaults.get(&fresh, place, &another, "second", "")
+    TrialRuns.fails(
+      &r,
+      &fresh,
+      j.room.joined(["a vault that wants a token for ", resource]),
+      not is_new or Secrets.is_there(got_it),
+      .refused,
+      "gets none",
+    )
+  }
+  TrialRuns.teach(&r, "vault resource", "")
+  TrialRuns.end_job(&fresh)
   TrialRuns.works(&r, &j, "delete", KeyVaults.remove(&j, place, &who, "second"))
   TrialRuns.fails(
     &r,
@@ -1101,7 +1125,14 @@ positional fn vaults(r: &TrialRuns.Run) {
     "SecretNotFound",
   )
   let reuse = KeyVaults.put(&j, place, &who, "second", Secrets.lying("new"), "")
-  TrialRuns.fails(&r, &j, "soft deletion reserves the name", reuse or j.status != 409, .unmet, "Conflict")
+  TrialRuns.fails(
+    &r,
+    &j,
+    "soft deletion reserves the name",
+    reuse or j.status != 409,
+    .unmet,
+    "ObjectIsDeletedButRecoverable",
+  )
   TrialRuns.end_job(&j)
 }
 

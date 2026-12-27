@@ -1,12 +1,18 @@
-/// Azure Key Vault secrets. Each operation first makes a bodyless, anonymous request. A vault can move to another
-/// tenant, so only this call uses the challenge. The credential decides which tenants it allows.
+/// Secrets in Azure Key Vault: get, put, list and remove.
 ///
-///     let value = KeyVaults.get(&j, "https://example.vault.azure.net", &who, "name", "")
+///     let value = KeyVaults.get(&j, "https://<vault>.vault.azure.net", &who, "name", "")
 ///     if not Secrets.is_there(value) { return false }
 ///
-/// Use the normal vault name even with Private Link. DNS routes it to the private address. Managed HSM only stores
-/// keys. Browsers cannot reach a vault across origins. All results live until the job begins again or closes.
+/// A vault has its own name also behind a private endpoint, and the names of the system lead to that. A vault says
+/// itself which tenant its tokens come from. The first request to one asks for that, without a token and without a
+/// secret, and the answer is kept until the vault turns a token down, since a vault can move to another tenant. Whether
+/// a token of that tenant is given at all is up to the credential.
+///
+/// To recover a deleted secret, to purge one, and to set its dates or tags are left to the tools of whoever runs the
+/// vault. A page cannot reach a vault, since the service answers no request of another origin (CORS). Have a server
+/// read the secret.
 raw module KeyVaults
+import Admissions
 import Credentials
 import Http
 import HttpRequests
@@ -20,35 +26,30 @@ import Texts
 import Urls
 import Uuids
 
-// Key Vault data plane, Set Secret and Get Secrets. The page limit counts base names, not versions.
-const api: [u8] = "api-version=2026-04-01"
-const most_results: u32 = 25
-const most_bytes: u32 = 25 * 1024
-// Key Vault object identifiers and resource naming rules.
-const longest_name: u32 = 127
-const version_digits: u32 = 32
-const shortest_vault: u32 = 3
-const longest_vault: u32 = 24
+// All that is asked for here is in every version since 7.0. This one is older than the newest, so that the vaults of
+// every cloud have it.
+const api: [u8] = "api-version=7.4"
 const path: [u8] = "/secrets"
-const json: [u8] = "application/json"
-const invalid_name: [u8] = "use 1 to 127 letters, digits or hyphens for the secret name"
+// The most that "Get Secrets" gives at a time.
+const page_size: [u8] = "25"
+// "Vault name and object name": the length of the name of a secret.
+const longest_name: u32 = 127
 
-/// What a list tells about the latest version. An absent attribute stays unknown.
+/// What a list tells of the newest version of a secret.
 export struct Properties {
   name: [u8] = ""
-  id: [u8] = ""
   content_type: [u8] = ""
-  updated: u64? = none
-  is_enabled: bool? = none
+  updated: u64 = 0           /// The second since 1970 of the last change.
+  is_enabled: bool = true    /// Whether its value can be read.
 }
 
-/// One page of base identifiers. Keep [marker] opaque. It is empty initially and after the last page.
+/// A part of a list.
 export struct Page {
-  marker: Secrets.Secret
+  marker: [u8] = ""          /// Where to go on. [list] sets it, and it is empty behind the last page.
   secrets: Lists.List(Properties)
 }
 
-// JsonRooms serializes a view, so reveal only while building the body in the job's wiped memory.
+// What a vault takes for a secret.
 struct Written { value: [u8] content_type: [u8] = "" as "contentType" }
 
 positional fn is_name(name: [u8]) -> bool {
@@ -57,240 +58,166 @@ positional fn is_name(name: [u8]) -> bool {
       and all(for c in name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' })
 }
 
-positional fn is_version(version: [u8]) -> bool {
-  return length(version) == version_digits and all(for c in version { Texts.is_lower_hex(c = Texts.lowercase(c = c)) })
-}
-
-// The three data plane suffixes in "About keys, secrets, and certificates". No arbitrary parent domain.
-struct Cloud { host: [u8] resource: [u8] authority: [u8] }
-const public: Cloud = Cloud(
-  host = "vault.azure.net",
-  resource = "https://vault.azure.net",
-  authority = "login.microsoftonline.com",
-)
-const clouds: [Cloud] = [
-  public,
-  Cloud(host = "vault.azure.cn", resource = "https://vault.azure.cn", authority = "login.chinacloudapi.cn"),
-  Cloud(
-    host = "vault.usgovcloudapi.net",
-    resource = "https://vault.usgovcloudapi.net",
-    authority = "login.microsoftonline.us",
-  )
-]
-
-positional fn cloud_of(vault: [u8], to: &Cloud) -> bool {
+// The domain that [vault] lies in, which is what its tokens are for: `vault.azure.net` of `<vault>.vault.azure.net`, and
+// `vault.` with another end in the other clouds. Empty for what is no address of a vault. A stand-in on this machine
+// plays one of the public cloud.
+positional fn domain_of(vault: [u8]) -> [u8] {
   let at = stack(Urls.Url)
-  if not Urls.read(text = vault, to = &at)
-      or at.path != ""
-      or at.is_v6
-      or any(for c in vault { c == '?' or c == '#' }) {
-    return false
+  if not Urls.read(text = vault, to = &at) or at.path != "" or any(for c in vault { c == '?' or c == '#' }) {
+    return ""
   }
-  if at.host == "127.0.0.1" and at.scheme == "http" {
-    to = public
-    return true
-  }
-  if at.scheme != "https" or at.port != 443 { return false }
+  if at.scheme == "http" and at.host == "127.0.0.1" { return "vault.azure.net" }
   let r = stack(Texts.Cursor(rest = at.host))
   let name = r.read_part('.')
-  if length(name) < shortest_vault
-      or length(name) > longest_vault
-      or not is_name(name)
-      or not Texts.is_letter(c = name[0])
-      or Texts.ends_with(text = name, end = "-")
-      or Texts.find(text = name, part = "--") != none {
-    return false
-  }
-  for cloud in clouds {
-    if Texts.is_same_word(a = r.rest, b = cloud.host) {
-      to = cloud
-      return true
-    }
-  }
-  return false
-}
-
-// Accept the documented quoted Bearer parameters in either order. Never combine two challenges or follow the
-// authorization URI. Only its directory ID is input to the configured credential (RFC 9110 section 11).
-positional fn directory(header: [u8], cloud: &Cloud) -> [u8] {
-  let r = stack(Texts.Cursor(rest = header))
-  if not Texts.is_same_word(a = r.read_part(' '), b = "Bearer") { return "" }
-  var tenant = ""
-  var audience = false
-  while r.rest != "" bound greatest(u32) {
-    let key = Texts.trimmed(r.read_part('='))
-    r.rest = Texts.trimmed(r.rest)
-    if not r.consume_prefix("\"") { return "" }
-    let value = r.read_until('"') else { return "" }
-    if Texts.is_same_word(a = key, b = "authorization") or Texts.is_same_word(a = key, b = "authorization_uri") {
-      let at = stack(Urls.Url)
-      if tenant != ""
-          or not Urls.read(text = value, to = &at)
-          or at.is_v6
-          or at.scheme != "https"
-          or at.port != 443
-          or any(for c in value { c == '?' or c == '#' }) {
-        return ""
-      }
-      let alias = (cloud.host == public.host and at.host == "login.windows.net")
-          or (cloud.host == "vault.azure.cn" and at.host == "login.partner.microsoftonline.cn")
-      if at.host != cloud.authority and not alias { return "" }
-      tenant = at.path[1..] else ""
-      if Uuids.read(tenant) == none { return "" }
-    } else if Texts.is_same_word(a = key, b = "resource") {
-      if audience or value != cloud.resource { return "" }
-      audience = true
-    } else if Texts.is_same_word(a = key, b = "scope") {
-      let scope = stack(Texts.Cursor(rest = value))
-      if audience or not scope.consume_prefix(cloud.resource) or scope.rest != "/.default" { return "" }
-      audience = true
-    } else {
-      return ""
-    }
-    r.rest = Texts.trimmed(r.rest)
-    if r.rest != "" and (not r.consume_prefix(",") or r.rest == "") { return "" }
-  }
-  return if audience then tenant else ""
+  let is_vault = Texts.is_same_word(a = at.scheme, b = "https")
+      and at.port == 443
+      and is_name(name)
+      and Texts.starts_with(text = r.rest, front = "vault.")
+      and not Texts.ends_with(text = r.rest, end = ".")
+  return if is_vault then r.rest else ""
 }
 
 example {
-  let cloud = stack(Cloud)
-  cloud_of("https://test.vault.azure.net", &cloud)
-  directory(
-    "Bearer authorization=\"https://login.windows.net/11111111-1111-4111-8111-111111111111\", resource=\"https://vault.azure.net\"",
-    &cloud,
-  ) != ""
-  directory(
-    "Bearer resource=\"https://azure.net\", authorization=\"https://login.windows.net/11111111-1111-4111-8111-111111111111\"",
-    &cloud,
-  ) == ""
-  directory(
-    "Bearer resource=\"https://vault.azure.net|other\", authorization=\"https://login.windows.net/11111111-1111-4111-8111-111111111111\"",
-    &cloud,
-  ) == ""
-  cloud_of("https://test.vault.azure.cn", &cloud)
-  cloud_of("https://test.vault.usgovcloudapi.net", &cloud)
+  domain_of("https://test.vault.azure.net") == "vault.azure.net"
+  domain_of("https://test.vault.usgovcloudapi.net") == "vault.usgovcloudapi.net"
+  domain_of("http://127.0.0.1:81") == "vault.azure.net"
   for bad in stack([
-    "https://test.managedhsm.azure.net",
-    "https://test.vault.azure.net?",
-    "https://test.vault.azure.net.evil",
-    "https://test.other.vault.azure.net",
-    "http://169.254.169.254",
+    "http://test.vault.azure.net",
     "https://test.vault.azure.net:444",
+    "https://test.vault.azure.net/secrets",
+    "https://test.vault.azure.net?",
+    "https://test.vault.azure.net.",
+    "https://a@test.vault.azure.net",
+    "https://vault.azure.net",
+    "https://test.managedhsm.azure.net",
+    "https://test.example/vault.azure.net",
+    "https://test%2evault.azure.net",
+    "https://[::1]",
+    "http://169.254.169.254",
   ]) {
-    not cloud_of(bad, &cloud)
+    domain_of(bad) == ""
   }
-  let name = stack([u8; longest_name + 1])
-  for i in 0..length(name) { name[i] = 'x' }
-  is_name(name[0..longest_name]) and not is_name(name) and not is_name("a/b")
-  is_version("abcde0123456789abcde0123456789ab") and not is_version("../")
+  is_name("a-1") and not is_name("") and not is_name("a/b") and not is_name("..") and not is_name("a_b")
 }
 
-// A server can echo even a short secret in either error field. Only report known service codes and local advice.
-positional fn failed(j: &Jobs.Job, response: &HttpRequests.Response, what: [u8], d: &JsonTrees.Tree) -> bool {
+// Reads the tenant that tokens come from out of the 401 of a vault in [domain] ("Authentication, requests, and
+// responses"). A vault that wants a token for another place than its own domain gets none, as in
+// `ChallengeBasedAuthenticationPolicy` of the .NET SDK: that would be good at a real one. The host that it names for the
+// sign-in is not used, since a credential has its own.
+positional fn tenant_in(j: &Jobs.Job, response: &HttpRequests.Response, domain: [u8]) -> [u8] {
+  var resource = Credentials.challenge(&response, "Bearer", "resource")
+  if resource == "" { resource = Credentials.challenge(&response, "Bearer", "scope") }
+  var authority = Credentials.challenge(&response, "Bearer", "authorization")
+  if authority == "" { authority = Credentials.challenge(&response, "Bearer", "authorization_uri") }
+  let at = stack(Urls.Url)
+  if not Urls.read(text = resource, to = &at) or not Texts.is_same_word(a = at.host, b = domain) {
+    let _ = j.fail(.refused, ["the vault does not want a token for `", domain, "`, where it lies, so it gets none"])
+    return ""
+  }
+  let tenant = if Urls.read(text = authority, to = &at) then Texts.nth_part(at.path, '/', 1) else ""
+  if Uuids.read(tenant) == none {
+    let _ = j.fail(.failed, ["the vault does not say which tenant its tokens come from"])
+    return ""
+  }
+  return tenant
+}
+
+// Notes what a vault says of a mistake: the code within the other one, which is the narrower of the two. The answer to
+// a secret that is written could repeat it, so [has_text] leaves out the rest of what it says.
+positional fn failed(j: &Jobs.Job, response: &HttpRequests.Response, what: [u8], has_text: bool) -> bool {
+  let d = stack(JsonTrees.Tree)
+  let _ = d.read_from(response.body, &j.room)
   let error = d.member(0, "error")
-  let outer = d.text(d.member(error, "code"))
   let inner = d.text(d.member(d.member(error, "innererror"), "code"))
-  var code = ""
-  for known in stack([
-    "BadParameter",
-    "Unauthorized",
-    "Forbidden",
-    "SecretNotFound",
-    "ObjectIsDeletedButRecoverable",
-    "Conflict",
-    "TooManyRequests",
-    "ServiceUnavailable",
-    "InternalServerError",
-    "ForbiddenByFirewall",
-    "ForbiddenByRbac",
-    "ForbiddenByPolicy",
-    "ForbiddenByConnection",
-    "SecretDisabled",
-    "AccessDenied",
-  ]) {
-    if known == outer or (known == inner and code == "") { code = known }
-  }
-  let help = if code == "ObjectIsDeletedButRecoverable" or code == "Conflict"
-      then "check deleted secrets, recover the name or choose another"
-      else if response.status == 403 then "check access to the vault, its network rules and secret permissions"
-      else if response.status == 401 then "check the credential and the allowed tenant"
-      else if response.status == 404 then "check the name, version and deleted secrets"
-      else if response.status < 400 then "expected a direct response from the vault"
-      else "check the vault audit log before retrying"
-  return HttpRequests.fail_with_status(&j, &response, what, code, help)
+  let code = if inner != "" then inner else d.text(d.member(error, "code"))
+  return HttpRequests.fail_with_status(
+    &j,
+    &response,
+    what,
+    code,
+    if has_text then d.text(d.member(error, "message")) else "",
+  )
 }
 
-positional fn reach(j: &Jobs.Job, vault: [u8], to: &Credentials.Want) -> bool {
-  let cloud = stack(Cloud)
-  if not cloud_of(vault, &cloud) {
-    return j.fail(.wrong, ["use the HTTPS origin of a Key Vault, without a path, query or fragment"])
-  }
-  let request = stack(HttpRequests.Request(
-    message = Http.Request(method = "GET", url = j.room.joined([vault, path, "?maxresults=1&", api])),
-  ))
-  if j.room.short { return j.short() }
-  let response = stack(HttpRequests.Response)
-  if not HttpRequests.send(&j, &request, &response) { return false }
-  if response.status != 401 {
-    let d = stack(JsonTrees.Tree)
-    let _ = d.read_from(response.body, &j.room)
-    return failed(&j, &response, "asking for the vault tenant", &d)
-  }
-  let field = "WWW-Authenticate"
-  if count(for h in response.headers where Texts.is_same_word(a = h.name, b = field)) == 1 {
-    let tenant = directory(HttpRequests.header(&response, field), &cloud)
-    if tenant != "" {
-      to = Credentials.Want(origin = vault, scope = j.room.joined([cloud.resource, "/.default"]), tenant = tenant)
-      return not j.room.short or j.short()
-    }
-  }
-  let _ = j.fail(.refused, ["expected one Bearer challenge for this vault's cloud and a tenant UUID"])
-  j.note(response.status, "")
-  return false
-}
-
+// Asks for [rest] behind the secrets of [vault], or for the whole address [next] of a page.
 positional fn call(
   j: &Jobs.Job,
   vault: [u8],
   who: &Credentials.Credential,
   what: [u8],
   method: [u8],
-  url: [u8],
-  body: Secrets.Secret,
+  rest: [u8],
+  next: [u8],
+  body: [u8],
   d: &JsonTrees.Tree,
 ) -> bool {
-  j.clear()
   if Surroundings.is_page() {
     return j.fail(
       .unsupported,
       ["a page cannot reach a key vault, since the service answers no request of another origin"],
     )
   }
-  let want = stack(Credentials.Want)
-  if j.room.short { return j.short() }
-  if not reach(&j, vault, &want) { return false }
+  // The tools of the vendor write a `/` behind the address.
+  let own = if Texts.ends_with(text = vault, end = "/") then vault[0..sat(length(vault) - 1)] else vault
+  let domain = domain_of(own)
+  if domain == "" { return j.fail(.wrong, ["a vault has an address like `https://<vault>.vault.azure.net`"]) }
+  if next != "" and not is_own(own, next) {
+    return j.fail(.failed, [what, ": the next page is at another place than the vault"])
+  }
+  let url = if next != "" then next else j.room.joined([own, path, rest, api])
   let headers: [Http.Header] = j.room.copy(stack([
-    Http.Header(name = "Accept", value = json),
-    Http.Header(name = "Content-Type", value = json)
+    Http.Header(name = "Accept", value = "application/json"),
+    Http.Header(name = "Content-Type", value = "application/json")
   ]))
-  let request = stack(HttpRequests.Request(
-    message = Http.Request(method = method, url = url, body = Secrets.reveal(body)),
-    // Set Secret creates a version, even for the same bytes. Never replay an ambiguous write.
-    tries = if method == "GET" then HttpRequests.Request().tries else 1,
-    headers = headers[0..if Secrets.is_there(body) then 2 else 1] else [],
-  ))
+  let name = Credentials.name_of(
+    &stack(Credentials.Credential(name = "the tenant of a vault")),
+    &stack(Credentials.Want),
+    own,
+  )
+  let tenant = stack(Admissions.Grant)
   let response = stack(HttpRequests.Response)
-  if j.room.short { return j.short() }
-  if not Credentials.send(&j, &who, &want, &request, &response) { return false }
-  let is_read = d.read_from(response.body, &j.room)
-  if response.status != 200 { return failed(&j, &response, what, &d) }
-  if j.room.short { return j.short() }
-  return (is_read and d.kind(0) == .object) or j.fail(.failed, [what, ": the answer cannot be read"])
+  let is_kept = Credentials.recall(&j, name, &tenant)
+  if not is_kept {
+    let first = stack(HttpRequests.Request(
+      message = Http.Request(method = "GET", url = j.room.joined([own, path, "?maxresults=1&", api])),
+    ))
+    if j.room.short { return j.short() }
+    if not HttpRequests.send(&j, &first, &response) { return false }
+    if response.status != 401 { return failed(&j, &response, "asking a vault for its tenant", true) }
+  }
+  for turn in 0..2 {
+    if turn > 0 or not is_kept {
+      let now = tenant_in(&j, &response, domain)
+      if now == "" { return false }
+      // The vault wants what it got, so it is not the tenant that it turned down.
+      if turn > 0 and now == Secrets.reveal(tenant.value) { break }
+      tenant = Admissions.Grant(value = Secrets.lying(now))
+      Credentials.remember(&j, name, &tenant, false)
+    }
+    let want = stack(Credentials.Want(
+      scope = j.room.joined(["https://", domain, "/.default"]),
+      origin = own,
+      tenant = Secrets.reveal(tenant.value),
+    ))
+    let request = stack(HttpRequests.Request(
+      message = Http.Request(method = method, url = url, body = body),
+      headers = headers[0..if body != "" then 2 else 1] else [],
+    ))
+    if j.room.short { return j.short() }
+    if not Credentials.send(&j, &who, &want, &request, &response) {
+      // The credential may not have a token of that tenant any more. The next call asks for the tenant again.
+      Credentials.forget(&j, name)
+      return false
+    }
+    if response.status != 401 or not is_kept { break }
+  }
+  if response.status != 200 { return failed(&j, &response, what, body == "") }
+  if d.read_from(response.body, &j.room) { return true }
+  return if j.room.short then j.short() else j.fail(.failed, [what, ": the answer cannot be read"])
 }
 
-positional fn address_of(j: &Jobs.Job, vault: [u8], name: [u8], more: [u8]) -> [u8] {
-  return j.room.joined([vault, path, "/", name, more, "?", api])
+positional fn refuse_name(j: &Jobs.Job, name: [u8]) -> bool {
+  return j.fail(.wrong, ["`", name, "` is no name of a secret: it has up to 127 letters, digits and `-`"])
 }
 
 /// Returns the value of the secret [name] in [vault], the newest one or its [version]. An empty secret once the job
@@ -302,22 +229,23 @@ export positional fn get(
   name: [u8],
   version: [u8],
 ) -> Secrets.Secret {
+  j.clear()
+  if not is_name(name) or (version != "" and not is_name(version)) {
+    let _ = refuse_name(&j, if is_name(name) then version else name)
+    return Secrets.Secret()
+  }
   let d = stack(JsonTrees.Tree)
-  if not is_name(name) or (version != "" and not is_version(version)) {
-    let _ = j.fail(.wrong, [invalid_name, " and a version of 32 hex digits or empty for latest"])
-    return Secrets.Secret()
-  }
-  let more = if version == "" then "" else j.room.joined(["/", version])
-  if not call(&j, vault, &who, "reading a secret", "GET", address_of(&j, vault, name, more), Secrets.Secret(), &d) {
-    return Secrets.Secret()
-  }
+  let rest = j.room.joined(["/", name, if version == "" then "" else "/", version, "?"])
+  if not call(&j, vault, &who, "reading a secret", "GET", rest, "", "", &d) { return Secrets.Secret() }
   let value = d.text_of("value")
   if value == "" { let _ = j.fail(.failed, ["reading a secret: the answer has no value in it, or an empty one"]) }
   return Secrets.lying(value)
 }
 
-/// Creates [name] or adds a version. Pass nonempty UTF-8 up to 25 KiB. After a lost response, check the latest version
-/// before writing again. The service may already have created it.
+/// Writes [value], a text in UTF-8 of up to 25600 characters, as a new version of the secret [name], and makes the
+/// secret if there is none. If an answer is lost it is sent again, which can leave two versions of the same value. The
+/// name of a deleted secret stays taken, which ends as [Jobs.Why.unmet] with the code `ObjectIsBeingDeleted` and then
+/// `ObjectIsDeletedButRecoverable`.
 export positional fn put(
   j: &Jobs.Job,
   vault: [u8],
@@ -326,115 +254,89 @@ export positional fn put(
   value: Secrets.Secret,
   content_type: [u8],
 ) -> bool {
-  if not is_name(name) {
-    return j.fail(.wrong, [invalid_name])
-  }
-  if value.count == 0 or value.count > most_bytes {
-    return j.fail(.wrong, ["writing a secret: supply 1 to 25600 UTF-8 bytes"])
-  }
+  j.clear()
+  if not is_name(name) { return refuse_name(&j, name) }
+  // A vault takes one, but [get] could not tell it from none.
+  if not Secrets.is_there(value) { return j.fail(.wrong, ["writing a secret: the value is empty"]) }
   let body: [u8] = JsonRooms.text_of(
     value = Written(value = Secrets.reveal(value), content_type = content_type),
     indent = 0,
     more = &j.room,
   ) else {
-    return j.fail(.wrong, ["writing a secret: its value or its kind is no text in UTF-8"])
+    return j.fail(.wrong, ["writing a secret: its value or its content type is no text in UTF-8"])
   }
-  let d = stack(JsonTrees.Tree)
-  return call(&j, vault, &who, "writing a secret", "PUT", address_of(&j, vault, name, ""), Secrets.lying(body), &d)
+  return call(
+    &j,
+    vault,
+    &who,
+    "writing a secret",
+    "PUT",
+    j.room.joined(["/", name, "?"]),
+    "",
+    body,
+    &stack(JsonTrees.Tree),
+  )
 }
 
-/// Deletes all versions of [name]. Soft delete reserves the name for 7 to 90 days (default 90). Recover restores it.
-/// Purge is permanent and purge protection blocks it until retention ends. This call does neither.
+/// Deletes all versions of the secret [name]. It says `true` as well if there was none. The vault keeps them for 7 to
+/// 90 days, as it is set up, and as long nobody can write a secret of that name, unless somebody recovers or purges it.
 export positional fn remove(j: &Jobs.Job, vault: [u8], who: &Credentials.Credential, name: [u8]) -> bool {
-  if not is_name(name) {
-    return j.fail(.wrong, [invalid_name])
-  }
-  let d = stack(JsonTrees.Tree)
-  return call(&j, vault, &who, "deleting a secret", "DELETE", address_of(&j, vault, name, ""), Secrets.Secret(), &d)
+  j.clear()
+  if not is_name(name) { return refuse_name(&j, name) }
+  let rest = j.room.joined(["/", name, "?"])
+  if call(&j, vault, &who, "deleting a secret", "DELETE", rest, "", "", &stack(JsonTrees.Tree)) { return true }
+  if Jobs.code(&j) != "SecretNotFound" { return false }
+  j.clear()
+  return true
 }
 
-// A continuation is allowed to change only the query of Get Secrets. Azure can spell out the default port and
-// return an older api-version. Never send a token to a URL for an individual secret or another operation.
-positional fn is_page(vault: [u8], url: [u8]) -> bool {
+// Whether [next] is a page of the secrets of [vault]. The service writes the port into it.
+positional fn is_own(vault: [u8], next: [u8]) -> bool {
   let own = stack(Urls.Url)
   let at = stack(Urls.Url)
   return Urls.read(text = vault, to = &own)
-      and Urls.read(text = url, to = &at)
+      and Urls.read(text = next, to = &at)
       and Urls.same_origin(a = &own, b = &at)
       and at.path == path
-      and at.query != ""
-      and not any(for c in url { c == '#' })
-      and (Urls.value_of(pairs = at.query, name = "api-version") else "") != ""
 }
 
 example {
   let vault = "https://test.vault.azure.net"
-  is_page(vault, "https://test.vault.azure.net:443/secrets?api-version=7.2&$skiptoken=x")
-  not is_page(vault, "https://other.vault.azure.net/secrets?api-version=x")
-  not is_page(vault, "https://test.vault.azure.net/secrets/key?api-version=x")
-  not is_page(vault, "https://test.vault.azure.net/secrets?api-version=x#")
+  is_own(vault, "https://test.vault.azure.net:443/secrets?api-version=7.4&$skiptoken=x")
+  not is_own(vault, "https://other.vault.azure.net/secrets?api-version=7.4")
+  not is_own(vault, "https://test.vault.azure.net/deletedsecrets?api-version=7.4")
+  not is_own(vault, "http://test.vault.azure.net/secrets")
 }
 
-positional fn name_of(vault: [u8], id: [u8]) -> [u8] {
-  let own = stack(Urls.Url)
-  let at = stack(Urls.Url)
-  if not Urls.read(text = vault, to = &own)
-      or not Urls.read(text = id, to = &at)
-      or not Urls.same_origin(a = &own, b = &at)
-      or any(for c in id { c == '?' or c == '#' }) {
-    return ""
-  }
-  let r = stack(Texts.Cursor(rest = at.path))
-  if not r.consume_prefix(path) or not r.consume_prefix("/") or not is_name(r.rest) { return "" }
-  return r.rest
-}
-
-/// Replaces [page] with up to 25 names and their properties, leaving it unchanged on failure. Call again while
-/// `Secrets.is_there(page.marker)`. Values and previous versions require separate requests.
+/// Fills [page] with the next secrets, without their values. Call it again as long as [Page.marker] is not empty. A
+/// page can be empty and still not be the last. If it fails, [page] stays as it was.
 export positional fn list(j: &Jobs.Job, vault: [u8], who: &Credentials.Credential, page: &Page) -> bool {
-  let url = if Secrets.is_there(page.marker) then Secrets.reveal(page.marker)
-      else j.room.joined([vault, path, "?maxresults=", j.room.decimal(most_results), "&", api])
-  if not is_page(vault, url) { return j.fail(.wrong, ["use the marker of a list from this vault"]) }
+  j.clear()
   let d = stack(JsonTrees.Tree)
-  if not call(&j, vault, &who, "listing the secrets", "GET", url, Secrets.Secret(), &d) { return false }
+  let first = j.room.joined(["?maxresults=", page_size, "&"])
+  if not call(&j, vault, &who, "listing the secrets", "GET", first, page.marker, "", &d) { return false }
   let all = d.member(0, "value")
-  let next = d.member(0, "nextLink")
-  let more = d.text(next)
-  if d.kind(0) != .object or d.kind(all) != .list or d.count_of(all) > most_results {
-    return j.fail(.failed, ["listing secrets: expected an array of at most 25 entries"])
-  }
-  if next != JsonTrees.nowhere and d.kind(next) != .empty and (not is_page(vault, more) or more == url) {
-    return j.fail(.failed, ["listing secrets: invalid or repeated nextLink, start a new list"])
-  }
-  let items = stack(Lists.List(Properties))
+  if d.kind(all) != .list { return j.fail(.failed, ["listing the secrets: the answer is no list"]) }
+  let secrets = stack(Lists.List(Properties))
   var at = d.first_of(all)
   while at != JsonTrees.nowhere bound greatest(u32) {
-    let id = d.text(d.member(at, "id"))
-    let name = name_of(vault, id)
+    // `https://<vault>/secrets/<name>`
+    let id = stack(Urls.Url)
+    let name = if Urls.read(text = d.text(d.member(at, "id")), to = &id) then Texts.nth_part(id.path, '/', 2) else ""
+    if not is_name(name) { return j.fail(.failed, ["listing the secrets: one of them has no name"]) }
     let own = d.member(at, "attributes")
-    let enabled = d.member(own, "enabled")
-    let updated = d.member(own, "updated")
-    let kind = d.member(at, "contentType")
-    if name == ""
-        or (own != JsonTrees.nowhere and d.kind(own) != .object)
-        or (enabled != JsonTrees.nowhere and d.truth(enabled) == none)
-        or (updated != JsonTrees.nowhere and d.amount(updated) == none)
-        or (kind != JsonTrees.nowhere and d.kind(kind) != .text and d.kind(kind) != .empty) {
-      return j.fail(.failed, ["listing secrets: invalid secret identifier or properties"])
-    }
     j.room.push(
-      &items,
+      &secrets,
       Properties(
         name = name,
-        id = id,
-        content_type = d.text(kind),
-        updated = d.amount(updated),
-        is_enabled = d.truth(enabled),
+        content_type = d.text(d.member(at, "contentType")),
+        updated = d.amount(d.member(own, "updated")) else 0,
+        is_enabled = d.truth(d.member(own, "enabled")) else true,
       ),
     )
     at = d.next(all, at)
   }
   if j.room.short { return j.short() }
-  page = Page(marker = Secrets.lying(more), secrets = items)
+  page = Page(marker = d.text_of("nextLink"), secrets = secrets)
   return true
 }

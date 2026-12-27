@@ -348,7 +348,6 @@ positional fn work(w: &Work, j: &Jobs.Job) {
       let first = &Jobs.at_address(w.first)[0]
       let _ = first.fail(j.why, [j.reason()])
       first.note(j.status, Jobs.code(&j))
-      first.error_body = Secrets.kept(Secrets.reveal(j.error_body), &first.room)
     }
     return
   }
@@ -477,7 +476,6 @@ positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   let status = j.status
   let text = j.room.copy(j.reason())
   let code = j.room.copy(Jobs.code(&j))
-  let error_body = j.error_body
   let call = stack(Call)
   new_call(&call, w.name, &how, &stack(Thing))
   call.upload = w.upload
@@ -485,7 +483,6 @@ positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   let _ = j.fail(why, [text])
   j.why = why
   j.note(status, code)
-  j.error_body = error_body
 }
 
 // Puts the parts that are there together.

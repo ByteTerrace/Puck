@@ -242,12 +242,19 @@ positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
   var found = false
   while KeyVaults.list(&j, place, &who, &page) bound greatest(u32) {
     found = any(for one in page.secrets.used() { one.name == name })
-    if found or not Secrets.is_there(page.marker) { break }
+    if found or page.marker == "" { break }
   }
   TrialRuns.works(&r, &j, "list it", found)
   TrialRuns.works(&r, &j, "delete it", KeyVaults.remove(&j, place, &who, name))
   let is_there = Secrets.is_there(KeyVaults.get(&j, place, &who, name, ""))
   TrialRuns.fails(&r, &j, "get what is gone", is_there, .absent, "SecretNotFound")
+  let is_back = KeyVaults.put(&j, place, &who, name, Secrets.lying("made up"), "")
+  TrialRuns.fails(&r, &j, "its name stays taken", is_back, .unmet, "ObjectIs")
+  let long: &[u8] = j.room.zeros(25601)
+  for i in 0..length(long) { long[i] = 'a' }
+  let other = j.room.joined([name, "-long"])
+  let is_long = KeyVaults.put(&j, place, &who, other, Secrets.lying(long), "")
+  TrialRuns.fails(&r, &j, "a value that is too long", is_long, .wrong, "SecretTooLarge")
 }
 
 // The identity of the machine that this runs on.
@@ -327,6 +334,6 @@ positional fn aws(r: &TrialRuns.Run, j: &Jobs.Job) {
   if not is_set(&r, &j, "PUCK_LIVE_SECRET") { return }
   let options = stack(SecretsManager.Options)
   let name = j.variable("PUCK_LIVE_SECRET")
-  TrialRuns.works(&r, &j, "put a secret", SecretsManager.put(&j, &who, name, "made up", &options))
+  TrialRuns.works(&r, &j, "put a secret", SecretsManager.put(&j, &who, name, Secrets.lying("made up"), &options))
   TrialRuns.works(&r, &j, "get it", Secrets.reveal(SecretsManager.get(&j, &who, name, "", &options)) == "made up")
 }

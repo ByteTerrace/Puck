@@ -17,7 +17,6 @@ import Http
 import HttpMessages
 import Jobs
 import Lists
-import Secrets
 import Surroundings
 import Texts
 import Urls
@@ -251,7 +250,5 @@ export positional fn fail_with_status(
     j.add_foreign(Texts.nth_part(message, '\n', 0))
   }
   j.note(response.status, code)
-  // The complete response can contain reflected input. Keep it out of the printable reason.
-  j.error_body = Secrets.lying(response.body)
   return false
 }

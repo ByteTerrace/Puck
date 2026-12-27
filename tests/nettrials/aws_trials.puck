@@ -495,7 +495,7 @@ positional fn secrets(r: &TrialRuns.Run) {
   let who = stack(Credentials.Credential)
   let options = stack(SecretsManager.Options)
   let _ = AwsCredentials.keys(&j, &who, CloudStand.key_id, CloudStand.key_secret, "")
-  TrialRuns.works(&r, &j, "put", SecretsManager.put(&j, &who, "trial/first", "a \"word\"\n", &options))
+  TrialRuns.works(&r, &j, "put", SecretsManager.put(&j, &who, "trial/first", Secrets.lying("a \"word\"\n"), &options))
   TrialRuns.works(
     &r,
     &j,
@@ -505,7 +505,7 @@ positional fn secrets(r: &TrialRuns.Run) {
   // The name of a version is a UUID, and without random numbers there is none.
   for zeros in stack([false, true]) {
     let before = TrialRuns.take_random(zeros)
-    let is_put = SecretsManager.put(&j, &who, "trial/first", "another", &options)
+    let is_put = SecretsManager.put(&j, &who, "trial/first", Secrets.lying("another"), &options)
     TrialRuns.give_random(before)
     TrialRuns.fails(&r, &j, "put without random numbers", is_put, .unsupported, "random numbers")
   }

@@ -514,13 +514,17 @@ export positional fn vault(t: &Stands.Talk) {
   let s = &Stands.stand_of(&t)[0]
   let d = stack(JsonTrees.Tree)
   let token = Stands.bearer(&t)
-  if token == "" or not Stands.is_ticket(&t, token, &d) or d.text_of("aud") != vault_scope {
-    let tenant = if Stands.text_of(&s, "vault moved") != "" then EntraStand.other_tenant else EntraStand.tenant
+  let is_moved = Stands.text_of(&s, "vault moved") != ""
+  if token == "" or is_moved or not Stands.is_ticket(&t, token, &d) or d.text_of("aud") != vault_scope {
+    Stands.tally(&t, "vault asked")
+    let tenant = if is_moved then EntraStand.other_tenant else EntraStand.tenant
+    let place = Stands.text_of(&s, "vault resource")
     Stands.put_header(
       &t,
       "WWW-Authenticate",
       j.room.joined([
-        "Bearer authorization=\"", "https://login.microsoftonline.com/", tenant, "\", resource=\"", vault_scope, "\""
+        "Bearer authorization=\"", "https://login.microsoftonline.com/", tenant, "\", resource=\"",
+        if place != "" then place else vault_scope, "\""
       ]),
     )
     let _ = Stands.answer(
@@ -531,7 +535,7 @@ export positional fn vault(t: &Stands.Talk) {
     )
     return
   }
-  if Stands.asked(&t, "api-version") != "2026-04-01" or Texts.nth_part(t.path, '/', 1) != "secrets" { return }
+  if Stands.asked(&t, "api-version") != "7.4" or Texts.nth_part(t.path, '/', 1) != "secrets" { return }
   let name = Texts.nth_part(t.path, '/', 2)
   if name == "" {
     if Stands.text_of(&s, "bad vault page") != "" {
@@ -563,7 +567,7 @@ export positional fn vault(t: &Stands.Talk) {
     }
     Stands.put(&t, ["],\"nextLink\":"])
     if has_more {
-      Stands.put(&t, ["\"", Stands.origin_of(&s, .vault), "/secrets?api-version=2026-04-01&after=", last, "\"}"])
+      Stands.put(&t, ["\"", Stands.origin_of(&s, .vault), "/secrets?api-version=7.4&after=", last, "\"}"])
     } else {
       Stands.put(&t, ["null}"])
     }
@@ -578,12 +582,17 @@ export positional fn vault(t: &Stands.Talk) {
         &t,
         409,
         "application/json",
-        "{\"error\":{\"code\":\"Conflict\",\"message\":\"The name is reserved.\",\"innererror\":{\"code\":\"ObjectIsDeletedButRecoverable\"}}}",
+        "{\"error\":{\"code\":\"Conflict\",\"message\":\"The secret is in a deleted but recoverable state.\",\"innererror\":{\"code\":\"ObjectIsDeletedButRecoverable\"}}}",
       )
       return
     }
     if name == "reflection" {
-      let _ = Stands.answer(&t, 400, "application/json", "{\"error\":{\"code\":\"brief\",\"message\":\"brief\"}}")
+      let _ = Stands.answer(
+        &t,
+        400,
+        "application/json",
+        "{\"error\":{\"code\":\"BadParameter\",\"message\":\"`brief` is too short\"}}",
+      )
       return
     }
     if not d.read_from(t.body, &j.room) or d.text_of("value") == "" {

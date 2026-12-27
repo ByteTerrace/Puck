@@ -48,10 +48,9 @@ without an extra POSIX ACL check. A delegated user object ID (`sduoid`) requires
 
 ## Secrets
 
-`KeyVaults.put` takes a `Secrets.Secret` and creates a version. `get` returns one. `list` replaces a
-`KeyVaults.Page` while its marker leads to another page. `remove` soft-deletes all versions and reserves the name.
-Use `Jobs.code` for known error codes. The complete untrusted response is available in `j.error_body` and can
-contain secrets. Never log it.
+`KeyVaults` gets, puts, lists and removes secrets, and holds each as a `Secrets.Secret`. A removed one keeps its name for
+as long as the vault is set up to recover it. `Jobs.code` has the narrower code of the vault, such as
+`ObjectIsDeletedButRecoverable`.
 
 ## What a page needs
 
