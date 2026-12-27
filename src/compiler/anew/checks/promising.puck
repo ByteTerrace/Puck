@@ -184,31 +184,19 @@ positional fn signature(
   takes: &Lists.List(Word),
   gives: &Lists.List(Word),
 ) {
-  // A function that only its own program calls takes and gives a struct of eight words or more where it lies.
-  let is_own = f.marks & .exported == .none and f.role != .entry and f.role != .foreign and f.role != .heard
   let result = stack(Lists.List(Word))
   if f.gives != 0 { words(&p, &types, f.gives, &result) }
-  if is_own and result.count >= 8 {
-    let made = shape(&p, &types, f.gives, false)
-    p.room.push(&takes, Word(shape = made, is_filled = true))
-  } else {
-    let is_maybe = f.gives != 0 and types.row(f.gives).is.form == .maybe
-    // Whether it is there stands behind all else.
-    let skip: u32 = if is_maybe and result.count > 1 then 1 else 0
-    for k in skip..result.count { if let one = result.get(k) { p.room.push(&gives, one) } }
-    if skip == 1 { if let one = result.get(0) { p.room.push(&gives, one) } }
-  }
+  let is_maybe = f.gives != 0 and types.row(f.gives).is.form == .maybe
+  // Whether it is there stands behind all else.
+  let skip: u32 = if is_maybe and result.count > 1 then 1 else 0
+  for k in skip..result.count { if let one = result.get(k) { p.room.push(&gives, one) } }
+  if skip == 1 { if let one = result.get(0) { p.room.push(&gives, one) } }
   for k in 0..f.params.count {
     let param = m.params.get(sat(i64(f.params.at) + k)) else { continue }
-    let row = types.row(param.type)
-    if row.is.form == .behaviour { continue }
+    if types.row(param.type).is.form == .behaviour { continue }
     let own = stack(Lists.List(Word))
     words(&p, &types, param.type, &own)
-    if is_own and row.is.form == .record and own.count >= 8 {
-      p.room.push(&takes, Word(shape = shape(&p, &types, param.type, false)))
-    } else {
-      p.room.push_all(&takes, own.used())
-    }
+    p.room.push_all(&takes, own.used())
   }
 }
 

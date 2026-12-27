@@ -1,0 +1,88 @@
+/// What runs first in a program for ISA 2 alone (`spec/abi.md` §1): it asks what the program needs, and calls `entry`
+/// or says what is missing and ends with 1. It is steps in text, which go behind those of the program, and all of it is
+/// code for every processor. Its names have a `'`, so no name of a source is one of them.
+module Guarding
+import Lists
+import Supplies
+
+/// The function that such a program begins with.
+export const first: [u8] = "guard'begin"
+
+/// The module that says what is missing, `src/std/cpu.puck`, and the two functions of it that are asked.
+export const asker: [u8] = "Cpu"
+export const baseline: [u8] = "missing_baseline_feature"
+export const upper: [u8] = "missing_upper_feature"
+
+// What stands before and behind the name of what is missing.
+const lacks_first: [u8] = "This program is made for ISA 2 alone, and this processor or its system lacks "
+const lacks_last: [u8] = ".\n"
+
+const say_on_windows: [u8] = """
+
+extern @guard'handle win64 "kernel32.dll" "GetStdHandle" (u32) -> (ptr) effect node
+
+extern @guard'write win64 "kernel32.dll" "WriteFile" (ptr, ptr, u32, ptr, ptr) -> (i32) effect node
+
+fn @guard'say(%text: ptr, %count: u64) -> () effect node {
+  %errors = const u32 4294967284
+  %to = call @guard'handle(%errors) -> (ptr)
+  %few = wrap u32, %count
+  %wrote = stack 8
+  %null = const ptr null
+  %done = call @guard'write(%to, %text, %few, %wrote, %null) -> (i32)
+  return
+}
+
+"""
+
+const say_on_linux: [u8] = """
+
+extern @guard'write sysv "libc.so.6" "write" version "GLIBC_2.2.5" (i32, ptr, u64) -> (i64) effect node
+
+fn @guard'say(%text: ptr, %count: u64) -> () effect node {
+  %errors = const i32 2
+  %done = call @guard'write(%errors, %text, %count) -> (i64)
+  return
+}
+
+"""
+
+// Puts the text of a table behind [to].
+positional fn put_table(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8], bytes: [u8]) {
+  room.push_all(&to, room.joined(["\ntable @", name, " u8 ["]))
+  for k in 0..length(bytes) {
+    if k > 0 { room.push_all(&to, ", ") }
+    room.push_all(&to, room.decimal(bytes[k]))
+  }
+  room.push_all(&to, "]\n")
+}
+
+// Puts a branch behind [to] that asks the function [name] and else goes on as what stands behind it says.
+positional fn put_asking(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8], nth: [u8]) {
+  room.push_all(&to, room.joined(["  %name.", nth, ", %count.", nth, " = call @", name, "() -> (ptr, u64)\n"]))
+  room.push_all(&to, room.joined(["  %lacks.", nth, " = ne %count.", nth, ", %none\n"]))
+  room.push_all(&to, room.joined(["  %code.", nth, " = if %lacks.", nth, " -> (u32) {\n"]))
+  room.push_all(&to, room.joined(["    call @guard'refuse(%name.", nth, ", %count.", nth, ")\n    yield %wrong\n"]))
+  room.push_all(&to, "  } else {\n")
+}
+
+/// Puts behind [to] the steps of the guard for a program of Windows if [windows] and else of Linux. [older] and [newer]
+/// are the names that [baseline] and [upper] have in the steps of the program.
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), windows: bool, older: [u8], newer: [u8]) {
+  put_table(&room, &to, "guard'first", lacks_first)
+  put_table(&room, &to, "guard'last", lacks_last)
+  room.push_all(&to, if windows then say_on_windows else say_on_linux)
+  room.push_all(&to, "\nfn @guard'refuse(%name: ptr, %count: u64) -> () effect node {\n")
+  room.push_all(&to, "  %first = address @guard'first\n")
+  room.push_all(&to, room.joined(["  %some = const u64 ", room.decimal(u32(length(lacks_first))), "\n"]))
+  room.push_all(&to, "  call @guard'say(%first, %some)\n  call @guard'say(%name, %count)\n")
+  room.push_all(&to, "  %last = address @guard'last\n")
+  room.push_all(&to, room.joined(["  %few = const u64 ", room.decimal(u32(length(lacks_last))), "\n"]))
+  room.push_all(&to, "  call @guard'say(%last, %few)\n  return\n}\n")
+  room.push_all(&to, "\nfn @guard'begin(%start: ptr) -> (u32) effect node {\n")
+  room.push_all(&to, "  %none = const u64 0\n  %wrong = const u32 1\n")
+  put_asking(&room, &to, older, "1")
+  put_asking(&room, &to, newer, "2")
+  room.push_all(&to, "  %made = call @entry(%start) -> (u32)\n  yield %made\n")
+  room.push_all(&to, "  }\n  yield %code.2\n  }\n  return %code.1\n}\n")
+}

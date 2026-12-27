@@ -176,6 +176,7 @@ export struct Writer {
   split: Lists.List(u32)    /// The names of the variables to whose members something is assigned.
   plays: bool               /// Whether the fields of the state go by their names here, as in `tick`.
   shades: bool              /// Whether a shader runs this.
+  moment: Modules.Reads     /// Inside `shown(..)` and its like, which snapshot a load of the state reads.
   draws: bool               /// Whether random numbers can be drawn here.
   is_constant: bool         /// Whether a constant is worked out,
   gives: u32                /// and the type of what a `return` in its block gives.

@@ -3,7 +3,8 @@
 ///
 /// An instruction is a few machine instructions that behave as one: it reads all it uses before it writes what it
 /// defines, so a value that dies at an instruction can lend its register to one that begins there. Registers that it
-/// writes by itself stand in [Ins.clobbers]. The order of the list is the order of the code, but for what is [Ins.cold].
+/// writes by itself stand in [Ins.clobbers]. The order of the list is the order of the code, but for what is
+/// [Ins.cold].
 ///
 /// All tables are lists by number, so each question of the back end is a look-up.
 module Lir

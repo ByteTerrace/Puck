@@ -355,9 +355,10 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.memory(mov, i.size, Seats.rax, m)
   let again = w.n.new_label()
   w.n.bind(again, 0)
-  copy(&w, Seats.r11, Seats.rax)
+  // And, or and xor give the same either way round, and a number that no instruction holds has r11 to itself so.
+  w.get(Seats.r11, value)
   let member: u8 = if i.member == 2 then 4 else if i.member == 3 then 1 else 6
-  w.read(EmitWords.alu_row(member), i.size, Seats.r11, value, Seats.r11)
+  w.pair(EmitWords.alu_row(member), i.size, Seats.r11, Seats.rax)
   w.into(name("cmpxchg"), i.size, m, Seats.r11)
   w.n.jump_if_so(.unequal, again)
   w.put(d, Seats.rax)
@@ -418,7 +419,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.get(Seats.rcx, uses[1] else Lir.Arg())
       w.bare(name("cpuid"))
       // The words in the order of the values: EAX, EBX, ECX and EDX.
-      let from: [u8; 4] = [Seats.rax, 3, Seats.rcx, Seats.rdx]
+      let from = stack([Seats.rax, 3, Seats.rcx, Seats.rdx])
       for k in 0..4 { w.put(defs[k] else Lir.Arg(), from[k]) }
     }
     xcr0 {

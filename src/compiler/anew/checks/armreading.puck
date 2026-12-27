@@ -88,7 +88,7 @@ positional fn memory(row: u16, word: u32, token: [u8], to: &Lastcheck.Seen) {
   let third = token[2] else ' '
   let is_post = third == ']'
   let fourth = token[3] else ' '
-  if token[4..5] == "m" or (third == '+' and fourth == 'm') {
+  if (length(token) > 4 and token[4..5] == "m") or (third == '+' and fourth == 'm') {
     let index = Arm64Instructions.field(row, word, 'm') & 31
     to.has_index = true
     to.index = wrap(u8(index))
@@ -175,7 +175,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   while nth < 8 bound 8 {
     let token = Texts.nth_part(operands, ',', nth)
     if length(token) == 0 { break }
-    let first = token[0] else ' '
+    let first = token[0]
     if first == '[' {
       memory(row, word, token, &to)
       has_memory = true
@@ -223,7 +223,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   if name == "movz" {
     let half = Arm64Instructions.field(row, word, 'h') & 3
     to.is_number = true
-    to.value = i64(u64(Arm64Instructions.field(row, word, 'i') & 0xFFFF) << (half * 16))
+    let moved: i64 = wrap(u64(Arm64Instructions.field(row, word, 'i') & 0xFFFF) << (half * 16))
+    to.value = moved
   }
   if (name == "add" or name == "sub") and Texts.nth_part(operands, ',', 2) == "Ui" and wide {
     let by = i64(Arm64Instructions.field(row, word, 'i')) << (if Arm64Instructions.field(row, word, 'h') == 1

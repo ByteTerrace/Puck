@@ -112,7 +112,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   to.machine.begin(c.s.desk.types, c.s.others, c.s.here, &by)
   ordered(&c, &to.machine, &to.proving, items)
   let cores = max(given.crew.cores, 1)
-  let hands: &[Spreading.Hand] = c.s.kept.zeros(cores)
+  let hands = Spreading.hands(&c.s.kept, cores)
   to.hands = hands
   if not bodies(&c, &to.machine, given.crew, hands, &by) { return false }
   Proving.constants(&to.proving, &c)

@@ -3,7 +3,7 @@
 /// of 32 for a view or a reference that was handed over, and the 16 above them for what that shows, the 16th for
 /// all from there on. [outer] stands for memory that nobody takes back, as a state.
 ///
-/// Three rows are of the function, and one for each parameter follows.
+/// Four rows are of the function, and one for each parameter follows.
 module Summaries
 import Modules
 import Types
@@ -36,7 +36,15 @@ export positional fn entry(param: u32, is_shown: bool, path: u32) -> u32 {
 
 /// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source
 /// in its member [source]. So whoever gives that back ends what the other shows.
-export struct Lies { type: u32 = 0 view: u32 = 0 source: u32 = 0 }
+export struct Lies { type: u32 = 0 view: u32 = 0 source: u32 = 0 how: How = .taken }
+
+/// What a [Lies] says of the member [Lies.view].
+export enum How: u8 {
+  taken = 0    /// It shows memory that was taken from the source at [Lies.source].
+  shows = 1    /// It shows what lies at the member [Lies.source].
+  copy = 2     /// It is, or holds, a copy of the source at [Lies.source].
+  kin = 3      /// Its block and that at [Lies.source] grew from each other.
+}
 
 /// What a function says of all of its parameters.
 export struct Whole {
@@ -44,6 +52,10 @@ export struct Whole {
   since: u32 = 0    /// One more than the parameter that says from which mark on it gives back, or 0.
   ends: u64x4 = u64x4(0)  /// Whose memory it gives back, as entries, two in a word. 0 is none.
   late: u64x4 = u64x4(0)  /// What it reads behind that.
+  /// The blocks that it moves or cuts short, a word each: the entry of the view in the low half, and in the high half
+  /// that of the source, or 0 where it does so whatever the source is. With a source it does so only if that frees what
+  /// it moves, which the caller may know.
+  moves: u64x4 = u64x4(0)
 }
 
 /// What it says of one of them.
@@ -82,6 +94,34 @@ export positional fn entered(all: u64x4, made: u32) -> u64x4 {
   return all
 }
 
+/// The word [nth] of [all], or 0.
+export positional fn word_at(all: u64x4, nth: u32) -> u64 {
+  return match nth {
+    0 { all.x }
+    1 { all.y }
+    2 { all.z }
+    else { all.w }
+  }
+}
+
+/// [all] with the word [made], unless it has that or has no room.
+export positional fn added(all: u64x4, made: u64) -> u64x4 {
+  for k in 0..4u32 {
+    let had = word_at(all, k)
+    if had == made { return all }
+    if had != 0 { continue }
+    var next = all
+    match k {
+      0 { next.x = made }
+      1 { next.y = made }
+      2 { next.z = made }
+      else { next.w = made }
+    }
+    return next
+  }
+  return all
+}
+
 /// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own
 /// module, among [others].
 positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
@@ -100,31 +140,33 @@ positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Mo
 /// What the function [at] says of all its parameters. Of one without a summary the result can lead to all of them.
 export positional fn whole(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> Whole {
   let all = rows(&m, others, at)
-  if length(all) < 3 { return Whole(result = params) }
+  if length(all) < 4 { return Whole(result = params) }
   let words = all[0].words
   return Whole(
     result = words.x,
     since = wrap(u32(words.y & 0xFF)),
     ends = all[1].words,
     late = all[2].words,
+    moves = all[3].words,
   )
 }
 
 /// What it says of its parameter [nth].
 export positional fn each(m: &Modules.Module, others: &[Modules.Shown], at: u32, nth: u32) -> Each {
   let all = rows(&m, others, at)
-  if length(all) < 3 { return Each(into = outer, shown = outer) }
-  let row = all[sat(min(nth, 15) + 3)] else { return Each() }
+  if length(all) < 4 { return Each(into = outer, shown = outer) }
+  let row = all[sat(min(nth, 15) + 4)] else { return Each() }
   return Each(into = row.words.x, shown = row.words.y)
 }
 
-/// The row [nth] of the three that say [of] of all the parameters of a function.
+/// The row [nth] of the four that say [of] of all the parameters of a function.
 export positional fn row_of(of: Whole, nth: u32) -> Modules.Kept {
   let first: u64x4 = (of.result, u64(of.since), 0, 0)
   return Modules.Kept(words = match nth {
     0 { first }
     1 { of.ends }
-    else { of.late }
+    2 { of.late }
+    else { of.moves }
   })
 }
 

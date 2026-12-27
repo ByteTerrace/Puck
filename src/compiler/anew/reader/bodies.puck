@@ -1129,7 +1129,11 @@ export positional fn expression(
 }
 
 // Reads a part that waited once more, now that a type is known.
-positional fn again(c: &Writing.Writer, found: Writing.Found, type: u32) -> Writing.Found {
+positional fn again(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  type: u32,
+) -> Writing.Found depth most_deep bound greatest(u32) {
   if type == 0 or found.is != .waiting or not Settling.can_still(&c, found) { return found }
   let node = found.node
   let kind = c.s.kind(node)

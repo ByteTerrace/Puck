@@ -168,6 +168,8 @@ export struct Function {
   version: u32 = 0
   code: Core.Code = Core.Code()
   keeps: Spans.Span = Spans.Span()  /// What it does with the memory that it is handed, in [Module.kept].
+  stage: Pir.Stage = .none  /// Of one of the role [Role.pass] which stage of a shader it is,
+  of_pass: u32 = nowhere    /// and of which of [Module.passes].
 }
 
 /// Whether the depth that [f] states is a number, by which its calls are counted while they run.
@@ -257,8 +259,51 @@ export struct Script {
   comes: bool = false       /// Whether all are members of populations, where one can come and go.
 }
 
+/// How a graphics pass lays its colour over what is there.
+export enum Blend: u8 { none = 0 over = 1 add = 2 }
+
+/// What a [Core.Op.sample] reads, as its [Core.Step.sort] says. The first four give a place: that of the operand, which
+/// is one of the state or of an input, as the snapshot has it. Members and elements are found behind it as in a tick,
+/// and what is loaded there has the stored type.
+export enum Reads: u8 {
+  none = 0
+  between = 1          /// As it was shown, between the two ticks of the frame.
+  latest = 2           /// As the later tick has it, without a step between the two.
+  now = 3              /// As it was shown at the later tick,
+  before = 4           /// or at the earlier one.
+  computed = 5         /// The place of the whole array of what the kernel of the pass [Core.Step.number] wrote.
+  screen = 6           /// The width and height of the screen in pixels, a value without operand.
+  corner = 7           /// The corner of a triangle that the operand numbers, a value.
+}
+
 /// A pass over the pixels of a screen or the elements of a buffer.
-export struct Pass { name: u32 = 0 node: u32 = nowhere }
+export struct Pass {
+  name: u32 = 0
+  node: u32 = nowhere
+  kernel: u32 = nowhere     /// The functions of its stages, in [Module.functions]: the one of a compute pass,
+  vertex: u32 = nowhere     /// or the two of a graphics pass.
+  fragment: u32 = nowhere
+  vertices: u32 = 1
+  instances: u32 = 1
+  elements: u32 = 0
+  words: u32 = 0            /// How many words of the result buffer each element of a kernel takes,
+  first_word: u32 = 0       /// and where the results of this pass begin, behind those of the passes in front.
+  instance_at: u32 = nowhere  /// Which parameter of the vertex stage is the `instance_index`. Any other is the vertex.
+  blend: Blend = .none
+  depth: bool = false
+  clears: bool = false
+  clear: u32x4 = u32x4(0)   /// The bits of the four `float32` of the colour that the screen is cleared with.
+  frame: bool = false       /// Whether its stages read the block that each frame pushes.
+}
+
+/// A member of the state, or of that of an input, that some pass reads. There is one layout for a module, which all
+/// passes read: state first and then the inputs, each in the order of its members.
+export struct Snapped {
+  input: u32 = nowhere      /// The input, or none for the state of the module.
+  member: u32 = 0           /// Which member of that state.
+  type: u32 = 0
+  offset: u32 = 0           /// Where it begins among the words that a snapshot has.
+}
 
 /// What a test is for.
 export enum Trial { none example property identity workload }
@@ -298,6 +343,7 @@ export struct Module {
   randoms: Lists.List(Random)
   scripts: Lists.List(Script)
   passes: Lists.List(Pass)
+  shown: Lists.List(Snapped)  /// What the passes read of the state and the inputs.
   cells: Lists.List(u32)    /// The names of its cells.
   tests: Lists.List(Test)
   sees: Lists.List(Seen)

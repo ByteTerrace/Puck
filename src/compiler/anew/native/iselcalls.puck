@@ -9,6 +9,7 @@ import Leaves
 import Lir
 import Lists
 import Notes
+import Operations
 import Pir
 import Routines
 import Selection
@@ -200,6 +201,29 @@ export positional fn split(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
     Lir.number(wrap(u64(step.number))),
     Leaves.address_of(code, 0)
   ])
+}
+
+// The routines that give the direction of two, three and four lanes.
+const directions: [[u8]] = ["wide direction2", "wide direction3", "wide direction4"]
+
+/// Calls the routine that gives the direction of the vector [of] as [value]. It takes the lanes and gives them back in
+/// the registers that the row of the processor names, and not where a call has them.
+export positional fn direction(s: &Leaves.Work, value: u32, of: u32) {
+  let uses = stack(Lists.List(Lir.Arg))
+  let defs = stack(Lists.List(Lir.Arg))
+  s.hand(of, &uses)
+  s.expect(value, &defs)
+  let lanes: u32 in 2..=4 = clamp(u32(s.type_of(of).lanes), 2, 4)
+  let registers = Chips.row(s.chip).lanes_of_routines
+  let at = s.code.places.count
+  for k in 0..lanes {
+    let register = registers[k] else { break }
+    s.room.push(&s.code.places, Operations.Place(number = register, in_register = true))
+  }
+  let places = Spans.since(at = at, end = s.code.places.count)
+  let target = s.named(.function, directions[lanes - 2], 1)
+  s.call(Lir.Call(arguments = places, results = places, target = target), defs.used(), uses.used())
+  s.gather(value)
 }
 
 /// Gives the address of what [step] names.

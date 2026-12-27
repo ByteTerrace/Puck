@@ -1,0 +1,290 @@
+/// Makes the code of one function for a target, whatever its name asks for: a function of the module from its steps,
+/// and a thunk, a routine or the start of a program from its name alone. What it gives names everything by text
+/// ([Linked.Fresh]), so it reads the module and changes nothing in it: any number of benches can work at once.
+///
+/// Making costs what the function has, and one look for each of its places.
+module Coding
+import Arenas
+import Conventions
+import Crossing
+import Emitted
+import Hidden
+import Isel
+import Linked
+import Lists
+import Pages
+import Pir
+import Routines
+import Selection
+import Supplies
+import Targets
+import Texts
+
+// The addresses that each arena of a bench begins with.
+const first_worked: u64 = 1 << 26
+
+// The numbers by which what is written by hand names the functions that it calls.
+const first_name: u32 = 1
+const second_name: u32 = 2
+
+/// Where functions are made, one after the other: what the last one gave stays until the next begins.
+export struct Bench {
+  working: Arenas.Arena     /// What a function is made with,
+  emitting: Arenas.Arena    /// and what comes of it.
+}
+
+/// Opens [b]. Returns `false` if the system gives no memory.
+export positional fn open(b: &Bench, by: &Pages.System) -> bool {
+  return b.working.open(by = &by, first = first_worked) and b.emitting.open(by = &by, first = first_worked)
+}
+
+/// Gives back what [open] took.
+export positional fn close(b: &Bench) {
+  b.working.close()
+  b.emitting.close()
+}
+
+positional fn renew(b: &Bench) {
+  b.working.reset(0)
+  b.emitting.reset(0)
+}
+
+/// Whether [e] is the function of a system that ends a program.
+export positional fn is_exit(m: &Pir.Module, e: Pir.External) -> bool {
+  let name = Pir.text(of = &m, symbol = e.symbol)
+  return e.convention != .puck and (name == "ExitProcess" or name == "exit")
+}
+
+// Whether the function [f], whose code [body] shows, has to do with a secret: by what it takes and gives, by a buffer
+// whose type says so, or by a function that it calls. The encoder of such a function erases its frame and tells the
+// last check of it.
+positional fn holds(m: &Pir.Module, names: [Selection.Entry], f: Pir.Function, body: &Pir.Body) -> bool {
+  if Hidden.is_signed(&m, f) { return true }
+  for step in body.steps {
+    if step.op == .stack and step.shape != 0 { return true }
+    if step.op != .call { continue }
+    let one = names[step.symbol] else Selection.Entry()
+    if one.what == .external {
+      if Hidden.is_signed_outside(m.externals.get(one.row) else Pir.External()) { return true }
+    } else if one.what == .function {
+      if Hidden.is_signed(&m, m.functions.get(one.row) else Pir.Function()) { return true }
+    }
+  }
+  return false
+}
+
+positional fn begins(told: &Texts.Writer, first: [u8], name: [u8], last: [u8]) -> bool {
+  told.write(first)
+  told.write(name)
+  told.write(last)
+  return false
+}
+
+// Says why there is no code of the function [name] for [which].
+positional fn tell_fault(
+  told: &Texts.Writer,
+  name: [u8],
+  which: Targets.Which,
+  chosen: Selection.Fault,
+  made: Emitted.Fault,
+) -> bool {
+  let target = Targets.row(which).name
+  if chosen == .shader {
+    return begins(&told, "PIR08 A step of shaders cannot be compiled for a processor, in `", name, "`")
+  }
+  if chosen == .kind {
+    return begins(&told, "PIR04 `float16` has no machine code, in `", name, "`; use `float32` or convert on the GPU")
+  }
+  if chosen == .frame or made == .frame {
+    told.write("R008 The stack frame of `")
+    told.write(name)
+    told.write("` is larger than code for ")
+    return begins(&told, "", target, " can make")
+  }
+  if chosen == .room or made == .room {
+    return begins(&told, "room The machine code of `", name, "` was not made: the system gives no memory")
+  }
+  told.write("room The machine code of `")
+  told.write(name)
+  told.write("` for ")
+  return begins(&told, "", target, " was not made: a fault of puckc, since it has no such instruction")
+}
+
+// Puts what [out] has into [made], in memory of [room], where the symbol of each of its places says one of [names],
+// which are of the sorts [sorts].
+positional fn keep(
+  room: &Supplies.Supply,
+  out: &Emitted.Code,
+  names: [[u8]],
+  sorts: [Selection.Sort],
+  made: &Linked.Fresh,
+) -> bool {
+  let links = stack(Lists.List(Linked.Named))
+  for one in out.references.used() {
+    let name = names[one.symbol] else { return false }
+    let sort = sorts[one.symbol] else .function
+    room.push(&links, Linked.Named(
+      at = one.at,
+      next = one.next,
+      past = one.past,
+      sort = sort,
+      called = one.called,
+      kind = one.kind,
+      name = room.copy(name),
+    ))
+  }
+  let told = stack(Lists.List(Emitted.Told))
+  for one in out.told.used() {
+    if one.mark != .begin {
+      room.push(&told, one)
+      continue
+    }
+    // The number of a statement becomes where it is in the source. What has none is not told.
+    let at = out.statements.get(i64(min(one.number, 0xFFFFFFFF))) else 0
+    if at != 0 { room.push(&told, Emitted.Told(at = one.at, mark = .begin, number = at)) }
+  }
+  made.bytes = room.copy(out.bytes)
+  made.steps = room.copy(out.steps.used())
+  made.changes = room.copy(out.changes.used())
+  made.links = links.used()
+  made.constants = []
+  made.told = told.used()
+  made.line = max(out.line, 1)
+  made.frame = out.frame
+  made.body = out.body
+  made.differs = false
+  made.points = false
+  return not room.short
+}
+
+/// Makes the code of [f], which [names] says the symbols of [m] for, for the target [which] of [goal], into [made].
+/// [name] is what it is called. Returns `false`, and tells why, where there is none.
+export positional fn function(
+  b: &Bench,
+  m: &Pir.Module,
+  names: [Selection.Entry],
+  f: Pir.Function,
+  name: [u8],
+  goal: Linked.Goal,
+  which: Targets.Which,
+  made: &Linked.Fresh,
+  told: &Texts.Writer,
+) -> bool {
+  if not Targets.row(which).registers {
+    return begins(&told, "room `", name, "` has no code by itself for this target: a fault of puckc")
+  }
+  b.renew()
+  let w = stack(Isel.Work)
+  w.s.room.open(&b.working.source)
+  Targets.prepare(which, &w, names, goal.platform, goal.executable)
+  if not Pir.show(of = &m, function = f, to = &w.s.body) {
+    return tell_fault(&told, name, which, .room, .none)
+  }
+  w.s.hides = holds(&m, names, f, &w.s.body)
+  let out = stack(Emitted.Code)
+  // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
+  Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
+  if w.s.fault != .none or out.fault != .none { return tell_fault(&told, name, which, w.s.fault, out.fault) }
+  let room = stack(Supplies.Supply)
+  room.open(&b.emitting.source)
+  let symbols = w.s.symbols.used()
+  let called = stack(Lists.List([u8]))
+  let sorts = stack(Lists.List(Selection.Sort))
+  for one in symbols {
+    room.push(&called, one.name)
+    room.push(&sorts, one.sort)
+  }
+  if not keep(&room, &out, called.used(), sorts.used(), &made) { return tell_fault(&told, name, which, .room, .none) }
+  let constants = stack(Lists.List(Linked.Pooled))
+  for one in w.s.pooled.used() {
+    let own = symbols[one.symbol] else { return tell_fault(&told, name, which, .room, .none) }
+    room.push(&constants, Linked.Pooled(name = room.copy(own.name), bytes = room.copy(one.bytes)))
+  }
+  made.constants = constants.used()
+  made.differs = w.s.differs
+  made.points = any(for step in f.steps.each(m.steps.used()) { step.op == .call_pointer })
+  if room.short { return tell_fault(&told, name, which, .room, .none) }
+  return true
+}
+
+/// Makes what stands under [name], which is no function of [m]: a thunk, a routine of the compiler or the start of the
+/// program, which calls [first] or the function `entry`. Returns `false`, and tells why, where nothing has that name.
+export positional fn other(
+  b: &Bench,
+  m: &Pir.Module,
+  names: [Selection.Entry],
+  name: [u8],
+  goal: Linked.Goal,
+  which: Targets.Which,
+  first: [u8],
+  made: &Linked.Fresh,
+  told: &Texts.Writer,
+) -> bool {
+  b.renew()
+  let room = stack(Supplies.Supply)
+  room.open(&b.emitting.source)
+  let out = stack(Emitted.Code)
+  let from = &b.emitting.source
+  // By number: nothing, then the two that what is written by hand can name.
+  let called = stack(["", "", ""])
+  let sorts = stack([Selection.Sort.function, .function, .function])
+  if Texts.starts_with(text = name, front = "out ") {
+    let s = stack(Conventions.Signature)
+    Crossing.read(&room, name[4..] else "", &s)
+    Targets.outbound(which, &s, &from, &out)
+  } else if Texts.starts_with(text = name, front = "in ") {
+    called[first_name] = name[3..] else ""
+    let symbol = Pir.find(of = &m, name = name[3..] else "") else { return missing(&m, names, name, &told) }
+    let one = names[symbol] else Selection.Entry()
+    if one.what != .function { return missing(&m, names, called[first_name], &told) }
+    let f = m.functions.get(one.row) else { return missing(&m, names, name, &told) }
+    let s = stack(Conventions.Signature)
+    if Crossing.has_vectors(&m, f) or not Crossing.of_function(&room, &m, f, &s) {
+      told.write("ABI03 Foreign callers must pass and return vectors by pointer")
+      return false
+    }
+    s.convention = if f.inbound == .c then goal.platform else f.inbound
+    Targets.inbound(which, &s, first_name, &from, &out)
+  } else if Routines.is_one(name = name) {
+    called[first_name] = Routines.called_by(name = name)
+    let symbol: u32 = if called[first_name] == "" then 0 else first_name
+    Targets.routine(which, name, symbol, &from, &out)
+  } else if name == Linked.process_start {
+    called[first_name] = if first == "" then "entry" else first
+    // A program that returns calls no function of the system to end.
+    var exit: u32 = 0
+    var windows = goal.platform == .win64
+    for e in m.externals.used() {
+      if goal.returns or not is_exit(&m, e) { continue }
+      exit = second_name
+      windows = e.convention == .win64
+      called[second_name] = Pir.text(of = &m, symbol = e.name)
+      sorts[second_name] = .import
+      break
+    }
+    if exit == 0 and not goal.returns {
+      told.write("PIR09 The program has no function of the system to end with")
+      return false
+    }
+    Targets.start(which, windows, first_name, exit, &from, &out)
+  } else {
+    return missing(&m, names, name, &told)
+  }
+  if out.fault != .none { return tell_fault(&told, name, which, .none, out.fault) }
+  if not keep(&room, &out, called, sorts, &made) { return tell_fault(&told, name, which, .room, .none) }
+  return true
+}
+
+// Tells that nothing defines [name].
+positional fn missing(m: &Pir.Module, names: [Selection.Entry], name: [u8], told: &Texts.Writer) -> bool {
+  let symbol = Pir.find(of = &m, name = name) else 0
+  let one = names[symbol] else Selection.Entry()
+  if one.what == .external {
+    let e = m.externals.get(one.row) else Pir.External()
+    told.write("PIR09 Function `@")
+    told.write(Pir.text(of = &m, symbol = e.symbol))
+    told.write("` is imported from unlinked module `")
+    return begins(&told, "", Pir.text(of = &m, symbol = e.library), "`; include its source")
+  }
+  return begins(&told, "PIR09 No linked module defines `@", name, "`; include the module that exports it")
+}

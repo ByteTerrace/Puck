@@ -1,0 +1,101 @@
+/// The code of a function as it is kept from one build to the next, in the store that [BuildCaches] is.
+///
+/// Its key is the digest of all that it follows from ([CachedCode]): the steps of the function, what it may ask of what
+/// they name, and whom it is made for. So the module that the code is made from is the one that [CachedCode.Keys.seen]
+/// is, which has no more of any other function than the key says. What is kept names everything by text, so it means
+/// the same whatever numbers the next build gives its symbols.
+///
+/// A key costs as much as the function has steps and names, and reading code back as much as it has bytes.
+module Kept
+import CachedCode
+import Emitted
+import Linked
+import Notes
+import Pens
+import Pir
+import Selection
+import Supplies
+import Targets
+import Unwinding
+
+/// The key of the code of [f] of [m] for the target [which] of [goal], or nothing for a function that has none. It can
+/// be read until the next key is taken. [names] says what the symbols of [m] are.
+export positional fn key_of(
+  keys: &CachedCode.Keys,
+  m: &Pir.Module,
+  names: [Selection.Entry],
+  f: Pir.Function,
+  goal: Linked.Goal,
+  which: Targets.Which,
+) -> [u8] {
+  let target = stack([
+    u32(u8(which)),
+    u32(u8(goal.platform)),
+    if goal.executable then 1 else 0,
+    if goal.returns then 1 else 0
+  ])
+  return keys.key_of(&m, names, f, target)
+}
+
+// Writes [it], or reads one.
+positional fn pass(p: &Pens.Pen, it: &Linked.Fresh) {
+  it.bytes = p.long_text(it.bytes)
+  it.steps = p.list(items = it.steps, each = (one) {
+    let does = Unwinding.Does(p.byte(u8(one.does))) else .saves
+    let register = u8(p.byte(one.register) & 0xFF)
+    let part = u8(p.byte(one.part) & 0xFF)
+    Unwinding.Step(does = does, register = register, part = part, bytes = p.word(one.bytes))
+  })
+  it.changes = p.list(items = it.changes, each = (one) {
+    let at = p.word(one.at)
+    let from = p.word(one.from)
+    let stands = u8(p.byte(one.stands) & 0xFF)
+    let part = u8(p.byte(one.part) & 0xFF)
+    Unwinding.Change(at = at, from = from, stands = stands, part = part, ends = p.flag(one.ends))
+  })
+  it.links = p.list(items = it.links, each = (one) {
+    var link = one
+    link.at = p.word(one.at)
+    link.next = p.word(one.next)
+    link.past = wrap(i32(p.word(wrap(u32(one.past)))))
+    link.sort = Selection.Sort(p.byte(u8(one.sort))) else .function
+    link.called = p.flag(one.called)
+    link.kind = u8(p.byte(one.kind) & 0xFF)
+    link.name = p.string(one.name)
+    link
+  })
+  it.constants = p.list(items = it.constants, each = (one) {
+    let name = p.string(one.name)
+    Linked.Pooled(name = name, bytes = p.string(one.bytes))
+  })
+  it.told = p.list(items = it.told, each = (one) {
+    let at = p.word(one.at)
+    let mark = Notes.Mark(p.word(u32(one.mark))) else .end
+    Emitted.Told(at = at, mark = mark, number = p.long(one.number))
+  })
+  it.line = p.word(it.line)
+  it.frame = p.long(it.frame)
+  it.body = p.word(it.body)
+  it.differs = p.flag(it.differs)
+  it.points = p.flag(it.points)
+}
+
+/// The bytes to keep of [made], in memory of [room], or nothing if that has no room.
+export positional fn written(room: &Supplies.Supply, made: &Linked.Fresh) -> [u8] {
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let all = stack(Linked.Fresh)
+  all = made
+  pass(&p, &all)
+  if not p.is_whole() or room.short { return "" }
+  return p.text.used()
+}
+
+/// Reads into [made] what [written] made [text] of, its lists in memory of [room]. Returns `false` for a text that is
+/// something else.
+export positional fn read(room: &Supplies.Supply, text: [u8], made: &Linked.Fresh) -> bool {
+  let p = stack(Pens.Pen)
+  p.read(text, &room.from)
+  pass(&p, &made)
+  return p.is_whole()
+}

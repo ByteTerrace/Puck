@@ -37,9 +37,29 @@ positional fn shape(
   return made
 }
 
+// The push block of [from] whose name is [symbol], which [to] gets once, and returns the number of its name there.
+positional fn block(to: &Output.Output, from: &Output.Output, symbol: u32) -> u32 {
+  let named = name(&to, &from, symbol)
+  if any(for had in to.m.pushes.used() { had.name == named }) { return named }
+  for one in from.m.pushes.used() {
+    if one.name != symbol { continue }
+    let members = stack(Lists.List(Pir.Member))
+    let held = one.members.of(from.m.members.used()) else []
+    for member in held {
+      var row = member
+      row.name = name(&to, &from, member.name)
+      to.now.push(&members, row)
+    }
+    let all = to.room.put_all(&to.m.members, members.used())
+    to.room.push(&to.m.pushes, Pir.Push(name = named, size = one.size, members = all))
+  }
+  return named
+}
+
 positional fn params(to: &Output.Output, from: &Output.Output, all: [Pir.Param]) {
   for one in all {
     var row = one
+    row.binding.name = name(&to, &from, one.binding.name)
     row.hides = shape(&to, &from, one.hides)
     row.behind = shape(&to, &from, one.behind)
     to.room.push(&to.m.params, row)
@@ -49,6 +69,7 @@ positional fn params(to: &Output.Output, from: &Output.Output, all: [Pir.Param])
 positional fn outcomes(to: &Output.Output, from: &Output.Output, all: [Pir.Outcome]) {
   for one in all {
     var row = one
+    row.binding.name = name(&to, &from, one.binding.name)
     row.hides = shape(&to, &from, one.hides)
     to.room.push(&to.m.outcomes, row)
   }
@@ -68,12 +89,16 @@ export positional fn function(to: &Output.Output, from: &Output.Output, f: Pir.F
   made.depth = f.depth
   made.counted = f.counted
   made.calls = f.calls
+  made.stage = f.stage
+  made.local = f.local
+  if f.push != 0 { made.push = block(&to, &from, f.push) }
   params(&to, &from, body.params)
   outcomes(&to, &from, f.gives.of(from.m.outcomes.used()) else [])
   for one in body.steps {
     var step = one
     step.symbol = name(&to, &from, one.symbol)
     step.shape = shape(&to, &from, one.shape)
+    if one.op == .push { step.member = name(&to, &from, one.member) }
     to.room.push(&to.m.steps, step)
   }
   to.room.push_all(&to.m.values, body.values)

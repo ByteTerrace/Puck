@@ -1,26 +1,20 @@
-/// The steps of a whole program for x86-64, as a file that Windows or Linux starts: the passes that the back end needs,
-/// the linker, the last check, and the writer of the file. The file comes out of [x64] alone, behind the check.
+/// The steps of a whole program for x86-64, as a file that Windows or Linux starts: the linker, the last check, and the
+/// writer of the file. The file comes out of [x64] alone, and only behind the check.
 ///
 ///     press.open(windows, upper, &by)
 ///     let file = press.x64(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
 ///
-/// What [cache] has of the code of a function is not made again, and is checked like code that is new. A closed one has
-/// nothing.
+/// A program for the upper target begins with the guard that its steps have then ([Guarding]).
 ///
-/// The passes are those of `src/compiler`: large values go by their addresses, as the last check expects of a function
-/// that only its own program calls, and calls go into each other by the limits of the inliner alone. A function that
-/// has to do with a secret stays what it is, so that what is checked is what is declared.
-///
-/// A program for the upper target does not ask its processor before it runs.
+/// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What [cache] has of
+/// the code of a function is not made again, and is checked like code that is new. A closed one has nothing.
 raw module Imaging
-import Arenas
 import Backend
 import BuildCaches
-import Edited
 import Elf
 import Executables
-import Inliner
+import Guarding
 import Linker
 import Lists
 import Merged
@@ -28,7 +22,6 @@ import OwnCode
 import Pages
 import Pe
 import Pir
-import Programs
 import Resources
 import Sealing
 import Selection
@@ -41,14 +34,7 @@ import Versions
 
 const nowhere: u32 = Pir.nowhere
 
-// The addresses that each arena begins with.
-const first_bytes: u64 = 1 << 26
-
 export struct Press {
-  code: Edited.Code
-  made: Edited.Written
-  rows: Arenas.Arena       // Where the passes keep the rows of the steps.
-  holder: Pir.Module       // Holds nothing: so the passes move no rows where the versions have them.
   linker: Linker.Linker
   linked: Linker.Linked
   own: Lists.List(u8)      // Which digests of its own code the program has.
@@ -58,21 +44,12 @@ export struct Press {
 /// Returns `false` if the system gives no memory.
 export positional fn open(p: &Press, windows: bool, upper: bool, by: &Pages.System) -> bool {
   p.windows = windows
-  if not p.rows.open(by = &by, first = first_bytes) { return false }
-  if not p.code.arena.open(by = &by, first = first_bytes) { return false }
-  p.code.room.open(&p.code.arena.source)
-  p.code.rows.open(&p.rows.source)
-  Edited.hold(&p.code, &p.holder)
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
   return p.linker.open(target = Backend.Target(executable = true, platform = platform, upper = upper), by = &by)
 }
 
 /// Gives back all memory, and with that the file.
-export positional fn close(p: &Press) {
-  p.linker.close()
-  p.code.arena.close()
-  p.rows.close()
-}
+export positional fn close(p: &Press) { p.linker.close() }
 
 /// Makes the file of the program whose steps [v] has, with the function `entry`. Returns `none`, and tells why in
 /// [told] or in the messages of [s], where there is none. The file can be read until [close].
@@ -95,19 +72,9 @@ export positional fn x64(
     told.write("the system gives no memory for the digests of the code")
     return none
   }
-  let entry = Merged.symbol_in(&l.room, &m, "entry")
-  let roots = stack(Lists.List(u32))
-  l.room.push(&roots, entry)
-  for one in m.externals.used() { if Linker.is_exit(&m, one) { l.room.push(&roots, one.name) } }
-  let apart = stack(Lists.List(u32))
-  for f in m.functions.used() { if Sealing.is_secret(&s, &o, &v, f.name) { l.room.push(&apart, f.name) } }
-  let order = stack(Inliner.Order)
-  order.by_limits = true
-  if not Programs.weave_ordered(&p.code, &p.made, &m, roots.used(), apart.used(), &order, &l, &told) {
-    return none
-  }
   let start = Merged.symbol_in(&l.room, &m, Linker.process_start)
   l.names = Selection.index(&l.room, &m)
+  if l.target.upper { guarded(&p, &m) }
   let first = stack([u32; 1])
   first[0] = start
   if not Linker.link(&l, &m, first, &p.linked, &cache, &told) { return none }
@@ -128,6 +95,28 @@ export positional fn x64(
   }
   image.constants = tables
   return write(&p, &image, window, &told)
+}
+
+// Has the program begin with the guard of [Guarding], and notes what runs before it knows its processor, which gets the
+// code for every processor: the guard and all that it calls but `entry`.
+positional fn guarded(p: &Press, m: &Pir.Module) {
+  let l = &p.linker
+  let room = &l.room
+  l.first = Merged.symbol_in(&room, &m, Guarding.first)
+  let entry = Merged.symbol_in(&room, &m, "entry")
+  let plain: &[bool] = room.zeros(m.symbols.count)
+  let rows = Merged.by_symbol(&room, &m)
+  let open = stack(Lists.List(u32))
+  room.push(&open, l.first)
+  while open.count > 0 bound nowhere {
+    let symbol = open.pop() else { break }
+    let was = plain[symbol] else true
+    if was or symbol == entry { continue }
+    plain[symbol] = true else { break }
+    let f = m.functions.get(wrap((rows[symbol] else 0) - 1)) else { continue }
+    for step in f.steps.each(m.steps.used()) { if step.op == .call { room.push(&open, step.symbol) } }
+  }
+  l.plain = plain
 }
 
 // The function of the system that ends a program, which the start of a program calls.

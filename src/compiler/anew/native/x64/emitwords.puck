@@ -106,9 +106,17 @@ positional fn rotate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.put(d, to)
     return
   }
+  // The table has no rotation by a count in a register, so both halves are shifted and put together. A shift takes its
+  // count modulo the size, so the negated count shifts by what is left, and a count of 0 gives [a] twice.
+  let near = if i.member == 0 then "shlx" else "shrx"
+  let far = if i.member == 0 then "shrx" else "shlx"
+  let from = w.held(a, Seats.r10)
   w.get(Seats.rcx, by)
-  w.get(Seats.r10, a)
-  w.pair(Seats.named(if i.member == 0 then "rol" else "ror"), i.size, Seats.r10, Seats.rcx)
+  w.one(Seats.named("neg"), 8, Seats.rcx)
+  w.three(Seats.named(far), i.size, Seats.rcx, from, Seats.rcx)
+  let count = w.held(by, Seats.r11)
+  w.three(Seats.named(near), i.size, Seats.r10, from, count)
+  w.pair(alu_row(1), i.size, Seats.r10, Seats.rcx)
   w.put(d, Seats.r10)
 }
 

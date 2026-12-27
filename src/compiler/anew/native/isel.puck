@@ -1,9 +1,9 @@
 /// Chooses the instructions for a function: its steps in their order, one region within the other. Control flow and
 /// memory are chosen here, and the rest by the module of its kind of number.
 ///
-/// Regions become labels and jumps. What an `if` or a loop hands on has registers of its own, which all get their values
-/// at once on each way (Sreedhar et al., Translating Out of Static Single Assignment Form, 1999). The result of a loop
-/// is what it carries, so leaving it copies nothing.
+/// Regions become labels and jumps. What an `if` or a loop hands on has registers of its own, which all get their
+/// values at once on each way (Sreedhar et al., Translating Out of Static Single Assignment Form, 1999). The result of
+/// a loop is what it carries, so leaving it copies nothing.
 ///
 /// A comparison that only a branch or a choice reads is made where that is, and leaves its answer in the flags. An
 /// address that only loads and stores read stays in their operands.
@@ -256,7 +256,9 @@ positional fn test(w: &Work, value: u32, k: u32) -> Test {
   let s = &w.s
   let at = w.by[value] else 0
   if at == 0 { return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal) }
-  let step = s.body.steps[at - 1] else { return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal) }
+  let step = s.body.steps[at - 1] else {
+    return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal)
+  }
   let reads = s.body.reads(step)
   let kind = s.type_of(reads[0] else 0).kind
   return Test(
@@ -849,117 +851,143 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
   let op = step.op
   let value = step.results.at
   if step.mark != 0 { s.code.statement = step.mark }
-  // CPUID gives its words in general registers, so they are gathered into the vector here and not by [IselLanes].
-  if op == .processor {
-    w.identify(step)
-    return
-  }
-  if IselLanes.step(&s, step) { return }
+  // These give or take vectors by their words in general registers, so [IselLanes] is not asked.
+  let by_words = op == .processor or op == .direction or op == .load_lanes or op == .store_lanes
+  if not by_words and IselLanes.step(&s, step) { return }
   let reads = s.body.reads(step)
   let a = reads[0] else 0
   let b = reads[1] else 0
-  if op == .constant {
-    w.constant(step)
-  } else if Pir.is_comparison(op) {
-    if w.can_wait(value, step) and w.read_by_a_test(value) {
-      w.by[value] = wrap(place + 1) else { return }
-    } else {
-      w.comparison(step)
+  // Without `else`: an op that is added is missing here until it is written.
+  match op {
+    nothing, keep_stores { }
+    constant { w.constant(step) }
+    equal, unequal, less, at_most, greater, at_least {
+      if w.can_wait(value, step) and w.read_by_a_test(value) {
+        w.by[value] = wrap(place + 1) else { return }
+      } else {
+        w.comparison(step)
+      }
     }
-  } else if Pir.is_binary(op) and op != .multiply_wide and op != .multiply_carryless and not Pir.has_carry(op) {
-    w.operator(step)
-  } else if op == .deposit or op == .gather or op == .checksum {
-    let kind = s.type_of(value).kind
-    let x = s.leaf(a, 0)
-    let y = s.leaf(b, 0)
-    s.set(value, [IselWords.binary(&s, op, .proved, kind, kind, kind, x, y)])
-  } else if op == .negate or op == .absolute or op == .complement or op == .count_ones or op == .leading_zeros
-      or op == .trailing_zeros or op == .swap_bytes or op == .root or op == .whole_root {
-    w.operator_of_one(step)
-  } else if op == .convert or op == .round or op == .floor or op == .narrow or op == .wrap or op == .raw {
-    w.conversion(step)
-  } else if op == .select {
-    w.choice(step)
-  } else if op == .clamp {
-    w.clamped(step)
-  } else if op == .prove {
-    s.set(value, s.leaves_of(a))
-  } else if op == .vector or op == .extract or op == .insert {
-    w.shuffle(step)
-  } else if Pir.has_carry(op) {
-    w.carry(step)
-  } else if op == .multiply_wide or op == .multiply_carryless {
-    let made = s.define(value)
-    let kind = s.type_of(a).kind
-    let ins = Lir.Ins(
-      op = if op == .multiply_wide then .wide else .carryless,
-      signed = kind.is_signed(),
-    )
-    s.put(ins, made, [s.leaf(a, 0), s.leaf(b, 0)])
-  } else if op == .offset or op == .index {
-    w.reach(step)
-  } else if op == .load {
-    let type = s.type_of(value)
-    let to = s.define(value)
-    w.fetch(w.address(a), step.number, type, to)
-  } else if op == .store {
-    w.keep(w.address(b), step.number, a)
-  } else if op == .lookup {
-    w.lookup(&m, step)
-  } else if op == .address {
-    IselCalls.address(&s, &m, step)
-  } else if op == .stack {
-    w.frame_bytes(step)
-  } else if op == .disjoint {
-    let kinds = s.alu(0, 8, s.leaf(a, 0), s.leaf(b, 0))
-    let first = s.make(Lir.Ins(op = .set, cond = .below_or_equal), [kinds, s.leaf(reads[2] else 0, 0)])
-    let ends = s.alu(0, 8, s.leaf(reads[2] else 0, 0), s.leaf(reads[3] else 0, 0))
-    let second = s.make(Lir.Ins(op = .set, cond = .below_or_equal), [ends, s.leaf(a, 0)])
-    s.set(value, [s.alu(1, 4, first, second)])
-  } else if op.within(.exchange, .exchange_if) {
-    w.atomic(step)
-  } else if op == .keep_stores or op == .nothing {
-    return
-  } else if op == .erase {
-    IselCalls.erase(&s, s.leaf(a, 0), s.leaf(b, 0))
-  } else if op == .reveal {
-    IselCalls.reveal(&s, value, a)
-  } else if op == .pause {
-    s.put(Lir.Ins(op = .pause), [], [])
-  } else if op == .fault {
-    let x = w.address(a)
-    s.put(Lir.Ins(op = .fault, scale = x.scale, disp = x.disp), [], [x.base, x.index])
-  } else if op == .enabled_state {
-    let made = s.define(value)
-    s.put(Lir.Ins(op = .xcr0), made, [])
-  } else if op == .call {
-    IselCalls.call_step(&s, &m, step)
-  } else if op == .call_pointer {
-    IselCalls.call_pointer(&s, step)
-  } else if op == .split {
-    IselCalls.split(&s, &m, step)
-  } else if op == .leave {
-    IselCalls.leave(&s, step)
-  } else if op == .branch {
-    w.branch(&m, step, at)
-  } else if op == .switch {
-    w.ways(&m, step, at)
-  } else if op == .loop {
-    w.repeat(&m, step)
-  } else if op == .yield {
-    w.hand_on(step, at)
-  } else if op == .next {
-    w.turn_over(step, at)
-  } else if op == .hash_values or op == .rank or op == .amount {
+    add, subtract, multiply, divide, remainder, least, greatest, bits_and, bits_or, bits_xor, shift_left, shift_right,
+    rotate_left, rotate_right {
+      w.operator(step)
+    }
+    deposit, gather, checksum {
+      let kind = s.type_of(value).kind
+      let x = s.leaf(a, 0)
+      let y = s.leaf(b, 0)
+      s.set(value, [IselWords.binary(&s, op, .proved, kind, kind, kind, x, y)])
+    }
+    negate, absolute, complement, count_ones, leading_zeros, trailing_zeros, swap_bytes, root, whole_root {
+      w.operator_of_one(step)
+    }
+    convert, round, floor, narrow, wrap, raw { w.conversion(step) }
+    select { w.choice(step) }
+    clamp { w.clamped(step) }
+    prove { s.set(value, s.leaves_of(a)) }
+    vector, extract, insert { w.shuffle(step) }
+    add_carry, subtract_borrow, multiply_carry { w.carry(step) }
+    multiply_wide, multiply_carryless {
+      let made = s.define(value)
+      let kind = s.type_of(a).kind
+      let ins = Lir.Ins(op = if op == .multiply_wide then .wide else .carryless, signed = kind.is_signed())
+      s.put(ins, made, [s.leaf(a, 0), s.leaf(b, 0)])
+    }
+    offset, index { w.reach(step) }
+    load {
+      let type = s.type_of(value)
+      let to = s.define(value)
+      w.fetch(w.address(a), step.number, type, to)
+    }
+    store { w.keep(w.address(b), step.number, a) }
+    load_lanes, store_lanes { w.masked(step) }
+    lookup { w.lookup(&m, step) }
+    address { IselCalls.address(&s, &m, step) }
+    stack { w.frame_bytes(step) }
+    disjoint {
+      let ends = s.alu(0, 8, s.leaf(a, 0), s.leaf(b, 0))
+      let first = s.make(Lir.Ins(op = .set, cond = .below_or_equal), [ends, s.leaf(reads[2] else 0, 0)])
+      let other = s.alu(0, 8, s.leaf(reads[2] else 0, 0), s.leaf(reads[3] else 0, 0))
+      let second = s.make(Lir.Ins(op = .set, cond = .below_or_equal), [other, s.leaf(a, 0)])
+      s.set(value, [s.alu(1, 4, first, second)])
+    }
+    exchange, exchange_add, exchange_and, exchange_or, exchange_xor, stamp, load_acquire, store_release, exchange_if {
+      w.atomic(step)
+    }
+    erase { IselCalls.erase(&s, s.leaf(a, 0), s.leaf(b, 0)) }
+    reveal { IselCalls.reveal(&s, value, a) }
+    pause { s.put(Lir.Ins(op = .pause), [], []) }
+    fault {
+      let x = w.address(a)
+      s.put(Lir.Ins(op = .fault, scale = x.scale, disp = x.disp), [], [x.base, x.index])
+    }
+    enabled_state {
+      let made = s.define(value)
+      s.put(Lir.Ins(op = .xcr0), made, [])
+    }
+    processor { w.identify(step) }
+    direction { IselCalls.direction(&s, value, a) }
+    call { IselCalls.call_step(&s, &m, step) }
+    call_pointer { IselCalls.call_pointer(&s, step) }
+    split { IselCalls.split(&s, &m, step) }
+    leave { IselCalls.leave(&s, step) }
+    branch { w.branch(&m, step, at) }
+    switch { w.ways(&m, step, at) }
+    loop { w.repeat(&m, step) }
+    yield { w.hand_on(step, at) }
+    next { w.turn_over(step, at) }
     // These are of types that are left open, which no function that is made has.
-    s.refuse(.kind)
-  } else {
-    s.refuse(.shader)
+    hash_values, rank, amount { s.refuse(.kind) }
+    // What only a shader has (`spec/pir.md`).
+    shade_root, shade_sine, shade_cosine, shade_angle, shade_power, shade_exponential, shade_fraction, shade_smoothstep,
+    shade_floor, shade_nearest, push, discard, shown, computed {
+      s.refuse(.shader)
+    }
+    // [IselLanes] has taken these, which only vectors have.
+    table, lanes_equal, lanes_blend, lanes_sum, lanes_ones, lanes_bits, lanes_least, lanes_total, lanes_first,
+    lanes_which, lanes_pack, lanes_above, lanes_pairs, lanes_marks, lanes_lookup, lanes_squeeze, bytes_pack, lanes_and,
+    lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed, lanes_bits_turned, lanes_widened,
+    lanes_widened_signed, lanes_narrowed, lanes_spread, sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity,
+    sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round, aes_last_round, aes_inverse_round,
+    aes_inverse_last_round, aes_key_words, aes_inverse_mix {
+      s.refuse(.kind)
+    }
   }
 }
 
 // Whether what reads [value] is a branch, the end of a loop or a choice, which can make the comparison themselves.
 positional fn read_by_a_test(w: &Work, value: u32) -> bool { return (w.tests[value] else 0) != 0 }
+
+// The lanes in which the mask holds are read or written one at a time, each behind a jump, so that no byte of another
+// lane is touched: the rest need not be there. Only passes make these steps, for code of the upper target.
+positional fn masked(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let reads = s.body.reads(step)
+  let stores = step.op == .store_lanes
+  let given = reads[0] else 0
+  let a = w.address(reads[if stores then 1 else 0] else 0)
+  let mask = reads[if stores then 2 else 1] else 0
+  let type = s.type_of(if stores then given else step.results.at)
+  let each = type.kind.bytes()
+  let signed = each < 8 and Leaves.has_sign(type.kind)
+  let words = stack(Lists.List(Lir.Arg))
+  if stores { s.hand(given, &words) } else { s.expect(step.results.at, &words) }
+  for k in 0..words.count {
+    let word = words.used()[k..=k] else { break }
+    let skip = s.code.label()
+    if not stores { s.moves(word, [Lir.number(0)]) }
+    s.code.compare(&s.room, 4, s.leaf(mask, k), Lir.number(0))
+    s.code.jump_if(&s.room, .equal, skip)
+    let past = sat(step.number + i64(k) * each)
+    if stores {
+      w.write(a, past, each, word[0] else Lir.Arg())
+    } else {
+      w.read(a, past, each, signed, word)
+    }
+    s.code.bind(&s.room, skip)
+  }
+  if not stores { s.gather(step.results.at) }
+}
 
 positional fn identify(w: &Work, step: Pir.Step) {
   let s = &w.s

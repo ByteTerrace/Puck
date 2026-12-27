@@ -98,15 +98,11 @@ export positional fn bodies(c: &Writing.Writer, crew: Crews.Crew, by: &Pages.Sys
   let count: u32 = min(c.s.m.functions.count, most)
   if count == 0 { return true }
   let found: &[Found] = c.s.kept.zeros(count)
-  let shared: &[Shared] = c.s.kept.zeros(1)
   let many = clamp(crew.cores, 1, min(count, most_hands))
-  let hands: &[Spreading.Hand] = c.s.kept.zeros(many)
-  if length(found) < count or length(shared) == 0 or length(hands) < many { return false }
-  let s = &shared[0] else { return false }
-  s.main = address(c)
-  s.by = address(by)
-  s.found = address(found)
-  s.count = count
+  let hands = Spreading.hands(&c.s.kept, many)
+  if length(found) < count or length(hands) < many { return false }
+  // The threads are waited for here, so it can stand on the stack.
+  let s = stack(Shared(main = address(c), by = address(by), found = address(found), count = count, next = 0))
   let cores = stack(Lists.List(u64))
   for k in 0..many {
     let hand = &hands[k] else { break }
@@ -122,8 +118,7 @@ export positional fn bodies(c: &Writing.Writer, crew: Crews.Crew, by: &Pages.Sys
       break
     }
     if one.is_wrong { if let own = &c.s.m.functions.used()[k] { own.is_wrong = true } }
-    let made = Made.Made(at = k, mistakes = one.mistakes, edits = one.edits, words = one.words)
-    Made.mistakes(&c, &made)
+    Made.mistakes(&c, one.mistakes, one.edits, one.words)
     for loose in one.loose { c.s.kept.push(&c.loose, loose) }
   }
   for k in 0..length(hands) { if let hand = &hands[k] { Spreading.close(&hand) } }

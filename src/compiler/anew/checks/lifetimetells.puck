@@ -99,6 +99,19 @@ export positional fn tell(
     let at = tree.span(node)
     let value = l.body.values[one.value] else Core.Value()
     let name = if value.name == 0 then "" else types.run(value.name)
+    if one.why == .silent or one.why == .silent_put {
+      book.tell(
+        .E019,
+        at.start,
+        at.end,
+        if one.why == .silent_put
+            then "This source can resize a block, and its struct does not say what becomes of the old place\nhelp: Say it in what the member begins with: `source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)` where others can get that place, or `keeps = true` where it stays as it was."
+            else "This source can resize a block and does not say what becomes of the old place\nhelp: Write `keeps = true` if the block stays there as it was, as in an arena, or `frees = true` if others can get that place, as in a heap.",
+        "",
+        "",
+      )
+      continue
+    }
     if one.why == .expired {
       book.tell(
         .E014,

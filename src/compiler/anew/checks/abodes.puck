@@ -31,6 +31,7 @@ export struct Abode {
   source: u64 = 0        /// Of a `room` what it was taken from,
   lies: u64 = 0          /// and where that has its memory.
   ender: u32 = 0         /// The step that gave its memory back.
+  kin: u64 = 0           /// Of a `room` the others that it grew from or that grew from it: they can lie in one place.
 }
 
 /// The bit of the place [at].

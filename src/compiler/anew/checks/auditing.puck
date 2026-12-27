@@ -59,7 +59,7 @@ positional fn open_rows(types: &Types.Table, m: &Modules.Module, at: u32, keep: 
   var whole = declared(&types, &m, f)
   if not is_read { whole.result = Summaries.params }
   let first = m.kept.count
-  for k in 0..3 { keep.push(&m.kept, Summaries.row_of(whole, k)) }
+  for k in 0..4 { keep.push(&m.kept, Summaries.row_of(whole, k)) }
   for _ in 0..min(f.params.count, 16) {
     let each = if is_read then Summaries.Each()
         else Summaries.Each(into = Summaries.outer, shown = Summaries.outer)
@@ -80,6 +80,19 @@ positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Life
     if late != 0 { whole.late = Summaries.entered(whole.late, late) }
   }
   if whole.since == 0 { whole.since = l.since }
+  // That it writes where it gives back says to a caller that what is read there later is something else.
+  var ends = u64x4(0)
+  for k in 0..Summaries.most_entries {
+    let had = Summaries.entry_at(whole.ends, k)
+    if had == 0 { continue }
+    let is_written = l.wrote & Abodes.bit(had & 0xF) != 0
+    ends = Summaries.entered(ends, had | (if is_written then 0x40u32 else 0))
+  }
+  whole.ends = ends
+  for k in 0..4u32 {
+    let moved = Summaries.word_at(l.moves, k)
+    if moved != 0 { whole.moves = Summaries.added(whole.moves, moved) }
+  }
   // One that takes a bare address may have put it anywhere.
   var is_raw = false
   for k in 0..f.params.count {
@@ -89,10 +102,10 @@ positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Life
   var is_new = false
   for k in 0..f.keeps.count {
     var made = Modules.Kept()
-    if k < 3 {
+    if k < 4 {
       made = Summaries.row_of(whole, k)
     } else {
-      var each = l.each(wrap(k - 3))
+      var each = l.each(wrap(k - 4))
       if is_raw {
         each.into = each.into | Summaries.outer
         each.shown = each.shown | Summaries.outer

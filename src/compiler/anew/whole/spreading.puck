@@ -17,6 +17,7 @@ import Modules
 import Pages
 import Said
 import Subjects
+import Supplies
 import Wholes
 import Writing
 
@@ -30,6 +31,13 @@ const exact_words: u64 = 1 << 18
 
 /// A body that is read apart: the function, and the numbers in its types, which were worked out before.
 export struct Apart { at: u32 = 0 worked: [Subjects.Worked] = [] }
+
+/// Room for what [count] cores work with, or none. An arena has no all-zero value by its type, though its bytes are.
+export positional fn hands(room: &Supplies.Supply, count: u32) -> &[Hand] {
+  let words: &[u64] = room.zeros(u64(count) * (size(Hand) / 8 + 1))
+  let fits = u64(length(words)) * 8 >= u64(count) * size(Hand)
+  return view_from_pointer(&[Hand], address(words), if fits then count else 0)
+}
 
 /// What one core works with. What its bodies made lies in [kept], so it stays as long as the module.
 export struct Hand {
@@ -189,10 +197,19 @@ positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, 
   let _ = c.s.kept.put_all(&edits, c.s.book.edits.used())
   let words = stack(Lists.List(u8))
   let _ = c.s.kept.put_all(&words, c.s.book.words.used())
-  var made = Made.Made(
+  return Made.Made(
     is_done = true,
     at = at,
     own = own,
+    code = Core.Body(
+      steps = steps.used(),
+      values = values.used(),
+      regions = regions.used(),
+      operands = operands.used(),
+      numbers = constant_numbers.used(),
+      ways = ways.used(),
+      handed = handed.used(),
+    ),
     functions = functions.used(),
     params = params.used(),
     claims = claims.used(),
@@ -206,14 +223,6 @@ positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, 
     edits = edits.used(),
     words = words.used(),
   )
-  made.code.steps = steps.used()
-  made.code.values = values.used()
-  made.code.regions = regions.used()
-  made.code.operands = operands.used()
-  made.code.numbers = constant_numbers.used()
-  made.code.ways = ways.used()
-  made.code.handed = handed.used()
-  return made
 }
 
 // Takes away what the last body appended.
@@ -242,15 +251,17 @@ export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, ha
   let count: u32 = clamp(length(todo), 0, most)
   if count == 0 { return true }
   let room: &[Made.Made] = c.s.kept.zeros(count)
-  let shared: &[Shared] = c.s.kept.zeros(1)
-  if length(room) < count or length(shared) == 0 { return false }
-  let s = &shared[0] else { return false }
-  s.main = address(c)
-  s.crew = crew
-  s.by = address(by)
-  s.todo = address(todo)
-  s.made = address(room)
-  s.count = count
+  if length(room) < count { return false }
+  // The threads are waited for here, so it can stand on the stack.
+  let s = stack(Shared(
+    main = address(c),
+    crew = crew,
+    by = address(by),
+    todo = address(todo),
+    made = address(room),
+    count = count,
+    next = 0,
+  ))
   let cores = stack(Lists.List(u64))
   let many = min(max(crew.cores, 1), min(count, u32(min(length(hands), 256))))
   for k in 0..many {

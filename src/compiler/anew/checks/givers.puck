@@ -61,8 +61,10 @@ export positional fn says(types: &Types.Table, type: u32, path: u32) -> Says {
     if k < 2 and (path >> ((k + 1) * 8)) & 0xFF != 0 { continue }
     if not is_source(&types, at) or part.start == 0 { return .nothing }
     let begins = types.run(part.start)
-    if any(for x in begins[frees_at..frees_at + 32] else "" where x != 0) { return .frees }
-    if any(for x in begins[keeps_at..keeps_at + 32] else "" where x != 0) { return .keeps }
+    let freeing = begins[frees_at..frees_at + 32] else ""
+    let keeping = begins[keeps_at..keeps_at + 32] else ""
+    if any(for x in freeing where x != 0) { return .frees }
+    if any(for x in keeping where x != 0) { return .keeps }
   }
   return .nothing
 }

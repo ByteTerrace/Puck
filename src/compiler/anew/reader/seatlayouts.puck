@@ -21,7 +21,7 @@ struct Told { types: Lists.List(Interfaces.Type) numbers: Lists.List(u32) is_wro
 
 /// Puts the digest of the layout of the seat type [of] into [to], 32 bytes. Returns `false` if it is no seat.
 export positional fn digest(c: &Writing.Writer, of: u32, to: &[u8]) -> bool {
-  let told = stack(Told())
+  let told = stack(Told)
   let root = place(&c, &told, of)
   if told.is_wrong { return false }
   let face = stack(Interfaces.Interface)
@@ -53,7 +53,8 @@ positional fn is_seat(types: [Interfaces.Type], root: u32) -> bool {
   let of = types[root] else { return false }
   if of.form == .array {
     let held = Interfaces.held_by(types, of.of) else { return false }
-    return Interfaces.is_record((types[held] else { return false }).form)
+    let one = types[held] else { return false }
+    return Interfaces.is_record(one.form)
   }
   return Interfaces.is_record(of.form) and Interfaces.is_given(types, root) and of.zero and length(of.start) == 0
 }
@@ -74,7 +75,7 @@ positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks
     }
   } else if is.form == .array {
     made.form = .array
-    made.of = place(&c, &told, is.of) else { 0 }
+    made.of = place(&c, &told, is.of) else 0
     made.count = is.count
   } else if is.form == .record {
     made.form = .record
@@ -88,7 +89,7 @@ positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks
       let one = parts[k]
       // What begins as anything but zeros is no seat.
       if one.start != 0 and any(for byte in c.s.text(one.start) { byte != 0 }) { told.is_wrong = true }
-      let type = place(&c, &told, one.type) else { 0 }
+      let type = place(&c, &told, one.type) else 0
       members[k] = Interfaces.Member(name = c.s.text(one.name), type = type, was = former(&c, one.was))
     }
     made.members = members
@@ -121,7 +122,7 @@ positional fn variants(
   for k in 0..min(length(all), length(parts)) {
     let one = parts[k]
     var type: u32 = 0
-    if one.type != 0 { type = wrap((place(&c, &told, one.type) else { 0 }) + 1) }
+    if one.type != 0 { type = wrap((place(&c, &told, one.type) else 0) + 1) }
     all[k] = Interfaces.Variant(
       name = c.s.text(one.name),
       number = wrap(u64(c.s.number_in_run(one.number).near())),

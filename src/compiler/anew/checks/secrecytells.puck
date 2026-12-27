@@ -108,6 +108,15 @@ positional fn stored(w: &Walk, types: &Types.Table, at: u32, step: Core.Step, nt
   }
 }
 
+// Whether the value [v] is a number that the code writes out, or a vector of such.
+positional fn is_written_out(w: &Walk, v: u32) -> bool {
+  let one = w.body.value(v)
+  if one.is == .constant { return true }
+  let step = w.body.maker(v)
+  if step.op != .vector and step.op != .make { return false }
+  return all(for k in 0..step.operands.count { w.body.value(w.body.read(step, k)).is == .constant })
+}
+
 // Whether the operation [step] takes a time that depends on the numbers of a secret operand of it.
 positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) -> bool {
   if not any_hidden(&w, step) { return false }
@@ -122,8 +131,7 @@ positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) ->
     }
     divide, remainder {
       // By a number that is written out it becomes a product.
-      let by = w.body.value(w.body.read(step, 1))
-      by.is != .constant or hidden(&w, step, 1)
+      not is_written_out(&w, w.body.read(step, 1)) or hidden(&w, step, 1)
     }
     shift_left, shift_right, rotate_left, rotate_right { hidden(&w, step, 1) }
     multiply { row.is.lanes > 1 }
@@ -234,7 +242,8 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
     load, read { if hidden(&w, step, 0) { find(&w, at, .address) } }
     store, write, write_release, exchange {
       if hidden(&w, step, 0) { find(&w, at, .address) }
-      stored(&w, &types, at, step, 1)
+      // An exchange that compares has the new word behind the one that it expects.
+      for k in 1..step.operands.count { stored(&w, &types, at, step, k) }
     }
     copy, move_elements {
       if hidden(&w, step, 0) or hidden(&w, step, 1) or hidden(&w, step, 2) { find(&w, at, .address) }

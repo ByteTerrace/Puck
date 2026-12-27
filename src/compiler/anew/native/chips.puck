@@ -23,6 +23,7 @@ export struct Row {
   kept: u64 = 0                /// The registers that a function leaves as it found them.
   changed: u64 = 0             /// Those that a call may change.
   results: [u8] = []           /// Where a routine of the compiler gives its results, in their order.
+  lanes_of_routines: [u8] = [] /// Where the routine for a direction takes the lanes and gives them back.
   reach: i64 = 1 << 31         /// How many bytes a call by its place goes back or forth.
 }
 
@@ -37,6 +38,7 @@ export const rows: [Row] = [
     kept = (1u64 << 3) | (1u64 << 12) | (1u64 << 13) | (1u64 << 14) | (1u64 << 15),
     changed = 0xFFFF0FC7,
     results = [0, 2, 8, 9],
+    lanes_of_routines = [7, 6, 8, 9],
   ),
   Row(
     chip = .arm64,
@@ -78,6 +80,7 @@ export const rows: [Row] = [
     kept = 0x1FF80000,
     changed = 0xFFFFFFFF0007FFFF,
     results = [0, 1, 2, 3],
+    lanes_of_routines = [0, 1, 2, 3],
     // `bl` has 26 bits of instructions (Arm ARM C6.2).
     reach = 1 << 27,
   )

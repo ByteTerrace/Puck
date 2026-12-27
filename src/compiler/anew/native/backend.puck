@@ -1,5 +1,5 @@
-/// The door of the back end as `Linker`, `Executables` and `TrialCode` know it: make the machine code of one function of
-/// a module after another. What makes it is behind `Targets`. This has the shape of the old door until the linker is
+/// The door of the back end as `Linker`, `Executables` and `TrialCode` know it: make the machine code of one function
+/// of a module after another. What makes it is behind `Targets`. This has the shape of the old door until the linker is
 /// written anew.
 module Backend
 import Arenas

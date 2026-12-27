@@ -103,7 +103,7 @@ export positional fn join(c: &Writing.Writer, j: &Joined, made: &Made) {
   own.code = code(&c, &j, &made, functions, numbers)
   if let row = &c.s.m.functions.used()[made.at] { row = own }
   for one in made.sets { c.s.kept.push(&c.sets, one) }
-  mistakes(&c, &made)
+  mistakes(&c, made.mistakes, made.edits, made.words)
 }
 
 // The number that the function [at] of a body has in the module.
@@ -231,21 +231,21 @@ positional fn code(c: &Writing.Writer, j: &Joined, made: &Made, functions: [u32]
 }
 
 /// Tells the mistakes of a body behind those that are told. The words of each move with it.
-export positional fn mistakes(c: &Writing.Writer, made: &Made) {
+export positional fn mistakes(c: &Writing.Writer, told_of: [Said.Mistake], edits: [Said.Edit], text: [u8]) {
   let b = &c.s.book
-  for one in made.mistakes {
+  for one in told_of {
     if b.mistakes.count >= Said.most { return }
     if any(for had in b.mistakes.used() { had.code == one.code and had.start == one.start }) { continue }
     var told = one
-    told.problem = words(&c, made.words, one.problem)
-    told.note = words(&c, made.words, one.note)
-    told.help = words(&c, made.words, one.help)
-    told.name = words(&c, made.words, one.name)
+    told.problem = words(&c, text, one.problem)
+    told.note = words(&c, text, one.note)
+    told.help = words(&c, text, one.help)
+    told.name = words(&c, text, one.name)
     let first = b.edits.count
     for n in 0..one.edits.length {
-      let edit = made.edits[sat(one.edits.start + n)] else { break }
+      let edit = edits[sat(one.edits.start + n)] else { break }
       var own = edit
-      own.text = words(&c, made.words, edit.text)
+      own.text = words(&c, text, edit.text)
       b.supply.push(&b.edits, own)
     }
     told.edits = Said.Run(first, sat(b.edits.count - first))

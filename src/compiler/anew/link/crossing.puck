@@ -1,0 +1,114 @@
+/// What a function takes and gives where its caller does not know its code: through a thunk, through a slot of an image
+/// and at an export. It says the kinds of registers, and reads the text that [Conventions.write] wrote of them, which
+/// is how the name of a thunk says which one it is. A look at each parameter and result.
+module Crossing
+import Conventions
+import Kinds
+import Lists
+import Pir
+import Supplies
+
+/// The kind in which a register holds a value of [kind], or `none` for a kind that cannot cross.
+export positional fn word_of(kind: Kinds.Kind) -> Kinds.Kind? {
+  if kind.is_integer() and kind.bytes() > 8 { return .u64 }
+  if kind == .fixed64 or kind == .unit64 { return .i64 }
+  if kind == .fixed32 { return .i32 }
+  if kind == .snorm16 { return .i16 }
+  if kind == .float16 or kind == .open or kind == .none { return none }
+  return kind
+}
+
+/// Puts the registers of a value of [type] behind [to]. Returns `false` for one that cannot cross.
+export positional fn put_words(room: &Supplies.Supply, to: &Lists.List(Kinds.Kind), type: Pir.Type) -> bool {
+  let word = word_of(type.kind) else { return false }
+  let each = if type.kind.is_integer() then max(type.kind.bytes() / 8, 1) else 1
+  for _ in 0..type.lanes * each { room.push(&to, word) }
+  return true
+}
+
+/// Says in [s] what [f] takes and gives. Returns `false` where something cannot cross.
+export positional fn of_function(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  f: Pir.Function,
+  s: &Conventions.Signature,
+) -> bool {
+  let takes = stack(Lists.List(Kinds.Kind))
+  let gives = stack(Lists.List(Kinds.Kind))
+  let values = f.values.each(m.values.used())
+  s.convention = .puck
+  s.takes = []
+  s.gives = []
+  s.variadic = false
+  if any(for one in f.takes.each(m.openings.used()) { one.is_type }) { return true }
+  for k in 0..f.params.count { if not put_words(&room, &takes, (values[k] else Pir.Value()).type) { return false } }
+  for one in f.gives.each(m.outcomes.used()) { if not put_words(&room, &gives, one.type) { return false } }
+  s.takes = takes.used()
+  s.gives = gives.used()
+  return true
+}
+
+/// The same for a function of another module or of a library.
+export positional fn of_external(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  e: Pir.External,
+  s: &Conventions.Signature,
+) -> bool {
+  let takes = stack(Lists.List(Kinds.Kind))
+  let gives = stack(Lists.List(Kinds.Kind))
+  for one in e.takes.each(m.types.used()) { if not put_words(&room, &takes, one) { return false } }
+  for one in e.gives.each(m.types.used()) { if not put_words(&room, &gives, one) { return false } }
+  s.convention = e.convention
+  s.variadic = e.variadic
+  s.takes = takes.used()
+  s.gives = gives.used()
+  return true
+}
+
+/// Whether a function takes or gives a vector, which no foreign caller passes but by a pointer.
+export positional fn has_vectors(m: &Pir.Module, f: Pir.Function) -> bool {
+  let values = f.values.each(m.values.used())
+  return any(for k in 0..f.params.count { (values[k] else Pir.Value()).type.lanes > 1 })
+      or any(for one in f.gives.each(m.outcomes.used()) { one.type.lanes > 1 })
+}
+
+// Reads the kinds up to [end] from [text], which begins with one. Returns what is left behind that.
+positional fn read_kinds(room: &Supplies.Supply, text: [u8], end: u8, to: &Conventions.Signature, gives: bool) -> [u8] {
+  let kinds = stack(Lists.List(Kinds.Kind))
+  var from: u64 = 0
+  var at: u64 = 0
+  while at <= length(text) bound 1 << 32 {
+    let c = text[at] else end
+    if c == ',' or c == end {
+      let word = text[from..at] else ""
+      if word == "..." { to.variadic = true }
+      if let kind = Kinds.named(text = word) { room.push(&kinds, kind) }
+      from = at + 1
+      if c == end { break }
+    }
+    at += 1
+  }
+  if gives { to.gives = kinds.used() } else { to.takes = kinds.used() }
+  return text[from..] else ""
+}
+
+/// Reads what [Conventions.write] wrote.
+export positional fn read(room: &Supplies.Supply, text: [u8], s: &Conventions.Signature) {
+  s.convention = .puck
+  s.variadic = false
+  var rest = text
+  if (rest[0..6] else "") == "win64 " {
+    s.convention = .win64
+    rest = rest[6..] else ""
+  } else if (rest[0..5] else "") == "sysv " {
+    s.convention = .sysv
+    rest = rest[5..] else ""
+  } else if (rest[0..2] else "") == "c " {
+    s.convention = .c
+    rest = rest[2..] else ""
+  }
+  // Behind `fn(` and before `->`.
+  let behind = read_kinds(&room, rest[3..] else "", ')', &s, false)
+  let _ = read_kinds(&room, behind[2..] else "", ' ', &s, true)
+}
