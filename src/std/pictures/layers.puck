@@ -27,12 +27,15 @@ export fn behind(view: View, on: float32x2, depth: float32, screen: float32x2) -
   return view.eye + on * (screen.x / screen.y, -1) * view.half / scale(view = view, depth = depth)
 }
 
+/// How far a light and what throws a shadow can be from the middle.
+export const farthest = 4096
+
 /// How much of the way from a receiver to a light lies before the layer of a caster, by their three depths. The rules
 /// and the card both reckon a shadow with this one number.
 export fn share(
-  light: fixed64 in -4096..=4096,
-  caster: fixed64 in -4096..=4096,
-  receiver: fixed64 in -4096..=4096,
+  light: fixed64 in -farthest..=farthest,
+  caster: fixed64 in -farthest..=farthest,
+  receiver: fixed64 in -farthest..=farthest,
 ) -> fixed64 in 0..=1 {
   if light <= receiver { return 0 }
   return clamp((caster - receiver) / (light - receiver))
@@ -41,8 +44,8 @@ export fn share(
 /// Where the way from a light to a place of the receiving layer goes through the caster's layer, by its [share]: 0 is
 /// the place itself, and 1 the light. Whatever stands there throws its shadow onto the place.
 export fn crossing(
-  at: fixed64x2 in -4096..=4096,
-  light: fixed64x2 in -4096..=4096,
+  at: fixed64x2 in -farthest..=farthest,
+  light: fixed64x2 in -farthest..=farthest,
   share: fixed64 in 0..=1,
 ) -> fixed64x2 {
   return at + (light - at) * share
@@ -50,8 +53,8 @@ export fn crossing(
 
 /// Where a place of the caster's layer throws its shadow onto the receiving layer.
 export fn thrown(
-  from: fixed64x2 in -4096..=4096,
-  light: fixed64x2 in -4096..=4096,
+  from: fixed64x2 in -farthest..=farthest,
+  light: fixed64x2 in -farthest..=farthest,
   share: fixed64 in 0..=0.75,
 ) -> fixed64x2 {
   return light + (from - light) / (1 - share)
