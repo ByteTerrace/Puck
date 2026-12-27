@@ -110,7 +110,11 @@ positional fn seen(hour: Cels.Hour, paint: float32x3, light: float32, at: float3
   // By night one sees less of the colours, and what is left is blue.
   let pale = (paint.x + paint.y * 2 + paint.z) * 0.25
   let blue = clamp((0.6 - hour.key.x) * 1.5, 0, 0.5)
-  let toned = Cels.mix(paint, (pale * 0.5, pale * 0.95, pale * 1.9), blue)
+  // The colours of the train and of what it woke stay, as if they had some light of their own.
+  let most = max(paint.x, max(paint.y, paint.z))
+  let least = min(paint.x, min(paint.y, paint.z))
+  let own = clamp((most - least) / max(most, 0.05) * 1.8 - 0.75, 0, 1)
+  let toned = Cels.mix(paint * (1 + own * blue * 2.6), (pale * 0.5, pale * 0.95, pale * 1.9), blue * (1 - own))
   let sun = Shapes.unit2((hour.sun.x, hour.sun.y))
   let way = Shapes.unit2((off.x, off.y))
   let toward = clamp((way.x * sun.x + way.y * sun.y) * 0.5 + 0.5, 0, 1)
@@ -315,7 +319,9 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     }
     // The train is written into the sky: a curtain of light for each car, in the order in which they play.
     let count = max(latest(game.train.count), 1)
-    let each = min(0.034, 0.22 / float32(count))
+    // Once all sleepers are awake it spreads over the whole sky.
+    let spread = eye[4].y
+    let each = min(0.034, 0.22 / float32(count)) * (1 + spread * 0.25)
     let ahead = angle_turns((sin_turns(eye[1].x), -cos_turns(eye[1].x)))
     let time = eye[1].z
     for k in 0..2u32 {
@@ -332,8 +338,9 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       // Each one hangs in a bow of its own, and the one that sounds comes down.
       let part = fract(slot)
       let bow = (part - 0.5) * (part - 0.5) * 0.12
-      let foot = 0.12 + depth * 0.04 + wave + bow - shine * 0.022
-      let up = (way.z - foot) / (0.34 + shine * 0.2 + depth * 0.1)
+      let own = sin_turns(float32(n) * 0.38 + time * 0.011) * 0.03
+      let foot = 0.125 + depth * 0.04 + wave * (1 + spread) + own + bow - shine * 0.022 - spread * 0.045
+      let up = (way.z - foot) / (0.34 + shine * 0.2 + depth * 0.1 + own * 2 + spread * 0.5)
       if up < 0 or up > 1 { continue }
       let fold = sin_turns(a * 60 + sin_turns(a * 9 + time * 0.03) * 1.4) * 0.5 + 0.5
       let bright = (1 - up) * (1 - up) * (0.4 + 0.6 * fold)
@@ -341,7 +348,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       let edge = min(fract(slot), 1 - fract(slot))
       // Between two of them the sky is dark.
       if edge < 0.09 { continue }
-      let much = (0.45 + shine * 2) * (1 - depth * 0.55)
+      let much = (0.45 + shine * 2 + spread * 0.35) * (1 - depth * 0.55)
       c = c + (ink * 1.3 + (0.02, 0.03, 0.05)) * (flat * much * (if up < 0.06 then 1.8 else 1))
     }
     // The sun.

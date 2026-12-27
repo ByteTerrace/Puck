@@ -111,6 +111,11 @@ export positional fn hum(land: &Land, train: &Convoy.Train, ticks: u32) {
 }
 
 const stands_after: u32 = 200          // ticks that it takes to stand up
+// Where each of them walks once all are awake: so far before the head, and so far to its right. They keep apart, and
+// the side from which one looks at the train stays free.
+const marches: [fixed64x2; sleepers_most] =
+  [(70, 34), (20, 48), (-35, 46), (-88, 52), (155, 16), (100, 78), (-60, 118), (30, 124)]
+
 /// Whoever is awake walks around its home, and once all are awake, beside the train.
 export positional fn walk(land: &Land, train: &Convoy.Train, ticks: u32) {
   let is_all = land.awake == sleepers_most
@@ -122,13 +127,10 @@ export positional fn walk(land: &Land, train: &Convoy.Train, ticks: u32) {
     var to = one.home + Flat.right(one.way) * 0
     var fast: fixed64 = 2.4
     if is_all {
-      // On both sides of the train, one behind the other.
-      let place = train.order[min(i / 2 * train.count / 4, Convoy.longest - 1)]
-      let c = &train.cars[min(place, Convoy.most - 1)]
-      let side: fixed64 = if i % 2 == 0 then 1 else -1
-      let off = c.at + Flat.right(c.way) * (side * (46 + fixed64(i) * 3)) - one.at
+      let head = &train.cars[0]
+      let off = head.at + head.way * marches[i].x + Flat.right(head.way) * marches[i].y - one.at
       to = one.at + (Flat.shorter(off.x), Flat.shorter(off.y))
-      fast = clamp(Flat.long(to - one.at) * 0.4, 0, 26)
+      fast = clamp(Flat.long(to - one.at) * 0.4, 0, 30)
     } else {
       let turn = ticks / 900 + i
       to = one.home + Lattices.way2(turn % 8) * 42
