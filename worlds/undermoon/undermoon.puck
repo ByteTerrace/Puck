@@ -242,6 +242,8 @@ fn worth(own: Game, plan: Plan) -> i32 {
     if there.rounds != own.rounds { return 1000000 - i32(t) }
     fear = min(fear + i32(there.seen), 10000)
   }
+  // Whoever is below the lane by then is in a gap, and only has not reached its bottom yet.
+  if there.hero.now.at.y < -0.5 { return -500000 }
   return sat(floor(clamp(there.hero.now.at.x, -256, 256) * 100) - fear * 2 - i32(there.seen) * 40)
 }
 

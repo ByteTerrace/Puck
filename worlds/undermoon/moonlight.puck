@@ -3,6 +3,7 @@
 module Moonlight
 import Angles
 import Canyon
+import Cels
 import Layers
 import Hero
 import Lattices
@@ -18,7 +19,7 @@ const light_far: float32 = 40
 const night: float32x3 = (0.012, 0.014, 0.055)
 const haze: float32x3 = (0.075, 0.06, 0.19)
 const pale: float32x3 = (0.95, 0.83, 0.72)
-const danger: float32x3 = (1, 0.09, 0.035)
+const danger: float32x3 = Cels.danger
 const sand: float32x3 = (0.3, 0.21, 0.33)
 
 fn mixed(a: float32x3, b: float32x3, share: float32) -> float32x3 { return a + (b - a) * clamp(share, 0, 1) }
@@ -148,11 +149,13 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
       a = ink,
       b = mixed(
         a = (0.03, 0.02, 0.075),
-        b = mixed(a = danger, b = pale, share = dawn) * 0.5,
+        b = mixed(a = danger, b = pale, share = dawn) * 0.2,
         share = is_near * is_near,
       ),
       share = 0.5 - limb * 5,
     )
+    // Red air before a black form would wash it out.
+    var clear = clamp(0.5 - limb * 5, 0, 1) * 0.65
     // The lantern: rings of thin skin with light behind them, broad above and narrow below.
     let y = e.y + bow - 0.6
     let round = sqrt(e.x * e.x * max(1 - y * 0.13, 0.5) + y * y * 0.42) - 1.75 - anger * 0.35
@@ -171,12 +174,18 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
       let deep = columns_at(p = p, soft = 1.1, inset = worn)
       // Only the side that looks at the light has it on.
       let faced = columns_at(p = p + (clamp((light - p.x) * 0.2, -0.45, 0.45), 0.3), soft = 0.1, inset = worn)
-      let bed = beds(p = p, seed = 3)
+      // Basalt: prisms side by side, each with one side to the light, and broken across here and there.
+      let turn = p.x * 0.95 + rough(at = (p.x * 0.4, whole(p.y / 5) + 0.3)) * 0.8
+      let one = whole(turn)
+      let is_bright = (turn - one > 0.5 + Cels.torn(p * (3, 0.7)) * 0.14) == (light > p.x)
+      let joint = abs(fract(p.y * 0.21 + rough(at = (one * 1.7 + 0.4, 0.2)) * 3) - 0.5) < 0.012
+      let bed: float32 = if joint then -0.85 else if is_bright then 0.55 else -0.45
       let near_light = clamp(1 - abs(p.x - light) / 20, 0, 1)
       let rock = mixed(a = sand * (0.2 + 0.16 * bed), b = haze, share = 0.45 - p.y * 0.02)
           + (danger * 0.5 * (1 - dawn) + pale * 0.12 * dawn) * (if faced < 0.5 then float32(1) else 0) * near_light
           + pale * smooth(from = 0.55, to = 0.95, x = 1 - deep) * 0.05
       ink = mixed(a = ink, b = rock, share = is_column)
+      clear = clear * (1 - is_column)
     }
 
     // Dust in the air shows the light on its way, and each shadow as a dark slab in it.
@@ -184,9 +193,9 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     for k in 0..7 {
       let depth: float32 = 0.7 + float32(k) * 1.6
       let q = Layers.behind(view = view, on = on, depth = depth, screen = screen_size)
-      dust += reaches(p = q, depth = depth, light = light, soft = 0.5) * clamp(1.1 - q.y * 0.035, 0.2, 1)
+      dust += reaches(p = q, depth = depth, light = light, soft = 0.2) * clamp(1.1 - q.y * 0.035, 0.2, 1)
     }
-    ink = ink + mixed(a = danger, b = pale * 0.55, share = dawn) * dust / 7 * (0.2 + anger * 0.12)
+    ink = ink + mixed(a = danger, b = pale * 0.55, share = dawn) * dust / 7 * (0.2 + anger * 0.12) * (1 - clear)
     (ink, 1)
   }
   draw 6
@@ -227,7 +236,9 @@ pass lane: graphics(screen) {
     let foot = clamp(1 - deep * 0.09, 0.12, 1)
     let rock: float32x3 = if slat > 0.5 then (0.05, 0.2, 0.19) else sand * (0.34 + 0.3 * bed) * foot
     var ink = rock * (0.75, 0.7, 1.05)
-    let red = reaches(p = (at.x, max(at.y, hi.y - 0.4)), depth = 0, light = light, soft = 0.25)
+    // The border of a shadow is torn below, and true where one stands.
+    let tear = Cels.torn(at * (2, 4)) * clamp(deep - 0.15, 0, 0.35)
+    let red = reaches(p = (at.x + tear, max(at.y, hi.y - 0.4)), depth = 0, light = light, soft = 0.05)
         * (1 - morning_of(found = shown(game.now.found)))
     ink = ink + danger * red * 0.1 * foot * (1 + bed)
     // What carries has an edge of cream, and nothing else has it.
@@ -324,10 +335,10 @@ pass living: graphics(screen, blend = over) {
     }
     // A light has a core and two flat rings.
     let from: float32x2 = (q.x, q.y - high)
-    let r = sqrt(from.x * from.x + from.y * from.y) + rough(at = p * 4) * 0.1
-    let ring = if r < 0.62 then float32(0.2) else if r < 1 then 0.09 else 0
+    let r = sqrt(from.x * from.x + from.y * from.y)
+    let ring = Cels.glow(r, Cels.torn(p * 5)) * 0.42
     if ring * open <= 0 { discard }
-    (ink * ring * open, 0)
+    (ink * min(ring, 0.21) * open, 0)
   }
   draw 6, instances = plants
 }
@@ -428,8 +439,11 @@ pass figures: graphics(screen, blend = over) {
     if wing < 0 { ink = if fract(along * 2.2 + 0.1) < 0.45 then ivory else mauve }
     if helmet < 0 { ink = mauve }
     let visor = capsule(p = q, a = head + (0.11, -0.03), b = head + (0.22, -0.03), r = 0.11)
-    if visor < 0 and helmet < 0.02 { ink = (0.5, 1.15, 1.05) }
+    // What moves glows, and what keeps quite still goes dark.
+    let quiet = clamp(float32(latest(game.now.hero.still)) / float32(Undermoon.stony), 0, 1)
+    if visor < 0 and helmet < 0.02 { ink = mixed(a = (0.5, 1.15, 1.05), b = (0.03, 0.09, 0.11), share = quiet) }
     ink = mixed(a = ink, b = ink * 0.45 + danger * 0.75, share = if is_lit then bare else bare * 0.4)
+    if quiet >= 1 { ink = mixed(a = ink, b = sand * (if is_lit then float32(0.8) else 0.3), share = 0.72) }
     if body > -0.012 { ink = (0.018, 0.012, 0.035) }
     // Whoever is caught is a dark form in a red world.
     if latest(game.now.rest) > 0 { ink = (0.018, 0.012, 0.035) }
