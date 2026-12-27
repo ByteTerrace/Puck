@@ -284,24 +284,68 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, lane: &Pasts.Lane) {
     p.ga[i] = wrap(p.ga[i] - goes[i])
     p.gb[i] = wrap(p.gb[i] + goes[i])
   }
+  // All of the water and then all of the soil: on the way back a pair needs its soil before its water can be known, and
+  // a row goes by halves.
+  for i in 0..n { if marks[i] & 3 != 0 { Pasts.push(&lane, marks[i] & 1, 1) } }
+  for i in 0..n { if marks[i] & 12 != 0 { Pasts.push(&lane, (marks[i] >> 2) & 1, 1) } }
+}
+// The way back of one half of [n] pairs, as the phase left them: the same as [half_back].
+fn all_half_back(
+  p: &Pairs,
+  is_soil: bool,
+  n: u32 in 0..=most_pairs,
+  low: i32 in -highest..=0,
+  high: i32 in 0..=deepest,
+  lane: &Pasts.Lane,
+) {
+  let ends = stack([i32; most_pairs])
+  let wholes = stack([i32; most_pairs])
+  let goes = stack([i32; most_pairs])
+  let marks = stack([u32; most_pairs])
+  let a = if is_soil then &p.ga else &p.wa
+  let b = if is_soil then &p.gb else &p.wb
   for i in 0..n {
-    let mark = marks[i]
-    if mark == 0 { continue }
-    if mark & 3 != 0 { Pasts.push(&lane, mark & 1, 1) }
-    if mark & 12 != 0 { Pasts.push(&lane, (mark >> 2) & 1, 1) }
+    ends[i] = a[i]
+    wholes[i] = wrap(a[i] + b[i])
+  }
+  // Each turn leaves at most a quarter of what is still between the two.
+  for _ in 0..64 {
+    if is_soil { all_soils(p = p, n = n, by = 0, goes = &goes) } else { all_flows(p = p, n = n, by = 0, goes = &goes) }
+    var rest: i32 = 0
+    for i in 0..n {
+      let least = max(low, wrap(wholes[i] - high))
+      let most = max(least, min(high, wrap(wholes[i] - low)))
+      let x = min(most, max(least, wrap(ends[i] + goes[i])))
+      rest = rest | (x ^ a[i])
+      a[i] = x
+      b[i] = wrap(wholes[i] - x)
+    }
+    if rest == 0 { break }
+  }
+  // One less may come to the same, or one more, and then a bit says which it was.
+  if is_soil { all_soils(p = p, n = n, by = -1, goes = &goes) } else { all_flows(p = p, n = n, by = -1, goes = &goes) }
+  for i in 0..n {
+    let least = max(low, wrap(wholes[i] - high))
+    marks[i] = if a[i] > least and wrap(a[i] - 1 - goes[i]) == ends[i] then 1 else 0
+  }
+  if is_soil { all_soils(p = p, n = n, by = 1, goes = &goes) } else { all_flows(p = p, n = n, by = 1, goes = &goes) }
+  for i in 0..n {
+    let most = min(high, wrap(wholes[i] - low))
+    let more: u32 = if a[i] < most and wrap(a[i] + 1 - goes[i]) == ends[i] then 2 else 0
+    marks[i] = marks[i] | more
+  }
+  for k in 0..n {
+    let i = n - 1 - k
+    if marks[i] == 0 { continue }
+    let is_more = Pasts.pop(&lane, 1) != 0
+    let by: i32 = if marks[i] & 1 != 0 then (if is_more then 0 else -1) else if is_more then 1 else 0
+    a[i] = wrap(a[i] + by)
+    b[i] = wrap(b[i] - by)
   }
 }
 fn all_back(p: &Pairs, n: u32 in 0..=most_pairs, lane: &Pasts.Lane) {
-  for k in 0..n {
-    let i = n - 1 - k
-    let a = Cell(ground = clamp(p.ga[i]), water = clamp(p.wa[i]))
-    let b = Cell(ground = clamp(p.gb[i]), water = clamp(p.wb[i]))
-    let pair = back(a, b, &lane)
-    p.ga[i] = pair.a.ground
-    p.wa[i] = pair.a.water
-    p.gb[i] = pair.b.ground
-    p.wb[i] = pair.b.water
-  }
+  all_half_back(p = &p, is_soil = true, n = n, low = -highest, high = highest, lane = &lane)
+  all_half_back(p = &p, is_soil = false, n = n, low = 0, high = deepest, lane = &lane)
 }
 
 fn turn_row(
@@ -373,8 +417,21 @@ property(seed: u32) {
     p.gb[i] = b.ground
     p.wb[i] = b.water
     ours[i] = on(a, b)
-    if ours[i].count != 0 { Pasts.push(&plain, ours[i].bits, max(1, ours[i].count)) }
   }
+  for is_soil in stack([false, true]) {
+    for i in 0..most_pairs {
+      let a = Cell(ground = clamp(p.ga[i]), water = clamp(p.wa[i]))
+      let b = Cell(ground = clamp(p.gb[i]), water = clamp(p.wb[i]))
+      let wet = half_on(false, a, b)
+      let half = if is_soil then half_on(true, wet.a, wet.b) else wet
+      if half.count != 0 { Pasts.push(&plain, half.bits, 1) }
+    }
+  }
+  let before = stack(Pairs)
+  before.ga = p.ga
+  before.wa = p.wa
+  before.gb = p.gb
+  before.wb = p.wb
   all_on(p = &p, n = most_pairs, lane = &lane)
   var is_same = lane.used == plain.used
   for i in 0..most_pairs {
@@ -383,6 +440,9 @@ property(seed: u32) {
   }
   for i in 0..8 { if lane.words[i] != plain.words[i] { is_same = false } }
   is_same
+  all_back(p = &p, n = most_pairs, lane = &lane)
+  p == before
+  lane.used == 0
 }
 
 /// All that lies in the cells of one kind.
