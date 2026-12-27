@@ -4,7 +4,7 @@
 ///     console-trials <folder> <puckc> [--window]
 ///
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
-/// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about half a minute.
+/// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about a minute.
 raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Shell
 import Children
 import Json
@@ -32,6 +32,8 @@ fn command(start: ptr) -> u32 {
   Shell.make_folders(m.room.joined([b.folder, "/"]))
   try_messages(&m, &b)
   try_worlds(&m, &b)
+  try_steps(&m, &b)
+  try_rows(&m, &b)
   try_sessions(&m, &b)
   try_channels(&m, &b)
   try_replay(&m, &b)
@@ -61,11 +63,17 @@ positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = tex
 
 struct Talk { child: Children.Child rest: Lists.List(u8) from: u32 number: u32 is_over: bool }
 
+// The file for the errors of the next program, without those of the runs before.
+positional fn new_errors(m: &Shell.Shell, b: &Bench) -> u64 {
+  sat(b.count += 1)
+  let path = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])
+  Shell.remove(path)
+  return Os.open_append(path = address(m.room.joined([path, "\0"])))
+}
+
 // Starts the compiler with [words], each of which ends with a NUL. What it says to standard error goes to a file.
 positional fn begin(m: &Shell.Shell, b: &Bench, t: &Talk, words: [u8]) -> bool {
-  sat(b.count += 1)
-  let log = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt\0"])
-  let errors = Os.open_append(path = address(log))
+  let errors = new_errors(&m, &b)
   let path = m.room.joined([b.puckc, "\0"])
   let here = m.room.joined([m.here, "\0"])
   let is_there = Children.start(address(path), words, address(here), errors, &t.child)
@@ -247,6 +255,55 @@ positional fn try_worlds(m: &Shell.Shell, b: &Bench) {
   let _ = close(&t)
 }
 
+// A step goes as fast as the worlds compute. By the clock these ticks would take 50 seconds, and with a wait after each
+// eight of them more than 6.
+positional fn try_steps(m: &Shell.Shell, b: &Bench) {
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let _ = call(&m, &t, "start", "\"path\":\"worlds/slice\",\"paused\":true")
+  let began = Os.now_ns()
+  let far = lines(&m, &t, "step(3000)")
+  let took = sat(Os.now_ns() - began)
+  let is_there = is_done(far) and member(far, "/lines/0/tick") == "3000"
+  expect(
+    &m,
+    &b,
+    "a step waits for no clock",
+    is_there and took < 5000000000,
+    m.room.joined([far, " ", m.room.decimal(took)]),
+  )
+  let _ = close(&t)
+}
+
+// Runs [name] of `tests/rows` for so many ticks and returns what that said. What it leaves goes to the folder [out].
+positional fn counted(m: &Shell.Shell, b: &Bench, name: [u8], ticks: [u8], out: [u8], fresh: [u8]) -> [u8] {
+  let t = stack(Talk)
+  let from = m.room.joined(["run\0tests/rows/", name, ".puck\0--seed\07\0--ticks\0", ticks, "\0", fresh])
+  let _ = begin(&m, &b, &t, m.room.joined([from, "--out\0", b.folder, "/", out, "\0"]))
+  let said = stack(Lists.List(u8))
+  while not t.is_over unbounded { m.room.push_all(&said, m.room.joined([line_of(&m, &t), "\n"])) }
+  let _ = close(&t)
+  return said.used()
+}
+
+// Which asker gets which row of a function (`tests/rows`).
+positional fn try_rows(m: &Shell.Shell, b: &Bench) {
+  let guests = counted(&m, &b, "guests", "3000", "guests", "--fresh\0")
+  expect(&m, &b, "rows: a guest waits at two functions of a house", has(guests, "Street.done = 12"), guests)
+  try_halves(&m, &b, "rooms", "bank", stack(["1000", "500"]), "rows: the same whether a room is put away or rests")
+  try_halves(&m, &b, "crowd", "fair", stack(["60", "30"]), "rows: the clock does not say who finds room")
+}
+
+// Whether the world [of] ends in the same state after the ticks of the first number as after twice those of the second.
+positional fn try_halves(m: &Shell.Shell, b: &Bench, name: [u8], of: [u8], ticks: &[[u8]; 2], says: [u8]) {
+  let end = m.room.joined([of, " tick ", ticks[0], ", state "])
+  let split = m.room.joined([name, "-in-two"])
+  let whole = behind(counted(&m, &b, name, ticks[0], name, "--fresh\0"), end)
+  let _ = counted(&m, &b, name, ticks[1], split, "--fresh\0")
+  let halves = behind(counted(&m, &b, name, ticks[1], split, ""), end)
+  expect(&m, &b, says, whole != "" and whole == halves, m.room.joined([whole, " ", halves]))
+}
+
 // Two sessions, each with a world of its own.
 positional fn try_sessions(m: &Shell.Shell, b: &Bench) {
   let one = stack(Talk)
@@ -369,9 +426,7 @@ positional fn replay(m: &Shell.Shell, b: &Bench, store: [u8], name: [u8], to: &[
   let path = m.room.joined([store, "/puck", Os.suffix, "\0"])
   let words = m.room.joined(["run\0", store, "\0--ticks\0200\0--replay\0", name, "\0"])
   let here = m.room.joined([m.here, "\0"])
-  sat(b.count += 1)
-  let log = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt\0"])
-  let errors = Os.open_append(path = address(log))
+  let errors = new_errors(&m, &b)
   let is_there = Children.start(address(path), words, address(here), errors, &c)
   Os.close(file = errors)
   if not is_there { return "the host did not start" }
