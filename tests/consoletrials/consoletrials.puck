@@ -242,11 +242,19 @@ positional fn try_worlds(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "an operation can be ended", has(ended, "somebody ended the operation"), ended)
   let stopped = call(&m, &t, "stop", m.room.joined(["\"run\":", member(run, "/run")]))
   expect(&m, &b, "stop", is_done(stopped) and member(stopped, "/code") == "0", stopped)
-  // All eight rows of this function belong to places of the other strip.
-  let strips = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\"")
-  let full = lines(&m, &t, "west.enter(sheep = Meadow.Sheep(at = 1.0, pace = 0.0, mark = 7)) west.Meadow.together")
+  let pastures = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\"")
+  // All rows of this function belong to places of the pasture on the left.
+  let full = lines(&m, &t, "west.arrive(height = 4.0) warden.wrongs")
   let is_in = is_done(full) and member(full, "/lines/0/value") == "true"
-  expect(&m, &b, "a struct for a function whose askers are all taken", is_in, m.room.joined([strips, full]))
+  expect(&m, &b, "a function whose askers are all taken", is_in, m.room.joined([pastures, full]))
+  let sheep = "west.enter(sheep = Meadow.Sheep(at = (1.0, 4.0), pace = (0.5, 0.0), mark = 7, hop = 0))"
+  let copy = lines(&m, &t, sheep)
+  expect(&m, &b, "a struct as an argument", member(copy, "/lines/0/value") == "\"doubled\"", copy)
+  // The flock has 4096 places, more than an answer holds, so only the place that is asked for goes on the way.
+  let sheep_there = lines(&m, &t, "west.Meadow.flock[0].hop")
+  expect(&m, &b, "a member of one of many", member(sheep_there, "/lines/0/value") == "0", sheep_there)
+  let nobody = lines(&m, &t, "west.Meadow.flock[4000].hop")
+  expect(&m, &b, "a place where nobody is", has(nobody, "nobody is at this place now"), nobody)
   let gone = call(&m, &t, "start", "\"path\":\"src/std/text\"")
   expect(&m, &b, "sources without a world do not start", has(gone, "declare no world"), gone)
   let _ = close(&t)

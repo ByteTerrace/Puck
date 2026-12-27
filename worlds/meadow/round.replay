@@ -1,0 +1,21 @@
+# A dog that runs from its pasture through all others and comes back to the first, while its player holds the stick, and a
+# second one that stays.
+world east
+world fell
+world moor
+world rustler
+world warden
+world west
+seed 7
+
+1    gamepad 1
+5    gamepad 2
+10   stick 1 left 1 0
+40   stick 2 left -0.5 0.25
+90   stick 2 left 0 0
+1200 stick 1 left 0 0
+1500 holds east
+1500 holds fell
+1500 holds moor
+1500 holds west
+1500 end

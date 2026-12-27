@@ -38,7 +38,7 @@ argument that is missing, misspelt or [out of its range](lang.md#ranges) gets th
 its place in the line. The interpreter then works out what the question is. So an argument can be any expression over
 constants, and whatever a world exports can be asked for at once, with nothing to register.
 
-A type of a module is named with that, as in `west.enter(sheep = Meadow.Sheep(at = 1.0, pace = 0.0, mark = 7))`.
+A type of a module is named with that, as in `west.enter(sheep = Meadow.Sheep(at = (1.0, 4.0), pace = (0.5, 0.0), mark = 7, hop = 0))`.
 
 A parameter `asker` is not given: the node assigns it, as it does for a port. So the line for
 `export fn cast(sea: &State, asker: u32 in 0..rods, size: u32 in 1..=20)` is `tide.cast(size = 20)`.
