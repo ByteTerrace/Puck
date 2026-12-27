@@ -20,7 +20,6 @@ export struct Run {
   good: u32 = 0
   bad: u32 = 0
   left: u32 = 0                  /// How many groups were left out, for want of something on this machine.
-  has_key: bool = false          /// Whether there is a key with a certificate, which `openssl` made.
   ahead: i64 = 0                 /// How far the clocks of all are ahead.
   is_small: bool = false         /// Whether large things are smaller, as in a page.
   spoken: Lists.List([u8])       /// What must stand in no message.
@@ -125,10 +124,6 @@ export positional fn new_job(r: &Run) -> &[Jobs.Job] {
   Jobs.set(&b, "AZURE_AUTHORITY_HOST", origin(&r, .entra))
   // A port at which nobody waits, for a trial that has no machine.
   Jobs.set(&b, "AZURE_POD_IDENTITY_AUTHORITY_HOST", "http://127.0.0.1:9")
-  Jobs.set(&b, "AWS_EC2_METADATA_SERVICE_ENDPOINT", "http://127.0.0.1:9")
-  Jobs.set(&b, "AWS_ENDPOINT_URL", origin(&r, .cloud))
-  Jobs.set(&b, "AWS_ENDPOINT_URL_S3", origin(&r, .buckets))
-  Jobs.set(&b, "AWS_REGION", "eu-west-1")
   Jobs.set(&b, "HOME", r.folder)
   Jobs.set(&b, "ProgramData", r.folder)
   return &Jobs.open(&b)

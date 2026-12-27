@@ -17,7 +17,6 @@ import Os
 import Shell
 import Systems
 import Texts
-import Twice
 import Usage
 import Workspace
 
@@ -108,7 +107,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return Workspace.refuse(first = "two compilers are compared by 2 runs or more", second = "", third = "")
   }
   w.took = m.room.zeros(place(&w, w.runs, 0, 0))
-  Twice.clear(&m, w.folder)
+  if not m.clear(w.folder) { return 1 }
   Shell.make_folders(m.room.joined([w.folder, "/"]))
   for run in 0..w.runs {
     for turn in 0..w.programs.count {
@@ -141,7 +140,7 @@ positional fn time(m: &Shell.Shell, w: &Work, run: u32, program: u32, at: u32) -
   let path = w.programs.get(program) else ""
   let name = m.room.decimal(program)
   let kept = m.room.joined([w.folder, "/kept", name])
-  if not row.again { Twice.clear(&m, kept) }
+  if not row.again and not m.clear(kept) { return false }
   let words = stack(Lists.List(u8))
   let paths = stack(Lists.List(Shell.Path))
   if row.group == .link {

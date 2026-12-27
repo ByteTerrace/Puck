@@ -88,7 +88,29 @@ property(seed: u64, key_bytes: u32 in 0..=longest, count: u32 in 0..=longest) {
 
 /// Begins a MAC under [key], and drops what [h] was given before. A key that is longer than a block of SHA-256, which
 /// has 64 bytes, counts as its digest (RFC 2104, section 2).
-export positional fn begin(h: &Hasher, key: [secret u8]) { h.begin_joined("", key) }
+export positional fn begin(h: &Hasher, key: [secret u8]) {
+  // The key as a block: with zeros behind it, or its digest if it is longer than a block (RFC 2104, section 2).
+  let block = stack([secret u8; block_bytes])
+  if length(key) > block_bytes {
+    h.inner.begin_secret()
+    h.inner.update_secret(key)
+    h.inner.finish_secret(block[0..Sha256.digest_bytes])
+    // The hasher that the key went through keeps the last bytes of it in its buffer.
+    erase(&h.inner.buffer)
+  } else {
+    Views.copy(to = block, from = key)
+  }
+  // Each digest begins with the block under its pad (RFC 2104, section 2, steps 2 and 5). A hasher that has nothing
+  // buffered takes a whole block as it lies there, and keeps no byte of it.
+  let pad = stack([secret u8; block_bytes])
+  for i in 0..block_bytes { pad[i] = block[i] ^ inner_pad }
+  h.inner.begin_secret()
+  h.inner.update_secret(pad)
+  for i in 0..block_bytes { pad[i] = block[i] ^ outer_pad }
+  h.outer.begin_secret()
+  h.outer.update_secret(pad)
+  h.has_key = true
+}
 
 // A hasher that begins again, under another key and in the middle of a message, makes the MAC of a new one.
 property(seed: u64, key_bytes: u32 in 0..=longest, count: u32 in 0..=longest, before: u32 in 0..=longest) {
@@ -108,56 +130,14 @@ property(seed: u64, key_bytes: u32 in 0..=longest, count: u32 in 0..=longest, be
   reveal(whole == again)
 }
 
-/// Does what [begin] does, under the key that [front] and [key] are one behind the other: for a protocol that puts a
-/// word of its own before a secret key, as Signature Version 4 does with `AWS4`. So no caller joins the two in memory
-/// of its own.
-export positional fn begin_joined(h: &Hasher, front: [u8], key: [secret u8]) {
-  // The key as a block: with zeros behind it, or its digest if it is longer than a block (RFC 2104, section 2).
-  let block = stack([secret u8; block_bytes])
-  if length(front) + length(key) > block_bytes {
-    h.inner.begin_secret()
-    h.inner.update_secret(front)
-    h.inner.update_secret(key)
-    h.inner.finish_secret(block[0..Sha256.digest_bytes])
-    // The hasher that the key went through keeps the last bytes of it in its buffer.
-    erase(&h.inner.buffer)
-  } else {
-    Views.copy(to = block, from = front)
-    Views.copy(to = block[length(front)..], from = key)
-  }
-  // Each digest begins with the block under its pad (RFC 2104, section 2, steps 2 and 5). A hasher that has nothing
-  // buffered takes a whole block as it lies there, and keeps no byte of it.
-  let pad = stack([secret u8; block_bytes])
-  for i in 0..block_bytes { pad[i] = block[i] ^ inner_pad }
-  h.inner.begin_secret()
-  h.inner.update_secret(pad)
-  for i in 0..block_bytes { pad[i] = block[i] ^ outer_pad }
-  h.outer.begin_secret()
-  h.outer.update_secret(pad)
-  h.has_key = true
-}
-
-// A key in two parts is the key that they are one behind the other, wherever it is cut, and a key that is hashed
-// first leaves no byte of itself in the hasher that it went through.
-property(seed: u64, key_bytes: u32 in 0..=longest, front: u32 in 0..=longest, count: u32 in 0..=longest) {
+// A key leaves no byte of itself in the buffer of a hasher, also one that is hashed first.
+property(seed: u64, key_bytes: u32 in 0..=longest) {
   let key = stack([u8; longest])
   let hidden = stack([secret u8; longest])
-  let data = stack([u8; longest])
-  drawn(seed = seed, key = key, hidden = hidden, data = data)
-  let whole = stack([secret u8; mac_bytes])
-  let joined = stack([secret u8; mac_bytes])
-  mac(hidden[0..key_bytes], data[0..count], whole)
+  drawn(seed = seed, key = key, hidden = hidden, data = stack([u8; longest]))
   let h = stack(Hasher)
-  let first = min(front, key_bytes)
-  // The front is no secret, so it is read where all may.
-  h.begin_joined(key[0..first], hidden[first..key_bytes])
-  var left: secret u8 = 0
-  for one in h.inner.buffer { left = left | one }
-  for one in h.outer.buffer { left = left | one }
-  reveal(left == 0)
-  h.update(data[0..count])
-  h.finish(joined)
-  reveal(whole == joined)
+  h.begin(hidden[0..key_bytes])
+  is_zeros(h.inner.buffer) and is_zeros(h.outer.buffer)
 }
 
 /// Feeds [data] into [h]. Keep the total below 2^61 bytes, as for [Sha256.update].

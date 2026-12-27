@@ -1,5 +1,6 @@
 /// Moths fly at thirty steps per second and choose a heading five times per second.
 module Moths
+import Chorus
 import Flocks
 import Lattices
 import Random
@@ -7,18 +8,33 @@ import SpatialGrid
 input house: Greenhouse
 input light: Light
 input shift: Shift
-random flight
 
-/// Number of moths sharing the greenhouse.
-export const count = 256
+/// Capacity of a single spatial grid.
+export const count = SpatialGrid.max_points
 const width = Greenhouse.width
 const height = Greenhouse.height
-const kept = 8
+const kept = SpatialGrid.most_kept
 const sight = 1.5
-// The most by which a moth in darkness turns to one side, in the units of a gradient of light.
-const wander = 10
+/// The most by which a moth in darkness turns to one side, in the units of a gradient of light.
+export const wander = 10
+
+/// Number of steering decisions exposed to Watch each turn.
+export const ears = 16
 
 export state {
+  /// Neighbours' contribution before goal, inertia and the speed limit.
+  pull: [fixed64x3; ears]
+  witness: [fixed64x3?; ears]
+  active: u32 in 1..=count = 64
+  inspect: u32 in 1..=count = 24
+  retain: u32 in 1..=kept = 8
+  failed: bool = false
+  observer: u32 = 0
+  rank: u32 = 0
+  measured: i64 = 0
+  permitted: i64 = 1
+  worst: u32 = 0
+  crowd: [u16; 25 * 14]
   /// Position in metres and stable identity of each moth.
   swarm: [SpatialGrid.Point; count]
   /// Flight direction and speed, measured in metres per second.
@@ -61,23 +77,102 @@ fn seek(glow: [[u8 in 0..=Light.power; width]; height], p: fixed64x3, roll: u32)
 }
 
 fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32) -> bool {
-  let placed = stack([SpatialGrid.CellEntry; count])
+  let size = own.active
+  own.observer = own.turns % size
+  own.rank = 0
+  own.measured = 0
+  own.permitted = 1
+  let placed = stack([SpatialGrid.CellEntry; size])
   let cells = SpatialGrid.rebuild(
-    points = own.swarm[..],
+    points = own.swarm[0..size],
     width = sight,
     placed = placed,
-    cells = stack([SpatialGrid.Cell; count]),
+    cells = stack([SpatialGrid.Cell; size]),
   ) else { return false }
-  let next = stack([fixed64x3; count])
-  let weights = Flocks.Weights(
+  own.worst = max(for c in cells { c.points.count }) else 0
+  // Audit a different full-budget query each turn. A limited query may legitimately miss closer moths.
+  let who = own.turns % size
+  let origin = own.swarm[who].position
+  let found = stack([SpatialGrid.Neighbor; kept])
+  let got = SpatialGrid.query(
+    origin = origin,
+    radius = sight,
+    width = sight,
+    excluded = who,
+    budget = size,
+    ordinal = own.turns,
+    placed = placed,
+    cells = cells,
+    found = found[0..own.retain],
+  ) else { return false }
+  // Repeated minima in slot order check the whole prefix, including ties at the cutoff.
+  let seen = stack([bool; size])
+  for rank in 0..own.retain {
+    var best = greatest(u64)
+    var nearest: u32 = count
+    for j in 0..size {
+      if j == who or seen[j] { continue }
+      let delta = raw(clamp(own.swarm[j].position - origin, -64, 64))
+      let d = u64(sum(delta * delta)) else { return false }
+      if d <= raw(fixed64(sight)) * raw(fixed64(sight)) and d < best { nearest = j best = d }
+    }
+    let actual = if rank < got then found[rank].index else count
+    if actual != nearest {
+      own.rank = rank + 1
+      own.measured = actual
+      own.permitted = nearest
+      return false
+    }
+    if nearest >= size { break }
+    seen[nearest] = true
+    if found[rank].distance_squared_raw != best {
+      own.rank = rank + 1
+      own.measured = sat(i64(found[rank].distance_squared_raw))
+      own.permitted = sat(i64(best))
+      return false
+    }
+  }
+  return own.headings(glow = glow, seed = seed, placed = placed, cells = cells)
+}
+
+/// Tuning is a rule of this build. Both the flock and its witnesses read it on every turn.
+export fn instinct() -> Flocks.Weights {
+  return Flocks.Weights(
     radius = 0.7,
     separation = 1,
     alignment = 0.25,
     cohesion = 0.1,
     goal = 0.45,
+    // The live edit in puckc timing changes this line between turns.
     inertia = 0.4,
   )
-  for i in 0..count {
+}
+
+// The next velocities and rebuild's sorting buffers need not be on the stack together.
+fn headings(
+  own: &State,
+  glow: [[u8 in 0..=Light.power; width]; height],
+  seed: u32,
+  placed: [SpatialGrid.CellEntry],
+  cells: [SpatialGrid.Cell],
+) -> bool {
+  let next = stack([fixed64x3; own.active])
+  let first = own.turns % ((own.active + ears - 1) / ears) * ears
+  let weights = instinct()
+  for k in 0..ears {
+    let i = first + k
+    if i >= own.active { break }
+    own.witness[k] = Chorus.pull(
+      points = own.swarm[0..own.active],
+      velocities = own.velocity[0..own.active],
+      who = i,
+      ordinal = own.turns + i,
+      budget = own.inspect,
+      limit = own.retain,
+      weights = weights,
+    )
+  }
+  for i in 0..length(next) {
     let neighbors = stack([Flocks.Neighbor; kept])
     let p = own.swarm[i].position
     var n: u32 in 0..=kept = 0
@@ -86,13 +181,13 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
       radius = sight,
       width = sight,
       excluded = i,
-      budget = 24,
+      budget = own.inspect,
       ordinal = own.turns + i,
       placed = placed,
       cells = cells,
-      kept = kept,
+      kept = own.retain,
       each = (j, _) {
-        if j < count and n < kept {
+        if j < own.active and n < kept {
           neighbors[n] = Flocks.Neighbor(
             index = j,
             offset = own.swarm[j].position - p,
@@ -113,9 +208,35 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
       neighbors = neighbors[0..n],
       weights = weights,
     )
+    if i == own.observer {
+      let reversed = stack([Flocks.Neighbor; kept])
+      for k in 0..n { reversed[n - 1 - k] = neighbors[k] }
+      let back = Flocks.evaluate(
+        own = i,
+        velocity = own.velocity[i],
+        goal = target,
+        plane = (0, 0, 1),
+        neighbors = reversed[0..n],
+        weights = weights,
+      )
+      if back.desired != steering.desired
+          or back.separation != steering.separation
+          or back.alignment != steering.alignment
+          or back.cohesion != steering.cohesion {
+        own.rank = kept + 1
+        return false
+      }
+    }
+    if i >= first and i < first + ears {
+      // Flocks rounds each weighted component before adding them.
+      let alignment: fixed64x3 = steering.alignment * weights.alignment
+      let cohesion: fixed64x3 = steering.cohesion * weights.cohesion
+      let repulsion: fixed64x3 = steering.separation * weights.separation
+      own.pull[i % ears] = repulsion + alignment + cohesion
+    }
     next[i] = steering.desired * 1.5
   }
-  own.velocity = next
+  for i in 0..length(next) { own.velocity[i] = next[i] }
   return true
 }
 
@@ -137,19 +258,39 @@ example {
 tick {
   if shift.phase != .working { return }
   if turns == 0 or shift.age == 0 {
+    for i in shift.population..active {
+      swarm[i] = SpatialGrid.Point(index = 0, position = (0, 0, 0))
+      velocity[i] = (0, 0, 0)
+    }
+    active = shift.population
+    retain = shift.retain
+    inspect = shift.inspect
     turns = 0
-    for i in 0..count {
-      swarm[i] = hatch(i = i, roll = next_random(flight))
+    failed = false
+    for i in 0..active {
+      swarm[i] = hatch(i = i, roll = Lattices.hash2(seed = shift.seed, x = i, y = 79))
+      if shift.scene == .knot { swarm[i].position = (6.5, 5.5, 0) }
       velocity[i] = (0, 0, 0)
     }
   }
-  if turns == 0 or shift.age % 6 == 0 {
-    if state.steer(glow = light.glow[..], seed = next_random(flight)) { sat(turns += 1) }
+  if turns == 0 or shift.age % shift.interval_ticks == 0 {
+    if state.steer(glow = light.glow[..], seed = Lattices.hash2(seed = shift.seed, x = shift.age, y = 87)) {
+      sat(turns += 1)
+    } else {
+      failed = true
+    }
   }
+  for j in 0..350 { crowd[j] = 0 }
   safe = 0
-  for i in 0..count {
+  for i in 0..active {
     let p = fly(walls = house.walls[..], p = swarm[i].position, velocity = velocity[i])
     swarm[i].position = p
+    let cell: i32 in 0..350 = raw(clamp(p.x, 0, 64)) / raw(fixed64(sight))
+        + 25 * (raw(clamp(p.y, 0, 64)) / raw(fixed64(sight))) else {
+      failed = true
+      continue
+    }
+    sat(crowd[cell] += 1)
     let at = Greenhouse.tile(at = (p.x, p.y))
     if light.glow[at.y][at.x] >= Light.power / 2 { safe += 1 }
   }

@@ -1,9 +1,11 @@
 /// Has a `puckc` check drawn programs, and reads what it said. The compiler is another process, and any one: so it can
 /// end by a fault or for want of memory without an end to the trial.
 raw module Verdicts
+import FileSystem
 import Lists
 import Os
-import Shell
+import Program
+import SystemErrors
 import Texts
 
 /// What the compiler says of a program.
@@ -25,19 +27,47 @@ export positional fn is_right(v: &Verdict) -> bool { return v.code == 0 }
 /// Whether the compiler came to its end.
 export positional fn is_whole(v: &Verdict) -> bool { return v.code <= 1 }
 
+/// A file that the compiler told something of.
+export struct Told { path: [u8] = "" }
+
+// The most bytes that a compiler says, and of a program.
+const most: u64 = 1 << 30
+
+/// What the file at [path] holds, or nothing if it cannot be read.
+export positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
+  return FileSystem.read(path, most, &m.room, stack(SystemErrors.Failure)) else ""
+}
+
 /// Runs `check` of the compiler at [puckc] on [path], with [words] between, each with a NUL behind it. What it says
 /// comes into the file [said], and what that means into [to]. Returns whether the program does what it says.
-export positional fn check(m: &Shell.Shell, puckc: [u8], words: [u8], path: [u8], said: [u8], to: &Verdict) -> bool {
-  Shell.remove(said)
+export positional fn check(
+  m: &Program.Program,
+  puckc: [u8],
+  words: [u8],
+  path: [u8],
+  said: [u8],
+  to: &Verdict,
+) -> bool {
+  let why = stack(SystemErrors.Failure)
+  to = Verdict(code = broken)
+  // What another run said counts no more.
+  if not FileSystem.write(said, "", .visible, FileSystem.How(), &why) {
+    to.line = m.room.joined(["cannot write `", why.path, "`: ", m.reason(&why)])
+    return false
+  }
   let file = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  if file == 0 {
+    to.line = m.room.joined(["cannot open `", said, "`"])
+    return false
+  }
   let code: u32 = Os.run_program_into(
     path = address(m.room.joined([puckc, "\0"])),
     arguments = m.room.joined(["check\0", words, path, "\0"]),
     to = file,
   )
       else broken
-  if file != 0 { Os.close(file = file) }
-  let line = first_error(m.read(said) else "")
+  Os.close(file = file)
+  let line = first_error(read(&m, said))
   to.code = code
   to.word = word_of(line)
   to.line = line
@@ -73,13 +103,13 @@ export positional fn word_of(line: [u8]) -> [u8] {
 }
 
 /// Puts the names of the files that `check --each` told something of, as [text] says, behind [to].
-export positional fn told(m: &Shell.Shell, text: [u8], to: &Lists.List(Shell.Path)) {
+export positional fn told(m: &Program.Program, text: [u8], to: &Lists.List(Told)) {
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     // A file stands in a line of its own, and what is said of it in others behind spaces.
     if Texts.starts_with(text = line, front = " ") or not Texts.ends_with(text = line, end = ".puck:") { continue }
-    m.room.push(&to, Shell.Path(text = line[0..sat(length(line) - 1)]))
+    m.room.push(&to, Told(path = line[0..sat(length(line) - 1)]))
   }
 }
 

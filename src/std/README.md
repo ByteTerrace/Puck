@@ -3,8 +3,9 @@
 `import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
-Keep calls of the host and the OS outside this tree. `Os.open_memory` of
-[the host](../host/win/os.puck) supplies system function addresses to [Pages](memory/pages.puck).
+Keep calls of the host and the OS outside this tree: [`src/system`](../system/README.md) has files, arguments and output.
+Its `Startup.open_memory`, and `Os.open_memory` of [the host](../host/win/os.puck), supply system function addresses to
+[Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
@@ -57,8 +58,8 @@ Which of two neighbours to take:
   set, such as a line of a log, and says whether anything is missing.
   [Utf8](text/utf8.puck) and [Utf16](text/utf16.puck) tell what the bytes spell, and
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
-  apart and makes one from the root on, and [SystemErrors](text/systemerrors.puck) puts into words why a system did
-  not take one.
+  apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
+  says of the numbers of both what a program may do about them, and puts them into words.
 - [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
@@ -136,17 +137,24 @@ Which of two neighbours to take:
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
+  [Findings](trials/findings.puck) is what a compute pass found that checked a tick, for `capture` to tell.
+  A picture for debugging has to say its verdict beside its data: two people took two equal boards of 64 squares in
+  `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,
-  in memory that its owner gives, and nothing in it moves. The call says what
-  happens when it is full: `push` refuses, `push_latest` lets the oldest go, and `push_ring` of
-  [Growable](collections/growable.puck) takes more memory. Files and devices write into `unused()` of a ring and read
-  from `used()`, without a copy between. Work that has to stay known once it is done is a list and the index of the next
+  in memory that its owner gives. Its `pop` moves nothing. When full, `push` refuses, `push_or_overwrite` returns the
+  oldest element it replaces, and `push_ring` of [Growable](collections/growable.puck) asks for more memory.
+  Files and devices fill the two parts of `unused()` before `commit` or read from `used()` before `drop_first`,
+  without a copy between. Work that has to stay known once it is done is a list and the index of the next
   one, and what is found by its number is an array.
+- For what happened last, a [history](collections/histories.puck) in a state: `Histories.History(Summary, 256)` keeps the
+  last 256 entries, and finds one by its tick.
+- For what should be the same twice, a [loom](collections/looms.puck): `Looms.Loom(64, 256)` lays the second time of a
+  tick over the first. What does not vanish names the tick, the word and the bit, as after a rewind or a correction.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.
@@ -186,13 +194,15 @@ Which of two neighbours to take:
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
-  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
-  [AWS](../aws/README.md) have sections of their own.
+  [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) has a
+  section of its own.
   Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
   be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
   any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
+- [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
+- [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and

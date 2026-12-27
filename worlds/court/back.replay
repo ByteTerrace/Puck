@@ -1,0 +1,35 @@
+# Somebody plays, turns time back in the middle of the contacts, plays on another way, and looks through all views.
+world court
+seed 9
+
+1    gamepad 1
+2    gamepad 2
+3    press 2 west
+30   stick 1 left 1 0
+90   stick 1 left -0.6 0
+150  stick 1 left 0 0
+200  press 1 left_shoulder
+230  leave 2
+260  release 1 left_shoulder
+321  holds court 577bec55e764ee9cf75064685763de69
+330  stick 1 left 0.8 0
+400  press 1 north
+402  release 1 north
+420  press 1 north
+422  release 1 north
+440  press 1 north
+442  release 1 north
+460  press 1 north
+462  release 1 north
+480  stick 1 left 0 0
+500  press 1 right_shoulder
+515  leave 1
+516  holds court 580b31869b11465303ca60712e05f959
+525  gamepad 1
+560  press 1 north
+562  release 1 north
+580  press 1 north
+582  release 1 north
+1500 holds court c1feba0a835123a091b65fa8dd72bf38
+6000 holds court ae1ea1e5308d5695e0b2d41b33928945
+6000 end

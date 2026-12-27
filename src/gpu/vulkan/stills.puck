@@ -1,10 +1,12 @@
 /// Pictures that nobody presents: a [frame program](../../../spec/frame.md) drawn once into an image of its own, whose
-/// pixels then lie where the processor reads them. The swapchain thread makes and frees what that takes, and the frame
-/// thread draws, as it has the queue. Nothing of it is there until somebody wants a picture.
+/// pixels then lie where the processor reads them, and behind them what its small kernels gave. The swapchain thread
+/// makes and frees what that takes, and the frame thread draws, as it has the queue. Nothing of it is there until
+/// somebody wants a picture.
 raw module Stills
 import Bytes
 import Device
 import Drawing
+import FramePrograms
 import Vk
 
 /// What a picture takes. All zeros stand for nothing.
@@ -14,7 +16,8 @@ export struct Block {
   color: Device.Depth                // The image, its memory and its view.
   depth: Device.Depth                // No image unless a program tests depth.
   buffer: Drawing.Buffer
-  bytes: ptr                         /// The pixels, a row behind the other from the top, once [draw] returned true.
+  bytes: ptr                         /// The pixels, a row behind the other from the top, once [draw] returned true,
+  told: u32                          /// and so many bytes behind them that [Drawing.tell_results] has written.
   pool: u64
   commands: ptr
   done: u64                          // Fence that the submission signals.
@@ -49,7 +52,7 @@ fn make_parts(d: &Device.Block, b: &Block) -> bool {
       or (d.depth and not d.make_depth(width = b.width, height = b.height, out = &b.depth)) {
     return false
   }
-  let bytes = u64(b.width) * b.height * 4 else { return false }
+  let bytes = u64(b.width) * b.height * 4 + FramePrograms.told_bytes else { return false }
   let room = Vk.BufferCreateInfo(size = bytes, usage = .transfer_dst)
   if not Device.created(d.vk.createBuffer(room, address(b.buffer.handle)), address(b.buffer.handle)) { return false }
   d.vk.getBufferMemoryRequirements(b.buffer.handle, &needs)
@@ -107,7 +110,7 @@ export fn draw(
     slot = slot,
   ))
   Drawing.transition(d = &d, commands = b.commands, image = view.image, before = .acquired, after = .color_write)
-  let _ = Drawing.execute(host = host, d = &d, w = &w, v = &view, which = which, region = null, at = 0)
+  let time = Drawing.execute(host = host, d = &d, w = &w, v = &view, which = which, region = null, at = 0)
   Drawing.transition(d = &d, commands = b.commands, image = view.image, before = .color_write, after = .copied)
   let whole = Vk.BufferImageCopy(
     imageSubresource = Vk.ImageSubresourceLayers(aspectMask = .color, layerCount = 1),
@@ -115,6 +118,18 @@ export fn draw(
     imageExtent = Vk.Extent3D(b.width, b.height, 1),
   )
   d.vk.cmdCopyImageToBuffer(b.commands, view.image, .transfer_src_optimal, b.buffer.handle, whole)
+  b.told = Drawing.tell_results(
+    d = &d,
+    w = &w,
+    commands = b.commands,
+    which = which,
+    frame = frame,
+    to = b.buffer.handle,
+    at = u64(b.width) * b.height * 4 else 0,
+    bytes = b.bytes,
+    // Without the fields that it reads no kernel ran, and then its place has what an earlier frame left.
+    has_run = time != 0 or w.programs[which & 1].fields == 0,
+  )
   let written = stack(Vk.MemoryBarrier2(
     srcStageMask = .all_transfer,
     srcAccessMask = .transfer_write,

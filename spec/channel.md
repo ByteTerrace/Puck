@@ -17,6 +17,9 @@ Keep it on a trusted LAN. Clients verify object names and [signatures](release.m
   (`413` before reading). Text uses `text/plain; charset=us-ascii`. All `/o/` objects use `application/octet-stream`.
 - Connections persist. On refusal with unread bytes the server sends `Connection: close`, shuts down its write half
   and drains for up to 5 s so a reset cannot erase the answer. The client stops sending and takes that answer.
+- `404` means that the system says there is no such file. What is there and cannot be read, a folder that cannot be listed
+  and a head whose manifest is missing or damaged get `500`, and the server says why on its standard error. It writes nothing
+  then: an old manifest would seem to be the first one, and a report would take the number of another.
 
 ## 2. The head: `GET /c/<channel>/head`
 

@@ -1,9 +1,10 @@
 /// What a source says of the functions, structures and constants of an operating system. Every reader fills a [Model],
-/// and nothing behind it knows which one that was. The module is raw because [Shell] is.
+/// and nothing behind it knows which one that was. The module is raw because Program is.
 raw module Models
+import Console
 import Lists
 import Phrases
-import Shell
+import Program
 import Texts
 
 /// What a value is to a call: the class of its register.
@@ -41,27 +42,27 @@ export struct Model {
 
 /// The names that a reader is asked for. A source has a hundred thousand more.
 export struct Wanted {
-  functions: Lists.List(Shell.Path)
-  constants: Lists.List(Shell.Path)
-  records: Lists.List(Shell.Path)
+  functions: Lists.List(Phrases.Phrase)
+  constants: Lists.List(Phrases.Phrase)
+  records: Lists.List(Phrases.Phrase)
   members: Lists.List(Member)
 }
 
 /// Tells [parts] as an error.
-export positional fn told(m: &Shell.Shell, parts: [[u8]]) {
-  Shell.warn("puck-bindings: ")
-  Shell.warn(m.room.joined(parts))
-  Shell.warn("\n")
+export positional fn told(m: &Program.Program, parts: [[u8]]) {
+  Console.write_error("puck-bindings: ")
+  Console.write_error(m.room.joined(parts))
+  Console.write_error("\n")
 }
 
 /// Puts [name] into [all] unless it is there.
-export positional fn want(m: &Shell.Shell, all: &Lists.List(Shell.Path), name: [u8]) {
+export positional fn want(m: &Program.Program, all: &Lists.List(Phrases.Phrase), name: [u8]) {
   if any(for one in all.used() { one.text == name }) { return }
-  m.room.push(&all, Shell.Path(text = name))
+  m.room.push(&all, Phrases.Phrase(text = name))
 }
 
 /// Asks for the member [path] of the structure [of].
-export positional fn want_member(m: &Shell.Shell, w: &Wanted, of: [u8], path: [u8]) {
+export positional fn want_member(m: &Program.Program, w: &Wanted, of: [u8], path: [u8]) {
   want(&m, &w.records, of)
   if any(for one in w.members.used() { one.of == of and one.path == path }) { return }
   m.room.push(&w.members, Member(of = of, path = path))
@@ -104,7 +105,7 @@ positional fn sized(term: [u8]) -> [u8] {
 }
 
 /// Asks for all that the sum [text] names.
-export positional fn want_sum(m: &Shell.Shell, w: &Wanted, text: [u8]) {
+export positional fn want_sum(m: &Program.Program, w: &Wanted, text: [u8]) {
   let rest = stack([[u8]; 1])
   rest[0] = text
   while true bound 256 {
@@ -163,7 +164,7 @@ positional fn worth_of(s: &Model, term: [u8]) -> i128? {
 }
 
 /// How messages name a type of this [shape], as many [bytes], a sign if it is [signed], and this [name].
-export positional fn shown(m: &Shell.Shell, shape: Shape, bytes: u32, signed: bool, name: [u8]) -> [u8] {
+export positional fn shown(m: &Program.Program, shape: Shape, bytes: u32, signed: bool, name: [u8]) -> [u8] {
   let bits = m.room.decimal(i128(bytes) * 8)
   let form = match shape {
     nothing { "nothing" }

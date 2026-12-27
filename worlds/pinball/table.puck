@@ -1,0 +1,1067 @@
+/// One tick of all bodies on the table, against its rails, its flippers and each other.
+///
+/// Nobody moves for a whole tick. Each body has a course, a place and a velocity since a share of the tick, and the
+/// first event that lies on it. The earliest of all happens, whoever it concerns gets a new course from there, and so
+/// on until the tick is over. So a body that is faster than its walls are thick meets them all, in the order of time.
+module Table
+import BroadPhase
+import Cushions
+import Field
+import Lattices
+import Random
+import Rates
+import Segments
+import Springs
+import Sweeps
+import Vectors
+
+/// The most bodies on the table.
+export const most = 1024
+/// The fastest that any body gets on one axis, in table units a tick. Two that meet head on go twice that, which is as
+/// far as a sweep reaches.
+export const fastest = 32
+// The edges of the plane that courses lie in.
+const far = 32
+// Room for the pairs that the broad phase finds. A choice.
+const most_pairs = 8192
+
+/// What a body is. It decides its size, its weight and how fast it may get.
+export enum Kind {
+  silver     /// The ball in play.
+  gold       /// The second one of an eclipse.
+  meteor     /// A small one of a shower. Only the dial of the shower limits its speed.
+  moon       /// One of those that lie on each other in the glass beside the table.
+}
+
+/// How far the surface of such a body is from its centre.
+export fn radius(of: Kind) -> fixed64 in 0.25..=0.75 {
+  return match of { silver { 0.75 } gold { 0.75 } meteor { 0.25 } moon { 0.5 } }
+}
+
+/// The weight of such a body, in those of a meteor.
+export fn weight(of: Kind) -> i64 in 1..=9 { return match of { silver { 9 } gold { 9 } meteor { 1 } moon { 4 } } }
+
+/// Where a body is and where it goes.
+export struct Body {
+  /// Arrival number stays with this body as drains compact the table.
+  number: u32 = 0
+  /// Centre in table units.
+  p: fixed64x2 in -far..=far = (15, 22)
+  /// Table units per tick.
+  v: fixed64x2 in -fastest..=fastest = (0, 0)
+  /// Fractional gravity carried between ticks.
+  fall: Rates.Rate
+  kind: Kind = .silver
+  /// Whether it has yet to clear the gate of the plunge lane, which lets it out and nobody in.
+  serving: bool = false
+}
+
+/// How a body left the table.
+export enum Exit { none sunk drained }
+
+/// What an event is. Of those at the same time the one that stands first here goes first, and of these the one with the
+/// lower number.
+export enum What {
+  gate                       /// A ball that was served passes the gate, which is shut for it from there on.
+  rail(u8 in 0..Field.arms)
+  bat(u8 in 0..2)
+  ball(u16 in 0..most)
+  scoop
+  drain
+  retry       /// The next safe point of an inconclusive scoop cast.
+  nothing
+}
+
+/// The next event on a course.
+export struct Event {
+  /// Its time as a share of the tick.
+  at: unit64 in 0..=1 = 1
+  what: What = .nothing
+  /// From what it meets towards the body.
+  normal: unit64x2 in -1..=1 = (0, 0)
+  /// How far the surface it meets goes in a tick, there.
+  surface: fixed64x2 in -64..=64 = (0, 0)
+}
+
+/// A body within a tick, and at the end what became of it.
+export struct Course {
+  body: Body
+  /// The share of the tick at which the body was where [body] says.
+  since: unit64 in 0..=1 = 0
+  next: Event
+  /// Whether it lies on something that carries it.
+  held: bool = false
+  /// The surface that it touched last without a rebound, and when.
+  rest: unit64x2 in -1..=1 = (0, 0)
+  rested: unit64 in 0..=1 = 1
+  exit: Exit = .none
+  /// Bits zero through two correspond to the three bumpers that it hit.
+  hits: u32 = 0
+  /// Whether an upward stroke of a flipper hit it.
+  struck: bool = false
+  /// How many events it had, and whether it had so many that it stands still for the rest of the tick.
+  met: u32 = 0
+  jammed: bool = false
+  /// Whether pressure against a flipper stopped the stroke.
+  pinned: bool = false
+}
+
+/// A straight piece of a way, and what ended it.
+export struct Leg {
+  from: fixed64x2 in -far..=far = (0, 0)
+  to: fixed64x2 in -far..=far = (0, 0)
+  who: u16 in 0..most = 0
+  kind: Kind = .silver
+  /// The shares of the tick from which and until which it lasted.
+  since: unit64 in 0..=1 = 0
+  until: unit64 in 0..=1 = 0
+  what: What = .nothing
+  normal: unit64x2 in -1..=1 = (0, 0)
+  serving: bool = false
+}
+
+/// What a tick was like.
+export struct Report {
+  /// How many events there were,
+  events: u32 = 0
+  /// and how many bodies the broad phase found close enough to look at each other.
+  pairs: u32 = 0
+  /// The share of the tick that was not played, as it had more events than allowed. Everybody stopped where they were
+  /// then.
+  left: unit64 in 0..=1 = 0
+  /// Sweeps that ran out of steps.
+  unsure: u32 = 0
+  /// Speeds that were cut off, which gives and takes momentum.
+  cut: u32 = 0
+  /// Bodies that met so much that they stood still for the rest of the tick, which takes momentum.
+  jams: u32 = 0
+  /// Flipper pressure stopped play, or the stroke was cancelled and played again at rest.
+  stalled: bool = false
+  /// Whether the broad phase could not tell all pairs.
+  is_blind: bool = false
+  /// How many legs there were, whether or not there was room for all, and how many of the first were passed over.
+  legs: u32 = 0
+  passed: u32 = 0
+}
+
+// What the functions below share during a tick.
+struct Run {
+  all: &[Course]
+  count: u32 in 0..=most
+  left: Field.Bat
+  right: Field.Bat
+  legs: &[Leg]
+  // What is asked of everybody at each event, by itself and close together: a course is long. When the next event of each
+  // is, whom it is with, or [most], and a box around the rest of its way.
+  when: &[unit64 in 0..=1]
+  mate: &[u32 in 0..=most]
+  low: &[fixed64x2]
+  high: &[fixed64x2]
+  written: u32 = 0
+  passed: u32 = 0
+  report: Report
+} where length(all) == most
+    and length(when) == most
+    and length(mate) == most
+    and length(low) == most
+    and length(high) == most
+
+// After so many events in a tick a body stands still until the next one. In a pile everybody pushes everybody, and each
+// push is smaller than the last one, without end.
+const patience = 48
+
+// Below this speed into a surface a body does not rebound, and lies still if something carries it.
+//
+// Gravity acts for a whole tick before the way, so a rebound within it gains up to half a step of 0.03. That makes up for
+// what a bounce of 0.82 loses at a speed of about 0.08, and with less than this a disc would hop for ever.
+const slow = 0.12
+
+fn at(of: Course, now: unit64 in 0..=1) -> fixed64x2 in -far..=far {
+  return clamp(of.body.p + of.body.v * (now - of.since))
+}
+
+// Takes [i] to the time [now] on its course, and writes down the way.
+fn arrive(run: &Run, i: u32 in 0..most, now: unit64 in 0..=1, what: What, normal: unit64x2 in -1..=1) {
+  let c = &run.all[i]
+  let to = c.at(now)
+  // Who rests goes no way.
+  if to == c.body.p and what == .nothing {
+    c.since = now
+    return
+  }
+  let slot = max(i64(run.written) - run.passed, 0)
+  if run.written >= run.passed and slot < length(run.legs) {
+    run.legs[slot] = Leg(
+      from = c.body.p,
+      to = to,
+      who = i,
+      kind = c.body.kind,
+      since = c.since,
+      until = now,
+      what = what,
+      normal = normal,
+      serving = c.body.serving,
+    )
+  }
+  sat(run.written += 1)
+  c.body.p = to
+  c.since = now
+}
+
+// Where a line at the height [y] is on the way, or `none`.
+fn passes(from: fixed64, by: fixed64, y: fixed64) -> unit64 in 0..=1? {
+  if by == 0 { return none }
+  // A fixed64 quotient can round a crossing to 1 and leave a gate open for ever.
+  let d = i128(raw(y)) - raw(from)
+  if (d < 0 and by > 0) or (d > 0 and by < 0) or abs(d) > abs(i128(raw(by))) { return none }
+  let t: i64 = (d * raw(unit64(1))) / raw(by) else { return none }
+  return clamp(unit_from_raw(t))
+}
+
+// Looks for the first thing that stands on the course of [i], bodies aside.
+fn scan(run: &Run, i: u32 in 0..most) {
+  let c = &run.all[i]
+  c.next = Event()
+  run.when[i] = 1
+  run.mate[i] = most
+  if c.exit != .none {
+    // A box that nothing meets.
+    run.low[i] = (2 * far, 2 * far)
+    run.high[i] = (-2 * far, -2 * far)
+    return
+  }
+  if c.since == 1 { return }
+  let b = c.body
+  let r = radius(of = b.kind)
+  let rest = 1 - c.since
+  let by: fixed64x2 in -fastest..=fastest = b.v * rest
+  let low = min(b.p, b.p + by) - fixed64x2(r)
+  let high = max(b.p, b.p + by) + fixed64x2(r)
+  // Rounding moves nobody by so much.
+  run.low[i] = low - fixed64x2(0.01)
+  run.high[i] = high + fixed64x2(0.01)
+  for k in 0..Field.arms {
+    if k == Field.gate and b.serving { continue }
+    let rail = Field.rails[k]
+    if any(low > max(rail.a, rail.b) + fixed64x2(rail.radius))
+        or any(high < min(rail.a, rail.b) - fixed64x2(rail.radius)) {
+      continue
+    }
+    run.offer(i = i, found = rail.cast(at = b.p, by = by, radius = r), share = rest, what = .rail(k))
+  }
+  if high.y > Field.highest {
+    for k in 0..2 {
+      let bat = if k == 0 then run.left else run.right
+      run.offer(i = i, found = bat.cast(at = b.p, by = b.v, radius = r, since = c.since), share = 0, what = .bat(k))
+    }
+  }
+  if b.serving and b.p.y <= Field.opening {
+    c.earlier(Event(at = c.since, what = .gate))
+  } else if b.serving and by.y < 0 {
+    if let f = passes(from = b.p.y, by = by.y, y = Field.opening) {
+      c.earlier(Event(at = clamp(c.since + f * rest), what = .gate))
+    }
+  }
+  if b.kind != .moon {
+    // The centre has to cross the mouth of the scoop.
+    if Vectors.within_distance(a = b.p, b = Field.scoop.a, radius = Field.scoop.radius) {
+      c.earlier(Event(at = c.since, what = .scoop))
+    } else {
+      match Field.scoop.cast(at = b.p, by = by, radius = 0) {
+        contact(hit) { c.earlier(Event(at = clamp(c.since + hit.fraction * rest), what = .scoop)) }
+        clear { }
+        inconclusive(f) { sat(run.report.unsure += 1) c.earlier(Event(at = clamp(c.since + f * rest), what = .retry)) }
+      }
+    }
+    if b.p.y >= Field.drain { c.earlier(Event(at = c.since, what = .drain)) }
+    if by.y > 0 {
+      if let f = passes(from = b.p.y, by = by.y, y = Field.drain) {
+        c.earlier(Event(at = clamp(c.since + f * rest), what = .drain))
+      }
+    }
+  }
+  run.note(i)
+}
+
+// Writes down when the next event of [i] is and with whom.
+fn note(run: &Run, i: u32 in 0..most) {
+  let next = run.all[i].next
+  run.when[i] = next.at
+  run.mate[i] = match next.what { ball(k) { k } else { most } }
+}
+
+// Use the same priority for one course and across courses. Each pair is offered both ways,
+// so the smaller slot of a tied pair wins first, then its smaller partner.
+fn priority(of: What) -> u32 {
+  return match of {
+    gate { 0 }
+    rail(k) { 1 + k }
+    bat(k) { 1 + Field.arms + k }
+    ball(_) { 3 + Field.arms }
+    scoop { 4 + Field.arms }
+    drain { 5 + Field.arms }
+    retry { 6 + Field.arms }
+    nothing { 7 + Field.arms }
+  }
+}
+
+fn earlier(c: &Course, event: Event) {
+  if event.at > c.next.at { return }
+  if event.at == c.next.at {
+    let a = priority(of = event.what)
+    let b = priority(of = c.next.what)
+    if a > b { return }
+    if a == b {
+      let k = match event.what { ball(j) { j } else { return } }
+      let previous = match c.next.what { ball(j) { j } else { return } }
+      if k >= previous { return }
+    }
+  }
+  c.next = event
+}
+
+// What a sweep found, as an event of [i]. The sweep was over the last [share] of the tick, or all of it for 0.
+fn offer(run: &Run, i: u32 in 0..most, found: Sweeps.SweepResult, share: unit64 in 0..=1, what: What) {
+  let c = &run.all[i]
+  match found {
+    clear { }
+    contact(hit) {
+      c.earlier(Event(
+        at = if share == 0 then hit.fraction else clamp(c.since + hit.fraction * share),
+        what = what,
+        normal = clamp((hit.normal.x, hit.normal.y)),
+        surface = clamp((hit.surface_displacement.x, hit.surface_displacement.y)),
+      ))
+    }
+    // It is clear up to there. The course goes on from there as a new one.
+    inconclusive(f) {
+      sat(run.report.unsure += 1)
+      c.earlier(Event(at = if share == 0 then f else clamp(c.since + f * share), what = what))
+    }
+  }
+}
+
+// Looks whether [i] and [k] meet after [now], and tells both.
+fn meet(run: &Run, i: u32 in 0..most, k: u32 in 0..most, now: unit64 in 0..=1) {
+  let a = run.all[i]
+  let b = run.all[k]
+  if a.exit != .none or b.exit != .none { return }
+  let d = a.at(now) - b.at(now)
+  let rest = 1 - now
+  let by: fixed64x2 in -2 * fastest..=2 * fastest = clamp((a.body.v - b.body.v) * rest)
+  let thick = radius(of = a.body.kind) + radius(of = b.body.kind)
+  if any(abs(d) > abs(by) + fixed64x2(thick)) { return }
+  // The sweep allows three raw steps along a touching surface. In a packed bed those become another
+  // three steps every tick. Check the whole relative motion before rounding it down to the time left.
+  let apart = raw(d)
+  let motion = raw(a.body.v - b.body.v)
+  if sum(apart * motion) >= 0 { return }
+  // Use the same depth as knock's separation impulse. Calling every resting touch an event
+  // spends the entire patience of a pile on changes too small to round to one step.
+  let limit = raw(thick) - 12
+  if sum(apart * apart) < limit * limit {
+    let normal = Vectors.unit(v = d) else { return }
+    let n: unit64x2 in -1..=1 = clamp(normal)
+    let one = &run.all[i]
+    one.earlier(Event(at = now, what = .ball(k), normal = n))
+    let two = &run.all[k]
+    two.earlier(Event(at = now, what = .ball(i), normal = -n))
+    run.note(i)
+    run.note(k)
+    return
+  }
+  let other = Cushions.Rail((0, 0), (0, 0), radius(of = b.body.kind))
+  match other.cast(at = d, by = by, radius = radius(of = a.body.kind)) {
+    clear { }
+    contact(hit) {
+      let n: unit64x2 in -1..=1 = clamp((hit.normal.x, hit.normal.y))
+      let when: unit64 in 0..=1 = clamp(now + hit.fraction * rest)
+      let one = &run.all[i]
+      one.earlier(Event(at = when, what = .ball(k), normal = n))
+      let two = &run.all[k]
+      two.earlier(Event(at = when, what = .ball(i), normal = -n))
+      run.note(i)
+      run.note(k)
+    }
+    // They are apart up to there, and look again then.
+    inconclusive(f) {
+      sat(run.report.unsure += 1)
+      let when: unit64 in 0..=1 = clamp(now + f * rest)
+      let one = &run.all[i]
+      one.earlier(Event(at = when, what = .ball(k)))
+      let two = &run.all[k]
+      two.earlier(Event(at = when, what = .ball(i)))
+      run.note(i)
+      run.note(k)
+    }
+  }
+}
+
+// A new course for [i] from [now] on, and for everybody who was to meet it.
+fn replan(run: &Run, i: u32 in 0..most, now: unit64 in 0..=1) {
+  run.scan(i)
+  let low = run.low[i]
+  let high = run.high[i]
+  for k in 0..run.count {
+    if k != i and all(run.low[k] <= high) and all(run.high[k] >= low) { run.meet(i = i, k = k, now = now) }
+  }
+}
+
+// Gives [i] the velocity [v], and counts it if that had to be cut off.
+fn turn(run: &Run, i: u32 in 0..most, v: fixed64x2) {
+  let c = &run.all[i]
+  if c.jammed { return }
+  let limit: fixed64 in 0..=fastest = if c.body.kind == .meteor then fastest else Field.top_speed
+  let to = Field.limited(v = v, most = limit)
+  if to != v { sat(run.report.cut += 1) }
+  c.body.v = to
+}
+
+// Whether something that rests against both surfaces is carried by them, since up lies between their normals.
+fn wedges(a: unit64x2 in -1..=1, b: unit64x2 in -1..=1) -> bool {
+  return a.x * b.x <= 0 and a.y <= 0 and b.y <= 0 and a.y + b.y < -0.1
+}
+
+example {
+  wedges(a = (0.6, -0.8), b = (-1, 0)) and wedges(a = (0, -1), b = (1, 0))
+  not wedges(a = (1, 0), b = (-1, 0))
+      and not wedges(a = (0.6, -0.8), b = (1, 0))
+      and not wedges(a = (0.6, 0.8), b = (-1, 0))
+}
+
+// Whether friction would hold somebody who lies on something and moves like that.
+fn is_still(v: fixed64x2) -> bool { return all(abs(v) < (0.005, 0.005)) }
+
+// [i] has touched something without a rebound. If that and what it touched at the same time carry it, it lies still.
+fn settle(run: &Run, i: u32 in 0..most, normal: unit64x2 in -1..=1, carried: bool) {
+  let c = &run.all[i]
+  if carried and c.rested == c.since and wedges(a = c.rest, b = normal) {
+    c.body.v = (0, 0)
+    c.held = true
+  } else if carried and normal.y < -0.99 {
+    if is_still(v = c.body.v) { c.body.v = (0, 0) }
+    c.held = true
+  }
+  c.rest = normal
+  c.rested = c.since
+}
+
+// How fast somebody who sank in goes out: so much that the depth is made good when the tick ends. A sweep that begins
+// too deep allows a few raw steps more each time. In a crowd the others push somebody into the rubber again and again
+// within a tick, and without this each push would take these steps anew.
+fn relief(gap: fixed64, now: unit64 in 0..=1) -> fixed64 in 0..=1 {
+  if gap >= -0.0002 { return 0 }
+  return clamp(-gap / max(fixed64(1 - now), 0.001) + 0.002)
+}
+
+example {
+  relief(gap = 0, now = 0) == 0 and relief(gap = -0.0001, now = 0.5) == 0
+  relief(gap = -0.0005, now = 0.75) >= 0.003 and relief(gap = -0.0005, now = 1) > 0.4
+}
+
+fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, arm: u32 in 0..=2) {
+  let bat = arm < 2
+  let bumper = min(by_rail, Field.bumpers)
+  let c = &run.all[i]
+  // A flipper moves also who is stuck.
+  if bat {
+    c.jammed = false
+    sat(c.met += 1)
+    if c.met > 4 * patience {
+      c.pinned = true
+      run.report.stalled = true
+      sat(run.report.jams += 1)
+    }
+  }
+  let into: fixed64 = sum((c.body.v - event.surface) * event.normal)
+  let settles = bumper == Field.bumpers and not bat and abs(into) < slow
+  let bounce: fixed64 in 0..=1 = if settles then 0 else if bat then 0.62 else 0.82
+  var v = Vectors.rebound(v = c.body.v, surface = event.surface, normal = event.normal, bounce = bounce)
+  if into < 0 {
+    if bumper < Field.bumpers {
+      c.hits = c.hits | (1u32 << bumper)
+      v += event.normal * 1.25
+    }
+    if event.surface.y < -0.1 { c.struck = true }
+  }
+  // The place where a turning flipper touches gets faster, so a disc that lies on it would meet it again at once and for
+  // ever. Each time it is pushed a little harder.
+  if bat {
+    let side = if arm == 0 then run.left else run.right
+    let gap = beside(p = c.body.p, rail = side.rubber_at(event.at)) - radius(of = c.body.kind)
+    v += event.normal * (min(c.met, 200) * 0.002 + relief(gap = gap, now = event.at))
+  }
+  // Who is pressed against a rail by others sinks in by a raw step here and there, and comes out again like this.
+  if settles and by_rail < Field.arms {
+    let gap = beside(p = c.body.p, rail = Field.rails[by_rail]) - radius(of = c.body.kind)
+    if gap < -0.0002 { v += event.normal * 0.002 }
+  }
+  // A moon that slides on a level floor stops soon. Drag alone would never end its last raw steps.
+  if settles and event.normal.y < -0.99 and c.body.kind == .moon { v.x *= 0.97 }
+  run.turn(i = i, v = v)
+  if settles { run.settle(i = i, normal = event.normal, carried = true) } else { c.held = false }
+}
+
+// [of] / [by], rounded away from zero.
+fn split(of: i64 in -1 << 30..=1 << 30, by: i64 in 2..=18) -> i64 in -1 << 30..=1 << 30 {
+  let up = (abs(of) + by - 1) / by
+  return if of < 0 then -up else up
+}
+
+/// The velocities of two bodies.
+export struct Two { a: fixed64x2 b: fixed64x2 }
+
+/// What two bodies do to each other that meet with these velocities. [normal] points from [b] to [a]. The sum of weight
+/// times velocity is the same behind it, to the last bit.
+export fn collide(
+  a: fixed64x2 in -fastest..=fastest,
+  b: fixed64x2 in -fastest..=fastest,
+  a_weight: i64 in 1..=9,
+  b_weight: i64 in 1..=9,
+  normal: unit64x2 in -1..=1,
+  bounce: fixed64 in 0..=1,
+) -> Two {
+  let into = sum((a - b) * normal)
+  if into >= 0 { return Two(a = a, b = b) }
+  // Each gets this many raw steps times the weight of the other one. Rounded away from zero, or two that come together by
+  // a few raw steps would meet for ever.
+  let push: fixed64x2 in -8 * fastest..=8 * fastest = clamp(normal * (into * (1 + bounce)))
+  let all = a_weight + b_weight
+  let part = (split(of = raw(push.x), by = all), split(of = raw(push.y), by = all))
+  return Two(a = from_raw(raw(a) - part * b_weight), b = from_raw(raw(b) + part * a_weight))
+}
+
+property(
+  a: fixed64x2 in -fastest..=fastest,
+  b: fixed64x2 in -fastest..=fastest,
+  m: i64 in 1..=9,
+  n: i64 in 1..=9,
+  toward: fixed64x2 in -1..=1,
+  bounce: fixed64 in 0..=1,
+) {
+  let normal = Vectors.unit(v = toward) else { return toward == 0 }
+  let way: unit64x2 in -1..=1 = clamp(normal)
+  let to = collide(a = a, b = b, a_weight = m, b_weight = n, normal = way, bounce = bounce)
+  all(for i in 0..2 { raw(to.a[i]) * i128(m) + raw(to.b[i]) * i128(n) == raw(a[i]) * m + raw(b[i]) * n })
+  // They part as fast as they met times the bounce, but for the rounding.
+  let into = sum((a - b) * way)
+  into >= 0 or abs(sum((to.a - to.b) * way) + into * bounce) < 0.01
+}
+
+// Whoever met does not come nearer after a few of these, however slow they are.
+property(
+  a: fixed64x2 in -2..=2,
+  b: fixed64x2 in -2..=2,
+  m: i64 in 1..=9,
+  n: i64 in 1..=9,
+  toward: fixed64x2 in -1..=1,
+) {
+  let normal = Vectors.unit(v = toward) else { return toward == 0 }
+  let way: unit64x2 in -1..=1 = clamp(normal)
+  var two = Two(a = a, b = b)
+  for _ in 0..4 {
+    two = collide(a = clamp(two.a), b = clamp(two.b), a_weight = m, b_weight = n, normal = way, bounce = 0)
+  }
+  let into: fixed64 = sum((two.a - two.b) * way)
+  into >= 0
+}
+
+// Whoever carries somebody and hardly moves lies still.
+fn rest_on(run: &Run, i: u32 in 0..most) {
+  let c = &run.all[i]
+  c.body.v = (0, 0)
+}
+
+fn knock(run: &Run, i: u32 in 0..most, k: u32 in 0..most, event: Event) {
+  let a = run.all[i]
+  let b = run.all[k]
+  let into = sum((a.body.v - b.body.v) * event.normal)
+  let a_weight = weight(of = a.body.kind)
+  let b_weight = weight(of = b.body.kind)
+  // Each way ends at a rounded place, and nothing in a sweep takes two apart again that sank in a little by that.
+  let gap = Vectors.distance(a = a.body.p, b = b.body.p) - radius(of = a.body.kind) - radius(of = b.body.kind)
+  let apart: fixed64 = if gap < from_raw(-12) then min(0.0002 - gap / 16, 0.005) else 0
+  // Who is stuck is a wall for the others.
+  if a.jammed {
+    let v = b.body.v + event.normal * (into - apart)
+    run.turn(i = k, v = if is_still(v = v) then (0, 0) else v)
+    return
+  }
+  if b.jammed {
+    let v = a.body.v - event.normal * (into - apart)
+    run.turn(i = i, v = if is_still(v = v) then (0, 0) else v)
+    return
+  }
+  if into > -slow {
+    // Who lies on somebody that lies still lies still too, and pushes nobody through the floor.
+    if b.held and is_still(v = b.body.v) and event.normal.y < 0 {
+      run.rest_on(k)
+      run.turn(i = i, v = a.body.v + event.normal * (apart * 8 - sum(a.body.v * event.normal)))
+      run.settle(i = i, normal = event.normal, carried = true)
+      return
+    }
+    if a.held and is_still(v = a.body.v) and event.normal.y > 0 {
+      run.rest_on(i)
+      run.turn(i = k, v = b.body.v - event.normal * (apart * 8 + sum(b.body.v * event.normal)))
+      run.settle(i = k, normal = -event.normal, carried = true)
+      return
+    }
+  }
+  let bounce: fixed64 in 0..=1 = if into > -slow then 0 else 0.9
+  let to = collide(
+    a = a.body.v,
+    b = b.body.v,
+    a_weight = a_weight,
+    b_weight = b_weight,
+    normal = event.normal,
+    bounce = bounce,
+  )
+  run.turn(i = i, v = to.a + event.normal * (apart * b_weight))
+  run.turn(i = k, v = to.b - event.normal * (apart * a_weight))
+  let one = &run.all[i]
+  one.held = false
+  let two = &run.all[k]
+  two.held = false
+}
+
+// Counts an event of [i], which stands still if it had too many.
+fn tire(run: &Run, i: u32 in 0..most) {
+  let c = &run.all[i]
+  sat(c.met += 1)
+  if c.met > patience and not c.jammed {
+    c.jammed = true
+    c.body.v = (0, 0)
+    sat(run.report.jams += 1)
+  }
+}
+
+// What is due for [i] at the time [now].
+fn happen(run: &Run, i: u32 in 0..most, now: unit64 in 0..=1) {
+  let event = run.all[i].next
+  run.arrive(i = i, now = now, what = event.what, normal = event.normal)
+  let c = &run.all[i]
+  var other: u32 in 0..=most = most
+  // Without a normal a sweep only ran out of steps, and goes on from here.
+  let touches = event.normal != 0
+  match event.what {
+    nothing { }
+    retry { }
+    gate { c.body.serving = false }
+    scoop { c.exit = .sunk }
+    drain { c.exit = .drained }
+    rail(k) { if touches { run.strike(i = i, event = event, by_rail = k, arm = 2) } }
+    bat(k) { if touches { run.strike(i = i, event = event, by_rail = Field.arms, arm = k) } }
+    ball(k) {
+      if k < run.count and k != i {
+        other = k
+        run.arrive(i = k, now = now, what = .ball(i), normal = -event.normal)
+        if touches { run.knock(i = i, k = k, event = event) }
+      }
+    }
+  }
+  if not match event.what { bat(_) { true } else { false } } { run.tire(i) }
+  if other < most { run.tire(other) }
+  run.replan(i = i, now = now)
+  if other < most { run.replan(i = other, now = now) }
+  // Who was to meet one of them has to look again.
+  for k in 0..run.count {
+    if k == i or k == other { continue }
+    let mate = run.mate[k]
+    if mate == i or (other < most and mate == other) { run.replan(i = k, now = now) }
+  }
+}
+
+// Has the broad phase name those that could meet in this tick, and looks at each pair.
+fn look_around(run: &Run) {
+  let n = run.count
+  if n < 2 { return }
+  let balls = stack([BroadPhase.BoundingSphere; most])
+  for i in 0..n {
+    let b = run.all[i].body
+    // The disc that holds the whole way, with a little for the rounding of its middle.
+    let reach: fixed64 in 0..=64 = clamp(radius(of = b.kind) + Vectors.magnitude(v = b.v) / 2 + 0.001)
+    balls[i] = BroadPhase.BoundingSphere(center = clamp((b.p + b.v / 2, 0)), radius = reach, active = true)
+  }
+  let grid = stack(BroadPhase.Grid(
+    balls = balls[0..n],
+    sweep = stack([u64; most]),
+    cells = stack([u64; most]),
+    members = stack([u32; most]),
+  ))
+  let pairs: &[BroadPhase.Pair] = stack([BroadPhase.Pair; most_pairs])
+  if not grid.build(least = 1, again = false, room = stack([u64; most]), room_ids = stack([u32; most])) {
+    run.report.is_blind = true
+    return
+  }
+  let found = grid.pairs(budget = most, out = pairs) else {
+    run.report.is_blind = true
+    return
+  }
+  run.report.is_blind = found.candidate_limit_reached or found.output_full
+  run.report.pairs = wrap(found.count)
+  for k in 0..min(found.count, most_pairs) {
+    let pair = pairs[k] else { return }
+    if pair.first < n and pair.second < n { run.meet(i = pair.first, k = pair.second, now = 0) }
+  }
+}
+
+/// Plays one tick for the first [count] of [all] with at most [budget] events, and writes the ways of all into [legs]
+/// as far as there is room, without the first [passed] of them.
+export fn play(
+  all: &[Course; most],
+  count: u32 in 0..=most,
+  left: Field.Bat,
+  right: Field.Bat,
+  budget: u32 in 0..=65536,
+  legs: &[Leg],
+  passed: u32,
+) -> Report {
+  let run = stack(Run(
+    all = all,
+    count = count,
+    left = left,
+    right = right,
+    legs = legs,
+    when = stack([unit64 in 0..=1; most]),
+    mate = stack([u32 in 0..=most; most]),
+    low = stack([fixed64x2; most]),
+    high = stack([fixed64x2; most]),
+    passed = passed,
+  ))
+  let n = count
+  for i in 0..n {
+    let c = &all[i]
+    let b = &c.body
+    b.fall = Rates.step(rate = b.fall, per_second = 1.8, hz = 60)
+    let v = b.v * 0.997 + (0, b.fall.step)
+    all[i] = Course(body = all[i].body)
+    run.turn(i = i, v = v)
+    run.scan(i)
+  }
+  run.start_pairs()
+  var now: unit64 in 0..=1 = 0
+
+  for _ in 0..budget {
+    var first: unit64 in 0..=1 = 1
+    var who: u32 in 0..=most = n
+    for i in 0..n {
+      if run.when[i] > first { continue }
+      if run.when[i] == first {
+        if all[i].next.what == .nothing { continue }
+        if who < n and priority(of = all[i].next.what) >= priority(of = all[who].next.what) { continue }
+      }
+      first = run.when[i]
+      who = i
+    }
+    if who >= n { break }
+    now = first
+    run.happen(i = who, now = now)
+    sat(run.report.events += 1)
+    if run.report.stalled { run.report.left = clamp(1 - now) break }
+  }
+  if run.report.events >= budget and any(for i in 0..n { all[i].next.at < 1 }) { run.report.left = clamp(1 - now) }
+  let end: unit64 in 0..=1 = if run.report.left == 0 then 1 else now
+  for i in 0..n { if all[i].exit == .none { run.arrive(i = i, now = end, what = .nothing, normal = (0, 0)) } }
+  run.report.legs = run.written
+  run.report.passed = passed
+  return run.report
+}
+
+// ---- What holds of a tick
+
+/// How far a point is from the surface of a rail.
+export fn beside(p: fixed64x2 in -far..=far, rail: Cushions.Rail) -> fixed64 {
+  let by = rail.b - rail.a
+  let near = Segments.closest_points(a = (p, 0), a_by = (0, 0, 0), b = (rail.a, 0), b_by = (by, 0))
+  return Vectors.magnitude(v = near.separation) - rail.radius
+}
+
+// How far the surface of a disc at [p] is from the nearest rail. Below zero it lies in one.
+fn room(p: fixed64x2 in -far..=far, r: fixed64 in 0..=1, serving: bool) -> fixed64 {
+  let gap = min(for k in 0..Field.arms where k != Field.gate or not serving { beside(p = p, rail = Field.rails[k]) })
+      else 0
+  return gap - r
+}
+
+// A flipper one tick after its rest.
+positional fn bat(right: bool, down: bool) -> Field.Bat {
+  return Field.flip(before = Springs.Spring(), right = right, down = down)
+}
+
+// One tick of a ball alone, and what became of it.
+struct Lone { course: Course events: u32 }
+fn alone(body: Body, left: Field.Bat, right: Field.Bat) -> Lone {
+  let all = stack([Course; most])
+  all[0] = Course(body = body)
+  let told = play(all = &all, count = 1, left = left, right = right, budget = 32, legs = stack([Leg; 40]), passed = 0)
+  return Lone(course = all[0], events = told.events)
+}
+
+positional fn shot(
+  p: fixed64x2 in -far..=far,
+  v: fixed64x2 in -fastest..=fastest,
+  left_down: bool,
+  right_down: bool,
+) -> Course {
+  return alone(body = Body(p = p, v = v), left = bat(false, left_down), right = bat(true, right_down)).course
+}
+
+property(x: fixed64 in -11.75..=11.75, y: fixed64 in -19..=12, v: fixed64x2 in -4..=4, down: bool) {
+  let b = shot((x, y), v, down, down).body
+  b.p.x >= -11.751 and b.p.y >= -24.751
+  // Above the wall of the plunge lane, which ends at -16, the field is as wide as the outer wall leaves it.
+  b.p.x <= (if b.p.y < -16 then 15.751 else 11.751)
+}
+
+example {
+  let wall = shot((10, -2), (4, 0), false, false).body
+  wall.v.x < 0 and wall.p.x > 9.9 and wall.p.x < 10
+  shot((15, -17.5), (0, 3), false, false).body.v.y < 0
+  shot((0, -3), (0, -4), false, false).exit == .sunk and shot((2, -3), (0, -4), false, false).exit == .none
+  let bat = shot((-5, 16), (0, 4), false, false).body
+  bat.v.y < 0 and bat.p.y < 18
+}
+
+example {
+  let l = bat(false, false)
+  let r = bat(true, false)
+  let first = alone(body = Body(p = (15, -15), v = (0, -3), serving = true), left = l, right = r)
+  let served = first.course
+  not served.body.serving and served.body.p.y < -17.5 and first.events == 1
+  let lone = alone(body = Body(p = (0, 9), v = (2, 0)), left = l, right = r)
+  let free = lone.course
+  free.hits == 0 and not free.struck and lone.events == 0
+  free.body.v == (1.994, from_raw(1966)) and free.body.p == (1.994, 9.03)
+}
+
+// In free flight a ball goes its whole way, also where a bat moves within reach.
+property(y: fixed64 in 9..=12, press_l: bool, press_r: bool) {
+  let b = alone(body = Body(p = (0, y), v = (0.1, 0)), left = bat(false, press_l), right = bat(true, press_r))
+  b.course.body.p == (0, y) + b.course.body.v and b.events == 0
+}
+
+// A ball can balance on the crown of a round post, and does not creep once it has settled.
+property(right: bool) {
+  let b = shot((if right then 9 else -9, 0.4), (0, 0), false, false).body
+  let c = shot(b.p, b.v, false, false).body
+  b.v == 0 and c.v == 0 and c.p == b.p
+}
+
+// From a radius above the rubber at rest, over all of its length and at any speed, while the bat swings into the ball or
+// rests: the ball ends above it.
+property(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) {
+  let rest = bat(right, false).rail
+  let b = shot(clamp(rest.a + (rest.b - rest.a) * t - (0, 1.56)), (0, speed), down, down).body
+  let rail = bat(right, down).rail
+  let d = rail.b - rail.a
+  let g = Segments.closest_points(a = (b.p, 0), a_by = (0, 0, 0), b = (rail.a, 0), b_by = (d, 0)).separation
+  g.y < 0 and sum(g * g) >= 1.374 * 1.374
+}
+
+// A ball just above the rubber meets it in the first eighth of a stroke. It then outruns the tip for the rest of the tick.
+example {
+  let b = shot((-4, 18.2), (0, 0), true, false)
+  b.struck and b.body.v.y < -1
+  let mirror = shot((4, 18.2), (0, 0), true, true)
+  mirror.struck and mirror.body.v == (-b.body.v.x, b.body.v.y) and mirror.body.p == (-b.body.p.x, b.body.p.y)
+}
+
+// Meteors at any speed, from anywhere: nobody gets into a rail, out of the table or into another one, all shares of the
+// tick are played, and who was there is there.
+property(seed: u32, count: u32 in 0..=60, speed: fixed64 in 0..=fastest) {
+  let all = stack([Course; most])
+  let legs = stack([Leg; 4096])
+  var n: u32 in 0..=60 = 0
+  for i in 0..count {
+    let p = (
+      Random.below(draw = Lattices.hash2(seed = seed, x = i32(i), y = 0), n = 2300) * 0.01 - 11.5,
+      Random.below(draw = Lattices.hash2(seed = seed, x = i32(i), y = 1), n = 3000) * 0.01 - 19
+    )
+    let way = (
+      Random.below(draw = Lattices.hash2(seed = seed, x = i32(i), y = 2), n = 2000) * 0.001 - 1,
+      Random.below(draw = Lattices.hash2(seed = seed, x = i32(i), y = 3), n = 2000) * 0.001 - 1
+    )
+    if room(p = clamp(p), r = 0.25, serving = false) < 0 { continue }
+    if any(for k in 0..n { Vectors.within_distance(a = all[k].body.p, b = p, radius = 0.51) }) { continue }
+    if n < 60 {
+      all[n] = Course(body = Body(p = clamp(p), v = clamp(way * speed), kind = .meteor))
+      n += 1
+    }
+  }
+  let told = play(
+    all = &all,
+    count = n,
+    left = bat(false, true),
+    right = bat(true, true),
+    budget = 4096,
+    legs = legs,
+    passed = 0,
+  )
+  told.left == 0 and not told.is_blind
+  for i in 0..n {
+    let b = all[i].body
+    all[i].exit != .none or room(p = b.p, r = 0.25, serving = false) > -0.0005
+    for k in 0..i {
+      let gap = Vectors.distance(a = b.p, b = all[k].body.p)
+      gap > 0.4995 or all[i].exit != .none or all[k].exit != .none
+    }
+  }
+}
+
+/// Where moon [i] is that is let into the glass [side], one above the other and slightly aside in turn, so that they
+/// find their own way down.
+export fn poured(side: u32 in 0..2, i: u32 in 0..=30) -> Body {
+  let aside: fixed64 in -0.25..=0.25 = if i % 2 == 0 then 0.25 else -0.25
+  return Body(p = (Field.glasses[side] + aside, Field.glass_floor - 0.75 - i * 1.02), kind = .moon)
+}
+
+// Moons that fall into a glass come to lie on each other in turn on the left and on the right. From then on nobody moves
+// by a raw step, and a tick takes at most a few events for each.
+property(side: u32 in 0..2, count: u32 in 1..=24) {
+  let all = stack([Course; most])
+  let was = stack([Body; 24])
+  for i in 0..count { all[i].body = poured(side = side, i = i) }
+  var worst: u32 = 0
+  for t in 0..1500 {
+    if t == 1200 { for i in 0..count { was[i] = all[i].body } }
+    let told = play(
+      all = &all,
+      count = count,
+      left = bat(false, false),
+      right = bat(true, false),
+      budget = 8192,
+      legs = stack([Leg; 1]),
+      passed = 0,
+    )
+    told.left == 0
+    if t > 1200 { worst = max(worst, told.events) }
+  }
+  all(for i in 0..count { all[i].body.p == was[i].p and all[i].body.v == 0 })
+  worst <= 4 * count
+}
+
+// Moons that are kicked from below again and again, some of them while others still fall. No tick takes more events than
+// the game allows.
+property(side: u32 in 0..2, count: u32 in 1..=24, wait: u32 in 1..=40, push: fixed64 in 0.1..=4, turn: u32 in 0..24) {
+  let all = stack([Course; most])
+  for i in 0..count { all[i].body = poured(side = side, i = i) }
+  for t in 0..200 {
+    if t % wait == 0 { all[(turn + t / wait) % count].body.v.y = -push }
+    let told = play(
+      all = &all,
+      count = count,
+      left = bat(false, false),
+      right = bat(true, false),
+      budget = 4096,
+      legs = stack([Leg; 1]),
+      passed = 0,
+    )
+    told.left == 0
+  }
+}
+
+example {
+  let c = stack(Course)
+  c.earlier(Event(at = 0.5, what = .drain))
+  c.earlier(Event(at = 0.5, what = .ball(8)))
+  c.earlier(Event(at = 0.5, what = .ball(2)))
+  c.next.what == .ball(2)
+  c.earlier(Event(at = 0.5, what = .rail(5)))
+  c.earlier(Event(at = 0.5, what = .gate))
+  c.next.what == .gate
+  passes(from = 0, by = 4, y = 4) == 1
+  let f = passes(from = 0, by = 4, y = 4 - from_raw(1)) else { return false }
+  f < 1
+  let all = stack([Course; most])
+  all[0].body = Body(p = (2, Field.drain))
+  all[1].body = Body(p = (15, Field.opening), v = (0, 2), serving = true)
+  all[2].body = Body(p = (0, -5), v = (0, 2))
+  let legs = stack([Leg; 12])
+  let report = play(
+    all = &all,
+    count = 3,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 10,
+    legs = legs,
+    passed = 0,
+  )
+  legs[0].what == .gate and legs[1].what == .scoop and legs[2].what == .drain
+  report.left == 0 and all[1].body.v.y < 0 and all[1].since == 1
+}
+
+fn start_pairs(run: &Run) {
+  let n = run.count
+  run.look_around()
+  // An incomplete list is a fault, never authority to fly through an omitted neighbour.
+  if run.report.is_blind {
+    for i in 0..n {
+      for k in 0..i {
+        if not any(run.low[k] > run.high[i]) and not any(run.high[k] < run.low[i]) { run.meet(i = i, k = k, now = 0) }
+      }
+    }
+  }
+}
+
+// 132 overlapping bounds have 8,646 pairs. Even the last two have to meet.
+example {
+  let all = stack([Course; most])
+  for i in 0..132 {
+    let x = (i % 12) * 0.6 - 3.3
+    let row: u32 in 0..11 = i / 12 else { return false }
+    let y = row * 0.6 - 3
+    all[i].body = Body(p = (x, y), v = (0, 32), kind = .meteor)
+  }
+  all[131].body.v.x = -1
+  let run = stack(Run(
+    all = &all,
+    count = 132,
+    left = bat(false, false),
+    right = bat(true, false),
+    legs = stack([Leg; 1]),
+    when = stack([unit64 in 0..=1; most]),
+    mate = stack([u32 in 0..=most; most]),
+    low = stack([fixed64x2; most]),
+    high = stack([fixed64x2; most]),
+  ))
+  for i in 0..132 { run.scan(i) }
+  run.start_pairs()
+  run.report.is_blind
+  run.all[130].next.what == .ball(131)
+}
+
+// Two meteors just beyond the separation threshold with only three raw steps of closing speed must not use another sweep skin.
+example {
+  let all = stack([Course; most])
+  all[0].body = Body(p = (0, 9), kind = .meteor)
+  all[1].body = Body(p = (0.5 - from_raw(13), 9), v = (from_raw(-3), 0), kind = .meteor)
+  let told = play(
+    all = &all,
+    count = 2,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 32,
+    legs = stack([Leg; 4]),
+    passed = 0,
+  )
+  told.left == 0 and told.events == 1
+  all[1].body.p.x - all[0].body.p.x >= 0.5
+}
+
+// A second ball resting over the mouth gets the impulse. The server has not yet cleared the gate.
+example {
+  let all = stack([Course; most])
+  all[0].body = Body(p = (15, -15), v = (0, -4), serving = true)
+  all[1].body = Body(p = (15, -17.25))
+  let told = play(
+    all = &all,
+    count = 2,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 32,
+    legs = stack([Leg; 8]),
+    passed = 0,
+  )
+  told.left == 0 and all[0].body.serving and not all[1].body.serving
+  all[1].body.p.y < -19 and all[0].body.p.y > Field.opening
+}

@@ -1,0 +1,22 @@
+# 80 minutes. The u32 clock wraps 630 microseconds after tick 257698. A double press, a hold and a walk cross it.
+world stroll
+seed 7
+
+1      gamepad 1 deck
+100    stick 1 left 1 0
+200    stick 1 left 0 0
+100000 key w down
+100090 key w up
+257680+8000 key h down
+257690 stick 1 left 0.7 0.7
+257694 press 1 east
+257696 release 1 east
+257700+4000 press 1 east
+257700+4000 holds stroll f87e76e156231fab953f60e570bde58e
+257704 holds stroll f69e1a5107c8c897880dcd550a0e4a4c
+257730 release 1 east
+257740 key h up
+257760 stick 1 left 0 0
+257800 holds stroll 9c5f1acc49657f1c25aee6d9277f3e9e
+288000 holds stroll 1b85e3212fdb41b7d6dae83a4a230e9a
+288000 end

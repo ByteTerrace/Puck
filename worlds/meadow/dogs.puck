@@ -1,0 +1,71 @@
+/// The dogs of the players. A dog drives the sheep that it comes near, and runs through the right gate of its pasture
+/// into the next one, where its player goes with it. It cannot go back to the left: a seat has a place for each asker,
+/// so a second way in would need more places in each of the four than in the one before.
+module Dogs
+import Gamepads
+
+/// How many players there can be on a pasture.
+export const most: u32 = 4
+
+const size: fixed64x2 = (16, 9)
+const opening: fixed64 = 1.5      // half of the width of a gate, as for sheep
+const patience: u32 = 3           // ticks that a dog waits for the gamepad of its player, which comes a little later
+
+input gamepads: [Gamepads.Gamepad?; most]
+input onward: [arrive; most]
+input step: fixed64 in 0..=2 = 0.12      // how far a dog goes in a tick
+
+export state {
+  at: [fixed64x2?; most] = none      // where the dog of each player is
+  alone: [u32 in 0..=patience; most] = 0      // for how many ticks it has had no gamepad
+  came: u32 = 0                      // dogs that came in from the pasture on the left
+  went: u32 = 0                      // and that went on to the right
+}
+
+/// Takes a dog in with its player. The place stays that of the player for as long as they are here.
+export fn arrive(own: &State, who: asker in 0..most, height: fixed64 in 0..=9) -> bool {
+  if own.at[who] != none { return false }
+  own.at[who] = (0.5, height)
+  own.alone[who] = 0
+  wrap(own.came += 1)
+  return true
+}
+
+tick {
+  for k in 0..most {
+    if let taken = onward[k].answer {
+      if taken {
+        at[k] = none
+        wrap(went += 1)
+        continue
+      }
+      at[k] = (size.x - 1, size.y / 2)
+    }
+    if onward[k].waits { continue }
+    let gamepad = gamepads[k] else {
+      if alone[k] < patience { alone[k] += 1 } else { at[k] = none }
+      continue
+    }
+    alone[k] = 0
+    let from = at[k] else (size.x / 2, size.y / 2)
+    let next = from + gamepad.push * step
+    let x = clamp(next.x, 0, size.x)
+    let y = clamp(next.y, 0, size.y)
+    at[k] = (x, y)
+    if abs(y - size.y / 2) > opening { continue }
+    if x == size.x and gamepad.push.x > 0 { let _ = onward[k].ask(height = y) }
+  }
+}
+
+example {
+  let own = stack(State)
+  let gates = stack([arrive; most])
+  let gamepads = stack([Gamepads.Gamepad?; most])
+  own.arrive(who = 1, height = 4)
+  not own.arrive(who = 1, height = 4)
+  // The gamepad comes a little after the player. If none does, nobody drives the dog.
+  for _ in 0..patience { tick(own = &own, gamepads = gamepads, onward = gates) }
+  own.at[1] == (0.5, 4) and own.came == 1
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  own.at[1] == none
+}

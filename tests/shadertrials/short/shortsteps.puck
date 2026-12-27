@@ -1,0 +1,198 @@
+/// Steps on 32 and 64 bits that a shader has to put together, as fixed-point numbers and results that stop at the ends
+/// of their type, and beside them a few for which it has an instruction. The tick does each step on 96 pairs of
+/// numbers, the ends of the types and ties among them, and the card does it again. The pass `told` says for each of
+/// [Step] how many pairs come to something else, and the first of them. Each 0 with a 96 behind it is right.
+/// `tests/consoletrials` reads it.
+module ShortSteps
+import Lattices
+
+const pairs = 96
+
+/// What is tried, in the order of `told`.
+export enum Step: u32 {
+  fixed_add = 0
+  fixed_sub = 1
+  fixed_mul = 2
+  fixed_floor = 3
+  fixed_round = 4
+  fixed_neg = 5
+  fixed_abs = 6
+  whole_to_fixed = 7
+  i64_add = 8
+  i64_sub = 9
+  i64_mul = 10
+  u64_add = 11
+  u64_sub = 12
+  u64_mul = 13
+  i64_to_u64 = 14
+  u64_to_i64 = 15
+  i64_to_i32 = 16
+  i64_to_u32 = 17
+  u64_to_u32 = 18
+  popcount = 19
+  lzcnt = 20
+  tzcnt = 21
+  lzcnt_u32 = 22
+  tzcnt_u32 = 23
+  shift_right = 24
+  shift_left = 25
+  divide = 26
+  remainder = 27
+  i64_min = 28
+  less = 29
+  less_u64 = 30
+  unit_mul = 31
+  unit_unit = 32
+  unit_neg = 33
+  unit_abs = 34
+  unit_to_fixed = 35
+}
+const steps = 36
+
+struct Pair { x: i64 = 0 y: i64 = 0 }
+
+state { of: [Pair; pairs] came: [[i64; pairs]; steps] turn: u32 in 0..steps = 0 }
+
+// Numbers at which a step on 64 bits goes wrong first: the ends, zero, the halves between two whole numbers of 16 bits
+// behind the point, and each half of a number alone.
+const ends: [i64; 24] = [
+  0,
+  1,
+  -1,
+  2,
+  5,
+  -7,
+  32768,
+  -32768,
+  32767,
+  65536,
+  -65536,
+  98304,
+  -98304,
+  98305,
+  0x7FFFFFFF,
+  -0x80000000,
+  0x100000000,
+  -0x100000001,
+  0x7FFFFFFF00000000,
+  0x3FFFFFFFFFFFFFFF,
+  0x4000000000000000,
+  -0x4000000000000001,
+  greatest(i64),
+  least(i64)
+]
+fn mixed_bits(i: i32) -> i64 {
+  let low = Lattices.hash2(seed = 1, x = i, y = 3)
+  let high = Lattices.hash2(seed = 2, x = i, y = 5)
+  // Numbers of every length, not only long ones.
+  return wrap(i64((u64(high) << 32) | low)) >> (low & 63)
+}
+
+begin {
+  for i in 0..pairs {
+    of[i] = if i < 24 then Pair(x = ends[i], y = ends[(i * 5 + 3) % 24])
+        else if i < 48 then Pair(x = ends[i - 24], y = mixed_bits(i = i))
+        else if i < 72 then Pair(x = mixed_bits(i = i), y = mixed_bits(i = i + 100))
+        else Pair(x = ends[i - 72], y = ends[i - 72])
+  }
+}
+
+positional fn product(p: fixed64, q: fixed64) -> fixed64 { return p * q }
+positional fn plain(a: unit64) -> fixed64 { return fixed64(a) }
+positional fn both(a: unit64, b: unit64) -> unit64 { return a * b }
+
+// The numbers as the types of fixed point have them. The least `i64` is none of them.
+positional fn fixed(x: i64) -> fixed64 { return from_raw(max(x, least(i64) + 1)) }
+positional fn same(x: u64) -> i64 { return wrap(i64(x)) }
+
+// Does the step [n] on a pair, and gives the bits of what comes out.
+fn made(n: u32, x: i64, y: i64) -> i64 {
+  let u: u64 = wrap(u64(x))
+  let v: u64 = wrap(u64(y))
+  let low: u32 = wrap(u32(x))
+  let p = fixed(x)
+  let q = fixed(y)
+  let a = unit_from_raw(max(x >> 1, -(1 << 62)))
+  let b = unit_from_raw(max(y >> 1, -(1 << 62)))
+
+  if n == 0 { return raw(q + p) }
+  if n == 1 { return raw(q - p) }
+  if n == 2 { return raw(product(p, q)) }
+  if n == 3 { return i64(floor(p)) }
+  if n == 4 { return i64(round(p)) }
+  if n == 5 { return raw(-p) }
+  if n == 6 { return raw(abs(p)) }
+  if n == 7 { return raw(fixed64(wrap(i32(x)))) }
+  if n == 8 { return sat(x + y) }
+  if n == 9 { return sat(x - y) }
+  if n == 10 { return sat(x * y) }
+  if n == 11 { return same(sat(u + v)) }
+  if n == 12 { return same(sat(u - v)) }
+  if n == 13 { return same(sat(u * v)) }
+  if n == 14 { return same(sat(u64(x))) }
+  if n == 15 { return sat(i64(u)) }
+  if n == 16 { return i64(sat(i32(x))) }
+  if n == 17 { return i64(sat(u32(x))) }
+  if n == 18 { return i64(sat(u32(u))) }
+  if n == 19 { return i64(popcount(u)) }
+  if n == 20 { return i64(lzcnt(u)) }
+  if n == 21 { return i64(tzcnt(u)) }
+  if n == 22 { return i64(lzcnt(low)) }
+  if n == 23 { return i64(tzcnt(low)) }
+  if n == 24 { return x >> u32(v & 63) }
+  if n == 25 { return wrap(x << u32(v & 63)) }
+  if n == 26 { return x / (1 + (y & 0xFFFF)) }
+  if n == 27 { return same(u % (1 + (v & 0xFFFF))) }
+  if n == 28 { return min(x, y) }
+  if n == 29 { return if x < y then 1 else 0 }
+  if n == 30 { return if u < v then 1 else 0 }
+  if n == 31 { return raw(q * a) }
+  if n == 32 { return raw(both(a, b)) }
+  if n == 33 { return raw(-a) }
+  if n == 34 { return raw(abs(a)) }
+  if n == 35 { return raw(plain(a)) }
+  return 0
+}
+
+tick {
+  for i in 0..pairs { came[turn][i] = made(n = turn, x = of[i].x, y = of[i].y) }
+  turn = if turn + 1 < steps then turn + 1 else 0
+}
+
+pass again: compute(steps * pairs) {
+  kernel(i: element_index) -> u32 {
+    let n = clamp(i / pairs, 0, steps - 1)
+    let k = i % pairs
+    let pair = latest(of[k])
+    return if made(n = u32(n), x = pair.x, y = pair.y) == latest(came[n][k]) then 0 else 1
+  }
+}
+pass told: compute(steps) {
+  kernel(n: element_index) -> u32x2 {
+    var count: u32 = 0
+    var first: u32 = pairs
+    for k in 0..pairs {
+      if again[n * pairs + k] == 0 { continue }
+      if count == 0 { first = u32(k) }
+      count = wrap(count + 1)
+    }
+    return (count, first)
+  }
+}
+// A row for each step: green where both come to the same.
+pass seen: graphics(screen, clear = (0.03, 0.03, 0.04, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let is_right = told[n].x == 0
+    let at = float32(n) / steps * 2 - 1
+    let ink = if is_right then (0.1, 0.6, 0.2) else (0.9, 0.1, 0.1)
+    return ((float32(i & 1) * 2 - 1, at + float32(i >> 1) * 1.6 / steps, 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = steps
+}
+
+world shortsteps {
+  rate 60
+  ShortSteps()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

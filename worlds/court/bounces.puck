@@ -1,0 +1,116 @@
+/// Discs that push each other, bricks, walls and a paddle apart, in steps that can be undone to the last bit.
+///
+/// A step moves each disc by its velocity and then changes the velocity by a push that depends on places alone. So the
+/// step back finds the same places, works out the same push, takes it off and moves the disc back: however the push was
+/// rounded, nothing is lost. Whatever limits a speed or a place would lose something, so nothing here does.
+module Bounces
+import Boxes
+import Vectors
+
+/// The radius of a disc.
+export const radius: fixed64 = 0.16
+/// How far the court reaches from its middle to the right and to the left, and up. Below it is open.
+export const wide: fixed64 = 16
+export const tall: fixed64 = 9
+/// A disc whose middle is further down than this is lost: nothing pushes it any more. The paddle ends above it.
+export const lost: fixed64 = 14
+/// The furthest that anything has a push to work out for.
+export const reach: fixed64 = 32
+
+/// The paddle is the top of a disc this large, whose middle lies this far down.
+export const paddle_radius: fixed64 = 3
+export const paddle_y: fixed64 = 10.6
+
+/// How often the balls move in a tick. Speeds are those of one of these slices.
+export const slices: u32 = 8
+/// Energies are written times this, since those of a slice are small.
+export const scale: fixed64 = 16384
+// The push rises with the square of how deep two solids are in each other. So it begins and ends softly, and a slice that
+// falls between the last one apart and the first one in touch costs little energy. A ball that a wall stops gets 0.14 deep.
+const stiff: fixed64 = 0.125
+
+// What pushes a disc away from a solid that it is [deep] in, along [out].
+positional fn push(out: unit64x2, deep: fixed64 in 0..=reach) -> fixed64x2 { return out * (deep * deep * stiff) }
+
+/// What pushes a disc of [size] away from another one that lies at [from] of it. The other one gets the opposite.
+export fn apart(from: fixed64x2 in -64..=64, size: fixed64 in 0..=8) -> fixed64x2 {
+  let square: fixed64 = sum(from * from)
+  if square >= size * size { return (0, 0) }
+  let out = Vectors.unit(v = from) else { return (0, 0) }
+  return push(out, clamp(size - sqrt(sum(from * from))))
+}
+
+/// What pushes a disc at [at] back into the court.
+export fn by_walls(at: fixed64x2 in -reach..=reach) -> fixed64x2 {
+  // Below the picture the walls flare out. Release the spring before the
+  // drain. The y push is the slope times the x strength, the other part of
+  // the gradient of the same cubic potential.
+  let below = max(at.y - 10, 0)
+  let side = max(abs(at.x) + radius - wide - below * below / 8, 0)
+  let up = max(-at.y + radius - tall, 0)
+  let strength = side * side * stiff
+  return (if at.x > 0 then -strength else strength, up * up * stiff + strength * below / 4)
+}
+
+/// The downward component along the flare belongs to the side spring.
+export fn wall_energy(at: fixed64x2 in -reach..=reach, by: fixed64x2) -> fixed64 {
+  return stored(by = (by.x, 0)) + (if at.y < 0 then stored(by = (0, by.y)) else 0)
+}
+
+/// What pushes a disc at [at] out of the brick [of].
+export fn by_brick(of: Boxes.Box(2), at: fixed64x2 in -reach..=reach) -> fixed64x2 {
+  if of.contains(at) {
+    // The shortest way out, upwards or to the left if two are as short.
+    let less = at - of.minimum
+    let more = of.maximum - at
+    let deep: fixed64 = min(less.x, less.y, more.x, more.y)
+    let all: fixed64 in 0..=reach = clamp(deep + radius)
+    if less.y == deep { return push((0, -1), all) }
+    if less.x == deep { return push((-1, 0), all) }
+    if more.y == deep { return push((0, 1), all) }
+    return push((1, 0), all)
+  }
+  return apart(from = clamp(at - of.closest_point(at)), size = radius)
+}
+
+/// What pushes a disc at [at] off the paddle at [paddle].
+export fn by_paddle(paddle: fixed64 in -wide..=wide, at: fixed64x2 in -reach..=reach) -> fixed64x2 {
+  return apart(from = at - (paddle, paddle_y), size = paddle_radius + radius)
+}
+
+// A push between two discs is the same for both, but for its sign.
+property(from: fixed64x2 in -1..=1) {
+  let one = apart(from = from, size = 2 * radius)
+  one == -apart(from = -from, size = 2 * radius)
+  one == 0 or sum(one * from) > 0
+}
+
+property(at: fixed64x2 in -20..=20) {
+  let brick = Boxes.around(center = (0, 0), half = (0.9, 0.4))
+  let out = by_brick(of = brick, at = at)
+  // Whoever is outside by more than a radius is left alone, and whoever is inside is not.
+  brick.contains(at) == false or out != 0
+  brick.expanded(fixed64x2(radius)).contains(at) or out == 0
+}
+
+property(at: fixed64x2 in -32..=32) {
+  let in_court = abs(at.x) <= wide - radius and at.y >= -tall + radius
+  (by_walls(at = at) == 0) == in_court or not in_court
+}
+
+/// How deep a disc whose push is [by] is in what pushes it.
+export fn depth(by: fixed64x2) -> fixed64 { return sqrt(sqrt(sum(by * by)) / stiff) }
+
+/// What a contact with the push [by] gives back when it opens, times [scale].
+export fn stored(by: fixed64x2) -> fixed64 {
+  let strong: fixed64 = sqrt(sum(by * by))
+  return strong * depth(by = by) * scale / 3
+}
+
+example {
+  let by = apart(from = (0.2, 0), size = 0.4)
+  abs(by.x - 0.005) < 0.0001 and by.y == 0
+  abs(depth(by = by) - 0.2) < 0.001
+  // Integrate the quadratic spring up to depth 0.2, then multiply by the energy scale.
+  abs(stored(by = by) - 5.4613) < 0.1
+}

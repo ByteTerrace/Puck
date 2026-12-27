@@ -2,20 +2,26 @@
 /// `citm_catalog.json` of github.com/miloyip/nativejson-benchmark, in a folder. Such a document is too large for a
 /// `workload`; what small ones take `puckc measure JsonMessages` tells.
 ///
-///     puckc link tools/jsonspeed src/puckc/shell.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/jsonspeed.exe
+///     puckc link tools/jsonspeed src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/jsonspeed.exe
 ///     out/jsonspeed.exe <folder> [twitter | tree | twitter/tree]
 ///
 /// For Linux it is `src/host/linux` and `--platform linux`. Each line has the least time of many turns, by document and
 /// by way: how many megabytes in a second, and for the small ones the nanoseconds of one. A word behind the folder
 /// leaves only the lines of one document or of one way, and two with a stroke between only that one.
-raw module JsonSpeed takes Arenas, Boots, Bytes, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Installs, Memory, Os, Pages, Root, Shell, StoreLocks, StorePaths, Terminal
+raw module JsonSpeed takes Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
 import Arenas
+import Console
 import Documents
+import Environment
+import FileSystem
 import Json
 import JsonRooms
 import JsonTrees
-import Shell
+import Lists
+import Os
+import Program
 import Supplies
+import SystemErrors
 import Texts
 import Views
 
@@ -24,7 +30,7 @@ import Views
 positional fn tenths(n: u64, to: &[u8; Texts.longest_number]) -> [u8] { return Texts.decimal_steps(n, 1, &to) }
 
 struct Work {
-  shell: Shell.Shell arena: Arenas.Arena more: Supplies.Supply to: &[u8] = [] bytes: u64 = 0 only: [u8] = ""
+  program: Program.Program arena: Arenas.Arena more: Supplies.Supply to: &[u8] = [] bytes: u64 = 0 only: [u8] = ""
 }
 
 // Says how fast [work] goes over [bytes].
@@ -36,11 +42,11 @@ fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
   var is_right = true
   // What writes says how much that was.
   w.bytes = bytes
-  let start = Shell.now()
-  while sat(Shell.now() - start) < 400000000 unbounded {
-    let from = Shell.now()
+  let start = Os.now_ns()
+  while sat(Os.now_ns() - start) < 400000000 unbounded {
+    let from = Os.now_ns()
     is_right = work() and is_right
-    best = min(best, sat(Shell.now() - from))
+    best = min(best, sat(Os.now_ns() - from))
   }
   let l = stack(Texts.Writer(to = stack([u8; 200])))
   l.write(document)
@@ -53,7 +59,7 @@ fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
   l.write(speed)
   l.write(" MB/s")
   l.write("\n")
-  Shell.say(l.shortened())
+  Console.write(l.shortened())
 }
 
 fn again(w: &Work) {
@@ -148,16 +154,37 @@ fn citm(w: &Work, text: [u8]) {
 
 fn command(start: ptr) -> u32 {
   let w = stack(Work)
-  let m = &w.shell
-  if not m.open(start = start) or not w.arena.open(by = &m.system, first = 1 << 30) { return 1 }
-  w.to = m.room.zeros(4 << 20)
-  let all = m.arguments() else { return 2 }
-  let folder = (all[0] else Shell.Path()).text
-  w.only = (all[1] else Shell.Path()).text
-  if let text = m.read(m.room.joined([folder, "/twitter.json"])) { twitter(w = &w, text = text) }
-  if let text = m.read(m.room.joined([folder, "/canada.json"])) { canada(w = &w, text = text) }
-  if let text = m.read(m.room.joined([folder, "/citm_catalog.json"])) { citm(w = &w, text = text) }
-  return 0
+  let p = &w.program
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  if not w.arena.open(by = &p.system, first = 1 << 30) {
+    Console.write_error("the system gives no memory\n")
+    return p.end(1)
+  }
+  w.to = p.room.zeros(4 << 20)
+  let given = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &given, &why) { return p.end(2) }
+  let all = given.used()
+  let folder = (all[0] else Environment.Argument()).text
+  w.only = (all[1] else Environment.Argument()).text
+  let one = document(&w, folder, "/twitter.json")
+  if one != "" { twitter(w = &w, text = one) }
+  let two = document(&w, folder, "/canada.json")
+  if two != "" { canada(w = &w, text = two) }
+  let three = document(&w, folder, "/citm_catalog.json")
+  if three != "" { citm(w = &w, text = three) }
+  // A table without lines says nothing of any of them.
+  return p.end(if one == "" and two == "" and three == "" then 2 else 0)
 }
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+// Reads a document, or says why it is left out.
+positional fn document(w: &Work, folder: [u8], name: [u8]) -> [u8] {
+  let p = &w.program
+  let why = stack(SystemErrors.Failure)
+  let path = p.room.joined([folder, name])
+  if let text = FileSystem.read(path, 1 << 28, &p.room, &why) { return text }
+  Console.write_error(p.room.joined(["cannot read `", path, "`: ", p.reason(&why), "\n"]))
+  return ""
+}
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }

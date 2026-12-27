@@ -1,0 +1,93 @@
+/// Examples of `Environment` and of `Program` with what [Startup.Given] says, and of the streams below `Console`.
+/// `Console` itself remembers what was lost, which no example can (`X002`), so `tests/systemtrials` tries that.
+raw module ProgramTrials
+import Arenas
+import Console
+import Environment
+import Lists
+import Program
+import Startup
+import Streams
+import Supplies
+import SystemErrors
+
+fn starts(given: &Startup.Given) -> Environment.Environment { return Environment.Environment(start = address(given)) }
+
+const long: [u8; 700] = [for i in 0..700 { u8('a' + i % 26) }]
+
+example {
+  let given = stack(Startup.Given(
+    words = ["tool", "one", "", long],
+    variables = ["HOME=/home/a", "EMPTY=", "HOMES=b", "LONG=x"],
+    folder = "/work",
+    path = "/bin/tool",
+  ))
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let why = stack(SystemErrors.Failure)
+  let e = stack(starts(given = &given))
+  let all = stack(Lists.List(Environment.Argument))
+  e.arguments(&room, &all, &why) and all.count == 3
+  let own = all.used()
+  (own[0] else Environment.Argument()).text == "one" and (own[1] else Environment.Argument()).text == ""
+  (own[2] else Environment.Argument()).text == long
+  e.variable("HOME", &room, &why) == "/home/a" and e.variable("EMPTY", &room, &why) == ""
+  e.variable("HOM", &room, &why) == none and why.kind == .absent and why.path == "HOM"
+  e.working_folder(&room, &why) == "/work" and e.own_path(&room, &why) == "/bin/tool"
+  e.whole_path("../a/./b", &room, &why) == "/a/b" and e.whole_path("/c", &room, &why) == "/c"
+  given.folder = "C:/work"
+  e.whole_path("a\\b", &room, &why) == "C:/work/a/b"
+  e.whole_path("D:b", &room, &why) == none and why.kind == .bad_name and why.path == "D:b"
+  given.code = 13
+  e.whole_path("a", &room, &why) == none and why.kind == .no_permission
+  e.own_path(&room, &why) == none and why.kind == .no_permission
+  given.code = 0
+  // Without memory nothing is cut.
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 64]))
+  room.open(&small.source)
+  all.count = 0
+  not e.arguments(&room, &all, &why) and why.kind == .no_memory
+}
+
+// A system without memory opens no program.
+fn opens(start: ptr, why: &SystemErrors.Failure) -> bool {
+  let p = stack(Program.Program)
+  return p.open(start, &why)
+}
+
+example {
+  let given = stack(Startup.Given)
+  let why = stack(SystemErrors.Failure)
+  not opens(start = address(given), why = &why) and why.kind == .no_memory
+}
+
+// A pipe with [bytes] to write into, and nothing to read.
+fn pipe_over(bytes: &[u8]) -> Streams.Pipe { return Streams.Pipe(bytes = bytes) }
+
+// A pipe takes a few bytes at a time, breaks calls off and is closed.
+example {
+  let why = stack(SystemErrors.Failure)
+  let bytes = stack([u8; 16])
+  let p = stack(pipe_over(bytes = bytes))
+  let stream = Streams.number_of(&p)
+  Console.send_to(stream, "a whole text", "it", &why) and bytes[0..12] == "a whole text" and p.calls == 4
+  not Console.send_to(stream, "12345", "it", &why) and why.kind == .no_room and why.path == "it" and p.count == 15
+  p.refuses_at = 1
+  p.code = 32
+  not Console.send_to(stream, "x", "it", &why) and why.kind == .closed and why.left == .unknown
+  Console.send_to(stream, "", "it", &why) and Console.send_to(0, "", "it", &why)
+  not Console.send_to(0, "x", "it", &why) and why.kind == .closed and why.code == 0
+  p.refuses_at = 0
+  let to = stack([u8; 8])
+  Console.read_from(stream, to, "it", &why) == 3 and to[0..3] == "a w"
+  p.at_once = 100
+  Console.read_from(stream, to, "it", &why) == 8 and to == "hole tex"
+  Console.read_from(stream, to, "it", &why) == 4 and Console.read_from(stream, to, "it", &why) == 0
+  Console.read_from(0, to, "it", &why) == 0
+  p.refuses_at = 1
+  p.code = 5
+  Console.read_from(stream, to, "it", &why) == none and why.kind == .other
+}

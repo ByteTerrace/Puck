@@ -127,6 +127,7 @@ export enum Outcome {
   truncated                      // Program bytes shorter than header or pass table.
   not_a_program                  // FRM05: invalid magic, version, target, or pass field.
   unsupported                    // More than 16 passes.
+  too_much                       // What its kernels give is more than a storage buffer has to hold.
   refused                        // Missing shader object, pipeline creation error, or allocation failure.
 }
 
@@ -179,12 +180,14 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return PresentBuffers.half_bytes(count = fields) + fields }
 fn shown_room(fields: u32) -> u64 { return Integers.align_down(x = shown_bytes(fields = fields) + 63, to = 64) }
 
+// Vulkan guarantees a storage range of at least 128 MiB.
+const most_storage = 128 * 1024 * 1024
+
 // Makes the buffer of a binding of set. Binding zero is written by the host at the address put at mapped, binding one
 // only by the card, and mapped is null.
 fn make_buffer(d: &Device.Block, set: u64, binding: u32, bytes: u64, to: &Buffer, mapped: ptr) -> bool {
-  // Vulkan guarantees a storage range of at least 128 MiB.
-  if bytes > 128 * 1024 * 1024 { return false }
-  let info = Vk.BufferCreateInfo(size = bytes, usage = .storage_buffer)
+  if bytes > most_storage { return false }
+  let info = Vk.BufferCreateInfo(size = bytes, usage = .storage_buffer | .transfer_src)
   if not Device.created(d.vk.createBuffer(info, address(to.handle)), address(to.handle)) { return false }
   let needs = stack(Vk.MemoryRequirements)
   d.vk.getBufferMemoryRequirements(to.handle, &needs)
@@ -488,12 +491,12 @@ export fn prepare(
   if made != .ready {
     take_pipelines(d = &d, w = &w, which = which)    // Run twice to destroy partially created pipelines too.
     free_buffers(d = &d, s = &s)
-    say_refused(host = host, why = made)
+    say_refused(host = host, why = made, words = s.words)
   }
   return made
 }
 
-fn say_refused(host: Host, why: Outcome) {
+fn say_refused(host: Host, why: Outcome, words: u32) {
   let line = stack(Texts.Writer(to = stack([u8; 512])))
   line.write("FRM10: this frame program is not drawn: ")
   let reason = match why {
@@ -503,9 +506,17 @@ fn say_refused(host: Host, why: Outcome) {
     truncated { "its bytes are cut short" }
     not_a_program { "it is not one of version 4: compose the plan again" }
     unsupported { "it has more than 16 passes" }
+    too_much { "its compute passes give " }
     refused { "a shader is missing, or the driver makes no pipeline of it, or has no memory for it" }
   }
   line.write(reason)
+  if why == .too_much {
+    let given: u64 = u64(words) * 4
+    let room: u64 = most_storage / frames
+    line.write_number(given)
+    line.write(" bytes a frame, and there is room for ")
+    line.write_number(room)
+  }
   line.write("; the one before it is drawn on")
   host.log(text = address(line.to), length = line.used)
 }
@@ -537,6 +548,7 @@ fn prepare_into(
     return .refused
   }
   let work = s.words * 4 * frames
+  if work > most_storage { return .too_much }
   if work != 0 and not make_buffer(d = &d, set = set, binding = 1, bytes = work, to = &s.work, mapped = null) {
     return .refused
   }
@@ -654,6 +666,49 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   d.vk.cmdEndRendering(v.commands)
   if is_timed { t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .end) }
   return world
+}
+
+/// Puts a `FramePrograms.Told` for each kernel of the program [which] behind [at] in the buffer [to], which lies at
+/// [bytes], and has what it gave for the frame [frame] be copied behind that, if it is small enough
+/// ([FramePrograms.is_told]) and [has_run]. Returns how many bytes that are. [execute] has recorded that frame before.
+export fn tell_results(
+  d: &Device.Block,
+  w: &Block,
+  commands: ptr,
+  which: u32,
+  frame: u32,
+  to: u64,
+  at: u64,
+  bytes: ptr,
+  has_run: bool,
+) -> u32 {
+  let s = &w.programs[which & 1]
+  if s.program == null or s.work.handle == 0 { return 0 }
+  let given = stack(Vk.MemoryBarrier2(
+    srcStageMask = .compute_shader,
+    srcAccessMask = .shader_storage_write,
+    dstStageMask = .all_transfer,
+    dstAccessMask = .transfer_read,
+  ))
+  d.vk.cmdPipelineBarrier2(commands, Vk.DependencyInfo(memoryBarrierCount = 1, pMemoryBarriers = address(given)))
+  var used: u32 = 0
+  var from = wrap(s.words * (frame & 1))
+  for i in 0..min(s.passes, FramePrograms.most_passes) {
+    let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = s.program, i = i))
+    if pass.mode != FramePrograms.is_kernel { continue }
+    let words = wrap(pass.vertices * pass.instances)
+    let follow = if has_run and FramePrograms.is_told(pass = &pass) then words else 0
+    let head = &FramePrograms.Told(bytes + at + used)
+    head = FramePrograms.Told(pass = i, elements = pass.vertices, words = pass.instances, follow = follow)
+    wrap(used += size(FramePrograms.Told))
+    if follow != 0 {
+      let part = Vk.BufferCopy(u64(from) * 4, wrap(at + used), u64(follow) * 4)
+      d.vk.cmdCopyBuffer(commands, s.work.handle, to, part)
+      wrap(used += follow * 4)
+    }
+    wrap(from += words)
+  }
+  return used
 }
 
 // What the passes of a frame share: their push constants, and the byte offsets that those of one with present fields

@@ -14,56 +14,82 @@
 ///
 /// To link it for Windows, and for Linux with `src/host/linux` and `--platform linux`:
 ///
-///     puckc link tests/checktrials tools/fuzz/verdicts.puck src/puckc/shell.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/checktrials.exe
+///     puckc link tests/checktrials tools/fuzz/verdicts.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/checktrials.exe
 ///     out/checktrials.exe bootstrap/seed/puckc.exe out/checktrials
-raw module CheckTrials takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell, Verdicts, CheckTrials
+raw module CheckTrials takes Arenas, Boots, Bytes, CheckTrials, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads, Verdicts
+import Console
+import Environment
+import FileSystem
 import Lists
 import Os
-import Shell
+import Program
+import SystemErrors
 import Texts
 import Verdicts
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
-struct Run { shell: Shell.Shell puckc: [u8] folder: [u8] good: u32 bad: u32 }
+struct Run { program: Program.Program puckc: [u8] folder: [u8] good: u32 bad: u32 why: SystemErrors.Failure }
 
 positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
   if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
-  Shell.say(if is_good then "ok   " else "FAIL ")
-  Shell.say(what)
-  Shell.say("\n")
-  if not is_good { Shell.say(said) }
+  Console.write(if is_good then "ok   " else "FAIL ")
+  Console.write(what)
+  Console.write("\n")
+  if not is_good { Console.write(said) }
 }
 
-positional fn path(r: &Run, name: [u8]) -> [u8] { return r.shell.room.joined([r.folder, "/", name]) }
+positional fn path(r: &Run, name: [u8]) -> [u8] { return r.program.room.joined([r.folder, "/", name]) }
 
 positional fn write(r: &Run, name: [u8], text: [u8]) {
-  if not r.shell.replace(path(&r, name), text) { hold(&r, name, false, "     the file cannot be written\n") }
+  if FileSystem.write(path(&r, name), text, .visible, FileSystem.How(), &r.why) { return }
+  hold(&r, name, false, r.program.room.joined(["     the file cannot be written: ", r.program.reason(&r.why), "\n"]))
+}
+
+// Takes all files under [folder] away, where another run has left them. The folders stay.
+positional fn clear(r: &Run, folder: [u8]) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all(folder, &r.program.room, &all, &r.why) {
+    return r.why.kind == .absent and r.why.path == folder
+  }
+  for one in all.used() { if one.kind != .folder and not FileSystem.remove(one.path, &r.why) { return false } }
+  return true
+}
+
+// The files below `out/each`, where `check --each` keeps its records. Before the first run there is no such folder.
+positional fn records(r: &Run, to: &Lists.List(FileSystem.Entry)) -> bool {
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list_all("out/each", &r.program.room, &all, &r.why) { return r.why.kind == .absent }
+  for one in all.used() { if one.kind == .file { r.program.room.push(&to, one) } }
+  return true
 }
 
 fn command(start: ptr) -> u32 {
   let r = stack(Run)
-  let m = &r.shell
-  if not m.open(start = start) { return 1 }
-  let words = m.arguments() else { return 2 }
-  if length(words) != 2 {
-    Shell.say("checktrials <puckc> <folder>\n")
-    return 2
+  let m = &r.program
+  if not m.open(start, &r.why) { return m.end(1) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &words, &r.why) { return m.end(2) }
+  if words.count != 2 {
+    Console.write_error("checktrials <puckc> <folder>\n")
+    return m.end(2)
   }
-  r.puckc = m.whole(words[0].text)
-  r.folder = m.shown(words[1].text)
-  let before = stack(Lists.List(Shell.Path))
-  m.list_all(r.folder, "", &before)
-  for one in before.used() { Shell.remove(one.text) }
+  let given = words.used()
+  r.puckc = m.environment.whole_path(given[0].text else "", &m.room, &r.why) else ""
+  r.folder = given[1].text else ""
+  if not clear(&r, r.folder) {
+    Console.write_error(m.room.joined(["cannot make `", r.why.path, "` empty: ", m.reason(&r.why), "\n"]))
+    return m.end(1)
+  }
   try_edits(&r)
   try_files(&r)
   try_ended(&r)
   try_profile(&r)
-  Shell.say_number(r.good)
-  Shell.say(" held, ")
-  Shell.say_number(r.bad)
-  Shell.say(" did not.\n")
-  return if r.bad == 0 then 0 else 1
+  Console.write_number(r.good)
+  Console.write(" held, ")
+  Console.write_number(r.bad)
+  Console.write(" did not.\n")
+  return m.end(if r.bad == 0 then 0 else 1)
 }
 
 // ---- What is kept
@@ -131,16 +157,20 @@ const edits: [Edit] = [
 positional fn edited(r: &Run, text: [u8], was: [u8], now: [u8]) -> [u8] {
   let at = Texts.find(text = text, part = was) else { return "" }
   let rest = text[at + length(was)..]
-  return r.shell.room.joined([text[0..at], now, rest])
+  return r.program.room.joined([text[0..at], now, rest])
 }
 
 // Holds that the program passes, or that it does not.
 positional fn passes(r: &Run, what: [u8], is_right: bool) {
-  let words = r.shell.room.joined(["--cache-at\0", path(&r, "kept"), "\0"])
+  let words = r.program.room.joined(["--cache-at\0", path(&r, "kept"), "\0"])
   let said = path(&r, "said.txt")
   let v = stack(Verdicts.Verdict)
-  let _ = Verdicts.check(&r.shell, r.puckc, words, path(&r, "program"), said, &v)
-  hold(&r, what, v.code == (if is_right then 0 else 1), r.shell.read(said) else "")
+  let _ = Verdicts.check(&r.program, r.puckc, words, path(&r, "program"), said, &v)
+  hold(&r, what, v.code == (if is_right then 0 else 1), Verdicts.read(&r.program, said))
+}
+
+positional fn is_file(path: [u8]) -> bool {
+  return FileSystem.kind_of(path, stack(SystemErrors.Failure)) == .file
 }
 
 positional fn try_edits(r: &Run) {
@@ -149,7 +179,7 @@ positional fn try_edits(r: &Run) {
   write(&r, "program/top.puck", top)
   passes(&r, "a program passes", true)
   // Without these every check is a first one, and nothing below would say anything of what is kept.
-  let is_kept = Shell.is_file(path(&r, "kept/wholes")) and Shell.is_file(path(&r, "kept/trials"))
+  let is_kept = is_file(path(&r, "kept/wholes")) and is_file(path(&r, "kept/trials"))
   hold(&r, "what passed is kept", is_kept, "")
   passes(&r, "it passes again", true)
   for one in edits {
@@ -157,7 +187,7 @@ positional fn try_edits(r: &Run) {
     if now == "" { hold(&r, one.what, false, "     the text that this changes is not there\n") }
     write(&r, "program/deep.puck", now)
     let word = if one.is_right then " changes nothing" else " is noticed"
-    passes(&r, r.shell.room.joined([one.what, word]), one.is_right)
+    passes(&r, r.program.room.joined([one.what, word]), one.is_right)
     write(&r, "program/deep.puck", deep)
     passes(&r, "  and it passes once that is taken back", true)
   }
@@ -210,7 +240,7 @@ entry(start: ptr) -> u32 {
 """
 
 positional fn try_profile(r: &Run) {
-  let m = &r.shell
+  let m = &r.program
   write(&r, "hot/hot.puck", hot)
   let said = path(&r, "profile.txt")
   let to = Os.open_append(path = address(m.room.joined([said, "\0"])))
@@ -221,7 +251,7 @@ positional fn try_profile(r: &Run) {
   )
       else Verdicts.broken
   if to != 0 { Os.close(file = to) }
-  let text = m.read(said) else ""
+  let text = Verdicts.read(&m, said)
   hold(&r, "a program is profiled", code == 0, text)
   // The first row of each kind has what was met most.
   let rows = stack(Texts.Cursor(rest = text))
@@ -270,13 +300,14 @@ fn follow(given: ptr) -> u32 {
 // The number of the process that has begun the file [name] and not ended it, by the records under `out/each`, or 0. The
 // first record of a process has its number. Those that were there [before] are of runs that have ended, and their numbers
 // may be of other processes by now.
-positional fn process_at(r: &Run, name: [u8], before: [Shell.Path]) -> u32 {
-  let m = &r.shell
-  let files = stack(Lists.List(Shell.Path))
-  m.list_all("out/each", "", &files)
+positional fn process_at(r: &Run, name: [u8], before: [FileSystem.Entry]) -> u32 {
+  let m = &r.program
+  let files = stack(Lists.List(FileSystem.Entry))
+  // A record can go while this looks, and then the next look sees the others.
+  let _ = records(&r, &files)
   for one in files.used() {
-    if Texts.ends_with(text = one.text, end = ".txt") or any(for had in before { had.text == one.text }) { continue }
-    let text = m.read(one.text) else { continue }
+    if Texts.ends_with(text = one.path, end = ".txt") or any(for had in before { had.path == one.path }) { continue }
+    let text = Verdicts.read(&m, one.path)
     let begun = Texts.find(text = text, part = m.room.joined(["\"path\":\"", name, "\""])) else { continue }
     // The first place behind that where a file is ended is of this one.
     if Texts.find(text = text[begun..], part = "\"found\":{") != none { continue }
@@ -290,13 +321,16 @@ positional fn process_at(r: &Run, name: [u8], before: [Shell.Path]) -> u32 {
 }
 
 positional fn try_ended(r: &Run) {
-  let m = &r.shell
+  let m = &r.program
   write(&r, "ended/a_quick.puck", quick)
   write(&r, "ended/b_slow.puck", slow)
   write(&r, "ended/c_quick.puck", quick)
   let said = path(&r, "ended.txt")
-  let before = stack(Lists.List(Shell.Path))
-  m.list_all("out/each", "", &before)
+  let before = stack(Lists.List(FileSystem.Entry))
+  if not records(&r, &before) {
+    hold(&r, "the runs before can be listed", false, m.reason(&r.why))
+    return
+  }
   let e = stack(Each)
   e.program = m.room.joined([r.puckc, "\0"])
   e.arguments = m.room.joined([
@@ -312,7 +346,7 @@ positional fn try_ended(r: &Run) {
     hold(&r, "a run of `check --each` starts", false, "")
     return
   }
-  let slow_one = m.whole(path(&r, "ended/b_slow.puck"))
+  let slow_one = m.environment.whole_path(path(&r, "ended/b_slow.puck"), &m.room, &r.why) else ""
   var process: u32 = 0
   while process == 0 and atomic_add(u32, address(e.done), 0) == 0 unbounded {
     let mark = m.arena.mark()
@@ -320,17 +354,17 @@ positional fn try_ended(r: &Run) {
     m.arena.reset(mark)
     Os.sleep_ms(milliseconds = 20)
   }
-  hold(&r, "a process begins the slow file", process != 0, m.read(said) else "")
+  hold(&r, "a process begins the slow file", process != 0, Verdicts.read(&m, said))
   if process != 0 { Os.end_process(process = process) }
   while atomic_add(u32, address(e.done), 0) == 0 unbounded {
     let _ = Os.wait_u32(at = address(e.done), expected = 0, timeout = greatest(u64))
   }
   Os.close(file = e.to)
-  let text = m.read(said) else ""
+  let text = Verdicts.read(&m, said)
   hold(&r, "the run ends with 1", e.code == 1, text)
-  let named = stack(Lists.List(Shell.Path))
+  let named = stack(Lists.List(Verdicts.Told))
   Verdicts.told(&m, text, &named)
-  let first = (named.get(0) else Shell.Path()).text
+  let first = (named.get(0) else Verdicts.Told()).path
   let is_named = named.count == 1 and Texts.ends_with(text = first, end = "b_slow.puck")
   hold(&r, "it names the file of that process and no other", is_named, text)
   let front: [u8] = "`puckc` stopped while it checked this, with the code "

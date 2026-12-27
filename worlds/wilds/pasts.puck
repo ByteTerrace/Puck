@@ -1,0 +1,261 @@
+/// What a world has to remember so that its steps can be taken back.
+///
+/// A step that loses something, such as water its height, brings two or more states to the same one. Going back it is
+/// enough to know which of them it was, so a step pushes only that, and nothing where only one state leads here. What
+/// it pushed last, the way back takes first.
+///
+/// The bits lie in lanes, such as one for each row of a map, so that several cores can push at the same time. Each lane
+/// is a ring: when it is full the oldest steps are forgotten, whole ones, and [can_go_back] says when the past ends.
+module Pasts
+import Lattices
+
+/// How many lanes there are, and how many bits each of them keeps.
+export const lanes = 128
+const words = 512
+export const most_bits: u32 = words * 64
+/// The most steps that are kept, however little they push. They are forgotten in blocks.
+export const most_steps: u32 = 2048
+const block = 64
+const blocks = most_steps / block
+
+export struct Lane {
+  // Bits that were pushed and not popped, counted on over the end.
+  used: u32 = 0
+  // What that was when the step began.
+  before: u32 = 0
+  words: [u64; words]
+}
+export struct Past {
+  lanes: [Lane; lanes]
+  /// Steps that can be taken back.
+  kept: u32 in 0..=most_steps = 0
+  /// The bits of these steps in the lane that is fullest, and a few more.
+  bits: u32 = 0
+  /// The number of the oldest step that is kept, which is how many were forgotten.
+  first: u32 = 0
+  // Each step has a count and a check on how it was shared among lanes.
+  costs: [u32; most_steps]
+  // What each lane had at the beginning of each block of steps, in a ring. The first block can have begun later.
+  tails: [[u32; lanes]; blocks]
+}
+
+/// Pushes the lowest [count] bits of [value].
+export positional fn push(lane: &Lane, value: u32, count: u32 in 1..=32) {
+  let mask: u64 = (1u64 << count) - 1
+  let place = lane.used & 63
+  let at = (lane.used >> 6) & (words - 1)
+  let bits: u64 = value & mask
+  lane.words[at] = (lane.words[at] & ~wrap(mask << place)) | wrap(bits << place)
+  if place + count > 64 {
+    let after = (at + 1) & (words - 1)
+    let shift = (64 - place) & 63
+    lane.words[after] = (lane.words[after] & ~(mask >> shift)) | (bits >> shift)
+  }
+  wrap(lane.used += count)
+}
+
+/// Takes back the [count] bits that were pushed last.
+export positional fn pop(lane: &Lane, count: u32 in 1..=32) -> u32 {
+  wrap(lane.used -= count)
+  let mask: u64 = (1u64 << count) - 1
+  let place = lane.used & 63
+  let at = (lane.used >> 6) & (words - 1)
+  var bits = lane.words[at] >> place
+  if place + count > 64 { bits = bits | wrap(lane.words[(at + 1) & (words - 1)] << ((64 - place) & 63)) }
+  return u32(bits & mask & greatest(u32))
+}
+
+positional fn block_of(step: u32) -> u32 in 0..blocks { return (step / block) & (blocks - 1) }
+// Writes down where a block begins.
+positional fn mark(own: &Past, step: u32) {
+  let at = block_of(step)
+  for i in 0..lanes { own.tails[at][i] = own.lanes[i].used }
+}
+// How many bits the fullest lane has.
+fn fullest(own: Past) -> u32 {
+  let at = block_of(own.first)
+  var most: u32 = 0
+  for i in 0..lanes { most = max(most, wrap(own.lanes[i].used - own.tails[at][i])) }
+  return most
+}
+
+// The low 23 bits count the bits pushed. Weight the high nine by lane so trading one bit between lanes
+// changes the result. Larger transfers can cancel. At most 128 * 32768 bits fit.
+positional fn cost(bits: u32, lane: u32) -> u32 {
+  return wrap(bits + ((bits * lane) << 23))
+}
+
+/// Ends a step. The oldest are forgotten until all that is kept fits.
+export fn close(own: &Past) {
+  var total: u32 = 0
+  for i in 0..lanes {
+    wrap(total += cost(wrap(own.lanes[i].used - own.lanes[i].before), u32(i)))
+    own.lanes[i].before = own.lanes[i].used
+  }
+  own.costs[wrap(own.first + own.kept) & (most_steps - 1)] = total
+  own.kept = min(most_steps, own.kept + 1)
+  let next: u32 = wrap(own.first + own.kept)
+  if next % block == 0 {
+    if block_of(next) == block_of(own.first) { own.forget() }
+    mark(&own, next)
+  }
+  own.bits = own.fullest()
+  while own.bits > most_bits bound blocks + 1 {
+    own.forget()
+    own.bits = own.fullest()
+  }
+}
+// Forgets the oldest block, or all if there is no other.
+fn forget(own: &Past) {
+  let many = block - own.first % block
+  if many > own.kept {
+    own.forget_all()
+    return
+  }
+  wrap(own.first += many)
+  own.kept = own.kept - many
+}
+
+/// Forgets all steps.
+export fn forget_all(own: &Past) {
+  wrap(own.first += own.kept)
+  own.kept = 0
+  own.bits = 0
+  mark(&own, own.first)
+  for i in 0..lanes { own.lanes[i].before = own.lanes[i].used }
+}
+
+/// Whether the last step can be taken back. Then call [open], and let the step pop what it pushed, backwards.
+export fn can_go_back(own: Past) -> bool { return own.kept > 0 }
+export fn open(own: &Past) {
+  if own.kept == 0 { return }
+  own.kept = own.kept - 1
+}
+/// Ends the way back of a step, and says whether it took just as many bits as the step had pushed, by [cost].
+export fn closed_back(own: &Past) -> bool {
+  let step: u32 = wrap(own.first + own.kept)
+  var took: u32 = 0
+  for i in 0..lanes {
+    wrap(took += cost(wrap(own.lanes[i].before - own.lanes[i].used), u32(i)))
+    own.lanes[i].before = own.lanes[i].used
+  }
+  own.bits = own.fullest()
+  if took != own.costs[step & (most_steps - 1)] { return false }
+  // At a block boundary we have each position exactly, even when several mistakes cancel in the sum.
+  if step % block == 0 or own.kept == 0 {
+    let at = block_of(step)
+    for i in 0..lanes { if own.lanes[i].used != own.tails[at][i] { return false } }
+  }
+  return true
+}
+
+// Both lanes still have bits below this step. The total is right even when one took a bit from the other.
+example {
+  let own = stack(Past)
+  for _ in 0..2 {
+    push(&own.lanes[2], 0, 2)
+    push(&own.lanes[3], 0, 2)
+    own.close()
+  }
+  own.open()
+  pop(&own.lanes[2], 1) == 0
+  pop(&own.lanes[3], 3) == 0
+  not own.closed_back()
+}
+
+// One bit each way, on opposite sides of the middle lane. Both sums agree.
+example {
+  let own = stack(Past)
+  own.first = 7
+  own.forget_all()
+  for i in 0..3 { push(&own.lanes[i], 0, 2) }
+  own.close()
+  own.open()
+  pop(&own.lanes[0], 1) == 0
+  pop(&own.lanes[1], 4) == 0
+  pop(&own.lanes[2], 1) == 0
+  not own.closed_back()
+}
+
+// Delay the mark by one step and the first bit after the boundary belongs to neither block.
+example {
+  let own = stack(Past)
+  for _ in 0..block { own.close() }
+  push(&own.lanes[4], 1, 1)
+  own.close()
+  own.open()
+  pop(&own.lanes[4], 1) == 1
+  own.closed_back()
+}
+
+// Any numbers of any length come back in the other order, also over the end of the ring.
+property(values: [u32; 40], counts: [u32 in 1..=32; 40], from: u32) {
+  let lane = stack(Lane)
+  lane.used = from
+  for i in 0..40 { push(&lane, values[i], counts[i]) }
+  for k in 0..40 {
+    let i = 39 - k
+    let mask: u64 = (1u64 << counts[i]) - 1
+    pop(&lane, counts[i]) == values[i] & mask
+  }
+  lane.used == from
+}
+
+// A walk to and fro, longer than the past, with steps of any size: what comes back is what the step pushed, also when the
+// count of steps goes over the end of its type, and as much is kept as fits but for a block.
+example {
+  walks(1, 12, 0)
+  walks(2, 3, greatest(u32) - 900)
+  walks(3, 0, 77)
+}
+positional fn walks(seed: u32, most: u32 in 0..=12, from: u32) -> bool {
+  let own = stack(Past)
+  own.first = from
+  own.forget_all()
+  var is_right = true
+  var step = from
+  for turn in 0..45 {
+    let many = Lattices.hash2(seed = seed, x = turn, y = 1) % 200
+    if turn % 3 != 2 {
+      for _ in 0..many {
+        for k in 0..count_of(seed, step, most) {
+          push(&own.lanes[wrap(step + k) & (lanes - 1)], wrap(step * 7 + k), 32)
+        }
+        own.close()
+        wrap(step += 1)
+        if own.bits > most_bits { is_right = false }
+      }
+      continue
+    }
+    for _ in 0..many {
+      if not own.can_go_back() { break }
+      wrap(step -= 1)
+      own.open()
+      let count = count_of(seed, step, most)
+      for n in 0..count {
+        let k = count - 1 - n
+        if pop(&own.lanes[wrap(step + k) & (lanes - 1)], 32) != wrap(step * 7 + k) { is_right = false }
+      }
+      if not own.closed_back() { is_right = false }
+    }
+  }
+  return is_right and wrap(own.first + own.kept) == step
+}
+positional fn count_of(seed: u32, step: u32, most: u32 in 0..=12) -> u32 in 0..=12 {
+  return Lattices.hash2(seed = seed, x = wrap(i32(step)), y = 2) % (most + 1)
+}
+
+// Where all the steps push into one lane, that lane says how far back it goes. A calm past ends only with the steps.
+example {
+  let own = stack(Past)
+  for i in 0..3000 {
+    for _ in 0..5 { push(&own.lanes[3], wrap(u32(i) * 7), 32) }
+    own.close()
+  }
+  own.kept <= most_bits / 160 and own.kept > most_bits / 160 - block
+  own.first + own.kept == 3000
+  own.forget_all()
+  not own.can_go_back()
+  for _ in 0..5000 { own.close() }
+  own.kept >= most_steps - block and own.bits == 0
+}

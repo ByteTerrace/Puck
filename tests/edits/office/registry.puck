@@ -1,0 +1,16 @@
+/// Stamps what a [Clerk] brings.
+module Registry
+
+export state { stamped: u32 = 0 }
+
+export fn stamp(own: &State, who: asker in 0..8, n: u32) -> u32 {
+  sat(own.stamped += n)
+  return n
+}
+
+world registry {
+  rate 60
+  Registry()
+  export stamp = Registry.stamp
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

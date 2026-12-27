@@ -1,7 +1,9 @@
-/// The Git repository that a folder belongs to, as its files tell it. Nothing here runs Git.
-raw module Repositories
+/// The Git repository that a folder belongs to, as its files tell it. Nothing here runs Git or reads a file: whoever
+/// looks for one goes up from a folder to the first with a `.git` in it, and hands over what the files hold.
+module Repositories
+import Arenas
 import Paths
-import Shell
+import Supplies
 import Texts
 
 /// The repository that a folder belongs to.
@@ -12,49 +14,87 @@ export struct Home {
   main: [u8] = ""     /// The main checkout.
 }
 
-/// Finds the worktree that [from] lies in, and the main checkout of its repository.
-export positional fn home_of(m: &Shell.Shell, from: [u8]) -> Home {
-  var top = m.whole(from)
-  while top != "" bound 256 {
-    let mark = m.room.joined([top, "/.git"])
-    if Shell.is_folder(mark) { return Home(top = top, git = mark, common = mark, main = top) }
-    if let text = m.read(mark) {
-      // A worktree beside the main checkout has a file with the way to its folder, and that one the way to the common one.
-      let r = stack(Texts.Cursor(rest = Texts.trimmed(text)))
-      if r.consume_prefix("gitdir:") {
-        let git = behind(&m, top, Texts.trimmed(r.rest))
-        let common = m.read(m.room.joined([git, "/commondir"])) else ""
-        let all = if common == "" then git else behind(&m, git, Texts.trimmed(common))
-        let main = if Paths.name_of(all) == ".git" then Paths.folder_of(all) else all
-        return Home(top = top, git = git, common = all, main = main)
-      }
-    }
-    top = Paths.folder_of(top)
-  }
-  return Home()
+/// The repository whose main checkout is [top], since `.git` there is a folder, which has the path [git].
+export positional fn of_main(top: [u8], git: [u8]) -> Home {
+  return Home(top = top, git = git, common = git, main = top)
+}
+
+/// The repository of the worktree [top] beside the main checkout. Git has the folder [git] for it, and [common] for
+/// all.
+export positional fn of_side(top: [u8], git: [u8], common: [u8]) -> Home {
+  let main = if Paths.name_of(common) == ".git" then Paths.folder_of(common) else common
+  return Home(top = top, git = git, common = common, main = main)
+}
+
+/// The folder that Git has for the worktree [top], as [text] says, the file `.git` in it, or nothing if it says none.
+export positional fn git_of(top: [u8], text: [u8], room: &Supplies.Supply) -> [u8] {
+  let r = stack(Texts.Cursor(rest = Texts.trimmed(text)))
+  if not r.consume_prefix("gitdir:") { return "" }
+  let target = Texts.trimmed(r.rest)
+  return if target == "" then "" else behind(top, target, &room)
+}
+
+/// The folder that Git has for all worktrees, as [text] says, the file `commondir` in the folder [git] of one. Without
+/// such a file it is that one itself.
+export positional fn common_of(git: [u8], text: [u8], room: &Supplies.Supply) -> [u8] {
+  let common = Texts.trimmed(text)
+  return if common == "" then git else behind(git, common, &room)
 }
 
 // The path [path] as it is meant from [folder].
-positional fn behind(m: &Shell.Shell, folder: [u8], path: [u8]) -> [u8] {
-  let to: &[u8] = m.room.zeros(sat(length(folder) + length(path) + 2))
+positional fn behind(folder: [u8], path: [u8], room: &Supplies.Supply) -> [u8] {
+  let to: &[u8] = room.zeros(sat(length(folder) + length(path) + 2))
   return Paths.whole(path = path, here = folder, to = &to) else ""
 }
 
-/// The commit that the worktree [home] is at, or nothing if its files do not tell it.
-export positional fn commit_of(m: &Shell.Shell, home: Home) -> [u8] {
-  let head = Texts.trimmed(m.read(m.room.joined([home.git, "/HEAD"])) else "")
-  let r = stack(Texts.Cursor(rest = head))
-  return if r.consume_prefix("ref: ") then commit_named(&m, home, Texts.trimmed(r.rest)) else head
+/// The reference that a worktree is at, such as `refs/heads/shapes`, as [text] says, its file `HEAD`. It is nothing if
+/// that names a commit itself.
+export positional fn reference_of(text: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = Texts.trimmed(text)))
+  return if r.consume_prefix("ref: ") then Texts.trimmed(r.rest) else ""
 }
 
-/// The commit that the reference [name] of the repository [home] leads to, such as `refs/heads/shapes`, or nothing.
-export positional fn commit_named(m: &Shell.Shell, home: Home, name: [u8]) -> [u8] {
-  if let own = m.read(m.room.joined([home.common, "/", name])) { return Texts.trimmed(own) }
-  let packed = stack(Texts.Cursor(rest = m.read(m.room.joined([home.common, "/packed-refs"])) else ""))
+/// The commit of the reference [name] in [packed], the text of the file `packed-refs`, or nothing.
+export positional fn packed_commit(packed: [u8], name: [u8]) -> [u8] {
+  let found = packed_ref(packed, name)
+  return if found.name == name then found.commit else ""
+}
+
+/// The spelling of a reference in [packed] that matches [name] even if only the case differs, or nothing.
+export positional fn packed_spelling(packed: [u8], name: [u8]) -> [u8] { return packed_ref(packed, name).name }
+
+struct Ref { name: [u8] = "" commit: [u8] = "" }
+
+positional fn packed_ref(text: [u8], name: [u8]) -> Ref {
+  let packed = stack(Texts.Cursor(rest = text))
+  var found = Ref()
   while packed.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(packed.read_part('\n'))))
     let commit = line.read_part(' ')
-    if line.rest == name { return commit }
+    if line.rest == name { return Ref(name = name, commit = commit) }
+    if Texts.is_same_word(a = line.rest, b = name) { found = Ref(name = line.rest, commit = commit) }
   }
-  return ""
+  return found
+}
+
+example {
+  let refs = "# pack-refs\nabc refs/heads/Fix\n^abc\n123 refs/heads/fix\n"
+  packed_ref(refs, "refs/heads/Fix").commit == "abc"
+  packed_ref(refs, "refs/heads/fix").commit == "123"
+  packed_ref("abc refs/heads/Fix\n", "refs/heads/fix").name == "refs/heads/Fix"
+  packed_ref(refs, "refs/heads/other").name == ""
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let git = git_of("/a/side", "gitdir: ../main/.git/worktrees/side\n", &room)
+  git == "/a/main/.git/worktrees/side" and common_of(git, "", &room) == git
+  let side = of_side("/a/side", git, common_of(git, "../..\n", &room))
+  side.common == "/a/main/.git" and side.main == "/a/main"
+  of_side("/b", "/c/bare", "/c/bare").main == "/c/bare"
+  git_of("/a", "gitdir: \n", &room) == "" and git_of("/a", "", &room) == ""
+  reference_of("ref: refs/heads/side\n") == "refs/heads/side" and reference_of("12ab\n") == ""
 }

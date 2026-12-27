@@ -1,0 +1,87 @@
+/// Puts the four pastures into a situation with a name, and keeps them there, so that nobody has to give sixteen
+/// orders.
+module Shepherd
+import Random
+
+/// A situation of the four pastures.
+export enum Drill {
+  rest       /// a few sheep, that walk as they like
+  crowd      /// many, that run for the gates
+  storm      /// the same, while every few moments a way is cut or a gate is shut for up to two seconds
+}
+
+const pastures: u32 = 4
+const rates: [u32; pastures] = [60, 60, 12, 4]      // their ticks in a second
+const few: u32 = 24
+// At rest there is a small storm by itself every so many ticks, so that a run that nobody drills sees trouble too.
+const routine: u32 = 1200
+const routine_long: u32 = 100
+const routine_count: u32 = 256
+
+input west: Meadow.order
+input east: Meadow.order
+input moor: Meadow.order
+input fell: Meadow.order
+
+random weather
+
+state {
+  playing: Drill = .rest
+  due: [Meadow.Order?; 2 * pastures] = none      // orders to give: two for each pasture
+  given: u32 = 0
+  storms: u32 = 0
+  is_routine: bool = false
+  ticks: u32 = 0
+}
+
+/// Puts the pastures into a situation until somebody says another one: with [count] sheep on each at most, but for
+/// [Drill.rest], which has a few and also ends what somebody ordered by hand.
+export fn drill(own: &State, who: asker in 0..2, is: Drill, count: u32 in 0..=Meadow.room) {
+  own.is_routine = false
+  play(own = &own, is = is, count = count)
+}
+
+fn play(own: &State, is: Drill, count: u32 in 0..=Meadow.room) {
+  own.playing = is
+  for p in 0..pastures {
+    own.due[p] = .turn_out(if is == .rest then few else count)
+    own.due[pastures + p] = if is == .rest then .ease else .rush(true)
+  }
+}
+
+// The next order for the pasture [p], which leaves the list.
+fn next(own: &State, p: u32 in 0..pastures) -> Meadow.Order? {
+  for k in 0..2 {
+    let one = own.due[k * pastures + p] else { continue }
+    own.due[k * pastures + p] = none
+    wrap(own.given += 1)
+    return one
+  }
+  return none
+}
+
+tick {
+  wrap(ticks += 1)
+  if playing == .rest and ticks % routine == routine / 2 {
+    play(own = &state, is = .storm, count = routine_count)
+    is_routine = true
+  } else if is_routine and ticks % routine == routine / 2 + routine_long {
+    play(own = &state, is = .rest, count = few)
+    is_routine = false
+  }
+  if playing == .storm {
+    let draw = random_at(weather, 0)
+    if draw % 4 == 0 {
+      let p = Random.below(draw = random_at(weather, 1), n = pastures)
+      let long = Random.below(draw = random_at(weather, 2), n = 2 * rates[p])
+      if due[p] == none {
+        due[p] = if draw >> 31 == 0 then .cut(long) else .shut(long)
+        wrap(storms += 1)
+      }
+    }
+  }
+  if not west.waits { if let one = next(own = &state, p = 0) { let _ = west.ask(what = one) } }
+  if not east.waits { if let one = next(own = &state, p = 1) { let _ = east.ask(what = one) } }
+  if not moor.waits { if let one = next(own = &state, p = 2) { let _ = moor.ask(what = one) } }
+  if not fell.waits { if let one = next(own = &state, p = 3) { let _ = fell.ask(what = one) } }
+}

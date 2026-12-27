@@ -1,0 +1,149 @@
+/// The strips of the printer: which windows each one turns, how a row is kept, and which place is best.
+///
+/// A row of 64 windows is kept as marks, one where light begins and one where it ends. A stamp puts the marks of its
+/// strip into the row with an exclusive or, and what is lit follows from all marks by [Bits.prefix_xor]. Two stamps on
+/// the same place are none, and a strip that hangs over the edge is cut there.
+module Press
+import Bits
+
+/// How many kinds of strips there are.
+export const kinds: u32 = 8
+/// How many windows a row has.
+export const wide: u32 = 64
+
+// The windows of each kind, from its left end on: runs, two pairs with a gap between them, and a comb.
+const cuts: [u64] = [0x1, 0x3, 0x7, 0x1f, 0xff, 0x1fff, 0x1b, 0x155]
+/// How many windows each kind reaches over.
+export const reach: [u32 in 1..=wide] = [1, 2, 3, 5, 8, 13, 5, 9]
+
+/// The windows that a strip turns with its left end at [at].
+export fn windows(kind: u32 in 0..kinds, at: u32 in 0..wide) -> u64 { return wrap(cuts[kind] << at) }
+
+/// The marks of a strip with its left end at [at]: one at each window where light begins and one behind each where it
+/// ends.
+export fn marks(kind: u32 in 0..kinds, at: u32 in 0..wide) -> u64 {
+  let cut = cuts[kind]
+  return wrap((cut ^ (cut << 1)) << at)
+}
+
+example {
+  marks(kind = 0, at = 0) == 3
+  marks(kind = 6, at = 1) == 0x5a
+  // Behind the last window there is no room for a mark, and light goes on to the edge.
+  marks(kind = 1, at = 63) == 1 << 63
+}
+
+property(kind: u32 in 0..kinds, at: u32 in 0..wide) {
+  // What the marks fill are the windows of the strip, also over the edge.
+  Bits.prefix_xor(marks = marks(kind = kind, at = at)) == windows(kind = kind, at = at)
+}
+
+property(kinds_of: [u32], places: [u32]) {
+  // Any pile of stamps: the marks together light what turning window by window lights.
+  var all: u64 = 0
+  let lit = stack([bool; wide])
+  for i in 0..min(length(kinds_of), length(places), 24) {
+    let kind = kinds_of[i] % kinds
+    let at = places[i] % wide
+    all = all ^ marks(kind = kind, at = at)
+    turn(lit = &lit, kind = kind, at = at)
+  }
+  let filled = Bits.prefix_xor(marks = all)
+  all(for x in 0..wide { lit[x] == ((filled >> x) & 1 == 1) })
+}
+
+/// Turns the windows of a strip one by one.
+export fn turn(lit: &[bool; wide], kind: u32 in 0..kinds, at: u32 in 0..wide) {
+  for x in 0..reach[kind] {
+    let place = at + x
+    if (cuts[kind] >> x) & 1 == 1 and place < wide { lit[place] = not lit[place] }
+  }
+}
+
+/// What a row is worth: a point for each window that is lit as it should be, and two less for each that should be dark.
+export fn worth(lit: u64, wanted: u64) -> i32 in -128..=64 {
+  return i32(popcount(lit & wanted)) - 2 * i32(popcount(lit & ~wanted))
+}
+
+example {
+  worth(lit = 0xf, wanted = 7) == 1
+  worth(lit = ~0u64, wanted = 0) == -128
+  worth(lit = 3, wanted = ~0u64) == 2
+}
+
+/// Where a strip does most for a row, and what the row is worth then.
+export struct Best { slot: u32 in 0..3 = 0 at: u32 in 0..wide = 0 worth: i32 = -1000 }
+
+/// Tries each of the strips [offers] at each place of the row that has the marks [row], and if [deep] each pair of two
+/// of them after each other. With equals the first one counts.
+export fn best(offers: [u32 in 0..kinds; 3], row: u64, wanted: u64, deep: bool) -> Best {
+  var found = Best()
+  for slot in 0..3 {
+    for at in 0..wide {
+      let one = row ^ marks(kind = offers[slot], at = at)
+      var value = worth(lit = Bits.prefix_xor(marks = one), wanted = wanted)
+      if deep {
+        for next in 0..3 {
+          if next == slot { continue }
+          for to in 0..wide {
+            let two = one ^ marks(kind = offers[next], at = to)
+            value = max(value, worth(lit = Bits.prefix_xor(marks = two), wanted = wanted))
+          }
+        }
+      }
+      if value > found.worth { found = Best(slot = slot, at = at, worth = value) }
+    }
+  }
+  return found
+}
+
+example {
+  let offers = stack([u32 in 0..kinds; 3])
+  offers[0] = 0
+  offers[1] = 4
+  offers[2] = 2
+  let one = best(offers = offers, row = 0, wanted = 0xff << 20, deep = false)
+  one == Best(slot = 1, at = 20, worth = 8)
+  // Eight windows and one beside them take two stamps.
+  best(offers = offers, row = 0, wanted = 0x1ff << 20, deep = true).worth == 9
+}
+
+// A second search on the actual lamps. Enumerate unordered pairs once:
+// XOR commutes, so the lower slot must win any tie with the reverse order.
+// Count missing windows and stray lights instead of scoring hits.
+fn value_of(lamps: u64, wanted: u64) -> i32 in -128..=64 {
+  let misses = popcount(wanted & ~lamps)
+  let stray = popcount(lamps & ~wanted)
+  return clamp(i32(popcount(wanted)) - i32(misses) - 2 * i32(stray))
+}
+
+export fn witness(offers: [u32 in 0..kinds; 3], lit: [bool; wide], wanted: u64) -> Best {
+  var lamps: u64 = 0
+  for x in 0..wide { if lit[x] { lamps = lamps | (1u64 << x) } }
+  var answer = Best()
+  for x in 0..wide {
+    for a in 0..3 {
+      let one = lamps ^ windows(kind = offers[a], at = x)
+      var score = value_of(lamps = one, wanted = wanted)
+      for b in a + 1..3 {
+        for y in 0..wide {
+          let both = one ^ windows(kind = offers[b], at = y)
+          score = max(score, value_of(lamps = both, wanted = wanted))
+        }
+      }
+      let earlier = a < answer.slot or (a == answer.slot and x < answer.at)
+      if score > answer.worth or (score == answer.worth and earlier) {
+        answer = Best(slot = a, at = x, worth = score)
+      }
+    }
+  }
+  return answer
+}
+
+example {
+  let strips = stack([u32 in 0..kinds; 3])
+  let goal = (1u64 << 63) | 1
+  let tied = Best(slot = 0, at = 0, worth = 2)
+  best(offers = strips, row = 0, wanted = goal, deep = true) == tied
+  witness(offers = strips, lit = stack([bool; wide]), wanted = goal) == tied
+}

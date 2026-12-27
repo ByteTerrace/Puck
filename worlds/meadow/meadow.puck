@@ -1,96 +1,866 @@
-/// A strip of meadow with a fence on one side and open grass on the other, where a second strip begins. A sheep that
-/// walks off the open side goes on in that strip, if there is room.
+/// Four pastures in a ring, and sheep that walk from one to the next. Each pasture is a world with a clock of its own
+/// and alone decides about the sheep on it.
+///
+/// What this stresses: things that go from one authority to another, by the hundred, while one side ticks sixty times
+/// for each few ticks of the other, and populations that fill each morning and empty each night. There are always
+/// [marks] sheep. The world `warden` looks at all four pastures at one instant and says in `warden.now` whether one is
+/// lost or belongs to two of them.
+///
+/// The dial is the `Shepherd`: `warden.drill(is = .crowd, count = 4096)` turns all sheep out and has them run for the
+/// gates, and `.storm` cuts ways and shuts gates by chance meanwhile. At rest some hundred sheep walk about.
+///
+/// The window shows `east`. A player has a dog there, which drives sheep before it and goes through the right gate
+/// itself: then the window goes with it. Each light at the bottom stands for a sheep that a dog drove through a gate.
+/// At dusk the sheep go home to the barn. A gate is red while it lets nobody in, and orange while the way out is cut.
+/// All rails turn red while the warden finds something wrong, and the sheep that it is about has a red ring:
+/// `rustler.forge(count = 1)` brings a black one that is there twice. `east.look(view = .travelled)` lays other colours
+/// over the sheep. The window of `warden` shows all sheep at one instant, by whose they are.
 module Meadow
+import BitWords
+import Histories
+import Lattices
+import Perlin
+import Random
+import SplitMix64
 
-/// How many sheep a strip has room for.
-export const room: u32 = 8
+/// How many sheep there are in all. Each has a number that nobody else has, painted on its back.
+export const marks: u32 = 8192
+/// How many words of 64 bits have a bit for each sheep.
+export const words: u32 = marks / 64
+/// How many sheep can be on the grass of one pasture.
+export const room: u32 = 4096
+/// How many sheep can be asked about at one gate at a time.
+export const lanes: u32 = 256
+/// Who can ask to come in: both neighbours, a rustler, and somebody at the console.
+export const doors: u32 = 2 * lanes + 8
 
-const width: fixed64 = 4       // distance from the fence to the open side
+/// The grass goes from 0 to here. The gates are in the middle of the left and the right side.
+export const size: fixed64x2 = (16, 9)
+const opening: fixed64 = 1.5            // half of the width of a gate
+export const day: u32 = 1200                // ticks from one morning to the next
+const dusk: u32 = 800                // when they begin to go in
+const curfew: u32 = 1150             // when all are in
+const way_home: u32 = curfew - dusk  // how long the longest way to the barn takes, in a crowd
+const doorway: u32 = 64              // how many go through the door of the barn in a tick at most
+const recount: u64 = 16              // how often a pasture counts anew what it keeps in its book
+const scare: fixed64 = 2             // how near a dog can come
+const barn_door: fixed64x2 = (8, 2.35)    // where they go in at dusk, in front of the barn
+const house: fixed64x2 = (1.6, 2.2)        // the barn reaches so far to both sides of the door, and so far from the rail
+const margin: fixed64 = 0.35              // how near the middle of a sheep comes to a rail
+const quarter: u32 = marks / 4       // how many sheep begin on each pasture
+// The grass in squares, for the traces of those who walked there.
+const across: u32 = 32
+const down: u32 = 18
+const squares: u32 = across * down
+const deepest: u32 = 4096
+/// The gates that a sheep of the rustler claims to have gone through, or more. No honest one gets there in a day.
+export const lied: u32 = 1000
 
+/// A sheep as it is handed over.
 export struct Sheep {
-  at: fixed64          /// distance from the fence
-  pace: fixed64        /// change of [at] in a tick
-  mark: u32            /// the number painted on its back
+  at: fixed64x2 in 0..=16 = (0, 0)
+  pace: fixed64x2 in -1..=1 = (0, 0)     /// how far it goes in a tick, in parts of [fast]
+  mark: u32 in 0..marks = 0
+  hop: u32 = 0                      /// how many gates it has gone through
+  asked: bool = false               /// a neighbour has been asked to take it. Who takes a sheep in begins with `false`,
+  /// with the tick of this pasture that took it in, which is later the one that asked last,
+  spoke: u32 = 0
+  dog: u32 in 0..=Dogs.most = 0     /// and with 0 for 1 + the dog that drove it last
 }
 
-input born: u32 in 0..=room = 0      // how many sheep the strip begins with
-input beyond: [enter; room]          // a question for each sheep that can stand at the edge
+/// What a pasture says to a sheep at its gate.
+export enum Word {
+  taken       /// it is mine from now on
+  full        /// there is no room
+  shut        /// the gate is shut for some time
+  early       /// it is still mine: the word that it had gone over has not come back to me
+  doubled     /// it has been here with this number of gates already, so what you have is a copy
+}
 
-state {
+/// Which gate, seen from this pasture.
+export enum Gate: u32 { left = 0 right = 1 }
+
+/// One sheep that went over, or was sent back.
+export struct Crossing {
+  mark: u32 in 0..marks = 0
+  hop: u32 = 0
+  gate: Gate = .left
+  word: Word = .taken
+  asked: u64 = 0      /// the tick of this pasture that asked, or 0 for one that came in
+  ended: u64 = 0      /// the tick of this pasture in which it was settled
+}
+
+/// What a pasture says of itself, all of one tick.
+export struct Ledger {
+  tick: u64 = 0
+  hour: u32 in 0..day = 0      /// the ticks since this morning
+  grazing: u32 = 0      /// on the grass
+  asleep: u32 = 0       /// in the barn
+  asking: u32 = 0       /// at a gate, asked about and not answered
+  queueing: u32 = 0     /// at a gate where all lanes are taken, or whose way is cut
+  come: u64 = 0         /// taken in from others since the beginning
+  gone: u64 = 0         /// known to be taken by others
+  come_sum: u64 = 0     /// the sum of [weight] of those that came,
+  gone_sum: u64 = 0     /// and of those that went
+  here_sum: u64 = 0     /// and of all that are here
+  come_as: u64 = 0      /// the sum of [passport] of those that came,
+  gone_as: u64 = 0      /// and of those that went
+  full: u32 = 0         /// sent back by a neighbour that had no room,
+  shut: u32 = 0         /// or whose gate was shut
+  again: u32 = 0        /// asked about once more, as the first question was lost
+  early: u32 = 0        /// asked to come back before we knew that they had left
+  doubled: u32 = 0      /// copies refused
+  slowest: u32 = 0      /// the most ticks that one waited for its answer
+  late: u32 = 0         /// on the grass at the end of last night, though nothing kept them from their way home
+  astray: u32 = 0       /// times that this pasture did not agree with itself
+}
+
+// A sheep that waits for a word at one place of a port.
+export struct Lane { id: flock.Id = none since: u64 = 0 }
+
+input nth: u32 in 0..4 = 0               // which of the four this is, and so which sheep begin here
+input fast: fixed64 in 0..=2 = 0.05      // how far a sheep goes in a tick at most
+input out: u32 in 0..=room = 24          // how many it lets out at first
+input leftward: [enter; lanes]
+input rightward: [enter; lanes]
+input wanted: u32?                       // what the warden finds wrong, as `Warden.wanted`
+input dogs: Dogs
+input lens: Lens
+
+random grass
+
+export state {
   flock: [Sheep; ..=room]
-  gone: u32 = 0            // sheep that went over to the other strip
-  together: u32 = 0        // the most that went over in one tick
+  here: [u64; words] = 0            // whom this pasture knows as its own, on the grass or in the barn,
+  held: [[u64; words]; 2] = 0       // of these, whom it has asked the neighbour on the left and on the right to take,
+  barn: [u64; words] = 0            // and who is asleep
+  hops: [u32; marks] = 0            // the most gates with which each sheep was ever seen here
+  left: [Lane; lanes]
+  right: [Lane; lanes]
+  book: Ledger
+  log: Histories.History(Crossing, 256)      // the latest crossings
+  most_out: u32 in 0..=room = 0
+  hurry: bool = false
+  frozen: bool = false
+  is_kept_out: bool = false         // some stood still by order since dusk
+  shut_for: u32 = 0                 // ticks for which nobody comes in
+  cut_for: u32 = 0                  // ticks for which nobody is asked about
+  drove: [u32; Dogs.most] = 0       // sheep that each dog has driven through a gate
+  worn: [u32 in 0..=deepest; squares] = 0      // how much was walked on each square of late
+  culprit: u32 = 0                  // 1 + the number of the sheep that something is wrong with
+  side: u32 in 0..4 = 0
 }
 
-/// Takes a sheep that walks in from the other strip. Returns whether there was room for it.
-export fn enter(own: &State, door: asker in 0..room, sheep: Sheep) -> bool { return own.flock.add(sheep) != none }
+/// What a sheep counts in the sums of a [Ledger]: numbers that do not add up to each other by chance.
+export fn weight(mark: u32) -> u64 { return SplitMix64.at(seed = seed, index = mark) }
+const seed: u64 = 0x6d6561646f77
+
+/// The same for all that is to stay as it is on the way through a gate, so that nobody comes out as somebody else.
+export fn passport(of: Sheep) -> u64 {
+  var all = SplitMix64.at(seed = weight(mark = of.mark), index = of.hop)
+  all = SplitMix64.at(seed = all, index = u64(raw(of.at.y)))
+  all = SplitMix64.at(seed = all, index = u64(raw(of.pace.x) + 65536))
+  return SplitMix64.at(seed = all, index = u64(raw(of.pace.y) + 65536))
+}
+
+/// The sum of [weight] over all sheep.
+export const whole_sum: u64 = summed()
+fn summed() -> u64 {
+  var all: u64 = 0
+  for i in 0..marks { wrap(all += weight(mark = i)) }
+  return all
+}
+
+/// Whether [held] has the sheep [mark], on its way to the left or to the right.
+export fn is_held(held: [[u64; words]; 2], mark: u32 in 0..marks) -> bool {
+  return BitWords.contains(of = held[0], number = mark) or BitWords.contains(of = held[1], number = mark)
+}
+
+fn write(own: &State, one: Crossing) { own.log.add(tick = sat(u32(own.book.tick)), entry = one) }
+
+/// Takes a sheep that comes from another pasture, or says why not. From `taken` on it belongs to this one.
+export fn enter(own: &State, door: asker in 0..doors, sheep: Sheep) -> Word {
+  let word = greeted(own = &own, sheep = sheep)
+  if word != .full and word != .shut {
+    write(
+      own = &own,
+      one = Crossing(
+        mark = sheep.mark,
+        hop = sheep.hop,
+        gate = if sheep.pace.x >= 0 then .left else .right,
+        word = word,
+        ended = own.book.tick,
+      ),
+    )
+  }
+  return word
+}
+
+fn greeted(own: &State, sheep: Sheep) -> Word {
+  if BitWords.contains(of = own.here, number = sheep.mark) {
+    if is_held(held = own.held, mark = sheep.mark) and sheep.hop > own.hops[sheep.mark] {
+      sat(own.book.early += 1)
+      return .early
+    }
+    sat(own.book.doubled += 1)
+    return .doubled
+  }
+  if sheep.hop <= own.hops[sheep.mark] {
+    sat(own.book.doubled += 1)
+    return .doubled
+  }
+  if own.shut_for > 0 { return .shut }
+  // It comes in at the gate that lies behind it.
+  let inside = Sheep(
+    at = (if sheep.pace.x >= 0 then 0 else size.x, sheep.at.y),
+    pace = sheep.pace,
+    mark = sheep.mark,
+    hop = sheep.hop,
+    spoke = sat(u32(own.book.tick)),
+  )
+  if own.flock.add(inside) == none { return .full }
+  BitWords.add(to = &own.here, number = sheep.mark)
+  own.hops[sheep.mark] = sheep.hop
+  wrap(own.book.come += 1)
+  wrap(own.book.come_sum += weight(mark = sheep.mark))
+  wrap(own.book.come_as += passport(of = inside))
+  wrap(own.book.here_sum += weight(mark = sheep.mark))
+  return .taken
+}
+
+/// What a pasture can be told to do.
+export enum Order {
+  turn_out(u32 in 0..=room)      /// let so many sheep out of the barn by day: the dial
+  rush(bool)                     /// have all sheep run for the gates, or walk as they like again
+  freeze(bool)                   /// have them stand still, while what was asked at the gates goes on
+  shut(u32)                      /// take nobody in for so many ticks
+  ease                           /// end all of these but [turn_out]
+  cut(u32)                       /// ask nobody for so many ticks, as if the ways out were cut
+}
+
+/// Does what it is told: the warden's drills use this, and so can somebody at the console. Returns how many sheep are
+/// on the grass.
+export fn order(own: &State, who: asker in 0..2, what: Order) -> u32 {
+  match what {
+    turn_out(count) { own.most_out = count }
+    rush(on) { own.hurry = on }
+    freeze(on) { own.frozen = on }
+    shut(ticks) { own.shut_for = ticks }
+    cut(ticks) { own.cut_for = ticks }
+    ease {
+      own.hurry = false
+      own.frozen = false
+      own.shut_for = 0
+      own.cut_for = 0
+    }
+  }
+  return own.book.grazing
+}
+
+/// Tells the crossing that was settled [back] crossings before the last one here. If there was none, its `ended` is 0.
+export fn crossing(own: &State, who: asker in 0..2, back: u32 in 0..256) -> Crossing {
+  return own.log.last(back) else Crossing()
+}
+
+// Settles what a neighbour said of the sheep that waited in [lane]. If that one says that it knows the sheep with as many
+// gates, then a question before this one was heard and its answer lost: the sheep is gone from here all the same.
+fn settle(own: &State, gate: Gate, lane: Lane, word: Word) {
+  let wait = sat(u32(sat(own.book.tick - lane.since)))
+  own.book.slowest = max(own.book.slowest, wait)
+  let sheep = own.flock[lane.id] else {
+    // Nobody but this function takes a sheep away that has been asked about.
+    sat(own.book.astray += 1)
+    return
+  }
+  let hop: u32 = sat(sheep.hop + 1)
+  let mark = sheep.mark
+  BitWords.remove(from = &own.held[u32(gate)], number = mark)
+  write(
+    own = &own,
+    one = Crossing(mark = mark, hop = hop, gate = gate, word = word, asked = lane.since, ended = own.book.tick),
+  )
+  if word == .taken or word == .doubled {
+    if sheep.dog != 0 { sat(own.drove[sheep.dog - 1] += 1) }
+    BitWords.remove(from = &own.here, number = mark)
+    own.hops[mark] = hop
+    wrap(own.book.gone += 1)
+    wrap(own.book.gone_sum += weight(mark = mark))
+    wrap(own.book.gone_as += passport(of = Sheep(at = sheep.at, pace = sheep.pace, mark = mark, hop = hop)))
+    wrap(own.book.here_sum -= weight(mark = mark))
+    own.flock.remove(lane.id)
+    return
+  }
+  if word == .full { sat(own.book.full += 1) }
+  if word == .shut { sat(own.book.shut += 1) }
+  if let back = &own.flock[lane.id] {
+    back.pace.x = -back.pace.x
+    back.asked = false
+  }
+}
+
+fn free_lane(all: [Lane; lanes]) -> u32 in 0..lanes? { return first(for i in 0..lanes where all[i].id == none { i }) }
+
+// The square of the grass that a place lies in.
+fn square_of(at: fixed64x2 in 0..=16) -> u32 in 0..squares {
+  let row = clamp(floor(at.y * 2), 0, down - 1)
+  let column = clamp(floor(at.x * 2), 0, across - 1)
+  return row * across + column
+}
+
+// Whether a sheep there would stand in the barn.
+fn is_in_barn(at: fixed64x2) -> bool { return at.y < house.y and abs(at.x - barn_door.x) < house.x }
+
+// Where a sheep in a hurry goes on the way to its gate, which is [far] away. Each has a line of its own by its number:
+// they lie across the whole grass and run together towards the gate.
+fn line_of(mark: u32 in 0..marks, far: fixed64 in 0..=16) -> fixed64 {
+  let own: fixed64 = fixed64((mark * 2531) % 1024) / 512 - 1
+  return size.y / 2 + own * min(opening - margin + far * 0.4, size.y / 2 - 2 * margin)
+}
 
 example {
-  let own = stack(State)
-  for i in 0..room { own.enter(door = i, sheep = Sheep(at = 4, pace = -0.1, mark = i)) }
-  own.flock.count == room
-  not own.enter(door = 0, sheep = Sheep(at = 4, pace = -0.1, mark = 9))
+  // Within the gate, and far apart in the middle.
+  abs(line_of(mark = 1023, far = 0) - 4.5) < opening
+  count(for i in 0..64 where line_of(mark = i, far = 8) < 2) > 8
+  count(for i in 0..64 where line_of(mark = i, far = 8) > 7) > 8
+  is_in_barn(at = (8, 2)) and not is_in_barn(at = barn_door) and not is_in_barn(at = (6, 1))
+}
+
+// Whether the book says what lies on the grass and in the barn, by a count of these and not of what came and went.
+fn agrees(own: &State) -> bool {
+  var sum: u64 = 0
+  for sheep in own.flock {
+    wrap(sum += weight(mark = sheep.mark))
+    if not BitWords.contains(of = own.here, number = sheep.mark) { return false }
+    if BitWords.contains(of = own.barn, number = sheep.mark) { return false }
+    if is_held(held = own.held, mark = sheep.mark) != sheep.asked { return false }
+  }
+  BitWords.each(of = own.barn, do = (mark) { wrap(sum += SplitMix64.at(seed = seed, index = mark)) })
+  return sum == own.book.here_sum
 }
 
 begin {
-  // Three start side by side at the same pace, and then three more at another one.
-  for i in 0..born { flock.add(Sheep(at = 0, pace = if i < 3 then 0.02 else 0.03, mark = i + 1)) }
+  side = nth
+  for i in nth * quarter..(nth + 1) * quarter {
+    BitWords.add(to = &barn, number = i)
+    BitWords.add(to = &here, number = i)
+    wrap(book.here_sum += weight(mark = i))
+  }
+  most_out = out
 }
 
 tick {
-  var over: u32 in 0..=room = 0
-  for (id, sheep) in &flock {
-    if beyond[id.slot].waits { continue }       // It stands at the edge until the answer comes.
-    if let taken = beyond[id.slot].answer {
-      if taken {
-        flock.remove(id)       // From now on it is the other strip's.
-        over += 1
-      } else {
-        sheep.pace = -sheep.pace
-      }
-      continue
+  wrap(book.tick += 1)
+  culprit = wanted else 0
+  sat(shut_for -= 1)
+  let is_cut = cut_for > 0
+  sat(cut_for -= 1)
+  for i in 0..lanes {
+    if let word = leftward[i].answer {
+      let lane = left[i]
+      left[i] = Lane()
+      settle(own = &state, gate = .left, lane = lane, word = word)
     }
-    sheep.at = clamp(sheep.at + sheep.pace, 0, width)
-    if sheep.at == 0 { sheep.pace = abs(sheep.pace) }
-    // It enters the other strip at the same edge and walks towards that fence.
-    if sheep.at == width and sheep.pace > 0 {
-      let _ = beyond[id.slot].ask(sheep = Sheep(at = width, pace = -sheep.pace, mark = sheep.mark))
+    if let word = rightward[i].answer {
+      let lane = right[i]
+      right[i] = Lane()
+      settle(own = &state, gate = .right, lane = lane, word = word)
     }
   }
-  wrap(gone += over)
-  together = max(together, over)
+
+  let hour: u32 in 0..day = u32(book.tick % day)
+  book.hour = hour
+  let is_dusk = hour >= dusk
+  if frozen or not is_dusk { is_kept_out = frozen }
+  if not is_dusk and not frozen {
+    // Out of the barn, to a place before its door that follows from the number.
+    for _ in 0..doorway {
+      if flock.count >= most_out { break }
+      let mark = BitWords.first(of = barn) else { break }
+      let lot = SplitMix64.at(seed = book.tick, index = mark)
+      let sheep = Sheep(
+        at = (7 + fixed64(lot & 0xffff) / 32768, 2.5 + fixed64((lot >> 16) & 0xffff) / 32768),
+        pace = (if lot >> 63 == 0 then 0.7 else -0.7, fixed64((lot >> 32) & 0xffff) / 65536),
+        mark = mark,
+        hop = hops[mark],
+      )
+      if flock.add(sheep) == none { break }
+      BitWords.remove(from = &barn, number = mark)
+    }
+  }
+
+  // An edit can take lanes away, and the questions in them with it. Nobody knows then whether they were heard, so whoever
+  // waits without a lane is asked about once more, before anybody else.
+  let laned = stack([u64; room / 64])
+  for i in 0..lanes {
+    if left[i].id != none { BitWords.add(to = &laned, number = left[i].id.slot) }
+    if right[i].id != none { BitWords.add(to = &laned, number = right[i].id.slot) }
+  }
+  let are_lost = BitWords.count(of = laned) != BitWords.count(of = held[0]) + BitWords.count(of = held[1])
+
+  // How many stand on each square. They give way to the side where fewer are, and walk slower behind others.
+  let crowd = stack([u32 in 0..=room; squares])
+  for sheep in flock {
+    let at = square_of(at = sheep.at)
+    crowd[at] = min(crowd[at] + 1, room)
+  }
+  let step_mark = clamp(floor(fast * 200), 0, 400)
+
+  var going_in: u32 = doorway
+  var queue: u32 = 0
+  var asking: u32 = 0
+  for (id, sheep) in &flock {
+    var is_right = BitWords.contains(of = held[1], number = sheep.mark)
+    let is_again = sheep.asked
+    if is_again {
+      sat(asking += 1)
+      if not are_lost or is_cut or BitWords.contains(of = laned, number = id.slot) { continue }
+    } else {
+      if frozen { continue }
+      let draw = random_at(grass, id.slot)
+      if draw % 128 == 0 { sheep.pace = (sheep.pace.x, Random.fraction(draw) - 0.5) }
+      if is_dusk {
+        let home = barn_door - sheep.at
+        if abs(home.x) < 0.75 and abs(home.y) < 0.75 {
+          if going_in == 0 { continue }
+          going_in -= 1
+          BitWords.add(to = &barn, number = sheep.mark)
+          hops[sheep.mark] = sheep.hop
+          flock.remove(id)
+          continue
+        }
+        // Straight at the door.
+        let far = max(max(abs(home.x), abs(home.y)), 1)
+        sheep.pace = (clamp(home.x / far, -1, 1), clamp(home.y / far, -1, 1))
+      } else if hurry {
+        // To the gate that it looks at, some a little faster than others.
+        let far: fixed64 in 0..=16 = if sheep.pace.x >= 0 then size.x - sheep.at.x else sheep.at.x
+        let speed = 0.75 + (sheep.mark % 16) * 0.015625
+        let to_line = clamp(line_of(mark = sheep.mark, far = far) - sheep.at.y, -1, 1)
+        sheep.pace = (if sheep.pace.x >= 0 then speed else -speed, to_line)
+      }
+      let square = square_of(at = sheep.at)
+      var slowed: fixed64 in 0..=1 = 1
+      // Nobody waits for others on the way home.
+      if crowd[square] > 2 and not is_dusk {
+        let above = if square >= across then crowd[square - across] else room
+        let below = if square + across < squares then crowd[square + across] else room
+        let push = clamp((i32(above) - i32(below)) * 0.03, -0.5, 0.5)
+        sheep.pace.y = clamp(sheep.pace.y + push, -1, 1)
+        slowed = 1 - min(crowd[square], 24) * 0.03
+      }
+      for k in 0..Dogs.most {
+        let dog = dogs.at[k] else { continue }
+        let away = sheep.at - dog
+        if abs(away.x) < scare and abs(away.y) < scare {
+          sheep.pace = (if away.x >= 0 then 1 else -1, if away.y >= 0 then 0.5 else -0.5)
+          sheep.dog = k + 1
+        }
+      }
+      var next = sheep.at + sheep.pace * (fast * slowed)
+      if (next.y < margin and sheep.pace.y < 0) or (next.y > size.y - margin and sheep.pace.y > 0) {
+        sheep.pace.y = -sheep.pace.y
+      }
+      if is_in_barn(at = next) {
+        // Along the front of it, or away from its side.
+        if sheep.at.y >= house.y {
+          next.y = house.y
+          sheep.pace.y = abs(sheep.pace.y)
+        } else if not is_in_barn(at = sheep.at) {
+          next.x = sheep.at.x
+          sheep.pace.x = -sheep.pace.x
+        }
+      }
+      let is_before_gate = abs(next.y - size.y / 2) <= opening
+      let from_side = if is_before_gate then 0 else margin
+      sheep.at = clamp(next, (from_side, margin), (size.x - from_side, size.y - margin))
+      worn[square] = min(worn[square] + step_mark, deepest)
+      is_right = next.x >= size.x - from_side and sheep.pace.x > 0
+      let is_left = next.x <= from_side and sheep.pace.x < 0
+      if not is_right and not is_left { continue }
+      if not is_before_gate {
+        sheep.pace.x = -sheep.pace.x
+        continue
+      }
+      if is_cut or are_lost { sat(queue += 1) continue }
+    }
+
+    let place: u32 in 0..lanes? = if is_right then free_lane(all = right) else free_lane(all = left)
+    let lane = place else {
+      if not is_again { sat(queue += 1) }
+      continue
+    }
+    let over = Sheep(at = sheep.at, pace = sheep.pace, mark = sheep.mark, hop = sat(sheep.hop + 1))
+    if is_right {
+      if not rightward[lane].ask(sheep = over) { sat(book.astray += 1) continue }
+      right[lane] = Lane(id = id, since = book.tick)
+    } else {
+      if not leftward[lane].ask(sheep = over) { sat(book.astray += 1) continue }
+      left[lane] = Lane(id = id, since = book.tick)
+    }
+    sheep.spoke = sat(u32(book.tick))
+    if is_again { sat(book.again += 1) continue }
+    sheep.asked = true
+    BitWords.add(to = &held[if is_right then 1 else 0], number = sheep.mark)
+    sat(asking += 1)
+  }
+  // The grass comes back, a sixteenth of the squares in each tick.
+  for i in 0..squares / 16 {
+    let square = i * 16 + u32(book.tick % 16)
+    worn[square] = worn[square] * 31 / 32
+  }
+
+  let asleep: u32 = wrap(BitWords.count(of = barn))
+  if BitWords.count(of = here) != flock.count + asleep
+      or BitWords.count(of = held[0]) + BitWords.count(of = held[1]) != asking {
+    sat(book.astray += 1)
+  }
+  if book.tick % recount == 0 {
+    let is_right = agrees(own = &state)
+    if not is_right { sat(book.astray += 1) }
+  }
+  if hour == curfew {
+    // Those that came in lately are still on their way, and those at a gate wait for a word.
+    book.late = if is_kept_out then 0
+        else wrap(count(for one in flock where not one.asked and u64(one.spoke) + way_home < book.tick))
+  }
+  book.grazing = flock.count
+  book.asleep = asleep
+  book.asking = asking
+  book.queueing = queue
+}
+
+// What is said to a sheep at the gate.
+example {
+  let own = stack(State)
+  let sheep = Sheep(at = (16, 4), pace = (0.5, 0), mark = 5000, hop = 3)
+  own.enter(door = 0, sheep = sheep) == .taken
+  own.flock.count == 1 and own.book.come == 1 and own.book.come_sum == weight(mark = 5000)
+  // The same word a second time, from whoever says it.
+  own.enter(door = 0, sheep = sheep) == .doubled
+  own.enter(door = 9, sheep = sheep) == .doubled
+  own.flock.count == 1 and own.book.doubled == 2
 }
 
 example {
   let own = stack(State)
-  let beyond = stack([enter; room])
-  let one = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 7)) else { return false }
-  let other = own.flock.add(Sheep(at = 3.99, pace = 0.1, mark = 8)) else { return false }
-  tick(own = &own, beyond = beyond)
-  beyond[one.slot].waits
-  beyond[other.slot].waits
+  own.hops[5000] = 3
+  // An old word about a sheep that has been here since, and is somewhere else now.
+  own.enter(door = 0, sheep = Sheep(mark = 5000, hop = 3)) == .doubled
+  own.shut_for = 1
+  own.enter(door = 0, sheep = Sheep(mark = 5000, hop = 4)) == .shut
+  own.shut_for = 0
+  own.enter(door = 0, sheep = Sheep(mark = 5000, hop = 4)) == .taken
+  // It comes back before we have heard that the neighbour took it: it is still ours, and has to ask again.
+  BitWords.add(to = &own.held[1], number = 5000)
+  own.enter(door = 0, sheep = Sheep(mark = 5000, hop = 6)) == .early
+  own.book.early == 1 and own.flock.count == 1
+}
 
-  // The strip beyond has taken one of them. The other one waits on.
-  beyond[one.slot].waits = false
-  beyond[one.slot].answer = true
-  tick(own = &own, beyond = beyond)
-  own.flock[one] == none
-  own.flock[other] != none
-  own.gone == 1
+// An edit took the lanes away while a sheep waited in one. It is asked about once more, and goes over.
+example {
+  let own = stack(State)
+  let leftward = stack([enter; lanes])
+  let rightward = stack([enter; lanes])
+  let dogs = stack(Dogs.State)
+  let sheep = Sheep(at = (16, 4.5), pace = (1, 0), mark = 5000, asked = true)
+  let id = own.flock.add(sheep) else none
+  BitWords.add(to = &own.here, number = 5000)
+  BitWords.add(to = &own.held[1], number = 5000)
+  wrap(own.book.here_sum += weight(mark = 5000))
+  tick(own = &own, leftward = leftward, rightward = rightward, wanted = none, dogs = &dogs)
+  own.book.again == 1 and own.right[0].id == id and own.book.astray == 0
+}
+
+// ---- The picture
+
+// White for a plain sheep, then by how far one has come.
+const far_inks: [float32x3; 12] = [
+  (0.95, 0.94, 0.9), (1, 0.93, 0.35), (1, 0.8, 0.1), (1, 0.64, 0.05), (1, 0.46, 0.05), (1, 0.27, 0.1),
+  (0.96, 0.1, 0.25), (0.92, 0.08, 0.5), (0.8, 0.1, 0.72), (0.6, 0.15, 0.85), (0.4, 0.2, 0.95), (0.15, 0.25, 1)
+]
+// Those that were born in the four pastures.
+const born_inks: [float32x3; 4] = [(1, 0.2, 0.15), (0.2, 0.65, 1), (1, 0.85, 0.1), (0.85, 0.3, 1)]
+// What the light is like in the four pastures.
+const tints: [float32x3; 4] = [(1, 1, 1), (1.18, 1.02, 0.72), (0.72, 0.95, 1.12), (1.06, 0.92, 1.05)]
+const lawn: Lattices.Lattice = Lattices.Lattice(seed = 0x6d65)
+const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+
+// How large the grass is on a screen of this shape: round things stay round.
+fn grass_scale(window: float32x2) -> float32x2 {
+  let step = min(0.115, 0.2 * window.y / window.x)
+  return (step, step * window.x / window.y)
+}
+
+// From a place of the pasture to the screen.
+fn placed(at: float32x2, window: float32x2) -> float32x2 { return (at - (8, 4.4)) * grass_scale(window = window) }
+
+// Noise around 0 at a place of the grass.
+fn rough(at: float32x2) -> float32 {
+  let cell: i32x2 = (sat(floor(at.x)), sat(floor(at.y)))
+  return Perlin.value(on = lawn, cell = cell, at = at - (float32(cell.x), float32(cell.y)))
+}
+
+// How far the night has come at this hour, from 0 to 1.
+fn night(hour: u32) -> float32 {
+  let part = float32(hour) / float32(day)
+  return clamp((part - 0.62) * 7, 0, 1) * clamp((1 - part) * 14, 0, 1)
+}
+
+// The light at a place of the grass: that of the pasture by day, the moon by night, and what comes out of the door.
+fn light(at: float32x2, tint: float32x3, dark: float32) -> float32x3 {
+  let moon: float32x3 = (0.2, 0.3, 0.62)
+  // It falls out of the door and gets wider.
+  let ahead = max(at.y - 1.7, 0)
+  let aside = abs(at.x - 8) / (0.45 + ahead * 0.55)
+  let beam = clamp(1.3 - aside, 0, 1) * clamp(1.15 - ahead * 0.26, 0, 1) * (if at.y < 1.7 then 0 else 1)
+  return tint * (1 - dark) + (moon + (1.5, 0.85, 0.3) * beam) * dark
+}
+
+// One plane behind all, and the squares of the grass with the traces of the flock.
+pass ground: graphics(screen, clear = (0.05, 0.09, 0.05, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, trace: float32, shade: float32) {
+    if n == 0 {
+      let at = (8, 4.4) + corners[i] / grass_scale(window = screen_size)
+      return ((corners[i], 0, 1), at, 0, 0.5)
+    }
+    let square = u32(n) - 1
+    let column = square % across + (if corners[i].x > 0 then 1 else 0)
+    let row = square / across + (if corners[i].y > 0 then 1 else 0)
+    let worn_here = latest(worn[min(row, down - 1) * across + min(column, across - 1)])
+    let at = (float32(column), float32(row)) * 0.5
+    ((placed(at = at, window = screen_size), 0, 1), at, clamp((float32(worn_here) - 250) / 1300, 0, 0.9), 1)
+  }
+  fragment(at: float32x2, trace: float32, shade: float32) -> color0 {
+    let blades = rough(at = at * 3.7)
+    let green: float32x3 = (0.13, 0.24, 0.1) * (1 + rough(at = at * 0.6) * 0.55 + blades * 0.22)
+    let earth: float32x3 = (0.42, 0.28, 0.15) * (1 + blades * 0.3)
+    let all = light(at = at, tint = tints[latest(side)], dark = night(hour = latest(book.hour)))
+    ((green * (1 - trace) + earth * trace) * all * shade, 1)
+  }
+  draw 6, instances = squares + 1
+}
+
+const rails: u32 = 6
+const slats: u32 = 68
+
+// The rails with the gates in them, the posts, and the barn.
+pass fence: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let wood: float32x3 = if latest(culprit) != 0 then (0.95, 0.08, 0.05) else (0.5, 0.36, 0.2)
+    let says: float32x3 = if latest(shut_for) > 0 then (1, 0.1, 0.05)
+        else if latest(cut_for) > 0 then (1, 0.6, 0.05)
+        else (0.3, 0.85, 0.35)
+    let one = plank(n = u32(n), wood = wood, says = says)
+    let dark = night(hour = latest(book.hour))
+    // What says something is to be seen by night too, and so is the open door.
+    let is_said = latest(culprit) != 0 or (n >= rails + 64 and n < rails + slats)
+    let moonlit = one.ink * (light(at = one.middle, tint = (1, 1, 1), dark = dark))
+    let door: float32x3 = (1, 0.72, 0.3) * dark + one.ink * (1 - dark)
+    let ink = if n == rails + slats + 2 then door else if is_said then one.ink else moonlit
+    ((placed(at = one.middle + corners[i] * one.half, window = screen_size), 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = rails + slats + 5
+}
+
+struct Plank { middle: float32x2 half: float32x2 ink: float32x3 }
+
+fn plank(n: u32, wood: float32x3, says: float32x3) -> Plank {
+  if n < 2 { return Plank(middle = (8, float32(n) * 9), half = (8.05, 0.05), ink = wood) }
+  if n < rails {
+    let is_top = n % 2 == 1
+    return Plank(middle = (if n < 4 then 0 else 16, if is_top then 7.5 else 1.5), half = (0.05, 1.5), ink = wood)
+  }
+  if n < rails + 44 {
+    let k = n - rails
+    return Plank(middle = (float32(k % 22) * 16 / 21, float32(k / 22) * 9), half = (0.07, 0.2), ink = wood * 0.8)
+  }
+  if n < rails + 64 {
+    let k = n - rails - 44
+    let up = float32(k % 5) * 0.75
+    return Plank(
+      middle = (float32(k / 10) * 16, if k % 10 < 5 then up else 9 - up),
+      half = (0.07, 0.2),
+      ink = wood * 0.8,
+    )
+  }
+  if n < rails + slats {
+    // The posts of the gates say whether one can go through.
+    let k = n - rails - 64
+    return Plank(middle = (float32(k / 2) * 16, if k % 2 == 0 then 3 else 6), half = (0.13, 0.26), ink = says)
+  }
+  return match n - rails - slats {
+    0 { Plank(middle = (8, 1.2), half = (1.3, 0.75), ink = (0.42, 0.12, 0.09)) }
+    1 { Plank(middle = (8, 0.65), half = (1.45, 0.3), ink = (0.28, 0.2, 0.17)) }
+    2 { Plank(middle = (8, 1.6), half = (0.42, 0.4), ink = (0.06, 0.04, 0.03)) }
+    3 { Plank(middle = (6.98, 1.4), half = (0.05, 0.55), ink = (0.8, 0.74, 0.62)) }
+    else { Plank(middle = (9.02, 1.4), half = (0.05, 0.55), ink = (0.8, 0.74, 0.62)) }
+  }
+}
+
+pass sheep: graphics(screen, blend = over) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, place: float32x2, ink: float32x3, face: float32x3, ring: float32) {
+    if let one = shown(flock[n]) {
+      // Often a question is open for less than a frame, so its mark goes out over two seconds.
+      let since: u64 = sat(latest(book.tick) - u64(one.spoke))
+      let glow: float32 = if one.asked then 1
+          else if one.spoke != 0 then clamp(1 - float32(u32(min(since, 120))) / 120, 0, 1)
+          else 0
+      // The black sheep is the one that lied about its way.
+      let is_black = one.hop >= lied
+      let plain: float32x3 = if is_black then (0.07, 0.06, 0.08) else far_inks[0]
+      let is_wanted = latest(culprit) == one.mark + 1
+      let ink = match shown(lens.view) {
+        plain { plain }
+        asked { plain * (1 - glow) + (1, 0.05, 0.02) * glow }
+        travelled { far_inks[min(one.hop, 11)] }
+        strangers { born_inks[one.mark / quarter] }
+      }
+      let way = one.pace
+      let long = sqrt(way.x * way.x + way.y * way.y)
+      let front: float32x2 = if long > 0.01 then way / long else (1, 0)
+      let off = corners[i] * (if is_wanted then 0.5 else 0.26)
+      let at = one.at + front * off.x + (-front.y, front.x) * off.y
+      let all = light(at = one.at, tint = (1, 1, 1), dark = night(hour = latest(book.hour)))
+      let face: float32x3 = if is_black then (0.9, 0.85, 0.75) else (0.1, 0.08, 0.08)
+      let wool = if shown(lens.view) == .plain then ink * all else ink
+      return ((placed(at = at, window = screen_size), 0, 1), corners[i], wool, face, if is_wanted then 1 else 0)
+    }
+    return ((2, 2, 0, 1), (0, 0), (0, 0, 0), (0, 0, 0), 0)
+  }
+  // Seen from above, with the head at the front, and in a ring if it is wanted.
+  fragment(place: float32x2, ink: float32x3, face: float32x3, ring: float32) -> color0 {
+    let far = sqrt(place.x * place.x + place.y * place.y)
+    let band = clamp((0.1 - abs(far - 0.86)) * 14, 0, 1) * ring
+    let at = place * (1 + 0.92 * ring)
+    let body = sqrt((at.x + 0.18) * (at.x + 0.18) + at.y * at.y * 1.7)
+    let head = sqrt((at.x - 0.62) * (at.x - 0.62) + at.y * at.y)
+    let is_body = clamp((0.62 - body) * 9, 0, 1)
+    let is_head = clamp((0.26 - head) * 9, 0, 1)
+    let shadow = clamp((0.8 - body) * 4, 0, 1) * 0.5
+    let wool = ink * (1.05 - body * 0.5)
+    let all = max(max(max(is_body, is_head), shadow), band)
+    (wool * is_body * (1 - is_head) + face * is_head + (1, 0.08, 0.05) * band, all)
+  }
+  draw 6, instances = room
+}
+
+pass pack: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2) {
+    if let at = shown(dogs.at[n]) {
+      return ((placed(at = at + corners[i] * 0.45, window = screen_size), 0, 1), corners[i])
+    }
+    return ((2, 2, 0, 1), (0, 0))
+  }
+  fragment(at: float32x2) -> color0 {
+    let far = sqrt(at.x * at.x + at.y * at.y)
+    let dog = clamp((0.6 - far) * 9, 0, 1)
+    let ring = clamp((0.1 - abs(far - 0.88)) * 12, 0, 1)
+    ((0.05, 0.04, 0.04) * dog + (1, 0.85, 0.3) * ring, max(dog, ring))
+  }
+  draw 6, instances = Dogs.most
+}
+
+const lights: u32 = 64
+
+// A light for each sheep that a dog drove through a gate of this pasture, in a row for each dog.
+pass score: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let k = u32(n) / lights
+    let nth = u32(n) % lights
+    let is_lit = nth < latest(drove[k])
+    if not is_lit { return ((2, 2, 0, 1), (0, 0, 0)) }
+    let at: float32x2 = (0.125 + float32(nth) * 0.25, 9.32 + float32(k) * 0.2)
+    ((placed(at = at + corners[i] * (0.08, 0.06), window = screen_size), 0, 1), (1, 0.85, 0.3))
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = lights * Dogs.most
 }
 
 world west {
   rate 60
-  port beyond from east.enter
-  Meadow(born = 6, beyond = beyond)
+  seat gamepads from arrive
+  port leftward from fell.enter
+  port rightward from east.enter
+  port onward from east.arrive
+  port wanted from warden.wanted
+  Lens()
+  Dogs(gamepads = gamepads, onward = onward)
+  Meadow(nth = 0, fast = 0.05, leftward = leftward, rightward = rightward, wanted = wanted, dogs = Dogs, lens = Lens)
   export enter = Meadow.enter
-  budget { cpu 128 KiB, gpu 1 MiB }
+  export arrive = Dogs.arrive
+  export book = Meadow.book
+  export here = Meadow.here
+  export held = Meadow.held
+  export order = Meadow.order
+  export crossing = Meadow.crossing
+  export look = Lens.look
+  budget { cpu 5 MiB, gpu 2 MiB }
 }
 
 world east {
   rate 60
-  port beyond from west.enter
-  Meadow(born = 0, beyond = beyond)
+  seat gamepads from arrive
+  port leftward from west.enter
+  port rightward from moor.enter
+  port onward from moor.arrive
+  port wanted from warden.wanted
+  Lens()
+  Dogs(gamepads = gamepads, onward = onward)
+  Meadow(nth = 1, fast = 0.05, leftward = leftward, rightward = rightward, wanted = wanted, dogs = Dogs, lens = Lens)
   export enter = Meadow.enter
-  budget { cpu 128 KiB, gpu 1 MiB }
+  export arrive = Dogs.arrive
+  export book = Meadow.book
+  export here = Meadow.here
+  export held = Meadow.held
+  export order = Meadow.order
+  export crossing = Meadow.crossing
+  export look = Lens.look
+  budget { cpu 5 MiB, gpu 2 MiB }
+}
+
+// The two behind have slow clocks, so a question to them is open for many ticks of the others.
+world moor {
+  rate 12
+  seat gamepads from arrive
+  port leftward from east.enter
+  port rightward from fell.enter
+  port onward from fell.arrive
+  port wanted from warden.wanted
+  Lens()
+  Dogs(gamepads = gamepads, onward = onward, step = 0.6)
+  Meadow(nth = 2, fast = 0.25, leftward = leftward, rightward = rightward, wanted = wanted, dogs = Dogs, lens = Lens)
+  export enter = Meadow.enter
+  export arrive = Dogs.arrive
+  export book = Meadow.book
+  export here = Meadow.here
+  export held = Meadow.held
+  export order = Meadow.order
+  export crossing = Meadow.crossing
+  export look = Lens.look
+  budget { cpu 5 MiB, gpu 2 MiB }
+}
+
+world fell {
+  rate 4
+  seat gamepads from arrive
+  port leftward from moor.enter
+  port rightward from west.enter
+  port onward from west.arrive
+  port wanted from warden.wanted
+  Lens()
+  Dogs(gamepads = gamepads, onward = onward, step = 1.8)
+  Meadow(nth = 3, fast = 0.75, leftward = leftward, rightward = rightward, wanted = wanted, dogs = Dogs, lens = Lens)
+  export enter = Meadow.enter
+  export arrive = Dogs.arrive
+  export book = Meadow.book
+  export here = Meadow.here
+  export held = Meadow.held
+  export order = Meadow.order
+  export crossing = Meadow.crossing
+  export look = Lens.look
+  budget { cpu 5 MiB, gpu 2 MiB }
 }

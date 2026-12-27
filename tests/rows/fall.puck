@@ -1,0 +1,45 @@
+/// Two worlds with states of some pages that change each tick. One fails at tick [last] + 1, after it has changed its
+/// state for that tick. Both must have what they had after [last] then, although the node hashes such a state only now
+/// and then.
+module Fall
+
+export const last: u32 = 100
+const cells: u32 = 16384
+
+random dice
+
+export state {
+  cells_of: [u32; cells] = 0
+  ticks: u32 = 0
+}
+
+tick {
+  wrap(ticks += 1)
+  for i in 0..64 { cells_of[random_at(dice, i) % cells] = ticks }
+}
+
+world stands {
+  rate 60
+  Fall()
+  export ticks = Fall.ticks
+  budget { cpu 1 MiB, gpu 1 MiB }
+}
+
+/// The world of [Fall] that fails.
+module Falls
+
+input fall: Fall
+
+tick {
+  if fall.ticks > Fall.last {
+    var rounds: u32 = 0
+    while rounds < fall.ticks bound 50 { sat(rounds += 1) }
+  }
+}
+
+world falls {
+  rate 60
+  Fall()
+  Falls(fall = Fall)
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

@@ -1,0 +1,552 @@
+/// A disk made of memory ([Services.Disk]), for examples of what a program does when a disk is full, a file is held, a
+/// folder is closed or the power goes. It goes by the rules and the numbers of Linux.
+///
+///     let w = stack(Disk.World)
+///     let root = Disk.begin(&w)                        // "/0000007ffe12a3b0"
+///     let path = room.joined([root, "/a/b.txt"])
+///     w.refuse(3, 28, 1)                               // The third call from now on finds the disk full.
+///     not FileSystem.write(path, "one", .stored, FileSystem.How(), &why) and why.kind == .no_room
+///     w.cut_power()
+///     FileSystem.read(path, 100, &room, &why) == "zero"
+///
+/// An example has no memory of its own but its stack, and no function can keep an address between two calls (`X002`).
+/// So the first part of each path says where the world lies, and the number of an open file where that does. Nothing
+/// else is shared, and two of them can stand beside each other. A path that is not from such a root on names nothing.
+raw module Disk
+import Services
+import Texts
+import Views
+
+const holds: Services.Disk = Services.Disk(
+  kind_of = kind_of,
+  open = open,
+  create = create,
+  size_of = size_of,
+  read = read,
+  read_at = read_at,
+  write_at = write_at,
+  append = append,
+  flush = flush,
+  close = close,
+  flush_at = flush_at,
+  move = move,
+  remove = remove,
+  make_folder = make_folder,
+  remove_folder = remove_folder,
+  open_folder = open_folder,
+  next_in = next_in,
+  close_folder = close_folder,
+  may_run = may_run,
+)
+
+// By the names of `errno.h`.
+const no_entry: u32 = 2
+const no_file_open: u32 = 9
+const no_permission: u32 = 13
+const is_there: u32 = 17
+const no_directory: u32 = 20
+const is_directory: u32 = 21
+const invalid: u32 = 22
+const no_room: u32 = 28
+const too_long: u32 = 36
+const not_empty: u32 = 39
+const circle: u32 = 40
+const no_name: u32 = 84
+
+/// The longest name of a file here.
+export const longest_name: u32 = 40
+/// The most bytes that a file has here.
+export const most_bytes: u32 = 64
+const most_names: u32 = 20
+const most_open: u32 = 4
+const most_links: u32 = 4
+const root_bytes: u32 = 17
+
+// What a file or a folder is, apart from its names. What was flushed is what a loss of power leaves.
+export struct Node {
+  kind: Services.Kind = .absent
+  rights: Services.Rights = .ordinary
+  is_closed: bool = false
+  count: u32 in 0..=most_bytes = 0
+  flushed: u32 in 0..=most_bytes = 0
+  leads_to: u32 in 0..most_names = 0
+  bytes: [u8; most_bytes]
+  kept: [u8; most_bytes]
+}
+
+// A name in the folder [parent]. The node 0 is the root, which has none.
+export struct Name {
+  is_there: bool = false
+  parent: u32 in 0..most_names = 0
+  node: u32 in 0..most_names = 0
+  count: u32 in 0..=longest_name = 0
+  text: [u8; longest_name]
+}
+
+export struct Open {
+  world: ptr = null node: u32 in 0..most_names = 0 at: u64 = 0 is_open: bool = false use: Services.Use = .reads
+}
+
+/// The disk. Begin it with [begin], and leave it where it is.
+export struct World {
+  nodes: [Node; most_names]
+  now: [Name; most_names]
+  // The names that lie on the disk.
+  kept: [Name; most_names]
+  opens: [Open; most_open]
+  /// How many calls were made. Whoever wants each of them refused once goes up to what one good try has made.
+  calls: u32 = 0
+  refuses_at: u32 = 0
+  refuses_for: u32 = 0
+  code: u32 = 0
+  /// The most bytes that one call writes or reads, as a system is free to do less than it was asked for.
+  at_once: u32 in 1..=most_bytes = 5
+  root: [u8; root_bytes]
+}
+
+// ---- For trials
+
+/// Begins an empty disk, and returns the path of its root.
+export positional fn begin(w: &World) -> [u8] {
+  w.nodes[0].kind = .folder
+  w.root[0] = '/'
+  let at = u64(address(w))
+  for i in 0..16 {
+    let digit = u8((at >> (60 - 4 * i)) & 15)
+    w.root[i + 1] = if digit < 10 then '0' + digit else 'a' - 10 + digit
+  }
+  return w.root
+}
+
+/// Has the call [nth] from now on be refused with [code], a number of Linux, and the ones behind it until it was
+/// refused [times] times. All before it are done. Whoever holds a file for a while refuses with 26 (`ETXTBSY`).
+export positional fn refuse(w: &World, nth: u32 in 1.., code: u32, times: u32) {
+  w.refuses_at = sat(w.calls + nth)
+  w.refuses_for = times
+  w.code = code
+}
+
+/// Takes what was not flushed away, and closes all files. From now on nothing is refused.
+export positional fn cut_power(w: &World) {
+  for i in 0..most_names {
+    let name = &w.now[i]
+    let kept = &w.kept[i]
+    copy_name(from = &kept, to = &name)
+    let node = &w.nodes[i]
+    node.count = node.flushed
+    for k in 0..most_bytes { node.bytes[k] = node.kept[k] }
+  }
+  for i in 0..most_open { w.opens[i].is_open = false }
+  w.refuses_for = 0
+}
+
+/// Lets nobody into the file or folder at [path], or lets them in again.
+export positional fn shut(w: &World, path: [u8], is_shut: bool) {
+  let place = locate(path, true)
+  if place.code == 0 and place.is_there { w.nodes[place.node].is_closed = is_shut }
+}
+
+/// Makes a link at [path] that leads to what lies at [to].
+export positional fn link(w: &World, path: [u8], to: [u8]) -> bool {
+  let end = locate(to, false)
+  let node = named_new(&w, path, .link, .ordinary)
+  if node.code != 0 or not end.is_there { return false }
+  w.nodes[node.value % most_names].leads_to = end.node
+  return true
+}
+
+/// How many files and folders are open.
+export positional fn open_count(w: &World) -> u32 { return count(for one in w.opens where one.is_open) }
+
+/// Who may do what with the file at [path], or `none` if there is none.
+export positional fn rights_of(w: &World, path: [u8]) -> Services.Rights? {
+  let place = locate(path, true)
+  if place.code != 0 or not place.is_there { return none }
+  return w.nodes[place.node].rights
+}
+
+// ---- Below
+
+fn copy_name(from: &Name, to: &Name) {
+  to.is_there = from.is_there
+  to.parent = from.parent
+  to.node = from.node
+  to.count = from.count
+  for k in 0..longest_name { to.text[k] = from.text[k] }
+}
+
+fn world_at(at: ptr) -> &[World] { return view_from_pointer(&[World], at, if at == null then 0 else 1) }
+
+// Counts a call of [w], and gives the number that it is refused with, or 0.
+fn met(w: &World) -> u32 {
+  sat(w.calls += 1)
+  return if w.calls >= w.refuses_at and w.calls - w.refuses_at < w.refuses_for then w.code else 0
+}
+
+// Where a path leads: its last part [name] in the folder [parent], and the [node] of that if it [is_there].
+struct Place {
+  code: u32 = 0
+  world: ptr = null
+  parent: u32 in 0..most_names = 0
+  node: u32 in 0..most_names = 0
+  is_there: bool = false
+  name: [u8] = ""
+}
+
+// The name [text] in the folder [parent].
+fn find(w: &World, parent: u32, text: [u8]) -> u32 in 0..most_names? {
+  for i in 0..most_names {
+    let one = &w.now[i]
+    if one.is_there and one.parent == parent and one.text[0..one.count] == text { return i }
+  }
+  return none
+}
+
+// The world that [path] begins with, whose root is [root_bytes] long.
+fn world_of(path: [u8]) -> ptr {
+  let digits = path[1..root_bytes] else { return null }
+  if path[0] != '/' or (path[root_bytes] else '/') != '/' { return null }
+  return ptr(wrap(u64(Texts.parse_hexadecimal(text = digits) else 0)))
+}
+
+// Goes along [path], through links on the way and with [follows] through one at its end. It counts no call.
+positional fn locate(path: [u8], follows: bool) -> Place {
+  if path == "" or any(for c in path { c == '\0' }) { return Place(code = no_name) }
+  let at = world_of(path = path)
+  let all = &world_at(at = at)
+  if length(all) == 0 { return Place(code = no_entry) }
+  let w = &all[0]
+  var own = Place(world = at, is_there = true)
+  let rest = stack(Texts.Cursor(rest = path[root_bytes..] else ""))
+  while rest.rest != "" bound 4096 {
+    let part = rest.read_part('/')
+    if part == "" or part == "." { continue }
+    if not own.is_there { return Place(code = no_entry) }
+    let folder = &w.nodes[own.node]
+    if folder.kind != .folder { return Place(code = no_directory) }
+    if folder.is_closed { return Place(code = no_permission) }
+    if length(part) > longest_name { return Place(code = too_long) }
+    own.parent = own.node
+    own.name = part
+    if part == ".." {
+      for one in 0..most_names {
+        if w.now[one].is_there and w.now[one].node == own.node { own.node = w.now[one].parent break }
+      }
+      continue
+    }
+    let name = find(w = &w, parent = own.parent, text = part) else {
+      own.is_there = false
+      continue
+    }
+    own.node = w.now[name].node
+    if w.nodes[own.node].kind != .link or (rest.rest == "" and not follows) { continue }
+    for _ in 0..most_links { if w.nodes[own.node].kind == .link { own.node = w.nodes[own.node].leads_to } }
+    if w.nodes[own.node].kind == .link { return Place(code = circle) }
+  }
+  return own
+}
+
+// Does [locate] as a call that can be refused.
+positional fn asked(path: [u8], follows: bool) -> Place {
+  let own = locate(path, follows)
+  let all = &world_at(at = own.world)
+  if length(all) == 0 { return own }
+  let code = met(w = &all[0])
+  return if code == 0 then own else Place(code = code)
+}
+
+// Gives something new the name at the end of [path]. The [Services.Answer.value] is its node.
+positional fn named_new(w: &World, path: [u8], kind: Services.Kind, rights: Services.Rights) -> Services.Answer {
+  let place = locate(path, false)
+  if place.code != 0 { return Services.Answer(code = place.code) }
+  if place.is_there { return Services.Answer(code = is_there) }
+  let node = first(for i in 1..most_names where not is_used(w = &w, node = i)) else {
+    return Services.Answer(code = no_room)
+  }
+  let name = first(for i in 0..most_names where not w.now[i].is_there) else { return Services.Answer(code = no_room) }
+  let own = &w.nodes[node]
+  own.kind = kind
+  own.rights = rights
+  own.is_closed = false
+  own.count = 0
+  own.flushed = 0
+  set_name(name = &w.now[name], parent = place.parent, node = node, text = place.name)
+  return Services.Answer(value = node)
+}
+
+fn set_name(name: &Name, parent: u32 in 0..most_names, node: u32 in 0..most_names, text: [u8]) {
+  name.is_there = true
+  name.parent = parent
+  name.node = node
+  name.count = min(length(text), longest_name)
+  for k in 0..name.count { name.text[k] = text[k] else 0 }
+}
+
+// Whether a name, also one on the disk, or an open file has [node].
+fn is_used(w: &World, node: u32) -> bool {
+  for i in 0..most_names {
+    if w.now[i].is_there and w.now[i].node == node { return true }
+    if w.kept[i].is_there and w.kept[i].node == node { return true }
+  }
+  return any(for one in w.opens { one.is_open and one.node == node })
+}
+
+fn answer(code: u32) -> Services.Answer { return Services.Answer(code = code) }
+
+// ---- Files
+
+export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
+  let own = asked(path, follows)
+  if own.code != 0 { return answer(code = own.code) }
+  if not own.is_there { return answer(code = no_entry) }
+  let all = &world_at(at = own.world)
+  return Services.Answer(value = if length(all) == 0 then 0 else u32(all[0].nodes[own.node].kind))
+}
+
+export fn may_run(path: [u8]) -> u32 {
+  let own = asked(path, true)
+  if own.code != 0 { return own.code }
+  if not own.is_there { return no_entry }
+  let all = &world_at(at = own.world)
+  if length(all) == 0 or all[0].nodes[own.node].rights != .program { return no_permission }
+  return 0
+}
+
+// Opens [node] of [w]. The number is the address of its row.
+fn opened(w: &World, node: u32 in 0..most_names, use: Services.Use) -> Services.Answer {
+  for i in 0..most_open {
+    let one = &w.opens[i]
+    if one.is_open { continue }
+    one.world = address(w)
+    one.node = node
+    one.at = 0
+    one.is_open = true
+    one.use = use
+    return Services.Answer(value = u64(address(one)))
+  }
+  return answer(code = 24)      // EMFILE
+}
+
+export fn open(path: [u8], use: Services.Use) -> Services.Answer {
+  let own = asked(path, true)
+  if own.code != 0 { return answer(code = own.code) }
+  let all = &world_at(at = own.world)
+  if length(all) == 0 { return answer(code = no_entry) }
+  let w = &all[0]
+  if not own.is_there {
+    if use == .reads or use == .goes_on { return answer(code = no_entry) }
+    let made = named_new(&w, path, .file, .ordinary)
+    if made.code != 0 { return made }
+    return opened(w = &w, node = made.value % most_names, use = use)
+  }
+  if use == .creates { return answer(code = is_there) }
+  let node = &w.nodes[own.node]
+  if node.kind == .folder { return answer(code = is_directory) }
+  if node.is_closed { return answer(code = no_permission) }
+  if use == .empties { node.count = 0 }
+  return opened(w = &w, node = own.node, use = use)
+}
+
+export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer {
+  let own = asked(path, false)
+  let all = &world_at(at = own.world)
+  if length(all) == 0 { return answer(code = max(own.code, 1)) }
+  let w = &all[0]
+  let given = if like == "" then rights else (rights_of(&w, like) else rights)
+  let made = named_new(&w, path, .file, given)
+  if made.code != 0 { return made }
+  return opened(w = &w, node = made.value % most_names, use = .creates)
+}
+
+// The row of the open file `file` with its world and what a call to it is refused with.
+struct Row { code: u32 = 0 world: ptr = null node: u32 in 0..most_names = 0 at: u64 = 0 use: Services.Use = .reads }
+
+fn row(file: u64) -> Row {
+  let own = view_from_pointer(&[Open], ptr(file), if file == 0 then 0 else 1)
+  if length(own) == 0 or not own[0].is_open { return Row(code = no_file_open) }
+  let one = &own[0]
+  let all = &world_at(at = one.world)
+  let code = if length(all) == 0 then no_file_open else met(w = &all[0])
+  return Row(code = code, world = one.world, node = one.node, at = one.at, use = one.use)
+}
+
+export fn size_of(file: u64) -> Services.Answer {
+  let own = row(file = file)
+  let all = &world_at(at = own.world)
+  if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
+  return Services.Answer(value = all[0].nodes[own.node].count)
+}
+
+export fn read(file: u64, to: &[u8]) -> Services.Answer {
+  let own = &view_from_pointer(&[Open], ptr(file), if file == 0 then 0 else 1)
+  if length(own) == 0 { return answer(code = no_file_open) }
+  let got = read_at(file = file, at = own[0].at, to = &to)
+  if got.code == 0 { sat(own[0].at += got.value) }
+  return got
+}
+
+export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
+  let own = row(file = file)
+  let all = &world_at(at = own.world)
+  if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
+  let node = &all[0].nodes[own.node]
+  let from = min(at, node.count)
+  let some = min(length(to), sat(node.count - from), all[0].at_once)
+  Views.copy(to = to, from = node.bytes[from..from + some]) else { return answer(code = invalid) }
+  return Services.Answer(value = some)
+}
+
+export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
+  let own = row(file = file)
+  let all = &world_at(at = own.world)
+  if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
+  if own.use == .reads or own.use == .appends { return answer(code = no_file_open) }
+  return put(node = &all[0].nodes[own.node], at = at, bytes = bytes[0..min(length(bytes), all[0].at_once)])
+}
+
+export fn append(file: u64, bytes: [u8]) -> Services.Answer {
+  let own = row(file = file)
+  let all = &world_at(at = own.world)
+  if own.code != 0 or length(all) == 0 { return answer(code = max(own.code, 1)) }
+  let node = &all[0].nodes[own.node]
+  return put(node = &node, at = node.count, bytes = bytes[0..min(length(bytes), all[0].at_once)])
+}
+
+fn put(node: &Node, at: u64, bytes: [u8]) -> Services.Answer {
+  if bytes == "" { return Services.Answer() }
+  if at >= most_bytes { return answer(code = no_room) }
+  let some = min(length(bytes), most_bytes - at)
+  for k in node.count..most_bytes { if k < at { node.bytes[k] = 0 } }
+  for k in 0..some { node.bytes[at + k] = bytes[k] else { break } }
+  node.count = max(node.count, at + some)
+  return Services.Answer(value = some)
+}
+
+export fn flush(file: u64) -> u32 {
+  let own = row(file = file)
+  let all = &world_at(at = own.world)
+  if own.code != 0 or length(all) == 0 { return max(own.code, 1) }
+  flush_node(node = &all[0].nodes[own.node])
+  return 0
+}
+
+fn flush_node(node: &Node) {
+  node.flushed = node.count
+  for k in 0..most_bytes { node.kept[k] = node.bytes[k] }
+}
+
+export fn close(file: u64) -> u32 {
+  let own = row(file = file)
+  if own.world == null { return max(own.code, 1) }
+  view_from_pointer(&[Open], ptr(file), 1)[0].is_open = false
+  return own.code
+}
+
+export fn flush_at(path: [u8]) -> u32 {
+  let own = asked(path, true)
+  if own.code != 0 { return own.code }
+  if not own.is_there { return no_entry }
+  let all = &world_at(at = own.world)
+  if length(all) == 0 { return no_entry }
+  let w = &all[0]
+  if w.nodes[own.node].kind != .folder {
+    flush_node(node = &w.nodes[own.node])
+    return 0
+  }
+  // A place that one of the names has now can have been another folder's.
+  for i in 0..most_names { if w.kept[i].is_there and w.kept[i].parent == own.node { w.kept[i].is_there = false } }
+  for i in 0..most_names {
+    if not w.now[i].is_there or w.now[i].parent != own.node { continue }
+    // What lies on the disk under two names after a move is there under the new one alone.
+    let to = first(for k in 0..most_names where not w.kept[k].is_there) else { return no_room }
+    copy_name(from = &w.now[i], to = &w.kept[to])
+  }
+  return 0
+}
+
+// ---- Names
+
+export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
+  let own = asked(from, false)
+  if own.code != 0 { return answer(code = own.code) }
+  let all = &world_at(at = own.world)
+  if not own.is_there or length(all) == 0 { return answer(code = no_entry) }
+  let w = &all[0]
+  let there = locate(to, false)
+  if there.code != 0 { return answer(code = there.code) }
+  if there.world != own.world { return answer(code = 18) }      // EXDEV
+  if there.is_there {
+    if not replaces { return answer(code = is_there) }
+    if there.node == own.node { return Services.Answer(value = 1) }
+    if w.nodes[there.node].kind == .folder { return answer(code = is_directory) }
+    if w.nodes[own.node].kind == .folder { return answer(code = no_directory) }
+    if let old_name = find(w = &w, parent = there.parent, text = there.name) { w.now[old_name].is_there = false }
+  }
+  let name = find(w = &w, parent = own.parent, text = own.name) else { return answer(code = invalid) }
+  // A folder goes into none that lies in it.
+  var above = there.parent
+  for _ in 0..most_names {
+    if above == own.node { return answer(code = invalid) }
+    for i in 0..most_names { if w.now[i].is_there and w.now[i].node == above { above = w.now[i].parent break } }
+  }
+  set_name(name = &w.now[name], parent = there.parent, node = own.node, text = there.name)
+  return Services.Answer(value = 1)
+}
+
+// Takes the name at the end of [path] away, which is that of a folder if it [is_folder].
+fn unnamed(path: [u8], is_folder: bool) -> u32 {
+  let own = asked(path, false)
+  if own.code != 0 { return own.code }
+  let all = &world_at(at = own.world)
+  if not own.is_there or length(all) == 0 { return no_entry }
+  let w = &all[0]
+  if is_folder and w.nodes[own.node].kind != .folder { return no_directory }
+  if not is_folder and w.nodes[own.node].kind == .folder { return is_directory }
+  if is_folder and any(for i in 0..most_names { w.now[i].is_there and w.now[i].parent == own.node }) {
+    return not_empty
+  }
+  let name = find(w = &w, parent = own.parent, text = own.name) else { return invalid }
+  w.now[name].is_there = false
+  return 0
+}
+
+export fn remove(path: [u8]) -> u32 { return unnamed(path = path, is_folder = false) }
+
+export fn remove_folder(path: [u8]) -> u32 { return unnamed(path = path, is_folder = true) }
+
+export fn make_folder(path: [u8]) -> u32 {
+  let own = asked(path, false)
+  if own.code != 0 { return own.code }
+  let all = &world_at(at = own.world)
+  if length(all) == 0 { return no_entry }
+  return named_new(&all[0], path, .folder, .ordinary).code
+}
+
+export fn open_folder(path: [u8]) -> Services.Answer {
+  let own = asked(path, true)
+  if own.code != 0 { return answer(code = own.code) }
+  let all = &world_at(at = own.world)
+  if not own.is_there or length(all) == 0 { return answer(code = no_entry) }
+  let node = &all[0].nodes[own.node]
+  if node.kind != .folder { return answer(code = no_directory) }
+  if node.is_closed { return answer(code = no_permission) }
+  return opened(w = &all[0], node = own.node, use = .reads)
+}
+
+export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
+  let own = row(file = folder)
+  let all = &world_at(at = own.world)
+  if own.code != 0 or length(all) == 0 { return Services.Found(code = max(own.code, 1)) }
+  let w = &all[0]
+  for i in 0..most_names {
+    if i < own.at { continue }
+    let one = &w.now[i]
+    if not one.is_there or one.parent != own.node { continue }
+    Views.copy(to = to, from = one.text[0..one.count]) else { return Services.Found(code = too_long) }
+    view_from_pointer(&[Open], ptr(folder), 1)[0].at = i + 1
+    return Services.Found(count = one.count, kind = w.nodes[one.node].kind)
+  }
+  return Services.Found()
+}
+
+export fn close_folder(folder: u64) -> u32 { return close(file = folder) }

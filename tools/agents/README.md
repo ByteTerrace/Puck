@@ -23,10 +23,11 @@ What is refused changes nothing, says why and ends with 2.
 
 ## Build it
 
-    bootstrap/seed/puckc link tools/agents src/std src/puckc/shell.puck src/puckc/letters.puck src/puckc/repositories.puck src/net/native/processes.puck src/host/faults.puck src/host/gates.puck src/host/linux src/host/children/linux --platform linux --out out/agents/puck-agents
+    bootstrap/seed/puckc link tools/agents src/puckc/letters.puck src/puckc/repositories.puck src/host/children/processes.puck src/host/faults.puck src/host/gates.puck src/host/linux src/host/children/linux --platform linux --out out/agents/puck-agents
 
 For Windows take `src/host/win`, `src/host/children/win`, `--platform windows` and `out/agents/puck-agents.exe`.
-To check it, give `check` the same paths.
+To check it, give `check` the same paths, and `src/system/*.puck` with
+`src/system/linux` or `src/system/win` besides, which `link` finds by itself.
 
 ## States
 
@@ -70,7 +71,7 @@ A message counts as taken once the CLI has acknowledged it. One that it did not 
 
 | | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Tried with | 2.1.358 | 0.178.0 | 1.6.4 |
+| Tried with | 2.1.358 | 0.180.0 (local response fixture) | 1.6.4 |
 | Started as | `claude --print`, `stream-json` both ways | `codex app-server` | `agy acp` |
 | Goes on with | `--resume` | `thread/resume` | `session/resume` |
 | A message while it works | A line of the user. It is read when the tools that run are done | `turn/steer` | Another `session/prompt` |
@@ -84,14 +85,18 @@ for is denied, the agent hears that, and the turn goes on.
 - **Claude Code** reports what a session has cost so far, as it estimates it. Its tokens are those of the agent itself,
   without the agents below it. A run that is started from within a session of Claude Code gets the variables of that one.
 - **Codex** counts the tokens of the whole session. The turn has what the count rose by. If it reports tokens that went
-  into the cache, `input` is left out, as nobody says whether they are part of the others. In a worktree
-  whose [settings](../../.codex/config.toml) have the profile `puck` it may commit: `puck-agents` names the two Git
-  folders, which lie outside of the worktree. Give what else is missing behind `--`, as `-- --config <key>=<value>`.
+  into the cache, `input` is left out, as nobody says whether they are part of the others.
+  Trust the project in Codex before starting a run: start `codex` in the main checkout once and say so.
+  Otherwise Codex skips the [project profile](../../.codex/config.toml), and the first session that may write there would
+  have Codex note the project as trusted by itself. So `puck-agents` asks first and ends the run with that reason. With the `puck` profile active, `puck-agents` adds the common Git directory and the
+  worktree's private Git directory to `thread/start` and `thread/resume` so the agent can commit.
+  A legacy `sandbox_mode` overrides the profile.
 - **Antigravity** has `--input-format stream-json` too, which takes no message while a turn runs. `agy acp` does, but it
   passes by `--settings`, so rules for one run alone cannot be given. Those of
   `~/.gemini/antigravity-cli/settings.json` hold, where on Windows a rule has to match the whole line of a command:
   `command(git reset)` does not stop `git reset --hard`, and `command(regex:(?i)git\s+reset.*)` does. A session begins
   in the mode that asks before each edit. Unless the settings chose another, it gets `auto`, as a headless run has.
+  In a linked worktree, its terminal sandbox cannot reach the repository's `.git` directory outside the worktree.
 
 ## What it cannot do
 
@@ -104,9 +109,10 @@ for is denied, the agent hears that, and the turn goes on.
 ## Try it
 
 [AgentTrials](../../tests/agenttrials/agenttrials.puck) is a program that plays all three CLIs from scripts, and tries
-`puck-agents` with that from the outside, without an account or cost. Link it as above, with `tests/agenttrials` for
-`tools/agents` and without `src/puckc/letters.puck`, and give it a new folder and the program:
+`puck-agents` with that from the outside, without an account or cost. Link it for the same system, and give it a new
+folder and the program:
 
+    bootstrap/seed/puckc link tests/agenttrials src/host/children/processes.puck src/host/faults.puck src/host/gates.puck src/host/linux src/host/children/linux --platform linux --out out/agents/agent-trials
     out/agents/agent-trials out/agents/trials out/agents/puck-agents
 
 It takes about two minutes, since only then a run counts as lost. What the CLIs themselves do only a real run can show.

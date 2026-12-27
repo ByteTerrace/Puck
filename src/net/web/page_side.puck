@@ -7,9 +7,14 @@
 /// What a page must not have is missing here: a private key, a program of the visitor and a door for others. The module
 /// is raw because the table has addresses.
 raw module PageSide
+import Bytes
+import Console
+import FileSystem
 import Os
 import Pages
+import Services
 import Surroundings
+import SystemErrors
 
 foreign sysv "net" {
   fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
@@ -130,44 +135,59 @@ fn run(given: ptr) -> u32 {
   return code
 }
 
-// ---- Files, which the page has in its memory
+// ---- Files, which the page has in its memory and keeps where it can
+
+// A file that was opened here, of which only the number goes over the table.
+positional fn file_of(number: u64) -> FileSystem.File { return FileSystem.File(number = number) }
 
 fn open_file(path: ptr, how: u32) -> u64 {
-  if how == 0 { return Os.open_read(path = path) }
-  if how == 1 { let _ = Os.remove(path = path) }
-  return Os.open_over(path = path)
+  let own = Surroundings.Use(how) else .reads
+  let use: Services.Use = match own {
+    reads { .reads }
+    begins { .empties }
+    goes_on { .goes_on }
+  }
+  let f = stack(FileSystem.File)
+  return if FileSystem.open(&f, Bytes.borrow_c_string(p = path), use, stack(SystemErrors.Failure)) then f.number else 0
 }
 
 fn size_of(file: u64) -> i64 {
-  let size = Os.file_size(file = file) else { return -1 }
-  return i64(size) else -1
+  let count = FileSystem.size_of(&stack(file_of(file)), stack(SystemErrors.Failure)) else { return -1 }
+  return i64(count) else -1
 }
 
 fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
-  if place > 0x7FFFFFFFFFFFFFFF or not Os.seek(file = file, at = place) { return -1 }
-  let got = Os.read(file = file, to = &space_at(bytes, count)) else { return -1 }
+  let to = &space_at(bytes, count)
+  let got = FileSystem.read_at(&stack(file_of(file)), place, &to, stack(SystemErrors.Failure)) else { return -1 }
   return i64(got) else -1
 }
 
 fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
-  if place > 0x7FFFFFFFFFFFFFFF or not Os.seek(file = file, at = place) { return -1 }
-  return if Os.write(file = file, bytes = text(bytes, count)) then (i64(count) else -1) else -1
+  let all = text(bytes, count)
+  if not FileSystem.write_at(&stack(file_of(file)), place, all, stack(SystemErrors.Failure)) { return -1 }
+  return i64(length(all))
 }
 
-fn close_file(file: u64) { Os.close(file = file) }
+fn close_file(number: u64) { let _ = FileSystem.close(&stack(file_of(number)), stack(SystemErrors.Failure)) }
 
+fn remove_file(path: ptr) -> u32 {
+  return if FileSystem.remove(Bytes.borrow_c_string(p = path), stack(SystemErrors.Failure)) then 1 else 0
+}
+
+// The page keeps it with the next that it stores. A page of a private window keeps nothing, and goes on all the same.
+fn move_file(from: ptr, to: ptr) -> u32 {
+  let draft = Bytes.borrow_c_string(p = from)
+  let place = Bytes.borrow_c_string(p = to)
+  return if FileSystem.move(draft, place, .visible, .anything, stack(SystemErrors.Failure)) then 1 else 0
+}
+
+// It can be made again by another sign-in, and the notes of a download may not outlast the bytes that they are of. So
+// nobody waits for the disk.
 fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
-  let _ = Os.remove(path = path)
-  let file = Os.open_new(path = path)
-  if file == 0 { return 0 }
-  let is_done = Os.write(file = file, bytes = text(bytes, count))
-  Os.close(file = file)
-  return if is_done then 1 else 0
+  let how = FileSystem.How(rights = .private)
+  let own = Bytes.borrow_c_string(p = path)
+  return if FileSystem.write(own, text(bytes, count), .visible, how, stack(SystemErrors.Failure)) then 1 else 0
 }
-
-fn remove_file(path: ptr) -> u32 { return if Os.remove(path = path) then 1 else 0 }
-
-fn move_file(from: ptr, to: ptr) -> u32 { return if Os.replace(from = from, to = to) then 1 else 0 }
 
 // ---- What the browser does
 
@@ -199,5 +219,5 @@ fn keep(how: u32, name: ptr, bytes: ptr, count: u64, to: ptr, space: u64) -> i64
 }
 
 fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
-  return if Os.warn(text = text(bytes, count)) then 1 else 0
+  return if Console.write_error(text(bytes, count)) then 1 else 0
 }

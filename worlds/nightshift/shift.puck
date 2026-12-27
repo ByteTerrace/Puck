@@ -1,24 +1,39 @@
 /// A shift lasts at most ten minutes at thirty ticks per second.
 module Shift
+input tour: Tour
 
 /// A surge strikes every thirty seconds.
 export const interval = 30 * 30
 
 /// The outcome stays visible for three seconds between shifts.
-export enum Phase {
-  working
-  won
-  lost
+export enum Phase: u32 {
+  working = 0
+  won = 1
+  lost = 2
 }
 
+/// Starting arrangement of the six sockets.
+export enum Scene { rounds blackout whiteout knot }
+
+random weather
 export state {
+  generation: u32 = 0
+  population: u32 in 1..=SpatialGrid.max_points = 64
+  interval_ticks: u32 in 1..=6 = 6
+  inspect: u32 in 1..=SpatialGrid.max_points = 24
+  retain: u32 in 1..=SpatialGrid.most_kept = 8
+  scene: Scene = .rounds
+  seed: u32 = 0
+  requested: bool = false
+  fresh: bool = false
+  initial: u32 in 0..=12 = 0
   /// Ticks since the start of this shift. Zero tells every owner to reset.
   age: u32 in 0..=18000 = 0
   /// Current result.
   phase: Phase = .working
   /// The fastest successful shift in ticks, absent until the first win.
   best: u32?
-  /// Number of moths that must reach shelter before the exit opens.
+  /// Required shelter fraction in 256ths.
   target: u32 in 128..=208 = 128
   /// Completed shifts, including the one on display.
   rounds: u32 = 0
@@ -50,7 +65,65 @@ script rest() {
   age = 0
 }
 
+begin { seed = next_random(weather) }
+
+/// Starts a new run from the given weather seed.
+export fn reset(own: &State, who: asker in 0..8, scene: Scene, seed: u32) -> bool {
+  own = State(
+    generation = own.generation,
+    population = own.population,
+    interval_ticks = own.interval_ticks,
+    inspect = own.inspect,
+    retain = own.retain,
+    scene = scene,
+    seed = seed,
+    requested = true,
+  )
+  return true
+}
+
+/// Repeats this scene with a new population and perception budget.
+export fn flock(
+  own: &State,
+  who: asker in 0..8,
+  size: u32 in 1..=SpatialGrid.max_points,
+  every: u32 in 1..=6,
+  budget: u32 in 1..=SpatialGrid.max_points,
+  kept: u32 in 1..=SpatialGrid.most_kept,
+) -> bool {
+  own = State(
+    generation = own.generation,
+    population = size,
+    interval_ticks = every,
+    inspect = budget,
+    retain = kept,
+    scene = own.scene,
+    seed = own.seed,
+    requested = true,
+  )
+  return true
+}
+
 tick {
+  if generation != tour.generation {
+    let n = tour.stage
+    state = State(
+      generation = tour.generation,
+      population = if n >= 4 then 4096 else if n == 3 then 512 else 64,
+      interval_ticks = if n >= 4 then 1 else 6,
+      inspect = if n == 5 then 4096 else if n >= 3 then 64 else 24,
+      retain = if n == 5 then 64 else 8,
+      scene = if n == 5 then .knot else if n >= 2 then .whiteout else if n == 1 then .blackout else .rounds,
+      seed = tour.seed,
+      requested = true,
+    )
+  }
+  fresh = requested
+  if requested {
+    requested = false
+    initial = if scene == .whiteout then 12 else if scene == .knot or scene == .blackout then 2 else 0
+    return
+  }
   if phase != .working { return }
   if age == 18000 {
     state.finish(false)
@@ -61,10 +134,11 @@ tick {
 
 example {
   let own = stack(State)
+  let tour = stack(Tour.State)
   own.age = 18000
-  tick(own = &own)
+  tick(own = &own, tour = &tour)
   own.phase == .lost and own.losses == 1
   // An example runs at sixty ticks per second.
-  for i in 0..180 { tick(own = &own) }
+  for i in 0..180 { tick(own = &own, tour = &tour) }
   own.phase == .working and own.age == 0 and own.rounds == 1
 }

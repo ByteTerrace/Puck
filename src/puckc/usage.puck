@@ -13,7 +13,7 @@ const lines: [Line] = [
     false,
     "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--beside]"
   ),
-  ("run", false, "                                          [--record] [--replay <file>] [--keep name=file]"),
+  ("run", false, "                                          [--record] [--twice] [--replay <file>] [--keep name=file]"),
   ("run", false, "                                          [--console] [--paused] [--json] [--no-gamepads]"),
   (
     "run",
@@ -35,6 +35,11 @@ const lines: [Line] = [
     "run",
     false,
     "                                          16 lines of each array, and all of it in state.txt beside the save."
+  ),
+  (
+    "run",
+    false,
+    "                                          A world that a fault stops before that makes the exit code 1."
   ),
   ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
   ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
@@ -97,6 +102,21 @@ const lines: [Line] = [
     "run",
     false,
     "                                          --record keeps what each world was given, as a replay in bytes."
+  ),
+  (
+    "run",
+    false,
+    "                                          --twice goes back every few ticks and runs them once more, as the node does"
+  ),
+  (
+    "run",
+    false,
+    "                                          after a fault, and stops a world that comes to another state"
+  ),
+  (
+    "run",
+    false,
+    "                                          (NOD39). Such worlds need two to three times as long to play."
   ),
   (
     "replay",
@@ -187,6 +207,11 @@ const lines: [Line] = [
   (
     "why",
     false,
+    "puckc why <path> --against <seed|path|run> [--tick n] [--seed s] [--replay <file>] [--world <name>] [--out <dir>]"
+  ),
+  (
+    "why",
+    false,
     "                                          Explain the last assignment and the values that led to it."
   ),
   (
@@ -199,6 +224,17 @@ const lines: [Line] = [
     false,
     "                                          --against finds the first difference in that field through tick n."
   ),
+  (
+    "why",
+    false,
+    "                                          Without a field it names every field that differs: at the first tick of two"
+  ),
+  (
+    "why",
+    false,
+    "                                          histories, between a replay in bytes and the save of a run, or between the"
+  ),
+  ("why", false, "                                          saves of the runs in --out and --against."),
   (
     "why",
     false,
@@ -422,7 +458,7 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "puckc states [--keep|--one]               Play every world of the checkout for ten minutes of its time, as fast as it computes,"
+    "puckc states [<world>...] [--keep] | --one Play every world of the checkout for ten minutes of its time, as fast as it computes,"
   ),
   (
     "states",
@@ -432,13 +468,20 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "                                          Then the same as both forms of WebAssembly, and saves into worlds that `run` plays."
+    "                                          Then the same as both forms of WebAssembly and with each tick played twice, and"
   ),
+  ("states", true, "                                          saves into worlds that `run` plays."),
   (
     "states",
     true,
     "                                          Each *.replay beside a world plays too, and has to come to the states that it says."
   ),
+  (
+    "states",
+    true,
+    "                                          With names, as in `puckc states pinball`, only those play, with their replays."
+  ),
+  ("states", true, "                                          What was wrong stands once more at the end."),
   (
     "states",
     true,
@@ -877,27 +920,37 @@ const lines: [Line] = [
   ),
   ("worktree", false, "puckc worktree <name>"),
   ("worktree", false, "puckc worktree remove <name>"),
+  ("worktree", false, "puckc worktree --hook"),
   (
     "worktree",
     false,
-    "                                          Make a Git worktree at .worktrees/<name> of the main checkout, on a branch"
+    "                                          Make .worktrees/<name> in the main checkout. Use the branch of that name"
   ),
   (
     "worktree",
     false,
-    "                                          of that name that begins at the commit where you stand, or on that branch"
+    "                                          or start it at the calling worktree's HEAD. Print the path."
   ),
   (
     "worktree",
     false,
-    "                                          if it is there. The last line is its path. remove takes the worktree away"
+    "                                          Use up to 100 ASCII letters, digits, dots, underscores, hyphens and /."
   ),
   (
     "worktree",
     false,
-    "                                          unless something in it is not committed, and leaves the branch. With --hook"
+    "                                          Use exact case and portable Git names. HEAD and remove are reserved."
   ),
-  ("worktree", false, "                                          it does what Claude Code asks for on standard input."),
+  (
+    "worktree",
+    false,
+    "                                          remove takes away a clean worktree, including ignored files, and keeps"
+  ),
+  (
+    "worktree",
+    false,
+    "                                          its branch. --hook reads a Claude Code worktree event on standard input."
+  ),
   ("mcp", false, "puckc mcp [--tool-timeout <seconds>]"),
   (
     "mcp",

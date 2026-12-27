@@ -9,16 +9,20 @@
 /// the same gaps; `one long` has one of 300 us more, which comes first. To try another constant of the team, change it
 /// in `src/host/team.puck` and link this again.
 ///
-///     bootstrap/seed/puckc link tools/teamclock src/host/team.puck src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out out/teamclock.exe
+///     bootstrap/seed/puckc link tools/teamclock src/host/team.puck src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out out/teamclock.exe
 ///     out/teamclock.exe 8
 ///
 /// For Linux it is `src/host/linux` and `--platform linux`. The number is that of the threads, 8 without it. A second
 /// one says how long a step is, which is measured otherwise: give both of two runs the same.
-raw module TeamClock takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell, Team, TeamClock
+raw module TeamClock takes Arenas, Boots, Bytes, Console, Cpu, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Team, TeamClock, Threads
+import Console
+import Environment
 import Faults
+import Lists
 import Os
-import Shell
+import Program
 import Sorts
+import SystemErrors
 import Team
 import Texts
 
@@ -34,7 +38,7 @@ const names: [[u8]; 5] = ["looking", "near   ", "asleep ", "idle   ", "in rows"]
 const idle: u32 = 3
 const in_rows: u32 = 4
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
 
 foreign puck {
   fn loops(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32
@@ -72,24 +76,30 @@ positional fn say_times(times: &[u64], room: &[u64; most_rounds], rounds: u32 in
     Sorts.sort(items = all, room = room)
     for at in stack([rounds / 2, rounds * 9 / 10]) {
       let tenths = (all[at] else 0) / 100
-      Shell.say("  ")
-      Shell.say_number(tenths / 10)
-      Shell.say(".")
-      Shell.say_number(tenths % 10)
+      Console.write("  ")
+      Console.write_number(tenths / 10)
+      Console.write(".")
+      Console.write_number(tenths % 10)
     }
   }
-  Shell.say("\n")
+  Console.write("\n")
+}
+
+positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
+  return (all.used()[at] else Environment.Argument()).text
 }
 
 fn command(start: ptr) -> u32 {
-  let m = stack(Shell.Shell)
-  if not Shell.open(m = &m, start = start) { return 1 }
-  let given = Shell.arguments(&m) else { return 2 }
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(1) }
+  let given = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &given, &why) { return p.end(2) }
   let memory = Os.reserve(bytes = Faults.room)
   let context = Os.reserve(bytes = 1 << 20)
-  if memory == null or context == null { return 1 }
+  if memory == null or context == null { return p.end(1) }
   Faults.begin(memory = memory)
-  if not Os.protect(at = memory, bytes = Faults.code_room, executable = true) { return 1 }
+  if not Os.protect(at = memory, bytes = Faults.code_room, executable = true) { return p.end(1) }
   store(u32, context, 32)
   var best: u64 = greatest(u64)
   for r in 0..2000 {
@@ -98,14 +108,14 @@ fn command(start: ptr) -> u32 {
     best = min(best, wrap(Os.now_ns() - before))
   }
   let own = clamp(3200000 / max(best, 1), 1, 10000)
-  let length = u32(min(Texts.parse_u64(text = given[1].text else "") else own, 10000))
+  let length = u32(min(Texts.parse_u64(text = word(&given, 1)) else own, 10000))
   store(u32, context, length)
-  Team.limit(cores = u32(min(Texts.parse_u64(text = given[0].text else "") else 8, 16)))
+  Team.limit(cores = u32(min(Texts.parse_u64(text = word(&given, 0)) else 8, 16)))
   let helpers = Team.begin(helpers = 14, stack = 1 << 18)
-  Shell.say_number(helpers + 1)
-  Shell.say(" threads, a step of ")
-  Shell.say_number(length)
-  Shell.say("\nhelpers  us  one core     team\n")
+  Console.write_number(helpers + 1)
+  Console.write(" threads, a step of ")
+  Console.write_number(length)
+  Console.write("\nhelpers  us  one core     team\n")
   let times = stack([u64; 2 * most_rounds])
   let room = stack([u64; most_rounds])
   for state in 0..5 {
@@ -147,9 +157,9 @@ fn command(start: ptr) -> u32 {
           times[way * most_rounds + r] = wrap(Os.now_ns() - before) / ticks
         }
       }
-      Shell.say(names[state])
-      Shell.say(" ")
-      Shell.say_number(us)
+      Console.write(names[state])
+      Console.write(" ")
+      Console.write_number(us)
       say_times(times[..], room, rounds)
     }
   }
@@ -180,15 +190,15 @@ fn command(start: ptr) -> u32 {
             times[way * most_rounds + r] = wrap(Os.now_ns() - before)
           }
         }
-        Shell.say(names[state])
-        Shell.say(" ")
-        Shell.say_number(calls)
-        Shell.say(" calls of ")
-        Shell.say_number(sizes[0] / 10)
-        Shell.say(if us == 0 then ", one long" else "")
+        Console.write(names[state])
+        Console.write(" ")
+        Console.write_number(calls)
+        Console.write(" calls of ")
+        Console.write_number(sizes[0] / 10)
+        Console.write(if us == 0 then ", one long" else "")
         say_times(times[..], room, 60)
       }
     }
   }
-  return 0
+  return p.end(0)
 }

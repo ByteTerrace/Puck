@@ -1,0 +1,122 @@
+/// DotLetters, digits and signs of 5 x 6 dots, for a pass that has to say a number or a word.
+///
+/// A vertex stage asks [dots] for a letter or [digit] for a place of a number, and hands the bits flat to the fragment
+/// stage, which asks [is_lit]. Nothing is stored in a texture, and a glyph that is small on the screen stays whole.
+module DotLetters
+
+/// How many dots a glyph is wide and high.
+export const width: u32 = 5
+export const height: u32 = 6
+
+/// The dots of the letter with a code of ASCII. Small letters look like capitals. An open box stands for a letter that
+/// has no glyph, so that it is seen.
+export fn dots(code: u32) -> u32 {
+  let capital = if code >= 97 and code <= 122 then code - 32 else code
+  // The rows from the top, one bit for each dot, the leftmost first.
+  return match capital {
+    ' ' { 0 }
+    '!' { 0x08421004 }
+    '"' { 0x14a00000 }
+    '#' { 0x15f51f54 }
+    '$' { 0x1f8717c4 }
+    '%' { 0x33a11173 }
+    '&' { 0x1928364d }
+    '\'' { 0x08400000 }
+    '(' { 0x04421082 }
+    ')' { 0x10421088 }
+    '*' { 0x15711d50 }
+    '+' { 0x00427c84 }
+    ',' { 0x00000088 }
+    '-' { 0x00070000 }
+    '.' { 0x0000018c }
+    '/' { 0x02211110 }
+    '0' { 0x1d19d72e }
+    '1' { 0x08c2108e }
+    '2' { 0x1d10889f }
+    '3' { 0x3c17062e }
+    '4' { 0x04654be2 }
+    '5' { 0x3f0f043e }
+    '6' { 0x0f0f462e }
+    '7' { 0x3e111108 }
+    '8' { 0x1d17462e }
+    '9' { 0x1d18bc3e }
+    ':' { 0x00c6018c }
+    ';' { 0x00c60088 }
+    '<' { 0x04442082 }
+    '=' { 0x01f07c00 }
+    '>' { 0x10410888 }
+    '?' { 0x1d111004 }
+    '@' { 0x1d1bdc1e }
+    'A' { 0x1d18fe31 }
+    'B' { 0x3d1f463e }
+    'C' { 0x1f08420f }
+    'D' { 0x3d18c63e }
+    'E' { 0x3f0f421f }
+    'F' { 0x3f0f4210 }
+    'G' { 0x1f085e2f }
+    'H' { 0x231fc631 }
+    'I' { 0x1c42108e }
+    'J' { 0x0e210a4c }
+    'K' { 0x232a6292 }
+    'L' { 0x2108421f }
+    'M' { 0x23bac631 }
+    'N' { 0x239ace31 }
+    'O' { 0x1d18c62e }
+    'P' { 0x3d18fa10 }
+    'Q' { 0x1d18d64d }
+    'R' { 0x3d18fa51 }
+    'S' { 0x1f07043e }
+    'T' { 0x3e421084 }
+    'U' { 0x2318c62e }
+    'V' { 0x2318c544 }
+    'W' { 0x2318d6aa }
+    'X' { 0x22a21151 }
+    'Y' { 0x23151084 }
+    'Z' { 0x3e11111f }
+    else { 0x3f18c63f }
+  }
+}
+
+/// The dots of one place of [value], where place 0 is that of the ones. Zeros before the first digit are left out, but
+/// for the last [least] places. A place past the tenth has no dots.
+export fn digit(value: u32, place: u32, least: u32) -> u32 {
+  var rest = value
+  for _ in 0..min(place, 10) { rest /= 10 }
+  if place > 9 { return 0 }
+  if rest == 0 and place >= max(least, 1) { return 0 }
+  return dots(code = rest % 10 + '0')
+}
+
+/// Whether the glyph with these [dots] is lit at a place in it, where (0, 0) is its top left corner and (1, 1) the one
+/// opposite.
+export fn is_lit(dots: u32, at: Tx2) -> bool where T in fixed64, float32 {
+  if at.x < 0 or at.y < 0 or at.x >= 1 or at.y >= 1 { return false }
+  let x: u32 = sat(floor(at.x * 5))
+  let y: u32 = sat(floor(at.y * 6))
+  let n = min(x, width - 1) + width * min(y, height - 1)
+  return (dots >> (width * height - 1 - n)) & 1 == 1
+}
+
+example {
+  dots(code = 'A') == dots(code = 'a')
+  dots(code = ' ') == 0
+  dots(code = '~') == 0x3f18c63f
+  dots(code = 'Z') == 0x3e11111f
+  dots(code = '0') == 0x1d19d72e
+  digit(value = 407, place = 0, least = 1) == dots(code = '7')
+  digit(value = 407, place = 1, least = 1) == dots(code = '0')
+  digit(value = 407, place = 3, least = 1) == 0
+  digit(value = 407, place = 3, least = 5) == dots(code = '0')
+  digit(value = 0, place = 0, least = 0) == dots(code = '0')
+  digit(value = 4294967295, place = 9, least = 1) == dots(code = '4')
+  // The bar of the minus is the third row, without its first and last dot.
+  let minus = dots(code = '-')
+  let middle: fixed64x2 = (0.5, 0.4)
+  let left: fixed64x2 = (0.1, 0.4)
+  let below: fixed64x2 = (0.5, 0.6)
+  let outside: fixed64x2 = (1, 0.5)
+  is_lit(dots = minus, at = middle)
+  not is_lit(dots = minus, at = left)
+  not is_lit(dots = minus, at = below)
+  not is_lit(dots = ~0u32, at = outside)
+}

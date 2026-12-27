@@ -396,7 +396,7 @@ positional fn worked(
   let long = if op == .shift_right and want.exact then longer(a.kind, c.range(b), grows(want, a.kind, a.kind))
       else .none
   if long != .none {
-    if Limbs.is_wide(long) { c.outside("arithmetic past 128 bits in the function body") }
+    if Limbs.is_wide(long) { c.outside(TellEffects.past_128) }
     let is_cut = Operators.is_cut(&c, a, long)
     let same = Operators.turn_both(&c, a, b, long)
     a = exact(&c, same.a, left.kind, is_cut)
@@ -435,7 +435,7 @@ positional fn worked(
       let _ = TellMath.together(&c, node)
       return a
     }
-    if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside("arithmetic past 128 bits in the function body") }
+    if wide.bytes() > 16 and kind.bytes() <= 16 { c.outside(TellEffects.past_128) }
     let is_cut = Operators.is_cut(&c, a, wide) or Operators.is_cut(&c, b, wide)
     let same = Operators.turn_both(&c, a, b, wide)
     if same.a.gives == .number and same.b.gives == .number { return folded(&c, op, .proved, same.a, same.b, node) }
@@ -481,6 +481,7 @@ positional fn worked(
   if op == .remainder and kind.is_signed() and (x.low.near() < 0 or y.low.near() <= 0) {
     c.outside(TellEffects.negative_remainder)
   }
+  if op == .multiply and mode == .saturate and kind.bytes() == 16 { c.outside(TellEffects.long_product) }
   if not own.divides and not own.shifts and mode != .saturate {
     let sum = Operators.work(&c, what, a, b)
     if own.checks and want.mode == .wrap {

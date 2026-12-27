@@ -1,8 +1,7 @@
 /// SHA-1 of FIPS 180-4. Two texts with the same digest can be made since 2017, so nothing rests on it here: it is for
-/// names that a protocol fixed long ago. Those are the thumbprint of a certificate (`x5t` of RFC 7515, and the search
-/// in the store of Windows) and the name of the file in which the tools of AWS keep a sign-in. For all else take
-/// [Sha256]. Such names are of short things that lie in memory as a whole, so there is no `Hasher` for pieces as in
-/// [Sha256].
+/// names that a protocol fixed long ago, such as the thumbprint of a certificate (`x5t` of RFC 7515, and the search in
+/// the store of Windows). For all else take [Sha256]. Such names are of short things that lie in memory as a whole, so
+/// there is no `Hasher` for pieces as in [Sha256].
 module Sha1
 import Cpu
 import Views

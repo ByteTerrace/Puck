@@ -1,30 +1,1133 @@
+/// A sheet of glass, up to four players, and all their fingers: draw a line and let go, and the glass parts along it.
+/// Cut it into as many equal shares as there are lights at the top. Gold rims mark near shares as you play. Win when
+/// the smallest is at least 80 percent of the largest and there are exactly as many as asked for. Whoever has no
+/// touchscreen moves the orange cursor with a stick or the arrows, and holds the lowest button or the space bar for a
+/// line. E, the top button or a right click deals another sheet. Until somebody plays, the world cuts by itself.
+///
+/// What it stresses: many touches at once and strokes that begin and end within one tick, exact geometry, and a number
+/// of panes that grows until a tick or a frame is too long. What always has to hold, or [State.fault] says what broke
+/// first:
+///
+/// - Twice the area of all panes and the dust of rounding is that of the sheet, to the last unit.
+/// - One pane per tick is checked for convexity, minimum area, exact area and bounds. One point of the sheet must be
+///   within eight units of a pane, and strictly deeper than eight units in at most one pane.
+/// - A touch that did not begin now was there in the tick before.
+///
+/// [storm] sets panes, strokes per tick and light. [light] adjusts the graphics load alone. [look] lays views over the
+/// picture, and changes nothing else. [hold] stops the glass, and [arrange] puts it into a situation that is hard to
+/// cut.
+///
+/// Where it gives in, on the Zen 2 of a Steam Deck with nothing else running, seed 7 and at most 4,096 panes: a tick
+/// goes over 2 ms with some 32 lines in it, and over the 16.7 ms that there are with 512 (20.8 ms at worst) to 576
+/// (17.2 ms on average). The processor gives in first: 4,096 panes cost the card 0.2 ms. The light alone fills a frame
+/// of 1280 by 720 with 640 to 896 bands. At rest a tick takes 0.6 us and a frame 66 us.
 module shape
+import DotLetters
 import Gamepads
-input steer: Gamepads.Gamepad
-state {
-  pos: fixed64x2 = (0, 0)
-  vel: fixed64x2 = (0, 0)
-}
+import Panes
+import PlayerDevices
+import SplitMix64
+
+input players: [PlayerDevices.State?; 4]
+random sea
+
+/// How many panes there can be, and strokes that are drawn at a time: twelve touches of four players, and the cursor.
+export const panes_most: u32 = 4096
+/// How many lines the dial can draw in one tick.
+export const strokes_most: u32 = 4096
+const tracks_most: u32 = 4 * PlayerDevices.touches_most + 1
+const cursor_track: u32 = tracks_most - 1
+/// How many ticks the histories go back.
+export const past_most: u32 = 256
+// One half-height in glass units. The sheet is square on a 16:9 display. Keep the same transform at every size
+// so normalized input, including a drag through a resize, always hits the same place on the glass.
+const width: float32 = 0.5625
+const units: i32 = 16384
+
 const accel: fixed64 = 0.004  // per tick at full stick
 const drag: fixed64 = 0.9
 const unit: fixed64 = 0.0000152587890625  // 2^-16, smallest fixed64 representable step
+
+/// A pane, how far it was moved from where it lay in the sheet, and in which tick and by which stroke it was made.
+export struct Piece { pane: Panes.Pane at: fixed64x2 = (0, 0) born: u32 = 0 stroke: u32 = 0 }
+
+/// A line that somebody draws, by whom and with what.
+export struct Track {
+  is_on: bool = false
+  armed: bool = false
+  is_seen: bool = false            /// Whether the touch was there in this tick.
+  sort: PlayerDevices.Sort = .none
+  id: u8 = 0
+  from: i32x2 = i32x2(0)
+  to: i32x2 = i32x2(0)
+}
+
+/// What broke. Only the first one is kept.
+export enum Rule: u8 {
+  none = 0
+  area = 1        /// The panes and the dust are not the sheet: [Fault.is] is what they are and [Fault.due] the sheet.
+  kept = 2        /// The pane [Fault.at] has another area than it says.
+  shape = 3       /// The pane [Fault.at] is not convex or not in the sheet.
+  twice = 4       /// So many panes have the place [State.probe] deep in them.
+  hole = 5        /// No pane has that place.
+  touch = 6       /// A touch of the player [Fault.at] went on that had never begun.
+}
+export struct Fault { rule: Rule = .none tick: u32 = 0 at: u32 = 0 is: i64 = 0 due: i64 = 0 }
+
+/// The views over the picture.
+export flags Look: u32 {
+  none = 0
+  corners = 1     /// Each pane by the number of its corners, from blue (3) to red (10).
+  ages = 2        /// Each pane by the ticks since it was cut: white is new.
+  past = 4        /// The last 256 ticks: how many panes there were, and the dust in them below that.
+  probe = 8       /// The place that this tick looked for in all panes.
+}
+
+/// What the world does: somebody cuts, the shares are shown, or the panes go home and become whole.
+export enum Phase: u8 { cutting = 0 judged = 1 mending = 2 }
+
+/// A situation for [arrange].
+export enum Scene: u8 {
+  whole = 0       /// The sheet as it begins.
+  corner = 1      /// A cross and both diagonals: eight panes that meet in one corner.
+  slivers = 2     /// Panes that are as thin as they can be, side by side.
+}
+
+export state {
+  pos: fixed64x2 = (0, 0)
+  vel: fixed64x2 = (0, 0)
+  ticks: u32 = 0
+  phase: Phase = .cutting
+  since: u32 = 0                                   /// The tick in which [State.phase] began.
+  shares: u32 in 2..=24 = 2                        /// How many equal shares are asked for.
+  fair: u32 in 0..=100 = 0                         /// The least share of the last sheet in percent of the greatest.
+  won: u32 = 0                                     /// How many sheets were nearly fair.
+  count: u32 in 1..=panes_most = 1                 /// How many panes there are.
+  dust: i64 = 0                                    /// What rounding took from twice their area, or gave.
+  lines_drawn: u64 = 0                             /// Lines tried across all sheets.
+  strokes: u32 = 0                                 /// How many lines were drawn over this sheet.
+  cuts: u32 = 0                                    /// How many panes parted since the world began.
+  refused: u32 = 0                                 /// How many did not, though a line went across them.
+  missed_touches: u32 = 0                          /// Contact starts refused upstream.
+  lost: u32 = 0                                    /// How many lines ended because their touch was gone.
+  spread: fixed64 in 0..=1 = 0                     /// How far the panes lie apart.
+  settles: u32 in 0..=120 = 0                      /// For how many ticks the panes still move.
+  manual: bool = false                             /// Somebody has taken over from the demonstration.
+  demo: bool = false                               /// The sheet belongs to the demonstration.
+  by_key: bool = false                             /// Space started the cursor stroke.
+  tracking: bool = false                           /// There may be unfinished strokes from the last tick.
+  quiet: u32 = 0                                   /// For how many ticks nobody has played.
+  storm_panes: u32 in 0..=panes_most = 0
+  rays: u32 in 0..=2048 = 0                        /// Refracted bands drawn over the sheet.
+  storm_strokes: u32 in 0..=strokes_most = 0
+  is_held: bool = false
+  probe: i32x2 in -Panes.half..=Panes.half = i32x2(0)
+  audited: u32 = 0                                 /// The pane that this tick counted anew.
+  fault: Fault = Fault()
+  views: Look = .none
+  tracks: [Track; tracks_most]
+  past_count: [u32; past_most]
+  past_dust: [i32; past_most]
+  pieces: [Piece; panes_most]
+}
+
+begin { state.renew() }
+
 tick {
+  wrap(ticks += 1)
+  var push: fixed64x2 in -1..=1 = (0, 0)
+  var is_down = false
+  var cursor_here = false
+  var is_played = false
+  if tracking {
+    for t in 0..tracks_most { tracks[t].is_seen = false }
+  }
+  for k in 0..4 {
+    let devices = players[k] else { continue }
+    push = clamp(push + pushed(devices = devices), -1, 1)
+    let track = &tracks[cursor_track]
+    let space = PlayerDevices.is_down(devices = devices, key = 57)
+    if track.is_on and track.id == k {
+      if (by_key and devices.blurred) or (not by_key and devices.pad_left) {
+        track = Track()
+        wrap(lost += 1)
+      } else {
+        cursor_here = true
+        is_down = if by_key then space else holds_line(devices = devices)
+      }
+    }
+    if not is_down and not track.is_on {
+      is_down = space or (holds_line(devices = devices) and devices.gamepad.pressed & .south != .none)
+      if is_down {
+        track.id = u8(k)
+        by_key = space
+      }
+    }
+    let again = devices.gamepad.pressed & .north != .none
+        or devices.clicked & 2 != 0
+        or PlayerDevices.is_struck(devices = devices, key = 18)
+    if storm_strokes == 0 and (again or (not manual and (push != 0 or is_down or devices.touches.x != 0))) {
+      if demo { shares = 2 }
+      if again or demo {
+        if not demo and phase != .cutting and fair >= 80 { shares = if shares >= 24 then 2 else shares + 1 }
+        state.renew()
+        state.turn_to(.cutting)
+      }
+      manual = true
+      demo = false
+      is_played = true
+    }
+    let touches = state.follow(player = k, devices = devices)
+    is_played = is_played or touches
+  }
   // Drag alone rounds components under five steps in magnitude back to themselves. With the stick released,
   // one extra step toward zero before rounding brings each component to rest (played/run).
-  vel = vel * drag + steer.push * accel - clamp(vel, (-unit, -unit), (unit, unit))
+  vel = vel * drag + push * accel - clamp(vel, (-unit, -unit), (unit, unit))
   pos = clamp(pos + vel, (-1, -1), (1, 1))
-}
-pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {
-  vertex(i: vertex_index) -> position {
-    (corner(i) * 0.1 + shown(pos), 0, 1)
+  if is_down or cursor_here { state.steer(is_down) }
+  if tracking { state.let_go() }
+  tracking = is_played or is_down
+  quiet = if tracking or push != 0 then 0 else sat(quiet + 1)
+
+  if storm_strokes != 0 {
+    for s in 0..storm_strokes {
+      if count >= storm_panes {
+        state.audit()
+        state.renew()
+      }
+      let line = across(one = random_at(sea, 2 * s), two = random_at(sea, 2 * s + 1))
+      state.cut_all(from = line.from, to = line.to)
+    }
+  } else if not manual and quiet > 300 and phase == .cutting and ticks % 45 == 0 {
+    demo = true
+    let line = across(one = random_at(sea, 2 * strokes_most), two = random_at(sea, 2 * strokes_most + 1))
+    if shares == 2 and count == 1 {
+      state.cut_all(from = (0, -units), to = (0, units))
+    } else {
+      state.cut_all(from = line.from, to = line.to)
+    }
   }
-  fragment -> color0 { (1, 0.6, 0.1, 1) }
-  draw 3
+  if storm_strokes == 0 { state.go_on() }
+  if not is_held { state.settle() }
+  state.audit()
+  past_count[ticks % past_most] = count
+  past_dust[ticks % past_most] = sat(i32(dust))
+}
+
+// Where a player pushes, with a stick, the cross, the arrows or WASD.
+fn pushed(devices: PlayerDevices.State) -> fixed64x2 in -1..=1 {
+  let left = PlayerDevices.is_down(devices = devices, key = 105) or PlayerDevices.is_down(devices = devices, key = 30)
+  let right = PlayerDevices.is_down(devices = devices, key = 106) or PlayerDevices.is_down(devices = devices, key = 32)
+  let up = PlayerDevices.is_down(devices = devices, key = 103) or PlayerDevices.is_down(devices = devices, key = 17)
+  let down = PlayerDevices.is_down(devices = devices, key = 108) or PlayerDevices.is_down(devices = devices, key = 31)
+  // A finger on the screen draws a line, and is no stick here.
+  let is_drawing = PlayerDevices.touch(devices = devices, nth = 0) != none
+  let stick: fixed64x2 in -1..=1 = if is_drawing then fixed64x2(0) else devices.gamepad.push
+  let x: fixed64 = (if right then 1 else 0) - (if left then 1 else 0)
+  let y: fixed64 = (if down then 1 else 0) - (if up then 1 else 0)
+  return clamp(stick + (x, y), -1, 1)
+}
+
+fn holds_line(devices: PlayerDevices.State) -> bool {
+  return devices.gamepad.buttons & .south != .none and PlayerDevices.touch(devices = devices, nth = 0) == none
+}
+
+struct Line { from: i32x2 in -Panes.reach..=Panes.reach to: i32x2 in -Panes.reach..=Panes.reach }
+
+// A line across the whole picture, from one of its sides to another one.
+fn across(one: u32, two: u32) -> Line {
+  let a = i32(one & 0x7FFF) - 16384
+  let b = i32(two & 0x7FFF) - 16384
+  return match one >> 30 {
+    0 { Line(from = (a, -20000), to = (b, 20000)) }
+    1 { Line(from = (-20000, a), to = (20000, b)) }
+    2 { Line(from = (a, -20000), to = (20000, b)) }
+    else { Line(from = (-20000, a), to = (b, 20000)) }
+  }
+}
+
+fn place(x: fixed64 in -1..=1, y: fixed64 in -1..=1) -> i32x2 in -Panes.reach..=Panes.reach {
+  return (i32(floor(x * units * 16 / 9)), i32(floor(y * units)))
+}
+
+// Follows the touches of [player], and returns whether there is one.
+fn follow(own: &State, player: u32 in 0..4, devices: PlayerDevices.State) -> bool {
+  sat(own.missed_touches += devices.missed_touches)
+  if PlayerDevices.touch(devices = devices, nth = 0) == none { return false }
+  // Retire the previous lifetimes before assigning a free track, even when an id is reused in a lower slot.
+  let first = player * PlayerDevices.touches_most
+  for pass_number in 0..2 {
+    if pass_number == 1 {
+      for i in first..first + PlayerDevices.touches_most {
+        if own.tracks[i].is_on and not own.tracks[i].is_seen {
+          own.tracks[i] = Track()
+          wrap(own.lost += 1)
+        }
+      }
+    }
+    for nth in 0..PlayerDevices.touches_most {
+      let touch = PlayerDevices.touch(devices = devices, nth = nth) else { break }
+      if touch.began != (pass_number == 1) { continue }
+      let at = place(x = touch.x * 2 - 1, y = touch.y * 2 - 1)
+      let known: u32 in 0..tracks_most? = first(for t in first..first
+          + PlayerDevices.touches_most where own.tracks[t].is_on
+          and not own.tracks[t].is_seen
+          and own.tracks[t].sort == touch.sort
+          and own.tracks[t].id == touch.id
+          and not touch.began)
+      var t: u32 in 0..tracks_most = 0
+      if let is = known {
+        t = is
+      } else {
+        if not touch.began {
+          own.blame(rule = .touch, at = player, is = i64(touch.id), due = nth)
+          continue
+        }
+        let free = first(for slot in first..first + PlayerDevices.touches_most where not own.tracks[slot].is_on) else {
+          continue
+        }
+        t = free
+        own.tracks[t] = Track(
+          is_on = true,
+          armed = own.phase == .cutting,
+          sort = touch.sort,
+          id = touch.id,
+          from = at,
+          to = at,
+        )
+      }
+      own.tracks[t].is_seen = true
+      own.tracks[t].to = at
+      if touch.cancelled {
+        own.tracks[t] = Track()
+        wrap(own.lost += 1)
+      } else if touch.ended {
+        own.finish(t)
+      }
+    }
+  }
+  return true
+}
+
+// The cursor draws as long as the button is down.
+fn steer(own: &State, is_down: bool) {
+  let track = &own.tracks[cursor_track]
+  let at = place(x = clamp(own.pos.x, -1, 1), y = clamp(own.pos.y, -1, 1))
+  if is_down {
+    if not track.is_on { track = Track(is_on = true, armed = own.phase == .cutting, id = track.id, from = at) }
+    track.to = at
+    track.is_seen = true
+  } else if track.is_on {
+    track.to = at
+    own.finish(cursor_track)
+  }
+}
+
+// The touch of a line is up: the glass parts.
+fn finish(own: &State, t: u32 in 0..tracks_most) {
+  let track = own.tracks[t]
+  own.tracks[t] = Track()
+  if not track.armed or own.phase != .cutting { return }
+  let from = clamp(track.from, -Panes.reach, Panes.reach)
+  let to = clamp(track.to, -Panes.reach, Panes.reach)
+  own.cut_all(from = from, to = to)
+}
+
+// Forgets lines whose touch is gone without an end, as when a gamepad leaves or the focus goes elsewhere.
+fn let_go(own: &State) {
+  for t in 0..tracks_most {
+    if not own.tracks[t].is_on or own.tracks[t].is_seen { continue }
+    own.tracks[t] = Track()
+    wrap(own.lost += 1)
+  }
+}
+
+// Cuts all panes that the line goes across, each where it lies now.
+fn cut_all(own: &State, from: i32x2 in -Panes.reach..=Panes.reach, to: i32x2 in -Panes.reach..=Panes.reach) {
+  if from == to { return }
+  wrap(own.lines_drawn += 1)
+  wrap(own.strokes += 1)
+  let low = min(from, to)
+  let high = max(from, to)
+  let limit = if own.storm_strokes == 0 then panes_most else max(own.storm_panes, 1)
+  let before = own.count
+  let other = stack(Panes.Pane)
+  for i in 0..before {
+    let piece = &own.pieces[i]
+    let x = i32(clamp(floor(piece.at.x), -units, units))
+    let y = i32(clamp(floor(piece.at.y), -units, units))
+    if piece.pane.low.x + x > high.x or piece.pane.high.x + x < low.x { continue }
+    if piece.pane.low.y + y > high.y or piece.pane.high.y + y < low.y { continue }
+    if own.count >= limit {
+      wrap(own.refused += 1)
+      break
+    }
+    let came = Panes.cut(
+      pane = &piece.pane,
+      other = &other,
+      from = (clamp(from.x - x, -Panes.reach, Panes.reach), clamp(from.y - y, -Panes.reach, Panes.reach)),
+      to = (clamp(to.x - x, -Panes.reach, Panes.reach), clamp(to.y - y, -Panes.reach, Panes.reach)),
+    )
+    if came.how == .missed { continue }
+    if came.how != .parted {
+      wrap(own.refused += 1)
+      continue
+    }
+    piece.born = own.ticks
+    piece.stroke = own.strokes
+    let next = &own.pieces[own.count] else { break }
+    next.pane = other
+    next.at = piece.at
+    next.born = own.ticks
+    next.stroke = own.strokes
+    own.count = min(own.count + 1, panes_most)
+    wrap(own.cuts += 1)
+    sat(own.dust += came.dust)
+  }
+  if own.count != before { own.settles = 120 }
+}
+
+// Puts one whole sheet in the place of all panes.
+fn renew(own: &State) {
+  for i in 0..tracks_most { own.tracks[i].armed = false }
+  own.count = 1
+  own.dust = 0
+  own.strokes = 0
+  own.spread = 0
+  own.settles = 0
+  own.pieces[0].pane.make_whole()
+  own.pieces[0].at = (0, 0)
+  own.pieces[0].born = own.ticks
+  own.pieces[0].stroke = 0
+}
+
+// The game: as many panes as shares end the cutting, and their areas say how fair that was.
+fn go_on(own: &State) {
+  let for_ticks = wrap(own.ticks - own.since)
+  match own.phase {
+    cutting {
+      own.spread = 0.12
+      if own.count < own.shares { return }
+      var smallest: i64 = Panes.sheet
+      var largest: i64 = 1
+      for i in 0..own.count {
+        smallest = min(smallest, own.pieces[i].pane.twice)
+        largest = max(largest, own.pieces[i].pane.twice)
+      }
+      own.fair = if own.count == own.shares
+          then u32(clamp(clamp(smallest, 0, Panes.sheet) * 100 / max(largest, 1), 0, 100))
+          else 0
+      if own.fair >= 80 and not own.demo { wrap(own.won += 1) }
+      own.turn_to(.judged)
+      own.spread = 0.16
+    }
+    judged {
+      if for_ticks < 150 { return }
+      own.turn_to(.mending)
+      own.spread = 0
+    }
+    mending {
+      if for_ticks < 60 { return }
+      let is_fair = own.fair >= 80
+      own.renew()
+      own.shares = if not is_fair and not own.demo then own.shares else if own.shares >= 24 then 2 else own.shares + 1
+      own.turn_to(.cutting)
+    }
+  }
+}
+positional fn turn_to(own: &State, phase: Phase) {
+  own.phase = phase
+  own.since = own.ticks
+  own.settles = 120
+}
+
+// Moves each pane towards its place: away from the middle, by as much as the sheet is spread. Convex panes of one sheet
+// lie on two sides of a line, and so do places within them, so panes that are spread never touch.
+fn settle(own: &State) {
+  if own.settles == 0 { return }
+  own.settles = own.settles - 1
+  let is_last = own.settles == 0
+  for i in 0..own.count {
+    let piece = &own.pieces[i]
+    let goal: fixed64x2 = (piece.pane.middle.x * own.spread, piece.pane.middle.y * own.spread)
+    let next = if is_last then goal else piece.at + (goal - piece.at) * 0.12
+    piece.at = (fixed64(clamp(round(next.x), -units, units)), fixed64(clamp(round(next.y), -units, units)))
+  }
+}
+
+fn blame(own: &State, rule: Rule, at: u32, is: i64, due: i64) {
+  if own.fault.rule != .none { return }
+  own.fault = Fault(rule = rule, tick = own.ticks, at = at, is = is, due = due)
+}
+
+// Holds the panes to what never changes: the sum in each tick, one pane from the ground up, and one place of the sheet.
+fn audit(own: &State) {
+  var twice: i64 = own.dust
+  for i in 0..own.count { sat(twice += own.pieces[i].pane.twice) }
+  let nth = own.ticks % own.count
+  own.audited = nth
+  let pane = &own.pieces[nth].pane
+  // Sum signed trapezoids independently of the shoelace sum used to make a pane.
+  var low = pane.corners[0]
+  var high = low
+  var anew: i64 = 0
+  for i in 0..pane.count {
+    let a = pane.corners[i]
+    let b = if i + 1 < pane.count then pane.corners[i + 1] else pane.corners[0]
+    low = min(low, a)
+    high = max(high, a)
+    anew += (i64(a.x) + b.x) * (i64(b.y) - a.y)
+  }
+  if anew != pane.twice { own.blame(rule = .kept, at = nth, is = pane.twice, due = anew) }
+  if twice != Panes.sheet { own.blame(rule = .area, at = own.count, is = twice, due = Panes.sheet) }
+  if pane.twice < Panes.least or (low != pane.low) or (high != pane.high) or not Panes.is_convex(of = pane) {
+    own.blame(rule = .shape, at = nth, is = pane.count, due = 0)
+  }
+  // The multiples of the plastic number's powers lie evenly over the sheet.
+  let across = (i64(wrap(own.ticks * 3242174889)) * (2 * Panes.half)) >> 32
+  let along = (i64(wrap(own.ticks * 2447445414)) * (2 * Panes.half)) >> 32
+  own.probe = (clamp(across - Panes.half, -Panes.half, Panes.half), clamp(along - Panes.half, -Panes.half, Panes.half))
+  var deep: u32 = 0
+  var near: u32 = 0
+  for i in 0..own.count {
+    let one = &own.pieces[i].pane
+    let is_far = own.probe.x + 8 < one.low.x or own.probe.x - 8 > one.high.x
+    if is_far or own.probe.y + 8 < one.low.y or own.probe.y - 8 > one.high.y { continue }
+    if Panes.holds(of = one, at = own.probe, margin = -8) { sat(near += 1) }
+    if Panes.holds(of = one, at = own.probe, margin = 8) { sat(deep += 1) }
+  }
+  if deep > 1 { own.blame(rule = .twice, at = nth, is = deep, due = 1) }
+  if near == 0 { own.blame(rule = .hole, at = nth, is = 0, due = 1) }
+}
+
+example {
+  let own = stack(State)
+  own.pieces[0].pane.twice = 1
+  own.audit()
+  own.fault.rule == .kept and own.fault.due == Panes.sheet
+}
+
+example {
+  let own = stack(State)
+  own.pieces[0].pane.high = (0, 0)
+  own.audit()
+  own.fault.rule == .shape
+}
+
+positional fn finger(y: u16, begins: bool, lifts: bool, cancelled: bool) -> u64 {
+  return PlayerDevices.packed(
+    sort = .finger,
+    id = 1,
+    begins = begins,
+    ends = lifts,
+    x = 32768,
+    y = y,
+    force = 65535,
+    cancelled = cancelled,
+  )
+}
+
+example {
+  let own = stack(State)
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.tracks[0].is_seen = false
+  own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(65535, false, true, true), 0, 0, 0)))
+  own.count == 1 and own.lost == 1 and not own.tracks[0].is_on
+}
+
+// A line begun while admiring the last sheet cannot score on the next one.
+example {
+  let own = stack(State)
+  own.turn_to(.judged)
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.renew()
+  own.turn_to(.cutting)
+  own.tracks[36].is_seen = false
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0)))
+  own.count == 1 and own.fault == Fault()
+}
+
+// A new controller can fill a place whose old contact vanished between samples.
+example {
+  let own = stack(State)
+  for i in 0..PlayerDevices.touches_most { own.tracks[i] = Track(is_on = true, sort = .pen, id = u8(i)) }
+  own.follow(
+    player = 0,
+    devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0), missed_touches = 2),
+  )
+  own.let_go()
+  own.tracks[0].is_on and own.lost == 12 and own.missed_touches == 2
+  own.tracks[0].is_seen = false
+  let both = PlayerDevices.State(touches = (finger(65535, true, false, false), finger(65535, false, true, false), 0, 0))
+  own.follow(player = 0, devices = both)
+  own.count == 2 and own.fault == Fault()
+}
+
+// The pad leaves before the stroke ends.
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[3] = PlayerDevices.State(gamepad = Gamepads.Gamepad(buttons = .south, pressed = .south))
+  own.pos = (0, -1)
+  tick(own = &own, players = seats)
+  seats[3] = none
+  own.pos = (0, 1)
+  tick(own = &own, players = seats)
+  own.count == 1 and own.lost == 1
+}
+
+example {
+  let own = stack(State)
+  own.storm_panes = 3
+  own.storm_strokes = 32
+  own.cut_all(from = (0, -units), to = (0, units))
+  own.cut_all(from = (-units, 0), to = (units, 0))
+  own.count == 3
+  tick(own = &own, players = stack([PlayerDevices.State?; 4]))
+  own.count <= 3 and own.fault == Fault()
+  own.lines_drawn == 34
+}
+
+// A stroke at the visible edge of a moving pane reaches it. One unit inside does not.
+example {
+  let own = stack(State)
+  own.shares = 4
+  own.cut_all(from = (0, -units), to = (0, units))
+  own.go_on()
+  own.settle()
+  let x = i32(clamp(floor(own.pieces[1].at.x), 0, units))
+  x > 1 and own.pieces[1].at.x == fixed64(x)
+  own.cut_all(from = (x + 1, 0), to = (units, 0))
+  own.count == 2
+  own.cut_all(from = (x, 0), to = (units, 0))
+  own.count == 3
+}
+
+// The order of two exact crossing strokes changes the numbering but leaves the same four rectangles.
+example {
+  let one = stack(State)
+  let two = stack(State)
+  one.cut_all(from = (3072, -units), to = (3072, units))
+  one.cut_all(from = (-units, -3000), to = (units, -3000))
+  two.cut_all(from = (-units, -3000), to = (units, -3000))
+  two.cut_all(from = (3072, -units), to = (3072, units))
+  one.count == 4 and two.count == 4 and one.dust == 0 and two.dust == 0
+  for i in 0..4 {
+    let a = &one.pieces[i].pane
+    first(for j in 0..4 where two.pieces[j].pane.low == a.low and two.pieces[j].pane.high == a.high) != none
+  }
+}
+
+// Thinking for five seconds between cuts must not give the next stroke to the demonstration.
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  seats[0] = PlayerDevices.State(touches = (finger(0, false, true, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.ticks = 314
+  own.quiet = 312
+  seats[0] = none
+  tick(own = &own, players = seats)
+  own.lines_drawn == 0
+}
+
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  own.ticks = 314
+  own.quiet = 314
+  tick(own = &own, players = seats)
+  own.demo and own.fair == 100 and own.won == 0
+  seats[0] = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.manual and not own.demo and own.count == 1 and own.tracks[0].armed
+  seats[0] = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.won == 1 and own.phase == .judged
+  seats[0] = PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .north))
+  tick(own = &own, players = seats)
+  own.shares == 3 and own.phase == .cutting and own.count == 1
+}
+
+// After judging, even narrow outer pieces must leave the score and the row of lights clear.
+example {
+  let own = stack(State)
+  own.cut_all(from = (-units, -12000), to = (units, -12000))
+  own.go_on()
+  own.settles = 1
+  own.settle()
+  for i in 0..2 { own.pieces[i].at.y > -2100 and own.pieces[i].at.y < 2100 }
+}
+
+// A raw devices seat gets E as a key, without a synthetic north press.
+example {
+  let own = stack(State)
+  own.turn_to(.judged)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(struck = (1 << 18, 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.phase == .cutting
+}
+
+// The visible left and right rims are at 27/64 of half the width.
+example {
+  place(x = -0.421875, y = -0.75) == (-Panes.half, -Panes.half)
+  place(x = 0.421875, y = 0.75) == (Panes.half, Panes.half)
+}
+
+// The keyboard keeps the seat present while a different pad takes over.
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(gamepad = Gamepads.Gamepad(buttons = .south, pressed = .south))
+  own.pos = (0, -1)
+  tick(own = &own, players = seats)
+  seats[0] = PlayerDevices.State(pad_left = true)
+  own.pos = (0, 1)
+  tick(own = &own, players = seats)
+  own.count == 1 and own.lost == 1
+}
+
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(down = (1u64 << 57, 0, 0, 0))
+  own.pos = (0, -1)
+  tick(own = &own, players = seats)
+  seats[0] = PlayerDevices.State(blurred = true)
+  own.pos = (0, 1)
+  tick(own = &own, players = seats)
+  own.count == 1 and own.lost == 1
+}
+
+// ---- Hands on the world
+
+const askers: u32 = 4
+
+/// Turns the dial: up to [panes] panes, with [strokes] lines across them in each tick. Once there are so many, a new
+/// sheet begins in the same tick. With no strokes the game goes on. A storm needs at least two panes.
+export fn storm(
+  own: &State,
+  who: asker in 0..askers,
+  panes: u32 in 0..=panes_most,
+  strokes: u32 in 0..=strokes_most,
+) -> bool {
+  if strokes != 0 and panes < 2 { return false }
+  own.drive(panes = panes, strokes = strokes)
+  return true
+}
+
+fn drive(own: &State, panes: u32 in 0..=panes_most, strokes: u32 in 0..=strokes_most) {
+  own.demo = false
+  own.storm_panes = panes
+  own.storm_strokes = strokes
+  own.rays = (strokes + 1) / 2
+  own.renew()
+  own.turn_to(.cutting)
+}
+
+example {
+  let own = stack(State)
+  own.drive(panes = panes_most, strokes = strokes_most)
+  own.rays == 2048
+  own.drive(panes = 0, strokes = 0)
+  own.rays == 0 and own.count == 1
+}
+
+/// Set the number of overlapping bands independently of the cuts. A storm starts with one per two lines.
+export fn light(own: &State, who: asker in 0..askers, rays: u32 in 0..=2048) -> bool {
+  own.rays = rays
+  return true
+}
+
+/// Lays these views over the picture, and takes the others away.
+export fn look(own: &State, who: asker in 0..askers, at: Look) -> bool {
+  own.views = at
+  return true
+}
+
+/// Holds the panes where they are, or lets them go. All else goes on.
+export fn hold(own: &State, who: asker in 0..askers, on: bool) -> bool {
+  own.is_held = on
+  return true
+}
+
+/// Draws one line from [from] to [to], in 1/16,384 of half the picture height. Returns how many panes there are then.
+export fn stroke(
+  own: &State,
+  who: asker in 0..askers,
+  from: i32x2 in -units..=units,
+  to: i32x2 in -units..=units,
+) -> u32 {
+  own.manual = true
+  own.demo = false
+  own.cut_all(from = from, to = to)
+  return own.count
+}
+
+/// Begins with a new sheet in the situation [scene]. Returns how many panes it has.
+export fn arrange(own: &State, who: asker in 0..askers, scene: Scene) -> u32 {
+  own.manual = true
+  own.demo = false
+  own.storm_strokes = 0
+  own.rays = 0
+  own.renew()
+  own.turn_to(.cutting)
+  own.set_up(scene)
+  return own.count
+}
+fn set_up(own: &State, scene: Scene) {
+  let far = units
+  match scene {
+    whole { }
+    corner {
+      own.cut_all(from = (0, -far), to = (0, far))
+      own.cut_all(from = (-far, 0), to = (far, 0))
+      own.cut_all(from = (-far, -far), to = (far, far))
+      own.cut_all(from = (-far, far), to = (far, -far))
+    }
+    slivers { for i in 0i32..64 { own.cut_all(from = (i * 2 - 64, -far), to = (i * 2 - 64, far)) } }
+  }
+}
+
+example {
+  let own = stack(State)
+  own.set_up(.corner)
+  own.count == 8 and own.dust == 0
+  for i in 0..8 { own.pieces[i].pane.twice == Panes.sheet / 8 }
+  own.audit()
+  own.fault == Fault()
+}
+
+// The views change nothing but themselves, whatever is played.
+property(seed: u64, at: Look) {
+  let one = stack(State)
+  let two = stack(State)
+  two.views = at
+  for i in 0u32..12 {
+    let drawn = SplitMix64.at(seed = seed, index = i)
+    let line = across(one = wrap(u32(drawn)), two = wrap(u32(drawn >> 32)))
+    one.cut_all(from = line.from, to = line.to)
+    two.cut_all(from = line.from, to = line.to)
+    let seats = stack([PlayerDevices.State?; 4])
+    tick(own = &one, players = seats)
+    tick(own = &two, players = seats)
+    one.phase == two.phase and one.fair == two.fair and one.won == two.won
+    one.fault == two.fault and one.probe == two.probe and one.audited == two.audited
+    one.past_count[i + 1] == two.past_count[i + 1] and one.past_dust[i + 1] == two.past_dust[i + 1]
+  }
+  one.fault == Fault() and one.count == two.count and one.dust == two.dust and one.cuts == two.cuts
+  for i in 0..one.count {
+    one.pieces[i].at == two.pieces[i].at
+    let a = &one.pieces[i].pane
+    let b = &two.pieces[i].pane
+    a.twice == b.twice and a.count == b.count
+    for j in 0..a.count { a.corners[j] == b.corners[j] }
+  }
+}
+
+// ---- The picture
+
+fn hue(turns: float32) -> float32x3 {
+  return (0.5, 0.5, 0.5) + (0.42, 0.42, 0.42) * cos_turns((turns, turns + 0.67, turns + 0.33))
+}
+fn long(of: float32x2) -> float32 { return sqrt(of.x * of.x + of.y * of.y) }
+
+fn mountains(x: float32) -> float32x2 {
+  let peaks = abs(fract(x * 2.5) - 0.5) * 0.18 + abs(fract(x * 7) - 0.5) * 0.06
+  return (0.02 - abs(x + 0.04) * 0.29 + peaks, 0.21 - abs(x - 0.18) * 0.41 + abs(fract(x * 4) - 0.5) * 0.16)
+}
+
+const labels: [[u8; 20]] = [
+  "     SEA GLASS      ",
+  "CUT 02 EQUAL PIECES ",
+  "      WINS 000      ",
+  " DRAG EDGE TO EDGE  ",
+  "  FAIR 000   NEXT   ",
+  "  FAIR 000   RETRY  ",
+  "DEMO   DRAG TO PLAY ",
+  "     PANES 0000     ",
+  "       STORM        ",
+  "  TOO MANY   RETRY  ",
+  "       FAULT        ",
+]
+const powers: [u32] = [1000, 100, 10, 1]
+pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
+    let row = n / 20
+    let col = n % 20
+    let storming = latest(storm_strokes) != 0
+    var label = row
+    if row == 1 and storming { label = 7 }
+    if row == 3 {
+      if storming {
+        label = 8
+      } else if latest(demo) {
+        label = 6
+      } else if u32(latest(phase)) != 0 {
+        label = if latest(count) > latest(shares) then 9 else if latest(fair) >= 80 then 4 else 5
+      }
+      if u32(latest(fault.rule)) != 0 { label = 10 }
+    }
+    var code = shown(labels[min(label, length(labels) - 1)][col])
+    if code == '0' {
+      let value = if label == 1 then latest(shares)
+          else if label == 2 then latest(won)
+          else if label == 7 then latest(count)
+          else latest(fair)
+      let last = if label == 1 then 5 else if label == 2 then 13 else if label == 7 then 14 else 9
+      code = '0' + (value / powers[clamp(3 + col - last, 0, 3)]) % 10
+    }
+    let mask = DotLetters.dots(code = code)
+    let local: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let centre: float32 = if row == 0 then -0.6 else if row == 2 then 0.6 else 0
+    let y: float32 = if row == 3 then 0.94 else -0.94
+    let scale: float32 = if row == 0 or row == 2 then 0.0038 else 0.005
+    let p = (centre + (float32(col) - 9.5) * scale * 6, y) + local * (2.5, 5.3) * scale
+    let ink: float32x3 = if label == 10 or label == 5 or label == 9 then (1, 0.27, 0.14)
+        else if row == 0 or label == 4 then (1, 0.65, 0.18)
+        else (0.59, 0.92, 1)
+    ((p, 0, 1), local, mask, ink)
+  }
+  fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
+    if not DotLetters.is_lit(dots = mask, at = (local + (1, 1)) * 0.5) { discard }
+    (ink, 1)
+  }
+  draw 6, instances = 80
+}
+
+// Before the first cut the sheet is one picture. Colour strips at their vertices instead of shading every pixel.
+pass uncut: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    if latest(count) != 1 or u32(latest(views)) & 3 != 0 { return ((2, 2, 0, 1), (0, 0, 0)) }
+    let u = ends[i].x
+    let v = ends[i].y * 0.5 + 0.5
+    var x = 2 * u - 1
+    var y: float32 = 0
+    var ink: float32x3 = (0, 0, 0)
+    if n < 12 {
+      let sky = (float32(n) + v) * (1.09 / 12)
+      y = sky - 1
+      ink = (0.016, 0.055, 0.20) + (0.98, 0.31, 0.18) * sky * sky
+    } else if n < 44 {
+      let t = (float32(n - 12) + v) / 64
+      x = 0.34 + x * sin_turns(t) * 0.255
+      y = -0.35 - cos_turns(t) * 0.255
+      ink = (1, 0.82, 0.37)
+    } else if n < 300 {
+      let back = n < 172
+      x = (float32((n - 44) % 128) + u) / 64 - 1
+      let ridge = mountains(x = x)
+      y = if v == 1 then 0.09 else min(if back then ridge.x else ridge.y, 0.09)
+      ink = if back then (0.16, 0.09, 0.24) else (0.018, 0.064, 0.15)
+    } else if n < 350 {
+      let band = float32((n - 300) % 25 + 2)
+      let wave = fract(band * 0.41) * 0.1 - 0.05
+      y = max(0.09, (band + v) / 27)
+      let water = 1 - y + wave * 2
+      ink = (0.006, 0.032, 0.095) + (0.008, 0.38, 0.40) * water * water
+      if n >= 325 {
+        y = max(0.09, (band + v * 0.45) / 27)
+        x = 0.34 - wave + x * max(0, 0.15 + wave - y * 0.11)
+        ink = (1, 0.57, 0.18) * (1 - 0.72 * y)
+      }
+    } else {
+      let side: float32 = if n % 2 == 0 then -1 else 1
+      let at = (0.992 + v * 0.008) * side
+      y = if n < 352 then at else x
+      if n >= 352 { x = at }
+      ink = (0.24, 0.63, 0.74)
+    }
+    return ((x * width * 0.75, y * 0.75, 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = 354
+}
+
+// The picture stays on the pieces. Water breaks the reflection of the sun into narrow ribbons.
+fn coast(p: float32x2) -> float32x3 {
+  let sun = p - (0.34, -0.35)
+  let sky = p.y + 1
+  var ink: float32x3 = (0.016, 0.055, 0.20) + (0.98, 0.31, 0.18) * sky * sky
+  if sum(sun * sun) < 0.065 { ink = (1, 0.82, 0.37) }
+  // Two ridgelines, folded from the sides towards the valley.
+  let ridge = mountains(x = p.x)
+  if p.y > ridge.x { ink = (0.16, 0.09, 0.24) }
+  if p.y > ridge.y { ink = (0.018, 0.064, 0.15) }
+  if p.y > 0.09 {
+    let strip = fract(p.y * 27)
+    let band = p.y * 27 - strip
+    let wave = fract(band * 0.41) * 0.1 - 0.05
+    let water = 1 - p.y + wave * 2
+    ink = (0.006, 0.032, 0.095) + (0.008, 0.38, 0.40) * water * water
+    if abs(p.x - 0.34 + wave) < 0.15 + wave - p.y * 0.11 and strip < 0.45 {
+      ink = (1, 0.57, 0.18) * (1 - 0.72 * p.y)
+    }
+  }
+  return ink
+}
+
+// Each pane is a fan of triangles around its first corner. Of each point the fragment knows how far the rim is.
+pass panes: graphics(screen) {
+  vertex(i: vertex_index) -> (position, rim: float32x3, ink: float32x3, uv: float32x2, gold: float32) {
+    let n = i / 24
+    if u32(n) >= latest(count) or (latest(count) == 1 and u32(latest(views)) & 3 == 0) {
+      return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0), (0, 0), 0)
+    }
+    let corners = latest(pieces[n].pane.count)
+    let turn = u32(i) % 24 / 3
+    if turn + 2 >= corners { return ((2, 2, 0, 1), (1, 1, 1), (0, 0, 0), (0, 0), 0) }
+    let k = u32(i) % 3
+    let a: float32x2 = (float32(latest(pieces[n].pane.corners[0].x)), float32(latest(pieces[n].pane.corners[0].y)))
+    let nb = min(turn + 1, 9)
+    let nc = min(turn + 2, 9)
+    let b: float32x2 = (float32(latest(pieces[n].pane.corners[nb].x)), float32(latest(pieces[n].pane.corners[nb].y)))
+    let c: float32x2 = (float32(latest(pieces[n].pane.corners[nc].x)), float32(latest(pieces[n].pane.corners[nc].y)))
+    let twice = abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+    // How far each corner is from the edge that lies across from it. Only the first and the last triangle have more
+    // than one edge at the rim.
+    let first = if turn == 0 then twice / max(long(of = b - a), 1) else 30000
+    let last = if turn + 3 == corners then twice / max(long(of = c - a), 1) else 30000
+    let out = twice / max(long(of = c - b), 1)
+    let rim: float32x3 = if k == 0 then (out, if turn == 0 then 0 else 30000, if turn + 3 == corners then 0 else 30000)
+        else if k == 1 then (0, if turn == 0 then 0 else 30000, last)
+        else (0, first, if turn + 3 == corners then 0 else 30000)
+    let corner_at = if k == 0 then a else if k == 1 then b else c
+    // The next stroke tests this snapshot. Interpolation would show a different edge to the player.
+    let moved: float32x2 = (float32(latest(pieces[n].at.x)), float32(latest(pieces[n].at.y)))
+    let share = float32(latest(pieces[n].pane.twice)) * float32(latest(shares)) / float32(1207959552)
+    let is_fair = if u32(latest(phase)) != 0 then latest(fair) >= 80 else share > 0.85 and share < 1.15
+    let looks = u32(latest(views))
+    let ink: float32x3 = if looks & 1 != 0 then hue(turns = 0.66 - float32(corners - 3) * 0.094)
+        else float32x3(1 / (1 + float32(wrap(latest(ticks) - latest(pieces[n].born))) * 0.02))
+    let gold: float32 = if looks & 3 != 0 then -1 else if is_fair then 1 else 0
+    return (((corner_at + moved) * (width, 1) / 16384, 0, 1), rim, ink, corner_at / 12288, gold)
+  }
+  fragment(rim: float32x3, ink: float32x3, uv: float32x2, gold: float32) -> color0 {
+    let near = min(rim.x, min(rim.y, rim.z))
+    let lead = clamp(near / 42 - 0.35, 0, 1)
+    let shine = clamp(1 - near / 240, 0, 1)
+    let edge: float32x3 = if gold > 0 then (1, 0.66, 0.06) else (0.24, 0.63, 0.74)
+    let body = if gold < 0 then ink else coast(p = uv)
+    return ((body + edge * shine * shine) * lead, 1)
+  }
+  draw 24 * 4096
+}
+
+// A family of refracted wavefronts. Every band crosses the sheet, even when all the panes are small.
+pass caustics: graphics(screen, blend = add) {
+  vertex(i: vertex_index) -> (position, p: float32x2, ink: float32x3) {
+    let n = i / 6
+    if u32(n) >= latest(rays) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
+    let at: float32x2 = (ends[i % 6].x * 2 - 1, ends[i % 6].y)
+    let turn = float32(n) * 0.618034
+    let way: float32x2 = (cos_turns(turn), sin_turns(turn))
+    let p: float32x2 = (sum(at * way), sum(at * (-way.y, way.x)))
+    let phase_at = float32(latest(ticks) % 2048) / 2048
+    let tint = hue(turns = 0.45 + 0.16 * sin_turns(turn))
+    return ((at * 0.75, 0, 1), p + (phase_at, fract(turn)), tint)
+  }
+  fragment(p: float32x2, ink: float32x3) -> color0 {
+    let d = abs(p.x + 0.24 * sin_turns(p.y + 0.24 * cos_turns(p.x * 2)))
+    let focus = 1 - smoothstep(0, 0.012, d)
+    return (ink * focus * 0.06, 0)
+  }
+  draw 6 * 2048
+}
+
+// The lines that are being drawn.
+const ends: [float32x2] = [(0, -1), (1, -1), (1, 1), (0, -1), (1, 1), (0, 1)]
+pass lines: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, side: float32) {
+    if not latest(tracks[n].armed) or u32(latest(phase)) != 0 { return ((2, 2, 0, 1), 0) }
+    let from: float32x2 = (float32(latest(tracks[n].from.x)) * width / 16384, float32(latest(tracks[n].from.y)) / 16384)
+    let to: float32x2 = (float32(latest(tracks[n].to.x)) * width / 16384, float32(latest(tracks[n].to.y)) / 16384)
+    let way = (to - from) * screen_size
+    let far = max(long(of = way), 1)
+    let aside: float32x2 = (-way.y, way.x)
+    let across = aside / far * 5 / screen_size
+    return ((from + (to - from) * ends[i].x + across * ends[i].y, 0, 1), ends[i].y)
+  }
+  fragment(side: float32) -> color0 {
+    let ink = clamp(1.4 - abs(side) * 1.4, 0, 1)
+    return (ink, ink, 0.9 * ink, ink)
+  }
+  draw 6, instances = 49
+}
+
+// A ring with an open centre leaves the point of the cut visible.
+pass draw: graphics(screen) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    let at: float32x2 = (float32(latest(pos.x)), float32(latest(pos.y)))
+    return ((at + p * 30 / screen_size, 0, 1), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let d = long(of = p)
+    if d < 0.40 or (d > 0.77 and min(abs(p.x), abs(p.y)) > 0.075) { discard }
+    if d > 0.48 and d < 0.68 { return (1, 0.64, 0.08, 1) }
+    if d > 0.77 { return (1, 1, 1, 1) }
+    return (0.02, 0.012, 0.04, 1)
+  }
+  draw 6
+}
+
+// A light for each share. As many burn as there are panes.
+pass lights: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let all = latest(shares)
+    if u32(n) >= all or latest(storm_strokes) != 0 { return ((2, 2, 0, 1), (0, 0, 0)) }
+    let x = (float32(n) - (float32(all) - 1) / 2) * 0.038
+    let is_lit = u32(n) < latest(count)
+    let is_gold = u32(latest(phase)) != 0 and latest(fair) >= 80
+    let ink: float32x3 = if is_gold then (1, 0.75, 0.2) else if is_lit then (0.6, 0.85, 1) else (0.09, 0.16, 0.22)
+    let p: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
+    return ((x + p.x * 0.015, -0.893 + p.y * 0.008, 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = 24
+}
+
+// The view of the last 256 ticks at the lower edge, the newest at the right: the panes as a part of the most that the
+// dial asks for, and the dust as a line around its middle. The place that is looked for is a white cross.
+pass laid_over: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
+    let looks = u32(latest(views))
+    let at: float32x2 = (ends[i].x, ends[i].y * 0.5 + 0.5)
+    if n >= 512 {
+      if looks & 8 == 0 { return ((2, 2, 0, 1), (0, 0, 0, 0)) }
+      let middle: float32x2 = (float32(latest(probe.x)) * width / 16384, float32(latest(probe.y)) / 16384)
+      let size: float32x2 = if n == 512 then (0.03, 0.004) else (0.004, 0.03)
+      return ((middle + (at - (0.5, 0.5)) * 2 * size, 0, 1), (1, 1, 1, 1))
+    }
+    if looks & 4 == 0 { return ((2, 2, 0, 1), (0, 0, 0, 0)) }
+    let nth = u32(n) % 256
+    let tick_at = wrap(latest(ticks) + 1 + nth) % 256
+    let x = -0.95 + (float32(nth) + at.x) * 1.9 / 256
+    if n < 256 {
+      let most = float32(max(max(latest(storm_panes), latest(shares)), 2))
+      let high = clamp(float32(latest(past_count[tick_at])) / most, 0, 1) * 0.3
+      return ((x, 0.97 - high * at.y, 0, 1), (0.1, 0.45, 0.5, 0.6))
+    }
+    let off = clamp(float32(latest(past_dust[tick_at])) / 400000, -1, 1) * 0.12
+    return ((x, 0.82 - off + (at.y - 0.5) * 0.008, 0, 1), (1, 0.8, 0.3, 1))
+  }
+  fragment(ink: float32x4) -> color0 { (ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w) }
+  draw 6, instances = 514
 }
 
 world slice {
   rate 60
-  seat gamepad
-  shape(steer = gamepad)
-  budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
+  seat players
+  shape(players = players)
+  export fault = shape.fault
+  export storm = shape.storm
+  export hold = shape.hold
+  export stroke = shape.stroke
+  export arrange = shape.arrange
+  export light = shape.light
+  export look = shape.look
+  budget { cpu 8 MiB, gpu 8 MiB, tick 2000 us @ deck, frame 8 ms @ deck, bake 0 }
 }

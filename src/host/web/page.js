@@ -65,17 +65,20 @@ class Kept {
     return names.map((name, k) => [name, all[k]]);
   }
 
-  change(work, then) {
-    const change = this.base.transaction('files', 'readwrite', { durability: 'relaxed' });
+  change(work, then, failed = () => {}, durability = 'relaxed') {
+    const change = this.base.transaction('files', 'readwrite', { durability });
+    change.oncomplete = then;
+    change.onabort = () => {
+      say(wrong, `The browser kept no save: ${change.error?.message}\n`);
+      failed(change.error);
+    };
     work(change.objectStore('files'));
     change.commit?.();
-    change.oncomplete = then;
-    change.onabort = () => say(wrong, `The browser kept no save: ${change.error?.message}\n`);
   }
 
   // A step that the browser gives up, as where there is no room, has files that a later one can name. So each step has all
   // that waits.
-  write(all) {
+  write(all, then = () => {}, failed, durability) {
     if (!this.mine) return;
     for (const one of all) this.waiting.set(one[0], one);
     const step = [...this.waiting.values()];
@@ -83,6 +86,16 @@ class Kept {
       for (const [path, bytes] of step) if (bytes) files.put(bytes, path); else files.delete(path);
     }, () => {
       for (const one of step) if (this.waiting.get(one[0]) === one) this.waiting.delete(one[0]);
+      then();
+    }, failed, durability);
+  }
+
+  // The same for who waits until the browser says that all of it lies on the disk, as far as it asks its system for that.
+  // Resolves to 0, or to a number of Linux for why not (`Files.keeper`).
+  store(all) {
+    if (!this.mine) return Promise.resolve(95);
+    return new Promise(done => {
+      this.write(all, () => done(0), error => done(error?.name === 'QuotaExceededError' ? 28 : 5), 'strict');
     });
   }
 
@@ -141,8 +154,8 @@ writer.addEventListener('compositionend', event => {
 });
 writer.addEventListener('input', event => {
   if (is_composing || event.isComposing) return;
-  if (event.data) write_text(event.data);
-  else if (event.inputType === 'insertFromPaste') write_text(writer.value);
+  // compositionend already committed and emptied the field. A trailing input can repeat its data.
+  if (writer.value && event.inputType !== 'insertFromComposition') write_text(writer.value);
   writer.value = '';
 });
 const write_at = (x, y, height) => {
@@ -293,16 +306,21 @@ const poll = () => {
   }
   if (gamepads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
 };
+const shaking = new Map();
+const stop_renewal = index => {
+  clearTimeout(shaking.get(index));
+  shaking.delete(index);
+};
 addEventListener('gamepaddisconnected', ({ gamepad }) => {
+  stop_renewal(gamepad.index);
   if (gamepads.delete(gamepad.index)) tell(sorts.gamepad, ends, gamepad.index);
 });
 // The motors stop by themselves after 5 seconds, so whoever goes on is told again before that.
-const shaking = new Map();
 const shake = (index, low, high, left, right) => {
-  clearTimeout(shaking.get(index));
+  stop_renewal(index);
+  const pad = navigator.getGamepads?.()[index], motors = pad?.vibrationActuator;
+  if (!pad?.connected || !motors) return;
   if (low || high || left || right) shaking.set(index, setTimeout(shake, 4000, index, low, high, left, right));
-  const motors = navigator.getGamepads?.()[index]?.vibrationActuator;
-  if (!motors) return;
   const how = {
     duration: low || high || left || right ? 5000 : 0, startDelay: 0, strongMagnitude: low / 255, weakMagnitude: high / 255,
     leftTrigger: left / 255, rightTrigger: right / 255,
@@ -438,7 +456,11 @@ class Player {
     this.files = files;
     this.root = '/out/run/' + name;
     this.shows = shows;
-    if (shows && !asks.has('replay')) files.listeners.push(all => kept.write(all.filter(([path]) => !is_passing(path))));
+    if (shows && !asks.has('replay')) {
+      const lasting = all => all.filter(([path]) => !is_passing(path));
+      files.listeners.push(all => kept.write(lasting(all)));
+      files.keeper = (all, path) => (is_passing(path) ? 95 : kept.store(lasting(all)));
+    }
   }
 
   start(words) {

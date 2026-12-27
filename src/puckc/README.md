@@ -79,12 +79,23 @@ need. Keep what a later step reads as text or numbers of its own, not as a view 
 
 ## Several agents on one machine
 
-Give each agent a worktree of its own. `puckc worktree shapes` has Git make one at `.worktrees/shapes` of the main
-checkout, wherever it is called, on a branch `shapes` that begins at the commit where you stand, or on that branch if it
-is there. The last line says the path. `puckc worktree remove shapes` takes it away again and leaves the branch. Git
-refuses that while something in it is not committed. Claude Code makes its own worktrees the same way: its
-[settings](../../.claude/settings.json) name `puckc worktree --hook` for that. For the app of Codex choose the folder under
-Settings, Worktrees, Worktree root.
+Give each agent a worktree of its own. Run `puckc worktree shapes` in any checkout. It prints the path of
+`.worktrees/shapes` under the main checkout. A new branch starts at the calling worktree's HEAD. An existing
+branch keeps its commits and must be free. Use its exact spelling even on Windows.
+
+A name has up to 100 ASCII characters. Separate parts with `/`. Start each part with a letter, digit or underscore.
+Dots and hyphens may follow. Avoid consecutive dots, a final dot, a `.lock` suffix and Windows device names.
+`HEAD` and `remove` are reserved. Keep the checkout path short enough for Git's private directory under
+`.git/worktrees` as well as the worktree itself.
+
+From another checkout, `puckc worktree remove shapes` removes the worktree and keeps its branch. Git refuses
+tracked changes and untracked files, but **ignored files go with the worktree**.
+
+Claude Code calls `puckc worktree --hook` through its [settings](../../.claude/settings.json). It sends the name
+to create or the absolute path to remove on standard input. In the Codex app choose Settings > Worktrees >
+Worktree root to put managed worktrees in the same folder. Antigravity keeps its own managed worktrees inside its
+app data directory with no setting to change that root, so create a worktree with `puckc worktree` and open it in
+Local mode.
 
 Give all of them one build cache, outside the worktrees: `PUCK_CACHE_AT=<dir>`, or `--cache-at <dir>` for one command. A build then takes what another tree made of the same sources, and after an
 edit checks and makes only what differs. Commands have to run from the root of their worktree, since the paths of the
@@ -478,7 +489,7 @@ With `--record` a recording has what the lines asked for, and a replay needs non
 |---|---|---|
 | `exec` | `lines`, `run`, `wait_ms` | Says a script. What a world exports is no tool of its own: it is a line. |
 | `wait` | `operation`, `cancel`, `wait_ms` | Gets what a pending operation came to, or ends it. |
-| `capture` | `tick`, `run`, `wait_ms` | Gives the picture of a tick. |
+| `capture` | `tick`, `run`, `wait_ms` | Gives the picture of a tick, and what the small compute passes of the world [came to](../../spec/console.md#4-reading-and-pictures) on the card. |
 | `worlds` | | Lists the runs that can be reached, their worlds and operations. |
 | `start` | `path`, `window`, `paused`, `seed`, `wait_ms` | Starts worlds for this session alone. |
 | `stop` | `run` | Ends a run that this session started. |
@@ -492,21 +503,22 @@ Runs that a session starts are headless unless it asks for a window, have no pad
 which goes when the session does. It also reaches what somebody plays with `puckc run --console` in the checkout, but
 never stops it by `stop`.
 
-The program is the seed, so an agent has what the checkout has. Each client looks for a file of its own, at the root:
+The program is the seed, so an agent has what the checkout has. A server that began before the seed was replaced refuses
+to start worlds and says so: it has to be started anew. Each client looks for a file of its own, at the root:
 
 | Client | File |
 |---|---|
-| Claude Code | [`.mcp.json`](../../.mcp.json). It asks once whether to use the server. |
+| Claude Code | [`.mcp.json`](../../.mcp.json). The project [settings](../../.claude/settings.json) approve the server once the folder is trusted. |
 | Codex | [`.codex/config.toml`](../../.codex/config.toml), once the project is trusted |
-| Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) |
+| Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) in a trusted workspace. Check the workspace server in `/mcp`. |
 
 All of them read the one [skill](../../.claude/skills/puck-vnext/SKILL.md) of the repository. Claude Code looks for it in
-`.claude/skills`, the others in `.agents/skills`, which is a link to that folder. Where Git makes no links (on Windows
-without Developer Mode), a file with the path stands there instead, and [AGENTS.md](../../AGENTS.md) leads to the skill.
+`.claude/skills`, the others in `.agents/skills`, which is a link to that folder. When `core.symlinks` is false,
+Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.md) to read the skill directly.
 
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
-the library, [Shell](shell.puck), `src/host/faults.puck`, `src/host/gates.puck` and the folders `src/host/<system>` and
-`src/host/children/<system>`, and run it at the root.
+the library, [Shell](shell.puck), `src/system/*.puck`, `src/host/faults.puck`, `src/host/gates.puck` and the folders
+`src/system/<system>`, `src/host/<system>` and `src/host/children/<system>`, and run it at the root.
 
 ## A page of the web
 
@@ -528,6 +540,9 @@ and the edit begins from the plan that the [log](running.puck) says it plays, wh
 line below takes the commands of `puckc` over the sources in the page, such as `check --fix worlds/pinball`,
 `ask Lists`, `run worlds/slice --ticks 600` or `why worlds/slice shape.pos --tick 5 --seed 7`. `show <path>` prints a
 file that one of them wrote.
+
+`puckc link` puts the modules of [`src/system`](../system/README.md) that a program imports to it by itself, those of the
+system behind `--platform`. A path on the command line that has a module of that name goes before them.
 
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays
@@ -742,8 +757,10 @@ save of a new process. Its counts say what a save did, and how much of that came
 repeats a run. A module that was cached has no types and no shown interfaces any more: take what a later step needs of
 these while it is checked.
 
-`puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
-WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
+`puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
+WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)), and as code for every x86-64
+while the node goes back every few ticks and plays them once more, as it does [after a
+fault](../../spec/plan.md#a-tick-that-fails). In the first three ways it plays
 each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
 data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
@@ -756,6 +773,11 @@ outlives its edits. It starts itself with copies of `slice` and `harbor` under `
 to be refused, and its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
 A run that dies or hangs is told with its exit code and what it said last. With
 `PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
+
+Whether all worlds can be composed together is asked first: a module name that two worlds have ends it in seconds. What
+was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
+pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
+of all worlds together, so it is no substitute for the whole before a push.
 
 ## Asking why
 
@@ -776,6 +798,18 @@ decision tick.
 | Compute pass | Follow sampled fields at a tick. Kernel results last one frame. |
 
 `--against` stops at the first difference even if values later agree.
+Without a field it names every field that differs, one in a line with its first place and how many more places do. It says
+that two ways part there, and never which of them is right.
+
+| Against | Compared |
+|---|---|
+| `why <path> --tick n --seed 7 --against 8`, or `--against <other sources>` | Two histories, up to the first tick at which any field differs |
+| `why <path> --replay <recording> --against <run>` | What the recording makes of the world, and the save in that run |
+| `why <path> --out <run> --against <other run>` | The last saves of two runs, which have to be of one tick |
+
+A save is all that a run keeps of its states, so between two saves the first tick is not known. `states` plays a recording
+with each code and has a digest of every tick, so there it goes to the first tick that differs and names the fields.
+
 Prefix a directory named in hex with `./` to distinguish it from a seed.
 
 ## Renaming

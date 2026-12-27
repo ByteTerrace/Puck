@@ -184,7 +184,10 @@ redeclaration of a port.
    and fill in `asked` at the end of the tick.
 2. At its next instant the deciding world takes questions with `asked > decided`,
    grouped by function. Shuffle each group each tick so no asker always comes first.
-   Use Fisher–Yates with the first 8 bytes of the canonical big-endian XXH3-128 digest (read as little-endian `u64`, i.e., byte-swapped high 64 bits) over the deciding world's ID, tick and list index (both `u64`). A new asker gets a row, whose index is `asker`. With no row, wait.
+   Use Fisher–Yates with the first 8 bytes of the canonical big-endian XXH3-128 digest (read as little-endian `u64`, i.e., byte-swapped high 64 bits) over the deciding
+   world's ID (32 bytes), the tick (`u64`), the index within the group (`u32`, from 0) and the number of the function in the
+   plan (`u32`), and swap that index with the draw modulo one more than it. So what is asked of one function cannot
+   change who comes first at another one, and looking changes nothing. A new asker gets a row, whose index is `asker`. With no row, wait.
 3. A script takes only the first question while idle. Other questions wait even
    if sealed together. Keep `runs` until the tick in which the script returns.
    If an edit stops it, clear `runs` and set `decided` to the question number
@@ -323,7 +326,7 @@ bytes. Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 d
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
 ([memory order](pir.md#34-words-that-threads-share)). A full ring drops ordinary events, and a driver tells what it could
 not tell of the sticks, triggers, buttons, touches and power of a gamepad with the next report. The events of one
-report can come in two ticks. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
+report can come in two ticks. Send a gamepad contact with non-default pressure only when both events fit. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
 thing, as well as anybody knows: by the clock of the device, or by that of the kernel. The number of a device is the same
 whenever it comes, as far as the system knows it again: by what it says of itself, else by where it is plugged in, or by
 its place in XInput or in the browser. The keyboard, the mouse and the screen are 0.
@@ -339,7 +342,7 @@ its place in XInput or in the browser. The keyboard, the mouse and the screen ar
 | 7 window | `1` size; `2` close; `3` it may not come back, so save now; `4` it has lost the keyboard, so let everything go | `width × 2^16 + height`; `0`; `1`; `0` |
 | 8 gamepad | its family ([`GamepadModels`](../src/std/input/gamepadmodels.puck)) | `1` it is there, `0` it has left |
 | 9 contact | number `0..5`, sort `6..9` (1 mouse, 2 finger, 3 pen, 4 right touchpad, 5 left one), phase `10..11` (begins, moves, ends, is taken away) | x low 16 and y high 16, in client pixels, or in 1/65,535 of a touchpad from its upper left corner on |
-| 10 force | that of the contact which comes next | up to 65,535 |
+| 10 force | that of the contact which comes next | up to 65,535, default 65,535 including the first contact |
 | 11 motion | `0..4` | ten numbers of 16 bits in pairs: the turn since the last one around x, y and z in 1/2^18 of a turn, the pull along each in 1/4,096 g, and the pose as a quaternion in 1/32,767. X goes to the right, y up, z to the player. |
 | 12 power | 0 unknown, 1 battery, 2 charging, 3 charged, 4 plugged in and not charging | percent |
 | 13 composing | `0` begins anew; else as text | the byte of the caret; a scalar of what an input method has not decided |
@@ -389,10 +392,47 @@ Only a replay in bytes and a run of counted ticks admit other seat types (`NOD03
 The first three can also be `[T?; n]`, with one place for each of n players. A place without a player, or whose player has
 no device, gives `none`. A connected gamepad at rest is present. Omit the command of a single record that is all zeros, and
 that of optional ones if all are `none`. What went down since the last tick that took it counts, also if it is up again.
+A place whose device has left hears the end of what that one held, and passes nothing on: what a gamepad did in the tick
+in which it left is no press of the next one there, even if it arrives in the same tick. Keep the changes of the
+keyboard, mouse and screen. Forget unfinished pad gestures and end commands that depended on the old pad.
+`PlayerDevices.State.pad_left` marks this turn even if the keyboard keeps the seat present.
+This cancellation applies to the player’s own controls too. Unplugging cannot complete a tap to trade places.
+
+A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 8,192 queued
+characters. `TextInput.Text.missed` counts whole characters refused for lack of room since the previous delivery,
+saturating at the maximum u32. Leaving the writing field clears both queue and count. The current composition has its own 128 bytes on every writing tick, even during a long paste.
+The composition caret is a byte offset between characters. Round it back to the preceding boundary if necessary.
+Commit a composition once, even when a browser reports the same edit at both the end of composition and input.
+Losing keyboard focus cancels an unfinished dead key on Linux even if the world keeps writing.
+
+In a continuous raw seat, a newly down key, mouse button or pad button also has its pressed bit. The first
+eight physical presses are in time order, stable on ties, even when the binding changes fill up. Each key,
+click or pad press has its mask bit. Wheel steps and finger or pen starts have control numbers but no mask.
+The south and east buttons made from screen contacts have no separate timed entry. A replacement pad starts
+from rest. A record alone cannot distinguish a fresh press from a stale one with the same time and bits.
+
+A pose is absent (four zeros) or a unit quaternion. Its components pass through signed steps of 1/32767.
+Allow 0.00025 on the squared length after conversion to fixed64, including rounding of four products.
+Push adds the cross to the left stick and clamps each axis to the interval from -1 to 1.
+
+The mouse, screen and gamepad share twelve contact places per player, in order of arrival. A place stays taken
+through the tick that tells of the end. `PlayerDevices.State.missed_touches` counts new contacts turned away
+since the last tick. They need a fresh begin to take a place. Only one contact of a sort and number can remain down. A continuation needs a live contact of that identity in the previous tick. A lift and a fresh start can share a tick in either slot order. A cancelled contact ends with both `ended` and
+`cancelled` set, including a screen stroke interrupted by blur. An ordinary lift sets only `ended`.
+`PlayerDevices.State.blurred` tells the keyboard player of a loss of focus since the last tick, so a world
+can cancel a gesture held by a key too.
+
+Unless the table binds fingers or pen, a screen drag stands for the left stick in `Given`. When the drag returns to
+its origin or ends, the actual stick takes over immediately, even if it has not moved. A tap stands for south and
+a second finger for east. Going from one finger to two presses east, even if one lifts again within the tick.
 
 A binding acts by [`How`](../src/std/input/bindings.puck): at once and as long as the control is down, as a tap, once it was
 down for some time, with a second press, or as a switch. Of the rows for a control those act that ask for the most others
-to be down, so Ctrl+S is no S. These times count in microseconds of the stream and not in ticks. When a world changes its
+to be down, so Ctrl+S is no S. For sticks, trigger travel and motion, choose these rows when sampling the direction.
+These times count in microseconds of the stream and not in ticks. A tap ends strictly before its deadline. A hold starts at its deadline.
+A second press must precede
+the double deadline measured from the first press. At the deadline a pending tap acts, even if the reader has
+already heard the next press by the time the tick takes it. When a world changes its
 table, all commands end, and what is still held goes on only if it says where something goes.
 
 A program that is no world takes the same stream: it opens a window by [`Os`](../src/os/os.puck), gives its ring and its
@@ -485,7 +525,9 @@ input. If no world claims the player, repeat initial assignment with
    of the first matching seat.
    The earliest open question at that place takes precedence.
 2. From the next tick until delivery, the asking world sees the device
-   at rest. A connected device supplies zeros. An absent device gives `none`.
+   at rest. A connected device supplies zeros. An absent device gives `none`. If the first player goes along,
+   the text seat is empty too. Discard queued text and unfinished composition at that boundary and while waiting,
+   even on refusal. Neither world receives typing from those ticks. Layout letters wait until delivery resumes.
 3. On `true` or a present `T?`, the deciding world sets the incremented mark
    immediately and reads the device from its next tick. The asker loses it
    on delivery. On `false` or `none`, the player stays with the asker.
@@ -504,7 +546,7 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 | `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`PlayerDevices.State`](../src/std/input/playerdevices.puck) or `Bindings.Given`, and the focus. |
 | `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). `N` is at most 128: rows behind these do nothing. It is a part of the state, so binding anew is saved and replayed. |
 | `motion` | `bool` | whether the world asks how the gamepads are held. Without it a `PlayerDevices.State` says nothing of that. |
-| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick of that world. Each world does this for the players that it has, and none prolongs what another one said. Without it a light shows whose gamepad it is. |
+| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick of that world. Each world does this for the players that it has, and none prolongs what another one said. Without it a light shows whose gamepad it is. Disconnect cancels motor renewals, even if the browser reuses the same index. |
 | `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | whether somebody writes, and where the caret is. Only then an input method takes keys, and a phone shows its keyboard. |
 | `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
 | `datagrams` | [`Datagrams.Batch`](../src/std/datagrams.puck) | the datagrams that go out after this tick, and where the world wants to be reached (§9) |
@@ -607,11 +649,16 @@ seed 7
   [players begin](#where-a-player-is). `+8000` is 8 ms into the tick, for a world that asks when somebody pressed.
 - The words are the controls of a player and not the bytes of a device or the commands of a world:
   [`Controls`](../src/std/input/controls.puck) has their names. A gamepad has the number of its player.
+  Times never go backwards, including across players. When writing a recording as text, put untimed lines first,
+  merge timed presses in time order, keeping ties in their original order, and put `end` at the last time of that tick.
   `puckc help replay` lists all.
 - `holds <world> <state>` says what a world holds once the tick is over: the [state hash](layout.md#9-the-state-hash) with
   zeros for the code, as `spec/states.txt` has it. So the same rules hold the same state, whatever machine code they are.
   Without a state it asks for one.
 - `end` is the last tick.
+
+A text replay owns both ends of its event ring. Drain it before each device line within the same tick.
+A short press and its release must fit together. An unplug must reach the player before the place can be used again.
 
 A gamepad that is named with its model (`deck`, `dualsense`, `edge`, `switch`, `steam`, `triton`) makes the reports of a
 real one, which [its driver](../src/std/input/drivers.puck) reads. Without a model no driver has a part in it. Both say the

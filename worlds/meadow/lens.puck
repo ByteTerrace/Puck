@@ -1,0 +1,18 @@
+/// What is laid over the picture of a pasture. [Meadow] reads this in its passes alone and in no tick, so looking
+/// changes nothing there.
+module Lens
+
+/// What the sheep are coloured by.
+export enum View {
+  plain       /// as sheep are
+  /// Red: at a gate, asked about and not answered. Such a sheep can be in two pastures at once. It pales within two
+  /// seconds after the word came, here or where it was taken in.
+  asked
+  travelled   /// from white over yellow to violet: through how many gates it has gone, up to 11
+  strangers   /// by the pasture where it was born
+}
+
+export state { view: View = .plain }
+
+/// Chooses what the sheep of this pasture are coloured by.
+export fn look(own: &State, who: asker in 0..2, view: View) { own.view = view }

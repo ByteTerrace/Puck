@@ -1,24 +1,29 @@
-/// Where a request may go without TLS: to this machine, and to the addresses at which a machine asks the platform that
-/// it runs on who it is. Nothing else, whatever an option, a variable or an answer says.
+/// Where a request may go without TLS: to this machine, and to the address at which a machine asks the platform that it
+/// runs on who it is. Nothing else, whatever an option, a variable or an answer says.
 module Trusted
 import Texts
 import Urls
 
-// Addresses of one link (RFC 3927) and of one network (RFC 4193), at which only the platform itself answers.
-const near: [[u8]] = [
-  "127.0.0.1",
-  "::1",
-  "localhost",
-  "169.254.169.254",
-  "169.254.170.2",
-  "169.254.170.23",
-  "fd00:ec2::254",
-  "fd00:ec2::23",
-]
+const loopback: [[u8]] = ["127.0.0.1", "::1", "localhost"]
 
-/// Returns whether [host] is one of those.
+/// Returns whether [host] is this machine itself.
+export positional fn is_here(host: [u8]) -> bool {
+  return any(for one in loopback { Texts.is_same_word(a = one, b = host) })
+}
+
+/// Returns whether [host] is this machine, or an address that never leaves its link. No router passes on 169.254.0.0/16
+/// (RFC 3927), and the platforms put their endpoints there, not always at the same address.
 export positional fn is_near(host: [u8]) -> bool {
-  return any(for one in near { Texts.is_same_word(a = one, b = host) })
+  return is_here(host) or is_link_local(host)
+}
+
+positional fn is_link_local(host: [u8]) -> bool {
+  if not Texts.starts_with(text = host, front = "169.254.") or count(for c in host where c == '.') != 3 { return false }
+  for nth in 2..4 {
+    let part = Texts.nth_part(host, '.', nth)
+    if length(part) > 3 or (Texts.parse_u64(text = part) else 256) > 255 { return false }
+  }
+  return true
 }
 
 /// Returns whether something may be sent to [url]: with TLS anywhere, and without it to a host that [is_near].
@@ -31,7 +36,11 @@ example {
   let at = stack(Urls.Url)
   Urls.read(text = "https://example.com/", to = &at) and may_go(&at)
   Urls.read(text = "http://127.0.0.1:81/", to = &at) and may_go(&at)
-  Urls.read(text = "http://[fd00:ec2::254]/", to = &at) and may_go(&at)
+  // Such an address is what App Service on Linux says that its endpoint has.
+  Urls.read(text = "http://169.254.130.4:8081/msi/token", to = &at) and may_go(&at)
+  not is_near("169.254.1.1.example.com") and not is_near("169.254.1") and not is_near("169.254.1.256")
+  not is_near("169.254.1.") and not is_here("169.254.169.254")
+  Urls.read(text = "http://[::1]/", to = &at) and may_go(&at)
   Urls.read(text = "http://example.com/", to = &at) and not may_go(&at)
   Urls.read(text = "http://127.0.0.1.example.com/", to = &at) and not may_go(&at)
   Urls.read(text = "ftp://127.0.0.1/", to = &at) and not may_go(&at)

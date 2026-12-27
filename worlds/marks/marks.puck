@@ -1,33 +1,764 @@
+/// The night printer: stamp strips of light into the houses of a town by the sea, before the paper runs out.
+///
+/// Score three fifths of the windows. Each gold light earns one, each stray red costs two. South stamps, east cycles,
+/// west melts and north banks a row. Up toggles a straight three cut from any sheet. Start resumes the pilot. Light a
+/// whole row exactly for a sheet back. Use the remaining paper to beat the target.
+///
+/// What it is hard on: chance and bits. Three strips are on offer, drawn by weights that the player moves by melting
+/// what is of no use. Each draw is made a second time and each choice worked out a second way, each window is turned
+/// one by one beside the marks that light it, and all sheets are counted. `Marks.wrong` says what did not hold, and
+/// `marks.roll(draws = 1048576)` has as many draws more in each tick, whose counts are held against the weights. A draw
+/// takes 15 ns on the laptop with the least card. So the whole dial is 16 ms a tick, the slowest 17.6, and there the
+/// draws give in. At rest a tick takes 3.4 us.
 module Marks
 import Bits
+import Gamepads
+import Press
 import Random
+import Weights
 
-state {
-  rows: [u64; 2]
-  phase: u32 = 0
-  lit: u64 = 0
+input player: Gamepads.Gamepad
+// The same ticket has the same town and the same strips, so a print that failed can be tried again.
+random town timeless
+random deals timeless
+random dice
+
+export const rows: u32 = 16
+/// How many strips are on offer.
+export const slots: u32 = 3
+/// The most draws that somebody can ask for in each tick.
+export const most_draws: u32 = 1048576
+const first_weights: [u32; Press.kinds] = [4, 5, 5, 4, 3, 2, 3, 2]
+/// What all weights are together, whatever is melted.
+export const total: u32 = 28
+// A ticket has room for so many deals.
+const deals_of_a_ticket: u32 = 4096
+// So many ticks a town that is done, or that failed, is shown.
+const rest: u32 = 300
+// Pearson statistic, seven degrees of freedom only when all kinds have mass.
+// The first reported integer is 101. For an exact transfer of d draws between the two
+// weight-five bins in N = 28m draws, chi-square is 2*d*d/(5m). Thus the first alarm
+// has d = ceil(sqrt(252.5*m)). At N = 280,000 it takes 1,590 draws (0.568 percentage
+// points). At 28,000,000 it takes 15,891 (0.0568 points). A 0.1 point shift in
+// each of these bins reaches 101 at about 9.02 million draws in one unchanged table.
+// These are noiseless boundaries. Actual first crossings vary. A new deal of weights,
+// ticket or roll starts a new sample. Small biases can escape every short run.
+const most_odd: u64 = 100
+
+/// What can turn out wrong.
+export enum Fault: u8 {
+  none = 0
+  windows = 1         /// What the marks of a row light is not what was turned window by window.
+  draws = 2           /// The strips on offer are not those that the same places of chance give again.
+  choice = 3          /// The table of weights and the products of our own choose different kinds.
+  weights = 4         /// The columns of the table do not add up to the weights.
+  sheets = 5          /// Strips were dealt that were not stamped, not melted, and are not on offer.
+  odds = 6            /// The kinds come more or less often than their weights say, beyond what chance does.
+  paper = 8           /// The balance disagrees with the completed rows and spent sheets.
+  strip = 9           /// A cut disappeared or no longer ends at its declared reach.
+  best = 7            /// Another first move scores higher or comes earlier in a tie.
+}
+/// The first thing that went wrong, when, and how often anything did.
+export struct Wrong { what: Fault = .none tick: u32 = 0 number: u32 = 0 expected: u64 = 0 got: u64 = 0 times: u32 = 0 }
+
+export enum Phase: u8 { printing = 0 done = 1 failed = 2 }
+
+/// A strip on offer, with the place of chance that it came from.
+export struct Offer { kind: u32 in 0..Press.kinds = 0 index: u64 in 0..1 << 46 = 0 words: u32x2 = (0, 0) }
+
+export state {
+  ticks: u32 = 0
+  ticket: u32 = 0
+  requested: u32 = 0
+  phase: Phase = .printing
+  since: u32 = 0                             /// ticks since the phase began
+  tries: u32 = 0                             /// how often this ticket failed before
+  wanted: [u64; rows] = 0                    /// the windows of the town
+  marks: [u64; rows] = 0                     /// where light begins and ends
+  lit: [[bool; Press.wide]; rows] = false    /// the same, turned window by window
+  row: u32 in 0..rows = 0                    /// which row is under the press, 0 is the street
+  stamps: u32 = 0                            /// how many this row got
+  offers: [Offer; slots]
+  // A melt changes future deals only. Save the weights of each live strip.
+  dealt_with: [[u32; Press.kinds]; slots] = 0
+  serial: [u32; slots] = 0
+  after_stamp: u32 in 0..Press.kinds = 0
+  after_melt: u32 in 0..Press.kinds = 0
+  slot: u32 in 0..slots = 0
+  at: u32 in 0..Press.wide = 28
+  paper: u32 = 0
+  target: u32 = 0
+  straight: bool = false
+  lost: u32 = 0
+  score: i32 = 0
+  best_score: i32 = 0
+  weights: [u32; Press.kinds] = 0
+  table: [Weights.Column; Press.kinds]
+  dealt: u32 = 0                             /// strips that this ticket gave
+  stamped: u32 = 0
+  melted: u32 = 0
+  flash: u32 = 0                             /// ticks left of the light of the last stamp
+  last: Press.Best                           /// where the last stamp went
+  // The one who plays when nobody does.
+  pilot_ticks: u32 = 1 from idle            /// zero while the player has the press
+  retired automatic
+  goal: Press.Best
+  witness: Press.Best
+  searched: [u64; slots] = 0
+  is_set: bool = false                       /// whether [goal] is for the strips and the row of now
+  was: Gamepads.Buttons = .none
+  held: u32 = 0                              /// how long left or right is held
+  // The draws that somebody asks for, and what came of them since the weights changed.
+  draws: u32 in 0..=most_draws = 256
+  seen: [u64; Press.kinds] = 0
+  drawn: u64 = 0
+  odd: u64 = 0                               /// chi-square of [seen] against the weights
+  worst_odd: u64 = 0
+  towns: u32 = 0
+  wrong: Wrong
 }
 
-// Each word holds pairs of endpoints, one bit per column.
-fn scan(words: [u64; 2], position: u32) -> u64 {
-  return Bits.prefix_xor(marks = words[Random.below(draw = position, n = 2)])
+fn note(own: &State, what: Fault, number: u32, expected: u64, got: u64) {
+  if own.wrong.what == .none {
+    own.wrong = Wrong(
+      what = what,
+      tick = own.ticks,
+      number = number,
+      expected = expected,
+      got = got,
+      times = own.wrong.times,
+    )
+  }
+  sat(own.wrong.times += 1)
 }
 
-example {
-  let words = stack([u64; 2])
-  scan(words = words, position = 0) == 0
-  Bits.prefix_xor(marks = 18) == 14
+// The kind of a draw, by two products of 64 bits instead of the one of 128 that [Weights.pick] has.
+fn choose(table: [Weights.Column; Press.kinds], words: u32x2) -> u32 {
+  let t = u64(words.y) * Press.kinds + ((u64(words.x) * Press.kinds) >> 32)
+  let column = table[(t >> 32) % Press.kinds]
+  return if (t & greatest(u32)) < column.keeps then u32(t >> 32) else column.other
+}
+
+property(weights: u32x4 in 0..=9, more: u32x4 in 0..=9, words: u32x2) {
+  let table = stack([Weights.Column; Press.kinds])
+  let all = stack([weights.x, weights.y, weights.z, weights.w, more.x, more.y, more.z, more.w])
+  if not Weights.build(columns = table, weights = all) { return sum(weights) + sum(more) == 0 }
+  choose(table = table, words = words) == u32(Weights.pick(from = table, draw = words))
+}
+
+// How far the columns are from the weights, in parts of 2^32 of a column times [total]: at most a part for each column.
+fn is_table_right(table: [Weights.Column; Press.kinds], weights: [u32; Press.kinds]) -> bool {
+  if sum(for w in weights { u64(w) }) != total { return false }
+  for kind in 0..Press.kinds {
+    if table[kind].other >= Press.kinds { return false }
+    var parts: u64 = 0
+    for k in 0..Press.kinds {
+      let own: u64 = if table[k].other == k then 1 << 32 else table[k].keeps
+      if k == kind { parts += own }
+      if table[k].other == kind and k != kind { parts += (1 << 32) - own }
+    }
+    let due = (u64(weights[kind]) * Press.kinds) << 32
+    let got = parts * total
+    if max(due, got) - min(due, got) > total * (Press.kinds + 1) or (weights[kind] == 0 and parts != 0) { return false }
+  }
+  return true
+}
+
+// Makes the table anew, and begins to count anew.
+fn weigh(own: &State) {
+  if not Weights.build(columns = own.table, weights = own.weights)
+      or not is_table_right(table = own.table, weights = own.weights) {
+    own.note(what = .weights, number = own.melted, expected = total, got = 0)
+  }
+  own.restart_counts()
+}
+
+fn restart_counts(own: &State) {
+  own.seen = 0
+  own.drawn = 0
+  own.odd = 0
+}
+
+fn row_worth(own: &State) -> i32 {
+  return Press.worth(lit = Bits.prefix_xor(marks = own.marks[own.row]), wanted = own.wanted[own.row])
+}
+
+// Puts the strip that is chosen into the row. Whoever calls this gives the place on offer another one.
+fn stamp(own: &State) {
+  let kind = if own.straight then 2 else own.offers[own.slot].kind
+  own.marks[own.row] = own.marks[own.row] ^ Press.marks(kind = kind, at = own.at)
+  Press.turn(lit = &own.lit[own.row], kind = kind, at = own.at)
+  own.last = Press.Best(slot = own.slot, at = own.at, worth = own.row_worth())
+  sat(own.stamped += 1)
+  sat(own.stamps += 1)
+  sat(own.paper -= 1)
+  own.flash = 20
+  own.is_set = false
+}
+
+// Melts the strip that is chosen: its kind comes less often, and that of the strip to the right of it more often.
+fn melt(own: &State) {
+  let from = own.offers[own.slot].kind
+  let to = own.offers[(own.slot + 1) % slots].kind
+  if from != to and own.weights[from] > 0 {
+    own.weights[from] -= 1
+    sat(own.weights[to] += 1)
+    own.weigh()
+  }
+  sat(own.melted += 1)
+  sat(own.paper -= 1)
+  own.is_set = false
+}
+
+// The last stamp still counts. Pay any bonus before testing for exhaustion.
+fn keep(own: &State) {
+  let worth = own.row_worth()
+  sat(own.score += worth)
+  if worth > 0 and worth == i32(popcount(own.wanted[own.row])) { sat(own.paper += 1) }
+  own.best_score = max(own.best_score, own.score)
+  own.stamps = 0
+  own.is_set = false
+  if own.row + 1 == rows or own.paper == 0 {
+    own.since = 0
+    if own.score >= i64(own.target) {
+      own.phase = .done
+      sat(own.towns += 1)
+    } else {
+      own.phase = .failed
+      sat(own.lost += 1)
+    }
+  } else {
+    own.row += 1
+  }
+}
+
+// Independently price completed rows from individual lamps, including the
+// last one in a terminal phase. Reconstruct debits from the issue counter.
+fn check_paper(own: &State) {
+  var windows: u32 = 0
+  var refunds: u32 = 0
+  for y in 0..rows {
+    windows += popcount(own.wanted[y])
+    if y > own.row or (y == own.row and own.phase == .printing) or own.wanted[y] == 0 { continue }
+    var exact = true
+    for x in 0..Press.wide {
+      if own.lit[y][x] != (((own.wanted[y] >> x) & 1) != 0) { exact = false break }
+    }
+    if exact { refunds += 1 }
+  }
+  let available = windows / 3 + refunds + slots
+  let booked = u64(own.paper) + own.dealt
+  if available != booked { own.note(what = .paper, number = own.row, expected = available, got = booked) }
+}
+
+// Begins a ticket with an empty town. What stands in it comes from chance, which only a tick has.
+fn open(own: &State) {
+  own.slot = 0
+  own.at = 28
+  own.flash = 0
+  own.last = Press.Best()
+  own.goal = Press.Best()
+  own.witness = Press.Best()
+  own.held = 0
+  own.phase = .printing
+  own.since = 0
+  own.marks = 0
+  own.lit = false
+  own.row = 0
+  own.stamps = 0
+  // Every house is 3..9 windows across. Disjoint triples cover at least
+  // 3/5 of each run (tight at width five) for at most floor(windows/3) sheets.
+  let windows = sum(for w in own.wanted { popcount(w) })
+  own.paper = windows / 3
+  own.target = (windows * 3 + 4) / 5
+  own.straight = false
+  own.score = 0
+  for kind in 0..Press.kinds { own.weights[kind] = first_weights[kind] }
+  own.dealt = 0
+  own.stamped = 0
+  own.melted = 0
+  own.is_set = false
+  own.weigh()
+}
+
+// Chi-square of what the draws came to, rounded down.
+fn count_odds(own: &State) {
+  let counted = sum(for n in own.seen { u128(n) })
+  if counted != own.drawn {
+    own.note(what = .odds, number = Press.kinds + 1, expected = own.drawn, got = u64(counted) else greatest(u64))
+  }
+  if own.drawn == 0 { return }
+  var odd: u64 = 0
+  for kind in 0..Press.kinds {
+    let due = u128(own.drawn) * own.weights[kind]
+    let got = u128(own.seen[kind]) * total
+    if due == 0 {
+      if got != 0 { own.note(what = .odds, number = kind, expected = 0, got = own.seen[kind]) }
+      continue
+    }
+    // Even at 2^64 draws, (2^50)^2 / (28^2 * 2^64) exceeds the alarm.
+    // Keep enough headroom in u128 for the square and ten fractional bits.
+    let off: u64 in 0..=1 << 50 = clamp(max(due, got) - min(due, got))
+    let part = u64(u128(off * u128(off)) * 1024 / (due * total)) else greatest(u64)
+    sat(odd += part)
+  }
+  own.odd = odd / 1024
+  own.worst_odd = max(own.worst_odd, own.odd)
+  if own.odd > most_odd { own.note(what = .odds, number = Press.kinds, expected = most_odd, got = own.odd) }
+}
+
+begin {
+  state.open()
+  phase = .done
+  since = rest
 }
 
 tick {
-  rows[0] = 18
-  rows[1] = 72
-  lit = scan(words = rows[..], position = phase)
-  wrap(phase += 0x04000000)
+  wrap(ticks += 1)
+  sat(flash -= 1)
+  sat(since += 1)
+  // What the player does, or who plays in place of one.
+  var now = player.buttons & ~Gamepads.Buttons.left_shoulder
+  if player.push.y < -0.6 { now = now | .up }
+  let fresh = now & ~was
+  was = now
+  // Give a human time to think. Only an explicit handoff resumes the pilot.
+  if (fresh & .start) != .none { pilot_ticks = 1 straight = false }
+  if (now & ~Gamepads.Buttons.start) != .none or player.push != 0 { pilot_ticks = 0 }
+  if (fresh & (.up | .right_shoulder)) != .none { straight = not straight }
+  var step: i32 = 0
+  if Gamepads.is_down(gamepad = player, some = .left) or player.push.x < -0.4 { step = -1 }
+  if Gamepads.is_down(gamepad = player, some = .right) or player.push.x > 0.4 { step = 1 }
+  held = if step == 0 then 0 else min(held, 999) + 1
+  if held != 1 and (held < 14 or held % 2 != 0) { step = 0 }
+  var does_stamp = (fresh & .south) != .none
+  var does_melt = (fresh & .west) != .none
+  var does_keep = (fresh & .north) != .none
+  if (fresh & .east) != .none { slot = (slot + 1) % slots straight = false }
+  // A new ticket, or the same one again.
+  let opens = requested != 0 or (phase != .printing and since > rest)
+  if opens {
+    if requested != 0 or phase == .done or tries >= 2 {
+      ticket = if requested != 0 then requested else if ticket == greatest(u32) then 1 else sat(ticket + 1)
+      requested = 0
+      tries = 0
+      wanted = 0
+      // Houses from the left to the right, of which each has a width, a height and a lane beside it.
+      var x: u32 = 1
+      for house in 0..12u32 {
+        let chance = random_at(town, u64(ticket) * 16 + house)
+        let broad = Random.below(draw = chance, n = 7) + 3
+        let high = Random.below(draw = wrap(chance * 2654435761), n = 13) + 3
+        if x >= Press.wide or x + broad >= Press.wide { break }
+        for y in 0..min(high, rows) { wanted[y] = wanted[y] | (Bits.low_mask(count = broad) << x) }
+        x += broad + 1 + (chance & 1)
+      }
+    } else {
+      tries += 1
+    }
+    state.open()
+    for i in 0..slots {
+      let index = u64(ticket) * (2 * deals_of_a_ticket) + 2 * i
+      state.record(i = i, number = i)
+      offers[i] = state.offer(index = index, words = (random_at(deals, index), random_at(deals, index + 1)))
+    }
+  }
+  let printed = row
+  for k in 0..Press.kinds {
+    state.check_cut(k = k, mask = Press.windows(kind = k, at = 0), length = Press.reach[k])
+  }
+  // Do this before input can replace the evidence.
+  if not is_table_right(table = table, weights = weights) {
+    state.note(what = .weights, number = melted, expected = total, got = sum(for w in weights { u64(w) }))
+  }
+  for i in 0..slots {
+    let index = (u64(ticket) << 13) + 2 * u64(serial[i])
+    let words: u32x2 = (random_at(deals, index), random_at(deals, index + 1))
+    state.check_offer(i = i, index = index, words = words)
+  }
+  if phase == .printing and not opens {
+    if pilot_ticks > 0 {
+      sat(pilot_ticks += 1)
+      // A rule-only edit can preserve the entire layout, including both
+      // cached answers. A kind number alone does not identify a changed cut.
+      for i in 0..slots {
+        let shape = Press.windows(kind = offers[i].kind, at = 0)
+        if searched[i] != shape { is_set = false }
+        searched[i] = shape
+      }
+      if not is_set {
+        let kinds = stack([u32 in 0..Press.kinds; slots])
+        for i in 0..slots { kinds[i] = offers[i].kind }
+        goal = Press.best(offers = kinds, row = marks[row], wanted = wanted[row], deep = true)
+        witness = Press.witness(offers = kinds, lit = lit[row], wanted = wanted[row])
+        is_set = true
+      }
+      if goal != witness {
+        state.note(what = .best, number = row, expected = move_id(move = witness), got = move_id(move = goal))
+      }
+      slot = goal.slot
+      let worth = state.row_worth()
+      // A strip that turns hardly a window is melted while there is paper to spare.
+      let gain = goal.worth - worth
+      if gain <= 0 {
+        does_keep = true
+      } else if at == goal.at and ticks % 8 == 0 {
+        if gain <= 3 and paper > 30 and stamps < 6 { does_melt = true } else { does_stamp = true }
+      }
+      step = if goal.at > at then 1 else if goal.at < at then -1 else 0
+    }
+    at = clamp(i32(at) + step, 0, Press.wide - 1)
+    if paper == 0 { does_stamp = false does_melt = false }
+    if does_stamp { state.stamp() } else if does_melt { state.melt() }
+    if does_stamp or does_melt {
+      let index = u64(ticket) * (2 * deals_of_a_ticket) + 2 * (dealt % deals_of_a_ticket)
+      state.record(i = slot, number = sat(sat(stamped + melted) + (slots - 1)))
+      offers[slot] = state.offer(index = index, words = (random_at(deals, index), random_at(deals, index + 1)))
+    }
+    let worth = state.row_worth()
+    if does_keep or paper == 0 or worth == i32(popcount(wanted[row])) { state.keep() }
+  }
+  state.check_sheets()
+  state.check_paper()
+  let peek = u64(ticket) * (2 * deals_of_a_ticket) + 2 * (dealt % deals_of_a_ticket)
+  state.forecast(words = (random_at(deals, peek), random_at(deals, peek + 1)))
+  // Check the just printed row even when the stamp also advanced the press.
+  state.check_windows(r = ticks % rows)
+  if does_stamp { state.check_windows(r = printed) }
+  // As many draws more as somebody wants.
+  if drawn > greatest(u64) - u64(draws) {
+    state.note(what = .odds, number = Press.kinds + 1, expected = greatest(u64), got = drawn)
+    state.restart_counts()
+  }
+  for j in 0..draws {
+    let kind = Weights.pick(from = table, draw = (random_at(dice, 2 * j), random_at(dice, 2 * j + 1)))
+    sat(seen[kind] += 1)
+  }
+  sat(drawn += draws)
+  state.count_odds()
+}
+
+fn record(own: &State, i: u32 in 0..slots, number: u32) {
+  own.serial[i] = number
+  for k in 0..Press.kinds { own.dealt_with[i][k] = own.weights[k] }
+}
+
+fn check_offer(own: &State, i: u32 in 0..slots, index: u64, words: u32x2) {
+  let strip = own.offers[i]
+  if index != strip.index {
+    own.note(what = .draws, number = i, expected = index, got = strip.index)
+    return
+  }
+  if words != strip.words {
+    own.note(
+      what = .draws,
+      number = i,
+      expected = (u64(words.y) << 32) | words.x,
+      got = (u64(strip.words.y) << 32) | strip.words.x,
+    )
+    return
+  }
+  let past = stack([Weights.Column; Press.kinds])
+  if not Weights.build(columns = past, weights = own.dealt_with[i])
+      or not is_table_right(table = past, weights = own.dealt_with[i]) {
+    own.note(what = .weights, number = i, expected = total, got = sum(for w in own.dealt_with[i] { u64(w) }))
+    return
+  }
+  let expected = choose(table = past, words = words)
+  if expected != strip.kind { own.note(what = .choice, number = i, expected = expected, got = strip.kind) }
+}
+
+fn check_windows(own: &State, r: u32 in 0..rows) {
+  var turned: u64 = 0
+  for x in 0..Press.wide { if own.lit[r][x] { turned = turned | (1u64 << x) } }
+  let filled = Bits.prefix_xor(marks = own.marks[r])
+  if filled != turned { own.note(what = .windows, number = r, expected = turned, got = filled) }
+}
+
+fn check_sheets(own: &State) {
+  let used = u64(own.stamped) + own.melted + slots
+  if used != own.dealt { own.note(what = .sheets, number = own.row, expected = used, got = own.dealt) }
+}
+
+// The strip of a draw, chosen both ways.
+fn offer(own: &State, index: u64 in 0..1 << 46, words: u32x2) -> Offer {
+  let kind = Weights.pick(from = own.table, draw = words)
+  let other = choose(table = own.table, words = words)
+  if other != kind { own.note(what = .choice, number = own.dealt, expected = other, got = kind) }
+  sat(own.dealt += 1)
+  return Offer(kind = kind, index = index, words = words)
+}
+
+/// Has so many draws more in each tick, and counts them from now on. A tick of 60 has room for about a million on the
+/// laptop with the least card: 15 ns for each, so the most that can be asked for takes 16 ms, and some ticks are late.
+export fn roll(own: &State, _who: asker in 0..8, draws: u32 in 0..=most_draws) -> u64 {
+  let previous = own.drawn
+  own.draws = draws
+  own.restart_counts()
+  return previous
+}
+
+/// Opens a ticket by its number, with the same town and the same strips each time.
+export fn open_ticket(own: &State, _who: asker in 0..8, number: u32 in 1..) -> u32 {
+  let before = own.ticket
+  own.requested = number
+  return before
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  let skyline = own.wanted[0]
+  let first = own.offers[0]
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .left_shoulder))
+  own.pilot_ticks > 0 and own.was == .none
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .east | .south))
+  own.stamped == 1
+  open_ticket(own = &own, _who = 0, number = greatest(u32)) == 1
+  tick(own = &own)
+  own.ticket == greatest(u32) and own.slot == 0 and own.flash == 0 and own.stamped == 0
+  own.offers[2].index == (1u64 << 45) - 8192 + 4
+  own.phase = .done
+  own.since = rest
+  tick(own = &own)
+  own.ticket == 1 and own.offers[0] == first and own.wanted[0] == skyline
+  own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.weights[0] = 4 + (1 << 29)
+  not is_table_right(table = own.table, weights = own.weights)
+  own.weights = greatest(u32)
+  own.weigh()
+  own.wrong.what == .weights
+  own.weights = 0
+  not Weights.build(columns = own.table, weights = own.weights)
+  own.weights[7] = total
+  own.weigh()
+  is_table_right(table = own.table, weights = own.weights)
+  for i in 0..Press.kinds {
+    Weights.pick(from = own.table, draw = (0, i << 29)) == 7
+    Weights.pick(from = own.table, draw = (greatest(u32), (i << 29) | 0x1fffffff)) == 7
+  }
+  own.wrong = Wrong()
+  own.drawn = 1
+  own.seen[0] = 1
+  own.count_odds()
+  own.wrong.what == .odds and own.wrong.number == 0
+}
+
+example {
+  let own = stack(State)
+  own.drawn = 280000
+  for i in 0..Press.kinds { own.seen[i] = u64(first_weights[i]) * 10000 }
+  sat(own.seen[1] += 1589)
+  sat(own.seen[2] -= 1589)
+  own.count_odds()
+  own.wrong == Wrong() and own.odd == 100
+  sat(own.seen[1] += 1)
+  sat(own.seen[2] -= 1)
+  own.count_odds()
+  own.wrong.what == .odds and own.wrong.got == 101
+  roll(own = &own, _who = 0, draws = 1) == 280000
+  own.drawn == 0 and own.odd == 0
+  tick(own = &own)
+  own.drawn == 1
+}
+
+example {
+  let own = stack(State)
+  own.drawn = 28u64 << 59
+  for i in 0..Press.kinds { own.seen[i] = u64(first_weights[i]) << 59 }
+  sat(own.seen[1] += 1 << 42)
+  sat(own.seen[2] -= 1 << 42)
+  own.count_odds()
+  own.wrong.what == .odds
+  own.wrong = Wrong()
+  own.restart_counts()
+  own.drawn = 280000
+  for i in 0..Press.kinds { own.seen[i] = u64(first_weights[i]) * 10000 }
+  sat(own.seen[1] += 1)
+  own.count_odds()
+  own.wrong.what == .odds and own.wrong.got == 280001
+}
+
+// Plant faults separately so no earlier alarm can cover another.
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.offers[1].words.y = own.offers[1].words.y ^ 1
+  tick(own = &own)
+  own.wrong.what == .draws and own.wrong.got != own.wrong.expected
+  own.offers[1].words.y = own.offers[1].words.y ^ 1
+  own.wrong = Wrong()
+  own.offers[0].kind = (own.offers[0].kind + 1) % Press.kinds
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .south))
+  own.wrong.what == .choice
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.dealt = 0
+  tick(own = &own)
+  own.wrong.what == .sheets
+  own.wrong = Wrong()
+  own.dealt = slots
+  own.marks[3] = 1u64 << 63
+  tick(own = &own)
+  own.wrong.what == .windows and own.wrong.got == 1u64 << 63
+}
+
+fn move_id(move: Press.Best) -> u64 {
+  return (u64(wrap(u32(move.worth))) << 16) | (u64(move.slot) << 8) | move.at
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.is_set and own.wrong == Wrong()
+  own.goal.slot = (own.goal.slot + 1) % slots
+  tick(own = &own)
+  own.wrong.what == .best and own.wrong.expected != own.wrong.got
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  sat(own.paper -= 1)
+  tick(own = &own)
+  own.wrong.what == .paper and own.wrong.got + 1 == own.wrong.expected
+}
+
+// A five-window house needs just one sheet for a win. Keeping it dark loses.
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.wanted = 0
+  own.wanted[0] = 31
+  own.open()
+  own.dealt = slots
+  own.at = 0
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .up | .south | .west))
+  own.stamped == 1 and own.melted == 0 and own.paper == 0
+  own.score == 3 and own.phase == .done and own.wrong == Wrong()
+  own.open()
+  own.dealt = slots
+  for _ in 0..rows {
+    tick(own = &own, player = Gamepads.Gamepad(buttons = .north))
+    tick(own = &own)
+  }
+  own.phase == .failed and own.lost == 1 and own.wrong == Wrong()
+}
+
+// The final sheet can earn back one sheet. A dial change in this tick is counted exactly once.
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.wanted = 0
+  own.wanted[rows - 1] = 7u64 << 61
+  own.open()
+  own.dealt = slots
+  own.at = 61
+  own.row = rows - 1
+  roll(own = &own, _who = 0, draws = 37) == 0
+  tick(own = &own, player = Gamepads.Gamepad(push = (0, -1), buttons = .south))
+  own.phase == .done and own.paper == 1 and own.score == 3
+  own.drawn == 37 and own.wrong == Wrong()
+}
+
+// A constructive solution even when no strip in the deal is useful.
+example {
+  for width in 3..10u32 {
+    let wanted: u64 = Bits.low_mask(count = width)
+    var ink: u64 = 0
+    for i in 0..width / 3 { ink = ink ^ Press.marks(kind = 2, at = i * 3) }
+    let score = Press.worth(lit = Bits.prefix_xor(marks = ink), wanted = wanted)
+    5 * score >= 3 * i32(width)
+  }
+}
+
+// The next word pair is fixed. Melting can move its boundary to a different strip.
+fn forecast(own: &State, words: u32x2) {
+  own.after_stamp = Weights.pick(from = own.table, draw = words)
+  own.after_melt = own.after_stamp
+  let from = own.offers[own.slot].kind
+  let to = own.offers[(own.slot + 1) % slots].kind
+  if from == to or own.weights[from] == 0 { return }
+  let weights = stack([u32; Press.kinds])
+  for k in 0..Press.kinds { weights[k] = own.weights[k] }
+  sat(weights[from] -= 1)
+  sat(weights[to] += 1)
+  let future = stack([Weights.Column; Press.kinds])
+  if Weights.build(columns = future, weights = weights) {
+    own.after_melt = Weights.pick(from = future, draw = words)
+  } else {
+    own.note(what = .weights, number = from, expected = total, got = 0)
+  }
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  for _ in 0..12 {
+    let stamp = own.after_stamp
+    tick(own = &own, player = Gamepads.Gamepad(buttons = .south))
+    own.offers[0].kind == stamp
+    let melt = own.after_melt
+    tick(own = &own, player = Gamepads.Gamepad(buttons = .west))
+    own.offers[0].kind == melt
+  }
+  own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  let best = own.goal
+  own.searched[0] = 0
+  own.goal = Press.Best()
+  own.witness = Press.Best()
+  tick(own = &own)
+  own.goal == best and own.witness == best and own.wrong == Wrong()
+}
+
+// Both paths read the cuts. They can agree perfectly on a vanished strip.
+fn check_cut(own: &State, k: u32, mask: u64, length: u32 in 1..=64) {
+  let tip = mask >> (length - 1)
+  if tip != 1 { own.note(what = .strip, number = k, expected = 1, got = tip) }
+}
+
+example {
+  let own = stack(State)
+  own.check_cut(k = 7, mask = 0, length = 9)
+  own.wrong.what == .strip and own.wrong.number == 7
+  own.check_cut(k = 1, mask = 7, length = 2)
+  own.wrong.what == .strip and own.wrong.number == 7 and own.wrong.times == 2
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .east))
+  own.pilot_ticks == 0
+  for _ in 0..4 { tick(own = &own, player = Gamepads.Gamepad(buttons = .start)) }
+  tick(own = &own)
+  own.pilot_ticks > 0 and own.wrong == Wrong()
 }
 
 world marks {
   rate 60
-  Marks()
-  budget { cpu 64 KiB, gpu 1 MiB }
+  seat gamepad
+  Marks(player = gamepad)
+  Town(press = Marks)
+  Sight(press = Marks, player = gamepad)
+  Platen(press = Marks)
+  export sound = Platen.sound
+  export roll = Marks.roll
+  export open_ticket = Marks.open_ticket
+  export show = Sight.show
+  budget { cpu 1 MiB, gpu 2 MiB }
 }

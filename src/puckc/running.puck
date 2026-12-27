@@ -83,6 +83,7 @@ struct Options {
   network: bool = false
   beside: bool = false
   record: bool = false
+  twice: bool = false
   // Whether the worlds play already, in the page that gives this command: it starts none, and its edits begin from what
   // plays.
   joins: bool = false
@@ -292,7 +293,7 @@ positional fn put_scheduler(m: &Shell.Shell, s: &Sessions.Session, realm: u64, t
 // [plan].
 positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8]) -> [u8] {
   let files = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([home, shipped, "/objects"]), false, &files)
+  if not m.list(m.room.joined([home, shipped, "/objects"]), false, &files) { return "" }
   for one in files.used() {
     let to = m.room.joined([objects, "/", Paths.name_of(one.text)])
     if Shell.is_file(to) { continue }
@@ -331,18 +332,17 @@ positional fn replaced(m: &Shell.Shell, text: [u8], from: [u8], to: [u8]) -> [u8
 
 // ---- The store
 
-// Takes away the worlds of the store and their saves. The objects stay.
-positional fn clear(m: &Shell.Shell, root: [u8]) {
+// Takes away the worlds of the store and their saves. The objects stay. Returns `false` once it said why it did not. It
+// takes nothing away before it has seen all of it, so that a folder that cannot be read leaves the worlds whole.
+positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  for folder in world_folders {
-    let path = m.room.joined([root, folder])
-    if Shell.is_folder(path) { m.list_all(path, "", &files) }
-  }
+  for folder in world_folders { if not m.list_to_remove(m.room.joined([root, folder]), &files) { return false } }
   for name in world_files {
     m.room.push(&files, Shell.Path(text = m.room.joined([root, name])))
   }
-  for file in files.used() { if Shell.is_file(file.text) { Shell.remove(file.text) } }
+  if not m.remove_files(files.used()) { return false }
   Shell.remove_folder(m.room.joined([root, "/saves"]))
+  return true
 }
 
 // The text of [text] with a NUL behind it, which stays.
@@ -394,10 +394,12 @@ example {
   store_of(&room, "out", many[1..]) != name
 }
 
-// Finds the entry of the world of [family] that runs by itself.
-positional fn entry_of(family: [u8], to: &Installs.World) -> bool {
+// Finds the entry of the world of [family] that runs by itself. Returns `false` if there is none, and `none` if nobody can
+// tell, since an entry cannot be read or both copies of one are damaged. A new world in that place would write over what
+// is left of the one that is there.
+positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
   let all = stack(Installs.List)
-  if Installs.list(maker = zeros, to = &all) != .whole { return false }
+  if Installs.list(maker = zeros, to = &all) != .whole { return none }
   var is_there = false
   let worlds = all.worlds
   for k in 0..length(worlds) {
@@ -685,12 +687,13 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]
 
 // Says in [saved] of each world of [names] that plays in the page which plan that is, whatever its save has: the last one
 // that the node said it took, or before it said any, the one that the store names. A plan that is made without that has no
-// migration for the state that is there, and the node would refuse it, and each one after it too.
-positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists.List(Saved)) {
+// migration for the state that is there, and the node would refuse it, and each one after it too. Returns `false` once it
+// said that the plans cannot be listed.
+positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists.List(Saved)) -> bool {
   let log = heard(&m, p.root)
   p.from = length(log)
   let objects = stack(Lists.List(Shell.Path))
-  m.list(p.objects, false, &objects)
+  if not m.list(p.objects, false, &objects) { return false }
   for name in names {
     // The log has the first digits.
     var digits: [u8] = ""
@@ -711,6 +714,7 @@ positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists
     let _ = saved.remove_where((one) { one.world == name.text })
     m.room.push(&saved, Saved(world = name.text, plan = plan, before = ""))
   }
+  return true
 }
 
 // The first digits of the plan that the world [name] took, if [line] of the log says that it did, or nothing.
@@ -763,6 +767,7 @@ positional fn follow(m: &Shell.Shell, w: &Watch, s: &Sessions.Session) {
 positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Pens.digest_bytes]) {
   let mark = m.arena.mark()
   let files = stack(Lists.List(Shell.Path))
+  // What cannot be read is said once, and the next build stops at it.
   let _ = Workspace.list(&m, paths, &files)
   m.sort_paths(&files.used())
   let all = stack(Lists.List(u8))
@@ -820,12 +825,14 @@ positional fn edit(
   if Workspace.give(&m, &l, &s, paths) {
     Workspace.keep_library(&l, &library, &kept)
     follow(&m, &watch, &s)
-    Building.resume(&m, &s, p.root, p.objects)
+    let is_resumed = Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
     times[0] = Shell.now()
-    let is_checked = SessionCache.check(&m, &s, p.out) and not m.lacks()
+    let is_checked = is_resumed and SessionCache.check(&m, &s, p.out) and not m.lacks()
     times[1] = Shell.now()
-    if not is_checked {
+    if not is_resumed {
+      // It said why.
+    } else if not is_checked {
       let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     } else if not Messages.say(&m, &s) {
       let now = families(&m, &s)
@@ -898,6 +905,10 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     at += 1
     if word == "--record" {
       to.record = true
+      continue
+    }
+    if word == "--twice" {
+      to.twice = true
       continue
     }
     if word == "--network" {
@@ -1147,7 +1158,7 @@ positional fn make_store(
     let _ = FileErrors.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")
   }
-  if o.fresh { clear(&m, p.root) }
+  if o.fresh and not clear(&m, p.root) { return 1 }
   StorePaths.set_root(at = ended(&m, p.root))
   if ContentStore.enter(create = true) != .good {
     return Workspace.refuse(
@@ -1164,7 +1175,14 @@ positional fn make_store(
   let saved = stack(Lists.List(Saved))
   for name in names {
     let entry = stack(Installs.World)
-    if not entry_of(name.text, &entry) {
+    let is_there = entry_of(name.text, &entry) else {
+      return Workspace.refuse(
+        first = m.room.joined(["the entries of the worlds in `", p.root, "` cannot be read or are damaged"]),
+        second = if failure() == "" then "" else m.room.joined([": ", failure()]),
+        third = ". Nothing was changed; `--fresh` takes these worlds away and begins new ones",
+      )
+    }
+    if not is_there {
       if not has_seed {
         return Workspace.refuse(
           first = "the system gives no random numbers for the seed of the world `",
@@ -1197,7 +1215,7 @@ positional fn make_store(
   }
   p.seed = m.room.hex(seed)
   if not make_again(&m, &l, &p, paths, saved.used()) { return 1 }
-  if o.joins { join(&m, &p, names, &saved) }
+  if o.joins and not join(&m, &p, names, &saved) { return 1 }
   for one in saved.used() {
     if Building.accept(&m, &s, one.world, one.plan, p.objects) { continue }
     return Workspace.refuse(first = "cannot read the plan of `", second = one.world, third = "`")
@@ -1298,6 +1316,7 @@ positional fn play_in(
   if o.network { add(&m, &p, "--network") }
   if o.beside { add(&m, &p, "--beside") }
   if o.record { add(&m, &p, "--record") }
+  if o.twice { add(&m, &p, "--twice") }
   if o.console { add(&m, &p, "--console") }
   if o.paused { add(&m, &p, "--paused") }
   if o.no_gamepads and not Os.set_variable(name = "PUCK_DEVICES", value = "none") {
@@ -1444,6 +1463,10 @@ positional fn play_in(
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let log = heard(&m, p.root)[begun..] else ""
   let is_held = hold(&m, &p, log, o.quiet, &told)
+  // Nobody watches a run of so many ticks, so its code says that a world did not come to them.
+  let stopped = if o.ticks == 0 then "" else stopped_in(log)
+  if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
+  let is_whole = is_held and stopped == ""
   // A replay in bytes plays its own world and no other.
   let played = if replay.count == 0 and o.replay != "" then only(names, family_of(o.bytes)) else names
   other.close()
@@ -1477,11 +1500,41 @@ positional fn play_in(
     // The next round plays the same worlds.
     leave(&m)
     if p.code != 0 { return p.code }
-    return if is_held then 0 else 1
+    return if is_whole then 0 else 1
   }
   if p.code != 0 { return p.code }
   if o.headless and not o.quiet and not say_all(&m, &p, played, known.used(), log, &told) { return 1 }
-  return if is_held then 0 else 1
+  return if is_whole then 0 else 1
+}
+
+// The line of [log] with the first world that stopped by a fault and took no other plan after that, or nothing.
+positional fn stopped_in(log: [u8]) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = log))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if not Texts.starts_with(text = line, front = "world ") { continue }
+    let colon = Texts.find(text = line, part = ": stopped after tick ") else { continue }
+    var is_mended = false
+    let later = stack(Texts.Cursor(rest = rest.rest))
+    while length(later.rest) > 0 bound greatest(u32) {
+      let next = later.read_part('\n')
+      if Texts.starts_with(text = next, front = line[0..colon + 2])
+          and Texts.find(text = next, part = " accepted ") != none {
+        is_mended = true
+        break
+      }
+    }
+    if not is_mended { return line }
+  }
+  return ""
+}
+
+example {
+  let log = "world a 01234567: plan 1 accepted 0\nworld a 01234567: stopped after tick 5: tick 6 of plan 1 failed: x\n"
+  stopped_in(log) == "world a 01234567: stopped after tick 5: tick 6 of plan 1 failed: x"
+  let mended = "world a 01234567: stopped after tick 5: y\nworld b 01234567: plan 3 accepted 5\nworld a 01234567: plan 2 accepted 5\n"
+  stopped_in(mended) == ""
+  stopped_in("world a 01234567: checkpoint 1 after tick 5\n") == ""
 }
 
 // The world of a replay in bytes.
@@ -1635,6 +1688,19 @@ positional fn told_checkpoint(m: &Shell.Shell, log: [u8], name: [u8]) -> &[u8] {
   return digest
 }
 
+// Whether the log says that the world [name] never ticked.
+positional fn never_ticked(m: &Shell.Shell, log: [u8], name: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = log))
+  let front = m.room.joined(["world ", name, " "])
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if Texts.starts_with(text = line, front = front) and Texts.find(text = line, part = ": never ticked") != none {
+      return true
+    }
+  }
+  return false
+}
+
 // Puts what the worlds are given into the store, and notes in its file `data` which object each name stands for. What was
 // given to an earlier run stays, but for a name that is given again. A name without a file has nothing from then on. One
 // that the worlds ask for by [asked] and that has nothing stands there alone, for a page that asks the player for it.
@@ -1741,7 +1807,7 @@ positional fn say_parting(text: [u8]) {
 positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) {
   for name in names {
     let entry = stack(Installs.World)
-    if not entry_of(name.text, &entry) { continue }
+    if not (entry_of(name.text, &entry) else false) { continue }
     let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     let s = stack(Sessions.Session)
     if not s.open(by = &m.system) { return }
@@ -1779,13 +1845,23 @@ positional fn say_all(
   var is_good = true
   for name in names {
     let entry = stack(Installs.World)
-    if not entry_of(name.text, &entry) { continue }
+    let is_there = entry_of(name.text, &entry) else {
+      Shell.warn(m.room.joined(["puckc: the entry of `", name.text, "` in `", p.root, "` cannot be read\n"]))
+      is_good = false
+      continue
+    }
+    if not is_there { continue }
     let digest = if Views.is_zero(of = entry.newer) then told_checkpoint(&m, log, name.text)
         else m.room.copy(entry.newer)
     let c = &checkpoint(&m, p.root, digest)[0] else {
       if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
         Shell.say(name.text)
         Shell.say(" starts with a question, so it has no save of its own\n")
+        continue
+      }
+      if Views.is_zero(of = entry.newer) and never_ticked(&m, log, name.text) {
+        Shell.say(name.text)
+        Shell.say(" never ticked, so it has no save\n")
         continue
       }
       Shell.warn("puckc: `")

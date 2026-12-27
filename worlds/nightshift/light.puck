@@ -11,6 +11,7 @@ export const power = 12
 const directions: [i32x2] = [(-1, 0), (1, 0), (0, -1), (0, 1)]
 
 export state {
+  waves: u32 = 0
   /// Remaining light in each tile.
   glow: [[u8 in 0..=power; width]; height]
 }
@@ -44,9 +45,10 @@ example {
 }
 
 tick {
-  if shift.age == 0 { state = State() }
+  if shift.age == 0 or house.changed { state = State() }
   if shift.phase != .working or shift.age % 3 != 0 { return }
   state.spread(house.walls[..])
+  sat(waves += 1)
   for i in 0..6 {
     if lamps.fuel[i] == 2 {
       let at = Lamps.tile(i = i)

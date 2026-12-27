@@ -9,6 +9,7 @@ import Json
 import JsonRooms
 import Lists
 import Os
+import Paths
 import Repositories
 import Shell
 import Texts
@@ -31,7 +32,7 @@ export positional fn worktree(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 // Whether a worktree and its branch can be called [name]: parts of letters, digits, `.`, `_` and `-` with a `/`
 // between them, each of which is a name for Git and a folder on every system.
 positional fn is_name(name: [u8]) -> bool {
-  if name == "" or length(name) > 100 { return false }
+  if name == "" or Texts.is_same_word(a = name, b = "HEAD") or name == "remove" or length(name) > 100 { return false }
   let rest = stack(Texts.Cursor(rest = name))
   while true bound 101 {
     let part = rest.read_part('/')
@@ -39,10 +40,21 @@ positional fn is_name(name: [u8]) -> bool {
     let last = part[length(part) - 1] else { return false }
     if not Texts.is_name_byte(c = first) or last == '.' or Texts.ends_with(text = part, end = ".lock") { return false }
     if not all(for c in part { Texts.is_name_byte(c = c) or c == '-' or c == '.' }) { return false }
-    if Texts.find(text = part, part = "..") != none { return false }
+    if is_device(part) or Texts.find(text = part, part = "..") != none { return false }
     if rest.rest == "" { break }
   }
   return name[length(name) - 1] != '/' else false
+}
+
+// Windows keeps these names even with an extension. Refuse them before Git creates a branch on another system.
+positional fn is_device(part: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = part))
+  let word = r.read_part('.')
+  let devices: [[u8]] = ["con", "aux", "prn", "nul"]
+  if any(for device in devices { Texts.is_same_word(a = word, b = device) }) { return true }
+  if length(word) != 4 or word[3] < '1' or word[3] > '9' { return false }
+  let front = word[0..3]
+  return Texts.is_same_word(a = front, b = "com") or Texts.is_same_word(a = front, b = "lpt")
 }
 
 example {
@@ -60,6 +72,13 @@ example {
     ".a",
     "a.",
     "a.lock",
+    "HEAD",
+    "head",
+    "remove",
+    "aux",
+    "fix/CoN.txt",
+    "LPT9",
+    "com1.test",
     "a b",
     "a\\b",
     "C:/a",
@@ -71,39 +90,91 @@ example {
 
 // The repository of the folder that the command runs in, or none, and then it said so.
 positional fn home_of(m: &Shell.Shell) -> Repositories.Home? {
-  let home = Repositories.home_of(&m, "")
+  let home = found(&m)
   if home.top != "" { return home }
   let _ = Workspace.refuse(first = "`", second = m.here, third = "` lies in no Git repository")
   return none
 }
 
-// Has Git do [words], each with a NUL behind it, in the main checkout. Returns its exit code.
+positional fn found(m: &Shell.Shell) -> Repositories.Home {
+  var top = m.here
+  while top != "" bound greatest(u32) {
+    let mark = m.room.joined([top, "/.git"])
+    if Shell.is_folder(mark) { return Repositories.of_main(top, mark) }
+    if let text = m.read(mark) {
+      let git = Repositories.git_of(top, text, &m.room)
+      let common = Repositories.common_of(git, m.read(m.room.joined([git, "/commondir"])) else "", &m.room)
+      let is_there = git != "" and Shell.is_folder(git) and Shell.is_folder(common)
+      return if is_there then Repositories.of_side(top, git, common) else Repositories.Home()
+    }
+    top = Paths.folder_of(top)
+  }
+  return Repositories.Home()
+}
+
+// Has Git do [words], each with a NUL behind it, in the calling worktree. Returns its exit code.
 positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 {
   let program = m.find_program("git")
   if program == "" { return Workspace.refuse(first = "no folder of `PATH` has `git", second = Os.suffix, third = "`") }
   let path = m.room.joined([program, "\0"])
-  let code = Os.run_program(path = address(path), arguments = m.room.joined(["-C\0", home.main, "\0", words])) else {
+  // On Windows Git leaves half of a folder behind if a path in it has more than 259 characters, unless it is told.
+  let front = "-c\0core.longpaths=true\0-C\0"
+  let code = Os.run_program(path = address(path), arguments = m.room.joined([front, home.top, "\0", words])) else {
     return Workspace.refuse(first = "cannot start `", second = program, third = "`")
   }
   return code
 }
 
-// Makes the worktree [name] on the branch of that name, which begins where the worktree stands that the command runs in.
-// A branch that is there already is taken as it is. The last line says where the worktree lies.
+// Opening a loose ref by another spelling works on Windows. Git can then write that spelling to HEAD and miss that
+// the branch is checked out elsewhere. Compare directory entries, including each part of a name with slashes. It is `none`
+// once this said that they cannot be read.
+positional fn other_case(m: &Shell.Shell, base: [u8], name: [u8], folders: bool) -> [u8]? {
+  let r = stack(Texts.Cursor(rest = name))
+  var at = base
+  while r.rest != "" bound 100 {
+    let part = r.read_part('/')
+    let entries = stack(Lists.List(Shell.Path))
+    if not m.list(at, folders or r.rest != "", &entries) { return none }
+    for entry in entries.used() {
+      let word = Paths.name_of(entry.text)
+      if word != part and Texts.is_same_word(a = word, b = part) { return entry.text }
+    }
+    at = m.room.joined([at, "/", part])
+  }
+  return ""
+}
+
+// Makes the worktree on the branch of its name, starting at the caller's HEAD unless the branch already exists.
 positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   if not is_name(name) {
-    return Workspace.refuse(
-      first = "a worktree is called by letters, digits, `.`, `_`, `-` and `/`, not `",
-      second = name,
-      third = "`",
-    )
+    return Workspace.refuse(first = "invalid worktree name ", second = name, third = " (see puckc help worktree)")
   }
   let home = home_of(&m) else { return 2 }
-  let path = m.room.joined([home.main, folder, name])
-  let is_there = Repositories.commit_named(&m, home, m.room.joined(["refs/heads/", name])) != ""
-  let from = Repositories.commit_of(&m, home)
-  let words = if is_there then m.room.joined(["worktree\0add\0", path, "\0", name, "\0"])
-      else m.room.joined(["worktree\0add\0-b\0", name, "\0", path, "\0", from, "\0"])
+  let base = m.room.joined([home.main, "/.worktrees"])
+  let path = m.room.joined([base, "/", name])
+  // Git checks that `$GIT_DIR` leaves 40 bytes under `PATH_MAX` (`setup.c`), and creates the branch before checking.
+  let limit = min(Shell.longest, Os.longest_path)
+  let private = m.room.joined([home.common, "/worktrees/", Paths.name_of(name)])
+  if length(path) + length("/.git") > limit or length(private) + 40 > limit {
+    return Workspace.refuse(first = "worktree path too long: ", second = path, third = "")
+  }
+  let dir_other = other_case(&m, base, name, true) else { return 1 }
+  if dir_other != "" { return Workspace.refuse(first = "use the spelling of ", second = dir_other, third = "") }
+  if Shell.is_folder(path) or Shell.is_file(path) {
+    return Workspace.refuse(first = "worktree path already exists: ", second = path, third = "")
+  }
+  let heads = m.room.joined([home.common, "/refs/heads"])
+  let other = other_case(&m, heads, name, false) else { return 1 }
+  if other != "" { return Workspace.refuse(first = "use the spelling of ", second = other, third = "") }
+  let branch = m.room.joined(["refs/heads/", name])
+  let refs = m.read(m.room.joined([home.common, "/packed-refs"])) else ""
+  let packed = Repositories.packed_spelling(refs, branch)
+  if packed != "" and packed != branch {
+    return Workspace.refuse(first = "use the spelling of ", second = packed, third = "")
+  }
+  let is_there = packed == branch or Shell.is_file(m.room.joined([heads, "/", name]))
+  let words = if is_there then m.room.joined(["worktree\0add\0-q\0", path, "\0", name, "\0"])
+      else m.room.joined(["worktree\0add\0-q\0-b\0", name, "\0", path, "\0HEAD\0"])
   let code = git(&m, home, words)
   if code != 0 { return code }
   Shell.say(path)
@@ -111,11 +182,14 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   return 0
 }
 
-// Removes the worktree [name], or the one at the path [name]. Git refuses if something in it is not committed. The branch
-// stays.
+// Only Claude supplies a path. A missing path must never stand for the current worktree.
 positional fn remove(m: &Shell.Shell, name: [u8]) -> u32 {
+  if not is_name(name) { return Workspace.refuse(first = "invalid worktree name ", second = name, third = "") }
   let home = home_of(&m) else { return 2 }
-  let path = if is_name(name) then m.room.joined([home.main, folder, name]) else m.whole(name)
+  let base = m.room.joined([home.main, "/.worktrees"])
+  let other = other_case(&m, base, name, true) else { return 1 }
+  if other != "" { return Workspace.refuse(first = "use the spelling of ", second = other, third = "") }
+  let path = m.room.joined([base, "/", name])
   return git(&m, home, m.room.joined(["worktree\0remove\0", path, "\0"]))
 }
 
@@ -139,11 +213,38 @@ positional fn serve(m: &Shell.Shell) -> u32 {
     if got == 0 { break }
     count = min(count + got, length(room))
   }
+  if count == length(room) {
+    return Workspace.refuse(first = "worktree hook input is too long", second = "", third = "")
+  }
   let wish = stack(Wish())
   if not wish_in(&m, room[0..count], &wish) {
     return Workspace.refuse(first = "standard input has no message of a hook", second = "", third = "")
   }
   if wish.event == "WorktreeCreate" { return make(&m, wish.name) }
-  if wish.event == "WorktreeRemove" { return remove(&m, wish.path) }
+  if wish.event == "WorktreeRemove" {
+    let home = home_of(&m) else { return 2 }
+    let base = m.room.joined([home.main, folder])
+    let rest = if Paths.is_whole(wish.path) then name_under(base, m.whole(wish.path), Os.system == "win") else ""
+    if rest == "" {
+      return Workspace.refuse(first = "expected a worktree path under ", second = base, third = "")
+    }
+    return remove(&m, rest)
+  }
   return Workspace.refuse(first = "there is nothing to do for the hook `", second = wish.event, third = "`")
+}
+
+// The worktree name behind [base] in [whole], comparing the repository prefix case-insensitively on Windows.
+positional fn name_under(base: [u8], whole: [u8], fold_case: bool) -> [u8] {
+  let n = length(base)
+  if length(whole) <= n { return "" }
+  let head = whole[0..n]
+  let matches = if fold_case then Texts.is_same_word(a = head, b = base) else head == base
+  return if matches then whole[n..] else ""
+}
+
+example {
+  name_under("D:/repo/.worktrees/", "d:/repo/.worktrees/fix", true) == "fix"
+  name_under("D:/repo/.worktrees/", "d:/repo/.worktrees/fix", false) == ""
+  name_under("/repo/.worktrees/", "/repo/.worktrees/a/b", false) == "a/b"
+  name_under("/repo/.worktrees/", "/repo/.worktrees/", false) == ""
 }
