@@ -14,12 +14,12 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 |---|---|---|
 | `gives` | `(job, own, want, to) -> u32` | gets a grant for what is wanted, or notes in the job why not. 1 if it did. |
 | `applies` | `(job, own, want, request, grant) -> u32` | puts the grant on a request. 0 stands for `Authorization: Bearer`. |
-| `hears` | `(job, own, want, response) -> u32` | reads a refusal (400, 401 or 403). 1 if a changed want is worth one more request. |
+| `hears` | `(job, own, want, response) -> u32` | reads a refusal (401 or 403). 1 if a changed want is worth one more request. |
 
-- A grant is got for one `Want`: scope, origin, region, tenant and claims. It goes to `Want.origin` alone, compared by
+- A grant is got for one `Want`: scope, origin, tenant and claims. It goes to `Want.origin` alone, compared by
   scheme, host and port, on every try. No redirect is followed.
-- All jobs of a base share the kept grants, under the SHA-256 of the name and `key` of the credential and of scope,
-  region and tenant. Claims are not in it, so a grant with new ones takes the place of the refused one, and neither is
+- All jobs of a base share the kept grants, under the SHA-256 of the name and `key` of the credential and of scope
+  and tenant. Claims are not in it, so a grant with new ones takes the place of the refused one, and neither is
   the origin, which is checked for each request. Grants on behalf of a caller have the token of that caller in it.
 - From `refresh_at` on one thread gets a new grant, and the others go on with the old one. Where a service names no such
   time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. If that
@@ -37,7 +37,7 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | Rule | Value |
 |---|---|
 | TLS | that of the system, with its checks, always. No option turns it off. |
-| Without TLS | only to loopback and to the fixed addresses of metadata services ([`Trusted`](../src/std/net/trusted.puck)) |
+| Without TLS | only to loopback and to the fixed address of a metadata service ([`Trusted`](../src/std/net/trusted.puck)) |
 | Tried again | no connection, a broken answer, silence, and 408, 429, 500, 502, 503, 504 |
 | Tries, pause | 4, and 0.8 s doubled each time, a fifth more or less; or `Retry-After` up to 60 s |
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
