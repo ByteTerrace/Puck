@@ -2,7 +2,7 @@
 # Holds the rules of AGENTS.md for every tool that pushes: nothing goes to `main`, no push drops commits.
 # The owner decides whether to delete another branch.
 #
-# Once in each clone: git config set core.hooksPath .githooks
+# Once in each clone: git config core.hooksPath .githooks
 # The owner can say PUCK_ALLOW_MAIN_PUSH=1 or PUCK_ALLOW_FORCE_PUSH=1 for one push.
 
 # Git uses an all-zero object name for a missing ref, with the width of the repository's hash.

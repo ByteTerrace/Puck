@@ -85,9 +85,9 @@ for is denied, the agent hears that, and the turn goes on.
   without the agents below it. A run that is started from within a session of Claude Code gets the variables of that one.
 - **Codex** counts the tokens of the whole session. The turn has what the count rose by. If it reports tokens that went
   into the cache, `input` is left out, as nobody says whether they are part of the others.
-  Trust the project in Codex before starting a run.
-  Otherwise Codex skips the [project profile](../../.codex/config.toml) and rejects the extra permissions
-  for a linked worktree. With the `puck` profile active, `puck-agents` adds the common Git directory and the
+  Trust the project in Codex before starting a run: start `codex` in the main checkout once and say so.
+  Otherwise Codex skips the [project profile](../../.codex/config.toml), and the first session that may write there would
+  have Codex note the project as trusted by itself. So `puck-agents` asks first and ends the run with that reason. With the `puck` profile active, `puck-agents` adds the common Git directory and the
   worktree's private Git directory to `thread/start` and `thread/resume` so the agent can commit.
   A legacy `sandbox_mode` overrides the profile.
 - **Antigravity** has `--input-format stream-json` too, which takes no message while a turn runs. `agy acp` does, but it

@@ -28,7 +28,7 @@ and data together, and remove the old path. Keep the affected contracts current.
 Hashes, keys and save formats may change between builds. Within a build, digests must agree across machines.
 Judge a technique by the games that will be ported here, not only by today's callers.
 Optimize where a real program shows the need.
-Report what failed and any work lost or skipped.
+A failure says what failed. A program loses or skips nothing without saying so.
 Document reasons and external hazards that a reader cannot recover from code.
 Keep ad hoc rules, speculative plans and diaries out of the repository.
 
@@ -55,7 +55,7 @@ Never put this project, its owner, its code or a key into a search or an outside
 
 ## Git
 
-- Once per clone, enable the [pre-push hook](.githooks/pre-push) with `git config set core.hooksPath .githooks`.
+- Once per clone, enable the [pre-push hook](.githooks/pre-push) with `git config core.hooksPath .githooks`.
   It checks destination refs and ancestry. It cannot tell which flags you used.
 - Never push to or delete `main`, force a push or bypass the hook. Delete any other remote branch only on the owner's word.
 - Leave pull request merges to the owner.
