@@ -405,7 +405,8 @@ fn blame(own: &State, rule: Rule, at: u32, is: i64, due: i64) {
 
 // What is on now and was not before has begun, and what was on and is not has ended.
 positional fn hold_commands(own: &State, on: u32, began: u32, ended: u32) {
-  let wrong = (on & ~own.was_on & ~began) | (own.was_on & ~on & ~ended)
+  let missing = (on & ~own.was_on & ~began) | (own.was_on & ~on & ~ended)
+  let wrong = missing | ((began ^ ended) & ~(on ^ own.was_on))
   if wrong != 0 { own.blame(rule = .command, at = tzcnt(wrong), is = on, due = own.was_on) }
   own.was_on = on
 }
@@ -456,6 +457,12 @@ example {
   own.followers[0].pos.x = least_step
   tick(own = &own, told = Bindings.Given())
   own.fault.rule == .follower
+}
+
+example {
+  let own = stack(State)
+  own.hold_commands(0, 1, 0)
+  own.fault.rule == .command
 }
 
 // ---- Hands on the world
