@@ -18,6 +18,7 @@ import Shell
 import Systems
 import Texts
 import Workspace
+import Wrongs
 
 const seed: [u8] = "7"
 const text: [u8] = """
@@ -41,14 +42,14 @@ const tries: [Try] = [
 
 /// Tries it with a store of its own under the checkout at [home]. Says what went wrong, and returns whether nothing
 /// did.
-export positional fn leaves_nothing(m: &Shell.Shell, home: [u8]) -> bool {
+export positional fn leaves_nothing(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
   let mark = m.arena.mark()
   let first = tried(&m, home)
   let why = if first == "" then misses_data(&m, home) else first
   if why == "" {
     Shell.say("a replay that somebody watches leaves nothing in his store, and does not play without its data\n")
   } else if Os.times_asked() == 0 {
-    Shell.say(m.room.joined(["watching a replay: ", why, "\n"]))
+    let _ = wrong.add(&m, ["watching a replay: ", why])
   }
   m.arena.reset(mark)
   return why == ""

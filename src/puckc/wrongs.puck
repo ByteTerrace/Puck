@@ -1,0 +1,39 @@
+/// What went wrong in a long run, said when it happens and once more at the end.
+raw module Wrongs
+import Lists
+import Shell
+import Supplies
+
+/// The lines, in memory that outlives what each part of the run took. [Wrong.kept] has to be opened first.
+export struct Wrong {
+  kept: Supplies.Supply
+  all: Lists.List(Shell.Path)
+  differ: u32 = 0                /// How many of them [differs] said.
+}
+
+/// Says what is wrong, and keeps it for the end. A line break at the end can be left out. Returns `false`.
+export positional fn add(w: &Wrong, m: &Shell.Shell, parts: [[u8]]) -> bool {
+  let text = m.room.joined(parts)
+  let line = if length(text) != 0 and text[length(text) - 1] == '\n' then text[0..length(text) - 1] else text
+  Shell.say(line)
+  Shell.say("\n")
+  w.kept.push(&w.all, Shell.Path(text = w.kept.copy(line)))
+  return false
+}
+
+/// The same of a state that is another than the one that is kept.
+export positional fn differs(w: &Wrong, m: &Shell.Shell, parts: [[u8]]) {
+  wrap(w.differ += 1)
+  let _ = w.add(&m, parts)
+}
+
+/// Says all of it again, for whoever sees only the end of thousands of lines.
+export fn say_again(w: &Wrong) {
+  if w.all.count == 0 { return }
+  Shell.say("\nIn short:\n")
+  for one in w.all.used() {
+    Shell.say("  ")
+    Shell.say(one.text)
+    Shell.say("\n")
+  }
+}
