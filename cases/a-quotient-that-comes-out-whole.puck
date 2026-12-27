@@ -1,0 +1,17 @@
+// A quotient of constants that comes out whole leaves no fraction out, so a `fixed64` can stand beside it.
+module AQuotientThatComesOutWhole
+import Widths
+
+const across = Widths.across
+
+fn placed(x: i32 in 0..100, spot: u32 in 0..=65535) -> fixed64 {
+  return x * across + fixed64(spot) / (Widths.wide / across)
+}
+
+example {
+  placed(x = 3, spot = 8192) == 25
+}
+
+module Widths
+export const wide: i32 = 65536
+export const across = 8

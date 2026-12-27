@@ -1,4 +1,4 @@
-// puckc check --why
+// puckc check --trace
 // References of which an `if`, an `else` or a `match` gives one of several, and that lead into members with scripts: a
 // start through one has to run, whichever it was. The rows say after three ticks that no script is due.
 module ChosenMembers

@@ -61,6 +61,7 @@ export struct Work {
   through: u8                // The register that the last of many moves went through, or [Stays.nowhere].
   lent: [u8; most_lent]      // The registers that it borrowed,
   borrowed: u32 in 0..=most_lent    // and how many.
+  owes: bool                 /// Whether a return leaves something of the caller changed.
   stuck: bool                /// Whether an instruction found too few registers.
   tested: bool               /// Whether the flags still hold the test that the instruction at hand asks for.
 }

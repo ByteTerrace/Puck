@@ -268,9 +268,36 @@ positional fn member(
     own.start = Constants.run_of(&c, stack([Edges.End(), Edges.End()]))
     return own
   }
+  if row.is.form == .plain and row.is.lanes == 1 and row.is.by != 0 and row.is.kind.is_integer()
+      and not fits_all(&c, value, type) {
+    c.s.tell(
+      .R015,
+      value,
+      "This default may fall outside the member range\nhelp: Use a bound, as in `left: u32 in 0..=N = N`.",
+      "",
+      "",
+    )
+    return own
+  }
   own.start = Reckoning.start(&c, value, type)
   if own.bits != 0 and own.start != 0 { UsedBits.begins(&c, value, own) }
   return own
+}
+
+// Whether the number that [value] is, if it is one, lies within the range of [type] for each number that the declaration
+// allows, where the ends of that range name one that it leaves open.
+positional fn fits_all(c: &Writing.Writer, value: u32, type: u32) -> bool {
+  let made = Typing.quiet_constant(&c.s, value) else { return true }
+  let r = &c.s.m.exacts
+  if not made.is_there or not r.is_whole(made.number) { return true }
+  let end = r.end(made.number)
+  let by = c.s.types_in(c.s.row(type).is.by)
+  let limits = c.s.limits(type)
+  let lowest = by[0] else 0
+  let highest = by[1] else 0
+  let low = if lowest == 0 then limits.low else Amounts.ends(&c.s.desk, lowest).high
+  let high = if highest == 0 then limits.high else Amounts.ends(&c.s.desk, highest).low
+  return not end.is_below(low) and not high.is_below(end)
 }
 
 // What the member [node] begins with, or [nowhere].

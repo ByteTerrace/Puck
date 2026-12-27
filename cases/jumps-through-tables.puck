@@ -1,6 +1,6 @@
 /// Jumps through tables: a number that is compared with constants and leads to one of several places, in all the ways
 /// to write that. The interpreter runs the questions one after the other and never has a table, so `check --each`
-/// compares the two, also as WebAssembly with `--web`. What each place gives is said a second time, by numbers alone.
+/// compares the two, also as WebAssembly with `--platform web`. What each place gives is said a second time, by numbers alone.
 module JumpsThroughTables
 
 // ---- A chain and a `match` over the same numbers
