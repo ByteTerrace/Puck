@@ -4,7 +4,7 @@
 ///
 /// `forge` makes a double that is believed: with the number of another sheep, and more gates than that has gone
 /// through. A pasture where the honest one is not takes it in, since no pasture alone can know better, and the warden
-/// then has to say `doubled`. It leads others astray until somebody strikes it, and may be known by what it cannot
+/// then has to say `forged`. It leads others astray until somebody strikes it, and may be known by what it cannot
 /// forge: its shadow, its trace on the grass, and the time, for it goes by the clock of the place where it was made.
 /// While somebody plays in the east and has had peace for a while, it forges one by itself.
 module Rustler
