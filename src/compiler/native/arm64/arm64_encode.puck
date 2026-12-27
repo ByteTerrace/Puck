@@ -679,8 +679,10 @@ positional fn wide_product(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let a = w.read(arg(&s, i, 0), x14)
   let b = w.read(arg(&s, i, 1), x15)
   w.m.rrr(if i.signed then smulh else umulh, true, x13, a, b)
-  w.m.i(madd, "fdnma", [1, x8, a, b, zr])
-  w.close(def(&s, i, 0), x8)
+  if def(&s, i, 0).what == .value {
+    w.m.i(madd, "fdnma", [1, x8, a, b, zr])
+    w.close(def(&s, i, 0), x8)
+  }
   w.close(def(&s, i, 1), x13)
 }
 
