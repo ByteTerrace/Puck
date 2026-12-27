@@ -35,9 +35,7 @@ entry(start: ptr) -> u32 {
     return p.end(2)
   }
   if turned(&p, words.used()[0].text else "", words.used()[1].text else "", &why) { return p.end(0) }
-  for part in stack([why.path, ": ", SystemErrors.said_of(&why, stack([u8; SystemErrors.longest])), "\n"]) {
-    Console.write_error(part)
-  }
+  for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
   return p.end(1)
 }
 

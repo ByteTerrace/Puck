@@ -7,19 +7,30 @@
 /// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about a minute. The parts are
 /// `messages`, `worlds`, `steps`, `rows`, `edits`, `looks`, `sessions`, `channels`, `replay` and `loss`. Without a part
 /// it tries all of them. With folders of their own, some can run beside others, but not `channels` beside `loss`.
-raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Shell
+raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
 import Children
+import Console
 import Consoles
+import Environment
+import FileSystem
 import Json
 import JsonRooms
 import Lists
 import Os
-import Shell
+import Program
+import SystemErrors
 import Texts
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
-struct Bench { folder: [u8] puckc: [u8] wrong: u32 count: u32 }
+struct Bench {
+  folder: [u8]
+  puckc: [u8]
+  here: [u8]          // The checkout, in which this runs.
+  wrong: u32
+  count: u32
+  why: SystemErrors.Failure
+}
 
 const parts: [[u8]] = [
   "messages",
@@ -35,22 +46,31 @@ const parts: [[u8]] = [
 ]
 
 fn command(start: ptr) -> u32 {
-  let m = stack(Shell.Shell)
-  if not m.open(start = start) { return 2 }
-  let all = m.arguments() else { return 2 }
+  let m = stack(Program.Program)
+  let b = stack(Bench)
+  if not m.open(start, &b.why) { return m.end(2) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &words, &b.why) { return m.end(2) }
+  return m.end(tried(&m, &b, words.used()))
+}
+
+positional fn tried(m: &Program.Program, b: &Bench, all: [Environment.Argument]) -> u32 {
   if length(all) < 2 {
-    Shell.warn("console-trials <folder> <puckc> [<part>...] [--window]\n")
+    Console.write_error("console-trials <folder> <puckc> [<part>...] [--window]\n")
     return 2
   }
   for i in 2..length(all) {
     if all[i].text == "--window" or any(for part in parts { all[i].text == part }) { continue }
-    Shell.warn(m.room.joined(["there is no part `", all[i].text, "`\n"]))
+    Console.write_error(m.room.joined(["there is no part `", all[i].text, "`\n"]))
     return 2
   }
-  let b = stack(Bench)
-  b.folder = m.whole(all[0].text)
-  b.puckc = m.whole(all[1].text)
-  Shell.make_folders(m.room.joined([b.folder, "/"]))
+  b.here = m.environment.whole_path("", &m.room, &b.why) else ""
+  b.folder = m.environment.whole_path(all[0].text, &m.room, &b.why) else ""
+  b.puckc = m.environment.whole_path(all[1].text, &m.room, &b.why) else ""
+  if not FileSystem.create_folders(b.folder, .visible, &b.why) {
+    Console.write_error(m.room.joined(["cannot make `", b.why.path, "`: ", m.reason(&b.why), "\n"]))
+    return 2
+  }
   if is_wanted(all, "messages") { try_messages(&m, &b) }
   if is_wanted(all, "worlds") { try_worlds(&m, &b) }
   if is_wanted(all, "steps") { try_steps(&m, &b) }
@@ -67,12 +87,12 @@ fn command(start: ptr) -> u32 {
     try_shader(&m, &b, "short", "ShortSteps", 36)
     try_shader(&m, &b, "long", "LongSteps", 33)
   }
-  Shell.say(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
+  Console.write(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
   return if b.wrong == 0 then 0 else 1
 }
 
 // Whether the part [name] is to be tried: it is named behind the folder and the compiler, or no part is.
-positional fn is_wanted(all: [Shell.Path], name: [u8]) -> bool {
+positional fn is_wanted(all: [Environment.Argument], name: [u8]) -> bool {
   var is_all = true
   for i in 2..length(all) {
     if all[i].text == name { return true }
@@ -82,14 +102,23 @@ positional fn is_wanted(all: [Shell.Path], name: [u8]) -> bool {
 }
 
 // Notes whether [is_so] holds of [name].
-positional fn expect(m: &Shell.Shell, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
+positional fn expect(m: &Program.Program, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
   if is_so {
-    Shell.say(m.room.joined(["ok     ", name, "\n"]))
+    Console.write(m.room.joined(["ok     ", name, "\n"]))
     return
   }
   sat(b.wrong += 1)
   let some = said[0..2000] else said
-  Shell.say(m.room.joined(["WRONG  ", name, "\n       ", some, "\n"]))
+  Console.write(m.room.joined(["WRONG  ", name, "\n       ", some, "\n"]))
+}
+
+// What the file at [path] holds, or nothing if it cannot be read.
+positional fn read(m: &Program.Program, b: &Bench, path: [u8]) -> [u8] {
+  return FileSystem.read(path, 1 << 30, &m.room, &b.why) else ""
+}
+
+positional fn write(b: &Bench, path: [u8], text: [u8]) -> bool {
+  return FileSystem.write(path, text, .visible, FileSystem.How(), &b.why)
 }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
@@ -98,35 +127,38 @@ positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = tex
 
 struct Talk { child: Children.Child rest: Lists.List(u8) from: u32 number: u32 is_over: bool }
 
-// The file for the errors of the next program, without those of the runs before.
-positional fn new_errors(m: &Shell.Shell, b: &Bench) -> u64 {
+// The file for the errors of the next program, without those of the runs before. The program writes there itself, so it
+// needs a handle that it can inherit.
+positional fn new_errors(m: &Program.Program, b: &Bench) -> u64 {
   sat(b.count += 1)
   let path = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])
-  Shell.remove(path)
+  if not write(&b, path, "") {
+    expect(&m, &b, m.room.joined(["a file for errors: ", path]), false, m.reason(&b.why))
+  }
   return Os.open_append(path = address(m.room.joined([path, "\0"])))
 }
 
 // Starts the compiler with [words], each of which ends with a NUL. What it says to standard error goes to a file.
-positional fn begin(m: &Shell.Shell, b: &Bench, t: &Talk, words: [u8]) -> bool {
+positional fn begin(m: &Program.Program, b: &Bench, t: &Talk, words: [u8]) -> bool {
   let errors = new_errors(&m, &b)
   let path = m.room.joined([b.puckc, "\0"])
-  let here = m.room.joined([m.here, "\0"])
+  let here = m.room.joined([b.here, "\0"])
   let is_there = Children.start(address(path), words, address(here), errors, &t.child)
   Os.close(file = errors)
   return is_there
 }
 
 // The errors of the program that was started last.
-positional fn errors(m: &Shell.Shell, b: &Bench) -> [u8] {
-  return m.read(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])) else ""
+positional fn errors(m: &Program.Program, b: &Bench) -> [u8] {
+  return read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
 }
 
-positional fn put(m: &Shell.Shell, t: &Talk, line: [u8]) {
+positional fn put(m: &Program.Program, t: &Talk, line: [u8]) {
   let _ = Os.write(file = t.child.input, bytes = m.room.joined([line, "\n"]))
 }
 
 // The next line that the program says, or nothing at its end.
-positional fn line_of(m: &Shell.Shell, t: &Talk) -> [u8] {
+positional fn line_of(m: &Program.Program, t: &Talk) -> [u8] {
   while not t.is_over unbounded {
     let all: [u8] = t.rest.used()[t.from..] else ""
     if let end = first_position(for c in all where c == '\n') {
@@ -159,7 +191,7 @@ positional fn close(t: &Talk) -> u32 {
 
 // ---- A client of the protocol
 
-positional fn client(m: &Shell.Shell, b: &Bench, t: &Talk) -> bool {
+positional fn client(m: &Program.Program, b: &Bench, t: &Talk) -> bool {
   if not begin(&m, &b, &t, "mcp\0") { return false }
   let opened = ask(
     &m,
@@ -172,7 +204,7 @@ positional fn client(m: &Shell.Shell, b: &Bench, t: &Talk) -> bool {
 }
 
 // Asks for [method], and returns the answer. What else comes, such as progress, is passed by.
-positional fn ask(m: &Shell.Shell, t: &Talk, method: [u8], params: [u8]) -> [u8] {
+positional fn ask(m: &Program.Program, t: &Talk, method: [u8], params: [u8]) -> [u8] {
   sat(t.number += 1)
   let id = m.room.decimal(t.number)
   put(
@@ -188,20 +220,22 @@ positional fn ask(m: &Shell.Shell, t: &Talk, method: [u8], params: [u8]) -> [u8]
 }
 
 // Calls [tool] with [given] and returns the value that it answers.
-positional fn call(m: &Shell.Shell, t: &Talk, tool: [u8], given: [u8]) -> [u8] {
+positional fn call(m: &Program.Program, t: &Talk, tool: [u8], given: [u8]) -> [u8] {
   let all = ask(&m, &t, "tools/call", m.room.joined(["{\"name\":\"", tool, "\",\"arguments\":{", given, "}}"]))
   return Json.look(all).at_pointer("/result/structuredContent").written_as()
 }
 
 // The member [name] of an argument that is a text.
-positional fn text(m: &Shell.Shell, name: [u8], of: [u8]) -> [u8] {
+positional fn text(m: &Program.Program, name: [u8], of: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, m.room.joined(["\"", name, "\":"]))
   JsonRooms.push_text(&to, of, &m.room)
   return to.used()
 }
 
-positional fn lines(m: &Shell.Shell, t: &Talk, of: [u8]) -> [u8] { return call(&m, &t, "exec", text(&m, "lines", of)) }
+positional fn lines(m: &Program.Program, t: &Talk, of: [u8]) -> [u8] {
+  return call(&m, &t, "exec", text(&m, "lines", of))
+}
 
 positional fn member(of: [u8], at: [u8]) -> [u8] { return Json.look(of).at_pointer(at).written_as() }
 
@@ -212,7 +246,7 @@ positional fn is_done(of: [u8]) -> bool { return member(of, "/status") == "\"com
 const tools: [[u8]] = ["exec", "wait", "capture", "worlds", "start", "stop", "describe"]
 
 // Whatever a client sends, it gets an answer, and the next message is served.
-positional fn try_messages(m: &Shell.Shell, b: &Bench) {
+positional fn try_messages(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   expect(&m, &b, "mcp: the handshake of 2025", client(&m, &b, &t), errors(&m, &b))
   let all = ask(&m, &t, "tools/list", "{}")
@@ -243,7 +277,7 @@ positional fn try_messages(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "mcp: it ends with its client", close(&t) == 0, errors(&m, &b))
 }
 
-positional fn try_worlds(m: &Shell.Shell, b: &Bench) {
+positional fn try_worlds(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let run = call(&m, &t, "start", "\"path\":\"worlds/harbor\",\"paused\":true,\"seed\":\"7\"")
@@ -300,7 +334,7 @@ positional fn try_worlds(m: &Shell.Shell, b: &Bench) {
 
 // A step goes as fast as the worlds compute. By the clock these ticks would take 50 seconds, and with a wait after each
 // eight of them more than 6.
-positional fn try_steps(m: &Shell.Shell, b: &Bench) {
+positional fn try_steps(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let _ = call(&m, &t, "start", "\"path\":\"worlds/slice\",\"paused\":true")
@@ -319,7 +353,7 @@ positional fn try_steps(m: &Shell.Shell, b: &Bench) {
 }
 
 // Runs [name] of `tests/rows` for so many ticks and returns what that said. What it leaves goes to the folder [out].
-positional fn counted(m: &Shell.Shell, b: &Bench, name: [u8], ticks: [u8], out: [u8], fresh: [u8]) -> [u8] {
+positional fn counted(m: &Program.Program, b: &Bench, name: [u8], ticks: [u8], out: [u8], fresh: [u8]) -> [u8] {
   let t = stack(Talk)
   let from = m.room.joined(["run\0tests/rows/", name, ".puck\0--seed\07\0--ticks\0", ticks, "\0", fresh])
   let _ = begin(&m, &b, &t, m.room.joined([from, "--out\0", b.folder, "/", out, "\0"]))
@@ -330,7 +364,7 @@ positional fn counted(m: &Shell.Shell, b: &Bench, name: [u8], ticks: [u8], out: 
 }
 
 // Which asker gets which row of a function (`tests/rows`).
-positional fn try_rows(m: &Shell.Shell, b: &Bench) {
+positional fn try_rows(m: &Program.Program, b: &Bench) {
   let guests = counted(&m, &b, "guests", "3000", "guests", "--fresh\0")
   expect(&m, &b, "rows: a guest waits at two functions of a house", has(guests, "Street.done = 12"), guests)
   let whole = behind(counted(&m, &b, "fall", "100", "fall", "--fresh\0"), "falls tick 100, state ")
@@ -348,7 +382,7 @@ positional fn try_rows(m: &Shell.Shell, b: &Bench) {
 }
 
 // Whether the world [of] ends in the same state after the ticks of the first number as after twice those of the second.
-positional fn try_halves(m: &Shell.Shell, b: &Bench, name: [u8], of: [u8], ticks: &[[u8]; 2], says: [u8]) {
+positional fn try_halves(m: &Program.Program, b: &Bench, name: [u8], of: [u8], ticks: &[[u8]; 2], says: [u8]) {
   let end = m.room.joined([of, " tick ", ticks[0], ", state "])
   let split = m.room.joined([name, "-in-two"])
   let whole = behind(counted(&m, &b, name, ticks[0], name, "--fresh\0"), end)
@@ -389,18 +423,18 @@ const edits: [Edit] = [
   )
 ]
 
-positional fn try_edits(m: &Shell.Shell, b: &Bench) {
+positional fn try_edits(m: &Program.Program, b: &Bench) {
   for one in edits {
     // The worlds are copies, since they are edited.
     let folder = m.room.joined([b.folder, "/edited/", one.folder])
     let from = m.room.joined(["tests/edits/", one.folder])
-    let files = stack(Lists.List(Shell.Path))
-    let is_listed = m.list(from, false, &files)
+    let files = stack(Lists.List(FileSystem.Entry))
+    let is_listed = FileSystem.list(from, &m.room, &files, &b.why)
     var is_there = is_listed and files.count != 0
     for file in files.used() {
-      let name: [u8] = file.text[length(from)..] else ""
-      let to = m.room.joined([folder, name])
-      if not m.write(to, m.read(file.text) else "", false) { is_there = false }
+      if file.kind != .file { continue }
+      let name: [u8] = file.path[length(from)..] else ""
+      if not write(&b, m.room.joined([folder, name]), read(&m, &b, file.path)) { is_there = false }
     }
     let begins = m.room.joined(["run\0", folder, "\0--headless\0--out\0", b.folder, "/edits\0"])
     var goes_on: [u8] = "--fresh\0"
@@ -416,12 +450,12 @@ positional fn try_edits(m: &Shell.Shell, b: &Bench) {
     put(&m, &t, "wait 60")
     let _ = line_of(&m, &t)
     let path = m.room.joined([folder, "/", one.file])
-    let text = m.read(path) else ""
+    let text = read(&m, &b, path)
     let front = m.room.joined(["const mark: u32 = ", one.was])
     let at = Texts.find(text = text, part = front) else 0
     let before: [u8] = text[0..at] else ""
     let after: [u8] = text[sat(at + length(front))..] else ""
-    if not m.write(path, m.room.joined([before, "const mark: u32 = ", one.new, after]), false) { is_there = false }
+    if not write(&b, path, m.room.joined([before, "const mark: u32 = ", one.new, after])) { is_there = false }
     let began = Os.now_ns()
     var said: [u8] = ""
     while member(said, "/lines/0/value") != one.new and sat(Os.now_ns() - began) < 10000000000 bound 2000 {
@@ -436,7 +470,7 @@ positional fn try_edits(m: &Shell.Shell, b: &Bench) {
 }
 
 // What the sheep are coloured by changes nothing for them.
-positional fn try_looks(m: &Shell.Shell, b: &Bench) {
+positional fn try_looks(m: &Program.Program, b: &Bench) {
   let views = stack(["plain", "asked", "travelled"])
   let ends = stack([[u8]; 3])
   for k in 0..3 {
@@ -463,7 +497,7 @@ positional fn try_looks(m: &Shell.Shell, b: &Bench) {
 }
 
 // Two sessions, each with a world of its own.
-positional fn try_sessions(m: &Shell.Shell, b: &Bench) {
+positional fn try_sessions(m: &Program.Program, b: &Bench) {
   let one = stack(Talk)
   let other = stack(Talk)
   let _ = client(&m, &b, &one)
@@ -484,7 +518,7 @@ positional fn try_sessions(m: &Shell.Shell, b: &Bench) {
 }
 
 // The words of `puckc run` for the harbor, which begins at tick 0 with a known seed.
-positional fn harbor(m: &Shell.Shell, b: &Bench, out: [u8], more: [u8]) -> [u8] {
+positional fn harbor(m: &Program.Program, b: &Bench, out: [u8], more: [u8]) -> [u8] {
   return m.room.joined([
     "run\0worlds/harbor\0--headless\0--console\0--json\0--fresh\0--seed\0007\0--out\0", b.folder, "/", out, "\0", more
   ])
@@ -503,7 +537,7 @@ const typed_lines: [[u8]] = [
 ]
 
 // The same lines on standard input and by the tool come to the same, value for value.
-positional fn try_channels(m: &Shell.Shell, b: &Bench) {
+positional fn try_channels(m: &Program.Program, b: &Bench) {
   let typed = stack(Talk)
   let called = stack(Talk)
   let _ = begin(&m, &b, &typed, harbor(&m, &b, "typed", "--paused\0"))
@@ -543,7 +577,7 @@ positional fn tide_recording(log: [u8]) -> [u8] {
 }
 
 // What the console asked at a tick is in the recording, so a replay with nobody at the console gives the same state.
-positional fn try_replay(m: &Shell.Shell, b: &Bench) {
+positional fn try_replay(m: &Program.Program, b: &Bench) {
   let states = stack([[u8]; 2])
   let chains = stack([[u8]; 2])
   for k in 0..2 {
@@ -579,11 +613,11 @@ positional fn try_replay(m: &Shell.Shell, b: &Bench) {
 }
 
 // Plays the recording [name] of the tide with the host in [store], longer than that goes, and returns what that said.
-positional fn replay(m: &Shell.Shell, b: &Bench, store: [u8], name: [u8], to: &[u8]) -> [u8] {
+positional fn replay(m: &Program.Program, b: &Bench, store: [u8], name: [u8], to: &[u8]) -> [u8] {
   let c = stack(Children.Child)
   let path = m.room.joined([store, "/puck", Os.suffix, "\0"])
   let words = m.room.joined(["run\0", store, "\0--ticks\0200\0--replay\0", name, "\0"])
-  let here = m.room.joined([m.here, "\0"])
+  let here = m.room.joined([b.here, "\0"])
   let errors = new_errors(&m, &b)
   let is_there = Children.start(address(path), words, address(here), errors, &c)
   Os.close(file = errors)
@@ -597,13 +631,13 @@ positional fn replay(m: &Shell.Shell, b: &Bench, store: [u8], name: [u8], to: &[
   }
   Os.close(file = c.output)
   let said: [u8] = to[0..used] else ""
-  let told = m.read(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])) else ""
+  let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
   return m.room.joined([said, told])
 }
 
 // The client of a run is gone in the midst of an operation. The node keeps what came of it for the next one, and the
 // worlds that the lost session started end with it.
-positional fn try_loss(m: &Shell.Shell, b: &Bench) {
+positional fn try_loss(m: &Program.Program, b: &Bench) {
   let node = stack(Talk)
   let _ = begin(&m, &b, &node, "run\0worlds/harbor\0--headless\0--console\0--fresh\0--seed\0007\0")
   put(&m, &node, "wait 1")
@@ -634,11 +668,11 @@ positional fn try_loss(m: &Shell.Shell, b: &Bench) {
   let _ = close(&first)
   // The worlds of another puckc: what lies in the store says that they speak an older version.
   let path = "out/run/boats+tide/console"
-  let notice = m.read(path) else ""
+  let notice = read(&m, &b, path)
   let front = m.room.joined(["puck-console ", m.room.decimal(Consoles.version), "\n"])
   let rest_of = notice[length(front)..] else ""
   let is_there = Texts.starts_with(text = notice, front = front)
-  let _ = m.write(path, m.room.joined(["puck-console 1\n", rest_of]), false)
+  expect(&m, &b, "(another version is written)", write(&b, path, m.room.joined(["puck-console 1\n", rest_of])), "")
   let last = stack(Talk)
   let _ = client(&m, &b, &last)
   let says = "these worlds speak version 1 of the console"
@@ -652,7 +686,7 @@ positional fn try_loss(m: &Shell.Shell, b: &Bench) {
 }
 
 // The picture of a tick is the same in two runs, and the client gets it as a PNG.
-positional fn try_pictures(m: &Shell.Shell, b: &Bench) {
+positional fn try_pictures(m: &Program.Program, b: &Bench) {
   let names = stack([[u8]; 2])
   for k in 0..2 {
     let t = stack(Talk)
@@ -687,9 +721,9 @@ world telling { rate 60 Telling() budget { cpu 64 KiB, gpu 1 MiB } }
 """
 
 // What the small compute passes gave on the card comes with the picture, and of the large one why it does not.
-positional fn try_results(m: &Shell.Shell, b: &Bench) {
+positional fn try_results(m: &Program.Program, b: &Bench) {
   let path = m.room.joined([b.folder, "/telling.puck"])
-  let is_written = m.write(path, telling, false)
+  let is_written = write(&b, path, telling)
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let run = call(&m, &t, "start", m.room.joined(["\"path\":\"", path, "\",\"window\":true,\"paused\":true"]))
@@ -707,7 +741,7 @@ positional fn try_results(m: &Shell.Shell, b: &Bench) {
 }
 
 // The card comes to the same as the tick in each step of `tests/shadertrials/<folder>`, whose module is [module].
-positional fn try_shader(m: &Shell.Shell, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
+positional fn try_shader(m: &Program.Program, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let path = m.room.joined(["\"path\":\"tests/shadertrials/", folder, "\",\"window\":true,\"paused\":true"])
