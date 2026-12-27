@@ -41,7 +41,9 @@ const most_threads: u32 = 256
 
 export struct Versions {
   o: Output.Output          /// The program.
-  crew: Crews.Crew          /// The threads, if somebody lends some.
+  /// The threads, if somebody lends some. Lowering recurses for each construct that stands in another, up to
+  /// `Weaving.most_deep`, which takes more than the stack of `Commands.crew`: lend `Commands.deep_crew`.
+  crew: Crews.Crew
   by: u64                   // Where memory comes from without them.
   workers: Lists.List(u64)  // The address of each.
   all: Lists.List(Workers.Version)

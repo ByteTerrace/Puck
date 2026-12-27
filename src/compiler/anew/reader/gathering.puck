@@ -7,7 +7,6 @@
 /// It costs one step for each query and each element of its loop's head.
 module Gathering
 import Builtins
-import Calling
 import Constants
 import Core
 import Draft

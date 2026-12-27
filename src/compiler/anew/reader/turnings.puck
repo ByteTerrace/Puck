@@ -15,6 +15,7 @@ import Referring
 import Rooms
 import Settling
 import Typing
+import Waiting
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -69,7 +70,7 @@ export positional fn past_ends(c: &Writing.Writer, over: Past) {
 }
 
 // Goes to the `else` where the loop [at] has no turn left, or asks that it has one.
-positional fn asks_left(c: &Writing.Writer, at: u32, own: Limit, over: Past, node: u32) {
+export positional fn asks_left(c: &Writing.Writer, at: u32, own: Limit, over: Past, node: u32) {
   if over.past != nowhere {
     let step = Core.Step(op = .turns_left, type = c.s.plain(.bool), number = at)
     Settling.leave_unless(&c, over.past, c.draft.work(step, []), node)
@@ -98,6 +99,10 @@ export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
   let all = stack(Lists.List(u32))
   for at in node..max(node, c.s.tree.node(node).next) {
     if c.ticks != nowhere and Playing.is_tick(&c, at) { noted(&c, &all, c.ticks) }
+    if c.s.kind(at) == .Wait and c.script != nowhere {
+      waited(&c, at, &all)
+      for one in c.counted.used() { noted(&c, &all, one.local) }
+    }
     let counts = Chances.count_of(&c, at)
     if counts != nowhere { noted(&c, &all, counts) }
     if c.s.kind(at) != .Assign { continue }
@@ -123,8 +128,25 @@ export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
 }
 
 // Puts the variable [local] into [all], once.
-positional fn noted(c: &Writing.Writer, all: &Lists.List(u32), local: u32) {
+export positional fn noted(c: &Writing.Writer, all: &Lists.List(u32), local: u32) {
   if not any(for k in all.used() { k == local }) { c.draft.room.push(&all, local) }
+}
+
+// Puts the variables into [all] that the `wait` [node] of the script keeps, of those that are there: behind it each is
+// what the state kept.
+positional fn waited(c: &Writing.Writer, node: u32, all: &Lists.List(u32)) {
+  let d = &c.draft
+  let own = c.s.m.scripts.get(c.script) else { return }
+  let nth = Waiting.number(&c, own, node)
+  if nth == 0 { return }
+  for keep in Waiting.stand_at(&c, own, nth).kept.each(c.stays.used()) {
+    let one = c.scopes.get(keep.scoped) else { break }
+    let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
+    let has = d.locals.get(local) else { continue }
+    if has.stands != .value { continue }
+    if has.atoms == 0 { noted(&c, &all, local) }
+    for k in 0..has.atoms { noted(&c, &all, sat(sat(local + 1) + k)) }
+  }
 }
 
 /// What stands between the halves of a `while`.

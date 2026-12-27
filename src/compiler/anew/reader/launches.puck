@@ -1,12 +1,11 @@
-/// Scripts from outside and from their first line: a start, a stop, what a `tick` goes on with behind it, and how the
-/// code of a script begins and ends. What is read is read by `Bodies`, between the halves here.
+/// Scripts from outside and from their first line: a start, a stop, and how the code of a script begins and ends. What
+/// is read is read by `Bodies`, between the halves here.
 module Launches
 import Builtins
 import Calling
 import Chances
 import Core
 import Draft
-import Keeping
 import Lists
 import Matches
 import Modules
@@ -90,6 +89,16 @@ export positional fn starts(c: &Writing.Writer, state: &Launch) -> Writing.Found
   return Writing.Found(is = .nothing)
 }
 
+/// The script that the struct [found] has as its member [nth], which the call [node] starts, or nothing that can be
+/// started: the script of a copy goes on nowhere, which is told.
+export positional fn member_script(c: &Writing.Writer, node: u32, found: Writing.Found, nth: u32) -> Writing.Found {
+  if found.is == .place { return Stirring.member_of(&c, found, nth) }
+  let callee = c.s.first(node)
+  let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+  Scripting.copied(&c, node, c.s.first(callee), name, true, c.s.text(c.s.row(found.type).is.name))
+  return c.broken()
+}
+
 /// Stops the script that the state has at [script], as the call [node] with the arguments [args] says. Where the call
 /// has arguments, which is told, they are read for what is told of them.
 export positional fn stops(c: &Writing.Writer, node: u32, script: Writing.Found, args: u32) -> Writing.Found {
@@ -107,26 +116,6 @@ export positional fn stops(c: &Writing.Writer, node: u32, script: Writing.Found,
   let nth = Scripting.numbered(&c, script.type)
   c.s.kept.push(&c.sets, Writing.Set(by = c.function, script = nth, node = node))
   return Writing.Found(is = .nothing)
-}
-
-// ---- A tick
-
-/// Begins what the `tick` says, which `Bodies` reads behind this.
-export positional fn begins_tick(c: &Writing.Writer) {
-  let d = &c.draft
-  c.played = d.begin_way(Core.Step(op = .attempt, flags = .made), [])
-  let _ = d.enter(c.played)
-}
-
-/// Ends it: the scripts that are due go on, however the block [node] ended.
-export positional fn ends_tick(c: &Writing.Writer, node: u32) {
-  let d = &c.draft
-  if node != nowhere { Keeping.ends(&c, node) }
-  d.leave(c.played, [])
-  d.end()
-  let _ = d.close(c.played, [])
-  c.played = nowhere
-  Scripting.go_on(&c)
 }
 
 // ---- The code of a script

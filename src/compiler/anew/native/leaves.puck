@@ -173,7 +173,7 @@ export positional fn put(s: &Work, ins: Lir.Ins, defs: [Lir.Arg], uses: [Lir.Arg
 /// Gives each of [to] the value at the same place of [from], all at once.
 export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
   if length(to) == 0 { return }
-  for k in 0..length(to) { s.alike(to[k] else Lir.Arg(), from[k] else Lir.Arg()) }
+  for k in 0..length(to) { s.alike(to[k], from[k] else Lir.Arg()) }
   s.put(Lir.Ins(op = .moves), to, from)
 }
 
@@ -214,7 +214,7 @@ export positional fn select(
 
 /// Calls the routine [name] with the words [args], which gives its results to [defs].
 export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.Arg]) {
-  var l = Chips.locator(s.chip)
+  let l = stack(Chips.locator(s.chip))
   let at = s.code.places.count
   for _ in 0..length(args) {
     let place = l.take(.puck, .u64)

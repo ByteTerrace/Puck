@@ -5,6 +5,7 @@
 module Entering
 import Core
 import Families
+import JsonCode
 import Modules
 import Naming
 import Rooms
@@ -16,6 +17,8 @@ const nowhere: u32 = Core.nowhere
 
 /// Enters all that the module [node] declares.
 export positional fn all(c: &Writing.Writer, node: u32) {
+  // What a reading before this one wrote speaks of types by these names.
+  JsonCode.name_types(&c, c.s.derived_types)
   var part = c.s.first(node)
   while part != nowhere bound nowhere {
     enter(&c, part)

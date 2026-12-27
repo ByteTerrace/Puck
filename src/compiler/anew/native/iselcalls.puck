@@ -46,7 +46,7 @@ export positional fn parameters(s: &Leaves.Work) {
     s.put_kinds(s.type_of(value), &kinds)
     s.expect(value, &to)
   }
-  var l = Chips.locator(s.chip)
+  let l = stack(Chips.locator(s.chip))
   let call = s.room.put(&s.code.calls, Lir.Call(arguments = places_for(&s, &l, kinds.used())))
   s.put(Lir.Ins(op = .params, call = call), to.used(), [])
   for k in 0..entry.params.count { s.gather(wrap(entry.params.at + k)) }
@@ -70,11 +70,11 @@ export positional fn leave(s: &Leaves.Work, step: Pir.Step) {
   let gives = stack(Lists.List(Kinds.Kind))
   let uses = stack(Lists.List(Lir.Arg))
   for k in 0..entry.params.count { s.put_kinds(s.type_of(wrap(entry.params.at + k)), &takes) }
-  for v in Pir.reads(&s.body, step) {
+  for v in s.body.reads(step) {
     s.put_kinds(s.type_of(v), &gives)
     s.hand(v, &uses)
   }
-  var l = Chips.locator(s.chip)
+  let l = stack(Chips.locator(s.chip))
   for kind in takes.used() { let _ = l.take(.puck, kind) }
   let results = places_from(&s, &l, gives.used())
   let call = s.room.put(&s.code.calls, Lir.Call(results = results))
@@ -88,8 +88,8 @@ positional fn send(s: &Leaves.Work, step: Pir.Step, from: u32, to: Lir.Call, poi
   let gives = stack(Lists.List(Kinds.Kind))
   let uses = stack(Lists.List(Lir.Arg))
   let defs = stack(Lists.List(Lir.Arg))
-  let reads = Pir.reads(&s.body, step)
-  for k in from..length(reads) {
+  let reads = s.body.reads(step)
+  for k in u64(from)..length(reads) {
     let value = reads[k] else { break }
     s.put_kinds(s.type_of(value), &takes)
     s.hand(value, &uses)
@@ -103,7 +103,7 @@ positional fn send(s: &Leaves.Work, step: Pir.Step, from: u32, to: Lir.Call, poi
     s.put_kinds(s.type_of(value), &gives)
     s.expect(value, &defs)
   }
-  var l = Chips.locator(s.chip)
+  let l = stack(Chips.locator(s.chip))
   var call = to
   call.arguments = places_for(&s, &l, takes.used())
   call.results = places_from(&s, &l, gives.used())
@@ -122,18 +122,19 @@ positional fn outbound(
 ) -> u32 {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  let reads = Pir.reads(&s.body, step)
-  for k in from..length(reads) { s.put_kinds(s.type_of(reads[k] else 0), &takes) }
+  let reads = s.body.reads(step)
+  for k in u64(from)..length(reads) { s.put_kinds(s.type_of(reads[k] else 0), &takes) }
   for k in 0..step.results.count { s.put_kinds(s.type_of(wrap(step.results.at + k)), &gives) }
   let own = if convention == .c and s.executable then s.platform else convention
   // An image calls a `c` function through a slot, which gets the thunk of its own platform.
   let slot = convention == .c and not s.executable
   let name = stack(Lists.List(u8))
   if not slot { s.room.push_all(&name, "out ") }
+  let all = gives.used()
   let signature = stack(Conventions.Signature(
     convention = own,
     takes = takes.used(),
-    gives = gives.used()[0..min(gives.count, 1)],
+    gives = all[0..min(length(all), 1)],
     variadic = variadic,
   ))
   Conventions.write(r = &s.room, to = &name, s = &signature, as_convention = own)
@@ -162,7 +163,7 @@ export positional fn call_step(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) 
 
 /// Calls the function at the first operand of [step].
 export positional fn call_pointer(s: &Leaves.Work, step: Pir.Step) {
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let pointer = s.leaf(reads[0] else 0, 0)
   if step.convention == .puck {
     send(&s, step, 1, Lir.Call(), pointer)
@@ -180,8 +181,8 @@ export positional fn call_pointer(s: &Leaves.Work, step: Pir.Step) {
 /// Hands the turns of a loop to those who run them on several cores (`spec/abi.md` §8).
 export positional fn split(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
   let body = Pir.text(of = &m, symbol = step.symbol)
-  let reads = Pir.reads(&s.body, step)
-  var l = Chips.locator(s.chip)
+  let reads = s.body.reads(step)
+  let l = stack(Chips.locator(s.chip))
   let arguments = places_for(&s, &l, [.ptr, .u32, .u32, .u32, .ptr])
   let results = places_from(&s, &l, [.u32])
   let code = s.named(.function, body, 1)

@@ -1,24 +1,25 @@
-/// The functions of ARM64 that stand between this language and another convention, as [Thunks] has them for x86-64:
-/// instructions written here, by the frame of `spec/arm64.md` §2.
+/// The functions of ARM64 that stand between this language and another convention, as the thunks of x86-64: sequences
+/// written here, by the frame of `spec/arm64.md` §2.
 ///
 /// Scalars lie where AAPCS64 has them, so a thunk moves none of them. What it does is what the two conventions do not
 /// share: a narrow result is extended here, because AAPCS64 leaves its upper bits open (6.8.2), and at the start of a
 /// program the registers that only AAPCS64 preserves are kept and `FPCR` is 0.
 module Arm64Thunks
-import Arm64Emitter
+import Aapcs64
+import ArmEncode
+import ArmPlaces
 import Arm64Instructions
-import Arm64Selection
+import Arm64Moves
 import Conventions
-import Emitter
+import Emitted
 import Kinds
 import Memory
-import Operations
 
-const fp: u32 = Arm64Selection.fp
-const lr: u32 = Arm64Selection.lr
-const zr: u32 = Arm64Selection.zr
-const sp: u32 = 31
-const at: u32 = Arm64Selection.at
+const fp: u32 = Arm64Moves.fp
+const lr: u32 = Arm64Moves.lr
+const zr: u32 = Arm64Moves.zr
+const sp: u32 = Arm64Moves.sp
+const at: u32 = Arm64Moves.at
 
 positional fn row(text: [u8]) -> u16 { return Arm64Instructions.row_of(text) }
 
@@ -45,135 +46,132 @@ const most: u32 = 24
 
 /// Makes the thunk from this language to functions with the signature [s] and the convention of AAPCS64. The caller
 /// passes the address of the function in `x16`.
-export fn make_outbound(s: &Conventions.Signature, made: &Emitter.Made, from: &Memory.Source) {
-  made.code.fault = .room
+export fn make_outbound(s: &Conventions.Signature, from: &Memory.Source, out: &Emitted.Code) {
+  out.fault = .room
   let takes = s.takes
-  let l = stack(Conventions.Locator)
-  l.arm64 = true
+  let l = stack(Aapcs64.Places)
   var stacked: u32 = 0
   for kind in takes {
-    let place = l.take(.puck, kind)
+    let place = Aapcs64.place(&l, kind)
     if not place.in_register { stacked = max(stacked, sat(place.number + 1)) }
   }
   if stacked > most {
-    made.code.fault = .frame
+    out.fault = .frame
     return
   }
   // Their stack arguments lie at the stack pointer as ours did, so they are copied below the frame record.
   let area: u32 = (8 * stacked + 15) / 16 * 16
-  let w = stack(Arm64Selection.Work)
-  let fits = w.n.room.run(from = &from, work = () {
-    w.i(stp_before, "dani", [fp, lr, sp, 0x7E])
-    w.i(add_i, "fdn", [1, fp, sp])
-    w.add_number(sp, sp, 0 - i64(area))
+  let w = stack(ArmPlaces.Work)
+  let fits = w.m.n.room.run(from = &from, work = () {
+    w.m.i(stp_before, "dani", [fp, lr, sp, 0x7E])
+    w.m.i(add_i, "fdn", [1, fp, sp])
+    w.m.add_number(sp, sp, 0 - i64(area))
     for k in 0..stacked {
-      w.read(9, fp, 16 + 8 * i64(k), 8, false)
-      w.write(9, sp, 8 * i64(k), 8)
+      w.m.read(9, fp, 16 + 8 * i64(k), 8, false)
+      w.m.write(9, sp, 8 * i64(k), 8)
     }
-    w.i(blr, "n", [at])
+    w.m.i(blr, "n", [at])
     if let result = s.gives[0] {
       let bits = 8 * Kinds.bytes(of = result)
       if result != .float32 and bits < 64 {
-        w.i(if Kinds.has_sign(of = result) then sbfm else ubfm, "dnrs", [0, 0, 0, sat(bits - 1)])
+        w.m.i(if Kinds.has_sign(of = result) then sbfm else ubfm, "dnrs", [0, 0, 0, sat(bits - 1)])
       }
     }
-    w.add_number(sp, sp, area)
-    w.i(ldp_after, "dani", [fp, lr, sp, 2])
-    w.i(ret, "", [])
-    Arm64Emitter.finish(&made, &w, 16 + u64(area), &from)
+    w.m.add_number(sp, sp, area)
+    w.m.i(ldp_after, "dani", [fp, lr, sp, 2])
+    w.m.i(ret, "", [])
+    ArmEncode.finish(&w, 16 + u64(area), &from, &out)
   })
-  if not fits { made.code.fault = .room }
+  if not fits { out.fault = .room }
 }
 
 /// Makes the thunk that functions with the convention of AAPCS64 call for the function [called], which takes and gives
 /// what [s] says. Scalars lie where this language has them. The thunk extends the narrow ones, which their caller need
 /// not (AAPCS64 6.8.2), copies those on the stack below its frame, keeps the low 64 bits of `v8` to `v15`, which the
 /// caller counts on and this language does not keep (6.1.2), and has `FPCR` be 0 around the call.
-export fn make_inbound(s: &Conventions.Signature, called: u32, made: &Emitter.Made, from: &Memory.Source) {
-  made.code.fault = .room
+export fn make_inbound(s: &Conventions.Signature, called: u32, from: &Memory.Source, out: &Emitted.Code) {
+  out.fault = .room
   let takes = s.takes
-  let l = stack(Conventions.Locator)
-  l.arm64 = true
+  let l = stack(Aapcs64.Places)
   var stacked: u32 = 0
   for kind in takes {
-    let place = l.take(.puck, kind)
+    let place = Aapcs64.place(&l, kind)
     if not place.in_register { stacked = max(stacked, sat(place.number + 1)) }
   }
   if stacked > most {
-    made.code.fault = .frame
+    out.fault = .frame
     return
   }
   // The record, `FPCR` and eight vector registers.
   let frame: u32 = 16 + 16 + 64
   let area: u32 = (8 * stacked + 15) / 16 * 16
-  let w = stack(Arm64Selection.Work)
-  let fits = w.n.room.run(from = &from, work = () {
-    w.i(stp_before, "dani", [fp, lr, sp, (0 - frame / 8) & 0x7F])
-    w.i(add_i, "fdn", [1, fp, sp])
-    w.i(mrs, "di", [9, fpcr])
-    w.write(9, sp, 16, 8)
-    w.i(msr, "di", [zr, fpcr])
-    for k in 0..4u32 { w.i(stp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 4 + 2 * k]) }
-    w.add_number(sp, sp, 0 - i64(area))
-    let again = stack(Conventions.Locator)
-    again.arm64 = true
+  let w = stack(ArmPlaces.Work)
+  let fits = w.m.n.room.run(from = &from, work = () {
+    w.m.i(stp_before, "dani", [fp, lr, sp, (0 - frame / 8) & 0x7F])
+    w.m.i(add_i, "fdn", [1, fp, sp])
+    w.m.i(mrs, "di", [9, fpcr])
+    w.m.write(9, sp, 16, 8)
+    w.m.i(msr, "di", [zr, fpcr])
+    for k in 0..4u32 { w.m.i(stp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 4 + 2 * k]) }
+    w.m.add_number(sp, sp, 0 - i64(area))
+    let again = stack(Aapcs64.Places)
     for kind in takes {
-      let place = again.take(.puck, kind)
+      let place = Aapcs64.place(&again, kind)
       let size = Kinds.bytes(of = kind)
       let narrow = kind != .float32 and size < 8
       if not place.in_register {
-        w.read(
+        w.m.read(
           9,
           fp,
           i64(frame) + 8 * i64(place.number),
           if narrow then size else 8,
           narrow and Kinds.has_sign(of = kind),
         )
-        w.write(9, sp, 8 * i64(place.number), 8)
+        w.m.write(9, sp, 8 * i64(place.number), 8)
       } else if narrow {
         let extend = if Kinds.has_sign(of = kind) then sbfm else ubfm
-        w.i(extend, "dnrs", [place.number, place.number, 0, sat(8 * size - 1)])
+        w.m.i(extend, "dnrs", [place.number, place.number, 0, sat(8 * size - 1)])
       }
     }
-    w.n.link(Arm64Instructions.begin(bl), .call, called, 0)
-    w.add_number(sp, sp, area)
-    for k in 0..4u32 { w.i(ldp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 4 + 2 * k]) }
-    w.read(9, sp, 16, 8, false)
-    w.i(msr, "di", [9, fpcr])
-    w.i(ldp_after, "dani", [fp, lr, sp, frame / 8])
-    w.i(ret, "", [])
-    Arm64Emitter.finish(&made, &w, u64(frame) + u64(area), &from)
+    w.m.n.link(Arm64Instructions.begin(bl), .call, called, 0)
+    w.m.add_number(sp, sp, area)
+    for k in 0..4u32 { w.m.i(ldp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 4 + 2 * k]) }
+    w.m.read(9, sp, 16, 8, false)
+    w.m.i(msr, "di", [9, fpcr])
+    w.m.i(ldp_after, "dani", [fp, lr, sp, frame / 8])
+    w.m.i(ret, "", [])
+    ArmEncode.finish(&w, u64(frame) + u64(area), &from, &out)
   })
-  if not fits { made.code.fault = .room }
+  if not fits { out.fault = .room }
 }
 
 /// Makes the function with which an application of UEFI starts. The firmware calls it by AAPCS64 with the handle of the
 /// image and the address of the system table, floating point on (UEFI 2.11 §2.3.6, §4.1.1). It gives [entry] the
 /// address of these two words, and returns to the firmware what that returns. Around it `FPCR` is 0, and what only
 /// AAPCS64 preserves is kept: `x19` to `x28`, and the low 64 bits of `v8` to `v15` (AAPCS64 6.1.1, 6.1.2).
-export fn make_start_returning(entry: u32, made: &Emitter.Made, from: &Memory.Source) {
-  made.code.fault = .room
+export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.Code) {
+  out.fault = .room
   // The record, the two words, `FPCR`, eight vector registers and ten general ones.
   let frame: u32 = 16 + 16 + 16 + 64 + 80
-  let w = stack(Arm64Selection.Work)
-  let fits = w.n.room.run(from = &from, work = () {
-    w.i(stp_before, "dani", [fp, lr, sp, (0 - frame / 8) & 0x7F])
-    w.i(add_i, "fdn", [1, fp, sp])
-    w.i(stp_x, "dani", [0, 1, sp, 2])
-    w.i(mrs, "di", [9, fpcr])
-    w.write(9, sp, 32, 8)
-    w.i(msr, "di", [zr, fpcr])
-    for k in 0..4u32 { w.i(stp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 6 + 2 * k]) }
-    for k in 0..5u32 { w.i(stp_x, "dani", [19 + 2 * k, 20 + 2 * k, sp, 14 + 2 * k]) }
-    w.i(add_i, "fdni", [1, 0, sp, 16])
-    w.n.link(Arm64Instructions.begin(bl), .call, entry, 0)
-    for k in 0..4u32 { w.i(ldp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 6 + 2 * k]) }
-    for k in 0..5u32 { w.i(ldp_x, "dani", [19 + 2 * k, 20 + 2 * k, sp, 14 + 2 * k]) }
-    w.read(9, sp, 32, 8, false)
-    w.i(msr, "di", [9, fpcr])
-    w.i(ldp_after, "dani", [fp, lr, sp, frame / 8])
-    w.i(ret, "", [])
-    Arm64Emitter.finish(&made, &w, frame, &from)
+  let w = stack(ArmPlaces.Work)
+  let fits = w.m.n.room.run(from = &from, work = () {
+    w.m.i(stp_before, "dani", [fp, lr, sp, (0 - frame / 8) & 0x7F])
+    w.m.i(add_i, "fdn", [1, fp, sp])
+    w.m.i(stp_x, "dani", [0, 1, sp, 2])
+    w.m.i(mrs, "di", [9, fpcr])
+    w.m.write(9, sp, 32, 8)
+    w.m.i(msr, "di", [zr, fpcr])
+    for k in 0..4u32 { w.m.i(stp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 6 + 2 * k]) }
+    for k in 0..5u32 { w.m.i(stp_x, "dani", [19 + 2 * k, 20 + 2 * k, sp, 14 + 2 * k]) }
+    w.m.i(add_i, "fdni", [1, 0, sp, 16])
+    w.m.n.link(Arm64Instructions.begin(bl), .call, entry, 0)
+    for k in 0..4u32 { w.m.i(ldp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 6 + 2 * k]) }
+    for k in 0..5u32 { w.m.i(ldp_x, "dani", [19 + 2 * k, 20 + 2 * k, sp, 14 + 2 * k]) }
+    w.m.read(9, sp, 32, 8, false)
+    w.m.i(msr, "di", [9, fpcr])
+    w.m.i(ldp_after, "dani", [fp, lr, sp, frame / 8])
+    w.m.i(ret, "", [])
+    ArmEncode.finish(&w, frame, &from, &out)
   })
-  if not fits { made.code.fault = .room }
+  if not fits { out.fault = .room }
 }

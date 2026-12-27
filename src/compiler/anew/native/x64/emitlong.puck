@@ -158,6 +158,8 @@ positional fn fixed_divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.n.jump_if_so(.equal, done)
   w.n.bind(round_up, 0)
   w.with(EmitWords.alu_row(0), 8, Seats.rax, 1)
+  // Past the greatest number it stays there: the carry takes the one back off.
+  w.with(EmitWords.alu_row(3), 8, Seats.rax, 0)
   w.n.bind(done, 0)
   w.n.jump(held)
   w.n.bind(over, 0)
@@ -381,9 +383,9 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
   let defs = c.defined(i)
   let uses = c.used(i)
   match i.op {
-    divide { divide(&w, c, i) }
-    wide { wide(&w, c, i) }
-    carryless { carryless(&w, c, i) }
+    divide { divide(&w, &c, i) }
+    wide { wide(&w, &c, i) }
+    carryless { carryless(&w, &c, i) }
     checksum {
       w.get(Seats.r10, uses[0] else Lir.Arg())
       w.read(name("crc32"), 8, Seats.r10, uses[1] else Lir.Arg(), Seats.r11)
@@ -398,13 +400,13 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.three(row, i.size, to, from, mask)
       w.put(d, to)
     }
-    fixed_multiply { fixed_multiply(&w, c, i) }
-    fixed_divide { fixed_divide(&w, c, i) }
-    root { root(&w, c, i) }
-    shift_pair { shift_pair(&w, c, i) }
-    zero_bytes { zero(&w, c, i) }
-    atomic { atomic(&w, c, i) }
-    stamp { stamp(&w, c, i) }
+    fixed_multiply { fixed_multiply(&w, &c, i) }
+    fixed_divide { fixed_divide(&w, &c, i) }
+    root { root(&w, &c, i) }
+    shift_pair { shift_pair(&w, &c, i) }
+    zero_bytes { zero(&w, &c, i) }
+    atomic { atomic(&w, &c, i) }
+    stamp { stamp(&w, &c, i) }
     pause { w.bare(name("pause")) }
     fault {
       // What hears the fault reads `ud1 eax, [rip + text]` (`src/host/faults.puck`).

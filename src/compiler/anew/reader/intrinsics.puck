@@ -505,7 +505,8 @@ positional fn given_value(c: &Writing.Writer, state: &Invoked, k: u64) {
 /// The type as which the part that [next] gave last is read once more beside the others, or 0.
 export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.Found) -> u32 {
   if given.is != .waiting or length(state.taken) == 0 { return 0 }
-  let other = first(for it in state.found[0..state.count] where it.is == .value { it })
+  let read = state.found[0..min(state.count, length(state.found))]
+  let other = first(for it in read where it.is == .value { it })
       else Writing.Found(is = .nothing)
   return Operating.beside_due(&c, given, other, state.want, Operating.formula_in(&c, other.type))
 }
@@ -994,7 +995,7 @@ positional fn secretly(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   if own.does != .erase {
     // An array is revealed as the view of what it holds.
     let is_array = found.is == .place and c.s.row(found.type).is.form == .array
-    let all = if is_array then Indexing.shown(&c, found, one) else Shown()
+    let all = if is_array then Indexing.shown(&c, found, one) else Indexing.Shown()
     found = if all.is_there
         then Operators.value(
           &c,

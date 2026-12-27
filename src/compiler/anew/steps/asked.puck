@@ -186,19 +186,23 @@ positional fn whole_steps(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -
   return found
 }
 
-// Whether [v] is one whole number of at most 64 bits, of which a `prove` can say something.
-positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool {
+// Whether [v] is a whole number of at most 64 bits, or a vector of them, of which a `prove` can say in what range each
+// lane lies.
+positional fn has_range(l: &Lowered.Lowered, v: u32) -> bool {
   if v == nowhere or l.type_at(v) != 0 { return false }
   let is = l.body.value(v).is
   if is == .none or is == .unset { return false }
   let type = l.class(v)
-  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8 and l.words_in(v) == 0
+  return type.kind.is_integer() and type.kind.bytes() <= 8 and l.words_in(v) == 0
 }
+
+// Whether it is one number, of which a `prove` can say that it is at most another.
+positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool { return has_range(&l, v) and l.class(v).lanes == 1 }
 
 // Has [v] stand for the same number with what a check in front proved of it: that it lies in [all], and is not zero if
 // it [is_some]. All that reads it from here on rests on that.
 positional fn rests(l: &Lowered.Lowered, v: u32, all: Bounds.Range, is_some: bool) {
-  if not is_counted(&l, v) or l.body.value(v).is == .constant { return }
+  if not has_range(&l, v) or l.body.value(v).is == .constant { return }
   let x = l.one(v)
   let full = Bounds.full(l.c.type(x).kind)
   var near = l.range_here(v).meet(all).meet(full)

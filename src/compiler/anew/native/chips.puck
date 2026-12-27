@@ -141,6 +141,8 @@ positional fn x64_by_itself(i: Lir.Ins) -> u64 {
   if i.op == .overflows { return if i.member == 7 and not i.signed then 5 else 0 }
   if i.op == .atomic { return if i.member == 5 or (i.member >= 2 and i.number == 0) then 1 else 0 }
   if i.op == .cpuid { return 0xF }
+  // SHA256RNDS2 takes the words of its two rounds in xmm0, which is named nowhere.
+  if i.op == .sha and i.member == u8(rank(Pir.Op.sha_rounds)) { return 1u64 << 16 }
   return 0
 }
 

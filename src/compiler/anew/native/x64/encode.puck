@@ -156,6 +156,19 @@ positional fn at_place(number: u32, in_register: bool, base: u8, past: i32) -> N
   return Notes.slot(base, sat(past + i32(8 * min(number, 1 << 24))), 1)
 }
 
+// What an `if` or a loop hands on gets its values all at once.
+positional fn hand_on(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let defs = s.code.defined(i)
+  let uses = s.code.used(i)
+  let moves: &[Seats.Move] = s.room.zeros(length(defs))
+  for k in 0..length(moves) {
+    let d = defs[k] else { break }
+    let u = uses[k] else { break }
+    moves[k] = Seats.Move(to = Seats.spot(&w, d), from = Seats.spot(&w, u))
+  }
+  Seats.move_all(&w, moves)
+}
+
 positional fn parameters(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   let call = s.code.calls.get(i.call) else { return }
   let defs = s.code.defined(i)
@@ -350,7 +363,9 @@ export positional fn encode(
       w.n.mark(.begin, out.statements.count)
       w.n.supply.push(&out.statements, statement)
     }
-    if i.op == .params {
+    if i.op == .moves {
+      hand_on(&w, &s, i)
+    } else if i.op == .params {
       parameters(&w, &s, i)
     } else if i.op == .call {
       invoke(&w, &s, i)
@@ -358,7 +373,7 @@ export positional fn encode(
       leave(&w, &s, i, outside)
     } else if not EmitWords.emit(&w, &s.code, i)
         and not EmitLong.emit(&w, &s.code, i)
-        and not EmitVector.emit(&w, s.code, i) {
+        and not EmitVector.emit(&w, &s.code, i) {
       out.fault = .instruction
     }
   }

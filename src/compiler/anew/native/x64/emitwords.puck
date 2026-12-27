@@ -148,7 +148,7 @@ positional fn choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let yes = uses[2] else { return }
   let no = uses[3] else { return }
-  flags(&w, c, i)
+  flags(&w, &c, i)
   let own = w.register_of(d)
   let to = w.target(d, Seats.r10)
   var cond = i.cond
@@ -326,8 +326,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     label { w.n.bind(i.label, wrap(i.number)) }
     jump { w.n.jump(i.label) }
     jcc { w.n.jump_if_so(i.cond, i.label) }
-    compare { flags(&w, c, i) }
-    alu, multiply { two_operands(&w, c, i) }
+    compare { flags(&w, &c, i) }
+    alu, multiply { two_operands(&w, &c, i) }
     negate, invert {
       let d = defs[0] else { return true }
       let to = w.target(d, Seats.r10)
@@ -335,9 +335,9 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.one(Seats.named(if i.op == .negate then "neg" else "not"), i.size, to)
       w.put(d, to)
     }
-    shift { shift(&w, c, i) }
-    rotate { rotate(&w, c, i) }
-    extend { extend(&w, c, i) }
+    shift { shift(&w, &c, i) }
+    rotate { rotate(&w, &c, i) }
+    extend { extend(&w, &c, i) }
     step {
       let d = defs[0] else { return true }
       let from = w.held(uses[0] else Lir.Arg(), Seats.r10)
@@ -347,14 +347,14 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     }
     set {
       let d = defs[0] else { return true }
-      flags(&w, c, i)
+      flags(&w, &c, i)
       let to = w.target(d, Seats.r10)
       answer(&w, to, i.cond)
       w.put(d, to)
     }
-    select { choose(&w, c, i) }
-    load { load(&w, c, i) }
-    store { store(&w, c, i) }
+    select { choose(&w, &c, i) }
+    load { load(&w, &c, i) }
+    store { store(&w, &c, i) }
     address {
       let d = defs[0] else { return true }
       let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
@@ -362,7 +362,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.memory(Seats.named("lea"), 8, to, m)
       w.put(d, to)
     }
-    count { count(&w, c, i) }
+    count { count(&w, &c, i) }
     absolute {
       let d = defs[0] else { return true }
       let a = uses[0] else { return true }
@@ -373,8 +373,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       move_if(&w, .sign, i.size, Seats.r11, from)
       w.put(d, Seats.r11)
     }
-    saturate { saturate(&w, c, i) }
-    overflows { overflows(&w, c, i) }
+    saturate { saturate(&w, &c, i) }
+    overflows { overflows(&w, &c, i) }
     else { return false }
   }
   return true

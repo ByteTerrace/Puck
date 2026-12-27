@@ -38,6 +38,9 @@ export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere }
 /// reason.
 export struct Answer { is_there: bool = false follows: bool = false numbers: Spans.Span = Spans.Span() }
 
+/// A function that the compiler writes for a type ([JsonCode]): what it does, the type, and its name once it is written.
+export struct Derived { does: u8 = 0 type: u32 = 0 made: [u8] = "" }
+
 /// A look-up of a name takes one step in a map, and of a type one row of the table of the process.
 export struct Subject {
   kept: Supplies.Supply     /// What lasts as long as the module.
@@ -63,6 +66,9 @@ export struct Subject {
   told: u32
   /// Whether what the code of a constant asks is proved. Who only calls the module needs no more than its heads.
   proves: bool
+  derived: [Derived]             /// The functions for types that the reading before this one asked for, and that stand
+  wants: Lists.List(Derived)     /// behind the module now, and those that this one still asks for.
+  derived_types: [u32]           /// The types that have a name in what was written.
 }
 
 // ---- The tree

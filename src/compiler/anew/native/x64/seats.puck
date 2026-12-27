@@ -267,7 +267,7 @@ export struct Move { to: Notes.Spot = Notes.Spot() from: Notes.Spot = Notes.Spot
 
 /// Makes the [moves] as if they happened all at once. It leaves the flags alone and uses r10, r11, xmm14 and xmm15.
 export positional fn move_all(w: &Work, moves: &[Move]) {
-  var count: u64 = 0
+  var count: u32 = 0
   for k in 0..length(moves) {
     let m = moves[k]
     if Notes.same(m.to, m.from) { continue }
@@ -276,7 +276,7 @@ export positional fn move_all(w: &Work, moves: &[Move]) {
   }
   // Each look for a move that can be made costs the square of the list, which is what a call takes or a loop carries.
   while count != 0 bound 1 << 24 {
-    var chosen: u64 = count
+    var chosen: u32 = count
     for k in 0..count {
       let to = (moves[k] else Move()).to
       if not any(for j in 0..count { j != k and reads((moves[j] else Move()).from, to) }) {
@@ -310,6 +310,6 @@ export positional fn move_all(w: &Work, moves: &[Move]) {
     let at = count - 1 else { break }
     let last = moves[at] else { break }
     moves[chosen] = last else { break }
-    count = count - 1 else 0
+    count = at
   }
 }

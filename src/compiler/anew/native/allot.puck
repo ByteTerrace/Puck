@@ -53,19 +53,19 @@ export positional fn choose(
     if r.end <= r.start { continue }
     let at = r.start / 4
     next[k] = first[at] else { continue }
-    first[at] = wrap(k + 1) else {}
+    first[at] = wrap(k + 1) else { continue }
   }
   let scan = stack(Scan)
   scan.row = Chips.row(chip)
   for at in 0..points {
     var chain = first[at] else 0
-    while chain != 0 bound count {
+    while chain != 0 bound greatest(u32) {
       let v = chain - 1
       chain = next[v] else 0
       scan.give(&c, &lives, &to, spilled, v)
     }
   }
-  to.lay(&c, &lives, room = &room, spilled = spilled, first = first, next = next)
+  to.lay(&c, &lives, &room, spilled, first, next)
 }
 
 positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, spilled: &[bool], v: u32) {
@@ -104,12 +104,12 @@ positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes,
       }
     }
     if chosen == 255 {
-      spilled[v] = true else {}
+      spilled[v] = true else { return }
       return
     }
     let holder = s.held[chosen & 63]
     if holder != 0 {
-      spilled[holder - 1] = true else {}
+      spilled[holder - 1] = true else { return }
       if let home = &to.of[holder - 1] { home.in_register = false }
     }
   }
@@ -144,26 +144,26 @@ positional fn lay(
   let spare = stack([Lists.List(u32); 3])
   for at in 0..points {
     var done = ends[at] else 0
-    while done != 0 bound length(spilled) {
+    while done != 0 bound greatest(u32) {
       let v = done - 1
       done = chained[v] else 0
       let slot = (to.of[v] else Home()).slot
-      if let list = &spare[size_class((c.regs.used()[v] else Lir.Reg()).bytes)] { room.push(&list, slot) }
+      let list = &spare[size_class((c.regs.used()[v] else Lir.Reg()).bytes)]
+      room.push(&list, slot)
     }
-    var chain = first[at] else 0
-    while chain != 0 bound length(spilled) {
+    var chain = first[at]
+    while chain != 0 bound greatest(u32) {
       let v = chain - 1
       chain = next[v] else 0
       if not (spilled[v] else false) { continue }
       let bytes = (c.regs.used()[v] else Lir.Reg()).bytes
       var slot: u32 = 0
       var found = false
-      if let list = &spare[size_class(bytes)] {
-        if list.count > 0 {
-          slot = list.used()[list.count - 1] else 0
-          list.truncate(sat(list.count - 1))
-          found = true
-        }
+      let list = &spare[size_class(bytes)]
+      if list.count > 0 {
+        slot = list.used()[list.count - 1] else 0
+        list.truncate(sat(list.count - 1))
+        found = true
       }
       if not found {
         slot = to.slots
@@ -173,8 +173,9 @@ positional fn lay(
       let r = lives.ranges[v] else { continue }
       // The first instruction that does not read it any more.
       let free = min(u64(r.end) / 4 + 1, u64(points))
-      chained[v] = ends[free] else 0
-      ends[free] = wrap(v + 1) else {}
+      let due = ends[free] else 0
+      chained[v] = due else { continue }
+      ends[free] = wrap(v + 1) else { continue }
     }
   }
 }

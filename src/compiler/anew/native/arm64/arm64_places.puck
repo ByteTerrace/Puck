@@ -107,7 +107,7 @@ export positional fn spot(w: &Work, a: Lir.Arg) -> Spot {
     let from = w.frame.buffers[a.value] else 0
     return Spot(at = .frame_address, off = sat(i64(from) + a.past))
   }
-  if a.what == .symbol { return Spot(at = .symbol, symbol = a.value, off = a.past) }
+  if a.what == .symbol { return Spot(at = .symbol, off = a.past, symbol = a.value) }
   if a.what == .contents { return Spot(at = .contents, symbol = a.value) }
   return Spot()
 }
@@ -189,14 +189,21 @@ export positional fn move_all(w: &Work, list: &Lists.List(Move)) {
   if let all = &list.used()[0..count] {
     for k in 0..length(all) {
       // A move onto itself is done.
-      if overwrites(all[k].to, all[k].from) or all[k].to.at == .none { all[k].to = Spot() } else { left = sat(left + 1) }
+      if overwrites(all[k].to, all[k].from) or all[k].to.at == .none {
+        all[k].to = Spot()
+      } else {
+        left = sat(left + 1)
+      }
     }
-    while left > 0 bound 2 * length(all) + 1 {
+    // A step has 4096 definitions at most, and each round either makes a move or takes one out of a circle.
+    while left > 0 bound 8193 {
       var moved = false
       for k in 0..length(all) {
         let one = all[k]
         if one.to.at == .none { continue }
-        let waits = any(for j in 0..length(all) { j != k and all[j].to.at != .none and overwrites(one.to, all[j].from) })
+        let waits = any(for j in 0..length(all) {
+          j != k and all[j].to.at != .none and overwrites(one.to, all[j].from)
+        })
         if waits { continue }
         w.move(one.to, one.from)
         all[k].to = Spot()

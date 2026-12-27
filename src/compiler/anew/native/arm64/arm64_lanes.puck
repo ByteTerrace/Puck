@@ -1,0 +1,549 @@
+/// The instructions of [Lir] on vectors, in Advanced SIMD (`spec/arm64.md` §5). A vector here has 16 bytes; one of 32
+/// is two values, the low half first, so each step is made once on each. An instruction says which step of PIR it is in
+/// [Lir.Ins.member], how many bytes a lane of its operands has in [Lir.Ins.disp], and whether they have a sign. Each
+/// step takes a few instructions for each lane at most, whatever its numbers are.
+module ArmLanes
+import ArmPlaces
+import Arm64Instructions
+import Arm64Moves
+import Leaves
+import Lir
+import Lists
+import Pir
+
+const x8: u32 = 8
+const x13: u32 = 13
+const x14: u32 = 14
+const x15: u32 = 15
+const x16: u32 = 16
+const x17: u32 = 17
+const zr: u32 = Arm64Moves.zr
+const v29: u32 = ArmPlaces.spare_vector
+const v30: u32 = ArmPlaces.first_vector
+const v31: u32 = ArmPlaces.second_vector
+
+positional fn row(text: [u8]) -> u16 { return Arm64Instructions.row_of(text) }
+
+const orr_r: u16 = row("orr Rd,Rn,Rm,Yh")
+const orn_r: u16 = row("orn Rd,Rn,Rm,Yh")
+const and_r: u16 = row("and Rd,Rn,Rm,Yh")
+const bic_r: u16 = row("bic Rd,Rn,Rm,Yh")
+
+positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg() }
+positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg() }
+
+// The size of a lane of [bytes] as an instruction names it: 0 for 1 byte to 3 for 8.
+positional fn size_of(bytes: u32) -> u32 in 0..4 {
+  return if bytes >= 8 then 3 else if bytes >= 4 then 2 else if bytes >= 2 then 1 else 0
+}
+
+// The bytes of a lane that [Lir.Ins.disp] says.
+positional fn lane_bytes(i: Lir.Ins) -> u32 in 1..=8 { return u32(clamp(i.disp, 1, 8)) }
+
+// The field that names lane [lane] of [bytes] each (Arm ARM C7.2.409).
+positional fn lane_field(bytes: u32, lane: u32) -> u32 { return wrap((lane * 2 + 1) * max(bytes, 1)) }
+
+// Three vectors with lanes of the size [z].
+positional fn three(w: &ArmPlaces.Work, name: [u8], z: u32, d: u32, n: u32, m: u32) {
+  w.m.by_name(name, "qzdnm", [1, z, d, n, m])
+}
+
+// Three vectors whose bits are all alike.
+positional fn bytewise(w: &ArmPlaces.Work, name: [u8], d: u32, n: u32, m: u32) {
+  w.m.by_name(name, "qdnm", [1, d, n, m])
+}
+
+// One vector to another with lanes of the size [z].
+positional fn two(w: &ArmPlaces.Work, name: [u8], z: u32, d: u32, n: u32) {
+  w.m.by_name(name, "qzdn", [1, z, d, n])
+}
+
+positional fn copy(w: &ArmPlaces.Work, d: u32, n: u32) {
+  if d != n { w.m.by_name("mov Vd.b,Vn.b", "qdnm", [1, d, n, n]) }
+}
+
+// `ext`: the 16 bytes from byte [from] on of [n] and, above it, [m].
+positional fn across(w: &ArmPlaces.Work, d: u32, n: u32, m: u32, from: u32) {
+  w.m.by_name("ext Vd.b,Vn.b,Vm.b,#i", "qdnmi", [1, d, n, m, from])
+}
+
+/// Has the general register [r] hold lane [lane] of [bytes] of the vector register [v], with zeros above.
+export positional fn take_lane(w: &ArmPlaces.Work, r: u32, v: u32, bytes: u32, lane: u32) {
+  let text = if bytes >= 8 then "umov Xd,Gn" else "umov Wd,Gn"
+  w.m.by_name(text, "xdn", [lane_field(bytes, lane), r, v])
+}
+
+/// And lane [lane] of [v] hold what [r] does.
+export positional fn put_lane(w: &ArmPlaces.Work, v: u32, r: u32, bytes: u32, lane: u32) {
+  let text = if bytes >= 8 then "ins Gd,Xn" else "ins Gd,Wn"
+  w.m.by_name(text, "xdn", [lane_field(bytes, lane), v, r])
+}
+
+// Has [r] hold the 8 bytes of half [half] of the vector that the operand [a] is.
+positional fn take_half(w: &ArmPlaces.Work, r: u32, a: Lir.Arg, half: u32) {
+  var from = w.spot(a)
+  if from.at == .vector {
+    take_lane(&w, r, from.reg, 8, half)
+    return
+  }
+  if from.at == .memory {
+    from.off = sat(from.off + 8 * i64(half))
+    from.bytes = 8
+  }
+  w.move(ArmPlaces.general(r), from)
+}
+
+// Gives the definition [d] the vector in [v]: all of it, or its lane 0 of [bytes] to a general register.
+positional fn give(w: &ArmPlaces.Work, d: Lir.Arg, v: u32, bytes: u32) {
+  if d.what != .value { return }
+  if w.is_vector(d) {
+    w.close_vector(d, v)
+    return
+  }
+  let r = w.open(d, x14)
+  take_lane(&w, r, v, bytes, 0)
+  w.close(d, r)
+}
+
+// A shift of each lane by a count of its own or by one for all. `ushl` and `sshl` take a count with a sign, and a
+// negative one shifts to the right (Arm ARM C7.2.453, C7.2.363). Counts are below the width.
+positional fn shift_by_lane(w: &ArmPlaces.Work, left: bool, signed: bool, z: u32, d: u32, a: u32, by: Lir.Arg) {
+  if w.is_vector(by) {
+    let counts = w.read_in_vector(by, v31)
+    copy(&w, v31, counts)
+  } else {
+    let r = w.read(by, x14)
+    let text = if z == 3 then "dup Vd.x,Xn" else "dup Vd.x,Wn"
+    w.m.by_name(text, "qxdn", [1, 1u32 << (z & 3), v31, r])
+  }
+  if not left { two(&w, "neg Vd.t,Vn.t", z, v31, v31) }
+  three(&w, if signed and not left then "sshl Vd.t,Vn.t,Vm.t" else "ushl Vd.t,Vn.t,Vm.t", z, d, a, v31)
+}
+
+// The three vectors by the bitwise function that the byte [Lir.Ins.number] says: one bit of it for each way that three
+// bits can be. Both halves go through general registers.
+positional fn table(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let function: u32 = wrap(u32(wrap(u64(i.number)) & 0xFF))
+  for half in 0..2u32 {
+    take_half(&w, x13, arg(&s, i, 0), half)
+    take_half(&w, x14, arg(&s, i, 1), half)
+    take_half(&w, x15, arg(&s, i, 2), half)
+    w.m.set_number(x8, 0)
+    for k in 0..8u32 {
+      if (function >> k) & 1 == 0 { continue }
+      w.m.rrr(if k & 4 != 0 then orr_r else orn_r, true, x16, zr, x13)
+      w.m.rrr(if k & 2 != 0 then and_r else bic_r, true, x16, x16, x14)
+      w.m.rrr(if k & 1 != 0 then and_r else bic_r, true, x16, x16, x15)
+      w.m.rrr(orr_r, true, x8, x8, x16)
+    }
+    put_lane(&w, v29, x8, 8, half)
+  }
+  give(&w, def(&s, i, 0), v29, 8)
+}
+
+// A step of two vectors, or of one and a count.
+positional fn binary(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op) {
+  let d = def(&s, i, 0)
+  let bytes = lane_bytes(i)
+  let z = size_of(bytes)
+  let a = w.read_in_vector(arg(&s, i, 0), v30)
+  let second = arg(&s, i, 1)
+  let r = w.open_vector(d, v29)
+  if op == .shift_left or op == .shift_right {
+    shift_by_lane(&w, op == .shift_left, i.signed, z, r, a, second)
+    give(&w, d, r, bytes)
+    return
+  }
+  let b = w.read_in_vector(second, v31)
+  let saturates = i.number == i64(rank(Pir.Mode.saturate))
+  if op == .add or op == .subtract {
+    let name = if not saturates then (if op == .add then "add Vd.t,Vn.t,Vm.t" else "sub Vd.t,Vn.t,Vm.t")
+        else if op == .add then (if i.signed then "sqadd Vd.t,Vn.t,Vm.t" else "uqadd Vd.t,Vn.t,Vm.t")
+        else if i.signed then "sqsub Vd.t,Vn.t,Vm.t"
+        else "uqsub Vd.t,Vn.t,Vm.t"
+    three(&w, name, z, r, a, b)
+  } else if op == .multiply {
+    if z < 3 {
+      three(&w, "mul Vd.t,Vn.t,Vm.t", z, r, a, b)
+    } else {
+      // No instruction multiplies lanes of 8 bytes.
+      for k in 0..2u32 {
+        take_lane(&w, x14, a, 8, k)
+        take_lane(&w, x15, b, 8, k)
+        w.m.by_name("madd Rd,Rn,Rm,Ra", "fdnma", [1, x14, x14, x15, zr])
+        put_lane(&w, v29, x14, 8, k)
+      }
+      copy(&w, r, v29)
+    }
+  } else if op == .least or op == .greatest {
+    if z < 3 {
+      let name = if op == .least then (if i.signed then "smin Vd.t,Vn.t,Vm.t" else "umin Vd.t,Vn.t,Vm.t")
+          else if i.signed then "smax Vd.t,Vn.t,Vm.t"
+          else "umax Vd.t,Vn.t,Vm.t"
+      three(&w, name, z, r, a, b)
+    } else {
+      // Nor does one choose among them: the lanes where the first is the greater one take one of the two.
+      three(&w, if i.signed then "cmgt Vd.t,Vn.t,Vm.t" else "cmhi Vd.t,Vn.t,Vm.t", z, v29, a, b)
+      let yes = if op == .greatest then a else b
+      let no = if op == .greatest then b else a
+      bytewise(&w, "bsl Vd.b,Vn.b,Vm.b", v29, yes, no)
+      copy(&w, r, v29)
+    }
+  } else if op == .bits_and or op == .bits_or or op == .bits_xor {
+    let name = if op == .bits_and then "and Vd.b,Vn.b,Vm.b"
+        else if op == .bits_or then "orr Vd.b,Vn.b,Vm.b"
+        else "eor Vd.b,Vn.b,Vm.b"
+    bytewise(&w, name, r, a, b)
+  } else if op == .lanes_equal {
+    three(&w, "cmeq Vd.t,Vn.t,Vm.t", z, r, a, b)
+  } else if op == .lanes_above {
+    three(&w, "cmgt Vd.t,Vn.t,Vm.t", z, r, a, b)
+  } else if op == .lanes_lookup {
+    // Each half has a table of its own, which is what the step means.
+    w.m.by_name("tbl Vd.b,Tn,Vm.b", "qdnm", [1, r, a, b])
+  } else {
+    // The products are twice as wide: those of the lower lanes go to `v29`, those of the upper ones to `v30`, which
+    // may hold the first operand: an instruction reads all it uses before it writes.
+    let narrow = min(z, 2)
+    w.m.by_name(if i.signed then "smull Vd.w,Vn.h,Vm.h" else "umull Vd.w,Vn.h,Vm.h", "zdnm", [narrow, v29, a, b])
+    w.m.by_name(if i.signed then "smull2 Vd.w,Vn.T,Vm.T" else "umull2 Vd.w,Vn.T,Vm.T", "zdnm", [narrow, v30, a, b])
+    if op == .lanes_upper {
+      three(&w, "uzp2 Vd.t,Vn.t,Vm.t", narrow, r, v29, v30)
+    } else {
+      three(&w, "addp Vd.t,Vn.t,Vm.t", narrow + 1, r, v29, v30)
+    }
+  }
+  give(&w, d, r, bytes)
+}
+
+// The square root of each lane, rounded down, one after the other through the sequence for one word.
+positional fn roots(w: &ArmPlaces.Work, a: u32, r: u32, bytes: u32 in 1..=8) {
+  for k in 0..16 / bytes {
+    take_lane(&w, 9, a, bytes, k)
+    w.m.set_number(10, 0)
+    w.m.root_of_pair(9, 10, false)
+    put_lane(&w, v29, 13, bytes, k)
+  }
+  copy(&w, r, v29)
+}
+
+// By step, how far the bits move apart and which of them stay.
+const apart: [u32; 5] = [16, 8, 4, 2, 1]
+const staying: [u64; 5] = [
+  0x0000FFFF0000FFFF,
+  0x00FF00FF00FF00FF,
+  0x0F0F0F0F0F0F0F0F,
+  0x3333333333333333,
+  0x5555555555555555
+]
+
+// A zero behind each bit of the lower half of each lane of 8 bytes: the bits move apart in five steps.
+positional fn spread_bits(w: &ArmPlaces.Work, a: u32, r: u32) {
+  for k in 0..2u32 {
+    take_lane(&w, x14, a, 8, k)
+    w.m.by_name("ubfm Xd,Xn,#r,#s", "dnrs", [x14, x14, 0, 31])
+    for j in 0..5 {
+      w.m.by_name("orr Rd,Rn,Rm,Yh", "fdnmhs", [1, x14, x14, x14, 0, apart[j]])
+      let run = Arm64Instructions.run_for(staying[j], true) else 0
+      w.m.by_name("and Pd,Rn,Ki", "fdni", [1, x14, x14, run])
+    }
+    put_lane(&w, v29, x14, 8, k)
+  }
+  copy(&w, r, v29)
+}
+
+// The lanes of [bytes] that come first hold where the number says: a lane holds if its place is below it.
+positional fn first_lanes(w: &ArmPlaces.Work, count: Lir.Arg, r: u32, bytes: u32 in 1..=8) {
+  let z = size_of(bytes)
+  let lanes = 16 / bytes
+  let n = w.read(count, x14)
+  // More than there are lanes is all of them.
+  w.m.set_number(x15, lanes)
+  w.m.compare(true, n, x15)
+  w.m.choose(true, x14, n, x15, Arm64Moves.lo)
+  w.m.by_name(if z == 3 then "dup Vd.x,Xn" else "dup Vd.x,Wn", "qxdn", [1, bytes, v31, x14])
+  for k in 0..lanes {
+    w.m.set_number(x15, k)
+    put_lane(&w, v29, x15, bytes, k)
+  }
+  three(&w, "cmhi Vd.t,Vn.t,Vm.t", z, r, v31, v29)
+}
+
+// A step of one vector.
+positional fn unary(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op) {
+  let d = def(&s, i, 0)
+  let bytes = lane_bytes(i)
+  let z = size_of(bytes)
+  let r = w.open_vector(d, v29)
+  if op == .lanes_first {
+    first_lanes(&w, arg(&s, i, 0), r, bytes)
+    give(&w, d, r, bytes)
+    return
+  }
+  let a = w.read_in_vector(arg(&s, i, 0), v30)
+  var out: u32 = bytes
+  if op == .negate or op == .absolute {
+    two(&w, if op == .negate then "neg Vd.t,Vn.t" else "abs Vd.t,Vn.t", z, r, a)
+  } else if op == .complement {
+    w.m.by_name("not Vd.b,Vn.b", "qdn", [1, r, a])
+  } else if op == .swap_bytes {
+    let name = if z == 1 then "rev16 Vd.t,Vn.t" else if z == 2 then "rev32 Vd.t,Vn.t" else "rev64 Vd.t,Vn.t"
+    two(&w, name, 0, r, a)
+  } else if op == .count_ones or op == .lanes_ones {
+    w.m.by_name("cnt Vd.b,Vn.b", "qdn", [1, r, a])
+    let until = if op == .lanes_ones then 3 else z
+    for k in 0..until { two(&w, "uaddlp Vd.l,Vn.t", k, r, r) }
+    if op == .lanes_ones { out = 8 }
+  } else if op == .lanes_sum {
+    copy(&w, r, a)
+    for k in z..3 { two(&w, "uaddlp Vd.l,Vn.t", k, r, r) }
+    out = 8
+  } else if op == .leading_zeros or op == .lanes_zeros {
+    if z < 3 {
+      two(&w, "clz Vd.t,Vn.t", z, r, a)
+    } else {
+      for k in 0..2u32 {
+        take_lane(&w, x14, a, 8, k)
+        w.m.by_name("clz Rd,Rn", "fdn", [1, x14, x14])
+        put_lane(&w, v29, x14, 8, k)
+      }
+      copy(&w, r, v29)
+    }
+  } else if op == .lanes_roots {
+    roots(&w, a, r, bytes)
+  } else if op == .lanes_reversed {
+    // The lanes change places within each half, and the halves change places.
+    var half = a
+    if z < 3 {
+      two(&w, "rev64 Vd.t,Vn.t", z, r, a)
+      half = r
+    }
+    across(&w, r, half, half, 8)
+  } else if op == .lanes_bits_turned {
+    w.m.by_name("rbit Vd.b,Vn.b", "qdn", [1, r, a])
+  } else if op == .lanes_least {
+    w.m.by_name("uminv Zd,Vn.t", "qzdn", [1, z, r, a])
+  } else if op == .lanes_total {
+    w.m.by_name("addv Zd,Vn.t", "qzdn", [1, z, r, a])
+  } else if op == .lanes_and or op == .lanes_or or op == .lanes_xor {
+    // Folded with itself turned by half of what is left, until a lane has all of them. Then every lane does.
+    let name = if op == .lanes_and then "and Vd.b,Vn.b,Vm.b"
+        else if op == .lanes_or then "orr Vd.b,Vn.b,Vm.b"
+        else "eor Vd.b,Vn.b,Vm.b"
+    copy(&w, r, a)
+    var step: u32 in 0..=8 = 8
+    for _ in 0..4 {
+      if step < bytes or step == 0 { break }
+      across(&w, v31, r, r, step)
+      bytewise(&w, name, r, r, v31)
+      step = step / 2
+    }
+  } else if op == .lanes_widened or op == .lanes_widened_signed {
+    // A shift to the left by 0 makes lanes of twice the width, and so on until they are as wide as [Lir.Ins.number]
+    // says.
+    let name = if i.signed then "sshll Vd.j,Vn.i,{i" else "ushll Vd.j,Vn.i,{i"
+    var width: u32 in 1..=8 = bytes
+    var from = a
+    while width < 8 and i64(width) < i.number bound 3 {
+      w.m.by_name(name, "qidn", [0, 8 * width, r, from])
+      from = r
+      width = min(2 * width, 8)
+    }
+    out = width
+  } else if op == .lanes_narrowed {
+    w.m.by_name("xtn Vd.h,Vn.w", "zdn", [min(sat(z - 1), 2), r, a])
+    out = 8
+  } else {
+    spread_bits(&w, a, r)
+    out = 8
+  }
+  give(&w, d, r, out)
+}
+
+// A step of PIR on the vectors of a value, by what it takes. Every step is named here: one that no vector has is a
+// fault of the compiler.
+positional fn step(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let op = Pir.Op(i.member)
+  match op {
+    add, subtract, multiply, least, greatest, bits_and, bits_or, bits_xor, shift_left, shift_right, lanes_equal,
+    lanes_above, lanes_lookup, lanes_upper, lanes_pairs {
+      binary(&w, &s, i, op)
+    }
+    negate, absolute, complement, swap_bytes, count_ones, leading_zeros, lanes_sum, lanes_ones, lanes_least,
+    lanes_total, lanes_first, lanes_and, lanes_or, lanes_xor, lanes_zeros, lanes_roots, lanes_reversed,
+    lanes_bits_turned, lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread {
+      unary(&w, &s, i, op)
+    }
+    table { table(&w, &s, i) }
+    // These have an instruction of [Lir] of their own, or are not of vectors.
+    nothing, constant, divide, remainder, rotate_left, rotate_right, multiply_wide, multiply_carryless, add_carry,
+    subtract_borrow, multiply_carry, deposit, gather, lanes_blend, lanes_bits, lanes_which, lanes_pack, lanes_marks,
+    lanes_squeeze, bytes_pack, disjoint, checksum, root, whole_root, trailing_zeros, direction, sha_rounds, sha_first,
+    sha_second, sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2,
+    aes_round, aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words, aes_inverse_mix,
+    enabled_state, processor, equal, unequal, less, at_most, greater, at_least, hash_values, select, clamp,
+    shade_root, shade_sine, shade_cosine, shade_angle, shade_power, shade_exponential, shade_fraction,
+    shade_smoothstep, shade_floor, shade_nearest, convert, round, floor, narrow, wrap, raw, prove, vector, extract,
+    insert, load, load_lanes, store, store_lanes, keep_stores, erase, exchange, exchange_add, exchange_and,
+    exchange_or, exchange_xor, stamp, load_acquire, store_release, exchange_if, offset, push, discard, shown,
+    computed, lookup, address, stack, index, call, call_pointer, split, branch, loop, pause, fault, yield, next,
+    leave, rank, switch, reveal, amount {
+      w.refused = true
+    }
+  }
+}
+
+// A vector made of general registers, one for each lane from the lowest.
+positional fn build(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let bytes = lane_bytes(i)
+  bytewise(&w, "eor Vd.b,Vn.b,Vm.b", v29, v29, v29)
+  let lanes = s.code.used(i)
+  for k in 0..16 / bytes {
+    let lane = lanes[k] else { break }
+    let r = w.read(lane, x14)
+    put_lane(&w, v29, r, bytes, k)
+  }
+  give(&w, d, v29, bytes)
+}
+
+// The top bit of each lane of [Lir.Ins.disp] bytes, gathered into a word with the first lane lowest.
+positional fn top_bits(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let bytes = lane_bytes(i)
+  let a = w.read_in_vector(arg(&s, i, 0), v30)
+  w.m.set_number(x8, 0)
+  for k in 0..16 / bytes {
+    take_lane(&w, x14, a, bytes, k)
+    w.m.shift_right(x14, x14, sat(8 * bytes - 1), false)
+    w.m.by_name("orr Rd,Rn,Rm,Yh", "fdnmhs", [1, x8, x8, x14, 0, k])
+  }
+  let r = w.open(d, x14)
+  w.m.move(r, x8)
+  w.close(d, r)
+}
+
+// The bytes of a word whose bit of the second operand is set, side by side from the lowest. All 8 are looked at
+// whatever the bits are.
+positional fn pack_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let list = stack(Lists.List(ArmPlaces.Move))
+  w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(0), from = w.spot(arg(&s, i, 0))))
+  w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(1), from = w.spot(arg(&s, i, 1))))
+  w.move_all(&list)
+  w.m.set_number(2, 0)
+  w.m.set_number(3, 0)
+  for k in 0..8u32 {
+    w.m.by_name("ubfm Xd,Xn,#r,#s", "dnrs", [x13, 0, 8 * k, 8 * k + 7])
+    w.m.by_name("ubfm Xd,Xn,#r,#s", "dnrs", [x14, 1, k, k])
+    w.m.compare_number(true, x14, 0)
+    w.m.choose(true, x13, x13, zr, Arm64Moves.ne)
+    w.m.by_name("lslv Rd,Rn,Rm", "fdnm", [1, x13, x13, 2])
+    w.m.rrr(orr_r, true, 3, 3, x13)
+    // The place moves up by 8 bits for a byte that was taken.
+    w.m.by_name("add Rd,Rn,Rm,Yh", "fdnmhs", [1, 2, 2, x14, 0, 3])
+  }
+  w.close(def(&s, i, 0), 3)
+}
+
+// The lanes in the operands behind the first whose bit of the first is set, side by side from the lowest, and zeros
+// behind them. No place in memory and no jump goes by the bits: each result looks at every lane.
+positional fn scatter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let count: u32 = i.defines
+  if count > 8 or i.uses != count + 1 {
+    w.refused = true
+    return
+  }
+  w.move(ArmPlaces.general(x13), w.spot(arg(&s, i, 0)))
+  for j in 0..count {
+    w.m.set_number(j, 0)
+    w.m.set_number(x14, 0)
+    for k in 0..count {
+      let lane = w.read(arg(&s, i, wrap(k + 1)), x15)
+      w.m.by_name("ubfm Xd,Xn,#r,#s", "dnrs", [x16, x13, k, k])
+      w.m.compare_number(true, x14, j)
+      w.m.choose(true, x17, lane, j, Arm64Moves.eq)
+      w.m.compare_number(true, x16, 0)
+      w.m.choose(true, j, x17, j, Arm64Moves.ne)
+      w.m.by_name("add Rd,Rn,Rm,Yh", "fdnm", [1, x14, x14, x16])
+    }
+  }
+  let list = stack(Lists.List(ArmPlaces.Move))
+  for j in 0..count {
+    let d = def(&s, i, j)
+    if d.what != .value { continue }
+    w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(d.value), from = ArmPlaces.general(j)))
+  }
+  w.move_all(&list)
+}
+
+// A shift of each lane by a number, which the field `i` holds with the width of the lane (Arm ARM C4.1.97.21).
+positional fn shift_by_number(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  let bytes = lane_bytes(i)
+  let a = w.read_in_vector(arg(&s, i, 0), v30)
+  let r = w.open_vector(d, v29)
+  let count: u32 = wrap(u32(wrap(u64(i.number)) & u64(8 * bytes - 1)))
+  if Pir.Op(i.member) == .shift_left {
+    w.m.by_name("shl Vd.i,Vn.i,{i", "qidn", [1, 8 * bytes + count, r, a])
+  } else if count == 0 {
+    copy(&w, r, a)
+  } else {
+    let name = if i.signed then "sshr Vd.i,Vn.i,}i" else "ushr Vd.i,Vn.i,}i"
+    w.m.by_name(name, "qidn", [1, sat(16 * bytes - count), r, a])
+  }
+  give(&w, d, r, bytes)
+}
+
+/// Notes the instruction [i], which is one on vectors.
+export positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let d = def(&s, i, 0)
+  if i.op == .vector or i.op == .vector_unary {
+    step(&w, &s, i)
+  } else if i.op == .vector_immediate {
+    shift_by_number(&w, &s, i)
+  } else if i.op == .vector_choose {
+    // All bits of a byte of `v29` where the third operand has its top bit: there the second is taken, and else the
+    // first, as `IselLanes` hands them over.
+    let top = w.read_in_vector(arg(&s, i, 2), v30)
+    two(&w, "cmlt Vd.t,Vn.t,=#0", 0, v29, top)
+    let a = w.read_in_vector(arg(&s, i, 0), v30)
+    let b = w.read_in_vector(arg(&s, i, 1), v31)
+    bytewise(&w, "bsl Vd.b,Vn.b,Vm.b", v29, b, a)
+    give(&w, d, v29, 8)
+  } else if i.op == .broadcast {
+    let a = w.read(arg(&s, i, 0), x14)
+    let bytes: u32 = wrap(u32(clamp(i.number, 1, 8)))
+    let r = w.open_vector(d, v29)
+    w.m.by_name(if bytes == 8 then "dup Vd.x,Xn" else "dup Vd.x,Wn", "qxdn", [1, bytes, r, a])
+    give(&w, d, r, bytes)
+  } else if i.op == .lane_get {
+    let bytes = lane_bytes(i)
+    let a = w.read_in_vector(arg(&s, i, 0), v30)
+    let lane: u32 = wrap(u32(wrap(u64(i.number)) & u64(16 / bytes - 1)))
+    let r = w.open(d, x14)
+    if i.signed and bytes < 8 {
+      w.m.by_name("smov Xd,Gn", "xdn", [lane_field(bytes, lane), r, a])
+    } else {
+      take_lane(&w, r, a, bytes, lane)
+    }
+    w.close(d, r)
+  } else if i.op == .lanes_build {
+    build(&w, &s, i)
+  } else if i.op == .top_bits {
+    top_bits(&w, &s, i)
+  } else if i.op == .bytes_pack {
+    pack_bytes(&w, &s, i)
+  } else if i.op == .lane_scatter {
+    scatter(&w, &s, i)
+  } else if i.op == .to_vector {
+    let a = w.read(arg(&s, i, 0), x14)
+    let r = w.open_vector(d, v29)
+    w.m.by_name("fmov Dd,Xn", "dn", [r, a])
+    w.close_vector(d, r)
+  } else {
+    let a = w.read_in_vector(arg(&s, i, 0), v30)
+    let r = w.open(d, x14)
+    w.m.by_name("fmov Xd,Dn", "dn", [r, a])
+    w.close(d, r)
+  }
+}

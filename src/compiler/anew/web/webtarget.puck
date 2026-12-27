@@ -15,7 +15,6 @@ import Arenas
 import Depths
 import Evaluator
 import Indexes
-import Linker
 import Lists
 import ModuleHeads
 import Pages
@@ -93,6 +92,8 @@ export const browser_stack: u64 = 768 << 10
 positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
 
 const nowhere: u32 = Pir.nowhere
+// The bytes of the stack in memory that lie between a step that runs on several threads and the function that it runs.
+const split_stack: u64 = 4096
 const cell_bytes: u32 = 64
 // The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
 const most_pages: u32 = 262144
@@ -506,7 +507,7 @@ positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Fu
     if step.op != .call and step.op != .split { continue }
     let to = d.names[step.symbol] else Selection.Entry()
     if to.what == .function {
-      let above: u64 = if step.op == .split then Linker.split_stack else 0
+      let above: u64 = if step.op == .split then split_stack else 0
       w.room.push(&w.calls, Depths.Call(from = k, to = to.row, above = above))
     } else if to.what == .external and not (d.foreign[to.row] else true) {
       w.room.push(&w.calls, Depths.Call(from = k, symbol = step.symbol))

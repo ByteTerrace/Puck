@@ -1209,6 +1209,8 @@ export positional fn encode(
 
 /// Has [out] be the sequences of [m], with a frame of [frame] bytes: for the functions that are written by hand.
 export positional fn finish(m: &ArmPlaces.Work, frame: u64, from: &Memory.Source, out: &Emitted.Code) {
+  // Nothing of them is seldom run.
   let cold = m.m.n.new_label()
+  m.m.n.bind(cold)
   keep(&m, frame, cold, &from, &out)
 }

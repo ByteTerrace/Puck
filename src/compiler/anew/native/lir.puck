@@ -72,7 +72,7 @@ export enum Op: u8 {
   vector = 48
   vector_unary = 49    /// d = of u0 alone,
   vector_immediate = 50  /// d = of u0 and the number [Ins.number].
-  vector_choose = 51   /// d = u1 in the bytes where u2 has no top bit, u0 where it has.
+  vector_choose = 51   /// d = u1 in the bytes where u2 has its top bit set, else u0.
   broadcast = 52       /// d = the low [Ins.number] bytes of the general u0 in every lane.
   lane_get = 53        /// d = lane [Ins.number] of [Ins.disp] bytes of the vector u0, extended by [Ins.signed].
   lanes_build = 54     /// d = the vector of its operands, each in a lane of [Ins.disp] bytes.

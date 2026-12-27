@@ -1,0 +1,322 @@
+/// The door to the new compiler for whoever has sources and wants something that runs: files and a target go in, and
+/// messages or bytes come out.
+///
+///     if not h.open(&by) { return }
+///     h.add("src/std/maths/Trig.puck", text, false)     // What is only named.
+///     h.add("Game.puck", game, true)
+///     if h.make(Making.Order(target = .x64)) { write(h.image) } else { say(h.program.messages.used()) }
+///     h.close()
+///
+/// A program for x86-64 begins at the function `entry`, and a module of WebAssembly exports it with all that the module
+/// of `entry` exports. With [Order.examples] the program is one that runs the examples of all modules that were asked
+/// and returns 0 if they all hold, and else the number of a line of one that does not. Nobody places ARM64 code yet, so
+/// that target hands out the code of each function for its caller to place.
+///
+/// Bytes come out only behind the last check for secrets: [Sealing] stands between each target and [Making.image].
+raw module Making
+import Arenas
+import Crews
+import Emitted
+import Imaging
+import Isel
+import Lists
+import Modules
+import Pages
+import Pir
+import PirText
+import Sealing
+import Selection
+import Sourcing
+import Supplies
+import Targets
+import Texts
+import Verifier
+import Versions
+import WebTarget
+
+const nowhere: u32 = Pir.nowhere
+
+// The addresses that each arena begins with.
+const first_bytes: u64 = 1 << 24
+
+export struct Order {
+  target: Targets.Which = .x64
+  windows: bool = true           /// Which system starts a program for x86-64.
+  window: bool = false           /// Whether that has windows of its own and no console.
+  examples: bool = false         /// Whether the program runs the examples in place of `entry`.
+  crew: Crews.Crew = Crews.Crew()  /// The threads, none for one after the other.
+}
+
+/// The code of one function for ARM64.
+export struct Function { name: u32 = 0 bytes: [u8] = [] references: [Emitted.Reference] = [] }
+
+export struct Making {
+  program: Sourcing.Program
+  versions: Versions.Versions
+  press: Imaging.Press
+  kept: Arenas.Arena
+  room: Supplies.Supply
+  by: ptr
+  steps: Pir.Module               /// What the target was given.
+  /// The program or the module of WebAssembly, once it is made and checked.
+  image: [u8] = []
+  functions: Lists.List(Function)  /// For ARM64 the functions, each with its name in [steps].
+  begun: bool
+  pressed: bool
+}
+
+/// Returns `false` if the system gives no memory. [by] has to stay until [close].
+export positional fn open(h: &Making, by: &Pages.System) -> bool {
+  h.by = address(by)
+  if not h.kept.open(by = &by, first = first_bytes) { return false }
+  h.room.open(&h.kept.source)
+  return Sourcing.open(&h.program, &by)
+}
+
+positional fn system(h: &Making) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], ptr(h.by), 1)
+}
+
+/// Takes the file [path] with its [text], whose modules are compiled if [is_asked] and else only known by name. The
+/// text has to stay until [close].
+export positional fn add(h: &Making, path: [u8], text: [u8], is_asked: bool) {
+  Sourcing.add(&h.program, path, text, is_asked, &system(&h)[0])
+}
+
+/// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
+/// [Making.program], where there is nothing.
+export positional fn make(h: &Making, order: Order) -> bool {
+  let by = &system(&h)[0]
+  h.image = []
+  let p = &h.program
+  if not Sourcing.read(&p, order.examples, order.crew, &by) { return false }
+  if p.wrong > 0 { return false }
+  let root = root_of(&h) else { return refuse(&h, "no module was asked for") }
+  let types = Sourcing.table(&p)
+  if not h.versions.begin(types, p.shown.used(), root, &by) { return refuse(&h, no_memory) }
+  h.begun = true
+  h.versions.crew = order.crew
+  let row = Targets.row(order.target)
+  let examples = asks(&h, order, root)
+  h.versions.make()
+  for one in h.versions.all.used() {
+    if one.lacks == nowhere { continue }
+    return refuse(&h, "a fault of puckc: a function has a step that has no code")
+  }
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
+    return said(&h, "a fault of puckc: its steps are wrong: ", &told)
+  }
+  h.steps = h.versions.o.m
+  if order.examples and not put_runner(&h, examples, &told) {
+    return said(&h, "a fault of puckc: the examples cannot be run: ", &told)
+  }
+  let origins = stack(Sealing.Origins)
+  Sealing.origins(&origins, &h.versions, &h.room)
+  if order.target == .web { return web(&h, &origins, root, &told) }
+  if order.target == .arm64 { return arm(&h, &origins) }
+  if not row.registers { return refuse(&h, "the target has no code") }
+  if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
+    return refuse(&h, "no module has a function `entry`, where a program begins")
+  }
+  if not h.press.open(order.windows, row.upper, &by) { return refuse(&h, no_memory) }
+  h.pressed = true
+  let file = h.press.x64(&h.steps, &h.program, &origins, &h.versions, order.window, &by, &told) else {
+    return said(&h, "", &told)
+  }
+  h.image = file
+  return true
+}
+
+const no_memory: [u8] = "the system gives no memory"
+
+positional fn refuse(h: &Making, what: [u8]) -> bool {
+  Sourcing.complain(&h.program, "puckc", what)
+  return false
+}
+
+// Tells [first] with what [told] has behind it, unless that was told in the messages already.
+positional fn said(h: &Making, first: [u8], told: &Texts.Writer) -> bool {
+  let text = Texts.shortened(w = &told)
+  if first == "" and text == "" { return false }
+  let line = stack(Lists.List(u8))
+  h.room.push_all(&line, first)
+  h.room.push_all(&line, text)
+  return refuse(&h, line.used())
+}
+
+// Which function of [m] is its `entry`, if it has one.
+positional fn entry_of(m: &Modules.Module) -> u32? {
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.role == .entry and f.marks & .imported == .none { return k }
+  }
+  return none
+}
+
+// The module whose functions keep their names: the first asked one with an `entry`, or else the last asked one.
+positional fn root_of(h: &Making) -> u32? {
+  let p = &h.program
+  var last: u32 = nowhere
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if not unit.is_asked or unit.read == 0 { continue }
+    last = k
+    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    if entry_of(&m) != none { return k }
+  }
+  if last == nowhere { return none }
+  return last
+}
+
+// Asks for the code of the roots. Returns the number of examples that were asked for.
+positional fn asks(h: &Making, order: Order, root: u32) -> u32 {
+  let p = &h.program
+  var count: u32 = 0
+  if order.examples {
+    for k in 0..p.units.count {
+      let unit = p.units.get(k) else { break }
+      if not unit.is_asked { continue }
+      let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+      for test in m.tests.used() {
+        if test.sort != .example { continue }
+        let _ = h.versions.asked(k, test.function, 0)
+        count = sat(count + 1)
+      }
+    }
+    return count
+  }
+  let m = &(p.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return 0 }
+  if let at = entry_of(&m) { let _ = h.versions.asked(root, at, 0) }
+  if order.target == .web {
+    for k in 0..m.functions.count {
+      let f = m.functions.get(k) else { break }
+      if exported(f) { let _ = h.versions.asked(root, k, 0) }
+    }
+  }
+  return count
+}
+
+// Whether others call the function [f] of the root module by its name.
+positional fn exported(f: Modules.Function) -> bool {
+  return f.marks & .exported != .none and f.marks & (.imported | .shades) == .none and f.opens == 0
+      and f.role == .plain and f.first == nowhere
+}
+
+// Puts an `entry` behind the steps that calls each of the [count] examples and returns what is not 0 of what they
+// return.
+positional fn put_runner(h: &Making, count: u32, told: &Texts.Writer) -> bool {
+  let room = &h.room
+  let text = stack(Lists.List(u8))
+  if not PirText.write(to = &text, of = &h.versions.o.m, from = &room.from) { return false }
+  room.push_all(&text, "\nfn @entry(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n")
+  room.push_all(&text, "  %all.0 = const u32 0\n")
+  var nth: u32 = 0
+  for one in h.versions.all.used() {
+    if not is_example(&h, one.home, one.function) { continue }
+    let row = h.versions.row_of(one.symbol) else { continue }
+    let f = h.versions.o.m.functions.get(row) else { continue }
+    nth = sat(nth + 1)
+    room.push_all(&text, "  %got.")
+    room.push_number(&text, nth)
+    room.push_all(&text, " = call @")
+    room.push_all(&text, Pir.text(of = &h.versions.o.m, symbol = one.symbol))
+    room.push(&text, '(')
+    for k in 0..f.params.count { room.push_all(&text, if k == 0 then "%report" else ", %report") }
+    room.push_all(&text, ") -> (u32)\n  %all.")
+    room.push_number(&text, nth)
+    room.push_all(&text, " = or %all.")
+    room.push_number(&text, sat(nth - 1))
+    room.push_all(&text, ", %got.")
+    room.push_number(&text, nth)
+    room.push(&text, '\n')
+  }
+  room.push_all(&text, "  return %all.")
+  room.push_number(&text, nth)
+  room.push_all(&text, "\n}\n")
+  if nth < count {
+    told.write("an example has no code")
+    return false
+  }
+  return PirText.read(source = text.used(), to = &h.steps, told = &told, from = &room.from)
+}
+
+positional fn is_example(h: &Making, home: u32, function: u32) -> bool {
+  let m = &(h.program.shown.get(home) else Modules.Shown(name = 0)).module[0] else { return false }
+  return any(for test in m.tests.used() { test.sort == .example and test.function == function })
+}
+
+positional fn web(h: &Making, origins: &Sealing.Origins, root: u32, told: &Texts.Writer) -> bool {
+  let by = &system(&h)[0]
+  let m = &h.steps
+  if not Sealing.web(&h.program, &origins, &h.versions, &m, &by) { return false }
+  let exports = stack(Lists.List(WebTarget.Export))
+  let shown = &(h.program.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return refuse(&h, no_memory) }
+  for f in m.functions.used() {
+    let name = Pir.text(of = &m, symbol = f.name)
+    var is_shown = name == "entry"
+    for one in h.versions.all.used() {
+      if one.symbol != f.name or one.home != root { continue }
+      let of = shown.functions.get(one.function) else { continue }
+      if exported(of) { is_shown = true }
+    }
+    if is_shown { h.room.push(&exports, WebTarget.Export(name = name, symbol = f.name)) }
+  }
+  let made = stack(WebTarget.Made)
+  if not WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made) {
+    return said(&h, "", &told)
+  }
+  h.image = made.bytes
+  return true
+}
+
+positional fn arm(h: &Making, origins: &Sealing.Origins) -> bool {
+  let m = &h.steps
+  let names = Selection.index(&h.room, &m)
+  let working = stack(Arenas.Arena)
+  let by = &system(&h)[0]
+  if not working.open(by = &by, first = first_bytes) { return refuse(&h, no_memory) }
+  var is_right = true
+  for f in m.functions.used() {
+    working.reset(0)
+    let w = stack(Isel.Work)
+    w.s.room.open(&working.source)
+    w.s.chip = .arm64
+    w.s.names = names
+    w.s.platform = .sysv
+    w.s.executable = true
+    w.s.upper = false
+    if not Pir.show(of = &m, function = f, to = &w.s.body) {
+      is_right = refuse(&h, no_memory)
+      break
+    }
+    w.s.hides = Sealing.is_secret(&h.program, &origins, &h.versions, f.name)
+    let out = stack(Emitted.Code)
+    Targets.compile(&w, &m, [], f.inbound != .puck, &h.kept.source, &out)
+    if w.s.fault != .none or out.fault != .none {
+      is_right = refuse(&h, "a fault of puckc: a function has no code for ARM64")
+      break
+    }
+    if not Sealing.arm(&h.program, &origins, &h.versions, &m, f.name, &out, &h.room) {
+      is_right = false
+      break
+    }
+    h.room.push(&h.functions, Function(
+      name = f.name,
+      bytes = h.room.copy(out.bytes),
+      references = h.room.copy(out.references.used()),
+    ))
+  }
+  working.close()
+  // None of them goes out where one does not hold.
+  if not is_right { h.functions.count = 0 }
+  return is_right
+}
+
+/// Gives back all memory, and with that all that was made.
+export positional fn close(h: &Making) {
+  if h.pressed { h.press.close() }
+  if h.begun { h.versions.close() }
+  Sourcing.close(&h.program)
+  h.kept.close()
+}

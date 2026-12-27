@@ -6,8 +6,12 @@
 /// it gives lie there too. A `float32` comes back in `v0`. A routine may change every register that a call may change
 /// (`spec/arm64.md` §2).
 module Arm64Routines
+import ArmEncode
+import ArmPlaces
 import Arm64Instructions
 import Arm64Moves
+import Emitted
+import Memory
 const fp: u32 = Arm64Moves.fp
 const lr: u32 = Arm64Moves.lr
 const zr: u32 = Arm64Moves.zr
@@ -446,6 +450,20 @@ export positional fn note(w: &Arm64Moves.Work, name: [u8]) -> u32? {
     return none
   }
   return 0
+}
+
+/// Makes the code of the routine [name] into [out], in room from [from].
+export positional fn make(name: [u8], from: &Memory.Source, out: &Emitted.Code) {
+  out.fault = .room
+  let w = stack(ArmPlaces.Work)
+  var ran = false
+  let fits = w.m.n.room.run(from = &from, work = () {
+    let taken = note(&w.m, name)
+    w.refused = taken == none
+    ArmEncode.finish(&w, u64(taken else 0), &from, &out)
+    ran = true
+  })
+  if not fits or not ran { out.fault = .room }
 }
 
 // Writes zeros over the `x1` bytes from `x0` on, words first and then what is left. It reads nothing of what lies

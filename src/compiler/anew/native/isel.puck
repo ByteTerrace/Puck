@@ -85,15 +85,19 @@ positional fn survey(w: &Work) {
   if s.room.short { return }
   for at in 0..length(body.steps) {
     let step = body.steps[at] else { break }
-    let reads = Pir.reads(&s.body, step)
-    for v in reads { if let n = &s.uses[v] { n = sat(n + 1) } }
+    let reads = s.body.reads(step)
+    for v in reads {
+      let n = s.uses[v] else { continue }
+      s.uses[v] = sat(n + 1) else { continue }
+    }
     let address: u32 = if step.op == .load or step.op == .offset or step.op == .index then 0
         else if step.op == .store then 1
         else Lir.none_such
     if address == Lir.none_such { continue }
     let v = reads[address] else { continue }
     // What makes another address of one reads it as an address too, if that one stays in operands itself.
-    if let n = &w.reads[v] { n = sat(n + 1) }
+    let n = w.reads[v] else { continue }
+    w.reads[v] = sat(n + 1) else { continue }
   }
   // An address that makes another one waits only if that one does. Later values are settled first.
   for j in 0..length(body.steps) {
@@ -101,8 +105,9 @@ positional fn survey(w: &Work) {
     let step = body.steps[at] else { break }
     if step.op != .offset and step.op != .index { continue }
     if w.waits(step.results.at) { continue }
-    let v = Pir.reads(&s.body, step)[0] else { continue }
-    if let n = &w.reads[v] { n = sat(n - 1) }
+    let v = s.body.reads(step)[0] else { continue }
+    let n = w.reads[v] else { continue }
+    w.reads[v] = sat(n - 1) else { continue }
   }
 }
 
@@ -125,7 +130,7 @@ positional fn fits_disp(n: i64) -> bool { return n >= -(1 << 30) and n <= 1 << 3
 // Makes the address of the step [step], an `offset` or an `index`.
 positional fn reach(w: &Work, step: Pir.Step) {
   let s = &w.s
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let value = step.results.at
   var made = w.address(reads[0] else 0)
   var past: i64 = step.number
@@ -165,7 +170,7 @@ positional fn reach(w: &Work, step: Pir.Step) {
   }
   if w.waits(value) {
     let at = s.room.put(&w.forms, made)
-    if let n = &w.form[value] { n = wrap(at + 1) }
+    w.form[value] = wrap(at + 1) else { return }
     return
   }
   let base = made.base
@@ -224,14 +229,14 @@ positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
   if Leaves.is_packed(type) {
     let each = bytes * u32(type.lanes) / max(w.s.pieces(type), 1)
     for k in 0..length(all) {
-      let one = all[k] else { break }
+      let one = all[k]
       w.write(a, sat(more + i64(k) * each), each, one)
     }
     return
   }
   let each: u32 = if bytes > 8 then 8 else bytes
   for k in 0..length(all) {
-    let one = all[k] else { break }
+    let one = all[k]
     w.write(a, sat(more + i64(k) * each), each, one)
   }
 }
@@ -242,7 +247,7 @@ positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
 positional fn can_wait(w: &Work, value: u32, step: Pir.Step) -> bool {
   let s = &w.s
   if (s.uses[value] else 0) != 1 or s.type_of(value).lanes != 1 { return false }
-  let of = s.type_of(Pir.reads(&s.body, step)[0] else 0)
+  let of = s.type_of(s.body.reads(step)[0] else 0)
   return of.lanes == 1 and of.kind != .float32 and of.kind.bytes() <= 8
 }
 
@@ -252,7 +257,7 @@ positional fn test(w: &Work, value: u32, k: u32) -> Test {
   let at = w.by[value] else 0
   if at == 0 { return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal) }
   let step = s.body.steps[at - 1] else { return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal) }
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let kind = s.type_of(reads[0] else 0).kind
   return Test(
     a = s.leaf(reads[0] else 0, 0),
@@ -314,7 +319,7 @@ positional fn constant(w: &Work, step: Pir.Step) {
 }
 
 positional fn pair(w: &Work, value: u32, lane: u32) -> IselWide.Pair {
-  return IselWide.Pair(low = w.s.leaf(value, 2 * lane), high = w.s.leaf(value, sat(2 * lane + 1)))
+  return IselWide.Pair(low = w.s.leaf(value, sat(2 * lane)), high = w.s.leaf(value, sat(sat(2 * lane) + 1)))
 }
 
 // An operator of two operands, lane by lane.
@@ -322,7 +327,7 @@ positional fn operator(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
   let type = s.type_of(value)
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let a = reads[0] else 0
   let b = reads[1] else 0
   let first = s.type_of(a).kind
@@ -350,7 +355,7 @@ positional fn operator(w: &Work, step: Pir.Step) {
 positional fn operator_of_one(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
-  let a = Pir.reads(&s.body, step)[0] else 0
+  let a = s.body.reads(step)[0] else 0
   let from = s.type_of(a).kind
   let type = s.type_of(value)
   let made = stack(Lists.List(Lir.Arg))
@@ -376,7 +381,7 @@ positional fn operator_of_one(w: &Work, step: Pir.Step) {
 positional fn comparison(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let a = reads[0] else 0
   let b = reads[1] else 0
   let kind = s.type_of(a).kind
@@ -399,7 +404,7 @@ positional fn choice(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
   let type = s.type_of(value)
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let c = reads[0] else 0
   let a = reads[1] else 0
   let b = reads[2] else 0
@@ -421,7 +426,7 @@ positional fn clamped(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
   let type = s.type_of(value)
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let a = reads[0] else 0
   let low = reads[1] else 0
   let high = reads[2] else 0
@@ -449,8 +454,8 @@ positional fn clamped(w: &Work, step: Pir.Step) {
 positional fn turn(w: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: u32, k: u32, made: &Lists.List(Lir.Arg)) {
   let s = &w.s
   if from == .float32 or to == .float32 {
-    let x = s.leaf(a, if Leaves.is_pair(from) then 2 * k else k)
-    let high = if Leaves.is_pair(from) then s.leaf(a, sat(2 * k + 1)) else Lir.Arg()
+    let x = s.leaf(a, if Leaves.is_pair(from) then sat(2 * k) else k)
+    let high = if Leaves.is_pair(from) then s.leaf(a, sat(sat(2 * k) + 1)) else Lir.Arg()
     s.room.push(&made, IselFloats.converted(&s, op, from, to, x, high))
     return
   }
@@ -485,7 +490,7 @@ positional fn turn(w: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: u3
   if Leaves.is_pair(from) {
     let wide: Kinds.Kind = if from.is_signed() then .i64 else .u64
     if op == .wrap {
-      s.room.push(&made, IselWords.converted(&s, .wrap, .u64, to, s.leaf(a, 2 * k)))
+      s.room.push(&made, IselWords.converted(&s, .wrap, .u64, to, s.leaf(a, sat(2 * k))))
       return
     }
     let word = IselWide.stopped_word(&s, from, w.pair(a, k))
@@ -499,7 +504,7 @@ positional fn conversion(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
   let type = s.type_of(value)
-  let a = Pir.reads(&s.body, step)[0] else 0
+  let a = s.body.reads(step)[0] else 0
   let from = s.type_of(a).kind
   let made = stack(Lists.List(Lir.Arg))
   for k in 0..u32(max(type.lanes, 1)) { w.turn(step.op, from, type.kind, a, k, &made) }
@@ -510,8 +515,8 @@ positional fn conversion(w: &Work, step: Pir.Step) {
 positional fn lane_of(w: &Work, value: u32, lane: u32, to: &Lists.List(Lir.Arg)) {
   let s = &w.s
   if Leaves.is_pair(s.type_of(value).kind) {
-    s.room.push(&to, s.leaf(value, 2 * lane))
-    s.room.push(&to, s.leaf(value, sat(2 * lane + 1)))
+    s.room.push(&to, s.leaf(value, sat(2 * lane)))
+    s.room.push(&to, s.leaf(value, sat(sat(2 * lane) + 1)))
     return
   }
   s.room.push(&to, s.leaf(value, lane))
@@ -521,7 +526,7 @@ positional fn lane_of(w: &Work, value: u32, lane: u32, to: &Lists.List(Lir.Arg))
 positional fn shuffle(w: &Work, step: Pir.Step) {
   let s = &w.s
   let value = step.results.at
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let made = stack(Lists.List(Lir.Arg))
   if step.op == .vector {
     for v in reads { s.room.push_all(&made, s.leaves_of(v)) }
@@ -539,7 +544,7 @@ positional fn shuffle(w: &Work, step: Pir.Step) {
 // Adds with a carry, and the like: a word and whether it left its type.
 positional fn carry(w: &Work, step: Pir.Step) {
   let s = &w.s
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let kind = s.type_of(reads[0] else 0).kind
   let word = s.define(step.results.at)
   let over = s.define(wrap(step.results.at + 1))
@@ -568,7 +573,7 @@ positional fn ordered(s: &Leaves.Work, order: u8) {
 // The word that a step reads of memory or writes there in one go: what was there is its result.
 positional fn atomic(w: &Work, step: Pir.Step) {
   let s = &w.s
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let a = w.address(reads[0] else 0)
   let disp = sat(i64(a.disp) + step.number)
   let base = s.make(Lir.Ins(op = .address, scale = a.scale, disp = sat(i32(disp))), [a.base, a.index])
@@ -590,7 +595,8 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   let out = s.define(value)
   if step.op == .stamp {
     let counter = s.leaf(reads[1] else 0, 0)
-    let number: i64 = if counter.what == .number then wrap(counter.number) else 0
+    let given: i64 = wrap(counter.number)
+    let number: i64 = if counter.what == .number then given else 0
     s.put(Lir.Ins(op = .stamp, number = number), out, [base])
     return
   }
@@ -626,7 +632,7 @@ positional fn frame_bytes(w: &Work, step: Pir.Step) {
     s.put(Lir.Ins(op = .zero_bytes), [], [from, Lir.number(bytes)])
     return
   }
-  let v = Pir.reads(&s.body, step)[0] else 0
+  let v = s.body.reads(step)[0] else 0
   var n = s.leaf(v, 0)
   if n.what == .number {
     if n.number == 0 { return }
@@ -642,12 +648,12 @@ positional fn frame_bytes(w: &Work, step: Pir.Step) {
 positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
   let s = &w.s
   for at: u32 in 0..length(s.body.steps) {
-    let step = s.body.steps[at] else { break }
+    let step = s.body.steps[at] else { return }
     if step.op != .stack { continue }
     let bytes: u32 = wrap(u32((clamp(step.number, 0, 1 << 30) + 15) / 16 * 16))
     if step.number > 1 << 30 { s.refuse(.frame) }
     let number = s.room.put(&s.code.buffers, bytes)
-    if let n = &w.buffer[step.results.at] { n = number }
+    w.buffer[step.results.at] = number else { continue }
     let found = stack(Lists.List(Hidden.Range))
     if step.shape != 0 { Hidden.ranges(&m, &s.room, step.shape, 0, &found) }
     if found.count == 0 and not any(for one in kept { one == at }) { continue }
@@ -664,7 +670,7 @@ positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
 
 positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
   let s = &w.s
-  let c = Pir.reads(&s.body, step)[0] else 0
+  let c = s.body.reads(step)[0] else 0
   // What a branch hands on gets registers that both ways write.
   let first = s.leaves.count
   for k in 0..step.results.count {
@@ -678,33 +684,33 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   let no = Notes.other(test.cond)
   if step.other == 0 {
     s.code.jump_if(&s.room, no, done)
-    w.region(m, step.region, inner)
+    w.region(&m, step.region, inner)
     s.code.bind(&s.room, done)
     return
   }
   let other = s.code.label()
   s.code.jump_if(&s.room, no, other)
-  w.region(m, step.region, inner)
+  w.region(&m, step.region, inner)
   if step.answers == .apart {
     s.code.bind(&s.room, done)
     let was = s.code.cold
     s.code.cold = true
     s.code.bind(&s.room, other)
-    w.region(m, step.other, inner)
+    w.region(&m, step.other, inner)
     s.code.jump(&s.room, done)
     s.code.cold = was
     return
   }
   s.code.jump(&s.room, done)
   s.code.bind(&s.room, other)
-  w.region(m, step.other, inner)
+  w.region(&m, step.other, inner)
   s.code.bind(&s.room, done)
 }
 
 // A step of many ways asks for one number after the other.
 positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
   let s = &w.s
-  let k = Pir.reads(&s.body, step)[0] else 0
+  let k = s.body.reads(step)[0] else 0
   let kind = s.type_of(k).kind
   let first = s.leaves.count
   for j in 0..step.results.count { let _ = s.define(wrap(step.results.at + j)) }
@@ -714,21 +720,21 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
   let done = s.code.label()
   var region = step.region
   var nth: u32 = 0
-  while region != 0 bound length(s.body.regions) {
+  while region != 0 bound greatest(u32) {
     let own = s.body.regions[region] else { break }
     let next = s.code.label()
     if own.beside != 0 or region != step.other {
       // All numbers that lead here, one comparison for each.
       let here = s.code.label()
       for j in 0..length(list) {
-        if (list[j] else 0) != nth { continue }
+        if list[j] != nth { continue }
         s.code.compare(&s.room, Leaves.size_of(kind), s.leaf(k, 0), Lir.number(j))
         s.code.jump_if(&s.room, .equal, here)
       }
       s.code.jump(&s.room, next)
       s.code.bind(&s.room, here)
     }
-    w.region(m, region, inner)
+    w.region(&m, region, inner)
     s.code.jump(&s.room, done)
     s.code.bind(&s.room, next)
     region = Pir.next_region(step, region, own)
@@ -745,7 +751,7 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
   let to = stack(Lists.List(Lir.Arg))
   let from = stack(Lists.List(Lir.Arg))
   let targets = stack(Lists.List(Lir.Arg))
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   for k in 0..step.results.count {
     let param = wrap(body.params.at + skip + k)
     let made = s.define(param)
@@ -777,14 +783,14 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
   at.head = s.code.label()
   let number = s.code.open_loop(&s.room)
   let _ = s.code.add(&s.room, Lir.Ins(op = .label, label = at.head, number = i64(step.number)), [], [])
-  w.region(m, step.region, at)
+  w.region(&m, step.region, at)
   s.code.close_loop(number)
 }
 
 // Ends a turn of a loop.
 positional fn turn_over(w: &Work, step: Pir.Step, at: End) {
   let s = &w.s
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let asks = step.traits & .optional == .optional
   let carried = if asks then sat(length(reads) - 1) else length(reads)
   let from = stack(Lists.List(Lir.Arg))
@@ -818,7 +824,7 @@ positional fn turn_over(w: &Work, step: Pir.Step, at: End) {
 positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
   let s = &w.s
   let from = stack(Lists.List(Lir.Arg))
-  for v in Pir.reads(&s.body, step) { s.room.push_all(&from, s.leaves_of(v)) }
+  for v in s.body.reads(step) { s.room.push_all(&from, s.leaves_of(v)) }
   let to = stack(Lists.List(Lir.Arg))
   s.room.push_all(&to, at.targets.of(s.leaves.used()) else [])
   s.moves(to.used(), from.used())
@@ -827,9 +833,9 @@ positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
 positional fn region(w: &Work, m: &Pir.Module, number: u32, at: End) depth deepest bound most_calls {
   let own = w.s.body.regions[number] else { return }
   var k = own.first
-  while k < own.end bound length(w.s.body.steps) {
-    w.instruction(m, k, at)
-    k = Pir.after(&w.s.body, k)
+  while k < own.end bound greatest(u32) {
+    w.instruction(&m, k, at)
+    k = w.s.body.after(k)
   }
 }
 
@@ -842,14 +848,14 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
   let value = step.results.at
   if step.mark != 0 { s.code.statement = step.mark }
   if IselLanes.step(&s, step) { return }
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let a = reads[0] else 0
   let b = reads[1] else 0
   if op == .constant {
     w.constant(step)
   } else if Pir.is_comparison(op) {
     if w.can_wait(value, step) and w.read_by_a_test(value) {
-      if let n = &w.by[value] { n = wrap(place + 1) }
+      w.by[value] = wrap(place + 1) else { return }
     } else {
       w.comparison(step)
     }
@@ -892,9 +898,9 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
   } else if op == .store {
     w.keep(w.address(b), step.number, a)
   } else if op == .lookup {
-    w.lookup(m, step)
+    w.lookup(&m, step)
   } else if op == .address {
-    IselCalls.address(&s, m, step)
+    IselCalls.address(&s, &m, step)
   } else if op == .stack {
     w.frame_bytes(step)
   } else if op == .disjoint {
@@ -920,19 +926,19 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     let made = s.define(value)
     s.put(Lir.Ins(op = .xcr0), made, [])
   } else if op == .call {
-    IselCalls.call_step(&s, m, step)
+    IselCalls.call_step(&s, &m, step)
   } else if op == .call_pointer {
     IselCalls.call_pointer(&s, step)
   } else if op == .split {
-    IselCalls.split(&s, m, step)
+    IselCalls.split(&s, &m, step)
   } else if op == .leave {
     IselCalls.leave(&s, step)
   } else if op == .branch {
-    w.branch(m, step, at)
+    w.branch(&m, step, at)
   } else if op == .switch {
-    w.ways(m, step, at)
+    w.ways(&m, step, at)
   } else if op == .loop {
-    w.repeat(m, step)
+    w.repeat(&m, step)
   } else if op == .yield {
     w.hand_on(step, at)
   } else if op == .next {
@@ -957,11 +963,11 @@ positional fn lookup(w: &Work, m: &Pir.Module, step: Pir.Step) {
   let each = table.type.kind.bytes() * u32(table.type.lanes)
   let bytes = sat(u32(u64(table.count) * each))
   let from = Leaves.address_of(s.named(.table, Pir.text(of = &m, symbol = step.symbol), bytes), 0)
-  let i = Pir.reads(&s.body, step)[0] else 0
+  let i = s.body.reads(step)[0] else 0
   var index = s.whole(s.leaf(i, 0), s.type_of(i).kind)
   var scale: u8 = 1
   if each == 2 or each == 4 or each == 8 {
-    scale = u8(each)
+    scale = u8(clamp(each, 1, 8))
   } else if each != 1 {
     index = s.make(Lir.Ins(op = .multiply), [index, Lir.number(each)])
   }
@@ -987,14 +993,14 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
   }
   for at in 0..length(s.body.steps) {
     let step = s.body.steps[at] else { break }
-    let reads = Pir.reads(&s.body, step)
+    let reads = s.body.reads(step)
     let asked: u64 = if step.op == .branch or step.op == .select then 0
         else if step.op == .next and step.traits & .optional == .optional then sat(length(reads) - 1)
         else greatest(u64)
-    if let v = reads[asked] { if let n = &w.tests[v] { n = 1 } }
+    if let v = reads[asked] { w.tests[v] = 1 else { continue } }
   }
-  w.buffers(m, kept)
+  w.buffers(&m, kept)
   IselCalls.parameters(&s)
-  w.region(m, 0, End())
+  w.region(&m, 0, End())
   if s.room.short { s.refuse(.room) }
 }

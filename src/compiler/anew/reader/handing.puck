@@ -81,14 +81,14 @@ export positional fn block_begins(
   k: u32,
 ) -> Block {
   let d = &c.draft
-  let nth = b.params[k] else return Block()
-  let one = call.taken[nth] else return Block()
+  let nth = b.params[k] else { return Block() }
+  let one = call.taken[nth] else { return Block() }
   let node = one.node
   if node == nowhere { return Block() }
   let type = Opens.closed(&c.s.desk, c.s.param_of(ready.own, nth).type, c.s.types_in(call.given), call.node)
   let is = c.s.row(type).is
   if c.s.kind(node) != .Handed {
-    filled(&c, b, k, by_name(&c, one.found, type, node), node)
+    filled(&c, &b, k, by_name(&c, one.found, type, node), node)
     return Block()
   }
   let types = stack(Lists.List(u32))
@@ -127,7 +127,7 @@ export positional fn block_ends(c: &Writing.Writer, b: &Blocks, k: u32, one: Blo
   let _ = c.around.pop()
   d.answer(b.at, values.used(), b.changed)
   d.end_names(one.names)
-  filled(&c, b, k, Core.Handed(is = .block, number = one.region), one.body)
+  filled(&c, &b, k, Core.Handed(is = .block, number = one.region), one.body)
 }
 
 /// Ends the call, which gives a value of [type], and returns that, or [nowhere].
@@ -264,7 +264,7 @@ export positional fn part_type(t: &Typed, k: u64) -> u32 { return (t.parts[k] el
 /// Takes [value], the argument for the parameter [k].
 export positional fn given(t: &Typed, k: u64, value: u32) {
   if value == nowhere { t.is_right = false }
-  if let one = &t.values[k] { one = value }
+  if k < length(t.values) { t.values[k] = value }
 }
 
 /// Puts the call, and returns what it gives.

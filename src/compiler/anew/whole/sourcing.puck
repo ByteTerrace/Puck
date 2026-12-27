@@ -1,0 +1,384 @@
+/// The front of a whole program: the texts of its sources become modules that are read, proved and checked, each
+/// after all that it imports, with what is wrong in words.
+///
+///     if not p.open(&by) { return }
+///     p.add("Game.puck", text, true, &by)          // one for each file
+///     p.read(true, crew, &by)
+///     if p.wrong == 0 { .. p.shown.used() .. }
+///     p.messages.used()
+///     p.close()
+///
+/// A module stays open as long as the program, since who imports it reads its rows. Each is found by its name through
+/// an index, so the whole costs as much as the sources are long.
+raw module Sourcing
+import Arenas
+import Auditing
+import Core
+import Crews
+import Files
+import Grammar
+import Growable
+import Lists
+import Maps
+import Modules
+import Pages
+import Reading
+import Relied
+import Said
+import Secrecies
+import Summaries
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// The addresses that the arenas of a program begin with.
+const first_bytes: u64 = 1 << 24
+
+/// A module among the files, and what was read of it.
+export struct Unit {
+  file: u64 = 0           /// Its [Files.File],
+  node: u32 = 0           /// and its node in the tree of that.
+  name: u32 = 0
+  state: u32 = 0          /// 0 before it is read, 1 while what it imports is read, 2 behind that.
+  read: u64 = 0           /// Its [Reading.Read], or 0.
+  path: [u8] = ""
+  is_asked: bool = false  /// Whether it was given to be compiled, and not only to be named.
+  is_interface: bool = false
+  /// By the number of a function whether a value in its code is a secret, as the checks of secrets find it over core.
+  secret: &[bool] = []
+}
+
+export struct Program {
+  kept: Arenas.Arena
+  scratch: Arenas.Arena    // What lasts as long as the check of one function.
+  room: Supplies.Supply    /// What lasts as long as the program.
+  types: ptr               /// The table of types, one for all.
+  units: Lists.List(Unit)
+  shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
+  order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
+  lies: Lists.List(Summaries.Lies)
+  /// What is wrong, a line for each: `file:line:column: CODE: message`.
+  messages: Lists.List(u8)
+  wrong: u32               /// How many of them are more than remarks.
+}
+
+/// Returns `false` if the system gives no memory.
+export positional fn open(p: &Program, by: &Pages.System) -> bool {
+  if not p.kept.open(by = &by, first = first_bytes) { return false }
+  if not p.scratch.open(by = &by, first = first_bytes) { return false }
+  p.room.open(&p.kept.source)
+  p.types = Types.open(by = &by)
+  return u64(p.types) != 0
+}
+
+/// The table of types of [p], one or none.
+export positional fn table(p: &Program) -> &[Types.Table] {
+  return view_from_pointer(&[Types.Table], p.types, if u64(p.types) == 0 then 0 else 1)
+}
+
+/// The read module of the unit [k], one or none.
+export positional fn read_of(p: &Program, k: u32) -> &[Reading.Read] {
+  let one = p.units.get(k) else { return [] }
+  return view_from_pointer(&[Reading.Read], ptr(one.read), if one.read == 0 then 0 else 1)
+}
+
+/// The tree of the unit [k].
+export positional fn file_of(p: &Program, k: u32) -> &[Files.File] {
+  let one = p.units.get(k) else { return [] }
+  return view_from_pointer(&[Files.File], ptr(one.file), if one.file == 0 then 0 else 1)
+}
+
+/// Takes the file [path] with the [text], whose modules are compiled if [is_asked] and else only known by name. The
+/// text has to stay as long as the program.
+export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by: &Pages.System) {
+  let t = &table(&p)[0] else { return }
+  let at = Files.read(source = text, asked = .tree, by = &by)
+  if u64(at) == 0 {
+    complain(&p, path, "the file cannot be read")
+    return
+  }
+  let file = &view_from_pointer(&[Files.File], at, 1)[0]
+  let tree = &file.tree
+  for one in file.mistakes { say(&p, path, tree.tokens.source, one, file.words) }
+  var end = tree.node(0).next
+  var id: u32 = 1
+  while id < end bound greatest(u32) {
+    let kind = tree.kind(id)
+    if kind == .Module or kind == .Interface {
+      let token = tree.name_token(id) else tree.node(id).first
+      p.room.push(&p.units, Unit(
+        file = u64(at),
+        node = id,
+        name = t.enter_run(tree.tokens.text(token)),
+        path = p.room.copy(path),
+        is_asked = is_asked,
+        is_interface = kind == .Interface,
+      ))
+    }
+    id = max(tree.node(id).next, id + 1)
+  }
+}
+
+// The first module of each name, and the first interface of each.
+struct Names { modules: Maps.Map(u32, u32) interfaces: Maps.Map(u32, u32) }
+
+positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u32) {
+  if to.get(name) != none { return }
+  if not Growable.put(into = &to, key = name, value = value, from = &p.room.from) { p.room.mark_short() }
+}
+
+// The module that the node [id] names, or [nowhere].
+positional fn named(names: &Names, t: &Types.Table, tree: &Grammar.Tree, id: u32) -> u32 {
+  let kind = tree.kind(id)
+  let first = tree.node(id).first
+  let next = tree.tokens.text(sat(first + 1))
+  if kind == .Module {
+    // The interface that it implements, if it does.
+    let skips: u32 = if tree.tokens.text(first) == "raw" then 3 else 2
+    if tree.tokens.text(sat(first + skips)) != "implements" { return nowhere }
+    let run = t.enter_run(tree.tokens.text(sat(sat(first + skips) + 1)))
+    return names.interfaces.get(run) else nowhere
+  }
+  if kind != .Import and ((kind != .Name and kind != .NamedType) or next != ".") { return nowhere }
+  let run = t.enter_run(tree.tokens.text(if kind == .Import then sat(first + 1) else first))
+  return names.modules.get(run) else nowhere
+}
+
+/// Reads all modules that were added and are asked, each behind those that it names, with their tests if [tests], and
+/// then holds each to the checks. Bodies are read on the cores of [crew]. Returns `false` if the system gives no
+/// memory, which leaves a message.
+export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
+  let names = stack(Names)
+  for k in 0..p.units.count {
+    let one = p.units.get(k) else { break }
+    p.room.push(&p.shown, Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
+    entered(&p, &names.modules, one.name, k)
+    if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
+  }
+  for k in 0..p.units.count {
+    if (p.units.get(k) else Unit()).is_asked and not read_unit(&p, &names, k, crew, &by, 0) {
+      return false
+    }
+  }
+  if tests {
+    for k in 0..p.units.count {
+      if not read_tests(&p, &names, k, crew, &by) { return false }
+    }
+  }
+  // Summaries of a module are read by those that import it, so the checks go the way of the reading.
+  for n in 0..p.order.count {
+    if not check(&p, p.order.get(n) else nowhere) {
+      complain(&p, "puckc", "the system gives no memory for the checks")
+      return false
+    }
+  }
+  return not p.room.short
+}
+
+// Reads the module [k] behind all that it names.
+positional fn read_unit(
+  p: &Program,
+  names: &Names,
+  k: u32,
+  crew: Crews.Crew,
+  by: &Pages.System,
+  deep: u32,
+) -> bool depth 200 bound greatest(u32) {
+  let unit = &p.units.used()[k] else { return true }
+  if unit.state != 0 { return true }
+  unit.state = 1
+  let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
+  let tree = &file.tree
+  let end = tree.node(unit.node).next
+  let t = &table(&p)[0] else { return false }
+  if unit.is_asked {
+    for name in stack([Relied.populations, Relied.hashes, Relied.views, Relied.memory]) {
+      let at = names.modules.get(t.enter_run(name)) else { continue }
+      if at != k and not read_unit(&p, &names, at, crew, &by, deep + 1) { return false }
+    }
+  }
+  // What tests alone name can use this module, so it is read later.
+  var id = unit.node
+  while id < end bound greatest(u32) {
+    if tree.kind(id) == .Example {
+      id = max(tree.node(id).next, id + 1)
+      continue
+    }
+    let at = named(&names, &t, &tree, id)
+    if at != nowhere and at != k and not read_unit(&p, &names, at, crew, &by, deep + 1) { return false }
+    id += 1
+  }
+  let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
+  if u64(place) == 0 {
+    complain(&p, unit.path, "the system gives no memory for the module")
+    return false
+  }
+  let to = &view_from_pointer(&[Reading.Read], place + 4096, 1)[0]
+  let book = stack(Said.Book)
+  book.source = tree.tokens.source
+  // The module sees itself among the others, with what it has so far.
+  shows(&p, k, &to)
+  let is_whole = Reading.all(&to, Reading.Given(
+    tree = file.tree,
+    node = unit.node,
+    book = book,
+    types = table(&p),
+    others = p.shown.used(),
+    here = k,
+    proves = unit.is_asked,
+    is_wrong = length(file.mistakes) > 0,
+    crew = crew,
+  ), &by)
+  unit.read = u64(place + 4096)
+  unit.state = 2
+  p.room.push(&p.order, k)
+  shows(&p, k, &to)
+  if not is_whole { complain(&p, unit.path, "the system gives no memory for the module") }
+  return is_whole
+}
+
+// Has the others see the module of [to] as the one with the number [k].
+positional fn shows(p: &Program, k: u32, to: &Reading.Read) {
+  if let own = &p.shown.used()[k] {
+    own.module = view_from_pointer(&[Modules.Module], address(to.writer.s.m), 1)
+    own.is_interface = own.is_interface or to.writer.s.m.is_interface
+    own.is_raw = to.writer.s.m.is_raw
+  }
+}
+
+// Tests can use modules that use this one, so those are read first.
+positional fn read_tests(
+  p: &Program,
+  names: &Names,
+  k: u32,
+  crew: Crews.Crew,
+  by: &Pages.System,
+) -> bool {
+  let one = p.units.get(k) else { return true }
+  if not one.is_asked or one.read == 0 { return true }
+  let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+  let tree = &file.tree
+  let t = &table(&p)[0] else { return false }
+  for id in one.node..max(one.node, tree.node(one.node).next) {
+    let at = named(&names, &t, &tree, id)
+    if at != nowhere and at != k and not read_unit(&p, &names, at, crew, &by, 0) { return false }
+  }
+  let to = &view_from_pointer(&[Reading.Read], ptr(one.read), 1)[0]
+  return Reading.tests(&to, p.shown.used(), &by)
+}
+
+// Works out the summaries of the module [k], holds each of its functions to the rules for lifetimes and secrets, notes
+// which of them have a secret in their code, and tells all that was found of it.
+positional fn check(p: &Program, k: u32) -> bool {
+  let unit = &p.units.used()[k] else { return true }
+  if unit.read == 0 { return true }
+  let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
+  let tree = &file.tree
+  let to = &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0]
+  let c = &to.writer
+  let t = &table(&p)[0] else { return false }
+  let m = &c.s.m
+  var is_whole = true
+  if unit.is_asked and not m.is_broken and m.stops == 0 {
+    p.scratch.reset(0)
+    is_whole = Auditing.summaries(
+      &t, &m, p.shown.used(), &tree, &c.s.kept, &p.lies, &c.s.book, &p.scratch.source,
+    )
+    unit.secret = p.room.zeros(m.functions.count)
+    for n in 0..m.functions.count {
+      if not is_whole { break }
+      p.scratch.reset(0)
+      is_whole = Auditing.function(
+        &t, &m, p.shown.used(), n, &tree, &p.lies, &c.s.kept, &c.s.book, &p.scratch.source,
+      )
+      if is_whole and hides(&p, &t, &m, n) {
+        if n < length(unit.secret) { unit.secret[n] = true }
+      }
+    }
+  }
+  let book = &c.s.book
+  for one in book.mistakes.used() {
+    say(&p, unit.path, tree.tokens.source, one, book.words.used())
+    if not Said.is_remark(one.code) { m.is_broken = true }
+  }
+  if m.stops != 0 {
+    let at = tree.span(m.stops_at)
+    place(&p, unit.path, tree.tokens.source, at.start)
+    p.room.push_all(&p.messages, "STOP: ")
+    p.room.push_all(&p.messages, t.run(m.stops))
+    p.room.push(&p.messages, '\n')
+    p.wrong = sat(p.wrong + 1)
+  }
+  return is_whole
+}
+
+// Whether a value in the code of the function [at] is a secret.
+positional fn hides(p: &Program, t: &Types.Table, m: &Modules.Module, at: u32) -> bool {
+  let f = m.functions.get(at) else { return false }
+  if f.marks & .imported != .none { return false }
+  let body = stack(Core.Body)
+  if f.code.steps.count == 0 or not m.core.show(f.code, &body) { return false }
+  let s = stack(Secrecies.Secrecies)
+  // Without memory it is taken for one that has a secret, so that the last check looks at it.
+  if not s.work(&t, &m, at, &body, [], &p.scratch.source) { return true }
+  for v in 0..u32(min(length(body.values), greatest(u32))) { if s.is_secret(&body, v) { return true } }
+  return false
+}
+
+positional fn place(p: &Program, path: [u8], source: [u8], start: u32) {
+  var line: u32 = 1
+  var column: u32 = 1
+  for k in 0..min(start, length(source)) {
+    if source[k] == '\n' { line = sat(line + 1) column = 1 } else { column = sat(column + 1) }
+  }
+  p.room.push_all(&p.messages, path)
+  p.room.push(&p.messages, ':')
+  p.room.push_number(&p.messages, line)
+  p.room.push(&p.messages, ':')
+  p.room.push_number(&p.messages, column)
+  p.room.push_all(&p.messages, ": ")
+}
+
+positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, words: [u8]) {
+  place(&p, path, source, one.start)
+  p.room.push_all(&p.messages, Said.name_of(one.code))
+  p.room.push_all(&p.messages, ": ")
+  let from = words[one.problem.start..] else ""
+  p.room.push_all(&p.messages, from[0..one.problem.length] else from)
+  if one.note.length > 0 {
+    p.room.push_all(&p.messages, " | ")
+    p.room.push_all(&p.messages, (words[one.note.start..] else "")[0..one.note.length] else "")
+  }
+  p.room.push(&p.messages, '\n')
+  if not Said.is_remark(one.code) { p.wrong = sat(p.wrong + 1) }
+}
+
+/// Puts a line `[where]: [what]` behind the messages, which counts as a mistake.
+export positional fn complain(p: &Program, at: [u8], what: [u8]) {
+  p.room.push_all(&p.messages, at)
+  p.room.push_all(&p.messages, ": ")
+  p.room.push_all(&p.messages, what)
+  p.room.push(&p.messages, '\n')
+  p.wrong = sat(p.wrong + 1)
+}
+
+/// Gives back all memory.
+export positional fn close(p: &Program) {
+  for n in 0..p.units.count {
+    let k = sat(sat(p.units.count - 1) - n)
+    let one = p.units.get(k) else { continue }
+    if one.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
+  }
+  // Modules of one file share it, and they stand one behind the other.
+  var last: u64 = 0
+  for one in p.units.used() {
+    if one.file != last and one.file != 0 {
+      let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
+      file.arena.close()
+    }
+    last = one.file
+  }
+  p.scratch.close()
+  p.kept.close()
+}

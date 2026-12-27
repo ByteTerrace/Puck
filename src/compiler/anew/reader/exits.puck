@@ -5,6 +5,7 @@
 module Exits
 import Core
 import Keeping
+import Launches
 import Modules
 import Testing
 import Writing
@@ -109,7 +110,7 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
     if f.gives != 0 {
       c.s.tell(.T022, node, "`{a}` has to return a value\nhelp: Give the value of its result.", c.s.text(f.name), "")
     }
-    d.give_back([])
+    if f.role == .script { Launches.ends_script(&c, nowhere) } else { d.give_back([]) }
     return Due()
   }
   if f.gives == 0 {
@@ -135,7 +136,15 @@ export positional fn tested(c: &Writing.Writer, node: u32, asked: u32) { Testing
 export positional fn gives(c: &Writing.Writer, node: u32, made: u32) {
   let d = &c.draft
   if not c.is_constant { Keeping.ends(&c, node) }
-  if made == nowhere { d.is_dead = true } else { d.give_back(stack([made])) }
+  let is_script = not c.is_constant
+      and (c.s.m.functions.get(c.function) else Modules.Function()).role == .script
+  if made == nowhere {
+    d.is_dead = true
+  } else if is_script {
+    Launches.ends_script(&c, made)
+  } else {
+    d.give_back(stack([made]))
+  }
 }
 
 /// Asks for the single numbers of which the `where` of the function speaks where it promises something of its result

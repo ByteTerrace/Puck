@@ -35,10 +35,15 @@ export enum Means {
   dotted       /// A variant of an enum that only the place names, as `.food(2)`.
   state        /// The start value of a state of the type [Route.at], as `State(..)` in a test.
   played       /// The `tick` or the `begin` [Route.at], which a test plays.
-  unwritten    /// A call that the reader cannot read yet, which [Route.why] says.
+  starts       /// A start of the script [Route.at] of the module, by its name.
+  starts_member  /// A start of the script that the struct in front of the dot has as its member [Route.at].
+  stops        /// `stop()` of the script in front of the dot.
+  people       /// A method of the population in front of the dot.
+  hosted       /// An entry of the host's table.
+  asks         /// A question to another world.
 }
 
-export struct Route { means: Means = .broken at: u32 = nowhere home: u32 = nowhere why: [u8] = "" }
+export struct Route { means: Means = .broken at: u32 = nowhere home: u32 = nowhere }
 
 /// What the call [node] means, where a [want] is due.
 export positional fn route(c: &Writing.Writer, node: u32, want: u32) -> Route {
@@ -92,7 +97,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     }
     type { return Route(means = .made, at = what.at, home = c.s.here) }
     built_in { return Route(means = .built_in, at = what.at) }
-    script { return Route(means = .unwritten, why = "the start of a script cannot be read yet") }
+    script { return Route(means = .starts, at = what.at) }
     else { }
   }
   if let vector = Typing.vector_named(&c.s, c.s.word(callee, 0)) { return Route(means = .conversion, at = vector) }
@@ -148,19 +153,17 @@ export positional fn on_value(c: &Writing.Writer, callee: u32, found: Writing.Fo
   if found.is == .broken { return Route() }
   let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
   let is = c.s.row(found.type).is
-  if is.form == .population or is.form == .special or is.marks & .asks != .none {
-    return Route(means = .unwritten, why = "a call on a population, on `host` or on a question cannot be read yet")
-  }
-  if Waiting.is_script(&c, found.type) and name == "stop" {
-    return Route(means = .unwritten, why = "the stop of a script cannot be read yet")
-  }
+  if is.form == .population { return Route(means = .people) }
+  if is.form == .special { return Route(means = .hosted) }
+  if Waiting.is_script(&c, found.type) and name == "stop" { return Route(means = .stops) }
+  if is.marks & .asks != .none and name == "ask" { return Route(means = .asks) }
   if is.form == .record {
     let run = c.s.run(name)
     let parts = c.s.parts(found.type)
-    let own = first(for one in parts where one.name == run { one.type }) else 0
-    if own != 0 and Waiting.is_script(&c, own) {
-      return Route(means = .unwritten, why = "the start of a script cannot be read yet")
+    if let nth = first_position(for one in parts where one.name == run and Waiting.is_script(&c, one.type)) {
+      return Route(means = .starts_member, at = sat(u32(nth)))
     }
+    let own = first(for one in parts where one.name == run { one.type }) else 0
     // A member of a constant that is a function.
     if c.s.row(own).is.form == .entry { return Route(means = .member) }
     if own != 0 and Calling.function_of(&c, is.home, name) != nowhere {

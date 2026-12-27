@@ -80,12 +80,12 @@ positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pa
     a = size(&s, x, first)
     b = size(&s, y, second)
   }
-  let made: [Lir.Arg; 4] = [
+  let made = stack([
     s.code.word(&s.room),
     s.code.word(&s.room),
     s.code.word(&s.room),
     s.code.word(&s.room)
-  ]
+  ])
   s.routine("wide divide", [a.low, a.high, b.low, b.high], made)
   let found = if op == .divide then Pair(low = made[0], high = made[1]) else Pair(low = made[2], high = made[3])
   if not signed { return found }

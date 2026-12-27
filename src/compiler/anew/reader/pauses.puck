@@ -1,0 +1,516 @@
+/// `wait`, `until` and the loops in which a script waits. The state keeps what a statement behind a `wait` can still
+/// read, and nothing else is known when the script goes on. `Bodies` reads the times, the conditions and the blocks,
+/// and does so between the halves here.
+module Pauses
+import Chances
+import Core
+import Draft
+import Edges
+import Launches
+import Lists
+import Modules
+import Operating
+import Operators
+import Referring
+import Scripting
+import Settling
+import Stirring
+import Turnings
+import Waiting
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+// ---- A time
+
+/// Says what the time of the `wait` or `until` [node] is wanted as, before it is read.
+export positional fn wants_time(c: &Writing.Writer, node: u32) -> u32 {
+  if Waiting.counts_seconds(&c, node) { return 0 }
+  return Settling.wants_whole(&c, c.s.first(node), c.s.plain(.u32))
+}
+
+/// The number of ticks that the `wait` or `until` [node] lasts, whose time gave [given]: at least one, or [nowhere] if
+/// something is wrong.
+export positional fn lasting(c: &Writing.Writer, node: u32, given: Writing.Found) -> u32 {
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  let says = c.s.first(node)
+  if not Waiting.counts_seconds(&c, node) {
+    let ticks = Settling.stored(&c, given, c.s.plain(.u32), says)
+    if ticks == nowhere { return nowhere }
+    let _ = d.check(.lasts, stack([ticks, ticks]), 0, says, nowhere)
+    return ticks
+  }
+  let found = Settling.value(&c, given, says)
+  if found.is == .broken { return nowhere }
+  let is_exact = found.is == .exact or found.is == .waiting
+  let settled = Settling.settled(&c, found, c.s.plain(.u32), says)
+  let is_whole = if is_exact then settled.is == .exact and c.s.m.exacts.is_whole(settled.exact)
+      else Operators.is_whole(&c, settled.type)
+  let type = if is_whole and is_exact then c.s.plain(.u32) else if is_whole then settled.type else c.s.plain(.fixed64)
+  let span = Settling.stored(&c, settled, type, says)
+  if span == nowhere { return nowhere }
+  let input = c.s.declared(c.s.run(Waiting.rate))
+  let kind = (c.s.m.inputs.get(input.at) else Modules.Input()).type
+  let rate = d.pure(Core.Step(op = .input, type = kind, number = input.at), [])
+  if is_whole {
+    let ticks = d.pure(Core.Step(op = .multiply, type = long), stack([span, rate]))
+    let step = d.check(.lasts, stack([ticks, span]), 0, says, nowhere)
+    if let own = &d.steps.used()[step] { own.number = 1 }
+    return ticks
+  }
+  // A fixed-point number counts parts of a second. The nearest tick is the one that half a second's more would reach,
+  // and every `wait` lasts one.
+  let wide = c.s.plain(.i64)
+  let steps = d.pure(Core.Step(op = .raw, type = wide), stack([span]))
+  let product = d.pure(Core.Step(op = .multiply, type = wide), stack([steps, rate]))
+  let half = d.number(wide, 1i256 << 31)
+  let near = d.pure(
+    Core.Step(op = .shift_right, type = wide),
+    stack([d.add(product, half, wide), d.number(c.s.plain(.u32), 32)]),
+  )
+  let step = d.check(.lasts, stack([near, steps]), 0, says, nowhere)
+  if let own = &d.steps.used()[step] { own.number = 1 }
+  return d.pure(Core.Step(op = .greatest, type = long), stack([near, d.number(long, 1)]))
+}
+
+// ---- Conditions
+
+/// The condition that the `until` [node] says, which is read, or [nowhere] where it says a time: [time_over] then.
+export positional fn condition_of(c: &Writing.Writer, node: u32) -> u32 {
+  return if Waiting.is_timed(&c, node) then nowhere else c.s.first(node)
+}
+
+/// Whether the time of the `until` [node] is over.
+export positional fn time_over(c: &Writing.Writer, node: u32) -> u32 {
+  let own = c.s.m.scripts.get(c.script) else { return nowhere }
+  let end = c.draft.standing(c.draft.find(Waiting.deadline_at(&c, own, node)))
+  return if end == nowhere then nowhere else Scripting.has_come(&c, end)
+}
+
+// ---- `wait`
+//
+//     let rest = stack(Pauses.Rest())
+//     if not Pauses.begins_wait(&c, &rest, node) { return }
+//     if not rest.asks { lasts = the time }
+//     if not Pauses.waits(&c, &rest, lasts) { return }
+//     for k in 0..c.untils.count { Pauses.leaves_until(&c, &rest, one, whether it is over) }
+//     Pauses.wakes(&c, &rest)
+//     Pauses.ends_wait(&c, &rest, the condition of a `wait until`)
+
+/// What stands between the halves of a `wait`.
+export struct Rest {
+  node: u32 = nowhere
+  nth: u32 = 0              /// The number of the place where the script stands.
+  asks: bool = false        /// Whether it is a `wait until`, which says no time.
+  is_inside: bool = false   /// Whether an `until` stands around.
+}
+
+/// Begins the `wait` [node]. Returns whether something can go on there.
+export positional fn begins_wait(c: &Writing.Writer, state: &Rest, node: u32) -> bool {
+  let own = c.s.m.scripts.get(c.script) else { return false }
+  state.node = node
+  state.nth = Waiting.number(&c, own, node)
+  if state.nth == 0 {
+    Scripting.no_place(&c, node)
+    return false
+  }
+  state.asks = Waiting.asks(&c, node)
+  state.is_inside = c.untils.count > 0
+  return true
+}
+
+/// Keeps what is read behind, has the script stand there for [lasts] ticks, and goes on. A `wait until` says no time
+/// and takes [nowhere]. Returns false if the state cannot keep something.
+export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool {
+  let d = &c.draft
+  let own = c.s.m.scripts.get(c.script) else { return false }
+  let long = c.s.plain(.u64)
+  let node = state.node
+  let nth = state.nth
+  let one_tick = d.number(long, 1)
+  let ticks = if state.asks then one_tick else lasts
+  if ticks == nowhere { return false }
+  let over = Scripting.in_ticks(&c, ticks)
+  let stand = Waiting.stand_at(&c, own, nth)
+  let values = stack(Lists.List(u32))
+  for keep in stand.kept.each(c.stays.used()) {
+    let value = kept_value(&c, keep, node, over)
+    if value == nowhere { return false }
+    for k in 0..length(d.atoms_of(d.type_of(value))) { d.room.push(&values, d.atom(value, sat(u32(k)))) }
+  }
+  let when = if state.is_inside then Scripting.in_ticks(&c, one_tick) else over
+  Launches.stands(&c, when, nth, values.used(), nowhere)
+  let _ = d.put(Core.Step(op = .wait, node = node, number = nth), [])
+  // From here on another tick is played.
+  d.rests()
+  let there = standing(&c)
+  let held = Launches.kept_there(&c, there, nth)
+  let kept = stack(Lists.List(u32))
+  var part: u32 = 0
+  for keep in stand.kept.each(c.stays.used()) {
+    let one = c.scopes.get(keep.scoped) else { break }
+    let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
+    if local != nowhere {
+      let value = d.part(held, part, one.type)
+      d.assign(local, value)
+      d.call_value(value, one.name)
+      d.room.push(&kept, local)
+    }
+    wrap(part += 1)
+  }
+  // What names the struct is there each time.
+  for k in c.entry_names..max(c.entry_names, d.locals.count) {
+    let local = d.locals.get(k) else { break }
+    let is_kept = any(for it in kept.used() { it == k or it == local.of })
+    if local.is_gone or local.stands != .value or local.atoms != 0 or is_kept or local.value == nowhere { continue }
+    d.set(k, nowhere)
+  }
+  Chances.rests(&c)
+  return true
+}
+
+/// Behind a `wait`: goes on behind the `until` [one] if that is over, as [asked] says, in the tick in which the script
+/// was asked. It runs from there on, and its mark says so before the next `wait`. The `until`s are asked from the
+/// outermost one in.
+export positional fn leaves_until(c: &Writing.Writer, one: Writing.Until, asked: u32) {
+  let d = &c.draft
+  if asked == nowhere { return }
+  if let known = d.constant(asked) { if known == Edges.End() { return } }
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = one.node), stack([asked]))
+  let _ = d.enter(way)
+  if c.can_restart { Scripting.mark(&c, standing(&c)) }
+  d.leave(one.over, [])
+  d.end()
+  let _ = d.enter(way)
+  d.leave(way, [])
+  d.end()
+  let _ = d.close(way, [])
+}
+
+/// Behind the `until`s around: one that is inside of one is asked in each tick, and stands there until its own time
+/// came.
+export positional fn wakes(c: &Writing.Writer, state: &Rest) {
+  if not state.is_inside { return }
+  let d = &c.draft
+  let wake = d.standing(d.find(c.s.run(Waiting.wakes)))
+  let way = d.begin_way(
+    Core.Step(op = .branch, flags = .made, node = state.node),
+    stack([Scripting.has_come(&c, wake)]),
+  )
+  let _ = d.enter(way)
+  d.leave(way, [])
+  d.end()
+  let _ = d.enter(way)
+  let next = Scripting.in_ticks(&c, d.number(c.s.plain(.u64), 1))
+  Stirring.store(&c, Stirring.member_of(&c, standing(&c), Waiting.due).value, next)
+  d.give_back([])
+  d.end()
+  let _ = d.close(way, [])
+}
+
+/// Ends the `wait`, whose condition says [asked] if it is a `wait until`, and [nowhere] else.
+export positional fn ends_wait(c: &Writing.Writer, state: &Rest, asked: u32) {
+  let d = &c.draft
+  if state.asks {
+    // Who asks in vain writes nothing.
+    if asked == nowhere { return }
+    let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = state.node), stack([asked]))
+    let _ = d.enter(way)
+    d.leave(way, [])
+    d.end()
+    let _ = d.enter(way)
+    d.give_back([])
+    d.end()
+    let _ = d.close(way, [])
+  }
+  if c.can_restart { Scripting.mark(&c, standing(&c)) }
+}
+
+// The place of what the state has for the script that is written.
+positional fn standing(c: &Writing.Writer) -> Writing.Found {
+  let own = c.s.m.scripts.get(c.script) else Modules.Script()
+  return Settling.place(&c, c.script_at, own.type, true)
+}
+
+// What the state keeps for [keep] at the `wait` [node], which is over at the tick [over], or [nowhere] if it cannot.
+positional fn kept_value(c: &Writing.Writer, keep: Writing.Keep, node: u32, over: u32) -> u32 {
+  let d = &c.draft
+  let one = c.scopes.get(keep.scoped) else { return nowhere }
+  if one.type == 0 {
+    Scripting.unsaid(&c, one.node, node)
+    return nowhere
+  }
+  if one.sort == .tick and c.s.text(one.name) == Waiting.wakes { return over }
+  let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
+  let own = d.locals.get(local) else {
+    // An end that is known is worked out again.
+    let ends = c.s.limits(one.type)
+    return d.number_in(one.type, ends.low.greater(Edges.End().lesser(ends.high)), 0)
+  }
+  let now = d.standing(local)
+  if now == nowhere or not c.s.is_known(own.type) { return nowhere }
+  let kind = Operators.kind_of(&c, one.type)
+  if (one.sort == .counter or one.sort == .end) and kind != Operators.kind_of(&c, own.type) {
+    Scripting.unsaid(&c, one.node, node)
+    return nowhere
+  }
+  return Settling.stored(&c, Operators.value(&c, now, own.type), one.type, one.node)
+}
+
+// ---- `until staggered { } else { }`
+//
+// A part of a script that ends when a condition holds or its time is over. That is asked where the script enters it,
+// and then in each tick in which it stands inside.
+
+/// What stands between the halves of an `until`.
+export struct Watch {
+  node: u32 = nowhere
+  names: u32 = 0            /// How many names there were before.
+  outer: u32 = nowhere      /// The construct that the whole `until` is,
+  over: u32 = nowhere       /// and the one that is left where it is over.
+}
+
+/// Begins the `until` [node]. [lasts] is the number of its ticks where it says a time, which was read in front, and
+/// [nowhere] else. Returns false if nothing can be made of it.
+export positional fn begins_until(c: &Writing.Writer, state: &Watch, node: u32, lasts: u32) -> bool {
+  let d = &c.draft
+  let own = c.s.m.scripts.get(c.script) else { return false }
+  let long = c.s.plain(.u64)
+  state.node = node
+  state.names = d.locals.count
+  if Waiting.is_timed(&c, node) {
+    if lasts == nowhere { return false }
+    let end = Scripting.in_ticks(&c, lasts)
+    let name = Waiting.deadline_at(&c, own, node)
+    let _ = d.declare(Draft.Local(name = name, node = node, type = long, stands = .value, value = end, changes = true))
+  }
+  // Each `wait` in the body says when it is over.
+  if c.untils.count == 0 {
+    let zero = d.number(long, 0)
+    let name = c.s.run(Waiting.wakes)
+    let _ = d.declare(Draft.Local(name = name, node = node, type = long, stands = .value, value = zero, changes = true))
+  }
+  state.outer = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(state.outer)
+  state.over = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(state.over)
+  return true
+}
+
+/// Leaves where [asked] says that the `until` is over already. The body is read behind this.
+export positional fn enters_until(c: &Writing.Writer, state: &Watch, asked: u32) {
+  if asked != nowhere { Settling.leave_unless(&c, state.over, Operating.opposite(&c, asked), state.node) }
+  c.s.kept.push(&c.untils, Writing.Until(node = state.node, over = state.over))
+}
+
+/// Behind the body: what the `else` says is read behind this.
+export positional fn behind_body(c: &Writing.Writer, state: &Watch) {
+  let d = &c.draft
+  let _ = c.untils.pop()
+  d.leave(state.outer, [])
+  d.end()
+  let _ = d.close(state.over, [])
+}
+
+/// Ends the `until`.
+export positional fn ends_until(c: &Writing.Writer, state: &Watch) {
+  let d = &c.draft
+  d.leave(state.outer, [])
+  d.end()
+  let _ = d.close(state.outer, [])
+  d.end_names(state.names)
+}
+
+// ---- Loops that wait
+
+/// Whether the script that is written can stand in [node].
+export positional fn waits_in(c: &Writing.Writer, node: u32) -> bool {
+  return c.script != nowhere and any(for at in node..max(node, c.s.tree.node(node).next) { c.s.kind(at) == .Wait })
+}
+
+// Whether a turn of the loop with the body [node] can end without a `wait`.
+positional fn passes(c: &Writing.Writer, node: u32) -> bool {
+  let how = ends_at(&c, node) else { return true }
+  return how.runs or how.again
+}
+
+// Whether something gets to the end of a statement without a `wait`, and whether something in it ends the turn before
+// one.
+positional struct Ends { runs: bool again: bool }
+
+positional fn ends_at(c: &Writing.Writer, node: u32) -> Ends depth Writing.most_nested bound greatest(u32) {
+  let kind = c.s.kind(node)
+  if kind == .Wait or kind == .Return or kind == .Break { return (false, false) }
+  if kind == .Continue { return (false, true) }
+  // One may not turn at all, and its `continue` is its own.
+  if kind == .For or kind == .While { return (true, false) }
+  var again = false
+  if kind == .Block {
+    var at = c.s.first(node)
+    while at != nowhere bound nowhere {
+      let one = ends_at(&c, at) else { return (true, true) }
+      again = again or one.again
+      if not one.runs { return (false, again) }
+      at = c.s.after(node, at)
+    }
+    return (true, again)
+  }
+  if kind == .If {
+    let yes = ends_at(&c, c.s.part(node, 1)) else { return (true, true) }
+    let other = c.s.part(node, 2)
+    if other == nowhere { return (true, yes.again) }
+    let no = ends_at(&c, other) else { return (true, true) }
+    return (yes.runs or no.runs, yes.again or no.again)
+  }
+  // An `until` with an `else` takes one of the two.
+  var runs = kind != .Match and (kind != .Until or c.s.part(node, 2) == nowhere)
+  var at = c.s.first(node)
+  while at != nowhere bound nowhere {
+    let block = if kind == .Match then c.s.child(at, .Block) else if c.s.kind(at) == .Block then at else nowhere
+    if block != nowhere {
+      let one = ends_at(&c, block) else { return (true, true) }
+      again = again or one.again
+      runs = runs or one.runs
+    }
+    at = c.s.after(node, at)
+  }
+  return (runs, again)
+}
+
+/// [Turnings.while_begins] for a `while` in which the script waits. Such a loop counts its turns for one tick, so one
+/// that waits in each turn needs no bound.
+export positional fn while_begins(c: &Writing.Writer, node: u32) -> Turnings.While {
+  let body = c.s.part(node, max(c.s.count(node), 1) - 1)
+  let second = c.s.part(node, 1)
+  let third = c.s.part(node, 2)
+  var own = if second == body then Turnings.Limit()
+      else Turnings.limit(&c, second, if third == body then nowhere else third)
+  if own.is_free { Scripting.needless(&c, second) }
+  if not own.is_there and passes(&c, body) { Scripting.no_wait(&c, node, body) }
+  if not passes(&c, body) or not own.is_there { own = Turnings.Limit(is_free = true, is_there = true) }
+  let fails = c.fails
+  let past = Turnings.begin_past(&c, own, node)
+  c.fails = nowhere
+  c.draft.rests()
+  return Turnings.While(own = own, past = past, fails = fails)
+}
+
+/// What stands between the halves of a `for` in which the script waits.
+export struct Waiter {
+  node: u32 = nowhere
+  names: u32 = 0
+  type: u32 = 0             /// The type of what is counted.
+  i: u32 = nowhere          /// The counter,
+  end: u32 = nowhere        /// and where it ends, if that is kept.
+  until: u32 = nowhere
+  is_counted: bool = false  /// Whether it counts numbers.
+  is_reached: bool = false  /// Whether the end that the source says is the last number.
+  at: u32 = nowhere
+  turn: u32 = nowhere
+  limit: Turnings.Limit = Turnings.Limit()  /// The limit that holds here,
+  past: Turnings.Past = Turnings.Past()     /// and what stands around for its `else`, which is read behind the loop.
+}
+
+/// Begins the `for` [node] over [over] in which the script waits, with the limit [own]. What it counts and where that
+/// ends are variables that the state keeps. The body is read behind this. A loop over a population cannot wait, which
+/// is told, and returns false.
+export positional fn begins_each(
+  c: &Writing.Writer,
+  state: &Waiter,
+  over: Turnings.Range,
+  parts: Turnings.Each,
+  node: u32,
+  own: Turnings.Limit,
+) -> bool {
+  if over.is_right and over.over == .people {
+    Scripting.no_place(&c, node)
+    return false
+  }
+  let d = &c.draft
+  let own_script = c.s.m.scripts.get(c.script) else Modules.Script()
+  state.node = node
+  state.names = d.locals.count
+  let type = if over.is_right then over.type else c.s.plain(.u32)
+  state.type = type
+  state.is_counted = over.is_right and over.over == .numbers
+  let first = if over.is_right then over.from else d.number(type, 0)
+  state.i = Referring.declare(
+    &c,
+    Draft.Local(
+      node = node,
+      type = if state.is_counted then type else c.s.desk.unknown,
+      stands = if state.is_counted then .value else .nothing,
+      value = first,
+      counts = true,
+    ),
+    parts.names,
+  )
+  state.until = if over.is_right then over.until else d.unknown_value(type)
+  // The end that the source says is the last number where the loop reaches it.
+  state.is_reached = parts.is_inclusive
+  let said_end = if state.is_reached then d.subtract(state.until, d.number(type, 1), type) else state.until
+  let is_kept = any(for one in own_script.scope.each(c.scopes.used()) { one.node == node and one.sort == .end })
+  state.end = if not is_kept then nowhere
+      else d.declare(Draft.Local(
+        name = Waiting.end_of(&c, node),
+        node = node,
+        type = type,
+        stands = .value,
+        value = said_end,
+        changes = true,
+      ))
+  let changed = stack(Lists.List(u32))
+  d.room.push_all(&changed, Turnings.assigned(&c, node))
+  if over.over == .numbers { Turnings.noted(&c, &changed, state.i) }
+  if state.end != nowhere { Turnings.noted(&c, &changed, state.end) }
+  let ends_each = not passes(&c, parts.body)
+  let flags: Core.Traits = if own.is_there and not ends_each then .limited else .none
+  if not own.is_there and not ends_each {
+    let trips = d.subtract(state.until, first, type)
+    let _ = d.check(.trips, stack([trips]), 0, if parts.until == nowhere then parts.from else parts.until, nowhere)
+  }
+  // A loop that waits in each turn counts its turns for one tick, and never gets past a limit.
+  state.limit = if flags == .limited then own else Turnings.Limit()
+  state.past = Turnings.begin_past(&c, state.limit, node)
+  d.rests()
+  let step = Core.Step(op = .loop, flags = flags, node = node, number = own.count)
+  state.at = d.begin_loop(step, [], 0, changed.used())
+  let now = if state.is_counted then d.standing(state.i) else d.number(type, 0)
+  let last = end_now(&c, &state)
+  let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([now, last]))
+  Settling.leave_unless(&c, state.at, asked, node)
+  Turnings.asks_left(&c, state.at, state.limit, state.past, node)
+  state.turn = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(state.turn)
+  d.room.push(&c.around, Writing.Around(step = state.at, turn = state.turn))
+  return true
+}
+
+// Where the loop ends, as far as it is now.
+positional fn end_now(c: &Writing.Writer, state: &Waiter) -> u32 {
+  let d = &c.draft
+  if state.end == nowhere { return state.until }
+  let kept = d.standing(state.end)
+  return if state.is_reached then d.add(kept, d.number(state.type, 1), state.type) else kept
+}
+
+/// Ends the turns, behind the body. [Waiter.past] and [Waiter.limit] say what stands behind the loop.
+export positional fn ends_each(c: &Writing.Writer, state: &Waiter) {
+  let d = &c.draft
+  let _ = c.around.pop()
+  d.leave(state.turn, [])
+  d.end()
+  let _ = d.close(state.turn, [])
+  if not d.is_dead and state.is_counted {
+    // Behind a `wait` nobody knows any more that the turn began in front of the end. Only this loop writes the two.
+    let before = stack([d.standing(state.i), end_now(&c, &state)])
+    let is_before = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), before)
+    let _ = d.put(Core.Step(op = .assume, node = state.node), stack([is_before]))
+    d.set(state.i, d.add(d.standing(state.i), d.number(state.type, 1), state.type))
+  }
+  d.again(state.at)
+  d.end()
+  let _ = d.close(state.at, [])
+  d.end_names(state.names)
+}

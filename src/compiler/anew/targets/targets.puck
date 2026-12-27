@@ -11,7 +11,12 @@ import Isel
 import Leaves
 import LiveRanges
 import Memory
+import Pages
 import Pir
+import Selection
+import Supplies
+import Texts
+import WebTarget
 
 /// Which target.
 export enum Which: u8 {
@@ -41,6 +46,23 @@ export const rows: [Row] = [
 /// The row of [which].
 export positional fn row(which: Which) -> Row { return rows[u8(which)] }
 
+/// Has [w] make code for the processor of [which]. [names] says what the symbols of the module are, [platform] is the
+/// convention of the system, and a program, which calls the functions of the system by itself, is [executable].
+export positional fn prepare(
+  which: Which,
+  w: &Isel.Work,
+  names: [Selection.Entry],
+  platform: Pir.Convention,
+  executable: bool,
+) {
+  let of = row(which)
+  w.s.chip = of.chip
+  w.s.upper = of.upper
+  w.s.names = names
+  w.s.platform = platform
+  w.s.executable = executable
+}
+
 /// Makes the code of the function that [w] shows, for the processor in [w], into [out]. [Leaves.Work] has the body, the
 /// names and the room, and [kept] are the steps whose buffers a secret may come to though no type says so. [outside]
 /// says whether code of others calls the function. What is wrong stands in [w] and in [out].
@@ -52,7 +74,7 @@ export positional fn compile(
   from: &Memory.Source,
   out: &Emitted.Code,
 ) {
-  w.choose(m, kept)
+  w.choose(&m, kept)
   let s = &w.s
   if s.fault != .none { return }
   let lives = stack(LiveRanges.Lives)
@@ -64,7 +86,22 @@ export positional fn compile(
     return
   }
   match s.chip {
-    x64 { Encode.encode(s, &homes, outside, from, out) }
+    x64 { Encode.encode(&s, &homes, outside, &from, &out) }
     arm64 { ArmEncode.encode(s, &homes, outside, from, out) }
   }
+}
+
+/// Makes the code of all of [m] for [Which.web], which has no code of one function by itself: a module of WebAssembly
+/// with the functions [exports] for others, in [made] ([WebTarget.write]). Returns `false`, and tells why, where there
+/// is no code for it.
+export positional fn assembled(
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  m: &Pir.Module,
+  exports: [WebTarget.Export],
+  order: WebTarget.Order,
+  told: &Texts.Writer,
+  made: &WebTarget.Made,
+) -> bool {
+  return WebTarget.write(&room, &by, &m, exports, order, &told, &made)
 }

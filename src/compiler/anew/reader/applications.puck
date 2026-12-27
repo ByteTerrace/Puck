@@ -9,6 +9,7 @@ import Constants
 import Core
 import Cycles
 import Draft
+import JsonCode
 import Keeping
 import Lists
 import Matches
@@ -37,8 +38,8 @@ export struct Call {
 /// How one argument is read.
 export struct Argument { is_read: bool = false node: u32 = nowhere want: u32 = 0 }
 
-/// Matches the arguments [args] of the call [node] of the function [at] to its parameters. [led] is what stands in front
-/// of a dot, at [led_node], or nothing. Returns what the call gives where it ends here, else `none`.
+/// Matches the arguments [args] of the call [node] of the function [at] to its parameters. [led] is what stands in
+/// front of a dot, at [led_node], or nothing. Returns what the call gives where it ends here, else `none`.
 export positional fn begins(
   c: &Writing.Writer,
   node: u32,
@@ -159,8 +160,8 @@ export positional fn stored_as(c: &Writing.Writer, call: &Call, nth: u32, value:
   if value == nowhere { call.is_right = false }
 }
 
-/// Chooses the version, and works out the types that the function leaves open. Returns what the call gives where it ends
-/// here, else `none`.
+/// Chooses the version, and works out the types that the function leaves open. Returns what the call gives where it
+/// ends here, else `none`.
 export positional fn chooses(c: &Writing.Writer, call: &Call) -> Writing.Found? {
   let at = call.at
   let taken = call.taken
@@ -260,7 +261,16 @@ export positional fn readies(c: &Writing.Writer, call: &Call, to: &Ready) -> Wri
   if not call.is_right { return c.broken() }
   let node = call.node
   let taken = call.taken
-  let own = named(&c, &call)
+  var own = named(&c, &call)
+  // A function that is written for a type stands for the one of the library that was called.
+  if JsonCode.is_one(&c, own) {
+    let made = JsonCode.stand_in(&c, call.at, call.given, node)
+    if made != nowhere {
+      call.at = made
+      call.given = 0
+      own = named(&c, &call)
+    }
+  }
   if c.is_test and own.marks & .shades != .none { Shading.cannot_run(&c, node) }
   Calling.claims(&c, own, call.at, taken, call.given, node)
   let type = Opens.closed(&c.s.desk, own.gives, c.s.types_in(call.given), node)

@@ -71,9 +71,9 @@ positional fn lanes_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) {
       op = .lane_get,
       signed = type.kind.is_signed(),
       disp = wrap(i32(h.width)),
-      number = i64(k % h.per),
+      number = i64(k % max(h.per, 1)),
     )
-    s.room.push(&to, s.make(ins, [s.leaf(value, k / h.per)]))
+    s.room.push(&to, s.make(ins, [s.leaf(value, k / max(h.per, 1))]))
   }
 }
 
@@ -264,13 +264,42 @@ positional fn packed_bytes(s: &Leaves.Work, x: Lir.Arg, bits: Lir.Arg) -> Lir.Ar
   return s.make(Lir.Ins(op = .gather), [x, all_])
 }
 
+// The same lane by lane, for a vector that is not one register of 32 bytes or whose lanes are smaller than 4 bytes.
+// Each lane is chosen among all that can land there, without a branch, since [bits] may be a secret: it costs the
+// square of the lanes, of which there are 32 at most.
+positional fn squeezes_by_lane(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
+  let x = stack(Lists.List(Lir.Arg))
+  lanes_of(&s, a, &x)
+  let mask = s.leaf(bits, 0)
+  let is_equal = Lir.Ins(size = 8, cond = .equal)
+  let places = stack(Lists.List(Lir.Arg))
+  var place = Lir.number(0)
+  for i in 0..x.count {
+    let bit = s.alu(4, 8, s.shifted(1, 8, mask, Lir.number(u64(i))), Lir.number(1))
+    // A lane that is left out is given a place that no lane of the result has.
+    s.room.push(&places, s.select(is_equal, bit, Lir.number(1), place, Lir.number(255)))
+    place = s.alu(0, 8, place, bit)
+  }
+  let out = stack(Lists.List(Lir.Arg))
+  for j in 0..x.count {
+    var found = Lir.number(0)
+    for i in j..x.count {
+      let one = x.get(i) else { break }
+      let at = places.get(i) else { break }
+      found = s.select(is_equal, at, Lir.number(u64(j)), one, found)
+    }
+    s.room.push(&out, found)
+  }
+  build(&s, value, out.used())
+}
+
 // The lanes of [a] whose bit of [bits] is set, side by side from the lowest on, and zeros behind: each lane of the
 // result is named by its place, and those past the last one are cleared.
 positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
   let type = s.type_of(value)
   let h = shape_of(&s, type)
-  if h.pieces != 1 or h.width < 4 {
-    s.refuse(.kind)
+  if h.pieces != 1 or h.width < 4 or h.bytes != 32 {
+    squeezes_by_lane(&s, value, a, bits)
     return
   }
   var mask = s.leaf(bits, 0)
@@ -285,11 +314,27 @@ positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
   let narrow = s.make_vector(Lir.Ins(op = .to_vector, size = 16), 16, [places])
   let index = made(&s, said(.vector_unary, .lanes_widened, 1, false, 32, 4), 32, [narrow])
   let moved = made(&s, said(.vector, .lanes_squeeze, 4, false, 32, 0), 32, [s.leaf(a, 0), index])
-  let lanes: [u64; 8] = [0, 1, 2, 3, 4, 5, 6, 7]
+  let lanes = stack([0u64, 1, 2, 3, 4, 5, 6, 7])
   let order = constant(&s, Pir.vector(kind = .u32, lanes = 8), lanes)
   let limit = all_lanes(&s, count, 4, 32)
   let is_in = made(&s, said(.vector, .lanes_above, 4, true, 32, 0), 32, [limit, order])
   s.set(value, [made(&s, said(.vector, .bits_and, 4, false, 32, 0), 32, [moved, is_in])])
+}
+
+// The same lane by lane, for a result that takes several registers: each lane is cut out of the word that has it.
+positional fn widens_by_lane(s: &Leaves.Work, value: u32, a: u32, narrow: u32 in 1..=4, signed: bool) {
+  let from = s.type_of(a)
+  let words = stack(Lists.List(Lir.Arg))
+  lanes_of(&s, a, &words)
+  let holds: u32 in 4..=8 = if not Leaves.is_packed(from) and from.kind == .u64 then 8 else 4
+  let out = stack(Lists.List(Lir.Arg))
+  for k in 0..u32(min(s.type_of(value).lanes, 32)) {
+    let at = k * narrow
+    let word = words.get(at / holds) else (Lir.number(0))
+    let moved = s.shifted(1, 8, word, Lir.number(u64(8 * (at % holds))))
+    s.room.push(&out, s.extend(moved, narrow, signed, 8))
+  }
+  build(&s, value, out.used())
 }
 
 // Whole numbers that lie side by side, each in a wider lane.
@@ -297,13 +342,17 @@ positional fn widens(s: &Leaves.Work, value: u32, a: u32, signed: bool) {
   let type = s.type_of(value)
   let h = shape_of(&s, type)
   let from = s.type_of(a)
-  var source = s.leaf(a, 0)
-  if not Leaves.is_packed(from) { source = s.make_vector(Lir.Ins(op = .to_vector, size = 16), 16, [source]) }
   let narrow = Pir.narrow_bytes(type, from)
-  if h.pieces != 1 or narrow == 0 {
+  if narrow == 0 {
     s.refuse(.kind)
     return
   }
+  if h.pieces != 1 {
+    widens_by_lane(&s, value, a, narrow, signed)
+    return
+  }
+  var source = s.leaf(a, 0)
+  if not Leaves.is_packed(from) { source = s.make_vector(Lir.Ins(op = .to_vector, size = 16), 16, [source]) }
   let ins = said(.vector_unary, .lanes_widened, narrow, signed, h.bytes, i64(h.width))
   s.set(value, [made(&s, ins, h.bytes, [source])])
 }
@@ -448,7 +497,7 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
       let x = stack(Lists.List(Lir.Arg))
       lanes_of(&s, a, &x)
       let out = stack(Lists.List(Lir.Arg))
-      for k in 0..x.count { s.room.push(&out, x.get(sat(x.count - 1 - k)) else (Lir.number(0))) }
+      for k in 0..x.count { s.room.push(&out, x.get(i64(x.count) - 1 - k) else (Lir.number(0))) }
       build(&s, value, out.used())
     }
     lanes_widened { widens(&s, value, a, false) }
@@ -480,7 +529,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       or op == .switch or op == .reveal or op == .lookup {
     return false
   }
-  let reads = Pir.reads(&s.body, step)
+  let reads = s.body.reads(step)
   let a = reads[0] else 0
   let b = reads[1] else 0
   let c = reads[2] else 0
@@ -511,9 +560,9 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       op = .lane_get,
       signed = gives.kind.is_signed(),
       disp = wrap(i32(whole.width)),
-      number = i64(nth % whole.per),
+      number = i64(nth % max(whole.per, 1)),
     )
-    s.set(value, [s.make(ins, [s.leaf(a, nth / whole.per)])])
+    s.set(value, [s.make(ins, [s.leaf(a, nth / max(whole.per, 1))])])
   } else if op == .insert {
     let x = stack(Lists.List(Lir.Arg))
     lanes_of(&s, a, &x)
