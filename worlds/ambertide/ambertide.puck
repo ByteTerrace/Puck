@@ -1,6 +1,7 @@
 /// Two courts on a white coast of salt, with one ford between them. At low water their soldiers cross it, at high water
 /// each court stands on an island. And a court can turn the tide back: the water runs the way it came, bit for bit, and
-/// the tracks that it had wiped out are there again, while the soldiers stay in a time of their own.
+/// the tracks that it had wiped out are there again, while the soldiers stay in a time of their own. A captain leads
+/// each court, and no two in a match are alike: see [Minds.Temper].
 module Ambertide
 import Bindings
 import Cellular
@@ -13,6 +14,7 @@ import Minds
 import Paints
 import Shores
 import Slants
+import Texts
 import Tides
 
 const across = Shores.across
@@ -44,6 +46,8 @@ export struct Scene {
   bodies: [Body; crowd_most]       /// the soldiers, and after them the husks
   living: [u32; 2]
   keeps: [Courts.Keep; 2]
+  papers: u32 in 0..=2             /// how many lines are [said]
+  said: [[u32; line_most]; 2]
 }
 
 export state {
@@ -114,7 +118,7 @@ fn make(own: &State, seed: u32) {
   for c in 0..2 { spots[c] = Shores.keeps[c] }
   own.armies.begin_match(seed = seed, keeps = spots)
   for c in 0..2 {
-    own.captains[c] = Minds.Captain()
+    own.captains[c] = Minds.Captain(temper = Minds.drawn(seed = seed, court = c))
     own.calls[c] = 0
     own.told_drowned[c] = 0
     for i in 0..Courts.lost_most { own.drowned_at[c][i] = 0 }
@@ -126,12 +130,66 @@ fn make(own: &State, seed: u32) {
   portray(&own)
 }
 
+const line_most = 44
+const told_until: u32 = 1860
+const names: [[u8]] = ["CRAB", "HERON", "GULL"]
+const ways: [[u8]] = [
+  "A CRAB LEADS THEM: IT LURES YOU ON THE SAND",
+  "A HERON LEADS THEM: IT WAITS AND COMES ONCE",
+  "A GULL LEADS THEM: IT COMES AT ONCE",
+]
+
+// Puts a line on the paper at the top, in its middle.
+positional fn write(own: &State, text: [u8]) {
+  let row = own.scene.papers
+  if row >= 2 { return }
+  own.scene.papers = row + 1
+  let from = (line_most - min(length(text), line_most)) / 2
+  for i in 0..line_most { own.scene.said[row][i] = u32(if i >= from then (text[i - from] else ' ') else ' ') }
+}
+
+// What the paper says: who leads the others, then how to play, and in the end whose the coast is.
+positional fn say(own: &State) {
+  own.scene.papers = 0
+  let is_ours = own.armies.keeps[0].life > 0
+  let is_theirs = own.armies.keeps[1].life > 0
+  let is_watched = own.idle >= patience
+  let first: [u8] = names[Minds.number(own.captains[0].temper)]
+  let second: [u8] = names[Minds.number(own.captains[1].temper)]
+  let w = stack(Texts.Writer(to = stack([u8; line_most])))
+  if own.over != 0 {
+    if not is_ours and not is_theirs {
+      write(&own, "NOBODY IS LEFT TO HOLD THE COAST")
+    } else if is_ours and not is_watched {
+      write(&own, "THE COAST IS YOURS")
+    } else {
+      w.write("THE ")
+      w.write(if is_ours then first else second)
+      w.write(" HOLDS THE COAST")
+      write(&own, w.to[0..w.used])
+    }
+  } else if is_watched {
+    write(&own, "NOBODY AT THE PAD: BOTH CAPTAINS PLAY")
+    w.write("THE ")
+    w.write(first)
+    w.write(" AGAINST THE ")
+    w.write(second)
+    write(&own, w.to[0..w.used])
+  } else if own.ticks < 360 {
+    write(&own, ways[Minds.number(own.captains[1].temper)])
+  } else if own.ticks < told_until {
+    write(&own, "HOLD A OR SPACE: GATHER    X OR F: SEND THEM")
+    write(&own, "LT OR SHIFT: TURN THE TIDE BACK    Y: ALL")
+  }
+}
+
 // Puts what the tick came to before the picture.
 positional fn portray(own: &State) {
   own.scene.steps = own.sea.steps
   own.scene.kept = own.sea.past.kept
   own.scene.tracks = own.sea.tracks
   own.scene.keeps = own.armies.keeps
+  say(&own)
   for y in 0..across { for x in 0..across { own.scene.water[y][x] = own.sea.water[y][x] } }
   for c in 0..2 {
     let living = own.armies.living[c]
@@ -903,14 +961,6 @@ pass clock: graphics(screen) {
 // ---- What is said
 
 // How many stand on each side, beside the strip, and what the hand can do, below. Each letter is a square of its own.
-const line_most = 44
-const lines: [[u8; line_most]] = [
-  "HOLD A OR SPACE: GATHER    X OR F: SEND THEM",
-  " LT OR SHIFT: TURN THE TIDE BACK    Y: ALL  ",
-  "             THE COAST IS YOURS             ",
-  "         THE BEETLES HOLD THE COAST         ",
-  "   NOBODY AT THE PAD: BOTH CAPTAINS PLAY    ",
-]
 const digits_most = 8
 const letters_from = 4
 // Beside the 30 dots of a letter, since a blank has none.
@@ -919,16 +969,13 @@ pass words: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
     let nowhere: float32x4 = (2, 2, 0, 1)
     let c = corner(i)
-    let is_long_idle = latest(idle) >= patience
-    let is_over = latest(over) != 0
-    let is_told = is_over or is_long_idle or latest(ticks) < 1500
-    let first = if is_over then (if latest(scene.keeps[1].life) <= 0 then 2 else 3) else if is_long_idle then 4 else 0
+    let papers = i32(latest(scene.papers))
     let dot = screen_size.y / 360
     // Sizes are in dots, from the middle of the lower edge or from an end of the strip.
     if n < letters_from {
       // The papers behind the letters.
       if n < 2 {
-        if not is_told or (n == 1 and first != 0) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+        if i32(n) >= papers { return (nowhere, (0, 0), 0, (0, 0, 0)) }
         let p: float32x2 = ((c.x * 2 - 1) * 139, 21 - float32(n) * 12 + (c.y - 0.5) * 12)
         return ((p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1), c, 0, Paints.ink)
       }
@@ -954,8 +1001,8 @@ pass words: graphics(screen) {
     }
     let t = k - digits_most
     let row = t / line_most
-    if not is_told or (row == 1 and first != 0) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
-    let code = shown(lines[clamp(first + row, 0, 4)][clamp(t % line_most, 0, line_most - 1)])
+    if row >= papers { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+    let code = latest(scene.said[clamp(row, 0, 1)][clamp(t % line_most, 0, line_most - 1)])
     let p: float32x2 = ((float32(t % line_most) - line_most / 2) * 6.1 + c.x * 5, 24 - float32(row) * 12 - c.y * 6)
     return (
       (p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1),

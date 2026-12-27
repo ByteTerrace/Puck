@@ -4,7 +4,28 @@ import Courts
 
 export enum Tide { high falling low rising }
 
+/// What a captain is like. Two who are alike would play each match to a draw, blow for blow, since the coast is the
+/// same from both sides.
+export enum Temper {
+  crab    /// goes to and fro: shows a few in the shallows, and strikes when they are chased
+  heron   /// stands still for long, and goes once with all it has
+  gull    /// goes at once with whoever is there, and is seldom back before the flood
+}
+
+/// Its place among them, for a table.
+export positional fn number(of: Temper) -> u32 in 0..3 { return match of { crab { 0 } heron { 1 } gull { 2 } } }
+
+/// The temper of the captain of a [court] in the match of a [seed]. The other one always has another.
+export fn drawn(seed: u32, court: u32 in 0..2) -> Temper {
+  let first = u32(hash(seed, 0x7E3) % 6)
+  let nth = if court == 0 then first % 3 else (first % 3 + 1 + first / 3) % 3
+  return if nth == 0 then .crab else if nth == 1 then .heron else .gull
+}
+
+property(seed: u32) { drawn(seed = seed, court = 0) != drawn(seed = seed, court = 1) }
+
 export struct Captain {
+  temper: Temper = .crab
   wants_back: bool = false
   tried: bool = false
   crossing: bool = false
@@ -50,7 +71,8 @@ export fn think(
   let home: fixed64x2 in 0..=127 = clamp(army.keeps[c].at)
   let away: fixed64x2 in 0..=127 = clamp(army.keeps[1 - c].at)
   let bar: fixed64x2 in 0..=127 = clamp(ford)
-  let bank = bar + unit_vector(home - bar) * 8
+  // A heron waits before its own keep, where help is born, and the others wait at the ford.
+  let bank = if own.temper == .heron then home + unit_vector(bar - home) * 7 else bar + unit_vector(home - bar) * 8
   var on_bar: u32 = 0
   for i in 0..army.living[c] {
     if near(army.at[c][i], bar, 7) { wrap(on_bar += 1) }
@@ -63,7 +85,12 @@ export fn think(
   }
   // A small party shows itself in the shallows before the main body.
   // Let pursuit carry the other court out over the wet sand.
-  if own.feint == 0 and (tide == .falling or tide == .low) and left > 1450 and own.rallied and not own.crossing {
+  if own.temper == .crab
+      and own.feint == 0
+      and (tide == .falling or tide == .low)
+      and left > 1450
+      and own.rallied
+      and not own.crossing {
     let scouts = Courts.pick(own = &army, court = c, at = bank, wide = 4)
     if scouts >= 5 {
       Courts.send(own = &army, court = c, to = bar + unit_vector(away - bar) * 4, is_fighting = true)
@@ -81,7 +108,7 @@ export fn think(
     own.tried = true
     own.wants_back = true
   }
-  let danger = tide == .high or tide == .rising or (tide == .low and left <= 300)
+  let danger = tide == .high or tide == .rising or (tide == .low and left <= (if own.temper == .gull then 60 else 300))
   if danger and own.rallied and not own.wants_back {
     // Those across keep their attack. Call back only the tail of the column.
     for i in 0..army.living[c] {
@@ -97,14 +124,39 @@ export fn think(
     Courts.send(own = &army, court = c, to = bank, is_fighting = true)
     own.rallied = true
   }
-  if not danger
-      and left > 150
-      and tide == .low
-      and not own.wants_back
-      and ((own.feint == 0 and left <= 1450) or (own.feint != 0 and tick >= u64(own.feint) + 270)) {
+  // Guards strike no farther than an arm reaches, and a keep falls to those who stand a little beside it. So a heron
+  // goes to the middle of whoever comes near.
+  if own.temper == .heron and not own.wants_back {
+    var sum_of: fixed64x2 in -131072..=131072 = (0, 0)
+    var count: u32 = 0
+    for i in 0..army.living[1 - c] {
+      let p: fixed64x2 in 0..=127 = clamp(army.at[1 - c][i])
+      if not near(p, home, 20) { continue }
+      sum_of = clamp(sum_of + p)
+      wrap(count += 1)
+    }
+    if count != 0 {
+      let _ = Courts.pick(own = &army, court = c, at = home, wide = 24)
+      Courts.send(own = &army, court = c, to = sum_of / fixed64(count), is_fighting = true)
+      own.crossing = false
+      own.rallied = false
+      return
+    }
+  }
+  let is_time = match own.temper {
+    crab { tide == .low and ((own.feint == 0 and left <= 1450) or (own.feint != 0 and tick >= u64(own.feint) + 270)) }
+    heron { tide == .low and (army.living[c] >= army.living[1 - c] + 8) }
+    gull { tide == .low or left < 2200 }
+  }
+  let least: u32 = match own.temper {
+    crab { 12 }
+    heron { 24 }
+    gull { 6 }
+  }
+  if not danger and left > 150 and is_time and not own.wants_back {
     if not own.crossing or tick % 180 == 0 {
       let n = Courts.pick(own = &army, court = c, at = bank, wide = 14)
-      if n >= 12 {
+      if n >= least {
         Courts.send(own = &army, court = c, to = away, is_fighting = true)
         own.crossing = true
       }
