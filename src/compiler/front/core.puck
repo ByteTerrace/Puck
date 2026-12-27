@@ -162,6 +162,8 @@ export enum Op {
   // ---- What has to hold
   check              /// Asks what [Step.asks] says of its operands.
   assume             /// Knows it without asking.
+  /// Knows that the state at the place is as the `where` of its type [Step.type] says: whoever had it before proved it.
+  trust
   // ---- Ways
   branch             /// Runs its first region if the operand holds, else the second.
   choose             /// Runs the region of the arm that has the number that the operand is ([Way]).
@@ -234,7 +236,7 @@ export positional fn takes_loose(op: Op) -> bool {
     // In a `wrap` only the low bits of these count.
     bits_or, bits_xor { true }
     // A loop counts to an end that can be one more than its type has.
-    check, assume, note, loop, leave, again, answer, nothing { true }
+    check, assume, trust, note, loop, leave, again, answer, nothing { true }
     else { false }
   }
 }
@@ -279,7 +281,6 @@ export enum Check {
   /// What the `where` of the struct [Step.type] says in its clause [Step.number] holds for the value.
   keeps
   widens             /// The low bits of the first are what the wider type would have.
-  scales             /// All of a formula fits 256 bits.
   whole_steps        /// Both fall on whole steps of the type.
   lives              /// What the place leads to is still there.
   apart              /// Two draws have not the same index.

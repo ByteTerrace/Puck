@@ -91,7 +91,11 @@ export struct Way {
   // What the first way knows of numbers that are made in the construct. It counts where no other way leads on.
   news: Spans.Span = Spans.Span()    // In [Knowledge.ranges].
   inner: Spans.Span = Spans.Span()   // In [Knowledge.facts].
+  still: u64 = 0                     // Which things that a state says hold here ([holds_still]).
 }
+
+/// A state that some step trusts ([Core.Op.trust]): where it lies, and its type.
+export struct Trusted { spot: u32 = nowhere type: u32 = 0 }
 
 /// That a way leads out of a construct with the number [range] as the value [value] of it. Where that is known to be
 /// another one the way was not taken, and where one way alone is left all of it is known that this way knew. Of what
@@ -174,6 +178,7 @@ export struct Knowledge {
   opened: Lists.List(Open)
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
+  trusted: Lists.List(Trusted)
   rests: Lists.List(u32)    // The values that remainders gave.
   facts: Lists.List(Kept)
   terms: Lists.List(Relations.Term)
@@ -249,6 +254,7 @@ export positional fn walk(
   k.opened = Lists.List(memory = [])
   k.ways = Lists.List(memory = [])
   k.takens = Lists.List(memory = [])
+  k.trusted = Lists.List(memory = [])
   k.rests = Lists.List(memory = [])
   k.facts = Lists.List(memory = [])
   k.terms = Lists.List(memory = [])
@@ -424,6 +430,11 @@ positional fn step(k: &Knowledge, at: u32) -> u32 depth most_deep bound greatest
     fault, discard { }
     check { asked(&k, at, own) }
     assume { holds(&k, k.body.read(own, 0), true) }
+    trust {
+      let one = Trusted(spot = spot_of(&k, k.body.read(own, 0)), type = own.type)
+      if not any(for had in k.trusted.used() { had == one }) { k.room.push(&k.trusted, one) }
+      told_all(&k, Holder(spot = one.spot), own.type)
+    }
     wait { waits(&k) }
     else { made_by(&k, own) }
   }
@@ -517,7 +528,9 @@ positional fn made_by(k: &Knowledge, own: Core.Step) {
     }
     pack { written(&k, spot_of(&k, a), true) }
     address { k.c.lend(spot_of(&k, a)) }
-    write, write_release, exchange, keep_stores, call_at, call_host, play, machine { k.c.all_written() }
+    // The report of a test is nothing that the program knows of.
+    write { if own.flags & .made == .none { k.c.all_written() } }
+    write_release, exchange, keep_stores, call_at, call_host, play, machine { k.c.all_written() }
     room {
       k.c.lend(spot_of(&k, a))
       k.c.written(&k.r, spot_of(&k, a))
@@ -1197,6 +1210,8 @@ positional fn met(k: &Knowledge, v: u32, spot: u32) {
 // Notes that [v] is written to the place [a], as a value of [type].
 positional fn stores(k: &Knowledge, a: u32, v: u32, type: u32) {
   let spot = spot_of(&k, a)
+  // What the struct around says holds up to here, and is asked again behind the write.
+  facts_at(&k, spot)
   written(&k, spot, false)
   let of = k.body.value(v).type
   if is_number(&k, of) or k.row(of).is.form == .reference {
@@ -1240,13 +1255,20 @@ positional fn begun(k: &Knowledge, spot: u32, type: u32) {
 // Where the members of a struct are: the atoms of a value from [first] on, or a spot.
 struct Holder { value: u32 = nowhere first: u32 = 0 spot: u32 = nowhere }
 
-// Learns what the `where` of the struct [type] says of the members of [own], and that of each struct in it.
+// Learns what the `where` of the struct or the state [type] says of the members of [own].
+positional fn told_all(k: &Knowledge, own: Holder, type: u32) {
+  let types = &k.types[0] else { return }
+  let s = stack(Relations.Sum)
+  for one in types.parts(types.row(type).is.facts) { if fact_sum(&k, one, own, type, &s) { k.r.learn(&s) } }
+}
+
+// The same where it lies or is a value, and of each struct in that. What a state says holds only where somebody proved
+// it ([Core.Op.trust]).
 positional fn told_by(k: &Knowledge, own: Holder, type: u32) depth most_deep bound greatest(u32) {
   let types = &k.types[0] else { return }
   let is = types.row(type).is
   if is.form != .record { return }
-  let s = stack(Relations.Sum)
-  for one in types.parts(is.facts) { if fact_sum(&k, one, own, type, &s) { k.r.learn(&s) } }
+  if is.marks & .state == .none { told_all(&k, own, type) }
   if own.value == nowhere { return }
   let parts = types.parts(is.parts)
   let firsts = types.firsts(type)
@@ -1265,7 +1287,8 @@ positional fn facts_at(k: &Knowledge, spot: u32) {
     if own.is != .member and own.is != .atom { return }
     at = own.of
     let whole = k.c.show(at)
-    if types.row(whole.type).is.facts == 0 { continue }
+    let is = types.row(whole.type).is
+    if is.facts == 0 or is.marks & .state != .none { continue }
     // Once while nothing of it is written.
     let mark = k.c.spot(Contents.Spot(is = .atom, of = at, nth = nowhere, type = whole.type))
     if k.c.known(mark) != nowhere { continue }
@@ -1279,7 +1302,8 @@ positional fn facts_at(k: &Knowledge, spot: u32) {
 positional fn fact_sum(k: &Knowledge, one: Types.Part, own: Holder, type: u32, s: &Relations.Sum) -> bool {
   let types = &k.types[0] else { return false }
   let bytes = types.run(one.start)
-  let parts = types.parts(types.row(type).is.parts)
+  let is = types.row(type).is
+  let parts = types.parts(is.parts)
   let firsts = types.firsts(type)
   Relations.clear(&s)
   s.more(word_in(bytes, 0))
@@ -1289,7 +1313,8 @@ positional fn fact_sum(k: &Knowledge, one: Types.Part, own: Holder, type: u32, s
     let lane: u32 = clamp(word_in(bytes, 3 + 4 * nth), 0, 4)
     let times = word_in(bytes, 4 + 4 * nth)
     if which == Modules.amount {
-      put_amount(&k, &s, atom, 0, times)
+      // A number that the declaration leaves open is what this type has in its place, and none of the function here.
+      put_amount(&k, &s, atom, is.given, times)
     } else if own.spot != nowhere {
       let part = parts[which] else { return false }
       let there = content(&k, k.c.leaf(k.c.member(own.spot, which, part.type), part.type, atom))
@@ -1865,7 +1890,44 @@ positional fn notes(k: &Knowledge, to: u32, step: u32, is_failure: bool) {
   way.held.count = sat(k.held.count - way.held.at)
   way.given = Spans.since(at = own, end = k.ranges.count)
   way.gaps.count = sat(k.gaps.count - way.gaps.at)
+  way.still = holds_still(&k)
   k.room.push(&k.ways, way)
+}
+
+// The fields of a state are written one after the other, so how they are beside each other is asked where a way ends, and
+// known again where all of them say so. The sum itself is another one in each way:
+//
+//     if vault >= 3 { vault -= 3 purse += 3 }     // vault + purse == 9 behind it too
+//
+// What the states that the function trusts say, as far as it holds here: a bit for each of the first 64 things.
+positional fn holds_still(k: &Knowledge) -> u64 {
+  var all: u64 = 0
+  var nth: u32 = 0
+  let types = &k.types[0] else { return 0 }
+  let s = stack(Relations.Sum)
+  for it in k.trusted.used() {
+    for one in types.parts(types.row(it.type).is.facts) {
+      if nth >= 64 { return all }
+      let is_said = fact_sum(&k, one, Holder(spot = it.spot), it.type, &s)
+      if is_said and k.r.proves_in(&s, 40) { all = all | (1u64 << nth) }
+      nth += 1
+    }
+  }
+  return all
+}
+
+// Knows what the bits of [all] say, of what lies there now.
+positional fn known_still(k: &Knowledge, all: u64) {
+  var nth: u32 = 0
+  let types = &k.types[0] else { return }
+  let s = stack(Relations.Sum)
+  for it in k.trusted.used() {
+    for one in types.parts(types.row(it.type).is.facts) {
+      if nth >= 64 { return }
+      if (all >> nth) & 1 != 0 and fact_sum(&k, one, Holder(spot = it.spot), it.type, &s) { k.r.learn(&s) }
+      nth += 1
+    }
+  }
 }
 
 // Whether the question that is asked now has met the atom [atom] before.
@@ -2165,6 +2227,9 @@ positional fn meets(k: &Knowledge, at: u32, one: Open, is_failure: bool) {
       learns_kept(&k, sat(first.facts.at + nth))
     }
   }
+  var still = greatest(u64)
+  for way in ways_since(&k, from) { if is_way(way, at, is_failure) { still = still & way.still } }
+  known_still(&k, still)
 }
 
 // Knows again what the way [way] knew of the numbers that were made in its construct, since it alone leads on.
@@ -2539,11 +2604,12 @@ positional fn operand_of(k: &Knowledge, f: Modules.Function, nth: u32) -> u32 {
   return count(for at in 0..nth where k.row(param_type(&k, f, at)).is.form != .behaviour)
 }
 
-// The number [type], or the one that the run [given] of types has for it if it is left open.
-positional fn opened_by(k: &Knowledge, given: u32, type: u32) -> u32 {
-  if given == 0 or k.row(type).is.form != .open { return type }
-  let types = &k.types[0] else { return type }
-  return types.types(given)[k.row(type).is.count] else type
+// The number that the run [given] of types has for [type], if that is left open. It is one of the function here, also
+// where both are called the same.
+positional fn opened_by(k: &Knowledge, given: u32, type: u32) -> u32? {
+  if given == 0 or k.row(type).is.form != .open { return none }
+  let types = &k.types[0] else { return none }
+  return types.types(given)[k.row(type).is.count] else none
 }
 
 // Adds the number that the type [type] is so many [times] to [s]. What a function leaves open is what the run [given] of
@@ -2553,8 +2619,7 @@ positional fn put_amount(k: &Knowledge, s: &Relations.Sum, type: u32, given: u32
 }
 
 positional fn put_amount_in(k: &Knowledge, s: &Relations.Sum, type: u32, given: u32, times: i256) depth 32 bound 4096 {
-  let own = opened_by(&k, given, type)
-  if own != type {
+  if let own = opened_by(&k, given, type) {
     put_amount_in(&k, &s, own, 0, times)
     return
   }
@@ -2808,7 +2873,6 @@ positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
       return kept_sum(&k, own, a, &s) and k.r.proves(&s)
     }
     widens { return cut_at(&k, a, own.type) == nowhere }
-    scales { return not range_of(&k, a).low.is_far() and not range_of(&k, a).high.is_far() }
     turns { return in_turns(&k, own) }
     trips { return is_most(&k, a, greatest(u32)) }
     lasts { return is_most(&k, a, greatest(u32)) and is_least(&k, b, 1) }
@@ -3246,6 +3310,7 @@ positional fn tries(
 //   was found within. The rows in front belong to the loops around and stay as they are.
 // - [Knowledge.rests] says which steps gave a remainder, which no way changes.
 // - [Knowledge.met] and [Knowledge.question] number questions, and each begins without the others.
+// - [Knowledge.trusted] names places. That one is there says only what is asked where ways meet.
 // - [Knowledge.outcomes], [Knowledge.made], [Knowledge.reached], [Knowledge.uncut] and [Knowledge.fails] are what the
 //   walk is for. No trial writes there.
 positional fn digest(k: &Knowledge, found: Found) -> u64 {

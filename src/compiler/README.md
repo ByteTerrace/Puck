@@ -53,6 +53,8 @@ A truth has one owner, and everybody else asks it.
 | What a name means | [`Checking.meaning`](front/checking.puck): one thing in a whole module |
 | In which order declarations are worked out | [`Ordering`](front/ordering.puck), from the names in them |
 | What a number can be, and how two are to each other | [`Knowledge`](front/knowledge.puck): checks, code and messages ask the same facts |
+| Where the `where` of a struct or a state is asked, and where it is known | [`Keeping`](front/keeping.puck) |
+| How wide a number is worked out, or that none is wide enough | [`Widths`](front/widths.puck), for the check and the code alike |
 | Which failed check gets which words | [`Proving`](front/proving.puck) |
 | Which type of the machine a number takes, and of which pieces a value is | [`Lowered`](front/lowered.puck) |
 | Which functions a program has, and what each is called | [`Versions`](front/versions.puck) |
@@ -109,9 +111,11 @@ place among those of its function. What a function does (its effects) is closed 
 passes work on ([`Edited`](edited.puck)). What was proved is not asked again, and what is never reached has no code.
 
 - **Numbers.** A number has the type of its kind where it is known to be one of that. One that may lie outside, as a sum
-  on the way to a quotient, takes the least type of 32, 64, 128 or 256 bits that has all that it can be. Where only low
-  bits are read, a wrapping step gives them. [`Counting`](front/counting.puck) has the steps for numbers, and
-  [`Quads`](front/quads.puck) those of 256 bits, which are four words.
+  on the way to a quotient, takes the least type of 32, 64 or 128 bits that has all that it can be, or as many words as
+  that needs. Where only low bits are read, a wrapping step gives them. No number is cut to the widest type there is:
+  [`Widths`](front/widths.puck) finds the width, or says that there is none, and then the source is refused.
+  [`Counting`](front/counting.puck) has the steps for numbers, and [`LongNumbers`](front/longnumbers.puck) those for
+  numbers of several words.
 - **Values of several numbers are their pieces**, one behind the other. What holds one of several things is the words
   that it takes in memory. A place is an address and a distance, and has bytes only from here on.
 - **Ways.** If one way alone goes on behind a construct, what comes behind is written into that way, so an early return

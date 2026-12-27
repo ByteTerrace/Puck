@@ -529,6 +529,11 @@ positional fn named(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Ch
     if first == "Host" { return host(&c, node, at) }
     if first == "State" { return state(&c, node, at) }
   }
+  if words == 3 and c.word(node, 2) == "State" and what.means == .nothing {
+    // The state of another module, if that shows it.
+    let m = &c.home_of(c.module_named(c.name(node, 0)))[0] else { return c.unknown }
+    if m.is_state_exported and m.state != 0 { return m.state }
+  }
   // The names of the members of a population, and the population that a parameter takes.
   if (words == 3 or words == 5 or words == 7) and c.word(node, sat(words - 1)) == "Id" {
     let names = names_said(&c, node, words)

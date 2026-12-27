@@ -1118,16 +1118,6 @@ positional fn atom_of(c: &Checking.Checking, taken: [Checking.Taken], term: Modu
   return c.draft.atom((taken[term.of] else Checking.Taken()).value, term.atom)
 }
 
-/// Puts what the `where` of the struct [type] says of its members, for the value [at] that [node] makes.
-export positional fn keeps_facts(c: &Checking.Checking, at: u32, type: u32, node: u32) {
-  let d = &c.draft
-  let facts = c.listed(c.row(type).is.facts)
-  for k in 0..length(facts) {
-    let step = d.check(.keeps, stack([at]), type, node, c.fails)
-    if let own = &d.steps.used()[step] { own.number = sat(u32(k)) }
-  }
-}
-
 /// The function [name] of the module [home] that can be called behind a value of a type of that module, or
 /// [Checking.nowhere].
 export positional fn function_of(c: &Checking.Checking, home: u32, name: [u8]) -> u32 {

@@ -11,6 +11,7 @@ import Dispatching
 import Entering
 import Feeding
 import Grammar
+import Keeping
 import Modules
 import Ordering
 import Pages
@@ -165,6 +166,7 @@ export positional fn read_body(c: &Checking.Checking, at: u32) {
   let d = &c.draft
   if not d.is_dead {
     if f.gives == 0 or f.role == .script {
+      if f.role != .tick { Keeping.ends(&c, block) }
       d.give_back([])
     } else {
       c.tell_at(

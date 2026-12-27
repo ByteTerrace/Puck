@@ -129,7 +129,6 @@ positional fn asked(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.St
     holds { missing(&c, own) }
     claim { relation(&c, own) }
     keeps { kept(&c, own) }
-    scales { wide(&c, own.node) }
     turns { }
     trips { trips(&c, own) }
     lasts { lasts(&c, &k, own, one, b) }
@@ -920,6 +919,20 @@ positional fn relation(c: &Checking.Checking, own: Core.Step) {
 positional fn kept(c: &Checking.Checking, own: Core.Step) {
   let is = c.row(own.type).is
   let fact = c.listed(is.facts)[own.number] else { return }
+  if is.marks & .state != .none {
+    state_kept(&c, own.node, c.text(fact.name))
+    return
+  }
+  if c.kind(own.node) == .Invoke and c.count(c.part(own.node, 1)) == 0 {
+    c.tell(
+      .R021,
+      own.node,
+      "The initial values of `{a}` violate `{b}`\nhelp: Give the members initial values that satisfy the relation together.\nplaceholder: 0",
+      Typing.told(&c, own.type),
+      c.text(fact.name),
+    )
+    return
+  }
   let is_assigned = c.kind(own.node) == .Assign
   c.tell(
     .R021,
@@ -929,6 +942,21 @@ positional fn kept(c: &Checking.Checking, own: Core.Step) {
         else "Cannot prove `{a}` for this value of `{b}`\nhelp: Check the relation before constructing the value or handle failure with `else`.\nplaceholder: 0",
     c.text(fact.name),
     Typing.told(&c, own.type),
+  )
+}
+
+// The state may not be as it [says] where [node] hands it on: a call, a `return`, or a block where the code ends.
+positional fn state_kept(c: &Checking.Checking, node: u32, says: [u8]) {
+  let f = c.m.functions.get(c.function) else Modules.Function()
+  let is_end = c.kind(node) == .Block
+  c.tell_at(
+    .R021,
+    if is_end then sat(c.tree.node(node).end - 1) else c.tree.node(node).first,
+    "Cannot prove `{a}` of the state {b}\nnote: The fields may be written one after the other. Here the module's other code, and the next tick, take what the state says for granted.\nhelp: Write the fields so that it holds again, or ask for it first with an `if`.\nplaceholder: ",
+    says,
+    if is_end then c.kept.joined(["where `", c.text(f.name), "` ends"])
+        else if c.kind(node) == .Return then "at this `return`"
+        else "before this call",
   )
 }
 

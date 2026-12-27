@@ -1,0 +1,10 @@
+/// The number that a struct leaves open is what its type has there, and not one that the function around it calls the
+/// same.
+module Mixed
+struct Ring { of: [i32; N] first: u32 count: u32 } where N in 1..=64 where count <= N and first < N
+
+fn set(to: &Ring(8), other: &Ring(N), at: u32 in 0..N) where N in 1..=64 { to.first = at }  // says R021 placeholder
+
+fn put(to: &Ring(8), at: u32 in 0..=8) { to.first = at }  // says R021 placeholder
+
+fn get(to: &Ring(64), other: &Ring(N)) -> u32 in 0..N where N in 1..=64 { return to.first }  // says R015

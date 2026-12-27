@@ -1,0 +1,245 @@
+/// Asks what the `where` of a struct or of a state says of its numbers, wherever somebody could have broken it:
+///
+///     struct Span { low: u32 = 0 high: u32 = 9 } where low <= high
+///     state { vault: u32 in 0..=9 = 9 purse: u32 in 0..=9 = 0 } where vault + purse == 9
+///
+/// What a struct says holds in every value of it, and wherever one lies. So it is asked where one is made and behind
+/// each write to a member that it names, and it is known wherever such a member is read.
+///
+/// The fields of a state are written one after the other, and in between they can be anything. So what a state says is
+/// known only where somebody proved it: where a function begins that gets the state, and behind a call that got it
+/// ([Core.Op.trust]). It is asked where somebody else gets the state next: in front of such a call, and wherever the
+/// function ends. A script goes on over many ticks, so it writes no field that is named here.
+module Keeping
+import Amounts
+import Checking
+import Core
+import Edges
+import Lists
+import Modules
+import Types
+import Typing
+import Views
+
+const nowhere: u32 = Checking.nowhere
+
+// ---- What a fact says
+
+// The numbers of the fact [one] of a struct: the constant, and four for each number that it names.
+positional fn numbers_of(c: &Checking.Checking, one: Types.Part, to: &Lists.List(i256)) {
+  let bytes = c.text(one.start)
+  for k in 0..length(bytes) / 32 { c.work.push(&to, wrap(i256(Views.read_number(bytes, sat(u32(32 * k)), 32, 0u256)))) }
+}
+
+// Whether the fact [one] of a struct speaks of its member [nth], or of the lane [lane] of that alone.
+positional fn speaks_of(c: &Checking.Checking, one: Types.Part, nth: u32, lane: u32) -> bool {
+  let numbers = stack(Lists.List(i256))
+  numbers_of(&c, one, &numbers)
+  for k in 0..(max(numbers.count, 1) - 1) / 4 {
+    let at = numbers.get(3 + 4 * i64(k)) else 0
+    if numbers.get(1 + 4 * i64(k)) == nth and (lane == nowhere or at == lane + 1) { return true }
+  }
+  return false
+}
+
+/// Whether the fact [one] of a struct does not hold for what its members [parts] begin with, or for zeros if there are
+/// none of these.
+export positional fn breaks(c: &Checking.Checking, parts: [Types.Part], one: Types.Part) -> bool {
+  let numbers = stack(Lists.List(i256))
+  numbers_of(&c, one, &numbers)
+  var said = Edges.of(numbers.get(0) else 0)
+  for k in 0..(max(numbers.count, 1) - 1) / 4 {
+    let nth = numbers.get(1 + 4 * i64(k)) else 0
+    let atom = numbers.get(2 + 4 * i64(k)) else 0
+    let lane = numbers.get(3 + 4 * i64(k)) else 0
+    let times = Edges.of(numbers.get(4 + 4 * i64(k)) else 0)
+    if nth == Modules.amount {
+      // It has to hold for each number that the declaration allows.
+      let ends = Amounts.ends(&c, clamp(atom, 0, greatest(u32)))
+      said = said.plus((if times.near() > 0 then ends.high else ends.low).times(times))
+      continue
+    }
+    let part = parts[nth] else { continue }
+    said = said.plus(start_of(&c, part, atom, lane).times(times))
+  }
+  return Edges.End().is_below(said)
+}
+
+// The number that the lane [lane] of the atom [atom] of the member [part] begins with.
+positional fn start_of(c: &Checking.Checking, part: Types.Part, atom: i256, lane: i256) -> Edges.End {
+  if part.start == 0 { return Edges.End() }
+  let types = c.draft.atoms_of(part.type)
+  var at: u32 = 0
+  for k in 0..length(types) {
+    if atom == k { break }
+    at = sat(at + max(c.row(types[k]).is.lanes, 1))
+  }
+  let bytes = c.text(part.start)
+  let nth = sat(at + (if lane > 0 then sat(u32(lane - 1)) else 0))
+  let from: u32 = sat(nth * 32)
+  return if u64(from) + 32 > length(bytes) then Edges.End()
+      else Edges.of(wrap(i256(Views.read_number(bytes, from, 32, 0u256))))
+}
+
+// ---- Structs
+
+/// Asks all that the struct [type] says of its members, of the value or the place [at] that [node] makes.
+export positional fn made(c: &Checking.Checking, at: u32, type: u32, node: u32) {
+  for k in 0..length(c.listed(c.row(type).is.facts)) { ask(&c, at, type, sat(u32(k)), node, c.fails) }
+}
+
+/// Whether the struct [type] says something of its member [nth], or of the lane [lane] of that alone.
+export positional fn names(c: &Checking.Checking, type: u32, nth: u32, lane: u32) -> bool {
+  return any(for one in c.listed(c.row(type).is.facts) { speaks_of(&c, one, nth, lane) })
+}
+
+/// Asks what the struct [type] says of its member [nth], behind the write [node] to that or to its lane [lane], of the
+/// value or the place [whole] that has it now.
+export positional fn changed(c: &Checking.Checking, whole: u32, type: u32, nth: u32, lane: u32, node: u32) {
+  let facts = c.listed(c.row(type).is.facts)
+  for k in 0..length(facts) {
+    if speaks_of(&c, facts[k], nth, lane) { ask(&c, whole, type, sat(u32(k)), node, nowhere) }
+  }
+}
+
+/// The same for the write [node] to the place [to], if that is a member of a struct or a field of a state that says
+/// something of it.
+export positional fn written(c: &Checking.Checking, to: u32, lane: u32, node: u32) {
+  let d = &c.draft
+  let step = d.maker(to)
+  if step.op != .member { return }
+  let whole = d.reads(step)[0] else { return }
+  let type = c.row(d.type_of(whole)).is.of
+  if c.row(type).is.marks & .state == .none {
+    changed(&c, whole, type, step.number, lane, node)
+    return
+  }
+  if role(&c) != .script { return }
+  let one = first(for it in c.listed(c.row(type).is.facts) where speaks_of(&c, it, step.number, lane) { it }) else {
+    return
+  }
+  let target = c.first(node)
+  c.tell(
+    .R021,
+    if c.kind(target) == .Binary then c.first(target) else target,
+    "A script cannot write `{a}`, of which the state says `{b}`\nnote: A script goes on over many ticks, and what the state says has to hold in each.\nhelp: Write it in a function that takes `&State`, and call that from the script.\nplaceholder: ",
+    c.text((c.parts(type)[step.number] else Types.Part()).name),
+    c.text(one.name),
+  )
+}
+
+// Asks of the value or the place [at] what the struct [type] says in its clause [nth].
+positional fn ask(c: &Checking.Checking, at: u32, type: u32, nth: u32, node: u32, to: u32) {
+  let d = &c.draft
+  let step = d.check(.keeps, stack([at]), type, node, to)
+  if let own = &d.steps.used()[step] { own.number = nth }
+}
+
+/// Tells at [node] of which struct in [type] the members do not begin as its `where` says, if nothing of the type can
+/// begin for that. With an [around] they begin with zeros, as what the variant number 0 of that enum holds. Returns
+/// whether there is one.
+export positional fn breaks_at_start(
+  c: &Checking.Checking,
+  node: u32,
+  type: u32,
+  around: u32,
+) -> bool depth Checking.most_nested bound greatest(u32) {
+  let row = c.row(type)
+  if row.traits & (if around == 0 then .can_start else .has_zero) != .none { return false }
+  let parts = c.parts(type)
+  match row.is.form {
+    array { return breaks_at_start(&c, node, row.is.of, around) else false }
+    choice {
+      for one in parts {
+        if one.type != 0 and Views.is_zero(of = c.text(one.number)) {
+          return breaks_at_start(&c, node, one.type, type) else false
+        }
+      }
+      return false
+    }
+    record { }
+    else { return false }
+  }
+  for one in c.listed(row.is.facts) {
+    if not breaks(&c, if around == 0 then parts else [], one) { continue }
+    c.tell(
+      .R021,
+      node,
+      "The initial values of `{a}` violate `{b}`\nhelp: Give the members initial values that satisfy the relation together.\nplaceholder: 0",
+      Typing.told(&c, type),
+      c.text(one.name),
+    )
+    return true
+  }
+  for one in parts {
+    if (one.start == 0 or around != 0) and (breaks_at_start(&c, node, one.type, around) else false) { return true }
+  }
+  return false
+}
+
+// ---- The state
+
+// What the function does whose code is written.
+positional fn role(c: &Checking.Checking) -> Modules.Role {
+  return (c.m.functions.get(c.function) else Modules.Function()).role
+}
+
+/// The state that something of the type [type] leads to, if that says something of its fields, or 0.
+export positional fn state_behind(c: &Checking.Checking, type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form != .reference { return 0 }
+  let whole = c.row(is.of).is
+  return if whole.marks & .state != .none and whole.facts != 0 then is.of else 0
+}
+
+// Has it known that the state at [at] is as it says, since whoever had it before proved that.
+positional fn trust(c: &Checking.Checking, at: u32) {
+  let type = state_behind(&c, c.draft.type_of(at))
+  if type != 0 { let _ = c.draft.put(Core.Step(op = .trust, type = type), stack([at])) }
+}
+
+// Asks whether the state at [at] is as it says, at [node].
+positional fn keep(c: &Checking.Checking, at: u32, node: u32) {
+  let type = state_behind(&c, c.draft.type_of(at))
+  for k in 0..length(c.listed(c.row(type).is.facts)) { ask(&c, at, type, sat(u32(k)), node, nowhere) }
+}
+
+/// Knows what the state says where the function [f] begins. A `migrate` has yet to make it.
+export positional fn begins(c: &Checking.Checking, f: Modules.Function) {
+  if f.role == .test or f.role == .migrate or f.role == .script { return }
+  if c.plays {
+    if c.m.state != 0 { trust(&c, c.state) }
+    return
+  }
+  for k in 0..f.params.count { trust(&c, c.draft.given(k)) }
+}
+
+/// Knows it of the state at [at], which begins as it says, and which a `begin` or a `tick` that a test plays leaves so.
+export positional fn begun(c: &Checking.Checking, at: u32) { trust(&c, at) }
+
+/// Asks it of the state at [at] in front of the call [node], which plays a tick with it.
+export positional fn plays(c: &Checking.Checking, at: u32, node: u32) { keep(&c, at, node) }
+
+/// Asks what the state says where the function ends at [node], a `return` or the block of its code.
+export positional fn ends(c: &Checking.Checking, node: u32) {
+  if c.draft.is_dead or c.is_test { return }
+  let f = c.m.functions.get(c.function) else { return }
+  if f.role == .test or f.role == .script { return }
+  if c.plays {
+    if c.m.state != 0 { keep(&c, c.state, node) }
+    return
+  }
+  for k in 0..f.params.count { keep(&c, c.draft.given(k), node) }
+}
+
+/// Asks it of each state among the arguments [taken] in front of the call [node]. What a script calls gets one that
+/// nobody wrote to since it was proved.
+export positional fn hands(c: &Checking.Checking, taken: [Checking.Taken], node: u32) {
+  if role(&c) == .script { return }
+  for one in taken { keep(&c, one.value, node) }
+}
+
+/// Knows it of each behind the call: whoever had it proved it.
+export positional fn returned(c: &Checking.Checking, taken: [Checking.Taken]) {
+  for one in taken { trust(&c, one.value) }
+}

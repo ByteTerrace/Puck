@@ -12,6 +12,7 @@ import Checking
 import Core
 import Draft
 import Edges
+import Keeping
 import Linear
 import Lists
 import Modules
@@ -430,64 +431,28 @@ export positional fn of_struct(c: &Checking.Checking, node: u32, type: u32) -> u
   return if all.count == 0 then 0 else types.enter_parts(all.used())
 }
 
-/// The numbers of the fact [one] of a struct: the constant, and four for each number that it names.
-export positional fn numbers_of(c: &Checking.Checking, one: Types.Part, to: &Lists.List(i256)) {
-  let bytes = c.text(one.start)
-  for k in 0..length(bytes) / 32 { c.work.push(&to, wrap(i256(Views.read_number(bytes, sat(u32(32 * k)), 32, 0u256)))) }
-}
-
 /// Which start values of the members [parts] are not as the [facts] say: those of the declaration, or zeros. The first
 /// are told at the clause in [node] if each member has one.
 export positional fn starts(c: &Checking.Checking, node: u32, parts: [Types.Part], facts: u32) -> Types.Marks {
   var marks: Types.Marks = .none
   let all_begin = all(for one in parts { one.start != 0 or one.by != 0 or c.row(one.type).traits & .begins != .none })
   for one in c.listed(facts) {
-    let numbers = stack(Lists.List(i256))
-    numbers_of(&c, one, &numbers)
-    var said = Edges.of(numbers.get(0) else 0)
-    let zero = said
-    for k in 0..(max(numbers.count, 1) - 1) / 4 {
-      let nth = numbers.get(1 + 4 * i64(k)) else 0
-      let atom = numbers.get(2 + 4 * i64(k)) else 0
-      let lane = numbers.get(3 + 4 * i64(k)) else 0
-      let times = numbers.get(4 + 4 * i64(k)) else 0
-      if nth == Modules.amount {
-        // It has to hold for each number that the declaration allows.
-        let ends = Amounts.ends(&c, clamp(atom, 0, greatest(u32)))
-        said = said.plus((if times > 0 then ends.high else ends.low).times(Edges.of(times)))
-        continue
-      }
-      let part = parts[nth] else { break }
-      let number = start_of(&c, part, atom, lane)
-      said = said.plus(number.times(Edges.of(times)))
-    }
-    if Edges.End().is_below(zero) { marks = marks | .fails_zero }
-    if not Edges.End().is_below(said) { continue }
+    if Keeping.breaks(&c, [], one) { marks = marks | .fails_zero }
+    if not Keeping.breaks(&c, parts, one) { continue }
     marks = marks | .fails
     if not all_begin { continue }
-    c.tell(
-      .R021,
-      c.child(node, .Fact),
-      "The initial values of `{a}` violate `{b}`",
-      c.tree.declared(node),
-      c.text(one.name),
-    )
+    let clause = c.child(node, .Fact)
+    if c.kind(node) == .State {
+      c.tell(
+        .R021,
+        clause,
+        "The start values of the state do not satisfy `{a}`\nhelp: Give the fields start values that do.\nplaceholder: ",
+        c.text(one.name),
+        "",
+      )
+      continue
+    }
+    c.tell(.R021, clause, "The initial values of `{a}` violate `{b}`", c.tree.declared(node), c.text(one.name))
   }
   return marks
-}
-
-// The number that the lane [lane] of the atom [atom] of the member [part] begins with.
-positional fn start_of(c: &Checking.Checking, part: Types.Part, atom: i256, lane: i256) -> Edges.End {
-  if part.start == 0 { return Edges.End() }
-  let types = c.draft.atoms_of(part.type)
-  var at: u32 = 0
-  for k in 0..length(types) {
-    if atom == k { break }
-    at = sat(at + max(c.row(types[k]).is.lanes, 1))
-  }
-  let bytes = c.text(part.start)
-  let nth = sat(at + (if lane > 0 then sat(u32(lane - 1)) else 0))
-  let from: u32 = sat(nth * 32)
-  return if u64(from) + 32 > length(bytes) then Edges.End()
-      else Edges.of(wrap(i256(Views.read_number(bytes, from, 32, 0u256))))
 }

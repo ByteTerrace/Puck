@@ -543,6 +543,20 @@ export positional fn param(d: &Draft, type: u32, nth: u32, name: u32) -> u32 {
   return d.room.put(&d.values, Core.Value(is = .param, type = type, of = nth, name = name))
 }
 
+/// The value that the parameter [nth] of the function has, or [Core.nowhere] while it has none.
+export positional fn given(d: &Draft, nth: u32) -> u32 {
+  let at = first_position(for one in d.values.used() where one.is == .param and one.of == nth) else { return nowhere }
+  return at
+}
+
+/// The same as [make], for members that the source puts together: what the type says of them is asked, and not known.
+export positional fn make_fresh(d: &Draft, type: u32, atoms: [u32]) -> u32 {
+  let before = d.steps.count
+  let at = d.make(type, atoms)
+  if let one = &d.steps.used()[before] { one.flags = one.flags | .fresh }
+  return at
+}
+
 /// The code as it is by now.
 export positional fn show(d: &Draft, to: &Core.Body) {
   to.steps = d.steps.used()

@@ -262,6 +262,7 @@ positional fn state(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
     let types = &c.types[0] else { return 0 }
     return c.typed(Types.Type(
       form = .record,
+      marks = .state,
       name = own.name,
       home = c.m.name,
       parts = types.enter_parts(parts.used()),
@@ -289,7 +290,7 @@ positional fn state(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
     )
     return 0
   }
-  return entered(&c, own, own.name, parts.used(), .none)
+  return entered(&c, own, own.name, parts.used(), .state)
 }
 
 // Tells what the field [node] of the state cannot be. A world has to know what it begins with, so where its type does

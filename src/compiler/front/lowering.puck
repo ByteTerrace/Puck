@@ -686,7 +686,7 @@ positional fn asks_of(w: &Lowering, at: u32, own: Core.Step) -> bool {
       // What a block changes is what the call gives then, and what the next run begins with.
       for v in reads { is_new = marks(&w, v, true) or is_new }
     }
-    note, assume { }
+    note, assume, trust { }
     else {
       for v in reads { is_new = marks(&w, v, true) or is_new }
       if own.region != 0 {
@@ -1853,7 +1853,7 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
   let types = &l.types[0] else { return }
   match own.op {
     // What a value is made of stands for its atoms, wherever somebody asks for one.
-    nothing, check, assume, note, make, variant { }
+    nothing, check, assume, trust, note, make, variant { }
     member {
       let of = l.type_at(a)
       let offsets = types.types(l.row(of).offsets)

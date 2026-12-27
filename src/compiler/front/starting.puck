@@ -2,6 +2,7 @@
 module Starting
 import Checking
 import Core
+import Keeping
 import Modules
 import Opening
 import Preparing
@@ -35,6 +36,7 @@ export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) 
   }
   // What a script begins with lies in the state.
   if f.role != .script { Stating.enter(&c, f) }
+  Keeping.begins(&c, f)
 }
 
 // Notes the names of the variables to whose members something in [block] is assigned.

@@ -28,6 +28,7 @@ import Exacts
 import Gathering
 import Grammar
 import HostTables
+import Keeping
 import Kinds
 import Lists
 import Modules
@@ -2474,6 +2475,10 @@ struct Target {
   type: u32 = 0
   lane: u32 = nowhere
   is_there: bool = false
+  // The struct that it is the member [nth] of, or that its vector is, and where its numbers begin in the variable.
+  whole: u32 = 0
+  whole_first: u32 = 0
+  nth: u32 = 0
 }
 
 positional fn target_of(c: &Checking.Checking, node: u32) -> Target depth 128 bound 4096 {
@@ -2495,6 +2500,9 @@ positional fn target_of(c: &Checking.Checking, node: u32) -> Target depth 128 bo
     let nth = first_position(for one in parts where one.name == run) else { return Target() }
     own.first = sat(base.first + (c.draft.firsts_of(base.type)[nth] else 0))
     own.type = parts[nth].type
+    own.whole = base.type
+    own.whole_first = base.first
+    own.nth = sat(u32(nth))
     return own
   }
   if is.form == .plain and is.lanes > 1 {
@@ -2548,14 +2556,14 @@ positional fn assign(c: &Checking.Checking, node: u32) {
 positional fn assign_there(c: &Checking.Checking, node: u32, one: u32) {
   // `x += e` is a sum, whose sign ends with the `=`; `wrap(x += e)` has it in its brackets.
   if c.kind(one) == .Binary and c.tree.adds(node) {
-    step_by(&c, one, .nothing, one)
+    step_by(&c, one, .nothing, one, node)
     return
   }
   if c.kind(one) == .Invoke {
     let inner = c.first(c.part(c.part(one, 1), 0))
     let word = c.word(one, 0)
     if c.kind(inner) == .Binary and (word == "wrap" or word == "sat") and c.tree.adds(c.part(c.part(one, 1), 0)) {
-      step_by(&c, inner, if word == "wrap" then .wrap else .saturate, one)
+      step_by(&c, inner, if word == "wrap" then .wrap else .saturate, one, node)
       return
     }
   }
@@ -2582,13 +2590,13 @@ positional fn assign_there(c: &Checking.Checking, node: u32, one: u32) {
       return
     }
     let made = placed(&c, from, to.type)
-    set_target(&c, to, if made == nowhere then c.draft.unknown_value(to.type) else made)
+    set_target(&c, to, if made == nowhere then c.draft.unknown_value(to.type) else made, node)
     return
   }
   if let lane = lane_there(&c, one) {
     let single = Operators.lane_of(&c, lane.found.type)
     let made = placed(&c, from, single)
-    if made != nowhere { put_lane(&c, lane, made) }
+    if made != nowhere { put_lane(&c, lane, made, node) }
     return
   }
   let found = expression(&c, one, 0)
@@ -2631,17 +2639,33 @@ positional fn lane_there(c: &Checking.Checking, node: u32) -> Lane? {
   return Lane(found = found, nth = clamp(known.near(), 0, 3))
 }
 
-// Writes [made] into the lane [to]. The others stay.
-positional fn put_lane(c: &Checking.Checking, to: Lane, made: u32) {
+// Writes [made] into the lane [to] for the assignment [node]. The others stay.
+positional fn put_lane(c: &Checking.Checking, to: Lane, made: u32, node: u32) {
   let d = &c.draft
   let type = to.found.type
   let was = d.work(Core.Step(op = .load, type = type), stack([to.found.value]))
   let now = d.pure(Core.Step(op = .insert, type = type, number = to.nth), stack([was, made]))
   let _ = d.put(Core.Step(op = .store, type = type), stack([to.found.value, now]))
+  Keeping.written(&c, to.found.value, to.nth, node)
 }
 
-// Has the variable, the member or the lane [to] stand for [made].
-positional fn set_target(c: &Checking.Checking, to: Target, made: u32) {
+// Has the variable, the member or the lane [to] stand for [made], which the assignment [node] says.
+positional fn set_target(c: &Checking.Checking, to: Target, made: u32, node: u32) {
+  put_target(&c, to, made)
+  if to.whole == 0 or not Keeping.names(&c, to.whole, to.nth, to.lane) { return }
+  // What the struct around says is asked of the whole that the variable is now.
+  let d = &c.draft
+  let atoms = stack(Lists.List(u32))
+  for k in 0..length(d.atoms_of(to.whole)) {
+    let at: u32 = sat(sat(to.local + 1) + sat(to.whole_first + sat(u32(k))))
+    let one = d.locals.get(at) else { return }
+    if one.value == nowhere { return }
+    d.room.push(&atoms, one.value)
+  }
+  Keeping.changed(&c, d.make_fresh(to.whole, atoms.used()), to.whole, to.nth, to.lane, node)
+}
+
+positional fn put_target(c: &Checking.Checking, to: Target, made: u32) {
   let d = &c.draft
   let own = d.locals.get(to.local) else { return }
   if to.lane != nowhere {
@@ -2666,11 +2690,11 @@ positional fn set_target(c: &Checking.Checking, to: Target, made: u32) {
 positional fn write(c: &Checking.Checking, to: Checking.Found, from: u32, node: u32) {
   let d = &c.draft
   let is = c.row(to.type).is
-  let _ = node
   if c.row(to.type).traits & .in_place == .none {
     let made = placed(&c, from, to.type)
     if made == nowhere { return }
     let _ = d.put(Core.Step(op = .store, type = to.type), stack([to.value, made]))
+    Keeping.written(&c, to.value, nowhere, node)
     Stirring.stirred(&c, to.value, to.type)
     return
   }
@@ -2736,8 +2760,8 @@ positional fn array_from(c: &Checking.Checking, to: Checking.Found, found: Check
 }
 
 // `x += e`, where a sum that does not fit [becomes] another number: the target is worked out once, then read, and then
-// what is added.
-positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around: u32) {
+// what is added. The assignment is [whole].
+positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around: u32, whole: u32) {
   let d = &c.draft
   let x = c.first(node)
   let y = c.part(node, 1)
@@ -2752,14 +2776,14 @@ positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around
     }
     let was = expression(&c, x, 0)
     let made = stepped(&c, op, was, y, node, becomes, to.type, around)
-    set_target(&c, to, if made == nowhere then d.unknown_value(to.type) else made)
+    set_target(&c, to, if made == nowhere then d.unknown_value(to.type) else made, whole)
     return
   }
   if let one = lane_there(&c, x) {
-    let whole = read(&c, one.found, x)
+    let vector = read(&c, one.found, x)
     let single = Operators.lane_of(&c, one.found.type)
-    let made = stepped(&c, op, lane(&c, whole, one.nth), y, node, becomes, single, around)
-    if made != nowhere { put_lane(&c, one, made) }
+    let made = stepped(&c, op, lane(&c, vector, one.nth), y, node, becomes, single, around)
+    if made != nowhere { put_lane(&c, one, made, whole) }
     return
   }
   let found = expression(&c, x, 0)
@@ -2772,6 +2796,7 @@ positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around
   let made = stepped(&c, op, was, y, node, becomes, found.type, around)
   if made == nowhere { return }
   let _ = d.put(Core.Step(op = .store, type = found.type), stack([found.value, made]))
+  Keeping.written(&c, found.value, nowhere, whole)
 }
 
 positional fn stepped(
@@ -3479,10 +3504,12 @@ positional fn give_back(c: &Checking.Checking, node: u32) {
   }
   if c.played != nowhere and is_empty {
     // Behind a `tick` the scripts go on, however it ended.
+    Keeping.ends(&c, node)
     d.leave(c.played, [])
     return
   }
   if is_empty {
+    Keeping.ends(&c, node)
     if f.gives != 0 {
       c.tell(.T022, node, "`{a}` has to return a value\nhelp: Give the value of its result.", c.text(f.name), "")
     }
@@ -3502,6 +3529,7 @@ positional fn give_back(c: &Checking.Checking, node: u32) {
     return
   }
   let made = placed(&c, part, f.gives)
+  Keeping.ends(&c, node)
   if made == nowhere {
     d.is_dead = true
   } else if f.role == .script {
@@ -4358,7 +4386,9 @@ positional fn call_made(
   let known = worked_out(&c, own, taken)
   if known != 0 { return Operators.value(&c, c.amount(known, type), type) }
   let step = Core.Step(op = .call, type = type, node = node, number = of, other = given)
+  Keeping.hands(&c, taken, node)
   let made = hand_over(&c, node, step, own, taken, t.given)
+  Keeping.returned(&c, taken)
   if c.has_rows { for k in 0..length(taken) { Stirring.handed(&c, c.param_of(own, k).type, taken[k].value) } }
   if type == 0 { return Checking.Found(is = .nothing) }
   if made == nowhere { return c.broken() }
@@ -4785,10 +4815,8 @@ positional fn record_of(c: &Checking.Checking, node: u32, args: u32, type: u32, 
     if own == nowhere { return c.broken() }
     for m in 0..length(d.atoms_of(now[k].type)) { d.room.push(&atoms, d.atom(own, sat(u32(m)))) }
   }
-  let made_at = d.steps.count
-  let at = d.make(made_type, atoms.used())
-  if let one = &d.steps.used()[made_at] { one.flags = one.flags | .fresh }
-  Calling.keeps_facts(&c, at, made_type, node)
+  let at = d.make_fresh(made_type, atoms.used())
+  Keeping.made(&c, at, made_type, node)
   return Operators.value(&c, at, made_type)
 }
 
@@ -4842,6 +4870,11 @@ positional fn put_made(
       fill(&c, there, one.found, one.node) else { return }
     }
   }
+  // What is made in its place has no value that an `else` could leave out.
+  let fails = c.fails
+  c.fails = nowhere
+  Keeping.made(&c, to.value, to.type, found.node)
+  c.fails = fails
   Stirring.stirred(&c, to.value, to.type)
 }
 
@@ -5241,8 +5274,9 @@ positional fn room_here(c: &Checking.Checking, node: u32, args: u32, want: u32) 
       let _ = d.put(Core.Step(op = .store, type = type), stack([at, own]))
       return made
     }
-    if not Rooms.can_begin(&c, type, one) { return c.broken() }
+    if not Rooms.can_begin(&c, type, one, node) { return c.broken() }
     let _ = d.put(Core.Step(op = .begin, flags = .made, type = type), stack([at]))
+    Keeping.begun(&c, at)
     return made
   }
   // A value: room of its type, with that in it.
@@ -5266,7 +5300,7 @@ positional fn elements_here(c: &Checking.Checking, node: u32, type: u32) -> Chec
     let _ = index(&c, size)
     return c.broken()
   }
-  if not Rooms.can_begin(&c, of, c.first(type)) { return c.broken() }
+  if not Rooms.can_begin(&c, of, c.first(type), node) { return c.broken() }
   let view = c.typed(Types.Type(form = .view, marks = .writes, of = of))
   if Typing.names_open(&c, size) or Typing.constant(&c, size, .u64) != none {
     let count = Typing.counted(&c, size, Typing.most_of(&c, of))
@@ -5799,7 +5833,10 @@ export positional fn whole_tick(c: &Checking.Checking, node: u32) {
   let d = &c.draft
   c.played = d.begin_way(Core.Step(op = .attempt, flags = .made), [])
   let _ = d.enter(c.played)
-  if node != nowhere { block(&c, node) }
+  if node != nowhere {
+    block(&c, node)
+    Keeping.ends(&c, node)
+  }
   d.leave(c.played, [])
   d.end()
   let _ = d.close(c.played, [])
@@ -6262,6 +6299,7 @@ positional fn state_here(c: &Checking.Checking, node: u32, type: u32) -> Checkin
   let d = &c.draft
   let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true), node = node), [])
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = type), stack([at]))
+  Keeping.begun(&c, at)
   var made = place(&c, at, type, true)
   made.is_made = true
   let begin = if type == c.m.state then Playing.played(&c, .begin) else nowhere
@@ -6282,6 +6320,7 @@ positional fn state_here(c: &Checking.Checking, node: u32, type: u32) -> Checkin
   d.room.push(&given, d.number(c.plain(.u64), 1))
   for _ in c.m.inputs.used() { d.room.push(&given, d.number(c.plain(.ptr), 0)) }
   let _ = d.put(Core.Step(op = .play, node = node, number = begin), given.used())
+  Keeping.begun(&c, at)
   return made
 }
 
@@ -6314,7 +6353,9 @@ positional fn played(c: &Checking.Checking, node: u32, at: u32, args: u32) -> Ch
     d.room.push(&given, there)
   }
   if not is_right { return c.broken() }
+  Keeping.plays(&c, own, node)
   let _ = d.put(Core.Step(op = .play, node = node, number = at), given.used())
+  Keeping.begun(&c, own)
   if c.has_rows { Stirring.stirred(&c, own, c.m.state) }
   return Checking.Found(is = .nothing)
 }
