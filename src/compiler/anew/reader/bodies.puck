@@ -1062,6 +1062,8 @@ positional fn call(
     let type = Applications.due(&c, &state, k)
     if type == 0 { continue }
     let one = state.taken[k] else { continue }
+    // What waited for the version is all that the parameter takes, as one whose type was said at once.
+    if one.found.is == .waiting { let _ = Settling.wants_whole(&c, one.node, type) }
     Applications.stored_as(&c, &state, k, stored(&c, one.found, type, one.node))
   }
   let ready = stack(Applications.Ready())
@@ -1289,6 +1291,11 @@ export positional fn settled(c: &Writing.Writer, found: Writing.Found, type: u32
 positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most_deep bound greatest(u32) {
   let vector = Settling.vector_in(&c, node)
   if vector != nowhere {
+    // Decimals in a shader are `float32` where nothing says more.
+    if c.shades and Calling.decimal_in(&c, node) != nowhere {
+      let lanes = min(c.s.count(vector), 4)
+      return expression(&c, node, Operators.spread(&c, c.s.plain(.float32), lanes))
+    }
     Settling.untyped(&c, Settling.waiting(&c, vector), vector)
     return c.broken()
   }

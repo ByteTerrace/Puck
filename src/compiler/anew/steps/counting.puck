@@ -1093,6 +1093,12 @@ positional fn floated(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let type = l.class(own.value)
   let from = l.plain(l.body.value(a).type)
   if from == type { return l.as_type(a, type) }
+  // A struct out of a snapshot has its fixed-point numbers as a stage shows them, floating-point ones already, where a
+  // number that was read by itself is told apart by [Showing.step].
+  if l.is_carded() and from.kind.is_fixed() and l.words_in(a) == 0 {
+    let had = l.one(a)
+    if l.c.type(had).kind.is_float() { return l.into(had, type) }
+  }
   return l.of_one(.convert, l.as_type(a, from), type)
 }
 

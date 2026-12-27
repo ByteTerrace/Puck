@@ -184,6 +184,29 @@ positional fn at_memory(w: &Work, note: Assembler.Note, m: Mem) {
   w.n.add(made)
 }
 
+/// The instruction [row] that moves between [m] and the register [a] the lanes that the mask of [veil] names: from
+/// [m] if [reads], else to it.
+export positional fn move_masked(
+  w: &Work,
+  row: Instructions.Named,
+  size: u8,
+  a: u8,
+  m: Mem,
+  veil: u8,
+  reads: bool,
+) {
+  let note = Assembler.Note(
+    row = row.row,
+    member = row.member,
+    size = size,
+    a = if reads then a else Assembler.memory,
+    b = if reads then Assembler.memory else a,
+    count = 2,
+    veil = veil,
+  )
+  w.at_memory(note, m)
+}
+
 /// The instruction [row] that reads [m], with the register [a] in front.
 export positional fn memory(w: &Work, row: Instructions.Named, size: u8, a: u8, m: Mem) {
   let note = Assembler.Note(row = row.row, member = row.member, size = size, a = a, b = Assembler.memory, count = 2)

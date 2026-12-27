@@ -89,6 +89,14 @@ export enum Op: u8 {
   vector_pack = 63     /// d = the lanes of u0, [Ins.disp] bytes each, whose bit of the general u1 is set, side by
                        /// side from the lowest, and zeros.
   vector_order = 64    /// d = the four words of u0 in the order that [Ins.number] names, two bits each.
+  /// The four below work on 64 bytes, with a mask that is a general register with a bit for each lane:
+  /// d = the bits of the lanes of [Ins.disp] bytes in which u0 and u1 compare as the step [Ins.member] says,
+  mask_compare = 65
+  mask_choose = 66     /// d = u1 in the lanes whose bits u2 has, else u0.
+  /// d = the lanes at u0 + u1 * [Ins.scale] + [Ins.disp] whose bits u2 has, of [Ins.number] bytes each, and zeros. The
+  /// places of the others are not touched.
+  mask_load = 67
+  mask_store = 68      /// Writes the lanes of u2 whose bits u3 has to such places.
 }
 
 /// Which registers an instruction writes by itself, and when.

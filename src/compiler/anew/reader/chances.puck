@@ -18,6 +18,7 @@ import Core
 import Draft
 import Lists
 import Modules
+import Naming
 import Origins
 import Scripting
 
@@ -25,6 +26,31 @@ const nowhere: u32 = Core.nowhere
 
 // How many words of a source one run of the script of a struct has to itself.
 const drawn_by_one: u32 = 1 << 16
+
+/// Tells `T042` for a draw of the module whose source is drawn from the other way further up: `next_random` counts the
+/// words of a source, and an index of `random_at` could name one that was counted.
+export positional fn mixed(c: &Writing.Writer) {
+  if c.s.m.randoms.count == 0 { return }
+  let seen: &[u8] = c.work.zeros(c.s.m.randoms.count)
+  let top = c.s.node
+  for node in top..max(top, c.s.tree.node(top).next) {
+    if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name { continue }
+    let name = c.s.word(node, 0)
+    if name != "next_random" and name != "random_at" { continue }
+    let source = c.s.first(c.s.first(c.s.part(node, 1)))
+    if source == nowhere or c.s.kind(source) != .Name { continue }
+    let what = c.s.meaning(c.s.name(source, 0))
+    if what.means != .random or (c.s.m.randoms.get(what.at) else Modules.Random()).is_timeless { continue }
+    let way: u8 = if name == "random_at" then 2 else 1
+    let had = seen[what.at] else 0
+    if had == 0 { seen[what.at] = way else { continue } }
+    if had == 0 or had == way { continue }
+    let text = c.s.tree.text_of(source)
+    let say = "The draws from `{a}` mix `next_random` with `random_at`\nhelp: Choose one way to draw from this source."
+    c.s.tell(.T042, node, say, text, "")
+    Naming.instead(&c.s, node, if way == 2 then "\nplaceholder: next_random({a})" else "\nplaceholder: random_at({a}, 0)")
+  }
+}
 
 /// The variable that counts on where the node [node] draws, or [nowhere] for one that does not.
 export positional fn count_of(c: &Writing.Writer, node: u32) -> u32 {
@@ -62,6 +88,27 @@ positional fn draws_from(c: &Writing.Writer, node: u32, nth: u32) -> bool {
   return source != nowhere
       and c.s.kind(source) == .Name
       and c.s.name(source, 0) == (c.s.m.randoms.get(nth) else Modules.Random()).name
+}
+
+/// Tells the draw [node] of the source [source] if one in front of it takes the other form, with or without an index:
+/// the two would give out the same words.
+export positional fn one_form(c: &Writing.Writer, source: u32, node: u32, has_index: bool) {
+  let own = c.s.m.randoms.get(source) else Modules.Random()
+  let other = if has_index then "next_random" else "random_at"
+  if own.node == nowhere { return }
+  for at in own.node..max(own.node, node) {
+    if c.s.kind(at) != .Invoke or c.s.kind(c.s.first(at)) != .Name or c.s.word(at, 0) != other { continue }
+    let named = c.s.first(c.s.first(c.s.part(at, 1)))
+    if named == nowhere or c.s.kind(named) != .Name or c.s.name(named, 0) != own.name { continue }
+    c.s.tell(
+      .T042,
+      node,
+      "`{a}` is drawn from both with and without an index\nhelp: Use one form per source, or declare a second source.",
+      c.s.text(own.name),
+      "",
+    )
+    return
+  }
 }
 
 /// Has each block count from its beginning again, behind a `wait`.

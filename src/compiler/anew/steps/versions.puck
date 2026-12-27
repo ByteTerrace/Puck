@@ -359,6 +359,7 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
     if let one = &v.all.used()[nth] {
       one.lacks = unit.lacks
       one.op = unit.op
+      one.node = unit.node
     }
     v.misses = v.misses or unit.lacks != nowhere
     for k in 0..unit.externals.count {

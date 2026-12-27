@@ -16,7 +16,9 @@ import Naming
 import Opening
 import Reckoning
 import Scripting
+import Signing
 import Stating
+import Stirring
 import Types
 import Typing
 import UsedBits
@@ -52,6 +54,7 @@ export positional fn type(
   // A circle was told while its names were followed.
   if (c.s.m.declared.get(at) else own).state == .broken { return }
   let _ = c.s.m.declared.set(index = at, item = row)
+  if own.is_exported and row.state == .known { Signing.members_shown(&c, row.type, own.node) }
   if own.sort == .state { c.s.m.state = row.type }
 }
 
@@ -76,7 +79,7 @@ positional fn record(
     c.s.book.more(end, end, "\nplaceholder:  value: u32 ")
     return 0
   }
-  if own.is_positional and parts.count == 1 {
+  if own.is_positional and takes_one(&c, parts.used()) {
     c.s.tell_at(
       .T010,
       sat(c.s.tree.node(node).first + (if own.is_exported then 1 else 0)),
@@ -128,6 +131,17 @@ positional fn entered(
   if is.facts == 0 { return type }
   is.marks = is.marks | Stating.starts(&c, own.node, parts, is.facts)
   return c.s.typed(is)
+}
+
+// Whether a call of a struct with these members can have one argument: `Pair(p)` would be a `Pair` at the address `p`.
+positional fn takes_one(c: &Writing.Writer, parts: [Types.Part]) -> bool {
+  let first = parts[0] else { return false }
+  if length(parts) == 1 { return true }
+  let is = c.s.row(first.type).is
+  if is.form != .plain or is.kind != .ptr { return false }
+  return not any(for k in 1..length(parts) {
+    parts[k].start == 0 and c.s.row(parts[k].type).traits & .begins == .none
+  })
 }
 
 // The run of the names that the members of [node] had and that nobody uses again.
@@ -183,6 +197,18 @@ positional fn member(
     called = called(&c, node),
   )
   if not c.s.is_known(type) or not Typing.keeps(&c.s, type, c.s.first(node), at) {
+    own.type = c.s.desk.unknown
+    return own
+  }
+  let is = c.s.row(type).is
+  if is.form == .population and c.s.row(is.of).traits & .peopled != .none and Stirring.waits(&c, is.of) {
+    c.s.tell(
+      .T048,
+      c.s.part(c.s.first(node), 0),
+      "A struct with a population whose members have scripts cannot be a member of a population\nnote: The scripts of a population are found in the state and in its structs, not in the members of another one.\nhelp: Keep that population in a field of `state`, or in a struct that lies in the state.\nplaceholder: u32",
+      "",
+      "",
+    )
     own.type = c.s.desk.unknown
     return own
   }

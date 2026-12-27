@@ -184,7 +184,8 @@ positional fn load(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let vector = d.what == .value and (w.regs[d.value] else Lir.Reg()).vector
   if vector {
     let to = if at.at == .register then at.register else Seats.xmm15
-    let name = if i.bytes <= 4 then "movss" else if i.bytes <= 16 then "movups" else "movupd"
+    let name = if i.bytes <= 4 then "movss" else if i.bytes <= 16 then "movups"
+        else if i.bytes <= 32 then "movupd" else "movdqu64"
     w.memory(Seats.named(name), max(i.bytes, 4), to, m)
     w.put(d, to)
     return
@@ -215,7 +216,8 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       w.move(Notes.register(Seats.xmm15), at)
       from = Seats.xmm15
     }
-    let name = if i.bytes <= 4 then "movss" else if i.bytes <= 16 then "movups" else "movupd"
+    let name = if i.bytes <= 4 then "movss" else if i.bytes <= 16 then "movups"
+        else if i.bytes <= 32 then "movupd" else "movdqu64"
     w.into(Seats.named(name), max(i.bytes, 4), m, from)
     return
   }

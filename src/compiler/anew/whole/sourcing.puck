@@ -165,15 +165,20 @@ export positional fn beside_names(p: &Program, path: [u8], to: &Lists.List([u8])
   }
 }
 
+/// Where the node [node] of the unit [k] stands, [past] lines behind its own, as `file:line`.
+export positional fn place_of(p: &Program, k: u32, node: u32, past: u32) -> [u8] {
+  let unit = p.units.get(k) else { return "" }
+  let tree = &tree_of(unit)[0] else { return "" }
+  let source = tree.tokens.source
+  var at: u32 = sat(past + 1)
+  for n in 0..min(tree.start(node), length(source)) { if source[n] == '\n' { at = sat(at + 1) } }
+  return p.room.joined([unit.path, ":", p.room.decimal(at)])
+}
+
 /// Tells that the block at the node [node] of the unit [k] failed with [what], at the line [line] of the block, counted
 /// from 1 where it begins.
 export positional fn failed(p: &Program, k: u32, node: u32, line: u32, what: [u8]) {
-  let unit = p.units.get(k) else { return }
-  let tree = &tree_of(unit)[0] else { return }
-  let source = tree.tokens.source
-  var at: u32 = max(line, 1)
-  for n in 0..min(tree.start(node), length(source)) { if source[n] == '\n' { at = sat(at + 1) } }
-  complain(&p, p.room.joined([unit.path, ":", p.room.decimal(at)]), what)
+  complain(&p, place_of(&p, k, node, sat(max(line, 1) - 1)), what)
 }
 
 /// Says that a running world has the state [state] of the module [name], which its `migrate` takes over. Said before
@@ -341,12 +346,35 @@ positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   p.wrong = sat(p.wrong + 1)
 }
 
-// Whether something of the module [node] calls what has the name [word].
-positional fn calls(tree: &Grammar.Tree, node: u32, word: [u8]) -> bool {
-  let whole = tree.node(node)
-  return any(for k in whole.first..max(whole.first, whole.end) {
-    tree.tokens.text(k) == word and tree.tokens.token(wrap(k + 1)).kind == .OpenParen
-  })
+// Whether the unit [from] names the unit [to], or names one that does, as far as what is read with it goes.
+positional fn reaches(p: &Program, names: &Names, from: u32, to: u32) -> bool {
+  let t = &table(&p)[0] else { return false }
+  let seen: &[bool] = p.room.zeros(p.units.count)
+  let open = stack(Lists.List(u32))
+  p.room.push(&open, from)
+  seen[from] = true else { return false }
+  for n: u32 in 0..p.units.count {
+    let k = open.get(n) else { break }
+    let unit = p.units.get(k) else { continue }
+    if unit.file == 0 { continue }
+    let tree = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0].tree
+    let end = tree.node(unit.node).next
+    var id = unit.node
+    while id < end bound greatest(u32) {
+      if tree.kind(id) == .Example {
+        id = max(tree.node(id).next, id + 1)
+        continue
+      }
+      let at = named(&names, &t, &tree, id)
+      if at == to and k != to { return true }
+      if at != nowhere and not (seen[at] else true) {
+        seen[at] = true else { continue }
+        p.room.push(&open, at)
+      }
+      id += 1
+    }
+  }
+  return false
 }
 
 // Reads the module [k] behind all that it names.
@@ -371,9 +399,9 @@ positional fn read_unit(
     for name in stack([Relied.populations, Relied.hashes, Relied.views, Relied.memory]) {
       let at = names.modules.get(t.enter_run(name)) else { continue }
       if at == k { continue }
-      // What hashes is what all of hashing is made with: one that never hashes must not wait for it, or it can depend on
-      // itself.
-      if name == Relied.hashes and not calls(&tree, unit.node, "hash") { continue }
+      // One that the module itself is made into, as the primes are into what hashes, is not taken in: the module would
+      // wait for itself.
+      if reaches(&p, &names, at, k) { continue }
       if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
       p.room.push_all(&imported, (p.units.get(at) else Unit()).stamp)
     }

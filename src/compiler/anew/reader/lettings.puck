@@ -137,7 +137,9 @@ export positional fn names(
       and c.s.row(own.type).traits & .in_place != .none
       // The record of a question is read where its input is, and a name for it would ask nobody ([Settling.load]).
       and c.s.row(own.type).is.marks & .asks == .none
-  if own.is == .place and (is_borrowed or is_made or stays) {
+  // A `var` of a number that a shader shows is a copy of it, which it can change.
+  let is_copied = changes and is_made and not is_borrowed and c.s.row(own.type).is.form == .plain
+  if own.is == .place and not is_copied and (is_borrowed or is_made or stays) {
     if changes {
       c.s.tell(
         .T026,

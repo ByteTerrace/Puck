@@ -60,8 +60,12 @@ export positional fn type_of(s: &Work, value: u32) -> Pir.Type { return (s.body.
 export positional fn is_packed(type: Pir.Type) -> bool {
   if type.lanes < 2 or not type.kind.is_integer() or type.kind.bytes() > 8 { return false }
   let bytes = type.kind.bytes() * u32(type.lanes)
-  return bytes == 32 or (type.kind == .u32 and type.lanes == 4)
+  return bytes == 32 or bytes == 64 or (type.kind == .u32 and type.lanes == 4)
 }
+
+/// Whether [type] is a truth value for each lane of a vector of 64 bytes. It is one general register with a bit for each
+/// lane, which an instruction takes through a mask register.
+export positional fn is_mask(type: Pir.Type) -> bool { return type.kind == .bool and type.lanes >= 8 }
 
 /// Whether [kind] takes two words.
 export positional fn is_pair(kind: Kinds.Kind) -> bool { return kind.bytes() == 16 }
@@ -78,21 +82,23 @@ export positional fn has_sign(kind: Kinds.Kind) -> bool {
 /// How many vector registers a packed vector of [type] takes on the processor at hand.
 export positional fn pieces(s: &Work, type: Pir.Type) -> u32 {
   let bytes = type.kind.bytes() * u32(type.lanes)
-  let holds = u32(max(Chips.row(s.chip).vector_bytes, 16))
+  var holds = u32(max(Chips.row(s.chip).vector_bytes, 16))
+  if s.chip == .x64 and Features.has(s.features, .avx512) { holds = 64 }
   return if bytes > holds then bytes / holds else 1
 }
 
 /// How many leaves a value of [type] has.
 export positional fn count_of(s: &Work, type: Pir.Type) -> u32 {
   if is_packed(type) { return s.pieces(type) }
+  if is_mask(type) { return 1 }
   return u32(max(type.lanes, 1)) * (if is_pair(type.kind) then 2 else 1)
 }
 
 /// A new register for a leaf of [type].
 export positional fn new_leaf(s: &Work, type: Pir.Type) -> Lir.Arg {
   if is_packed(type) {
-    let bytes = u8(min(type.kind.bytes() * u32(type.lanes) / max(s.pieces(type), 1), 32))
-    if bytes == 32 { s.vexed = true }
+    let bytes = u8(min(type.kind.bytes() * u32(type.lanes) / max(s.pieces(type), 1), 64))
+    if bytes >= 32 { s.vexed = true }
     return s.code.reg(&s.room, true, bytes)
   }
   return s.code.reg(&s.room, type.kind == .float32, 8)
@@ -101,7 +107,8 @@ export positional fn new_leaf(s: &Work, type: Pir.Type) -> Lir.Arg {
 /// Gives the value [value] registers of its own.
 export positional fn define(s: &Work, value: u32) -> [Lir.Arg] {
   let type = s.type_of(value)
-  if type.kind == .float16 or type.kind == .open or type.lanes > 32 { s.refuse(.kind) }
+  let wide = is_packed(type) or is_mask(type)
+  if type.kind == .float16 or type.kind == .open or (type.lanes > 32 and not wide) { s.refuse(.kind) }
   let at = s.leaves.count
   for _ in 0..s.count_of(type) {
     let made = s.new_leaf(type)

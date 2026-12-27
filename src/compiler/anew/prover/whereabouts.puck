@@ -389,11 +389,18 @@ export positional fn effects(k: &Proof.Knowledge, own: Core.Step) {
     store { written(&k, spot_of(&k, a), false) }
     copy, begin { written(&k, spot_of(&k, a), false) }
     fill, move_elements, erase, pack { written(&k, spot_of(&k, a), true) }
+    // The source calls a function with an address of its own, which writes to the struct around it.
     room {
       k.c.lend(spot_of(&k, a))
-      k.c.written(&k.r, spot_of(&k, a))
+      k.c.all_written()
     }
-    write, write_release, exchange, keep_stores, call_at, call_host, call_block { k.c.all_written() }
+    // Several elements of a view can be one such word, and the view can be room that nobody else was given:
+    // `store(u32, &bytes, n)`.
+    write, write_release, exchange {
+      written(&k, spot_of(&k, a), true)
+      k.c.all_written()
+    }
+    keep_stores, call_at, call_host, call_block { k.c.all_written() }
     play, machine { k.c.all_written() }
     wait { k.c.forgotten() }
     call { reaches(&k, own) }

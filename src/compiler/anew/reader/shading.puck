@@ -215,11 +215,25 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
   return Writing.Found(is = .place, type = one.type, value = one.value, is_made = true)
 }
 
+/// Tells that no snapshot is taken of what the call [node] of `shown` or its like stands around.
+export positional fn no_snapshot(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .E007,
+    node,
+    "Cannot take a snapshot of {a}\nhelp: Use a state field, constant or numeric input. A local value needs no snapshot.\nplaceholder: 0",
+    c.s.tree.text_of(node),
+    "",
+  )
+  return c.broken()
+}
+
 // Whether `shown(..)` can stand around the value [one]: nothing that a stage is handed, and of fixed-point numbers only
 // what a place holds or the difference of two places of one type.
 positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
   let made = c.draft.value(one.value).is
   if made == .param or made == .carried { return false }
+  // What a constant has is the same in every snapshot.
+  if made == .constant { return true }
   if not Operators.kind_of(&c, one.type).is_fixed() { return true }
   let step = c.draft.maker(behind_lanes(&c, one.value))
   if step.op != .subtract { return step.op == .load or step.op == .nothing }

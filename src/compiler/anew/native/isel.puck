@@ -193,14 +193,14 @@ positional fn reach(w: &Work, step: Pir.Step) {
 // Reads [bytes] at [a] and [more] into [to].
 positional fn read(w: &Work, a: Address, more: i64, bytes: u32, signed: bool, to: [Lir.Arg]) {
   let disp = sat(i32(sat(i64(a.disp) + more)))
-  let ins = Lir.Ins(op = .load, bytes = u8(min(bytes, 32)), signed = signed, scale = a.scale, disp = disp)
+  let ins = Lir.Ins(op = .load, bytes = u8(min(bytes, 64)), signed = signed, scale = a.scale, disp = disp)
   w.s.put(ins, to, [a.base, a.index])
 }
 
 // Writes the [bytes] low bytes of [value] to [a] and [more].
 positional fn write(w: &Work, a: Address, more: i64, bytes: u32, value: Lir.Arg) {
   let disp = sat(i32(sat(i64(a.disp) + more)))
-  let ins = Lir.Ins(op = .store, bytes = u8(min(bytes, 32)), scale = a.scale, disp = disp)
+  let ins = Lir.Ins(op = .store, bytes = u8(min(bytes, 64)), scale = a.scale, disp = disp)
   w.s.put(ins, [], [a.base, a.index, value])
 }
 
@@ -966,6 +966,10 @@ positional fn read_by_a_test(w: &Work, value: u32) -> bool { return (w.tests[val
 positional fn masked(w: &Work, step: Pir.Step) {
   let s = &w.s
   let reads = s.body.reads(step)
+  if Leaves.is_mask(s.type_of(reads[if step.op == .store_lanes then 2 else 1] else 0)) {
+    w.masked_broad(step)
+    return
+  }
   let stores = step.op == .store_lanes
   let given = reads[0] else 0
   let a = w.address(reads[if stores then 1 else 0] else 0)
@@ -990,6 +994,25 @@ positional fn masked(w: &Work, step: Pir.Step) {
     s.code.bind(&s.room, skip)
   }
   if not stores { s.gather(step.results.at) }
+}
+
+// 64 bytes under a mask are one instruction, which touches no byte of a lane that the mask leaves out.
+positional fn masked_broad(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let reads = s.body.reads(step)
+  let stores = step.op == .store_lanes
+  let a = w.address(reads[if stores then 1 else 0] else 0)
+  let mask = s.leaf(reads[if stores then 2 else 1] else 0, 0)
+  let type = s.type_of((if stores then reads[0] else 0) else step.results.at)
+  let disp = sat(i32(sat(i64(a.disp) + step.number)))
+  let op: Lir.Op = if stores then .mask_store else .mask_load
+  let ins = Lir.Ins(op = op, bytes = 64, scale = a.scale, disp = disp, number = i64(type.kind.bytes()))
+  if stores {
+    s.put(ins, [], [a.base, a.index, s.leaf(reads[0] else 0, 0), mask])
+    return
+  }
+  let made = s.define(step.results.at)
+  s.put(ins, made, [a.base, a.index, mask])
 }
 
 positional fn identify(w: &Work, step: Pir.Step) {

@@ -281,7 +281,9 @@ export positional fn members_given(
       if nth < before { is_apart = true }
       before = nth
     }
-    if is_apart and not crosses(&c, args, at) {
+    // What is built where it lies takes its members in any order; the state, begun anew, does not.
+    let is_placed = type != c.s.m.state and c.s.row(type).traits & .in_place != .none
+    if is_apart and not is_placed and not crosses(&c, args, at) {
       order(&c, args, at, true)
       return false
     }
@@ -290,7 +292,10 @@ export positional fn members_given(
   let is_there = c.s.row(type).traits & .in_place != .none or type == c.s.m.state
   for k in 0..length(parts) {
     if (taken[k] else Writing.Taken()).node != nowhere or begins(&c, parts[k]) { continue }
-    if is_there and c.s.row(parts[k].type).traits & .can_start != .none { continue }
+    let row = c.s.row(parts[k].type)
+    if is_there and row.traits & .can_start != .none and (type == c.s.m.state or row.traits & .in_place != .none) {
+      continue
+    }
     missing_member(&c, args, type, parts[k].name)
     return false
   }
@@ -1371,7 +1376,8 @@ export positional fn hint(c: &Writing.Writer, node: u32) -> u32 {
 positional fn value_of_arm(c: &Writing.Writer, arm: u32) -> u32 {
   let body = c.s.part(arm, sat(c.s.count(arm) - 1))
   let last = c.s.part(body, sat(c.s.count(body) - 1))
-  return if c.s.kind(last) == .Value then c.s.first(last) else nowhere
+  // A `match` can end an arm as it is.
+  return if c.s.kind(last) == .Value then c.s.first(last) else if c.s.kind(last) == .Match then last else nowhere
 }
 
 positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most_nested bound greatest(u32) {

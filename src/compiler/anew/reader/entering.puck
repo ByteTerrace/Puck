@@ -7,7 +7,9 @@ import Core
 import Drawing
 import Families
 import Filed
+import Grammar
 import JsonCode
+import Lists
 import Modules
 import Naming
 import Rooms
@@ -17,14 +19,48 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
+// How deep a node can stand below its module: statements and expressions nest up to 100 deep (spec/lang.md), and
+// the declaration of a function and its body stand around them.
+const most_levels: u32 = 103
+
+struct Open { at: u32 = 0 next: u32 = 0 kind: Grammar.SyntaxKind = .File level: u32 = 0 }
+
 /// Enters all that the module [node] declares.
 export positional fn all(c: &Writing.Writer, node: u32) {
   // What a reading before this one wrote speaks of types by these names.
   JsonCode.name_types(&c, c.s.derived_types)
+  nesting(&c, node)
   var part = c.s.first(node)
   while part != nowhere bound nowhere {
     enter(&c, part)
     part = c.s.after(node, part)
+  }
+}
+
+// Tells the first node of the module that stands too deep. Operators that follow each other and `else if` add no
+// level. Costs one walk over the nodes of the module.
+positional fn nesting(c: &Writing.Writer, node: u32) {
+  let open = stack(Lists.List(Open))
+  for at in node..c.s.tree.node(node).next {
+    while open.count > 0 and (open.last() else Open()).next <= at bound nowhere { let _ = open.pop() }
+    let above = open.last() else Open()
+    let kind = c.s.kind(at)
+    let next = c.s.tree.node(at).next
+    let is_chain = kind == above.kind
+        and ((kind == .Binary and at == sat(above.at + 1))
+            or ((kind == .If or kind == .Conditional) and next == above.next))
+    let level = if is_chain then above.level else sat(above.level + 1)
+    if level > most_levels {
+      c.s.tell(
+        .R013,
+        at,
+        "This is nested too deep\nnote: Statements and expressions nest up to 100 deep.\nhelp: Give a part of it a name with `let`, or move it into a function.",
+        "",
+        "",
+      )
+      return
+    }
+    c.s.work.push(&open, Open(at = at, next = next, kind = kind, level = level))
   }
 }
 

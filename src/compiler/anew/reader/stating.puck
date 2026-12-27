@@ -479,6 +479,11 @@ export positional fn of_struct(c: &Writing.Writer, node: u32, type: u32) -> u32 
     }
     part = c.s.after(node, part)
   }
+  if c.s.kind(node) == .State and names_a_part(&c, from, parts) {
+    c.s.m.claims.truncate(from)
+    c.s.m.terms.truncate(first)
+    return 0
+  }
   let all = stack(Lists.List(Types.Part))
   for k in from..max(from, c.s.m.claims.count) {
     let one = c.s.m.claims.get(k) else { break }
@@ -495,6 +500,28 @@ export positional fn of_struct(c: &Writing.Writer, node: u32, type: u32) -> u32 
   c.s.m.claims.truncate(from)
   c.s.m.terms.truncate(first)
   return if all.count == 0 then 0 else types.enter_parts(all.used())
+}
+
+// What a state says is asked of whole fields, which is what a function of the module writes. Tells the first claim
+// behind [from] that names a lane or a part of a field.
+positional fn names_a_part(c: &Writing.Writer, from: u32, parts: [Types.Part]) -> bool {
+  for k in from..max(from, c.s.m.claims.count) {
+    let one = c.s.m.claims.get(k) else { break }
+    if not any(for term in one.terms.each(c.s.m.terms.used()) {
+      term.lane != 0 or c.s.row((parts[term.of] else Types.Part()).type).is.form != .plain
+    }) {
+      continue
+    }
+    c.s.tell(
+      .T047,
+      one.node,
+      "The state says something of whole fields that are numbers, and `{a}` names a part of one\nhelp: Say it of a struct's members after the struct, or keep the numbers as fields of their own.\nplaceholder: ",
+      c.s.text(one.said),
+      "",
+    )
+    return true
+  }
+  return false
 }
 
 /// Which start values of the members [parts] are not as the [facts] say: those of the declaration, or zeros. The first

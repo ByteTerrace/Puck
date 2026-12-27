@@ -115,7 +115,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples, order.crew, &by) { return false }
   if p.wrong > 0 and not order.keeps_on { return false }
-  let root = root_of(&h) else {
+  let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
     return if p.wrong > 0 then false else refuse(&h, "no module was asked for")
   }
@@ -132,7 +132,12 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   for one in h.versions.all.used() {
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
-    return refuse(&h, h.room.joined(["a fault of puckc: the function `", name, "` has a step that has no code"]))
+    let at = Sourcing.place_of(&h.program, one.home, one.node, 0)
+    let op = h.room.decimal(one.op)
+    let line = h.room.joined(
+      ["a fault of puckc: the function `", name, "` has a step that has no code: op ", op, " at ", at],
+    )
+    return refuse(&h, line)
   }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "a fault of puckc: its steps are wrong: ", &told)
@@ -303,12 +308,15 @@ positional fn entry_of(m: &Modules.Module) -> u32? {
 }
 
 // The module whose functions keep their names: the first asked one with an `entry`, or else the last asked one.
-positional fn root_of(h: &Making) -> u32? {
+positional fn root_of(h: &Making, order: Order) -> u32? {
   let p = &h.program
+  let types = &Sourcing.table(&p)[0] else { return none }
   var last: u32 = nowhere
   for k in 0..p.units.count {
     let unit = p.units.get(k) else { break }
     if not unit.is_asked or not Sourcing.is_sound(&p, k) { continue }
+    // The shaders' own module is asked only since they are made, and its names must not stand bare.
+    if order.shaders and types.run(unit.name) == shader_math { continue }
     last = k
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
     if entry_of(&m) != none { return k }

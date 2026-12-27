@@ -287,6 +287,9 @@ export positional fn linked(
     let above = cpu.frame_under
     for x in piece.told {
       if x.mark == .buffer { maker.buffers(sat(-i64(x.number >> 32) - above), i64(x.number & 0xFFFFFFFF)) }
+      if x.mark == .hidden {
+        maker.hidden(wrap(u32(x.number >> 48)), i64((x.number >> 24) & 0xFFFFFF), i64(x.number & 0xFFFFFF))
+      }
     }
     maker.ends()
     let count = Linked.code_bytes(piece)

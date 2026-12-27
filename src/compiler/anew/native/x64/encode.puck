@@ -360,7 +360,8 @@ export positional fn encode(
   w.features = s.features
   w.n.hides = s.hides
   // A vector of 32 bytes that only comes from a call and is handed on needs the long moves too.
-  w.n.vexed = s.vexed or any(for one in s.code.regs.used() { one.bytes == 32 })
+  w.n.vexed = s.vexed or any(for one in s.code.regs.used() { one.bytes >= 32 })
+  w.n.broad = any(for one in s.code.regs.used() { one.bytes == 64 })
   w.n.labels = s.code.labels
   let steps = stack(Lists.List(Unwinding.Step))
   enter(&w, &steps)

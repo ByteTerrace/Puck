@@ -63,6 +63,7 @@ export struct Composed {
   said: [u8]
   member: [u8]
   key: [u8]
+  about: [u8]          /// Where it stops for no mistake of the world, what was found amiss.
 }
 
 /// A layout: its digest, its descriptor, and how many bytes a value takes.
@@ -208,13 +209,17 @@ struct Work {
 // Whether nothing that comes counts any more. A supply that is short is a stop too, which [compose] tells at the end.
 positional fn is_stopped(w: &Work) -> bool { return w.to.stop != .none or w.supply.short }
 
-positional fn halt(w: &Work, why: Stop) { if not w.is_stopped() { w.to.stop = why } }
+positional fn halt(w: &Work, why: Stop, about: [u8]) {
+  if w.is_stopped() { return }
+  w.to.stop = why
+  w.to.about = about
+}
 
 // Tells a mistake, unless something has stopped it already, and says whether it did ([Worlds.tell]).
 positional fn refuse(w: &Work, code: Said.Code, at: Grammar.Span, say: [u8], with: [[u8]]) -> bool {
   if w.is_stopped() { return false }
   w.world.tell(code, at, say, with)
-  w.halt(.wrong)
+  w.halt(.wrong, "")
   return true
 }
 
@@ -243,7 +248,7 @@ positional fn instances(w: &Work) -> [Worlds.Instance] { return w.world.world.in
 // The number of the instance [key].
 positional fn instance_of(w: &Work, key: [u8]) -> u32 {
   let found = first_position(for one in w.instances() where one.key == key) else {
-    w.halt(.order)
+    w.halt(.order, w.supply.joined(["no instance is called `", key, "`"]))
     return Blueprints.none
   }
   return found
@@ -296,7 +301,9 @@ positional fn matches(w: &Work) {
   let entry = w.sheet_at(0)
   let opened = stack(Layouts.Layout)
   let types: &[Layouts.Type] = w.supply.zeros(length(entry.state) / 4)
-  if opened.open(types = types, text = entry.state) != .none { w.halt(.order) }
+  if opened.open(types = types, text = entry.state) != .none {
+    w.halt(.order, "the state of the entry of the node has no layout")
+  }
   let type = opened.type_of(key = "worlds") else { return }
   let of = types[type] else { return }
   if of.kind != .array or of.count == w.plan.worlds { return }
@@ -344,7 +351,9 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   var name: [u8] = ""
   for i in 0..length(known) {
     w.world.open(i)
-    if w.world.is_unreadable { w.halt(.order) }
+    if w.world.is_unreadable {
+      w.halt(.order, w.supply.joined(["the interface of `", known[i].name else "", "` cannot be read"]))
+    }
     let one = &known[i]
     if one.bytes != "" and w.digest(one.bytes) == binding { name = one.face.module }
   }
@@ -354,7 +363,7 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
     if one.name != name and one.face.module == name { w.supply.push(&could, one.name) }
   }
   let first = could.used()[0] else {
-    w.halt(.order)
+    w.halt(.order, w.supply.joined(["no module has the interface by which `", by, "` is named: `", name, "`"]))
     return
   }
   let say = "No implementation of interface `{a}` has an instance here\nnote: Module `{b}` imports `{a}` (available: {c}).\nhelp: Instantiate one of the listed implementations."
@@ -466,14 +475,15 @@ positional fn deepest(w: &Work, high: bool) -> u64 {
   return most
 }
 
-// What a call takes, once the module that it goes to is known, and [Linked.foreign_stack] of the system (`spec/budget.md` §2).
+// What a call takes once the module that it goes to is known, and [Linked.foreign_stack] of the system
+// (`spec/budget.md` §2).
 positional fn called(w: &Work, call: Modimage.Call, by: u32, high: bool, first: [u32], deep: [u64]) -> u64 {
   let modules = w.sheets[0..w.modules] else { return 0 }
   let named = first_position(for m in modules where m.name == call.module
       or (m.implements != "" and m.implements == call.module)) else { return Linked.foreign_stack }
   let to = w.target(modules[named].binding, by)
   let at = first_position(for f in w.functions_of(to, high) where f.name == call.name) else {
-    w.halt(.order)
+    w.halt(.order, w.supply.joined(["`", call.module, "` has no code for `", call.name, "`, which is called"]))
     return 0
   }
   return deep[wrap((first[to] else 0) + at)] else 0
@@ -488,7 +498,7 @@ const line: u64 = 64
 positional fn layout(w: &Work, draft: [u8], count: u32) -> [u8] {
   let made = stack(LayoutWriter.Written)
   LayoutWriter.state(&made, count, draft, "", &w.supply.from)
-  if made.fault == .room { w.supply.mark_short() } else if made.fault != .none { w.halt(.wrong) }
+  if made.fault == .room { w.supply.mark_short() } else if made.fault != .none { w.halt(.wrong, "") }
   return made.text
 }
 
@@ -510,14 +520,14 @@ positional fn layout_of(w: &Work, name: [u8]) -> Laid {
   for all in stack([w.layouts.used(), w.theirs.used()]) {
     if let found = first(for it in all where it.name == name) { return found }
   }
-  w.halt(.order)
+  w.halt(.order, "a layout is named that was never made")
   return Laid(name = name, text = "", bytes = 0)
 }
 
 // Writes the layout that a draft says.
 positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
   if not d.is_whole() {
-    w.halt(if d.pen.short then .room else .order)
+    w.halt(if d.pen.short then .room else .order, "a layout cannot be written whole")
     return ""
   }
   return w.layout(d.pen.text.used(), d.count)
@@ -626,7 +636,7 @@ positional fn data(w: &Work, o: &Own, it: Worlds.Data) {
 positional fn enter_by(w: &Work, o: &Own, seat: &Blueprints.Seat, door: [u8]) {
   if door == "" { return }
   let from = first_position(for a in o.answers.used() where a.key == door) else {
-    w.halt(.order)
+    w.halt(.order, w.supply.joined(["no export `", door, "` answers, which takes players in at a seat"]))
     return
   }
   seat.from = from
@@ -886,7 +896,7 @@ positional fn exports(w: &Work) {
 // Where in the arena lies what has this name.
 positional fn place_of(w: &Work, name: [u8]) -> u32 {
   let found = first(for it in w.places.used() where it.name == name) else {
-    w.halt(.order)
+    w.halt(.order, w.supply.joined(["nothing in the arena is called `", name, "`"]))
     return 0
   }
   return found.at
@@ -960,10 +970,12 @@ positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
   let types: &[Layouts.Type] = w.supply.zeros(length(layout) / 4)
   let why = opened.open(types = types, text = layout)
   let at = opened.offset_of(member = member) else {
-    w.halt(.order)
+    w.halt(.order, w.supply.joined([
+      "a layout of ", w.supply.decimal(length(layout)), " bytes has no member ", w.supply.decimal(member),
+    ]))
     return 0
   }
-  if why != .none { w.halt(.order) }
+  if why != .none { w.halt(.order, "a layout cannot be read") }
   return at
 }
 
@@ -1083,7 +1095,7 @@ positional fn derive(w: &Work, before: [Derivation.Block], from: [u8]) -> Bluepr
     w.supply.mark_short()
   }
   if derived.refused != 0 and not w.is_stopped() {
-    w.halt(.refused)
+    w.halt(.refused, "")
     w.to.code = derived.refused
     w.to.said = derived.said
     w.to.member = derived.member
@@ -1170,7 +1182,7 @@ positional fn rename(w: &Work, id: u32, could: u32, has_names: bool, say: [[u8]]
   let all = c.tree.span(id)
   let name = c.name_span(id)
   c.tell(.LAY07, name, say[0] else "", say[1..] else [])
-  w.halt(.wrong)
+  w.halt(.wrong, "")
   c.more(
     (all.end, all.end),
     if could == 1 then (if has_names then "\nfix: , {b}" else "\nfix:  from {b}")
@@ -1366,7 +1378,11 @@ export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.
     let told = w.world.book.supply.run(from = &w.world.from, work = () { w.compose_all(&order) })
     if not told { w.supply.mark_short() }
   })
-  if not fits { w.halt(.room) }
+  if not fits { w.halt(.room, "the memory of the composer ran out") }
+  if w.supply.short and w.to.stop == .none {
+    w.to.stop = .room
+    w.to.about = "a supply of the composer is short"
+  }
   of.book = w.world.book
   to = w.to
 }
@@ -1446,7 +1462,9 @@ positional fn compose_all(w: &Work, order: &Order) {
   if w.text != "" {
     let p = stack(Pens.Pen)
     p.read(w.text, &w.supply.from)
-    if not Blueprints.pass(&p, &w.before) { w.halt(if p.short then .room else .order) }
+    if not Blueprints.pass(&p, &w.before) {
+      w.halt(if p.short then .room else .order, "the running plan cannot be read")
+    }
   }
   w.code = w.supply.zeros(length(w.sheets))
   let code = w.code

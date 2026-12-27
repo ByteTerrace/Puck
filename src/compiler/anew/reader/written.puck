@@ -157,8 +157,11 @@ export positional fn no_vector(c: &Writing.Writer, node: u32, type: u32) -> Writ
 export positional fn own_tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Found {
   let node = state.node
   let found = &state.found
-  let type = if state.lane == 0 or found.count < 2 or found.count > 4 then 0
-      else Operators.spread(&c, state.lane, found.count)
+  // Decimals in a shader are `float32` where nothing says more.
+  let is_float = state.lane == 0 and c.shades and Calling.decimal_in(&c, node) != nowhere
+  let each = if is_float then c.s.plain(.float32) else state.lane
+  let type = if each == 0 or found.count < 2 or found.count > 4 then 0
+      else Operators.spread(&c, each, found.count)
   if any(for one in found.used() { one.is == .broken }) { return c.broken() }
   if type == 0 { return Settling.waiting(&c, node) }
   let lane = Operators.spread(&c, type, 1)

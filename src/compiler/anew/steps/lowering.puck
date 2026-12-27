@@ -429,6 +429,8 @@ positional fn is_hidden_choice(w: &Weaving.Loom, own: Core.Step) -> bool {
 // constant runs before its proof, and nothing that nobody told of may become a wrong number.
 positional fn is_left_open(w: &Weaving.Loom, at: u32, own: Core.Step) -> bool {
   if own.to != nowhere or own.asks == .lives or not Weaving.is_open(&w, at) { return false }
+  // A card cannot end a program, and a stage is no constant.
+  if w.l.is_carded() { return false }
   // That a depth falls is the counting's matter, which asks before each call. It and whatever else stands on a formula
   // that nothing gives a value has nothing to ask here.
   if own.asks == .falls { return false }

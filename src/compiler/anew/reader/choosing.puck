@@ -183,7 +183,12 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   let around = c.s.kind(above)
   let is_value_line = around == .Let or around == .Var or around == .Return or around == .Value
   // All that the line gives or stores.
-  if is_value_line and at == c.s.part(above, sat(c.s.count(above) - 1)) { return }
+  // An `else` of the line stands behind that.
+  if is_value_line {
+    let count = c.s.count(above)
+    let has_else = count > 1 and c.s.kind(c.s.part(above, sat(count - 1))) == .Block
+    if at == c.s.part(above, sat(count - (if has_else then 2 else 1))) { return }
+  }
   if around == .Assign and at == c.s.part(above, 1) { return }
   while above != 0 and not is_a_line(c.s.kind(above)) bound nowhere { above = c.s.tree.parent(above) }
   let line = c.s.kind(above)

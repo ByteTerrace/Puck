@@ -513,7 +513,8 @@ export positional fn isolated(types: &Types.Table, m: &Modules.Module, tree: &Gr
     for step in body.steps {
       if step.op != .call { continue }
       let to = m.functions.get(step.number) else { continue }
-      if to.marks & .beyond == .none { continue }
+      // Another module is called as its declaration says: what it reaches by name is its own matter.
+      if to.marks & .imported != .none or to.marks & .beyond == .none { continue }
       let span = tree.span(step.node)
       let whole = tree.span(f.node)
       let is_timed = tree.tokens.text(tree.node(f.node).first) == "workload"

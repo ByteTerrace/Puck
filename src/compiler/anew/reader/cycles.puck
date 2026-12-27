@@ -146,16 +146,64 @@ positional fn note(c: &Writing.Writer, of: u32, calls: &Lists.List(Call)) {
   let body = stack(Core.Body)
   if not code_of(&c, of, &body) { return }
   let steps = body.steps
+  let is_passed = takes_another_form(&c, &body, of)
   for k in 0..length(steps) {
     let own = steps[k]
     if own.op != .call { continue }
     let step = sat(u32(k))
-    if is_here(&c, own.number) { c.work.push(&calls, Call(from = of, to = own.number, step = step)) }
+    if is_here(&c, own.number) and not (is_passed and own.number == of) {
+      c.work.push(&calls, Call(from = of, to = own.number, step = step))
+    }
     for one in handed_by(&c, body, own) {
       if one.is != .function or not is_here(&c, one.number) { continue }
       c.work.push(&calls, Call(from = of, to = one.number, step = step, hands = true))
     }
   }
+}
+
+// Whether each call of the function [of] by itself stands where one block was left out, the same for all, and hands
+// one over for it. The version with the block never comes there, so that is no cycle.
+positional fn takes_another_form(c: &Writing.Writer, body: &Core.Body, of: u32) -> bool {
+  var param: u32 = 0
+  let steps = body.steps
+  for k in 0..length(steps) {
+    let own = steps[k]
+    if own.op != .call or own.number != of { continue }
+    let left = left_out(&c, &body, sat(u32(k)), own)
+    if left == 0 or (param != 0 and left != param) { return false }
+    param = left
+  }
+  return param != 0
+}
+
+// One more than the number of the parameter whose absence leads to the step [at], a call [own] of the function itself
+// that hands a block over for it, or 0.
+positional fn left_out(c: &Writing.Writer, body: &Core.Body, at_step: u32, own: Core.Step) -> u32 {
+  let f = at(&c, own.number)
+  for step in body.steps {
+    if step.op != .branch or step.region == 0 { continue }
+    let given = body.read(step, 0)
+    if given == nowhere { continue }
+    let asks = body.maker(given)
+    if asks.op != .given_block { continue }
+    let first = body.regions[step.region] else { continue }
+    if first.beside == 0 { continue }
+    let other = body.regions[first.beside] else { continue }
+    if at_step < other.first or at_step >= other.end { continue }
+    // The blocks of a call stand in the order of the parameters that take one.
+    var nth: u32 = 0
+    for k in 0..f.params.count {
+      let param = c.s.m.params.get(sat(i64(f.params.at) + k)) else Modules.Param()
+      if c.s.row(param.type).is.form != .behaviour { continue }
+      if k == asks.number {
+        let one = body.handed[sat(own.extra + nth)] else Core.Handed()
+        if one.is == .block or one.is == .function { return sat(asks.number + 1) }
+        break
+      }
+      wrap(nth += 1)
+    }
+  }
+  return 0
 }
 
 // Whether the function [of] is one of this module.

@@ -1056,6 +1056,7 @@ positional fn begins_draw(c: &Writing.Writer, state: &Invoked) {
   }
   let named = argument(&c, &state, 0)
   state.number = source_of(&c, node, named, own.does == .draw_at)
+  if state.number != nowhere { Chances.one_form(&c, state.number, node, own.does == .draw_at) }
   if own.does != .draw_at { return }
   takes_parts(&c, &state, 1)
 }
@@ -1208,7 +1209,10 @@ positional fn shaded(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   for k in 0..length(state.found) {
     let one = argument(&c, &state, k)
     let given = state.found[k] else Writing.Found()
-    let came = if is_shown and given.is == .place then given else Settling.value(&c, given, one)
+    // A row of a table, or all of it, is many values, of which no snapshot is taken.
+    let is_rows = is_shown and given.is == .constant and c.s.row(given.type).is.form == .array
+    let came = if is_rows then Shading.no_snapshot(&c, state.node)
+        else if is_shown and given.is == .place then given else Settling.value(&c, given, one)
     state.found[k] = came else { break }
     if came.is == .broken { is_right = false }
   }

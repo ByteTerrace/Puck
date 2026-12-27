@@ -32,6 +32,26 @@ const widened: u128 = Instructions.letters("movzx")
 const widened_signed: u128 = Instructions.letters("movsx")
 const tests: u128 = Instructions.letters("test")
 const chosen_by: u128 = Instructions.letters("cmov$c")
+const bit_tests: [u128] = [
+  Instructions.letters("bt"),
+  Instructions.letters("bts"),
+  Instructions.letters("btr"),
+  Instructions.letters("btc")
+]
+// What gives the same lanes whatever stands in a register, if that is both of its operands.
+const same_lanes: [u128] = [
+  Instructions.letters("pcmpeqb"),
+  Instructions.letters("pcmpeqw"),
+  Instructions.letters("pcmpeqd"),
+  Instructions.letters("pcmpeqq"),
+  Instructions.letters("kxorq"),
+  Instructions.letters("kxnorb"),
+  Instructions.letters("kxnorw"),
+  Instructions.letters("kxnord"),
+  Instructions.letters("kxnorq")
+]
+const table_doubles: u128 = Instructions.letters("pternlogd")
+const table_quads: u128 = Instructions.letters("pternlogq")
 // Which of the sixteen conditions `jne` is.
 const unequal: u8 = 5
 const rsp: u8 = 4
@@ -66,6 +86,20 @@ positional fn one(at: u8) -> u128 { return Lastcheck.bit(at) }
 
 // Whether the operand [o] is 1 or 2 bytes, or the low part of a vector.
 positional fn is_short(o: u16) -> bool { return o >> 8 == '1' or o >> 8 == '2' }
+
+// Whether the operand [o] of [i], which begins at [at] of [code], is one of the bytes 8 to 15 of a register. Without a
+// REX prefix the numbers 4 to 7 name those of rax to rbx, and here they would pass for rsp to rdi.
+positional fn is_upper_byte(code: [u8], at: u32, o: u16, i: Instructions.Step) -> bool {
+  let number = general(o, i)
+  if o >> 8 != '1' or number < 4 or number > 7 or i.vex or i.evex { return false }
+  var p: u64 = at
+  var byte = code[p] else 0
+  while byte == 0x66 or byte == 0xF2 or byte == 0xF3 or byte == 0xF0 bound 15 else { return true } {
+    p = sat(p + 1)
+    byte = code[p] else 0
+  }
+  return byte & 0xF0 != 0x40
+}
 
 positional fn is_scalar(o: u16) -> bool {
   let width = o >> 8
@@ -145,7 +179,10 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.has_index = i.index != nowhere
     to.index = if to.has_index then i.index & 15 else 0
     to.offset = i.disp
+    to.counts_once = to.has_index and i.scale == 1
     to.bytes = i.size
+    // One that packs lanes or takes them apart counts its address in lanes and touches as much as a vector has.
+    if r.size == 'B' or r.size == 'H' or r.size == 'S' or r.size == 'D' { to.bytes = i.vector }
     if name != address_of {
       if to.has_base { to.address = to.address | one(to.base) }
       if to.has_index { to.address = to.address | one(to.index) }
@@ -155,6 +192,9 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   }
   let first = operand(r, i, 0)
   let second = operand(r, i, 1)
+  if is_upper_byte(code, at, first, i) or is_upper_byte(code, at, second, i) { return false }
+  // With a register a test of a bit in memory goes as far from there as that says.
+  if i.memory and general(second, i) != nowhere and any(for one in bit_tests { one == name }) { return false }
   if name == address_of {
     let target = general(first, i)
     if target == nowhere { return false }
@@ -182,6 +222,16 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.is_number = true
     to.value = 0
   }
+  let is_filled = same and any(for one in same_lanes { one == name })
+  let is_constant = (name == table_doubles or name == table_quads)
+      and (i.immediate & 0xFF == 0 or i.immediate & 0xFF == 0xFF)
+  if i.veil == 0 and not i.memory and (is_filled or is_constant) { to.reads = 0 }
+  // A mask that keeps what it leaves out writes a part of the memory alone.
+  to.is_sparse = to.stores and i.veil & Instructions.masked != 0
+  // Only a form with VEX or EVEX clears what lies above the lanes that it writes.
+  let is_coded = i.vex or i.evex
+  to.is_wide = is_coded and i.vector > 16
+  to.keeps_wide = not is_coded and u.vector_writes != 0
   to.chooses = name == chosen_by
   // A write of 1 or 2 bytes of a general register, and of a part of a vector register from another one without VEX,
   // leaves the rest.
@@ -192,11 +242,16 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   to.keeps_flags = u.tells and r.left_in_flags(i.member, i.immediate) == .some
   // A shift takes another time for a count of zero, whatever is shifted.
   if any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'c' }) { to.counts = one(1) }
-  to.compares = name == family and i.member == with_compare
-  if i.size != 8 and name != move_number { return true }
+  to.compares = name == family and i.member == with_compare and i.size == 8
   let target = general(first, i)
   let source = general(second, i)
   let has_number = second & 0xFF == 'i' or second & 0xFF == 'u'
+  if name == move and target != nowhere and not i.memory and has_number and i.size == 4 {
+    to.is_number = true
+    to.value = i.immediate & 0xFFFFFFFF
+    return true
+  }
+  if i.size != 8 and name != move_number { return true }
   if (name == move or name == move_number) and target != nowhere and not i.memory {
     if has_number {
       to.is_number = true
@@ -213,6 +268,13 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.has_base = true
     to.base = target
     to.offset = if i.member == with_add then i.immediate else wrap(0 - i.immediate)
+  } else if name == family and i.member == with_add and target != nowhere and source != nowhere and not i.memory {
+    to.is_moving = true
+    to.has_base = true
+    to.base = target
+    to.has_index = true
+    to.index = source
+    to.counts_once = true
   }
   return true
 }

@@ -32,6 +32,7 @@ export struct Secrecies {
   values: &[Held] = []
   taint: &[bool] = []    /// Of a room: the compiler put a secret there for itself, whatever its type says.
   ways: &[bool] = []     /// Of a step: a secret chose the way to it.
+  counts: &[bool] = []   /// Of a value: a number taken out of a value of several ([is_count]).
   /// For each step the last that leaves, begins again, answers or fails to it, and for each of those the one before.
   lefts: &[u32] = []
   nexts: &[u32] = []
@@ -64,7 +65,11 @@ export positional fn held(s: &Secrecies, b: &Core.Body, at: u32) -> Held {
     v = one.of
   }
   var made = s.values[v] else Held()
-  if v != at { made.mask = mask(&s, &b, at) }
+  if v != at {
+    made.mask = mask(&s, &b, at)
+    // The length of a view leads into no memory, whatever the view shows.
+    if (s.counts[at] else false) { return Held(mask = made.mask) }
+  }
   return made
 }
 
@@ -75,11 +80,6 @@ export positional fn is_count(types: &Types.Table, b: &Core.Body, at: u32) -> bo
   if one.is != .atom { return false }
   let row = types.row(one.type)
   return row.is.form == .plain and row.is.kind != .ptr
-}
-
-// The type of what lies behind the operand [v], whose held is [own].
-positional fn behind_of(types: &Types.Table, b: &Core.Body, v: u32, own: Held) -> u32 {
-  return if v == nowhere or is_count(&types, &b, v) then 0 else own.shows
 }
 
 /// Whether some number of the value [at] is a secret.
@@ -372,7 +372,7 @@ positional fn made_by(
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
         if own.mask != 0 { made.mask = made.mask | SecretShapes.bit(sat(u64(first) + k)) }
-        made.shows = if made.shows != 0 then made.shows else behind_of(&types, &b, b.read(step, k), own)
+        made.shows = if made.shows != 0 then made.shows else own.shows
         made.root = if made.root != 0 then made.root else own.root
         made.every = made.every or own.every
       }
@@ -396,7 +396,7 @@ positional fn made_by(
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
         if own.mask != 0 { made.mask = all }
-        made.shows = if made.shows != 0 then made.shows else behind_of(&types, &b, b.read(step, k), own)
+        made.shows = if made.shows != 0 then made.shows else own.shows
         made.root = if made.root != 0 then made.root else own.root
         made.every = made.every or own.every
       }
@@ -435,12 +435,14 @@ export positional fn work(
   s.values = supply.zeros(length(body.values))
   s.taint = supply.zeros(length(body.values))
   s.ways = supply.zeros(steps)
+  s.counts = supply.zeros(length(body.values))
   s.lefts = supply.zeros(steps)
   s.nexts = supply.zeros(steps)
   s.result = 0
   s.holds = false
   if supply.short { return false }
   for k in 0..length(s.lefts) { s.lefts[k] = nowhere else { break } }
+  for k in 0..length(body.values) { s.counts[k] = is_count(&types, &body, wrap(k)) else { break } }
   for k in 0..steps {
     let step = body.step(wrap(k))
     let at: u32 = wrap(k)

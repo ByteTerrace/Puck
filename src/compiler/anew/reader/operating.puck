@@ -575,7 +575,7 @@ export struct Compared {
 /// Begins the comparison [op] of the nodes [x] and [y] in [node]. Neither is `none` ([asks_none]).
 export positional fn begins_compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, node: u32) -> Compared {
   let state = Compared(node = node, op = op, x = x, y = y, sense = c.sense, said = Calling.hint(&c, y))
-  c.sense = Writing.Sense(meets = true, is_free = true)
+  c.sense = Writing.Sense(meets = true, is_free = true, compares = true)
   return state
 }
 

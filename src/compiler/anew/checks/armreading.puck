@@ -10,11 +10,22 @@ import Texts
 // How the names of the instructions that read and write in one step begin.
 const atomics: [[u8]] = ["cas", "swp", "ldadd", "ldclr", "ldeor", "ldset"]
 
-// The names that take another time for some numbers than for others, beside those of floating-point numbers.
-positional fn is_slow(name: [u8]) -> bool {
-  if name == "udiv" or name == "sdiv" or name == "scvtf" or name == "ucvtf" { return true }
-  return Texts.starts_with(text = name, front = "f") and name != "fmov"
-}
+// The names that take the same time whatever they work on, as the manual says of a processor that has the bit DIT set
+// (Arm ARM, "Data Independent Timing"). Loads and stores, whose names are not here, are among them too, and what is not
+// here counts as one whose time depends on its operands.
+const steady: [[u8]] = [
+  "add", "adds", "sub", "subs", "adc", "adcs", "sbc", "sbcs", "and", "ands", "orr", "orn", "eor", "eon", "bic",
+  "bics", "movn", "movz", "movk", "adr", "adrp", "sbfm", "bfm", "ubfm", "extr", "lslv", "lsrv", "asrv", "rorv",
+  "rbit", "rev16", "rev", "rev32", "rev64", "clz", "cls", "madd", "msub", "smaddl", "umaddl", "smulh", "umulh",
+  "csel", "csinc", "csinv", "csneg", "ccmn", "ccmp", "b", "b.", "cbz", "cbnz", "tbz", "tbnz", "bl", "ret", "nop",
+  "movi", "cmgt", "cmhi", "cmge", "cmhs", "cmeq", "cmle", "cmlt", "cmtst", "sshl", "ushl", "smax", "umax", "smin",
+  "umin", "mla", "mul", "addp", "not", "bsl", "bit", "bif", "saddlp", "uaddlp", "cnt", "abs", "neg", "xtn", "xtn2",
+  "smaxv", "umaxv", "sminv", "uminv", "addv", "smull", "smull2", "umull", "umull2", "pmull", "pmull2", "dup", "smov",
+  "umov", "ins", "uzp1", "uzp2", "trn1", "trn2", "zip1", "zip2", "ext", "tbl", "sshr", "ushr", "shl", "shrn", "shrn2",
+  "sshll", "sshll2", "ushll", "ushll2", "aese", "aesd", "aesmc", "aesimc", "fmov"
+]
+
+positional fn is_steady(name: [u8]) -> bool { return any(for one in steady { one == name }) }
 
 // Whether the instruction [name] keeps a part of what its first operand held.
 positional fn keeps_first(name: [u8]) -> bool {
@@ -63,7 +74,7 @@ positional fn width(name: [u8], token: [u8], wide: bool) -> u32 {
   }
 }
 
-// The number behind the `*` of [token] from [from] on, or 1.
+// The number behind the `*` of [token], or 1.
 positional fn scale(token: [u8]) -> i64 {
   var made: i64 = 0
   var is_behind = false
@@ -90,6 +101,9 @@ positional fn memory(row: u16, word: u32, token: [u8], to: &Lastcheck.Seen) {
     let index = Arm64Instructions.field(row, word, 'm') & 31
     to.has_index = true
     to.index = wrap(u8(index))
+    // All 8 bytes of it and once.
+    to.counts_once = Arm64Instructions.field(row, word, 'o') == 3
+        and (Arm64Instructions.field(row, word, 's') == 0 or scale(token) == 0)
     to.address = to.address | Lastcheck.bit(index)
     return
   }
@@ -130,7 +144,6 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   let line = Arm64Instructions.rows[row] else { return false }
   to.length = 4
   to.flows = .on
-  to.is_same_time = not is_slow(name)
   if name == "ret" {
     to.flows = .back
     return true
@@ -153,6 +166,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     if target < 0 or target > greatest(u32) { return false }
     to.target = wrap(u32(target))
     to.flows = if name == "b" then .jump else .branch
+    to.is_same_time = true
     if name == "b." {
       to.reads = Lastcheck.flag_bit
       to.is_unequal = Arm64Instructions.field(row, word, 'c') == 1
@@ -167,6 +181,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   })
   let is_load = Texts.starts_with(text = name, front = "ld")
   let is_store = Texts.starts_with(text = name, front = "st")
+  to.is_same_time = is_steady(name) or ((is_load or is_store) and not is_atomic)
   let wide = Arm64Instructions.field(row, word, 'f') == 1
   var nth: u32 = 0
   var has_memory = false
@@ -179,7 +194,14 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
       memory(row, word, token, &to)
       has_memory = true
     } else {
-      let own = register(row, word, token)
+      var own = register(row, word, token)
+      // A table of several registers, one behind the other.
+      if first == 'T' {
+        let table = Arm64Instructions.field(row, word, letter_of(token))
+        for k: u32 in 1..4 {
+          if i64(k) < scale(token) { own = own | Lastcheck.bit(sat(32 + (sat(table + k) & 31))) }
+        }
+      }
       if own != 0 {
         data += if data < 4 then 1u32 else 0
         if is_load or is_store or is_atomic {
@@ -187,7 +209,11 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
           // A store reads all but the register that says whether it went through, which it writes.
           let is_status = Texts.starts_with(text = name, front = "stlx") and nth == 0
           if is_load and not is_atomic { to.writes = to.writes | own }
-          if is_status { to.writes = to.writes | own }
+          if is_status {
+            to.writes = to.writes | own
+            // Where another thread came between, it stores nothing.
+            to.is_sparse = true
+          }
           if (is_store and not is_status) or is_atomic { to.reads = to.reads | own }
           if is_atomic and nth == 1 { to.writes = to.writes | own }
           if Texts.starts_with(text = name, front = "cas") and nth == 0 { to.writes = to.writes | own }
@@ -240,7 +266,16 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.has_base = m != 31
     to.base = wrap(u8(m))
   }
-  to.chooses = name == "csel" or name == "fcsel"
-  to.compares = name == "subs" and (Arm64Instructions.field(row, word, 'd') & 31) == 31
+  let is_plain = shift == 0 and wide and Texts.nth_part(operands, ',', 2) == "Rm"
+  if name == "add" and is_plain and n != 31 and m != 31 {
+    to.is_moving = true
+    to.has_base = true
+    to.base = wrap(u8(n))
+    to.has_index = true
+    to.index = wrap(u8(m))
+    to.counts_once = true
+  }
+  to.chooses = Texts.starts_with(text = name, front = "cs") or name == "fcsel"
+  to.compares = name == "subs" and is_plain and (Arm64Instructions.field(row, word, 'd') & 31) == 31
   return true
 }

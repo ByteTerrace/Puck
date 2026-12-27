@@ -164,10 +164,15 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   // VPERMD takes the index in front of what it takes the lanes from.
   let turned = op == .lanes_squeeze
+  // The bit logic of 64 bytes has its names by the lane.
+  var named = row
+  if i.size == 64 and op == .bits_and { named = Seats.named("pandq") }
+  if i.size == 64 and op == .bits_or { named = Seats.named("porq") }
+  if i.size == 64 and op == .bits_xor { named = Seats.named("pxorq") }
   let x = held(&w, if turned then b else a, Seats.xmm14)
   let y = held(&w, if turned then a else b, Seats.xmm15)
   let to = target(&w, d)
-  w.three(row, i.size, to, x, y)
+  w.three(named, i.size, to, x, y)
   w.put(d, to)
 }
 
@@ -384,7 +389,9 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   var from = held(&w, a, Seats.xmm15)
   var at = u32(i.number & 63) * width
   if at >= 16 {
-    w.pair_with(Seats.named("extracti128"), 32, Seats.xmm14, from, 1)
+    let is_broad = (w.regs[a.value] else Lir.Reg()).bytes > 32
+    let name = if is_broad then "extracti32x4" else "extracti128"
+    w.pair_with(Seats.named(name), if is_broad then 64 else 32, Seats.xmm14, from, i64(at / 16))
     from = Seats.xmm14
     at = at % 16
   }
@@ -446,6 +453,78 @@ positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(d, Seats.xmm15)
 }
 
+// ---- Masks
+
+// The mask register of the instruction at hand, which holds nothing from one instruction of [Lir] to the next.
+const k1: u8 = Assembler.first_mask + 1
+
+// Which predicate of VPCMP says the comparison [op] (Intel SDM Vol. 2, VPCMPD).
+positional fn predicate(op: Pir.Op) -> i64 {
+  return if op == .equal then 0 else if op == .less then 1 else if op == .at_most then 2
+      else if op == .unequal then 4 else if op == .at_least then 5 else 6
+}
+
+positional fn mask_compare(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let x = held(&w, uses[0] else Lir.Arg(), Seats.xmm14)
+  let y = held(&w, uses[1] else Lir.Arg(), Seats.xmm15)
+  let op = Pir.Op(i.member) else { return }
+  let name = if i.signed then by_width(i.disp, "pcmpb", "pcmpw", "pcmpd", "pcmpq")
+      else by_width(i.disp, "pcmpub", "pcmpuw", "pcmpud", "pcmpuq")
+  w.n.add(Assembler.Note(
+    number = predicate(op),
+    row = name.row,
+    member = name.member,
+    size = 64,
+    a = k1,
+    b = x,
+    c = y,
+    count = 3,
+    numbered = true,
+  ))
+  let to = w.target(d, Seats.r10)
+  w.pair(Seats.named("kmovq"), 8, to, k1)
+  w.put(d, to)
+}
+
+positional fn takes_mask(w: &Seats.Work, a: Lir.Arg) {
+  let bits = w.held(a, Seats.r11)
+  w.pair(Seats.named("kmovq"), 8, k1, bits)
+}
+
+positional fn mask_choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  takes_mask(&w, uses[2] else Lir.Arg())
+  let x = held(&w, uses[0] else Lir.Arg(), Seats.xmm14)
+  let y = held(&w, uses[1] else Lir.Arg(), Seats.xmm15)
+  let to = target(&w, d)
+  let row = by_width(i.disp, "pblendmb", "pblendmw", "pblendmd", "pblendmq")
+  w.n.add(Assembler.Note(row = row.row, member = row.member, size = 64, a = to, b = x, c = y, count = 3, veil = 1))
+  w.put(d, to)
+}
+
+positional fn mask_move(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let uses = c.used(i)
+  let base = uses[0] else { return }
+  let index = uses[1] else { return }
+  let reads = i.op == .mask_load
+  let row = by_width(wrap(i32(i.number)), "movdqu8", "movdqu16", "movdqu32", "movdqu64")
+  // The mask first: the place may take both scratch registers.
+  takes_mask(&w, uses[if reads then 2 else 3] else Lir.Arg())
+  let m = w.place(base, index, i.scale, i.disp)
+  if reads {
+    let d = c.defined(i)[0] else { return }
+    let to = target(&w, d)
+    w.move_masked(row, 64, to, m, Instructions.zeroing | 1, true)
+    w.put(d, to)
+  } else {
+    let from = held(&w, uses[2] else Lir.Arg(), Seats.xmm15)
+    w.move_masked(row, 64, from, m, 1, false)
+  }
+}
+
 /// Writes the notes of [i] if it is one of these. Returns `false` for any other.
 export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
   match i.op {
@@ -497,6 +576,9 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.put(d, to)
     }
     sha { scramble(&w, &c, i) }
+    mask_compare { mask_compare(&w, &c, i) }
+    mask_choose { mask_choose(&w, &c, i) }
+    mask_load, mask_store { mask_move(&w, &c, i) }
     vector_table { tabled(&w, &c, i) }
     vector_pack { packed(&w, &c, i) }
     vector_order {

@@ -662,7 +662,12 @@ positional fn in_family(s: &Subjects.Subject, node: u32, part: u32, own: Modules
 export positional fn given_in(s: &Subjects.Subject, node: u32, args: u32, own: Modules.Declared) -> u32 {
   let opens = s.types_in(own.opens)
   let count = s.count(args)
-  if own.lanes != 0 and count == 1 { return in_family(&s, node, s.first(s.first(args)), own) }
+  if own.lanes != 0 and count == 1 {
+    let part = s.first(s.first(args))
+    // Lanes in brackets are a value for a member, and no number of lanes: the call makes a struct.
+    if s.kind(part) == .Group and s.count(part) > 1 { return 0 }
+    return in_family(&s, node, part, own)
+  }
   if count != length(opens) {
     arity(&s, node, own, opens, count)
     return s.desk.unknown

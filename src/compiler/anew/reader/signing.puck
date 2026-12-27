@@ -10,6 +10,7 @@ import Enquiring
 import Core
 import Desks
 import Drawing
+import Edges
 import Families
 import Grammar
 import Kinds
@@ -323,6 +324,11 @@ positional fn optional(c: &Writing.Writer, f: Modules.Function, node: u32, is_bl
   c.s.book.more(c.s.tree.span(c.s.first(node)).end, c.s.tree.span(node).end, "\nplaceholder: ")
 }
 
+/// Exporting a declaration shows the types of its members too. Naming it elsewhere shows only its type arguments.
+export positional fn members_shown(c: &Writing.Writer, type: u32, node: u32) {
+  for part in c.s.parts(type) { if part.type != 0 { shown(&c, part.type, node) } }
+}
+
 /// Tells if the type [type] of the exported [node] is one that no other module can name.
 export positional fn shown(c: &Writing.Writer, type: u32, node: u32) {
   for one in c.s.m.declared.used() {
@@ -511,6 +517,38 @@ positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends
     part = c.s.after(f.node, part)
   }
   f.claims = Spans.since(at = from, end = c.s.m.claims.count)
+  if f.role == .script { starts_nowhere(&c, &f) }
+}
+
+// Each start of a script proves what its clause says, and no walk of a body has its parameters. So a clause that the
+// types of the parameters rule out is told here: the least that a claim of whole numbers can come to is above 0.
+positional fn starts_nowhere(c: &Writing.Writer, f: &Modules.Function) {
+  for claim in f.claims.each(c.s.m.claims.used()) {
+    var least_sum = Edges.of(claim.plus)
+    var is_whole = true
+    for term in claim.terms.each(c.s.m.terms.used()) {
+      if term.of >= f.params.count {
+        is_whole = false
+        continue
+      }
+      let type = c.s.param_of(f, term.of).type
+      let kind = c.s.row(type).is.kind
+      is_whole = is_whole and term.atom == 0 and term.lane == 0 and kind.is_integer()
+      let limits = c.s.limits(type)
+      let end = if term.times > 0 then limits.low else limits.high
+      least_sum = least_sum.plus(end.times(Edges.of(term.times)))
+    }
+    if is_whole and least_sum.near() > 0 {
+      c.s.tell(
+        .T047,
+        c.s.child(f.node, .Fact),
+        "No arguments satisfy these conditions together\nhelp: Check the bounds and the direction of each comparison.\nplaceholder: ",
+        "",
+        "",
+      )
+      return
+    }
+  }
 }
 
 // Reads `ends of.items since mark`: the parameter whose memory the function gives back, by the member that leads there.

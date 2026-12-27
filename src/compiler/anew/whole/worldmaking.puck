@@ -386,7 +386,11 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   Composing.compose(of = &work, order = &asked, to = &w.made, from = &w.kept.source)
   tell(&w, &work, name)
   if w.made.stop == .none { return true }
-  return if w.made.stop == .wrong then false else refuse(&w, name, "the plan cannot be composed")
+  if w.made.stop == .wrong { return false }
+  let why: [u8] = if w.made.stop == .room then "no memory"
+      else if w.made.stop == .refused then w.made.said
+      else "the parts do not go together"
+  return refuse(&w, name, w.room.joined(["the plan cannot be composed: ", why, ": ", w.made.about]))
 }
 
 // ---- The numbers of instances
@@ -713,7 +717,11 @@ positional fn imaged(
   for one in v.all.used() {
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &v.o.m, symbol = one.symbol)
-    let line = w.room.joined(["a fault of puckc: the function `", name, "` has a step that has no code"])
+    let at = Sourcing.place_of(&w.program, one.home, one.node, 0)
+    let op = w.room.decimal(one.op)
+    let line = w.room.joined(
+      ["a fault of puckc: the function `", name, "` has a step that has no code: op ", op, " at ", at],
+    )
     return refuse(&w, sheet.name, line)
   }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))

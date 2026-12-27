@@ -48,7 +48,8 @@ export struct Version {
   veiled: u64 = 0
   symbol: u32 = 0           /// What it is called, in the program, or for one that a worker was asked for in that.
   lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere],
-  op: u32 = 0               /// and what that does.
+  op: u32 = 0               /// and what that does,
+  node: u32 = 0             /// and the node of the source that it comes from.
 }
 
 /// What a worker made of one version: these functions and externals of its module.
@@ -58,6 +59,7 @@ export struct Unit {
   externals: Spans.Span = Spans.Span()
   lacks: u32 = nowhere
   op: u32 = 0
+  node: u32 = 0
 }
 
 /// What was noted of the functions of one module, in [Known.addressed] and [Known.seconds].
@@ -142,7 +144,7 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
     let body = stack(Core.Body)
     let is_whole = (k.is_sound[one.home] else false) and not f.is_wrong
     if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
-      lacking(&t, 0, 0)
+      lacking(&t, 0, 0, 0)
     } else {
       lowers_as(&t, &k, one, &m, &body, &f)
     }
@@ -181,11 +183,12 @@ positional fn ends(t: &Worker) {
   unit.externals = Spans.since(at = unit.externals.at, end = t.o.m.externals.count)
 }
 
-positional fn lacking(t: &Worker, step: u32, op: u32) {
+positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
   let unit = &t.units.used()[t.current] else { return }
   if unit.lacks != nowhere { return }
   unit.lacks = step
   unit.op = op
+  unit.node = node
 }
 
 // ---- What a version calls
@@ -588,7 +591,10 @@ positional fn writes(
   t.w.stage.shots = Lists.List(memory = [])
   t.w.stage.frag_coord = nowhere
   Lowering.writes(&t.w, region)
-  if t.w.l.lacks != nowhere { lacking(&t, t.w.l.lacks, u32(rank(t.w.l.body.step(t.w.l.lacks).op))) }
+  if t.w.l.lacks != nowhere {
+    let step = t.w.l.body.step(t.w.l.lacks)
+    lacking(&t, t.w.l.lacks, u32(rank(step.op)), step.node)
+  }
   for link in t.w.links.used() { resolves(&t, &k, one, own, link) }
   puts(&t, one, name, region, region == 0 and one.counts == .goes_on, f, t.w.counts)
 }

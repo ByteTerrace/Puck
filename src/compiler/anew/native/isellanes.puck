@@ -23,7 +23,7 @@ positional fn shape_of(s: &Leaves.Work, type: Pir.Type) -> Shape {
   let lanes: u32 = max(type.lanes, 1)
   let per = max(lanes / pieces, 1)
   let width: u32 = type.kind.bytes()
-  return Shape(pieces = pieces, per = per, width = width, bytes = wrap(u8(min(per * width, 32))), lanes = lanes)
+  return Shape(pieces = pieces, per = per, width = width, bytes = wrap(u8(min(per * width, 64))), lanes = lanes)
 }
 
 // The instruction of the sort [op] that says the step [member] for lanes of [width] bytes.
@@ -40,7 +40,7 @@ positional fn said(op: Lir.Op, member: Pir.Op, width: u32, signed: bool, size: u
 
 // A vector register of [bytes] that [ins] defines.
 positional fn made(s: &Leaves.Work, ins: Lir.Ins, bytes: u8, uses: [Lir.Arg]) -> Lir.Arg {
-  s.vexed = s.vexed or bytes == 32
+  s.vexed = s.vexed or bytes >= 32
   return s.make_vector(ins, bytes, uses)
 }
 
@@ -53,9 +53,11 @@ positional fn all_lanes(s: &Leaves.Work, value: Lir.Arg, width: u32, bytes: u8) 
 /// The leaf that is a vector of the type [type], whose lanes are [lanes].
 export positional fn constant(s: &Leaves.Work, type: Pir.Type, lanes: [u64]) -> Lir.Arg {
   let width: u32 = type.kind.bytes()
-  let bytes = wrap(u8(min(max(length(lanes), 1) * width, 32)))
+  let bytes = wrap(u8(min(max(length(lanes), 1) * width, 64)))
   let first = lanes[0] else 0
   if all(for one in lanes { one == first }) { return all_lanes(&s, Lir.number(first), width, bytes) }
+  // 64 bytes are put together from one number alone, which is all that a pass makes of them.
+  if bytes > 32 { s.refuse(.kind) }
   let args = stack(Lists.List(Lir.Arg))
   for one in lanes { s.room.push(&args, Lir.number(one)) }
   return made(&s, Lir.Ins(op = .lanes_build, size = bytes, disp = wrap(i32(width))), bytes, args.used())
@@ -793,11 +795,50 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
     }
     lanes_squeeze { if not packs(&s, value, a, b) { squeezes(&s, value, a, b) } }
     bytes_pack { s.set(value, [packed_bytes(&s, s.leaf(a, 0), s.leaf(b, 0))]) }
-    // The masks of 64 bytes, which only passes for the upper target make.
-    lanes_first, lanes_which, lanes_pack { s.refuse(.kind) }
+    lanes_first {
+      // As many low bits as the count says. A shift by 64 would be one by 0.
+      let count = s.whole(s.leaf(a, 0), of.kind)
+      let low = s.alu(5, 8, s.shifted(0, 8, Lir.number(1), count), Lir.number(1))
+      let is_all = Lir.Ins(size = 8, cond = .above_or_equal)
+      s.set(value, [s.select(is_all, count, Lir.number(64), Lir.number(greatest(u64)), low)])
+    }
+    lanes_which { s.set(value, [s.leaf(a, 0)]) }
+    lanes_pack { s.refuse(.kind) }
     else { return false }
   }
   return true
+}
+
+// A step whose result is a mask: a comparison of two vectors, or bit logic of two masks.
+positional fn masks(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b: u32) -> bool {
+  let op = step.op
+  if Pir.is_comparison(op) {
+    let of = s.type_of(a)
+    let h = shape_of(&s, of)
+    var x = s.leaf(a, 0)
+    var y = s.leaf(b, 0)
+    if not Leaves.is_packed(s.type_of(b)) { y = all_lanes(&s, y, h.width, h.bytes) }
+    let ins = Lir.Ins(
+      op = .mask_compare,
+      size = 8,
+      member = u8(rank(op)),
+      signed = Leaves.has_sign(of.kind),
+      disp = wrap(i32(h.width)),
+    )
+    s.set(value, [s.make(ins, [x, y])])
+    return true
+  }
+  if op == .lanes_first { return lanes_step(&s, step, value, a, b, 0) }
+  if op == .bits_and or op == .bits_or or op == .bits_xor {
+    let member: u8 = if op == .bits_and then 4 else if op == .bits_or then 1 else 6
+    s.set(value, [s.alu(member, 8, s.leaf(a, 0), s.leaf(b, 0))])
+    return true
+  }
+  if op == .complement {
+    s.set(value, [s.alu(6, 8, s.leaf(a, 0), Lir.number(greatest(u64)))])
+    return true
+  }
+  return false
 }
 
 /// Chooses the instructions of [step] if it has to do with a vector that lies in vector registers, or is one that only
@@ -837,6 +878,13 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
   }
   if op.within(.lanes_equal, .lanes_roots) or op.within(.lanes_reversed, .lanes_spread) or op == .bytes_pack {
     return lanes_step(&s, step, value, a, b, c)
+  }
+  if Leaves.is_mask(gives) { return masks(&s, step, value, a, b) }
+  if op == .select and Leaves.is_mask(s.type_of(a)) {
+    let h = shape_of(&s, gives)
+    let ins = Lir.Ins(op = .mask_choose, size = 64, disp = wrap(i32(h.width)))
+    s.set(value, [made(&s, ins, 64, [s.leaf(c, 0), s.leaf(b, 0), s.leaf(a, 0)])])
+    return true
   }
   let is_out = Leaves.is_packed(gives)
   let is_in = any(for v in reads { Leaves.is_packed(s.type_of(v)) })
@@ -881,6 +929,12 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     let is_so = s.alu(5, 8, Lir.number(0), s.leaf(a, 0))
     let out = stack(Lists.List(Lir.Arg))
     for p in 0..h.pieces {
+      if h.bytes > 32 {
+        // No blend by a vector has 64 bytes.
+        let ins = Lir.Ins(op = .mask_choose, size = 64, disp = 8)
+        s.room.push(&out, made(&s, ins, 64, [s.leaf(c, p), s.leaf(b, p), is_so]))
+        continue
+      }
       let mask = all_lanes(&s, is_so, 8, h.bytes)
       let ins = said(.vector_choose, .select, 1, false, h.bytes, 0)
       s.room.push(&out, made(&s, ins, h.bytes, [s.leaf(c, p), s.leaf(b, p), mask]))

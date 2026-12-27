@@ -181,15 +181,15 @@ positional fn arm_leads(words: [u32], secret: u128) -> Lastcheck.Why {
   return arm_words(words, &p)
 }
 
-// mov rax, rsi; test rdx, rdx; je +3; mov rax, rdi; mov [rax], r8; ret: the secret may go to public memory.
+// mov rax, rsi; test rdx, rdx; je +3; mov rax, rdi; mov [rax + 0], r8; ret: the secret may go to public memory.
 const meets: [u8] = [0x48, 0x89, 0xF0, 0x48, 0x85, 0xD2, 0x74, 0x03, 0x48, 0x89, 0xF8, 0x4C, 0x89, 0x00, 0xC3]
 // The same by cmovne rax, rdi.
 const chooses: [u8] = [0x48, 0x89, 0xF0, 0x48, 0x85, 0xD2, 0x48, 0x0F, 0x45, 0xC7, 0x4C, 0x89, 0x00, 0xC3]
-// mov rax, rdi; mov [rax], r8; ret
+// mov rax, rdi; mov [rax + 0], r8; ret
 const writes_there: [u8] = [0x48, 0x89, 0xF8, 0x4C, 0x89, 0x00, 0xC3]
-// mov [rsi], rdi; ret
+// mov [rsi + 0], rdi; ret
 const puts_outside: [u8] = [0x48, 0x89, 0x3E, 0xC3]
-// mov [rsp - 8], rdi; mov rax, [rsp - 8]; mov rax, [rax]; ret
+// mov [rsp - 8], rdi; mov rax, [rsp - 8]; mov rax, [rax + 0]; ret
 const puts_by: [u8] = [0x48, 0x89, 0x7C, 0x24, 0xF8, 0x48, 0x8B, 0x44, 0x24, 0xF8, 0x48, 0x8B, 0x00, 0xC3]
 // div qword ptr [rdi]; ret
 const divides_memory: [u8] = [0x48, 0xF7, 0x37, 0xC3]
@@ -209,10 +209,10 @@ example {
   // mov rax, rdi; ret: an address of secret memory as a result that is not declared to lead there, and one that is.
   x64_leads([0x48, 0x89, 0xF8, 0xC3], 0, Beside(results = 1)) == .returned
   x64_leads([0x48, 0x89, 0xF8, 0xC3], 0, Beside(results = 1, result_leads = 1)) == .nothing
-  // subs xzr, x2, #0; csel x3, x0, x1, ne; str x8, [x3], or str x8, [x0] at once.
+  // subs xzr, x2, #0; csel x3, x0, x1, ne; str x8, [x3 + 0], or str x8, [x0 + 0] at once.
   arm_leads([0xF100005F, 0x9A811003, 0xF9000068, 0xD65F03C0], x8) == .stored
   arm_leads([0xF9000008, 0xD65F03C0], x8) == .nothing
-  // str x0, [x1]; and stur x0, [sp, #-16]; ldur x2, [sp, #-16]; ldr x3, [x2]
+  // str x0, [x1 + 0]; and stur x0, [sp, #-16]; ldur x2, [sp, #-16]; ldr x3, [x2 + 0]
   arm_leads([0xF9000020, 0xD65F03C0], 0) == .stored
   arm_leads([0xF81F03E0, 0xF85F03E2, 0xF9400043, 0xD65F03C0], 0) == .nothing
 }
@@ -229,7 +229,7 @@ example {
 
 // ---- Buffers of the frame
 
-// The word of the frame that the 8 bytes from 8 [down] under the stack pointer are, among those of its 64.
+// The word of the frame that the 8 bytes from 8 `down` under the stack pointer are, among those of its 64.
 const top: u32 = 31
 
 positional fn x64_buffers(code: [u8], secret: u128, words: u64, calls: [Lastcheck.Called]) -> Lastcheck.Why {
@@ -256,7 +256,7 @@ positional fn arm_buffers(words: [u32], secret: u128, buffers: u64, calls: [Last
 const leaves_it: [u8] = [0x4C, 0x89, 0x44, 0x24, 0xF0, 0xC3]
 // mov [rsp - 16], r8; mov qword ptr [rsp - 16], 0; ret
 const wipes_it: [u8] = [0x4C, 0x89, 0x44, 0x24, 0xF0, 0x48, 0xC7, 0x44, 0x24, 0xF0, 0, 0, 0, 0, 0xC3]
-// mov [rsp - 32], r8; xorps xmm15, xmm15; lea r10, [rsp - 32]; lea r11, [rsp]; then movups [r10], xmm15;
+// mov [rsp - 32], r8; xorps xmm15, xmm15; lea r10, [rsp - 32]; lea r11, [rsp + 0]; then movups [r10 + 0], xmm15;
 // add r10, 16; cmp r10, r11; jne back to the store; ret
 const erases_by_loop: [u8] = [
   0x4C, 0x89, 0x44, 0x24, 0xE0, 0x45, 0x0F, 0x57, 0xFF, 0x4C, 0x8D, 0x54, 0x24, 0xE0, 0x4C, 0x8D, 0x1C, 0x24, 0x45,
