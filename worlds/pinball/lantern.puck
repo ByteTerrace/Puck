@@ -54,19 +54,19 @@ export fn shine(own: &State, who: asker in 0..8, lamps: u32 in 0..=most_lamps, r
 
 tick {
   // Give the two moving lights of an ordinary game to the balls before lighting meteors.
-  for i in 0..game.count { kinds[i] = game.bodies[i].kind }
+  for i in 0..game.now.count { kinds[i] = game.now.bodies[i].kind }
   var next: u32 in 0..=most_lamps = 0
   for pass_index in 0..2 {
-    for i in 0..game.count {
+    for i in 0..game.now.count {
       if next >= most_lamps - fixed_lamps { break }
-      if game.bodies[i].kind != .moon and Eclipse.is_ball(kind = game.bodies[i].kind) == (pass_index == 0) {
+      if game.now.bodies[i].kind != .moon and Eclipse.is_ball(kind = game.now.bodies[i].kind) == (pass_index == 0) {
         beacon[next] = i
         next += 1
       }
     }
   }
   active = next
-  serving = not game.live or any(for b in game.bodies[0..game.count] { b.serving })
+  serving = not game.now.live or any(for b in game.now.bodies[0..game.now.count] { b.serving })
 }
 
 // Filling the glasses first must not give them the lights meant for the two balls.
@@ -117,8 +117,8 @@ fn between(a: float32x2, d: float32x2, b: float32x2, e: float32x2) -> float32 {
 // A drain compacts all surviving slots. Interpolating between different occupants draws false shots.
 pass points: compute(Table.most) {
   kernel(n: element_index) -> float32x4 {
-    if u32(n) >= shown(game.count) { return (0, 0, 0, 0) }
-    let b = latest(game.bodies[n])
+    if u32(n) >= shown(game.now.count) { return (0, 0, 0, 0) }
+    let b = latest(game.now.bodies[n])
     return (float32(b.p.x), float32(b.p.y), float32(b.v.x), float32(b.v.y))
   }
 }
@@ -144,14 +144,14 @@ pass beams: compute(cells * bands) {
         let rail = Field.rails[min(j, Field.bumpers - 1)]
         at = (float32(rail.a.x), float32(rail.a.y))
         size = float32(rail.radius)
-        let lit = shown(game.time_left) > 0 or (j < 2 and (shown(game.lamps) & (1u32 << j)) != 0)
+        let lit = shown(game.now.time_left) > 0 or (j < 2 and (shown(game.now.lamps) & (1u32 << j)) != 0)
         if j < 2 { ink = if lit then (1.5, 0.95, 0.2) else (0.55, 0.12, 0.09) }
-        ink = ink * (1 + 2 * float32(shown(game.flash[min(j, Field.bumpers - 1)])) / Eclipse.glow)
+        ink = ink * (1 + 2 * float32(shown(game.now.flash[min(j, Field.bumpers - 1)])) / Eclipse.glow)
       } else if j == Field.bumpers {
         at = (0, -6)
-        ink = if shown(game.time_left) > 0 or shown(game.lamps) == Eclipse.both_lit then (1.4, 0.75, 0.1)
+        ink = if shown(game.now.time_left) > 0 or shown(game.now.lamps) == Eclipse.both_lit then (1.4, 0.75, 0.1)
             else (0.4, 0.15, 0.8)
-      } else if u32(j - fixed_lamps) < shown(game.count) {
+      } else if u32(j - fixed_lamps) < shown(game.now.count) {
         let slot = min(shown(beacon[j - fixed_lamps]), Table.most - 1)
         let b = points[slot]
         at = (b.x, b.y)
@@ -181,8 +181,8 @@ pass beams: compute(cells * bands) {
           var b: float32x2 = (float32(rail.b.x), float32(rail.b.y))
           var thick = float32(rail.radius)
           if bat {
-            a = if k == Field.arms then shown(game.left.rail.a) else shown(game.right.rail.a)
-            b = if k == Field.arms then shown(game.left.rail.b) else shown(game.right.rail.b)
+            a = if k == Field.arms then shown(game.now.left.rail.a) else shown(game.now.right.rail.a)
+            b = if k == Field.arms then shown(game.now.left.rail.b) else shown(game.now.right.rail.b)
             thick = 0.625
           }
           let pad = float32x2(thick + 0.1)
@@ -286,7 +286,7 @@ pass sky: graphics(screen) {
     let rim = abs(arch - 0.45)
     c += (0.9, 0.38, 0.075) * (1 - smoothstep(0.04, 0.13, rim))
     if p.x > 13 and p.x < 17 and p.y > -16 and p.y < 26 {
-      let full = float32(shown(game.charge)) / Eclipse.pull
+      let full = float32(shown(game.now.charge)) / Eclipse.pull
       if p.y > 21 - 36 * full { c += (0.55, 0.12, 0.02) }
       if p.y > 23 + full * 2 { c = frost * (0.4 + 0.55 * fract(p.y * 2)) }
     }
@@ -294,12 +294,13 @@ pass sky: graphics(screen) {
       c *= 0.08
       c += frost * (0.25 * (1 - smoothstep(0.006, 0.035, abs(fract(p.y / 3 + 0.5) - 0.5))))
     }
-    let time = float32(shown(game.time_left)) / Eclipse.duration
-    if shown(game.live) and shown(game.age) < 90 and abs(p.x) < 3 and abs(p.y - 23) < 0.18 { c = (0.1, 1, 0.6) }
+    let time = float32(shown(game.now.time_left)) / Eclipse.duration
+    if shown(game.now.live) and shown(game.now.age) < 90 and abs(p.x) < 3 and abs(p.y - 23) < 0.18 { c = (0.1, 1, 0.6) }
     if abs(p.y - 24) < 0.36 and abs(p.x) < 11 * time { c = (1, 0.55, 0.04) }
     if abs(p.x) < 2.5 and p.y > -3 and p.y < 5 {
       let line = abs(fract((p.y - abs(p.x) * 0.55) / 2) - 0.5)
-      let guide: float32x3 = if shown(game.lamps) == Eclipse.both_lit or shown(game.time_left) > 0 then (1, 0.55, 0.08)
+      let guide: float32x3 = if shown(game.now.lamps) == Eclipse.both_lit or shown(game.now.time_left) > 0
+          then (1, 0.55, 0.08)
           else (0.035, 0.08, 0.13)
       c += guide * (1 - smoothstep(0.0, 0.12, line))
     }
@@ -319,8 +320,8 @@ pass rubber: graphics(screen) {
     var width = rail.radius
     var ink: float32x3 = (0.14, 0.68, 0.85)
     if n >= Field.arms {
-      a = if n == Field.arms then shown(game.left.rail.a) else shown(game.right.rail.a)
-      b = if n == Field.arms then shown(game.left.rail.b) else shown(game.right.rail.b)
+      a = if n == Field.arms then shown(game.now.left.rail.a) else shown(game.now.right.rail.a)
+      b = if n == Field.arms then shown(game.now.left.rail.b) else shown(game.now.right.rail.b)
       width = 0.625
       ink = (1, 0.21, 0.17)
     } else if n >= Field.gate + 1 {
@@ -361,12 +362,12 @@ pass suns: graphics(screen) {
     var at = rail.a
     var size = rail.radius
     var ink: float32x3 = if n == 2 then (0.15, 0.92, 1) else (1, 0.16, 0.12)
-    if (shown(game.lamps) & (1u32 << j)) != 0 or shown(game.time_left) > 0 { ink = (1, 0.67, 0.065) }
-    var pulse = float32(shown(game.flash[j])) / Eclipse.glow
+    if (shown(game.now.lamps) & (1u32 << j)) != 0 or shown(game.now.time_left) > 0 { ink = (1, 0.67, 0.065) }
+    var pulse = float32(shown(game.now.flash[j])) / Eclipse.glow
     if n == 3 {
       at = shown(Field.scoop).a
       size = shown(Field.scoop).radius
-      ink = if shown(game.lamps) == Eclipse.both_lit or shown(game.time_left) > 0 then (1, 0.54, 0.04)
+      ink = if shown(game.now.lamps) == Eclipse.both_lit or shown(game.now.time_left) > 0 then (1, 0.54, 0.04)
           else (0.52, 0.19, 0.95)
       pulse = 0
     }
@@ -419,7 +420,7 @@ pass phases: graphics(screen) {
 pass trails: graphics(screen, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2) {
     let q = square[i]
-    if shown(view) != .none or u32(n) >= shown(game.count) or shown(kinds[n]) != .meteor {
+    if shown(view) != .none or u32(n) >= shown(game.now.count) or shown(kinds[n]) != .meteor {
       return ((2, 2, 0, 1), q)
     }
     let b = points[n]
@@ -446,7 +447,7 @@ pass marbles: graphics(screen) {
     var ink: float32x3 = (0.65, 0.85, 1)
     var size: float32 = 0.75
     if n < Table.most {
-      if u32(n) < shown(game.count) {
+      if u32(n) < shown(game.now.count) {
         let b = points[min(n, Table.most - 1)]
         pos = (b.x, b.y)
         let kind = shown(kinds[min(n, Table.most - 1)])
@@ -457,8 +458,8 @@ pass marbles: graphics(screen) {
         size = if kind == .meteor then 0.25 else if kind == .moon then 0.5 else 0.75
       }
     } else if n == Table.most {
-      if not shown(game.live) { pos = (15, 22 + 2 * float32(shown(game.charge)) / Eclipse.pull) }
-    } else if u32(n - Table.most - 1) < shown(game.stock) {
+      if not shown(game.now.live) { pos = (15, 22 + 2 * float32(shown(game.now.charge)) / Eclipse.pull) }
+    } else if u32(n - Table.most - 1) < shown(game.now.stock) {
       pos = (-34 + 3 * float32(n - Table.most - 1), 10)
     }
     (position_of(p = pos + p * size * 1.32, size = screen_size), p * 1.32, ink)
@@ -502,7 +503,7 @@ pass overlay: graphics(screen, blend = over) {
     var b: float32x2 = (200, 200)
     var ink: float32x3 = (1, 1, 1)
     var half: float32 = 0.11
-    if (which == .ways or which == .normals) and n < Eclipse.ways and u32(n) < latest(game.told.legs) {
+    if (which == .ways or which == .normals) and n < Eclipse.ways and u32(n) < latest(game.now.told.legs) {
       let leg = latest(game.legs[min(n, Eclipse.ways - 1)])
       if shown(item) != 0 and shown(item) != u32(leg.who) + 1 {
         return ((2, 2, 0, 1), ink, square[i], 0)
@@ -525,7 +526,7 @@ pass overlay: graphics(screen, blend = over) {
         b = a + (float32(leg.normal.x), float32(leg.normal.y)) * 1.5
       }
     } else if which == .speeds {
-      if u32(n) < shown(game.count) {
+      if u32(n) < shown(game.now.count) {
         let body = points[min(n, Table.most - 1)]
         a = (body.x, body.y)
         let v = (body.z, body.w)
@@ -618,18 +619,18 @@ pass cabinet: graphics(screen) {
     let row = n / label_width
     let col = n % label_width
     let line = lines[row]
-    let paired = shown(game.time_left) > 0
+    let paired = shown(game.now.time_left) > 0
     let playing = shown(game.manual)
     var label = row
-    if row == 8 { label = if paired then 10 else if shown(game.lamps) == Eclipse.both_lit then 16 else 8 }
+    if row == 8 { label = if paired then 10 else if shown(game.now.lamps) == Eclipse.both_lit then 16 else 8 }
     if (row == 9 or row == 10) and paired { label = row + 2 }
-    if row == 12 { label = if shown(game.stock) == 0 then 13 else if playing then 15 else 14 }
+    if row == 12 { label = if shown(game.now.stock) == 0 then 13 else if playing then 15 else 14 }
     // While a player's ball is out there is nothing to say below.
-    let y = if row == 12 and playing and shown(game.live) then 80 else line.y
+    let y = if row == 12 and playing and shown(game.now.live) then 80 else line.y
     let x: float32 = if row < 7 then -30.5 else 34.5
     var code = shown(labels[min(label, length(labels) - 1)][col])
     if (row == 2 or row == 4) and col >= 2 and col < 10 {
-      let value = if row == 2 then shown(game.score) else shown(game.best)
+      let value = if row == 2 then shown(game.now.score) else shown(game.now.best)
       code = '0' + (value / powers[col - 2]) % 10
     }
     // What the next shot into the scoop is worth, in four digits.
@@ -663,8 +664,9 @@ world pinball {
   export shower = Eclipse.shower
   export allow = Eclipse.allow
   export stage = Eclipse.stage
+  export foresee = Eclipse.foresee
   export look = Lantern.look
   export shine = Lantern.shine
   export faults = Umpire.faults
-  budget { cpu 8 MiB, gpu 2 MiB }
+  budget { cpu 8 MiB, gpu 6 MiB }
 }

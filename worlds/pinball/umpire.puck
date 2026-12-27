@@ -30,6 +30,9 @@ export enum Check {
   rubber
   /// Two recorded paths crossed during the tick.
   crossing
+  /// The table is not as the toy had promised for this tick, and no hand had moved since. [Fault.a] is what differs
+  /// first (`Eclipse.Part`) and [Fault.b] which body, or 32 if it is none. Measured: how many bodies there are.
+  promise
 }
 
 /// The first time that something was wrong: in which tick, whom it concerns and how far it was off.
@@ -104,6 +107,8 @@ export state {
   generation: u32 = 0
   pending: u32 = 0
   moons: [u32; 2] = 0
+  /// How many ticks came as the toy had promised.
+  true_ones: u32 = 0
 }
 
 // A sweep may sink in by 8 raw steps, and each of the short ways that follow rounds once more.
@@ -207,11 +212,30 @@ example {
 }
 
 tick {
-  let told = game.told
+  let told = game.now.told
+
+  // The toy played this tick before the table did.
+  let slot = game.now.ticks % Eclipse.promised
+  if game.promises[slot].tick == game.now.ticks and game.promises[slot].future == game.future {
+    let sums = stack(Eclipse.Sums)
+    game.now.sum_up(to = &sums)
+    if let there = Eclipse.parting(a = game.promises[slot].sums, b = sums) {
+      state.report(
+        tick = game.now.ticks,
+        check = .promise,
+        a = u32(there.part),
+        b = there.body,
+        measured = game.now.count,
+        allowed = 0,
+      )
+    } else {
+      sat(true_ones += 1)
+    }
+  }
 
   // Each way against each rail.
   var nearest: fixed64 = 1
-  for i in 0..min(game.told.legs, Eclipse.ways) {
+  for i in 0..min(game.now.told.legs, Eclipse.ways) {
     let leg = game.legs[i]
     if leg.since < leg.until {
       for j in 0..i {
@@ -219,7 +243,7 @@ tick {
         let gap = crossing(a = leg, b = other)
         if gap < deepest_between {
           state.report(
-            tick = game.ticks,
+            tick = game.now.ticks,
             check = .crossing,
             a = leg.who,
             b = other.who,
@@ -236,56 +260,70 @@ tick {
       let gap = clearance(leg = leg, rail = rail)
       nearest = min(nearest, gap)
       if gap < deepest {
-        state.report(tick = game.ticks, check = .way, a = leg.who, b = k, measured = gap, allowed = deepest)
+        state.report(tick = game.now.ticks, check = .way, a = leg.who, b = k, measured = gap, allowed = deepest)
       }
     }
   }
 
   if told.left > 0 {
-    state.report(tick = game.ticks, check = .time, a = told.events, b = 0, measured = fixed64(told.left), allowed = 0)
+    state.report(
+      tick = game.now.ticks,
+      check = .time,
+      a = told.events,
+      b = 0,
+      measured = fixed64(told.left),
+      allowed = 0,
+    )
   }
   if told.is_blind {
-    state.report(tick = game.ticks, check = .blind, a = told.events, b = told.pairs, measured = told.pairs, allowed = 0)
-  }
-  let books = game.ledger
-  let due = i64(books.came) - books.drained - books.sunk - books.cleared
-  if due != game.count {
     state.report(
-      tick = game.ticks,
+      tick = game.now.ticks,
+      check = .blind,
+      a = told.events,
+      b = told.pairs,
+      measured = told.pairs,
+      allowed = 0,
+    )
+  }
+  let books = game.now.ledger
+  let due = i64(books.came) - books.drained - books.sunk - books.cleared
+  if due != game.now.count {
+    state.report(
+      tick = game.now.ticks,
       check = .count,
-      a = game.count,
+      a = game.now.count,
       b = 0,
-      measured = clamp(game.count - due, -9999, 9999),
+      measured = clamp(game.now.count - due, -9999, 9999),
       allowed = 0,
     )
   }
 
   // Even a stationary body can be overtaken by the rubber.
   var deep = Pair()
-  for i in 0..game.count {
-    let a = game.bodies[i]
+  for i in 0..game.now.count {
+    let a = game.now.bodies[i]
     if a.p.y >= Field.highest - 1 {
       for k in 0..2 {
-        let rail = if k == 0 then game.left.rail else game.right.rail
+        let rail = if k == 0 then game.now.left.rail else game.now.right.rail
         let gap = Table.beside(p = a.p, rail = rail) - Table.radius(of = a.kind)
         if gap < deepest {
-          state.report(tick = game.ticks, check = .rubber, a = i, b = k, measured = gap, allowed = deepest)
+          state.report(tick = game.now.ticks, check = .rubber, a = i, b = k, measured = gap, allowed = deepest)
         }
       }
     }
     for k in 0..i {
-      let b = game.bodies[k]
+      let b = game.now.bodies[k]
       if any(abs(a.p - b.p) > (1.5, 1.5)) { continue }
       let gap = Vectors.distance(a = a.p, b = b.p) - Table.radius(of = a.kind) - Table.radius(of = b.kind)
       if gap < deep.gap {
-        deep = Pair(a = i, b = k, gap = gap, since = game.ticks, first = a.number, second = b.number)
+        deep = Pair(a = i, b = k, gap = gap, since = game.now.ticks, first = a.number, second = b.number)
       }
     }
   }
   worst = continued(previous = worst, found = deep)
   if worst.gap < deepest_between {
     state.report(
-      tick = game.ticks,
+      tick = game.now.ticks,
       check = .overlap,
       a = worst.a,
       b = worst.b,
@@ -298,32 +336,32 @@ tick {
   for side in 0..2 {
     let points = stack([fixed64x2; 30])
     var n: u32 in 0..=30 = 0
-    for b in game.bodies[0..game.count] {
+    for b in game.now.bodies[0..game.now.count] {
       if b.kind == .moon and (b.p.x > 0) == (side == 1) and n < 30 {
         points[n] = b.p
         n += 1
       }
     }
     state.glass(
-      tick = game.ticks,
+      tick = game.now.ticks,
       side = side,
-      pushed = generation != game.generation or (pending & (1u32 << side)) != 0,
+      pushed = generation != game.now.generation or (pending & (1u32 << side)) != 0,
       points = points[0..n],
     )
   }
-  pending = game.kicks
-  generation = game.generation
+  pending = game.now.kicks
+  generation = game.now.generation
 
   if told.events > most_events {
     most_events = told.events
-    hardest = game.ticks
+    hardest = game.now.ticks
   }
   var energy: fixed64 = 0
-  for b in game.bodies[0..game.count] { energy += sum(b.v * b.v) * Table.weight(of = b.kind) / 2 }
+  for b in game.now.bodies[0..game.now.count] { energy += sum(b.v * b.v) * Table.weight(of = b.kind) / 2 }
   recent.add(
-    tick = game.ticks,
+    tick = game.now.ticks,
     entry = Summary(
-      bodies = game.count,
+      bodies = game.now.count,
       events = told.events,
       pairs = told.pairs,
       jams = told.jams,
