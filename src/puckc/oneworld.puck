@@ -750,6 +750,10 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
       else replay(&m, store, store, recorded, Edits())
   if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
+  // Worlds that begin while others play need room for what is recorded of them too.
+  if Texts.find(text = m.read(m.room.joined([store, "/log.txt"])) else "", part = "has no room for a replay") != none {
+    is_good = wrong.add(&m, [name, " has worlds that were not recorded for want of room\n"])
+  }
   for k in 1..length(forms) {
     let own = m.room.joined([out, "/", forms[k].word])
     if not m.clear(m.room.joined([own, "/run"])) { return false }

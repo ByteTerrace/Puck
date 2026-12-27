@@ -60,7 +60,7 @@ replay = tag("puck.replay.v1") ‖ identity[144] ‖ rules[32] ‖ TickInput_1 �
 ```
 
 The node refuses a replay that holds a switch in itself (`INP21`): name each with `--switch`.
-`--record` keeps whole ticks up to 16 MiB. [Such a replay](release.md#installed-worlds-and-replays)
+`--record` keeps whole ticks up to 16 MiB, or 256 KiB of a world that a question began. [Such a replay](release.md#installed-worlds-and-replays)
 needs no peers, for it has their samples, questions and answers.
 The same [rules](plan.md#the-rules), epoch and separately sealed switches reproduce the chain.
 
