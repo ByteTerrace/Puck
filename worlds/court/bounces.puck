@@ -42,9 +42,19 @@ export fn apart(from: fixed64x2 in -64..=64, size: fixed64 in 0..=8) -> fixed64x
 
 /// What pushes a disc at [at] back into the court.
 export fn by_walls(at: fixed64x2 in -reach..=reach) -> fixed64x2 {
-  let side = max(abs(at.x) + radius - wide, 0)
+  // Below the picture the walls flare out. Release the spring before the
+  // drain. The y push is the slope times the x strength, the other part of
+  // the gradient of the same cubic potential.
+  let below = max(at.y - 10, 0)
+  let side = max(abs(at.x) + radius - wide - below * below / 8, 0)
   let up = max(-at.y + radius - tall, 0)
-  return (if at.x > 0 then -side * side * stiff else side * side * stiff, up * up * stiff)
+  let strength = side * side * stiff
+  return (if at.x > 0 then -strength else strength, up * up * stiff + strength * below / 4)
+}
+
+/// The downward component along the flare belongs to the side spring.
+export fn wall_energy(at: fixed64x2 in -reach..=reach, by: fixed64x2) -> fixed64 {
+  return stored(by = (by.x, 0)) + (if at.y < 0 then stored(by = (0, by.y)) else 0)
 }
 
 /// What pushes a disc at [at] out of the brick [of].

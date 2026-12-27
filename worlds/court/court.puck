@@ -155,7 +155,7 @@ fn push_all(
     spheres[i] = BroadPhase.BoundingSphere(center = (here, 0), radius = Bounces.radius, active = true)
     var by = Bounces.by_walls(at = here)
     let kick = Bounces.by_paddle(paddle = paddle, at = here)
-    all.stored += Bounces.stored(by = (by.x, 0)) + Bounces.stored(by = (0, by.y)) + Bounces.stored(by = kick)
+    all.stored += Bounces.wall_energy(at = here, by = by) + Bounces.stored(by = kick)
     by += kick
     // The bricks that a ball can touch are those of its cell and of the cells around it.
     if here.y < 0 {
@@ -725,6 +725,20 @@ example {
     if own.is_home { break }
   }
   own.wins == 1 and own.streak == 1 and own.wrong == Wrong()
+}
+
+// The drain used to cut off a compressed side spring, taking its energy with it.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (-15.8, 13.78)
+  own.way[0] = (-0.08, 0.05)
+  own.first_energy = sum(own.way[0] * own.way[0]) * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  for _ in 0..4 { own.ahead() }
+  is_lost(at = own.at[0]) and own.wrong == Wrong()
+  for _ in 0..4 { own.behind() }
+  own.wrong == Wrong()
 }
 
 world court {
