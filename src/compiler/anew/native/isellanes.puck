@@ -5,6 +5,7 @@
 /// What no processor has as one instruction is done lane by lane in general registers, which costs a few instructions a
 /// lane and nothing more.
 module IselLanes
+import IselWide
 import IselWords
 import Kinds
 import Leaves
@@ -62,7 +63,9 @@ export positional fn constant(s: &Leaves.Work, type: Pir.Type, lanes: [u64]) -> 
 positional fn lanes_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) {
   let type = s.type_of(value)
   if not Leaves.is_packed(type) {
-    for k in 0..u32(max(type.lanes, 1)) { s.room.push(&to, s.leaf(value, k)) }
+    // Of a lane of two words this is the low one.
+    let each: u32 = if Leaves.is_pair(type.kind) then 2 else 1
+    for k in 0..u32(max(type.lanes, 1)) { s.room.push(&to, s.leaf(value, k * each)) }
     return
   }
   let h = shape_of(&s, type)
@@ -130,6 +133,33 @@ positional fn by_lane(s: &Leaves.Work, value: u32, op: Pir.Op, mode: Pir.Mode, a
     let one = x.get(k) else { break }
     let other = y.get(k) else (y.get(0) else Lir.number(0))
     s.room.push(&out, IselWords.binary(&s, op, mode, kind, kind, kind, one, other))
+  }
+  build(&s, value, out.used())
+}
+
+// A conversion where one side has lanes of two words, which lie in general registers, and the other may lie in a
+// vector register.
+positional fn by_lane_pair(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
+  let from = s.type_of(a).kind
+  let to = s.type_of(value).kind
+  let out = stack(Lists.List(Lir.Arg))
+  if Leaves.is_pair(to) {
+    let x = stack(Lists.List(Lir.Arg))
+    lanes_of(&s, a, &x)
+    for one in x.used() {
+      let low = s.whole(one, from)
+      s.room.push(&out, low)
+      s.room.push(&out, if from.is_signed() then s.shifted(2, 8, low, Lir.number(63)) else Lir.number(0))
+    }
+    s.set(value, out.used())
+    return
+  }
+  let wide: Kinds.Kind = if from.is_signed() then .i64 else .u64
+  for k in 0..u32(max(s.type_of(a).lanes, 1)) {
+    let pair = IselWide.Pair(low = s.leaf(a, sat(2 * k)), high = s.leaf(a, sat(sat(2 * k) + 1)))
+    let found = if op == .wrap then IselWords.converted(&s, .wrap, .u64, to, pair.low)
+        else IselWords.converted(&s, op, wide, to, IselWide.stopped_word(&s, from, pair))
+    s.room.push(&out, found)
   }
   build(&s, value, out.used())
 }
@@ -615,6 +645,9 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       and s.type_of(a).kind.bytes() == gives.kind.bytes() {
     // The same bits under another name.
     s.set(value, s.leaves_of(a))
+  } else if Leaves.is_pair(gives.kind) != Leaves.is_pair(s.type_of(a).kind)
+      and (op == .wrap or op == .convert or op == .raw or op == .narrow) {
+    by_lane_pair(&s, value, op, a)
   } else {
     by_lane_one(&s, value, op, a)
   }

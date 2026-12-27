@@ -66,9 +66,15 @@ export struct Each {
   shown: u64 = 0    /// What may hold a view of what it shows.
   reveals: u64 = 0  /// Whether it shows the parameter to all, 1, and what that shows, 2 ([Revealed]).
   /// The first members under it that the function writes, a bit for each, one more than its number, and bit 0 for
-  /// all of it. Only those whose views are all still there when it returns.
+  /// all of it. Members up to the 30th are told apart.
   writes: u64 = 0
+  /// Those that it writes at one place for sure, so that what was over there is not what is there now,
+  fills: u64 = 0
+  spoils: u64 = 0   /// and those where what it wrote is over again when it returns.
 }
+
+/// The bit of the member that [path] begins with, one more than its number. Bit 0 stands for all of a struct.
+export positional fn member_bit(path: u32) -> u64 { return 1u64 << min(path & 0xFF, 30) }
 
 /// The entry [nth] of [all], or 0.
 export positional fn entry_at(all: u64x4, nth: u32) -> u32 {
@@ -163,7 +169,14 @@ export positional fn each(m: &Modules.Module, others: &[Modules.Shown], at: u32,
   let all = rows(&m, others, at)
   if length(all) < 5 { return Each(into = outer, shown = outer) }
   let row = all[sat(min(nth, 15) + 5)] else { return Each() }
-  return Each(into = row.words.x, shown = row.words.y, reveals = row.words.z, writes = row.words.w)
+  return Each(
+    into = row.words.x,
+    shown = row.words.y,
+    reveals = row.words.z & 3,
+    writes = row.words.w & 0xFFFFFFFF,
+    fills = row.words.w >> 32,
+    spoils = row.words.z >> 2,
+  )
 }
 
 /// The row [nth] of the five that say [of] of all the parameters of a function.
@@ -180,6 +193,7 @@ export positional fn row_of(of: Whole, nth: u32) -> Modules.Kept {
 
 /// The row that says [of] of one parameter.
 export positional fn row_for(of: Each) -> Modules.Kept {
-  let words: u64x4 = (of.into, of.shown, of.reveals, of.writes)
+  let made = (of.reveals & 3) | ((of.spoils & 0xFFFFFFFF) << 2)
+  let words: u64x4 = (of.into, of.shown, made, (of.writes & 0xFFFFFFFF) | ((of.fills & 0xFFFFFFFF) << 32))
   return Modules.Kept(words = words)
 }

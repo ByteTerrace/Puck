@@ -139,7 +139,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
   }
   let origins = stack(Sealing.Origins)
   Sealing.origins(&origins, &h.versions, &h.room)
-  if order.target == .web { return web(&h, &origins, asked.root, &told) }
+  if order.target == .web { return web(&h, &origins, asked.root, begins(order), &told) }
   if order.target == .arm64 { return arm(&h, &origins) }
   if not row.registers { return refuse(&h, "the target has no code") }
   if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
@@ -147,7 +147,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
   }
   if not h.press.open(order.windows, row.upper, &by) { return refuse(&h, no_memory) }
   h.pressed = true
-  let file = h.press.x64(&h.steps, &h.program, &origins, &h.versions, order.window, &h.cache, &by, &told) else {
+  let calls = begins(order)
+  let file = h.press.x64(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
     return said(&h, "", &told)
   }
   h.image = file
@@ -191,6 +192,12 @@ positional fn room_for_telling(h: &Making) -> &[u8] {
   let made: &[u8] = h.room.zeros(4096)
   return made
 }
+
+// The function that runs the examples. No source can say a name that begins so, so it is no function of theirs.
+const runner: [u8] = "'examples"
+
+// The function that a program of [order] calls.
+positional fn begins(order: Order) -> [u8] { return if order.examples then runner else "entry" }
 
 const no_memory: [u8] = "the system gives no memory"
 
@@ -286,7 +293,7 @@ positional fn exported(f: Modules.Function) -> bool {
       and f.role == .plain and f.first == nowhere
 }
 
-// Puts behind the steps what [order] needs beside the program: the `entry` that runs the examples, and the guard of
+// Puts behind the steps what [order] needs beside the program: the function that runs the examples, and the guard of
 // ISA 2.
 positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Writer) -> bool {
   let room = &h.room
@@ -298,16 +305,17 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
   }
   if Targets.row(order.target).upper {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
-    Guarding.put(&room, &text, order.windows, older, Pir.text(of = &h.versions.o.m, symbol = asked.newer))
+    let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
+    Guarding.put(&room, &text, order.windows, older, newer, begins(order))
   }
   return PirText.read(source = text.used(), to = &h.steps, told = &told, from = &room.from)
 }
 
-// Puts an `entry` behind the steps that calls each of the [count] examples and returns what is not 0 of what they
+// Puts a function behind the steps that calls each of the [count] examples and returns what is not 0 of what they
 // return.
 positional fn put_runner(h: &Making, count: u32, text: &Lists.List(u8)) -> bool {
   let room = &h.room
-  room.push_all(&text, "\nfn @entry(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n")
+  room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
   room.push_all(&text, "  %all.0 = const u32 0\n  %bytes = const u64 64\n")
   var nth: u32 = 0
   for one in h.versions.all.used() {
@@ -353,7 +361,14 @@ positional fn is_example(h: &Making, home: u32, function: u32) -> bool {
   return any(for test in m.tests.used() { test.sort == .example and test.function == function })
 }
 
-positional fn web(h: &Making, origins: &Sealing.Origins, root: u32, told: &Texts.Writer) -> bool {
+// The page calls what it finds under the name `entry`: the function [start] of the steps.
+positional fn web(
+  h: &Making,
+  origins: &Sealing.Origins,
+  root: u32,
+  start: [u8],
+  told: &Texts.Writer,
+) -> bool {
   let by = &system(&h)[0]
   let m = &h.steps
   if not Sealing.web(&h.program, &origins, &h.versions, &m, &by) { return false }
@@ -361,13 +376,16 @@ positional fn web(h: &Making, origins: &Sealing.Origins, root: u32, told: &Texts
   let shown = &(h.program.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return refuse(&h, no_memory) }
   for f in m.functions.used() {
     let name = Pir.text(of = &m, symbol = f.name)
-    var is_shown = name == "entry"
+    var is_shown = name == start
     for one in h.versions.all.used() {
       if one.symbol != f.name or one.home != root { continue }
       let of = shown.functions.get(one.function) else { continue }
       if exported(of) { is_shown = true }
     }
-    if is_shown { h.room.push(&exports, WebTarget.Export(name = name, symbol = f.name)) }
+    // A function of a source that has the name of `entry` is not the one that the page calls.
+    if name == "entry" and start != "entry" { is_shown = false }
+    let found: [u8] = if name == start then "entry" else name
+    if is_shown { h.room.push(&exports, WebTarget.Export(name = found, symbol = f.name)) }
   }
   let made = stack(WebTarget.Made)
   if not WebTarget.write(&h.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made) {

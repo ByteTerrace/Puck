@@ -595,19 +595,32 @@ positional fn branch_way(
   want: u32,
   is_placed: bool,
 ) -> Choosing.Way depth most_deep bound greatest(u32) {
-  let asked = condition(&c, c.s.first(node))
+  let test = c.s.first(node)
+  // `if let f = g` of a block that a call can leave out, where `g` is one.
+  let part = if c.s.kind(test) == .Let then c.s.part(test, sat(c.s.count(test) - 1)) else nowhere
+  let local = if part != nowhere and c.s.kind(part) == .Name then c.draft.find(c.s.name(part, 0)) else nowhere
+  let own = c.draft.locals.get(local) else Draft.Local()
+  let is_left_out = local != nowhere and own.stands == .block
+  let asked = if is_left_out then nowhere else condition(&c, test)
   let nodes = stack([
     Matches.last_value(&c, c.s.part(node, 1)),
     Matches.last_value(&c, c.s.part(node, 2)),
   ])
   let due = Choosing.hinted(&c, nodes, want)
-  let inner = Branches.begins(&c, node, asked)
+  let inner = if is_left_out then Branches.asks_block(&c, node, own) else Branches.begins(&c, node, asked)
   let ways = stack([Choosing.Way; 2])
   for k: u32 in 0..2 {
     Branches.enters(&c, inner)
-    let part = c.s.part(node, k + 1)
-    ways[k] = if c.s.kind(part) == .If then branch_way(&c, inner.at, part, due, is_placed)
-        else block_way(&c, inner.at, part, due, is_placed)
+    if is_left_out and k == 0 {
+      var there = own
+      there.can_miss = false
+      there.is_gone = false
+      let _ = Referring.declare(&c, there, sat(c.s.tree.node(test).first + 1))
+    }
+    let way = c.s.part(node, k + 1)
+    ways[k] = if c.s.kind(way) == .If then branch_way(&c, inner.at, way, due, is_placed)
+        else block_way(&c, inner.at, way, due, is_placed)
+    if is_left_out and k == 0 { c.draft.end_names(inner.names) }
     c.draft.end()
   }
   c.fails = inner.fails

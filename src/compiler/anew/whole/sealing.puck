@@ -93,6 +93,18 @@ export positional fn is_secret(p: &Sourcing.Program, o: &Origins, v: &Versions.V
   return hides(&p, from)
 }
 
+/// Says to [maker] what the function [at] of [m] takes and gives. An `example` takes the address of the report of the
+/// program that runs it and gives the number of a line, both public, whatever the row of its function says.
+export positional fn takes(maker: &Promising.Maker, types: &Types.Table, m: &Modules.Module, at: u32) {
+  let f = m.functions.get(at) else { return }
+  if f.role != .test {
+    maker.takes(&types, &m, at)
+    return
+  }
+  // The number comes back in the first register of results, which must not hold a secret.
+  maker.promise.results = Lastcheck.bit(0)
+}
+
 positional fn refuse(p: &Sourcing.Program, name: [u8], what: [u8]) -> bool {
   Sourcing.complain(&p, name, what)
   return false
@@ -179,7 +191,7 @@ export positional fn x64(
     let home = &module_of(&p, from.home)[0] else { return false }
     let maker = stack(Promising.Maker)
     Promising.begin(&maker, false, &room)
-    maker.takes(&types, &home, from.function)
+    takes(&maker, &types, &home, from.function)
     for x in piece.fixups {
       if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, x.next) }
     }
@@ -221,7 +233,7 @@ export positional fn arm(
   let home = &module_of(&p, from.home)[0] else { return false }
   let maker = stack(Promising.Maker)
   Promising.begin(&maker, true, &room)
-  maker.takes(&types, &home, from.function)
+  takes(&maker, &types, &home, from.function)
   // Each instruction has 4 bytes, so the next one stands 4 behind a call.
   for x in made.references.used() { if x.called { call(&p, &o, &v, &m, &maker, x.symbol, sat(x.at + 4)) } }
   for x in made.told.used() {

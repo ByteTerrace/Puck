@@ -146,7 +146,7 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
       Pir.Table(
         name = made,
         type = Pir.single(kind = cells.kind),
-        count = u32(clamp(length(numbers) * cells.each, 1, greatest(u32))),
+        count = u32(clamp(sat(length(numbers) * cells.each), 1, greatest(u32))),
         at = first,
       ),
     )
@@ -181,7 +181,7 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
     Pir.Table(
       name = made,
       type = Pir.single(kind = cells.kind),
-      count = u32(clamp(u64(count) * lanes * cells.each, 1, greatest(u32))),
+      count = u32(clamp(sat(sat(u64(count) * lanes) * cells.each), 1, greatest(u32))),
       at = first,
     ),
   )

@@ -153,6 +153,12 @@ export positional fn reads(t: &Taking, desk: &Desks.Desk, takes: u32, said: u32,
   nested_reads(&t, &desk, takes, said, sure) else { return }
 }
 
+positional fn differ_in_count(desk: &Desks.Desk, a: u32, b: u32) -> bool {
+  let x = desk.row(a).is
+  let y = desk.row(b).is
+  return x.form == .view and y.form == .view and x.of == y.of and x.marks & ~.sized == y.marks & ~.sized
+}
+
 positional fn nested_reads(
   t: &Taking,
   desk: &Desks.Desk,
@@ -164,7 +170,18 @@ positional fn nested_reads(
   let to = desk.row(takes).is
   let from = desk.row(said).is
   if to.form == .open {
-    if to.marks & .number == .none { t.note(to.count, bare(&desk, said, sure), sure) }
+    if to.marks & .number != .none { return }
+    let type = bare(&desk, said, sure)
+    // Views that differ only in how many elements they show meet as one that does not say it, as two texts do.
+    let had = t.given[to.count] else { return }
+    if had != 0 and had != type and differ_in_count(&desk, had, type) {
+      var is = desk.row(type).is
+      is.marks = is.marks & ~.sized
+      is.count = 0
+      t.given[to.count] = desk.typed(is) else { return }
+      return
+    }
+    t.note(to.count, type, sure)
     return
   }
   if to.form == .maybe {

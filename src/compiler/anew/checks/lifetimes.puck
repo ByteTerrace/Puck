@@ -115,7 +115,9 @@ export struct Lifetimes {
   knows: u32 = 0
   moves: u64x4 = u64x4(0)  /// What the function moves of what it is handed ([Summaries.Whole.moves]),
   wrote: u64 = 0           /// and into which of its parameters it writes, a bit for each.
-  writes: &[u64] = []      /// Of each parameter the members under it that it writes ([Summaries.Each.writes]).
+  writes: &[u64] = []      /// Of each parameter the members under it that it writes ([Summaries.Each.writes]),
+  fills: &[u64] = []       /// those that it writes for sure,
+  spoils: &[u64] = []      /// and those where that is over again on a way out.
   exit_dead: u64 = 0       /// What is over on some way out.
   faulted: u32 = 0
   count: u32 = 0          /// How many places there are.
@@ -297,6 +299,11 @@ positional fn contents(l: &Lifetimes, of: u64) -> u64 {
           and is_of(one, other) and Abodes.begins(one.path, other.path))
       // An element that was written shows no longer what was put by a number that is not known.
       if one.elem != 0 and other.elem == 0 and l.now.written & Abodes.bit(k) != 0 { is_under = n == k }
+      // A view of the struct itself that was put into it, at no member that is known, may be in each.
+      if one.kind == .local and other.kind == .local and other.root == one.root and other.elem == one.elem
+          and Abodes.begins(other.path, one.path) {
+        own = own | ((l.holds[n] else 0) & Abodes.bit(n))
+      }
       if is_under {
         own = own | (l.holds[n] else 0)
         if l.now.first.to & Abodes.bit(n) != 0 { own = own | l.now.first.what }
@@ -624,11 +631,19 @@ positional fn kin(l: &Lifetimes, of: u64) -> u64 {
 }
 
 // Notes that the function writes at the place [of], for the parameter that it lies in.
-positional fn note_write(l: &Lifetimes, of: Abodes.Abode, members: u64) {
+positional fn note_write(l: &Lifetimes, of: Abodes.Abode, members: u64, sure: u64) {
   if of.kind != .place and (of.kind != .found or of.is_own) { return }
   let nth = min(of.root, 15)
+  let filled = l.fills[nth] else { return }
+  // A write to one element says nothing of the others.
+  let is_sure = sure != 0 and of.kind == .place and of.elem == 0
+  let more = filled | (if not is_sure then 0 else if of.path != 0 then Summaries.member_bit(of.path) else sure)
+  if more != filled {
+    l.fills[nth] = more else { return }
+    l.changed = true
+  }
   let had = l.writes[nth] else { return }
-  let made = had | (if of.path != 0 then Abodes.bit(of.path & 0xFF) else members)
+  let made = had | (if of.path != 0 then Summaries.member_bit(of.path) else members)
   if made != had {
     l.writes[nth] = made else { return }
     l.changed = true
@@ -650,13 +665,33 @@ positional fn under(l: &Lifetimes, to: u64, members: u64) -> u64 {
     for k in 0..l.count {
       let one = abode(&l, k)
       if one.kind != .found or one.is_own != is_own or one.root != at.root or not Abodes.begins(at.path, one.path)
-          or not Abodes.may_be(one.elem, at.elem) {
+          or (at.elem != 0 and one.elem != at.elem) {
         continue
       }
-      if members & (1 | Abodes.bit((one.path >> depth) & 0xFF)) != 0 { made = made | Abodes.bit(k) }
+      if members & (1 | Summaries.member_bit(one.path >> depth)) != 0 { made = made | Abodes.bit(k) }
     }
   }
   return made
+}
+
+// Ends what is found at the places [of], by the call [by]: the callee put it there and it is over, whatever the
+// function had put there before.
+positional fn spoil(l: &Lifetimes, of: u64, by: u32) {
+  if of == 0 { return }
+  for n in 0..l.count {
+    if of & Abodes.bit(n) == 0 { continue }
+    let one = abode(&l, n)
+    if let row = &l.abodes[n] { row.ender = by }
+    for k in 0..l.count {
+      let other = abode(&l, k)
+      if (other.kind == .place or other.kind == .local) and (other.kind == .local) == one.is_own
+          and other.root == one.root and Abodes.begins(one.path, other.path) {
+        l.now.written = l.now.written & ~Abodes.bit(k)
+      }
+    }
+  }
+  l.now.dead = l.now.dead | of
+  unmark(&l, of)
 }
 
 // The places that stand for what is found in the members [members] of [to], which a callee has written.
@@ -692,7 +727,7 @@ positional fn write_to(l: &Lifetimes, at: u32, step: Core.Step, what: u64) {
     let one = abode(&l, k)
     if one.kind == .place { l.wrote = l.wrote | Abodes.bit(one.root) }
     // What is taken back again is not what a caller would find there.
-    if not is_held { note_write(&l, one, 1) }
+    if not is_held { note_write(&l, one, 1, if into == Abodes.bit(k) then 1u64 else 0) }
   }
 }
 
@@ -790,6 +825,16 @@ positional fn leaves(l: &Lifetimes) {
   l.now.first = settle(&l, l.now.first, false, 0, 0)
   l.now.second = settle(&l, l.now.second, false, 0, 0)
   l.exit_dead = l.exit_dead | l.now.dead | l.now.moved
+  // What was written and is over with nothing written behind that.
+  let over_now = l.now.dead | l.now.moved
+  for k in 0..l.count {
+    if over_now & Abodes.bit(k) == 0 or is_rewritten(&l, k) { continue }
+    let one = abode(&l, k)
+    if one.kind != .found or one.is_own or one.path == 0 { continue }
+    let nth = min(one.root, 15)
+    let had = l.spoils[nth] else { continue }
+    l.spoils[nth] = had | ((l.writes[nth] else 0) & Summaries.member_bit(one.path)) else { continue }
+  }
 }
 
 // ---- References
@@ -1179,7 +1224,7 @@ positional fn refilled(l: &Lifetimes, at: u32, of: u64, members: u64) {
       if of & Abodes.bit(n) != 0 and is_of(one, to) and is_it and Abodes.begins(to.path, one.path) { is_under = true }
     }
     if not is_under { continue }
-    let is_new = members & (1 | Abodes.bit(one.path & 0xFF)) != 0
+    let is_new = members & (1 | Summaries.member_bit(one.path)) != 0
     if is_new { l.now.written = l.now.written & ~Abodes.bit(k) }
     if one.kind != .found { continue }
     l.now.dead = l.now.dead & ~Abodes.bit(k)
@@ -1311,6 +1356,7 @@ positional fn calls(
   var gives: u64 = 0
   var filled: u64 = 0
   var fresh: u64 = 0
+  var spoiled: u64 = 0
   var k: u32 = 0
   for n in 0..f.params.count {
     let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
@@ -1331,13 +1377,20 @@ positional fn calls(
       said.into = 0
       said.shown = 0
     }
+    // Only where the argument is one place is it sure which memory the callee fills.
+    let is_one = what & (what - min(1, what)) == 0
+    if said.fills != 0 and is_one {
+      fresh = fresh | written_by(&l, what, said.fills)
+      filled = filled | under(&l, what, said.fills)
+    }
     if said.writes != 0 {
-      fresh = fresh | written_by(&l, what, said.writes)
-      filled = filled | under(&l, what, said.writes)
       for j in 0..l.count {
-        if what & Abodes.bit(j) != 0 { note_write(&l, abode(&l, j), said.writes) }
+        if what & Abodes.bit(j) != 0 {
+          note_write(&l, abode(&l, j), said.writes, if is_one then said.fills else 0)
+        }
       }
     }
+    if said.spoils != 0 { spoiled = spoiled | written_by(&l, what, said.spoils) }
     keeps(&l, &types, &m, at, step, f, n, what, said.into, false, &lies, &room)
     if said.shown != 0 {
       keeps(&l, &types, &m, at, step, f, n, contents(&l, what), said.shown, true, &lies, &room)
@@ -1354,6 +1407,7 @@ positional fn calls(
   // What the callee has put there is what is there now, whatever it gave back before.
   l.now.dead = l.now.dead & ~(filled | fresh)
   l.now.rewritten = l.now.rewritten | fresh
+  spoil(&l, spoiled, at)
   if step.type == 0 or step.count == 0 or not Summaries.leads(&types, step.type) { return }
   var made = gives & ~gone
   if gives != 0 {
@@ -1633,7 +1687,9 @@ positional fn plain(
       // A place that is written is not read.
       if k == 0 and (step.op == .store or step.op == .copy or step.op == .fill) { continue }
       let v = l.body.read(step, k)
-      if v != nowhere { use_of(&l, at, v, .used) }
+      // A view that is copied from a place to a place is told where it is read.
+      if v == nowhere or (k == 1 and step.op == .store and l.body.maker(v).op == .load) { continue }
+      use_of(&l, at, v, .used)
     }
   }
   let first = l.body.read(step, 0)
@@ -1703,7 +1759,7 @@ positional fn plain(
       var all: u64 = 0
       for k in 0..step.operands.count {
         let what = leads(&l, l.body.read(step, k))
-        for j in 0..l.count { if what & Abodes.bit(j) != 0 { note_write(&l, abode(&l, j), 1) } }
+        for j in 0..l.count { if what & Abodes.bit(j) != 0 { note_write(&l, abode(&l, j), 1, 0) } }
         if what & locals(&l) != 0 and step.op != .call_block { fault(&l, Fault(why = .stored, at = at)) }
         all = all | what
       }
@@ -1971,6 +2027,8 @@ export positional fn walk(
   l.undo = supply.zeros(steps)
   l.known = supply.zeros(16)
   l.writes = supply.zeros(16)
+  l.fills = supply.zeros(16)
+  l.spoils = supply.zeros(16)
   l.exit_dead = 0
   l.reads = u64x4(0)
   l.knows = 0
@@ -2018,13 +2076,15 @@ export positional fn each(l: &Lifetimes, nth: u32) -> Summaries.Each {
     // What is put back where it came from stays as it was.
     if holds & shown != 0 { kept = kept | (there & ~(itself | shown)) }
   }
-  var writes = l.writes[min(nth, 15)] else 0
+  let writes = l.writes[min(nth, 15)] else 0
+  var fills = l.fills[min(nth, 15)] else 0
   // A member that may show what is over by then is not one that was filled.
   let over_at_end = l.exit_dead & ~Abodes.outer
   for k in 0..l.count {
     let one = abode(&l, k)
     if (one.kind != .place and one.kind != .found) or one.is_own or one.root != nth { continue }
-    if (l.holds[k] else 0) & over_at_end != 0 { writes = writes & ~(1 | Abodes.bit(one.path & 0xFF)) }
+    if (l.holds[k] else 0) & over_at_end != 0 { fills = fills & ~(1 | Summaries.member_bit(one.path)) }
   }
-  return Summaries.Each(into = into, shown = kept, writes = writes)
+  let spoils = l.spoils[min(nth, 15)] else 0
+  return Summaries.Each(into = into, shown = kept, writes = writes, fills = fills & ~spoils, spoils = spoils)
 }

@@ -186,9 +186,9 @@ positional fn give_back(w: &ArmPlaces.Work) {
   let kept = stack(Kept(count = 0))
   keeps(&kept, w.frame.saved)
   for j in 0..kept.count {
-    let k: u32 = u32(max(i64(kept.count) - 1 - i64(j), 0)) else 0
+    let k: u32 = u32(max(i64(kept.count) - 1 - i64(j), 0))
     let from = w.m.here()
-    w.m.read(kept.registers[k] else 19, fp, 16 + 8 * i64(k), 8, false)
+    w.m.read(kept.registers[k], fp, 16 + 8 * i64(k), 8, false)
     w.m.stands(from, wrap(u8(3 + k)), 0, true)
   }
   let size = w.frame.size

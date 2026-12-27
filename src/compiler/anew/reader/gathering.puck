@@ -221,6 +221,7 @@ export positional fn gathered(
   there: u32,
   due: u32,
   body: u32,
+  result: u32,
 ) -> Writing.Found {
   let d = &c.draft
   let at = if body == nowhere then node else body
@@ -261,7 +262,11 @@ export positional fn gathered(
   let type = Operators.bare(&c, own.type)
   let one = if kind.is_fixed() then Operators.rounded(&c, own.value, type, at) else own.value
   // All partial sums are exact, so only the last one has to fit ([comes_to]).
-  if way == .sum { return Operators.value(&c, d.add(now, one, type), type) }
+  if way == .sum {
+    // What the loop carries is of the type of the sum before anything is added to it, so both count in the same steps.
+    d.begins_with(result, type, d.number(type, 0))
+    return Operators.value(&c, d.add(now, one, type), type)
+  }
   Operators.fits(&c, one, type, at)
   // The first turn has nothing to compare with.
   let asks: Core.Op = if way == .less then .less else .greater
@@ -470,7 +475,7 @@ export positional fn turn(c: &Writing.Writer, q: &Query, found: Writing.Found, d
     q.is_right = false
     return
   }
-  let made = gathered(&c, q.node, way, found, d.standing(q.result), d.standing(q.there), due_type, q.parts.body)
+  let made = gathered(&c, q.node, way, found, d.standing(q.result), d.standing(q.there), due_type, q.parts.body, q.result)
   if made.is != .value {
     q.is_right = false
     return

@@ -122,7 +122,7 @@ export positional fn linked(
     let home = &module_of(&p, from.home)[0] else { return false }
     let maker = stack(Promising.Maker)
     Promising.begin(&maker, is_arm, &room)
-    maker.takes(&types, &home, from.function)
+    Sealing.takes(&maker, &types, &home, from.function)
     for x in piece.fixups {
       // A distance of ARM64 counts from its instruction, which has 4 bytes.
       let next = if is_arm then sat(x.at + 4) else x.next

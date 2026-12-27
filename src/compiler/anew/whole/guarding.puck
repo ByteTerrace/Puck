@@ -67,8 +67,16 @@ positional fn put_asking(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8]
 }
 
 /// Puts behind [to] the steps of the guard for a program of Windows if [windows] and else of Linux. [older] and [newer]
-/// are the names that [baseline] and [upper] have in the steps of the program.
-export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), windows: bool, older: [u8], newer: [u8]) {
+/// are the names that [baseline] and [upper] have in the steps of the program, and [behind] that of the function that
+/// it calls when nothing is missing.
+export positional fn put(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  windows: bool,
+  older: [u8],
+  newer: [u8],
+  behind: [u8],
+) {
   put_table(&room, &to, "guard'first", lacks_first)
   put_table(&room, &to, "guard'last", lacks_last)
   room.push_all(&to, if windows then say_on_windows else say_on_linux)
@@ -83,6 +91,6 @@ export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), windows: b
   room.push_all(&to, "  %none = const u64 0\n  %wrong = const u32 1\n")
   put_asking(&room, &to, older, "1")
   put_asking(&room, &to, newer, "2")
-  room.push_all(&to, "  %made = call @entry(%start) -> (u32)\n  yield %made\n")
+  room.push_all(&to, room.joined(["  %made = call @", behind, "(%start) -> (u32)\n  yield %made\n"]))
   room.push_all(&to, "  }\n  yield %code.2\n  }\n  return %code.1\n}\n")
 }

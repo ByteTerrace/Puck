@@ -943,7 +943,11 @@ positional fn factor(l: &Lowered.Lowered, own: Core.Step) -> Factor {
 positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let result = l.class(own.value)
   let by = factor(&l, own)
-  var type = result
+  // Steps are whole numbers, and only as such they are counted. A stored number is made of them at the end.
+  let is_stored_ = result.kind.is_fixed()
+  let whole = if is_stored_ then Pir.vector(kind = if result.kind == .fixed32 then .i32 else .i64, lanes = result.lanes)
+      else result
+  var type = whole
   if by.down != Edges.of(1) {
     // All of the product is divided, so it needs a type that has it.
     let all = Bounds.result(.multiply, l.range(a), Bounds.only(by.up))
@@ -952,9 +956,10 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   var x = times(&l, l.as_type(a, type), by.up)
   if by.down != Edges.of(1) {
     x = l.both(.divide, .proved, x, l.number(Pir.lane(of = type), by.down))
-    x = l.into(x, result)
+    x = l.into(x, whole)
   }
-  return if by.is_turned then l.both(.subtract, .wrap, l.zero(result), x) else x
+  if by.is_turned { x = l.both(.subtract, .wrap, l.zero(whole), x) }
+  return if is_stored_ then l.stored(x, result) else x
 }
 
 positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
