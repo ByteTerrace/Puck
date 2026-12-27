@@ -27,6 +27,7 @@ import People
 import Playing
 import Rooms
 import Settling
+import Sha256
 import Shading
 import Stirring
 import Texts
@@ -35,6 +36,10 @@ import Typing
 import Writing
 
 const nowhere: u32 = Writing.nowhere
+
+/// By this name a module asks for the digest of the host's table that it was built for (`spec/abi.md` §5), which it
+/// holds against the table that it is given.
+const interface_digest_name: [u8] = "host_interface_hash"
 
 /// Whether [node] is an operation that can leave its type, or the name of what one gave, as a `sat` goes around it.
 export positional fn saturates(c: &Writing.Writer, node: u32) -> bool {
@@ -977,6 +982,10 @@ positional fn begins_address(c: &Writing.Writer, state: &Invoked) {
   let one = argument(&c, &state, 0)
   if c.s.kind(one) != .Name or c.draft.find(c.s.name(one, 0)) != nowhere { return }
   let what = c.s.meaning(c.s.name(one, 0))
+  if what.means == .nothing and c.s.word(one, 0) == interface_digest_name {
+    is_all(&state, interface_digest(&c))
+    return
+  }
   if what.means != .cell { return }
   let type = c.s.typed(Types.Type(form = .array, of = c.s.plain(.u64), count = 8))
   let place = c.draft.place_type(type, true)
@@ -984,6 +993,19 @@ positional fn begins_address(c: &Writing.Writer, state: &Invoked) {
   let found = Settling.place(&c, cell, type, true)
   let made = Addressing.address(&c, state.node, one, found)
   is_all(&state, made)
+}
+
+// Where the digest of the host's table lies, which is put among the texts of the module.
+positional fn interface_digest(c: &Writing.Writer) -> Writing.Found {
+  let digest = stack([u8; Sha256.digest_bytes])
+  HostTables.digest(out = digest)
+  let d = &c.draft
+  let place = d.pure(
+    Core.Step(op = .text, type = d.place_type(c.s.plain(.u8), false), number = c.s.run(digest)),
+    [],
+  )
+  let type = c.s.plain(.ptr)
+  return Operators.value(&c, d.pure(Core.Step(op = .address, type = type), stack([place])), type)
 }
 
 positional fn ends_address(c: &Writing.Writer, state: &Invoked) -> Writing.Found {

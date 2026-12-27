@@ -166,7 +166,9 @@ export positional fn loads(c: &Writing.Writer, call: &Call, nth: u32, found: Wri
   let shows = is.form == .reference or (is.form == .view and c.s.row(found.type).is.form == .array)
   // A struct that lies in memory is data where it lies.
   let is_data = is.form == .open and is.marks & .data != .none and c.s.row(found.type).traits & .in_place != .none
-  return found.is == .place and not shows and not is_data
+  // A `raw` module hands over the address of what it lends where one is due.
+  let is_address = is.form == .plain and is.kind == .ptr and found.is_lent and c.s.m.is_raw
+  return found.is == .place and not shows and not is_data and not is_address
 }
 
 /// The type that the arguments of the versions give one that still waits for the parameter [nth], or 0.

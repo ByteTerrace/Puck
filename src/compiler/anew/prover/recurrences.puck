@@ -592,7 +592,10 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
     let next = goes_to(&k, own, one, turning.carried)
     let is_known = next != nowhere and one.atom != nowhere
     let now = if is_known then Proof.range_there(&k, next).meet(one.type) else one.type
-    one.next = one.next.join(now)
+    // A turn that leaves the number as it is puts it nowhere else. Counted with the others it would keep a guess open
+    // for good that was too wide once: what lies where it began or where some turn puts it stays there.
+    let is_left = is_known and k.r.root(next) == k.r.root(one.atom)
+    if not is_left { one.next = one.next.join(now) }
     // One that can be zero is no number of a guess without it, also where that lies between the ends.
     if not now.within(one.guess) or (one.guess.excludes_zero() and not now.excludes_zero()) {
       if one.is_open or goes_on(&k, next, one.atom, false) {

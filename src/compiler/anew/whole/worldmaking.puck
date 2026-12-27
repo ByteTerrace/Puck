@@ -583,7 +583,8 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   tell(&w, &work, work.own)
   for n in 0..sheets.count {
     let sheet = sheets.get(n) else { break }
-    let face = work.known[of_sheet.get(n) else 0] else { continue }
+    let module = of_sheet.get(n) else { break }
+    let face = work.known[module] else { continue }
     w.room.push(
       &w.said,
       Built(

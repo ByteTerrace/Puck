@@ -16,6 +16,7 @@ import BuildCaches
 import Comments
 import Core
 import Crews
+import Excerpts
 import Files
 import Grammar
 import Growable
@@ -83,8 +84,9 @@ export struct Program {
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
-  /// What is wrong, a line for each: `file:line:column: CODE: message`.
+  /// What is wrong, each with the lines of source that it is about ([Excerpts.show]).
   messages: Lists.List(u8)
+  page: Excerpts.Page      // Where a message is written before it goes behind the others.
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
@@ -105,6 +107,7 @@ export positional fn put_beside(p: &Program, path: [u8], name: [u8], text: [u8],
 export positional fn open(p: &Program, by: &Pages.System) -> bool {
   if not p.kept.open(by = &by, first = first_bytes) { return false }
   p.room.open(&p.kept.source)
+  if not p.page.open(&by) { return false }
   p.types = Types.open(by = &by)
   return u64(p.types) != 0
 }
@@ -137,7 +140,7 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
   }
   let file = &view_from_pointer(&[Files.File], at, 1)[0]
   let tree = &file.tree
-  for one in file.mistakes { say(&p, path, tree.tokens.source, one, file.words) }
+  for one in file.mistakes { say(&p, path, tree.tokens.source, one, file.edits, file.words) }
   var end = tree.node(0).next
   var id: u32 = 1
   while id < end bound greatest(u32) {
@@ -361,7 +364,7 @@ positional fn comments(p: &Program) {
     Comments.check(room = &p.room, file = unit.file, tops = tops, book = &book)
     for one in book.mistakes.used() {
       let wrong = p.wrong
-      say(&p, unit.path, file.tree.tokens.source, one, book.words.used())
+      say(&p, unit.path, file.tree.tokens.source, one, book.edits.used(), book.words.used())
       // Where `///` may stand is only remarked on.
       if one.code == .D001 { p.wrong = wrong }
     }
@@ -378,7 +381,7 @@ positional fn twice(p: &Program, k: u32) {
     let t = &table(&p)[0] else { return }
     let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
     place(&p, one.path, file.tree.tokens.source, file.tree.span(one.node).start)
-    p.room.push_all(&p.messages, "N002: Duplicate module or interface name `")
+    p.room.push_all(&p.messages, "error N002: Duplicate module or interface name `")
     p.room.push_all(&p.messages, t.run(one.name))
     p.room.push_all(&p.messages, "`\n")
     p.wrong = sat(p.wrong + 1)
@@ -393,7 +396,7 @@ positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   let t = &table(&p)[0] else { return }
   let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
   place(&p, one.path, file.tree.tokens.source, file.tree.span(node).start)
-  p.room.push_all(&p.messages, "N013: Import cycle: `")
+  p.room.push_all(&p.messages, "error N013: Import cycle: `")
   p.room.push_all(&p.messages, t.run((p.units.get(at) else Unit()).name))
   p.room.push_all(&p.messages, "` imports this module in turn\n")
   p.wrong = sat(p.wrong + 1)
@@ -719,7 +722,7 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   }
   let book = &c.s.book
   for one in book.mistakes.used() {
-    say(&p, unit.path, tree.tokens.source, one, book.words.used())
+    say(&p, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used())
     if not Said.is_remark(one.code) { m.is_broken = true }
   }
   if m.stops != 0 {
@@ -748,17 +751,19 @@ positional fn place(p: &Program, path: [u8], source: [u8], start: u32) {
   p.room.push_all(&p.messages, ": ")
 }
 
-positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, words: [u8]) {
-  place(&p, path, source, one.start)
-  p.room.push_all(&p.messages, Said.name_of(one.code))
-  p.room.push_all(&p.messages, ": ")
-  let from = words[one.problem.start..] else ""
-  p.room.push_all(&p.messages, from[0..one.problem.length] else from)
-  if one.note.length > 0 {
-    p.room.push_all(&p.messages, " | ")
-    p.room.push_all(&p.messages, (words[one.note.start..] else "")[0..one.note.length] else "")
-  }
-  p.room.push(&p.messages, '\n')
+// Writes the message [one] of the file [path] as `puckc` shows every message.
+positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
+  p.page.text.truncate(0)
+  let shown = stack(Excerpts.Shown(
+    path = path,
+    source = source,
+    said = one,
+    edits = edits,
+    words = words,
+    remark = Said.is_remark(one.code),
+  ))
+  Excerpts.show(&p.page, &shown, [])
+  p.room.push_all(&p.messages, p.page.text.used())
   if Said.is_remark(one.code) { return }
   p.wrong = sat(p.wrong + 1)
   // What the comments of a source lack takes nothing from its code.
@@ -794,6 +799,7 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
 
 /// Gives back all memory.
 export positional fn close(p: &Program) {
+  p.page.arena.close()
   for k in 0..p.units.count {
     let one = p.units.get(k) else { continue }
     if one.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
