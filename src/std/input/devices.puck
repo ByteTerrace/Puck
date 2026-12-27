@@ -385,11 +385,7 @@ positional fn goes(state: &Connected, player: u32 in 0..4, event: &Event) {
       return
     }
   }
-  if event.kind == .gamepad and event.value == 0 {
-    for nth in 0u32..32 {
-      let _ = focus.takes(player = player, control = Controls.first_button + nth, down = false, time = time)
-    }
-  }
+  if event.kind == .gamepad and event.value == 0 { focus.forget_pad(player) }
   let is_left = event.kind == .axis and event.code == u16(Axis.left_trigger)
   if is_left or (event.kind == .axis and event.code == u16(Axis.right_trigger)) {
     let control = Controls.button(.left_trigger) + (if is_left then 0 else 1)
@@ -1716,4 +1712,24 @@ example {
   a.touches != b.touches
   let gone = PlayerDevices.touch(devices = a, nth = 0) else { return false }
   gone.ended and gone.cancelled
+}
+
+// Pulling the plug with the maker button down is not a tap that trades the players' places.
+example {
+  let t = stack(Trial)
+  t.begins()
+  let wide = HitTests.Pane(extent = (1, 1))
+  let all = stack([Focus.Part(id = 1, of = .world, pane = wide), Focus.Part(id = 2, of = .world, number = 1)])
+  t.state.focus.bind_as_usual()
+  t.state.focus.arrange(all)
+  t.says(.gamepad, 5, 7, 1, 0)
+  t.says(.button, 12, 7, 1, 1)
+  t.says(.gamepad, 5, 7, 0, 2)
+  t.says(.gamepad, 5, 8, 1, 3)
+  not t.takes()
+  t.state.focus.world_of(0) == 0 and not t.state.focus.is_down(0, 268)
+  t.says(.button, 12, 8, 1, 4)
+  t.says(.button, 12, 8, 0, 5)
+  not t.takes()
+  t.state.focus.world_of(0) == 1
 }

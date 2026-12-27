@@ -392,6 +392,7 @@ that of optional ones if all are `none`. What went down since the last tick that
 A place whose device has left hears the end of what that one held, and passes nothing on: what a gamepad did in the tick
 in which it left is no press of the next one there, even if it arrives in the same tick. Keep the changes of the
 keyboard, mouse and screen. Forget unfinished pad gestures and end commands that depended on the old pad.
+This applies to the player's own controls too. Unplugging cannot complete a tap to trade places.
 
 A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 8,192 queued
 characters. `TextInput.Text.missed` counts whole characters refused for lack of room since the previous delivery,
