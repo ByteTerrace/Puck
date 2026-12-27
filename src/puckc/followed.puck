@@ -100,7 +100,7 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   end(&m, &c, store.root)
   if not is_done { return "the run after it does not end" }
   if c.code != 0 { return m.room.joined(["the run after it ended with ", code_text(&m, c.code)]) }
-  if count_of(m.read(c.said) else "", "goes on from its save") == 0 { return "the run after it began anew" }
+  if count_of(m.read(c.said) else "", Stores.resumes_words) == 0 { return "the run after it began anew" }
   // That run has made the plans of the last save by itself.
   let taken = stack(Texts.Cursor(rest = (m.read(log) else "")[length(before)..] else ""))
   while length(taken.rest) > 0 bound greatest(u32) {
@@ -231,7 +231,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   if not finished(&c) { return Store(root = own.root, why = "it does not end when it is asked to") }
   if c.code != 0 { return stopped(&m, &c, own.root, "at its end") }
   let rest = (m.read(c.said) else "")[at..] else ""
-  if count_of(rest, ", as its checkpoint says") == 0 or count_of(rest, "says otherwise") > 0 {
+  if count_of(rest, Stores.holds_words) == 0 or count_of(rest, Stores.differs_words) > 0 {
     return Store(root = own.root, why = "its last save is not what the worlds held")
   }
   return own
