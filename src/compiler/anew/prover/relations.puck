@@ -825,6 +825,12 @@ export positional fn learn(r: &Relations, s: &Sum) {
   own = s
   divide(&own)
   if is_unlike(&r, &own) { own.more(1) }
+  if let had = said_before(&r, &own) {
+    // The ranges can be closer by now than when it was learned.
+    r.follow(had, nowhere)
+    r.settle()
+    return
+  }
   let fact = fact_of(&r, &own)
   if own.count == 1 {
     r.follow(fact, nowhere)
@@ -844,6 +850,27 @@ export positional fn learn(r: &Relations, s: &Sum) {
   }
   r.follow(fact, nowhere)
   r.settle()
+}
+
+// How many facts of one number a new one is held against, the last ones. One that is not found is kept twice.
+const most_held_against: u32 = 32
+
+// The fact that says what [s] says or more, if one is there. Conditions are asked again wherever more is known, and each
+// row that is there twice takes the place of another one in what a way keeps and in what a proof looks at.
+positional fn said_before(r: &Relations, s: &Sum) -> Fact? {
+  if s.count < 2 { return none }
+  var at = r.uses_of.get(s.terms[0].atom) else nowhere
+  for _ in 0..most_held_against {
+    let use = r.uses.get(at) else { return none }
+    at = use.next
+    let fact = r.facts.get(use.fact) else { return none }
+    if fact.terms.count != s.count or fact.plus < s.plus or r.times_of(use) != s.terms[0].times { continue }
+    let terms = fact.terms.of(r.terms.used()) else []
+    if all(for it in s.used() { any(for had in terms { r.root(had.atom) == it.atom and had.times == it.times }) }) {
+      return fact
+    }
+  }
+  return none
 }
 
 /// Notes that [s] is not 0.

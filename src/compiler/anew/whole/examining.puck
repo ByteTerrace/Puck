@@ -40,8 +40,12 @@ const first_bytes: u64 = 1 << 26
 const report_at: u64 = 4096
 const report_bytes: u32 = 4096
 
-// So many steps a block may take, so that one that never ends is told of and not waited for.
-const most_steps: u64 = 1 << 31
+// So many steps a block may take in the interpreter, as with the old compiler ([Tried]). The interpreter is there for what
+// machine code does not see, such as a claim of the checker that does not hold, and most blocks end far inside this. One
+// that goes on longer is left to its machine code, which is some hundred times as fast.
+const most_steps: u64 = 10000000
+
+const not_tried: [u8] = "this block was not tried to its end: no machine code runs here, and the interpreter gave up"
 
 // A cell of the interpreter has so many bytes.
 const cell_bytes: u32 = 64
@@ -100,8 +104,18 @@ export positional fn check_coded(
   if all.count != 0 {
     // Whether each block did not hold in the interpreter, so that it is not told of twice.
     let failed: &[bool] = room.zeros(all.count)
-    run_all(&h, &room, all.used(), failed, &told)
-    if Hosting.is_there(host) and not room.short { run_coded(&h, &room, order, host, all.used(), failed, &told) }
+    // Whether the interpreter gave a block up, which then only machine code can say something of.
+    let left: &[bool] = room.zeros(all.count)
+    run_all(&h, &room, all.used(), failed, left, &told)
+    if Hosting.is_there(host) and not room.short {
+      run_coded(&h, &room, order, host, all.used(), failed, &told)
+    } else {
+      for k in 0..length(left) {
+        if not left[k] { continue }
+        let one = all.used()[k] else { break }
+        Sourcing.complain(&h.program, Sourcing.place_of(&h.program, one.version.home, one.test.node, 0), not_tried)
+      }
+    }
   }
   working.close()
   return h.program.wrong == 0
@@ -126,6 +140,7 @@ positional fn run_all(
   room: &Supplies.Supply,
   all: [Trying.Block],
   failed: &[bool],
+  left: &[bool],
   told: &Told,
 ) {
   let m = &h.steps
@@ -163,10 +178,15 @@ positional fn run_all(
     let is_done = stop == .done
     let kept = Trying.read(kept_of(&room, &m, cells, wrap(u32(k)), r.cells))
     if is_done and kept.what == 0 { continue }
+    // What the interpreter gives up on has not failed.
+    if stop == .tired {
+      left[k] = true else { break }
+      Interpreter.unwind(&r, 0)
+      continue
+    }
     failed[k] = true else { break }
     told.failed = sat(told.failed + 1)
-    let how: [u8] = if is_done then "" else if stop == .tired then " exceeds the interpreter's execution limit"
-        else " stopped early in the interpreter"
+    let how: [u8] = if is_done then "" else " stopped early in the interpreter"
     tell(&h, &room, one, kept, how, "")
     // What stopped in the middle left calls open.
     if not is_done { Interpreter.unwind(&r, 0) }

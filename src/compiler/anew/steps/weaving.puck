@@ -529,9 +529,8 @@ export positional fn hands(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
   if not is_marked(&w, as_) and not is_whole(&w, as_) and w.l.body.value(as_).first == nowhere { return }
   if v == nowhere { return }
   let type = w.l.body.value(as_).type
-  // What stands for nothing has no type of its own, so the place says which it is.
   if w.l.type_at(as_) != 0 {
-    w.l.c.room.push(&to, w.l.as_type(v, Pir.single(kind = .ptr)))
+    w.l.c.room.push(&to, w.l.one(v))
     return
   }
   let class = w.l.class(as_)
@@ -559,16 +558,9 @@ export positional fn hands(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
   }
 }
 
-// The type of the atom [atom] in the steps. Where the elements of a view lie has an address for its type, which no
-// class of numbers says.
-positional fn atom_type(w: &Loom, atom: u32) -> Pir.Type {
-  let class = w.l.class(atom)
-  return if w.l.type_at(atom) != 0 or class.kind == .none then Pir.single(kind = .ptr) else class
-}
-
 // The same for an atom, which is a number or a place.
 positional fn hands_atom(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
-  let class = atom_type(&w, as_)
+  let class = w.l.class(as_)
   if v == nowhere {
     if class.kind.bytes() == 32 {
       for _ in 0..w.l.words_in(as_) * max(class.lanes, 1) { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) }
@@ -577,8 +569,8 @@ positional fn hands_atom(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
     }
     return
   }
-  if class.kind == .ptr {
-    w.l.c.room.push(&to, w.l.as_type(v, class))
+  if w.l.type_at(as_) != 0 {
+    w.l.c.room.push(&to, w.l.one(v))
   } else if class.kind.bytes() == 32 {
     for k in 0..max(class.lanes, 1) { w.l.c.room.push_all(&to, w.l.long_lane(v, k, w.l.words_in(as_))) }
   } else {
@@ -614,7 +606,7 @@ export positional fn held_as(w: &Loom, v: u32, to: &Lists.List(Pir.Type)) {
   while atom != nowhere bound greatest(u32) {
     let one = w.l.body.value(atom)
     if is_marked(&w, atom) {
-      let own = atom_type(&w, atom)
+      let own = if w.l.type_at(atom) != 0 then Pir.single(kind = .ptr) else w.l.class(atom)
       let words = if own.kind.bytes() == 32 then w.l.words_in(atom) * max(own.lanes, 1) else 0
       for _ in 0..words { w.l.c.room.push(&to, word) }
       if words == 0 { w.l.c.room.push(&to, own) }
