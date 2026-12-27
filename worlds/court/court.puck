@@ -183,7 +183,7 @@ fn pair_up(
     members = stack([u32; most])[0..n],
   ))
   let pairs = stack([BroadPhase.Pair; most_pairs])
-  var all = Pushed()
+  let all = stack(Pushed)
   if not grid.build(least = 0.5, again = false, room = stack([u64; most])[0..n], room_ids = stack([u32; most])[0..n]) {
     own.note(what = .crowded, number = 0)
     return all
@@ -192,34 +192,55 @@ fn pair_up(
     own.note(what = .pairs, number = 0)
     return all
   }
-  if found.output_full or found.candidate_limit_reached { own.note(what = .crowded, number = u32(found.count) else 0) }
-  // One ball a tick is held against all others, without the grid.
+  // Never apply the prefix of a list of contacts. One omitted push here also
+  // changes which contacts the next slice, and its inverse, will find.
+  if found.output_full or found.candidate_limit_reached {
+    own.note(what = .crowded, number = u32(found.count) else 0)
+    for a in 0..n {
+      if not spheres[a].active { continue }
+      for b in a + 1..n {
+        if spheres[b].active { let _ = own.hit(a = a, b = b, push = &push, all = &all) }
+      }
+    }
+    return all
+  }
+  // Compare identities, including duplicates, not just how many pushes were nonzero.
   let one = u32(own.clock % n) else 0
-  var others: u32 = 0
+  let seen = stack(BitSets.Set(most))
   for p in pairs[0..min(found.count, most_pairs)] {
     let a = min(p.first, p.second)
     let b = max(p.first, p.second)
-    if b >= n or a >= n { continue }
-    let from: fixed64x2 = own.at[a] - own.at[b]
-    let by = Bounces.apart(from = clamp(from), size = 2 * Bounces.radius)
-    if by == 0 { continue }
-    push[a] += by
-    push[b] -= by
-    all.stored += Bounces.stored(by = by)
-    wrap(all.touches += 1)
-    own.most_deep = max(own.most_deep, Bounces.depth(by = by))
-    if a == one or b == one { wrap(others += 1) }
+    if b >= n or a >= n or a == b or not spheres[a].active or not spheres[b].active {
+      own.note(what = .pairs, number = a)
+      continue
+    }
+    if not own.hit(a = a, b = b, push = &push, all = &all) { continue }
+    if a == one or b == one {
+      let other = if a == one then b else a
+      if not seen.add(other) { own.note(what = .pairs, number = other) }
+    }
   }
   if one < n and spheres[one].active {
-    var really: u32 = 0
     for i in 0..n {
       if i == one or not spheres[i].active { continue }
       let from: fixed64x2 = own.at[one] - own.at[i]
-      if Bounces.apart(from = clamp(from), size = 2 * Bounces.radius) != 0 { wrap(really += 1) }
+      let real = Bounces.apart(from = clamp(from), size = 2 * Bounces.radius) != 0
+      if real != seen.contains(i) { own.note(what = .pairs, number = i) }
     }
-    if really != others { own.note(what = .pairs, number = one) }
   }
   return all
+}
+
+fn hit(own: &State, a: u32 in 0..most, b: u32 in 0..most, push: &[fixed64x2; most], all: &Pushed) -> bool {
+  let from: fixed64x2 = own.at[a] - own.at[b]
+  let by = Bounces.apart(from = clamp(from), size = 2 * Bounces.radius)
+  if by == 0 { return false }
+  push[a] += by
+  push[b] -= by
+  all.stored += Bounces.stored(by = by)
+  wrap(all.touches += 1)
+  own.most_deep = max(own.most_deep, Bounces.depth(by = by))
+  return true
 }
 
 /// A number for all that a tick changes and undoes.
@@ -590,6 +611,17 @@ example {
     own.behind()
     own.digest() == save and own.off == 0 and own.pairs == 0
   }
+}
+
+// Every centre is within one diameter of every other one. The first has more than 64 neighbours.
+example {
+  let own = stack(State)
+  own.balls = 66
+  for i in 0..66 { own.at[i] = (from_raw(i64(i) * 256), 1) }
+  let push = stack([fixed64x2; most])
+  let p = own.push_all(clock = 0, paddle = 0, push = &push, touched = stack([bool; bricks]))
+  p.touches == 66 * 65 / 2
+  own.wrong.what == .crowded and own.wrong.times == 1
 }
 
 world court {
