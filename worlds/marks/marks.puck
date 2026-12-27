@@ -74,6 +74,9 @@ export state {
   row: u32 in 0..rows = 0                    /// which row is under the press, 0 is the street
   stamps: u32 = 0                            /// how many this row got
   offers: [Offer; slots]
+  // A melt changes future deals only. Save the weights of each live strip.
+  dealt_with: [[u32; Press.kinds]; slots] = 0
+  serial: [u32; slots] = 0
   slot: u32 in 0..slots = 0
   at: u32 in 0..Press.wide = 28
   paper: u32 = first_paper
@@ -310,8 +313,19 @@ tick {
     state.open()
     for i in 0..slots {
       let index = u64(ticket) * (2 * deals_of_a_ticket) + 2 * i
+      state.record(i = i, number = i)
       offers[i] = state.offer(index = index, words = (random_at(deals, index), random_at(deals, index + 1)))
     }
+  }
+  let printed = row
+  // Do this before input can replace the evidence.
+  if not is_table_right(table = table, weights = weights) {
+    state.note(what = .weights, number = melted, expected = total, got = sum(for w in weights { u64(w) }))
+  }
+  for i in 0..slots {
+    let index = (u64(ticket) << 13) + 2 * u64(serial[i])
+    let words: u32x2 = (random_at(deals, index), random_at(deals, index + 1))
+    state.check_offer(i = i, index = index, words = words)
   }
   if phase == .printing and not opens {
     if idle >= patience {
@@ -336,6 +350,7 @@ tick {
     if does_stamp { state.stamp() } else if does_melt { state.melt() }
     if does_stamp or does_melt {
       let index = u64(ticket) * (2 * deals_of_a_ticket) + 2 * (dealt % deals_of_a_ticket)
+      state.record(i = slot, number = sat(sat(stamped + melted) + (slots - 1)))
       offers[slot] = state.offer(index = index, words = (random_at(deals, index), random_at(deals, index + 1)))
     }
     let worth = state.row_worth()
@@ -345,25 +360,10 @@ tick {
       since = 0
     }
   }
-  // Chance is asked for the same places again, one strip a tick.
-  let again = offers[ticks % slots]
-  let words: u32x2 = (random_at(deals, again.index), random_at(deals, again.index + 1))
-  if words != again.words and dealt > 0 {
-    state.note(what = .draws, number = ticks % slots, expected = again.words.x, got = words.x)
-  }
-  // The table has to be that of the weights of now, however often they moved.
-  if not is_table_right(table = table, weights = weights) {
-    state.note(what = .weights, number = melted, expected = total, got = sum(for w in weights { u64(w) }))
-  }
-  // One row a tick, both ways.
-  let r = ticks % rows
-  var turned: u64 = 0
-  for x in 0..Press.wide { if lit[r][x] { turned = turned | (1u64 << x) } }
-  let filled = Bits.prefix_xor(marks = marks[r])
-  if filled != turned { state.note(what = .windows, number = r, expected = turned, got = filled) }
-  if dealt > 0 and dealt != stamped + melted + slots {
-    state.note(what = .sheets, number = row, expected = dealt, got = u64(stamped) + melted + slots)
-  }
+  state.check_sheets()
+  // Check the just printed row even when the stamp also advanced the press.
+  state.check_windows(r = ticks % rows)
+  if does_stamp { state.check_windows(r = printed) }
   // As many draws more as somebody wants.
   if drawn > greatest(u64) - u64(draws) {
     state.note(what = .odds, number = Press.kinds + 1, expected = greatest(u64), got = drawn)
@@ -375,6 +375,48 @@ tick {
   }
   sat(drawn += draws)
   state.count_odds()
+}
+
+fn record(own: &State, i: u32 in 0..slots, number: u32) {
+  own.serial[i] = number
+  for k in 0..Press.kinds { own.dealt_with[i][k] = own.weights[k] }
+}
+
+fn check_offer(own: &State, i: u32 in 0..slots, index: u64, words: u32x2) {
+  let strip = own.offers[i]
+  if index != strip.index {
+    own.note(what = .draws, number = i, expected = index, got = strip.index)
+    return
+  }
+  if words != strip.words {
+    own.note(
+      what = .draws,
+      number = i,
+      expected = (u64(words.y) << 32) | words.x,
+      got = (u64(strip.words.y) << 32) | strip.words.x,
+    )
+    return
+  }
+  let past = stack([Weights.Column; Press.kinds])
+  if not Weights.build(columns = past, weights = own.dealt_with[i])
+      or not is_table_right(table = past, weights = own.dealt_with[i]) {
+    own.note(what = .weights, number = i, expected = total, got = sum(for w in own.dealt_with[i] { u64(w) }))
+    return
+  }
+  let expected = choose(table = past, words = words)
+  if expected != strip.kind { own.note(what = .choice, number = i, expected = expected, got = strip.kind) }
+}
+
+fn check_windows(own: &State, r: u32 in 0..rows) {
+  var turned: u64 = 0
+  for x in 0..Press.wide { if own.lit[r][x] { turned = turned | (1u64 << x) } }
+  let filled = Bits.prefix_xor(marks = own.marks[r])
+  if filled != turned { own.note(what = .windows, number = r, expected = turned, got = filled) }
+}
+
+fn check_sheets(own: &State) {
+  let used = u64(own.stamped) + own.melted + slots
+  if used != own.dealt { own.note(what = .sheets, number = own.row, expected = used, got = own.dealt) }
 }
 
 // The strip of a draw, chosen both ways.
@@ -477,6 +519,33 @@ example {
   sat(own.seen[1] += 1)
   own.count_odds()
   own.wrong.what == .odds and own.wrong.got == 280001
+}
+
+// Plant faults separately so no earlier alarm can cover another.
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.offers[1].words.y = own.offers[1].words.y ^ 1
+  tick(own = &own)
+  own.wrong.what == .draws and own.wrong.got != own.wrong.expected
+  own.offers[1].words.y = own.offers[1].words.y ^ 1
+  own.wrong = Wrong()
+  own.offers[0].kind = (own.offers[0].kind + 1) % Press.kinds
+  tick(own = &own, player = Gamepads.Gamepad(buttons = .south))
+  own.wrong.what == .choice
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.dealt = 0
+  tick(own = &own)
+  own.wrong.what == .sheets
+  own.wrong = Wrong()
+  own.dealt = slots
+  own.marks[3] = 1u64 << 63
+  tick(own = &own)
+  own.wrong.what == .windows and own.wrong.got == 1u64 << 63
 }
 
 world marks {
