@@ -467,6 +467,18 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   let train_goes = train.cars[e].speed
   let moves = -back * train_goes
   var wants = moves + clamp((to - at) * 2.2, -swiftest, swiftest)
+  var next = e
+  for i in 0..train.count {
+    let other = train.order[i]
+    if Flat.long(train.cars[other].at - at) < Flat.long(train.cars[next].at - at) { next = other }
+  }
+  if before > 3 {
+    // Beside the train it makes room, and falls back until the tail is in front of it.
+    let on = train.cars[next].way * (if train.cars[next].is_turned then -1 else 1)
+    let aside = Flat.dot(at - train.cars[next].at, Flat.right(on))
+    let lane: fixed64 = if aside > 0 then 9.5 else -9.5
+    wants = Flat.right(on) * clamp((lane - aside) * 2, -swiftest, swiftest) + on * clamp(train_goes - 14, -9, 5)
+  }
   for i in 0..train.count {
     let other = train.order[i]
     let gap = at - train.cars[other].at
@@ -514,7 +526,8 @@ example {
   put(&train, 1, (309, 262), (1, 0), .kettle)
   put(&train, 2, (380, 262), (1, 0), .pipes)
   for _ in 0..900 {
-    roll_on(&train, 0.5)
+    for i in 0..train.count { train.cars[train.order[i]].speed = 9 }
+    roll_on(&train, 0)
     steer(&train, 0)
     tend(&train)
     for i in 0..train.count { seat(&train, train.order[i]) }

@@ -159,6 +159,26 @@ export struct Bent { at: float32x3 normal: float32x3 middle: float32x3 faces: fl
 
 /// Corner [i] of [round_corners] of a round thing around (0, 0, 0).
 export positional fn round_corner(half: float32, radius: float32x2, along: u32, shape: u32, i: u32) -> Bent {
+  // A tapered curl and a closed halo lie in the xz plane.
+  if shape == 4 or shape == 5 {
+    let q = square(i % 6)
+    let strip = i / (round_sides * 6)
+    let seg = i % (round_sides * 6) / 6
+    let t = float32(seg + q.x) / float32(u32(round_sides))
+    let turn = if shape == 4 then t * 0.82 - 0.25 else t
+    let ring = -float32(strip + q.y) / 5
+    let r = radius.x * (if shape == 4 then 1 - t * 0.65 else 1)
+    let tube = radius.y * (if shape == 4 then 1 - t * 0.8 else 1)
+    let normal: float32x3 = (cos_turns(turn) * cos_turns(ring), sin_turns(ring), sin_turns(turn) * cos_turns(ring))
+    let center: float32x3 = (cos_turns(turn) * r, 0, sin_turns(turn) * half)
+    let at = center + normal * tube
+    let mt = (float32(seg) + 0.5) / float32(u32(round_sides))
+    let a = if shape == 4 then mt * 0.82 - 0.25 else mt
+    let b = -(float32(strip) + 0.5) / 5
+    let faces: float32x3 = (cos_turns(a) * cos_turns(b), sin_turns(b), sin_turns(a) * cos_turns(b))
+    let middle: float32x3 = (cos_turns(a) * radius.x * (if shape == 4 then 1 - mt * 0.65 else 1), 0, sin_turns(a) * half)
+    return Bent(at = at, normal = normal, middle = middle + faces * radius.y, faces = faces, skin = (0, 0, 0))
+  }
   let strip = i / (round_sides * 6)
   let seg = i % (round_sides * 6) / 6
   let q = square(i % 6)

@@ -70,7 +70,6 @@ positional fn choose(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train) {
       if far < best { best = far pilot.goal = .sleeper pilot.sleeper = a }
       continue
     }
-    if train.count >= Convoy.longest { continue }
     // From one missing car to the next is some way.
     let c = nearest(&train, one.wants[min(has.tail, Land.phrase_most - 1)])
     if c == 0 { continue }
@@ -91,7 +90,14 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
     car { train.cars[pilot.car].mood == .coupled or land.sleepers[pilot.sleeper].is_awake }
     sleeper { land.sleepers[pilot.sleeper].is_awake }
   }
-  if is_done or pilot.since > 5400 {
+  // A train that has no room for the rest of the phrase gets shorter first.
+  let is_long = pilot.goal == .car
+      and train.count + land.sleepers[pilot.sleeper].count > Convoy.longest + fits(&land, &train, pilot.sleeper).tail
+  if is_long and pilot.rests == 0 {
+    pilot.rests = 30
+    return Hand(push = (0, -0.6), parts = true)
+  }
+  if is_done or pilot.since > 3600 {
     choose(&pilot, &land, &train)
     pilot.since = 0
   }
