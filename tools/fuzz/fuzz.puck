@@ -405,7 +405,10 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
     Verdicts.told(&m, text, &files)
     var refused: u32 = 0
     for file in files.used() {
-      if is_foreseen(Verdicts.read(&m, file.path), Verdicts.word_of(Verdicts.told_of(text, file.path))) {
+      if is_foreseen(
+        FileSystem.read_whole(file.path, &m.room, stack(SystemErrors.Failure)) else "",
+        Verdicts.word_of(Verdicts.told_of(text, file.path)),
+      ) {
         refused = sat(refused + 1)
         continue
       }
@@ -427,7 +430,10 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
     if wish.kind.kind == .beliefs {
       for k in first..end {
         let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
-        if not has_to_fail(Verdicts.read(&m, path)) or Verdicts.told_of(text, path) != "" { continue }
+        if not has_to_fail(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "")
+            or Verdicts.told_of(text, path) != "" {
+          continue
+        }
         tell_taken(path)
         wrong = sat(wrong + 1)
       }
@@ -437,7 +443,7 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
     for k in first..end {
       let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
       let is_right = Verdicts.check(&m, wish.puckc, wish.words.used(), path, &one)
-      let source = Verdicts.read(&m, path)
+      let source = FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else ""
       if is_right and has_to_fail(source) {
         tell_taken(path)
         wrong = sat(wrong + 1)
@@ -469,7 +475,7 @@ positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
   }
   tell(whole, &before)
   let best = stack(Smaller.Best)
-  let from = length(Verdicts.read(&m, whole))
+  let from = length(FileSystem.read_whole(whole, &m.room, stack(SystemErrors.Failure)) else "")
   best.begin(m.room, &desk.drawn, from)
   best.run(&desk.drawn, wish.tries, () {
     desk.begin()

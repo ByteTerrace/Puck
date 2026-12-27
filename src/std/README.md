@@ -69,6 +69,8 @@ Which of two neighbours to take:
   [JsonMessages](text/jsonmessages.puck) has what each of these takes for messages of 44 to 300 bytes.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
+- [JsonRpc](text/jsonrpc.puck) reads and writes the messages of JSON-RPC 2.0, also for a server that leaves out the
+  version.
 - For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
   up, for `positions`, `look_up` and `pack`. [ByteWords](memory/bytewords.puck) takes eight bytes as one number, for views
   that are shorter than a block, and marks those of them that somebody looks for. [AsciiWords](text/asciiwords.puck)
