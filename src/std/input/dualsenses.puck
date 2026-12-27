@@ -9,16 +9,42 @@ import GamepadModels
 import Haptics
 import Gamepads
 import GamepadReports
+import PlayerDevices
 
-// The calibration, the firmware and the address of Bluetooth.
+// The calibration, the firmware and the address of Bluetooth, and how long the answers are.
 const calibration: u8 = 0x05
 const firmware: u8 = 0x20
 const pairing: u8 = 0x09
+const calibration_bytes = 41
+const firmware_bytes = 64
+const pairing_bytes = 20
+// What a report of a cable begins with, and what a whole one begins with that comes or goes through the air.
+const by_cable: u8 = 1
+const through_air: u8 = 0x31
 // Sticks, triggers, buttons and more begin behind the first byte of the report of a cable, and behind two of the other one.
 const whole: u64 = 63
 const by_air: u64 = 78
 
-// Bluetooth ends each report with a checksum, which begins with a byte for its direction.
+// Bluetooth ends each report with a checksum, which begins with a byte for its direction: a report of the gamepad, one
+// to it, and an answer.
+const comes: u8 = 0xA1
+const goes: u8 = 0xA2
+const answers: u8 = 0xA3
+// The last place of the touchpad to the right and down.
+const last_across = 1919
+const last_down = 1079
+// Up to here a trigger rests, of 255.
+const rests_to = 8
+// Nanoseconds between two tries, and between two reports to the gamepad.
+const try_time: u64 = 30000000
+const write_time: u64 = 30000000
+// The light of the connection ends some 3.4 seconds after the gamepad came. Its clock counts thirds of a microsecond.
+const light_ends: u32 = 10200000
+// The usual scales: 1/16 of a degree in a second and 1/8,192 g for each step. No sensor that is right is off by more than
+// [most_bias] at rest.
+const usual_turn = 16
+const usual_span = 16384
+const most_bias = 1024
 fn checksum(seed: u8, bytes: [u8]) -> u32 {
   var state = Crcs.update(state = Crcs.begin(.crc32), data = [seed], kind = .crc32)
   state = Crcs.update(state = state, data = bytes, kind = .crc32)
@@ -69,8 +95,8 @@ fn touch(bytes: [u8; 4]) -> GamepadReports.Touch {
   let y = (u32(bytes[2]) >> 4) | (u32(bytes[3]) << 4)
   return GamepadReports.Touch(
     is_down = bytes[0] & 0x80 == 0,
-    x = u16(min(x * 65535 / 1919, 65535)),
-    y = u16(min(y * 65535 / 1079, 65535)),
+    x = u16(min(x * PlayerDevices.whole / last_across, PlayerDevices.whole)),
+    y = u16(min(y * PlayerDevices.whole / last_down, PlayerDevices.whole)),
   )
 }
 
@@ -79,23 +105,23 @@ export positional fn hear(d: &GamepadReports.Device, ring: &Devices.Ring, bytes:
   if length(bytes) < 10 { return false }
   if not d.is_bluetooth {
     let block = bytes[1..][0..whole] else { return false }
-    if bytes[0] != 1 { return false }
+    if bytes[0] != by_cable { return false }
     state(&d, &ring, block, time)
     return true
   }
-  if bytes[0] == 0x31 {
+  if bytes[0] == through_air {
     let report = bytes[0..by_air] else { return false }
     // The air changes bytes, and a checksum that is wrong says so.
-    if not is_whole(seed = 0xA1, bytes = report) { return false }
+    if not is_whole(seed = comes, bytes = report) { return false }
     state(&d, &ring, report[2..65], time)
     return true
   }
-  if bytes[0] != 1 { return false }
+  if bytes[0] != by_cable { return false }
   d.now.left = stick(bytes[1], bytes[2])
   d.now.right = stick(bytes[3], bytes[4])
   d.now.buttons = buttons_of(is_edge = d.is_edge, a = bytes[5], b = bytes[6], c = bytes[7])
-  d.now.left_trigger = GamepadReports.pulled(bytes[8], 8, 255)
-  d.now.right_trigger = GamepadReports.pulled(bytes[9], 8, 255)
+  d.now.left_trigger = GamepadReports.pulled(bytes[8], rests_to, 255)
+  d.now.right_trigger = GamepadReports.pulled(bytes[9], rests_to, 255)
   d.teller.tell(&ring, d.now, time)
   return true
 }
@@ -117,8 +143,8 @@ positional fn state(d: &GamepadReports.Device, ring: &Devices.Ring, b: [u8; 63],
   d.now.buttons = buttons
   d.now.left = stick(b[0], b[1])
   d.now.right = stick(b[2], b[3])
-  d.now.left_trigger = GamepadReports.pulled(b[4], 8, 255)
-  d.now.right_trigger = GamepadReports.pulled(b[5], 8, 255)
+  d.now.left_trigger = GamepadReports.pulled(b[4], rests_to, 255)
+  d.now.right_trigger = GamepadReports.pulled(b[5], rests_to, 255)
   d.now.touch = touch(bytes = b[32..36])
   d.now.touch_too = touch(bytes = b[36..40])
   let charge = u8(min((b[52] & 15) * 10 + 5, 100))
@@ -145,8 +171,8 @@ positional fn state(d: &GamepadReports.Device, ring: &Devices.Ring, b: [u8; 63],
   pull.z = scaled(value = pulled[2], bias = n[9], speed = 2, span = n[12], per = 1)
   // The device has its axes where the stream has them.
   d.take_motion(&ring, rate, pull, step, at)
-  // While it plays the light of its connection, which ends some 3.4 seconds after it came, it takes no color.
-  if d.flags & plays != 0 and clock >= 10200000 {
+  // While it plays the light of its connection it takes no color.
+  if d.flags & plays != 0 and clock >= light_ends {
     d.flags = d.flags & ~plays
     d.flags = d.flags | releases
     d.stale = true
@@ -172,13 +198,12 @@ export positional fn begin(d: &GamepadReports.Device) {
   d.stale = true
 }
 
-// 1/16 of a degree in a second and 1/8,192 g for each step.
 positional fn usual(d: &GamepadReports.Device) {
   for k in 0..3 {
     d.numbers[k] = 0
-    d.numbers[4 + k] = 16
+    d.numbers[4 + k] = usual_turn
     d.numbers[7 + k] = 0
-    d.numbers[10 + k] = 16384
+    d.numbers[10 + k] = usual_span
   }
   d.numbers[3] = 1
 }
@@ -191,9 +216,9 @@ export positional fn wants(d: &GamepadReports.Device, now: u64, out: &[u8; 128])
     // Right after it came a gamepad can refuse to answer.
     if now < d.due { return .nothing }
     out[0] = match d.step { 0 { calibration } 1 { firmware } else { pairing } }
-    return .ask(match d.step { 0 { 41 } 1 { 64 } else { 20 } })
+    return .ask(match d.step { 0 { calibration_bytes } 1 { firmware_bytes } else { pairing_bytes } })
   }
-  if not d.stale or d.scope != .all or wrap(now - d.wrote) < 30000000 { return .nothing }
+  if not d.stale or d.scope != .all or wrap(now - d.wrote) < write_time { return .nothing }
   d.wrote = now
   let begins = d.step == 3 or d.flags & releases != 0
   if begins {
@@ -209,22 +234,22 @@ export positional fn wants(d: &GamepadReports.Device, now: u64, out: &[u8; 128])
 /// Takes the answer to what was asked for, or nothing if there was none.
 export positional fn answer(d: &GamepadReports.Device, bytes: [u8], now: u64) {
   if d.step >= 3 { return }
-  let count: u64 = match d.step { 0 { 41 } 1 { 64 } else { 20 } }
+  let count: u64 = match d.step { 0 { calibration_bytes } 1 { firmware_bytes } else { pairing_bytes } }
   let report = bytes[0..count] else ""
   let id: u8 = match d.step { 0 { calibration } 1 { firmware } else { pairing } }
   let is_good = length(report) == count
       and count > 0
       and report[0] == id
-      and (not d.is_bluetooth or is_whole(seed = 0xA3, bytes = report))
+      and (not d.is_bluetooth or is_whole(seed = answers, bytes = report))
   if not is_good {
     d.tries = sat(d.tries + 1)
-    d.due = wrap(now + 30000000)
+    d.due = wrap(now + try_time)
     // The other two are not needed.
     if d.step == 0 and d.tries < first_tries { return }
   } else if d.step == 0 {
-    if let all = report[0..41] { calibrate(&d, all) }
+    if let all = report[0..calibration_bytes] { calibrate(&d, all) }
   } else if d.step == 1 {
-    if let all = report[0..64] {
+    if let all = report[0..firmware_bytes] {
       let version = load(u16, all[44..46])
       if not d.is_edge and version != 0 and version < 0x0224 { d.flags = d.flags | is_old }
     }
@@ -238,7 +263,7 @@ export positional fn answer(d: &GamepadReports.Device, bytes: [u8], now: u64) {
 
 // The factory has measured each gamepad: what its gyroscope says at rest and at two speeds, and what it feels of
 // gravity both ways along each axis. Numbers that are far from the usual ones are not taken, as SDL does.
-positional fn calibrate(d: &GamepadReports.Device, b: [u8; 41]) {
+positional fn calibrate(d: &GamepadReports.Device, b: [u8; calibration_bytes]) {
   let at = stack([i16; 17])
   for k in 0..17 { at[k] = load(i16, b[1 + k * 2..][0..2]) }
   let speed = i32(at[9]) + at[10]
@@ -253,14 +278,14 @@ positional fn calibrate(d: &GamepadReports.Device, b: [u8; 41]) {
     n[7 + k] = above - span / 2
     n[10 + k] = span
     // The scales are speed / span against 1/16, and 2 / span against 2/16384.
-    let turns = i64(speed) * 16
+    let turns = i64(speed) * usual_turn
     is_good = is_good
-        and abs(n[k]) <= 1024
-        and abs(n[7 + k]) <= 1024
+        and abs(n[k]) <= most_bias
+        and abs(n[7 + k]) <= most_bias
         and n[4 + k] != 0
         and abs(turns - n[4 + k]) * 2 <= abs(n[4 + k])
         and span != 0
-        and abs(16384 - span) * 2 <= abs(span)
+        and abs(usual_span - span) * 2 <= abs(span)
   }
   if not is_good { return }
   for k in 0..13 { d.numbers[k] = n[k] }
@@ -278,7 +303,7 @@ positional fn compose(d: &GamepadReports.Device, out: &[u8; 128], begins: bool) 
   for i in 0..128 { out[i] = 0 }
   let at: u32 in 1..=3 = if d.is_bluetooth then 3 else 1
   if d.is_bluetooth {
-    out[0] = 0x31
+    out[0] = through_air
     out[1] = u8((d.packet & 15) << 4)
     out[2] = 0x10
     wrap(d.packet += 1)
@@ -316,7 +341,7 @@ positional fn compose(d: &GamepadReports.Device, out: &[u8; 128], begins: bool) 
     out[at + 46] = u8(f.light & 0xFF)
   }
   if not d.is_bluetooth { return 48 }
-  store(u32, &out[74..78], checksum(seed = 0xA2, bytes = out[0..74]))
+  store(u32, &out[74..78], checksum(seed = goes, bytes = out[0..74]))
   return 78
 }
 const lamps: [u8; 8] = [0x04, 0x0A, 0x15, 0x1B, 0x1F, 0x11, 0x0E, 0x00]
