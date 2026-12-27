@@ -411,9 +411,13 @@ click or pad press has its mask bit. Wheel steps and finger or pen starts have c
 The south and east buttons made from screen contacts have no separate timed entry. A replacement pad starts
 from rest. A record alone cannot distinguish a fresh press from a stale one with the same time and bits.
 
+A pose is absent (four zeros) or a unit quaternion. Its components pass through signed steps of 1/32767.
+Allow 0.00025 on the squared length after conversion to fixed64, including rounding of four products.
+Push adds the cross to the left stick and clamps each axis to the interval from -1 to 1.
+
 The mouse, screen and gamepad share twelve contact places per player, in order of arrival. A place stays taken
 through the tick that tells of the end. `PlayerDevices.State.missed_touches` counts new contacts turned away
-since the last tick. They need a fresh begin to take a place. A cancelled contact ends with both `ended` and
+since the last tick. They need a fresh begin to take a place. Only one contact of a sort and number can remain down. A continuation needs a live contact of that identity in the previous tick. A lift and a fresh start can share a tick in either slot order. A cancelled contact ends with both `ended` and
 `cancelled` set, including a screen stroke interrupted by blur. An ordinary lift sets only `ended`.
 `PlayerDevices.State.blurred` tells the keyboard player of a loss of focus since the last tick, so a world
 can cancel a gesture held by a key too.

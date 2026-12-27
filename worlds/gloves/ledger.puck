@@ -1,0 +1,199 @@
+/// An independent check of one seat from its samples alone. No device, binding or replay state enters the ledger.
+module Ledger
+import Controls
+import Gamepads
+import PlayerDevices
+import TextInput
+import Utf8
+
+export enum Rule: u8 {
+  none = 0
+  edge = 1
+  missing = 2
+  mask = 3
+  order = 4
+  push = 5
+  pose = 6
+  orphan = 7
+  duplicate = 8
+  cancelled = 9
+  writing = 10
+  text = 11
+  caret = 12
+  balance = 13
+}
+
+export struct Fault { rule: Rule = .none tick: u64 = 0 player: u32 = 0 is: i64 = 0 due: i64 = 0 }
+
+export struct Book {
+  down: u64x4 = u64x4(0)
+  buttons: u32 = 0
+  mouse: u16 = 0
+  active: [u64; 6]
+}
+
+// A local result, stamped once by the caller. For bit masks the values are unsigned patterns.
+positional fn wrong(rule: Rule, is: i64, due: i64) -> Fault { return Fault(rule = rule, is = is, due = due) }
+
+export fn writing(words: TextInput.Text, on: bool) -> Fault {
+  let bytes = TextInput.typed(text = words)
+  let composing = TextInput.composed(text = words)
+  if not on and (words.typed_count != 0 or words.composed_count != 0 or words.missed != 0 or words.caret != 0) {
+    return wrong(.writing, 1, 0)
+  }
+  if let at = Utf8.fault(bytes = bytes) { return wrong(.text, at, 0) }
+  if let at = Utf8.fault(bytes = composing) { return wrong(.text, at, 1) }
+  if words.caret > words.composed_count or not Utf8.valid(bytes = words.composed_bytes[0..words.caret]) {
+    return wrong(.caret, words.caret, words.composed_count)
+  }
+  return Fault()
+}
+
+fn contacts(book: &Book, now: PlayerDevices.State) -> Fault {
+  let fresh = stack([u64; 6])
+  let prior = stack([u64; 6])
+  if now.pad_left {
+    book.active[4] = 0
+    book.active[5] = 0
+  }
+  var gap = false
+  for i in 0..PlayerDevices.touches_most {
+    let t = PlayerDevices.touch(devices = now, nth = i) else {
+      gap = true
+      continue
+    }
+    let sort = min(u32(t.sort), 5)
+    let bit = 1u64 << t.id
+    let id = sort * 64 + t.id
+    if gap { return wrong(.orphan, id, i) }
+    if t.cancelled and not t.ended { return wrong(.cancelled, id, 1) }
+    if not t.began {
+      if book.active[sort] & bit == 0 { return wrong(.orphan, id, 0) }
+      if prior[sort] & bit != 0 { return wrong(.duplicate, id, 1) }
+      prior[sort] = prior[sort] | bit
+    }
+    // An id can end and begin again in either slot order. Only the survivors coexist.
+    if not t.ended {
+      if fresh[sort] & bit != 0 { return wrong(.duplicate, id, 1) }
+      fresh[sort] = fresh[sort] | bit
+    }
+  }
+  for i in 1..6 {
+    let restarted = fresh[i] & book.active[i] & ~prior[i]
+    if restarted != 0 { return wrong(.duplicate, i * 64 + tzcnt(restarted), 1) }
+  }
+  book.active = fresh
+  return Fault()
+}
+
+export fn read(book: &Book, now: PlayerDevices.State) -> Fault {
+  let pad = now.gamepad
+  let held = u32(pad.buttons)
+  let pressed = u32(pad.pressed)
+  let before = if now.pad_left then 0u32 else book.buttons
+  let new = held & ~before
+  if new & ~pressed != 0 { return wrong(.edge, pressed, new) }
+  let clicks = now.buttons & ~book.mouse
+  if clicks & ~now.clicked != 0 { return wrong(.edge, now.clicked, clicks) }
+  let keys = now.down & ~book.down
+  if (keys & ~now.struck) != 0 { return wrong(.edge, 0, 1) }
+
+  var x = pad.left_stick.x
+  var y = pad.left_stick.y
+  if held & (1 << 16) != 0 { y -= 1 }
+  if held & (1 << 17) != 0 { y += 1 }
+  if held & (1 << 18) != 0 { x -= 1 }
+  if held & (1 << 19) != 0 { x += 1 }
+  if pad.push.x != clamp(x, -1, 1) { return wrong(.push, floor(pad.push.x * 65536), floor(clamp(x, -1, 1) * 65536)) }
+  if pad.push.y != clamp(y, -1, 1) { return wrong(.push, floor(pad.push.y * 65536), floor(clamp(y, -1, 1) * 65536)) }
+  let q = now.motion.pose
+  if q != 0 {
+    let a = fixed64(q.x)
+    let b = fixed64(q.y)
+    let c = fixed64(q.z)
+    let d = fixed64(q.w)
+    let norm = a * a + b * b + c * c + d * d
+    // Components travel in steps of 1/32767, then round to fixed64 here.
+    if abs(norm - 1) > 0.00025 { return wrong(.pose, floor(norm * 65536), 65536) }
+  }
+  var need = pressed
+  var need_click = now.clicked
+  var need_keys = now.struck
+  var first: fixed64 = 0
+  var full = true
+  for i in 0..PlayerDevices.presses_most {
+    let p = PlayerDevices.press(devices = now, nth = i) else {
+      full = false
+      continue
+    }
+    let id = u32(p.control)
+    if not full or p.at < first { return wrong(.order, floor(p.at * 65536), floor(first * 65536)) }
+    first = p.at
+    if id > 0 and id < 256 {
+      if not PlayerDevices.is_struck(devices = now, key = id) { return wrong(.mask, id, 1) }
+      need_keys = PlayerDevices.with_key(keys = need_keys, key = id, down = false)
+    } else if id >= 256 and id < 288 {
+      let bit = 1u32 << (id & 31)
+      if pressed & bit == 0 { return wrong(.mask, id, 1) }
+      need = need & ~bit
+    } else if id >= 320 and id < 336 {
+      let bit = 1u16 << (id & 15)
+      if now.clicked & bit == 0 { return wrong(.mask, id, 1) }
+      need_click = need_click & ~bit
+    } else if not ((id >= 336 and id <= 339) or (id >= Controls.first_finger and id <= Controls.pen)) {
+      return wrong(.mask, id, 0)
+    }
+  }
+  if not full {
+    // The screen makes south on a short lift, east when two fingers meet. They have no physical button time.
+    var fingers: u32 = 0
+    for i in 0..PlayerDevices.touches_most {
+      let t = PlayerDevices.touch(devices = now, nth = i) else { break }
+      if t.sort == .finger { fingers += 1 }
+      if t.ended and not t.cancelled and (t.sort == .finger or t.sort == .pen) { need = need & ~1u32 }
+    }
+    if fingers >= 2 { need = need & ~2u32 }
+    if need != 0 { return wrong(.missing, 256 + tzcnt(need), 0) }
+    if need_click != 0 { return wrong(.missing, 320 + tzcnt(need_click), 0) }
+    for i in 0..4 {
+      if need_keys[i] != 0 { return wrong(.missing, i * 64 + tzcnt(need_keys[i]), 0) }
+    }
+  }
+  book.down = now.down
+  book.buttons = held
+  book.mouse = now.buttons
+  return book.contacts(now = now)
+}
+
+example {
+  let b = stack(Book)
+  b.read(now = PlayerDevices.State(gamepad = Gamepads.Gamepad(buttons = .south))).rule == .edge
+  b.read(now = PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .south))).rule == .missing
+  b.read(now = PlayerDevices.State(presses = (256, 0, 0, 0))).rule == .mask
+  let two = PlayerDevices.State(gamepad = Gamepads.Gamepad(pressed = .south), presses = (65792, 256, 0, 0))
+  b.read(now = two).rule == .order
+  b.read(now = PlayerDevices.State(gamepad = Gamepads.Gamepad(push = (1, 0)))).rule == .push
+  b.read(now = PlayerDevices.State(motion = PlayerDevices.Motion(pose = (1, 1, 0, 0)))).rule == .pose
+  b.read(now = PlayerDevices.State(touches = (2, 0, 0, 0))).rule == .orphan
+  b.read(now = PlayerDevices.State(touches = (0x8002, 0x8002, 0, 0))).rule == .duplicate
+  b.read(now = PlayerDevices.State(touches = (0x8082, 0, 0, 0))).rule == .cancelled
+  b.read(now = PlayerDevices.State(touches = (0x8002, 0, 0, 0))) == Fault()
+  b.read(now = PlayerDevices.State(touches = (0x8002, 0x4002, 0, 0))) == Fault()
+  b.read(now = PlayerDevices.State(touches = (0x4002, 0, 0, 0))) == Fault()
+  b.read(now = PlayerDevices.State(touches = (2, 0, 0, 0))).rule == .orphan
+}
+
+example {
+  let words = stack(TextInput.Text)
+  words.type(0x1F41F)
+  writing(words = words, on = false).rule == .writing
+  writing(words = words, on = true) == Fault()
+  words.typed_count = 3
+  writing(words = words, on = true).rule == .text
+  words.typed_count = 0
+  words.composed_count = 2
+  words.composed_bytes[0] = 0xc3
+  words.composed_bytes[1] = 0xa9
+  words.caret = 1
+  writing(words = words, on = true).rule == .caret
+}
