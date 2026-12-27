@@ -471,7 +471,9 @@ positional fn named(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Ch
     return asked(&c, node, what)
   }
   if words == 1 and given == 0 {
-    if first == Asking.word and what.means == .nothing and at == .parameter { return c.plain(.u32) }
+    if first == Asking.word and what.means == .nothing and (at == .parameter or c.kind(c.tree.parent(node)) == .RangedType) {
+      return c.plain(.u32)
+    }
     if what.means == .kind { return of_kind(&c, node, what.at) }
     if let vector = vector_named(&c, first) { return vector }
     if first == "Host" { return host(&c, node, at) }
@@ -543,6 +545,7 @@ positional fn declared(
 ) -> u32 depth Checking.most_nested bound greatest(u32) {
   let opens = c.types_in(own.opens)
   let given = c.count(node)
+  if own.lanes != 0 and given == 1 { return in_family(&c, node, c.first(node), own) }
   if length(opens) == 0 and given == 0 { return own.type }
   if length(opens) == 0 {
     c.tell(.T040, node, "`{a}` has no lane parameter\nplaceholder: {a}", c.text(own.name), "")
@@ -563,11 +566,34 @@ positional fn declared(
   return Opens.closed(&c, own.type, all, node)
 }
 
+// The struct of the family of [own] with as many lanes as [part] says, which [node] names.
+positional fn in_family(c: &Checking.Checking, node: u32, part: u32, own: Modules.Declared) -> u32 {
+  let what = if c.kind(part) == .Name or c.kind(part) == .NamedType then c.meaning(c.name(part, 0)) else Modules.Meaning()
+  let known = if what.means == .lanes then Constant() else (constant(&c, part, .none) else Constant())
+  let lanes = if what.means == .lanes then i256(what.at) else if known.is_there then c.m.exacts.end(known.number).near() else -1
+  for k in 0..c.others_count() {
+    let m = &c.home_of(k)[0] else { continue }
+    if not any(for one in m.declared.used() { one.type == own.type and one.name == own.name }) { continue }
+    for one in m.declared.used() {
+      if one.name == own.name and one.node == own.node and i256(one.lanes) == lanes { return one.type }
+    }
+  }
+  c.tell(
+    .T040,
+    node,
+    "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.",
+    "",
+    "",
+  )
+  return c.unknown
+}
+
 /// The type [own], a call of which in [node] has [args] for what it leaves open, as `Lists.List(u32)` where a value
 /// could stand.
 export positional fn given_in(c: &Checking.Checking, node: u32, args: u32, own: Modules.Declared) -> u32 {
   let opens = c.types_in(own.opens)
   let count = c.count(args)
+  if own.lanes != 0 and count == 1 { return in_family(&c, node, c.first(c.first(args)), own) }
   if count != length(opens) {
     arity(&c, node, own, opens, count)
     return c.unknown
@@ -1466,7 +1492,9 @@ positional fn type_by_name(c: &Checking.Checking, node: u32) -> u32 {
   if what.means == .given and not Amounts.is_one(&c, what.at) { return what.at }
   if what.means == .type {
     let m = &c.home_of(what.home)[0] else { return c.unknown }
-    return (m.declared.get(what.at) else Modules.Declared()).type
+    let type = (m.declared.get(what.at) else Modules.Declared()).type
+    // One with a mistake is one all the same.
+    return if type == 0 then c.unknown else type
   }
   if words == 1 { if let vector = vector_named(&c, c.word(node, 0)) { return vector } }
   return 0

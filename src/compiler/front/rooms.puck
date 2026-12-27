@@ -106,7 +106,7 @@ export positional fn type_to_make(c: &Checking.Checking, node: u32) -> u32 {
   let own = m.declared.get(there.at) else { return 0 }
   let args = c.part(node, 1)
   // `List(memory = room)` makes a value, and its members say what it leaves open.
-  if own.opens == 0 or c.tree.own_token(c.first(args)) != none { return 0 }
+  if (own.opens == 0 and own.lanes == 0) or c.count(args) == 0 or c.tree.own_token(c.first(args)) != none { return 0 }
   return Typing.given_in(&c, node, args, own)
 }
 

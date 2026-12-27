@@ -32,13 +32,14 @@ export positional fn declare(c: &Checking.Checking, at: u32) {
   let own = c.m.constants.get(at) else { return }
   if own.state != .known or c.row(own.type).traits & .entries == .none { return }
   var nth: u32 = 0
-  for one in c.draft.atoms_of(own.type) {
+  let cells = cells_of(&c, own.type)
+  for one in c.draft.atoms_of(cells.type) {
     let is = c.row(one).is
     if is.form != .entry { continue }
     let from = c.m.params.count
     if own.holds == .table {
       let types = &c.types[0] else { return }
-      let which = types.enter_whole(.u32, 0, max(own.count, 1) - 1)
+      let which = types.enter_whole(.u32, 0, max(u64(own.count) * cells.count, 1) - 1)
       c.kept.push(&c.m.params, Modules.Param(name = c.run(element_name), type = which))
     }
     for part in c.listed(is.parts) {
@@ -61,6 +62,18 @@ export positional fn declare(c: &Checking.Checking, at: u32) {
     c.mean(Modules.Meaning(name = name, means = .function, at = row, is_exported = own.is_exported))
     wrap(nth += 1)
   }
+}
+
+// What the elements of a table of the type [type] have in the end, where they are rows of others, and how many.
+struct Cells { type: u32 count: u32 }
+
+positional fn cells_of(c: &Checking.Checking, type: u32) -> Cells {
+  var own = Cells(type = type, count = 1)
+  while c.row(own.type).is.form == .array bound Checking.most_nested {
+    let is = c.row(own.type).is
+    own = Cells(type = is.of, count = sat(own.count * is.count))
+  }
+  return own
 }
 
 positional fn is_state(c: &Checking.Checking, type: u32) -> bool {
@@ -169,7 +182,8 @@ positional fn called(c: &Checking.Checking, f: Modules.Function) -> [u32] {
   var place: u64 = 0
   var width: u64 = 0
   var nth: u32 = 0
-  for one in c.draft.atoms_of(own.type) {
+  let cells = cells_of(&c, own.type)
+  for one in c.draft.atoms_of(cells.type) {
     let is = c.row(one).is
     if is.form == .entry {
       if nth == f.nth { place = width }
@@ -177,7 +191,7 @@ positional fn called(c: &Checking.Checking, f: Modules.Function) -> [u32] {
     }
     width += max(is.lanes, 1) else { break }
   }
-  let all: &[u32] = c.work.zeros(if own.holds == .table then own.count else 1)
+  let all: &[u32] = c.work.zeros(if own.holds == .table then u64(own.count) * cells.count else 1)
   for k in 0..length(all) {
     let at = sat(sat(k * width) + place)
     all[k] = clamp((numbers[at] else Edges.End()).near(), 0, greatest(u32))

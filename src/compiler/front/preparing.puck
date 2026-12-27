@@ -39,7 +39,8 @@ positional fn number(c: &Checking.Checking, node: u32) {
   if let known = Typing.constant(&c, node, .none) { if known.is_there or known.is_broken { c.book.cut(mark) return } }
   Reckoning.begin(&c)
   let found = Bodies.expression(&c, node, 0)
-  let own = if found.is == .waiting then Bodies.settled(&c, found, 0, node) else found
+  let settled_one = if found.is == .waiting then Bodies.settled(&c, found, 0, node) else found
+  let own = if settled_one.is == .place then Bodies.read(&c, settled_one, node) else settled_one
   var made = Checking.Worked(node = node)
   if own.is == .exact {
     made.number = own.exact

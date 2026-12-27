@@ -155,3 +155,11 @@ example {
   r.end(r.of(far)) == far and r.end(r.of(far.turned())) == far.turned()
   r.end(r.multiply(r.of(far), r.of(far))) == Edges.most
 }
+
+/// The low 256 bits of the whole number [a], as those of a number with a sign.
+export positional fn low_bits(r: &Room, a: Number) -> Edges.End {
+  let words = Wholes.words(pool = &r.pool, a = a.top)
+  var bits: u256 = 0
+  for k in 0..min(length(words), 4) { bits = bits | (u256(words[k]) << (64 * k)) }
+  return Edges.of(wrap(i256(if a.top.size < 0 then wrap(0 - bits) else bits)))
+}

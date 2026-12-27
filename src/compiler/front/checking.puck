@@ -63,6 +63,8 @@ export struct Found {
   is_made: bool = false     /// Whether the place is room that was made for it, so that a name stands for it.
   can_drop: bool = false    /// Whether the call that gave it says that nobody has to take it.
   is_asked: bool = false    /// Whether a function gave it that says something of the result.
+  /// Whether it is a formula of a `unit64` and a number that has no fixed-point type, which can be a `fixed64` as well.
+  is_free: bool = false
   is_owned: bool = false    /// Whether it is the state of another module, which only the functions of that change.
 }
 
@@ -389,6 +391,9 @@ export positional fn module_named(c: &Checking, name: u32) -> u32 {
   let all: [Modules.Shown] = c.others
   return first_position(for one in all where one.name == name) else nowhere
 }
+
+/// How many modules the program has that can be named.
+export positional fn others_count(c: &Checking) -> u32 { return u32(min(length(c.others), 1 << 30)) }
 
 /// The tables of the module [home], or of this one for [nowhere]: one, or none if something in it is wrong.
 export positional fn home_of(c: &Checking, home: u32) -> &[Modules.Module] {

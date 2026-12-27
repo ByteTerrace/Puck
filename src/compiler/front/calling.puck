@@ -279,8 +279,11 @@ export positional fn members_given(
       return false
     }
   }
+  // What is built where it lies begins there as the types of its members say.
+  let is_there = c.row(type).traits & .in_place != .none or type == c.m.state
   for k in 0..length(parts) {
     if (taken[k] else Checking.Taken()).node != nowhere or begins(&c, parts[k]) { continue }
+    if is_there and c.row(parts[k].type).traits & .can_start != .none { continue }
     missing_member(&c, args, type, parts[k].name)
     return false
   }
@@ -289,10 +292,7 @@ export positional fn members_given(
 
 /// Whether the member [part] has a value where nobody gives it one.
 export positional fn begins(c: &Checking.Checking, part: Types.Part) -> bool {
-  let traits = c.row(part.type).traits
-  // What is built where it lies begins there as its type says.
-  let begins_there = traits & .in_place != .none and traits & .can_start != .none
-  return part.start != 0 or part.by != 0 or traits & .begins != .none or begins_there
+  return part.start != 0 or part.by != 0 or c.row(part.type).traits & .begins != .none
 }
 
 // ---- Whether the order counts
@@ -1198,9 +1198,9 @@ export positional fn stands_for(c: &Checking.Checking, has: u32, want: u32) -> b
   let b = c.row(want).is
   let takes = c.listed(a.parts)
   let gives = c.listed(b.parts)
-  if length(takes) != length(gives) { return false }
-  if c.row(a.of).same != c.row(b.of).same { return false }
-  return all(for k in 0..length(takes) { c.row(takes[k].type).same == c.row(gives[k].type).same })
+  if length(takes) != length(gives) or (a.of == 0) != (b.of == 0) { return false }
+  if a.of != 0 and not goes_as(&c, a.of, b.of) { return false }
+  return all(for k in 0..length(takes) { goes_as(&c, gives[k].type, takes[k].type) })
 }
 
 /// The version of the function [at] that takes what the function type [type] says, with the types for what it leaves

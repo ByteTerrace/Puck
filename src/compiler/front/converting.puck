@@ -50,6 +50,12 @@ export positional fn made(c: &Checking.Checking, found: Checking.Found, type: u3
     return c.broken()
   }
   let has = max(from.lanes, 1)
+  if lanes == 1 and has > 1 and to.kind != .ptr and to.kind != .bool {
+    // Each lane by itself.
+    let each = Operators.spread(&c, type, has)
+    let made = single(&c, found, each, x)
+    return if made == nowhere then c.broken() else Operators.value(&c, made, each)
+  }
   if has != lanes and has != 1 {
     c.tell(
       .T001,

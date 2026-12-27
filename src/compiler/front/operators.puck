@@ -282,7 +282,8 @@ export positional fn number_in(c: &Checking.Checking, found: Checking.Found, typ
     return constant_in(&c, found.exact, type, node)
   }
   let from = c.row(found.type).is
-  if from.form != .plain or from.lanes != to.lanes or not may_go(from.kind, to.kind, from.lanes == 1) {
+  let is_free = found.is_free and to.kind == .fixed64
+  if from.form != .plain or from.lanes != to.lanes or (not is_free and not may_go(from.kind, to.kind, from.lanes == 1)) {
     mismatch(&c, found, type, node)
     return nowhere
   }
@@ -571,6 +572,11 @@ positional fn whole(
         return c.broken()
       }
       if let number = Bounds.number(op.machine(), x, z) { return made(&c, d.number_in(type, number, 0), type) }
+      if op == .multiply {
+        // It is past what any type has, and only a `wrap` or a `sat` can take it.
+        let r = &c.m.exacts
+        return Checking.Found(is = .exact, type = type, exact = r.multiply(r.of(x), r.of(z)))
+      }
     }
   }
   if op == .divide or op == .remainder {
@@ -678,8 +684,10 @@ positional fn fixed(
     whole_only(&c, op, node)
     return c.broken()
   }
-  var type = if a.is == .exact then bare(&c, b.type) else if b.is == .exact then bare(&c, a.type)
-      else fixed_type(&c, op, a.type, b.type)
+  // A formula that can be of either type is of that of the other side.
+  let p = if a.is_free and kind_of(&c, b.type) == .fixed64 then with_kind(&c, a.type, .fixed64) else a.type
+  let q = if b.is_free and kind_of(&c, a.type) == .fixed64 then with_kind(&c, b.type, .fixed64) else b.type
+  var type = if a.is == .exact then bare(&c, q) else if b.is == .exact then bare(&c, p) else fixed_type(&c, op, p, q)
   if type == 0 {
     apart(&c, a.type, b.type, node)
     return c.broken()
@@ -718,8 +726,16 @@ positional fn fixed(
     if kind_of(&c, type) == .unit64 { d.loosen(made) }
     return value(&c, made, type)
   }
-  if op == .multiply { return formula(&c, .multiply, one, other, from.times(to), type) }
-  return formula(&c, op, one, other, common(from, to), type)
+  var found = if op == .multiply then formula(&c, .multiply, one, other, from.times(to), type)
+      else formula(&c, op, one, other, common(from, to), type)
+  let was_free = (a.is_free or not kind_of(&c, a.type).is_fixed()) and (b.is_free or not kind_of(&c, b.type).is_fixed())
+  found.is_free = kind_of(&c, type) == .unit64 and (was_free or (op == .multiply and is_mixed))
+  return found
+}
+
+/// The type [type] with numbers of [kind] in place of its own.
+export positional fn with_kind(c: &Checking.Checking, type: u32, kind: Kinds.Kind) -> u32 {
+  return spread(&c, c.plain(kind), lanes_of(&c, type))
 }
 
 /// The least number that both [a] and [b] divide.
