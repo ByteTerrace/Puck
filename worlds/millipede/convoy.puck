@@ -472,7 +472,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
     let other = train.order[i]
     if Flat.long(train.cars[other].at - at) < Flat.long(train.cars[next].at - at) { next = other }
   }
-  if before > 3 {
+  if before > 7 {
     // Beside the train it makes room, and falls back until the tail is in front of it.
     let on = train.cars[next].way * (if train.cars[next].is_turned then -1 else 1)
     let aside = Flat.dot(at - train.cars[next].at, Flat.right(on))
@@ -482,7 +482,7 @@ export positional fn heel(train: &Train, c: u32 in 0..most, calls: fixed64) -> D
   for i in 0..train.count {
     let other = train.order[i]
     let gap = at - train.cars[other].at
-    if abs(gap.x) > 13 or abs(gap.y) > 13 or (other == e and before < 3) { continue }
+    if abs(gap.x) > 13 or abs(gap.y) > 13 or (other == e and before < 7) { continue }
     let way = train.cars[other].way
     let ahead = clamp(Flat.dot(gap, way), -4, 4)
     let beyond = gap - way * ahead
