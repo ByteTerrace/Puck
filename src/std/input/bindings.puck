@@ -162,13 +162,17 @@ fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32)
   var asked: u32 = 0
   let count = min(length(binds), binds_most)
   for i in 0..count {
-    if binds[i].control == control { asked = max(asked, r.company(binds[i]) else 0) }
+    if binds[i].control != control { continue }
+    // Settle the last press before this one can overwrite its time.
+    if r.rows[i].pends or (binds[i].how == .double and r.rows[i].waits) {
+      r.come_due(binds = binds, i = i, now = time)
+    }
+    asked = max(asked, r.company(binds[i]) else 0)
   }
   r.down[control >> 6] = r.down[control >> 6] | bit
   let is_second = any(for i in 0..count where binds[i].control == control
       and binds[i].how == .double
-      and r.rows[i].waits
-      and wrap(time - r.rows[i].since) <= time_of(bind = binds[i]))
+      and r.rows[i].waits)
   for i in 0..count {
     let bind = binds[i]
     if bind.control != control or r.company(bind) != asked { continue }
@@ -187,7 +191,7 @@ fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32)
         row.since = time
       }
       double {
-        if row.waits and wrap(time - row.since) <= time_of(bind = bind) {
+        if row.waits {
           row.waits = false
           r.begin(binds = binds, i = i, time = time)
         } else {
@@ -242,6 +246,7 @@ fn come_due(r: &Reader, binds: [Bind], i: u32 in 0..binds_most, now: u32) {
   let waits_for = if row.pends then double_of(binds = binds, control = binds[i].control) else binds[i]
   let due = wrap(row.since + time_of(bind = waits_for))
   if wrap(now - due) >= 0x80000000 { return }
+  if binds[i].how == .double { row.waits = false }
   if row.waits and binds[i].how == .hold {
     row.waits = false
     r.begin(binds = binds, i = i, time = due)
@@ -763,4 +768,17 @@ example {
   // A line that is wrong changes nothing.
   read(binds = &again, text = "jump = key.w\nmove = gamepad.nose\nlook = key.q times 99", names = names) == 2
   again[0] == binds[0] and again[3] == binds[3] and count_free(binds = again, command = 31) == 5
+}
+
+// A new press at or past the deadline cannot take the first tap away, even across clock wrap.
+property(start: u32, late: u32 in 0..=2) {
+  let t = stack(Trial)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 257, value = 1, time = start))
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 257, time = wrap(start + 1000)))
+  let next = wrap(start + 299999 + late)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 257, value = 1, time = next))
+  t.r.take(binds = t.binds, from = wrap(start + 292000), span = 16000, given = &t.given)
+  if late == 0 { return t.is(on = 1 << 10, began = 1 << 10, ended = 0) }
+  t.is(on = 0, began = 1 << 9, ended = 1 << 9)
+  began_at(given = t.given, command = 9) == 0.5
 }
