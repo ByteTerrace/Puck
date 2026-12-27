@@ -1,0 +1,77 @@
+// An index that two turns share is told however long the loops are, and one that none share never is.
+module Longer
+random sea
+state { d: [u32; 16] }
+tick {
+  for y in 0..257 {
+    // says R019 placeholder
+    for x in 0..256 { d[(y * 4 + x) & 15] = random_at(sea, u32(y * 4 + x)) }
+  }
+}
+
+module Three
+random sea
+state { d: [u32; 16] }
+tick {
+  for z in 0..70 {
+    for y in 0..70 {
+      // says R019 placeholder
+      for x in 0..70 { d[x & 15] = random_at(sea, u32(z * 4800 + y * 70 + x)) }
+    }
+  }
+}
+
+module Three_right
+random sea
+state { d: [u32; 16] }
+tick {
+  for z in 0..70 {
+    for y in 0..70 {
+      for x in 0..70 { d[x & 15] = random_at(sea, u32(z * 4900 + y * 70 + x)) }
+    }
+  }
+}
+
+module Two_draws
+random sea
+state { d: [u32; 16] }
+tick {
+  for y in 0..300 {
+    for x in 0..300 {
+      d[x & 15] = random_at(sea, u32(y * 600 + x))
+      // says R019 placeholder
+      d[y & 15] = random_at(sea, u32(y * 600 + x + 299))
+    }
+  }
+}
+
+module Two_draws_right
+random sea
+state { d: [u32; 16] }
+tick {
+  for y in 0..300 {
+    for x in 0..300 {
+      d[x & 15] = random_at(sea, u32(y * 600 + x))
+      d[y & 15] = random_at(sea, u32(y * 600 + x + 300))
+    }
+  }
+}
+
+module Unequal
+random sea
+state { d: [u32; 16] }
+tick {
+  for y in 0..5 {
+    // says R019 placeholder
+    for x in 0..8 { d[x & 15] = random_at(sea, u32(y * 7 + x * 4)) }
+  }
+}
+
+module Unequal_right
+random sea
+state { d: [u32; 16] }
+tick {
+  for y in 0..4 {
+    for x in 0..80 { d[x & 15] = random_at(sea, u32(y * 7 + x * 4)) }
+  }
+}
