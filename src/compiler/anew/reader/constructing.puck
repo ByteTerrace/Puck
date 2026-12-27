@@ -1,5 +1,6 @@
 /// Values of declared types: structs, variants, conversions, and what fills the places that they are built in.
 module Constructing
+import Addressing
 import Bounds
 import Calling
 import Constants
@@ -324,6 +325,16 @@ export positional fn fill(
     if not d.is_dead { c.s.missed(node) }
     return
   }
+  if is_length_open(&c, to.type) {
+    c.s.tell(
+      .T049,
+      node,
+      "How long this is hangs on a type or a number left open, so it is not copied or filled as a whole\nhelp: Write its members, and go over its elements or hand them to `Views.copy_items` or `Views.fill` as a view.",
+      "",
+      "",
+    )
+    return
+  }
   if is.form == .array and found.is != .made {
     array_from(&c, to, found, node)
     return
@@ -373,6 +384,15 @@ export positional fn fill(
     return
   }
   Operators.mismatch(&c, found, to.type, node)
+}
+
+// Whether how long a place of [type] is hangs on something left open, as an array with an open length or a struct
+// with arrays of what is open does. A view of what is open with a known length is written by its elements.
+positional fn is_length_open(c: &Writing.Writer, type: u32) -> bool {
+  let row = c.s.row(type)
+  let is_run = row.is.form == .array or row.is.form == .view
+  if row.traits & .open == .none or not (is_run or row.traits & .in_place != .none) { return false }
+  return not (is_run and row.is.by == 0 and c.s.row(row.is.of).traits & .in_place == .none)
 }
 
 // Whether a value of [type], which contains a population, is copied whole all the same. The names of the members are of
@@ -648,6 +668,7 @@ export positional fn at_address(c: &Writing.Writer, node: u32, type: u32, given:
     )
     return c.broken()
   }
+  Addressing.in_cell(&c, found.value, i64(c.s.row(type).bytes), type, one)
   let step = Core.Step(op = .place_at, type = d.place_type(type, true))
   return Settling.place(&c, d.pure(step, stack([found.value])), type, true)
 }

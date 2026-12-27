@@ -445,7 +445,7 @@ positional fn turned(
     let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
     d.end_names(names)
     // The names of the turns before are of no use to anybody, and [fresh] would copy all of them for each element.
-    d.locals.truncate(names)
+    d.forget_names(names)
     if not is_right { return 0 }
     wrap(made += 1)
   }

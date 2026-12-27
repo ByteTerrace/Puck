@@ -1230,7 +1230,7 @@ positional fn of_constant(s: &Subjects.Subject, node: u32, most: u32) -> u32 {
   if made.is_there and r.is_whole(made.number) and end.near() >= 1 and end.near() <= most {
     return Amounts.number(&s.desk, clamp(end.near(), 0, greatest(u32)))
   }
-  if not waits_for_code(&s, node) { no_count(&s, node, most) }
+  if not waits_for_code(&s, node) and not reads_past(&s, node) { no_count(&s, node, most) }
   return 0
 }
 
@@ -1258,6 +1258,30 @@ positional fn waits_for_code(s: &Subjects.Subject, node: u32) -> bool {
         and any(for k in at..max(at, s.tree.node(at).next) { s.kind(k) == .For })
     if s.kind(at) != .Match and not is_query { continue }
     no_code(&s, at)
+    return true
+  }
+  return false
+}
+
+// Tells `R005` for the first index in [node] that is outside of the constant table that it stands behind, which is
+// why the whole is no constant. Returns whether there is one.
+positional fn reads_past(s: &Subjects.Subject, node: u32) -> bool {
+  for at in node..max(node, s.tree.node(node).next) {
+    if s.kind(at) != .Element or s.count(at) != 2 { continue }
+    let table = s.part(at, 0)
+    if s.kind(table) != .Name and s.kind(table) != .Select { continue }
+    let what = meant(&s, table, wrap(s.tree.node(table).end - s.tree.node(table).first))
+    if what.means != .constant { continue }
+    let m = &s.home_of(what.home)[0] else { continue }
+    let own = m.constants.get(what.at) else { continue }
+    if own.holds != .table { continue }
+    let index = s.part(at, 1)
+    let nth = constant(&s, index, .none) else { continue }
+    let r = &s.m.exacts
+    if not nth.is_there or not r.is_whole(nth.number) { continue }
+    let n = r.end(nth.number).near()
+    if n >= 0 and n < i256(own.count) { continue }
+    s.tell(.R005, index, "Index {a} is outside {b}", s.tree.text_of(index), s.tree.text_of(table))
     return true
   }
   return false

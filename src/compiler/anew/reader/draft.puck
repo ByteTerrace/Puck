@@ -30,6 +30,7 @@ import Growable
 import Indexes
 import Kinds
 import Lists
+import Maps
 import Spans
 import Supplies
 import Types
@@ -59,6 +60,7 @@ export struct Local {
   /// Where its members are assigned one by one the locals behind this one are its atoms, so many, and it has no value
   /// itself.
   atoms: u32 = 0
+  hides: u32 = nowhere      /// The one before it that has its name ([Draft.named]).
   number: u32 = 0
   of: u32 = nowhere         /// The variable that it is an atom of, or the loop that gives it an element each turn.
   counts: bool = false      /// Whether it is the counter of a loop.
@@ -104,6 +106,8 @@ export struct Draft {
   region: u32               /// The region that is written.
   is_dead: bool             /// Whether nothing gets here, since what stands before has left.
   locals: Lists.List(Local)
+  /// For each name the last of them that has it, so that a name is found without a walk over all.
+  named: Maps.Map(u32, u32)
   node: u32                 /// The node that steps come from.
   writes: u32               /// How often memory or a variable may have changed by now.
   is_broken: bool           /// Whether something in it is wrong, so that steps are missing.
@@ -167,7 +171,8 @@ export positional fn typed(d: &Draft, it: Types.Type) -> u32 {
 
 /// The type of one number of [kind].
 export positional fn plain(d: &Draft, kind: Kinds.Kind) -> u32 {
-  return d.typed(Types.Type(form = .plain, kind = kind, lanes = 1))
+  let t = &d.types[0] else { return 0 }
+  return t.plain(kind)
 }
 
 /// The type of a place that has something of [type].
@@ -1192,7 +1197,14 @@ export positional fn close_call(d: &Draft, at: u32, type: u32, changed: [u32]) -
 export positional fn declare(d: &Draft, local: Local) -> u32 {
   var own = local
   if own.stands == .value { own.value = d.as_declared(own.type, own.value) }
-  return d.room.put(&d.locals, own)
+  own.hides = if own.name == 0 then nowhere else (d.named.get(own.name) else nowhere)
+  let at = d.room.put(&d.locals, own)
+  if own.name != 0 { d.names(own.name, at) }
+  return at
+}
+
+positional fn names(d: &Draft, name: u32, at: u32) {
+  if not Growable.put(into = &d.named, key = name, value = at, from = &d.room.from) { d.room.mark_short() }
 }
 
 // A variable that is declared secret and takes a public value says so in the code (`spec/secrets.md`): a step that
@@ -1238,12 +1250,24 @@ export positional fn assign(d: &Draft, at: u32, value: u32) {
 
 /// The name [name], as far as it is seen here, or [Core.nowhere].
 export positional fn find(d: &Draft, name: u32) -> u32 {
-  let all = d.locals.used()
-  return first(for k in 0..length(all) where all[length(all) - 1 - k].name == name
-      and not all[length(all) - 1 - k].is_gone {
-    u32(length(all) - 1 - k)
-  })
-      else nowhere
+  var at = d.named.get(name) else nowhere
+  while at != nowhere bound nowhere {
+    let one = d.locals.get(at) else { break }
+    if not one.is_gone { return at }
+    at = one.hides
+  }
+  return nowhere
+}
+
+/// Takes back all names but the first [count], as if nobody had declared them.
+export positional fn forget_names(d: &Draft, count: u32) {
+  var at = d.locals.count
+  while at > count bound nowhere {
+    at -= 1
+    let one = d.locals.get(at) else { break }
+    if one.name != 0 { d.names(one.name, one.hides) }
+  }
+  d.locals.truncate(count)
 }
 
 /// Ends all names but the first [count], which nobody sees any more.

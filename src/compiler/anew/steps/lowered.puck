@@ -100,6 +100,7 @@ export positional fn begin(
   // Zeros would be a place behind the value 0.
   Views.fill(to = l.places, value = Place())
   l.whole = l.c.room.zeros(length(body.values))
+  l.widths.facts = l.facts
   // Of a walk that did not get to the end nothing counts, so every number is taken to be any number of its type.
   l.widths.begin(l.c.room, types, body, if l.facts.is_whole then l.facts.ranges else [])
   l.region = l.c.region(nowhere)

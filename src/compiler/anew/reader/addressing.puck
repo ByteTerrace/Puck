@@ -90,6 +90,8 @@ positional fn there(c: &Writing.Writer, found: Writing.Found) -> There {
     return There(address = first, count = c.elements(found.type), of = is.of, writes = found.writes, is_there = true)
   }
   let own = Operators.loaded(&c, found)
+  // An address that stands in a member or a variable is one like any other once it is read.
+  if own.is == .value and is.form == .plain and is.kind == .ptr { return There(address = own.value, is_there = true) }
   if own.is != .value or is.form != .view { return There() }
   return There(
     address = d.atom(own.value, 0),
@@ -176,6 +178,7 @@ export positional fn made(
     let _ = d.check(.long_enough, stack([due, bytes]), type, x, c.fails)
   } else {
     Writing.reaches_node(&c)
+    in_cell(&c, place.address, i64(c.s.row(type).bytes), type, x)
   }
   let value = (taken[2] else Writing.Taken()).value
   match own.does {
@@ -208,11 +211,46 @@ export positional fn made(
   return made
 }
 
+// How many bytes a cell has, wherever a program runs (`spec/abi.md` §7). What lies behind them is another cell.
+const cell_bytes: i64 = 64
+
+// How many steps back an address is followed to where it begins. What lies further back is not looked at, as with an
+// address that the function was given.
+const most_moves: u32 = 16
+
+/// Tells `E020` at [node] if a cell begins at the address [at], or so many bytes before it, and [bytes] of [type] go
+/// past its end. Only an address of which this function shows that is known: one that it was given, or read, can be any.
+export positional fn in_cell(c: &Writing.Writer, at: u32, bytes: i64, type: u32, node: u32) {
+  let d = &c.draft
+  var end = bytes
+  var value = at
+  for _ in 0..most_moves {
+    let step = d.maker(value)
+    if step.op == .address {
+      let place = d.reads(step)[0] else { return }
+      if d.maker(place).op != .cell or end <= cell_bytes { return }
+      c.s.book.number = u32(clamp(end, 0, greatest(u32)))
+      c.s.tell(
+        .E020,
+        node,
+        "`{a}` can reach {number} bytes behind the start of a cell, which has 64\nhelp: Keep it in the state or in memory of its own, and only its address in the cell.",
+        Typing.told(&c.s, type),
+        "",
+      )
+      return
+    }
+    if step.op != .offset { return }
+    let by = d.constant(d.reads(step)[1] else nowhere) else { return }
+    end = sat(end + i64(clamp(by.near(), -(1 << 62), 1 << 62)))
+    value = d.reads(step)[0] else { return }
+  }
+}
+
 /// `view_from_pointer([T], p, n)`: a view of the type [type] of so many elements at an address, as [taken] says them.
 export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writing.Taken]) -> Writing.Found {
   let d = &c.draft
   let at = taken[1] else Writing.Taken(node = node)
-  let found = at.found
+  let found = Operators.loaded(&c, at.found)
   let size = taken[2] else Writing.Taken(node = node)
   let many = size.value
   let is = c.s.row(type).is
@@ -224,6 +262,9 @@ export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writ
   let step = Core.Step(op = .place_at, type = d.place_type(is.of, writes))
   let first = d.pure(step, stack([found.value]))
   let own = c.s.typed(Types.Type(form = .view, marks = is.marks & .writes, of = is.of))
+  // As many as the number can be, by what stands there or by its type.
+  let most = d.constant(many) else c.s.limits(d.type_of(many)).high
+  in_cell(&c, found.value, sat(i64(clamp(most.near(), 0, greatest(u32))) * i64(c.s.row(is.of).bytes)), is.of, node)
   let _ = d.check(.counts, stack([many]), own, size.node, c.fails)
   return Operators.value(&c, d.make(own, stack([first, many])), own)
 }

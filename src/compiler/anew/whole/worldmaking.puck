@@ -992,17 +992,17 @@ positional fn imaged(
     }
   }
   let row = Targets.row(order.target)
-  // Holds the steps that are read back, for as long as the image is made of them.
+  // Holds the steps that go to WebAssembly, for as long as an image is made of them.
   let again = stack(Edited.Code)
-  let is_back = row.registers and order.through != .nothing
-  if is_back {
+  let is_web = not row.registers or order.through != .nothing
+  if is_web {
     let by = &system(&w)[0]
     if not again.arena.open(by = &by, first = first_bytes) { return refuse(&w, sheet.name, no_memory) }
     again.room.open(&again.arena.source)
     again.rows.open(&w.kept.source)
   }
   let is_right = emitted(&w, &v, &m, &again, &roots, names, symbols, order, &sheet, &told)
-  if is_back { again.arena.close() }
+  if is_web { again.arena.close() }
   return is_right
 }
 
@@ -1022,6 +1022,10 @@ positional fn emitted(
   let origins = stack(Inspecting.Origins)
   Inspecting.origins(&origins, &v, &w.room)
   let row = Targets.row(order.target)
+  // What only a card runs has no WebAssembly, and nothing that is shown to others reaches it.
+  if (not row.registers or order.through != .nothing) and not Merged.keep_shared(&again, &m, roots.used(), false) {
+    return refuse(&w, sheet.name, no_memory)
+  }
   if row.registers and order.through != .nothing {
     // What a page would be given is checked as such, and the machine code that is made of it once more.
     if not Inspecting.web(&w.program, &origins, &v, &m, &system(&w)[0]) { return false }

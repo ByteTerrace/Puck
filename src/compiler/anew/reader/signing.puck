@@ -49,10 +49,17 @@ export positional fn head(c: &Writing.Writer, at: u32) {
 
 positional fn written(c: &Writing.Writer, at: u32, f: Modules.Function) {
   let twin = c.s.m.functions.get(f.twin) else Modules.Function()
+  let told = c.s.book.mistakes.count
   let first = Opening.versions(&c.s, f.node, .fixed64)
   let second: [Opening.Version] = if f.twin == nowhere then [] else Opening.versions(&c.s, twin.node, .float32)
   Opening.end(&c.s)
   if length(first) == 0 and f.twin == nowhere {
+    // Where the `where` that says the versions is wrong, its names stand for nothing, and a signature that is read
+    // without them would only tell of that again.
+    if c.s.book.mistakes.count != told {
+      if let own = &c.s.m.functions.used()[at] { own.state = .broken }
+      return
+    }
     let own = stack(f)
     read(&c, &own)
     let _ = c.s.m.functions.set(index = at, item = own)

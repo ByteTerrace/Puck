@@ -139,10 +139,13 @@ export positional fn own(s: &Subject, node: u32) -> [u8] {
   return s.tree.tokens.text(token)
 }
 
+// The most bytes of code that a message quotes, so that it stays one line of a terminal.
+const most_quoted = 40
+
 /// The text of [node], or [otherwise] if that is long or has several lines.
 export positional fn quoted(s: &Subject, node: u32, otherwise: [u8]) -> [u8] {
   let text = s.tree.text_of(node)
-  if length(text) > 40 or text == "" or any(for byte in text where byte == '\n') { return otherwise }
+  if length(text) > most_quoted or text == "" or any(for byte in text where byte == '\n') { return otherwise }
   return s.kept.joined(["`", text, "`"])
 }
 
@@ -165,7 +168,8 @@ export positional fn typed(s: &Subject, it: Types.Type) -> u32 { return s.desk.t
 
 /// The type of one number of [kind].
 export positional fn plain(s: &Subject, kind: Kinds.Kind) -> u32 {
-  return s.typed(Types.Type(form = .plain, kind = kind, lanes = 1))
+  let types = &s.desk.types[0] else { return 0 }
+  return types.plain(kind)
 }
 
 /// The type of how many elements a view of [of] can show.
@@ -305,7 +309,15 @@ export positional fn missed(s: &Subject, node: u32) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }
   }
-  stop(&s, node, "a value here is not known, and nobody said why")
+  // An input that names nothing is told once all bodies are read ([Feeding]), so what reads it is silent here.
+  if any(for one in s.m.inputs.used() { one.type == 0 or not is_known(&s, one.type) }) { return }
+  stop(&s, node, s.kept.joined(["no value came of `", first_line(s.tree.text_of(node)), "`, and no mistake was told"]))
+}
+
+// The first line of [text], cut short: enough to see in a message what code is meant.
+positional fn first_line(text: [u8]) -> [u8] {
+  let end = first(for k in 0..length(text) where text[k] == '\n' { k }) else length(text)
+  return text[0..min(end, most_quoted)] else ""
 }
 
 /// Notes a fault of the compiler itself at [node], which says nothing against the program: [why] is what went wrong.

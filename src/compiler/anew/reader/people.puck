@@ -598,7 +598,7 @@ positional fn may_move(c: &Writing.Writer, node: u32, type: u32) -> bool {
   for at in sat(node + 1)..end {
     while (blocks.last() else Block(end = nowhere)).end <= at bound nowhere {
       let one = blocks.pop() else { break }
-      d.locals.truncate(one.names)
+      d.forget_names(one.names)
     }
     let kind = c.s.kind(at)
     if kind == .Block { c.work.push(&blocks, Block(end = c.s.tree.node(at).next, names = d.locals.count)) }
@@ -607,7 +607,7 @@ positional fn may_move(c: &Writing.Writer, node: u32, type: u32) -> bool {
     if kind == .Invoke and can_move(&c, at, type) { moves = true }
     if moves { break }
   }
-  d.locals.truncate(names)
+  d.forget_names(names)
   return moves
 }
 

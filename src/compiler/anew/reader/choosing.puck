@@ -201,7 +201,9 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   if only_says(&c, node) { return }
   var at = node
   var above = c.s.tree.parent(at)
-  while at != 0 and c.s.kind(above) == .Group and c.s.count(above) == 1 bound nowhere {
+  // Parentheses, and an `else` behind it, leave a value where it is.
+  while at != 0 and ((c.s.kind(above) == .Group and c.s.count(above) == 1)
+      or (c.s.kind(above) == .Instead and c.s.first(above) == at)) bound nowhere {
     at = above
     above = c.s.tree.parent(at)
   }

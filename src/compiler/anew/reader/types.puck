@@ -213,7 +213,12 @@ export struct Table {
   offsets: Lists.List(u32)
   spots: Lists.List(u32)
   work: Arenas.Arena
+  /// The type of one number of each kind, by [Kinds.number]. [start] enters them, so they are read without [busy].
+  plains: Lists.List(u32)
 }
+
+// More than there are kinds of numbers: [Kinds.nth] has none from some number on.
+const most_kinds: u32 = 64
 
 // The addresses that each list begins with: 25 times what the types of the compiler take.
 const first_bytes: u64 = 1 << 24
@@ -246,7 +251,21 @@ export positional fn close(t: &Table) {
 export positional fn start(t: &Table) -> bool {
   let begun = Growable.push(to = &t.rows, item = Row(is = Type()), from = &t.rows_room.source)
       and Growable.push(to = &t.runs, item = "", from = &t.runs_room.source)
-  return begun and t.enter_run("") == 1
+  if not begun or t.enter_run("") != 1 { return false }
+  for at in 0..most_kinds {
+    var number: u32 = 0
+    if let kind = Kinds.nth(at) { number = t.enter(Type(form = .plain, kind = kind, lanes = 1)) }
+    if not Growable.push(to = &t.plains, item = number, from = &t.arena.source) { return false }
+  }
+  return not t.full
+}
+
+/// The number of the type of one number of [kind].
+export positional fn plain(t: &Table, kind: Kinds.Kind) -> u32 {
+  let at = Kinds.number(kind)
+  let had = t.plains.get(at) else 0
+  if had != 0 and (Kinds.nth(at) else .none) == kind { return had }
+  return t.enter(Type(form = .plain, kind = kind, lanes = 1))
 }
 
 // Waits until no other thread enters something.

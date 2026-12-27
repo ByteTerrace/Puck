@@ -1248,6 +1248,17 @@ positional fn note_read(l: &Lifetimes, what: u64) {
   }
 }
 
+// What the value [v] leads to, but for the bare addresses in it: who writes one down answers for what is read there.
+positional fn viewed(l: &Lifetimes, types: &Types.Table, v: u32) -> u64 {
+  let type = value_of(&l, v).type
+  if Givers.is_address(&types, type) { return 0 }
+  let all = types.atoms(type)
+  if not any(for one in all { Givers.is_address(&types, one) }) { return leads(&l, &types, v) }
+  var made: u64 = 0
+  for k in 0..u32(length(all)) { if not Givers.is_address(&types, all[k]) { made = made | part_of(&l, &types, v, k) } }
+  return made
+}
+
 // Whether a view that leads to [what] may not lie in the places [to].
 positional fn escapes(l: &Lifetimes, what: u64, to: u64) -> bool {
   let own = locals(&l)
@@ -2337,7 +2348,7 @@ positional fn puts(
         }
         continue
       }
-      let is_number = is_address_there(&types, &m, f, one.by) or is_address_at(&types, &m, f, one.what)
+      let is_number = is_by_address(&types, &m, f, one.by, false) or is_by_address(&types, &m, f, one.what, true)
       if not is_number and escapes(&l, what[k], there) {
         fault(
           &l,
@@ -2378,33 +2389,29 @@ positional fn puts(
   }
 }
 
-// Whether what lies at the place [of], as the callee [f] says it, is a bare address: a number, which keeps no view.
-positional fn is_address_there(
+// Whether what [of] says of the callee [f] has to do with a bare address, which is a number and keeps no view. For a
+// value that is so where the way to it goes on behind one: nobody knows what lies there. For a place, with [is_place],
+// where one lies in it.
+positional fn is_by_address(
   types: &Types.Table,
   m: &Modules.Module,
   f: Modules.Function,
   of: Summaries.Entry,
+  is_place: bool,
 ) -> bool {
-  let is_plain = of.rest & (Summaries.outside | Summaries.deep) == 0 and Summaries.inner(of) == 0
-  if not is_plain or of.rest & Summaries.shown == 0 { return false }
+  if of.rest & Summaries.outside != 0 { return false }
   let param = m.params.get(sat(i64(f.params.at) + Summaries.param(of))) else Modules.Param()
   let row = types.row(param.type)
-  let is_place = row.is.form == .reference or row.is.form == .view
-  let type = Abodes.type_at(&types, if is_place then row.is.of else param.type, u128(of.outer))
-  return type != 0 and Givers.is_address(&types, type)
-}
-
-// Whether the place [of] itself, as the callee [f] says it, is one for a bare address.
-positional fn is_address_at(types: &Types.Table, m: &Modules.Module, f: Modules.Function, of: Summaries.Entry) -> bool {
-  if of.rest & (Summaries.outside | Summaries.deep) != 0 { return false }
-  let param = m.params.get(sat(i64(f.params.at) + Summaries.param(of))) else Modules.Param()
-  let row = types.row(param.type)
-  if row.is.form != .reference and row.is.form != .view { return false }
-  var type = Abodes.type_at(&types, row.is.of, u128(of.outer))
-  if of.rest & Summaries.shown != 0 {
-    type = Abodes.type_at(&types, shown_type(&types, type), u128(Summaries.inner(of)))
+  let is_behind = row.is.form == .reference or row.is.form == .view
+  var type = Abodes.type_at(&types, if is_behind then row.is.of else param.type, u128(of.outer))
+  if of.rest & Summaries.shown == 0 { return is_place and is_behind and type != 0 and Givers.is_address(&types, type) }
+  if not is_place and type != 0 and Givers.is_address(&types, type) { return true }
+  type = Abodes.type_at(&types, shown_type(&types, type), u128(Summaries.inner(of)))
+  if of.rest & Summaries.deep != 0 {
+    if not is_place and type != 0 and Givers.is_address(&types, type) { return true }
+    type = shown_type(&types, type)
   }
-  return type != 0 and Givers.is_address(&types, type)
+  return is_place and type != 0 and Givers.is_address(&types, type)
 }
 
 // Has memory of [set] of which nobody knew what lies in it be of [type].
@@ -2505,6 +2512,8 @@ positional fn calls(
     if verb != u32(Summaries.Verb.reads) and verb != u32(Summaries.Verb.late) and verb != u32(Summaries.Verb.after) {
       continue
     }
+    // Who hands over a bare address answers for what is read there.
+    if is_by_address(&types, &m, f, one.what, false) { continue }
     let there = meant(&l, &types, &m, f, at, step, one.what, 0)
     read[k] = there
     if verb == u32(Summaries.Verb.reads) {
@@ -3079,7 +3088,7 @@ positional fn plain(
       if gives_view { loaded(&l, &types, step.value, to) }
       if step.op == .store { put_source(&l, &types, at, step) }
       if v != nowhere {
-        if not (step.op == .write and step.flags & .made != .none) and escapes(&l, leads(&l, &types, v), to) {
+        if not (step.op == .write and step.flags & .made != .none) and escapes(&l, viewed(&l, &types, v), to) {
           fault(&l, Fault(why = .stored, at = at))
         }
         choose(&l, &types, first)
@@ -3110,7 +3119,7 @@ positional fn plain(
     fill {
       let v = l.body.read(step, 1)
       let to = leads(&l, &types, first)
-      if escapes(&l, leads(&l, &types, v), to) { fault(&l, Fault(why = .stored, at = at)) }
+      if escapes(&l, viewed(&l, &types, v), to) { fault(&l, Fault(why = .stored, at = at)) }
       if step.operands.count == 2 and not Abodes.is_element(Abodes.last(abode(&l, next_of(to)).path)) {
         put_in(&l, &types, to, 0)
       }
