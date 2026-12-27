@@ -62,54 +62,11 @@ export positional fn open(n: &Namings, m: &Shell.Shell, kept: &KeptPrograms.Stor
   n.kept_at = address(kept)
   n.programs = programs
   let t = &n.table
-  if not t.open(by = &m.system) { return false }
-  n.sources = t.room.zeros(kept.files.files.count)
-  Views.fill(to = n.sources, value = nowhere)
-  for program in programs {
-    // What a link may name first are the files of its program, so [Symbols.settle] is told of these alone.
-    t.begin_program()
-    for file in kept.files_in(program) {
-      let had = n.sources[file] else { continue }
-      if had != nowhere { continue }
-      n.sources[file] = t.sources.count else { continue }
-      put_source(&n, &m, &kept, file)
-    }
-  }
+  n.sources = kept.list_in(&m, programs, &t, &n.files, &n.modules)
+  if length(n.sources) == 0 { return false }
   n.standing = t.room.zeros(t.pages.count)
   n.before = t.room.zeros(t.pages.count)
   return not t.room.short
-}
-
-positional fn put_source(n: &Namings, m: &Shell.Shell, kept: &KeptPrograms.Store, file: u32) {
-  let t = &n.table
-  let one = kept.files.files.get(file) else { return }
-  let from = t.pages.count
-  for at in kept.modules_of(file) {
-    let module = kept.module(at)
-    if not module.is_there { continue }
-    t.room.push(&n.modules, at)
-    t.room.push(
-      &t.pages,
-      Symbols.Page(
-        name = module.name,
-        source = t.sources.count,
-        node = module.node,
-        kind = module.kind,
-        implements = module.implements,
-      ),
-    )
-  }
-  t.room.push(&n.files, file)
-  t.room.push(
-    &t.sources,
-    Symbols.Source(
-      path = m.shown(one.path),
-      text = one.text,
-      standard = kept.is_standard(&m, file),
-      file = one.tree,
-      pages = Spans.since(at = from, end = t.pages.count),
-    ),
-  )
 }
 
 /// Gives back what [n] has. The trees are those of the store.
@@ -135,8 +92,8 @@ positional fn has_link(n: &Namings, at: u32) -> bool {
   return n.words.count == 0 or any(for one in n.words.used() { is_linked(text, one.text) })
 }
 
-// Whether [word] stands in [text] between `[` or `.` and, with other names behind it, `]`.
-positional fn is_linked(text: [u8], word: [u8]) -> bool {
+/// Whether [word] stands in [text] between `[` or `.` and, with other names behind it, `]`.
+export positional fn is_linked(text: [u8], word: [u8]) -> bool {
   var from: u64 = 0
   while from < length(text) bound Views.most {
     let at = Texts.find_word(text = text, word = word, from = from) else { return false }

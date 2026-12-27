@@ -60,17 +60,7 @@ export positional fn open(w: &Work, m: &Shell.Shell, scope: &Scopes.Scope) -> bo
   let kept = &kept_of(&w)[0]
   kept.begin_round()
   let programs = stack(Lists.List(u32))
-  if scope.root != "" {
-    let one = kept.find(&m, KeptPrograms.Asked(root = scope.root, paths = scope.paths.used())) else { return false }
-    m.room.push(&programs, one)
-  } else {
-    let all = stack(Lists.List(Checkout.Listed))
-    if not Checkout.programs(&m, scope.paths.used(), &all) { return false }
-    for program in all.used() {
-      let one = kept.find(&m, KeptPrograms.Asked(paths = program.files)) else { return false }
-      m.room.push(&programs, one)
-    }
-  }
+  if not Scopes.find(&m, &kept, &scope, &programs) { return false }
   m.lap("finding the programs")
   if not w.names.open(&m, &kept, programs.used()) { return no_memory() }
   m.lap("listing their modules")
@@ -535,8 +525,7 @@ positional fn was_right(w: &Work, at: u32) -> bool {
 
 // Whether the source [at] is edited and has one of [pages], or any if these are none.
 positional fn is_asked(w: &Work, at: u32, pages: [u32]) -> bool {
-  return is_edited(&w, at)
-      and (length(pages) == 0 or any(for one in pages { page(&w, one).source == at }))
+  return is_edited(&w, at) and (length(pages) == 0 or any(for one in pages { page(&w, one).source == at }))
 }
 
 /// Checks the programs that have an edited source as they will be, and says what is wrong. With [pages] it looks at the

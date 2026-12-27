@@ -14,11 +14,13 @@ import Graphs
 import Kinds
 import Lists
 import Mentions
+import Names
 import Spellings
 import Pir
 import Scopes
 import Sessions
 import Shell
+import Spans
 import Symbols
 import Texts
 import Usage
@@ -61,30 +63,30 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if asked == "" or is_root { return Usage.tell("ask") }
   if is_called and not is_listing { return Usage.unknown(command = "ask", option = "--called") }
-  let paths = Scopes.paths(&m, &scope) else { return 1 }
   if is_listing {
+    let paths = Scopes.paths(&m, &scope) else { return 1 }
     let all = stack(Lists.List(Shell.Path))
     m.room.push(&all, Shell.Path(text = asked))
     m.room.push_all(&all, paths)
     if is_called and Estimates.is_whole(asked) { return Estimates.called_all(&m, all.used(), is_upper) }
     let rule = stack(Lists.List(u8))
     let code = Estimates.listing(&m, all.used(), is_upper, is_called, &rule)
-    return if code != 0 or rule.count == 0 then code else say_callers(&m, paths, asked)
+    return if code != 0 or rule.count == 0 then code else say_callers(&m, &scope, asked)
   }
   let a = stack(Answers.Answer)
-  if not a.open(&m, paths) { return 1 }
+  if not a.open_kept(&m, &scope) { return 1 }
   m.lap("reading the programs")
   let code = answer(&a, &m, asked)
   m.lap("telling it")
   a.flush()
-  a.table.close()
+  a.close_kept(&m)
   return code
 }
 
 // Says who calls the function [asked], which has code only in what they make of it.
-positional fn say_callers(m: &Shell.Shell, paths: [Shell.Path], asked: [u8]) -> u32 {
+positional fn say_callers(m: &Shell.Shell, scope: &Scopes.Scope, asked: [u8]) -> u32 {
   let a = stack(Answers.Answer)
-  if not a.open(&m, paths) { return 1 }
+  if not a.open_kept(&m, &scope) { return 1 }
   let t = &a.table
   let name = Symbols.written(asked)
   let all = stack(Lists.List(Symbols.Name))
@@ -104,7 +106,7 @@ positional fn say_callers(m: &Shell.Shell, paths: [Shell.Path], asked: [u8]) -> 
     })
   }
   a.flush()
-  t.close()
+  a.close_kept(&m)
   return 0
 }
 
@@ -352,7 +354,7 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
   m.lap("finding it")
   if not check(&a, &m, wanted.used()) { return 1 }
   m.lap("checking who can use it")
-  t.settle(links = true)
+  settle(&a, wanted.used())
   m.lap("reading the links")
   for n in items.used() {
     if items.count > 1 {
@@ -364,6 +366,60 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
     tell(&a, n, all.used())
   }
   return 0
+}
+
+// Puts the references in order that lead to a page of [wanted] or stand in one, with the links that can name one of
+// them. To sort all others would take most of the time.
+positional fn settle(a: &Answers.Answer, wanted: [Symbols.Name]) {
+  let t = &a.table
+  let is_near: &[bool] = t.room.zeros(t.pages.count)
+  for n in wanted { is_near[n.page] = true else { continue } }
+  var kept: u32 = 0
+  for k in 0..t.references.count {
+    let one = t.references.get(k) else { break }
+    let is_one = (is_near[one.to] else false) or (is_near[one.from] else false)
+    if not is_one { continue }
+    t.references.used()[kept] = one else { break }
+    kept += 1
+  }
+  t.references.truncate(kept)
+  let members = stack(t.members)
+  let spans = stack(Lists.List(Spans.Span))
+  t.members = Lists.List(memory = [])
+  for k in 0..t.programs.count {
+    let program = &t.programs.used()[k] else { break }
+    t.room.push(&spans, program.files)
+    let from = t.members.count
+    for at in program.files.each(members.used()) {
+      if is_twice(&a, at) or can_link(&a, at, wanted) { t.room.push(&t.members, at) }
+    }
+    program.files = Spans.since(at = from, end = t.members.count)
+  }
+  t.settle(links = true)
+  t.members = members
+  for k in 0..t.programs.count {
+    if let program = &t.programs.used()[k] { program.files = spans.get(k) else program.files }
+  }
+}
+
+// Whether another file has a module of the same name as the source [at]. Of these a link names that of its own program.
+positional fn is_twice(a: &Answers.Answer, at: u32) -> bool {
+  let pages = (a.table.sources.get(at) else Symbols.Source()).pages
+  for k in pages.at..pages.end() {
+    let name = page(&a, k).name
+    if any(for one in a.table.pages.used() { one.name == name and one.source != at }) { return true }
+  }
+  return false
+}
+
+positional fn can_link(a: &Answers.Answer, at: u32, wanted: [Symbols.Name]) -> bool {
+  let text = (a.table.sources.get(at) else Symbols.Source()).text
+  for n in wanted {
+    let l = stack(Look)
+    look_of(&a, n, &l)
+    if page(&a, n.page).source == at or is_linked(text, &l) { return true }
+  }
+  return false
 }
 
 positional fn say_modules(a: &Answers.Answer, asked: [u8]) -> u32 {
@@ -741,16 +797,29 @@ positional fn mentions(a: &Answers.Answer) -> [bool] {
   let t = &a.table
   let wide = u64(t.pages.count)
   let all: &[bool] = t.room.zeros(wide * t.sources.count)
-  let pages = t.pages.used()
+  // The pages of one name lie in a chain, each with one more than the place of the next, or 0.
+  let names = stack(Names.Names)
+  let first: &[u32] = t.room.zeros(t.pages.count)
+  let next: &[u32] = t.room.zeros(t.pages.count)
+  for k in 0..t.pages.count {
+    let name = names.number(page(&a, k).name, &t.room.from)
+    next[k] = first[name] else { continue }
+    first[name] = k + 1 else { continue }
+  }
   for k in 0..t.sources.count {
     let tree = &t.tree(k)[0].tree
     let row = &all[wide * k..wide * k + wide] else { break }
     for i in 0..wrap(u32(length(tree.tokens.kinds))) {
       if (tree.tokens.kinds[i] else .End) != .Name { continue }
       let text = tree.tokens.text(i)
-      let first = text[0] else ' '
-      if first < 'A' or first > 'Z' { continue }
-      for n in 0..length(pages) { if pages[n].name == text { row[n] = true else { break } } }
+      let letter = text[0] else ' '
+      if letter < 'A' or letter > 'Z' { continue }
+      let name = names.find(text) else { continue }
+      var at = first[name] else 0
+      while at != 0 bound nowhere {
+        row[at - 1] = true else { break }
+        at = next[at - 1] else 0
+      }
     }
   }
   return all

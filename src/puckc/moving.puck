@@ -314,8 +314,6 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
   put_led(&w, &v, led.used(), &needs)
   if not put_own(&w, &v, led.used(), &needs) { return 1 }
   put_others(&w, &v, led.used(), &needs)
-  for one in needs.used() { w.import_into(one.page, one.name) }
-  drop_imports(&w, &v, needs.used())
   let said = stack(Lists.List(Refactors.Said))
   for one in v.names.used() { t.room.push(&said, Refactors.Said(was = one.text, now = one.text)) }
   w.put_comments(page(&w, v.from).name, into, said.used())
@@ -329,6 +327,9 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
     t.room.push_all(&text, Alterations.slice(&t, &w.edits, source, one.start, one.end))
     w.put(v.from, one.start, one.end, "")
   }
+  // Only now, as a new import can stand right in front of what moves, and stays.
+  for one in needs.used() { w.import_into(one.page, one.name) }
+  drop_imports(&w, &v, needs.used())
   for one in v.names.used() {
     what = w.names.table.room.joined([what, if what == "" then "" else ", ", from, ".", one.text])
   }

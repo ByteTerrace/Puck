@@ -1,6 +1,7 @@
 /// Which program a command is about, as its words say it: by paths, or by a root file and the folders in which its
 /// modules are looked up.
 raw module Scopes
+import Checkout
 import KeptFiles
 import KeptPrograms
 import Lists
@@ -29,6 +30,26 @@ export positional fn read(m: &Shell.Shell, command: [u8], words: [Shell.Path], t
     }
     let _ = Usage.unknown(command = command, option = word)
     return false
+  }
+  return true
+}
+
+/// Finds the programs of [scope] in [kept], or all that the checkout has if it names none, and puts their places in
+/// [KeptPrograms.Store.programs] behind [to]. Returns `false` once it said why not.
+export positional fn find(m: &Shell.Shell, kept: &KeptPrograms.Store, scope: &Scope, to: &Lists.List(u32)) -> bool {
+  if scope.root != "" {
+    let one = kept.find(&m, KeptPrograms.Asked(root = scope.root, paths = scope.paths.used())) else { return false }
+    m.room.push(&to, one)
+    return true
+  }
+  let all = stack(Lists.List(Checkout.Listed))
+  if not Checkout.programs(&m, scope.paths.used(), &all) { return false }
+  let paths = stack(Lists.List(Shell.Path))
+  for program in all.used() { m.room.push_all(&paths, program.files) }
+  kept.read_ahead(&m, paths.used())
+  for program in all.used() {
+    let one = kept.find(&m, KeptPrograms.Asked(paths = program.files)) else { return false }
+    m.room.push(&to, one)
   }
   return true
 }

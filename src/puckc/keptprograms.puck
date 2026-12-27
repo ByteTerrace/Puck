@@ -26,6 +26,7 @@ import Paths
 import SessionCache
 import Sessions
 import Shell
+import Spans
 import Supplies
 import Symbols
 import Texts
@@ -120,6 +121,64 @@ export positional fn module(s: &Store, at: u32) -> Module { return s.modules.get
 
 /// The address of the [Files.File] of the file [at], or 0.
 export positional fn tree(s: &Store, at: u32) -> u64 { return (s.files.files.get(at) else KeptFiles.Kept()).tree }
+
+/// Opens [t] and has it have the sources and the modules of the [programs], whose trees stay here: whoever closes [t]
+/// takes them out of [Symbols.Source.file] first. [files] gets for each source its place in [KeptFiles.Store.files],
+/// and [modules] for each page the one in [Store.modules]. Returns for each file its source, or [Grammar.nowhere], or
+/// nothing if the system gives no memory. The programs of [t] have no files yet.
+export positional fn list_in(
+  s: &Store,
+  m: &Shell.Shell,
+  programs: [u32],
+  t: &Symbols.Table,
+  files: &Lists.List(u32),
+  modules: &Lists.List(u32),
+) -> &[u32] {
+  if not t.open(by = &m.system) { return [] }
+  let sources: &[u32] = t.room.zeros(max(s.files.files.count, 1))
+  Views.fill(to = sources, value = nowhere)
+  for program in programs {
+    t.begin_program()
+    for file in files_in(&s, program) {
+      let had = sources[file] else { continue }
+      if had != nowhere { continue }
+      sources[file] = t.sources.count else { continue }
+      t.room.push(&files, file)
+      put_source(&s, &m, file, &t, &modules)
+    }
+  }
+  return sources
+}
+
+positional fn put_source(s: &Store, m: &Shell.Shell, file: u32, t: &Symbols.Table, modules: &Lists.List(u32)) {
+  let one = s.files.files.get(file) else { return }
+  let from = t.pages.count
+  for at in modules_of(&s, file) {
+    let module = s.module(at)
+    if not module.is_there { continue }
+    t.room.push(&modules, at)
+    t.room.push(
+      &t.pages,
+      Symbols.Page(
+        name = module.name,
+        source = t.sources.count,
+        node = module.node,
+        kind = module.kind,
+        implements = module.implements,
+      ),
+    )
+  }
+  t.room.push(
+    &t.sources,
+    Symbols.Source(
+      path = m.shown(one.path),
+      text = one.text,
+      standard = s.is_standard(&m, file),
+      file = one.tree,
+      pages = Spans.since(at = from, end = t.pages.count),
+    ),
+  )
+}
 
 // ---- What a file has
 
@@ -237,6 +296,22 @@ positional fn implementer(s: &Store, all: &Homes, name: [u8]) -> u32? {
     if any(for one in (s.files.files.get(file) else KeptFiles.Kept()).heads { one.implements == name }) { return file }
   }
   return none
+}
+
+/// Reads the files of [paths], of which others are programs, all at the same time. [find] finds out what it lacks and
+/// says what is wrong with a path.
+export positional fn read_ahead(s: &Store, m: &Shell.Shell, paths: [Shell.Path]) {
+  let all = stack(Lists.List(u32))
+  for one in paths {
+    let path = m.whole(one.text)
+    if Shell.is_folder(path) {
+      let _ = s.files.list(&m, path, &all)
+    } else if Shell.is_file(path) {
+      m.room.push(&all, s.files.number(path))
+    }
+  }
+  s.files.look(&m, all.used())
+  let _ = s.files.parse(&m, all.used())
 }
 
 /// Which words name the program: a root file and the folders for its modules, an earlier one first, or some paths.
