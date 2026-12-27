@@ -1,0 +1,293 @@
+/// A hand that nobody has: random players for a world, the same ones each time for a seed.
+///
+/// It writes a replay that people can read ([ReplayFiles]) and plays it through [ReplayedDevices], so everything goes
+/// the way of real devices: the reports of a real gamepad, its driver, [Devices], and the record that the node gives to
+/// a seat. A pad leaves in the middle of a press, and another comes.
+///
+///     property(seed: u64) {
+///       let own = stack(Court.State)
+///       let text = stack([u8; Hands.room])
+///       let hand = stack(Hands.Hand)
+///       hand.take(&text, Hands.Plan(world = "court", seed = seed, mood = .eager))
+///       for _ in 0..900 {
+///         hand.next()
+///         Court.tick(&own, player = hand.gamepad(player = 0))
+///         own.wrong.what == .none
+///       }
+///     }
+///
+/// Put that into a file of its own beside the world. [Devices] is raw, and what a world runs may not use it.
+///
+/// `puckc hand <world> --seed <n>` writes the same text, so a seed that a property names can be watched in a window. A
+/// world has its own draws besides, which a replay repeats by its `seed` and a property begins at zero: only what the
+/// hand does is the same in both.
+module Hands
+import Bindings
+import Devices
+import Gamepads
+import PlayerDevices
+import ReplayFiles
+import ReplayedDevices
+import SplitMix64
+import Texts
+
+/// How wild a hand is.
+export enum Mood: u8 {
+  /// Somebody who plays: a gamepad, few buttons at once, long pushes.
+  calm = 0
+  /// Somebody in a hurry, who also takes the keys and the screen. The gamepad leaves now and then.
+  eager = 1
+  /// Several things in each tick, and nothing in an order that makes sense: what goes up was never down.
+  frantic = 2
+}
+
+/// How many bytes a text has at most.
+export const room: u32 = 262144
+export const ticks_most: u32 = 1200
+
+/// What to write.
+export struct Plan {
+  world: [u8]
+  seed: u64 = 0
+  mood: Mood = .eager
+  ticks: u32 in 1..=ticks_most = 900
+  /// How many gamepads come and go.
+  pads: u32 in 1..=4 = 1
+}
+
+/// The hand while it plays. Zeros and [take] begin with it.
+export struct Hand {
+  replay: ReplayedDevices.Replay
+  ring: Devices.Ring
+  devices: Devices.Connected
+  tick: u64 = 0
+  rate: u32 = 60
+}
+
+// How often in a tick it can do something, with what chance in 256, how many buttons it holds, and after how many
+// chances to go one gamepad goes.
+struct Habit { tries: u32 in 1..=6 chance: u32 holds: u32 stays: u32 }
+
+const moods: [[u8]; 3] = ["calm", "eager", "frantic"]
+const habits: [Habit; 3] = [
+  Habit(tries = 1, chance = 24, holds = 1, stays = 2),
+  Habit(tries = 2, chance = 64, holds = 3, stays = 4),
+  Habit(tries = 6, chance = 160, holds = 32, stays = 1)
+]
+// All but those that a system keeps for itself, by their bits in [Gamepads.Buttons].
+const buttons: [u32 in 0..32; 16] = [0, 1, 3, 4, 6, 7, 8, 9, 16, 17, 18, 19, 10, 11, 13, 14]
+// The arrows, some letters, the blank, shift, tab and escape, by their places.
+const keys: [u32; 16] = [103, 105, 106, 108, 17, 30, 31, 32, 57, 28, 42, 16, 18, 44, 15, 1]
+const models: [[u8]; 7] = ["", " deck", " dualsense", " edge", " switch", " steam", " triton"]
+
+/// The mood that is called [name].
+export fn mood_of(name: [u8]) -> Mood? {
+  let nth = first_position(for it in moods where it == name) else { return none }
+  return if nth == 0 then .calm else if nth == 1 then .eager else .frantic
+}
+
+/// The word for [mood].
+export positional fn name_of(mood: Mood) -> [u8] { return moods[u32(mood)] }
+
+// A number of thousandths.
+positional fn write_part(to: &Texts.Writer, value: i32 in -1000..=1000) {
+  if value < 0 { to.write("-") }
+  let far = u32(abs(value))
+  to.write_number(far / 1000)
+  if far % 1000 == 0 { return }
+  to.write(".")
+  to.write_padded(value = far % 1000, least = 3)
+}
+
+positional fn begin_line(to: &Texts.Writer, tick: u32, after: u32) {
+  to.write_number(tick)
+  if after != 0 {
+    to.write("+")
+    to.write_number(after)
+  }
+  to.write(" ")
+}
+
+// Which of the bits of [all] is the one after [from], in turn.
+positional fn some_bit(all: u32, from: u32) -> u32 in 0..32 {
+  for i in 0u32..32 { if (all >> ((from % 32 + i) % 32)) & 1 != 0 { return (from % 32 + i) % 32 } }
+  return 0
+}
+
+/// Writes the replay of [plan].
+export positional fn write(to: &Texts.Writer, plan: Plan) {
+  let mood = u32(plan.mood)
+  let habit = habits[mood]
+  to.write("# A ")
+  to.write(moods[mood])
+  to.write(" hand with the seed ")
+  to.write_number(plan.seed)
+  to.write(".\nworld ")
+  to.write(plan.world)
+  to.write("\nseed 7\n\n1 size 1280 720\n")
+  var here: u32 = 0
+  let held = stack([u32; 4])
+  var keys_down: u32 = 0
+  var fingers: u32 = 0
+  // The last tick has the end alone, which comes at its beginning.
+  for tick in 1..plan.ticks {
+    for nth in 0..habit.tries {
+      let r = SplitMix64.at(seed = plan.seed, index = u64(tick) * 8 + nth)
+      let pick = u32((r >> 32) % 65536)
+      let more = u32(r >> 48)
+      let pad = u32((r >> 24) % plan.pads)
+      let after = nth * 2500 + u32((r >> 12) % 2500)
+      if here & (1 << pad) == 0 {
+        // It begins with a gamepad, and one that left comes again soon.
+        if tick != 1 and r % 256 >= 16 { continue }
+        begin_line(&to, tick, after)
+        to.write("gamepad ")
+        to.write_number(pad + 1)
+        to.write(models[if mood == 0 then 0 else pick % 7])
+        to.write("\n")
+        here = here | (1 << pad)
+        held[pad] = 0
+        continue
+      }
+      if r % 256 >= habit.chance { continue }
+      let act = u32((r >> 8) % 16)
+      if act >= 12 and mood == 0 and act != 14 { continue }
+      if act == 14 and more % habit.stays != 0 { continue }
+      if act == 15 and mood != 2 { continue }
+      begin_line(&to, tick, after)
+      if act < 6 {
+        let is_full = popcount(held[pad]) >= habit.holds
+        let one = if is_full then some_bit(held[pad], pick) else pick % 16
+        let goes_up = if mood == 2 then more % 2 == 0 else (held[pad] >> one) & 1 != 0
+        to.write(if goes_up then "release " else "press ")
+        to.write_number(pad + 1)
+        to.write(" ")
+        to.write(ReplayFiles.button_name(buttons[one % 16]))
+        held[pad] = if goes_up then held[pad] & ~(1u32 << one) else held[pad] | (1 << one)
+      } else if act < 11 {
+        to.write("stick ")
+        to.write_number(pad + 1)
+        to.write(if act == 10 then " right " else " left ")
+        // Mostly all the way or not at all.
+        let x: i32 = if mood == 2 or more % 4 == 0 then i32(pick % 2001) - 1000 else i32(pick % 3) * 1000 - 1000
+        let y: i32 = if mood == 2 or more % 4 == 0 then i32((pick ^ more) % 2001) - 1000
+            else i32(more % 3) * 1000 - 1000
+        write_part(&to, x)
+        to.write(" ")
+        write_part(&to, y)
+      } else if act == 11 {
+        to.write("trigger ")
+        to.write_number(pad + 1)
+        to.write(if more % 2 == 0 then " left " else " right ")
+        write_part(&to, i32(pick % 1001))
+      } else if act == 12 {
+        let one = pick % 16
+        let goes_up = if mood == 2 then more % 2 == 0 else (keys_down >> one) & 1 != 0
+        to.write("key ")
+        to.write_number(keys[one])
+        to.write(if goes_up then " up" else " down")
+        keys_down = if goes_up then keys_down & ~(1u32 << one) else keys_down | (1 << one)
+      } else if act == 13 {
+        let one = if mood == 2 then more % 4 else 0
+        let is_down = (fingers >> one) & 1 != 0
+        let way = if mood == 2 then (more >> 4) % 3 else if not is_down then 0 else if more % 3 == 0 then 2 else 1
+        to.write("touch ")
+        to.write_number(one)
+        to.write(if way == 0 then " down " else if way == 1 then " move " else " up ")
+        to.write_number(pick % 1280)
+        to.write(" ")
+        to.write_number(more % 720)
+        fingers = if way == 2 then fingers & ~(1u32 << one) else fingers | (1 << one)
+      } else if act == 14 {
+        to.write("leave ")
+        to.write_number(pad + 1)
+        here = here & ~(1u32 << pad)
+      } else {
+        to.write("blur")
+      }
+      to.write("\n")
+    }
+  }
+  to.write_number(plan.ticks)
+  to.write(" end\n")
+}
+
+/// Begins with [plan], whose text stands in [text] as long as the hand plays. Returns `false` if it is no replay or too
+/// long.
+export positional fn take(own: &Hand, text: &[u8; room], plan: Plan) -> bool {
+  let to = stack(Texts.Writer(to = text[..]))
+  write(&to, plan)
+  let all = to.written() else { return false }
+  own.ring.open(0)
+  return ReplayedDevices.begin(&own.replay, all)
+}
+
+/// Plays one more tick. What the players gave in the last one is over then.
+export fn next(own: &Hand) {
+  let was = u32(ReplayedDevices.end_of(own.tick, own.rate) % (1 << 32))
+  if own.tick != 0 { for k in 0..4 { own.devices.rest(player = k, now = was) } }
+  wrap(own.tick += 1)
+  ReplayedDevices.play(&own.replay, &own.ring, own.tick, own.rate, &own.devices)
+}
+
+// The time at the end of this tick.
+fn now(own: &Hand) -> u32 { return u32(ReplayedDevices.end_of(own.tick, own.rate) % (1 << 32)) }
+
+/// Whether the player [player] has a device: a seat for several has none else.
+export fn has(own: &Hand, player: u32 in 0..4) -> bool { return own.devices.has(player = player) }
+
+/// What a seat for a `Gamepads.Gamepad` gets, also from the keys and a finger.
+export fn gamepad(own: &Hand, player: u32 in 0..4) -> Gamepads.Gamepad {
+  if not own.devices.has(player = player) { return Gamepads.Gamepad() }
+  return own.devices.gamepad_of(player = player, now = own.now(), all = true)
+}
+
+/// What a seat for a `PlayerDevices.State` gets.
+export fn all_of(own: &Hand, player: u32 in 0..4) -> PlayerDevices.State {
+  if not own.devices.has(player = player) { return PlayerDevices.State() }
+  return own.devices.devices_of(player = player, now = own.now(), moves = true)
+}
+
+/// What a seat for a `Bindings.Given` gets by the table [binds]. [reader] is of this player and this table.
+export fn given(own: &Hand, reader: &Bindings.Reader, binds: [Bindings.Bind], player: u32 in 0..4) -> Bindings.Given {
+  if not own.devices.has(player = player) { return Bindings.Given() }
+  return own.devices.given_of(reader = &reader, binds = binds, player = player, now = own.now())
+}
+
+// Each mood writes a replay that can be read, whatever the seed is, and two hands with one seed do the same.
+property(seed: u64, wild: u32 in 0..3, pads: u32 in 1..=4) {
+  let text = stack([u8; room])
+  let again = stack([u8; room])
+  let a = stack(Hand)
+  let b = stack(Hand)
+  let mood: Mood = if wild == 0 then .calm else if wild == 1 then .eager else .frantic
+  let plan = Plan(world = "a", seed = seed, mood = mood, ticks = 60, pads = pads)
+  a.take(&text, plan) and b.take(&again, plan)
+  for _ in 0..60 {
+    a.next()
+    b.next()
+    for k in 0..4 { a.gamepad(player = k) == b.gamepad(player = k) }
+  }
+}
+
+// In a while each does what it is there for: it pushes, presses, leaves and comes again. The wildest one fits too.
+example {
+  let text = stack([u8; room])
+  for wild in 0u32..3 {
+    let hand = stack(Hand)
+    let mood: Mood = if wild == 0 then .calm else if wild == 1 then .eager else .frantic
+    hand.take(&text, Plan(world = "a", seed = 1, mood = mood, ticks = ticks_most))
+    var pushes: u32 = 0
+    var presses: u32 = 0
+    var gone: u32 = 0
+    for _ in 0..ticks_most {
+      hand.next()
+      let pad = hand.gamepad(player = 0)
+      if pad.push != 0 { pushes += 1 }
+      if pad.pressed != .none { presses += 1 }
+      if not hand.devices.entries[0].is_here { gone += 1 }
+    }
+    pushes > 300 and presses > 10
+    gone > 0 and gone < 900
+  }
+}

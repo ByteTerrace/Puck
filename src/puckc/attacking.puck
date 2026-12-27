@@ -1,0 +1,157 @@
+/// `puckc hand`: writes what a random player does as a replay that people read ([Hands]), and plays a world with many
+/// of them to see whether a field of its state, such as its first fault, stays what it is without anybody.
+///
+/// The worlds play as `run` plays them, so each hand goes the whole way of a real one, from the reports of a gamepad to
+/// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
+raw module Attacking
+import Hands
+import Lists
+import Running
+import Shell
+import Texts
+import Workspace
+
+struct Asked {
+  path: [u8] = ""
+  world: [u8] = ""
+  watch: [u8] = ""
+  out: [u8] = ""
+  seeds: u32 = 1
+  plan: Hands.Plan
+}
+
+positional fn refuse(why: [u8], word: [u8]) -> bool {
+  for text in stack(["puckc: ", why, " `", word, "`\n"]) { Shell.warn(text) }
+  return false
+}
+
+positional fn read(given: [Shell.Path], o: &Asked) -> bool {
+  o.plan.seed = 1
+  var at: u64 = 0
+  while at < length(given) bound 4096 {
+    let word = given[at].text
+    at += 1
+    if (word[0..2] else "") != "--" {
+      if o.path != "" { return refuse("`hand` takes one world, and not also", word) }
+      o.path = word
+      continue
+    }
+    let value = (given[at] else Shell.Path()).text
+    at += 1
+    if value == "" { return refuse("something has to stand behind", word) }
+    let number = Texts.parse_u64(text = value) else 0
+    if word == "--mood" {
+      o.plan.mood = Hands.mood_of(name = value) else {
+        return refuse("a hand is `calm`, `eager` or `frantic`, and not", value)
+      }
+    } else if word == "--world" {
+      o.world = value
+    } else if word == "--watch" {
+      o.watch = value
+    } else if word == "--out" {
+      o.out = value
+    } else if word == "--seed" {
+      o.plan.seed = Texts.parse_u64(text = value) else { return refuse("a seed is a whole number, and not", value) }
+    } else if word == "--seeds" and number > 0 and number <= 4096 {
+      o.seeds = u32(number)
+    } else if word == "--ticks" and number > 1 and number <= Hands.ticks_most {
+      o.plan.ticks = u32(number)
+    } else if word == "--pads" and number > 0 and number <= 4 {
+      o.plan.pads = u32(number)
+    } else {
+      return refuse("`puckc help hand` says what there is, and that has no such", if number == 0 then word else value)
+    }
+  }
+  if o.path == "" { return refuse("name the world, as in", "puckc hand worlds/stroll") }
+  if o.seeds != 1 and o.watch == "" { return refuse("`--seeds` plays them, and needs what to look at:", "--watch") }
+  if o.world == "" {
+    let parts = stack(Texts.Cursor(rest = o.path))
+    while length(parts.rest) > 0 bound 4096 { o.world = parts.read_part('/') }
+  }
+  o.plan.world = o.world
+  return true
+}
+
+/// Writes one, or plays all that were asked for. Returns the exit code, which is 1 if one of them found something.
+export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
+  let o = stack(Asked)
+  if not read(given, &o) { return 2 }
+  let room = stack([u8; Hands.room])
+  if o.watch == "" {
+    let text = written(&m, &room, o.plan) else { return too_long() }
+    if o.out == "" {
+      Shell.say(text)
+      return 0
+    }
+    return if m.write(o.out, text, false) then 0 else Workspace.cannot(&m, "write", o.out)
+  }
+  let folder = if o.out != "" then o.out else m.room.joined(["out/hand/", o.world])
+  let still = m.room.joined([folder, "/still"])
+  // Nobody is there in this one. What the field is then is what it has to stay.
+  let quiet = held(&m, o, still, ["--ticks", "2"]) else {
+    let _ = refuse("this has not played, or its state has no", o.watch)
+    return 2
+  }
+  var found: u32 = 0
+  let first_seed = o.plan.seed
+  for nth in 0..o.seeds {
+    o.plan.seed = wrap(first_seed + nth)
+    let text = written(&m, &room, o.plan) else { return too_long() }
+    let name = m.room.joined([folder, "/", Hands.name_of(o.plan.mood), "-", m.room.decimal(o.plan.seed), ".replay"])
+    if not m.write(name, text, false) { return Workspace.cannot(&m, "write", name) }
+    let ends = held(&m, o, m.room.joined([folder, "/run"]), ["--replay", name]) else "  It did not come to its end.\n"
+    if ends == quiet {
+      Shell.remove(name)
+      continue
+    }
+    sat(found += 1)
+    Shell.say(m.room.joined([name, " changes ", o.watch, ":\n", ends]))
+  }
+  let count = m.room.decimal(o.seeds)
+  if found == 0 {
+    Shell.say(m.room.joined([o.path, ": ", o.watch, " stays as it is with each of ", count, " hands\n"]))
+    return 0
+  }
+  Shell.say(m.room.joined([o.path, ": ", m.room.decimal(found), " of ", count, " hands change ", o.watch, "\n"]))
+  return 1
+}
+
+fn too_long() -> u32 {
+  Shell.warn("puckc: the text of this hand is too long; take fewer `--ticks`\n")
+  return 1
+}
+
+positional fn written(m: &Shell.Shell, room: &[u8], plan: Hands.Plan) -> [u8]? {
+  let to = stack(Texts.Writer(to = room))
+  Hands.write(&to, plan)
+  let text = to.written() else { return none }
+  return m.room.copy(text)
+}
+
+// Plays the world from its first tick, and returns the lines of its last state that begin with the field, or `none` if
+// it did not end or has none.
+positional fn held(m: &Shell.Shell, o: Asked, out: [u8], how: [[u8]]) -> [u8]? {
+  let words = stack(Lists.List(Shell.Path))
+  for one in stack([o.path, "--fresh", "--headless", "--seed", "7", "--out", out]) {
+    m.room.push(&words, Shell.Path(text = one))
+  }
+  for one in how { m.room.push(&words, Shell.Path(text = one)) }
+  let told = stack(Lists.List(u8))
+  if Running.play_with(&m, words.used(), &told) != 0 { return none }
+  let all = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([out, "/run"]), true, &all) { return none }
+  let store = all.get(0) else { return none }
+  let own = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store.text, "/state.txt"])) else ""))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let name = Texts.nth_part(line, ' ', 0)
+    let next = name[length(o.watch)..] else { continue }
+    if not Texts.starts_with(text = name, front = o.watch) { continue }
+    let behind = next[0] else ' '
+    if behind != ' ' and behind != '.' and behind != '[' { continue }
+    m.room.push_all(&own, m.room.joined(["  ", line, "\n"]))
+  }
+  if own.count == 0 { return none }
+  return own.used()
+}
