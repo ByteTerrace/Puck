@@ -159,6 +159,7 @@ export state {
   probes: [Probe; most_probes]
   luck: [Pcg32.Stream; 1]
   row: i32 in 0..across = 0      /// The row that the last tick with a step made twice.
+  pending: [bool; 6]
   health: Health = Health()
   view: View = .land
   graph: bool = false            /// Whether the last 256 ticks stand over the small pictures.
@@ -197,6 +198,7 @@ fn make(own: &State, seed: u32) {
   own.sky = 0
   own.sack = 0
   own.health = Health()
+  for i in 0..6 { own.pending[i] = false }
   own.recent.clear()
   own.order = .nothing
   own.put = 0
@@ -635,7 +637,8 @@ tick {
   for _ in 0..count bound most_steps {
     advance(&state)
   }
-  if count != 0 { judge(&state) }
+  let broken = break_step(&state)
+  if broken or count != 0 { judge(&state) }
 
   // Whatever drifts on it, or over it.
   if pace != 0 {
@@ -670,6 +673,7 @@ tick {
   move(&state, push)
   for i in 0..8 { probe(&state, i32((ticks & 7) * 8) + i) }
 
+  break_picture(&state)
   var moment = Moment(speed = clamp(raw(abs(boat.way.x) + abs(boat.way.y))))
   for i in 0..most_clouds { moment.aloft = sat(moment.aloft + clouds[i].load) }
   if count == 0 {
@@ -740,16 +744,44 @@ positional fn asked(own: &State, order: Order, x: i32, y: i32) -> bool {
 
 /// Breaks one thing, to see that it is found and by whom.
 export fn spoil(own: &State, who: asker in 0..2, what: Spoil) -> Spoil {
-  let (x, y) = (i32(own.ticks & last), i32((own.ticks >> 3) & last))
-  match what {
-    nothing { }
-    water { own.water[y][x] = clamp(own.water[y][x] + 1) }
-    soil { own.ground[y][x] = clamp(own.ground[y][x] - 1) }
-    before { own.was_water[y][x] = clamp(own.was_water[y][x] + 9) }
-    probe { own.probes[own.ticks & 63].product = from_raw(raw(own.probes[own.ticks & 63].product) ^ 1) }
-    made { own.made[y][x] = clamp(own.made[y][x] + 2000) }
-  }
+  if what != .nothing { own.pending[u32(what)] = true }
   return what
+}
+
+// Questions come before the tick. Spoil its result, after even the last of many
+// steps and the probe refresh, so a capture of this tick sees the fault.
+positional fn break_step(own: &State) -> bool {
+  let (x, y) = (i32(own.ticks & last), i32((own.ticks >> 3) & last))
+  let wet = own.pending[u32(Spoil.water)]
+  let soil = own.pending[u32(Spoil.soil)]
+  if wet { own.water[y][x] = if own.water[y][x] == deepest then deepest - 1 else clamp(own.water[y][x] + 1) }
+  if soil { own.ground[y][x] = if own.ground[y][x] == -highest then 1 - highest else clamp(own.ground[y][x] - 1) }
+  return wet or soil
+}
+
+positional fn break_picture(own: &State) {
+  let x = i32(own.ticks & last)
+  let y = i32(own.ticks & 15) * rows_made
+  if own.pending[u32(Spoil.before)] { own.was_water[y][x] = if own.was_water[y][x] > deepest - 8 then deepest - 8 else clamp(own.was_water[y][x] + 8) }
+  if own.pending[u32(Spoil.probe)] {
+    let i = own.ticks & 63
+    own.probes[i].product = from_raw(raw(own.probes[i].product) ^ 1)
+  }
+  if own.pending[u32(Spoil.made)] { own.made[y][x] = clamp(own.made[y][x] + 2000) }
+  for i in 0..6 { own.pending[i] = false }
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.spoil(who = 0, what = .before) == .before
+  own.spoil(who = 1, what = .made) == .made
+  advance(&own)
+  own.ticks = 15
+  break_picture(&own)
+  own.was_water[120][15] == 8 and own.made[120][15] == 2000
+  break_picture(&own)
+  own.was_water[120][15] == 8 and own.made[120][15] == 2000
 }
 
 /// The digest of all that is simulated. The view is no part of it, so it is the same whatever somebody looks at.
@@ -802,11 +834,14 @@ example {
     own.digest(who = 0) == was
   }
   let _ = own.spoil(who = 0, what = .water)
+  break_step(&own)
+  break_picture(&own)
   judge(&own)
   own.health.first == .water and own.health.expected + 1 == own.health.found
   own.water[0][0] = clamp(own.water[0][0] - 1)
   own.health = Health()
   let _ = own.spoil(who = 0, what = .soil)
+  break_step(&own)
   judge(&own)
   own.health.first == .soil and own.health.expected - 1 == own.health.found
 }
