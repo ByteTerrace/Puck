@@ -11,6 +11,9 @@
 /// are. On the laptop with the least card about 1,000 fit into a tick. With 2,048 one takes 8 ms, and 38 on the way
 /// home, which goes four ticks in one. `BroadPhase.pairs` takes most of it.
 ///
+/// Whether to wind back early is a choice: over 60 rounds a pilot won 39 with the three seconds saved for the end and
+/// 40 with them spent at 5 or at 10 seconds.
+///
 /// `court.snag()` says which tick was not undone, and of it the first ball and bit. `court.fray(ball = 7, bit = 0)`
 /// plants such a fault, and `court.show(view = .loom)` draws the cloth that finds it.
 ///
@@ -66,7 +69,10 @@ export enum Fault: u8 {
   pairs = 3           /// The broad phase missed a pair that one against all finds, or made one up.
   crowded = 4         /// There were more pairs than there is room for.
   bricks = 5          /// The bricks that stand and those that went are not all.
-  energy = 6          /// The balls have more or less energy than they began with and the paddle gave.
+  /// The balls have more or less energy than they began with and the paddle gave. To tell which of the two is wrong,
+  /// look where the paddle rests: if the speeds before a contact and after it differ, the balls are. If they agree and
+  /// [State.off] still moves, the book is.
+  energy = 6
   overflow = 7        /// A position would have saturated, losing the step on return.
 }
 
