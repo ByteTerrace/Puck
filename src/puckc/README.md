@@ -492,7 +492,8 @@ Runs that a session starts are headless unless it asks for a window, have no pad
 which goes when the session does. It also reaches what somebody plays with `puckc run --console` in the checkout, but
 never stops it by `stop`.
 
-The program is the seed, so an agent has what the checkout has. Each client looks for a file of its own, at the root:
+The program is the seed, so an agent has what the checkout has. A server that began before the seed was replaced refuses
+to start worlds and says so: it has to be started anew. Each client looks for a file of its own, at the root:
 
 | Client | File |
 |---|---|

@@ -575,7 +575,7 @@ positional fn told(m: &Shell.Shell, p: &Place, id: [u8], outcomes: [u8]) -> Answ
 }
 
 struct Runs {
-  world: [u8] tick: u64 rate: u32 state: Consoles.State is_shown: bool as "shown" is_paused: bool as "paused"
+  world: [u8] tick: u64 rate: u32 state: Consoles.State is_shown: bool as "front" is_paused: bool as "paused"
 }
 struct Logged { number: u64 tick: u64 text: [u8] }
 struct Taken { width: u32 height: u32 file: [u8] }
