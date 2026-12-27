@@ -7,6 +7,7 @@ import Cellular
 import Cels
 import Controls
 import Courts
+import DotLetters
 import Lattices
 import Minds
 import Paints
@@ -376,7 +377,8 @@ positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
   let open = 1 - Cels.held(s.over + s.tear * 0.07, 0.03, s.pixel)
   let on = Slants.seen(s.at, s.height)
   // Basalt stands in columns, each with a lit side and a dark one.
-  if steep + s.tear * 0.12 > 0.85 {
+  let is_cliff = s.height > 1.2 and s.height < 2.7 and steep > 0.42
+  if is_cliff or steep + s.tear * 0.12 > 0.85 {
     let post = on.x * 1.7 + s.tear * 0.05
     let wide = fract(post)
     let nth = post - wide
@@ -403,8 +405,9 @@ positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
 positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float32) -> float32x3 {
   // The crust at the shore, and lines that run in to it, or out while the tide goes back.
   let crest = depth + s.tear * 0.045
-  let wide = 0.07 + rewound * 0.05
-  if crest < wide { return Cels.lit(hour, (0.97, 0.92, 0.82), 1) }
+  // Amber burns on the shore as long as it goes back.
+  let wide = 0.07 + rewound * 0.09
+  if crest < wide { return if crest < 0.07 then Cels.lit(hour, (0.97, 0.92, 0.82), 1) else Cels.amber }
   let run = fract(crest * 2.2 + clock)
   let line: float32 = if crest < 0.62 and run < 0.07 and s.tear > -0.35 then 1 else 0
   let deep = Cels.held(depth + s.tear * 0.05, 0.75, 0.01)
@@ -413,7 +416,11 @@ positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float3
   let glint: float32 = if s.tear > 0.78 then 0.12 else 0
   let open = 1 - Cels.held(s.over + s.tear * 0.07, 0.03, s.pixel)
   let shown_sea = Cels.mix(water, (0.85, 0.9, 0.8), glint)
-  return Cels.mix(Cels.lit(hour, shown_sea, 0.35 + 0.65 * open), (0.93, 0.89, 0.78), line * 0.75)
+  return Cels.mix(
+    Cels.lit(hour, shown_sea, 0.35 + 0.65 * open),
+    Cels.mix((0.93, 0.89, 0.78), Cels.amber, rewound * 2),
+    line * 0.75,
+  )
 }
 
 const cells_drawn = last * last
@@ -793,6 +800,77 @@ pass clock: graphics(screen) {
     return (if y + tear * 0.05 < top then sea_in else paper, 1)
   }
   draw 6
+}
+
+// ---- What is said
+
+// How many stand on each side, beside the strip, and what the hand can do, below. Each letter is a square of its own.
+const line_most = 44
+const lines: [[u8; line_most]] = [
+  "HOLD A OR SPACE: GATHER    X OR F: SEND THEM",
+  " LT OR SHIFT: TURN THE TIDE BACK    Y: ALL  ",
+  "             THE COAST IS YOURS             ",
+  "         THE BEETLES HOLD THE COAST         ",
+  "   NOBODY AT THE PAD: BOTH CAPTAINS PLAY    ",
+]
+const digits_most = 8
+const letters_from = 4
+// Beside the 30 dots of a letter, since a blank has none.
+const is_letter: u32 = 0x80000000
+pass words: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
+    let nowhere: float32x4 = (2, 2, 0, 1)
+    let c = corner(i)
+    let is_long_idle = latest(idle) > 900
+    let is_over = latest(over) != 0
+    let is_told = is_over or is_long_idle or latest(ticks) < 1500
+    let first = if is_over then (if latest(scene.keeps[1].life) <= 0 then 2 else 3) else if is_long_idle then 4 else 0
+    let dot = screen_size.y / 360
+    // Sizes are in dots, from the middle of the lower edge or from an end of the strip.
+    if n < letters_from {
+      // The papers behind the letters.
+      if n < 2 {
+        if not is_told or (n == 1 and first != 0) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+        let p: float32x2 = ((c.x * 2 - 1) * 139, 21 - float32(n) * 12 + (c.y - 0.5) * 12)
+        return ((p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1), c, 0, Paints.ink)
+      }
+      let side: float32 = if n == 2 then -1 else 1
+      let mid = side * 0.42 * screen_size.x / dot / 2 + side * 20
+      let p: float32x2 = (mid + (c.x * 2 - 1) * 15, 8 + c.y * 14)
+      return (
+        (p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1),
+        c,
+        0,
+        if n == 2 then lavender else cobalt
+      )
+    }
+    let k = n - letters_from
+    if k < digits_most {
+      let side = k / 4
+      let place = u32(k % 4)
+      let sign: float32 = if side == 0 then -1 else 1
+      let mid = sign * 0.42 * screen_size.x / dot / 2 + sign * 20
+      let bits = DotLetters.digit(value = latest(scene.living[clamp(side, 0, 1)]), place = place, least = 1) | is_letter
+      let p: float32x2 = (mid + 8 - float32(place) * 7.5 + c.x * 6 - 4, 11.5 + c.y * 7.2)
+      return ((p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1), c, bits, Paints.cream)
+    }
+    let t = k - digits_most
+    let row = t / line_most
+    if not is_told or (row == 1 and first != 0) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+    let code = shown(lines[clamp(first + row, 0, 4)][clamp(t % line_most, 0, line_most - 1)])
+    let p: float32x2 = ((float32(t % line_most) - line_most / 2) * 6.1 + c.x * 5, 24 - float32(row) * 12 - c.y * 6)
+    return (
+      (p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1),
+      c,
+      DotLetters.dots(code = code) | is_letter,
+      Paints.cream
+    )
+  }
+  fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if bits & is_letter != 0 and not DotLetters.is_lit(dots = bits, at = at) { discard }
+    return (ink, 1)
+  }
+  draw 6, instances = letters_from + digits_most + 2 * line_most
 }
 
 world ambertide {
