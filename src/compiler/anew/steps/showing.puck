@@ -1,5 +1,6 @@
 /// The steps of core that have to do with the snapshot and the results of kernels, in a stage of a shader:
-/// `sample`, the places that are found behind it, what is loaded there, and the few steps that take what was loaded. Core says where
+/// `sample`, the places that are found behind it, what is loaded there, and the few steps that take what was
+/// loaded. Core says where
 /// in the state a thing lies, as it does in a tick. The words that a snapshot has lie by [Modules.Snapped].
 ///
 /// A number that has places after its point is shown as a `float32`, but for one of `latest`, so a `to_float` of it has

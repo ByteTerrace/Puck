@@ -272,9 +272,10 @@ positional fn encode(
     if place == 0 { return fail(&told, "an export has no code") }
     let one = &linked.functions.used()[place - 1] else { return fail(&told, "an export has no code") }
     let s = stack(Conventions.Signature)
-    let f = m.functions.used()[first_position(for it in m.functions.used() where it.name == symbol) else 0] else {
+    let row = first_position(for it in m.functions.used() where it.name == symbol) else {
       return fail(&told, "an export is no function")
     }
+    let f = m.functions.used()[row] else { return fail(&told, "an export is no function") }
     let _ = Crossing.of_function(&room, &m, f, &s)
     for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { put(&room, &out, n) }
     room.push_all(&out, signature(&room, &s))

@@ -1,0 +1,149 @@
+/// Which memory a function has shown to all with `reveal`, by where its views come from (`spec/secrets.md` §1):
+/// `reveal` is the one way for a secret to become public, so no secret is written there behind it. A call shows what its
+/// function says that it shows of what it is handed, and a secret is written there by a store and by a call that writes
+/// secrets through a view.
+///
+/// Behind is the order of the source. Asked once for each `reveal`, call and write, over the few steps to where the
+/// memory comes from; nothing is done for a function that shows nothing.
+module Revealed
+import Core
+import Modules
+import Summaries
+import Types
+
+/// Where the memory of a view lies: in what the value [root] is, by the members from there, a byte each. [through]
+/// stands for going through a view that lies there.
+export struct Origin { root: u32 = 0 path: u32 = 0 }
+
+/// The byte of a path that says that what a view there shows is meant.
+export const through: u32 = 0xFF
+
+/// Memory that was shown to all, by the step [at].
+export struct Shown { of: Origin at: u32 = 0 }
+
+positional fn further(path: u32, step: u32) -> u32 {
+  if path == 0 { return step }
+  if path < 0x100 { return path | (step << 8) }
+  if path < 0x10000 { return path | (step << 16) }
+  if path < 0x1000000 { return path | (step << 24) }
+  return path
+}
+
+/// Where the memory of the place or view [v] comes from, or none where that is not followed.
+export positional fn origin(body: &Core.Body, v: u32) -> Origin? depth 64 bound greatest(u32) {
+  let one = body.value(v)
+  if one.is == .atom { return origin(&body, one.of) }
+  if one.is == .param { return Origin(root = v) }
+  if one.is != .result { return none }
+  let step = body.step(one.of)
+  match step.op {
+    stack, stack_many { return Origin(root = v) }
+    member {
+      let base = origin(&body, body.read(step, 0)) else { return none }
+      return Origin(root = base.root, path = further(base.path, min(sat(step.number + 1), 0xFE)))
+    }
+    element, whole, holding, holder, make, offset, address { return origin(&body, body.read(step, 0)) }
+    load {
+      let base = origin(&body, body.read(step, 0)) else { return none }
+      return Origin(root = base.root, path = further(base.path, through))
+    }
+    else { return none }
+  }
+}
+
+// Whether one path begins the other.
+positional fn is_along(a: u32, b: u32) -> bool {
+  for k in 0..4u32 {
+    let x = (a >> (k * 8)) & 0xFF
+    let y = (b >> (k * 8)) & 0xFF
+    if x == 0 or y == 0 { return true }
+    if x != y { return false }
+  }
+  return true
+}
+
+// Whether a path goes through a view.
+positional fn goes_through(path: u32) -> bool {
+  for k in 0..4u32 { if (path >> (k * 8)) & 0xFF == through { return true } }
+  return false
+}
+
+/// Whether the memory [to] was shown to all before the step [at].
+export positional fn is_shown(all: [Shown], to: Origin, at: u32) -> bool {
+  for one in all {
+    if one.at < at and one.of.root == to.root and is_along(one.of.path, to.path)
+        and goes_through(one.of.path) == goes_through(to.path) {
+      return true
+    }
+  }
+  return false
+}
+
+// Whether a value of [type] is a view or a reference.
+positional fn is_view(types: &Types.Table, type: u32) -> bool {
+  var row = types.row(type)
+  if row.is.form == .maybe { row = types.row(row.is.of) }
+  return row.is.form == .view or row.is.form == .reference
+}
+
+positional fn add(one: Shown, to: &[Shown], count: &[u32; 1]) {
+  to[count[0]] = one else { return }
+  wrap(count[0] += 1)
+}
+
+/// What the step [at] shows to all, into [to], which has room for it or misses it.
+export positional fn note(
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  body: &Core.Body,
+  at: u32,
+  to: &[Shown],
+  count: &[u32; 1],
+) {
+  let step = body.step(at)
+  if step.op == .reveal {
+    // A number that is given out leaves no view behind it.
+    if step.count == 0 or not is_view(&types, body.value(step.value).type) { return }
+    let of = origin(&body, body.read(step, 0)) else { return }
+    add(Shown(of = of, at = at), to, &count)
+  } else if step.op == .call {
+    let f = m.functions.get(step.number) else { return }
+    var k: u32 = 0
+    for n in 0..f.params.count {
+      let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
+      if types.row(param.type).is.form == .behaviour { continue }
+      let v = body.read(step, k)
+      wrap(k += 1)
+      let said = Summaries.each(&m, others, step.number, n).reveals
+      if said == 0 or v == Core.nowhere { continue }
+      let of = origin(&body, v) else { continue }
+      if said & 1 != 0 { add(Shown(of = of, at = at), to, &count) }
+      if said & 2 != 0 {
+        add(Shown(of = Origin(root = of.root, path = further(of.path, through)), at = at), to, &count)
+      }
+    }
+  }
+}
+
+/// What the function of [body] shows of its parameters: a bit for each that is shown itself, and 16 bits above those
+/// one for each of which what it shows is.
+export positional fn of_params(
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  body: &Core.Body,
+) -> u64 {
+  let all = stack([Shown; 16])
+  let count = stack([u32; 1])
+  for at in 0..u32(length(body.steps)) { note(&types, &m, others, &body, at, all, &count) }
+  var made: u64 = 0
+  for k in 0..min(count[0], 16) {
+    let one = all[k] else { continue }
+    let root = body.value(one.of.root)
+    if root.is != .param { continue }
+    let bit = min(root.of, 15) + (if goes_through(one.of.path) then 16u32 else 0)
+    made = made | (1u64 << bit)
+  }
+  return made
+}

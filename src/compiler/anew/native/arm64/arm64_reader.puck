@@ -90,6 +90,17 @@ enum Does: u8 {
   lanes_not = 41
   lanes_number = 42    // `movi` of bytes,
   lanes_table = 43     // and `tbl` of one register.
+  lanes_copy = 44      // `dup` of a general register,
+  lanes_put = 45       // `ins` of one,
+  lanes_take = 46      // `umov` and `smov`,
+  lanes_window = 47    // `ext`,
+  lanes_adjacent = 48  // `addp`,
+  lanes_parts = 49     // `uzp1` and `uzp2`,
+  lanes_wider = 50     // `smull`, `umull`, `sshll` and `ushll`,
+  lanes_narrower = 51  // `xtn`,
+  lanes_counted = 52   // `sshl` and `ushl`,
+  lanes_one = 53       // and what each lane of one vector gives, or each pair of them.
+  cipher = 54          // The rounds of AES.
 }
 
 positional fn begins(text: [u8], front: [u8]) -> bool {
@@ -130,6 +141,89 @@ const lane_names: [[u8]] = [
   "bsl",
 ]
 
+// The names of the other vector instructions, which no general register has a part in but by these classes.
+const vector_names: [[u8]] = [
+  "neg",
+  "abs",
+  "clz",
+  "rev16",
+  "rev32",
+  "rev64",
+  "rbit",
+  "cmlt",
+  "uaddlp",
+  "addv",
+  "uminv",
+  "sshl",
+  "ushl",
+  "addp",
+  "uzp1",
+  "uzp2",
+  "smull",
+  "smull2",
+  "umull",
+  "umull2",
+  "sshll",
+  "ushll",
+  "xtn",
+  "umov",
+  "smov",
+  "aese",
+  "aesd",
+  "aesmc",
+  "aesimc",
+]
+
+positional fn vector_name(name: [u8]) -> u8 {
+  for k in 0..length(vector_names) { if vector_names[k] == name { return sat(150 + k) } }
+  return 0
+}
+
+const v_neg: u8 = 150
+const v_abs: u8 = 151
+const v_clz: u8 = 152
+const v_rev16: u8 = 153
+const v_rev32: u8 = 154
+const v_rev64: u8 = 155
+const v_rbit: u8 = 156
+const v_cmlt: u8 = 157
+const v_uaddlp: u8 = 158
+const v_addv: u8 = 159
+const v_sshl: u8 = 161
+const v_uzp2: u8 = 165
+const v_smull: u8 = 166
+const v_smull2: u8 = 167
+const v_umull2: u8 = 169
+const v_sshll: u8 = 170
+const v_ushll: u8 = 171
+const v_smov: u8 = 174
+const v_aese: u8 = 175
+const v_aesd: u8 = 176
+const v_aesmc: u8 = 177
+
+// What a row on vectors does, beyond those that [class_of] knows by itself.
+positional fn vector_class(name: [u8], operands: [u8]) -> Does {
+  let general = has(operands, "Xn") or has(operands, "Wn")
+  if name == "dup" { return if general then .lanes_copy else .unknown }
+  if name == "ins" { return if general then .lanes_put else .unknown }
+  if name == "umov" or name == "smov" { return .lanes_take }
+  if name == "ext" { return .lanes_window }
+  if name == "addp" { return .lanes_adjacent }
+  if name == "uzp1" or name == "uzp2" { return .lanes_parts }
+  if name == "smull" or name == "smull2" or name == "umull" or name == "umull2" { return .lanes_wider }
+  if name == "sshll" or name == "ushll" { return .lanes_wider }
+  if name == "xtn" { return .lanes_narrower }
+  if name == "sshl" or name == "ushl" { return .lanes_counted }
+  if name == "addv" or name == "uminv" { return .sum_across }
+  if name == "aese" or name == "aesd" or name == "aesmc" or name == "aesimc" { return .cipher }
+  if name == "cmlt" or name == "uaddlp" { return .lanes_one }
+  // The rest of these names are of `Vn.f` too, or of nothing that is read here.
+  if operands == "Vd.t,Vn.t" or operands == "Vd.b,Vn.b" {
+    return if vector_name(name) != 0 then .lanes_one else .unknown
+  }
+  return .unknown
+}
+
 // Which of [lane_names] the name is, from 1, or 0.
 positional fn lane_op(name: [u8]) -> u8 {
   for k in 0..length(lane_names) { if lane_names[k] == name { return wrap(k + 1) } }
@@ -152,8 +246,9 @@ positional fn class_of(row: u16) -> Does {
   if name == "not" { return .lanes_not }
   if name == "movi" { return .lanes_number }
   if name == "tbl" and operands == "Vd.b,Tn,Vm.b" { return .lanes_table }
-  if name == "addv" { return .sum_across }
-  if has(operands, "V") or has(operands, "G") or has(operands, "Z") or has(operands, "T") { return .unknown }
+  if has(operands, "V") or has(operands, "G") or has(operands, "Z") or has(operands, "T") {
+    return vector_class(name, operands)
+  }
   let first = operands[0] else ' '
   let in_vector = first == 'B' or first == 'H' or first == 'S' or first == 'D' or first == 'Q'
   if name == "fmov" { return if first == 'F' then .float_same else .float_raw }
@@ -395,7 +490,13 @@ const names: [[u8]] = [
 positional fn letter_of(row: u16) -> u8 {
   let name = Arm64Instructions.name_of(row)
   // A name of a vector instruction is also that of one on general registers.
-  if class_of(row) == .lanes_two { return sat(110 + lane_op(name)) }
+  let does = class_of(row)
+  if does == .lanes_two { return sat(110 + lane_op(name)) }
+  if does == .lanes_copy or does == .lanes_put or does == .lanes_take or does == .lanes_window
+      or does == .lanes_adjacent or does == .lanes_parts or does == .lanes_wider or does == .lanes_narrower
+      or does == .lanes_counted or does == .lanes_one or does == .sum_across or does == .cipher {
+    return vector_name(name)
+  }
   for k in 0..length(names) { if names[k] == name { return wrap(k + 1) } }
   if name == "shl" { return 140 }
   if name == "ushr" { return 141 }
@@ -724,8 +825,8 @@ positional fn float_one(name: u8, a: u32) -> u32 {
   return float_whole(name, a)
 }
 
-// [a] as a whole number of 32 bits or of 64 if [wide], with a sign if [signed]: the nearest end for one that is outside, and 0 for a
-// NaN (Arm ARM J1.4.3, `FPToFixed`).
+// [a] as a whole number of 32 bits or of 64 if [wide], with a sign if [signed]: the nearest end for one that is
+// outside, and 0 for a NaN (Arm ARM J1.4.3, `FPToFixed`).
 positional fn float_to(name: u8, a: u32, wide: bool, signed: bool) -> u64 {
   if is_nan(a) { return 0 }
   let whole = float_whole(name, a)
@@ -1001,8 +1102,13 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
     }
     nothing { }
     system {
-      // `FPCR` reads as it was written, and every other register as zero.
-      if name == n_mrs { s.put(d, 0, true) }
+      // `FPCR` (Arm ARM D23.2.57) reads as it was written, and every other register as zero.
+      let is_control = field(row, word, 'i') == 0x5A20
+      if name == n_mrs {
+        s.put(d, if is_control then s.fpcr else 0, true)
+      } else if is_control {
+        s.fpcr = s.get(d)
+      }
     }
     float_move {
       let a = accesses[row] else Access()
@@ -1065,8 +1171,11 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       s.v = apart
     }
     float_choice {
-      if field(row, word, 'z') != 0 { return instruction }
-      s.set_vector(d, if s.holds(field(row, word, 'c')) then s.float(n) else s.float(m), 0)
+      // Of 4 bytes, or of 8 where the size says so: a vector of 8 bytes is chosen as such a number.
+      let size = field(row, word, 'z')
+      if size > 1 { return instruction }
+      let from = if s.holds(field(row, word, 'c')) then n else m
+      s.set_vector(d, if size == 1 then s.q[2 * (from & 31)] else u64(s.float(from)), 0)
     }
     from_whole {
       if field(row, word, 'z') != 0 { return instruction }
@@ -1165,17 +1274,21 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       }
       s.set_vector(d, made[0], if both then made[1] else 0)
     }
-    sum_across {
-      // Only the sum of bytes is read here.
-      if field(row, word, 'z') != 0 { return instruction }
-      let both = (word >> 30) & 1 == 1
-      var made: u64 = 0
-      for k in 0..8u32 {
-        made = made + ((s.q[2 * (n & 31)] >> (8 * k)) & 0xFF)
-        if both { made = made + ((s.q[2 * (n & 31) + 1] >> (8 * k)) & 0xFF) }
-      }
-      s.set_vector(d, made & 0xFF, 0)
+    sum_across { return s.across(name, word, d, n) }
+    lanes_copy { return s.copy_lanes(word, d, n, field(row, word, 'x')) }
+    lanes_put { return s.put_lane(d, n, field(row, word, 'x')) }
+    lanes_take { return s.take_lane(name, word, d, n, field(row, word, 'x')) }
+    lanes_window { s.window(word, d, n, m, field(row, word, 'i')) }
+    lanes_adjacent { return s.adjacent(word, d, n, m) }
+    lanes_parts { return s.parts(name, word, d, n, m) }
+    lanes_wider {
+      if name == v_sshll or name == v_ushll { return s.widened(name, word, d, n, field(row, word, 'i') & 127) }
+      return s.products(name, word, d, n, m)
     }
+    lanes_narrower { return s.narrowed(word, d, n) }
+    lanes_counted { s.counted(name, word, d, n, m) }
+    lanes_one { return s.each_lane(name, word, d, n) }
+    cipher { s.cipher_round(name, d, n) }
     move {
       let a = accesses[row] else Access()
       let bytes: u32 = a.bytes
@@ -1288,6 +1401,327 @@ positional fn lane_of(op: u32, x: u64, y: u64, was: u64, bits: u32 in 8..=64) ->
     22 { (was & x) | (~was & y) }
     else { 0 }
   }
+}
+
+// ---- Vectors, lane by lane (Arm ARM C7.2). Lane 0 is the lowest. A step that reads and writes one register reads all of
+// it first.
+
+positional fn ones_of(bits: u32 in 8..=64) -> u64 { return if bits >= 64 then all else (1u64 << bits) - 1 }
+
+// Lane [at] of [bits] bits of the vector register [r].
+positional fn lane(s: &State, r: u32, bits: u32 in 8..=64, at: u32) -> u64 {
+  let by = wrap(at * bits)
+  return (s.q[2 * (r & 31) + ((by / 64) & 1)] >> (by & 63)) & ones_of(bits)
+}
+
+positional fn set_lane(v: &[u64; 2], bits: u32 in 8..=64, at: u32, value: u64) {
+  let by = wrap(at * bits)
+  let half = (by / 64) & 1
+  v[half] = (v[half] & ~(ones_of(bits) << (by & 63))) | ((value & ones_of(bits)) << (by & 63))
+}
+
+// How many bytes of a vector an instruction works on: 8, or 16 where its bit 30 is set.
+positional fn vector_bits(word: u32) -> u32 in 64..=128 { return if (word >> 30) & 1 == 1 then 128 else 64 }
+
+// The width of a lane by the two bits of the size.
+positional fn sized(word: u32) -> u32 in 8..=64 { return 8u32 << ((word >> 22) & 3) }
+
+// The width that the lowest set bit of the five bits [x] names, or 0 where none of the four lowest is set.
+positional fn named_width(x: u32) -> u32 in 0..=64 {
+  return if x & 1 != 0 then 8 else if x & 2 != 0 then 16 else if x & 4 != 0 then 32 else if x & 8 != 0 then 64 else 0
+}
+
+// Which lane of that width the bits above name.
+positional fn named_lane(x: u32) -> u32 {
+  return if x & 1 != 0 then x >> 1 else if x & 2 != 0 then x >> 2 else if x & 4 != 0 then x >> 3 else x >> 4
+}
+
+// `dup` of a general register (C7.2.39).
+positional fn copy_lanes(s: &State, word: u32, d: u32, n: u32, x: u32) -> u32 {
+  let bits = named_width(x)
+  let total = vector_bits(word)
+  if bits < 8 or bits > total / 2 { return instruction }
+  let value = s.get(n)
+  let made = stack([0u64, 0u64])
+  for at in 0..total / bits { set_lane(&made, bits, at, value) }
+  s.set_vector(d, made[0], made[1])
+  return s.go_on()
+}
+
+// `ins` of a general register (C7.2.183): the other lanes stay.
+positional fn put_lane(s: &State, d: u32, n: u32, x: u32) -> u32 {
+  let bits = named_width(x)
+  if bits < 8 { return instruction }
+  let made = stack([s.q[2 * (d & 31)], s.q[2 * (d & 31) + 1]])
+  set_lane(&made, bits, named_lane(x), s.get(n))
+  s.set_vector(d, made[0], made[1])
+  return s.go_on()
+}
+
+// `umov` and `smov` (C7.2.398, C7.2.299).
+positional fn take_lane(s: &State, name: u8, word: u32, d: u32, n: u32, x: u32) -> u32 {
+  let bits = named_width(x)
+  if bits < 8 { return instruction }
+  let value = s.lane(n, bits, named_lane(x))
+  if name == v_smov {
+    let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else if bits == 32 then 6 else 7
+    s.put(d, extended(value, option), (word >> 30) & 1 == 1)
+  } else {
+    s.put(d, value, true)
+  }
+  return s.go_on()
+}
+
+// `ext` (C7.2.41): the bytes from [from] on of [n] and, above it, [m].
+positional fn window(s: &State, word: u32, d: u32, n: u32, m: u32, from: u32) {
+  let count = vector_bits(word) / 8
+  let made = stack([0u64, 0u64])
+  for at in 0..count {
+    let there = wrap(at + from)
+    set_lane(&made, 8, at, if there < count then s.lane(n, 8, there) else s.lane(m, 8, sat(there - count)))
+  }
+  s.set_vector(d, made[0], made[1])
+}
+
+// `addp` (C7.2.5): the sums of the lanes side by side, those of [n] and above them those of [m].
+positional fn adjacent(s: &State, word: u32, d: u32, n: u32, m: u32) -> u32 {
+  let bits = sized(word)
+  let total = vector_bits(word)
+  if bits > total / 2 { return instruction }
+  let count = total / bits
+  let made = stack([0u64, 0u64])
+  for at in 0..count {
+    let k = wrap(2 * at)
+    let one = if k < count then s.lane(n, bits, k) else s.lane(m, bits, sat(k - count))
+    let next = wrap(k + 1)
+    let other = if next < count then s.lane(n, bits, next) else s.lane(m, bits, sat(next - count))
+    set_lane(&made, bits, at, wrap(one + other))
+  }
+  s.set_vector(d, made[0], made[1])
+  return s.go_on()
+}
+
+// `uzp1` and `uzp2` (C7.2.400, C7.2.401): the even or the odd lanes of [n], and above them those of [m].
+positional fn parts(s: &State, name: u8, word: u32, d: u32, n: u32, m: u32) -> u32 {
+  let bits = sized(word)
+  let total = vector_bits(word)
+  if bits > total / 2 { return instruction }
+  let half = total / bits / 2
+  let odd: u32 = if name == v_uzp2 then 1 else 0
+  let made = stack([0u64, 0u64])
+  for at in 0..half {
+    set_lane(&made, bits, at, s.lane(n, bits, wrap(2 * at + odd)))
+    set_lane(&made, bits, wrap(at + half), s.lane(m, bits, wrap(2 * at + odd)))
+  }
+  s.set_vector(d, made[0], made[1])
+  return s.go_on()
+}
+
+// `smull`, `umull` and those with a 2, which read the upper half of each source (C7.2.301, C7.2.385). A product is twice
+// as wide as what it is of.
+positional fn products(s: &State, name: u8, word: u32, d: u32, n: u32, m: u32) -> u32 {
+  let bits = sized(word)
+  if bits > 32 { return instruction }
+  let signed = name == v_smull or name == v_smull2
+  let count: u32 = 64 / bits
+  let first: u32 = if name == v_smull2 or name == v_umull2 then count else 0
+  let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else 6
+  let made = stack([0u64, 0u64])
+  for at in 0..count {
+    var x = s.lane(n, bits, wrap(first + at))
+    var y = s.lane(m, bits, wrap(first + at))
+    if signed {
+      x = extended(x, option)
+      y = extended(y, option)
+    }
+    set_lane(&made, min(2 * bits, 64), at, wrap(x * y))
+  }
+  s.set_vector(d, made[0], made[1])
+  return s.go_on()
+}
+
+// `sshll` and `ushll` (C7.2.318, C7.2.388): each lane of one half, twice as wide, shifted to the left. The seven bits
+// [coded] are the width of a lane and the count.
+positional fn widened(s: &State, name: u8, word: u32, d: u32, n: u32, coded: u32) -> u32 {
+  if coded < 8 or coded >= 64 { return instruction }
+  let bits: u32 = if coded >= 32 then 32 else if coded >= 16 then 16 else 8
+  let count: u32 = sat(coded - bits)
+  let lanes: u32 = 64 / bits
+  let first: u32 = if (word >> 30) & 1 == 1 then lanes else 0
+  let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else 6
+  let made = stack([0u64, 0u64])
+  for at in 0..lanes {
+    var x = s.lane(n, bits, wrap(first + at))
+    if name == v_sshll { x = extended(x, option) }
+    set_lane(&made, min(2 * bits, 64), at, x << (count & 63))
+  }
+  s.set_vector(d, made[0], made[1])
+  return s.go_on()
+}
+
+// `xtn` (C7.2.402): the low half of each lane, side by side in the lower half of the result.
+positional fn narrowed(s: &State, word: u32, d: u32, n: u32) -> u32 {
+  let bits = sized(word)
+  if bits > 32 or (word >> 30) & 1 == 1 { return instruction }
+  let made = stack([0u64, 0u64])
+  for at in 0..64 / bits { set_lane(&made, bits, at, s.lane(n, min(2 * bits, 64), at)) }
+  s.set_vector(d, made[0], 0)
+  return s.go_on()
+}
+
+// `sshl` and `ushl` (C7.2.314, C7.2.386): the low byte of each lane of [m] is a count with a sign. To the left for one
+// above zero, and else to the right, where `sshl` brings in the sign.
+positional fn counted(s: &State, name: u8, word: u32, d: u32, n: u32, m: u32) {
+  let bits = sized(word)
+  let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else if bits == 32 then 6 else 7
+  let made = stack([0u64, 0u64])
+  for at in 0..vector_bits(word) / bits {
+    var x = s.lane(n, bits, at)
+    let by = s.lane(m, bits, at) & 0xFF
+    var found: u64 = 0
+    if by < 128 {
+      if by < bits { found = x << (by & 63) }
+    } else {
+      let down: u64 = 256 - by
+      if name == v_sshl {
+        x = extended(x, option)
+        let far: u64 = min(down, 63)
+        found = x >> far
+        if x >> 63 == 1 and far != 0 { found = found | (all << ((64 - far) & 63)) }
+      } else if down < bits {
+        found = x >> (down & 63)
+      }
+    }
+    set_lane(&made, bits, at, found)
+  }
+  s.set_vector(d, made[0], made[1])
+}
+
+// `neg`, `abs`, `clz`, `cmlt` with zero, `rbit`, the `rev`s and `uaddlp` (C7.2).
+positional fn each_lane(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
+  // The size of `rbit` is a part of its name: its lanes are bytes.
+  let bits: u32 = if name == v_rbit then 8 else sized(word)
+  let total = vector_bits(word)
+  let made = stack([0u64, 0u64])
+  if name == v_uaddlp {
+    if bits > 32 { return instruction }
+    let wide = min(2 * bits, 64)
+    for at in 0..total / wide {
+      set_lane(&made, wide, at, wrap(s.lane(n, bits, wrap(2 * at)) + s.lane(n, bits, wrap(2 * at + 1))))
+    }
+  } else if name == v_rev16 or name == v_rev32 or name == v_rev64 {
+    let container: u32 = if name == v_rev16 then 16 else if name == v_rev32 then 32 else 64
+    let per = container / bits
+    if per < 2 { return instruction }
+    for at in 0..total / bits {
+      let there = wrap(at / per * per + sat(per - 1 - at % per))
+      set_lane(&made, bits, at, s.lane(n, bits, there))
+    }
+  } else {
+    for at in 0..total / bits {
+      let x = s.lane(n, bits, at)
+      let negative = (x >> (bits - 1)) & 1 == 1
+      var found: u64 = 0
+      if name == v_neg {
+        found = wrap(0 - x)
+      } else if name == v_abs {
+        found = if negative then wrap(0 - x) else x
+      } else if name == v_cmlt {
+        found = if negative then all else 0
+      } else if name == v_clz {
+        if bits > 32 { return instruction }
+        found = if x == 0 then bits else sat(lzcnt(x) - (64 - bits))
+      } else {
+        for k in 0..8u32 { found = found | (((x >> k) & 1) << (7 - k)) }
+      }
+      set_lane(&made, bits, at, found)
+    }
+  }
+  s.set_vector(d, made[0], made[1])
+  return s.go_on()
+}
+
+// `addv` and `uminv` (C7.2.6, C7.2.382): one lane of the sum, or of the least, and zeros above it.
+positional fn across(s: &State, name: u8, word: u32, d: u32, n: u32) -> u32 {
+  let bits = sized(word)
+  let total = vector_bits(word)
+  if bits > 32 or (bits == 32 and total == 64) { return instruction }
+  var found = s.lane(n, bits, 0)
+  for at in 1..total / bits {
+    let x = s.lane(n, bits, at)
+    found = if name == v_addv then wrap(found + x) else min(found, x)
+  }
+  s.set_vector(d, found & ones_of(bits), 0)
+  return s.go_on()
+}
+
+// ---- AES (FIPS 197), as `aese`, `aesd`, `aesmc` and `aesimc` do it (Arm ARM C7.2.7 to C7.2.10). Byte 0 of a register
+// is the first of the state, whose columns follow each other.
+
+// The product in GF(2^8) by the polynomial of §4.2.
+positional fn times(a: u64, b: u64) -> u64 {
+  var x = a & 0xFF
+  var found: u64 = 0
+  for k in 0..8u32 {
+    if (b >> k) & 1 == 1 { found = found ^ x }
+    x = ((x << 1) ^ (if x & 0x80 != 0 then 0x1B else 0)) & 0xFF
+  }
+  return found
+}
+
+// What times [a] is 1, which is its 254th power, and 0 for 0.
+positional fn inverse(a: u64) -> u64 {
+  var found: u64 = 1
+  for _ in 0..254 { found = times(found, a) }
+  return found
+}
+
+positional fn turned_byte(x: u64, by: u32 in 1..8) -> u64 { return ((x << by) | (x >> (8 - by))) & 0xFF }
+
+// `SubBytes` of one byte (§5.1.1), and the way back (§5.3.2).
+positional fn substituted(a: u64) -> u64 {
+  let x = inverse(a)
+  return x ^ turned_byte(x, 1) ^ turned_byte(x, 2) ^ turned_byte(x, 3) ^ turned_byte(x, 4) ^ 0x63
+}
+
+positional fn restored(a: u64) -> u64 {
+  return inverse(turned_byte(a, 1) ^ turned_byte(a, 3) ^ turned_byte(a, 6) ^ 0x05)
+}
+
+// The factors of a row of `MixColumns`, and of the way back (§5.1.3, §5.3.3).
+const mixing: [u64; 4] = [2, 3, 1, 1]
+const unmixing: [u64; 4] = [14, 11, 13, 9]
+
+positional fn cipher_round(s: &State, name: u8, d: u32, n: u32) {
+  let made = stack([0u64, 0u64])
+  if name == v_aese or name == v_aesd {
+    // The key is added, the rows move (row r by r columns, or back), and each byte is substituted.
+    let back = name == v_aesd
+    for at in 0..16u32 {
+      let r = at % 4
+      let c = at / 4
+      let there = 4 * ((c + (if back then 4 - r else r)) % 4) + r
+      let byte = s.lane(d, 8, there) ^ s.lane(n, 8, there)
+      set_lane(&made, 8, at, if back then restored(byte) else substituted(byte))
+    }
+  } else {
+    for at in 0..16u32 {
+      let r = at % 4
+      let c = at / 4
+      var found: u64 = 0
+      for k in 0..4u32 {
+        found = found ^ times(s.lane(n, 8, 4 * c + (r + k) % 4), if name == v_aesmc then mixing[k] else unmixing[k])
+      }
+      set_lane(&made, 8, at, found)
+    }
+  }
+  s.set_vector(d, made[0], made[1])
+}
+
+// Goes on to the next instruction, for the steps that can also say that they know none.
+positional fn go_on(s: &State) -> u32 {
+  s.pc = wrap(s.pc + 4)
+  return returned
 }
 
 positional fn set_vector(s: &State, r: u32, low: u64, high: u64) {

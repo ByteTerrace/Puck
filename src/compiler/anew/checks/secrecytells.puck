@@ -5,6 +5,7 @@ module SecrecyTells
 import Core
 import Grammar
 import Modules
+import Revealed
 import Said
 import Secrecies
 import SecretShapes
@@ -25,6 +26,7 @@ enum Why: u8 {
   side = 8       /// A side of a choice by a secret cannot run where the other is meant.
   open = 9
   through = 10
+  behind = 11    /// A secret is written into memory that was shown to all.
 }
 
 // The mistake that is told of the function: the first one so far.
@@ -37,6 +39,8 @@ struct Walk {
   given: [u32]
   home: u32 = 0           /// The node of the function.
   worst: Worst
+  shown: &[Revealed.Shown] = []  /// What was shown to all so far,
+  showed: u32 = 0                /// and how much of it.
 }
 
 // Takes [why] at the step [at] if it comes before what is taken. A `return` comes last.
@@ -291,6 +295,43 @@ positional fn members_made(w: &Walk, types: &Types.Table, at: u32, step: Core.St
   if Secrecies.mask(&w.s, &w.body, step.value) & ~allowed != 0 { find(&w, at, .stored) }
 }
 
+// Whether the memory of the view or place [v] was shown to all before the step [at].
+positional fn was_shown(w: &Walk, at: u32, v: u32) -> bool {
+  if w.showed == 0 or v == nowhere { return false }
+  let to = Revealed.origin(&w.body, v) else { return false }
+  return Revealed.is_shown(w.shown[0..w.showed] else [], to, at)
+}
+
+// Holds the step [at] to writing no secret into memory that was shown to all.
+positional fn behind_shown(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step) {
+  match step.op {
+    store, write, write_release, exchange, fill {
+      if step.flags & .made != .none { return }
+      for k in 1..step.operands.count {
+        if hidden(&w, step, k) and was_shown(&w, at, w.body.read(step, 0)) { find(&w, at, .behind) }
+      }
+    }
+    copy, move_elements {
+      if shows(&w, step, 1) != 0 and was_shown(&w, at, w.body.read(step, 0)) { find(&w, at, .behind) }
+    }
+    call {
+      // A view through which a function writes secrets takes them there.
+      let f = m.functions.get(step.number) else { return }
+      var k: u32 = 0
+      for param in f.params.each(m.params.used()) {
+        if types.row(param.type).is.form == .behaviour { continue }
+        let v = w.body.read(step, k)
+        wrap(k += 1)
+        if SecretShapes.writes(&types, param.type) and SecretShapes.behind(&types, param.type, w.given) != 0
+            and was_shown(&w, at, v) {
+          find(&w, at, .behind)
+        }
+      }
+    }
+    else { }
+  }
+}
+
 // Looks at the step [at] of the function [of].
 positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, of: u32) {
   let step = w.body.step(at)
@@ -451,6 +492,16 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         "",
       )
     }
+    behind {
+      book.tell(
+        .SEC04,
+        at.start,
+        at.end,
+        "A secret is written into memory that `reveal` has given out to all\nnote: The view that `reveal` gave shows what is written there from then on, and `reveal` is the one way for a secret to become public.\nhelp: Write the secret into another buffer, or reveal behind the last secret that goes into this one.",
+        "",
+        "",
+      )
+    }
     open {
       book.tell(
         .SEC07,
@@ -480,6 +531,7 @@ export positional fn check(
   s: &Secrecies.Secrecies,
   types: &Types.Table,
   m: &Modules.Module,
+  others: &[Modules.Shown],
   of: u32,
   body: &Core.Body,
   tree: &Grammar.Tree,
@@ -489,6 +541,14 @@ export positional fn check(
   if not s.holds and length(body.handed) == 0 { return }
   let f = m.functions.get(of) else { return }
   let w = stack(Walk(body = body, s = s, given = [], home = f.node))
-  for at in 0..length(body.steps) { look(&w, &types, &m, wrap(at), of) }
+  let shown = stack([Revealed.Shown; 16])
+  let showed = stack([u32; 1])
+  w.shown = shown
+  for at in 0..length(body.steps) {
+    look(&w, &types, &m, wrap(at), of)
+    behind_shown(&w, &types, &m, wrap(at), w.body.step(wrap(at)))
+    Revealed.note(&types, &m, others, &w.body, wrap(at), shown, &showed)
+    w.showed = showed[0]
+  }
   if w.worst.step != nowhere { say(&w, &tree, &book) }
 }

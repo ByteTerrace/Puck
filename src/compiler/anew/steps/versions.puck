@@ -25,6 +25,7 @@ import Core
 import Crews
 import Keyed
 import Lists
+import Lowered
 import Merging
 import Modules
 import Output
@@ -32,6 +33,7 @@ import Pages
 import Pir
 import Sorts
 import Spans
+import Tables
 import Types
 import Weaving
 import Workers
@@ -479,11 +481,60 @@ export positional fn code(v: &Versions, home: u32, name: u32, body: &Core.Body, 
   let nth = v.all.count
   v.o.room.push(&v.all, Workers.Version(home = home, function = nowhere, symbol = name))
   v.done = v.all.count
-  let k = known(&v)
+  let k = stack(known(&v))
   let t = &worker(v.workers.get(0) else 0)[0]
   Workers.code(&t, &k, nth, &body, type)
   merges(&v, nth, sat(nth + 1))
   drops(&v, nth)
+}
+
+// The worker that makes what is asked for from outside, ready for it, or 0 if there is none.
+positional fn first_worker(v: &Versions) -> u64 {
+  makes(&v)
+  if hires(&v, 1) == 0 {
+    v.o.room.mark_short()
+    return 0
+  }
+  let at = v.workers.get(0) else 0
+  let t = &worker(at)[0]
+  t.o.others = v.o.others
+  t.o.renew()
+  return at
+}
+
+// Puts the table that the worker at [at] has under [made] into the program, and returns its name there.
+positional fn hands_table(v: &Versions, at: u64, made: u32) -> u32 {
+  if made == 0 { return 0 }
+  tables(&v)
+  let t = &worker(at)[0]
+  return v.o.symbol(Pir.text(of = &t.o.m, symbol = made))
+}
+
+/// The name of the table with the bytes of the run [run], which the program has from here on.
+export positional fn text_table(v: &Versions, run: u32) -> u32 {
+  let at = first_worker(&v)
+  if at == 0 { return 0 }
+  let t = &worker(at)[0]
+  return hands_table(&v, at, Tables.text_table(&t.tables, &t.o, run))
+}
+
+/// The same for the table of the constant [row] of the module [home]: all of it for a [column] of 0, or else one of the
+/// numbers of each of its elements.
+export positional fn table(v: &Versions, home: u32, row: u32, column: u32) -> u32 {
+  let at = first_worker(&v)
+  if at == 0 { return 0 }
+  let t = &worker(at)[0]
+  return hands_table(&v, at, Tables.table(&t.tables, &t.o, home, row, column))
+}
+
+/// The pieces of a value of [type] in the order in which a function that is made hands them over
+/// ([Weaving.handed_pieces]). They stand until the next thing that is asked here.
+export positional fn handed_pieces(v: &Versions, type: u32) -> [Lowered.Piece] {
+  let at = first_worker(&v)
+  if at == 0 { return [] }
+  let t = &worker(at)[0]
+  t.w.l.types = t.o.types
+  return Weaving.handed_pieces(&t.w.l, type)
 }
 
 // Puts the functions of the program in the order of the source.

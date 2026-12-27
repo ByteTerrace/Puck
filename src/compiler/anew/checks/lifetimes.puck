@@ -156,7 +156,10 @@ positional fn abode(l: &Lifetimes, at: u32) -> Abodes.Abode { return l.abodes[at
 positional fn place(l: &Lifetimes, of: Abodes.Abode) -> u32 {
   for k in 0..l.count {
     let had = abode(&l, k)
-    if had.kind == of.kind and had.root == of.root and had.path == of.path and had.is_own == of.is_own { return k }
+    if had.kind == of.kind and had.root == of.root and had.path == of.path and had.elem == of.elem
+        and had.is_own == of.is_own {
+      return k
+    }
   }
   if l.count >= Abodes.most { return Abodes.most - 1 }
   let made = l.count
@@ -165,11 +168,40 @@ positional fn place(l: &Lifetimes, of: Abodes.Abode) -> u32 {
   return made
 }
 
-// Whether the two places have one root.
+// Whether the two places have one root and may be of one element.
 positional fn is_of(a: Abodes.Abode, b: Abodes.Abode) -> bool {
   let is_param = a.kind == .place or (a.kind == .found and not a.is_own)
   let also = b.kind == .place or (b.kind == .found and not b.is_own)
-  return a.root == b.root and is_param == also and (is_param or a.kind != .room)
+  let may_be = a.elem == 0 or b.elem == 0 or a.elem == b.elem
+  return a.root == b.root and is_param == also and (is_param or a.kind != .room) and may_be
+}
+
+// The places [of] with the element [nth] of the array that lies there, one more than its number.
+positional fn elements(l: &Lifetimes, of: u64, nth: u32) -> u64 {
+  var made = of & Abodes.outer
+  for k in 0..l.count {
+    if of & Abodes.bit(k) == 0 { continue }
+    var one = abode(&l, k)
+    if (one.kind != .place and one.kind != .local) or one.elem != 0 or one.path == 0 {
+      made = made | Abodes.bit(k)
+      continue
+    }
+    one.elem = nth
+    made = made | Abodes.bit(place(&l, one))
+  }
+  return made
+}
+
+// Whether no element lies on the way to the place [v] yet.
+positional fn is_first_array(l: &Lifetimes, v: u32) -> bool {
+  var at = v
+  while true bound greatest(u32) {
+    let step = l.body.maker(at)
+    if step.op == .element { return false }
+    if step.op != .member { break }
+    at = l.body.read(step, 0)
+  }
+  return true
 }
 
 // The places that are reached from [of] by the member [step], one more than its number.
@@ -201,8 +233,10 @@ positional fn contents(l: &Lifetimes, of: u64) -> u64 {
     // What lies in a struct lies in its members too.
     for n in 0..l.count {
       let other = abode(&l, n)
-      let is_under = n == k or (one.kind != .found and one.kind != .room and other.kind == one.kind
+      var is_under = n == k or (one.kind != .found and one.kind != .room and other.kind == one.kind
           and is_of(one, other) and Abodes.begins(one.path, other.path))
+      // An element that was written shows no longer what was put by a number that is not known.
+      if one.elem != 0 and other.elem == 0 and l.now.written & Abodes.bit(k) != 0 { is_under = n == k }
       if is_under { own = own | (l.holds[n] else 0) }
       if l.now.renewed & Abodes.bit(n) != 0 and is_of(one, other) and is_along(one.path, other.path) {
         is_renewed = true
@@ -216,6 +250,15 @@ positional fn contents(l: &Lifetimes, of: u64) -> u64 {
         was.kind = .found
         was.is_own = one.kind == .local
         own = own | Abodes.bit(place(&l, was))
+      }
+      // What is found at single elements is found in the array, and at one element what may be at any.
+      for n in 0..l.count {
+        let other = abode(&l, n)
+        if other.kind != .found or other.root != one.root or other.is_own != (one.kind == .local) { continue }
+        let is_single = one.elem == 0 and other.elem != 0 and Abodes.begins(one.path, other.path)
+        let is_any = one.elem != 0 and other.elem == 0 and other.path == one.path
+            and l.now.written & Abodes.bit(k) == 0
+        if is_single or is_any { own = own | Abodes.bit(n) }
       }
     }
     made = made | (if is_renewed then own & ~l.now.moved else own)
@@ -336,6 +379,19 @@ positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
     }
     if is_one and abode(&l, k).path != 0 and l.now.written & Abodes.bit(k) == 0 {
       l.now.written = l.now.written | Abodes.bit(k)
+    }
+    let at = abode(&l, k)
+    if at.kind != .place and at.kind != .local { continue }
+    for n in 0..l.count {
+      let other = abode(&l, n)
+      if n == k or other.kind != at.kind or other.root != at.root or other.path != at.path { continue }
+      // To the elements, where the number is not known; to the array, where it is.
+      if (at.elem == 0) == (other.elem == 0) { continue }
+      let had_there = l.holds[n] else { continue }
+      if had_there | what != had_there {
+        l.holds[n] = had_there | what else { continue }
+        l.changed = true
+      }
     }
   }
 }
@@ -492,9 +548,21 @@ positional fn lies_at(facts: [Summaries.Lies], type: u32, view: u32, source: u32
 // ended.
 positional fn give_back(l: &Lifetimes, of: u64, by: u32, since: u32, facts: [Summaries.Lies]) -> u64 {
   var made: u64 = 0
-  for n in 0..l.count {
+  let count = l.count
+  for n in 0..count {
     if of & Abodes.bit(n) == 0 { continue }
     let from = abode(&l, n)
+    // What one element shows of this memory is over also where nobody read it before.
+    if from.elem != 0 and since == 0 {
+      for fact in facts {
+        if fact.how != .taken or fact.type != from.type or not Abodes.begins(fact.source, from.path) { continue }
+        var view = from
+        view.kind = .found
+        view.is_own = from.kind == .local
+        view.path = fact.view
+        let _ = place(&l, view)
+      }
+    }
     for k in 0..l.count {
       let one = abode(&l, k)
       var is_over = false
@@ -510,7 +578,8 @@ positional fn give_back(l: &Lifetimes, of: u64, by: u32, since: u32, facts: [Sum
         if one.source & from.source != 0 and from.kind == .room { is_over = true }
         if k == n { is_over = true }
       } else if one.kind == .found {
-        if one.born < since or not is_of(one, from) { continue }
+        // Of one element alone, what may be at any stays for the others.
+        if one.born < since or not is_of(one, from) or (from.elem != 0 and one.elem == 0) { continue }
         is_over = lies_at(facts, one.type, one.path, from.path)
       }
       if not is_over { continue }
@@ -1185,7 +1254,12 @@ positional fn plain(
       let row = types.row(value_of(&l, first).type)
       let around = types.row(row.is.of)
       if step.op == .element and around.is.form == .population { by = by | refer(&l, at, row.is.of) }
-      let to = if step.op == .member then members(&l, from, sat(step.number + 1)) else from
+      var to = if step.op == .member then members(&l, from, sat(step.number + 1)) else from
+      if step.op == .element and is_first_array(&l, first) {
+        if let nth = Nosmaller.number(&l.body, l.body.read(step, 1)) {
+          if nth >= 0 and nth < 255 { to = elements(&l, from, wrap(u32(nth) + 1)) }
+        }
+      }
       flow(&l, step.value, to, by)
     }
     holding {

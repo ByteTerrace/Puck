@@ -78,7 +78,7 @@ positional fn read_kinds(room: &Supplies.Supply, text: [u8], end: u8, to: &Conve
   let kinds = stack(Lists.List(Kinds.Kind))
   var from: u64 = 0
   var at: u64 = 0
-  while at <= length(text) bound 1 << 32 {
+  while at <= length(text) bound 4294967295 {
     let c = text[at] else end
     if c == ',' or c == end {
       let word = text[from..at] else ""
@@ -90,7 +90,7 @@ positional fn read_kinds(room: &Supplies.Supply, text: [u8], end: u8, to: &Conve
     at += 1
   }
   if gives { to.gives = kinds.used() } else { to.takes = kinds.used() }
-  return text[from..] else ""
+  return text[min(from, length(text))..]
 }
 
 /// Reads what [Conventions.write] wrote.

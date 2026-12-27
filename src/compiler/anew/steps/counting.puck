@@ -543,7 +543,7 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   let is_far = type.kind.is_signed()
       and by.low.near() <= -1
       and by.high.near() >= -1
-      and l.range(a).low == Bounds.full(type.kind).low
+      and l.range(a).low.is_within(Bounds.full(type.kind).low)
   if is_far and own.op == .remainder and type.kind.bytes() >= 8 and result.lanes <= 1 {
     return l.into(left_of(&l, l.as_type(a, type), divisor(&l, b, type)), result)
   }

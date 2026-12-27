@@ -28,7 +28,7 @@ export struct Provers {
   proof: Proof.Knowledge
   is_open: bool
   asked: u32                /// How many of [Modules.Module.asked] are proved.
-  shows: [Modules.Shown] = []  /// The other modules as the walk may see them, once the first walk made them.
+  shows: &[Modules.Shown] = []  /// The other modules as the walk may see them, once the first walk made them.
 }
 
 /// Has the next walk look at the other modules again, of which more are read by now.
@@ -89,7 +89,7 @@ export positional fn tests(p: &Provers, c: &Writing.Writer) {
 
 // The others of the module of [c], each with its constants and their numbers and with nothing else, so that no walk can
 // read what no stamp has. Returns nothing without memory, and then a constant of another module has no numbers.
-positional fn bare(c: &Writing.Writer) -> [Modules.Shown] {
+positional fn bare(c: &Writing.Writer) -> &[Modules.Shown] {
   let count = u32(min(length(c.s.others), most_others))
   let made: &[Modules.Shown] = c.s.kept.zeros(count)
   if length(made) < count { return [] }
@@ -101,11 +101,10 @@ positional fn bare(c: &Writing.Writer) -> [Modules.Shown] {
       let words: &[u64] = c.s.kept.zeros(each)
       if length(words) != 0 {
         let view = view_from_pointer(&[Modules.Module], address(words), 1)
-        if let to = &view[0] {
-          to.name = shown.name
-          to.constants = shown.constants
-          to.numbers = shown.numbers
-        }
+        let to = &view[0]
+        to.name = shown.name
+        to.constants = shown.constants
+        to.numbers = shown.numbers
         one.module = view
       }
     }

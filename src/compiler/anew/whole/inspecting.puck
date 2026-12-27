@@ -1,0 +1,145 @@
+/// The last check for secrets (`spec/secrets.md` §2) of a program or image that the linker of `anew/link` placed, for
+/// any processor: each function that takes, gives or holds a secret, or that calls one which does, or whose maker
+/// marked it so. Nothing of it goes out behind a `false` (SEC20).
+///
+/// It takes the place of the checks of x86-64 and ARM64 in [Sealing] when that linker takes over. It costs one look for
+/// each function and each call, and the check itself for those with secrets.
+raw module Inspecting
+import ArmReading
+import Lastcheck
+import Linked
+import Lists
+import Modules
+import Pir
+import Promising
+import Routines
+import Sealing
+import Sourcing
+import Supplies
+import Targets
+import Versions
+import X64Reading
+
+// A function of the sources.
+struct Origin { home: u32 = 0 function: u32 = 0 }
+
+positional fn origin(o: &Sealing.Origins, v: &Versions.Versions, symbol: u32) -> Origin? {
+  let found = o.by_symbol[symbol] else { return none }
+  if found == 0 { return none }
+  let one = v.all.get(found - 1) else { return none }
+  return Origin(home = one.home, function = one.function)
+}
+
+positional fn module_of(p: &Sourcing.Program, home: u32) -> &[Modules.Module] {
+  let one = p.shown.get(home) else { return [] }
+  return one.module
+}
+
+// Says to [maker] what a call to the symbol [symbol] takes and gives, behind which the code is at [next].
+positional fn call(
+  p: &Sourcing.Program,
+  o: &Sealing.Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  maker: &Promising.Maker,
+  symbol: u32,
+  next: u32,
+) {
+  let text = Pir.text(of = &m, symbol = symbol)
+  if text == Routines.reveal {
+    maker.reveals(next)
+    return
+  }
+  if text == Routines.erase {
+    maker.erases(next)
+    return
+  }
+  // What nothing is declared of stays untold, and a call of it is refused.
+  let to = origin(&o, &v, symbol) else { return }
+  let types = &Sourcing.table(&p)[0] else { return }
+  let other = &module_of(&p, to.home)[0] else { return }
+  maker.calls(&types, &other, to.function, next)
+}
+
+positional fn refuse(p: &Sourcing.Program, name: [u8], what: [u8]) -> bool {
+  Sourcing.complain(&p, name, what)
+  return false
+}
+
+// Says why the code of [name] does not hold.
+positional fn tell(p: &Sourcing.Program, name: [u8], found: Lastcheck.Finding) -> bool {
+  let why = match found.why {
+    jump { " is a jump that a secret decides" }
+    address { " reads or writes at an address that is made from a secret" }
+    timing { " takes a time that depends on a secret" }
+    through { " calls or jumps where a register or memory says, which the check cannot follow" }
+    handed { " hands a secret to what takes it as public" }
+    returned { " returns a secret as a public value" }
+    stored { " writes a secret into memory that is public" }
+    kept { " returns while a buffer of the frame still holds a secret" }
+    unknown { " is no instruction that the check knows, or calls what nothing is declared of" }
+    nothing { " could not be checked, for want of memory" }
+  }
+  let text = stack(Lists.List(u8))
+  p.room.push_all(&text, "SEC20 The machine code of `")
+  p.room.push_all(&text, name)
+  p.room.push_all(&text, "`: at byte ")
+  p.room.push_number(&text, found.at)
+  p.room.push_all(&text, why)
+  p.room.push_all(&text, ". The source was accepted, so this is a fault of puckc")
+  return refuse(&p, "puckc", text.used())
+}
+
+/// Checks each function of [code], the steps [m] as the linker placed them. Returns `false`, and tells why in the
+/// messages of [p], where one does not hold. All that it needs comes from [room].
+export positional fn linked(
+  p: &Sourcing.Program,
+  o: &Sealing.Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  code: &Linked.Program,
+  room: &Supplies.Supply,
+) -> bool {
+  let types = &Sourcing.table(&p)[0] else { return false }
+  let is_arm = Targets.row(code.which).chip == .arm64
+  let text = code.text.used()
+  for k in 0..code.functions.count {
+    let placed = code.functions.get(k) else { break }
+    let piece = placed.piece
+    // What the linker makes itself has no row and comes from no source.
+    if piece.row == 0 { continue }
+    let name = Pir.text(of = &m, symbol = piece.name)
+    let marked = any(for x in piece.told { x.mark == .secrets })
+    let from = origin(&o, &v, piece.name) else {
+      if marked { return refuse(&p, name, "SEC20 the code has a secret, and nothing is declared of it") }
+      continue
+    }
+    var checked = marked or Sealing.is_secret(&p, &o, &v, piece.name)
+    for x in piece.fixups {
+      if x.called and x.sort == .function and Sealing.is_secret(&p, &o, &v, x.symbol) { checked = true }
+    }
+    if not checked { continue }
+    let home = &module_of(&p, from.home)[0] else { return false }
+    let maker = stack(Promising.Maker)
+    Promising.begin(&maker, is_arm, &room)
+    maker.takes(&types, &home, from.function)
+    for x in piece.fixups {
+      // A distance of ARM64 counts from its instruction, which has 4 bytes.
+      let next = if is_arm then sat(x.at + 4) else x.next
+      if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, next) }
+    }
+    for x in piece.told {
+      if x.mark == .buffer { maker.buffers(-i64(x.number >> 32), i64(x.number & 0xFFFFFFFF)) }
+    }
+    maker.ends()
+    let count = Linked.code_bytes(piece)
+    let at = u64(placed.offset)
+    let bytes = text[at..at + count] else { return refuse(&p, name, "SEC20 the code does not lie in the program") }
+    let found = stack(Lastcheck.Finding)
+    let holds = if is_arm
+      then Lastcheck.check(&maker.promise, count, (byte) { ArmReading.read(bytes, byte) }, &found, &room.from)
+      else Lastcheck.check(&maker.promise, count, (byte) { X64Reading.read(bytes, byte) }, &found, &room.from)
+    if not holds { return tell(&p, name, found) }
+  }
+  return true
+}

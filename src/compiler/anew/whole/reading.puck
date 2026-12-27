@@ -95,6 +95,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.s.kept.open(&to.kept.source)
   c.s.desk.room.open(&to.kept.source)
   c.s.work.open(&to.work.source)
+  c.work.open(&to.work.source)
   c.s.tree = given.tree
   c.s.desk.types = given.types
   c.s.book = given.book
@@ -250,7 +251,7 @@ positional fn bodies(
     let _ = c.s.kept.put_all(&worked, c.s.worked.used())
     c.s.kept.push(&todo, Spreading.Apart(at = k, worked = worked.used()))
   }
-  return Spreading.all(&c, todo.used(), crew, hands, by)
+  return Spreading.all(&c, todo.used(), crew, hands, &by)
 }
 
 // Reads each item behind what it names, and then what stands behind all of them.
@@ -289,8 +290,10 @@ positional fn has_room(s: &Subjects.Subject) -> bool {
 
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {
-  for k in 0..length(to.hands) {
-    let hand = &to.hands[k]
+  // A bound of a view that a member holds proves nothing, so it is bound first.
+  let hands = to.hands
+  for k in 0..length(hands) {
+    let hand = &hands[k]
     Spreading.close(&hand)
   }
   to.machine.close()

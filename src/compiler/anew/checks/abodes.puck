@@ -2,7 +2,9 @@
 /// function, each a bit of a set. The 64th bit is [outer], memory that nobody takes back.
 ///
 /// A place is a root and a path of members from there, up to three of them. So `d.a` and `d.text` are two places of one
-/// parameter `d`, and a write to one says nothing of the other. All elements of an array are one place.
+/// parameter `d`, and a write to one says nothing of the other. An element of an array by a number that the code writes
+/// out is a place of its own, in the first array on the way; one by any other number may be each of them, and is the
+/// array.
 module Abodes
 
 /// The bit of memory that lasts as long as the program.
@@ -26,6 +28,7 @@ export struct Abode {
   is_own: bool = false   /// Of a `found` one: whether the root is room of the function and no parameter.
   root: u32 = 0
   path: u32 = 0          /// The members from the root on, a byte each: one more than the number, the first lowest.
+  elem: u32 = 0          /// One more than the number of the element on the way, or 0 where it may be any.
   type: u32 = 0          /// The struct at the root, if there is one.
   born: u32 = 0          /// The step that made it, or that last had a callee write there.
   source: u64 = 0        /// Of a `room` what it was taken from,

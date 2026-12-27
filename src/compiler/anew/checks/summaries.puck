@@ -62,6 +62,7 @@ export struct Whole {
 export struct Each {
   into: u64 = 0     /// What may hold a view of it behind the call: parameters, or [outer].
   shown: u64 = 0    /// What may hold a view of what it shows.
+  reveals: u64 = 0  /// Whether it shows the parameter to all, 1, and what that shows, 2 ([Revealed]).
 }
 
 /// The entry [nth] of [all], or 0.
@@ -156,7 +157,7 @@ export positional fn each(m: &Modules.Module, others: &[Modules.Shown], at: u32,
   let all = rows(&m, others, at)
   if length(all) < 4 { return Each(into = outer, shown = outer) }
   let row = all[sat(min(nth, 15) + 4)] else { return Each() }
-  return Each(into = row.words.x, shown = row.words.y)
+  return Each(into = row.words.x, shown = row.words.y, reveals = row.words.z)
 }
 
 /// The row [nth] of the four that say [of] of all the parameters of a function.
@@ -172,6 +173,6 @@ export positional fn row_of(of: Whole, nth: u32) -> Modules.Kept {
 
 /// The row that says [of] of one parameter.
 export positional fn row_for(of: Each) -> Modules.Kept {
-  let words: u64x4 = (of.into, of.shown, 0, 0)
+  let words: u64x4 = (of.into, of.shown, of.reveals, 0)
   return Modules.Kept(words = words)
 }

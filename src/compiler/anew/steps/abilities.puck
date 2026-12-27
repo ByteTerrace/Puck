@@ -36,6 +36,9 @@ export positional fn settle(o: &Output.Output) {
     let name = outside[k].name
     if u64(name) < length(externals) { externals[name] = k + 1 }
   }
+  // Only the address of a table is one that simulation may ask. That of a cell is for a node.
+  let is_table: &[bool] = o.now.zeros(symbols)
+  for one in o.m.tables.used() { if u64(one.name) < length(is_table) { is_table[one.name] = true } }
   let callers: &[u32] = o.now.zeros(length(all))
   let is_listed: &[bool] = o.now.zeros(length(all))
   let calls = stack(Lists.List(Calls))
@@ -50,9 +53,9 @@ export positional fn settle(o: &Output.Output) {
         match step.op {
           load, store, stack, offset, index, load_lanes, store_lanes, fault { made = joined(made, .sim) }
           address {
-            // Where the code of a function lies only a node may ask.
-            let is_code = (functions[step.symbol] else 0) != 0 or (externals[step.symbol] else 0) != 0
-            made = if is_code then .node else joined(made, .sim)
+            // Where the code of a function or a cell lies only a node may ask.
+            let is_read = is_table[step.symbol] else false
+            made = if is_read then joined(made, .sim) else .node
           }
           call {
             let to = functions[step.symbol] else 0

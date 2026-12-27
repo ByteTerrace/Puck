@@ -1,0 +1,221 @@
+/// The side of a question to another world that has the function ([Asking] has the other one). For each function that
+/// takes an `asker`, and for each exported script, a function that no source writes stands between it and the node.
+///
+///     export fn cast(own: &State, who: asker in 0..40, size: u32) -> u32 { ... }     // writes `cast'asked`
+///     export script carry(who: asker in 0..40, far: u32) -> bool { ... }             // and `carry'asked`
+///
+/// `cast'asked(own, question, answer, who)` calls `cast` with what lies at `question`, and writes what it gives at
+/// `answer`. Of a script it starts one with what lies at `question` and returns `true`. Without a question, a zero
+/// address, it writes the last answer and returns whether the script still runs. A plan takes these behind the
+/// functions that a module shows, in the order in which [place] adds them.
+///
+/// It costs one walk over the functions and scripts of a module, and a few steps of code for each parameter.
+module Answering
+import Asking
+import Calling
+import Core
+import Lists
+import Modules
+import Opening
+import Reckoning
+import Scripting
+import Settling
+import Spans
+import Starting
+import Stirring
+import Types
+import Waiting
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// How the name of the function that answers for another one ends.
+export const suffix: [u8] = "'asked"
+
+/// Whether the function [f] is one of those that [place] adds. [Modules.Function.chooses] is then the function that it
+/// stands for.
+export positional fn answers(f: Modules.Function) -> bool { return f.role == .made and f.chooses != nowhere }
+
+/// Adds the rows of the functions that answer. All signatures of the module are known.
+export positional fn place(c: &Writing.Writer) {
+  let count = c.s.m.functions.count
+  for k in 0..count {
+    let f = c.s.m.functions.get(k) else { break }
+    if f.role != .plain or f.asker == 0 or f.marks & .imported != .none or f.marks & .exported == .none { continue }
+    if f.state == .broken or f.first != nowhere or f.whole != nowhere { continue }
+    row(&c, k, 0)
+  }
+  for n in 0..c.s.m.scripts.count {
+    let script = c.s.m.scripts.get(n) else { break }
+    let f = c.s.m.functions.get(script.function) else { continue }
+    if f.marks & .exported == .none or f.state == .broken or script.type == 0 { continue }
+    row(&c, script.function, c.s.plain(.bool))
+  }
+}
+
+// The row of the function that stands for the one with the number [to], which gives [gives].
+positional fn row(c: &Writing.Writer, to: u32, gives: u32) {
+  let target = c.s.m.functions.get(to) else { return }
+  let state = c.s.typed(Types.Type(form = .reference, marks = .writes, of = c.s.m.state))
+  let address = c.s.plain(.ptr)
+  let from = c.s.m.params.count
+  param(&c, "own", state, target.node)
+  param(&c, "question", address, target.node)
+  param(&c, "answer", address, target.node)
+  // Nobody proves what a question says. The node numbers those who ask within the range that the function says.
+  let asker = if target.asker == 0 then c.s.plain(.u32) else c.s.param_of(target, sat(target.asker - 1)).type
+  param(&c, Asking.word, asker, target.node)
+  let made = Modules.Function(
+    name = c.s.run(c.s.kept.joined([c.s.text(target.name), suffix])),
+    node = target.node,
+    home = c.s.m.name,
+    role = .made,
+    marks = .exported | .positional,
+    state = .begun,
+    params = Spans.since(at = from, end = c.s.m.params.count),
+    gives = gives,
+    said = gives,
+    chooses = to,
+    effect = .sim,
+  )
+  c.s.kept.push(&c.s.m.functions, made)
+}
+
+positional fn param(c: &Writing.Writer, name: [u8], type: u32, node: u32) {
+  c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.run(name), type = type, node = node))
+}
+
+// What the code of a function that answers is made of.
+struct Asked {
+  own: u32            /// The address of the state,
+  question: u32       /// of what the question says,
+  answer: u32         /// and of where the answer goes,
+  who: u32            /// and the number of who asks.
+  to: u32             /// The function that is asked for,
+  record: u32         /// and the type of the input by which it is.
+  node: u32
+}
+
+/// Writes the code of the function [at], which answers.
+export positional fn write(c: &Writing.Writer, at: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  if not answers(f) { return }
+  Opening.end(&c.s)
+  Reckoning.begin(&c)
+  c.is_constant = false
+  c.function = at
+  c.plays = true
+  c.draws = false
+  c.shades = false
+  c.untils.clear()
+  c.makings.clear()
+  c.homes.clear()
+  c.named.clear()
+  let d = &c.draft
+  let taken: &[u32] = c.work.zeros(4)
+  for k in 0..length(taken) {
+    let one = c.s.param_of(f, k)
+    taken[k] = d.param(one.type, sat(u32(k)), one.name)
+  }
+  let asked = Asked(
+    own = taken[0] else nowhere,
+    question = taken[1] else nowhere,
+    answer = taken[2] else nowhere,
+    who = taken[3] else nowhere,
+    to = f.chooses,
+    record = Asking.record_of(&c.s, c.s.here, f.chooses),
+    node = f.node,
+  )
+  let script = first_position(for one in c.s.m.scripts.used() where one.function == f.chooses)
+  if let nth = script {
+    run(&c, asked, sat(u32(nth)))
+  } else {
+    answer(&c, asked)
+  }
+  Starting.keep(&c, at)
+}
+
+// The type of the member [name] of the record [type], or 0.
+positional fn part_type(c: &Writing.Writer, type: u32, name: [u8]) -> u32 {
+  let run = c.s.run(name)
+  return first(for one in c.s.parts(type) where one.name == run { one.type }) else 0
+}
+
+// The place of something of [type] at the address [at].
+positional fn there(c: &Writing.Writer, at: u32, type: u32, writes: bool) -> Writing.Found {
+  let d = &c.draft
+  let step = Core.Step(op = .place_at, type = d.place_type(type, writes))
+  return Settling.place(&c, d.pure(step, stack([at])), type, writes)
+}
+
+// Puts behind [to] the values of the parameters of the function that is asked for, from the one with the number [first]
+// on: the number of who asks, and what the question says under the name of each of the others.
+positional fn said(c: &Writing.Writer, a: Asked, first: u32, to: &Lists.List(u32)) {
+  let f = c.s.m.functions.get(a.to) else { return }
+  let type = Asking.question_of(&c.s, a.record)
+  let parts: [Types.Part] = if type == 0 then [] else c.s.parts(type)
+  for nth in first..max(first, f.params.count) {
+    if nth + 1 == f.asker {
+      c.draft.room.push(&to, a.who)
+      continue
+    }
+    let name = c.s.param_of(f, nth).name
+    let at = first_position(for one in parts where one.name == name) else { continue }
+    let member = Stirring.member_of(&c, there(&c, a.question, type, false), sat(u32(at)))
+    c.draft.room.push(&to, Settling.load(&c, member, a.node).value)
+  }
+}
+
+// Calls the function with what the question says, and writes its answer.
+positional fn answer(c: &Writing.Writer, a: Asked) {
+  let d = &c.draft
+  let f = c.s.m.functions.get(a.to) else { return }
+  let args = stack(Lists.List(u32))
+  d.room.push(&args, a.own)
+  said(&c, a, 1, &args)
+  Calling.counted(&c, f, a.to, a.node)
+  let step = Core.Step(op = .call, type = f.gives, node = a.node, number = a.to)
+  if f.gives == 0 {
+    let _ = d.put(step, args.used())
+  } else {
+    let made = d.work(step, args.used())
+    let held = part_type(&c, a.record, "answer")
+    let value = if c.s.row(held).is.of == f.gives then Settling.some(&c, made, held) else made
+    let _ = d.put(Core.Step(op = .store, type = held), stack([there(&c, a.answer, held, true).value, value]))
+  }
+  d.give_back([])
+}
+
+// Starts the script [nth] with the question, or says where it is.
+positional fn run(c: &Writing.Writer, a: Asked, nth: u32) {
+  let d = &c.draft
+  let script = c.s.m.scripts.get(nth) else { return }
+  let bool_type = c.s.plain(.bool)
+  let state = Settling.place(&c, a.own, c.s.m.state, true)
+  let field = Stirring.member_of(&c, state, script.field)
+  let starts = Stirring.ask(&c, .unequal, a.question, d.number(c.s.plain(.ptr), 0))
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made, type = bool_type, node = a.node), stack([starts]))
+  let _ = d.enter(way)
+  let values = stack(Lists.List(u32))
+  said(&c, a, 0, &values)
+  let held = stack(Lists.List(u32))
+  for value in values.used() {
+    for k in 0..length(d.atoms_of(d.type_of(value))) { d.room.push(&held, d.atom(value, sat(u32(k)))) }
+  }
+  Scripting.set(&c, field, true, held.used())
+  Stirring.started(&c, field.value)
+  c.s.kept.push(&c.sets, Writing.Set(by = c.function, script = nth, node = a.node, starts = true))
+  d.leave(way, stack([d.number(bool_type, 1)]))
+  d.end()
+  let _ = d.enter(way)
+  let last = Stirring.member_of(&c, field, Waiting.answer)
+  let value = Settling.load(&c, last, a.node).value
+  let _ = d.put(
+    Core.Step(op = .store, type = last.type),
+    stack([there(&c, a.answer, last.type, true).value, value]),
+  )
+  d.leave(way, stack([Scripting.is_running(&c, field)]))
+  d.end()
+  let given = d.close(way, stack([bool_type]))
+  d.give_back(stack([d.operands.get(given.at) else nowhere]))
+}

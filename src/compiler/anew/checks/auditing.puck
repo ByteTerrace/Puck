@@ -20,6 +20,7 @@ import Lifetimes
 import Lists
 import Memory
 import Modules
+import Revealed
 import Said
 import Secrecies
 import SecrecyTells
@@ -69,7 +70,13 @@ positional fn open_rows(types: &Types.Table, m: &Modules.Module, at: u32, keep: 
 }
 
 // Writes what [l] found of the function [at] into its rows. Returns whether that is more than they said.
-positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Lifetimes.Lifetimes) -> bool {
+positional fn publish(
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  l: &Lifetimes.Lifetimes,
+  reveals: u64,
+) -> bool {
   let f = m.functions.get(at) else { return false }
   var whole = declared(&types, &m, f)
   whole.result = whole.result | l.result
@@ -106,6 +113,8 @@ positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Life
       made = Summaries.row_of(whole, k)
     } else {
       var each = l.each(wrap(k - 4))
+      let nth = u32(min(k - 4, 15))
+      each.reveals = ((reveals >> nth) & 1) | (((reveals >> (nth + 16)) & 1) << 1)
       if is_raw {
         each.into = each.into | Summaries.outer
         each.shown = each.shown | Summaries.outer
@@ -147,7 +156,8 @@ positional fn keeps(
   let l = stack(Lifetimes.Lifetimes(body = body))
   let had = facts.count
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
-  let is_new = publish(&types, &m, at, &l)
+  let reveals = Revealed.of_params(&types, &m, others, &body)
+  let is_new = publish(&types, &m, at, &l, reveals)
   return is_new or facts.count != had
 }
 
@@ -212,7 +222,7 @@ export positional fn function(
   if not Core.show(&m.core, f.code, &body) { return true }
   let s = stack(Secrecies.Secrecies)
   if not s.work(&types, &m, at, &body, [], &from) { return false }
-  SecrecyTells.check(&s, &types, &m, at, &body, &tree, &book)
+  SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book)
   let l = stack(Lifetimes.Lifetimes(body = body))
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
   LifetimeTells.tell(&l, &types, &m, at, &tree, &book)

@@ -1320,7 +1320,7 @@ positional fn unary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
   if sign == "not" { return Operating.denied(&c, condition(&c, x)) }
   let state = stack(Operating.begins_unary(&c, node, want))
   if state.is_done { return state.made }
-  var given = expression(&c, x, state.wants)
+  var given = value(&c, x, state.wants)
   // Beside `~` a choice of bare numbers stays waiting, which `unary` sees.
   if sign != "~" { given = again(&c, given, Operating.again_operand(&c, &state, given)) }
   return Operating.unary(&c, &state, given)
@@ -1344,13 +1344,20 @@ positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
     return compared(&c, Operating.signed(c.s.own(node)), x, y, node)
   }
   let state = stack(Operating.begins_sum(&c, node, want))
-  var first = expression(&c, x, Operating.wants_left(&c, &state))
+  var first = value(&c, x, Operating.wants_left(&c, &state))
   first = again(&c, first, Operating.again_left(&c, &state, first))
   first = rested(&c, first, 0)
-  var second = expression(&c, y, Operating.wants_right(&c, &state, first))
+  var second = value(&c, y, Operating.wants_right(&c, &state, first))
   second = again(&c, second, Operating.again_right(&c, &state, second))
   first = again(&c, first, Operating.again_first(&c, &state, second))
   return Operating.sum(&c, &state, first, second)
+}
+
+// A side of a comparison: what is read where it lies stays a place, and any other place is loaded.
+positional fn side(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let found = expression(&c, node, want)
+  let is_loaded = found.is == .place and c.s.row(found.type).traits & .in_place == .none
+  return if is_loaded then Settling.value(&c, found, node) else found
 }
 
 // Also for `identity`, with the nodes that it compares.
@@ -1374,10 +1381,10 @@ export positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, n
     return Operating.is_missing(&c, op, asked, node, found)
   }
   let state = stack(Operating.begins_compared(&c, op, x, y, node))
-  var left = expression(&c, x, Operating.wants_first(&c, &state))
+  var left = side(&c, x, Operating.wants_first(&c, &state))
   left = again(&c, left, Operating.rests_first(&c, &state, left))
   left = rested(&c, left, Operating.formula_in(&c, state.said))
-  var right = expression(&c, y, Operating.wants_second(&c, &state, left))
+  var right = side(&c, y, Operating.wants_second(&c, &state, left))
   let first = again(&c, state.first, Operating.again_side(&c, state.first, right))
   right = again(&c, right, Operating.again_side(&c, right, first))
   return Operating.compared(&c, &state, first, right)

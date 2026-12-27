@@ -1,0 +1,162 @@
+/// The steps of a whole program as a file that Windows or Linux starts, for x86-64 or ARM64, by the linker of
+/// `anew/link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only
+/// behind the check. It takes the place of [Imaging] when that linker takes over, and nobody imports it before.
+///
+///     press.open(which, windows, crew, &by)
+///     let file = press.made(&steps, &program, &origins, &versions, window, &cache, &by, &told)
+///     press.close()
+///
+/// A program for the upper target of x86-64 begins with the guard that its steps have then ([Guarding]).
+raw module Printing
+import Binaries
+import BuildCaches
+import Crews
+import Elffile
+import Guarding
+import Inspecting
+import Linked
+import Lists
+import Merged
+import OwnCode
+import Pages
+import Pefile
+import Pir
+import Placing
+import Resources
+import Sealing
+import Sourcing
+import Spans
+import Supplies
+import Targets
+import Texts
+import Versions
+
+const nowhere: u32 = Pir.nowhere
+
+export struct Press {
+  linker: Placing.Linker
+  linked: Linked.Program
+  own: Lists.List(u8)      // Which digests of its own code the program has.
+  windows: bool
+  is_wide: bool
+}
+
+/// Opens [p] for programs of the target [which]. Returns `false` if the system gives no memory.
+export positional fn open(p: &Press, which: Targets.Which, windows: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
+  p.windows = windows
+  p.is_wide = Targets.row(which).upper
+  let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
+  let goal = Linked.Goal(
+    which = if p.is_wide then .x64 else which,
+    wide = which,
+    platform = platform,
+    executable = true,
+  )
+  if not p.linker.open(goal, &by) { return false }
+  if crew.cores > 1 { p.linker.lend(crew) }
+  return true
+}
+
+/// Gives back all memory, and with that the file.
+export positional fn close(p: &Press) { p.linker.close() }
+
+/// Makes the file of the program whose steps [v] has, with the function `entry`. Returns `none`, and tells why in
+/// [told] or in the messages of [s], where there is none. The file can be read until [close].
+export positional fn made(
+  p: &Press,
+  steps: &Pir.Module,
+  s: &Sourcing.Program,
+  o: &Sealing.Origins,
+  v: &Versions.Versions,
+  window: bool,
+  cache: &BuildCaches.Cache,
+  by: &Pages.System,
+  told: &Texts.Writer,
+) -> &[u8]? {
+  let l = &p.linker
+  let m = stack(Pir.Module)
+  m = steps
+  put_exit(&p, &m)
+  if not OwnCode.fill(&m, &by, &l.room, &p.own) {
+    told.write("the system gives no memory for the digests of the code")
+    return none
+  }
+  let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
+  l.prepare(&m)
+  if p.is_wide { guarded(&p, &m) }
+  let first = stack([u32; 1])
+  first[0] = start
+  if not Placing.link(&l, &m, first, p.is_wide, &p.linked, &cache, &told, &by) { return none }
+  // Nothing of the program goes out before its bytes hold what was declared.
+  if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.room) { return none }
+  let image = stack(Binaries.Image)
+  if not Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told) { return none }
+  let file = write(&p, &image, window, &told) else { return none }
+  if not OwnCode.waits(&m) { return file }
+  // The digest is of all of the file, so it is there first without that.
+  let tables = &p.linked.tables.used()
+  if not OwnCode.fill_program(&m, p.linked.tables_at.used(), &tables, file) {
+    told.write("a fault of puckc: the program has no place for its digest")
+    return none
+  }
+  image.constants = tables
+  return write(&p, &image, window, &told)
+}
+
+// Has the program begin with the guard of [Guarding], and notes what runs before it knows its processor, which gets the
+// code for every processor: the guard and all that it calls but `entry`.
+positional fn guarded(p: &Press, m: &Pir.Module) {
+  let l = &p.linker
+  let room = &l.room
+  l.first = Merged.symbol_in(&room, &m, Guarding.first)
+  let entry = Merged.symbol_in(&room, &m, "entry")
+  let plain: &[bool] = room.zeros(m.symbols.count)
+  let rows = Merged.by_symbol(&room, &m)
+  let open = stack(Lists.List(u32))
+  room.push(&open, l.first)
+  while open.count > 0 bound nowhere {
+    let symbol = open.pop() else { break }
+    let was = plain[symbol] else true
+    if was or symbol == entry { continue }
+    plain[symbol] = true else { break }
+    let f = m.functions.get(wrap((rows[symbol] else 0) - 1)) else { continue }
+    for step in f.steps.each(m.steps.used()) { if step.op == .call { room.push(&open, step.symbol) } }
+  }
+  l.plain = plain
+}
+
+// The function of the system that ends a program, which the start of a program calls.
+positional fn put_exit(p: &Press, m: &Pir.Module) {
+  let room = &p.linker.room
+  let text: [u8] = if p.windows then "ExitProcess" else "exit"
+  let name = Merged.symbol_in(&room, &m, text)
+  if any(for one in m.externals.used() { one.convention != .puck and one.symbol == name }) { return }
+  var one = Pir.External()
+  one.name = name
+  one.symbol = name
+  one.convention = if p.windows then .win64 else .sysv
+  one.effect = .node
+  let library: [u8] = if p.windows then "kernel32.dll" else "libc.so.6"
+  one.library = Merged.symbol_in(&room, &m, library)
+  if not p.windows {
+    let chip = Targets.row(p.linker.goal.which).chip
+    one.version = Merged.symbol_in(&room, &m, Binaries.machine(chip).libc)
+    one.versioned = true
+  }
+  let code = Pir.Type(kind = if p.windows then .u32 else .i32)
+  one.takes = Spans.Span(at = room.put(&m.types, code), count = 1)
+  room.push(&m.externals, one)
+}
+
+positional fn write(p: &Press, image: &Binaries.Image, window: bool, told: &Texts.Writer) -> &[u8]? {
+  let from = &p.linker.room.from
+  if not p.windows { return Elffile.write(image = &image, from = &from, told = &told) }
+  let who = stack(Resources.Identity)
+  return Pefile.write(
+    image = &image,
+    subsystem = if window then .window else .console,
+    who = &who,
+    from = &from,
+    told = &told,
+  )
+}

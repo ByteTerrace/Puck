@@ -3,7 +3,8 @@
 ///
 /// Each thing costs a few steps and rows, whatever the stage does.
 module Staging
-import Core
+import Bounds
+import Counting
 import Lists
 import Lowered
 import Output
@@ -66,15 +67,18 @@ positional fn location(o: &Output.Output, nth: u32) -> Pir.Binding {
 }
 
 /// Gives the function [row] of [o], whose parameters and results stand in [o] in the order of the source, its stage and
-/// what each of them is bound to. [takes] are the names of the parameters, which of a vertex say what each one is.
-/// [elements] is how many a kernel computes. A fragment that gives two results gives the second as its depth, and then
-/// takes where it is, as a last parameter that the caller has put there.
-export positional fn bind(o: &Output.Output, row: &Pir.Function, stage: Pir.Stage, takes: [[u8]], elements: u32) {
+/// what each of them is bound to. Of a vertex stage [instance_at] says which parameter is the number of the
+/// instance, and
+/// any other is that of the vertex. [elements] is how many a kernel computes. A fragment that gives two results
+/// gives the
+/// second as its depth, and then takes where it is as a last parameter.
+export positional fn bind(o: &Output.Output, row: &Pir.Function, stage: Pir.Stage, instance_at: u32, elements: u32) {
   row.stage = stage
   let given = o.m.params.used()
   let results = o.m.outcomes.used()
   if stage == .compute {
-    if let param = &given[row.params.at] { param.binding = named(&o, "global_id") }
+    // What the source takes is the number of the element, and PIR takes where the invocation is.
+    if let param = &given[row.params.at] { param = Pir.Param(binding = named(&o, "global_id")) }
     if let out = &results[row.gives.at] {
       out.binding = Pir.Binding(name = o.symbol("element"), number = elements, numbered = true)
     }
@@ -89,7 +93,7 @@ export positional fn bind(o: &Output.Output, row: &Pir.Function, stage: Pir.Stag
     } else if stage == .fragment {
       param.binding = location(&o, nth)
     } else {
-      param.binding = named(&o, takes[nth] else "")
+      param.binding = named(&o, if nth == instance_at then "instance_index" else "vertex_index")
     }
   }
   for nth in 0..row.gives.count {
@@ -106,10 +110,12 @@ export positional fn bind(o: &Output.Output, row: &Pir.Function, stage: Pir.Stag
 }
 
 /// The number of the element that a kernel computes, from where the card says the invocation is.
-export positional fn element(l: &Lowered.Lowered, id: u32) -> u32 {
+export positional fn element(l: &Lowered.Lowered, id: u32, elements: u32) -> u32 {
   let word = Pir.single(kind = .u32)
   let x = l.give(Pir.Step(op = .extract, number = 0), stack([id]), word)
-  return l.of_one(.wrap, x, Pir.single(kind = .i32))
+  let nth = l.of_one(.wrap, x, Pir.single(kind = .i32))
+  // The card runs no invocation past the last element (`spec/pir.md` §6).
+  return Counting.claimed(&l, nth, Bounds.between(0, i256(max(elements, 1)) - 1), false)
 }
 
 /// The element [nth] of what an earlier kernel computed, a value of [type]. [back] is how many words that pass

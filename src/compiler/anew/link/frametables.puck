@@ -37,6 +37,12 @@ const set_fp: u8 = 0xE1
 // The most bytes that one record of Windows for ARM64 can speak of: 18 bits of instructions.
 const longest: u32 = 4 << 18
 
+// What [common_entry] and [outermost] give.
+const entry_x64: [u8] = [1, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1]
+const entry_arm64: [u8] = [1, 'z', 'R', 0, 4, 0x78, 30, 1, 0x1B, 0x0C, 31, 0]
+const outermost_x64: [u8] = [0x07, 16]
+const outermost_arm64: [u8] = [0x07, 30]
+
 /// How many words a row of `.pdata` has: where a function begins and ends and what says how to unwind it on x86-64,
 /// and on ARM64 where it begins and what says the rest.
 export positional fn row_words(chip: Chips.Chip) -> u32 {
@@ -53,18 +59,18 @@ export positional fn common_entry(chip: Chips.Chip) -> [u8] {
   match chip {
     // Code by 1, data by -8, return address 16. The frame of the caller begins 8 bytes above rsp, which is register 7,
     // and the return address lies right below it.
-    x64 { return stack([1u8, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1]) }
+    x64 { return entry_x64 }
     // Code by 4, return address x30. The frame of the caller begins at sp.
-    arm64 { return stack([1u8, 'z', 'R', 0, 4, 0x78, 30, 1, 0x1B, 0x0C, 31, 0]) }
+    arm64 { return entry_arm64 }
   }
 }
 
 /// The frame of the function where a program is entered, which has no caller: its return address is undefined
-/// (DW_CFA_undefined).
+/// (`DW_CFA_undefined`).
 export positional fn outermost(chip: Chips.Chip) -> [u8] {
   match chip {
-    x64 { return stack([0x07u8, 16]) }
-    arm64 { return stack([0x07u8, 30]) }
+    x64 { return outermost_x64 }
+    arm64 { return outermost_arm64 }
   }
 }
 
@@ -163,14 +169,14 @@ positional fn windows_arm64(
   let count = length(changes)
   var at: u64 = 0
   var is_first = true
-  while at < count bound 1 << 32 {
+  while at < count bound 4294967295 {
     let one = changes[at] else { break }
     if ends_part(one) {
       at += 1
       continue
     }
     var end = at + 1
-    while end < count bound 1 << 32 {
+    while end < count bound 4294967295 {
       let next = changes[end] else { break }
       if ends_part(next) or next.part != one.part { break }
       end += 1

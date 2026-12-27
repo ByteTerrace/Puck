@@ -341,7 +341,7 @@ positional fn gather(
       // What the low program has serves the wide one too where the targets give the same code.
       let is_wide = wide and l.goal.wide != l.goal.which and not (l.plain[name] else false)
           and (low == 0 or (l.low.get(low - 1) else Linked.Piece()).differs)
-      let there = if is_wide then l.wide_at.get(name) else 0 else low
+      let there = if is_wide then Linked.entry(&l.wide_at, name) else low
       if there == 0 {
         asked = l.ask(&m, name, is_wide, &cache)
         asked.wide = is_wide
@@ -359,7 +359,7 @@ positional fn gather(
       var one = wave[k]
       var made = Linked.Piece()
       if one.row == nowhere {
-        let there = if one.wide then l.wide_at.get(one.name) else 0 else l.low_at.get(one.name) else 0
+        let there = if one.wide then Linked.entry(&l.wide_at, one.name) else Linked.entry(&l.low_at, one.name)
         if one.wide {
           made = l.wide.get(there - 1) else { return false }
         } else {
@@ -557,7 +557,7 @@ positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
 // A way in between a call and what lies too far off for it: code that goes on to [symbol], at [offset] of the text.
 struct Veneer { island: u32 = 0 symbol: u32 = 0 offset: u32 = 0 }
 
-positional fn up(at: u64, to: u64) -> u64 { return (sat(at + max(to, 1) - 1) / max(to, 1)) * max(to, 1) }
+positional fn up(at: u64, to: u64) -> u64 { return sat((sat(at + (max(to, 1) - 1)) / max(to, 1)) * max(to, 1)) }
 
 positional fn align(room: &Supplies.Supply, of: &Lists.List(u8), to: u64, with: u8) {
   while of.count % max(to, 1) != 0 and not room.short bound 4096 { room.push(&of, with) }
@@ -651,7 +651,8 @@ positional fn lay_out(
       l.room.push(&inside, moved)
       let place = Linked.entry(&p.at, x.symbol)
       if stretch == nowhere or not x.called or place == 0 { continue }
-      let there = guessed[p.stand[place - 1] else 0] else 0
+      let twin = p.stand[place - 1] else 0
+      let there = guessed[twin] else 0
       let away: u32 = if there > offset then there - offset else wrap(offset - there)
       // What is in between moves things apart by far less than half of what a call reaches.
       if away >= reach / 2 and not any(for one in far.used() { one == x.symbol }) {
@@ -818,7 +819,8 @@ export positional fn bytes_from(room: &Supplies.Supply, linked: &Linked.Program,
   var all: u64 = 0
   while open.count != 0 and not room.short bound nowhere {
     let at = open.pop() else { break }
-    if met[at] else true { continue }
+    let was = met[at] else true
+    if was { continue }
     met[at] = true else { break }
     let one = linked.functions.get(at) else { break }
     all = sat(all + length(one.piece.bytes))

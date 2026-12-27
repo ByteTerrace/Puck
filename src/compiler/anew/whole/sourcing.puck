@@ -243,7 +243,7 @@ positional fn read_unit(
     for name in stack([Relied.populations, Relied.hashes, Relied.views, Relied.memory]) {
       let at = names.modules.get(t.enter_run(name)) else { continue }
       if at == k { continue }
-      if not read_unit(&p, &names, at, crew, &by, deep + 1) { return false }
+      if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
       p.room.push_all(&imported, (p.units.get(at) else Unit()).stamp)
     }
   }
@@ -256,7 +256,7 @@ positional fn read_unit(
     }
     let at = named(&names, &t, &tree, id)
     if at != nowhere and at != k {
-      if not read_unit(&p, &names, at, crew, &by, deep + 1) { return false }
+      if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
       // Many names stand for one module, whose stamp is taken in once.
       let other = (p.units.get(at) else Unit()).stamp
       if not contains(imported.used(), other) { p.room.push_all(&imported, other) }
@@ -392,7 +392,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     if let store = &p.cache[0] {
       let had = if length(key) == 0 then "" else store.find(key)
       if length(had) == 1 {
-        if had == "\u{1}" and n < length(unit.secret) { unit.secret[n] = true }
+        if had == "\u{1}" { unit.secret[n] = true else { break } }
         continue
       }
     }
@@ -414,7 +414,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     for nth in 0..todo.count {
       let n = todo.get(nth) else { break }
       let one = found[nth] else { break }
-      if one.is_secret and n < length(unit.secret) { unit.secret[n] = true }
+      if one.is_secret { unit.secret[n] = true else { break } }
       Made.mistakes(&c, one.mistakes, one.edits, one.words)
       let key = keys.get(nth) else { break }
       if length(key) != 0 and length(one.mistakes) == 0 {

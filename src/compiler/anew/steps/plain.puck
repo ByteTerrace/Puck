@@ -424,7 +424,11 @@ positional fn same(w: &Weaving.Loom, a: Lowered.Place, b: Lowered.Place, type: u
   let bytes = l.both(.multiply, .proved, l.as_type(count, word), l.constant(word, max(l.row(type).bytes, 1)))
   let most = Bounds.Range(low = Edges.End(), high = range.high.times(Edges.of(max(l.row(type).bytes, 1))))
   let near = Counting.proved(&l, bytes, most.meet(Bounds.between(0, greatest(u32))))
-  let made = l.give(Pir.Step(op = .call), stack([l.pointer(a), near, l.pointer(b), near]), Pir.single(kind = .bool))
+  // The function rests on as many bytes lying behind each address as it is told, which the call has to show.
+  let pointer = Pir.single(kind = .ptr)
+  let first = l.give(Pir.Step(op = .offset, holds = 1), stack([l.pointer(a), near]), pointer)
+  let second = l.give(Pir.Step(op = .offset, holds = 1), stack([l.pointer(b), near]), pointer)
+  let made = l.give(Pir.Step(op = .call), stack([first, near, second, near]), Pir.single(kind = .bool))
   w.l.c.room.push(&w.links, Weaving.Link(row = l.c.maker(made), is = .relied, number = Weaving.equal_bytes))
   return made
 }
@@ -456,7 +460,13 @@ positional fn machines(w: &Weaving.Loom, at: u32, own: Core.Step) {
     return
   }
   let reads = stack(Lists.List(u32))
-  for v in l.body.reads(own) { l.c.room.push(&reads, l.as_type(v, l.plain(l.body.value(v).type))) }
+  // These two rest on what was proved of the lanes that they take.
+  let is_bounded = op == .lanes_lookup or op == .lanes_pairs
+  for v in l.body.reads(own) {
+    var x = l.as_type(v, l.plain(l.body.value(v).type))
+    if is_bounded { x = Counting.proved(&l, x, l.range_here(v)) }
+    l.c.room.push(&reads, x)
+  }
   if own.count == 0 {
     l.lack(at)
     return

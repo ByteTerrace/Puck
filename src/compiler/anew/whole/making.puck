@@ -128,7 +128,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
 /// [Making.program], where there is nothing.
 export positional fn make(h: &Making, order: Order) -> bool {
   let by = &system(&h)[0]
-  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   let row = Targets.row(order.target)
@@ -165,12 +165,12 @@ export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
     h.room.push_all(&key, "library:")
     h.room.push_all(&key, digest)
     let had = h.cache.find(key.used())
-    let told = stack(Texts.Writer(to = stack([u8; 1024])))
+    let told = stack(Texts.Writer(to = room_for_telling(&h)))
     if had != "" and PirText.read(source = had, to = &h.steps, told = &told, from = &h.room.from) { return true }
   }
-  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
   let asked = stack(Asked)
-  if not prepare(&h, Order(crew = crew, is_library = true), &asked, &told) { return false }
+  if not prepare(&h, Order(is_library = true, crew = crew), &asked, &told) { return false }
   if h.cache.is_open {
     let text = stack(Lists.List(u8))
     if PirText.write(to = &text, of = &h.steps, from = &h.room.from) { h.cache.put(key.used(), text.used()) }
@@ -184,6 +184,12 @@ struct Asked {
   examples: u32 = 0
   older: u32 = 0   // The two functions that the guard of ISA 2 asks, by their symbols.
   newer: u32 = 0
+}
+
+// Where a reason is written: in memory of [h], since what it keeps would show a buffer of the stack.
+positional fn room_for_telling(h: &Making) -> &[u8] {
+  let made: &[u8] = h.room.zeros(4096)
+  return made
 }
 
 const no_memory: [u8] = "the system gives no memory"

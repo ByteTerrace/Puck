@@ -516,7 +516,7 @@ positional fn put_headers(f: &File, entry: u32) {
 }
 
 // [x] up to the next multiple of [to], which is a size of pages.
-positional fn to_page(x: u64, to: u64) -> u64 { return (sat(x + max(to, 1) - 1) / max(to, 1)) * max(to, 1) }
+positional fn to_page(x: u64, to: u64) -> u64 { return sat((sat(x + (max(to, 1) - 1)) / max(to, 1)) * max(to, 1)) }
 
 /// Makes the file of the program [image]. Everything that it needs and the file itself is room from [from], and the
 /// file is what was taken last. Returns `none` for a program that has no such file, which it tells to [told], and if
