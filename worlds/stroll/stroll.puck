@@ -1,39 +1,615 @@
+/// A walk with a lantern at night, over a square of posts in dark water. Each post has a lamp and a light that goes
+/// around it. Walk up to one and strike when the light is at the top, and the lamp burns. The walker is followed by a
+/// line of others, who do the same later. Once all lamps burn, a new night begins. If nobody plays, the walker finds
+/// the way alone.
+///
+/// The left stick, the cross, WASD, the arrows or a finger on the screen walk, and the right stick looks ahead. The
+/// lowest button or the space bar strikes. The left trigger or shift goes slowly, a second press of the right button or
+/// F runs, the upper button or Q covers the lantern, and holding the view button or H goes home. The menu button or M
+/// changes sticks and hands while all that goes on.
+///
+/// What it stresses: what the player meant, from the controls through a table that changes while they are held, with
+/// times within a tick, for hours. And what makes replays possible: who gets the same input does the same, to the last
+/// bit. Nobody in the line copies the walker. Each works out the way again from what the players did then. What always
+/// has to hold, or [State.fault] says what broke first:
+///
+/// - Each follower stands, moves and looks as the walker did so many ticks ago.
+/// - A command is on, begins and ends in an order that makes sense.
+/// - A light is where the count of the ticks says, although it goes on by itself. Both ways each strike has the same
+///   end.
+/// - The lamps that burn, counted anew, are those that were lit, and each strike had one end.
+///
+/// The dial is [again]: so often in each tick the walker is taken back by some ticks, and walks them again. [line] says
+/// how many follow, [look_at] lays numbers over the picture and changes nothing else, and [nudge] moves one follower by
+/// the least step there is, to see that this is found.
 module Stroll
-import Gamepads
+import Bindings
+import Controls
+import Histories
 import Springs
-input steer: Gamepads.Gamepad
-// Smooth both walker velocity and camera position with springs.
-state {
+input told: Bindings.Given
+
+/// How far the input goes back, and how many can follow. The node hashes the whole state after each tick, so all that
+/// is remembered costs time also where nothing happens.
+export const past_most: u32 = 256
+export const line_most: u32 = 128
+/// How often a tick can walk again.
+export const again_most: u32 = 65536
+const rows: u32 = 17
+export const lamps: u32 = rows * rows
+// A light goes around in 100 ticks, and is at the top for 24 of them. Here a tick has 256 steps.
+const round: u32 = 100 * 256
+const open_for: u32 = 24 * 256
+
+const walk: u32 = 0
+const look: u32 = 1
+const strike: u32 = 4
+const slow: u32 = 5
+const run: u32 = 6
+const cover: u32 = 7
+const home: u32 = 8
+const swap: u32 = 9
+
+const least_step: fixed64 = 0.0000152587890625
+
+// What the controls do for a right hand. For a left one the sticks change places.
+const usual: [Bindings.Bind] = [
+  Bindings.Bind(control = Controls.left_stick, command = walk, dead = 0.12),
+  Bindings.Bind(control = Controls.right_stick, command = look, dead = 0.12, curve = 0.5),
+  Bindings.Bind(control = 268, command = walk, toward = .up),
+  Bindings.Bind(control = 269, command = walk, toward = .down),
+  Bindings.Bind(control = 270, command = walk, toward = .left),
+  Bindings.Bind(control = 271, command = walk, toward = .right),
+  Bindings.Bind(control = 17, command = walk, toward = .up),
+  Bindings.Bind(control = 31, command = walk, toward = .down),
+  Bindings.Bind(control = 30, command = walk, toward = .left),
+  Bindings.Bind(control = 32, command = walk, toward = .right),
+  Bindings.Bind(control = 103, command = walk, toward = .up),
+  Bindings.Bind(control = 108, command = walk, toward = .down),
+  Bindings.Bind(control = 105, command = walk, toward = .left),
+  Bindings.Bind(control = 106, command = walk, toward = .right),
+  Bindings.Bind(control = 256, command = strike),
+  Bindings.Bind(control = 57, command = strike),
+  Bindings.Bind(control = Controls.left_trigger, command = slow),
+  Bindings.Bind(control = 42, command = slow),
+  Bindings.Bind(control = 257, command = run, how = .double),
+  Bindings.Bind(control = 33, command = run, how = .double),
+  Bindings.Bind(control = 259, command = cover, how = .toggle),
+  Bindings.Bind(control = 16, command = cover, how = .toggle),
+  Bindings.Bind(control = 264, command = home, how = .hold),
+  Bindings.Bind(control = 35, command = home, how = .hold),
+  Bindings.Bind(control = 265, command = swap),
+  Bindings.Bind(control = 50, command = swap)
+]
+
+/// What a player did in a tick, as far as the walk is concerned.
+export struct Wish {
+  way: fixed64x2 in -1..=1 = (0, 0)
+  look: fixed64x2 in -1..=1 = (0, 0)
+  is_slow: bool = false
+  runs: bool = false
+  goes_home: bool = false
+}
+
+/// Somebody who walks. All of it follows from the wishes.
+export struct Walker {
   pace: Springs.Spring(2)
   pos: fixed64x2 = (0, 0)
   eye: Springs.Spring(2)
 }
-tick {
-  pace = pace.follow(target = steer.push * 0.03, frequency_hz = 3, bounce = 0, response = 0, ticks_per_second = 60)
-  pos = clamp(pos + pace.position, (-4, -4), (4, 4))
-  eye = eye.follow(target = pos, frequency_hz = 0.8, bounce = 0.3, response = 0, ticks_per_second = 60)
+
+/// A tick of the walk: what was wished, and how the walker was then.
+export struct Step { wish: Wish = Wish() walker: Walker }
+
+/// What broke. Only the first one is kept.
+export enum Rule: u8 {
+  none = 0
+  follower = 1    /// The follower [Fault.at] is not as the walker was.
+  again = 2       /// Walking [Fault.at] ticks again ended elsewhere.
+  lanes = 3       /// Two springs of one lane are not one of two.
+  command = 4     /// The command [Fault.at] was on, or is, and did not end or begin.
+  light = 5       /// The light of the lamp [Fault.at] is not where the count of the ticks says.
+  lit = 6         /// As many lamps burn as [Fault.is] says and not [Fault.due].
+  strikes = 7     /// The ends of all strikes are [Fault.is], and there were [Fault.due].
+}
+export struct Fault { rule: Rule = .none tick: u64 = 0 at: u32 = 0 is: i64 = 0 due: i64 = 0 }
+
+/// The views over the picture.
+export flags Views: u32 {
+  none = 0
+  places = 1      /// From each follower to where the walker was then: a red line if that is not one place.
+  sticks = 2      /// Where the player pushes, in the circle at the lower left, and what is on below it.
+  past = 4        /// The last 256 ticks: how fast the walker was, and each strike.
+  lights = 8      /// The lamp that is nearest, and how long until its light is at the top.
 }
 
-// Draws a 17x17 grid of posts spaced 0.5 m apart, offset by camera position.
-pass posts: graphics(screen, clear = (0.03, 0.06, 0.05, 1)) {
-  vertex(i: vertex_index, n: instance_index) -> position {
-    let post = (float32(n % 17) * 0.5 - 4, float32(n / 17) * 0.5 - 4)
-    return (corner(i) * 0.04 + post - shown(eye.position), 0, 1)
-  }
-  fragment -> color0 { (0.2, 0.45, 0.35, 1) }
-  draw 3, instances = 289
+export state {
+  me: Walker
+  ticks: u64 = 0
+  quiet: u32 = 0                             /// For how many ticks nobody has played.
+  is_left: bool = false                      /// Whether the sticks have changed places.
+  is_covered: bool = false
+  was_on: u32 = 0
+  near: u32 in 0..lamps = 0                  /// The lamp that is nearest.
+  turns: [u32; lamps]                        /// Where each light is, in 1/256 of a tick on its way around.
+  burning: [u64; 5]                          /// A bit for each lamp.
+  lit: u32 = 0
+  nights: u32 = 0
+  strikes: u32 = 0
+  hits: u32 = 0
+  misses: u32 = 0                            /// The light was not at the top.
+  idle: u32 = 0                              /// The lamp burned already, or none was near.
+  row: u32 = 0                               /// How many hits there were since the last miss.
+  last_hit: u64 = 0
+  way_walked: fixed64 = 0
+  count: u32 in 0..=line_most = 8
+  gap: u32 in 1..=64 = 24                    /// How many ticks one walks behind the one before.
+  again_ticks: u32 in 1..past_most = 60
+  again_runs: u32 in 0..=again_most = 0
+  walked_again: u64 = 0                      /// How many ticks were walked again.
+  is_nudged: u32 in 0..=line_most = line_most
+  views: Views = .none
+  fault: Fault = Fault()
+  commands: [Bindings.Bind; 32]
+  followers: [Walker; line_most]
+  past: Histories.History(Step, past_most)
 }
-pass walker: graphics(screen) {
-  vertex(i: vertex_index) -> position {
-    (corner(i) * 0.1 + shown(pos - eye.position), 0, 1)
+
+begin {
+  state.set_table()
+  for n in 0..lamps { turns[n] = begins_at(n) }
+}
+
+tick {
+  ticks = wrap(ticks + 1)
+  let is_idle = told.on == 0 and told.began == 0 and told.ended == 0 and told.way == 0 and told.way_too == 0
+  quiet = if is_idle then sat(quiet + 1) else 0
+  state.hold_commands(told.on, told.began, told.ended)
+  if Bindings.has_begun(given = told, command = swap) {
+    is_left = not is_left
+    state.set_table()
   }
-  fragment -> color0 { (1, 0.6, 0.1, 1) }
-  draw 3
+  is_covered = (told.on >> cover) & 1 != 0
+
+  for n in 0..lamps {
+    let on = wrap(turns[n] + 256)
+    turns[n] = if on >= round then wrap(on - round) else on
+  }
+  near = nearest(of = me.pos)
+  var wish = Wish(
+    way = clamp(told.way, -1, 1),
+    look = clamp(told.way_too, -1, 1),
+    is_slow = Bindings.is_on(given = told, command = slow),
+    runs = Bindings.is_on(given = told, command = run),
+    goes_home = Bindings.is_on(given = told, command = home),
+  )
+  if quiet > 300 { wish = state.finds_way() }
+  let was = me.pos
+  let alone = state.springs_alone(wish)
+  me = walked(from = me, wish = wish)
+  if alone != me.pace { state.blame(rule = .lanes, at = 0, is = 0, due = 0) }
+  let went = abs(me.pos - was)
+  way_walked = way_walked + went.x + went.y
+  past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
+  near = nearest(of = me.pos)
+
+  if Bindings.has_begun(given = told, command = strike) {
+    state.strike_at(u32(clamp(floor(Bindings.began_at(given = told, command = strike) * 256), 0, 255)))
+  } else if quiet > 300 and turns[near] >= 256 and is_open(at = turns[near]) {
+    let burns_now = state.burns(near)
+    let is_there = state.is_near()
+    if is_there and not burns_now { state.strike_at(255) }
+  }
+  state.walk_line()
+  state.walk_again()
+  state.audit()
+}
+
+// The camera swings after the walker, and looks ahead where the player wants to.
+fn walked(from: Walker, wish: Wish) -> Walker {
+  let home_way = clamp(from.pos * -2, -1, 1)
+  let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
+  let goal = (if wish.goes_home then home_way else wish.way) * speed
+  let pace = from.pace.follow(target = goal, frequency_hz = 3, bounce = 0, response = 0, ticks_per_second = 60)
+  let pos = clamp(from.pos + pace.position, (-4, -4), (4, 4))
+  let ahead = clamp(pos, (-4, -4), (4, 4)) + wish.look * 0.8
+  return Walker(
+    pace = pace,
+    pos = pos,
+    eye = from.eye.follow(target = ahead, frequency_hz = 0.8, bounce = 0.3, response = 0, ticks_per_second = 60),
+  )
+}
+
+// The pace once more, each lane by a spring of its own.
+positional fn springs_alone(own: &State, wish: Wish) -> Springs.Spring(2) {
+  let was = own.me.pace
+  let home_way = clamp(own.me.pos * -2, -1, 1)
+  let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
+  let goal = (if wish.goes_home then home_way else wish.way) * speed
+  let x: Springs.Spring(1) = Springs.Spring(
+    position = was.position.x,
+    target = was.target.x,
+    drift = was.drift.x,
+    rest = was.rest.x,
+  )
+  let y: Springs.Spring(1) = Springs.Spring(
+    position = was.position.y,
+    target = was.target.y,
+    drift = was.drift.y,
+    rest = was.rest.y,
+  )
+  let to_x = x.follow(target = goal.x, frequency_hz = 3, bounce = 0, response = 0, ticks_per_second = 60)
+  let to_y = y.follow(target = goal.y, frequency_hz = 3, bounce = 0, response = 0, ticks_per_second = 60)
+  return Springs.Spring(
+    position = (to_x.position, to_y.position),
+    target = (to_x.target, to_y.target),
+    drift = (to_x.drift, to_y.drift),
+    rest = (to_x.rest, to_y.rest),
+  )
+}
+
+// ---- Lamps
+
+positional fn place_of(lamp: u32) -> fixed64x2 {
+  return (fixed64(lamp % rows) * 0.5 - 4, fixed64(min(lamp / rows, rows - 1)) * 0.5 - 4)
+}
+
+fn nearest(of: fixed64x2) -> u32 in 0..lamps {
+  let x = u32(clamp(floor((of.x + 4) * 2 + 0.5), 0, 16))
+  let y = u32(clamp(floor((of.y + 4) * 2 + 0.5), 0, 16))
+  return min(y * rows + x, lamps - 1)
+}
+
+// No two neighbors have their light at the top at the same time.
+positional fn begins_at(lamp: u32 in 0..lamps) -> u32 in 0..round { return lamp * 7919 % round }
+
+fn is_open(at: u32) -> bool { return at < open_for }
+
+fn is_near(own: &State) -> bool {
+  let off = abs(own.me.pos - place_of(own.near))
+  return max(off.x, off.y) < 0.16
+}
+
+positional fn burns(own: &State, lamp: u32 in 0..lamps) -> bool {
+  return (own.burning[lamp >> 6] >> (lamp & 63)) & 1 != 0
+}
+
+// Strikes at the lamp that is nearest, [part] of 256 into the tick. The light is where it was at the end of the tick, less
+// the rest of the tick. The count of the ticks has to say the same.
+positional fn strike_at(own: &State, part: u32 in 0..=256) {
+  wrap(own.strikes += 1)
+  let lamp = own.near
+  if own.burns(lamp) or not own.is_near() {
+    wrap(own.idle += 1)
+    return
+  }
+  let back = 256 - part
+  let at = (own.turns[lamp] % round + round - back) % round
+  let due = own.light_at(lamp, wrap(own.ticks * 256 - back))
+  if at != due { own.blame(rule = .light, at = lamp, is = at, due = due) }
+  if is_open(at = at) {
+    own.burning[lamp >> 6] = own.burning[lamp >> 6] | (1u64 << (lamp & 63))
+    wrap(own.hits += 1)
+    wrap(own.lit += 1)
+    wrap(own.row += 1)
+    own.last_hit = own.ticks
+  } else {
+    wrap(own.misses += 1)
+    own.row = 0
+  }
+}
+
+positional fn light_at(own: &State, lamp: u32 in 0..lamps, at: u64) -> u32 in 0..round {
+  return u32((at % round + begins_at(lamp)) % round)
+}
+
+// Whoever finds the way alone goes along the rows, there and back, from lamp to lamp.
+fn finds_way(own: &State) -> Wish {
+  for step in 0..lamps {
+    let y = step / rows
+    let x = if y % 2 == 0 then step % rows else rows - 1 - step % rows
+    let lamp = min(y * rows + x, lamps - 1)
+    if own.burns(lamp) { continue }
+    let gap = place_of(lamp) - own.me.pos
+    return Wish(way = clamp(gap * 5, -1, 1))
+  }
+  return Wish()
+}
+
+// ---- Those who follow
+
+// How the walker was [back] ticks ago, or at the very beginning if there were not so many.
+positional fn before(own: &State, back: u32) -> Walker {
+  let step = own.past.last(back = back) else { return Walker() }
+  return step.walker
+}
+
+positional fn delay_of(own: &State, nth: u32 in 0..line_most) -> u32 in 1..past_most {
+  return clamp((nth + 1) * own.gap, 1, past_most - 1)
+}
+
+fn walk_line(own: &State) {
+  for n in 0..own.count {
+    let delay = own.delay_of(n)
+    let step = own.past.last(back = delay) else { break }
+    own.followers[n] = walked(from = own.followers[n], wish = step.wish)
+    if own.followers[n] != step.walker {
+      let off = own.followers[n].pos - step.walker.pos
+      own.blame(rule = .follower, at = n, is = i64(floor(off.x * 65536)), due = 0)
+    }
+  }
+}
+
+fn walk_again(own: &State) {
+  if own.again_runs == 0 { return }
+  for k in 0..own.again_runs {
+    let back = 1 + k % own.again_ticks
+    if back > own.past.count { continue }
+    var one = own.before(back)
+    for i in 0..back {
+      let step = own.past.last(back = back - 1 - i) else { break }
+      one = walked(from = one, wish = step.wish)
+    }
+    if one != own.me { own.blame(rule = .again, at = back, is = 0, due = 0) }
+    own.walked_again = wrap(own.walked_again + back)
+  }
+}
+
+// Walking again from anywhere ends where the walk ended, and the line stands where the walker was, for any wishes. A
+// follower that is moved by the least step is found.
+property(wishes: [Wish], at: u32 in 0..8) {
+  let own = stack(State)
+  own.count = 4
+  own.gap = 3
+  own.again_runs = 4
+  own.again_ticks = 12
+  for i in 0u32..24 {
+    let wish = if length(wishes) == 0 then Wish() else wishes[i % length(wishes)]
+    own.ticks = wrap(own.ticks + 1)
+    own.me = walked(from = own.me, wish = wish)
+    own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
+    own.walk_line()
+    own.walk_again()
+  }
+  own.fault == Fault()
+  own.followers[at & 3].pos.x = own.followers[at & 3].pos.x / 2 + 0.25
+  own.ticks = wrap(own.ticks + 1)
+  own.me = walked(from = own.me, wish = Wish())
+  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(walker = own.me))
+  own.walk_line()
+  own.fault.rule == .follower and own.fault.at == at & 3
+}
+
+// ---- What always holds
+
+fn blame(own: &State, rule: Rule, at: u32, is: i64, due: i64) {
+  if own.fault.rule != .none { return }
+  own.fault = Fault(rule = rule, tick = own.ticks, at = at, is = is, due = due)
+}
+
+// What is on now and was not before has begun, and what was on and is not has ended.
+positional fn hold_commands(own: &State, on: u32, began: u32, ended: u32) {
+  let wrong = (on & ~own.was_on & ~began) | (own.was_on & ~on & ~ended)
+  if wrong != 0 { own.blame(rule = .command, at = tzcnt(wrong), is = on, due = own.was_on) }
+  own.was_on = on
+}
+
+fn audit(own: &State) {
+  let lamp = u32(own.ticks % lamps)
+  let due = own.light_at(lamp, wrap(own.ticks * 256))
+  if own.turns[lamp] != due { own.blame(rule = .light, at = lamp, is = own.turns[lamp], due = due) }
+  var all: u32 = 0
+  for word in own.burning { sat(all += u32(popcount(word))) }
+  if all != own.lit { own.blame(rule = .lit, at = 0, is = all, due = own.lit) }
+  let told_of: u32 = wrap(own.hits + own.misses + own.idle)
+  if told_of != own.strikes { own.blame(rule = .strikes, at = 0, is = told_of, due = own.strikes) }
+  if own.lit == lamps {
+    for i in 0..5 { own.burning[i] = 0 }
+    own.lit = 0
+    wrap(own.nights += 1)
+  }
+}
+
+fn set_table(own: &State) {
+  for i in 0..length(usual) {
+    var bind = usual[i]
+    if own.is_left and (bind.control == Controls.left_stick or bind.control == Controls.right_stick) {
+      bind.control = u16(if bind.control == Controls.left_stick then Controls.right_stick else Controls.left_stick)
+    }
+    own.commands[i] = bind
+  }
+}
+
+// ---- Hands on the world
+
+const askers: u32 = 4
+
+/// Turns the dial: [runs] times in each tick the walker goes back by 1 to [ticks] ticks, and walks them again.
+export fn again(own: &State, who: asker in 0..askers, runs: u32 in 0..=again_most, ticks: u32 in 1..past_most) -> bool {
+  own.again_runs = runs
+  own.again_ticks = ticks
+  return true
+}
+
+/// Has so many follow, each [gap] ticks behind the one before, and forgets the last [Fault].
+export fn line(own: &State, who: asker in 0..askers, count: u32 in 0..=line_most, gap: u32 in 1..=64) -> bool {
+  own.count = count
+  own.gap = gap
+  for n in 0..count { own.followers[n] = own.before(own.delay_of(n)) }
+  own.fault = Fault()
+  return true
+}
+
+/// Lays these views over the picture, and takes the others away.
+export fn look_at(own: &State, who: asker in 0..askers, at: Views) -> bool {
+  own.views = at
+  return true
+}
+
+/// Moves one follower by the least step there is. [State.fault] has to name that one in the next tick.
+export fn nudge(own: &State, who: asker in 0..askers, nth: u32 in 0..line_most) -> bool {
+  let x = own.followers[nth].pos.x
+  own.followers[nth].pos.x = if x > 0 then x - least_step else x + least_step
+  return nth < own.count
+}
+
+/// Puts the walker on the lamp [lamp].
+export fn put(own: &State, who: asker in 0..askers, lamp: u32 in 0..lamps) -> bool {
+  own.me = Walker(pos = place_of(lamp))
+  own.me.eye = Springs.Spring(position = own.me.pos, target = own.me.pos)
+  let _ = own.past.drop_latest()
+  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(walker = own.me))
+  return true
+}
+
+// ---- The picture
+
+fn length_of(of: float32x2) -> float32 { return sqrt(of.x * of.x + of.y * of.y) }
+const ends: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+
+pass water: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let end: float32x2 = ends[i]
+    return ((end, 0, 1), end * (screen_size.x / screen_size.y, 1) + shown(me.eye.position))
+  }
+  fragment(at: float32x2) -> color0 {
+    let time = float32(latest(ticks) % 6000) / 60
+    let wave = sin_turns(at.x * 1.3 + time * 0.07 + sin_turns(at.y * 0.9 - time * 0.05) * 0.4)
+    let ripple = sin_turns(at.y * 4 + wave * 0.6 + time * 0.2) * 0.5 + 0.5
+    let to = at - shown(me.pos)
+    let glow = (if latest(is_covered) then 0.08 else 0.5) / (1 + 9 * (to.x * to.x + to.y * to.y))
+    let is_wood = abs(at.x) < 4.2 and abs(at.y) < 4.2
+    let plank = if is_wood then 0.05 + 0.02 * sin_turns(at.y * 8) else 0
+    let base: float32x3 = (0.01 + plank, 0.035 + 0.02 * ripple + plank * 0.7, 0.06 + 0.03 * ripple + plank * 0.4)
+    return (base * 0.4 + (1, 0.62, 0.28) * glow * 0.8 * (0.7 + 0.3 * ripple), 1)
+  }
+  draw 6
+}
+
+// A lamp, its glow, and the light that goes around it. The mark at the top turns gold while the light is there.
+pass posts: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, turn: float32, burn: float32, open: float32) {
+    let post: float32x2 = (float32(n % 17) * 0.5 - 4, float32(n / 17) * 0.5 - 4)
+    let end: float32x2 = ends[i]
+    let to = (post + end * 0.24 - shown(me.eye.position)) / (screen_size.x / screen_size.y, 1)
+    let turned = latest(turns[n])
+    let burn = float32((latest(burning[n / 64]) >> (u32(n) % 64)) & 1)
+    return ((to, 0, 1), end, float32(turned) / 25600, burn, if turned < 6144 then 1 else 0)
+  }
+  fragment(at: float32x2, turn: float32, burn: float32, open: float32) -> color0 {
+    let far = length_of(of = at)
+    let core = clamp(1 - (far - 0.12) * 20, 0, 1)
+    let glow = burn * clamp(1 - far, 0, 1) * 0.6
+    // The middle of the time at the top is the top.
+    let hand: float32x2 = (sin_turns(turn - 0.12), -cos_turns(turn - 0.12))
+    let spot = clamp(1 - (length_of(of = at - hand * 0.62) - 0.08) * 16, 0, 1) * (1 - burn)
+    let ring = clamp(1 - abs(far - 0.62) * 26, 0, 1) * (1 - burn) * (if at.y < -0.45 then 0.5 else 0.08)
+    let gold: float32x3 = (1, 0.7, 0.2)
+    let ink = (0.12, 0.3, 0.26) * core * (1 - burn)
+        + gold * (core * burn + glow + ring + spot * open)
+        + (0.35, 0.6, 0.7) * spot * (1 - open)
+    return (ink, 1)
+  }
+  draw 6, instances = 289
+}
+
+// The walker and all that follow, the farther behind the fainter.
+pass walkers: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, ink: float32x3) {
+    if u32(n) > latest(count) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
+    let nth = if n == 0 then 0 else u32(n) - 1
+    let is_me = n == 0
+    let pos = if is_me then shown(me.pos) else shown(followers[nth].pos)
+    let end: float32x2 = ends[i]
+    let part = float32(nth) / max(float32(latest(count)), 1)
+    let size: float32 = if is_me then 0.13 else 0.085
+    let ink: float32x3 = if is_me then (1, 0.62, 0.2)
+        else (0.25 + 0.3 * part, 0.55 - 0.25 * part, 0.8) * (0.9 - 0.7 * part)
+    return (((pos + end * size - shown(me.eye.position)) / (screen_size.x / screen_size.y, 1), 0, 1), end, ink)
+  }
+  fragment(at: float32x2, ink: float32x3) -> color0 {
+    let far = length_of(of = at)
+    let body = clamp(1 - (far - 0.4) * 12, 0, 1)
+    let glow = clamp(1 - far, 0, 1)
+    return (ink * (body + glow * glow * 0.8), 1)
+  }
+  draw 6, instances = 129
+}
+
+// The views. Each is a run of instances: 256 bars of the past, 128 places, then the stick, the commands and the lamp.
+pass laid_over: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
+    let end: float32x2 = ends[i]
+    let hidden: float32x4 = (2, 2, 0, 1)
+    let looks = u32(latest(views))
+    let wide = screen_size.x / screen_size.y
+    let none_at: float32x4 = (0, 0, 0, 0)
+    if n < 256 {
+      if looks & 4 == 0 { return (hidden, none_at) }
+      let at = (latest(past.next) + u32(n)) % 256
+      let pace: float32x2 = (
+        float32(latest(past.entries[at].walker.pace.position.x)),
+        float32(latest(past.entries[at].walker.pace.position.y))
+      )
+      let speed = length_of(of = pace)
+      let x = -0.95 + (float32(n) + end.x * 0.4) * 1.9 / 256
+      let high = min(speed * 5, 0.3)
+      let is_hit = wrap(latest(ticks) - latest(last_hit)) == u64(255 - u32(n)) and latest(last_hit) != 0
+      let ink: float32x4 = if is_hit then (1, 0.8, 0.2, 1) else (0.3, 0.7, 0.8, 0.6)
+      return ((x, 0.97 - (end.y * 0.5 + 0.5) * (if is_hit then 0.3 else high), 0, 1), ink)
+    }
+    if n < 384 {
+      let nth = u32(n) - 256
+      if looks & 1 == 0 or nth >= latest(count) { return (hidden, none_at) }
+      let delay = min((nth + 1) * latest(gap), 255)
+      if latest(past.count) <= delay { return (hidden, none_at) }
+      let at = (latest(past.next) + 255 - delay) % 256
+      let due: float32x2 = (
+        float32(latest(past.entries[at].walker.pos.x)),
+        float32(latest(past.entries[at].walker.pos.y))
+      )
+      let is: float32x2 = (float32(latest(followers[nth].pos.x)), float32(latest(followers[nth].pos.y)))
+      let off = length_of(of = due - is)
+      let size: float32 = if off > 0 then 0.06 else 0.02
+      let ink: float32x4 = if off > 0 then (1, 0.1, 0.1, 1) else (0.5, 1, 0.6, 0.8)
+      return (((due + end * size - shown(me.eye.position)) / (wide, 1), 0, 1), ink)
+    }
+    if n < 387 {
+      if looks & 2 == 0 { return (hidden, none_at) }
+      let at = (latest(past.next) + 255) % 256
+      let way: float32x2 = (float32(latest(past.entries[at].wish.way.x)), float32(latest(past.entries[at].wish.way.y)))
+      let middle: float32x2 = if n == 386 then way * 0.12 else (0, 0)
+      let size: float32x2 = if n == 384 then (0.13, 0.004) else if n == 385 then (0.004, 0.13) else (0.02, 0.02)
+      return (((middle + end * size) / (wide, 1) + (-0.82, 0.6), 0, 1), (1, 0.9, 0.6, 0.8))
+    }
+    if n < 397 {
+      if looks & 2 == 0 { return (hidden, none_at) }
+      let nth = u32(n) - 387
+      let is_on = (latest(was_on) >> nth) & 1 != 0
+      let ink: float32x4 = if is_on then (1, 0.8, 0.2, 1) else (0.3, 0.4, 0.45, 0.7)
+      return ((-0.92 + float32(nth) * 0.022 + end.x * 0.008, 0.82 + end.y * 0.014, 0, 1), ink)
+    }
+    if looks & 8 == 0 { return (hidden, none_at) }
+    let lamp = latest(near)
+    let post: float32x2 = (float32(lamp % 17) * 0.5 - 4, float32(lamp / 17) * 0.5 - 4)
+    let left = 1 - float32(latest(turns[lamp])) / 25600
+    let bar: float32x2 = (end.x * 0.2 * left, end.y * 0.012 - 0.28)
+    return (((post + bar - shown(me.eye.position)) / (wide, 1), 0, 1), (1, 1, 1, 0.9))
+  }
+  fragment(ink: float32x4) -> color0 { (ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w) }
+  draw 6, instances = 398
 }
 
 world stroll {
   rate 60
-  seat gamepad
-  Stroll(steer = gamepad)
-  budget { cpu 64 KiB, gpu 1 MiB }
+  seat told
+  Stroll(told = told)
+  export commands = Stroll.commands
+  export fault = Stroll.fault
+  export again = Stroll.again
+  export line = Stroll.line
+  export look = Stroll.look_at
+  export nudge = Stroll.nudge
+  export put = Stroll.put
+  budget { cpu 4 MiB, gpu 4 MiB }
 }

@@ -1,4 +1,4 @@
-# A walk to the right, down and back with the controls of a Steam Deck, and a short push of the cross.
+# A walk with the controls of a Steam Deck: the sticks, the cross, a run, a strike, and a change of hands in the middle.
 world stroll
 seed 7
 
@@ -9,6 +9,41 @@ seed 7
 210  stick 1 left 0 0
 240  press 1 up
 252  release 1 up
-300  holds stroll 4f2434795c04e2dd7b1167346774942f
-600  holds stroll ebf0941fdbda4c4e5a10a1230e9d72df
+300  holds stroll 209e847b87cfe9139d3c5e9f1f7da8ff
+# Both sticks. The menu button changes them while they are held, and back.
+310  stick 1 left 0.8 0.6
+310  stick 1 right -0.5 0
+330  press 1 start
+331  release 1 start
+360  press 1 start
+360+3000 release 1 start
+380  stick 1 left 0 0
+380  stick 1 right 0 0
+# Two presses within a tick are a run, as long as the second one is held. Keys against each other go nowhere.
+400  key d down
+400  key a down
+402  key a up
+410  press 1 east
+410+4000 release 1 east
+410+9000 press 1 east
+440  release 1 east
+# The cover, by one press each, and home by a long one.
+450  press 1 north
+451  release 1 north
+460  key h down
+470  key d up
+490  key h up
+# A finger is a stick, and gives it back. One goes up as another one comes.
+500  size 1280 720
+505  touch 1 down 400 400
+510  touch 1 move 600 400
+520  touch 2 down 900 400
+525  touch 1 up 600 400
+530  touch 2 up 900 400
+# A strike that begins and ends in a tick, the second player who presses in vain, and the first one who leaves.
+540+2000 press 1 south
+540+5000 release 1 south
+560  press 1 south
+565  leave 1
+600  holds stroll d7e231fc5a8731af4769d10c241f1c75
 600  end
