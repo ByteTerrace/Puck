@@ -39,7 +39,7 @@ const has: [Has] = [
   ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins --console --paused --json"),
   ("states", "--keep --one"),
   ("explain", "--check"),
-  ("ask", "--root --and"),
+  ("ask", "--root --and --code --isa"),
   ("rename", "--root --and"),
   ("change", "--root --and"),
   ("move", "--root --and"),

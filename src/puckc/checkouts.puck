@@ -267,3 +267,18 @@ positional fn is_no_number(name: [u8], number: [u8]) -> bool {
   }
   return false
 }
+
+/// Whether [text] has the module [name].
+export positional fn has_module(text: [u8], name: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    let _ = line.consume_prefix("raw ")
+    if not line.consume_prefix("module ") { continue }
+    let end = first_position(for c in line.rest where not Texts.is_name_byte(c = c)) else length(line.rest)
+    if (line.rest[0..end] else "") == name { return true }
+  }
+  return false
+}
+
+example { has_module("raw module Bits takes Os\n", "Bits") and not has_module("module Bits2\n", "Bits") }

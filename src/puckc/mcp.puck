@@ -374,7 +374,6 @@ const parameters: [Parameter] = [
   (.ask, "root", .text, false, CommandLine.opt_root.says, "", 0),
   (.ask, "paths", .texts, false, paths_says, "", 0),
   (.ask, "code", .truth, false, CommandLine.opt_code.says, "", 0),
-  (.ask, "called", .truth, false, CommandLine.opt_called.says, "", 0),
   (.ask, "isa", .text, false, CommandLine.opt_isa.says, CommandLine.opt_isa.value, 0),
   (.ask, "wait_ms", .number, false, wait_says, "", 0),
   (.check, "folder", .text, true, folder_says, "", 0),
@@ -831,7 +830,6 @@ example {
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"fix\":true,\"paths\":[\"b\"]}") == "check|--json|--fix|b|"
   words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"check\",\"--links\"]}") == "check|--links|"
   words_said(&r, .puckc, "puckc", "{\"words\":[\"check\",\"--links\"]}") == "refused"
-  has(wrong_with(&r, call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"called\":true}"), .ask), "missing option")
   has(
     wrong_with(&r, call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"code\":true,\"isa\":\"uppr\"}"), .ask),
     "Try `upper`",

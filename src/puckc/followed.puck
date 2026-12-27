@@ -200,9 +200,12 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   let begun = heard(&m, &c, 0, "store")
   if begun.end == 0 { return stopped(&m, &c, own.root, "before it said where its store is") }
   own.root = begun.line.store
-  var taken = Stores.worlds_in(own.root)
+  let taken = Stores.worlds_in(own.root)
   let log = m.room.joined([own.root, "/log.txt"])
   if not took(&m, &c, log, taken) { return stopped(&m, &c, own.root, "before its worlds played") }
+  // The plans that the worlds were given, each with the space behind it.
+  let given = stack(Lists.List(u8))
+  give(&m, own.root, &given)
   var at = begun.end
   for k in 0..length(saved) {
     let nth = m.room.joined(["at save ", m.room.decimal(k + 1)])
@@ -223,11 +226,22 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
     if now.line.applied != true {
       return Store(root = own.root, why = m.room.joined(["it refused a good program ", nth]))
     }
-    sat(taken += 1)
-    if not took(&m, &c, log, taken) { return stopped(&m, &c, own.root, nth) }
+    let now_given = stack(Lists.List(u8))
+    give(&m, own.root, &now_given)
+    m.room.push_all(&given, now_given.used())
+    let plans = stack(Texts.Cursor(rest = now_given.used()))
+    while plans.rest != "" bound 4096 {
+      let part = m.room.joined([": plan ", plans.read_part(' '), " accepted "])
+      if not logged(&m, &c, log, part, 1) { return stopped(&m, &c, own.root, nth) }
+    }
   }
-  if count_of(m.read(log) else "", " accepted ") != taken {
-    return Store(root = own.root, why = "the worlds took another number of plans than there were saves")
+  let lines = stack(Texts.Cursor(rest = m.read(log) else ""))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let plan = Stores.taken_in(line, Texts.nth_part(line, ' ', 1))
+    if plan != "" and count_of(given.used(), m.room.joined([plan, " "])) == 0 {
+      return Store(root = own.root, why = "a world took a plan that no save gave")
+    }
   }
   if not Os.ask_end(process = host(&m, own.root)) {
     return Store(root = own.root, why = "its host does not listen for the end")
@@ -236,6 +250,15 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   // It is 1 if the last save is not what the worlds held.
   if c.code != 0 { return stopped(&m, &c, own.root, "at its end") }
   return own
+}
+
+// Puts the first digits of the plan that each world was given last behind [to], with a space behind each.
+positional fn give(m: &Shell.Shell, root: [u8], to: &Lists.List(u8)) {
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, Stores.plans_named])) else ""))
+  while lines.rest != "" bound 4096 {
+    let plan = Texts.nth_part(lines.read_part('\n'), ' ', 1)
+    if plan != "" { m.room.push_all(&to, m.room.joined([(plan[0..8] else plan), " "])) }
+  }
 }
 
 positional fn stopped(m: &Shell.Shell, c: &Child, root: [u8], when: [u8]) -> Store {

@@ -376,7 +376,6 @@ export const opt_one: Option = Option(
   says = "Check agreement across systems, processors, undone edits and compilers only.",
 )
 export const opt_and: Option = Option(word = "--and", multiple = true, says = "Start another complete program.")
-export const opt_called: Option = Option(word = "--called", says = "Show code as compiled at a call site.")
 export const opt_only: Option = Option(
   word = "--only",
   value = "<name>",
@@ -776,7 +775,6 @@ export const bindings: [Binding] = [
   (verb_ask, opt_root),
   (verb_ask, opt_and),
   (verb_ask, opt_code),
-  (verb_ask, opt_called),
   (verb_ask, opt_isa),
   (verb_rename, opt_root),
   (verb_rename, opt_and),
@@ -813,7 +811,6 @@ export positional struct Requirement { command: [u8] setting: Option other: Opti
 
 export const requirements: [Requirement] = [
   (verb_ask, opt_isa, opt_code),
-  (verb_ask, opt_called, opt_code),
   (verb_check, opt_worker, opt_each),
   (verb_hand, opt_seeds, opt_watch),
   (verb_why, opt_data, opt_replay),
