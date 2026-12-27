@@ -482,6 +482,38 @@ positional fn declared(
   return Opens.closed(&c, own.type, all, node)
 }
 
+/// The type [own], a call of which in [node] has [args] for what it leaves open, as `Lists.List(u32)` where a value
+/// could stand.
+export positional fn given_in(c: &Checking.Checking, node: u32, args: u32, own: Modules.Declared) -> u32 {
+  let opens = c.types_in(own.opens)
+  let count = c.count(args)
+  if count != length(opens) {
+    arity(&c, node, own, opens, count)
+    return c.unknown
+  }
+  let all: &[u32] = c.work.zeros(count)
+  for k in 0..length(all) {
+    let part = c.first(c.part(args, sat(u32(k))))
+    let open = opens[k] else 0
+    // What stands there was read as a value: a name of a type is one for all that.
+    let type = if Amounts.is_one(&c, open) then 0 else type_in(&c, part)
+    all[k] = if type != 0 then fitting(&c, part, open, type) else (argument(&c, part, open, c.text(own.name)) else c.unknown)
+    if not c.is_known(all[k]) { return c.unknown }
+  }
+  return Opens.closed(&c, own.type, all, node)
+}
+
+/// The type [type], which [node] names alone, or that of a mistake if it takes something, which is told.
+export positional fn alone(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  if not Opens.is_open(&c, type) or c.row(type).is.form == .open { return type }
+  let is = c.row(type).is
+  let home = if is.home == c.m.name or is.home == 0 then c.here else c.module_named(is.home)
+  let m = &c.home_of(home)[0] else { return type }
+  let own = first(for one in m.declared.used() where one.type == type and one.opens != 0) else { return type }
+  arity(&c, node, own, c.types_in(own.opens), 0)
+  return c.unknown
+}
+
 // What [node] says in the place of the type or the number [open] that a declaration leaves open.
 positional fn argument(
   c: &Checking.Checking,
@@ -513,7 +545,11 @@ positional fn argument(
     c.tell(.T040, node, "`{a}` is a type, and `{}` is a number", c.text(c.row(open).is.name), "")
     return c.unknown
   }
-  let type = nested_said(&c, node, .said) else c.unknown
+  return fitting(&c, node, open, nested_said(&c, node, .said) else c.unknown)
+}
+
+// The type [type], which [node] says, where [open] is left open, if it can be that.
+positional fn fitting(c: &Checking.Checking, node: u32, open: u32, type: u32) -> u32 {
   if not c.is_known(type) { return c.unknown }
   if c.row(type).traits & .stands == .none {
     c.tell(

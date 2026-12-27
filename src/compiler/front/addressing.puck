@@ -104,18 +104,18 @@ positional fn there(c: &Checking.Checking, found: Checking.Found) -> There {
   )
 }
 
-/// What the call [node] of [own] gives, of numbers of the type [type]. The first of [found] is that type.
+/// What the call [node] of [own] gives, of numbers of the type [type]. The first of [taken] says that, unless it only keeps stores.
 export positional fn made(
   c: &Checking.Checking,
   node: u32,
   own: Builtins.BuiltIn,
   type: u32,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
 ) -> Checking.Found {
   let d = &c.draft
-  let place = there(&c, found[if own.does == .keep then 0 else 1] else c.broken())
-  let x = nodes[if own.does == .keep then 0 else 1] else node
+  let first = taken[if own.does == .keep then 0 else 1] else Checking.Taken(node = node)
+  let place = there(&c, first.found)
+  let x = first.node
   if not place.is_there {
     c.tell(
       .T001,
@@ -136,7 +136,7 @@ export positional fn made(
   }
   if place.of != 0 {
     let kind = Operators.kind_of(&c, place.of)
-    if not kind.is_integer() or c.row(place.of).is.low != 0 and own.does == .store {
+    if not kind.is_integer() or (c.row(place.of).is.low != 0 and own.does == .store) {
       c.tell(.T001, x, "`{a}` needs a view of whole numbers here\nplaceholder: \"\"", c.word(node, 0), "")
       return c.broken()
     }
@@ -159,7 +159,7 @@ export positional fn made(
   } else {
     Checking.reaches_node(&c)
   }
-  let value = (found[2] else Checking.Found()).value
+  let value = (taken[2] else Checking.Taken()).value
   match own.does {
     load { return Operators.value(&c, d.work(Core.Step(op = .read, type = type), stack([place.address])), type) }
     store {
@@ -167,8 +167,8 @@ export positional fn made(
       return Checking.Found(is = .nothing)
     }
     swap_if {
-      let other = (found[3] else Checking.Found()).value
-      let step = Core.Step(op = .exchange, type = type, sort = u8(own.op))
+      let other = (taken[3] else Checking.Taken()).value
+      let step = Core.Step(op = .exchange, sort = u8(own.op), type = type)
       return Operators.value(&c, d.work(step, stack([place.address, value, other])), type)
     }
     else { }
@@ -180,33 +180,35 @@ export positional fn made(
     let _ = d.put(Core.Step(op = .write_release, type = type), stack([place.address, value]))
     return Checking.Found(is = .nothing)
   }
-  let step = Core.Step(op = .exchange, type = type, sort = u8(own.op))
+  let step = Core.Step(op = .exchange, sort = u8(own.op), type = type)
   var made = Operators.value(&c, d.work(step, stack([place.address, value])), type)
   // What was there before is only for who asks.
   made.can_drop = true
   return made
 }
 
-/// `view_from_pointer([T], p, n)`: a view of the type [type] of [many] elements at the address [found].
+/// `view_from_pointer([T], p, n)`: a view of the type [type] of so many elements at an address, as [taken] says them.
 export positional fn view(
   c: &Checking.Checking,
   node: u32,
   type: u32,
-  found: Checking.Found,
-  many: u32,
-  nodes: [u32],
+  taken: [Checking.Taken],
 ) -> Checking.Found {
   let d = &c.draft
+  let at = taken[1] else Checking.Taken(node = node)
+  let found = at.found
+  let size = taken[2] else Checking.Taken(node = node)
+  let many = size.value
   let is = c.row(type).is
   if found.is != .value or Operators.kind_of(&c, found.type) != .ptr or many == nowhere {
-    Operators.mismatch(&c, found, c.plain(.ptr), nodes[1] else node)
+    Operators.mismatch(&c, found, c.plain(.ptr), at.node)
     return c.broken()
   }
   let writes = is.marks & .writes != .none
   let step = Core.Step(op = .place_at, type = d.place_type(is.of, writes))
   let first = d.pure(step, stack([found.value]))
   let own = c.typed(Types.Type(form = .view, marks = is.marks & .writes, of = is.of))
-  let _ = d.check(.fits, stack([many]), c.count_type(is.of), nodes[2] else node, c.fails)
+  let _ = d.check(.fits, stack([many]), c.count_type(is.of), size.node, c.fails)
   return Operators.value(&c, d.make(own, stack([first, many])), own)
 }
 
@@ -216,7 +218,7 @@ export positional fn address(c: &Checking.Checking, node: u32, x: u32, found: Ch
   let type = c.plain(.ptr)
   if found.is == .broken { return found }
   if found.is == .function {
-    return Operators.value(&c, d.pure(Core.Step(op = .address, type = type, number = found.at + 1), []), type)
+    return Operators.value(&c, d.pure(Core.Step(op = .address, type = type, number = sat(found.at + 1)), []), type)
   }
   let place = there(&c, found)
   if place.is_there and place.of != 0 {

@@ -12,7 +12,7 @@ import Typing
 
 const nowhere: u32 = Checking.nowhere
 
-/// The types that a guess at a type goes by.
+// The types that a guess at a type goes by.
 const plain_types: [[u8]] = [
   "u8",
   "u16",
@@ -32,7 +32,7 @@ const plain_types: [[u8]] = [
   "ptr",
 ]
 
-/// The functions of the language that a guess at a function goes by.
+// The functions of the language that a guess at a function goes by.
 const built_ins: [[u8]] = [
   "clamp",
   "min",
@@ -188,7 +188,7 @@ export positional fn members_of(c: &Checking.Checking, type: u32) -> [u8] {
   return to.used()
 }
 
-/// The interface by which others name the module [name], or nothing.
+// The interface by which others name the module [name], or nothing.
 positional fn interface_of(c: &Checking.Checking, name: [u8]) -> [u8] {
   let run = c.run(name)
   let one = first(for it in c.others where it.own == run and it.name != run { it.name }) else { return "" }
@@ -359,7 +359,7 @@ export positional fn no_module(c: &Checking.Checking, node: u32, text: [u8]) {
 /// Tells that the import at [node] names no module.
 export positional fn missing_import(c: &Checking.Checking, node: u32) {
   let name = c.word(node, 1)
-  let token = c.tree.node(node).first + 1
+  let token = sat(c.tree.node(node).first + 1)
   let hidden = interface_of(&c, name)
   let near = near_module(&c, name)
   if hidden != "" {
@@ -884,7 +884,7 @@ export positional fn unknown_function(c: &Checking.Checking, callee: u32, name: 
     return
   }
   if name == "random" or name == "rand" {
-    let sea = if let one = c.m.randoms.get(0) then c.text(one.name) else "sea"
+    let sea = if c.m.randoms.count > 0 then c.text((c.m.randoms.get(0) else Modules.Random()).name) else "sea"
     let args = c.part(call, 1)
     c.book.c = if c.count(args) == 1 then c.tree.text_of(c.first(args)) else "6"
     c.tell(
@@ -936,7 +936,7 @@ positional fn no_position(c: &Checking.Checking, callee: u32, name: [u8]) {
 
 /// Tells that the module with the number [at] shows no function [name], which [callee] calls.
 export positional fn no_function(c: &Checking.Checking, callee: u32, at: u32, name: [u8]) {
-  if c.home_of(at)[0] == none { return }
+  if length(c.home_of(at)) == 0 { return }
   if is_position(name) {
     no_position(&c, callee, name)
     return

@@ -1,0 +1,21 @@
+/// Scripts: what the state holds of each, and how other code starts, stops and asks one.
+///
+///     script rest() { wait 3 seconds phase = .working }     // the field `rest` of the state, with `due` and `at`
+///
+/// The field says at which tick the script goes on, and in `at` where: `none` for one that does not run, `start` for one
+/// that begins with the next pass over the scripts, and then a variant for each `wait`.
+module Scripting
+import Checking
+import Core
+import Modules
+import Naming
+import Types
+
+const nowhere: u32 = Checking.nowhere
+
+/// The script [name] that each struct of the type [type] has, or `none`.
+export positional fn of_struct(c: &Checking.Checking, type: u32, name: [u8]) -> u32? {
+  let run = c.run(name)
+  let of = c.row(type).is.name
+  return first_position(for one in c.m.scripts.used() where one.name == run and one.of == of)
+}

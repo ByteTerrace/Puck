@@ -58,10 +58,15 @@ export struct Found {
   is_cut: bool = false      /// Whether a `wrap`, a `sat` or a `~` made it, so that its type counts.
   is_formula: bool = false  /// Whether it is a formula of fixed-point numbers that no place has stored.
   is_wide: bool = false     /// Whether a number in it that is written does not fit its type.
+  is_lent: bool = false     /// Whether a `&` stands before it, so that whoever gets it may write there.
   is_made: bool = false     /// Whether the place is room that was made for it, so that a name stands for it.
   can_drop: bool = false    /// Whether the call that gave it says that nobody has to take it.
   is_asked: bool = false    /// Whether a function gave it that says something of the result.
 }
+
+/// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place has
+/// it. One that the source leaves out is [nowhere].
+export struct Taken { node: u32 = nowhere value: u32 = nowhere found: Found = Found() }
 
 /// What the place of an expression asks of it.
 export struct Want {
@@ -69,8 +74,18 @@ export struct Want {
   is_place: bool = false    /// Whether what it gives is stored there, and not worked on.
 }
 
-/// What `break` and `continue` are about.
-export struct Around { step: u32 = nowhere is_block: bool = false locals: u32 = 0 }
+/// What `break` and `continue` are about: a `break` leaves [step], and a `continue` begins the next turn of [turn].
+export struct Around { step: u32 = nowhere turn: u32 = nowhere is_block: bool = false }
+
+/// The test that is written.
+export struct Test {
+  sort: Modules.Trial = .none
+  node: u32 = nowhere
+  line: u32 = nowhere       /// The one line that it is for, if it is for one.
+  report: u32 = nowhere     /// The address of its report, as a value.
+  names: u32 in 0..=7 = 0   /// How many names are written into that.
+  last: u32 = nowhere       /// The line with which a `workload` ends, the call that it times.
+}
 
 export struct Checking {
   kept: Supplies.Supply     /// What lasts as long as the module.
@@ -86,15 +101,18 @@ export struct Checking {
   given: Lists.List(Modules.Meaning)  /// What names stand for in the declaration that is read, the last one first.
   draft: Draft.Draft
   function: u32             /// The function that is written, or [nowhere].
+  brought: Maps.Map(u64, u32)  /// The number here of each function of another module that is called, by both numbers.
   fails: u32                /// The [Core.Op.attempt] whose `else` stands for what fails here, or [nowhere].
   around: Lists.List(Around)
   split: Lists.List(u32)    /// The names of the variables to whose members something is assigned.
   plays: bool               /// Whether the fields of the state go by their names here, as in `tick`.
   shades: bool              /// Whether a shader runs this.
+  draws: bool               /// Whether random numbers can be drawn here.
   is_constant: bool         /// Whether a constant is worked out.
   in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool
+  test: Test
   state: u32                /// The place of the state, where it has one.
   unknown: u32              /// The type of what has a mistake.
 }
@@ -360,7 +378,7 @@ export positional fn holds(c: &Checking, type: u32, one: u32) -> bool depth most
   if type == one { return true }
   let is = c.row(type).is
   if is.of != 0 and (c.holds(is.of, one) else false) { return true }
-  for given in c.types_in(is.given) { if c.holds(given, one) else false { return true } }
+  for given in c.types_in(is.given) { if (c.holds(given, one) else false) { return true } }
   if is.form != .record and is.form != .choice and is.form != .behaviour { return false }
   for part in c.listed(is.parts) { if part.type != 0 and (c.holds(part.type, one) else false) { return true } }
   return false
@@ -407,12 +425,6 @@ export positional fn tell(c: &Checking, code: Said.Code, node: u32, say: [u8], f
 export positional fn tell_at(c: &Checking, code: Said.Code, token: u32, say: [u8], first: [u8], second: [u8]) {
   let at = c.tree.tokens.token(token)
   c.book.tell(code, at.start, at.end, say, first, second)
-}
-
-/// [found] for a name, which goes on when the numbers without a type of this line are gone.
-export positional fn keep(c: &Checking, found: Found) -> Found {
-  let _ = &c
-  return found
 }
 
 /// What the language has by the name [name], whatever the module calls so.

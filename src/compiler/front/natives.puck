@@ -15,38 +15,37 @@ import Typing
 
 const nowhere: u32 = Checking.nowhere
 
-/// What [own] makes of the values [found], which stand at [nodes], in the call [node], where a [want] is due.
+/// What [own] makes of the values [taken] in the call [node], where a [want] is due.
 export positional fn made(
   c: &Checking.Checking,
   node: u32,
   own: Builtins.BuiltIn,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   want: u32,
 ) -> Checking.Found {
-  let first = found[0] else Checking.Found(is = .nothing)
-  let x = nodes[0] else node
+  let first = (taken[0] else Checking.Taken(found = Checking.Found(is = .nothing))).found
+  let x = (taken[0] else Checking.Taken(node = node)).node
   match own.does {
-    extreme { return extreme(&c, own, found, nodes, node, want) }
-    clamp { return clamped(&c, found, nodes, node, want) }
+    extreme { return extreme(&c, own, taken, node, want) }
+    clamp { return clamped(&c, taken, node, want) }
     absolute { return Operators.absolute(&c, first, node, x) }
     ones { return bits_counted(&c, own, first, node, x) }
     raw { return raw(&c, own, first, x) }
     whole { return whole(&c, own, first, node, x, want) }
-    turn { return turned(&c, own, found, nodes, node) }
+    turn { return turned(&c, own, taken, node) }
     swap { return swapped(&c, first, x) }
-    spread { return spread(&c, own, found, nodes, node) }
-    product { return product(&c, found, nodes, node) }
-    carryless { return of_two(&c, .multiply_carryless, found, nodes, .u64, .u64, .u128) }
-    checksum { return of_two(&c, .checksum, found, nodes, .u32, .u64, .u32) }
+    spread { return spread(&c, own, taken, node) }
+    product { return product(&c, taken, node) }
+    carryless { return of_two(&c, .multiply_carryless, taken, .u64, .u64, .u128) }
+    checksum { return of_two(&c, .checksum, taken, .u32, .u64, .u32) }
     root { return whole_root(&c, first, x) }
     square { return square_root(&c, first, node, x, want) }
     direction { return direction(&c, first, x) }
-    carry { return carried(&c, own, found, nodes, node) }
-    hash { return hashed(&c, found, nodes, node) }
+    carry { return carried(&c, own, taken, node) }
+    hash { return hashed(&c, taken, node) }
     rank { return ranked(&c, first, node, x) }
-    look_up { return looked_up(&c, found, nodes, node) }
-    ask { return asked(&c, own, found, nodes, node) }
+    look_up { return looked_up(&c, taken, node) }
+    ask { return asked(&c, own, taken, node) }
     rest {
       let _ = c.draft.put(Core.Step(op = .machine, number = u32(u8(own.op))), [])
       return Checking.Found(is = .nothing)
@@ -58,6 +57,14 @@ export positional fn made(
     }
     else { return c.broken() }
   }
+}
+
+positional fn found_at(c: &Checking.Checking, taken: [Checking.Taken], nth: u64) -> Checking.Found {
+  return if nth < length(taken) then taken[nth].found else c.broken()
+}
+
+positional fn node_at(taken: [Checking.Taken], nth: u64, node: u32) -> u32 {
+  return if nth < length(taken) then taken[nth].node else node
 }
 
 // Has [found] be a number of its type, or of [type] if it has none.
@@ -75,15 +82,14 @@ positional fn held(c: &Checking.Checking, found: Checking.Found, type: u32, node
 positional fn extreme(
   c: &Checking.Checking,
   own: Builtins.BuiltIn,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   node: u32,
   want: u32,
 ) -> Checking.Found {
   let op: Core.Op = if own.op == .least then .least else .greatest
-  var all = found[0] else c.broken()
-  for k in 1..length(found) {
-    all = Operators.arithmetic(&c, op, all, found[k], node, nodes[0] else node, nodes[k] else node, want)
+  var all = found_at(&c, taken, 0)
+  for k in 1..length(taken) {
+    all = Operators.arithmetic(&c, op, all, taken[k].found, node, node_at(taken, 0, node), node_at(taken, k, node), want)
     if all.is == .broken { return all }
   }
   return all
@@ -92,16 +98,15 @@ positional fn extreme(
 // `clamp(x, a, b)`, or `clamp(x)` between the ends of the place.
 positional fn clamped(
   c: &Checking.Checking,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   node: u32,
   want: u32,
 ) -> Checking.Found {
   let d = &c.draft
-  let x = found[0] else c.broken()
-  let at = nodes[0] else node
+  let x = found_at(&c, taken, 0)
+  let at = node_at(taken, 0, node)
   if not Operators.is_number(&c, x, at) { return c.broken() }
-  if length(found) == 1 {
+  if length(taken) == 1 {
     let kind = Operators.kind_of(&c, want)
     if kind == .none or kind == .bool or kind == .ptr or kind.is_float() {
       c.tell(
@@ -115,11 +120,11 @@ positional fn clamped(
     }
     return within_place(&c, x, want, node, at)
   }
-  let low = found[1] else c.broken()
-  let high = found[2] else c.broken()
+  let low = found_at(&c, taken, 1)
+  let high = found_at(&c, taken, 2)
   // Both ends beside each other, and the number between them.
-  let y = nodes[1] else node
-  let z = nodes[2] else node
+  let y = node_at(taken, 1, node)
+  let z = node_at(taken, 2, node)
   let above = Operators.arithmetic(&c, .greatest, x, low, node, at, y, want)
   if above.is == .broken { return above }
   let all = Operators.arithmetic(&c, .least, above, high, node, at, z, want)
@@ -213,7 +218,7 @@ positional fn bits_counted(
     let bits = Bounds.cyclic(kind.unsigned_of(), number).bits()
     let width = kind.width()
     let made = if op == .count_ones then u32(popcount(bits))
-        else if op == .leading_zeros then sat(u32(lzcnt(bits)) - (256 - width))
+        else if op == .leading_zeros then sat(u32(sat(u32(lzcnt(bits)) - sat(256u32 - width))))
         else min(u32(tzcnt(bits)), width)
     return Operators.value(&c, c.draft.number(type, made), type)
   }
@@ -331,14 +336,13 @@ positional fn whole(
 positional fn turned(
   c: &Checking.Checking,
   own: Builtins.BuiltIn,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   node: u32,
 ) -> Checking.Found {
-  let a = found[0] else c.broken()
-  let b = found[1] else c.broken()
-  let x = nodes[0] else node
-  let y = nodes[1] else node
+  let a = found_at(&c, taken, 0)
+  let b = found_at(&c, taken, 1)
+  let x = node_at(taken, 0, node)
+  let y = node_at(taken, 1, node)
   let kind = Operators.kind_of(&c, a.type)
   let is_single = Operators.lanes_of(&c, a.type) == 1
   let is_word = a.is == .value and is_single and (kind == .u32 or kind == .u64)
@@ -381,17 +385,16 @@ positional fn swapped(c: &Checking.Checking, found: Checking.Found, x: u32) -> C
 positional fn spread(
   c: &Checking.Checking,
   own: Builtins.BuiltIn,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   node: u32,
 ) -> Checking.Found {
-  let a = found[0] else c.broken()
-  let b = found[1] else c.broken()
+  let a = found_at(&c, taken, 0)
+  let b = found_at(&c, taken, 1)
   let base = if a.is == .value then a.type else b.type
   let kind = Operators.kind_of(&c, base)
   let is_right = (kind == .u32 or kind == .u64) and Operators.lanes_of(&c, base) == 1
   if (a.is == .exact and b.is == .exact) or not is_right {
-    if a.is == .exact and b.is == .exact { return needs_width(&c, node, nodes[0] else node) }
+    if a.is == .exact and b.is == .exact { return needs_width(&c, node, node_at(taken, 0, node)) }
     c.tell(
       .T001,
       node,
@@ -402,16 +405,16 @@ positional fn spread(
     return c.broken()
   }
   let type = Operators.bare(&c, base)
-  let one = Operators.number_in(&c, a, type, nodes[0] else node)
-  let other = Operators.number_in(&c, b, type, nodes[1] else node)
+  let one = Operators.number_in(&c, a, type, node_at(taken, 0, node))
+  let other = Operators.number_in(&c, b, type, node_at(taken, 1, node))
   if one == nowhere or other == nowhere { return c.broken() }
   let op: Core.Op = if own.op == .deposit then .deposit else .gather
   return Operators.value(&c, c.draft.pure(Core.Step(op = op, type = type), stack([one, other])), type)
 }
 
-positional fn product(c: &Checking.Checking, found: [Checking.Found], nodes: [u32], node: u32) -> Checking.Found {
-  let a = found[0] else c.broken()
-  let b = found[1] else c.broken()
+positional fn product(c: &Checking.Checking, taken: [Checking.Taken], node: u32) -> Checking.Found {
+  let a = found_at(&c, taken, 0)
+  let b = found_at(&c, taken, 1)
   let base = if a.is == .value then a.type else b.type
   let kind = Operators.kind_of(&c, base)
   let is_same = a.is != .value or b.is != .value or Operators.kind_of(&c, a.type) == Operators.kind_of(&c, b.type)
@@ -421,8 +424,8 @@ positional fn product(c: &Checking.Checking, found: [Checking.Found], nodes: [u3
     return c.broken()
   }
   let type = Operators.bare(&c, base)
-  let one = Operators.number_in(&c, a, type, nodes[0] else node)
-  let other = Operators.number_in(&c, b, type, nodes[1] else node)
+  let one = Operators.number_in(&c, a, type, node_at(taken, 0, node))
+  let other = Operators.number_in(&c, b, type, node_at(taken, 1, node))
   if one == nowhere or other == nowhere { return c.broken() }
   let wide = c.plain(if kind == .u64 then .u128 else if kind == .i64 then .i128 else if kind == .u128 then .u256 else .i256)
   return Operators.value(&c, c.draft.pure(Core.Step(op = .multiply, type = wide), stack([one, other])), wide)
@@ -432,14 +435,13 @@ positional fn product(c: &Checking.Checking, found: [Checking.Found], nodes: [u3
 positional fn of_two(
   c: &Checking.Checking,
   op: Core.Op,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   p: Kinds.Kind,
   q: Kinds.Kind,
   to: Kinds.Kind,
 ) -> Checking.Found {
-  let one = Operators.number_in(&c, found[0] else c.broken(), c.plain(p), nodes[0] else 0)
-  let other = Operators.number_in(&c, found[1] else c.broken(), c.plain(q), nodes[1] else 0)
+  let one = Operators.number_in(&c, found_at(&c, taken, 0), c.plain(p), node_at(taken, 0, 0))
+  let other = Operators.number_in(&c, found_at(&c, taken, 1), c.plain(q), node_at(taken, 1, 0))
   if one == nowhere or other == nowhere { return c.broken() }
   let type = c.plain(to)
   return Operators.value(&c, c.draft.pure(Core.Step(op = op, type = type), stack([one, other])), type)
@@ -540,35 +542,34 @@ export positional fn carry_type(c: &Checking.Checking, word: u32, adds: bool) ->
 positional fn carried(
   c: &Checking.Checking,
   own: Builtins.BuiltIn,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   node: u32,
 ) -> Checking.Found {
   let word = c.plain(.u64)
-  let one = Operators.number_in(&c, found[0] else c.broken(), word, nodes[0] else node)
-  let other = Operators.number_in(&c, found[1] else c.broken(), word, nodes[1] else node)
-  let third = found[2] else c.broken()
+  let one = Operators.number_in(&c, found_at(&c, taken, 0), word, node_at(taken, 0, node))
+  let other = Operators.number_in(&c, found_at(&c, taken, 1), word, node_at(taken, 1, node))
+  let third = found_at(&c, taken, 2)
   if third.is != .value or Operators.kind_of(&c, third.type) != .bool {
-    if third.is != .broken { Operators.mismatch(&c, third, c.plain(.bool), nodes[2] else node) }
+    if third.is != .broken { Operators.mismatch(&c, third, c.plain(.bool), node_at(taken, 2, node)) }
     return c.broken()
   }
   if one == nowhere or other == nowhere { return c.broken() }
   let adds = own.op == .add_carry
   let type = carry_type(&c, word, adds)
-  let step = Core.Step(op = .carry, type = type, sort = u8(own.op))
+  let step = Core.Step(op = .carry, sort = u8(own.op), type = type)
   return Operators.value(&c, c.draft.pure(step, stack([one, other, third.value])), type)
 }
 
-positional fn hashed(c: &Checking.Checking, found: [Checking.Found], nodes: [u32], node: u32) -> Checking.Found {
-  let first = found[0] else c.broken()
+positional fn hashed(c: &Checking.Checking, taken: [Checking.Taken], node: u32) -> Checking.Found {
+  let first = found_at(&c, taken, 0)
   let long = c.plain(.u64)
-  if first.is == .exact { return needs_width(&c, node, nodes[0] else node) }
+  if first.is == .exact { return needs_width(&c, node, node_at(taken, 0, node)) }
   if first.is != .value { return c.broken() }
   let row = c.row(first.type)
   if row.traits & (.holds_view | .addressed) != .none {
     c.tell(
       .T011,
-      nodes[0] else node,
+      node_at(taken, 0, node),
       "`hash` needs a type with no views\nhelp: To hash text, use `MulCrc.hash`.\nplaceholder: 0",
       "",
       "",
@@ -576,10 +577,10 @@ positional fn hashed(c: &Checking.Checking, found: [Checking.Found], nodes: [u32
     return c.broken()
   }
   if c.shades { c.tell(.E003, node, "A shader cannot use {a}", "`hash`", "") }
-  let one = held(&c, first, first.type, nodes[0] else node)
+  let one = held(&c, first, first.type, node_at(taken, 0, node))
   if row.traits & .open != .none { c.compares(first.type, node) }
-  let seed = if length(found) < 2 then c.draft.number(long, 0)
-      else Operators.number_in(&c, found[1], long, nodes[1] else node)
+  let seed = if length(taken) < 2 then c.draft.number(long, 0)
+      else Operators.number_in(&c, found_at(&c, taken, 1), long, node_at(taken, 1, node))
   if seed == nowhere { return c.broken() }
   let step = Core.Step(op = .hash, type = long, number = first.type)
   return Operators.value(&c, c.draft.pure(step, stack([one.value, seed])), long)
@@ -619,8 +620,8 @@ positional fn ranked(c: &Checking.Checking, found: Checking.Found, node: u32, x:
   return Operators.value(&c, c.draft.pure(Core.Step(op = .rank, type = long, number = found.type), stack([one.value])), long)
 }
 
-positional fn looked_up(c: &Checking.Checking, found: [Checking.Found], nodes: [u32], node: u32) -> Checking.Found {
-  let table = found[0] else c.broken()
+positional fn looked_up(c: &Checking.Checking, taken: [Checking.Taken], node: u32) -> Checking.Found {
+  let table = found_at(&c, taken, 0)
   let d = &c.draft
   let byte = c.plain(.u8)
   let is = c.row(table.type).is
@@ -630,16 +631,16 @@ positional fn looked_up(c: &Checking.Checking, found: [Checking.Found], nodes: [
   if count != Edges.of(16) or c.row(is.of).is.kind != .u8 {
     c.tell(
       .T018,
-      nodes[0] else node,
+      node_at(taken, 0, node),
       "`look_up` takes a byte from a table of 16\nhelp: Give it a `[u8; 16]`. Any other table is read by index.",
       "",
       "",
     )
     return c.broken()
   }
-  let at = Operators.number_in(&c, found[1] else c.broken(), byte, nodes[1] else node)
+  let at = Operators.number_in(&c, found_at(&c, taken, 1), byte, node_at(taken, 1, node))
   if at == nowhere { return c.broken() }
-  let _ = d.check(.nibble, stack([at]), byte, nodes[1] else node, nowhere)
+  let _ = d.check(.nibble, stack([at]), byte, node_at(taken, 1, node), nowhere)
   let there = d.pure(Core.Step(op = .element, type = d.place_type(is.of, false)), stack([d.atom(table.value, 0), at]))
   return Operators.value(&c, d.work(Core.Step(op = .load, type = is.of), stack([there])), Operators.bare(&c, is.of))
 }
@@ -648,8 +649,7 @@ positional fn looked_up(c: &Checking.Checking, found: [Checking.Found], nodes: [
 positional fn asked(
   c: &Checking.Checking,
   own: Builtins.BuiltIn,
-  found: [Checking.Found],
-  nodes: [u32],
+  taken: [Checking.Taken],
   node: u32,
 ) -> Checking.Found {
   let word = c.plain(.u32)
@@ -657,11 +657,11 @@ positional fn asked(
   let is_question = own.op == .processor or own.op == .enabled_state
   let type = if own.op == .enabled_state then c.plain(.u64) else four
   let all = stack(Lists.List(u32))
-  for k in 0..length(found) {
-    let one = Operators.number_in(&c, found[k], if is_question then word else four, nodes[k] else node)
+  for k in 0..length(taken) {
+    let one = Operators.number_in(&c, taken[k].found, if is_question then word else four, node_at(taken, k, node))
     if one == nowhere { return c.broken() }
     c.draft.room.push(&all, one)
   }
-  let step = Core.Step(op = .machine, type = type, number = u32(u8(own.op)), node = node)
+  let step = Core.Step(op = .machine, type = type, node = node, number = u32(u8(own.op)))
   return Operators.value(&c, c.draft.work(step, all.used()), type)
 }

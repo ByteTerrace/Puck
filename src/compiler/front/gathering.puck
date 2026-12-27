@@ -138,6 +138,17 @@ export positional fn due(c: &Checking.Checking, way: Builtins.Way, want: u32) ->
   }
 }
 
+/// The answer in front of the first turn. The ways that go by what a turn gives have one of its type once that is known
+/// ([Draft.begins_with]).
+export positional fn begins_as(c: &Checking.Checking, way: Builtins.Way) -> u32 {
+  let d = &c.draft
+  return match way {
+    any { d.number(c.plain(.bool), 0) }
+    all { d.number(c.plain(.bool), 1) }
+    else { d.number(c.plain(.u32), 0) }
+  }
+}
+
 /// How many bits a block of [count] elements has to have, one for each: 8, 16, 32 or 64, or 0 for any other number.
 export positional fn bits_of(count: Edges.End) -> u32 {
   return if count == Edges.of(8) then 8

@@ -187,6 +187,7 @@ export enum Check {
   given              /// What may be none is there: the operand is whether it is.
   holds              /// The truth value holds.
   claim              /// What the function [Step.other] asks in its clause [Step.number] holds for the operands.
+  keeps              /// What the `where` of the struct [Step.type] says in its clause [Step.number] holds for the value.
   widens             /// The low bits of the first are what the wider type would have.
   scales             /// All of a formula fits 256 bits.
   whole_steps        /// Both fall on whole steps of the type.

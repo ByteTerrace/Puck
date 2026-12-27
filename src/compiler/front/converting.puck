@@ -180,9 +180,10 @@ positional fn of_choice(c: &Checking.Checking, found: Checking.Found, type: u32,
   }
   let d = &c.draft
   let own = c.plain(is.kind)
-  let one = if let number = d.constant(found.value) { d.number_in(own, number, 0) } else {
-    d.pure(Core.Step(op = .raw, type = own), stack([found.value]))
-  }
+  let is_known = d.constant(found.value) != none
+  let number = d.constant(found.value) else Edges.End()
+  let one = if is_known then d.number_in(own, number, 0)
+      else d.pure(Core.Step(op = .raw, type = own), stack([found.value]))
   Operators.fits(&c, one, type, x)
   return Operators.value(&c, one, type)
 }

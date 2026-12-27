@@ -741,6 +741,23 @@ positional fn carry(d: &Draft, step: u32, type: u32, nth: u32, name: u32) -> u32
   ))
 }
 
+/// Has the variable [local], which open loops carry, begin with [value] and be of the type [type]: what it stands for
+/// was not known where these began.
+export positional fn begins_with(d: &Draft, local: u32, type: u32, value: u32) {
+  if let own = &d.locals.used()[local] { own.type = type }
+  var is_first = true
+  for one in d.open_ones.used() {
+    if one.step == nowhere or d.step(one.step).op != .loop { continue }
+    let nth = first_position(for it in one.carried.each(d.carried.used()) where it == local) else { continue }
+    let skips: u32 = if one.next == nowhere then 0 else 1
+    let step = d.step(one.step)
+    let params = (d.regions.get(step.region) else Core.Region()).params
+    if let row = &d.values.used()[i64(params.at) + nth + skips] { row.type = type }
+    if is_first { let _ = d.operands.set(index = i64(step.operands.at) + nth + skips, item = value) }
+    is_first = false
+  }
+}
+
 /// The number that the loop [at] counts, in the turn that is written.
 export positional fn counter(d: &Draft, at: u32) -> u32 {
   let region = d.regions.get(d.step(at).region) else Core.Region()

@@ -145,7 +145,7 @@ export positional fn lives(c: &Checking.Checking, at: Checking.Found, name: u32,
   let truth = c.plain(.bool)
   let number = load(&c, part_of(&c, at, .number), c.plain(.u64))
   let is_same = d.pure(Core.Step(op = .equal, type = truth), stack([d.atom(name, 2), number]))
-  let way = d.begin_way(Core.Step(op = .branch, type = truth, node = node, flags = .made), stack([is_same]))
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made, type = truth, node = node), stack([is_same]))
   let _ = d.enter(way)
   let rows = view_of(&c, at, .rows, false)
   let ages = view_of(&c, at, .ages, false)
@@ -191,7 +191,7 @@ export positional fn remove(c: &Checking.Checking, at: Checking.Found, name: u32
   let d = &c.draft
   let truth = c.plain(.bool)
   let there = lives(&c, at, name, node)
-  let way = d.begin_way(Core.Step(op = .branch, node = node, flags = .made), stack([there]))
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([there]))
   let _ = d.enter(way)
   let slot = d.atom(name, 0)
   let long = c.plain(.u64)
@@ -232,7 +232,7 @@ export positional fn coming(c: &Checking.Checking, at: Checking.Found, node: u32
   let taken = room_for(&c, at, node)
   let flag = if taken == nowhere then d.number(c.plain(.bool), 0) else d.atom(taken, 0)
   let slot = if taken == nowhere then d.number(c.plain(.u64), 0) else d.atom(taken, 1)
-  let way = d.begin_way(Core.Step(op = .branch, node = node, flags = .made), stack([flag]))
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([flag]))
   let _ = d.enter(way)
   assume_below(&c, slot, max(is.count, 1), node)
   return Coming(at = at, way = way, slot = slot, there = element_of(&c, at, .members, slot))
@@ -249,7 +249,7 @@ positional fn room_for(c: &Checking.Checking, at: Checking.Found, node: u32) -> 
   let last = d.number(long, i256(greatest(u32)) - many)
   let has = d.pure(Core.Step(op = .at_most, type = c.plain(.bool)), stack([made, last]))
   let maybe = Typing.optional(&c, long)
-  let way = d.begin_way(Core.Step(op = .branch, type = maybe, node = node, flags = .made), stack([has]))
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made, type = maybe, node = node), stack([has]))
   let _ = d.enter(way)
   let taken = keep(&c, "allocate", stack([view_of(&c, at, .rows, true), view_of(&c, at, .ages, true)]), node)
   let none_there = d.make(maybe, stack([d.number(c.plain(.bool), 0), d.number(long, 0)]))
@@ -363,7 +363,7 @@ export positional fn begin(
   let number = load(&c, part_of(&c, at, .number), long)
   var own = Round(at = at)
   if may_move(&c, node, at.type) {
-    written_down(&c, &own, node, changed)
+    own = written_down(&c, at, node, changed)
     let k = d.counter(own.inner)
     let twice = d.pure(Core.Step(op = .multiply, type = long), stack([k, d.number(long, 2)]))
     let slot = load(&c, element_at(&c, own.left, twice), word)
@@ -372,7 +372,7 @@ export positional fn begin(
     let name = d.make(Typing.names_of(&c, at.type), stack([slot, age, number]))
     // One that is gone by now gets no turn.
     let there = lives(&c, at, name, node)
-    let way = d.begin_way(Core.Step(op = .branch, node = node, flags = .made), stack([there]))
+    let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([there]))
     let _ = d.enter(way)
     own.guard = way
     named(&c, own, name, slot, names, second, node)
@@ -381,18 +381,18 @@ export positional fn begin(
   let words = (max(c.row(at.type).is.count, 1) - 1) / 64 + 1
   var base = nowhere
   if words > 1 {
-    let step = Core.Step(op = .loop, node = node, type = word, flags = .counts)
+    let step = Core.Step(op = .loop, flags = .counts, type = word, node = node)
     own.outer = d.begin_loop(step, stack([d.number(word, 0), d.number(word, words)]), word, changed)
     let i = d.counter(own.outer)
     ends_unless(&c, own.outer, d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([i, d.number(word, words)])), node)
     base = d.pure(Core.Step(op = .multiply, type = word), stack([i, d.number(word, 64)]))
   }
   let first = load(&c, element_of(&c, at, .rows, if words > 1 then d.counter(own.outer) else d.number(word, 0)), long)
-  own.left = d.declare(Draft.Local(stands = .value, type = long, value = first, changes = true))
+  own.left = d.declare(Draft.Local(type = long, stands = .value, value = first, changes = true))
   let all = stack(Lists.List(u32))
   d.room.push_all(&all, changed)
   d.room.push(&all, own.left)
-  own.inner = d.begin_loop(Core.Step(op = .loop, node = node, flags = .made), [], 0, all.used())
+  own.inner = d.begin_loop(Core.Step(op = .loop, flags = .made, node = node), [], 0, all.used())
   if own.outer == nowhere { own.outer = own.inner }
   let left = d.standing(own.left)
   let has = d.pure(Core.Step(op = .unequal, type = c.plain(.bool)), stack([left, d.number(long, 0)]))
@@ -410,7 +410,7 @@ export positional fn begin(
 // Leaves the loop [at] unless [asked] holds.
 positional fn ends_unless(c: &Checking.Checking, at: u32, asked: u32, node: u32) {
   let d = &c.draft
-  let test = d.begin_way(Core.Step(op = .branch, node = node, flags = .made), stack([asked]))
+  let test = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([asked]))
   let _ = d.enter(test)
   d.leave(test, [])
   d.end()
@@ -464,8 +464,9 @@ positional fn element_at(c: &Checking.Checking, view: u32, nth: u32) -> u32 {
 }
 
 // Writes down the names of all members, and begins a loop over them. [Round.left] is the view of these.
-positional fn written_down(c: &Checking.Checking, own: &Round, node: u32, changed: [u32]) {
+positional fn written_down(c: &Checking.Checking, at: Checking.Found, node: u32, changed: [u32]) -> Round {
   let d = &c.draft
+  var own = Round(at = at)
   let long = c.plain(.u64)
   let word = c.plain(.u32)
   let most = max(c.row(own.at.type).is.count, 1)
@@ -481,11 +482,12 @@ positional fn written_down(c: &Checking.Checking, own: &Round, node: u32, change
     stack([own.left, view_of(&c, own.at, .rows, false), view_of(&c, own.at, .ages, false)]),
     node,
   )
-  let step = Core.Step(op = .loop, node = node, type = word, flags = .counts)
+  let step = Core.Step(op = .loop, flags = .counts, type = word, node = node)
   own.inner = d.begin_loop(step, stack([d.number(word, 0), many.value]), word, changed)
   own.outer = own.inner
   let k = d.counter(own.inner)
   ends_unless(&c, own.inner, d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([k, many.value])), node)
+  return own
 }
 
 /// Ends the loop that [begin] began.
@@ -510,7 +512,7 @@ export positional fn end(c: &Checking.Checking, own: Round) {
 
 // ---- Whether a turn changes what the loop goes over
 
-/// Whether something in the loop [node] may add or remove members of the population [type].
+// Whether something in the loop [node] may add or remove members of the population [type].
 positional fn may_move(c: &Checking.Checking, node: u32, type: u32) -> bool {
   let d = &c.draft
   let names = d.locals.count
@@ -518,7 +520,7 @@ positional fn may_move(c: &Checking.Checking, node: u32, type: u32) -> bool {
   var moves = false
   // The names that lines in it give have a type that a guess can go by, until their block ends.
   let blocks = stack(Lists.List(Block))
-  for at in node + 1..max(node + 1, end) {
+  for at in sat(node + 1)..end {
     while (blocks.last() else Block(end = nowhere)).end <= at bound nowhere {
       let one = blocks.pop() else { break }
       d.locals.truncate(one.names)
@@ -607,9 +609,10 @@ positional fn reaches(c: &Checking.Checking, type: u32, of: u32) -> bool depth C
   return is.form == .record and any(for part in c.parts(type) { reaches(&c, part.type, of) else true })
 }
 
-/// Which of the calls on a population the name [text] is.
+/// What a call does with a population.
 export enum Change { none add remove clear }
 
+/// Which of these the name [text] says.
 export positional fn change(text: [u8]) -> Change {
   return if text == "add" then .add else if text == "remove" then .remove else if text == "clear" then .clear else .none
 }

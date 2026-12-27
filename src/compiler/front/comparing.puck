@@ -171,7 +171,7 @@ positional fn numbers(
   let second = Operators.kind_of(&c, b.type)
   let is_float = first.is_float() or second.is_float()
   let is_fixed = first.is_fixed() or second.is_fixed()
-  if is_float and is_fixed or (is_fixed and first.is_fixed() and second.is_fixed() and first != second) {
+  if (is_float and is_fixed) or (is_fixed and first.is_fixed() and second.is_fixed() and first != second) {
     return unlike(&c, a, b, node, x, y)
   }
   let base = if a.is == .exact then b.type else if b.is == .exact then a.type
@@ -249,8 +249,7 @@ positional fn asks_whole_steps(
   let own = Edges.power(Operators.kind_of(&c, base).fraction())
   let is_first = d.value(left).unit != 0 and d.unit(left).rest(own) == Edges.End() and d.unit(left) != own
   let is_second = d.value(right).unit != 0 and d.unit(right).rest(own) == Edges.End() and d.unit(right) != own
-  let _ = &a
-  let _ = &b
+  let _ = a.is == b.is
   if is_first or is_second { let _ = d.check(.whole_steps, stack([left, right]), base, node, nowhere) }
 }
 
@@ -375,14 +374,14 @@ positional fn views(
     }
   }
   let bool_type = c.plain(.bool)
-  let step = Core.Step(op = .is_same, type = bool_type, number = one.of, node = node)
+  let step = Core.Step(op = .is_same, type = bool_type, node = node, number = one.of)
   if one.count == two.count {
     let made = d.work(step, stack([one.address, two.address, one.count]))
     return truth(&c, if op == .equal then made else opposite(&c, made))
   }
   // As many elements first, and only then what they are.
   let alike = d.pure(Core.Step(op = .equal, type = bool_type), stack([one.count, two.count]))
-  let at = d.begin_way(Core.Step(op = .branch, type = bool_type, node = node, flags = .choice), stack([alike]))
+  let at = d.begin_way(Core.Step(op = .branch, flags = .choice, type = bool_type, node = node), stack([alike]))
   let _ = d.enter(at)
   let short = if d.constant(one.count) != none then one.count else two.count
   let made = d.work(step, stack([one.address, two.address, short]))

@@ -93,7 +93,7 @@ export positional fn type_to_make(c: &Checking.Checking, node: u32) -> u32 {
   if Typing.is_type(kind) { return Typing.said(&c, node, .local) }
   if kind == .Name or kind == .Select {
     let type = Typing.type_in(&c, node)
-    return if type == 0 then 0 else Typing.given_none(&c, node, type)
+    return if type == 0 then 0 else Typing.alone(&c, node, type)
   }
   if kind != .Invoke { return 0 }
   let callee = c.first(node)
@@ -121,17 +121,22 @@ export positional fn needs_raw(c: &Checking.Checking, node: u32, what: [u8]) {
   )
 }
 
-/// Tells that a population whose members have scripts or populations cannot be a local, as [part] of [node] says it.
-export positional fn no_local_population(c: &Checking.Checking, node: u32, part: u32) {
-  let type = Typing.said(&c, part, .local)
-  let _ = type
+/// Whether the population [type] can live as long as the block that declares it at [node]. One whose members hold
+/// populations or have scripts cannot, which is told.
+export positional fn can_be_local(c: &Checking.Checking, type: u32, node: u32) -> bool {
+  let of = c.row(c.row(type).is.of)
+  let waits = any(for one in c.m.scripts.used() { one.of != 0 and one.of == of.is.name })
+  if of.traits & .peopled == .none and not waits { return true }
   c.tell(
     .T048,
     node,
-    "The member type holds a population, so its population cannot be a local\nhelp: Declare it in the state instead.\nplaceholder: ",
+    if waits
+        then "The member type has a script, so its population cannot be a local\nnote: A script waits beyond the block in which the local lives.\nhelp: Make it a field of `state`, or a member of a struct in the state.\nplaceholder: "
+        else "The member type holds a population, so its population cannot be a local\nhelp: Declare it in the state instead.\nplaceholder: ",
     "",
     "",
   )
+  return false
 }
 
 /// Tells that [one] says no type, which the call [node] of a function of the language needs first.

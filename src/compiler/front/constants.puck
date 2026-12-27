@@ -59,8 +59,8 @@ export positional fn imported(c: &Checking.Checking, home: u32, at: u32) -> u32 
   let m = &c.home_of(home)[0] else { return at }
   let name = m.name
   let all = c.m.constants.used()
-  let had = first_position(for one in all where one.home == name and one.there == at and one.home != 0)
-  if let one = had { return one }
+  let had = first_position(for one in all where one.home == name and one.there == at and one.home != 0) else nowhere
+  if had != nowhere { return had }
   var own = m.constants.get(at) else { return at }
   own.home = name
   own.there = at
@@ -112,7 +112,7 @@ export positional fn element(c: &Checking.Checking, found: Checking.Found, node:
     let k = known.near()
     if k >= 0 and k < own.count and own.home == 0 and c.row(own.type).traits & .entries == .none {
       let each = atoms_in(&c, own.type)
-      let at: u32 = sat(own.numbers.at + sat(u32(k)) * each)
+      let at: u32 = sat(own.numbers.at + sat(sat(u32(k)) * each))
       return Operators.value(&c, valued(&c, nowhere, Spans.Span(at = at, count = each), own.type), own.type)
     }
   }
@@ -211,7 +211,10 @@ export positional fn known(c: &Checking.Checking, at: u32, to: &Lists.List(Edges
     } else if step.op == .text {
       c.work.push(&to, Edges.of(step.number))
     } else if step.op == .vector {
-      for lane in d.reads(step) { c.work.push(&to, d.constant(lane) else { return false }) }
+      for lane in d.reads(step) {
+        let own = d.constant(lane) else { return false }
+        c.work.push(&to, own)
+      }
     } else {
       return false
     }

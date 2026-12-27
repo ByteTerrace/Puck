@@ -206,8 +206,11 @@ export struct Script {
   gives: u32 = 0
 }
 
+/// What a test is for.
+export enum Trial { none example property identity workload }
+
 /// A test of a function: what it is, and the function that it is behind.
-export struct Test { function: u32 = nowhere of: u32 = nowhere sort: u32 = 0 node: u32 = nowhere }
+export struct Test { function: u32 = nowhere of: u32 = nowhere sort: Trial = .none node: u32 = nowhere }
 
 /// What a function does with memory that it is handed ([Lifetimes]).
 export struct Kept { words: u64x4 = u64x4(0) }
