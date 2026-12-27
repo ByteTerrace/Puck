@@ -1,0 +1,254 @@
+/// What a field of a world holds after each tick of a run. The worlds are held before the first tick, and the console
+/// has them do one tick after another and reads the field behind each (`spec/console.md`). So the code that plays is
+/// that of any other run, which is much faster than what [Replays] can do, and the states and recordings are the same.
+///
+/// The node ends with the last tick before anybody can read it. What the field holds then stands in the `state.txt` of
+/// the run. The module is raw because the run calls [begun] by its address.
+raw module FieldTimes
+import Arenas
+import Consoles
+import Consoling
+import Lists
+import Os
+import Running
+import Shell
+import Supplies
+import Texts
+
+/// From the tick [tick] on the field holds what the lines [value] say.
+export struct Change { tick: u64 = 0 value: [u8] = "" }
+
+/// The field in one world of the run: more than one can have it, as those of `worlds/meadow` do.
+export struct Source {
+  world: [u8] = ""
+  says: [u8] = ""                /// The name of the field, with that of the world in front of it.
+  changes: Lists.List(Change)
+  last: u64 = 0                  /// The last tick after which it was read.
+}
+
+/// A run to be looked at. It stays where it is from [open] to [close].
+export struct Times {
+  m: ptr                      // The [Shell.Shell] of the command.
+  root: [u8]                  // The store of the run.
+  field: [u8]
+  arena: Arenas.Arena         // The run gives back what is made in the memory of the command while it plays.
+  room: Supplies.Supply
+  sources: Lists.List(Source)
+  why: [u8]                   /// Why it was not read to the end, or nothing.
+}
+
+/// Makes [t] ready to look at the [field] in the run whose store will be [root]. Returns `false` without memory.
+export positional fn open(t: &Times, m: &Shell.Shell, root: [u8], field: [u8]) -> bool {
+  t.m = address(m)
+  t.root = root
+  t.field = field
+  t.why = "the run did not begin"
+  if not t.arena.open(by = &m.system, first = 1 << 20) { return false }
+  t.room.open(&t.arena.source)
+  return true
+}
+
+/// Gives back its memory.
+export positional fn close(t: &Times) { t.arena.close() }
+
+/// What [Running.play_watched] needs to look at [t]. The words of the run have to say `--paused`.
+export positional fn watcher(t: &Times) -> Running.Watcher {
+  return Running.Watcher(
+    given = address(t),
+    begun = address(begun),
+    stopped = null,
+    ended = null,
+    seconds = 0,
+    quiet = true,
+  )
+}
+
+fn begun(given: ptr, process: u32) {
+  let t = &view_from_pointer(&[Times], given, 1)[0]
+  let m = &view_from_pointer(&[Shell.Shell], t.m, 1)[0]
+  t.why = ""
+  let at = Os.reserve(bytes = size(Consoling.Place))
+  var goes_on = false
+  if at == null {
+    t.why = "the system gives no memory"
+  } else {
+    let p = &view_from_pointer(&[Consoling.Place], at, 1)[0]
+    p.root = t.root
+    goes_on = look(&t, &m, &p)
+    p.node.close()
+    Os.release(at = at)
+  }
+  // Nobody else would let these worlds go on, and the command would wait for them.
+  if not goes_on { Os.end_process(process = process) }
+}
+
+// How many bytes one script may tell. The node holds four times that, and a value of 8 bytes can be the text `0,`.
+const told_each: u64 = Consoles.told_most / 4
+
+// Reads the field before the first tick and after each until the run is over. Returns whether the worlds go on or have
+// ended.
+positional fn look(t: &Times, m: &Shell.Shell, p: &Consoling.Place) -> bool {
+  let session = stack([u8; Consoles.id_bytes])
+  let until = sat(Os.now_ns() + 30000000000)
+  while Consoling.reach(&m, &p) != "" and Os.times_asked() == 0 unbounded {
+    if Os.now_ns() >= until {
+      t.why = "the console of the worlds does not open"
+      return false
+    }
+    Os.sleep_ms(milliseconds = 1)
+  }
+  if not Consoling.new_id(session) { return false }
+  // The ticks are those of the fastest world that has the field, so none of any is passed over.
+  let worlds = stack(Lists.List(Consoles.Standing))
+  let unknown = Consoling.standings(&m, &p, &worlds)
+  if unknown != "" {
+    t.why = t.room.copy(unknown)
+    return false
+  }
+  var bytes: u64 = 0
+  var fastest: [u8] = ""
+  var rate: u32 = 0
+  for one in worlds.used() {
+    let says = t.room.joined([one.family, ".", t.field])
+    let first = asked(&m, &p, session, says)
+    if first.status != .completed {
+      if t.why == "" { t.why = t.room.copy(why_of(first)) }
+      continue
+    }
+    let made = stack(Source)
+    made.world = t.room.copy(one.family)
+    made.says = says
+    t.room.push(&t.sources, made)
+    let _ = take(&t, &m, first)
+    let own = &t.sources.used()[sat(t.sources.count - 1)] else { continue }
+    sat(bytes += length(held_by(own.changes.used(), own.changes.count)))
+    if one.rate > rate {
+      fastest = own.world
+      rate = one.rate
+    }
+  }
+  if t.sources.count == 0 { return asked(&m, &p, session, "resume").status == .completed }
+  t.why = ""
+  let ways = t.sources.count + 1
+  if ways > Consoles.steps_most {
+    t.why = "too many worlds have it"
+    return asked(&m, &p, session, "resume").status == .completed
+  }
+  let each = clamp(told_each / max(bytes, 1), 1, u64(Consoles.steps_most / ways))
+  let script = stack(Lists.List(u8))
+  for _ in 0..each {
+    t.room.push_all(&script, t.room.joined(["step(1, world = ", fastest, ")\n"]))
+    for one in t.sources.used() { t.room.push_all(&script, t.room.joined([one.says, "\n"])) }
+  }
+  while Os.times_asked() == 0 unbounded {
+    let mark = m.arena.mark()
+    let answer = asked(&m, &p, session, script.used())
+    let is_whole = take(&t, &m, answer)
+    if not is_whole or answer.status != .completed {
+      // A node that ends does not go on, and says so of what it did not do.
+      let is_end = answer.status == .unknown or any(for one in answer.lines { one.why == over })
+      if not is_end { t.why = t.room.copy(why_of(answer)) }
+      m.arena.reset(mark)
+      return is_end or asked(&m, &p, session, "resume").status == .completed
+    }
+    m.arena.reset(mark)
+  }
+  return true
+}
+
+const over: [u8] = "not done: the node ended"
+
+positional fn why_of(answer: Consoling.Answer) -> [u8] {
+  for one in answer.lines { if one.status != .completed { return one.why } }
+  return answer.why
+}
+
+// Has the worlds do what [script] says, and waits for the end of that.
+positional fn asked(
+  m: &Shell.Shell,
+  p: &Consoling.Place,
+  session: [u8; Consoles.id_bytes],
+  script: [u8],
+) -> Consoling.Answer {
+  let id = stack([u8; Consoles.id_bytes])
+  if not Consoling.new_id(id) { return Consoling.Answer(status = .refused, why = "the system gives no random bytes") }
+  var answer = Consoling.begin(&m, &p, script, id, session)
+  while answer.status == .pending and Os.times_asked() == 0 unbounded { answer = Consoling.ask(&m, &p, id, 1000) }
+  return answer
+}
+
+// Notes what [answer] says of the field where that is something new. Returns whether each step was done.
+positional fn take(t: &Times, m: &Shell.Shell, answer: Consoling.Answer) -> bool {
+  for one in answer.lines {
+    if one.status != .completed { return false }
+    let nth = first_position(for it in t.sources.used() where it.says == one.says) else { continue }
+    let own = &t.sources.used()[nth] else { continue }
+    let tick = one.tick else { continue }
+    let line = stack([one])
+    let value = Consoling.text_of(&m.room, Consoling.Answer(status = .completed, lines = line))
+    own.last = tick
+    if own.changes.count > 0 and held_by(own.changes.used(), own.changes.count) == value { continue }
+    t.room.push(&own.changes, Change(tick = tick, value = t.room.copy(value)))
+  }
+  return length(answer.lines) > 0
+}
+
+// What the field holds after the first [count] changes.
+positional fn held_by(all: [Change], count: u64) -> [u8] {
+  return if count == 0 then "" else (all[count - 1] else Change()).value
+}
+
+/// Whether the field held one value in each world, from before the first tick on.
+export positional fn is_still(t: &Times) -> bool { return all(for one in t.sources.used() { one.changes.count == 1 }) }
+
+/// Where two runs come to something else: after the tick [first] one holds the lines [one] and the other [other]. From
+/// [again] on they hold the same once more, up to the end, or it is 0.
+export struct Parted { is_there: bool = false first: u64 = 0 one: [u8] = "" other: [u8] = "" again: u64 = 0 }
+
+/// Compares the changes of two runs from their first tick on.
+export positional fn parted(a: [Change], b: [Change]) -> Parted {
+  let to = stack(Parted())
+  var i: u64 = 0
+  var j: u64 = 0
+  while i < length(a) or j < length(b) bound greatest(u32) {
+    let next_a = (a[i] else Change(tick = greatest(u64))).tick
+    let next_b = (b[j] else Change(tick = greatest(u64))).tick
+    let tick = min(next_a, next_b)
+    if next_a == tick { sat(i += 1) }
+    if next_b == tick { sat(j += 1) }
+    let one = held_by(a, i)
+    let other = held_by(b, j)
+    if one == other {
+      if to.is_there and to.again == 0 { to.again = tick }
+      continue
+    }
+    to.again = 0
+    if to.is_there { continue }
+    to.is_there = true
+    to.first = tick
+    to.one = one
+    to.other = other
+  }
+  return to
+}
+
+example {
+  // A fault that takes itself back.
+  let a = stack([
+    Change(tick = 0, value = "fine"),
+    Change(tick = 7, value = "forged"),
+    Change(tick = 9, value = "fine")
+  ])
+  let still = stack([Change(tick = 0, value = "fine")])
+  let one = parted(a, still)
+  one.is_there and one.first == 7 and one.one == "forged" and one.other == "fine" and one.again == 9
+  // One that stays, and one that stays away where nobody plays.
+  let stays = parted(a[0..2], still)
+  stays.is_there and stays.first == 7 and stays.again == 0
+  let away = parted(still, a[0..2])
+  away.is_there and away.first == 7 and away.one == "fine" and away.other == "forged"
+  // What moves by itself is no fault, and one that comes back and goes again is not over.
+  not parted(a, a).is_there
+  let twice = stack([a[0], a[1], a[2], Change(tick = 12, value = "forged")])
+  parted(twice, still).again == 0
+}

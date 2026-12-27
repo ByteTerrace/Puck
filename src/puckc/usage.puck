@@ -133,17 +133,17 @@ const lines: [Line] = [
   (
     "hand",
     false,
-    "                                          Play the world with n of them, and keep the replay of each after which the"
+    "                                          Play the world with n of them, and keep the replay of each in which the"
   ),
   (
     "hand",
     false,
-    "                                          field is not what it is without anybody, such as `Stroll.fault`."
+    "                                          field, such as `Stroll.fault`, is not what it is after the same tick without"
   ),
   (
     "hand",
     false,
-    "                                          It looks after the last tick, so the field has to keep the first fault."
+    "                                          anybody, with the first such tick. A fault that takes itself back counts."
   ),
   (
     "replay",

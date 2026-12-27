@@ -1,12 +1,15 @@
 /// `puckc hand`: writes what a random player does as a replay that people read ([Hands]), and plays a world with many
-/// of them to see whether a field of its state, such as its first fault, stays what it is without anybody.
+/// of them to see whether a field of its state, such as its first fault, holds after each tick what it holds there
+/// without anybody.
 ///
 /// The worlds play as `run` plays them, so each hand goes the whole way of a real one, from the reports of a gamepad to
 /// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
 raw module Attacking
+import FieldTimes
 import Hands
 import Identities
 import Lists
+import Paths
 import Replaying
 import Running
 import Shell
@@ -89,9 +92,9 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   }
   let folder = if o.out != "" then o.out else m.room.joined(["out/hand/", o.plan.world])
   let still = m.room.joined([folder, "/still"])
-  // Nobody is there in this one. What the field is then is what it has to stay.
+  // Nobody is there in this one, which only tells whether there is such a field.
   let names = stack(Lists.List(u8))
-  let quiet = held(&m, o, still, "7", ["--ticks", "2"], &names) else {
+  let quiet = held(&m, o, still, "7", ["--ticks", "2"], &names, null) else {
     Shell.warn(m.room.joined(["puckc: `", o.path, "` does not play without anybody\n"]))
     return 2
   }
@@ -111,6 +114,9 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     }
     o.plan.world = m.room.copy(all.used())
   }
+  let store = store_in(&m, still)
+  let root = m.room.joined([folder, "/run/run/", Paths.name_of(store)])
+  let alone = m.room.joined([folder, "/alone/run/", Paths.name_of(store)])
   var found: u32 = 0
   var unfinished: u32 = 0
   let heard = stack(Lists.List(Heard))
@@ -123,22 +129,64 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     if not m.write(name, text, false) { return Workspace.cannot(&m, "write", name) }
     let seed = m.room.copy(Hands.seed_of(o.plan.seed, digits))
     let told = stack(Lists.List(u8))
-    let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, ["--record", "--replay", name], &told) else {
+    let times = stack(FieldTimes.Times)
+    if not times.open(&m, root, o.watch) { return no_memory() }
+    let how = stack(["--record", "--paused", "--replay", name])
+    let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, how, &told, address(stack(times.watcher()))) else {
+      times.close()
       sat(unfinished += 1)
       Shell.say(m.room.joined([name, " did not come to its end\n"]))
       continue
     }
     if not count_heard(&m, told.used(), &heard) {
+      times.close()
       sat(unfinished += 1)
       Shell.say(m.room.joined([name, " came to its end, and its log names nothing that was recorded\n"]))
       continue
     }
-    if ends == quiet {
+    let unread = unread_in(&m, &times, told.used())
+    if unread != "" {
+      sat(unfinished += 1)
+      Shell.say(m.room.joined([
+        name, " came to its end, and ", o.watch, " was not read after each tick: ", unread, "\n"
+      ]))
+      times.close()
+      continue
+    }
+    // A field that never moved is as nobody left it. One that did can also do so by itself, which the same seed tells.
+    if times.is_still() and ends == quiet {
+      times.close()
       Shell.remove(name)
       continue
     }
-    sat(found += 1)
-    Shell.say(m.room.joined([name, " changes ", o.watch, ":\n", ends]))
+    let without = stack(FieldTimes.Times)
+    if not without.open(&m, alone, o.watch) { return no_memory() }
+    let nobody = stack(Lists.List(u8))
+    let count = m.room.decimal(o.plan.ticks)
+    let long = held(
+      &m,
+      o,
+      m.room.joined([folder, "/alone"]),
+      seed,
+      ["--paused", "--ticks", count],
+      &nobody,
+      address(stack(without.watcher())),
+    ) else {
+      Shell.warn(m.room.joined(["puckc: `", o.path, "` does not play ", count, " ticks without anybody\n"]))
+      return 2
+    }
+    let missed = unread_in(&m, &without, nobody.used())
+    if missed != "" {
+      Shell.warn(m.room.joined(["puckc: ", o.watch, " was not read after each tick without anybody: ", missed, "\n"]))
+      return 2
+    }
+    if say_parted(&m, name, o.watch, &times, &without, ends, long) {
+      sat(found += 1)
+    } else {
+      Shell.remove(name)
+    }
+    without.close()
+    times.close()
   }
   // Without this a world that nobody can play would pass as one in which nothing was found.
   if heard.count == 0 and unfinished == 0 {
@@ -151,9 +199,8 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   let count = m.room.decimal(o.seeds)
   if found == 0 and unfinished == 0 {
     Shell.say(m.room.joined([
-      o.path, ": ", o.watch, " stays with each of ", count, " hands what it is without anybody:\n"
+      o.path, ": ", o.watch, " is with each of ", count, " hands what it is without anybody, after each tick\n"
     ]))
-    Shell.say(quiet)
   } else {
     Shell.say(m.room.joined([o.path, ": ", m.room.decimal(found), " of ", count, " hands change ", o.watch]))
     Shell.say(m.room.joined([", and ", m.room.decimal(unfinished), " did not come to their end or told nothing\n"]))
@@ -190,6 +237,76 @@ positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) -
   return is_named
 }
 
+// Why [t] does not have each tick of the run that said [told], but for the last, or nothing.
+positional fn unread_in(m: &Shell.Shell, t: &FieldTimes.Times, told: [u8]) -> [u8] {
+  if t.why != "" { return Texts.trimmed(t.why) }
+  for one in t.sources.used() {
+    let ended = ended_at(told, one.world) else {
+      return m.room.joined(["the run does not say to which tick `", one.world, "` came"])
+    }
+    if one.last + 1 < ended {
+      return m.room.joined(["the last one was ", m.room.decimal(one.last), " of ", m.room.decimal(ended)])
+    }
+  }
+  return ""
+}
+
+// The last tick of [world] in the run that said [told], as `west tick 900, state ...`.
+positional fn ended_at(told: [u8], world: [u8]) -> u64? {
+  let lines = stack(Texts.Cursor(rest = told))
+  while length(lines.rest) > 0 bound 4096 {
+    let line = lines.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) != world or Texts.nth_part(line, ' ', 1) != "tick" { continue }
+    return Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(line, ' ', 2), ',', 0))
+  }
+  return none
+}
+
+// Says when the field became something else than [without] anybody, in each world where it did, and whether that went away
+// again. Returns whether it did. [ends] and [long] are the last states of the two.
+positional fn say_parted(
+  m: &Shell.Shell,
+  name: [u8],
+  field: [u8],
+  times: &FieldTimes.Times,
+  without: &FieldTimes.Times,
+  ends: [u8],
+  long: [u8],
+) -> bool {
+  var is_there = false
+  let all = &times.sources.used()
+  let others = &without.sources.used()
+  for k in 0..length(all) {
+    let one = &all[k]
+    let nth = first_position(for it in others where it.world == one.world) else { continue }
+    let other = &others[nth]
+    let parted = FieldTimes.parted(one.changes.used(), other.changes.used())
+    if not parted.is_there { continue }
+    is_there = true
+    let when = m.room.decimal(parted.first)
+    Shell.say(m.room.joined([name, " changes ", one.says, " after tick ", when, ":\n"]))
+    say_lines(&m, parted.one)
+    Shell.say(" without anybody:\n")
+    say_lines(&m, parted.other)
+    if parted.again != 0 {
+      Shell.say(m.room.joined([" It is the same again from tick ", m.room.decimal(parted.again), " on.\n"]))
+    }
+  }
+  if is_there or ends == long { return is_there }
+  Shell.say(m.room.joined([name, " changes ", field, " in the last tick:\n", ends, " without anybody:\n", long]))
+  return true
+}
+
+positional fn say_lines(m: &Shell.Shell, lines: [u8]) {
+  let rest = stack(Texts.Cursor(rest = lines))
+  while length(rest.rest) > 0 bound greatest(u32) { Shell.say(m.room.joined(["  ", rest.read_part('\n'), "\n"])) }
+}
+
+fn no_memory() -> u32 {
+  Shell.warn("puckc: the system gives no memory\n")
+  return 1
+}
+
 fn too_long() -> u32 {
   Shell.warn("puckc: the text of this hand is too long; take fewer `--ticks`\n")
   return 1
@@ -203,8 +320,17 @@ positional fn written(m: &Shell.Shell, room: &[u8], plan: Hands.Plan) -> [u8]? {
 }
 
 // Plays the world from its first tick, and returns the lines of its last state that begin with the field, which are none
-// if it has no such, or `none` if it did not end. Each line that is added to [told] begins with a world that played.
-positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]], told: &Lists.List(u8)) -> [u8]? {
+// if it has no such, or `none` if it did not end. Each line that is added to [told] begins with a world that played. The
+// [Running.Watcher] at [watcher] looks on, or nobody if that is null.
+positional fn held(
+  m: &Shell.Shell,
+  o: Asked,
+  out: [u8],
+  seed: [u8],
+  how: [[u8]],
+  told: &Lists.List(u8),
+  watcher: ptr,
+) -> [u8]? {
   let words = stack(Lists.List(Shell.Path))
   for one in stack([o.path, "--fresh", "--headless", "--seed", seed, "--out", out]) {
     m.room.push(&words, Shell.Path(text = one))
@@ -218,12 +344,13 @@ positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]]
     seconds = 0,
     quiet = true,
   ))
-  if Running.play_watched(&m, words.used(), &told, address(silent)) != 0 { return none }
-  let all = stack(Lists.List(Shell.Path))
-  if not m.list(m.room.joined([out, "/run"]), true, &all) { return none }
-  let store = all.get(0) else { return none }
+  if Running.play_watched(&m, words.used(), &told, if watcher == null then address(silent) else watcher) != 0 {
+    return none
+  }
+  let store = store_in(&m, out)
+  if store == "" { return none }
   let own = stack(Lists.List(u8))
-  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store.text, "/state.txt"])) else ""))
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/state.txt"])) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     let name = Texts.nth_part(line, ' ', 0)
@@ -234,4 +361,11 @@ positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]]
     m.room.push_all(&own, m.room.joined(["  ", line, "\n"]))
   }
   return own.used()
+}
+
+// The store of the run under [out], or nothing if there is none.
+positional fn store_in(m: &Shell.Shell, out: [u8]) -> [u8] {
+  let all = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([out, "/run"]), true, &all) { return "" }
+  return (all.get(0) else Shell.Path()).text
 }
