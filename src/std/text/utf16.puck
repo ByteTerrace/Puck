@@ -22,6 +22,10 @@ export const seconds_end: u32 = seconds + (1 << half_bits)
 // How many letters of ASCII go at a time.
 const at_once: u32 = size(u32)
 
+// What is no ASCII has one of these bits, in a word of four bytes and in one of four units.
+const wide_bytes: u32 = greatest(u32) / greatest(u8) * ByteWords.top
+const wide_units: u64 = ByteWords.quarter_ones * (greatest(u16) - ByteWords.top + 1)
+
 // How many units a scalar has at most.
 const longest: u32 = 2
 
@@ -40,14 +44,14 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
   while at < length(text) bound greatest(u32) {
     if at + at_once <= length(text) and n + at_once <= length(to) {
       let four = load(u32, text[at..])
-      if four & 0x80808080 == 0 {
+      if four & wide_bytes == 0 {
         store(u64, to[n..], ByteWords.spread(four))
         at += at_once
         n += at_once
         continue
       }
     }
-    if text[at] < 0x80 {
+    if text[at] < ByteWords.top {
       to[n] = text[at] else { return none }
       at += 1
       n += 1
@@ -87,7 +91,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
   while at < length(units) bound Views.most {
     if at + at_once <= length(units) and high == 0 and n + at_once <= length(to) {
       let four = load(u64, units[at..])
-      if four & 0xFF80FF80FF80FF80 == 0 {
+      if four & wide_units == 0 {
         store(u32, to[n..], ByteWords.narrowed(four))
         at += at_once
         n += at_once
@@ -96,7 +100,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     }
     let unit = units[at]
     at += 1
-    if unit < 0x80 and high == 0 {
+    if unit < ByteWords.top and high == 0 {
       to[n] = u8(unit) else { return none }
       n += 1
       continue

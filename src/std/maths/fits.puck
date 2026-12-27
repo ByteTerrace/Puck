@@ -253,12 +253,17 @@ positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i25
 
 // ---- Trials
 
-struct Asked { arena: Arenas.Arena more: Supplies.Supply parts: [fixed64; 800] wholes: [fixed64; 200] found: Fit }
+// How many rows a trial has, each of four parts.
+const rows_drawn = 200
+
+struct Asked {
+  arena: Arenas.Arena more: Supplies.Supply parts: [fixed64; 4 * rows_drawn] wholes: [fixed64; rows_drawn] found: Fit
+}
 
 // Rows as those of calls: a model of 20 to some 1000 cycles, of which it counts a wrong guess with 18 where it takes 33,
 // some lines that it does not know at 12, and [per_cent] of the clock beside. Each eleventh is ten times too long.
 positional fn draw(a: &Asked, seed: u64, per_cent: i64 in 0..=20) {
-  for k in 0..200 {
+  for k in 0..rows_drawn {
     let work = 20 + i64(SplitMix64.at(seed = seed, index = 4 * k) % 1000)
     let wrong = i64(SplitMix64.at(seed = seed, index = 4 * k + 1) % 4) * work
     let fills = if k % 5 == 0 then i64(SplitMix64.at(seed = seed, index = 4 * k + 2) % 5) else 0
@@ -298,7 +303,7 @@ example {
   let a = stack(Asked)
   a.arena.over(stack([u8; 60000]))
   a.more.open(&a.arena.source)
-  for k in 0..200 {
+  for k in 0..rows_drawn {
     a.parts[3 * k + 0] = k
     a.parts[3 * k + 1] = 2 * k
     a.wholes[k] = 7 * k
@@ -322,7 +327,7 @@ example {
   let a = stack(Asked)
   a.arena.over(stack([u8; 60000]))
   a.more.open(&a.arena.source)
-  for k in 0..200 {
+  for k in 0..rows_drawn {
     a.parts[2 * k + 0] = 10 + k
     a.parts[2 * k + 1] = k % 7
     a.wholes[k] = fixed64(10 + k) - fixed64(k % 7) / 2

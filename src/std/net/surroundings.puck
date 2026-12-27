@@ -159,6 +159,10 @@ export positional fn give_memory(to: &Pages.System) -> bool {
   return true
 }
 
+/// So many nanoseconds are a millisecond, and so many a second.
+export const millisecond: u64 = 1000000
+export const second: u64 = 1000000000
+
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 {
   let f = own(.now)

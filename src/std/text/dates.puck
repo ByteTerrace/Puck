@@ -6,12 +6,15 @@
 module Dates
 import Texts
 
+// The years that are written here.
+const first_year = 1970
+const last_year = 9999
 /// One more than the last second that has a text here: the start of the year 10000.
 export const seconds_end: u64 = 253402300800
 
 /// A day and the time in it.
 export struct Moment {
-  year: u32 in 1970..=9999 = 1970
+  year: u32 in first_year..=last_year = first_year
   month: u32 in 1..=12 = 1
   day: u32 in 1..=31 = 1
   hour: u32 in 0..24 = 0
@@ -22,33 +25,43 @@ export struct Moment {
 // The days are counted from the 1st of March of the year 0, with the leap day at the end of its year (Hinnant,
 // chrono-Compatible Low-Level Date Algorithms, 2013).
 const days_to_1970: u64 = 719468
+// So many days have 400 years, a hundred of them, four and one, where the leap day that is not in each of these comes last.
+const years_of_era = 400
 const days_of_era: u64 = 146097
+const days_of_hundred: u64 = 36524
+const days_of_four: u64 = 1461
+const days_of_year = 365
+const seconds_of_day = 86400
+const seconds_of_hour = 3600
+// Five months from March on have so many days, in turns of 31, 30, 31, 30 and 31.
+const days_of_five = 153
 
 /// Returns the day and the time of [seconds].
 export positional fn moment_of(seconds: u64 in 0..seconds_end) -> Moment {
-  let days = seconds / 86400 + days_to_1970
-  let rest = u32(seconds % 86400)
+  let days = seconds / seconds_of_day + days_to_1970
+  let rest = u32(seconds % seconds_of_day)
   let era = days / days_of_era
   let in_era = days % days_of_era
-  let year_of_era = (in_era - in_era / 1460 + in_era / 36524 - in_era / 146096) / 365
-  let in_year = in_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100) else 0
-  let shifted = (5 * in_year + 2) / 153
-  let day = sat(in_year + 1 - (153 * shifted + 2) / 5)
+  let year_of_era = (in_era - in_era / (days_of_four - 1) + in_era / days_of_hundred - in_era / (days_of_era - 1))
+      / days_of_year
+  let in_year = in_era - (days_of_year * year_of_era + year_of_era / 4 - year_of_era / 100) else 0
+  let shifted = (5 * in_year + 2) / days_of_five
+  let day = sat(in_year + 1 - (days_of_five * shifted + 2) / 5)
   let month = if shifted < 10 then shifted + 3 else shifted - 9
-  let year = year_of_era + era * 400 + (if month <= 2 then 1 else 0)
+  let year = year_of_era + era * years_of_era + (if month <= 2 then 1 else 0)
   return Moment(
-    year = clamp(u32(clamp(year, 1970, 9999))),
+    year = clamp(u32(clamp(year, first_year, last_year))),
     month = u32(clamp(month, 1, 12)),
     day = u32(clamp(day, 1, 31)),
-    hour = rest / 3600,
+    hour = rest / seconds_of_hour,
     minute = rest / 60 % 60,
     second = rest % 60,
   )
 }
 
 /// Returns how many days [month] of [year] has.
-export positional fn days_in(year: u32 in 1970..=9999, month: u32 in 1..=12) -> u32 in 28..=31 {
-  if month == 2 { return if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0) then 29 else 28 }
+export positional fn days_in(year: u32 in first_year..=last_year, month: u32 in 1..=12) -> u32 in 28..=31 {
+  if month == 2 { return if year % 4 == 0 and (year % 100 != 0 or year % years_of_era == 0) then 29 else 28 }
   return if month == 4 or month == 6 or month == 9 or month == 11 then 30 else 31
 }
 
@@ -57,12 +70,17 @@ export fn seconds_of(at: Moment) -> u64? {
   if at.day > days_in(at.year, at.month) { return none }
   let year: u64 = if at.month <= 2 then at.year - 1 else at.year
   let shifted: u64 = if at.month > 2 then at.month - 3 else at.month + 9
-  let in_year = (153 * shifted + 2) / 5 + at.day - 1
-  let of_era = year % 400
-  let days = year / 400 * days_of_era + of_era * 365 + of_era / 4 - of_era / 100 + in_year - days_to_1970 else {
+  let in_year = (days_of_five * shifted + 2) / 5 + at.day - 1
+  let of_era = year % years_of_era
+  let days = year / years_of_era * days_of_era
+      + of_era * days_of_year
+      + of_era / 4
+      - of_era / 100
+      + in_year
+      - days_to_1970 else {
     return none
   }
-  return days * 86400 + at.hour * 3600 + at.minute * 60 + at.second
+  return days * seconds_of_day + at.hour * seconds_of_hour + at.minute * 60 + at.second
 }
 
 property(seconds: u64 in 0..seconds_end) { seconds_of(at = moment_of(seconds)) == seconds }
@@ -99,7 +117,7 @@ export fn rfc3339(seconds: u64 in 0..seconds_end, to: &[u8; longest]) -> [u8] {
 export fn http(seconds: u64 in 0..seconds_end, to: &[u8; longest]) -> [u8] {
   let at = moment_of(seconds)
   let w = stack(Texts.Writer(to = to))
-  w.write(day_names[seconds / 86400 % 7])
+  w.write(day_names[seconds / seconds_of_day % 7])
   w.write(", ")
   w.write_padded(value = at.day, least = 2)
   w.write(" ")
@@ -125,7 +143,7 @@ positional fn digits(r: &Texts.Cursor, count: u64) -> u32? {
 }
 
 positional fn moment_from(year: u32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> u64? {
-  if year < 1970 or year > 9999 or month < 1 or month > 12 or day < 1 or day > 31 { return none }
+  if year < first_year or year > last_year or month < 1 or month > 12 or day < 1 or day > 31 { return none }
   // A leap second counts as the one before it.
   if hour > 23 or minute > 59 or second > 60 { return none }
   return seconds_of(
@@ -161,7 +179,7 @@ export fn read_rfc3339(text: [u8]) -> u64? {
   let _ = r.consume_prefix(":")
   let minutes = digits(&r, 2) else { return none }
   if r.rest != "" or hours > 23 or minutes > 59 { return none }
-  let off: u64 = hours * 3600 + minutes * 60
+  let off: u64 = hours * seconds_of_hour + minutes * 60
   if is_ahead { return seconds - off else none }
   let later = seconds + off else { return none }
   return if later < seconds_end then later else none

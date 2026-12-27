@@ -22,6 +22,10 @@ import Urls
 /// A line of a head.
 export struct Header { name: [u8] = "" value: [u8] = "" }
 
+// Milliseconds.
+const usual_idle = 100000
+const usual_connect = 30000
+
 /// What is asked for.
 export struct Request {
   method: [u8] = ""
@@ -30,8 +34,8 @@ export struct Request {
   body: [u8] = ""
   /// Whether it says a length of 0 where it has no body, as a `PUT` or a `POST` has to.
   sends_zero_length: bool = false
-  idle_timeout: u32 = 100000   /// How long (ms) nothing may come or go.
-  connect_timeout: u32 = 30000  /// How long (ms) it may take to reach the host.
+  idle_timeout: u32 = usual_idle   /// How long (ms) nothing may come or go.
+  connect_timeout: u32 = usual_connect  /// How long (ms) it may take to reach the host.
   until: u64 = 0               /// The nanosecond of [Surroundings.now] at which all of it has to be done, or 0.
   pin: [u8] = ""               /// The thumbprint of [Surroundings.secure], for the one kind of host that has it.
   proxy: [u8] = ""             /// `http://host:port` of a proxy, or nothing. It never gets a request without TLS.
@@ -89,6 +93,11 @@ export positional fn describe(why: Error) -> [u8] {
 /// The most bytes of a head.
 export const most_head: u64 = 65536
 
+// The longest line with the size of a chunk, the longest answer of a proxy and the longest fields behind the last chunk, and
+// the longest body that goes in one piece with its head.
+const longest_size = 4096
+const longest_line = 8192
+const sent_along = 16384
 const capacity: u64 = 131072
 const origin_bytes: u32 = 320
 
@@ -141,7 +150,7 @@ export positional fn close(c: &Connection) {
 
 // Returns when [milliseconds] are over, or all the time of the request if that is sooner.
 positional fn in_time(c: &Connection, milliseconds: u32) -> u64 {
-  let own = sat(Surroundings.now() + u64(milliseconds) * 1000000)
+  let own = sat(Surroundings.now() + u64(milliseconds) * Surroundings.millisecond)
   return if c.until == 0 then own else min(own, c.until)
 }
 
@@ -201,7 +210,7 @@ positional fn open_tunnel(c: &Connection, proxy: [u8], shown: [u8], room: &Suppl
   if c.link == 0 { return fail(&c, .proxy_failed) }
   if not send(&c, room.joined(["CONNECT ", shown, " HTTP/1.1\r\nHost: ", shown, "\r\n\r\n"])) { return false }
   let head = stack(HttpMessages.ResponseHead)
-  let is_good = receive_head(&c, 8192, false, &head) and head.status == 200
+  let is_good = receive_head(&c, longest_line, false, &head) and head.status == u32(HttpMessages.Status.ok)
   // Nothing may stand behind that: the host behind the proxy speaks only once it is spoken to.
   if is_good and c.at == c.filled { return true }
   c.error = .proxy_failed
@@ -236,7 +245,7 @@ export positional fn send_request(c: &Connection, request: &Request, room: &Supp
   let is_secret = Urls.has_scheme(url = &url, scheme = "https")
   let host = if url.is_v6 then room.joined(["[", url.host, "]"]) else url.host
   let whole = room.joined([host, ":", room.decimal(url.port)])
-  let shown = if url.port == (if is_secret then 443 else 80) then host else whole
+  let shown = if url.port == (if is_secret then Urls.https_port else Urls.http_port) then host else whole
   let head = stack(Lists.List(u8))
   for text in stack([request.method, " ", if url.path == "" then "/" else url.path]) { room.push_all(&head, text) }
   if url.query != "" {
@@ -275,7 +284,7 @@ export positional fn send_request(c: &Connection, request: &Request, room: &Supp
   c.is_complete = false
   c.is_persistent = false
   // A small body goes with the head in one piece.
-  if length(request.body) <= 16384 {
+  if length(request.body) <= sent_along {
     room.push_all(&head, request.body)
     if room.short { return fail(&c, .out_of_memory) }
     return send(&c, head.used())
@@ -291,7 +300,8 @@ positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supp
   if room.short { return fail(&c, .out_of_memory) }
   c.is_complete = false
   // Rounded up, so that the time is over when the page says that the request is.
-  let all = if c.until == 0 then 0 else u32(min(sat(c.until - Surroundings.now()) / 1000000 + 1, greatest(u32)))
+  let all = if c.until == 0 then 0
+      else u32(min(sat(c.until - Surroundings.now()) / Surroundings.millisecond + 1, greatest(u32)))
   c.link = Surroundings.fetch(head.used(), request.body, request.idle_timeout, all)
   return c.link != 0 or fail(&c, .fetch_refused)
 }
@@ -300,14 +310,18 @@ positional fn read_fetch_head(c: &Connection, was_head: bool, room: &Supplies.Su
   let count = Surroundings.fetched(c.link, &c.room) else { return fail(&c, .fetch_refused) }
   let r = stack(Texts.Cursor(rest = c.room[0..count] else ""))
   c.status = u32(Texts.parse_u64(text = r.read_part('\n')) else 0) else 0
-  if c.status < 200 or c.status > 599 { return fail(&c, .malformed_response) }
+  if c.status < u32(HttpMessages.Status.ok) or c.status > HttpMessages.greatest_status {
+    return fail(&c, .malformed_response)
+  }
   while r.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = r.read_part('\n')))
     let name = line.read_until(':') else { return fail(&c, .malformed_response) }
     room.push(&c.headers, Header(name = room.copy(name), value = room.copy(Texts.trimmed(line.rest))))
   }
   if room.short { return fail(&c, .out_of_memory) }
-  c.is_complete = was_head or c.status == 204 or c.status == 304
+  c.is_complete = was_head
+      or c.status == u32(HttpMessages.Status.no_content)
+      or c.status == u32(HttpMessages.Status.not_modified)
   return true
 }
 
@@ -349,7 +363,7 @@ export positional fn read_response_head(c: &Connection, was_head: bool, room: &S
     if not HttpMessages.is_interim(&head) { break }
   }
   // Behind all others below 200 nobody speaks HTTP, or never comes to the point.
-  if head.status < 200 { return fail(&c, .malformed_response) }
+  if head.status < u32(HttpMessages.Status.ok) { return fail(&c, .malformed_response) }
   c.status = head.status
   c.headers = Lists.List(memory = [])
   let r = stack(Texts.Cursor(rest = head.fields))
@@ -388,7 +402,7 @@ positional fn read_chunk_size(c: &Connection) -> bool {
     } else if length(text) >= 2 {
       return fail(&c, .malformed_response)
     }
-    if length(text) > 4096 { return fail(&c, .malformed_response) }
+    if length(text) > longest_size { return fail(&c, .malformed_response) }
     let got = more(&c) else { return false }
     if got == 0 { return fail(&c, .connection_lost) }
   }
@@ -410,7 +424,7 @@ positional fn read_trailers(c: &Connection) -> bool {
       c.is_complete = true
       return true
     }
-    if length(text) > 8192 { return fail(&c, .malformed_response) }
+    if length(text) > longest_line { return fail(&c, .malformed_response) }
     let got = more(&c) else { return false }
     if got == 0 { return fail(&c, .connection_lost) }
   }

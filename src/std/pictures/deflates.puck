@@ -14,7 +14,7 @@ positional fn put(r: &Supplies.Supply, b: &Bits, bits: u32, count: u32 in 0..=16
   b.held = b.held | wrap(u64(bits) << b.count)
   var left = b.count + count
   while left >= 8 bound 10 {
-    r.push(&b.to, wrap(u8(b.held & 255)))
+    r.push(&b.to, wrap(u8(b.held & greatest(u8))))
     b.held = b.held >> 8
     left -= 8
   }
@@ -28,16 +28,27 @@ positional fn turned(bits: u32, count: u32 in 1..=9) -> u32 {
   return all
 }
 
+// The letters end where the sign for the end stands, and the lengths follow (RFC 1951, section 3.2.5). The fixed codes have
+// 8 bits, but 9 for the letters from [nine_from] on and 7 from [ends] up to [eight_from], and begin with these numbers.
+const ends = 256
+const first_length = 257
+const symbols = 288
+const nine_from = 144
+const eight_from = 280
+const of_letters = 0x30
+const of_wide = 0x190
+const of_far = 0xC0
+
 // The code of each letter or length (RFC 1951 §3.2.6), its bits as they are written, and how many.
 positional struct Code { bits: u16 count: u8 in 1..=9 }
-positional fn fixed(symbol: u32 in 0..288) -> Code {
-  if symbol < 144 { return Code(wrap(u16(turned(0x30 + symbol, 8))), 8) }
-  if symbol < 256 { return Code(wrap(u16(turned(0x190 + symbol - 144, 9))), 9) }
-  if symbol < 280 { return Code(wrap(u16(turned(symbol - 256, 7))), 7) }
-  return Code(wrap(u16(turned(0xC0 + symbol - 280, 8))), 8)
+positional fn fixed(symbol: u32 in 0..symbols) -> Code {
+  if symbol < nine_from { return Code(wrap(u16(turned(of_letters + symbol, 8))), 8) }
+  if symbol < ends { return Code(wrap(u16(turned(of_wide + symbol - nine_from, 9))), 9) }
+  if symbol < eight_from { return Code(wrap(u16(turned(symbol - ends, 7))), 7) }
+  return Code(wrap(u16(turned(of_far + symbol - eight_from, 8))), 8)
 }
-const code_bits: [u16; 288] = [for k in 0..288 { fixed(k).bits }]
-const code_counts: [u8; 288] = [for k in 0..288 { fixed(k).count }]
+const code_bits: [u16; symbols] = [for k in 0..symbols { fixed(k).bits }]
+const code_counts: [u8; symbols] = [for k in 0..symbols { fixed(k).count }]
 const place_bits: [u8; 30] = [for k in 0..30 { wrap(u8(turned(k, 5))) }]
 
 // Where each group of lengths and of distances begins, and how many bits more say which one it is (§3.2.5).
@@ -57,7 +68,7 @@ const longest: u32 = 258
 const farthest: u32 = 32768
 const slots: u32 = 1 << 15
 
-positional fn put_symbol(r: &Supplies.Supply, b: &Bits, symbol: u32 in 0..288) {
+positional fn put_symbol(r: &Supplies.Supply, b: &Bits, symbol: u32 in 0..symbols) {
   put(&r, &b, code_bits[symbol], code_counts[symbol] % 17)
 }
 
@@ -65,7 +76,7 @@ positional fn put_symbol(r: &Supplies.Supply, b: &Bits, symbol: u32 in 0..288) {
 positional fn put_copy(r: &Supplies.Supply, b: &Bits, count: u32 in 3..=longest, back: u32 in 1..=farthest) {
   var k: u32 in 0..29 = 0
   for i in 1..29 { if length_starts[i] <= count { k = i } }
-  put_symbol(&r, &b, 257 + k)
+  put_symbol(&r, &b, first_length + k)
   put(&r, &b, sat(count - length_starts[k]), length_more[k] % 17)
   var d: u32 in 0..30 = 0
   for i in 1..30 { if place_starts[i] <= back { d = i } }
@@ -103,13 +114,16 @@ export positional fn zlib(r: &Supplies.Supply, bytes: [u8]) -> [u8] {
     put_symbol(&r, &b, bytes[at])
     at += 1
   }
-  put_symbol(&r, &b, 256)
+  put_symbol(&r, &b, ends)
   put(&r, &b, 0, 7)      // Fills the last byte.
   let sum = stack([u8; 4])
   store(u32, sum, bswap(adler(bytes)))
   r.push_all(&b.to, sum)
   return b.to.used()
 }
+
+// The largest prime below 2^16, for the checksum Adler-32 (RFC 1950).
+const largest_prime = 65521
 
 // How many bytes from [second] on are those from [first] on, up to the longest copy.
 positional fn shared(bytes: [u8], first: u64, second: u64) -> u32 {
@@ -128,8 +142,8 @@ export positional fn adler(bytes: [u8]) -> u32 {
   var a: u32 in 0..65521 = 1
   var b: u32 in 0..65521 = 0
   for one in bytes {
-    a = (a + one) % 65521
-    b = (b + a) % 65521
+    a = (a + one) % largest_prime
+    b = (b + a) % largest_prime
   }
   return (b << 16) | a
 }
@@ -155,12 +169,12 @@ positional fn number(f: &Read, count: u32 in 0..=13) -> u32 {
 positional fn symbol(f: &Read) -> u32 {
   var code: u32 = 0
   for _ in 0..7 { code = wrap(code * 2) + bit(&f) else 0 }
-  if code < 24 { return 256 + code }
+  if code < 24 { return ends + code }
   code = wrap(code * 2 + bit(&f))
-  if code < 0xC0 { return sat(code - 0x30) }
-  if code < 0xC8 { return 280 + code - 0xC0 }
+  if code < of_far { return sat(code - of_letters) }
+  if code < of_far + (symbols - eight_from) { return eight_from + code - of_far }
   code = wrap(code * 2 + bit(&f))
-  return wrap(code - 0x190 + 144)
+  return wrap(code - of_wide + nine_from)
 }
 
 positional fn inflated(bytes: [u8], to: &[u8]) -> u64? {
@@ -169,13 +183,13 @@ positional fn inflated(bytes: [u8], to: &[u8]) -> u64? {
   var count: u64 = 0
   while true bound 4096 else { return none } {
     let s = symbol(&f)
-    if s < 256 {
+    if s < ends {
       to[count] = wrap(u8(s)) else { return none }
       count += 1
       continue
     }
-    if s == 256 { return count }
-    let k = s - 257
+    if s == ends { return count }
+    let k = s - first_length
     if k >= 29 { return none }
     let some = length_starts[k] + number(&f, length_more[k] % 14) % 32
     var place: u32 = 0

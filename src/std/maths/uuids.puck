@@ -238,6 +238,7 @@ const back_hyphens: u64 = back_places * '-'
 
 // The 32 digits go in four lanes of eight. `AsciiWords.eight_hex` and `eight_nibbles` do the same for one lane.
 const ones: u64 = greatest(u64) / greatest(u8)
+const top: u64 = 1 << (bits(u8) - 1)
 const tops: u64 = ones << (bits(u8) - 1)
 const nibbles_of_bytes: u64 = ones * 0xF
 const bytes_of_quarters: u64 = 0x00FF00FF00FF00FF
@@ -340,13 +341,14 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
       | (load(u64x4, text[2..]) & (0, high_half, 0, 0))
       | (load(u64x4, text[3..]) & (0, 0, low_half, 0))
       | (load(u64x4, text[4..]) & (0, 0, high_half, whole))
-  let wrong = (straight ^ (0, front_hyphens, back_hyphens, 0)) & (0, front_places * 0xFF, back_places * 0xFF, 0)
+  let wrong = (straight ^ (0, front_hyphens, back_hyphens, 0))
+      & (0, front_places * greatest(u8), back_places * greatest(u8), 0)
   // A sum reaches the highest bit of a byte from the first digit or letter on, and the other one behind the last. The
   // highest bits of the text are out of the way, so nothing goes from one byte to the next.
   let seven = all & ~u64x4(tops)
   let letters = seven | small
-  let is_digit = wrap(seven + ones * (0x80 - '0')) & ~wrap(seven + ones * (0x7F - '9'))
-  let is_letter = wrap(letters + ones * (0x80 - 'a')) & ~wrap(letters + ones * (0x7F - 'f'))
+  let is_digit = wrap(seven + ones * (top - '0')) & ~wrap(seven + ones * ((top - 1) - '9'))
+  let is_letter = wrap(letters + ones * (top - 'a')) & ~wrap(letters + ones * ((top - 1) - 'f'))
   // What is left is zeros where all is well. The lanes go together before one of them leaves its register.
   let bad = (((is_digit | is_letter) & ~all) & tops) ^ tops ^ wrong
   let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)

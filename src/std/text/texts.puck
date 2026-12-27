@@ -796,7 +796,7 @@ export fn is_name_byte(c: u8) -> bool { return is_name_start(c = c) or is_digit(
 
 /// Returns whether [c] can be a part of a word in any language: a letter, a digit or a byte of a longer character of
 /// UTF-8. It does not ask what that character is.
-export fn is_word_byte(c: u8) -> bool { return is_letter(c = c) or is_digit(c = c) or c >= 128 }
+export fn is_word_byte(c: u8) -> bool { return is_letter(c = c) or is_digit(c = c) or c >= ByteWords.top }
 
 /// Returns whether [c] is a hexadecimal digit as [write_hex] writes it: `0` to `9` or `a` to `f`.
 export fn is_lower_hex(c: u8) -> bool { return nibble(c = c) != none }
@@ -1677,7 +1677,7 @@ fn shortest_text(
 const point_at: u32 = 24
 
 // Five digits behind a point, of which the first [count] are no zeros that could be left out.
-struct Fraction { value: u32 in 0..100000 count: u32 in 1..=most_shortest }
+struct Fraction { value: u32 in 0..shortest_parts count: u32 in 1..=most_shortest }
 
 // Does what [shortest] does for the [part] of a `fixed64`, with a product for each number of digits and no jump that hangs
 // on them.
@@ -1697,7 +1697,7 @@ positional fn short_fraction(part: u32 in 1..one_raw) -> Fraction {
       else if three.fits then three.value * 100
       else if four.fits then four.value * 10
       else five
-  return Fraction(value = min(value, 99999), count = clamp(tzcnt(fits) + 1, 1, most_shortest))
+  return Fraction(value = min(value, shortest_parts - 1), count = clamp(tzcnt(fits) + 1, 1, most_shortest))
 }
 
 struct Rounded { value: u32 in 0..=one_raw fits: bool }

@@ -145,8 +145,8 @@ export positional fn drawn(word: u32, more: u32) -> Cell {
       else ground
   let bed: i32 in -highest..=highest = clamp(near)
   let room = highest - bed
-  let wet = i32(word & 0x7FFFFFF) * 2
-  let much = if word & 0x4000000 == 0 then wet >> ((word >> 20) & 31)
+  let wet = i32(word & (highest - 1)) * 2
+  let much = if word & (highest >> 1) == 0 then wet >> ((word >> 20) & 31)
       else if word & 1 == 0 then room - (wet & 7)
       else wet
   return Cell(ground = bed, water = clamp(clamp(much, 0, room)))

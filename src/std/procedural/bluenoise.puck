@@ -114,7 +114,10 @@ export fn each(
         let rank: fixed64 in 0..=1 = clamp(first + fixed64(k) / points)
         if rank >= most { break }
         let spot = BlueTiles.tiles[nth][k]
-        let at = (x * across + fixed64(spot >> 16) / 8192, y * across + fixed64(spot & 0xFFFF) / 8192)
+        let at = (
+          x * across + fixed64(spot >> 16) / (BlueTiles.wide / across),
+          y * across + fixed64(spot & greatest(u16)) / (BlueTiles.wide / across)
+        )
         if any(at < low) or any(at >= high) { continue }
         see(at = at, rank = rank, word = Lattices.along(row = own, x = k))
       }
