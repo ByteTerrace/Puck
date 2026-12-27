@@ -1821,8 +1821,8 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   let made = d.operands.get(given.at) else nowhere
   if is_fixed and count > 1 {
     let stored_unit = Edges.power(Operators.kind_of(&c, type).fraction())
-    d.set_unit(made, if unit == stored_unit then 0 else d.unit_of(unit))
     if unit != stored_unit { is_formula = true }
+    d.set_unit(made, if is_formula then d.unit_of(unit) else 0)
   }
   var found = Operators.value(&c, made, type)
   found.is_formula = is_formula
@@ -5317,7 +5317,17 @@ positional fn drawn(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, arg
 positional fn secretly(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, one: u32, args: u32) -> Checking.Found {
   if not Calling.has_count(&c, node, args, 1) { return c.broken() }
   let d = &c.draft
-  let found = if own.does == .erase then expression(&c, one, 0) else value(&c, one, 0)
+  var found = expression(&c, one, 0)
+  if own.does != .erase {
+    // An array is revealed as the view of what it holds.
+    let is_array = found.is == .place and c.row(found.type).is.form == .array
+    let all = if is_array then shown(&c, found, one) else Shown()
+    found = if all.is_there then Operators.value(
+      &c,
+      d.make(c.typed(Types.Type(form = .view, of = all.of)), stack([all.address, all.count])),
+      c.typed(Types.Type(form = .view, of = all.of)),
+    ) else read(&c, found, one)
+  }
   if found.is == .broken { return found }
   if own.does == .erase {
     let all = shown(&c, found, one)

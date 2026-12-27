@@ -96,6 +96,7 @@ export positional fn row_word(c: &Checking.Checking, at: Checking.Found, nth: u3
 
 /// The name of the member that lives in the slot [slot].
 export positional fn name_at(c: &Checking.Checking, at: Checking.Found, slot: u32) -> u32 {
+  assume_below(&c, slot, max(c.row(at.type).is.count, 1), c.draft.node)
   let age = load(&c, element_of(&c, at, .ages, slot), c.plain(.u32))
   let number = load(&c, part_of(&c, at, .number), c.plain(.u64))
   return c.draft.make(Typing.names_of(&c, at.type), stack([slot, age, number]))

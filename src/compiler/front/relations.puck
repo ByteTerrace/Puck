@@ -575,8 +575,13 @@ export positional fn proves_in(r: &Relations, s: &Sum, asked: u32) -> bool {
 export positional fn most_of(r: &Relations, s: &Sum) -> Edges.End {
   if r.is_idle { return Edges.least }
   if s.is_far { return Edges.most }
-  r.left = 48
-  return r.asks(&s, 4, Edges.least)
+  // What one fact says is found before the many that several say.
+  var best = r.highest(&s)
+  for steps in 1..=3 {
+    r.left = 24 * steps
+    best = best.lesser(r.asks(&s, steps, Edges.least))
+  }
+  return best
 }
 
 // Begins a proof of how great [s] is at most. One that finds [goal] looks no further.
