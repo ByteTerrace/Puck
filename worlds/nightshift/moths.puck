@@ -133,6 +133,19 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
   return own.headings(glow = glow, seed = seed, placed = placed, cells = cells)
 }
 
+/// Tuning is a rule of this build. Both the flock and its witnesses read it on every turn.
+export fn instinct() -> Flocks.Weights {
+  return Flocks.Weights(
+    radius = 0.7,
+    separation = 1,
+    alignment = 0.25,
+    cohesion = 0.1,
+    goal = 0.45,
+    // The live edit in puckc timing changes this line between turns.
+    inertia = 0.4,
+  )
+}
+
 // The next velocities and rebuild's sorting buffers need not be on the stack together.
 fn headings(
   own: &State,
@@ -143,14 +156,7 @@ fn headings(
 ) -> bool {
   let next = stack([fixed64x3; own.active])
   let first = own.turns % ((own.active + ears - 1) / ears) * ears
-  let weights = Flocks.Weights(
-    radius = 0.7,
-    separation = 1,
-    alignment = 0.25,
-    cohesion = 0.1,
-    goal = 0.45,
-    inertia = 0.4,
-  )
+  let weights = instinct()
   for i in 0..own.active {
     let neighbors = stack([Flocks.Neighbor; kept])
     let p = own.swarm[i].position
@@ -210,7 +216,8 @@ fn headings(
       // Flocks rounds each weighted component before adding them.
       let alignment: fixed64x3 = steering.alignment * weights.alignment
       let cohesion: fixed64x3 = steering.cohesion * weights.cohesion
-      own.pull[i % ears] = steering.separation + alignment + cohesion
+      let repulsion: fixed64x3 = steering.separation * weights.separation
+      own.pull[i % ears] = repulsion + alignment + cohesion
     }
     next[i] = steering.desired * 1.5
   }

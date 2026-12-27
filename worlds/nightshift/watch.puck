@@ -491,6 +491,14 @@ example {
   not visible(walls = walls, a = a, b = b) and not visible(walls = walls, a = b, b = a)
 }
 
+// A stationary neighbour contributes nothing. In clear space inertia alone carries this turn.
+example {
+  let own = stack(State)
+  let expected: fixed64 = Moths.instinct().inertia * 1.5
+  own.hear(i = 0, previous = (1, 0, 0), goal = (0, 0, 0), pull = (0, 0, 0), got = (expected, 0, 0))
+  own.fault.kind == .clear
+}
+
 // Reconstruct the goal independently. Equal headings can be correct even for many successive turns.
 fn aim(p: fixed64x2, glow: [[u8 in 0..=Light.power; w]; h], draw: u32) -> fixed64x3 {
   let t = Greenhouse.tile(at = p)
@@ -506,13 +514,14 @@ fn aim(p: fixed64x2, glow: [[u8 in 0..=Light.power; w]; h], draw: u32) -> fixed6
 }
 
 fn hear(own: &State, i: u32, previous: fixed64x3, goal: fixed64x3, pull: fixed64x3, got: fixed64x3) {
+  let weights = Moths.instinct()
   let want = Flocks.blend(
     preference = pull,
     velocity = previous,
     goal = goal,
     plane = (0, 0, 1),
-    goal_weight = 0.45,
-    inertia = 0.4,
+    goal_weight = weights.goal,
+    inertia = weights.inertia,
   )
       * 1.5
   if want != got {
