@@ -7,6 +7,7 @@ import Json
 import Readings
 import Supplies
 import Talks
+import Views
 
 /// Begins the turn.
 export positional fn begin(t: &Talks.Talk, spare: &Supplies.Supply) {
@@ -15,8 +16,9 @@ export positional fn begin(t: &Talks.Talk, spare: &Supplies.Supply) {
 }
 
 const initialize: u32 = 1
-const thread: u32 = 2
-const running: u32 = 3
+const settings: u32 = 2
+const thread: u32 = 3
+const running: u32 = 4
 
 positional fn thread_params(t: &Talks.Talk, spare: &Supplies.Supply) -> [u8] {
   let o = t.order
@@ -24,6 +26,15 @@ positional fn thread_params(t: &Talks.Talk, spare: &Supplies.Supply) -> [u8] {
     "{\"cwd\":",
     Talks.quoted(o.folder, &spare),
     if o.model == "" then "" else spare.joined([",\"model\":", Talks.quoted(o.model, &spare)]),
+    // Give both thread/start and thread/resume the Git paths as literal JSON keys. A dotted key splits at .git.
+    if o.git == "" then ""
+        else spare.joined([
+          ",\"config\":{\"permissions\":{\"puck\":{\"filesystem\":{",
+          Talks.quoted(o.common, &spare),
+          ":\"write\",",
+          Talks.quoted(o.git, &spare),
+          ":\"write\"}}}}"
+        ]),
     // The turns that were are of no use here, and can be long.
     if o.session == "" then ""
         else spare.joined([",\"threadId\":", Talks.quoted(o.session, &spare), ",\"excludeTurns\":true"]),
@@ -71,6 +82,25 @@ export positional fn hear(t: &Talks.Talk, v: Json.Value, spare: &Supplies.Supply
   }
   if t.step == initialize {
     t.write(["{\"method\":\"initialized\"}\n"])
+    let params = spare.joined(["{\"cwd\":", Talks.quoted(t.order.folder, &spare), ",\"includeLayers\":true}"])
+    t.request("", "config/read", params, &spare)
+    t.step = settings
+    return
+  }
+  if t.step == settings {
+    // Codex leaves out the settings of a folder that the user does not trust, and a thread that may write there makes it
+    // note the folder as trusted. That is the user's to say, so nothing begins there.
+    let layers = stack(v.member("result").member("layers").items())
+    while layers.next() bound Views.most {
+      let why = Readings.text(layers.value.member("disabledReason"), &spare)
+      if why == "" { continue }
+      let told = spare.joined([
+        "Codex does not trust `", t.order.folder, "`. Start `codex` there once and trust it, if you do. It says: ", why
+      ])
+      t.reading.fail(told, &t.more, &spare)
+      t.gave_up = true
+      return
+    }
     t.request("", if t.order.session == "" then "thread/start" else "thread/resume", thread_params(&t, &spare), &spare)
     t.step = thread
     return
@@ -93,7 +123,37 @@ positional fn refusal_of(method: [u8]) -> [u8] {
   return ""
 }
 
-const starts: [u8] = "{\"id\":3,\"result\":{\"turn\":{\"id\":\"u-1\"}}}"
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(folder = "/a b", git = "/a b/.git/worktrees/w", common = "/a b/.git"))
+  let talk = &t.talk
+  thread_params(
+    &talk,
+    &talk.more,
+  ) == "{\"cwd\":\"/a b\",\"config\":{\"permissions\":{\"puck\":{\"filesystem\":{\"/a b/.git\":\"write\",\"/a b/.git/worktrees/w\":\"write\"}}}}}"
+  talk.order.session = "s"
+  let params = Json.look(thread_params(&talk, &talk.more))
+  let paths = params.member("config").member("permissions").member("puck").member("filesystem")
+  Readings.text(paths.member("/a b/.git"), &talk.more) == "write"
+  Readings.text(paths.member("/a b/.git/worktrees/w"), &talk.more) == "write"
+  Readings.text(params.member("threadId"), &talk.more) == "s" and not talk.more.short
+}
+
+// A folder that the user does not trust is no place to begin in, and Codex changes nothing of the user's by then.
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(prompt = "hi", folder = "/a"))
+  let talk = &t.talk
+  begin(&talk, &talk.more)
+  hear(&talk, Json.look("{\"id\":1,\"result\":{}}"), &talk.more)
+  t.said() != ""
+  let layers = "{\"id\":2,\"result\":{\"layers\":[{\"name\":{\"type\":\"user\"}},{\"name\":{\"type\":\"project\"},\"disabledReason\":\"add /a\"}]}}"
+  hear(&talk, Json.look(layers), &talk.more)
+  t.said() == "" and talk.is_over() and not talk.reading.is_good and not talk.more.short
+  talk.reading.error.used() == "Codex does not trust `/a`. Start `codex` there once and trust it, if you do. It says: add /a"
+}
+
+const starts: [u8] = "{\"id\":4,\"result\":{\"turn\":{\"id\":\"u-1\"}}}"
 const ends: [u8] = "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t-1\",\"turn\":{\"id\":\"u-1\",\"status\":\"completed\"}}}"
 
 example {
@@ -103,23 +163,25 @@ example {
   begin(&talk, &talk.more)
   t.said() != ""
   hear(&talk, Json.look("{\"id\":1,\"result\":{}}"), &talk.more)
-  t.said() == "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/a\",\"model\":\"m\"}}\n"
-  hear(&talk, Json.look("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t-1\"}}}"), &talk.more)
-  t.said() == "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"t-1\",\"input\":[{\"type\":\"text\",\"text\":\"hi\"}],\"effort\":\"low\"}}\n"
+  t.said() == "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"config/read\",\"params\":{\"cwd\":\"/a\",\"includeLayers\":true}}\n"
+  hear(&talk, Json.look("{\"id\":2,\"result\":{\"layers\":[{\"name\":{\"type\":\"project\"}}]}}"), &talk.more)
+  t.said() == "{\"id\":3,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/a\",\"model\":\"m\"}}\n"
+  hear(&talk, Json.look("{\"id\":3,\"result\":{\"thread\":{\"id\":\"t-1\"}}}"), &talk.more)
+  t.said() == "{\"id\":4,\"method\":\"turn/start\",\"params\":{\"threadId\":\"t-1\",\"input\":[{\"type\":\"text\",\"text\":\"hi\"}],\"effort\":\"low\"}}\n"
   not talk.takes_message()
   hear(&talk, Json.look(starts), &talk.more)
   talk.takes_message()
   hear(&talk, Json.look("{\"id\":0,\"method\":\"item/fileChange/requestApproval\",\"params\":{}}"), &talk.more)
   t.said() == "{\"id\":0,\"result\":{\"decision\":\"decline\"}}\n"
   tell(&talk, 1, "more", &talk.more)
-  t.said() == "{\"id\":4,\"method\":\"turn/steer\",\"params\":{\"threadId\":\"t-1\",\"input\":[{\"type\":\"text\",\"text\":\"more\"}],\"expectedTurnId\":\"u-1\"}}\n"
-  hear(&talk, Json.look("{\"id\":4,\"result\":{\"turnId\":\"u-1\"}}"), &talk.more)
+  t.said() == "{\"id\":5,\"method\":\"turn/steer\",\"params\":{\"threadId\":\"t-1\",\"input\":[{\"type\":\"text\",\"text\":\"more\"}],\"expectedTurnId\":\"u-1\"}}\n"
+  hear(&talk, Json.look("{\"id\":5,\"result\":{\"turnId\":\"u-1\"}}"), &talk.more)
   talk.taken.used() == stack([0u32, 1])
   // One that comes too late stays for the next turn, and this one went well.
   tell(&talk, 2, "late", &talk.more)
   hear(&talk, Json.look(ends), &talk.more)
   not talk.is_over()
-  hear(&talk, Json.look("{\"id\":5,\"error\":{\"code\":-32600,\"message\":\"no active turn to steer\"}}"), &talk.more)
+  hear(&talk, Json.look("{\"id\":6,\"error\":{\"code\":-32600,\"message\":\"no active turn to steer\"}}"), &talk.more)
   talk.is_over() and talk.taken.count == 2 and talk.reading.is_good and not talk.more.short
 }
 
@@ -129,7 +191,8 @@ example {
   let talk = &t.talk
   begin(&talk, &talk.more)
   hear(&talk, Json.look("{\"id\":1,\"result\":{}}"), &talk.more)
+  hear(&talk, Json.look("{\"id\":2,\"result\":{}}"), &talk.more)
   t.said() != ""
-  hear(&talk, Json.look("{\"id\":2,\"error\":{\"code\":-32600,\"message\":\"no rollout found\"}}"), &talk.more)
+  hear(&talk, Json.look("{\"id\":3,\"error\":{\"code\":-32600,\"message\":\"no rollout found\"}}"), &talk.more)
   talk.is_over() and not talk.reading.is_good and talk.reading.error.used() == "no rollout found"
 }

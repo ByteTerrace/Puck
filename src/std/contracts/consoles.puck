@@ -560,7 +560,8 @@ export positional fn read_standing(r: &Readers.Reader) -> Standing {
 }
 
 /// A picture as [Act.capture] tells it: [digest] names a file of the folder `saves` with 4 bytes for each pixel, a row
-/// behind the other from the top: red, green, blue and one that says nothing, or blue first.
+/// behind the other from the top: red, green, blue and one that says nothing, or blue first. Behind them stands what
+/// the small kernels of the picture gave, each with a `FramePrograms.Told` in front.
 export struct Still { width: u32 height: u32 has_blue_first: bool digest: [u8] }
 
 export positional fn put_still(w: &Texts.Writer, it: Still) {

@@ -1,15 +1,28 @@
-# What AGENTS.md forbids in Git, for Codex. `.claude/settings.json` says the same for Claude Code, and `.githooks/pre-push`
-# holds what concerns a push for every tool. What throws away uncommitted work cannot be undone, and all worktrees share
-# one stash. Deleting a remote branch asks first. Merging a pull request is the owner's.
+# These match literal prefixes. The pre-push hook sees the destination refs whatever the spelling of the push.
 
 prefix_rule(
-    pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all", "--branches", "--prune"]],
+    pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all", "--branches", "--prune", "--no-verify"]],
     decision = "forbidden",
     justification = "A push names one branch and only adds commits.",
     match = [
         "git push --force origin topic",
         "git push --all origin",
+        "git push --no-verify origin topic",
     ],
+)
+
+prefix_rule(
+    pattern = ["git", "push", "origin", ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all", "--branches", "--prune", "--no-verify"]],
+    decision = "forbidden",
+    justification = "Push one branch with the pre-push hook enabled and keep the remote history.",
+    match = ["git push origin --force topic", "git push origin --no-verify topic"],
+)
+
+prefix_rule(
+    pattern = ["git", "push", "origin", ["--delete", "-d"]],
+    decision = "prompt",
+    justification = "A remote branch is deleted only on the owner's word.",
+    match = ["git push origin -d topic"],
 )
 
 prefix_rule(
@@ -22,20 +35,23 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["git", "push", "origin", ["main", "HEAD:main", "HEAD:refs/heads/main", "refs/heads/main"]],
+    pattern = ["git", "push", "origin", ["main", "HEAD:main", "HEAD:refs/heads/main", "refs/heads/main", ":main", ":refs/heads/main"]],
     decision = "forbidden",
     justification = "Nothing is pushed to main. Push another branch.",
     match = [
         "git push origin main",
         "git push origin HEAD:main",
+        "git push origin :main",
     ],
 )
 
 prefix_rule(
-    pattern = ["git", "stash", ["drop", "pop", "clear"]],
+    pattern = ["git", "stash"],
     decision = "forbidden",
-    justification = "The stash is shared by every worktree; set work aside with a WIP commit, or push -m a tagged entry and apply it by its SHA.",
+    justification = "All worktrees share one stash. Set work aside with a commit on your own branch.",
     match = [
+        "git stash",
+        "git stash push",
         "git stash pop",
         "git stash drop stash@{0}",
     ],
