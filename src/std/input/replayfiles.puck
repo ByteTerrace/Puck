@@ -129,8 +129,8 @@ positional fn next_line(r: &Reader) -> bool {
     let rest = r.whole[r.at..]
     let long = Texts.end_of_part(rest, '\n')
     r.word = r.at
-    r.end = sat(r.at + long)
-    r.at = sat(r.end + 1)
+    r.end = r.at + long
+    r.at = r.end + 1
     if r.end != 0 and r.whole[r.end - 1] == '\r' { r.end -= 1 }
     if r.skip_blanks() { return true }
   }
@@ -356,7 +356,7 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
     text, compose {
       // One blank behind the word, and then all of the line, also a `#`.
       let start = min(sat(r.word + 1), length(r.whole))
-      r.end = sat(start + Texts.end_of_part(r.whole[start..], '\n'))
+      r.end = start + Texts.end_of_part(r.whole[start..], '\n')
       if (r.whole[r.word] else ' ') == '\n' { r.end = r.word }
       s.words = r.whole[start..r.end] else ""
       if Texts.ends_with(text = s.words, end = "\r") { s.words = s.words[0..length(s.words) - 1] else "" }
@@ -499,7 +499,7 @@ export positional fn check(r: &Reader, text: [u8], head: &Head) -> bool {
   while r.read_step(&s) bound greatest(u32) {
     if s.tick != tick { count = 0 }
     tick = s.tick
-    if s.act == .seat or s.act == .holds or s.act == .end { count = sat(count + 1) }
+    if s.act == .seat or s.act == .holds or s.act == .end { count = count + 1 }
     if count > beside_most { return r.refuse("one tick has at most 64 lines with `seat`, `holds` or `end`") }
     if (s.act == .holds or s.act == .seat) and world_in(&head, s.world) == none {
       // A world that a question starts has no name of its own here.

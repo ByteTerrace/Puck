@@ -461,3 +461,14 @@ export positional fn finish_response(c: &Connection) {
     close(&c)
   }
 }
+
+// Fields are found by their names, in which capitals do not matter (RFC 9110, section 5.1), and the first counts.
+example {
+  let head: [Header] = [
+    Header(name = "Content-Type", value = "text/plain"),
+    Header(name = "Via", value = "a"),
+    Header(name = "via", value = "b")
+  ]
+  header_of(head, "content-type") == "text/plain" and header_of(head, "VIA") == "a" and header_of(head, "Host") == ""
+  describe(.none) == "nothing is wrong" and describe(.head_too_long) == "the head of the response is too long"
+}

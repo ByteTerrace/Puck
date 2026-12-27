@@ -498,7 +498,7 @@ fn extend(of: &Heap, page: &Page) -> bool {
   let ready = page.ready
   if to > ready {
     let goal = (to + (commit_step - 1)) / commit_step * commit_step
-    let extra = wrap(goal - ready)
+    let extra = goal - ready
     if not Pages.commit(by = &Pages.System(of.by), at = page.base + ready, bytes = extra) { return false }
     more(of = address(of), bytes = extra)
     page.ready = goal

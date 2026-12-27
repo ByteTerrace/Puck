@@ -45,13 +45,21 @@ const few: u32 = 32
 const root_bits: u32 = 48
 const many: u32 = 60
 const whole_part: i256 = 1 << many
+// The fractional bits of a `fixed64` and of a `unit64`.
+const fixed_bits: u32 = 16
+const unit_bits: u32 = 62
+// The most rows. It keeps the sums of their products within 256 bits.
+const most_rows: u32 = 1 << 20
+// Of the part of the inverse that tells how far a cost is off: the most that the root of 128 bits is asked of.
+const most_inverse: i128 = 1 << 126
 // The most that a part can be of its whole.
 const most_ratio: i64 = 1 << 48
 // What the parts were taken for before pulls with a part of 2^20 of what the rows say.
 const pull_bits: u32 = 20
 // A row that is off by more than 1.345 times the usual spread counts less, which keeps 95 of 100 parts of what plain
 // squares get out of a bell curve. The spread is the row in the middle by the 1.4826 that it is less in such a curve.
-// Both have 16 fractional bits.
+// Both have [spread_bits] fractional bits.
+const spread_bits: u32 = 16
 const threshold: i64 = 88146
 const spread_of_middle: i64 = 97163
 const most_rounds: u32 = 256
@@ -71,7 +79,7 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
   to.middle = 0
   to.rows = 0
   let n = min(each, most_parts)
-  if n == 0 or n != each or length(before) < n or length(wholes) > 1 << 20 { return }
+  if n == 0 or n != each or length(before) < n or length(wholes) > most_rows { return }
   let some = count(for whole in wholes where raw(whole) > 0)
   let rests: &[i64] = more.zeros(some)
   let sorted: &[i64] = more.zeros(some)
@@ -87,16 +95,16 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
       used.ratios[at * most_parts + j] = ratio(raw(part), whole) else { return }
     }
     used.weights[at] = 1 << few else { return }
-    sat(at += 1)
+    at += 1
   }
-  to.rows = sat(u32(some))
+  to.rows = u32(some)
   let s = stack(Sums)
   let costs = stack([i256; most_parts])
   var spread: i64 = greatest(i64)
   for _ in 0..most_rounds {
     sum_up(&used, n, before, &s)
     let _ = solve(&s, n, s.right, &costs)
-    for j in 0..n { costs[j] = wrap((costs[j] << 20) / max(s.roots[j], 1)) }
+    for j in 0..n { costs[j] = (costs[j] << (root_bits + few - many)) / max(s.roots[j], 1) }
     for k in 0..length(rests) {
       let own = rest_of(row_of(&used, k), n, costs)
       rests[k] = own
@@ -105,7 +113,7 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
     if length(sorted) > length(room) { return }
     Sorts.sort(items = &sorted, room = &room)
     let middle = sorted[length(sorted) / 2] else 0
-    to.middle = unit_from_raw(i64(min(i128(max(middle, 0)) << (62 - few), 1 << 62)))
+    to.middle = unit_from_raw(i64(min(i128(max(middle, 0)) << (unit_bits - few), 1 << unit_bits)))
     // The spread only falls, so that the rounds come to an end.
     spread = min(spread, max(times(middle, spread_of_middle), settled))
     let limit = times(spread, threshold)
@@ -124,10 +132,11 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
     let made = stack([i256; most_parts])
     unit[j] = whole_part
     let pivot = solve(&s, n, unit, &made)
-    to.apart = unit_from_raw(i64(clamp(wrap(pivot << 2), 0, 1 << 62)))
+    to.apart = unit_from_raw(i64(clamp(wrap(pivot << (unit_bits - many)), 0, 1 << unit_bits)))
     // The part of the inverse says how much of the spread of a row comes through to the cost.
-    let root = isqrt(u128(clamp(made[j], 0, 1 << 126)))
-    let off = wrap(((2 * i256(root) * spread) << 18) / max(s.roots[j], 1))
+    let root = isqrt(u128(clamp(made[j], 0, most_inverse)))
+    // Twice the spread is what 95 of 100 stay within. The root has `many / 2` bits and the spread [few].
+    let off = ((2 * i256(root) * spread) << (root_bits - many / 2)) / max(s.roots[j], 1)
     to.costs[j] = cost_of(costs[j])
     to.off[j] = cost_of(off)
   }
@@ -135,12 +144,12 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
 
 // [x] with [few] fractional bits as a `fixed64`.
 positional fn cost_of(x: i256) -> fixed64 {
-  let steps = wrap(x + (1 << (few - 17))) >> (few - 16)
+  let steps = wrap(x + (1 << (few - fixed_bits - 1))) >> (few - fixed_bits)
   return from_raw(i64(clamp(steps, -greatest(i64), greatest(i64))))
 }
 
-// [x] times [by], which has 16 fractional bits.
-positional fn times(x: i64, by: i64) -> i64 { return sat(i64((i128(x) * by) >> 16)) }
+// [x] times [by], which has [spread_bits] fractional bits.
+positional fn times(x: i64, by: i64) -> i64 { return sat(i64((i128(x) * by) >> spread_bits)) }
 
 positional fn ratio(part: i64, whole: i64) -> i64 {
   return i64(clamp((i128(part) << few) / max(whole, 1), -most_ratio, most_ratio))
@@ -154,7 +163,7 @@ positional fn row_of(used: &Kept, k: u64) -> [i64] {
 positional fn rest_of(ratios: [i64], n: u32 in 0..=most_parts, costs: [i256]) -> i64 {
   var all: i256 = 0
   for j in 0..n { all = wrap(all + wrap((costs[j] else 0) * (ratios[j] else 0))) }
-  let far = wrap((1i256 << few) - (all >> few))
+  let far = (1i256 << few) - (all >> few)
   return i64(clamp(if far < 0 then wrap(0 - far) else far, 0, greatest(i64)))
 }
 
@@ -183,7 +192,7 @@ positional fn sum_up(used: &Kept, n: u32 in 0..=most_parts, before: [fixed64], s
     if own <= 0 {
       // No row has any of it, so it costs what it was taken for.
       s.roots[j] = 1 << root_bits
-      s.right[j] = i256(was) << (many - 16)
+      s.right[j] = i256(was) << (many - fixed_bits)
       continue
     }
     let root = root_of(u256(own))
@@ -207,10 +216,10 @@ positional fn sum_up(used: &Kept, n: u32 in 0..=most_parts, before: [fixed64], s
 
 // The whole root of [x].
 positional fn root_of(x: u256) -> i256 {
-  let high = u32(256 - lzcnt(x))
+  let high = u32(bits(u256) - lzcnt(x))
   // An even count of bits goes, so that the root loses half as many.
-  let down = (sat(high - 127) + 1) / 2
-  return i256(isqrt(u128(min(x >> ((2 * down) & 255), greatest(u128))))) << (down & 255)
+  let down = (sat(high - (bits(u128) - 1)) + 1) / 2
+  return i256(isqrt(u128(min(x >> ((2 * down) & (bits(u256) - 1)), greatest(u128))))) << (down & (bits(u256) - 1))
 }
 
 // Solves the equations for [right] by leaving out one part after the other, and gives the least number that it divided
@@ -225,7 +234,7 @@ positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i25
     let pivot = max(m[j * most_parts + j], 1)
     least = min(least, pivot)
     for i in j + 1..n {
-      let by = wrap(wrap(m[i * most_parts + j] << many) / pivot)
+      let by = wrap(m[i * most_parts + j] << many) / pivot
       for k in j..n {
         m[i * most_parts + k] = wrap(m[i * most_parts + k] - (wrap(by * m[j * most_parts + k]) >> many))
       }
@@ -236,7 +245,7 @@ positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i25
     let j = n - back
     var left = x[j]
     for k in j + 1..n { left = wrap(left - (wrap(m[j * most_parts + k] * x[k]) >> many)) }
-    x[j] = wrap(wrap(left << many) / max(m[j * most_parts + j], 1))
+    x[j] = wrap(left << many) / max(m[j * most_parts + j], 1)
     to[j] = x[j] else { return 0 }
   }
   return least

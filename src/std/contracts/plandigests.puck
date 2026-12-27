@@ -77,3 +77,37 @@ fn add_word(h: &Sha256.Hasher(u8), word: u32) {
   store(u32, four, word)
   h.update(four)
 }
+
+// A plan of three bytes of rules, a history that is the digest of the plan before, and two bytes of what is shown
+// (`spec/plan.md` §3).
+const tried_plan: [u8] = "PUCKPLN\u{4}\u{1}\0\0\0\0\0\0\0\u{3}\0\0\0\u{20}\0\0\0\u{2}\0\0\0\0\0\0\0abcBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBxy"
+
+fn is_digest(of: [u8], got: [u8]) -> bool {
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = of, out = digest)
+  return got == digest
+}
+
+// The formulas of `spec/plan.md` §2.
+example {
+  let got = stack([u8; Sha256.digest_bytes])
+  rules(plan = tried_plan, out = got)
+  is_digest(of = "puck.rules.v1\0\u{1}\0\0\0\0\0\0\0abc", got = got)
+  presentation(plan = tried_plan, out = got)
+  is_digest(of = "puck.present.v1\0xy", got = got)
+  before(plan = tried_plan) == "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+  before(plan = "PUCKPLN\u{3}") == ""
+}
+
+// The arena digest of `spec/plan.md` §4, of an arena with one block.
+example {
+  let h = stack(Sha256.Hasher(u8))
+  begin_arena(h = &h, bytes = 96, count = 1)
+  add_block(h = &h, key = "k", layout = "llllllllllllllllllllllllllllllll", offset = 64, bytes = 16)
+  let got = stack([u8; Sha256.digest_bytes])
+  h.finish(got)
+  is_digest(
+    of = "puck.arena.v1\0\u{60}\0\0\0\u{1}\0\0\0\u{1}\0kllllllllllllllllllllllllllllllll\u{40}\0\0\0\u{10}\0\0\0",
+    got = got,
+  )
+}

@@ -137,7 +137,7 @@ const roots: [u16; 1024] = [for k in 0..1024 {
 positional fn over_root(s: u64) -> u64 {
   let seed: u64 = roots[(s >> root_bits) & 1023]
   let first = wrap(seed * (wrap((3 << 58) - wrap((s >> 32) * (seed * seed))) >> 12)) >> 32
-  let square: u64 = wrap(first * first)
+  let square: u64 = first * first
   return wrap(first * (wrap((3 << 56) - u64(mul_wide(s, square) >> 64)) >> 25)) >> 30
 }
 

@@ -419,7 +419,7 @@ fn first_bits(power: i32 in -342..=324) -> u128 {
       bits = (fifth << more) | ((rest << more) / 5)
     }
   }
-  return wrap(u128(bits >> 128))
+  return u128(bits >> bits(u128))
 }
 
 // The bits for 10 to the power [power] where a number has to be no less than it. So many are exact.
@@ -470,10 +470,10 @@ positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
   let bits = powers[power - least_power] else { return 0 }
   // Of these the numbers were rounded up, as they lie just below one that is asked for.
   let own = if power < 0 and power >= -27 then wrap(bits + 1) else bits
-  var product = mul_wide(word, wrap(u64(own >> 64)))
+  var product = mul_wide(word, wrap(u64(own >> bits(u64))))
   // Only where all bits behind those that count are 1, the others could change them.
-  if wrap(u64(product >> 64)) | ~(greatest(u64) >> (as.bits + 3)) == greatest(u64) {
-    product = wrap(product + (mul_wide(word, wrap(u64(own))) >> 64))
+  if wrap(u64(product >> bits(u64))) | ~(greatest(u64) >> (as.bits + 3)) == greatest(u64) {
+    product = product + (mul_wide(word, wrap(u64(own))) >> bits(u64))
   }
   let high: u64 = wrap(product >> 64)
   let is_upper: u32 = high >> 63
@@ -515,7 +515,7 @@ positional fn multiply(n: &Long, times: u64, plus: u64) {
   for i in 0..n.count {
     let all = mul_wide(n.words[i], times) + carry
     n.words[i] = wrap(u64(all))
-    carry = wrap(u64(all >> 64))
+    carry = u64(all >> bits(u64))
   }
   let end = n.count
   if carry != 0 and end < most_words {
@@ -612,12 +612,12 @@ positional fn times_all(to: &Long, of: Long, by: u128) {
   multiply(&low, wrap(u64(by)), 0)
   let high = stack(Long)
   high = of
-  multiply(&high, wrap(u64(by >> 64)), 0)
+  multiply(&high, wrap(u64(by >> bits(u64))), 0)
   var carry: u64 = 0
   for i in 0..most_words - 1 {
     let sum = u128(low.words[i]) + (high.words[i - 1] else 0) + carry
     to.words[i] = wrap(u64(sum))
-    carry = wrap(u64(sum >> 64))
+    carry = u64(sum >> bits(u64))
   }
 }
 
@@ -707,9 +707,9 @@ workload(bits: u64 in 0x3FF0000000000000..0x4090000000000000) { shortest_of(bits
 
 // The upper bits of the product of [bits] and [of], with the lowest one set if anything lies below them.
 positional fn times(bits: u128, of: u64) -> u64 {
-  let below: u64 = wrap(mul_wide(wrap(u64(bits)), of) >> 64)
-  let all = mul_wide(wrap(u64(bits >> 64)), of) + below
-  return wrap(u64(all >> 64)) | (if wrap(u64(all)) > 1 then 1 else 0)
+  let below: u64 = mul_wide(wrap(u64(bits)), of) >> bits(u64)
+  let all = mul_wide(wrap(u64(bits >> bits(u64))), of) + below
+  return wrap(u64(all >> bits(u64))) | (if wrap(u64(all)) > 1 then 1 else 0)
 }
 
 positional fn without_zeros(of: Shortest) -> Shortest {

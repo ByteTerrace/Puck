@@ -763,7 +763,7 @@ export positional fn has_word(words: [u8], word: [u8]) -> bool {
   while at < length(words) bound Views.most {
     let end = end_of_word(words, at)
     if words[at..end] == word { return true }
-    at = wrap(end + 1)
+    at = end + 1
   }
   return false
 }

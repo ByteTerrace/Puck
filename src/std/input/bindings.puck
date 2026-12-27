@@ -614,7 +614,7 @@ export fn write(to: &Texts.Writer, binds: [Bind], names: [[u8]]) {
       if bind.command != c or bind.control == 0 { continue }
       to.write(if count == 0 then names[c] else ",")
       to.write(if count == 0 then " = " else " ")
-      count = sat(count + 1)
+      count = count + 1
       if bind.how != .held {
         to.write(hows[u8(bind.how)])
         to.write(" ")
@@ -670,7 +670,7 @@ export fn read(binds: &[Bind], text: [u8], names: [[u8]]) -> u32 {
   var number: u32 = 0
   let left = stack(Texts.Cursor(rest = text))
   while length(left.rest) != 0 bound 4096 else { return number } {
-    number = sat(number + 1)
+    number = number + 1
     let line = left.read_part('\n')
     let words = Texts.trimmed(line[0..Texts.end_of_part(line, '#')])
     if length(words) == 0 { continue }

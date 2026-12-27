@@ -42,15 +42,15 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
       let four = load(u32, text[at..])
       if four & 0x80808080 == 0 {
         store(u64, to[n..], ByteWords.spread(four))
-        wrap(at += at_once)
-        wrap(n += at_once)
+        at += at_once
+        n += at_once
         continue
       }
     }
     if text[at] < 0x80 {
       to[n] = text[at] else { return none }
-      wrap(at += 1)
-      wrap(n += 1)
+      at += 1
+      n += 1
       continue
     }
     let one = Utf8.decode(bytes = text, at = at)
@@ -62,11 +62,11 @@ export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
       if n + 1 >= length(to) { return none }
       // The mask changes nothing. It shows the checker that the unit fits.
       to[n] = u16(firsts - (from_pairs >> half_bits) + ((unit >> half_bits) & (2 * in_half + 1)))
-      wrap(n += 1)
+      n += 1
       unit = seconds | (unit & in_half)
     }
     to[n] = u16(unit) else { return none }
-    wrap(n += 1)
+    n += 1
   }
   return to[0..n]
 }
@@ -90,7 +90,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
       if four & 0xFF80FF80FF80FF80 == 0 {
         store(u32, to[n..], ByteWords.narrowed(four))
         at += at_once
-        wrap(n += at_once)
+        n += at_once
         continue
       }
     }
@@ -98,7 +98,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     at += 1
     if unit < 0x80 and high == 0 {
       to[n] = u8(unit) else { return none }
-      wrap(n += 1)
+      n += 1
       continue
     }
     let second = unit >= seconds and unit < seconds_end
@@ -236,7 +236,7 @@ export fn from_name(text: [u8], to: &[u16]) -> [u16]? {
     let one = Utf8.decode(bytes = text, at = at)
     if not one.valid { return none }
     let units = from_utf8(text = text[at..at + one.length] else "", to = &to[n..] else []) else { return none }
-    sat(n += length(units))
+    n += length(units)
     at += one.length
   }
   return to[0..n] else none

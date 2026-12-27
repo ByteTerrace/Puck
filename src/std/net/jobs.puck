@@ -464,3 +464,23 @@ export positional fn fail_connection(j: &Job, host: [u8]) -> bool {
   }
   return fail(&j, why, [host, ": ", Http.describe(error)])
 }
+
+// What a service says reaches a message without what could be a key: a word of more than 39 letters is taken out, and
+// an address keeps its parts.
+example {
+  let j = stack(Job)
+  add_foreign(&j, "no key abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN for this")
+  reason(&j) == "no key [taken out] for this"
+  clear(&j)
+  add_foreign(&j, "see https://example.com/help")
+  reason(&j) == "see https://example.com/help"
+  clear(&j)
+  add(&j, "a\tb\nc")
+  reason(&j) == "a?b\nc"
+  note(&j, 404, "NotFound")
+  j.status == 404 and code(&j) == "NotFound"
+  want_claims(&j, "mfa")
+  wanted_claims(&j) == "mfa"
+  want_claims(&j, stack([u8; 2049]))
+  wanted_claims(&j) == ""
+}

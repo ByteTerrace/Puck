@@ -457,3 +457,9 @@ export positional fn kept_text(name: [u8], to: &[u8]) -> u64? {
     length(to),
   )
 }
+
+// What a call returns counts only if it is a length within the room that was given.
+property(count: i64, room: u64) {
+  let fits = count >= 0 and u64(count) <= room
+  (told(count, room) != none) == fits
+}

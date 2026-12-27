@@ -238,7 +238,7 @@ fn all_flows(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32;
     let x: i32 = wrap(p.wa[i] + by)
     let y: i32 = wrap(p.wb[i] - by)
     let drop: i32 = wrap(p.ga[i] + x - p.gb[i] - y)
-    goes[i] = wrap(min(x >> 2, max(drop >> 3, 0)) - min(y >> 2, max(wrap(0 - drop) >> 3, 0)))
+    goes[i] = min(x >> 2, max(drop >> 3, 0)) - min(y >> 2, max(wrap(0 - drop) >> 3, 0))
   }
 }
 fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32; most_pairs]) {
@@ -249,7 +249,7 @@ fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32;
     let drop: i32 = wrap(steep + p.wa[i] - p.wb[i])
     let much = min(p.wa[i] >> 2, max(drop >> 3, 0)) >> 7
     let back = min(p.wb[i] >> 2, max(wrap(0 - drop) >> 3, 0)) >> 7
-    goes[i] = wrap(min(much, max(steep >> 5, 0)) - min(back, max(wrap(0 - steep) >> 5, 0)))
+    goes[i] = min(much, max(steep >> 5, 0)) - min(back, max(wrap(0 - steep) >> 5, 0))
   }
 }
 
@@ -473,12 +473,12 @@ property(seed: u32) {
 /// All that lies in the cells of one kind.
 export positional fn whole_ground(of: [[i32 in -highest..=highest; across]; across]) -> i64 {
   var all: i64 = 0
-  for y in 0..across { wrap(all += sum(for one in of[y] { i64(one) })) }
+  for y in 0..across { all += sum(for one in of[y] { i64(one) }) }
   return all
 }
 export positional fn whole_water(of: [[i32 in 0..=deepest; across]; across]) -> i64 {
   var all: i64 = 0
-  for y in 0..across { wrap(all += sum(for one in of[y] { i64(one) })) }
+  for y in 0..across { all += sum(for one in of[y] { i64(one) }) }
   return all
 }
 

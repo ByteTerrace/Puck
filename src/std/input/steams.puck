@@ -479,3 +479,47 @@ export positional fn farewell(d: &GamepadReports.Device, nth: u32, out: &[u8; 12
   }
   return .nothing
 }
+
+// The reports and commands of the drivers that the head of this module names.
+example {
+  let d = stack(GamepadReports.Device(family = .triton))
+  let ring = stack(Devices.Ring)
+  let b = stack([u8; 46])
+  b[0] = 0x42
+  b[2] = 1                 // The lowest button is the southern one.
+  b[6] = 0xFF
+  b[7] = 0x7F              // The left trigger is at its end.
+  b[10] = 100
+  b[13] = 0x80             // The left stick: a little right, and all the way down, past what an axis tells.
+  hear_second(&d, &ring, b, 0)
+  d.now.buttons == .south and d.now.left_trigger == 32767 and d.now.right_trigger == 0
+  d.now.left == Controls.pair(100, 32767)
+  not hear_second(&d, &ring, b[0..45], 0)
+}
+
+example {
+  let d = stack(GamepadReports.Device(family = .steam))
+  let ring = stack(Devices.Ring)
+  let b = stack([u8; 64])
+  b[0] = 1                 // The version of the report, and then its kind.
+  b[2] = 1
+  b[8] = 0x80              // The southern button.
+  hear_first(&d, &ring, b, 0)
+  d.now.buttons == .south and d.now.left == 0
+  not hear_first(&d, &ring, b[0..39], 0)
+}
+
+example {
+  let d = stack(GamepadReports.Device(family = .steam))
+  begin(&d)
+  d.period == 9000
+  // Attribute 11 is how many microseconds lie between two reports.
+  let said: [u8] = [0, 0x83, 5, 11, 0x40, 0x1F, 0, 0]
+  answer(&d, said)
+  d.period == 8000
+  d.step = 1
+  let out = stack([u8; 128])
+  farewell(&d, 0, out) == .set(65)
+  out[0] == 0 and out[1] == 0x85 and out[2] == 0
+  farewell(&d, 9, out) == .nothing
+}

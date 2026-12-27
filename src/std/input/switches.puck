@@ -262,7 +262,7 @@ export positional fn wants(d: &GamepadReports.Device, now: u64, out: &[u8; 128])
       goes_on(&d)
       return .nothing
     }
-    d.tries = sat(d.tries + 1)
+    d.tries = d.tries + 1
     d.due = wrap(now + try_time)
     d.wrote = now
     match step.sort {

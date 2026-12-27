@@ -50,7 +50,7 @@ export positional fn pair(x: i32, y: i32) -> i32 {
 
 /// The two numbers in [value].
 export positional fn lower(value: i32) -> i16 { return wrap(i16(value)) }
-export positional fn upper(value: i32) -> i16 { return wrap(i16(value >> 16)) }
+export positional fn upper(value: i32) -> i16 { return i16(value >> 16) }
 
 property(x: i16, y: i16) {
   let both = pair(x, y)

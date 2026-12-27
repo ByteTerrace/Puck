@@ -229,11 +229,11 @@ fn sound_until(bytes: [u8], from: u32) -> u32 where length(bytes) >= before + si
     // Nothing goes on into ASCII behind ASCII.
     let past = positions(for byte in bytes[here..here + size_of_block] where byte >= from_two)
     if past != 0 or bytes[here - 1] >= from_two {
-      if faults_in(bytes[here - before..here + size_of_block]) != 0 { return wrap(u32(at)) }
+      if faults_in(bytes[here - before..here + size_of_block]) != 0 { return u32(at) }
     }
     at = here + size_of_block
   }
-  return wrap(u32(n))
+  return u32(n)
 }
 
 // Whether a text that is too short for a block is well formed, asked where it stands among zeros. The end cannot cut a
@@ -431,7 +431,7 @@ fn agrees(bytes: [u8]) -> bool {
     if decode(bytes = bytes, at = at) != one { return false }
     if not one.valid { first = min(first, at) }
     wrap(at += one.length)
-    wrap(scalars += 1)
+    scalars += 1
   }
   return (fault(bytes = bytes) else n) == first
       and valid(bytes = bytes) == (first == n)

@@ -168,7 +168,7 @@ export fn value_of(pairs: [u8], name: [u8]) -> [u8]? {
     let pair = stack(Texts.Cursor(rest = r.read_part('&')))
     if pair.read_part('=') != name { continue }
     found = pair.rest
-    times = sat(times + 1)
+    times = times + 1
   }
   if times != 1 { return none }
   return found

@@ -333,7 +333,7 @@ positional fn push_back(out: &[u8; 11], pull: Haptics.Trigger) {
       let zones = (1u32 << pull.from) | (1u32 << pull.to)
       out[1] = u8(zones & 0xFF)
       out[2] = u8((zones >> 8) & 0xFF)
-      out[3] = sat(strength - 1)
+      out[3] = strength - 1
     }
     stiff, shake, curve {
       var zones: u32 = 0

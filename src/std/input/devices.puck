@@ -948,7 +948,7 @@ export fn type_from(k: &Keys) -> u32 in 0..Utf8.scalar_end? {
   if k.typed == 0 { return none }
   let scalar = k.waiting[k.first % waiting_most]
   k.first = wrap(k.first + 1) % waiting_most
-  k.typed = sat(k.typed - 1)
+  k.typed = k.typed - 1
   if scalar >= Utf8.scalar_end { return none }
   return scalar
 }
@@ -988,7 +988,7 @@ fn by_finger(state: &Connected, now: u32, no_mouse: bool) -> Played {
   for i in 0..contacts_most {
     let one = &keys.contacts.all[i]
     if (one.sort != .finger and not (no_mouse and one.sort == .mouse)) or one.ended { continue }
-    count = sat(count + 1)
+    count = count + 1
     if let was = oldest {
       if was < contacts_most and wrap(one.since - keys.contacts.all[was].since) < 0x80000000 { continue }
     }
@@ -1080,7 +1080,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
       force = one.force,
       cancelled = one.cancelled,
     )
-    count = sat(count + 1)
+    count = count + 1
   }
   let span = max(u64(wrap(now - slot.rested_at)), 1)
   let presses = stack([u32; PlayerDevices.presses_most])
@@ -1115,7 +1115,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
         force = one.force,
         cancelled = one.cancelled,
       )
-      count = sat(count + 1)
+      count = count + 1
     }
   }
   devices.touches = (touches[0], touches[1], touches[2], touches[3])

@@ -354,7 +354,7 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
   if any_bad.x != 0 { return none }
   // The lower half of a digit is its number, and that of a letter lacks 9 to it.
   let more = (seven >> 6) & ones
-  let nibbles = wrap((seven & nibbles_of_bytes) + (more | (more << 3)))
+  let nibbles = (seven & nibbles_of_bytes) + (more | (more << 3))
   let two = ((nibbles << 4) | (nibbles >> 8)) & bytes_of_quarters
   let four = (two | (two >> 8)) & quarters_of_halves
   // Four bytes in each lane, of which neighbours go together.
