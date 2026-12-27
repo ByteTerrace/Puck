@@ -746,8 +746,9 @@ positional fn replays(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   for one in files.used() {
     if Os.times_asked() != 0 { return false }
     let mark = m.arena.mark()
-    is_good = replayed(&m, one.text, m.room.joined([out, "/", Paths.name_of(Paths.folder_of(one.text)), "-replay"]))
-        and is_good
+    // A folder for each: this process holds the file `open` of a store that it made until it ends, so it cannot clear it.
+    let world = Paths.name_of(Paths.folder_of(one.text))
+    is_good = replayed(&m, one.text, m.room.joined([out, "/", world, "-", Paths.name_of(one.text)])) and is_good
     m.arena.reset(mark)
   }
   return is_good
