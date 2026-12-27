@@ -44,8 +44,9 @@ const most_open: u32 = 3 * most_steps + 3
 
 const met_count: u64 = 64
 
-/// A sum that a proof asked, by a hash, and how great it is at most.
-export struct Met { sum: u64 = 0 most: Edges.End = Edges.End() }
+/// How great a sum is at most that the proof with the number [proof] asked with so many [steps] left. Its [count] terms
+/// lie at the row among [Relations.met_terms], since two sums can have one [hash].
+export struct Met { proof: u64 = 0 hash: u64 = 0 steps: u32 = 0 count: u32 = 0 most: Edges.End = Edges.End() }
 
 // How many ranges that got narrower are told to the facts around them.
 const most_told: u32 = 40
@@ -96,7 +97,8 @@ export struct Relations {
   left: u32                 /// How many more sums the proof may ask that runs.
   changed: Lists.List(u32)  // The atoms whose ranges got narrower and whose facts were not told by now.
   met: &[Met]               // The sums that the proof asked already,
-  proof: u64                // which has this number.
+  met_terms: &[Term]        // the terms of each,
+  proof: u64                // and the number of that proof.
 }
 
 // ---- Beginning, and going back
@@ -108,6 +110,7 @@ export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Bod
   r.room = room
   r.body = body
   r.met = r.room.zeros(met_count)
+  r.met_terms = r.room.zeros(met_count * most)
   for _ in 0..length(body.values) { let _ = r.new_atom(Bounds.any) }
 }
 
@@ -613,7 +616,7 @@ export positional fn most_of(r: &Relations, s: &Sum) -> Edges.End {
 
 // Begins a proof of how great [s] is at most. One that finds [goal] looks no further.
 positional fn asks(r: &Relations, s: &Sum, steps: u32, goal: Edges.End) -> Edges.End {
-  wrap(r.proof += 0x9E3779B97F4A7C15)
+  wrap(r.proof += 1)
   let own = stack(Sum)
   own = s
   let g = factor(&own)
@@ -635,14 +638,40 @@ export positional fn lowest(r: &Relations, s: &Sum) -> Edges.End {
   return all
 }
 
+// A number for the terms of [s], in whichever order they stand.
 positional fn hash_of(s: &Sum) -> u64 {
-  // The order of the terms says nothing.
-  var all: u64 = wrap(u64(s.plus)) ^ 0x9E3779B97F4A7C15
+  var all: u64 = 0
   for one in s.used() {
     let times: u64 = wrap(u64(one.times))
-    all = wrap(all + hash(times, one.atom))
+    // Both numbers are small, and a seed is only folded into the word, so the seed is a hash itself.
+    all = wrap(all + hash(times, hash(one.atom)))
   }
-  return all | 1
+  return all
+}
+
+// The row for the sum [s] whose hash is [hash_], which a proof asks with so many [steps] left.
+positional fn row_of(hash_: u64, steps: u32) -> u64 { return ((hash_ >> 32) ^ steps) % met_count }
+
+// How great [s] is at most, if the proof that runs asked it before with so many [steps] left.
+positional fn asked_before(r: &Relations, s: &Sum, hash_: u64, steps: u32) -> Edges.End? {
+  let row = row_of(hash_, steps)
+  let had = r.met[row] else { return none }
+  if had.proof != r.proof or had.hash != hash_ or had.steps != steps or had.count != s.count { return none }
+  let terms = r.met_terms[row * most..][0..s.count] else { return none }
+  for one in s.used() {
+    if not any(for it in terms { it.atom == one.atom and it.times == one.times }) { return none }
+  }
+  return had.most
+}
+
+// Notes that [s] is at most [found].
+positional fn answers(r: &Relations, s: &Sum, hash_: u64, steps: u32, found: Edges.End) {
+  let row = row_of(hash_, steps)
+  let to = &r.met_terms[row * most..][0..s.count] else { return }
+  for k in 0..length(to) { to[k] = s.terms[k] else { return } }
+  if let one = &r.met[row..][0..1] {
+    one[0] = Met(proof = r.proof, hash = hash_, steps = steps, count = s.count, most = found)
+  }
 }
 
 // How great [s] is at most, by up to [steps] facts one after the other. One that finds [goal] looks no further. The sum
@@ -656,11 +685,10 @@ positional fn goes(
   if s.is_far { return Edges.most }
   var best = r.highest(&s)
   if best.is_within(goal) or steps == 0 or r.left == 0 { return best }
-  let key = wrap(hash_of(&s) + steps + r.proof)
-  let row = key % met_count
-  let had = r.met[row] else Met()
-  if had.sum == key { return best.lesser(had.most) }
-  if let one = &r.met[row..][0..1] { one[0] = Met(sum = key, most = best) }
+  let hash_ = hash_of(&s)
+  if let had = asked_before(&r, &s, hash_, steps) { return best.lesser(had) }
+  // One that comes back to itself on the way finds what its ranges say.
+  answers(&r, &s, hash_, steps, best)
   sat(r.left -= 1)
   for k in 0..s.count {
     let own = s.terms[k]
@@ -678,7 +706,7 @@ positional fn goes(
     best = best.lesser(splits(&r, &s, own, steps, goal))
     if best.is_within(goal) { return best }
   }
-  if let one = &r.met[row..][0..1] { if one[0].sum == key { one[0].most = best } }
+  answers(&r, &s, hash_, steps, best)
   return best
 }
 
@@ -759,7 +787,10 @@ positional fn stops(
   next.put_all(&inner, own.times)
   if next.is_far { return Edges.most }
   let one = after(&r, &next, 1, sat(steps - 1), goal)
-  if not goes_past or (goal != Edges.least and not one.is_within(goal)) { return one }
+  if not goes_past { return one }
+  // It can be either of two, and the greater one counts. Where one misses the goal nobody asks for the other, so then
+  // nothing is known.
+  if goal != Edges.least and not one.is_within(goal) { return Edges.most }
   let number = end.held() else { return Edges.most }
   let made = number * own.times else { return Edges.most }
   let last = stack(Sum)
@@ -799,7 +830,7 @@ positional fn splits(
     add(&r, &next, r.body.read(step, k), 0, own.times)
     if next.is_far { return Edges.most }
     all = all.greater(after(&r, &next, 1, steps - 1, goal))
-    if not all.is_within(goal) and goal != Edges.least { return all }
+    if not all.is_within(goal) and goal != Edges.least { return Edges.most }
   }
   return all
 }
