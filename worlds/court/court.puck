@@ -1066,5 +1066,5 @@ world court {
   export show = CourtLens.show
   export deepest = CourtLens.deepest
   // An edit needs room for the program before it and the one after it at once.
-  budget { cpu 4 MiB, gpu 3 MiB }
+  budget { cpu 8 MiB, gpu 3 MiB }
 }
