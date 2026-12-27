@@ -5,8 +5,8 @@
 ///
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
 /// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about a minute. The parts are
-/// `messages`, `worlds`, `steps`, `rows`, `looks`, `sessions`, `channels`, `replay` and `loss`. Without a part it tries
-/// all of them. With folders of their own, some can run beside others, but not `channels` beside `loss`.
+/// `messages`, `worlds`, `steps`, `rows`, `edits`, `looks`, `sessions`, `channels`, `replay` and `loss`. Without a part
+/// it tries all of them. With folders of their own, some can run beside others, but not `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Shell
 import Children
 import Json
@@ -20,12 +20,30 @@ entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = sta
 
 struct Bench { folder: [u8] puckc: [u8] wrong: u32 count: u32 }
 
+const parts: [[u8]] = [
+  "messages",
+  "worlds",
+  "steps",
+  "rows",
+  "edits",
+  "looks",
+  "sessions",
+  "channels",
+  "replay",
+  "loss",
+]
+
 fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 2 }
   let all = m.arguments() else { return 2 }
   if length(all) < 2 {
     Shell.warn("console-trials <folder> <puckc> [<part>...] [--window]\n")
+    return 2
+  }
+  for i in 2..length(all) {
+    if all[i].text == "--window" or any(for part in parts { all[i].text == part }) { continue }
+    Shell.warn(m.room.joined(["there is no part `", all[i].text, "`\n"]))
     return 2
   }
   let b = stack(Bench)
@@ -36,6 +54,7 @@ fn command(start: ptr) -> u32 {
   if is_wanted(all, "worlds") { try_worlds(&m, &b) }
   if is_wanted(all, "steps") { try_steps(&m, &b) }
   if is_wanted(all, "rows") { try_rows(&m, &b) }
+  if is_wanted(all, "edits") { try_edits(&m, &b) }
   if is_wanted(all, "looks") { try_looks(&m, &b) }
   if is_wanted(all, "sessions") { try_sessions(&m, &b) }
   if is_wanted(all, "channels") { try_channels(&m, &b) }
@@ -49,7 +68,6 @@ fn command(start: ptr) -> u32 {
   return if b.wrong == 0 then 0 else 1
 }
 
-// Notes whether [is_so] holds of [name].
 // Whether the part [name] is to be tried: it is named behind the folder and the compiler, or no part is.
 positional fn is_wanted(all: [Shell.Path], name: [u8]) -> bool {
   var is_all = true
@@ -60,6 +78,7 @@ positional fn is_wanted(all: [Shell.Path], name: [u8]) -> bool {
   return is_all
 }
 
+// Notes whether [is_so] holds of [name].
 positional fn expect(m: &Shell.Shell, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
   if is_so {
     Shell.say(m.room.joined(["ok     ", name, "\n"]))
@@ -323,6 +342,84 @@ positional fn try_halves(m: &Shell.Shell, b: &Bench, name: [u8], of: [u8], ticks
   let _ = counted(&m, &b, name, ticks[1], split, "--fresh\0")
   let halves = behind(counted(&m, &b, name, ticks[1], split, ""), end)
   expect(&m, &b, says, whole != "" and whole == halves, m.room.joined([whole, " ", halves]))
+}
+
+// The worlds of a folder of `tests/edits`, where something once kept an edit away for ever, and what it saves: another
+// number [new] for the constant `mark`, which the field [shown] tells once the edit is in.
+struct Edit { folder: [u8] file: [u8] was: [u8] new: [u8] shown: [u8] name: [u8] replay: [u8] = "" }
+
+const edits: [Edit] = [
+  Edit(
+    folder = "swarm",
+    file = "swarm.puck",
+    was = "1",
+    new = "2",
+    shown = "Swarm.marked",
+    name = "an edit comes in while worlds come and go",
+  ),
+  Edit(
+    folder = "inn",
+    file = "yard.puck",
+    was = "1",
+    new = "2",
+    shown = "Yard.marked",
+    name = "an edit comes in while a world is refused each tick",
+    replay = "full.replay",
+  ),
+  Edit(
+    folder = "office",
+    file = "office.puck",
+    was = "100",
+    new = "40",
+    shown = "Office.marked",
+    name = "an edit comes in for a world that stopped",
+  )
+]
+
+positional fn try_edits(m: &Shell.Shell, b: &Bench) {
+  for one in edits {
+    // The worlds are copies, since they are edited.
+    let folder = m.room.joined([b.folder, "/edited/", one.folder])
+    let from = m.room.joined(["tests/edits/", one.folder])
+    let files = stack(Lists.List(Shell.Path))
+    m.list(from, false, &files)
+    var is_there = files.count != 0
+    for file in files.used() {
+      let name: [u8] = file.text[length(from)..] else ""
+      let to = m.room.joined([folder, name])
+      if not m.write(to, m.read(file.text) else "", false) { is_there = false }
+    }
+    let begins = m.room.joined(["run\0", folder, "\0--headless\0--out\0", b.folder, "/edits\0"])
+    var goes_on: [u8] = "--fresh\0"
+    if one.replay != "" {
+      let first = stack(Talk)
+      let _ = begin(&m, &b, &first, m.room.joined([begins, "--fresh\0--replay\0", from, "/", one.replay, "\0"]))
+      while not first.is_over unbounded { let _ = line_of(&m, &first) }
+      let _ = close(&first)
+      goes_on = ""
+    }
+    let t = stack(Talk)
+    let _ = begin(&m, &b, &t, m.room.joined([begins, goes_on, "--console\0--json\0"]))
+    put(&m, &t, "wait 60")
+    let _ = line_of(&m, &t)
+    let path = m.room.joined([folder, "/", one.file])
+    let text = m.read(path) else ""
+    let front = m.room.joined(["const mark: u32 = ", one.was])
+    let at = Texts.find(text = text, part = front) else 0
+    let before: [u8] = text[0..at] else ""
+    let after: [u8] = text[sat(at + length(front))..] else ""
+    if not m.write(path, m.room.joined([before, "const mark: u32 = ", one.new, after]), false) { is_there = false }
+    let began = Os.now_ns()
+    var said: [u8] = ""
+    while member(said, "/lines/0/value") != one.new and sat(Os.now_ns() - began) < 10000000000 bound 2000 {
+      Os.sleep_ms(milliseconds = 50)
+      put(&m, &t, one.shown)
+      said = line_of(&m, &t)
+    }
+    expect(&m, &b, one.name, is_there and member(said, "/lines/0/value") == one.new, said)
+    put(&m, &t, "quit")
+    let _ = close(&t)
+  }
 }
 
 // What the sheep are coloured by changes nothing for them.
