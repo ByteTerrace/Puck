@@ -88,15 +88,15 @@ pass eye: compute(5) {
 
 positional fn hour_of(b: float32x4, c: float32x4) -> Cels.Hour {
   let (night, dusk) = (b.w, c.w)
-  let key = Cels.mix(Cels.mix((1.06, 0.98, 0.86), (1.12, 0.68, 0.42), dusk), (0.17, 0.3, 0.42), night)
-  let through = Cels.mix(Cels.mix((0.4, 0.27, 0.6), (0.36, 0.2, 0.52), dusk), (0.06, 0.07, 0.2), night)
+  let key = Cels.mix(Cels.mix((1.04, 0.99, 0.9), (1.12, 0.74, 0.62), dusk), (0.3, 0.36, 0.62), night)
+  let through = Cels.mix(Cels.mix((0.34, 0.28, 0.56), (0.32, 0.2, 0.5), dusk), (0.09, 0.09, 0.24), night)
   return Cels.Hour(
     sun = (c.x, c.y, c.z),
     key = key,
     through = through,
-    sky = Cels.mix((0.045, 0.02, 0.085), (0.006, 0.008, 0.03), night),
-    near_air = Cels.mix(Cels.mix((0.93, 0.6, 0.38), (1, 0.4, 0.17), dusk), (0.03, 0.09, 0.13), night),
-    far_air = Cels.mix(Cels.mix((0.36, 0.5, 0.45), (0.38, 0.2, 0.3), dusk), (0.012, 0.035, 0.065), night),
+    sky = Cels.mix((0.03, 0.016, 0.075), (0.01, 0.01, 0.045), night),
+    near_air = Cels.mix(Cels.mix((0.55, 0.36, 0.5), (0.72, 0.25, 0.32), dusk), (0.07, 0.07, 0.2), night),
+    far_air = Cels.mix(Cels.mix((0.24, 0.17, 0.36), (0.22, 0.1, 0.3), dusk), (0.03, 0.03, 0.1), night),
   )
 }
 
@@ -252,6 +252,8 @@ const levels: u32 = 7
 const squares: u32 = 96
 const row: u32 = squares + 1
 const finest: float32 = 0.6
+// From the lowest line of one stave to that of the next, in metres of height.
+const stave_high: float32 = 9
 const points: u32 = row * row * levels
 
 positional fn step_of(level: u32) -> float32 { return finest * float32(1u32 << (level & 7)) }
@@ -264,7 +266,7 @@ positional fn corner_of(level: u32, focus: float32x2) -> float32x2 {
 
 // How high each point is, and how much light gets there over the hills.
 pass net: compute(points) {
-  kernel(i: element_index) -> float32x2 {
+  kernel(i: element_index) -> float32x4 {
     let level = u32(i) / (row * row)
     let k = u32(i) % (row * row)
     let focus: float32x2 = (eye[3].x, eye[3].y)
@@ -272,7 +274,8 @@ pass net: compute(points) {
     let seed = latest(game.train.seed)
     let high = Dunes.ground(seed, at)
     let sun = eye[2]
-    let from = max(Dunes.hills(seed, at), high - 1)
+    let smooth: float32 = Dunes.hills(seed, at)
+    let from = max(smooth, high - 1)
     var lit: float32 = 1
     var far: float32 = 7
     for _ in 0..8 {
@@ -280,7 +283,7 @@ pass net: compute(points) {
       lit = min(lit, clamp((from + 0.9 + sun.z * far - there) * 0.45 + 0.5, 0, 1))
       far *= 1.62
     }
-    (high, lit)
+    (high, lit, smooth, 0)
   }
 }
 
@@ -302,39 +305,40 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     // The air in flat bands, each with a torn edge.
     let high = clamp(way.z * 2.3 + tear * 0.02, 0, 1) * 7
     let band = (high - fract(high)) / 7
-    let low = Cels.mix(Cels.mix((0.3, 0.62, 0.5), (0.95, 0.4, 0.2), dusk), (0.012, 0.05, 0.075), night)
-    let top = Cels.mix(Cels.mix((0.012, 0.2, 0.21), (0.09, 0.09, 0.2), dusk), (0.002, 0.006, 0.02), night)
-    var c = Cels.mix(low, top, band)
-    if night > 0.2 and way.z > 0.02 {
+    let low = Cels.mix(Cels.mix((0.23, 0.13, 0.33), (0.62, 0.17, 0.26), dusk), (0.03, 0.03, 0.12), night)
+    let top = Cels.mix((0.014, 0.008, 0.04), (0.004, 0.004, 0.02), night)
+    var c = Cels.mix(low, top, clamp(band * 1.6, 0, 1))
+    if way.z > 0.02 {
       let q: float32x2 = (fract(turn) * 300, way.z * 70)
       let cell = q - fract(q)
       let word = Lattices.hash2(seed = 5, x = sat(floor(cell.x)), y = sat(floor(cell.y)))
-      if word % 64 == 0 and Shapes.long2(fract(q) - (0.5, 0.5)) < 0.13 { c = Cels.mix(c, (0.9, 0.95, 0.85), night) }
+      if word % 64 == 0 and Shapes.long2(fract(q) - (0.5, 0.5)) < 0.13 { c = Cels.mix(c, (0.9, 0.88, 0.95), 0.75) }
     }
-    // The aurora: curtains of light, one behind the other. Each has the colours of what the arches wanted, in the order in
-    // which they stand, once around the sky. They wave slowly, and jump with the tune.
-    if eye[4].y > 0.01 and way.z > 0 {
-      let (time, beat) = (eye[1].z, eye[4].z)
-      for k in 0..3u32 {
-        let far = float32(k)
-        let a = fract(turn + far * 0.31 + time * 0.0011 * (far + 1))
-        let wave = sin_turns(a * 3 + time * 0.017) * 0.05 + sin_turns(a * 8 - time * 0.023 + far * 0.4) * 0.025
-        let foot = 0.13 + far * 0.13 + wave
-        let up = (way.z - foot) / (0.3 + beat * 0.1)
-        if up < 0 or up > 1 { continue }
-        let fold = sin_turns(a * 46 + sin_turns(a * 5 + time * 0.03) * 1.4) * 0.5 + 0.5
-        // In steps, as all light here.
-        let bright = (1 - up) * (1 - up) * (0.35 + 0.65 * fold)
-        let flat = (floor_of(bright * 6) + 0.4) / 6
-        let asked = a * float32(Land.arches_most * 3)
-        let whole: u32 = sat(floor(asked))
-        let n = min(whole, Land.arches_most * 3 - 1)
-        let next = (n + 1) % (Land.arches_most * 3)
-        let ink = Cars.colour(latest(game.land.arches[n / 3].wants[n % 3]))
-        let other = Cars.colour(latest(game.land.arches[next / 3].wants[next % 3]))
-        let glow = Cels.mix(ink, other, smoothstep(0.6, 1, fract(asked))) * 0.8 + (0.02, 0.16, 0.12)
-        c = c + glow * (eye[4].y * flat * (0.75 + beat * 0.5) * (if up < 0.05 then 1.5 else 1))
-      }
+    // The train is written into the sky: a curtain of light for each car, in the order in which they play.
+    let count = max(latest(game.train.count), 1)
+    let each = min(0.019, 0.2 / float32(count))
+    let ahead = angle_turns((sin_turns(eye[1].x), -cos_turns(eye[1].x)))
+    let time = eye[1].z
+    for k in 0..2u32 {
+      let depth = float32(k)
+      var a = fract(turn - ahead + 0.5) - 0.5
+      let wave = sin_turns(a * 5 + time * 0.021 + depth * 0.4) * 0.018 + sin_turns(a * 13 - time * 0.027 + depth * 0.3) * 0.009
+      a = a + sin_turns(way.z * 1.7 + time * 0.03 + depth * 0.2) * 0.006 + depth * 0.004
+      let slot = a / each + float32(count) * 0.5
+      if slot < 0 or slot >= float32(count) { continue }
+      let n: u32 = sat(floor(slot))
+      let car = latest(game.train.order[min(n, Convoy.longest - 1)])
+      let ink = Cars.colour(u32(latest(game.train.cars[car].kind)))
+      let shine = shown(game.train.cars[car].lit)
+      let foot = 0.13 + depth * 0.05 + wave
+      let up = (way.z - foot) / (0.2 + shine * 0.12 + depth * 0.1)
+      if up < 0 or up > 1 { continue }
+      let fold = sin_turns(a * 60 + sin_turns(a * 9 + time * 0.03) * 1.4) * 0.5 + 0.5
+      let bright = (1 - up) * (1 - up) * (0.4 + 0.6 * fold)
+      let flat = (floor_of(bright * 6) + 0.6) / 6
+      let edge = min(fract(slot), 1 - fract(slot))
+      let much = (0.75 + shine * 1.6) * (if edge < 0.05 then 0.25 else 1) * (1 - depth * 0.55)
+      c = c + (ink * 1.3 + (0.02, 0.03, 0.05)) * (flat * much * (if up < 0.06 then 1.8 else 1))
     }
     // The sun.
     let near = Shapes.dot3(way, hour.sun)
@@ -381,7 +385,7 @@ pass land: graphics(screen, depth) {
   vertex(
     i: vertex_index,
     n: instance_index,
-  ) -> (position, at: float32x3, slope: float32x2, light: float32, fine: float32) {
+  ) -> (position, at: float32x3, slope: float32x2, light: float32, stave: float32x3) {
     let level = u32(n) / (squares * squares)
     let quad = u32(n) % (squares * squares)
     let (qx, qy) = (quad % squares, quad / squares)
@@ -394,7 +398,7 @@ pass land: graphics(screen, depth) {
       let x = float32(qx) + 0.5 - inner.x
       let y = float32(qy) + 0.5 - inner.y
       if x > 0 and y > 0 and x < float32(squares / 2) and y < float32(squares / 2) {
-        return (Shapes.none_at, (0, 0, 0), (0, 0), 0, 0)
+        return (Shapes.none_at, (0, 0, 0), (0, 0), 0, (0, 0, 0))
       }
     }
     let q: u32x2 = match u32(i) { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
@@ -410,20 +414,20 @@ pass land: graphics(screen, depth) {
     let high = Shapes.mix1(here.x, (a.x + b.x) * 0.5, t)
     let (x0, x1) = (x - min(x, 1), min(x + 1, squares))
     let (y0, y1) = (y - min(y, 1), min(y + 1, squares))
-    let west = net[min(from + y * row + x0, points - 1)].x
-    let east = net[min(from + y * row + x1, points - 1)].x
-    let north = net[min(from + y0 * row + x, points - 1)].x
-    let south = net[min(from + y1 * row + x, points - 1)].x
-    let slope: float32x2 = (
-      (east - west) / ((float32(x1) - float32(x0)) * step),
-      (south - north) / ((float32(y1) - float32(y0)) * step)
-    )
+    let west = net[min(from + y * row + x0, points - 1)]
+    let east = net[min(from + y * row + x1, points - 1)]
+    let north = net[min(from + y0 * row + x, points - 1)]
+    let south = net[min(from + y1 * row + x, points - 1)]
+    let (wide, deep) = ((float32(x1) - float32(x0)) * step, (float32(y1) - float32(y0)) * step)
+    let slope: float32x2 = ((east.x - west.x) / wide, (south.x - north.x) / deep)
+    let leans: float32x2 = ((east.z - west.z) / wide, (south.z - north.z) / deep)
+    let smooth = Shapes.mix1(here.z, (a.z + b.z) * 0.5, t)
     let there = corner + (float32(x), float32(y)) * step - focus
     let at: float32x3 = (there.x, there.y, high)
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
-    (Cameras.project(v, at), at, slope, Shapes.mix1(here.y, (a.y + b.y) * 0.5, t), step)
+    (Cameras.project(v, at), at, slope, Shapes.mix1(here.y, (a.y + b.y) * 0.5, t), (smooth, leans))
   }
-  fragment(at: float32x3, slope: float32x2, light: float32, fine: float32) -> color0 {
+  fragment(at: float32x3, slope: float32x2, light: float32, stave: float32x3) -> color0 {
     let hour = hour_of(eye[1], eye[2])
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
     let eye_at = Cameras.place(v)
@@ -434,17 +438,22 @@ pass land: graphics(screen, depth) {
     let steep = Shapes.long2(slope)
     let normal = Shapes.unit3((-slope.x, -slope.y, 1))
     let pixel = far * 0.0016
-    // Sand, and rock where it is too steep for that.
+    // Chalk, and slate where it is too steep for that.
     let patch = Cels.torn(place * 0.045)
-    var paint: float32x3 = if patch > 0.15 then (0.85, 0.4, 0.115) else (0.79, 0.325, 0.075)
+    var paint: float32x3 = if patch > 0.15 then (0.86, 0.79, 0.7) else (0.8, 0.73, 0.66)
     let is_rock = steep + tear * 0.09 > 0.52
     if is_rock {
       let layer = fract(at.z * 0.23 + patch * 0.2)
-      paint = if layer < 0.4 then (0.5, 0.2, 0.17) else (0.61, 0.27, 0.2)
-    } else if far < 150 {
-      // The wind has combed the sand.
-      let comb = fract((place.x * 0.82 + place.y * 0.57) * 0.42 + patch * 1.6 + tear * 0.13)
-      if comb < 0.13 * (1 - far / 150) { paint = paint * (0.87, 0.8, 0.78) }
+      paint = if layer < 0.4 then (0.33, 0.27, 0.42) else (0.45, 0.38, 0.52)
+    }
+    // The hills are ruled like paper for notes: five lines of one height each, and a gap.
+    let leans = max(Shapes.long2((stave.y, stave.z)), 0.012)
+    let turn = stave.x / stave_high
+    let nth = fract(turn) * 8
+    let line = abs(fract(nth) - 0.5) * stave_high / 8 / leans
+    let apart = stave_high / 8 / leans
+    if nth < 5 and line < max(0.09, pixel * 0.55) {
+      paint = Cels.mix(paint, (0.2, 0.12, 0.36), clamp(apart / (pixel * 5) - 0.6, 0, 0.75))
     }
     let flat = Shapes.dot3(normal, hour.sun)
     let edge = hour.sun.z * 0.8 - 0.03
@@ -495,7 +504,6 @@ pass land: graphics(screen, depth) {
         + (paint + (0.05, 0.05, 0.05))
             * (lamps(at, normal, bodies[lamp_at], bodies[lamp_at + 1]) * (0.25 + 1.3 * eye[1].w))
     c = c + (paint + (0.1, 0.1, 0.1)) * glow
-    let _ = fine
     (c, 1)
   }
   draw 6, instances = squares * squares * levels
