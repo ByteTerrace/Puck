@@ -26,6 +26,16 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   c.draft.show(&body)
   c.proof.walk(body, f, c.m.heads(c.others), c.desk.types, c.m.is_raw)
   tell(&c, &c.proof)
+  let clause = c.child(f.node, .Fact)
+  if c.proof.is_void and clause != nowhere {
+    c.tell(
+      .T047,
+      clause,
+      "No arguments satisfy these conditions together\nhelp: Check the bounds and the direction of each comparison.\nplaceholder: ",
+      "",
+      "",
+    )
+  }
   // How often each loop turns counts for how many calls it can make ([Cycles]).
   let steps = c.draft.steps.used()
   for k in 0..length(steps) { if steps[k].op == .loop { steps[k].other = c.proof.most_turns(sat(u32(k))) } }

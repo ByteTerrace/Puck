@@ -40,6 +40,7 @@ export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) 
   if f.role != .script {
     Chances.begin(&c, f.node, nowhere)
     Stating.enter(&c, f)
+    Stating.asks(&c, f)
   }
   Keeping.begins(&c, f)
 }

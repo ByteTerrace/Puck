@@ -199,6 +199,7 @@ export struct Knowledge {
   found: Lists.List(Found)
   /// Whether the walk got to the end. One that stopped before asked nothing of what comes behind.
   is_whole: bool
+  is_void: bool             /// Whether nothing that a call hands over is as the function asks.
   /// Whether each trial looks whether it left all as it found it ([Relations.Relations.is_checked]).
   is_checked: bool
   differs: bool             /// Whether one did not.
@@ -308,8 +309,26 @@ export positional fn walk(
     let s = stack(Relations.Sum)
     if given_sum(&k, claim, nowhere, &s) { k.r.learn(&s) }
   }
+  k.is_void = is_void(&k)
+  k.r.is_idle = k.r.is_idle or k.is_void
   run(&k, 0) else { return }
   k.is_whole = true
+}
+
+// Whether what the function asks of a call contradicts itself: one of its facts is the opposite of what the others say.
+positional fn is_void(k: &Knowledge) -> bool {
+  if k.r.is_idle { return true }
+  for claim in k.f.claims.each(k.heads.claims) {
+    if claim.of_result { continue }
+    let s = stack(Relations.Sum)
+    if not given_sum(&k, claim, nowhere, &s) { continue }
+    let other = stack(Relations.Sum)
+    Relations.clear(&other)
+    other.put_all(&s, -1)
+    other.more(1)
+    if k.r.proves(&other) { return true }
+  }
+  return false
 }
 
 // ---- Values
