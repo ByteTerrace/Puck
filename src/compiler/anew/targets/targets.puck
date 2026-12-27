@@ -189,8 +189,9 @@ export positional fn inbound(
   }
 }
 
-/// Makes the function with which a program starts, which calls [entry], into [out]. x86-64 has one for Windows, if
-/// [windows], and one for Linux, and both leave by [exit]. ARM64 has the one of UEFI, which returns to the firmware.
+/// Makes the function with which a program starts, which calls [entry], into [out]. With [exit] 0 it returns to its
+/// caller, as ARM64 does in UEFI and x86-64 nowhere. Else it leaves by [exit], by the convention of Windows if
+/// [windows] and of Linux if not.
 export positional fn start(
   which: Which,
   windows: bool,
@@ -201,12 +202,55 @@ export positional fn start(
 ) {
   match row(which).chip {
     x64 {
+      if exit == 0 {
+        out.fault = .instruction
+        return
+      }
       let made = stack(Emitter.Made)
       Thunks.make_start(windows = windows, entry = entry, exit = exit, made = &made, from = &from)
       taken(&made, &from, &out)
     }
-    arm64 { Arm64Thunks.make_start_returning(entry = entry, from = &from, out = &out) }
+    arm64 {
+      if exit == 0 {
+        Arm64Thunks.make_start_returning(entry = entry, from = &from, out = &out)
+      } else {
+        Arm64Thunks.make_start_exiting(windows = windows, entry = entry, exit = exit, from = &from, out = &out)
+      }
+    }
   }
+}
+
+/// Makes the code through which a call reaches [symbol] where that lies beyond [reach], into [out]. x86-64 reaches all
+/// of an image, so it has none.
+export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out: &Emitted.Code) {
+  if row(which).chip != .arm64 {
+    out.fault = .frame
+    return
+  }
+  let bytes = room([u8; 12], &from) else {
+    out.fault = .room
+    return
+  }
+  // `adrp x17`, `add x17, x17, #0` and `br x17`, whose distances are filled in as [aim] says.
+  store(u32, bytes[0..4], 0x90000011)
+  store(u32, bytes[4..8], 0x91000231)
+  store(u32, bytes[8..12], 0xD61F0220)
+  let supply = stack(Supplies.Supply)
+  supply.open(&from)
+  for k in 0..2u32 {
+    let at = 4 * k
+    supply.push(&out.references, Emitted.Reference(
+      at = at,
+      next = at,
+      symbol = symbol,
+      past = 0,
+      called = false,
+      kind = 1,
+    ))
+  }
+  out.bytes = bytes
+  out.line = 4
+  out.fault = if supply.short then .room else .none
 }
 
 // What the old modules of x86-64 made, as [Emitted.Code] has it. A fault of theirs other than these two is a note or a

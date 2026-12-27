@@ -8,7 +8,7 @@
 ///     if s.is_secret(&body, value) { ... }
 ///
 /// One function, in as many walks over its steps as a loop takes to settle, which are two or three. A value takes
-/// 25 bytes and a step 14.
+/// 29 bytes and a step 14.
 module Secrecies
 import Core
 import Memory
@@ -30,7 +30,8 @@ export struct Held {
 /// What is known of the values and the steps of one function.
 export struct Secrecies {
   values: &[Held] = []
-  taint: &[bool] = []    /// Of a room: the compiler put a secret there for itself, whatever its type says.
+  taint: &[bool] = []    /// Of a room: a secret lies there whatever its type says, which a read through any view finds.
+  revealed: &[u32] = []  /// Of a room one more than the first step that showed it to all, or 0.
   ways: &[bool] = []     /// Of a step: a secret chose the way to it.
   /// For each step the last that leaves, begins again, answers or fails to it, and for each of those the one before.
   lefts: &[u32] = []
@@ -183,8 +184,34 @@ positional fn handed_round(s: &Secrecies, b: &Core.Body, call: u32, changed: u32
   return made
 }
 
+/// The type of the parameter for which the call [call] hands over the block whose region is [region], or 0.
+export positional fn handed_for(
+  types: &Types.Table,
+  m: &Modules.Module,
+  b: &Core.Body,
+  call: Core.Step,
+  region: u32,
+) -> u32 {
+  let f = m.functions.get(call.number) else { return 0 }
+  var nth: u32 = 0
+  for param in f.params.each(m.params.used()) {
+    if types.row(param.type).is.form != .behaviour { continue }
+    let one = b.handed[sat(call.extra + nth)] else Core.Handed()
+    wrap(nth += 1)
+    if one.is == .block and one.number == region { return param.type }
+  }
+  return 0
+}
+
 // The values that the regions of the step [at] begin with.
-positional fn look_params(s: &Secrecies, b: &Core.Body, types: &Types.Table, at: u32, step: Core.Step) {
+positional fn look_params(
+  s: &Secrecies,
+  b: &Core.Body,
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  step: Core.Step,
+) {
   if step.op == .loop {
     let region = b.regions[step.region] else { return }
     for k in 0..region.params.count {
@@ -222,9 +249,23 @@ positional fn look_params(s: &Secrecies, b: &Core.Body, types: &Types.Table, at:
     let changed = wrap(step.count - (if step.type != 0 then 1 else 0))
     while region != 0 bound greatest(u32) {
       let one = b.regions[region] else { break }
+      // What a block is handed is what the function that runs it says, with what the call gives for what that leaves
+      // open: a secret that goes through an open type comes back as one.
+      let type = handed_for(&types, &m, &b, step, region)
+      let parts = types.parts(types.row(type).is.parts)
+      let given = types.types(step.other)
       for k in 0..one.params.count {
         let from = wrap(one.params.count - changed)
-        let made = if k >= from then handed_round(&s, &b, at, changed, wrap(k - from)) else Held()
+        var made = Held()
+        if k >= from {
+          made = handed_round(&s, &b, at, changed, wrap(k - from))
+        } else if type != 0 {
+          let part = (parts[k] else Types.Part()).type
+          made = Held(
+            mask = SecretShapes.declared(&types, part, given),
+            shows = SecretShapes.behind(&types, part, given),
+          )
+        }
         note(&s, &b, &types, wrap(one.params.at + k), made, false)
       }
       region = one.beside
@@ -272,7 +313,7 @@ positional fn made_by(
   let type = (b.values[v] else Core.Value()).type
   let all = SecretShapes.full(&types, type)
   match step.op {
-    reveal { return Held() }
+    reveal { return Held(root = held(&s, &b, b.read(step, 0)).root) }
     stack, stack_many, text, table, cell, state, input, room, place_at {
       let is = types.row(step.type).is
       let shows = if step.op == .room then SecretShapes.behind(&types, step.type, given)
@@ -351,13 +392,24 @@ positional fn made_by(
   }
 }
 
-// Has a room that the compiler fills for itself hold the secret that it puts there.
-positional fn look_store(s: &Secrecies, b: &Core.Body, step: Core.Step) {
-  if step.op != .store or step.flags & .made == .none or not secret_read(&s, &b, step, 1) { return }
+// Has memory hold a secret whatever its type says: a room that the compiler fills for itself, and memory that was
+// shown to all before a secret goes there, which the view that showed it would give out.
+positional fn look_store(s: &Secrecies, b: &Core.Body, at: u32, step: Core.Step) {
+  if step.op == .reveal {
+    let shown = held(&s, &b, b.read(step, 0)).root
+    if shown != 0 and (s.revealed[shown - 1] else 1) == 0 { s.revealed[shown - 1] = sat(at + 1) else { return } }
+    return
+  }
+  if step.op != .store or not secret_read(&s, &b, step, 1) { return }
   let to = held(&s, &b, b.read(step, 0))
   if to.root == 0 { return }
   let room = wrap(to.root - 1)
-  if (b.values[room] else Core.Value()).is != .result or b.maker(room).op != .stack { return }
+  if step.flags & .made == .none {
+    let first = s.revealed[room] else 0
+    if first == 0 or at < first { return }
+  } else if (b.values[room] else Core.Value()).is != .result or b.maker(room).op != .stack {
+    return
+  }
   if not (s.taint[room] else true) {
     s.taint[room] = true else { return }
     s.changed = true
@@ -380,6 +432,7 @@ export positional fn work(
   let steps = length(body.steps)
   s.values = supply.zeros(length(body.values))
   s.taint = supply.zeros(length(body.values))
+  s.revealed = supply.zeros(length(body.values))
   s.ways = supply.zeros(steps)
   s.lefts = supply.zeros(steps)
   s.nexts = supply.zeros(steps)
@@ -404,9 +457,11 @@ export positional fn work(
     let value = body.values[k] else { continue }
     if value.is != .param { continue }
     let type = (params[value.of] else Modules.Param()).type
+    let form = types.row(type).is.form
     let made = Held(
       mask = SecretShapes.declared(&types, type, given),
       shows = SecretShapes.behind(&types, type, given),
+      root = if form == .view or form == .reference then u32(sat(k + 1)) else 0,
     )
     note(&s, &body, &types, wrap(k), made, false)
   }
@@ -417,8 +472,8 @@ export positional fn work(
     for k in 0..steps {
       let step = body.step(wrap(k))
       let at: u32 = wrap(k)
-      if step.region != 0 { look_params(&s, &body, &types, at, step) }
-      look_store(&s, &body, step)
+      if step.region != 0 { look_params(&s, &body, &types, &m, at, step) }
+      look_store(&s, &body, at, step)
       for nth in 0..step.count {
         let made = made_by(&s, &body, &types, at, step, nth, given)
         note(&s, &body, &types, wrap(step.value + nth), made, step.op == .reveal)

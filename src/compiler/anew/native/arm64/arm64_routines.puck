@@ -67,7 +67,7 @@ const ones: u64 = 0xFFFFFFFFFFFFFFFF
 
 // The bytes that the direction of a vector keeps for itself, and those of the root of each lane.
 const lanes_frame: u32 = 64
-const way_frame: u32 = 64
+const way_frame: u32 = 80
 
 positional fn r3(w: &Arm64Moves.Work, named: u16, d: u32, n: u32, m: u32) { w.rrr(named, true, d, n, m) }
 positional fn mul(w: &Arm64Moves.Work, d: u32, n: u32, m: u32) { w.i(madd, "fdnma", [1, d, n, m, zr]) }
@@ -304,9 +304,17 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   w.jump_if_zero(0, true, false, some)
   return_now(&w)
   w.n.bind(some)
-  w.add_number(sp, sp, 0 - i64(way_frame))
-  w.write(lr, sp, 48, 8)
-  w.write(0, sp, 0, 8)
+  // A frame of its own, the second of the routine, with its record lowest and what it keeps above.
+  w.declare(.room, 0, 1, way_frame)
+  w.declare(.saves, fp, 1, 0)
+  w.declare(.base, 0, 1, 0)
+  let pushed = w.here()
+  w.i(stp_before, "dani", [fp, lr, sp, wrap(0u32 - way_frame / 8) & 0x7F])
+  w.stands(pushed, 2, 1, false)
+  let pointed = w.here()
+  w.i(add_i, "fdn", [1, fp, sp])
+  w.stands(pointed, 3, 1, false)
+    w.write(0, sp, 16, 8)
   w.compare_number(true, 0, 0)
   w.i(csneg, "fdnmc", [1, 3, 0, 0, pl])
   mul(&w, 4, 3, 3)
@@ -330,31 +338,31 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   w.choose(true, 6, 8, 6, ne)
   shift_pair(&w, 4, 5, 6)
   shift_pair(&w, 1, 2, 6)
-  w.write(1, sp, 8, 8)
-  w.write(2, sp, 16, 8)
+  w.write(1, sp, 24, 8)
+  w.write(2, sp, 32, 8)
   w.move(3, 2)
   w.move(2, 1)
   w.move(0, 4)
   w.move(1, 5)
   call_at(&w, next)
-  w.write(0, sp, 40, 8)
-  w.write(1, sp, 24, 8)
-  w.write(2, sp, 32, 8)
+  w.write(0, sp, 56, 8)
+  w.write(1, sp, 40, 8)
+  w.write(2, sp, 48, 8)
   w.move(0, 1)
   w.move(1, 2)
-  w.read(2, sp, 8, 8, false)
-  w.read(3, sp, 16, 8, false)
+  w.read(2, sp, 24, 8, false)
+  w.read(3, sp, 32, 8, false)
   call_at(&w, next)
   // The quotient of 124 bits in x10:x9, of which x8 is the 60 bits of the second word.
   w.shift_right(8, 0, 4, false)
-  w.read(7, sp, 40, 8, false)
+  w.read(7, sp, 56, 8, false)
   w.i(orr_r, "fdnmhs", [1, 9, 8, 7, 0, 60])
   w.shift_right(10, 7, 4, false)
   // What the quotient leaves, in x5:x4.
-  w.read(4, sp, 24, 8, false)
-  w.read(5, sp, 32, 8, false)
-  w.read(1, sp, 8, 8, false)
-  w.read(2, sp, 16, 8, false)
+  w.read(4, sp, 40, 8, false)
+  w.read(5, sp, 48, 8, false)
+  w.read(1, sp, 24, 8, false)
+  w.read(2, sp, 32, 8, false)
   w.i(extr, "dnms", [5, 5, 4, 4])
   w.shift_left(4, 4, 60)
   mul(&w, 11, 8, 1)
@@ -373,12 +381,13 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   w.choose(true, 14, 14, zr, eq)
   w.i(csinc, "fdnmc", [1, 14, 14, zr, ls])
   r3(&w, add_r, 0, 13, 14)
-  w.read(1, sp, 0, 8, false)
+  w.read(1, sp, 16, 8, false)
   w.compare_number(true, 1, 0)
   w.i(csneg, "fdnmc", [1, 0, 0, 0, pl])
   w.n.bind(out)
-  w.read(lr, sp, 48, 8, false)
-  w.add_number(sp, sp, way_frame)
+  let popped = w.here()
+  w.i(ldp_after, "dani", [fp, lr, sp, way_frame / 8])
+  w.stands(popped, 0, 1, true)
   return_now(&w)
 }
 
@@ -387,8 +396,15 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
 positional fn direct(w: &Arm64Moves.Work, count: u32 in 2..=4) {
   let each = w.n.new_label()
   let next = w.n.new_label()
-  w.i(stp_before, "dani", [fp, lr, sp, (0 - lanes_frame / 8) & 0x7F])
+  w.declare(.room, 0, 0, lanes_frame)
+  w.declare(.saves, fp, 0, 0)
+  w.declare(.base, 0, 0, 0)
+  let pushed = w.here()
+  w.i(stp_before, "dani", [fp, lr, sp, wrap(0u32 - lanes_frame / 8) & 0x7F])
+  w.stands(pushed, 2, 0, false)
+  let pointed = w.here()
   w.i(add_i, "fdn", [1, fp, sp])
+  w.stands(pointed, 3, 0, false)
   for k in 0..count { w.write(k, sp, 16 + 8 * i64(k), 8) }
   w.set_number(9, 0)
   w.set_number(10, 0)
@@ -409,11 +425,16 @@ positional fn direct(w: &Arm64Moves.Work, count: u32 in 2..=4) {
     w.write(0, sp, 16 + 8 * i64(k), 8)
   }
   for k in 0..count { w.read(k, sp, 16 + 8 * i64(k), 8, false) }
+  let popped = w.here()
   w.i(ldp_after, "dani", [fp, lr, sp, lanes_frame / 8])
+  w.stands(popped, 0, 0, true)
   return_now(&w)
+  // The two that it calls stand outside of its frame.
   w.n.bind(each)
+  w.stands_here(0, 0)
   way(&w, next)
   w.n.bind(next)
+  w.stands_here(0, 0)
   next_word(&w)
 }
 

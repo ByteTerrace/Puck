@@ -29,6 +29,7 @@ import Launches
 import Lettings
 import Lists
 import Matches
+import Modules
 import Naming
 import Operating
 import Operators
@@ -623,10 +624,14 @@ export positional fn block_value(c: &Writing.Writer, node: u32, type: u32) -> u3
 
 // ---- Lines that stand alone, and the lines of tests
 
-// A value alone on its line: in a test a condition that has to hold.
+// A value alone on its line: in a test a condition that has to hold, and in a stage of a pass what that gives.
 positional fn value_line(c: &Writing.Writer, node: u32) {
   let part = c.s.first(node)
   let is_call = c.s.kind(part) == .Invoke
+  if is_answer(&c, part, is_call) {
+    give_back(&c, node)
+    return
+  }
   if c.is_test {
     let found = expression(&c, part, c.s.plain(.bool))
     if found.is == .nothing or found.is == .broken { return }
@@ -638,6 +643,16 @@ positional fn value_line(c: &Writing.Writer, node: u32) {
   let found = expression(&c, part, 0)
   if found.is == .broken or found.is == .nothing { return }
   if is_call { Standalones.dropped(&c, found, node) } else { Standalones.unused(&c, node) }
+}
+
+// Whether the value [part] alone on its line is what a stage gives. A call of a function that gives nothing is a line
+// like any other.
+positional fn is_answer(c: &Writing.Writer, part: u32, is_call: bool) -> bool {
+  if not c.shades or (c.s.m.functions.get(c.function) else Modules.Function()).role != .pass { return false }
+  if not is_call { return true }
+  let route = Invocations.route(&c, part, 0)
+  let does = c.s.m.functions.get(route.at) else { return true }
+  return route.means != .function or does.gives != 0
 }
 
 // A call alone on its line, whose result nobody asks for, with or without an `else`.

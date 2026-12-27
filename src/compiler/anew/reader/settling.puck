@@ -7,9 +7,11 @@ import Core
 import Dispatching
 import Draft
 import Edges
+import Kinds
 import Lists
 import Operators
 import Rooms
+import Shading
 import Types
 import Typing
 import Waiting
@@ -392,6 +394,7 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     )
     return c.broken()
   }
+  if c.shades { return Shading.read(&c, found, node) }
   if let known = Constants.known_at(&c, found.value, found.type) { return Operators.value(&c, known, found.type) }
   return Operators.loaded(&c, found)
 }
@@ -464,7 +467,9 @@ export positional fn number_of(c: &Writing.Writer, type: u32, nth: u32) -> Edges
 /// rounded, and a sum stays as great as it is.
 export positional fn named_value(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   if found.is == .exact {
-    if found.by == 0 and not c.s.m.exacts.is_whole(found.exact) {
+    // A decimal that nothing gives a type is a `float32` in a shader.
+    let is_real = found.by == 0 and not c.s.m.exacts.is_whole(found.exact)
+    if is_real and not c.shades {
       c.s.tell(
         .T039,
         node,
@@ -474,7 +479,7 @@ export positional fn named_value(c: &Writing.Writer, found: Writing.Found, node:
       )
       return c.broken()
     }
-    let type = if found.by != 0 then found.by else c.s.plain(.i32)
+    let type = if found.by != 0 then found.by else c.s.plain(if is_real then .float32 else .i32)
     let at = Operators.constant_in(&c, found.exact, type, node)
     return if at == nowhere then c.broken() else Operators.value(&c, at, type)
   }

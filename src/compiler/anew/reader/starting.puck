@@ -24,7 +24,10 @@ export positional fn begin(c: &Writing.Writer, at: u32, f: Modules.Function) {
   c.makings.clear()
   c.homes.clear()
   c.named.clear()
-  c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
+  // A stage names the fields of the state too, which it reads from a snapshot.
+  c.shades = f.role == .pass
+  c.moment = .none
+  c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate or c.shades
   c.draws = f.role == .tick or f.role == .begin or f.role == .script
   if f.role == .chosen { return }
   let block = c.s.child(f.node, .Block)

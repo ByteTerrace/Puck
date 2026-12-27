@@ -34,9 +34,10 @@ export struct Apart { at: u32 = 0 worked: [Subjects.Worked] = [] }
 
 /// Room for what [count] cores work with, or none. An arena has no all-zero value by its type, though its bytes are.
 export positional fn hands(room: &Supplies.Supply, count: u32) -> &[Hand] {
-  let words: &[u64] = room.zeros(u64(count) * (size(Hand) / 8 + 1))
-  let fits = u64(length(words)) * 8 >= u64(count) * size(Hand)
-  return view_from_pointer(&[Hand], address(words), if fits then count else 0)
+  let many = min(count, most_hands)
+  let words: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
+  let fits = u64(length(words)) * 8 >= u64(many) * size(Hand)
+  return view_from_pointer(&[Hand], address(words), if fits then many else 0)
 }
 
 /// What one core works with. What its bodies made lies in [kept], so it stays as long as the module.
@@ -58,8 +59,9 @@ struct Shared {
   next: u32
 }
 
-// The most functions of a module.
-const most: u32 = 1 << 24
+// The most functions of a module that are read apart, and the most cores.
+const most: u32 = 1 << 20
+const most_hands: u32 = 256
 
 fn read_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
@@ -248,20 +250,24 @@ positional fn back(c: &Writing.Writer, base: Made.Base) {
 /// what they made in the order of [todo]. The [hands] keep what was made, one for each core, and whoever has them
 /// closes them with the module. Returns `false` if there is no memory.
 export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, hands: &[Hand], by: &Pages.System) -> bool {
+  if length(todo) > most {
+    c.s.stop(c.s.node, "a module has more functions than can be read on several cores")
+    return true
+  }
   let count: u32 = clamp(length(todo), 0, most)
   if count == 0 { return true }
   let room: &[Made.Made] = c.s.kept.zeros(count)
   if length(room) < count { return false }
-  // The threads are waited for here, so it can stand on the stack.
-  let s = stack(Shared(
-    main = address(c),
-    crew = crew,
-    by = address(by),
-    todo = address(todo),
-    made = address(room),
-    count = count,
-    next = 0,
-  ))
+  // The threads are waited for here, but what each works with names it, so it lies where those do.
+  let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
+  if length(words) == 0 { return false }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
+  s.main = address(c)
+  s.crew = crew
+  s.by = address(by)
+  s.todo = address(todo)
+  s.made = address(room)
+  s.count = count
   let cores = stack(Lists.List(u64))
   let many = min(max(crew.cores, 1), min(count, u32(min(length(hands), 256))))
   for k in 0..many {

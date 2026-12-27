@@ -586,10 +586,11 @@ positional fn drop_shown(
 
 // Whether the callee moves a block of its parameter [nth]: then that says what is no longer where.
 positional fn moves_of(moves: u64x4, nth: u32) -> bool {
-  return any(for n in 0..4u32 {
+  for n in 0..4u32 {
     let word = Summaries.word_at(moves, n)
-    word != 0 and u32(word & 0xF) == nth
-  })
+    if word != 0 and u32(word & 0xF) == nth { return true }
+  }
+  return false
 }
 
 // ---- Blocks that move

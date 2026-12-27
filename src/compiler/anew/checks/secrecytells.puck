@@ -103,8 +103,13 @@ positional fn stored(w: &Walk, types: &Types.Table, at: u32, step: Core.Step, nt
   let known = Secrecies.held(&w.s, &w.body, v)
   if known.mask & ~(if to == 0 then 0 else SecretShapes.declared(&types, to, w.given)) != 0 {
     find(&w, at, .stored)
-  } else if known.shows != 0 and types_of_view(&w, &types, type_of(&w, v)) != 0 {
-    find(&w, at, .shown)
+  } else if types_of_view(&w, &types, type_of(&w, v)) != 0 {
+    let want = if to == 0 then 0 else SecretShapes.behind(&types, to, w.given)
+    if not SecretShapes.covers(&types, want, known.shows) {
+      find(&w, at, .shown)
+    } else if to != 0 and SecretShapes.writes(&types, to) and not SecretShapes.covers(&types, known.shows, want) {
+      find(&w, at, .written)
+    }
   }
 }
 
@@ -163,18 +168,93 @@ positional fn sides(w: &Walk, at: u32, step: Core.Step) {
   }
 }
 
+// Whether a place of the type [to], with [there] for what it leaves open, takes each secret of one of [from].
+positional fn takes(types: &Types.Table, to: u32, there: [u32], from: u32, here: [u32]) -> bool {
+  if from == 0 { return true }
+  let secret = SecretShapes.declared(&types, from, here)
+  if secret & ~(if to == 0 then 0 else SecretShapes.declared(&types, to, there)) != 0 { return false }
+  let want = if to == 0 then 0 else SecretShapes.behind(&types, to, there)
+  return SecretShapes.covers(&types, want, SecretShapes.behind(&types, from, here))
+}
+
+// Holds a function that is handed over for a parameter of the type [type] to taking each secret that it will be handed,
+// and to giving none where the type says none. A block is checked where it is written.
+positional fn hands(
+  w: &Walk,
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  one: Core.Handed,
+  type: u32,
+  given: [u32],
+  of: u32,
+) {
+  let is = types.row(type).is
+  let parts = types.parts(is.parts)
+  if one.is == .function {
+    let f = m.functions.get(one.number) else { return }
+    let own = types.types(one.types)
+    var k: u64 = 0
+    for param in f.params.each(m.params.used()) {
+      if types.row(param.type).is.form == .behaviour { continue }
+      let part = parts[k] else { break }
+      wrap(k += 1)
+      if not takes(&types, param.type, own, part.type, given) { find(&w, at, .handed) }
+    }
+    if not takes(&types, is.of, given, f.gives, own) { find(&w, at, .handed) }
+  } else if one.is == .param {
+    let f = m.functions.get(of) else { return }
+    let mine = (f.params.each(m.params.used())[one.number] else Modules.Param()).type
+    if mine == 0 { return }
+    let has = types.row(mine).is
+    let taken = types.parts(has.parts)
+    for k in 0..length(parts) {
+      let part = parts[k]
+      if not takes(&types, (taken[k] else Types.Part()).type, w.given, part.type, given) { find(&w, at, .handed) }
+    }
+    if not takes(&types, is.of, given, has.of, w.given) { find(&w, at, .handed) }
+  }
+}
+
+// Holds what a block answers with to what the function that runs it says that it gets.
+positional fn answers(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step) {
+  let call = w.body.step(step.to)
+  if call.op != .call { return }
+  var region = call.region
+  while region != 0 bound greatest(u32) {
+    let one = w.body.regions[region] else { return }
+    if at >= one.first and at < one.end { break }
+    region = one.beside
+  }
+  let type = Secrecies.handed_for(&types, &m, &w.body, call, region)
+  if type == 0 { return }
+  let gives = types.row(type).is.of
+  let changed = wrap(call.count - (if call.type != 0 then 1 else 0))
+  if gives == 0 or step.operands.count <= changed { return }
+  let before = w.given
+  w.given = types.types(call.other)
+  goes(&w, &types, &m, at, w.body.read(step, 0), gives, .handed)
+  w.given = before
+}
+
 // Holds what a call hands over to the types of the parameters of its function.
-positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step) {
+positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step, of: u32) {
   let f = m.functions.get(step.number) else { return }
   let given = types.types(step.other)
   for n in 0..length(given) {
     let type = given[n]
     if (f.compares | f.ranks) & SecretShapes.bit(n) == 0 { continue }
-    if types.row(type).traits & .hides != .none { find(&w, at, .open) }
+    if types.row(type).traits & (.hides | .leads) != .none { find(&w, at, .open) }
   }
   var k: u32 = 0
+  var nth: u32 = 0
   for param in f.params.each(m.params.used()) {
-    if types.row(param.type).is.form == .behaviour { continue }
+    if types.row(param.type).is.form == .behaviour {
+      let one = w.body.handed[sat(step.extra + nth)] else Core.Handed()
+      wrap(nth += 1)
+      hands(&w, &types, &m, at, one, param.type, given, of)
+      continue
+    }
     let v = w.body.read(step, k)
     wrap(k += 1)
     if v == nowhere { continue }
@@ -264,7 +344,8 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
     pack {
       if any_hidden(&w, step) or shows(&w, step, 1) != 0 { find(&w, at, .timing) }
     }
-    call { calls(&w, &types, &m, at, step) }
+    call { calls(&w, &types, &m, at, step, of) }
+    answer { answers(&w, &types, &m, at, step) }
     call_block { call_block(&w, &types, &m, at, step, of) }
     call_host { if any_hidden(&w, step) { find(&w, at, .handed) } }
     leave {
@@ -404,7 +485,8 @@ export positional fn check(
   tree: &Grammar.Tree,
   book: &Said.Book,
 ) {
-  if not s.holds { return }
+  // A function that only hands another one on holds no secret, and can still have it handed one.
+  if not s.holds and length(body.handed) == 0 { return }
   let f = m.functions.get(of) else { return }
   let w = stack(Walk(body = body, s = s, given = [], home = f.node))
   for at in 0..length(body.steps) { look(&w, &types, &m, wrap(at), of) }

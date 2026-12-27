@@ -455,7 +455,7 @@ positional fn hands_over(
   if goes_on {
     // Those that the function was handed stand behind its own.
     for k in 0..w.threads.count {
-      if Weaving.has_bit(w.veiled, k) { veiled = veiled | Weaving.bits_between(sat(begins.count + k), sat(begins.count + k + 1)) }
+      if Weaving.has_bit(w.veiled, k) { veiled = veiled | Weaving.bits_between(sat(begins.count + k), sat(sat(begins.count + k) + 1)) }
     }
     l.c.room.push_all(&begins, w.threads.each(w.values.used()))
   }

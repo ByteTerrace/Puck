@@ -980,7 +980,7 @@ positional fn masked(w: &Work, step: Pir.Step) {
     s.code.jump_if(&s.room, .equal, skip)
     let past = sat(step.number + i64(k) * each)
     if stores {
-      w.write(a, past, each, word[0] else Lir.Arg())
+      w.write(a, past, each, word[0])
     } else {
       w.read(a, past, each, signed, word)
     }

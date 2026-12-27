@@ -314,6 +314,8 @@ export positional fn gather(s: &Work, value: u32) {
     let from = min(u64(p) * per, words.count)
     let part = words.used()[from..min(from + per, words.count)] else { break }
     let to = made[p..=p] else { break }
-    s.put(Lir.Ins(op = .lanes_build, disp = i32(type.kind.bytes())), to, part)
+    // A register of 32 bytes has its upper half made only if the step says so.
+    let bytes: u8 = wrap(u8(min(per * type.kind.bytes(), 32)))
+    s.put(Lir.Ins(op = .lanes_build, size = bytes, disp = i32(type.kind.bytes())), to, part)
   }
 }

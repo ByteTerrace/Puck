@@ -6,6 +6,7 @@
 /// A core copies the declarations once ([Spreading]) and keeps a prover of its own.
 raw module Dividing
 import Arenas
+import BuildCaches
 import Core
 import Crews
 import Lists
@@ -13,14 +14,15 @@ import Made
 import Modules
 import Pages
 import Proving
+import Recalling
 import Said
 import Spreading
 import Writing
 
 const nowhere: u32 = Core.nowhere
 
-// The most functions of a module, and the most cores.
-const most: u32 = 1 << 24
+// The most functions of a module that are proved apart, and the most cores.
+const most: u32 = 1 << 20
 const most_hands: u32 = 256
 
 // What the cores share: the writer of the module, which none of them writes, and where what they find goes.
@@ -28,6 +30,7 @@ struct Shared {
   main: ptr
   by: ptr
   found: ptr
+  known: ptr       // Of each function whether an earlier build proved it.
   count: u32
   next: u32
 }
@@ -65,6 +68,8 @@ fn prove_some(given: ptr) -> u32 {
   while true bound most {
     let nth = atomic_add(u32, address(s.next), 1)
     if nth >= s.count { break }
+    let is_known = view_from_pointer([bool], s.known, min(s.count, most))[nth] else false
+    if is_known { continue }
     Proving.function(&prover, &c, nth, false)
     let mistakes = stack(Lists.List(Said.Mistake))
     let _ = c.s.kept.put_all(&mistakes, c.s.book.mistakes.used())
@@ -94,15 +99,35 @@ fn prove_some(given: ptr) -> u32 {
 
 /// Does [Proving.bodies] for the module of [c] on the cores of [crew], which take their memory from [by]. Returns
 /// `false` if there is no memory, so that a function is left unproved.
-export positional fn bodies(c: &Writing.Writer, crew: Crews.Crew, by: &Pages.System) -> bool {
+export positional fn bodies(
+  c: &Writing.Writer,
+  crew: Crews.Crew,
+  by: &Pages.System,
+  cache: &[BuildCaches.Cache],
+  of: [u8],
+) -> bool {
+  if c.s.m.functions.count > most {
+    c.s.stop(c.s.node, "a module has more functions than can be proved on several cores")
+    return true
+  }
   let count: u32 = min(c.s.m.functions.count, most)
   if count == 0 { return true }
   let found: &[Found] = c.s.kept.zeros(count)
   let many = clamp(crew.cores, 1, min(count, most_hands))
   let hands = Spreading.hands(&c.s.kept, many)
-  if length(found) < count or length(hands) < many { return false }
-  // The threads are waited for here, so it can stand on the stack.
-  let s = stack(Shared(main = address(c), by = address(by), found = address(found), count = count, next = 0))
+  let known: &[bool] = c.s.kept.zeros(count)
+  if length(found) < count or length(hands) < many or length(known) < count { return false }
+  // What the store has is put in place before any core begins.
+  for k in 0..count { if Proving.recalls(&c, cache, of, k) { known[k] = true else { break } } }
+  // The threads are waited for here, but what each works with names it, so it lies where those do.
+  let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
+  if length(words) == 0 { return false }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
+  s.main = address(c)
+  s.by = address(by)
+  s.found = address(found)
+  s.known = address(known)
+  s.count = count
   let cores = stack(Lists.List(u64))
   for k in 0..many {
     let hand = &hands[k] else { break }
@@ -113,14 +138,23 @@ export positional fn bodies(c: &Writing.Writer, crew: Crews.Crew, by: &Pages.Sys
   var is_whole = true
   for k in 0..count {
     let one = found[k] else { break }
+    let is_known = known[k] else false
+    if is_known { continue }
     if not one.is_done {
       is_whole = false
       break
     }
     if one.is_wrong { if let own = &c.s.m.functions.used()[k] { own.is_wrong = true } }
     Made.mistakes(&c, one.mistakes, one.edits, one.words)
+    let from = c.loose.count
     for loose in one.loose { c.s.kept.push(&c.loose, loose) }
+    if length(of) != 0 and length(one.mistakes) == 0 and Proving.is_proved(&c, k) {
+      if let store = &cache[0] { Recalling.keep_proof(&c, &store, of, k, from) }
+    }
   }
-  for k in 0..length(hands) { if let hand = &hands[k] { Spreading.close(&hand) } }
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    Spreading.close(&hand)
+  }
   return is_whole
 }

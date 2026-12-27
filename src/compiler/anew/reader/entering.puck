@@ -4,6 +4,7 @@
 /// Costs one look in a map for each of up to 20,000 declarations.
 module Entering
 import Core
+import Drawing
 import Families
 import JsonCode
 import Modules
@@ -72,7 +73,9 @@ positional fn enter(c: &Writing.Writer, node: u32) {
     Pass {
       let name = named(&c, node)
       if is_new(&c, name, node) {
-        put(&c, name, .pass, c.s.kept.put(&c.s.m.passes, Modules.Pass(name = name, node = node)), node)
+        let at = c.s.kept.put(&c.s.m.passes, Modules.Pass(name = name, node = node))
+        put(&c, name, .pass, at, node)
+        Drawing.enter(&c, at, node)
       }
     }
     else { }

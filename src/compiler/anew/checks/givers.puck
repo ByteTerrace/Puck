@@ -1,5 +1,5 @@
-/// What the type of a struct says of a source of memory in it (`Memory.Source`): what becomes of the old place of a block
-/// that moves, and whether there is a source at all.
+/// What the type of a struct says of a source of memory in it (`Memory.Source`): what becomes of the old place of a
+/// block that moves, and whether there is a source at all.
 ///
 /// A source says it in the default of the member that it is: `frees` for a heap, `keeps` for an arena. One that says
 /// neither is a copy, and what that does is found from where it was copied.

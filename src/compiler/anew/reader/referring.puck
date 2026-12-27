@@ -10,6 +10,7 @@ import Naming
 import Operators
 import Scripting
 import Settling
+import Shading
 import Stirring
 import Types
 import Writing
@@ -74,6 +75,7 @@ export positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32)
   let d = &c.draft
   match what.means {
     constant { return Constants.found(&c, nowhere, what.at) }
+    pass { if c.shades { return Shading.results(&c, node, what.at) } return no_value(&c, node, what) }
     given {
       if Amounts.is_one(&c.s.desk, what.at) {
         let type = c.s.plain(.u64)
@@ -96,6 +98,7 @@ export positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32)
     script { return script_place(&c, node, what.at) }
     else {
       if is_state(&c, node) { return Settling.place(&c, c.state, c.s.m.state, true) }
+      if c.shades and what.means == .nothing and c.s.word(node, 0) == "screen_size" { return Shading.screen(&c) }
       return no_value(&c, node, what)
     }
   }

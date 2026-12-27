@@ -97,7 +97,8 @@ export positional fn ends(c: &Writing.Writer, at: u32) {
 
 /// `discard`, which only a fragment stage can say.
 export positional fn discards(c: &Writing.Writer, node: u32) {
-  if c.shades {
+  let stage = (c.s.m.functions.get(c.function) else Modules.Function()).stage
+  if c.shades and stage == .fragment {
     c.draft.stop(Core.Step(op = .discard), [])
     return
   }

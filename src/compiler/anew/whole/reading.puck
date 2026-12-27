@@ -6,6 +6,8 @@
 /// once, so it costs as much as the source is long, and what the code of constants takes to run.
 module Reading
 import Arenas
+import Auditing
+import BuildCaches
 import Bodywork
 import Conforming
 import Core
@@ -23,6 +25,7 @@ import Ordering
 import Pages
 import Preparing
 import Proving
+import Recalling
 import Reckoning
 import Running
 import Said
@@ -31,6 +34,7 @@ import Shading
 import Signing
 import Spreading
 import Subjects
+import Summaries
 import Tests
 import Types
 import Typing
@@ -56,6 +60,9 @@ export struct Read {
   machine: Machines.Machine  /// What runs the code of constants. It opens with the first run.
   proving: Proving.Provers
   hands: &[Spreading.Hand] = []  /// What each core wrote bodies with, which stays as long as the module.
+  /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
+  /// store.
+  stamp: [u8] = ""
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
@@ -74,6 +81,10 @@ export struct Given {
   /// name there.
   derived: [Subjects.Derived] = []
   derived_types: [u32] = []
+  /// What is known of where views lie, for all modules of the program ([Auditing.summaries]), one list or none.
+  lies: &[Lists.List(Summaries.Lies)] = []
+  cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none.
+  imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
 }
 
 /// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
@@ -116,11 +127,23 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   to.hands = hands
   if not bodies(&c, &to.machine, given.crew, hands, &by) { return false }
   Proving.constants(&to.proving, &c)
+  // What a call does is part of what a proof knows of it, so the summaries come first.
+  if let lies = &given.lies[0] {
+    if not given.is_wrong and c.s.m.stops == 0 {
+      let t = &given.types[0] else { return false }
+      let from = &to.work.source
+      let tree = &c.s.tree
+      if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &lies, &c.s.book, &from) { return false }
+    }
+  }
+  if let cache = &given.cache[0] {
+    if cache.is_open { to.stamp = Recalling.stamp(&c, node, given.imported, cache.compiler, to.machine.has_run) }
+  }
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
-    if not Dividing.bodies(&c, given.crew, &by) { return false }
+    if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp) { return false }
   } else {
-    Proving.bodies(&to.proving, &c)
+    Proving.bodies(&to.proving, &c, given.cache, to.stamp)
   }
   Shading.all(&c)
   Cycles.all(&c)
@@ -266,7 +289,10 @@ positional fn has_room(s: &Subjects.Subject) -> bool {
 
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {
-  for k in 0..length(to.hands) { if let hand = &to.hands[k] { Spreading.close(&hand) } }
+  for k in 0..length(to.hands) {
+    let hand = &to.hands[k]
+    Spreading.close(&hand)
+  }
   to.machine.close()
   to.proving.close()
   to.work.close()

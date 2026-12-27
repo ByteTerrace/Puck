@@ -1,0 +1,227 @@
+/// The steps that read the snapshot in a shader: a field out of the words that are shown, as it was in the tick before,
+/// in the latest one, or between the two (`spec/frame.md` §3, `spec/arithmetic.md`). Addresses count words. The order
+/// of the arithmetic is fixed, since it is what a picture comes to.
+///
+/// A lane costs some ten to forty steps, whatever the size of the state.
+module Sampled
+import Bounds
+import Counting
+import Kinds
+import Lists
+import Lowered
+import Pir
+import Staging
+import Weaving
+
+const nowhere: u32 = Pir.nowhere
+
+/// Which tick a read shows.
+export enum Moment: u8 {
+  between = 0          /// Where the picture stands between the tick before and the latest one.
+  now = 1
+  before = 2
+  latest = 3           /// The latest one with all its bits.
+}
+
+/// A field whose indices are worked out. [offset] is where it begins in a half of the shown words, in bytes.
+export struct Field {
+  kind: Kinds.Kind = .u32  /// Of one lane,
+  lanes: u32 = 1           /// and how many there are.
+  offset: u32 = 0
+  index: u32 = nowhere     /// The number of the member of an array, or [nowhere],
+  stride: u32 = 0          /// and the bytes from one to the next.
+  past: u32 = nowhere      /// The bytes behind [offset] that the index says, once [placed] worked them out.
+  when: Moment = .latest
+  less: u32 = nowhere      /// The offset of what a coordinate is shown relative to, or [nowhere],
+  less_past: u32 = nowhere  /// and the bytes behind that.
+}
+
+/// What all reads of a function share.
+export struct Frame {
+  push: Weaving.Pushed = Weaving.Pushed()
+}
+
+positional fn word(l: &Lowered.Lowered, n: u32) -> u32 { return l.constant(Pir.single(kind = .u32), n) }
+
+positional fn scalar(l: &Lowered.Lowered, op: Pir.Op, a: u32, kind: Kinds.Kind) -> u32 {
+  return l.of_one(op, a, Pir.single(kind = kind))
+}
+
+// [a] and [b] by [op]. Words of fixed width are cut where a sum, a product or a shift leaves them.
+positional fn two(l: &Lowered.Lowered, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let kind = l.c.type(a).kind
+  let cut = not kind.is_float() and (op == .add or op == .multiply or op == .shift_left)
+  return l.both(op, if cut then .wrap else .proved, a, b)
+}
+
+// [a] by [op] and the word [n], or [a] where that changes nothing.
+positional fn by(l: &Lowered.Lowered, op: Pir.Op, a: u32, n: u32) -> u32 {
+  if n == 0 and op != .bits_and { return a }
+  return two(&l, op, a, word(&l, n))
+}
+
+positional fn less_wrapping(l: &Lowered.Lowered, a: u32, b: u32) -> u32 { return l.both(.subtract, .wrap, a, b) }
+
+/// Works out the bytes that the index of [f] says, so that they are worked out once for all members.
+export positional fn placed(l: &Lowered.Lowered, f: Field) -> Field {
+  if f.stride == 0 { return f }
+  var one = f
+  let nth = if l.c.type(f.index).kind == .u32 then f.index else scalar(&l, .wrap, f.index, .u32)
+  let bytes = by(&l, .multiply, nth, f.stride)
+  one.past = if one.past == nowhere then bytes else two(&l, .add, one.past, bytes)
+  one.stride = 0
+  return one
+}
+
+// ---- Words
+
+// The number of the word at which what lies [at] bytes into the half that [member] names begins, [past] bytes further.
+positional fn address(l: &Lowered.Lowered, f: Frame, member: u32, at: u32, past: u32) -> u32 {
+  let start = Staging.pushed(&l, f.push, member, Pir.single(kind = .u32))
+  if past == nowhere { return by(&l, .add, start, at / 4) }
+  let bytes = by(&l, .add, past, at)
+  return two(&l, .add, start, by(&l, .shift_right, bytes, 2))
+}
+
+positional fn load(l: &Lowered.Lowered, at: u32) -> u32 {
+  return l.give(Pir.Step(op = .shown), stack([at]), Pir.single(kind = .u32))
+}
+
+struct Pair { low: u32 high: u32 }
+
+positional fn words(l: &Lowered.Lowered, f: Frame, member: u32, at: u32, past: u32) -> Pair {
+  let start = address(&l, f, member, at, past)
+  let low = load(&l, start)
+  return Pair(low = low, high = load(&l, by(&l, .add, start, 1)))
+}
+
+// ---- Numbers from words
+
+positional fn signed(l: &Lowered.Lowered, low: u32) -> u32 { return scalar(&l, .wrap, low, .i32) }
+positional fn real(l: &Lowered.Lowered, n: u32) -> u32 { return scalar(&l, .convert, n, .float32) }
+
+// The exponent of a normal power of two in a number of 32 bits is biased by 127.
+positional fn scale(l: &Lowered.Lowered, a: u32, exponent: i32 in -62..=16) -> u32 {
+  let factor = l.constant(Pir.single(kind = .float32), u32(exponent + 127) << 23)
+  return two(&l, .multiply, a, factor)
+}
+
+// The two pieces of the whole part are added before the fraction. Otherwise a small negative number loses its low bits.
+positional fn metres(l: &Lowered.Lowered, low: u32, high: u32) -> u32 {
+  let upper = scale(&l, real(&l, signed(&l, high)), 16)
+  let lower = real(&l, by(&l, .shift_right, low, 16))
+  let whole = two(&l, .add, upper, lower)
+  let fraction = scale(&l, real(&l, by(&l, .bits_and, low, 65535)), -16)
+  return two(&l, .add, whole, fraction)
+}
+
+// All 64 bits.
+positional fn exact(l: &Lowered.Lowered, kind: Kinds.Kind, low: u32, high: u32) -> u32 {
+  let lo = scalar(&l, .convert, low, .u64)
+  let hi = scalar(&l, .convert, high, .u64)
+  let top = two(&l, .shift_left, hi, l.constant(Pir.single(kind = .u64), 32))
+  let bits = two(&l, .bits_or, lo, top)
+  if kind == .u64 { return bits }
+  let n = scalar(&l, .wrap, bits, .i64)
+  return if kind == .i64 then n else scalar(&l, .raw, n, kind)
+}
+
+// A number of one or two bytes, or a truth value, out of the word [low] that has it.
+positional fn narrow(l: &Lowered.Lowered, kind: Kinds.Kind, at: u32, past: u32, low: u32) -> u32 {
+  var bits = low
+  if past == nowhere {
+    bits = by(&l, .shift_right, low, at % 4 * 8)
+  } else {
+    let place = by(&l, .add, past, at)
+    let shift = by(&l, .bits_and, by(&l, .shift_left, place, 3), 31)
+    bits = two(&l, .shift_right, low, Counting.claimed(&l, shift, Bounds.between(0, 31), false))
+  }
+  if kind == .bool { return two(&l, .unequal, by(&l, .bits_and, bits, 255), word(&l, 0)) }
+  let left: u32 = if kind.bytes() == 1 then 24 else 16
+  if not kind.is_signed() { return by(&l, .bits_and, bits, greatest(u32) >> left) }
+  let up = signed(&l, by(&l, .shift_left, bits, left))
+  return two(&l, .shift_right, up, l.constant(Pir.single(kind = .i32), left))
+}
+
+// Subtracts two words of 64 bits with a borrow.
+positional fn difference(l: &Lowered.Lowered, a: Pair, b: Pair) -> Pair {
+  let borrow = two(&l, .less, a.low, b.low)
+  let rest = less_wrapping(&l, a.high, b.high)
+  let take = l.chosen(borrow, word(&l, 1), word(&l, 0))
+  let low = less_wrapping(&l, a.low, b.low)
+  return Pair(low = low, high = less_wrapping(&l, rest, take))
+}
+
+// The way from [b] to [a], held to its ends where it leaves 64 bits.
+positional fn apart(l: &Lowered.Lowered, a: Pair, b: Pair) -> u32 {
+  let diff = difference(&l, a, b)
+  let opposite = two(&l, .bits_xor, a.high, b.high)
+  let changed = two(&l, .bits_xor, a.high, diff.high)
+  let sign = signed(&l, two(&l, .bits_and, opposite, changed))
+  let overflow = two(&l, .less, sign, l.constant(Pir.single(kind = .i32), 0))
+  let top = signed(&l, a.high)
+  let negative = two(&l, .shift_right, top, l.constant(Pir.single(kind = .i32), 31))
+  let end = by(&l, .bits_xor, scalar(&l, .wrap, negative, .u32), u32(greatest(i32)))
+  return metres(&l, diff.low, l.chosen(overflow, end, diff.high))
+}
+
+// A `unit64` is in turns with 62 places. Centring the low word about zero keeps small negative directions.
+positional fn turns(l: &Lowered.Lowered, a: Pair) -> u32 {
+  let high = real(&l, signed(&l, a.high))
+  let carry = real(&l, by(&l, .shift_right, a.low, 31))
+  let first = scale(&l, two(&l, .add, high, carry), -30)
+  let rest = scale(&l, real(&l, signed(&l, a.low)), -62)
+  return two(&l, .add, first, rest)
+}
+
+// The shorter way round from the turns [before] to those at [at]. At the tie it goes up from a negative start.
+positional fn way(l: &Lowered.Lowered, f: Frame, one: Field, at: u32, before: u32) -> u32 {
+  let a = words(&l, f, f.push.now, at, one.past)
+  let b = words(&l, f, f.push.before, at, one.past)
+  let delta = turns(&l, difference(&l, a, b))
+  let type = Pir.single(kind = .float32)
+  let negative = two(&l, .less, before, l.constant(type, 0))
+  let tie = two(&l, .at_most, delta, l.constant(type, 0xC0000000))
+  let up = two(&l, .bits_and, negative, tie)
+  return l.chosen(up, l.constant(type, 0x40000000), delta)
+}
+
+// The lane at [at] of the half that [member] names.
+positional fn from(l: &Lowered.Lowered, f: Frame, one: Field, member: u32, at: u32, kind: Kinds.Kind) -> u32 {
+  let start = address(&l, f, member, at, one.past)
+  let low = load(&l, start)
+  if kind.bytes() < 4 { return narrow(&l, kind, at, one.past, low) }
+  if kind.bytes() == 8 {
+    let high = load(&l, by(&l, .add, start, 1))
+    if one.when == .latest { return exact(&l, kind, low, high) }
+    if kind == .unit64 { return turns(&l, Pair(low = low, high = high)) }
+    if one.less == nowhere { return metres(&l, low, high) }
+    let other = words(&l, f, member, sat(one.less + sat(at - one.offset)), one.less_past)
+    return apart(&l, Pair(low = low, high = high), other)
+  }
+  if kind == .fixed32 { return scale(&l, real(&l, signed(&l, low)), -16) }
+  return if kind == .i32 then signed(&l, low) else low
+}
+
+positional fn lane(l: &Lowered.Lowered, f: Frame, one: Field, at: u32, kind: Kinds.Kind) -> u32 {
+  if one.when != .between or not kind.is_fixed() {
+    return from(&l, f, one, if one.when == .before then f.push.before else f.push.now, at, kind)
+  }
+  let now = if kind == .unit64 then nowhere else from(&l, f, one, f.push.now, at, kind)
+  let before = from(&l, f, one, f.push.before, at, kind)
+  let delta = if now == nowhere then way(&l, f, one, at, before) else two(&l, .subtract, now, before)
+  let between = Staging.pushed(&l, f.push, f.push.between, Pir.single(kind = .float32))
+  return two(&l, .add, before, two(&l, .multiply, delta, between))
+}
+
+/// What the field [one], whose index is worked out ([placed]), shows, as a value of lanes of [kind].
+export positional fn read(l: &Lowered.Lowered, f: Frame, one: Field, kind: Kinds.Kind) -> u32 {
+  let count = clamp(one.lanes, 1, 4)
+  let values = stack(Lists.List(u32))
+  for k in 0..count {
+    let at = sat(one.offset + k * one.kind.bytes())
+    l.c.room.push(&values, lane(&l, f, one, at, one.kind))
+  }
+  if count == 1 { return values.used()[0] else nowhere }
+  return l.give(Pir.Step(op = .vector), values.used(), Pir.vector(kind = kind, lanes = u8(count)))
+}

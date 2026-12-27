@@ -18,11 +18,13 @@ import Output
 import Pages
 import Pir
 import Proof
+import Proven
 import Prover
 import Relied
 import SecretShapes
 import Secrecies
 import Spans
+import Staging
 import Surveying
 import Tables
 import Types
@@ -433,13 +435,23 @@ positional fn lowers_as(
   t.w.inputs = m.inputs.used()
   t.w.scripts = m.scripts.used()
   t.w.module = t.o.text(t.o.name_of(one.home))
+  t.w.snapped = m.shown.used()
+  t.w.passes = m.passes.used()
+  t.w.of_pass = f.of_pass
+  t.w.shots.truncate(0)
+  if f.role == .pass {
+    t.w.pushed = Staging.frame(&t.o, any(for one_pass in m.passes.used() { one_pass.kernel != nowhere }))
+  }
   t.w.veiled = one.veiled
   let noted = (if one.function == nowhere then Noted() else k.noted[one.home]) else Noted()
   t.w.addressed = k.addressed[u64(noted.at)..][0..noted.count] else []
   t.w.is_bare = one.is_bare or Claiming.is_bare(f, t.w.addressed[one.function] else false)
   if one.given != 0 { Filling.fill(&t.o.now, &t.w.desk, one.given, &body, &f) }
   let is_whole_one = one.counts == .goes_on or not Modules.is_counted(cycle)
-  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, &t.w.l.facts)
+  // The walk empties the memory in which the facts of the function before lie.
+  let facts = stack(Proven.Facts)
+  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, &facts)
+  t.w.l.facts = facts
   t.w.secrets = Secrecies.Secrecies()
   if one.function != nowhere {
     let types = &t.o.types[0] else { return }

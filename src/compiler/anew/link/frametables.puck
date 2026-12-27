@@ -1,0 +1,414 @@
+/// What the tables of the systems say of the frames of a function, so that whoever stops in its code finds the caller:
+/// `.pdata` and `.xdata` of Windows and the call frames of DWARF, for each processor. A function tells how it makes its
+/// frame by steps and at which places how many of them stand ([Unwinding]).
+///
+/// x86-64 is written by [Unwinding]. ARM64 has formats of its own: Windows has a code of one to four bytes for each
+/// instruction that makes or undoes the frame (Microsoft, "ARM64 exception handling"), and DWARF the registers of
+/// AAPCS64 (DWARF for the Arm 64-bit Architecture §4.1).
+///
+/// The steps of ARM64 are, in the order in which they are done: `room` takes all bytes of the frame below sp, `saves`
+/// register 29 stores x29 and x30 at sp, `base` copies sp to x29, and `keeps` stores a register at so many bytes from
+/// sp: x19 to x28 by their numbers, and dn by 72 and n. One instruction can do two `keeps` of neighbouring registers.
+///
+/// A routine can have more than one part with a frame of its own. A part ends where a change says, with no instruction
+/// of its own, that nothing stands. Code outside every part is that of a leaf, which Windows needs no row for.
+///
+/// Writing costs what the function has of changes.
+module Frametables
+import Chips
+import Linked
+import Lists
+import Supplies
+import Unwinding
+
+// From this number on a step speaks of a vector register: dn by this and n. DWARF has vn as 64 and n (§4.1). Behind
+// these the numbers of x29, x30 and sp.
+const vectors: u32 = 72
+const dwarf_vectors: u32 = 64
+const fp: u32 = 29
+const lr: u32 = 30
+const sp: u32 = 31
+
+// Codes of Windows that have no operand: an instruction that does nothing for the frame, the end, and `mov x29, sp`.
+const nop: u8 = 0xE3
+const stop: u8 = 0xE4
+const set_fp: u8 = 0xE1
+
+// The most bytes that one record of Windows for ARM64 can speak of: 18 bits of instructions.
+const longest: u32 = 4 << 18
+
+/// How many words a row of `.pdata` has: where a function begins and ends and what says how to unwind it on x86-64,
+/// and on ARM64 where it begins and what says the rest.
+export positional fn row_words(chip: Chips.Chip) -> u32 {
+  return match chip {
+    x64 { 3 }
+    arm64 { 2 }
+  }
+}
+
+/// What holds for every function of DWARF, behind the four bytes that say that it is the common entry: version 1; `zR`
+/// for one byte of data, which says that addresses are 4 bytes counted from where they stand; by how much code and data
+/// are counted; the register of the return address; and the frame at the first instruction.
+export positional fn common_entry(chip: Chips.Chip) -> [u8] {
+  match chip {
+    // Code by 1, data by -8, return address 16. The frame of the caller begins 8 bytes above rsp, which is register 7,
+    // and the return address lies right below it.
+    x64 { return stack([1u8, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1]) }
+    // Code by 4, return address x30. The frame of the caller begins at sp.
+    arm64 { return stack([1u8, 'z', 'R', 0, 4, 0x78, 30, 1, 0x1B, 0x0C, 31, 0]) }
+  }
+}
+
+/// The frame of the function where a program is entered, which has no caller: its return address is undefined
+/// (DW_CFA_undefined).
+export positional fn outermost(chip: Chips.Chip) -> [u8] {
+  match chip {
+    x64 { return stack([0x07u8, 16]) }
+    arm64 { return stack([0x07u8, 30]) }
+  }
+}
+
+// ---- Windows
+
+/// Puts what Windows is to know of the function [piece], which lies at [offset] of the code, behind [rows], in the order
+/// of the code, and behind [data], whose length is a multiple of 4. Behind [chains] goes where in [data] a row lies that
+/// counts from [origin] too. Returns `false` for a function that the format cannot speak of.
+export positional fn windows(
+  chip: Chips.Chip,
+  r: &Supplies.Supply,
+  piece: &Linked.Piece,
+  offset: u32,
+  origin: Unwinding.Origin,
+  rows: &Lists.List(Unwinding.Row),
+  data: &Lists.List(u8),
+  chains: &Lists.List(u32),
+) -> bool {
+  let size = u32(min(length(piece.bytes), 0xFFFFFFF))
+  match chip {
+    x64 {
+      Unwinding.describe(
+        r = &r,
+        steps = piece.steps,
+        changes = piece.changes,
+        offset = offset,
+        size = size,
+        origin = origin,
+        rows = &rows,
+        data = &data,
+        chains = &chains,
+      )
+      return true
+    }
+    arm64 { return windows_arm64(&r, piece.steps, piece.changes, offset, size, origin, &rows, &data) }
+  }
+}
+
+// Writes the code of the steps from [from] up to [end], which one instruction does or undoes.
+positional fn put_codes(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Unwinding.Step], from: u32, end: u32) {
+  let one = steps[from] else { return }
+  let bytes = one.bytes
+  // `stp x29, x30, [sp, #-bytes]!` takes the room and saves both at once (save_fplr_x).
+  if end >= from + 2 and one.does == .room and bytes >= 8 and bytes <= 512 {
+    r.push(&to, u8(0x80 | ((bytes / 8 - 1) & 0x3F)))
+    return
+  }
+  if one.does == .room {
+    let units = bytes / 16
+    if bytes < 512 {
+      r.push(&to, u8(units & 0x1F))
+    } else if bytes < 32768 {
+      r.push_all(&to, [u8(0xC0 | ((units >> 8) & 7)), u8(units & 0xFF)])
+    } else {
+      r.push_all(&to, [0xE0, u8((units >> 16) & 0xFF), u8((units >> 8) & 0xFF), u8(units & 0xFF)])
+    }
+    return
+  }
+  if one.does == .saves {
+    // save_fplr at [sp].
+    r.push(&to, 0x40)
+    return
+  }
+  if one.does == .base {
+    r.push(&to, set_fp)
+    return
+  }
+  // save_reg for x19 to x28 and save_freg for d8 to d15, at so many words from sp, and save_regp and save_fregp for
+  // two of them.
+  let register = u32(one.register)
+  let vector = register >= vectors
+  let x = if vector then wrap(register - vectors - 8) & 7 else wrap(register - 19) & 15
+  let z = (bytes / 8) & 0x3F
+  let pair = end >= from + 2
+  let first: u32 = if vector then (if pair then 0xD8 else 0xDC) else (if pair then 0xC8 else 0xD0)
+  r.push_all(&to, [u8((first | (x >> 2)) & 0xFF), u8((((x & 3) << 6) | z) & 0xFF)])
+}
+
+// The codes of one instruction each, so that they can be turned round.
+struct Code { at: u32 = 0 count: u32 = 0 }
+
+// Whether the change [c] only says that no frame stands from there on.
+positional fn ends_part(c: Unwinding.Change) -> bool { return c.from == c.at and c.stands == 0 and not c.ends }
+
+// Writes a row and its record for each part of the function that has a frame.
+positional fn windows_arm64(
+  r: &Supplies.Supply,
+  steps: [Unwinding.Step],
+  changes: [Unwinding.Change],
+  offset: u32,
+  size: u32,
+  origin: Unwinding.Origin,
+  rows: &Lists.List(Unwinding.Row),
+  data: &Lists.List(u8),
+) -> bool {
+  let count = length(changes)
+  var at: u64 = 0
+  var is_first = true
+  while at < count bound 1 << 32 {
+    let one = changes[at] else { break }
+    if ends_part(one) {
+      at += 1
+      continue
+    }
+    var end = at + 1
+    while end < count bound 1 << 32 {
+      let next = changes[end] else { break }
+      if ends_part(next) or next.part != one.part { break }
+      end += 1
+    }
+    // The first part has the function from its first byte on, since a large frame touches its pages in front of the
+    // first change.
+    let begin: u32 = if is_first then 0 else one.from
+    var until = size
+    if let next = changes[end] { until = if next.from < size then next.from else size }
+    let own = changes[at..end] else { break }
+    let part = Unwinding.steps_of(steps, one.part)
+    if not record(&r, part, own, offset, begin, until, origin, &rows, &data) { return false }
+    is_first = false
+    at = end
+  }
+  return not r.short
+}
+
+// Writes the row and the record of the part that goes from the byte [begin] of the function at [offset] up to [until],
+// whose frame [steps] make and [changes] follow.
+positional fn record(
+  r: &Supplies.Supply,
+  steps: [Unwinding.Step],
+  changes: [Unwinding.Change],
+  offset: u32,
+  begin: u32,
+  until: u32,
+  origin: Unwinding.Origin,
+  rows: &Lists.List(Unwinding.Row),
+  data: &Lists.List(u8),
+) -> bool {
+  let size: u32 = if until > begin then until - begin else 0
+  if size >= longest { return false }
+  // The codes of the prologue in the order in which its instructions run, one for each, and those of the epilogue.
+  let made = stack(Lists.List(u8))
+  let prologue = stack(Lists.List(Code))
+  let epilogue = stack(Lists.List(u8))
+  var stands: u32 = 0
+  var done: u32 = begin
+  var is_body = false                  // Whether the prologue is over.
+  var last: u32 = 0                    // Behind the last instruction of the epilogue that was noted,
+  var epilogue_at: u32 = 0             // and where it begins,
+  var has_epilogue = false             // if there is one.
+  for c in changes {
+    let now = u32(c.stands)
+    if c.ends {
+      if not has_epilogue {
+        has_epilogue = true
+        epilogue_at = c.from
+        last = c.from
+      }
+      for _ in 0..(sat(c.from - last)) / 4 { r.push(&epilogue, nop) }
+      if now < stands { put_codes(&r, &epilogue, steps, now, stands) }
+      last = c.at
+      is_body = true
+    } else if now < stands {
+      // What the body takes back before the epilogue is still where it was kept.
+      is_body = true
+    } else if not is_body {
+      // Each instruction in between does nothing that the unwinder has to undo.
+      for _ in 0..(sat(c.from - done)) / 4 {
+        r.push(&prologue, Code(at = made.count, count = 1))
+        r.push(&made, nop)
+      }
+      if now > stands {
+        let at = made.count
+        put_codes(&r, &made, steps, stands, now)
+        r.push(&prologue, Code(at = at, count = sat(made.count - at)))
+      }
+      done = c.at
+    }
+    stands = now
+  }
+  // Windows reads the codes of a prologue from the last instruction to the first.
+  let codes = stack(Lists.List(u8))
+  for k in 0..prologue.count {
+    let one = prologue.get(prologue.count - 1 - k) else { break }
+    for j in 0..one.count { r.push(&codes, made.get(one.at + j) else nop) }
+  }
+  r.push(&codes, stop)
+  let index = codes.count
+  if has_epilogue {
+    r.push_all(&codes, epilogue.used())
+    r.push(&codes, stop)
+  }
+  while codes.count % 4 != 0 and not r.short bound 4 { r.push(&codes, nop) }
+  let words = codes.count / 4
+  let scopes: u32 = if has_epilogue then 1 else 0
+  if words > 255 or index >= 1024 { return false }
+  let info = sat(origin.data + data.count)
+  if words <= 31 {
+    put_word(&r, &data, (size / 4) | (scopes << 22) | ((words & 31) << 27))
+  } else {
+    // Both counts zero say that a second word has them.
+    put_word(&r, &data, size / 4)
+    put_word(&r, &data, scopes | ((words & 0xFF) << 16))
+  }
+  if has_epilogue { put_word(&r, &data, (sat(epilogue_at - begin) / 4) | ((index & 1023) << 22)) }
+  r.push_all(&data, codes.used())
+  let from = sat(origin.code + sat(offset + begin))
+  r.push(&rows, Unwinding.Row(begin = from, end = sat(from + size), info = info))
+  return not r.short
+}
+
+positional fn put_word(r: &Supplies.Supply, to: &Lists.List(u8), word: u32) {
+  let bytes = stack([u8; 4])
+  store(u32, bytes, word)
+  r.push_all(&to, bytes)
+}
+
+// ---- DWARF
+
+/// Puts behind [to] what `.eh_frame` says of the frames of the function [piece], from its first instruction on.
+export positional fn dwarf(chip: Chips.Chip, r: &Supplies.Supply, to: &Lists.List(u8), piece: &Linked.Piece) {
+  match chip {
+    x64 { Unwinding.tell(&r, &to, piece.steps, piece.changes) }
+    arm64 { dwarf_arm64(&r, &to, piece.steps, piece.changes, u32(min(length(piece.bytes), 0xFFFFFFF))) }
+  }
+}
+
+// DW_CFA_advance_loc and its longer forms, where code is counted in instructions of 4 bytes.
+positional fn advance(r: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
+  if by == 0 { return }
+  if by < 64 {
+    r.push(&to, u8(by) | 0x40)
+    return
+  }
+  let bytes = stack([u8; 4])
+  store(u32, bytes, by)
+  let count: u32 = if by < 1 << 8 then 1 else if by < 1 << 16 then 2 else 4
+  r.push(&to, if count == 1 then 2 else if count == 2 then 3 else 4)
+  r.push_all(&to, bytes[0..count])
+}
+
+// DW_CFA_offset and DW_CFA_offset_extended: the register lies so many words of 8 bytes below the frame of the caller.
+positional fn put_saved(r: &Supplies.Supply, to: &Lists.List(u8), register: u32, words: u64) {
+  if register < 64 {
+    r.push(&to, 0x80 | u8(register & 63))
+  } else {
+    r.push(&to, 0x05)
+    r.push_leb(&to, register)
+  }
+  r.push_leb(&to, words)
+}
+
+// DW_CFA_restore and DW_CFA_restore_extended.
+positional fn put_restored(r: &Supplies.Supply, to: &Lists.List(u8), register: u32) {
+  if register < 64 {
+    r.push(&to, 0xC0 | u8(register & 63))
+  } else {
+    r.push(&to, 0x06)
+    r.push_leb(&to, register)
+  }
+}
+
+// Writes what doing the step [one] changes, or with [back] what undoing it does. The frame has [size] bytes.
+positional fn put_step(r: &Supplies.Supply, to: &Lists.List(u8), one: Unwinding.Step, size: u32, back: bool) {
+  if one.does == .room {
+    // DW_CFA_def_cfa_offset
+    r.push(&to, 0x0E)
+    r.push_leb(&to, if back then 0 else size)
+    return
+  }
+  if one.does == .saves {
+    if back {
+      put_restored(&r, &to, fp)
+      put_restored(&r, &to, lr)
+    } else {
+      put_saved(&r, &to, fp, size / 8)
+      put_saved(&r, &to, lr, (sat(size - 8)) / 8)
+    }
+    return
+  }
+  if one.does == .base {
+    // DW_CFA_def_cfa_register
+    r.push_all(&to, [0x0D, u8(if back then sp else fp)])
+    return
+  }
+  let number = u32(one.register)
+  let register = if number >= vectors then wrap(dwarf_vectors + (number - vectors)) else number
+  if back {
+    put_restored(&r, &to, register)
+  } else {
+    put_saved(&r, &to, register, (sat(size - one.bytes)) / 8)
+  }
+}
+
+positional fn dwarf_arm64(
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  steps: [Unwinding.Step],
+  changes: [Unwinding.Change],
+  code: u32,
+) {
+  var stands: u32 = 0
+  var part: u32 = 0
+  var last: u32 = 0
+  var behind: u32 = 0             // Behind the return, which follows the last instruction of the epilogue,
+  var remembers = false           // while what stood in front of that is remembered.
+  for c in changes {
+    let now = u32(c.stands)
+    // What stands behind a return runs with the whole frame, unless it says that nothing stands there.
+    if remembers and c.from > behind and not c.ends {
+      advance(&r, &to, (sat(behind - last)) / 4)
+      last = behind
+      // DW_CFA_restore_state
+      r.push(&to, 0x0B)
+      remembers = false
+    }
+    if ends_part(c) {
+      remembers = false
+    } else {
+      part = u32(c.part)
+    }
+    let own = Unwinding.steps_of(steps, part)
+    let size = first(for one in own where one.does == .room { one.bytes }) else 0
+    if now != stands {
+      advance(&r, &to, (sat(c.at - last)) / 4)
+      last = c.at
+    }
+    if now < stands and c.ends and not remembers {
+      // DW_CFA_remember_state
+      r.push(&to, 0x0A)
+      remembers = true
+    }
+    if now > stands {
+      for k in stands..now { put_step(&r, &to, own[k] else Unwinding.Step(), size, false) }
+    } else {
+      for j in 0..stands - now {
+        let k = wrap(stands - 1 - j)
+        put_step(&r, &to, own[k] else Unwinding.Step(), size, true)
+      }
+    }
+    if c.ends { behind = sat(c.at + 4) }
+    stands = now
+  }
+  if remembers and behind < code {
+    advance(&r, &to, (sat(behind - last)) / 4)
+    r.push(&to, 0x0B)
+  }
+}

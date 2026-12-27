@@ -13,24 +13,12 @@ import Weaving
 
 // ---- The pushed block
 
-/// The members of the block that every pipeline of a module pushes, by the numbers of their names, and that of the
-/// block. The last one, `work`, says where the results of a pass begin, and only a module with a kernel has it.
-export struct Frame {
-  block: u32 = 0
-  now: u32 = 0
-  before: u32 = 0
-  between: u32 = 0
-  width: u32 = 0
-  height: u32 = 0
-  work: u32 = 0
-}
-
 const fields: [[u8]] = ["now", "before", "between", "width", "height", "work"]
 
 /// The names of the block in [o], which gets the block itself once. [has_work] says whether a pass of the module
 /// computes. A word each, and the two offsets and `work` are whole numbers (`spec/frame.md` §3).
-export positional fn frame(o: &Output.Output, has_work: bool) -> Frame {
-  let made = Frame(
+export positional fn frame(o: &Output.Output, has_work: bool) -> Weaving.Pushed {
+  let made = Weaving.Pushed(
     block = o.symbol("frame"),
     now = o.symbol("now"),
     before = o.symbol("before"),
@@ -44,7 +32,7 @@ export positional fn frame(o: &Output.Output, has_work: bool) -> Frame {
   let members = stack(Lists.List(Pir.Member))
   for k in 0..count {
     let kind = if k < 2 or k == 5 then Pir.single(kind = .u32) else Pir.single(kind = .float32)
-    let row = Pir.Member(name = o.symbol(fields[k] else ""), offset = 4 * k, type = kind)
+    let row = Pir.Member(name = o.symbol(fields[k]), offset = 4 * k, type = kind)
     o.now.push(&members, row)
   }
   let all = o.room.put_all(&o.m.members, members.used())
@@ -53,12 +41,12 @@ export positional fn frame(o: &Output.Output, has_work: bool) -> Frame {
 }
 
 /// What the member [member] of the pushed block holds, a number of [type].
-export positional fn pushed(l: &Lowered.Lowered, frame: Frame, member: u32, type: Pir.Type) -> u32 {
+export positional fn pushed(l: &Lowered.Lowered, frame: Weaving.Pushed, member: u32, type: Pir.Type) -> u32 {
   return l.give(Pir.Step(op = .push, symbol = frame.block, member = member), [], type)
 }
 
 /// The width and height of the screen in pixels.
-export positional fn screen(l: &Lowered.Lowered, frame: Frame) -> u32 {
+export positional fn screen(l: &Lowered.Lowered, frame: Weaving.Pushed) -> u32 {
   let real = Pir.single(kind = .float32)
   let width = pushed(&l, frame, frame.width, real)
   let height = pushed(&l, frame, frame.height, real)
@@ -123,11 +111,11 @@ export positional fn element(l: &Lowered.Lowered, id: u32) -> u32 {
   return l.of_one(.wrap, x, Pir.single(kind = .i32))
 }
 
-/// The element [nth] of what an earlier kernel computed, a value of [type]. [back] is how many words that pass begins in
-/// front of this one, and [words] how many one element of it takes.
+/// The element [nth] of what an earlier kernel computed, a value of [type]. [back] is how many words that pass
+/// begins in front of this one, and [words] how many one element of it takes.
 export positional fn computed(
   l: &Lowered.Lowered,
-  frame: Frame,
+  frame: Weaving.Pushed,
   nth: u32,
   back: u32,
   words: u32,
@@ -210,6 +198,24 @@ export positional fn behind(l: &Lowered.Lowered, place: u32, own: u32) -> u32 {
   let limit = l.give(Pir.Step(op = .extract, number = 2), stack([own]), one)
   let far = l.both(.least, .proved, near, limit)
   return l.both(.greatest, .proved, far, real(&l, one, 0))
+}
+
+// ---- Corners
+
+/// The corner of a triangle that [index] numbers: (-1/2, -1/2), (0, 1/2) and (1/2, -1/2). The subtraction wraps for
+/// any number.
+export positional fn corner(l: &Lowered.Lowered, index: u32) -> u32 {
+  let whole = Pir.single(kind = .i32)
+  let type = Pir.single(kind = .float32)
+  let i = l.as_type(index, whole)
+  let one = l.constant(whole, 1)
+  let from = l.both(.subtract, .wrap, i, one)
+  let x = l.of_one(.convert, from, type)
+  let half = l.constant(type, 0x3F000000)
+  let across = l.both(.multiply, .proved, x, half)
+  let top = l.both(.equal, .proved, i, one)
+  let up = l.give(Pir.Step(op = .select), stack([top, half, l.constant(type, 0xBF000000)]), type)
+  return l.give(Pir.Step(op = .vector), stack([across, up]), Pir.vector(kind = .float32, lanes = 2))
 }
 
 // ---- Discard

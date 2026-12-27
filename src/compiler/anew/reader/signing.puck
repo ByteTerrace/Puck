@@ -9,6 +9,7 @@ module Signing
 import Asking
 import Core
 import Desks
+import Drawing
 import Families
 import Grammar
 import Kinds
@@ -38,6 +39,7 @@ export positional fn head(c: &Writing.Writer, at: u32) {
     tick, begin, migrate {
       if let own = &c.s.m.functions.used()[at] { own.state = .begun }
     }
+    pass { Drawing.head(&c, at, f) }
     else { }
   }
 }

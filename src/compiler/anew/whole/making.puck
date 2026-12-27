@@ -98,6 +98,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   let by = &system(&h)[0]
   h.image = []
   let p = &h.program
+  h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
   if Targets.row(order.target).upper { Sourcing.needs(&p, Guarding.asker) }
   if not Sourcing.read(&p, order.examples, order.crew, &by) { return false }
   if p.wrong > 0 { return false }

@@ -28,6 +28,7 @@ import Operations
 import Pir
 import Selection
 import Spans
+import Unwinding
 
 const x8: u32 = 8
 const x13: u32 = 13
@@ -121,22 +122,31 @@ positional fn lay_out(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes) 
   return next < largest_frame
 }
 
-// Keeps the registers of the caller, or gives them back.
-positional fn saved(w: &ArmPlaces.Work, back: bool) {
-  var at: i64 = 16
+// The registers of the caller that the function uses, from the lowest, and how many.
+struct Kept { registers: [u32; 10] count: u32 in 0..=10 }
+
+positional fn keeps(found: &Kept, saved: u64) {
+  found.count = 0
   for r in 19..29u32 {
-    if (w.frame.saved >> r) & 1 == 0 { continue }
-    if back { w.m.read(r, fp, at, 8, false) } else { w.m.write(r, fp, at, 8) }
-    at = sat(at + 8)
+    if (saved >> r) & 1 == 0 or found.count >= 10 { continue }
+    found.registers[found.count] = r
+    found.count += 1
   }
 }
 
-// Makes the frame. One of 4096 bytes or more touches each page downwards, as the system gives the stack page by page.
+// Makes the frame, and says what of it stands behind each instruction that makes a step of it. One of 4096 bytes or
+// more touches each page downwards, as the system gives the stack page by page.
 positional fn enter(w: &ArmPlaces.Work) {
   let size = w.frame.size
+  w.m.declare(.room, 0, 0, size)
+  w.m.declare(.saves, fp, 0, 0)
+  w.m.declare(.base, 0, 0, 0)
   if size <= near_frame {
+    let from = w.m.here()
     w.m.i(stp_before, "dani", [fp, lr, sp, wrap(0u32 - size / 8) & 0x7F])
+    w.m.stands(from, 2, 0, false)
   } else {
+    var last: u32 = 0
     if size >= page {
       let again = w.m.n.new_label()
       w.m.set_number(x16, size / page)
@@ -144,25 +154,73 @@ positional fn enter(w: &ArmPlaces.Work) {
       w.m.i(sub_i, "fdnih", [1, sp, sp, 1, 1])
       w.m.write(zr, sp, 0, 8)
       w.m.by_name("subs Rd,Pn,Ui,Lh", "fdni", [1, x16, x16, 1])
+      last = w.m.here()
       w.m.jump_if(Arm64Moves.ne, again)
     }
-    w.m.add_number(sp, sp, 0 - i64(size % page))
+    if size % page != 0 {
+      last = w.m.here()
+      w.m.add_number(sp, sp, 0 - i64(size % page))
+    }
+    w.m.stands(last, 1, 0, false)
+    let from = w.m.here()
     w.m.i(stp_x, "dan", [fp, lr, sp])
+    w.m.stands(from, 2, 0, false)
   }
+  let pointed = w.m.here()
   w.m.i(add_i, "fdn", [1, fp, sp])
-  saved(&w, false)
+  w.m.stands(pointed, 3, 0, false)
+  let kept = stack(Kept(registers = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], count = 0))
+  keeps(&kept, w.frame.saved)
+  for k in 0..kept.count {
+    let r = kept.registers[k]
+    w.m.declare(.keeps, r, 0, wrap(16 + 8 * k))
+    let from = w.m.here()
+    w.m.write(r, fp, 16 + 8 * i64(k), 8)
+    w.m.stands(from, wrap(u8(4 + k)), 0, false)
+  }
+  w.m.full = wrap(u8(3 + kept.count))
 }
 
-// Gives the frame back and returns.
+// Gives the frame back, its last step first, and returns.
 positional fn give_back(w: &ArmPlaces.Work) {
-  saved(&w, true)
-  if w.frame.size <= near_frame {
-    w.m.i(ldp_after, "dani", [fp, lr, sp, w.frame.size / 8])
+  let kept = stack(Kept(registers = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], count = 0))
+  keeps(&kept, w.frame.saved)
+  for j in 0..kept.count {
+    let k: u32 = sat(kept.count - 1 - j)
+    let from = w.m.here()
+    w.m.read(kept.registers[k] else 19, fp, 16 + 8 * i64(k), 8, false)
+    w.m.stands(from, wrap(u8(3 + k)), 0, true)
+  }
+  let size = w.frame.size
+  if size <= near_frame {
+    let from = w.m.here()
+    w.m.i(ldp_after, "dani", [fp, lr, sp, size / 8])
+    w.m.stands(from, 0, 0, true)
   } else {
+    let record = w.m.here()
     w.m.i(ldp_x, "dan", [fp, lr, sp])
-    w.m.add_number(sp, sp, w.frame.size)
+    w.m.stands(record, 1, 0, true)
+    // The last instruction that moves the stack pointer is the one that gives the room back.
+    let low = size % page
+    var from = w.m.here()
+    if low != 0 and size >= page {
+      w.m.add_number(sp, sp, sat(size - low))
+      from = w.m.here()
+      w.m.add_number(sp, sp, low)
+    } else {
+      w.m.add_number(sp, sp, size)
+    }
+    w.m.stands(from, 0, 0, true)
   }
   w.m.by_name("ret -", "", [])
+  w.m.returned = true
+}
+
+// Code that stands behind a return has the frame still.
+positional fn resume(w: &ArmPlaces.Work) {
+  if not w.m.returned { return }
+  w.m.returned = false
+  w.m.stands_here(w.m.full, 0)
 }
 
 // ---- Calls
@@ -1162,6 +1220,19 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
       ),
     )
   }
+  for step in w.m.steps.used() { w.m.n.room.push(&out.steps, step) }
+  for mark in w.m.marks.used() {
+    w.m.n.room.push(
+      &out.changes,
+      Unwinding.Change(
+        at = w.m.n.places[mark.at] else 0,
+        from = w.m.n.places[mark.from] else 0,
+        stands = mark.stands,
+        part = mark.part,
+        ends = mark.ends,
+      ),
+    )
+  }
   out.frame = frame
   out.line = 4
   out.fault = if w.m.n.room.short then .room else .none
@@ -1182,9 +1253,13 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes)
     if turn == 1 { w.m.n.bind(cold) }
     for k in 0..s.code.ins.count {
       let i = s.code.ins.get(k) else { break }
-      if i.cold == (turn == 1) { instruction(&w, &s, i) }
+      if i.cold == (turn == 1) {
+        resume(&w)
+        instruction(&w, &s, i)
+      }
     }
   }
+  if w.division != 0 { resume(&w) }
   end(&w)
   return cold
 }

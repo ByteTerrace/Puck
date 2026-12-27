@@ -336,7 +336,7 @@ positional fn gather(
     let wave: &[Asked] = l.room.zeros(end - next)
     if l.room.short { return false }
     for k in 0..length(wave) {
-      let name = r.waiting.get(next + u32(k)) else { return false }
+      let name = r.waiting.get(wrap(next + wrap(u32(k)))) else { return false }
       var asked = Asked(name = name)
       let low = l.low_at.get(name) else 0
       // What the low program has serves the wide one too where the targets give the same code.
@@ -361,8 +361,11 @@ positional fn gather(
       var made = stack(Linked.Piece)
       if one.row == nowhere {
         let there = if one.wide then l.wide_at.get(one.name) else 0 else l.low_at.get(one.name) else 0
-        let list = if one.wide then &l.wide else &l.low
-        made = list.get(there - 1) else { return false }
+        if one.wide {
+          made = l.wide.get(there - 1) else { return false }
+        } else {
+          made = l.low.get(there - 1) else { return false }
+        }
       } else {
         one = fresh.get(taken) else { return false }
         taken += 1
@@ -456,9 +459,7 @@ positional fn measure(l: &Linker, m: &Pir.Module, p: &Plan) -> bool {
         unknown = Linked.foreign_stack
       }
     }
-    frames[k] = Depths.Frame(bytes = one.frame, unknown = unknown, depth = own.depth, is_counted = own.counted) else {
-      break
-    }
+    frames[k] = Depths.Frame(bytes = one.frame, unknown = unknown, depth = own.depth, is_counted = own.counted)
   }
   if not p.depths.begin(&l.room.from, frames, calls.used()) { return false }
   p.depths.measure(frames)
@@ -651,9 +652,9 @@ positional fn lay_out(
       let place = Linked.entry(&p.at, x.symbol)
       if stretch == nowhere or not x.called or place == 0 { continue }
       let there = guessed[p.stand[place - 1] else 0] else 0
-      let away = i64(there) - i64(offset)
+      let away: u32 = if there > offset then there - offset else wrap(offset - there)
       // What is in between moves things apart by far less than half of what a call reaches.
-      if abs(away) >= sat(reach / 2) and not any(for one in far.used() { one == x.symbol }) {
+      if away >= reach / 2 and not any(for one in far.used() { one == x.symbol }) {
         l.room.push(&far, x.symbol)
       }
     }
@@ -682,9 +683,13 @@ positional fn lay_out(
     let at = u64(x.next)
     if Targets.aim(x.kind, own, i64(offset) + x.past - i64(x.next), at) { continue }
     // The first way in between that it reaches.
-    let found = first(for one in veneers.used()
-        where one.symbol == x.symbol and Targets.aim(x.kind, own, i64(one.offset) - i64(x.next), at) { one })
-    if found == none {
+    var found = false
+    for one in veneers.used() {
+      if one.symbol != x.symbol or not Targets.aim(x.kind, own, i64(one.offset) - i64(x.next), at) { continue }
+      found = true
+      break
+    }
+    if not found {
       told.write("room A call reaches further than the processor can: a fault of puckc")
       return false
     }
@@ -760,7 +765,7 @@ export positional fn link(
   p.order = l.ordered(&m, &r)
   for k in 0..length(p.order) {
     let one = p.order[k] else { break }
-    enter(&l.room, &p.at, one.name, wrap(u32(k)) + 1)
+    enter(&l.room, &p.at, one.name, wrap(u32(k + 1)))
   }
   for one in p.order {
     for x in one.fixups {

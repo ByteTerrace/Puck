@@ -11,6 +11,7 @@ import Exacts
 import Lists
 import Modules
 import Operators
+import Shading
 import Spans
 import Types
 import Views
@@ -29,7 +30,11 @@ export positional fn found(c: &Writing.Writer, home: u32, at: u32) -> Writing.Fo
   if own.holds == .exact { return Operators.exact(own_number(&c, home, own.exact)) }
   if own.holds == .value {
     let made = valued(&c, home, own.numbers, own.type)
-    if c.s.row(own.type).traits & .entries == .none { return Operators.value(&c, made, own.type) }
+    if c.s.row(own.type).traits & .entries == .none {
+      let value = Operators.value(&c, made, own.type)
+      // A shader has no fixed-point numbers, so a constant of one is a `float32` there.
+      return if c.shades then Shading.converted(&c, value, .between, c.draft.node) else value
+    }
     let from = if home == nowhere or home == c.s.here then c.s.m.name else m.name
     return called_by(&c, own, from, made, c.draft.number(c.s.plain(.u32), 0))
   }

@@ -1,0 +1,451 @@
+/// From the sources of a program to the plan of one of its worlds or nodes (`spec/plan.md`), for one target.
+///
+///     if not w.open(&by) { return }
+///     w.add("Game.puck", text, true)            // one for each file
+///     if w.compose("Arena", Worldmaking.Order()) { .. w.made.plan, w.images.used() .. }
+///     w.close()
+///
+/// The modules are read and checked ([Sourcing]), and what each says of itself is written for a plan ([Planfaces]).
+/// `Worlds` checks the declaration against them, `Composer` composes the plan out of a sheet for each module, and the
+/// image of a sheet is made here. An image holds all code that it calls, so it imports no other module.
+///
+/// No image goes out before the last check for secrets ([Sealing]). What is not made yet is refused with words: passes,
+/// numbers that an instance gives, questions to other worlds, and code for a target whose code nobody places.
+///
+/// It costs the reading of the program, and then for each module of the world one making of its code.
+raw module Worldmaking
+import Arenas
+import Blueprints
+import BuildCaches
+import Composer
+import Crews
+import Depths
+import Files
+import Grammar
+import Images
+import Linker
+import Lists
+import Modules
+import Pages
+import Pir
+import Planfaces
+import Processors
+import Programs
+import Said
+import Sealing
+import Selection
+import Sourcing
+import StackCounts
+import Subjects
+import Supplies
+import Targets
+import Texts
+import Verifier
+import Versions
+import WebTarget
+import Worlds
+
+const nowhere: u32 = Pir.nowhere
+
+// The addresses that the arena of a world begins with.
+const first_bytes: u64 = 1 << 24
+
+export struct Order {
+  target: Targets.Which = .x64
+  windows: bool = true           /// Which system a node runs on.
+  crew: Crews.Crew = Crews.Crew()
+}
+
+/// An image of code, by its digest.
+export struct Image { digest: [u8] = [] bytes: [u8] = [] }
+
+export struct Maker {
+  program: Sourcing.Program
+  kept: Arenas.Arena
+  room: Supplies.Supply
+  homes: Lists.List(Worlds.Home)
+  by: ptr
+  /// Where the code of functions is kept between builds. Whoever wants that opens it before [compose].
+  cache: BuildCaches.Cache
+  made: Composer.Composed        /// The plan, once [compose] returned `true`,
+  images: Lists.List(Image)      /// and the images that it names.
+}
+
+/// Returns `false` if the system gives no memory. [by] has to stay until [close].
+export positional fn open(w: &Maker, by: &Pages.System) -> bool {
+  w.by = address(by)
+  if not w.kept.open(by = &by, first = first_bytes) { return false }
+  w.room.open(&w.kept.source)
+  return Sourcing.open(&w.program, &by)
+}
+
+/// Gives back all memory, and with that all that was made.
+export positional fn close(w: &Maker) {
+  Sourcing.close(&w.program)
+  w.kept.close()
+}
+
+positional fn system(w: &Maker) -> &[Pages.System] where length(result) == 1 {
+  return view_from_pointer(&[Pages.System], ptr(w.by), 1)
+}
+
+/// Takes the file [path] with its [text]: its modules, and the worlds and nodes that it declares. The text has to stay
+/// until [close].
+export positional fn add(w: &Maker, path: [u8], text: [u8], is_asked: bool) {
+  let by = &system(&w)[0]
+  Sourcing.add(&w.program, path, text, is_asked, &by)
+  // The modules of a file are all that `Sourcing` keeps, so what else it declares is found here.
+  let at = Files.read(source = text, asked = .tree, by = &by)
+  if u64(at) == 0 { return }
+  let file = &view_from_pointer(&[Files.File], at, 1)[0]
+  let tree = &file.tree
+  let end = tree.node(0).next
+  var id: u32 = 1
+  while id < end bound greatest(u32) {
+    let kind = tree.kind(id)
+    if kind == .World or kind == .Node { w.room.push(&w.homes, Worlds.Home(tree = tree, at = id, words = file.words)) }
+    id = max(tree.node(id).next, id + 1)
+  }
+}
+
+positional fn refuse(w: &Maker, at: [u8], what: [u8]) -> bool {
+  Sourcing.complain(&w.program, at, what)
+  return false
+}
+
+const no_memory: [u8] = "the system gives no memory"
+
+/// Composes the plan of the world or node [name]. Returns `false`, and tells why in the messages of [Maker.program],
+/// where there is none.
+export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
+  let by = &system(&w)[0]
+  if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
+  let homes = w.homes.used()
+  let own = first_position(for home in homes where home.tree.own_name(home.at, 1) == name) else {
+    return refuse(&w, name, "no file declares a world or a node with this name")
+  }
+  let t = &Sourcing.table(&w.program)[0] else { return refuse(&w, name, no_memory) }
+  // What a world knows of each module, by the number of its unit.
+  let known: &[Worlds.Known] = w.room.zeros(w.program.units.count)
+  for k in 0..w.program.units.count {
+    let unit = w.program.units.get(k) else { break }
+    let one = &known[k] else { break }
+    one.name = t.run(unit.name)
+    let read = &Sourcing.read_of(&w.program, k)[0] else { continue }
+    let bytes = stack(Lists.List(u8))
+    if not read.writer.s.m.is_broken and Planfaces.write(&read.writer.s, &bytes) { one.bytes = bytes.used() }
+  }
+  let work = stack(Worlds.Work)
+  work.from = w.kept.source
+  work.homes = homes
+  work.known = known
+  let is_checked = work.check(sat(u32(own)))
+  tell(&w, &work, name)
+  if not is_checked or w.program.wrong > 0 { return false }
+  return composed(&w, &work, name, order)
+}
+
+// Tells what is wrong with the declaration.
+positional fn tell(w: &Maker, work: &Worlds.Work, name: [u8]) {
+  let words = work.book.words.used()
+  for one in work.book.mistakes.used() {
+    let line = stack(Lists.List(u8))
+    w.room.push_all(&line, Said.name_of(one.code))
+    w.room.push_all(&line, ": ")
+    let from = words[one.problem.start..] else ""
+    w.room.push_all(&line, from[0..one.problem.length] else from)
+    if Said.is_remark(one.code) {
+      w.room.push_all(&w.program.messages, line.used())
+      w.room.push(&w.program.messages, '\n')
+    } else {
+      let _ = refuse(&w, name, line.used())
+    }
+  }
+}
+
+// The sheets of the modules that the instances of [work] are of, and the plan out of them.
+positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) -> bool {
+  let instances = work.world.instances.used()
+  let modules = stack(Lists.List(u32))
+  let chosen = stack(Lists.List(u32))
+  let sheets = stack(Lists.List(Composer.Sheet))
+  for one in instances {
+    if gives_numbers(&w, &work, one) {
+      return refuse(&w, name, "an instance gives its module a number, which no image is made for yet")
+    }
+    var at = first_position(for k in modules.used() where k == one.module) else length(modules.used())
+    if at == length(modules.used()) {
+      w.room.push(&modules, one.module)
+      let sheet = stack(Composer.Sheet)
+      if not fill(&w, one.module, order, &sheet) { return false }
+      w.room.push(&sheets, sheet)
+    }
+    w.room.push(&chosen, sat(u32(at)))
+  }
+  let row = Targets.row(order.target)
+  let asked = stack(Composer.Order)
+  asked.modules = modules.count
+  asked.sheets = sheets.used()
+  asked.chosen = chosen.used()
+  asked.source = digest_of_sources(&w)
+  asked.pictures = asked.source
+  asked.processor = if not row.registers then .web else if row.chip == .arm64 then .arm64 else .x86_64
+  asked.graphics = if not row.registers then Composer.graphics_web else Composer.graphics_vulkan
+  Composer.compose(of = &work, order = &asked, to = &w.made, from = &w.kept.source)
+  tell(&w, &work, name)
+  if w.made.stop == .none { return true }
+  return if w.made.stop == .wrong then false else refuse(&w, name, "the plan cannot be composed")
+}
+
+// Whether the instance [one] gives its module a number.
+positional fn gives_numbers(w: &Maker, work: &Worlds.Work, one: Worlds.Instance) -> bool {
+  let read = &Sourcing.read_of(&w.program, one.module)[0] else { return false }
+  let s = &read.writer.s
+  let tree = &work.tree
+  for arg in work.arguments(&tree, one.at) {
+    let said = tree.own_name(arg, 0)
+    if any(for input in s.m.inputs.used() where input.is_number { s.text(input.name) == said }) { return true }
+  }
+  return false
+}
+
+// One digest over all sources. It says less than one over what speaks of the ticks alone, and changes more often.
+positional fn digest_of_sources(w: &Maker) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for k in 0..w.program.units.count {
+    let file = &Sourcing.file_of(&w.program, k)[0] else { continue }
+    w.room.push_all(&all, file.tree.tokens.source)
+  }
+  return Images.digest(&w.room, all.used())
+}
+
+// ---- A sheet
+
+// Fills [sheet] with what is made of the module of the unit [k].
+positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composer.Sheet) -> bool {
+  let read = &Sourcing.read_of(&w.program, k)[0] else { return refuse(&w, "puckc", no_memory) }
+  let s = &read.writer.s
+  let name = s.text(s.m.name)
+  let shown = stack(Lists.List(u8))
+  let state = stack(Lists.List(u8))
+  if not Planfaces.write(&s, &shown) { return refuse(&w, name, no_memory) }
+  if not Planfaces.layout(&s, &state) { return refuse(&w, name, "no layout has the state of this module") }
+  sheet.name = name
+  sheet.implements = s.text(s.m.implements)
+  sheet.binding = Images.digest(&w.room, shown.used())
+  // Others import a module that implements an interface by that of the interface.
+  if s.m.implements != 0 {
+    for n in 0..w.program.units.count {
+      let unit = w.program.units.get(n) else { break }
+      if not unit.is_interface or unit.name != s.m.implements { continue }
+      let face = &Sourcing.read_of(&w.program, n)[0] else { continue }
+      let bytes = stack(Lists.List(u8))
+      if Planfaces.write(&face.writer.s, &bytes) { sheet.binding = Images.digest(&w.room, bytes.used()) }
+    }
+  }
+  sheet.raw = s.m.is_raw
+  let uses = stack(Lists.List([u8]))
+  for one in s.m.sees.used() { if one.is_imported { w.room.push(&uses, s.text(one.name)) } }
+  sheet.uses = uses.used()
+  sheet.state = state.used()
+  sheet.migrated = ""
+  sheet.migrate = Blueprints.none
+  if not passes(&w, &s, sheet) { return false }
+  if any(for one in s.m.functions.used() { one.asker != 0 and one.marks & .imported == .none }) {
+    return refuse(&w, name, "a question to another world has no code yet")
+  }
+  return code(&w, k, order, sheet)
+}
+
+// The passes of the module. They wait for the one layout of all that the passes of a module read, which the shaders
+// are written by: with it each is a [Composer.Pass], and what it shows is one copy for all of them.
+positional fn passes(w: &Maker, s: &Subjects.Subject, sheet: &Composer.Sheet) -> bool {
+  sheet.passes = []
+  if s.m.passes.count == 0 { return true }
+  return refuse(&w, s.text(s.m.name), "a plan has no passes yet")
+}
+
+// Makes the code of the module of the unit [k] and its image, and puts into [sheet] what they are.
+positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composer.Sheet) -> bool {
+  let by = &system(&w)[0]
+  let versions = stack(Versions.Versions)
+  let types = Sourcing.table(&w.program)
+  if not versions.begin(types, w.program.shown.used(), k, &by) { return refuse(&w, sheet.name, no_memory) }
+  versions.crew = order.crew
+  let is_right = imaged(&w, &versions, k, order, sheet)
+  versions.close()
+  return is_right
+}
+
+positional fn imaged(
+  w: &Maker,
+  v: &Versions.Versions,
+  k: u32,
+  order: Order,
+  sheet: &Composer.Sheet,
+) -> bool {
+  let read = &Sourcing.read_of(&w.program, k)[0] else { return false }
+  let s = &read.writer.s
+  let at = Planfaces.exports(&s)
+  let symbols: &[u32] = w.room.zeros(length(at))
+  let names: &[[u8]] = w.room.zeros(length(at))
+  sheet.tick = Blueprints.none
+  sheet.begin = Blueprints.none
+  for n in 0..length(at) {
+    let f = s.m.functions.get(at[n]) else { continue }
+    if f.role == .tick { sheet.tick = sat(u32(n)) }
+    names[n] = if f.role == .tick then "tick" else s.text(f.name)
+    symbols[n] = v.asked(k, at[n], 0)
+  }
+  // The beginning stands behind the exports.
+  let roots = stack(Lists.List(u32))
+  w.room.push_all(&roots, symbols)
+  for n in 0..s.m.functions.count {
+    let f = s.m.functions.get(n) else { break }
+    if f.role != .begin or f.marks & .imported != .none { continue }
+    sheet.begin = roots.count
+    w.room.push(&roots, v.asked(k, n, 0))
+  }
+  v.make()
+  for one in v.all.used() {
+    if one.lacks == nowhere { continue }
+    return refuse(&w, sheet.name, "a fault of puckc: a function has a step that has no code")
+  }
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
+    return refuse(&w, sheet.name, "a fault of puckc: its steps are wrong")
+  }
+  let m = stack(Pir.Module)
+  m = v.o.m
+  if not counted(&w, &m, roots.used(), sheet) { return refuse(&w, sheet.name, no_memory) }
+  let origins = stack(Sealing.Origins)
+  Sealing.origins(&origins, &v, &w.room)
+  let row = Targets.row(order.target)
+  if not row.registers { return web(&w, &origins, &v, &m, names, symbols, sheet, &told) }
+  // The linker places code of this processor alone.
+  if row.chip != Targets.row(.x64).chip {
+    return refuse(&w, sheet.name, "nobody places the code of this target yet")
+  }
+  return linked(&w, &origins, &v, &m, roots.used(), order, sheet, &told)
+}
+
+// The stack of the functions at [roots] as it is counted for every processor.
+positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composer.Sheet) -> bool {
+  let d = stack(Depths.Work)
+  if not StackCounts.measure(&m, &d, &w.kept.source) { return false }
+  let all = stack(Lists.List(Composer.Function))
+  for n in 0..m.functions.count {
+    let symbol = (m.functions.get(n) else Pir.Function()).name
+    if not any(for root in roots { root == symbol }) { continue }
+    let name = w.room.copy(Pir.text(of = &m, symbol = symbol))
+    w.room.push(&all, Composer.Function(name = name, stack = d.stacks[n] else 0, calls = []))
+  }
+  sheet.counted = all.used()
+  return not w.room.short
+}
+
+positional fn keep_image(w: &Maker, bytes: [u8], sheet: &Composer.Sheet) {
+  let own = w.room.copy(bytes)
+  sheet.image = Images.digest(&w.room, own)
+  sheet.upper = sheet.image
+  w.room.push(&w.images, Image(digest = sheet.image, bytes = own))
+}
+
+positional fn web(
+  w: &Maker,
+  origins: &Sealing.Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  names: [[u8]],
+  symbols: [u32],
+  sheet: &Composer.Sheet,
+  told: &Texts.Writer,
+) -> bool {
+  let by = &system(&w)[0]
+  if not Sealing.web(&w.program, &origins, &v, &m, &by) { return false }
+  let exports = stack(Lists.List(WebTarget.Export))
+  for n in 0..min(length(names), length(symbols)) {
+    w.room.push(&exports, WebTarget.Export(name = names[n], symbol = symbols[n]))
+  }
+  let made = stack(WebTarget.Made)
+  if not WebTarget.write(&w.room, &by, &m, exports.used(), WebTarget.Order(), &told, &made) {
+    return refuse(&w, sheet.name, Texts.shortened(w = &told))
+  }
+  let all = stack(Lists.List(Composer.Function))
+  for n in 0..m.functions.count {
+    let symbol = (m.functions.get(n) else Pir.Function()).name
+    if not any(for root in symbols { root == symbol }) { continue }
+    let need = made.needs[n] else { continue }
+    let name = w.room.copy(Pir.text(of = &m, symbol = symbol))
+    w.room.push(&all, Composer.Function(name = name, stack = max(need.memory, need.kept), calls = []))
+  }
+  sheet.functions = all.used()
+  sheet.more = []
+  sheet.imports = []
+  keep_image(&w, made.bytes, sheet)
+  return true
+}
+
+positional fn linked(
+  w: &Maker,
+  origins: &Sealing.Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  roots: [u32],
+  order: Order,
+  sheet: &Composer.Sheet,
+  told: &Texts.Writer,
+) -> bool {
+  let by = &system(&w)[0]
+  let image = stack(Images.Work)
+  let system_: Programs.System = if order.windows then .windows else .linux
+  if not Images.open(&image, &by, system_) { return refuse(&w, sheet.name, no_memory) }
+  image.linker.target.upper = Targets.row(order.target).upper
+  let is_right = written(&w, &image, &origins, &v, &m, roots, sheet, &told)
+  Images.close(&image)
+  return is_right
+}
+
+positional fn written(
+  w: &Maker,
+  image: &Images.Work,
+  origins: &Sealing.Origins,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  roots: [u32],
+  sheet: &Composer.Sheet,
+  told: &Texts.Writer,
+) -> bool {
+  let by = &system(&w)[0]
+  image.merge.to = m
+  image.merge.room.push_all(&image.roots, roots)
+  let l = &image.linker
+  l.names = Selection.index(&l.room, &image.merge.to)
+  if not Linker.link(&l, &image.merge.to, roots, &image.low, &w.cache, &told) {
+    return refuse(&w, sheet.name, Texts.shortened(w = &told))
+  }
+  if not Sealing.x64(&w.program, &origins, &v, &image.merge.to, &image.low, &l.room) { return false }
+  let face = stack(Images.Face)
+  face.binding = sheet.binding
+  face.is_raw = sheet.raw
+  face.others = []
+  let taken = stack(Lists.List(Composer.Import))
+  let bytes = Images.encode(&image, false, &face, &taken)
+  if bytes == "" { return refuse(&w, sheet.name, "the module cannot be written as an image") }
+  let imports = stack(Lists.List(Composer.Import))
+  for one in taken.used() {
+    let binding = w.room.copy(one.binding)
+    w.room.push(&imports, Composer.Import(kind = one.kind, binding = binding, ordinal = one.ordinal))
+  }
+  sheet.imports = imports.used()
+  let all = stack(Lists.List(Composer.Function))
+  for one in Images.functions(&image, false, &w.room) {
+    if any(for root in roots { Pir.text(of = &image.merge.to, symbol = root) == one.name }) {
+      w.room.push(&all, one)
+    }
+  }
+  sheet.functions = all.used()
+  sheet.more = []
+  keep_image(&w, bytes, sheet)
+  return true
+}

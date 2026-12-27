@@ -35,6 +35,7 @@ export struct Machine {
   room: Supplies.Supply     // and what it is handed.
   handed: Lists.List(u128)  // What the next run is handed, one number for each lane.
   is_open: bool             /// Whether it has memory.
+  has_run: bool             /// Whether it was ever asked to run code.
   functions: u32            // How many functions [run] knows, and how many tables.
   tables: u32
 }
@@ -114,6 +115,7 @@ positional fn pieces(m: &Machine, type: u32) -> [Lowered.Piece] {
 export positional fn runs(m: &Machine, row: u32) -> bool {
   let to = m.run.arguments(m.handed.count, &m.arena.source) else { return false }
   for k in 0..min(length(to), m.handed.count) { to[k] = m.handed.get(k) else 0 }
+  m.has_run = true
   m.run.left = patience
   var stop = m.run.enter(row, &m.arena.source)
   if stop == .none { stop = m.run.go(&m.arena.source) }

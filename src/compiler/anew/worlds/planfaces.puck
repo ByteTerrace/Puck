@@ -9,9 +9,11 @@
 /// It costs one look-up for each type of a module and one for each name.
 module Planfaces
 import Desks
+import Drafts
 import Edges
 import Interfaces
 import Kinds
+import LayoutWriter
 import Lists
 import Modules
 import Pens
@@ -44,6 +46,127 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
   if not Interfaces.pass(&pen, &f.it) { return false }
   to = pen.text
   return true
+}
+
+// ---- What the plan has by its place
+
+/// The numbers among the functions of the module of those that others call, in the order of [write]: the `tick` first.
+export positional fn exports(s: &Subjects.Subject) -> [u32] {
+  let all = stack(Lists.List(u32))
+  for k in 0..s.m.functions.count {
+    if (s.m.functions.get(k) else Modules.Function()).role == .tick { s.kept.push(&all, k) }
+  }
+  for k in 0..s.m.functions.count {
+    if is_shown(s.m.functions.get(k) else Modules.Function()) { s.kept.push(&all, k) }
+  }
+  return all.used()
+}
+
+/// Puts the descriptor of the state (`spec/layout.md` §4), of its fields and what they begin with, into [to]. A module
+/// without a state has one without fields. Returns `false` if no layout has it.
+export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
+  let d = stack(Drafts.Draft)
+  d.begin(&s.kept.from)
+  var image: [u8] = ""
+  if s.m.state == 0 {
+    let _ = d.record([])
+  } else {
+    let f = stack(Face)
+    f.it.module = s.text(s.m.name)
+    let root = type(&s, &f, s.m.state)
+    // What each field begins with stands in the image, and not in its type.
+    if let made = &f.types.used()[root] {
+      let fields = made.members
+      let bare: &[Interfaces.Member] = s.kept.zeros(length(fields))
+      for k in 0..min(length(bare), length(fields)) {
+        bare[k] = Interfaces.Member(
+          name = fields[k].name,
+          type = fields[k].type,
+          was = fields[k].was,
+          called = fields[k].called,
+        )
+      }
+      made.members = bare
+    }
+    f.it.types = f.types.used()
+    let pen = stack(Pens.Pen)
+    pen.write(&s.kept.from)
+    if not Interfaces.pass(&pen, &f.it) { return false }
+    // Who saves a population has to know what a member of it begins as.
+    let starts: &[[u8]] = s.kept.zeros(length(f.it.types))
+    for k in 0..length(starts) {
+      let is = s.row(f.numbers.get(k) else 0).is
+      if is.form == .population { starts[k] = begun(&s, is.of, 0) }
+    }
+    d.starts = starts
+    let _ = d.type(f.it.types, root)
+    image = begun(&s, s.m.state, 0)
+  }
+  if not d.is_whole() { return false }
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), image, &s.kept.from)
+  if made.fault != .none { return false }
+  s.kept.push_all(&to, made.text)
+  return true
+}
+
+// The bytes that a place of [type] begins as, with the numbers in the run [run], or what its type says for 0.
+positional fn begun(s: &Subjects.Subject, type: u32, run: u32) -> [u8] {
+  let bytes: &[u8] = s.kept.zeros(s.row(type).bytes)
+  lay(&s, bytes, 0, type, run)
+  return bytes
+}
+
+// Writes what a place of [type] at [at] in [to] begins with where that is not zero.
+positional fn lay(
+  s: &Subjects.Subject,
+  to: &[u8],
+  at: u32,
+  type: u32,
+  run: u32,
+) depth Desks.most_nested bound greatest(u32) {
+  let row = s.row(type)
+  if run == 0 and row.traits & .begins_apart == .none { return }
+  let table = &s.desk.types[0] else { return }
+  if row.is.form == .array {
+    let of = s.row(row.is.of)
+    let align = max(of.align, 1)
+    let stride = sat(sat(of.bytes + (align - 1)) / align * align)
+    let bytes = s.text(run)
+    var inner = row.is.of
+    while s.row(inner).is.form == .array bound Desks.most_nested { inner = s.row(inner).is.of }
+    var lanes: u64 = 0
+    for atom in table.atoms(inner) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
+    // Of one value for all elements each has the same.
+    let is_each = run == 0 or length(bytes) <= sat(32 * lanes)
+    let room = length(bytes) / max(row.is.count, 1)
+    for nth in 0..row.is.count {
+      let own = if is_each then run else s.run(bytes[nth * room..][0..room] else "")
+      lay(&s, to, sat(at + sat(nth * stride)), row.is.of, own)
+    }
+    return
+  }
+  if row.is.form == .record and run == 0 {
+    let all = s.listed(row.is.parts)
+    let offsets = s.types_in(row.offsets)
+    for k in 0..length(all) { lay(&s, to, sat(at + (offsets[k] else 0)), all[k].type, all[k].start) }
+    return
+  }
+  // A run has 32 bytes for each lane of each number, and each number lies at its own spot.
+  let atoms = table.atoms(type)
+  let spots = s.types_in(row.spots)
+  let bytes = s.text(run)
+  var from: u64 = 0
+  for k in 0..length(atoms) {
+    let own = s.row(atoms[k]).is
+    let size = own.kind.bytes()
+    let first = sat(at + (spots[k] else 0))
+    for nth in 0..u32(max(own.lanes, 1)) {
+      let lane = bytes[from..][0..size] else ""
+      sat(from += 32)
+      Views.copy(to = to[sat(first + sat(nth * size))..] else to[0..0], from = lane) else { continue }
+    }
+  }
 }
 
 // ---- What a world gives
@@ -81,7 +204,8 @@ positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [Interfaces.Lane] {
   let values = own.numbers.of(s.m.numbers.used()) else []
   let all: &[Interfaces.Lane] = s.kept.zeros(length(values))
   for k in 0..length(all) {
-    let bits = (values[k] else break).bits()
+    let value = values[k] else { break }
+    let bits = value.bits()
     all[k] = Interfaces.Lane(low = wrap(bits), high = wrap(bits >> 64))
   }
   return all
@@ -206,7 +330,7 @@ positional fn words(s: &Subjects.Subject, line: &Lists.List(u8), type: u32, befo
   let table = &s.desk.types[0] else { return before }
   let all = table.atoms(type)
   for nth in 0..length(all) {
-    let own = s.row(all[nth] else 0).is
+    let own = s.row(all[nth]).is
     for lane in 0..max(own.lanes, 1) {
       s.kept.push_all(&line, if nth == 0 and lane == 0 then before else ",")
       s.kept.push_all(&line, word_of(own.kind))
@@ -414,9 +538,10 @@ positional fn amounts(s: &Subjects.Subject, f: &Face, of: u32) -> [u32] {
   for k in 0..min(length(all), length(these)) {
     let limits = s.limits(of)
     let end = clamp((if k == 0 then limits.low else limits.high).near(), 0, greatest(u32))
-    let number = if these[k] != 0 then these[k] else {
+    var number = these[k]
+    if number == 0 {
       let word = s.limit(Edges.of(end))
-      s.typed(Types.Type(form = .measure, count = u32(end), low = word, high = word))
+      number = s.typed(Types.Type(form = .measure, count = u32(end), low = word, high = word))
     }
     all[k] = type(&s, &f, number)
   }

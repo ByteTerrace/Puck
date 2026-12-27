@@ -7,9 +7,19 @@
 module Arm64Moves
 import Arm64Assembler
 import Arm64Instructions
+import Lists
+import Unwinding
+
+/// Where so many steps of a frame stand from: [Unwinding.Change] with its two places as labels, whose bytes are known
+/// only once all is assembled.
+export struct Mark { from: u32 at: u32 stands: u8 part: u8 ends: bool }
 
 /// The sequences that are noted.
 export struct Work {
+  steps: Lists.List(Unwinding.Step)  /// How the frames are made,
+  marks: Lists.List(Mark)            /// and where how much of one stands.
+  full: u8                           /// The steps of the whole frame of a function,
+  returned: bool                     /// and whether it was given back and the code behind has it still.
   n: Arm64Assembler.Notes
   wrong: bool          /// Whether an instruction was asked for that the table does not have.
 }
@@ -117,6 +127,32 @@ const vector_stores: [u16; 3] = [row("str Sd,[n+U*4]"), row("str Dd,[n+U*8]"), r
 const near_vector_stores: [u16; 3] = [row("stur Sd,[n+I*1]"), row("stur Dd,[n+I*1]"), row("stur Qd,[n+I*1]")]
 
 // ---- Instructions
+
+/// A label at this place.
+export positional fn here(w: &Work) -> u32 {
+  let label = w.n.new_label()
+  w.n.bind(label)
+  return label
+}
+
+/// Says the next step of the frame of the part [part].
+export positional fn declare(w: &Work, does: Unwinding.Does, register: u32, part: u8, bytes: u32) {
+  let step = Unwinding.Step(does = does, register = wrap(u8(register & 0xFF)), part = part, bytes = bytes)
+  w.n.room.push(&w.steps, step)
+}
+
+/// Says that [count] steps of [part] stand behind the instructions from the label [from] to here, the last of which
+/// makes or undoes one. It [ends] the function if only such and a return follow.
+export positional fn stands(w: &Work, from: u32, count: u8, part: u8, ends: bool) {
+  let to = w.here()
+  w.n.room.push(&w.marks, Mark(from = from, at = to, stands = count, part = part, ends = ends))
+}
+
+/// The same where no instruction makes the difference, only the place in the code.
+export positional fn stands_here(w: &Work, count: u8, part: u8) {
+  let to = w.here()
+  w.n.room.push(&w.marks, Mark(from = to, at = to, stands = count, part = part, ends = false))
+}
 
 /// Notes the instruction of the [row] with [values] in its [fields].
 export positional fn i(w: &Work, row: u16, fields: [u8], values: [u32]) {

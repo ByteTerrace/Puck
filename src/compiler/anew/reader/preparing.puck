@@ -63,12 +63,7 @@ positional fn number(
     made.is_there = true
   } else if own.is == .value and Operators.is_whole(&c, own.type) {
     // What takes code to work out, as a call, is run.
-    var got = c.draft.constant(own.value)
-    if got == none {
-      let all = stack(Lists.List(Edges.End))
-      if Reckoning.run_or_ask(&c, own.value, from, node, &all) { got = all.get(0) }
-    }
-    if let end = got {
+    if let end = known_or_run(&c, own.value, from, node) {
       made.number = c.s.m.exacts.of(end)
       made.type = own.type
       made.is_there = true
@@ -77,4 +72,13 @@ positional fn number(
   if made.is_there { Reckoning.to_prove(&c) }
   c.s.book.cut(mark)
   if made.is_there { c.s.work.push(&c.s.worked, made) }
+}
+
+// The number that the value [at] is, which was written since the step [from] for [node], or `none` while nobody knows
+// it. What takes code to work out, as a call, is run.
+positional fn known_or_run(c: &Writing.Writer, at: u32, from: u32, node: u32) -> Edges.End? {
+  if let known = c.draft.constant(at) { return known }
+  let all = stack(Lists.List(Edges.End))
+  if not Reckoning.run_or_ask(&c, at, from, node, &all) { return none }
+  return all.get(0)
 }
