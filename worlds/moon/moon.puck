@@ -1,23 +1,351 @@
-module Fall
-import Rates
+/// Borrowed seconds. Touch the gold surveyor and match the moving green pad.
+module Flight
+import Gamepads
+import Orbit
 
-// At 60 Hz, 1620 mm/s^2 adds exactly 27 mm/s per tick. Constant acceleration makes midpoint speed the mean.
-state {
-  height: fixed64 = 81000
-  speed: fixed64 = 0
-  pull: Rates.Rate
-  travel: Rates.Rate
+input pad: Gamepads.Gamepad
+
+export enum Course { rescue fall late reversal manual }
+export enum Result { flying landed(u32) missed(fixed64) timeout }
+export struct Run {
+  ship: Orbit.Ship
+  horizontal: Orbit.Ledger
+  vertical: Orbit.Ledger
+  age: u32 in 0..=Orbit.duration = 0
+  command: u8 = 0
+  boarded: u32? = none
+  result: Result = .flying
 }
+
+export struct Totals {
+  flights: u32 = 0
+  rescued: u32 = 0
+  landed: u32 = 0
+  missed: u32 = 0
+  pickups: u32 = 0
+  reversed: u32 = 0
+}
+
+export state {
+  run: Run
+  tape: [u8; Orbit.duration]
+  course: Course = .rescue
+  jets: u8 = 0
+  clock: u64 = 0
+  rest: u32 in 0..=90 = 0
+  totals: Totals
+  branches: u32 in 1..=4096 = 1
+  horizon: u32 in 1..=600 = 30
+  forecast: Orbit.Prediction
+  wrong: Orbit.Report
+  digest: u64 = 0
+  era: u32 = 0
+  beat: Orbit.Beat
+}
+
+/// Set the search breadth and the maximum ticks to fly each alternative.
+export fn dial(own: &State, _who: asker in 0..8, branches: u32 in 1..=4096, horizon: u32 in 1..=600) -> bool {
+  own.branches = branches
+  own.horizon = horizon
+  return true
+}
+
+fn reset(own: &State, course: Course) {
+  own.pilot.stop()
+  own.run = Run()
+  wrap(own.era += 1)
+  own.course = course
+  own.jets = 0
+  own.tape = 0
+  own.rest = 0
+  own.forecast = Orbit.Prediction()
+  sat(own.totals.flights += 1)
+  if course != .manual { own.pilot() }
+}
+
+/// Start a named flight without forgetting faults or changing the dial.
+export fn launch(own: &State, _who: asker in 0..8, course: Course) -> bool {
+  own.reset(course = course)
+  return true
+}
+
+// Runs after motion. The command set on tick 420 first accelerates the craft on tick 421.
+script pilot() {
+  if course == .fall { return }
+  if course == .reversal {
+    wait 242
+    jets = 5
+    wait 160
+    jets = 2
+    wait 90
+    jets = 0
+    return
+  }
+  wait 419
+  jets = 1
+  if course == .late {
+    wait 48
+    jets = 5
+    wait 60
+  } else {
+    wait 31
+    jets = 5
+    wait 77
+  }
+  jets = 4
+}
+
+// Last script, after the pilot has set tomorrow's controls. Its distinct waits are identified
+// by course and jets. No script locals survive a wait.
+script fingerprint() {
+  let a = hash(run.ship, clock)
+  let b = hash(run.horizontal, hash(run.vertical, a))
+  let c = hash(run.age, hash(run.command, hash(run.boarded else 0, hash(run.boarded != none, b))))
+  let d = match run.result {
+    flying { hash(0u32, c) }
+    landed(fuel) { hash(fuel, hash(1u32, c)) }
+    missed(by) { hash(by, hash(2u32, c)) }
+    timeout { hash(3u32, c) }
+  }
+  let e = hash(course, hash(rest, hash(jets, hash(pilot.ticks_left, hash(pilot.running, d)))))
+  let f = hash(totals, hash(forecast, hash(branches, hash(horizon, e))))
+  digest = MulCrc.hash(data = tape[..], seed = hash(wrong, hash(era, f)))
+  beat = Orbit.Beat(era = era, age = run.age, ship = run.ship)
+}
+
+fn advance(own: &State, command: u8) {
+  let i = own.run.age
+  if i >= Orbit.duration { return }
+  let before = own.run.ship
+  own.tape[i] = command
+  own.run.age += 1
+  own.run.command = if before.fuel == 0 then 0 else command
+  if not own.run.ship.move(command = command) {
+    own.wrong.compare(what = .overflow, at = own.clock, number = i, expected = 1, got = 0)
+  }
+  let ship = own.run.ship
+  let previous = count(for b in own.tape[0..i] where b != 0)
+  let burning = previous < Orbit.tank
+  let bits: u8 = if burning then own.tape[i] else 0
+  let x: i64 = (if bits & 2 != 0 then 3653 else 0) - (if bits & 1 != 0 then 3653 else 0)
+  let y: i64 = -1620 + (if bits & 4 != 0 then 3721 else 0)
+  own.run.horizontal.audit(
+    report = &own.wrong,
+    at = own.clock,
+    number = 0,
+    i = i,
+    before = before.x,
+    after = ship.x,
+    origin = -48000,
+    speed = 6000,
+    acceleration = x,
+  )
+  own.run.vertical.audit(
+    report = &own.wrong,
+    at = own.clock,
+    number = 1,
+    i = i,
+    before = before.y,
+    after = ship.y,
+    origin = 81000,
+    speed = 0,
+    acceleration = y,
+  )
+  let spent = previous + (if own.tape[i] == 0 then 0 else 1)
+  own.wrong.compare(
+    what = .fuel,
+    at = own.clock,
+    number = i,
+    expected = Orbit.tank - min(Orbit.tank, spent),
+    got = ship.fuel,
+  )
+  if own.course == .fall and (ship.y.p <= 0 or i == 599) {
+    own.wrong.compare(
+      what = .ground,
+      at = own.clock,
+      number = i,
+      expected = 600,
+      got = if ship.y.p <= 0 then i + 1 else 0,
+    )
+    own.wrong.compare(what = .ground, at = own.clock, number = i, expected = 0, got = raw(ship.y.p))
+  }
+  if own.run.boarded == none and abs(ship.x.p - Orbit.beacon.x) <= 4500 and abs(ship.y.p - Orbit.beacon.y) <= 4500 {
+    own.run.boarded = i + 1
+  }
+}
+
+fn finish(own: &State) {
+  let s = own.run.ship
+  let miss = s.x.p - Orbit.dock(age = own.run.age)
+  if s.y.p > 0 {
+    if own.run.age < Orbit.duration { return }
+    own.run.result = .timeout
+    sat(own.totals.missed += 1)
+  } else if abs(miss) <= 6500 and abs(s.x.v + 550) <= 2000 and abs(s.y.v) <= 2200 {
+    own.run.result = .landed(s.fuel)
+    sat(own.totals.landed += 1)
+    if own.run.boarded != none { sat(own.totals.rescued += 1) }
+  } else {
+    own.run.result = .missed(miss)
+    sat(own.totals.missed += 1)
+  }
+  if own.run.boarded != none { sat(own.totals.pickups += 1) }
+  if s.x.v < 0 { sat(own.totals.reversed += 1) }
+  own.rest = 90
+  own.pilot.stop()
+}
+
+// Rebuild all carries and the passenger from the retained prefix, then hand the stick to the player.
+fn rewind(own: &State) {
+  // Once a result is banked the new approach is another attempt, even from the same prefix.
+  if own.rest != 0 or own.totals.flights == 0 { sat(own.totals.flights += 1) }
+  let end = max(own.run.age - 120, 0)
+  own.pilot.stop()
+  own.rest = 0
+  own.jets = 0
+  own.course = .manual
+  own.run = Run()
+  wrap(own.era += 1)
+  for i in 0..end { own.advance(command = own.tape[i]) }
+  for i in end..Orbit.duration { own.tape[i] = 0 }
+}
+
+fn predict(own: &State) {
+  if let best = Orbit.search(
+    start = own.run.ship,
+    age = own.run.age,
+    branches = own.branches,
+    horizon = min(own.horizon, max(1, Orbit.duration - own.run.age)),
+    tick_number = own.clock,
+    report = &own.wrong,
+  ) {
+    own.forecast = best
+  } else {
+    own.wrong.compare(what = .overflow, at = own.clock, number = own.run.age, expected = 1, got = 0)
+  }
+}
+
 tick {
-  if height == 0 { return }
-  pull = Rates.step(rate = pull, per_second = 1620, hz = 60)
-  travel = Rates.step(rate = travel, per_second = speed + pull.step / 2, hz = 60)
-  height -= travel.step
-  speed += pull.step
+  sat(clock += 1)
+  fingerprint()
+  if pad.is_pressed(.west) {
+    state.rewind()
+  } else if pad.is_pressed(.east) {
+    state.reset(course = .manual)
+  } else if pad.is_pressed(.north) {
+    state.reset(course = .rescue)
+  } else if totals.flights == 0 {
+    state.reset(course = course)
+  }
+  if rest > 0 {
+    rest -= 1
+    if rest > 0 { return }
+    let next = match course {
+      rescue { Course.fall }
+      fall { Course.late }
+      late { Course.reversal }
+      reversal { Course.rescue }
+      manual { Course.manual }
+    }
+    state.reset(course = next)
+  }
+  let side: u8 = if pad.push.x < -0.2 then 1 else if pad.push.x > 0.2 then 2 else 0
+  let lift = pad.is_down(.south) or pad.is_pressed(.south) or pad.push.y < -0.5
+  if side != 0 or lift or course == .manual {
+    pilot.stop()
+    course = .manual
+    jets = side | (if lift then 4 else 0)
+  }
+  state.advance(command = jets)
+  state.finish()
+  if rest == 0 { state.predict() }
+}
+
+example {
+  let own = stack(State)
+  for i in 0..900 { tick(own = &own, pad = Gamepads.Gamepad()) }
+  own.totals.rescued == 1 and own.totals.reversed == 1 and own.course == .fall
+  own.wrong.count == 0
+}
+
+// Rewind through signed carries, with the surveyor on board. Replaying the same burn restores every step.
+example {
+  let own = stack(State)
+  for i in 0..700 { tick(own = &own) }
+  let before = own.run
+  own.rewind()
+  own.run.age == 580 and own.run.boarded == before.boarded
+  for i in 0..120 { tick(own = &own, pad = Gamepads.Gamepad(buttons = .south)) }
+  own.run.ship == before.ship and own.run.vertical == before.vertical and own.run.horizontal == before.horizontal
+  own.wrong.count == 0
+}
+
+example {
+  let own = stack(State)
+  own.launch(_who = 0, course = .fall)
+  for i in 0..599 { tick(own = &own) }
+  own.run.ship.y.p > 0 and own.rest == 0
+  tick(own = &own)
+  own.rest == 90 and own.run.ship.y.p == 0 and own.wrong.count == 0
+  own.rewind()
+  own.totals.flights == 2 and own.totals.missed == 1 and own.run.age == 480
+}
+
+// A disagreeing speed must survive the ensuing errors, a rewind and a fresh launch.
+example {
+  let own = stack(State)
+  tick(own = &own)
+  own.run.ship.y.v += from_raw(1)
+  tick(own = &own)
+  own.wrong.tick == 2 and own.wrong.number == 1 and own.wrong.what == .velocity
+  own.wrong.got - own.wrong.expected == 60
+  let first = own.wrong.got
+  tick(own = &own)
+  own.run.age == 3 and own.wrong.count > 1
+  own.rewind()
+  own.launch(_who = 0, course = .reversal)
+  tick(own = &own)
+  own.wrong.got == first and own.wrong.tick == 2
+}
+
+// Each rule of a flight says its own name when it is broken.
+example {
+  let dry = stack(State)
+  dry.launch(_who = 0, course = .manual)
+  dry.run.ship.fuel = 5
+  dry.advance(command = 4)
+  dry.wrong.what == .fuel and dry.wrong.expected == Orbit.tank - 1 and dry.wrong.got == 4
+
+  // A flight that burned is no free fall, and does not come down after 600 ticks.
+  let late = stack(State)
+  late.launch(_who = 0, course = .manual)
+  for i in 0..10 { late.advance(command = 4) }
+  late.wrong.count == 0
+  late.course = .fall
+  for i in 10..600 { late.advance(command = 0) }
+  late.wrong.what == .ground and late.wrong.tick == 0 and late.wrong.number == 599
+
+  let far = stack(State)
+  far.launch(_who = 0, course = .manual)
+  far.run.ship.y.v = greatest(fixed64)
+  far.advance(command = 0)
+  far.wrong.what == .overflow
 }
 
 world moon {
   rate 60
-  Fall()
-  budget { cpu 64 KiB, gpu 1 MiB }
+  seat gamepad
+  Flight(pad = gamepad)
+  port twin from twin.faults
+  Look(flight = Flight, pad_input = gamepad, twin = twin)
+  export launch = Flight.launch
+  export dial = Flight.dial
+  export lens = Look.lens
+  export wrong = Flight.wrong
+  export beat = Flight.beat
+  export tape = Flight.tape
+  export digest = Flight.digest
+  export totals = Flight.totals
+  export forecast = Flight.forecast
+  budget { cpu 512 KiB, gpu 1 MiB }
 }

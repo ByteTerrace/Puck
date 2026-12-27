@@ -20,6 +20,9 @@ and what is [named by its digest](store/contentstore.puck). [Trials](../../tests
 store, a channel and a key outlast files that cannot be read. The compiler, the channel and the launcher link that folder
 too.
 
+[`src/system`](../system/README.md) has files, arguments and output for every other program. What is here of these goes over
+to it.
+
 A page of the web is one of the systems ([os.puck](web/os.puck)), with files that [page.js](web/page.js) has in memory
 for those of a disk ([Web](../../spec/web.md)). Its host takes a [map](web/host/map.puck) of its own for the one
 here, since code there is placed in a table and not in memory.
