@@ -136,6 +136,11 @@ export const promised = 128
 export const farthest = 120
 /// How many balls the toy keeps the way of.
 export const strings = 4
+/// A bead of the string that the toy shows stands for so many ticks.
+export const bead_every = 4
+
+/// Where the first balls would have been in a tick that will not come.
+export struct Dropped { balls: [fixed64x2 in -32..=32; strings] count: u32 in 0..=strings = 0 }
 
 /// What of a game a word of [Sums] stands for.
 export enum Part: u32 { places = 0 speeds = 1 flippers = 2 score = 3 books = 4 }
@@ -172,6 +177,8 @@ export state {
   /// The tick in which the last future ended, and how far that one went.
   parted: u32 = 0
   lost: u32 in 0..=farthest = 0
+  /// The beads of that future.
+  dropped: [Dropped; farthest / bead_every]
   /// Whether somebody interfered between two ticks.
   is_touched: bool = false
   /// The dial of the toy: how many ticks it looks ahead, how many of them it works out in a tick at the most, and how
@@ -668,6 +675,17 @@ example {
   there.part == .places and there.body == 5
 }
 
+// Keeps what the toy had shown, for those who want to see it fall.
+fn drop_beads(own: &State) {
+  for k in 0..farthest / bead_every {
+    let at = wrap((own.now.ticks / bead_every + k + 1) * bead_every)
+    own.dropped[k].count = 0
+    if at > sat(own.now.ticks + own.lead) { continue }
+    own.dropped[k].count = own.promises[at % promised].count
+    for i in 0..strings { own.dropped[k].balls[i] = own.promises[at % promised].balls[i] }
+  }
+}
+
 // Lets the toy go on until it is [State.ahead] ticks ahead of the table, or has thought enough for this tick.
 fn foresee_more(own: &State) {
   let legs = stack([Table.Leg; ways])
@@ -707,6 +725,7 @@ tick {
     wrap(future += 1)
     parted = now.ticks
     lost = lead
+    state.drop_beads()
     lead = 0
   }
   now.advance(legs = legs, buttons = held)

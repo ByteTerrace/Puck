@@ -109,6 +109,7 @@ export state {
   moons: [u32; 2] = 0
   /// How many ticks came as the toy had promised.
   true_ones: u32 = 0
+  is_broken: bool = false
 }
 
 // A sweep may sink in by 8 raw steps, and each of the short ways that follow rounds once more.
@@ -220,6 +221,7 @@ tick {
     let sums = stack(Eclipse.Sums)
     game.now.sum_up(to = &sums)
     if let there = Eclipse.parting(a = game.promises[slot].sums, b = sums) {
+      is_broken = true
       state.report(
         tick = game.now.ticks,
         check = .promise,
