@@ -1,0 +1,68 @@
+/// More large worlds than the memory of a node has room for: halls by key, which rest after a moment, and tents that a
+/// question starts.
+///
+///     puckc run tests/rows/crowd.puck --fresh --seed 7 --ticks 60
+///
+/// A hall that rests keeps its memory until some save puts it away, and the clock says when. Which tent finds room at
+/// which tick must not depend on that: every run ends in the same state of `fair`, and so does one in two parts.
+module Hall
+state { bulk: [u8; 4194304] = 0 shows: u32 = 0 }
+
+export fn show(own: &State, who: asker in 0..1, hall: u32) -> u32 {
+  sat(own.shows += 1)
+  return own.shows
+}
+
+world hall by hall for 1 seconds {
+  rate 60
+  Hall()
+  export show = Hall.show
+  budget { cpu 32 MiB, gpu 1 MiB }
+}
+
+module Tent
+state { bulk: [u8; 4194304] = 0 }
+
+export script pitch(who: asker in 0..1, tent: u32) -> u32 {
+  wait 20 ticks
+  bulk[tent & 1023] = 1
+  return tent
+}
+
+world tent {
+  rate 60
+  Tent()
+  export pitch = Tent.pitch
+  budget { cpu 32 MiB, gpu 1 MiB }
+}
+
+module Fair
+import Hall
+import Tent
+
+const halls: u32 = 24
+const tents: u32 = 48
+input hall: Hall.show
+input tent: [Tent.pitch; tents]
+export state { t: u32 = 0 shown: u32 = 0 pitched: u32 = 0 history: u64 = 0 }
+
+tick {
+  sat(t += 1)
+  if let _ = hall.answer { sat(shown += 1) }
+  if not hall.waits and shown < halls { let _ = hall.ask(hall = shown) }
+  for i in 0..tents {
+    if let _ = tent[i].answer {
+      sat(pitched += 1)
+      history = hash(history, t * tents + i)
+    }
+    if not tent[i].waits { let _ = tent[i].ask(tent = i) }
+  }
+}
+
+world fair {
+  rate 60
+  port hall from hall.show
+  port tent from new tent.pitch
+  Fair(hall = hall, tent = tent)
+  budget { cpu 1 MiB, gpu 1 MiB }
+}
