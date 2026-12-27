@@ -968,6 +968,10 @@ positional fn go(w: &Lowering, to: u32, values: [u32]) depth most_deep bound gre
       second(&w, at, values)
       return
     }
+    if to % sorts == again_in {
+      begins_again(&w, at, values)
+      return
+    }
   }
   exits(&w, Exit(to = to, values = w.l.c.room.put_all(&w.values, values)))
 }
@@ -1545,23 +1549,31 @@ positional fn bounds(w: &Lowering, at: u32, own: Core.Step, row: u32) {
   step.traits = step.traits | .ends
 }
 
-// Begins the next turn with what the step [own] hands on, or asks first whether there is one.
+// Begins the next turn with what the step [own] hands on.
 positional fn turns_again(w: &Lowering, own: Core.Step) depth most_deep bound greatest(u32) {
-  let at = own.to
+  let params = region_of(&w, own.to).params
+  let to = stack(Lists.List(u32))
+  for nth in 0..params.count { hands(&w, w.l.body.read(own, nth), sat(params.at + nth), &to) }
+  begins_again(&w, own.to, to.used())
+}
+
+// Begins the next turn of the loop [at] with [begins], or asks first whether there is one. A way that is within a
+// construct whose ways meet asks behind that.
+positional fn begins_again(w: &Lowering, at: u32, begins: [u32]) depth most_deep bound greatest(u32) {
   let target = w.l.body.step(at)
   let region = w.l.body.regions[target.region] else Core.Region()
-  let to = stack(Lists.List(u32))
-  for nth in 0..region.params.count { hands(&w, w.l.body.read(own, nth), sat(region.params.at + nth), &to) }
-  let head = first(for one in w.heads.used() where one.step == at) else Head()
+  let head = w.heads.get(i64(w.heads.count) - 1) else Head()
   let again = sorts * min(at, 1 << 29) + again_in
-  let values = w.l.c.room.put_all(&w.values, to.used())
-  if head.test == nowhere {
+  let values = w.l.c.room.put_all(&w.values, begins)
+  if head.step != at or head.test == nowhere or not join(&w).is_loop {
     exits(&w, Exit(to = again, values = values))
     return
   }
   // The question for the next turn, with what that begins with.
   let kept = w.l.undone.count
-  let _ = binds_all(&w, region.params, to.used())
+  let had = stack(Lists.List(u32))
+  w.l.c.room.push_all(&had, begins)
+  let _ = binds_all(&w, region.params, had.used())
   let cond = asks_test(&w, region.first, head.test)
   let others = stack(Lists.List(u32))
   let off = off_of(&w, head.test)
@@ -1816,6 +1828,7 @@ positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 
 // Whether each lane of the number [v] lies in [all]. What is known of it is not asked.
 positional fn within(l: &Lowered.Lowered, v: u32, all: Bounds.Range) -> u32 {
   let range = l.range(v)
+  if range.high.is_below(all.low) or all.high.is_below(range.low) { return l.truth(false) }
   var found = nowhere
   if not all.low.is_within(range.low) { found = in_lanes(&l, .at_least, v, all.low) }
   if not range.high.is_within(all.high) {
@@ -2008,7 +2021,7 @@ positional fn looks_up(w: &Lowering, own: Core.Step, a: u32) {
   let types = &l.types[0] else { return }
   let v = own.value
   let type = l.body.value(v).type
-  let index = Counting.proved(&l, l.one(a), l.range(a))
+  let index = Counting.proved(&l, l.one(a), l.range_here(a))
   let atoms = types.atoms(type)
   let made = stack(Lists.List(u32))
   for nth in 0..u32(min(length(atoms), 1 << 20)) {
@@ -2066,7 +2079,7 @@ positional fn hashed(w: &Lowering, v: u32, seed: u32) -> u32 {
 positional fn all_words(l: &Lowered.Lowered, v: u32) -> [u32] {
   let to = stack(Lists.List(u32))
   let word = Pir.single(kind = .u64)
-  for x in l.all_of(v) {
+  for x in l.kept_of(v) {
     let type = l.c.type(x)
     for k in 0..max(type.lanes, 1) {
       let one = l.lane(x, k)

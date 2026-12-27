@@ -144,7 +144,7 @@ export positional fn element(c: &Checking.Checking, found: Checking.Found, node:
   }
   if let known = d.constant(nth) {
     let k = known.near()
-    if k >= 0 and k < own.count and own.home == 0 and c.row(own.type).traits & .entries == .none {
+    if k >= 0 and k < own.count and own.there == nowhere and c.row(own.type).traits & .entries == .none {
       let each = atoms_in(&c, own.type)
       let at: u32 = sat(own.numbers.at + sat(sat(u32(k)) * each))
       return Operators.value(&c, valued(&c, nowhere, Spans.Span(at = at, count = each), own.type), own.type)

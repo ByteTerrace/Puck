@@ -16,6 +16,7 @@ import Arenas
 import Core
 import Edges
 import Edited
+import Filling
 import Kinds
 import Knowledge
 import Lists
@@ -248,7 +249,7 @@ positional fn lowers(v: &Versions, nth: u32) {
   v.now.open(&v.work.source)
   v.w.desk.work.open(&v.work.source)
   let heads = m.heads(v.others)
-  if one.given != 0 { closes(&v, one.given, &body, &f) }
+  if one.given != 0 { Filling.fill(&v.now, &v.w.desk, one.given, &body, &f) }
   v.w.l.proof.walk(body, f, heads, v.types, m.is_raw)
   // What it was handed lies in lists that grow, so it is read from copies.
   let handings: &[Lowering.Handing] = v.now.zeros(one.handed.count)
@@ -348,7 +349,7 @@ positional fn resolved(v: &Versions, one: Version, name: u32, link: Lowering.Lin
         var row = own
         if row.region != 0 { row.symbol = block_name(&v, one.symbol, row.region) }
         if row.function != nowhere {
-          row.symbol = asked(&v, one.home, row.function, closed_run(&v, row.given, one.given))
+          row.symbol = asked(&v, one.home, row.function, Filling.closed_run(&v.w.desk, row.given, one.given))
         }
         v.now.push(&handed, row)
       }
@@ -360,7 +361,7 @@ positional fn resolved(v: &Versions, one: Version, name: u32, link: Lowering.Lin
       let count = u32(min(length(results), greatest(u32)))
       let _ = name
       if handed.count > 0 { for k in sat(count - most)..count { v.now.push(&threads, v.w.l.c.type(results[k])) } }
-      return known(&v, one.home, link.number, closed_run(&v, link.other, one.given), handed.used(), threads.used())
+      return known(&v, one.home, link.number, Filling.closed_run(&v.w.desk, link.other, one.given), handed.used(), threads.used())
     }
     relied {
       return if link.number == Lowering.folds_word then relied(&v, Relied.hashes, "fold_word")
@@ -403,47 +404,6 @@ positional fn puts(v: &Versions, name: u32, region: u32) {
   Edited.put_into(&v.w.l.written, &v.m, &c, &v.room)
   Pir.finish(of = &v.m, function = &made)
   v.room.push(&v.m.functions, made)
-}
-
-// ---- Types put in
-
-// The types that the run [run] lists, with those of [given] in the place of what a function leaves open.
-positional fn closed_run(v: &Versions, run: u32, given: u32) -> u32 {
-  if given == 0 or run == 0 { return run }
-  let to = stack(Lists.List(u32))
-  for type in v.w.desk.types_in(run) {
-    v.now.push(&to, Opens.closed(&v.w.desk, type, v.w.desk.types_in(given), nowhere))
-  }
-  return v.w.desk.list_of(to.used())
-}
-
-// Has [body], the core of the function [f], be that with the types [given] put in.
-positional fn closes(v: &Versions, given: u32, body: &Core.Body, f: &Modules.Function) {
-  let with = v.w.desk.types_in(given)
-  let steps: &[Core.Step] = v.now.zeros(length(body.steps))
-  for k in 0..length(steps) {
-    var own = body.steps[k] else { break }
-    own.type = if own.op == .check and own.asks == .claim then closed_run(&v, own.type, given)
-        else closed(&v, own.type, with)
-    if own.op == .bytes_of or own.op == .is_same or own.op == .hash or own.op == .rank {
-      own.number = closed(&v, own.number, with)
-    }
-    if own.op == .holder or own.op == .pack { own.other = closed(&v, own.other, with) }
-    steps[k] = own
-  }
-  let values: &[Core.Value] = v.now.zeros(length(body.values))
-  for k in 0..length(values) {
-    var own = body.values[k] else { break }
-    own.type = closed(&v, own.type, with)
-    values[k] = own
-  }
-  body.steps = steps
-  body.values = values
-  f.gives = closed(&v, f.gives, with)
-}
-
-positional fn closed(v: &Versions, type: u32, with: [u32]) -> u32 {
-  return if type == 0 then 0 else Opens.closed(&v.w.desk, type, with, nowhere)
 }
 
 // ---- Tables
@@ -492,7 +452,7 @@ positional fn bytes_table(v: &Versions, name: u32, bytes: [u8]) {
 positional fn table(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
   let m = &(v.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
   let own = m.constants.get(at) else { return 0 }
-  if own.home != 0 {
+  if own.there != nowhere {
     let there = first_position(for one in v.others where one.own == own.home or one.name == own.home) else { return 0 }
     return table_of(&v, u32(there), own.there, column)
   }

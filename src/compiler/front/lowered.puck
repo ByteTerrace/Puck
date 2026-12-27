@@ -31,8 +31,9 @@ export const nowhere: u32 = Pir.nowhere
 /// Where something lies: so many bytes behind an address.
 export struct Place { base: u32 = nowhere at: i64 = 0 }
 
-/// A piece of a value: its type, and how many bytes behind the beginning of the value it lies in memory.
-export struct Piece { type: Pir.Type = Pir.Type() at: u32 = 0 }
+/// A piece of a value: its type, and how many bytes behind the beginning of the value it lies in memory. Of what may be
+/// none [flag] is the number of the piece that says whether it is there.
+export struct Piece { type: Pir.Type = Pir.Type() at: u32 = 0 flag: u32 = nowhere }
 
 /// Where an atom stands in a value.
 export struct Spot {
@@ -132,6 +133,9 @@ export positional fn range(l: &Lowered, v: u32) -> Bounds.Range {
   if value.is == .constant { return Bounds.only(l.body.numbers[value.of] else Edges.End()) }
   return l.proof.made[v] else Bounds.any
 }
+
+/// The same for the operand by which the step that is written divides or moves a number or finds something, there.
+export positional fn range_here(l: &Lowered, v: u32) -> Bounds.Range { return l.range(v).meet(l.proof.used(l.at)) }
 
 /// How many steps of the value [v] are the number 1.
 export positional fn unit(l: &Lowered, v: u32) -> Edges.End {
@@ -670,8 +674,13 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
       return
     }
     maybe {
+      let flag = to.count
       l.c.room.push(&to, Piece(type = Pir.single(kind = .bool), at = at))
-      l.pieces_of(is.of, at, &to)
+      l.pieces_of(is.of, sat(at + row.room), &to)
+      for k in sat(flag + 1)..max(sat(flag + 1), to.count) {
+        let one = &to.used()[k] else { break }
+        if one.flag == nowhere { one.flag = flag }
+      }
       return
     }
     choice {
@@ -734,6 +743,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
         return found
       }
       found.piece = sat(found.piece + 1)
+      moves(&found, row.room)
       left -= 1
       of = is.of
       continue
@@ -922,9 +932,10 @@ positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.L
   let part = types.parts(row.is.parts)[nth] else Types.Part()
   let own = stack(Lists.List(Piece))
   if part.type != 0 { l.pieces_of(part.type, row.room, &own) else { return } }
+  let held = l.cleared(own.used(), inner)
   for k in 0..own.count {
     let piece = own.get(k) else { break }
-    let x = inner[k] else { break }
+    let x = held[k] else { break }
     for n in 0..max(piece.type.lanes, 1) {
       let lane_bits = 8 * u32(piece.type.kind.bytes())
       let from: u32 = min(8 * u64(piece.at) + u64(n) * lane_bits, greatest(u32))
@@ -940,6 +951,26 @@ positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.L
       }
     }
   }
+}
+
+// The pieces [values] of a value whose pieces are [all], with zeros in the place of what is not there: whatever stands
+// there means nothing, and what lies in memory is the same for all that are none.
+positional fn cleared(l: &Lowered, all: [Piece], values: [u32]) -> [u32] {
+  if not any(for one in all { one.flag != nowhere }) { return values }
+  let now = stack(Lists.List(u32))
+  for k in 0..min(length(all), length(values)) {
+    let flag = now.get(all[k].flag) else nowhere
+    let v = values[k]
+    l.c.room.push(&now, if flag == nowhere then v else l.chosen(flag, v, l.zero(l.c.type(v))))
+  }
+  return now.used()
+}
+
+/// All pieces of the value [v] as they lie in memory: with zeros in the place of what is none.
+export positional fn kept_of(l: &Lowered, v: u32) -> [u32] {
+  let all = stack(Lists.List(Piece))
+  l.pieces_of(l.body.value(v).type, 0, &all) else { return [] }
+  return l.cleared(all.used(), l.all_of(v))
 }
 
 /// The low bits of the whole number [x] in the type [to], one lane.
@@ -998,7 +1029,8 @@ export positional fn loads(l: &Lowered, v: u32, type: u32, from: Place, traits: 
     l.sets(v, x)
     return
   }
-  let is_whole = l.whole[v] else true
+  // A number of 256 bits has no atoms.
+  let is_whole = own.kind.bytes() == 32 or (l.whole[v] else true)
   if is_whole {
     let all = stack(Lists.List(Piece))
     l.pieces_of(type, 0, &all) else { return }
@@ -1034,7 +1066,7 @@ export positional fn stores(l: &Lowered, v: u32, type: u32, to: Place, traits: P
   }
   let all = stack(Lists.List(Piece))
   l.pieces_of(type, 0, &all) else { return }
-  let pieces = l.pieces_as(v, type)
+  let pieces = l.cleared(all.used(), l.pieces_as(v, type))
   for k in 0..all.count {
     let one = all.get(k) else { break }
     l.write(pieces[k] else l.zero(one.type), behind(to, one.at), traits | .loose)

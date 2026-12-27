@@ -551,6 +551,19 @@ positional fn know(t: &Table, row: &Row) {
       // An optional view has a length that no view has where it is none. Others take a truth value.
       t.take_leaves(of)
       if of.is.form != .view or of.says(.sized) { t.leaf(.bool, 1, 0) }
+      // A member keeps it as an enum of two variants: whether it is there in the first byte, and then what it is.
+      let held = stack(Measures.Extent)
+      var fits = false
+      if let one = extent(of) {
+        held.hold(one)
+        fits = true
+      }
+      if let all = tagged(held, fits) {
+        row.take(all.all)
+        row.room = all.room
+      } else {
+        row.bytes = too_large
+      }
       startable | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
     }
     record { t.know_record(&row) }

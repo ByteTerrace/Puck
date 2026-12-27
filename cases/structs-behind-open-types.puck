@@ -1,0 +1,45 @@
+/// A type that a function leaves open is one value of whatever holds it, and a struct in its place is several. So what
+/// stands behind it is found where it is, also where a value that may be none or another struct is made of it.
+module Rows
+export struct Cell { tag: u8 = 0 value: T end: u32 = 0 } where T in any
+export fn found(items: [T], at: u64) -> T? where T in any { return if at < length(items) then items[at] else none }
+export fn boxed(item: T, tag: u8) -> Cell(T) where T in any { return Cell(tag = tag, value = item, end = 9) }
+export fn opened(cell: Cell(T), other: T) -> T where T in any {
+  return if cell.tag == 1 and cell.end == 9 then cell.value else other
+}
+export fn either(items: [T], at: u64, other: T) -> Cell(T) where T in any {
+  let one = found(items = items, at = at) else { return Cell(tag = 0, value = other, end = 3) }
+  return Cell(tag = 1, value = one, end = 3)
+}
+
+module Behind
+import Rows
+struct Three { a: u32 b: u16x2 c: bool }
+struct Two { first: Three second: u64 = 0 }
+
+fn same(x: Three, y: Three) -> bool { return x.a == y.a and x.b == y.b and x.c == y.c }
+
+fn all_of(x: Three, y: Three, at: u32 in 0..4) -> bool {
+  let items = stack([Two; 2])
+  items[0] = Two(first = x, second = 5)
+  items[1] = Two(first = y, second = 6)
+  let none_ = Two(first = Three(a = 1, b = (2, 3), c = true), second = 7)
+  let got = Rows.found(items = items, at = at) else none_
+  let due = if at == 0 then x else if at == 1 then y else none_.first
+  let whole = Rows.boxed(item = got, tag = 1)
+  let back = Rows.opened(cell = whole, other = none_)
+  let lost = Rows.opened(cell = Rows.boxed(item = got, tag = 0), other = none_)
+  let last = Rows.either(items = items, at = at, other = none_)
+  return same(x = got.first, y = due)
+      and same(x = back.first, y = due)
+      and back.second == got.second
+      and same(x = lost.first, y = none_.first)
+      and lost.second == 7
+      and whole.end == 9
+      and last.end == 3
+      and last.tag == (if at < 2 then 1 else 0)
+      and same(x = last.value.first, y = due)
+}
+property(a: u32, b: u16x2, c: bool, d: u32, at: u32 in 0..4) {
+  all_of(x = Three(a = a, b = b, c = c), y = Three(a = d, b = (b.y, b.x), c = not c), at = at)
+}

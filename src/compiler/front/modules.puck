@@ -79,8 +79,8 @@ export struct Constant {
   by: u32 = 0               /// The enum whose variants are the numbers of its elements, or 0.
   is_exported: bool = false
   is_said: bool = false     /// Whether the source gives it a type.
-  home: u32 = 0             /// Of one of another module the name of that,
-  there: u32 = nowhere      /// and its number there.
+  home: u32 = 0             /// The name of the module that has it. Of one of another module
+  there: u32 = nowhere      /// its number there.
 }
 
 /// What a function is for.
@@ -319,7 +319,7 @@ export positional fn heads(m: &Module, others: &[Shown]) -> Heads {
 
 /// The numbers of the constant [own], one for each lane of each single value of its elements.
 export positional fn numbers_of(h: &Heads, own: Constant) -> [Edges.End] {
-  if own.home == 0 { return own.numbers.of(h.numbers) else [] }
+  if own.there == greatest(u32) { return own.numbers.of(h.numbers) else [] }
   let others = h.others
   for k in 0..length(others) {
     let one = &others[k]

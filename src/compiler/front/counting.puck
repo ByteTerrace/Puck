@@ -124,7 +124,11 @@ export positional fn in_steps(l: &Lowered.Lowered, v: u32, unit: Edges.End, type
 positional fn times(l: &Lowered.Lowered, x: u32, by: Edges.End) -> u32 {
   let type = l.c.type(x)
   if by == Edges.of(1) { return x }
-  if let shift = power_of(by) { return l.both(.shift_left, .wrap, x, l.constant(Pir.lane(of = type), shift)) }
+  if let shift = power_of(by) {
+    // Of so many times nothing is left in the bits of the type.
+    if shift >= type.kind.width() { return l.zero(type) }
+    return l.both(.shift_left, .wrap, x, l.constant(Pir.lane(of = type), shift))
+  }
   return l.both(.multiply, .wrap, x, l.number(Pir.lane(of = type), by))
 }
 
@@ -529,6 +533,16 @@ positional fn mode(l: &Lowered.Lowered, v: u32, a: u32, b: u32, type: Pir.Type) 
 
 /// The number [x], of which [range] is known, so that a step can rest on that.
 export positional fn proved(l: &Lowered.Lowered, x: u32, range: Bounds.Range) -> u32 {
+  return claimed(&l, x, range, range.excludes_zero())
+}
+
+// The divisor [v] in the type [type], which is not zero: that was asked in front of the step.
+positional fn divisor(l: &Lowered.Lowered, v: u32, type: Pir.Type) -> u32 {
+  return claimed(&l, l.as_type(v, type), l.range_here(v).without(Edges.End()), true)
+}
+
+// The number [x], which lies in [range] and is not zero if it [is_some].
+positional fn claimed(l: &Lowered.Lowered, x: u32, range: Bounds.Range, is_some: bool) -> u32 {
   let type = l.c.type(x)
   if l.known(x) != none or l.c.step(l.c.maker(x)).op == .constant { return x }
   let full = Bounds.full(type.kind)
@@ -536,8 +550,7 @@ export positional fn proved(l: &Lowered.Lowered, x: u32, range: Bounds.Range) ->
   if near.is_empty() { return x }
   let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
   let extra = l.c.room.put_all(&l.c.numbers, numbers)
-  let traits: Pir.Traits = if near.excludes_zero() and near.low.near() <= 0 and near.high.near() >= 0 then .nonzero
-      else .none
+  let traits: Pir.Traits = if is_some and near.low.near() <= 0 and near.high.near() >= 0 then .nonzero else .none
   return l.give(Pir.Step(op = .prove, traits = traits, extra = extra), stack([x]), type)
 }
 
@@ -549,9 +562,10 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   var type = holding(&l, hull(&l, a, b), a)
   type.lanes = result.lanes
   let x = widened(&l, l.as_type(a, broad(&l, a, type)), type)
-  let y = proved(&l, l.as_type(b, broad(&l, b, type)), l.range(b))
+  let y = divisor(&l, b, broad(&l, b, type))
+  let by = l.range_here(b)
   // The least number of a type over -1 is none of it.
-  let is_far = type.kind.is_signed() and l.range(b).low.near() <= -1 and l.range(b).high.near() >= -1
+  let is_far = type.kind.is_signed() and by.low.near() <= -1 and by.high.near() >= -1
   let near = if is_far then proved(&l, x, l.range(a)) else x
   return l.into(l.both(own.op.machine(), .proved, near, y), result)
 }
@@ -642,7 +656,7 @@ positional fn shifted_down(l: &Lowered.Lowered, v: u32, a: u32, b: u32) -> u32 {
 // [x] moved by as many bits as [b] says, also by more than its type has.
 positional fn shift(l: &Lowered.Lowered, op: Pir.Op, x: u32, b: u32, type: Pir.Type) -> u32 {
   let width: i256 = type.kind.width()
-  let by = l.range(b)
+  let by = l.range_here(b)
   let mode: Pir.Mode = if op == .shift_left then .wrap else .proved
   let count = broad(&l, b, type)
   if by.high.near() < width { return l.both(op, mode, x, proved(&l, l.as_type(b, count), by)) }
@@ -704,7 +718,7 @@ positional fn carried(l: &Lowered.Lowered, own: Core.Step) {
   let x = l.as_type(a, type)
   let y = l.as_type(b, type)
   let c = if in_ == nowhere then l.truth(false) else l.as_type(in_, truth)
-  let is_sum = own.number == 0
+  let is_sum = own.sort == u8(Pir.Op.add_carry)
   if type.kind == .u32 or type.kind == .u64 {
     let word = l.fresh(type)
     let out = l.fresh(truth)
@@ -929,7 +943,7 @@ positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   let type = l.class(own.value)
   let is_plain = l.class(a) == type and l.class(b) == type and l.body.value(a).unit == 0 and l.body.value(b).unit == 0
   if type.kind.is_float() or (is_plain and type.kind == .fixed64) {
-    return l.both(.divide, .proved, l.as_type(a, type), proved(&l, l.as_type(b, broad(&l, b, type)), l.range(b)))
+    return l.both(.divide, .proved, l.as_type(a, type), divisor(&l, b, broad(&l, b, type)))
   }
   if type.lanes > 1 {
     let lanes = stack(Lists.List(u32))
@@ -958,7 +972,7 @@ positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let type = l.class(own.value)
   let is_plain = l.class(a) == type and l.body.value(a).unit == 0
   if is_plain and (type.kind.is_float() or type.kind == .fixed64) {
-    return l.of_one(.root, if type.kind.is_float() then l.one(a) else proved(&l, l.one(a), l.range(a)), type)
+    return l.of_one(.root, if type.kind.is_float() then l.one(a) else proved(&l, l.one(a), l.range_here(a)), type)
   }
   if type.lanes > 1 {
     let lanes = stack(Lists.List(u32))

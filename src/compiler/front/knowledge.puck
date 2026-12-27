@@ -158,6 +158,10 @@ export struct Turning {
   has_moved: bool = false   // Whether some guess did not hold again where it went on.
 }
 
+/// What was known of the operand of the step [step] that this works with only if it is one of some numbers ([used]): by
+/// then a question in front of it can have said more than was known where the operand was made.
+export struct Use { step: u32 = 0 range: Bounds.Range = Bounds.any }
+
 export struct Knowledge {
   arena: Arenas.Arena       // What the last walk found lies here, until the next one begins.
   lasting: Arenas.Arena     // Room for formulas, which every walk takes again.
@@ -173,6 +177,7 @@ export struct Knowledge {
   outcomes: &[Outcome]      /// Of each step that is a check.
   made: &[Bounds.Range]     /// Of each value where it is made.
   reached: &[bool]          /// Of each step whether something gets there.
+  uses: Lists.List(Use)     // In the order of their steps.
   uncut: &[bool]            /// Of each step that cuts a number to its type whether that was one of it already.
   fails: Lists.List(Failure)
   opened: Lists.List(Open)
@@ -251,6 +256,7 @@ export positional fn walk(
   k.arena.reset(0)
   k.room.open(&k.arena.source)
   k.fails = Lists.List(memory = [])
+  k.uses = Lists.List(memory = [])
   k.opened = Lists.List(memory = [])
   k.ways = Lists.List(memory = [])
   k.takens = Lists.List(memory = [])
@@ -412,6 +418,7 @@ positional fn step(k: &Knowledge, at: u32) -> u32 depth most_deep bound greatest
     let is_end = own.op == .leave and own.to == nowhere
     if is_sure(&k) {
       reach(&k, at)
+      notes_use(&k, at, own)
       if is_end or not Core.takes_loose(own.op) { holds_types(&k, at, own) }
     }
     if not Core.stays_here(own.op) { gives_away(&k, own) }
@@ -469,6 +476,34 @@ positional fn lends(k: &Knowledge, v: u32) {
 }
 
 positional fn reach(k: &Knowledge, at: u32) { k.reached[at] = true else { return } }
+
+// Notes what is known of the operand by which the step [own] at [at] divides or moves a number, or which it finds
+// something by.
+positional fn notes_use(k: &Knowledge, at: u32, own: Core.Step) {
+  let nth: u32 = match own.op {
+    divide, remainder, quotient, shift_left, shift_right { 1 }
+    look_up, root, whole_root { 0 }
+    else { return }
+  }
+  let v = k.body.read(own, nth)
+  if v == nowhere or k.body.value(v).is == .constant { return }
+  let range = range_of(&k, v)
+  if range != (k.made[v] else Bounds.any) { k.room.push(&k.uses, Use(step = at, range = range)) }
+}
+
+/// Between which numbers the operand of the step [at] was proved to lie there, by which that divides or moves a number
+/// or finds something. Nothing is said where no more is known than where it was made.
+export positional fn used(k: &Knowledge, at: u32) -> Bounds.Range {
+  let all = k.uses.used()
+  var low: u64 = 0
+  var high = length(all)
+  while low < high bound 64 {
+    let middle = (low + high) / 2
+    if all[middle].step < at { low = middle + 1 } else { high = middle }
+  }
+  let one = all[low] else { return Bounds.any }
+  return if one.step == at then one.range else Bounds.any
+}
 
 // Notes each number that the step [own] at [at] takes and that may lie outside of the type that it has there. Some check
 // should have asked for that before, and code is made as if it had: so this is what finds a check that nobody wrote.
