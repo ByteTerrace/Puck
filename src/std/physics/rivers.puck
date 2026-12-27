@@ -20,21 +20,38 @@ const last = across - 1
 export const highest = 1 << 27
 export const deepest = 1 << 28
 
+// What moves, as shifts: a cell gives at most a quarter of its water and an eighth of what it stands higher, and soil of
+// 1/128 of that water and at most 1/32 of what its ground lies higher.
+const of_water = 2
+const of_drop = 3
+const soil_of_flow = 7
+const soil_of_steep = 5
+
+// The way back closes in on its number in fewer turns than this.
+const most_turns = 64
+
+// What [all_on] notes of a pair: whether it was the upper or the lower of two, for its water and for its soil.
+const water_upper: u32 = 1
+const water_lower: u32 = 2
+const soil_upper: u32 = 4
+const soil_lower: u32 = 8
+
 export struct Cell { ground: i32 in -highest..=highest = 0 water: i32 in 0..=deepest = 0 }
 
 /// How much water goes to another cell, or comes from there if it is negative. A cell gives a quarter of its water at
 /// most, so never more than it has, and so little of the difference that nothing swings.
 export positional fn flow(a: Cell, b: Cell) -> i32 in -deepest / 4..=deepest / 4 {
   let drop = a.ground + a.water - b.ground - b.water
-  return if drop > 0 then min(a.water >> 2, drop >> 3) else -min(b.water >> 2, (-drop) >> 3)
+  return if drop > 0 then min(a.water >> of_water, drop >> of_drop) else -min(b.water >> of_water, (-drop) >> of_drop)
 }
 
 /// How much soil goes along: the more the more water there would go now and the steeper it goes down. Uphill it takes
 /// none.
 export positional fn soil(a: Cell, b: Cell) -> i32 in -deepest..=deepest {
   let much = flow(a, b)
-  return if much > 0 then (if a.ground > b.ground then min(much >> 7, (a.ground - b.ground) >> 5) else 0)
-      else (if b.ground > a.ground then -min((-much) >> 7, (b.ground - a.ground) >> 5) else 0)
+  return if much > 0
+      then (if a.ground > b.ground then min(much >> soil_of_flow, (a.ground - b.ground) >> soil_of_steep) else 0)
+      else (if b.ground > a.ground then -min((-much) >> soil_of_flow, (b.ground - a.ground) >> soil_of_steep) else 0)
 }
 
 // One kind of what a pair has, and all numbers that the first cell can have of it.
@@ -102,7 +119,7 @@ positional fn half_back(is_soil: bool, a: Cell, b: Cell, lane: &Pasts.Lane(N)) -
   let end = if is_soil then a.ground else a.water
   // The less there is between two numbers the less is between what goes from them, so this closes in on one that fits.
   var x = end
-  for _ in 0..64 {
+  for _ in 0..most_turns {
     let off: i32 = wrap(end - to(h, x))
     if off == 0 { break }
     x = clamp(wrap(i32(x + off)), h.low, max(h.low, h.high))
@@ -238,7 +255,7 @@ fn all_flows(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32;
     let x: i32 = wrap(p.wa[i] + by)
     let y: i32 = wrap(p.wb[i] - by)
     let drop: i32 = wrap(p.ga[i] + x - p.gb[i] - y)
-    goes[i] = min(x >> 2, max(drop >> 3, 0)) - min(y >> 2, max(wrap(0 - drop) >> 3, 0))
+    goes[i] = min(x >> of_water, max(drop >> of_drop, 0)) - min(y >> of_water, max(wrap(0 - drop) >> of_drop, 0))
   }
 }
 fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32; most_pairs]) {
@@ -247,9 +264,9 @@ fn all_soils(p: Pairs, n: u32 in 0..=most_pairs, by: i32 in -1..=1, goes: &[i32;
     let y: i32 = wrap(p.gb[i] - by)
     let steep: i32 = wrap(x - y)
     let drop: i32 = wrap(steep + p.wa[i] - p.wb[i])
-    let much = min(p.wa[i] >> 2, max(drop >> 3, 0)) >> 7
-    let back = min(p.wb[i] >> 2, max(wrap(0 - drop) >> 3, 0)) >> 7
-    goes[i] = min(much, max(steep >> 5, 0)) - min(back, max(wrap(0 - steep) >> 5, 0))
+    let much = min(p.wa[i] >> of_water, max(drop >> of_drop, 0)) >> soil_of_flow
+    let back = min(p.wb[i] >> of_water, max(wrap(0 - drop) >> of_drop, 0)) >> soil_of_flow
+    goes[i] = min(much, max(steep >> soil_of_steep, 0)) - min(back, max(wrap(0 - steep) >> soil_of_steep, 0))
   }
 }
 
@@ -266,8 +283,8 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.La
     // An end of what a cell can have has no neighbour beyond it.
     let is_low = p.wa[i] <= max(0, wrap(p.wa[i] + p.wb[i] - deepest))
     let is_high = p.wa[i] >= min(deepest, wrap(p.wa[i] + p.wb[i]))
-    let upper: u32 = if less[i] != goes[i] and not is_low then 1 else 0
-    let lower: u32 = if more[i] != goes[i] and not is_high then 2 else 0
+    let upper: u32 = if less[i] != goes[i] and not is_low then water_upper else 0
+    let lower: u32 = if more[i] != goes[i] and not is_high then water_lower else 0
     marks[i] = upper | lower
   }
   for i in 0..n {
@@ -284,8 +301,8 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.La
   for i in 0..n {
     let is_low = p.ga[i] <= max(-highest, wrap(p.ga[i] + p.gb[i] - highest))
     let is_high = p.ga[i] >= min(highest, wrap(p.ga[i] + p.gb[i] + highest))
-    let upper: u32 = if less[i] != goes[i] and not is_low then 4 else 0
-    let lower: u32 = if more[i] != goes[i] and not is_high then 8 else 0
+    let upper: u32 = if less[i] != goes[i] and not is_low then soil_upper else 0
+    let lower: u32 = if more[i] != goes[i] and not is_high then soil_lower else 0
     marks[i] = marks[i] | upper | lower
   }
   for i in 0..n {
@@ -294,8 +311,8 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.La
   }
   // All of the water and then all of the soil: on the way back a pair needs its soil before its water can be known, and
   // a row goes by halves.
-  for i in 0..n { if marks[i] & 3 != 0 { Pasts.push(&lane, marks[i] & 1, 1) } }
-  for i in 0..n { if marks[i] & 12 != 0 { Pasts.push(&lane, (marks[i] >> 2) & 1, 1) } }
+  for i in 0..n { if marks[i] & (water_upper | water_lower) != 0 { Pasts.push(&lane, marks[i] & 1, 1) } }
+  for i in 0..n { if marks[i] & (soil_upper | soil_lower) != 0 { Pasts.push(&lane, (marks[i] / soil_upper) & 1, 1) } }
 }
 // The way back of one half of [n] pairs, as the phase left them: the same as [half_back].
 fn all_half_back(
@@ -317,7 +334,7 @@ fn all_half_back(
     wholes[i] = wrap(a[i] + b[i])
   }
   // Each turn leaves at most a quarter of what is still between the two.
-  for _ in 0..64 {
+  for _ in 0..most_turns {
     if is_soil { all_soils(p = p, n = n, by = 0, goes = &goes) } else { all_flows(p = p, n = n, by = 0, goes = &goes) }
     var rest: i32 = 0
     for i in 0..n {
