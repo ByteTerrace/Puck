@@ -44,6 +44,8 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  lock = lock,
+  unlock = unlock,
 )
 
 positional fn told(number: i64) -> Services.Answer {
@@ -123,3 +125,8 @@ export fn close_folder(folder: u64) -> u32 { return close(file = folder) }
 
 /// A page runs no file.
 export fn may_run(path: [u8]) -> u32 { return 95 }
+
+/// No other program has the files of a page, and a page has no lock among its threads.
+export fn lock(path: [u8]) -> Services.Answer { return Services.Answer(code = 95) }
+
+export fn unlock(file: u64) -> u32 { return 95 }

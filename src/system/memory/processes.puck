@@ -1,0 +1,221 @@
+/// Other programs that a function of the trial plays ([Services.Processes]), for examples of what a program does when
+/// another one says too much, ends badly, never ends or is not there.
+///
+///     fn play(at: ptr) -> u32 {
+///       let turn = &view_from_pointer(&[Processes.Turn], at, 1)[0]
+///       turn.says.write("done")
+///       return Processes.ends(3)                       // or Processes.goes_on
+///     }
+///
+///     let w = stack(Processes.World(plays = address(play)))
+///     Children.run(Children.Order(path = Processes.path_of(&w), ...
+///
+/// As on the [disk of memory](disk.puck) the path says where the world lies, since an example keeps no address between
+/// two calls. The function is called once when the program starts, once for each text that it is sent, and once when
+/// nothing more comes. It plays one program at a time. No time goes by: who waits for one that does not end finds that
+/// the time is over.
+raw module Processes
+import Services
+import Texts
+import Views
+
+const holds: Services.Processes = Services.Processes(
+  start = start,
+  wait = wait,
+  end_all = end_all,
+  let_go = let_go,
+  detach = detach,
+  own = own,
+  began = began,
+  end_one = end_one,
+  ready = ready,
+  read = read,
+  write = write,
+  close = close,
+)
+
+/// What a call of the function gets.
+export struct Turn {
+  words: [[u8]] = []         /// The arguments and
+  folder: [u8] = ""          /// the folder, only in the first call.
+  heard: [u8] = ""           /// What came since the last call.
+  is_shut: bool = false      /// Whether nothing more comes.
+  says: Texts.Writer         /// Where its answer goes.
+  own: ptr = null            /// [World.own].
+}
+
+/// What the function gives while the program runs, and
+export const goes_on: u32 = 0
+/// what it gives for its end with [code].
+export positional fn ends(code: u32 in 0..=255) -> u32 { return code + 1 }
+
+const most_said: u32 = 256
+/// The number of the program.
+export const number: u32 = 42
+
+/// One program and how it is played. Leave it where it is.
+export struct World {
+  plays: ptr                 /// The function, a `fn(at: ptr) -> u32` that gets the address of a [Turn].
+  own: ptr = null            /// What that keeps between two calls.
+  refuses: u32 = 0           /// The number of Linux that a start is refused with, or 0.
+  is_running: bool = false   /// Whether it runs. Somebody else can end it too.
+  is_begun: bool = false     /// Whether somebody has started it and not given it back.
+  signal: u32 = 0
+  code: u32 = 0
+  is_shut: bool = false
+  is_heard: bool = false     // Whether what it says goes into a pipe.
+  said: [u8; most_said]
+  count: u32 = 0
+  at: u32 = 0
+  path: [u8; path_bytes]
+}
+
+const no_program: u32 = 2
+const no_process: u32 = 3
+const no_reader: u32 = 32
+
+const path_end: [u8] = "/program"
+const path_bytes: u32 = 25
+
+/// The path that starts what [w] plays.
+export positional fn path_of(w: &World) -> [u8] {
+  let at = u64(address(w))
+  w.path[0] = '/'
+  for i in 0..16 {
+    let digit = u8((at >> (60 - 4 * i)) & 15)
+    w.path[i + 1] = if digit < 10 then '0' + digit else 'a' - 10 + digit
+  }
+  for i in 0..8 { w.path[17 + i] = path_end[i] }
+  return w.path
+}
+
+fn world_at(at: ptr) -> &[World] { return view_from_pointer(&[World], at, if at == null then 0 else 1) }
+
+fn world_of(path: [u8]) -> &[World] {
+  let is_right = (path[17..] else "") == path_end
+  let digits = if is_right then (path[1..17] else "") else ""
+  return world_at(at = ptr(wrap(u64(Texts.parse_hexadecimal(text = digits) else 0))))
+}
+
+foreign puck { fn played(turn: ptr) -> u32 }
+
+// Has the program do its next turn, with [heard].
+fn go_on(w: &World, words: [[u8]], folder: [u8], heard: [u8]) {
+  if not w.is_running { return }
+  let rest = &w.said[min(w.count, most_said)..]
+  let turn = stack(Turn(
+    words = words,
+    folder = folder,
+    heard = heard,
+    is_shut = w.is_shut,
+    says = Texts.Writer(to = &rest),
+    own = w.own,
+  ))
+  let end = played(at = w.plays, turn = address(turn))
+  if w.is_heard { w.count = min(sat(w.count + turn.says.used), most_said) }
+  if end == goes_on { return }
+  w.is_running = false
+  w.code = end - 1
+}
+
+export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
+  to = Services.Running()
+  let all = &world_of(path = what.path)
+  if length(all) == 0 { return no_program }
+  let w = &all[0]
+  if w.refuses != 0 { return w.refuses }
+  if w.is_begun { return 11 }
+  w.is_running = true
+  w.is_begun = true
+  w.signal = 0
+  w.code = 0
+  w.is_shut = what.input != Services.piped
+  w.is_heard = what.output == Services.piped or what.errors == Services.piped
+  w.count = 0
+  w.at = 0
+  let at = u64(address(w))
+  to = Services.Running(
+    process = number,
+    began = 1,
+    input = if w.is_shut then 0 else at,
+    output = if w.is_heard then sat(at + 1) else 0,
+    handle = at,
+  )
+  go_on(w = &w, words = what.words, folder = what.folder, heard = "")
+  return 0
+}
+
+export fn wait(running: &Services.Running, milliseconds: u32) -> Services.Ended {
+  let all = &world_at(at = ptr(running.handle))
+  if length(all) == 0 or all[0].is_running { return Services.Ended() }
+  return Services.Ended(is_over = true, code = all[0].code, signal = all[0].signal)
+}
+
+export fn end_all(running: &Services.Running) -> u32 {
+  let all = &world_at(at = ptr(running.handle))
+  if length(all) != 0 { kill(w = &all[0]) }
+  return 0
+}
+
+fn kill(w: &World) {
+  if not w.is_running { return }
+  w.is_running = false
+  w.signal = 9
+  w.code = 137
+}
+
+export fn let_go(running: &Services.Running) {
+  let all = &world_at(at = ptr(running.handle))
+  if length(all) != 0 { all[0].is_begun = false }
+  running.handle = 0
+}
+
+export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answer {
+  let code = start(what = &what, to = &to)
+  return Services.Answer(code = code, value = 1)
+}
+
+export fn own() -> u32 { return 1 }
+
+/// No example can find a world by a number, so nobody but this program itself runs.
+export fn began(process: u32) -> Services.Answer {
+  return if process == own() then Services.Answer(value = 1) else Services.Answer(code = no_process)
+}
+
+export fn end_one(process: u32, began: u64) -> u32 { return no_process }
+
+export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answer {
+  let all = &world_at(at = ptr(running.handle))
+  if length(all) == 0 or all[0].at < all[0].count { return Services.Answer(value = 1) }
+  return Services.Answer(value = if all[0].is_running then 0 else 2)
+}
+
+/// Whoever waits for a program that waits for him is told so: 35 is `EDEADLK`.
+export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
+  let all = &world_at(at = ptr(sat(pipe - 1)))
+  if length(all) == 0 { return Services.Answer(code = 9) }
+  let w = &all[0]
+  let rest: [u8] = w.said[min(w.at, w.count, most_said)..min(w.count, most_said)] else ""
+  if rest == "" { return Services.Answer(code = if w.is_running then 35 else 0) }
+  let some = min(length(rest), length(to))
+  Views.copy(to = &to, from = rest[0..some])
+  w.at = min(sat(w.at + some), most_said)
+  return Services.Answer(value = some)
+}
+
+export fn write(pipe: u64, bytes: [u8]) -> Services.Answer {
+  let all = &world_at(at = ptr(pipe))
+  if length(all) == 0 { return Services.Answer(code = 9) }
+  if not all[0].is_running { return Services.Answer(code = no_reader) }
+  go_on(w = &all[0], words = [], folder = "", heard = bytes)
+  return Services.Answer(value = length(bytes))
+}
+
+/// The number of an output is odd, and nobody hears that it is closed.
+export fn close(pipe: u64) {
+  if pipe % 2 != 0 { return }
+  let all = &world_at(at = ptr(pipe))
+  if length(all) == 0 or all[0].is_shut { return }
+  all[0].is_shut = true
+  go_on(w = &all[0], words = [], folder = "", heard = "")
+}
