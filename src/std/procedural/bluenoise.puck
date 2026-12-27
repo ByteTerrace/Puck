@@ -18,6 +18,8 @@ import Lattices
 const far: fixed64 = 1 << 30
 const edge = (1 << 30) / across
 const most_tiles = 1 << 20
+// The least step of a place.
+const grain: fixed64 = fixed64(1) / 65536
 
 // What the tests ask for: a square of so many cells.
 const tried = 20
@@ -62,6 +64,34 @@ positional fn tile(on: Lattices.Lattice, x: i32, y: i32) -> u32 in 0..BlueTiles.
   return (corners.x & 1) | ((corners.y & 1) << 1) | ((corners.z & 1) << 2) | ((corners.w & 1) << 3)
 }
 
+positional struct Tiles {
+  west: i32 in -edge..=edge
+  south: i32 in -edge..=edge
+  east: i32 in -edge..=edge
+  north: i32 in -edge..=edge
+}
+
+// The first and the last tiles that a rectangle has places on, or `none` if that is too much.
+positional fn tiles(low: fixed64x2, high: fixed64x2) -> Tiles? {
+  if any(low < (-far, -far)) or any(high > (far, far)) or any(high <= low) { return none }
+  let west: i32 in -edge..=edge = clamp(floor(low.x / across))
+  let south: i32 in -edge..=edge = clamp(floor(low.y / across))
+  // The last tile is that of the last place before [high]. That of [high] itself would be one more, without a point to
+  // hand over, wherever a rectangle ends with a tile.
+  let east: i32 in -edge..=edge = clamp(floor((high.x - grain) / across))
+  let north: i32 in -edge..=edge = clamp(floor((high.y - grain) / across))
+  if (i64(east) - west + 1) * (i64(north) - south + 1) > most_tiles { return none }
+  return Tiles(west, south, east, north)
+}
+
+// A rectangle that ends with a tile has no part of the next one, so the largest one of whole tiles is taken too.
+example {
+  tiles((0, 0), (across, across)) == Tiles(0, 0, 0, 0)
+  tiles((-across, 1), (across + 1, across)) == Tiles(-1, 0, 1, 0)
+  tiles((0, 0), (1024 * across, 1024 * across)) == Tiles(0, 0, 1023, 1023)
+  tiles((0, 0), (1024 * across + 1, 1024 * across)) == none
+}
+
 /// Hands [see] each point in the rectangle from [low] to before [high] whose rank is below [most]: where it is, its
 /// rank, and a random word of its own, for what stands there. The points of a tile come one after the other, those with
 /// a low rank first. A mask of [on] is of 8 cells or more. The rectangle holds up to 2^20 tiles, and of a larger one,
@@ -73,14 +103,9 @@ export fn each(
   most: fixed64,
   see: fn(at: fixed64x2, rank: fixed64 in 0..=1, word: u32),
 ) {
-  if any(low < (-far, -far)) or any(high > (far, far)) or any(high <= low) { return }
-  let west: i32 in -edge..=edge = clamp(floor(low.x / across))
-  let south: i32 in -edge..=edge = clamp(floor(low.y / across))
-  let east: i32 in -edge..=edge = clamp(floor(high.x / across))
-  let north: i32 in -edge..=edge = clamp(floor(high.y / across))
-  if (i64(east) - west + 1) * (i64(north) - south + 1) > most_tiles { return }
-  for y in south..=north bound most_tiles {
-    for x in west..=east bound most_tiles {
+  let its = tiles(low, high) else { return }
+  for y in its.south..=its.north bound most_tiles {
+    for x in its.west..=its.east bound most_tiles {
       let nth = tile(on, x, y)
       let own = Lattices.hash2(seed = ~on.seed, x = x & (on.x >> 3), y = y & (on.y >> 3))
       // The ranks of a tile are 1/64 apart, and where the first lies differs, so a density leaves no steps behind.
