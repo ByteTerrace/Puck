@@ -1,0 +1,9 @@
+/// A.
+module Lane
+struct Two { a: u32x2 = (1, 2) b: u32 in 0..9 = 1 c: [u8; 5] = 7 } where a.x <= b
+fn set(to: &Two) { to = Two(b = 5) }
+example {
+  let two = stack(Two)
+  set(to = &two)
+  two.b == 5
+}

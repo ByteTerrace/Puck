@@ -1,0 +1,7 @@
+/// A.
+module Aone
+fn last(a: u32x2, b: u32x2) -> u32 {
+  let x = (a, b)
+  return x.w
+}
+example { last(a = (1, 2), b = (3, 4)) == 4 }

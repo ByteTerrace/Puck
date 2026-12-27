@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(k: secret u32) -> secret u32 { return k ^ 3 }
+example { reveal(f(k = 5)) == 6 }

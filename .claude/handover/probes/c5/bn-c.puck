@@ -1,0 +1,6 @@
+/// A.
+module Aone
+const wide: i32 = 64
+const across = 8
+fn f(x: fixed64) -> fixed64 { return x / (wide / across) }
+example { f(x = 8) == 1 }

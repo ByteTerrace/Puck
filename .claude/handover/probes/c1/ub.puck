@@ -1,0 +1,5 @@
+/// P.
+module Made
+struct S { n: u256 in 0..greatest(u256) = greatest(u256) }
+example { let s = stack(S)
+ s.n == 0 }

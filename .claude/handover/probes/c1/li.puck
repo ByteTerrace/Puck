@@ -1,0 +1,6 @@
+/// P.
+module Made
+const t: [u32; 4] = [10, 11, 12, 13]
+fn f(v: u32x3, k: u32) -> u32 { if v.x >= 4 or v.z >= 4 { return 99 }
+ return t[v.x] + t[max(v.y, v.z) ] }
+example { f(v = (1, 9, 0), k = 1) == 98 }

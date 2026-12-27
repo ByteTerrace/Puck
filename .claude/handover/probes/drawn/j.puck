@@ -1,0 +1,10 @@
+/// A.
+module Aone
+fn mix(x: i64, y: i64) -> u32 {
+  let v = wrap(x + 1)
+  var h: u32 = 0
+  h = wrap(h * 31 + wrap(u32(v)))
+  h = wrap(h * 31 + wrap(u32(x)))
+  return wrap(h * 31 + wrap(u32(y)))
+}
+example { mix(x = greatest(i64), y = 0) == 4294967265 and mix(x = 0, y = 0) == 961 }

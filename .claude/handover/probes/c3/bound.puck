@@ -1,0 +1,8 @@
+/// A.
+module Bounds
+fn f() -> u32 {
+  var n: u32 = 0
+  for i in 0..10 bound 5 { n = sat(n + i) }
+  return n
+}
+example { f() == 45 }

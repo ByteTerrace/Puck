@@ -1,0 +1,8 @@
+/// A.
+module Tights
+struct Tight { at: u32 in 0..N = 5 of: [u8; N] = 7 } where N in 1..=64
+fn f() -> u32 {
+  let t = stack(Tight(3))
+  return t.at
+}
+example { f() == 5 }

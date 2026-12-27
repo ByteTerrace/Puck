@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f() -> u32x4 { return (1, 0, 0, 0) }
+example { f().x == 1 }

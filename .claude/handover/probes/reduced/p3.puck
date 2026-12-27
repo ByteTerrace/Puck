@@ -1,0 +1,46 @@
+module Made
+struct S0 { m0: u64 m1: u64 m2: u64 m3: u64 m4: u64 m5: u64 m6: u64 }
+fn pass0(a: S0, b: S0, times: u32) -> S0 {
+  var x = a
+  var y = b
+  for _ in 0..times {
+    let t = x
+    x = y
+    y = t
+  }
+  return x
+}
+fn all(v0_in: S0, v1_in: S0, v2_in: S0, v3_in: S0, d: bool, is0: S0, is3: S0) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  var v2 = v2_in
+  var v3 = v3_in
+  let u: u32 = 0
+  for i0 in 0..3 {
+    if i0 == 1 { break }
+    v2 = S0(m0 = v1.m0, m1 = v1.m1, m2 = v1.m2, m3 = v1.m3, m4 = v1.m4, m5 = v1.m5, m6 = v1.m6)
+      v1 = S0(m0 = v3.m1, m1 = v3.m2, m2 = v3.m3, m3 = v3.m4, m4 = v3.m5, m5 = v3.m6, m6 = v3.m6)
+    v3 = pass0(a = v1, b = v3, times = 1)
+      v1 = v3
+      v2 = v3
+  }
+      v3 = pass0(a = v2, b = v1, times = 2)
+    v1 = v3
+      v0 = v1
+  var bad: u32 = 0
+  if v0.m0 != is0.m0 { bad = bad | 1 }
+  if v0.m1 != is0.m1 { bad = bad | 1 }
+  if v0.m2 != is0.m2 { bad = bad | 1 }
+  if v0.m3 != is0.m3 { bad = bad | 1 }
+  if v0.m4 != is0.m4 { bad = bad | 1 }
+  if v0.m5 != is0.m5 { bad = bad | 1 }
+  if v0.m6 != is0.m6 { bad = bad | 1 }
+  return wrap(bad * 256 + u)
+}
+fn far(v0_in: S0, v1_in: S0, v2_in: S0, v3_in: S0, d: bool, is0: S0, is3: S0, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(v0_in = v0_in, v1_in = v1_in, v2_in = v2_in, v3_in = v3_in, d = d, is0 = is0, is3 = is3, deep = deep - 1) }
+  return all(v0_in = v0_in, v1_in = v1_in, v2_in = v2_in, v3_in = v3_in, d = d, is0 = is0, is3 = is3)
+}
+example {
+  far(v0_in = S0(m0 = 3, m1 = 3, m2 = 1, m3 = 1, m4 = 0, m5 = 3, m6 = 2), v1_in = S0(m0 = 3, m1 = 3, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 3), v2_in = S0(m0 = 3, m1 = 1, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 1), v3_in = S0(m0 = 2, m1 = 2, m2 = 0, m3 = 1, m4 = 2, m5 = 2, m6 = 1), d = false, is0 = S0(m0 = 3, m1 = 3, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 3), is3 = S0(m0 = 3, m1 = 3, m2 = 1, m3 = 3, m4 = 3, m5 = 0, m6 = 3), deep = 1) == 0
+}

@@ -1,0 +1,4 @@
+/// A.
+module A
+fn f(a: u32) -> u32 { return a * 3 }
+example { f(a = 4) == 13 }

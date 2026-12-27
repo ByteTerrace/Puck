@@ -1,0 +1,8 @@
+/// A.
+module Aone
+fn mix(k: secret u32, n: u32) -> secret u32 { return k ^ n }
+fn deep(k: secret u32, n: u32, deep: u32 in 0..2) -> secret u32 depth deep + 1 {
+  if deep > 0 { return deep(k = k, n = n, deep = deep - 1) }
+  return mix(k = k, n = n)
+}
+example { reveal(deep(k = 5, n = 3, deep = 1)) == 6 }

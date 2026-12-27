@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn low(x: i64) -> u32 { return wrap(u32(wrap(x + 1))) }
+example { low(x = greatest(i64)) == 0 and low(x = 5) == 6 }

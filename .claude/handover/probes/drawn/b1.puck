@@ -1,0 +1,15 @@
+/// A.
+module Aone
+fn next(a: i64) -> i64 { return wrap(a + 1) }
+fn mix(x: i64, y: i64) -> u32 {
+  let v = next(a = x)
+  var h: u32 = 0
+  h = wrap(h * 31 + wrap(u32(v)))
+  h = wrap(h * 31 + wrap(u32(x)))
+  return wrap(h * 31 + wrap(u32(y)))
+}
+fn far(x: i64, y: i64, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(x = x, y = y, deep = deep - 1) }
+  return mix(x = x, y = y)
+}
+example { far(x = greatest(i64), y = 0, deep = 1) == 4294967265 and far(x = 0, y = 0, deep = 1) == 961 }

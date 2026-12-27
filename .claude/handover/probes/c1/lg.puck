@@ -1,0 +1,6 @@
+/// P.
+module Made
+const t: [u32; 4] = [10, 11, 12, 13]
+struct S { v: u32x3 } where v.x < 4
+fn f(s: S) -> u32 { return t[s.v.y] }
+example { f(s = S(v = (1, 9, 0))) == 98 }

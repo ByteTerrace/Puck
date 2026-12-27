@@ -1,0 +1,9 @@
+/// P.
+module Made
+enum E { a(u32) b(u64) c }
+struct S { e: E = .b(0xFFFFFFFFFF) f: E = .a(3) n: u32 = 4 }
+fn f(e: E) -> u64 { return match e { a(x) { x } b(x) { x } c { 2 } } }
+example { let s = stack(S)
+ f(e = s.e) == 0xFFFFFFFFFF and f(e = s.f) == 3 and s.n == 4
+ let q = S()
+ q.e == s.e and q.f == s.f }

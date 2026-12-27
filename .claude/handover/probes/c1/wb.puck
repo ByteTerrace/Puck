@@ -1,0 +1,8 @@
+/// P.
+module Made
+const t: [u32; 4] = [10, 11, 12, 13]
+struct S { low: u32 = 1 high: u32 = 2 } where low < high and high < 4
+fn f(s: &S, x: u32) -> u32 { if x < s.high { s.low = x }
+ return t[s.high] - t[s.low] }
+example { let s = stack(S)
+ f(s = &s, x = 0) == 2 and f(s = &s, x = 9) == 2 }

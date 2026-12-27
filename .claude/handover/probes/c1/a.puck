@@ -1,0 +1,8 @@
+/// A.
+module Aone
+fn f(v: u64, k: i32) -> u64 {
+  let floats = k == 3
+  let bools = k == 0
+  return v & (if bools then greatest(u32) else if floats then greatest(i64) else greatest(u64))
+}
+example { f(v = 5, k = 3) == 5 }

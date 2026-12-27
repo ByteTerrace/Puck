@@ -1,0 +1,9 @@
+/// A.
+module A
+struct R { a: u32 in 1..9 = 1 b: u32 = 2 }
+fn f(v: &[R]) { erase(&v) }
+example {
+  let v = stack([R; 2])
+  f(v = &v)
+  v[0].a == 0
+}

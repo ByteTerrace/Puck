@@ -1,0 +1,44 @@
+/// Drawn by tools/fuzz.
+module Made
+
+fn at(k: u32 in 0..2) -> u32 in 0..2 { return k }
+fn one(a: fixed64, b: fixed64, c: fixed64, u: unit64, w: unit64, n: i32) -> fixed64 {
+  return ((a, b) + (((u, w) * (u, w)) * 1)).x
+}
+fn far(a: fixed64, b: fixed64, c: fixed64, u: unit64, w: unit64, n: i32, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+  return if deep > 0 then far(a = a, b = b, c = c, u = u, w = w, n = n, deep = deep - 1) else one(a = a, b = b, c = c, u = u, w = w, n = n)
+}
+// How many elements are not what they have to be.
+fn row(a: [fixed64; 12], b: [fixed64; 12], c: [fixed64; 12], u: [unit64; 12], w: [unit64; 12], n: [i32; 12], want: [fixed64; 12]) -> u32 {
+  let all = stack([fixed64; 12])
+  for i in 0..12 { all[i] = ((a[i], b[i]) + (((u[i], w[i]) * (u[i], w[i])) * 1)).x }
+  var wrong: u32 = 0
+  for i in 0..12 { if all[i] != want[i] { wrong = sat(wrong + 1) } }
+  return wrong
+}
+
+example {
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+  one(a = from_raw(0x00000001), b = from_raw(0x00000001), c = from_raw(0x00000001), u = unit_from_raw(0x00000001), w = unit_from_raw(0x00000001), n = 0x00000000) == from_raw(0x00000001)
+}
+example {
+  row(
+    a = [from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001)],
+    b = [from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001)],
+    c = [from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001)],
+    u = [unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001)],
+    w = [unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001), unit_from_raw(0x00000001)],
+    n = [0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000],
+    want = [from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001), from_raw(0x00000001)],
+  ) == 0
+}

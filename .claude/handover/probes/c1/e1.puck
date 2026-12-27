@@ -1,0 +1,7 @@
+/// P.
+module Made
+struct S { n: u32 in 1..=9 = 3 }
+fn f(s: &S) -> u32 { erase(&s)
+ return 100 / s.n }
+example { let s = stack(S)
+ f(s = &s) == 98 }

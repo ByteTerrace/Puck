@@ -1,0 +1,4 @@
+/// A.
+module M
+fn f(x: u64) -> u64 { return wrap(u128(x << 63) >> 63) }
+example { f(x = 3) == 1 }

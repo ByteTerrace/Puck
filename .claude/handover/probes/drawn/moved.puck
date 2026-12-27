@@ -1,0 +1,9 @@
+/// A.
+module Moved
+struct R { text: [u8] }
+fn one(n: u32) -> u32 { return n }
+fn f(r: &R) -> [u8] { return r.text[0..one(n = 1)] else "" }
+example {
+  let r = stack(R(text = "abc"))
+  length(f(r = &r)) == 1
+}

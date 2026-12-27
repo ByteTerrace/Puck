@@ -1,0 +1,6 @@
+/// P.
+module Made
+enum E { a(u32) b(u64) c d(u8) }
+const t: [E; 4] = [.a(5), .b(9), .c, .d(7)]
+fn f(k: u32 in 0..4) -> u64 { return match t[k] { a(x) { x } b(x) { x + 1 } c { 2 } d(x) { x + 3 } } }
+example { f(k = 0) == 5 and f(k = 1) == 10 and f(k = 2) == 2 and f(k = 3) == 10 }

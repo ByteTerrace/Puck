@@ -1,0 +1,20 @@
+/// A.
+module Made
+struct S0 { m0: u64 m1: u64 m2: u64 m3: u64 }
+fn all(a: S0, b: S0, c: S0, n: u32 in 0..=4) -> u64 {
+  var x = a
+  var y = b
+  let row = stack([S0; 1])
+  row[0] = c
+  for i in 0..n {
+    let t = row[0] row[0] = x x = t
+    if i == 0 { x = y } else { row[0] = y }
+    y = if i == 0 then y else x
+  }
+  return row[0].m3
+}
+fn far(a: S0, b: S0, c: S0, n: u32 in 0..=4, deep: u32 in 0..2) -> u64 depth deep + 1 {
+  if deep > 0 { return far(a = a, b = b, c = c, n = n, deep = deep - 1) }
+  return all(a = a, b = b, c = c, n = n)
+}
+example { far(a = S0(m0 = 1, m1 = 1, m2 = 1, m3 = 1), b = S0(m0 = 2, m1 = 2, m2 = 2, m3 = 2), c = S0(m0 = 3, m1 = 3, m2 = 3, m3 = 3), n = 4, deep = 1) == 2 }

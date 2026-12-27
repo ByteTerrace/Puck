@@ -1,0 +1,5 @@
+/// P.
+module Made
+struct S { low: u32 high: u32 } where low < high
+example { let s = stack(S)
+ s.low == s.high }

@@ -1,0 +1,5 @@
+/// P.
+module Made
+const t: [u32; 4] = [10, 11, 12, 13]
+fn f(v: u32x3) -> u32 { return if all(v >= 4) then 99 else t[v.z] }
+example { f(v = (1, 2, 9)) == 98 }

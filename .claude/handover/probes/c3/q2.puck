@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(u: unit64, w: unit64) -> fixed64 { return fixed64(u / max(abs(w), 0.5)) }
+example { f(u = -2, w = 0) == -2 }

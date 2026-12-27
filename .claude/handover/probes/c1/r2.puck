@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(v: u64, k: i32, a: bool, b: bool) -> u64 { return v & (if a then greatest(u32) else if b then 15 else greatest(u64)) }
+example { f(v = 5, k = 3, a = false, b = true) == 5 }

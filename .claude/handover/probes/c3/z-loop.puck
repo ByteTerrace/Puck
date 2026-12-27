@@ -1,0 +1,8 @@
+/// A.
+module Aone
+fn f(k: secret u32, n: u32) -> secret u32 {
+  var x = k
+  for i in 0..n { x = x ^ i }
+  return x
+}
+example { reveal(f(k = 5, n = 2)) == 4 }

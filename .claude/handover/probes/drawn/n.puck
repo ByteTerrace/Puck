@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn same(x: i64) -> i64 { return raw(from_raw(x)) }
+example { same(x = least(i64)) == least(i64) + 1 and same(x = 5) == 5 }

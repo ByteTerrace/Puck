@@ -1,0 +1,5 @@
+/// A.
+module Aone
+const p: u32x4 = (2, 3, 5, 7)
+fn f(k: u32 in 0..4) -> u32 { return p[k] + p[1] }
+example { f(k = 2) == 8 }

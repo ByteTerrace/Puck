@@ -1,0 +1,6 @@
+/// P.
+module Made
+fn f(s: &[u32 in 1..=9]) -> u32 { erase(&s)
+ return if length(s) > 0 then 100 / s[0] else 0 }
+example { let s = stack([u32 in 1..=9; 2])
+ f(s = &s) == 98 }

@@ -1,0 +1,40 @@
+/// Drawn by tools/fuzz.
+module Made
+
+fn one(b: i32, c: i32, w: u32, k: u32, a: i32, v: [i32; 8]) -> i32 {
+  return (match k { 0, 1 { b / k } 2 { a } else { b / k } }) - (match k { 0, 1 { (if w == 1 or w == 2 then v[w] else c / w) * (b * a) } 2 { b - 100 } 3, 4 { (match w { 0 { a * 1 } 1 { a } 2 { v[w] } else { c } }) + 3 } else { (c + b) + (match w { 0 { v[w] * 3 } else { c - 4 } }) } }) else 77
+}
+fn two(b: i32, c: i32, w: u32, k: u32, a: i32, v: [i32; 8]) -> i32 {
+  return (if k == 0 or k == 1 then b / k else if k == 2 then a else b / k) - (if k == 0 or k == 1 then (match w { 1, 2 { v[w] } else { c / w } }) * (b * a) else if k == 2 then b - 100 else if k == 3 or k == 4 then (if w == 0 then a * 1 else if w == 1 then a else if w == 2 then v[w] else c) + 3 else (c + b) + (if w == 0 then v[w] * 3 else c - 4)) else 77
+}
+fn far(b: i32, c: i32, w: u32, k: u32, a: i32, v: [i32; 8], is_two: bool, deep: u32 in 0..2) -> i32 depth deep + 1 {
+  if deep > 0 { return far(b = b, c = c, w = w, k = k, a = a, v = v, is_two = is_two, deep = deep - 1) }
+  return if is_two then two(b = b, c = c, w = w, k = k, a = a, v = v) else one(b = b, c = c, w = w, k = k, a = a, v = v)
+}
+
+example {
+  far(b = 0x00000003, c = -0x00000004, w = 0x00000001, k = 0x00000005, a = 0x00000005, v = [-0x00000003, 0x00000004, 0x00000006, 0x00000007, 0x00000004, least(i32), 0x7FFFFFFF, 0x2D248032], is_two = false, deep = 1) == 0x00000009
+  far(b = 0x00000003, c = -0x00000004, w = 0x00000001, k = 0x00000005, a = 0x00000005, v = [-0x00000003, 0x00000004, 0x00000006, 0x00000007, 0x00000004, least(i32), 0x7FFFFFFF, 0x2D248032], is_two = true, deep = 1) == 0x00000009
+  far(b = 0x00000002, c = least(i32), w = 0x00000005, k = 0xFFFFFFFF, a = 0x00000002, v = [-0x00000001, 0x00000003, 0x0000001B, 0x00000005, 0x00000006, least(i32), 0x00000002, -0x67AABF6D], is_two = false, deep = 1) == 0x0000004D
+  far(b = 0x00000002, c = least(i32), w = 0x00000005, k = 0xFFFFFFFF, a = 0x00000002, v = [-0x00000001, 0x00000003, 0x0000001B, 0x00000005, 0x00000006, least(i32), 0x00000002, -0x67AABF6D], is_two = true, deep = 1) == 0x0000004D
+  far(b = 0x00000005, c = 0x00000006, w = 0x17D78400, k = 0x17D78400, a = 0x48A576D5, v = [0x00000003, -0x00000004, 0x7FFFFFFF, 0x00000006, -0x3696D39A, 0x00000000, 0x00000001, 0x00000007], is_two = false, deep = 1) == -0x0000000D
+  far(b = 0x00000005, c = 0x00000006, w = 0x17D78400, k = 0x17D78400, a = 0x48A576D5, v = [0x00000003, -0x00000004, 0x7FFFFFFF, 0x00000006, -0x3696D39A, 0x00000000, 0x00000001, 0x00000007], is_two = true, deep = 1) == -0x0000000D
+  far(b = -0x37825B5D, c = 0x00000008, w = 0x00000002, k = 0x00000002, a = -0x047CA960, v = [0x00000001, 0x00000007, 0x00000004, 0x00000007, 0x00000005, 0x00000006, 0x00000001, -0x1AFFFC08], is_two = false, deep = 1) == 0x3305B261
+  far(b = -0x37825B5D, c = 0x00000008, w = 0x00000002, k = 0x00000002, a = -0x047CA960, v = [0x00000001, 0x00000007, 0x00000004, 0x00000007, 0x00000005, 0x00000006, 0x00000001, -0x1AFFFC08], is_two = true, deep = 1) == 0x3305B261
+  far(b = 0x7FFFFFFF, c = 0x00000002, w = 0x17D78400, k = 0x00000001, a = 0x00000003, v = [0x00000002, 0x7FFFFFFF, 0x00000008, 0x00000002, 0x00000006, 0x0000006A, 0x00000001, 0x00000005], is_two = false, deep = 1) == 0x7FFFFFFF
+  far(b = 0x7FFFFFFF, c = 0x00000002, w = 0x17D78400, k = 0x00000001, a = 0x00000003, v = [0x00000002, 0x7FFFFFFF, 0x00000008, 0x00000002, 0x00000006, 0x0000006A, 0x00000001, 0x00000005], is_two = true, deep = 1) == 0x7FFFFFFF
+  far(b = 0x00000007, c = 0x00000006, w = 0x17D78400, k = 0x00000006, a = 0x139A27E8, v = [-0x4C6084D1, 0x00000005, 0x1109BC6C, 0x00000000, 0x7FFFFFFF, 0x7FFFFFFF, 0x704AD38A, least(i32)], is_two = false, deep = 1) == -0x0000000E
+  far(b = 0x00000007, c = 0x00000006, w = 0x17D78400, k = 0x00000006, a = 0x139A27E8, v = [-0x4C6084D1, 0x00000005, 0x1109BC6C, 0x00000000, 0x7FFFFFFF, 0x7FFFFFFF, 0x704AD38A, least(i32)], is_two = true, deep = 1) == -0x0000000E
+  far(b = 0x00000000, c = 0x00000005, w = 0x00000003, k = 0x00000004, a = 0x00000006, v = [0x000000B0, 0x00000000, -0x3E6004D8, 0x7FFFFFFF, 0x0000005D, -0x00000002, -0x0E5F05CB, 0x00000000], is_two = false, deep = 1) == -0x00000008
+  far(b = 0x00000000, c = 0x00000005, w = 0x00000003, k = 0x00000004, a = 0x00000006, v = [0x000000B0, 0x00000000, -0x3E6004D8, 0x7FFFFFFF, 0x0000005D, -0x00000002, -0x0E5F05CB, 0x00000000], is_two = true, deep = 1) == -0x00000008
+  far(b = least(i32), c = 0x00000006, w = 0x00000000, k = 0xC587416A, a = 0x00000016, v = [0x00000004, 0x00000001, 0x00000001, 0x00000002, 0x32A90673, 0x00000038, -0x00000002, -0x00000002], is_two = false, deep = 1) == 0x7FFFFFEE
+  far(b = least(i32), c = 0x00000006, w = 0x00000000, k = 0xC587416A, a = 0x00000016, v = [0x00000004, 0x00000001, 0x00000001, 0x00000002, 0x32A90673, 0x00000038, -0x00000002, -0x00000002], is_two = true, deep = 1) == 0x7FFFFFEE
+  far(b = 0x771DD2B5, c = -0x00000003, w = 0x00000001, k = 0x00000005, a = 0x7FFFFFFF, v = [0x40C83726, 0x00000005, -0x00000001, 0x00000004, 0x00000007, 0x00000005, least(i32), 0x2D38C2F8], is_two = false, deep = 1) == -0x5F4B0EEE
+  far(b = 0x771DD2B5, c = -0x00000003, w = 0x00000001, k = 0x00000005, a = 0x7FFFFFFF, v = [0x40C83726, 0x00000005, -0x00000001, 0x00000004, 0x00000007, 0x00000005, least(i32), 0x2D38C2F8], is_two = true, deep = 1) == -0x5F4B0EEE
+  far(b = 0x00000001, c = 0x00000003, w = 0x17D78400, k = 0x00000005, a = least(i32), v = [0x00000002, 0x20D7CE9D, 0x00000005, -0x765250B7, 0x00000008, 0x00000006, 0x00000003, 0x0000002E], is_two = false, deep = 1) == -0x00000003
+  far(b = 0x00000001, c = 0x00000003, w = 0x17D78400, k = 0x00000005, a = least(i32), v = [0x00000002, 0x20D7CE9D, 0x00000005, -0x765250B7, 0x00000008, 0x00000006, 0x00000003, 0x0000002E], is_two = true, deep = 1) == -0x00000003
+  far(b = 0x00000002, c = 0x00000004, w = 0x00000002, k = 0x00000002, a = 0x47B074BF, v = [0x00000001, 0x00000004, -0x61DB62D3, 0x17E6A221, 0x649D73AC, least(i32), -0x00000003, -0x00000001], is_two = false, deep = 1) == 0x47B07521
+  far(b = 0x00000002, c = 0x00000004, w = 0x00000002, k = 0x00000002, a = 0x47B074BF, v = [0x00000001, 0x00000004, -0x61DB62D3, 0x17E6A221, 0x649D73AC, least(i32), -0x00000003, -0x00000001], is_two = true, deep = 1) == 0x47B07521
+  far(b = 0x00000004, c = 0x00000002, w = 0x00000002, k = 0x00000005, a = -0x00000004, v = [0x00000006, 0x00000017, -0x3EA21CDA, -0x00000004, 0x00000008, 0x00000004, 0x00000004, least(i32)], is_two = false, deep = 1) == -0x00000004
+  far(b = 0x00000004, c = 0x00000002, w = 0x00000002, k = 0x00000005, a = -0x00000004, v = [0x00000006, 0x00000017, -0x3EA21CDA, -0x00000004, 0x00000008, 0x00000004, 0x00000004, least(i32)], is_two = true, deep = 1) == -0x00000004
+}

@@ -1,0 +1,8 @@
+/// P.
+module Made
+enum K: u8 { one = 1 two = 2 }
+struct S { k: K = .two }
+fn f(s: &S) -> u32 { erase(&s)
+ return match s.k { one { 1 } two { 2 } } }
+example { let s = stack(S)
+ f(s = &s) == 98 }

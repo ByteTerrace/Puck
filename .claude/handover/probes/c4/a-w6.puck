@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(a: u32x4) -> bool { return a == 0 }
+example { not f(a = (1, 2, 3, 4)) }

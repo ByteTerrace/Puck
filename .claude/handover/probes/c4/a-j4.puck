@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(b: bool) -> u32x4 { return if b then (1, 2, 3, 4) else (5, 6, 7, 8) }
+example { f(b = true).x == 1 }

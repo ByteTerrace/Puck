@@ -1,0 +1,5 @@
+/// P.
+module Made
+const t: [u256; 3] = [greatest(u256), 1 << 255, (1 << 128) - 1]
+fn f(k: u32 in 0..3) -> u256 { return t[k] }
+example { f(k = 0) == greatest(u256) and f(k = 1) >> 255 == 1 and f(k = 2) == greatest(u128) }

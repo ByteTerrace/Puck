@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(w: u32, a: u32) -> u32 { return a / w + (match w { 0 { 5 } else { 7 } }) else 1 }
+example { f(w = 0, a = 3) == 1 and f(w = 1, a = 3) == 10 }

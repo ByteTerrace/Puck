@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(a: u32x4) -> u32x4 { return (a.x, a.y, a.z, 9) }
+example { f(a = (1, 2, 3, 4)).w == 9 }

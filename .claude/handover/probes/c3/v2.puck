@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(a: fixed64, u: unit64, w: unit64) -> fixed64 { return ((a, a) + (u, w) * 1).x }
+example { f(a = 1, u = 1, w = 1) == 2 }

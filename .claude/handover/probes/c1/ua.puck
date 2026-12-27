@@ -1,0 +1,6 @@
+/// P.
+module Made
+struct S { n: u256 in 1..=greatest(u256) = greatest(u256) m: u32 = 7 }
+fn f(s: S) -> u256 { return s.n }
+example { let s = stack(S)
+ f(s = s) == greatest(u256) and f(s = S()) >> 192 == greatest(u64) and s.m == 7 }

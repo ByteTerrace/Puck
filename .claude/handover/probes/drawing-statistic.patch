@@ -1,0 +1,13 @@
+diff --git a/src/gpu/vulkan/drawing.puck b/src/gpu/vulkan/drawing.puck
+index c069f37d99..3a9282385c 100644
+--- a/src/gpu/vulkan/drawing.puck
++++ b/src/gpu/vulkan/drawing.puck
+@@ -440,7 +440,7 @@ fn refused_statistic(host: Host, d: &Device.Block, s: &Vk.PipelineExecutableStat
+   // BOOL32 uses the low 32 bits; FLOAT64 is non-zero when any non-sign bit is set (logged as raw bits).
+   let floats = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.float64)
+   let bools = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32)
+-  let value = s.value.u64 & (if bools then greatest(u32) else if floats then greatest(i64) else greatest(u64))
++  let value = if bools then s.value.u64 & greatest(u32) else if floats then s.value.u64 & greatest(i64) else s.value.u64
+   if value == 0 or not spill_statistic(name = address(s.name)) { return false }
+   let line = stack(Texts.Writer(to = stack([u8; 1024])))
+   line.write("FRM02: pipeline ")

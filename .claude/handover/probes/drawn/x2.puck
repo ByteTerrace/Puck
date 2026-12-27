@@ -1,0 +1,15 @@
+/// A.
+module Aone
+import Growable
+import Heaps
+import Memory
+fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
+  let made = room([u32; count], &from, block) else { return none }
+  return made
+}
+fn work(kept: &Heaps.Heap) -> u32 {
+  let v0 = room([u32; 9], &kept.source) else { return 1000 }
+  let v1 = Growable.shrink_room(block = v0, count = 2, from = &kept.source)
+  let v2 = cut(block = v1, count = 1, from = &kept.source) else { return 1000 }
+  return v2[0] else 7
+}

@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn next(a: fixed64) -> fixed64 { return from_raw(wrap(raw(a) + 1)) }
+example { next(a = from_raw(greatest(i64))) == from_raw(least(i64)) }

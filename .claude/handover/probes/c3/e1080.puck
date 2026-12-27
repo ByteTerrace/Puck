@@ -1,0 +1,149 @@
+/// Drawn by tools/fuzz.
+module Made
+fn from3(a: fixed64, b: fixed64) -> fixed64 { return clamp(a, from_raw(9223372036854775807), from_raw(9223372036854775807)) }
+fn from4(a: fixed64, b: fixed64) -> fixed64 { return from_raw(raw(a) & 4194303) }
+fn from5(a: fixed64, b: fixed64) -> fixed64 { return from_raw(wrap(raw(a) - 1)) }
+fn from6(a: fixed64, b: fixed64) -> fixed64 { return max(a, b) }
+fn start0(a: fixed64) -> fixed64 { return from_raw((raw(a) & 7) + 1) }
+fn is1(a: fixed64, b: fixed64) -> bool { return a == from_raw(0) }
+fn is2(a: fixed64, b: fixed64) -> bool { return a < from_raw(-1) }
+fn are3(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool { return a == from_raw(1) and c == d }
+fn is4(a: fixed64, b: fixed64) -> bool { return a < b }
+fn is5(a: fixed64, b: fixed64) -> bool { return a != from_raw(-1) }
+fn is6(a: fixed64, b: fixed64) -> bool { return a > b }
+fn are7(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool { return a > b and c == from_raw(9223372036854775807) }
+fn is8(a: fixed64, b: fixed64) -> bool { return a >= from_raw(-3) }
+fn is9(a: fixed64, b: fixed64) -> bool { return a != from_raw(4194305) }
+fn is10(a: fixed64, b: fixed64) -> bool { return a > b }
+fn is11(a: fixed64, b: fixed64) -> bool { return a != from_raw(9223372036854775807) }
+fn is12(a: fixed64, b: fixed64) -> bool { return a != from_raw(9223372036854775806) }
+fn is13(a: fixed64, b: fixed64) -> bool { return a == from_raw(-9223372036854775806) }
+fn is14(a: fixed64, b: fixed64) -> bool { return a != b }
+fn is15(a: fixed64, b: fixed64) -> bool { return a == from_raw(9223372036854775807) }
+fn is16(a: fixed64, b: fixed64) -> bool { return a < b }
+fn is17(a: fixed64, b: fixed64) -> bool { return a >= from_raw(0) }
+fn is18(a: fixed64, b: fixed64) -> bool { return a <= b }
+fn is21(a: fixed64, b: fixed64) -> bool { return a < from_raw(9223372036854775807) }
+fn are22(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool { return a < b or c < d }
+fn is23(a: fixed64, b: fixed64) -> bool { return a == from_raw(9223372036854775807) }
+fn is24(a: fixed64, b: fixed64) -> bool { return a == from_raw(2) }
+fn is25(a: fixed64, b: fixed64) -> bool { return a < b }
+fn is26(a: fixed64, b: fixed64) -> bool { return a <= b }
+fn are27(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool { return a == from_raw(-9223372036854775807) and c >= d }
+fn is28(a: fixed64, b: fixed64) -> bool { return a > from_raw(9223372036854775807) }
+fn is29(a: fixed64, b: fixed64) -> bool { return a < b }
+fn is30(a: fixed64, b: fixed64) -> bool { return a < b }
+fn all(x: fixed64, y: fixed64, z: fixed64) -> u32 {
+  let v3 = from3(a = x, b = x)
+  let v4 = from4(a = v3, b = y)
+  let v5 = from5(a = x, b = y)
+  let v6 = from6(a = v3, b = x)
+  var w = y
+  var h: u32 = 0
+  var p0 = start0(a = v4)
+  while p0 != from_raw(1) bound 20 {
+    if not is1(a = p0, b = p0) {
+      h = wrap(h * 31 + wrap(u32(raw(p0))))
+      if not is2(a = p0, b = p0) {
+        w = from_raw(2)
+        h = wrap(h * 31 + wrap(u32(raw(v4))))
+        h = wrap(h * 31 + wrap(u32(raw(v4))))
+      }
+    }
+    if are3(a = w, b = w, c = p0, d = v5) { return h }
+    if not is4(a = p0, b = w) {
+      if is5(a = p0, b = p0) or is6(a = v6, b = w) {
+        if are7(a = w, b = v4, c = v3, d = v3) { return wrap(h * 7 + 678) }
+      }
+      h = wrap(h * 31 + wrap(u32(raw(z))))
+      if is8(a = v3, b = v3) or is9(a = v4, b = v4) {
+        w = p0
+      } else {
+        w = from_raw(raw(w) >> 2)
+        h = wrap(h * 31 + wrap(u32(raw(w))))
+      }
+    }
+    p0 = from_raw(wrap(raw(p0) - 1))
+  }
+  if not is10(a = v3, b = v4) {
+    if not is11(a = v5, b = v5) { return wrap(h * 7 + 359) }
+  } else {
+    h = wrap(h * 31 + wrap(u32(raw(w))))
+    if not is12(a = v5, b = v5) {
+      h = wrap(h * 31 + wrap(u32(raw(v6))))
+      if is13(a = v5, b = v5) or is14(a = v3, b = z) {
+        if is15(a = v3, b = v3) { return wrap(h * 7 + 218) }
+        h = wrap(h * 31 + wrap(u32(raw(x))))
+        w = from_raw(9223372036854775807)
+      }
+    }
+  }
+  if not is16(a = v5, b = x) {
+    if not is17(a = v5, b = v5) {
+      h = wrap(h * 31 + wrap(u32(raw(v5))))
+      w = from_raw(2)
+    } else {
+      if not is18(a = v3, b = y) {
+        h = wrap(h * 31 + wrap(u32(raw(v5))))
+        h = wrap(h * 31 + wrap(u32(raw(v3))))
+      }
+    }
+    var p19 = z
+    var n19: u32 = 0
+    var go19 = true
+    while go19 bound 30 {
+      w = v5
+      p19 = from_raw(wrap(raw(p19) - 1))
+      n19 += 1
+      go19 = p19 > from_raw(1) and n19 < 20
+    }
+  }
+  h = wrap(h * 31 + wrap(u32(raw(x))))
+  var p20 = v3
+  for _ in 0..20 {
+    w = from_raw(raw(w) >> 21)
+    if not is21(a = p20, b = p20) { break }
+    if are22(a = p20, b = w, c = p20, d = w) {
+      if is23(a = v6, b = v6) {
+        if is24(a = v6, b = v6) { return h }
+        h = wrap(h * 31 + wrap(u32(raw(v6))))
+      }
+      if is25(a = p20, b = w) { break }
+      if is26(a = p20, b = w) {
+        if are27(a = v5, b = v5, c = v5, d = v3) { return wrap(h * 7 + 834) }
+        h = wrap(h * 31 + wrap(u32(raw(p20))))
+      } else {
+        if is28(a = v5, b = v5) { return wrap(h * 7 + 414) }
+        h = wrap(h * 31 + wrap(u32(raw(w))))
+      }
+    } else {
+      if not is29(a = v5, b = v6) {
+        if not is30(a = p20, b = w) { return h }
+      } else {
+        h = wrap(h * 31 + wrap(u32(raw(v6))))
+      }
+    }
+    p20 = from_raw(wrap(raw(p20) + 1))
+    if not (p20 != w) { break }
+  }
+  return wrap(h * 31 + wrap(u32(raw(w))))
+}
+fn far(x: fixed64, y: fixed64, z: fixed64, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(x = x, y = y, z = z, deep = deep - 1) }
+  return all(x = x, y = y, z = z)
+}
+
+example {
+  far(x = from_raw(2), y = from_raw(-2), z = from_raw(2), deep = 1) == 1510234229
+  far(x = from_raw(9223372036854775807), y = from_raw(2), z = from_raw(-9223372036854775807), deep = 1) == 198577345
+  far(x = from_raw(9223372036854775807), y = from_raw(-9223372036854775807), z = from_raw(-5364452093294669720), deep = 1) == 3776341048
+  far(x = from_raw(2), y = from_raw(9223372036854775807), z = from_raw(-9223372036854775807), deep = 1) == 879413084
+  far(x = from_raw(3), y = from_raw(4194306), z = from_raw(-9223372036854775807), deep = 1) == 879413115
+  far(x = from_raw(3), y = from_raw(-9223372036854775807), z = from_raw(-9223372036854775806), deep = 1) == 1510234260
+  far(x = from_raw(-9223372036854775807), y = from_raw(4194302), z = from_raw(-9223372036854775807), deep = 1) == 1492000898
+  far(x = from_raw(-9223372036854775807), y = from_raw(0), z = from_raw(1), deep = 1) == 1492000898
+  far(x = from_raw(-9223372036854775807), y = from_raw(0), z = from_raw(-1), deep = 1) == 1035795572
+  far(x = from_raw(9223372036854775806), y = from_raw(-9223372036854775807), z = from_raw(-9223372036854775807), deep = 1) == 879412960
+  far(x = from_raw(4194304), y = from_raw(9223372036854775806), z = from_raw(-1), deep = 1) == 4042761452
+  far(x = from_raw(9223372036854775807), y = from_raw(-3), z = from_raw(9223372036854775807), deep = 1) == 1035793588
+}

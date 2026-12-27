@@ -1,0 +1,5 @@
+/// A.
+module Aone
+const wide: i32 = 64
+fn f(x: fixed64) -> fixed64 { return x + (wide - 1) }
+example { f(x = 1) == 64 }

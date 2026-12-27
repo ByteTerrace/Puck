@@ -1,0 +1,12 @@
+/// C.
+raw module Cthree
+import Texts
+fn f(v: u64, floats: bool) -> u32 {
+  let line = stack(Texts.Writer(to = stack([u8; 1024])))
+  line.write("FRM02: pipeline ")
+  line.write_number(v)
+  if floats { line.write(" (float64 bits)") }
+  line.write(": it spills")
+  return line.used
+}
+example { f(v = 5, floats = true) > 4 }

@@ -1,0 +1,6 @@
+/// P.
+module Made
+struct S { low: u32 = 1 high: u32 = 2 } where low < high
+fn f(s: S) -> u32 { return 100 / (s.high - s.low) }
+example { let s = stack([S; 2])
+ f(s = s[1]) == 100 }

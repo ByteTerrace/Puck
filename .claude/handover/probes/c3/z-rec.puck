@@ -1,0 +1,7 @@
+/// A.
+module Aone
+fn f(k: secret u32, d: u32 in 0..2) -> secret u32 depth d + 1 {
+  if d > 0 { return f(k = k, d = d - 1) }
+  return k ^ 3
+}
+example { reveal(f(k = 5, d = 1)) == 6 }

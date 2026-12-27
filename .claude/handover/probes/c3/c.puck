@@ -1,0 +1,11 @@
+/// A.
+module Aone
+enum E { a(u8) b(u32) }
+fn told(e: E) -> u64 { return match e { a(n) { n } b(n) { n } } }
+const t: [E; 2] = [.b(5), .a(3)]
+fn moved(i: u32 in 0..2) -> u64 {
+ let s = stack(S)
+ s.e = t[i]
+ return told(e = s.e) }
+struct S { e: E = .b(5) }
+example { moved(i = 0) == 5 and moved(i = 1) == 3 }

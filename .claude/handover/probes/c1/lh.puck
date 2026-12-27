@@ -1,0 +1,8 @@
+/// P.
+module Made
+const t: [u32; 4] = [10, 11, 12, 13]
+struct S { v: u32x3 } where all(v < 4)
+fn f(s: &S, x: u32) -> u32 { s.v.y = x
+ return t[s.v.y] }
+example { let s = stack(S)
+ f(s = &s, x = 9) == 98 }

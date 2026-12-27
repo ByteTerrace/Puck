@@ -1,0 +1,14 @@
+/// B.
+module Btwo
+fn same(n: u32, m: u32) -> bool { return n == m }
+fn spill(n: u32) -> bool {
+  return same(n, 4)
+      or same(n, 5)
+      or same(n, 6)
+      or same(n, 7)
+}
+fn f(v: u64, k: u32) -> bool {
+  if v == 0 or not spill(n = k) { return false }
+  return true
+}
+example { f(v = 5, k = 4) }

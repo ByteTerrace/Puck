@@ -1,0 +1,5 @@
+/// P.
+module Made
+const t: [u32; 4] = [10, 11, 12, 13]
+fn f(v: u32x3) -> u32 { return if any(v < 4) then t[v.y] else 99 }
+example { f(v = (1, 9, 0)) == 98 }

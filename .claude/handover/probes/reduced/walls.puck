@@ -1,0 +1,24 @@
+module Walls
+
+export state {
+  set: [bool; 4]
+}
+
+begin {
+  for k in 0..4 { set[k] = k % 2 == 0 }
+}
+
+module Holder
+input walls: Walls
+
+export state {
+  held: u32 = 0
+}
+
+fn one() -> u32 { return 1 }
+
+example {
+  let floor = stack(Walls.State)
+  let own = stack(State)
+  own.held == 0
+}

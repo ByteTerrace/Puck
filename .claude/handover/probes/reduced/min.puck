@@ -1,0 +1,37 @@
+module Made
+struct S0 { m0: u64 m1: u64 m3: u64 m4: u64 m5: u64 m7: u64 m8: u64 m9: u64 }
+fn pass0(a: S0, b: S0, times: u32) -> S0 {
+  var x = a
+  return x
+}
+fn all(v0_in: S0, v1_in: S0, v2_in: S0, v3_in: S0, v4_0_in: S0, c: bool, d: bool, k: u32 in 0..4, is0: S0, is1: S0, is4_0: S0) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  var v2 = v2_in
+  var v3 = v3_in
+  let v4 = stack([S0; 1])
+  v4[0] = v4_0_in
+  let u: u32 = 0
+    v1 = v4[0]
+  for i0 in 0..4 {
+    let t14 = v4[0] v4[0] = v2 v2 = t14
+    if i0 == 0 {
+      v0 = v1
+      v2 = if c then v3 else v3
+    } else {
+      v1 = pass0(a = v3, b = v2, times = 2)
+      v4[0] = v1
+    }
+      v3 = pass0(a = v0, b = v2, times = 2)
+      v3 = if i0 == 0 then v3 else v2
+  }
+  var bad: u32 = 0
+  if v4[0].m9 != is4_0.m9 { bad = bad | 16 }
+  return wrap(bad * 256 + u)
+}
+fn far(v0_in: S0, v1_in: S0, v2_in: S0, v3_in: S0, v4_0_in: S0, c: bool, d: bool, k: u32 in 0..4, is0: S0, is1: S0, is4_0: S0, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  return all(v0_in = v0_in, v1_in = v1_in, v2_in = v2_in, v3_in = v3_in, v4_0_in = v4_0_in, c = c, d = d, k = k, is0 = is0, is1 = is1, is4_0 = is4_0)
+}
+example {
+  far(v0_in = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 1, m3 = 0, m4 = 0xA3E273EA401FD7E0, m5 = 1, m7 = 0x00A226BEE51F3719, m8 = 0xFFFFFFFFFFFFFFFF, m9 = 0x7E7E20E2060A6C98), v1_in = S0(m0 = 0x93DD3A3BB4E519B3, m1 = 0xFFFFFFFFFFFFFFFF, m3 = 0xC5859FD57891A299, m4 = 1, m5 = 0xFFFFFFFFFFFFFFFF, m7 = 0x9137CEE8AB84C173, m8 = 0xFFFFFFFFFFFFFFFF, m9 = 0), v2_in = S0(m0 = 0x713B93D8D7B98CD2, m1 = 0, m3 = 0xABA6B3E0B3F1E9EB, m4 = 0xDDC3CDFB64E06517, m5 = 1, m7 = 0x0D3390DB78F8EB32, m8 = 0x5E11F787B5FCC5DB, m9 = 0xFFFFFFFFFFFFFFFF), v3_in = S0(m0 = 1, m1 = 0x4BECFB953F8A8631, m3 = 0xAE6D8DCD827377DB, m4 = 0x8B2E53468FEE0B0C, m5 = 1, m7 = 0, m8 = 1, m9 = 1), v4_0_in = S0(m0 = 0xB250348E5267C3F0, m1 = 0xFFFFFFFFFFFFFFFF, m3 = 0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 0, m7 = 0xFFFFFFFFFFFFFFFF, m8 = 0x367736177790FF56, m9 = 0x70243967EF7AFBEB), c = true, d = true, k = 1, is0 = S0(m0 = 0x713B93D8D7B98CD2, m1 = 0, m3 = 0xABA6B3E0B3F1E9EB, m4 = 0xDDC3CDFB64E06517, m5 = 1, m7 = 0x0D3390DB78F8EB32, m8 = 0x5E11F787B5FCC5DB, m9 = 0xFFFFFFFFFFFFFFFF), is1 = S0(m0 = 0xB250348E5267C3F0, m1 = 0xFFFFFFFFFFFFFFFF, m3 = 0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 0, m7 = 0xFFFFFFFFFFFFFFFF, m8 = 0x367736177790FF56, m9 = 0x70243967EF7AFBEB), is4_0 = S0(m0 = 0xB250348E5267C3F0, m1 = 0xFFFFFFFFFFFFFFFF, m3 = 0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 0, m7 = 0xFFFFFFFFFFFFFFFF, m8 = 0x367736177790FF56, m9 = 0x70243967EF7AFBEB), deep = 1) == 0
+}

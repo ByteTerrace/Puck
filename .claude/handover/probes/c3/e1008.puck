@@ -1,0 +1,124 @@
+/// Drawn by tools/fuzz.
+module Made
+fn from3(a: fixed64, b: fixed64) -> fixed64 { return clamp(a, from_raw(-9223372036854775807), from_raw(9223372036854775807)) }
+fn from4(a: fixed64, b: fixed64) -> fixed64 { return min(a, b) }
+fn from5(a: fixed64, b: fixed64) -> fixed64 { return clamp(a, from_raw(-9223372036854775801), from_raw(9223372036854775807)) }
+fn from6(a: fixed64, b: fixed64) -> fixed64 { return from_raw(wrap(raw(a) + 1)) }
+fn from7(a: fixed64, b: fixed64) -> fixed64 { return clamp(a, from_raw(3), from_raw(10)) }
+fn from8(a: fixed64, b: fixed64) -> fixed64 { return max(a, b) }
+fn is0(a: fixed64, b: fixed64) -> bool { return a != b }
+fn is1(a: fixed64, b: fixed64) -> bool { return a == from_raw(9223372036854775807) }
+fn is2(a: fixed64, b: fixed64) -> bool { return a == from_raw(-9223372036854775807) }
+fn are3(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool { return a <= from_raw(9223372036854775807) and c != from_raw(1) }
+fn is4(a: fixed64, b: fixed64) -> bool { return a == b }
+fn is5(a: fixed64, b: fixed64) -> bool { return a == from_raw(9223372036854775807) }
+fn is6(a: fixed64, b: fixed64) -> bool { return a != b }
+fn is7(a: fixed64, b: fixed64) -> bool { return a >= b }
+fn is8(a: fixed64, b: fixed64) -> bool { return a <= from_raw(5172551416824142948) }
+fn is10(a: fixed64, b: fixed64) -> bool { return a >= from_raw(11) }
+fn is11(a: fixed64, b: fixed64) -> bool { return a >= from_raw(11) }
+fn is12(a: fixed64, b: fixed64) -> bool { return a == from_raw(3) }
+fn is13(a: fixed64, b: fixed64) -> bool { return a == b }
+fn start14(a: fixed64) -> fixed64 { return from_raw((raw(a) & 7) + 1) }
+fn are15(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool { return a != b or c != from_raw(5) }
+fn is16(a: fixed64, b: fixed64) -> bool { return a == from_raw(9) }
+fn is17(a: fixed64, b: fixed64) -> bool { return a <= from_raw(3) }
+fn is18(a: fixed64, b: fixed64) -> bool { return a != from_raw(12) }
+fn is19(a: fixed64, b: fixed64) -> bool { return a == from_raw(-1) }
+fn is20(a: fixed64, b: fixed64) -> bool { return a == from_raw(1) }
+fn all(x: fixed64, y: fixed64, z: fixed64) -> u32 {
+  let v3 = from3(a = z, b = x)
+  let v4 = from4(a = x, b = z)
+  let v5 = from5(a = x, b = z)
+  let v6 = from6(a = v4, b = v5)
+  let v7 = from7(a = x, b = v6)
+  let v8 = from8(a = v7, b = v3)
+  var w = y
+  var h: u32 = 0
+  if is0(a = v3, b = v4) or is1(a = v4, b = v4) {
+    h = wrap(h * 31 + wrap(u32(raw(v5))))
+    if not is2(a = v4, b = v4) {
+      if are3(a = v4, b = v4, c = v4, d = v4) {
+        h = wrap(h * 31 + wrap(u32(raw(v7))))
+      }
+    } else {
+      if not is4(a = v4, b = y) {
+        h = wrap(h * 31 + wrap(u32(raw(v7))))
+        h = wrap(h * 31 + wrap(u32(raw(v7))))
+      }
+      w = from_raw(3)
+    }
+    if is5(a = v8, b = v8) {
+      if is6(a = v8, b = w) {
+        if not is7(a = v8, b = w) { return wrap(h * 7 + 241) }
+        h = wrap(h * 31 + wrap(u32(raw(z))))
+        h = wrap(h * 31 + wrap(u32(raw(v6))))
+      }
+    } else {
+      h = wrap(h * 31 + wrap(u32(raw(v5))))
+    }
+  }
+  if is8(a = v7, b = v7) {
+    var p9 = y
+    var n9: u32 = 0
+    var go9 = true
+    while go9 bound 30 {
+      h = wrap(h * 31 + wrap(u32(raw(v4))))
+      p9 = from_raw(wrap(raw(p9) - 1))
+      n9 += 1
+      go9 = p9 > from_raw(11) and n9 < 20
+    }
+    if is10(a = v7, b = v7) or is11(a = v7, b = v7) {
+      if not is12(a = v7, b = v7) {
+        h = wrap(h * 31 + wrap(u32(raw(v4))))
+        h = wrap(h * 31 + wrap(u32(raw(w))))
+        h = wrap(h * 31 + wrap(u32(raw(v4))))
+      }
+    } else {
+      w = v7
+      if not is13(a = v7, b = v8) {
+        h = wrap(h * 31 + wrap(u32(raw(v7))))
+        h = wrap(h * 31 + wrap(u32(raw(v7))))
+      }
+    }
+    h = wrap(h * 31 + wrap(u32(raw(v4))))
+  }
+  var p14 = start14(a = v6)
+  while p14 != from_raw(1) bound 20 {
+    if are15(a = v7, b = z, c = v7, d = v7) { return h }
+    if is16(a = v7, b = v7) {
+      if is17(a = v7, b = v7) and is18(a = v7, b = v7) { return wrap(h * 7 + 931) }
+    } else {
+      if not is19(a = w, b = w) {
+        h = wrap(h * 31 + wrap(u32(raw(p14))))
+        h = wrap(h * 31 + wrap(u32(raw(z))))
+      } else {
+        h = wrap(h * 31 + wrap(u32(raw(v7))))
+      }
+    }
+    if is20(a = w, b = w) { return wrap(h * 7 + 641) }
+    p14 = from_raw(wrap(raw(p14) - 1))
+  }
+  w = v5
+  w = from_raw(0)
+  return wrap(h * 31 + wrap(u32(raw(w))))
+}
+fn far(x: fixed64, y: fixed64, z: fixed64, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(x = x, y = y, z = z, deep = deep - 1) }
+  return all(x = x, y = y, z = z)
+}
+
+example {
+  far(x = from_raw(9223372036854775807), y = from_raw(-9223372036854775800), z = from_raw(-9223372036854775801), deep = 1) == 6944
+  far(x = from_raw(3), y = from_raw(-9223372036854775807), z = from_raw(9223372036854775807), deep = 1) == 3571132037
+  far(x = from_raw(-9223372036854775807), y = from_raw(11), z = from_raw(-9223372036854775807), deep = 1) == 32
+  far(x = from_raw(-9223372036854775807), y = from_raw(1), z = from_raw(2), deep = 1) == 203270752
+  far(x = from_raw(9223372036854775807), y = from_raw(1), z = from_raw(9223372036854775807), deep = 1) == 2809533677
+  far(x = from_raw(9223372036854775806), y = from_raw(8), z = from_raw(3), deep = 1) == 96
+  far(x = from_raw(-9223372036854775806), y = from_raw(12), z = from_raw(36), deep = 1) == 2009973131
+  far(x = from_raw(5172551416824142948), y = from_raw(7606706066696047245), z = from_raw(9223372036854775807), deep = 1) == 3953107384
+  far(x = from_raw(-9223372036854775807), y = from_raw(-3334065469149711415), z = from_raw(12), deep = 1) == 2069666368
+  far(x = from_raw(8129777738452445551), y = from_raw(-9223372036854775806), z = from_raw(10), deep = 1) == 320
+  far(x = from_raw(28), y = from_raw(4), z = from_raw(9223372036854775806), deep = 1) == 3688260782
+  far(x = from_raw(-9223372036854775807), y = from_raw(11), z = from_raw(61), deep = 1) == 2069666368
+}

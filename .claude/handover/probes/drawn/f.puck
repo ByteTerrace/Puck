@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn low(x: fixed64) -> u32 { return wrap(u32(wrap(raw(x) + 1)) * 31 + wrap(u32(raw(x)))) }
+example { low(x = from_raw(greatest(i64))) == greatest(u32) and low(x = from_raw(0)) == 31 }

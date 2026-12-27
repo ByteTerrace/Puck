@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(b: fixed64, u: unit64) -> fixed64 { return b + sqrt(abs(u) * 7) }
+example { f(b = 1, u = 0) == 1 }

@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(w: unit64, b: fixed64, u: unit64) -> i64 { return raw(w * (b + sqrt(abs(u) * 0.5))) }
+example { f(w = 1, b = 1, u = 0.5) == 98304 }

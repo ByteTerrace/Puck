@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(a: u32x4) -> bool { return a == (1, 0, 0, 0) }
+example { f(a = (1, 0, 0, 0)) }

@@ -1,0 +1,5 @@
+/// A.
+module Aone
+fn f(u: unit64) -> fixed64 { let a: fixed64 = u / 0.5
+ return a }
+example { f(u = 1.5) == 3 }

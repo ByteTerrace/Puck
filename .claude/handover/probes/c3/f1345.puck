@@ -1,0 +1,45 @@
+// Right as well: R007
+/// Drawn by tools/fuzz.
+module Made
+
+fn at(k: u32 in 0..2) -> u32 in 0..2 { return k }
+fn one(a: fixed64, b: fixed64, c: fixed64, u: unit64, w: unit64, n: i32) -> fixed64 {
+  return (sqrt(abs((w + u) * u)) * c)
+}
+fn far(a: fixed64, b: fixed64, c: fixed64, u: unit64, w: unit64, n: i32, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+  return if deep > 0 then far(a = a, b = b, c = c, u = u, w = w, n = n, deep = deep - 1) else one(a = a, b = b, c = c, u = u, w = w, n = n)
+}
+// How many elements are not what they have to be.
+fn row(a: [fixed64; 12], b: [fixed64; 12], c: [fixed64; 12], u: [unit64; 12], w: [unit64; 12], n: [i32; 12], want: [fixed64; 12]) -> u32 {
+  let all = stack([fixed64; 12])
+  for i in 0..12 { all[i] = (sqrt(abs((w[i] + u[i]) * u[i])) * c[i]) }
+  var wrong: u32 = 0
+  for i in 0..12 { if all[i] != want[i] { wrong = sat(wrong + 1) } }
+  return wrong
+}
+
+example {
+  far(a = from_raw(0x0000000F), b = from_raw(0x00000B00), c = from_raw(0x00000078), u = unit_from_raw(-0x000E0000), w = unit_from_raw(0x000000A0), n = 0x7FFFFFFF, deep = 1) == from_raw(0x00000000)
+  far(a = from_raw(0x00790001), b = from_raw(0x0009D7D69B4C15AE), c = from_raw(0x00000004), u = unit_from_raw(-0x00000001), w = unit_from_raw(-0x00088A773BFF82F3), n = least(i32), deep = 1) == from_raw(0x00000000)
+  far(a = from_raw(-0x7FFFFFFFFFFFFFFC), b = from_raw(-0x7FFFFFFFFFFFFFFF), c = from_raw(0x7FFFFFFFFFFFFFFD), u = unit_from_raw(-0x7FFFFFFFFFFFFFFD), w = unit_from_raw(0x7FFFFFFFFFFFFFFE), n = 0x77EB986E, deep = 1) == from_raw(0x000000016A09E668)
+  far(a = from_raw(0x0001C33A), b = from_raw(-0x7FFFFFFFFFFFFFFF), c = from_raw(0x003D0000), u = unit_from_raw(0x7FFFFFFFFFFFFFFD), w = unit_from_raw(0x00001822884160BF), n = 0x595B4923, deep = 1) == from_raw(0x007A000C)
+  far(a = from_raw(0x00001822884160C0), b = from_raw(-0x00000008), c = from_raw(-0x002B962E), u = unit_from_raw(0x7FFFFFFFFFFFFFFE), w = unit_from_raw(-0x00000001), n = 0x00000000, deep = 1) == from_raw(-0x00572C5C)
+  far(a = from_raw(0x3DB41EC9907DAEC0), b = from_raw(0x0000000DD078C661), c = from_raw(0x00572C5C), u = unit_from_raw(-0x0000017CDAD698CD), w = unit_from_raw(0x1EDA0F64C83ED761), n = 0x00000008, deep = 1) == from_raw(0x0000093A)
+  far(a = from_raw(0x0002000000000000), b = from_raw(0x9F7E13EB), c = from_raw(0x000000A203BE5E3C), u = unit_from_raw(0x00000000), w = unit_from_raw(0x00007FFF), n = 0x00000003, deep = 1) == from_raw(0x00000000)
+  far(a = from_raw(0x00000018), b = from_raw(0x00000003), c = from_raw(0x0000000B), u = unit_from_raw(0x00000008), w = unit_from_raw(0x00000014), n = least(i32), deep = 1) == from_raw(0x00000000)
+  far(a = from_raw(0x000023F2), b = from_raw(0x0000D000), c = from_raw(-0x000010F1), u = unit_from_raw(0x00000190), w = unit_from_raw(0x4000000000000000), n = 0x00000005, deep = 1) == from_raw(0x00000000)
+  far(a = from_raw(0x00000003), b = from_raw(0x4000000000000000), c = from_raw(0x1200000000000000), u = unit_from_raw(0x4000000000000000), w = unit_from_raw(-0x016D7DBF), n = 0x00000008, deep = 1) == from_raw(0x11FFFFFFFFCC9A51)
+  far(a = from_raw(-0x00000005), b = from_raw(0x00000C00), c = from_raw(0x0000000340000000), u = unit_from_raw(least(i64)), w = unit_from_raw(-0x4000000000000000), n = 0x00000005, deep = 1) == from_raw(0x00000007F5F9B824)
+  far(a = from_raw(-0x00000017), b = from_raw(-0x00000008), c = from_raw(0x0000000C), u = unit_from_raw(-0x00000016), w = unit_from_raw(0x00000013), n = 0x00000001, deep = 1) == from_raw(0x00000000)
+}
+example {
+  row(
+    a = [from_raw(0x0000000F), from_raw(0x00790001), from_raw(-0x7FFFFFFFFFFFFFFC), from_raw(0x0001C33A), from_raw(0x00001822884160C0), from_raw(0x3DB41EC9907DAEC0), from_raw(0x0002000000000000), from_raw(0x00000018), from_raw(0x000023F2), from_raw(0x00000003), from_raw(-0x00000005), from_raw(-0x00000017)],
+    b = [from_raw(0x00000B00), from_raw(0x0009D7D69B4C15AE), from_raw(-0x7FFFFFFFFFFFFFFF), from_raw(-0x7FFFFFFFFFFFFFFF), from_raw(-0x00000008), from_raw(0x0000000DD078C661), from_raw(0x9F7E13EB), from_raw(0x00000003), from_raw(0x0000D000), from_raw(0x4000000000000000), from_raw(0x00000C00), from_raw(-0x00000008)],
+    c = [from_raw(0x00000078), from_raw(0x00000004), from_raw(0x7FFFFFFFFFFFFFFD), from_raw(0x003D0000), from_raw(-0x002B962E), from_raw(0x00572C5C), from_raw(0x000000A203BE5E3C), from_raw(0x0000000B), from_raw(-0x000010F1), from_raw(0x1200000000000000), from_raw(0x0000000340000000), from_raw(0x0000000C)],
+    u = [unit_from_raw(-0x000E0000), unit_from_raw(-0x00000001), unit_from_raw(-0x7FFFFFFFFFFFFFFD), unit_from_raw(0x7FFFFFFFFFFFFFFD), unit_from_raw(0x7FFFFFFFFFFFFFFE), unit_from_raw(-0x0000017CDAD698CD), unit_from_raw(0x00000000), unit_from_raw(0x00000008), unit_from_raw(0x00000190), unit_from_raw(0x4000000000000000), unit_from_raw(least(i64)), unit_from_raw(-0x00000016)],
+    w = [unit_from_raw(0x000000A0), unit_from_raw(-0x00088A773BFF82F3), unit_from_raw(0x7FFFFFFFFFFFFFFE), unit_from_raw(0x00001822884160BF), unit_from_raw(-0x00000001), unit_from_raw(0x1EDA0F64C83ED761), unit_from_raw(0x00007FFF), unit_from_raw(0x00000014), unit_from_raw(0x4000000000000000), unit_from_raw(-0x016D7DBF), unit_from_raw(-0x4000000000000000), unit_from_raw(0x00000013)],
+    n = [0x7FFFFFFF, least(i32), 0x77EB986E, 0x595B4923, 0x00000000, 0x00000008, 0x00000003, least(i32), 0x00000005, 0x00000008, 0x00000005, 0x00000001],
+    want = [from_raw(0x00000000), from_raw(0x00000000), from_raw(0x000000016A09E668), from_raw(0x007A000C), from_raw(-0x00572C5C), from_raw(0x0000093A), from_raw(0x00000000), from_raw(0x00000000), from_raw(0x00000000), from_raw(0x11FFFFFFFFCC9A51), from_raw(0x00000007F5F9B824), from_raw(0x00000000)],
+  ) == 0
+}

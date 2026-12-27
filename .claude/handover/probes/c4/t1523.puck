@@ -1,0 +1,118 @@
+/// Drawn by tools/fuzz.
+module Made
+struct S0 { m0: u64 m1: u64 m2: u64 m3: u64 m4: u64 m5: u64 m6: u64 m7: u64 m8: u64 m9: u64 }
+enum E0 { none_of number(u32) held(S0) }
+fn change0(one: S0) -> S0 {
+  var own = one
+  own.m3 = 0
+  return own
+}
+fn pass0(a: S0, b: S0, times: u32) -> S0 {
+  var x = a
+  var y = b
+  for _ in 0..times {
+    let t = x
+    x = y
+    y = t
+  }
+  return x
+}
+fn all(v0_in: S0, v1_in: S0, v2_in: S0, v3_in: S0, v4_0_in: S0, c: bool, d: bool, k: u32 in 0..4, is0: S0, is1: S0, is4_0: S0) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  var v2 = v2_in
+  var v3 = v3_in
+  let v4 = stack([S0; 1])
+  v4[0] = v4_0_in
+  let u: u32 = 0
+  if c {
+    let t2 = v3 v3 = v0 v0 = t2
+  } else {
+    if d {
+      v3 = v4[0]
+      v2 = change0(one = v2)
+      v0 = v3
+    } else {
+      let t7 = v0 v0 = v4[0] v4[0] = t7
+      v4[0] = v2
+    }
+  }
+  for i0 in 0..2 {
+    v1 = v0
+    v1 = v4[0]
+    let t12 = v4[0] v4[0] = v1 v1 = t12
+  }
+  for i0 in 0..4 {
+    let t14 = v4[0] v4[0] = v2 v2 = t14
+    if i0 == 0 {
+      v2 = if i0 == 0 then v1 else v0
+      v2 = pass0(a = v0, b = v2, times = 1)
+    } else {
+      v1 = pass0(a = v0, b = v4[0], times = 1)
+    }
+    if i0 == 0 {
+      v0 = v1
+      v2 = if c then v3 else v3
+    } else {
+      v1 = pass0(a = v3, b = v2, times = 2)
+      v4[0] = v1
+    }
+    if i0 == 0 {
+      v1 = pass0(a = v4[0], b = v3, times = 1)
+      v3 = pass0(a = v0, b = v2, times = 2)
+      v4[0] = v4[0]
+    } else {
+      v3 = v2
+    }
+    if d {
+      v0 = v2
+    } else {
+      v1 = v4[0]
+      v3 = if i0 == 0 then v3 else v2
+    }
+  }
+  var bad: u32 = 0
+  if v0.m0 != is0.m0 { bad = bad | 1 }
+  if v0.m1 != is0.m1 { bad = bad | 1 }
+  if v0.m2 != is0.m2 { bad = bad | 1 }
+  if v0.m3 != is0.m3 { bad = bad | 1 }
+  if v0.m4 != is0.m4 { bad = bad | 1 }
+  if v0.m5 != is0.m5 { bad = bad | 1 }
+  if v0.m6 != is0.m6 { bad = bad | 1 }
+  if v0.m7 != is0.m7 { bad = bad | 1 }
+  if v0.m8 != is0.m8 { bad = bad | 1 }
+  if v0.m9 != is0.m9 { bad = bad | 1 }
+  if v1.m0 != is1.m0 { bad = bad | 2 }
+  if v1.m1 != is1.m1 { bad = bad | 2 }
+  if v1.m2 != is1.m2 { bad = bad | 2 }
+  if v1.m3 != is1.m3 { bad = bad | 2 }
+  if v1.m4 != is1.m4 { bad = bad | 2 }
+  if v1.m5 != is1.m5 { bad = bad | 2 }
+  if v1.m6 != is1.m6 { bad = bad | 2 }
+  if v1.m7 != is1.m7 { bad = bad | 2 }
+  if v1.m8 != is1.m8 { bad = bad | 2 }
+  if v1.m9 != is1.m9 { bad = bad | 2 }
+  if v4[0].m0 != is4_0.m0 { bad = bad | 16 }
+  if v4[0].m1 != is4_0.m1 { bad = bad | 16 }
+  if v4[0].m2 != is4_0.m2 { bad = bad | 16 }
+  if v4[0].m3 != is4_0.m3 { bad = bad | 16 }
+  if v4[0].m4 != is4_0.m4 { bad = bad | 16 }
+  if v4[0].m5 != is4_0.m5 { bad = bad | 16 }
+  if v4[0].m6 != is4_0.m6 { bad = bad | 16 }
+  if v4[0].m7 != is4_0.m7 { bad = bad | 16 }
+  if v4[0].m8 != is4_0.m8 { bad = bad | 16 }
+  if v4[0].m9 != is4_0.m9 { bad = bad | 16 }
+  return wrap(bad * 256 + u)
+}
+fn far(v0_in: S0, v1_in: S0, v2_in: S0, v3_in: S0, v4_0_in: S0, c: bool, d: bool, k: u32 in 0..4, is0: S0, is1: S0, is4_0: S0, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return far(v0_in = v0_in, v1_in = v1_in, v2_in = v2_in, v3_in = v3_in, v4_0_in = v4_0_in, c = c, d = d, k = k, is0 = is0, is1 = is1, is4_0 = is4_0, deep = deep - 1) }
+  return all(v0_in = v0_in, v1_in = v1_in, v2_in = v2_in, v3_in = v3_in, v4_0_in = v4_0_in, c = c, d = d, k = k, is0 = is0, is1 = is1, is4_0 = is4_0)
+}
+
+example {
+  far(v0_in = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 1, m2 = 0xC66F6BDE11A483D6, m3 = 0, m4 = 0xA3E273EA401FD7E0, m5 = 1, m6 = 0x6E94ECF024B694B8, m7 = 0x00A226BEE51F3719, m8 = 0xFFFFFFFFFFFFFFFF, m9 = 0x7E7E20E2060A6C98), v1_in = S0(m0 = 0x93DD3A3BB4E519B3, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0x8DAA4D85C52B9920, m3 = 0xC5859FD57891A299, m4 = 1, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0x53F38B16A4164962, m7 = 0x9137CEE8AB84C173, m8 = 0xFFFFFFFFFFFFFFFF, m9 = 0), v2_in = S0(m0 = 0x713B93D8D7B98CD2, m1 = 0, m2 = 0xC56451096C092F4B, m3 = 0xABA6B3E0B3F1E9EB, m4 = 0xDDC3CDFB64E06517, m5 = 1, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0x0D3390DB78F8EB32, m8 = 0x5E11F787B5FCC5DB, m9 = 0xFFFFFFFFFFFFFFFF), v3_in = S0(m0 = 1, m1 = 0x4BECFB953F8A8631, m2 = 0x70C655D38A14466E, m3 = 0xAE6D8DCD827377DB, m4 = 0x8B2E53468FEE0B0C, m5 = 1, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0, m8 = 1, m9 = 1), v4_0_in = S0(m0 = 0xB250348E5267C3F0, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0xBD18942980720EBA, m3 = 0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 0, m6 = 0x8D39742E1D25CE0B, m7 = 0xFFFFFFFFFFFFFFFF, m8 = 0x367736177790FF56, m9 = 0x70243967EF7AFBEB), c = true, d = true, k = 1, is0 = S0(m0 = 0x713B93D8D7B98CD2, m1 = 0, m2 = 0xC56451096C092F4B, m3 = 0xABA6B3E0B3F1E9EB, m4 = 0xDDC3CDFB64E06517, m5 = 1, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0x0D3390DB78F8EB32, m8 = 0x5E11F787B5FCC5DB, m9 = 0xFFFFFFFFFFFFFFFF), is1 = S0(m0 = 0xB250348E5267C3F0, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0xBD18942980720EBA, m3 = 0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 0, m6 = 0x8D39742E1D25CE0B, m7 = 0xFFFFFFFFFFFFFFFF, m8 = 0x367736177790FF56, m9 = 0x70243967EF7AFBEB), is4_0 = S0(m0 = 0xB250348E5267C3F0, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0xBD18942980720EBA, m3 = 0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 0, m6 = 0x8D39742E1D25CE0B, m7 = 0xFFFFFFFFFFFFFFFF, m8 = 0x367736177790FF56, m9 = 0x70243967EF7AFBEB), deep = 1) == 0
+  far(v0_in = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 1, m2 = 0, m3 = 0x283EB2F18E1EBF0B, m4 = 0x3BDB699545912DBE, m5 = 0xB907D1DA9F0AB615, m6 = 0x4C41F4B1DD0B4959, m7 = 0, m8 = 1, m9 = 0x3D1CFFA64C4B89E6), v1_in = S0(m0 = 0, m1 = 1, m2 = 0x051854D154318A61, m3 = 0x657A4CE79222C993, m4 = 1, m5 = 0xEC9C5B933212B585, m6 = 0xD67710D84CEBF9B1, m7 = 0x1790489CF8866CCF, m8 = 0, m9 = 0xF1AB3DC2F1BD32D6), v2_in = S0(m0 = 1, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0x028B40EAEC1E6D7A, m3 = 0xB4BDC9BD4B5E399D, m4 = 0x57E6797763A44F7C, m5 = 0, m6 = 0x8470852DED5A49E6, m7 = 0x42E5E4CAB09854BF, m8 = 0xEB1E4C83FC6C8847, m9 = 0xF2E58745FE3E1E4B), v3_in = S0(m0 = 1, m1 = 1, m2 = 0, m3 = 0, m4 = 0x9A47131D5E38156B, m5 = 0, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0xFFFFFFFFFFFFFFFF, m8 = 1, m9 = 0xEB2DE5EB76D20E86), v4_0_in = S0(m0 = 0x7BCE688E7792C2AB, m1 = 0x80894C726EB20FD7, m2 = 0x74CA54C6337D64A0, m3 = 0, m4 = 0x7F66EA1F29A04B45, m5 = 0x93BEF8DA1449A996, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0xF07AFB93F44E13F3, m8 = 0, m9 = 0xD37DA3902D3F96C2), c = true, d = true, k = 0, is0 = S0(m0 = 1, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0x028B40EAEC1E6D7A, m3 = 0xB4BDC9BD4B5E399D, m4 = 0x57E6797763A44F7C, m5 = 0, m6 = 0x8470852DED5A49E6, m7 = 0x42E5E4CAB09854BF, m8 = 0xEB1E4C83FC6C8847, m9 = 0xF2E58745FE3E1E4B), is1 = S0(m0 = 0x7BCE688E7792C2AB, m1 = 0x80894C726EB20FD7, m2 = 0x74CA54C6337D64A0, m3 = 0, m4 = 0x7F66EA1F29A04B45, m5 = 0x93BEF8DA1449A996, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0xF07AFB93F44E13F3, m8 = 0, m9 = 0xD37DA3902D3F96C2), is4_0 = S0(m0 = 0x7BCE688E7792C2AB, m1 = 0x80894C726EB20FD7, m2 = 0x74CA54C6337D64A0, m3 = 0, m4 = 0x7F66EA1F29A04B45, m5 = 0x93BEF8DA1449A996, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0xF07AFB93F44E13F3, m8 = 0, m9 = 0xD37DA3902D3F96C2), deep = 1) == 0
+  far(v0_in = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 0xD2ABAD44564E64FC, m2 = 0, m3 = 0xFFFFFFFFFFFFFFFF, m4 = 0xECA476B0633DB010, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0x18A754CFCC9F5801, m7 = 0xECA2E1BEA3BC9EDE, m8 = 0xFFFFFFFFFFFFFFFF, m9 = 0x39EF8615B65BA590), v1_in = S0(m0 = 0x51E62860D4D6E0E6, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 1, m4 = 0x65361BE6EC8B33B2, m5 = 0x2C5434C0938DF924, m6 = 0xCC40FEDD0E60D93F, m7 = 1, m8 = 0xFFFFFFFFFFFFFFFF, m9 = 0xFFFFFFFFFFFFFFFF), v2_in = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 1, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 0x7F71AD8F5762B381, m4 = 0xB2FFB077FBBAB494, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0x92EF241B98DABB71, m7 = 0xAA56B572D2B895B6, m8 = 0, m9 = 0xFFFFFFFFFFFFFFFF), v3_in = S0(m0 = 0x37A528AEB317B13D, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0x8B43B35EE6DF96CA, m3 = 0x01D3217C3F5C45A1, m4 = 0x14A1C605A360AFE4, m5 = 0xA34842FB1D37938E, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 1, m8 = 1, m9 = 0xFFFFFFFFFFFFFFFF), v4_0_in = S0(m0 = 0x5A947F4762DFB599, m1 = 0x58B8169A337A6B93, m2 = 0, m3 = 0xF0EC07E476BE302A, m4 = 0xC78DE807B93BB9C7, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 1, m8 = 1, m9 = 0), c = false, d = true, k = 0, is0 = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 1, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 0, m4 = 0xB2FFB077FBBAB494, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0x92EF241B98DABB71, m7 = 0xAA56B572D2B895B6, m8 = 0, m9 = 0xFFFFFFFFFFFFFFFF), is1 = S0(m0 = 0x5A947F4762DFB599, m1 = 0x58B8169A337A6B93, m2 = 0, m3 = 0xF0EC07E476BE302A, m4 = 0xC78DE807B93BB9C7, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 1, m8 = 1, m9 = 0), is4_0 = S0(m0 = 0x5A947F4762DFB599, m1 = 0x58B8169A337A6B93, m2 = 0, m3 = 0xF0EC07E476BE302A, m4 = 0xC78DE807B93BB9C7, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 1, m8 = 1, m9 = 0), deep = 1) == 0
+  far(v0_in = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 1, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 0xE60C0E1C265D27F5, m4 = 1, m5 = 0xD95A90922F102EBF, m6 = 0xEC12E1462EB07484, m7 = 0, m8 = 0x47F95BEEAF27C8CF, m9 = 0), v1_in = S0(m0 = 0x7562F4AA21619164, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0, m3 = 0xA69BBA95D08CC315, m4 = 1, m5 = 0xA5ED53D987515847, m6 = 1, m7 = 0xD30B9E101B8E1CF9, m8 = 0xAB320BB1774C1DF0, m9 = 0x7893D56D2289DB40), v2_in = S0(m0 = 0x15069B846B630EB6, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0x49C450EB3FDFCA1C, m3 = 0, m4 = 1, m5 = 0xDBDE011CB76F53B3, m6 = 0x4D37A3691E48CBE3, m7 = 0, m8 = 0x9EBD4E0C4413974D, m9 = 0), v3_in = S0(m0 = 0xB7C8BF07AAC4979B, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 1, m3 = 1, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 1, m6 = 0xA9DE7A6B9EFBF97F, m7 = 0x9D6ABEEDD8D4C361, m8 = 1, m9 = 1), v4_0_in = S0(m0 = 0xFF934C53E9FFDDB3, m1 = 0, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 0, m4 = 1, m5 = 0x671FFA651E60D56A, m6 = 1, m7 = 0x940E27829BA60FCE, m8 = 1, m9 = 0), c = false, d = true, k = 2, is0 = S0(m0 = 0x15069B846B630EB6, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0x49C450EB3FDFCA1C, m3 = 0, m4 = 1, m5 = 0xDBDE011CB76F53B3, m6 = 0x4D37A3691E48CBE3, m7 = 0, m8 = 0x9EBD4E0C4413974D, m9 = 0), is1 = S0(m0 = 0xFF934C53E9FFDDB3, m1 = 0, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 0, m4 = 1, m5 = 0x671FFA651E60D56A, m6 = 1, m7 = 0x940E27829BA60FCE, m8 = 1, m9 = 0), is4_0 = S0(m0 = 0xFF934C53E9FFDDB3, m1 = 0, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 0, m4 = 1, m5 = 0x671FFA651E60D56A, m6 = 1, m7 = 0x940E27829BA60FCE, m8 = 1, m9 = 0), deep = 1) == 0
+  far(v0_in = S0(m0 = 0x0F455BAB38598C58, m1 = 0xFFFFFFFFFFFFFFFF, m2 = 0, m3 = 0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 0xF05091DA848218B4, m6 = 0x60666108C2B83004, m7 = 0xA7427C058E7CC1B9, m8 = 0, m9 = 0x6557122E7FFF629F), v1_in = S0(m0 = 1, m1 = 0, m2 = 0xCB22AA0E4F91D3B3, m3 = 1, m4 = 0x35769A877C4487CB, m5 = 0xC1AF906FD5173A0D, m6 = 0x411C50B83EA3D41C, m7 = 0xF813F29FC1CDD767, m8 = 0, m9 = 0), v2_in = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 0x13C9D7CDC734E58C, m2 = 0, m3 = 1, m4 = 1, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0x4D510A5BCCB5251F, m8 = 0x4041125E7814B55E, m9 = 0), v3_in = S0(m0 = 0x1545EF4525F56BE9, m1 = 1, m2 = 0xFFFFFFFFFFFFFFFF, m3 = 0xE1CAD57F67C855F0, m4 = 0xFFFFFFFFFFFFFFFF, m5 = 1, m6 = 1, m7 = 1, m8 = 0xBD15CDF931DE06ED, m9 = 0xB15639DB07A21DE6), v4_0_in = S0(m0 = 0x1255A815E3F97612, m1 = 0x5A987FC064C4C429, m2 = 1, m3 = 0xAF0EF3A228F93321, m4 = 0xDF879DEFE5F16875, m5 = 0xB418043E492629C5, m6 = 0, m7 = 0x8122D1E7626A3D0A, m8 = 1, m9 = 0xEFABAAFEC1EA0A56), c = true, d = true, k = 2, is0 = S0(m0 = 0xFFFFFFFFFFFFFFFF, m1 = 0x13C9D7CDC734E58C, m2 = 0, m3 = 1, m4 = 1, m5 = 0xFFFFFFFFFFFFFFFF, m6 = 0xFFFFFFFFFFFFFFFF, m7 = 0x4D510A5BCCB5251F, m8 = 0x4041125E7814B55E, m9 = 0), is1 = S0(m0 = 0x1255A815E3F97612, m1 = 0x5A987FC064C4C429, m2 = 1, m3 = 0xAF0EF3A228F93321, m4 = 0xDF879DEFE5F16875, m5 = 0xB418043E492629C5, m6 = 0, m7 = 0x8122D1E7626A3D0A, m8 = 1, m9 = 0xEFABAAFEC1EA0A56), is4_0 = S0(m0 = 0x1255A815E3F97612, m1 = 0x5A987FC064C4C429, m2 = 1, m3 = 0xAF0EF3A228F93321, m4 = 0xDF879DEFE5F16875, m5 = 0xB418043E492629C5, m6 = 0, m7 = 0x8122D1E7626A3D0A, m8 = 1, m9 = 0xEFABAAFEC1EA0A56), deep = 1) == 0
+}

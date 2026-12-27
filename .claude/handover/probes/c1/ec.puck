@@ -1,0 +1,7 @@
+/// P.
+module Made
+struct P { x: i32 y: u64 }
+enum E { a(P) b(bool) c(u8 in 3..9) d(fixed64) }
+const t: [E; 4] = [.a(P(x = -5, y = 1 << 40)), .b(true), .c(4), .d(1.5)]
+fn f(k: u32 in 0..4) -> i64 { return match t[k] { a(p) { i64(p.x) + i64(p.y >> 40) } b(q) { if q then 1 else 0 } c(x) { x } d(z) { floor(z * 2) } } }
+example { f(k = 0) == -4 and f(k = 1) == 1 and f(k = 2) == 4 and f(k = 3) == 3 }

@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn mix(x: fixed64) -> u32 { return wrap(wrap(u32(raw(from_raw(wrap(raw(x) + 1))))) * 31 + wrap(u32(raw(x)))) }
+example { mix(x = from_raw(greatest(i64))) == 30 and mix(x = 0) == 31 }

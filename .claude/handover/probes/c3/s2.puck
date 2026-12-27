@@ -1,0 +1,4 @@
+/// A.
+module Aone
+fn f(a: fixed64, u: unit64) -> fixed64 { return a * sqrt(abs(u) * 9) }
+example { f(a = 1, u = 1) == 3 }
