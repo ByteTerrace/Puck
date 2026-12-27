@@ -25,6 +25,7 @@ module Relations
 import Bounds
 import Core
 import Edges
+import Integers
 import Kinds
 import Lists
 import Pir
@@ -636,7 +637,7 @@ export positional fn whole_factor(r: &Relations, step: Core.Step) -> Edges.End? 
 }
 
 // The number [times] of a sum turned around ([Sum.is_far]).
-positional fn opposite(times: i256) -> i256 { return if times == least(i256) then times else -times }
+export positional fn opposite(times: i256) -> i256 { return if times == least(i256) then times else -times }
 
 /// The number that [end] is, if a sum counts it: one of `i256` that has an opposite.
 export positional fn counted(end: Edges.End) -> i256? {
@@ -730,14 +731,7 @@ positional fn factor(s: &Sum) -> i256 in 1.. {
 positional fn common(a: i256, b: i256) -> i256 {
   if a == 1 or b == 1 { return 1 }
   if a <= greatest(i64) and b <= greatest(i64) and a >= 0 and b >= 0 {
-    var x: u64 = wrap(u64(a))
-    var y: u64 = wrap(u64(b))
-    while y != 0 bound 128 {
-      let rest = x % y
-      x = y
-      y = rest
-    }
-    return x
+    return Integers.gcd(a = wrap(u64(a)), b = wrap(u64(b)))
   }
   var x = a
   var y = b

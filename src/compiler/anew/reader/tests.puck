@@ -9,6 +9,7 @@ module Tests
 import Amounts
 import Bodies
 import Core
+import Crowding
 import Desks
 import Writing
 import Draft
@@ -150,6 +151,7 @@ positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Tri
     c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.name(one, 0), type = type, node = one))
     one = c.s.after(list, one)
   }
+  if sort == .property or sort == .identity { Crowding.change(&c, from) }
   c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.run("example.report"), type = c.s.plain(.ptr)))
   row.params = Spans.since(at = from, end = c.s.m.params.count)
   row.gives = c.s.plain(.u32)
@@ -195,6 +197,7 @@ positional fn body(c: &Writing.Writer, own: Owner, at: u32, row: Modules.Functio
     last = if sort == .workload and count > 0 then c.s.part(block, count - 1) else nowhere,
   )
   for k in 0..c.draft.locals.count { Testing.names(&c, k) }
+  Crowding.begin(&c, row)
   Playing.begin(&c, block)
   Bodies.block(&c, block)
   if not c.draft.is_dead { c.draft.give_back(stack([c.draft.number(c.s.plain(.u32), 0)])) }

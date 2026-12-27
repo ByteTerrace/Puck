@@ -157,9 +157,9 @@ export positional fn make(h: &Making, order: Order) -> bool {
   }
   let origins = stack(Sealing.Origins)
   Sealing.renumbered(&origins, &h.versions, &h.steps, &h.room)
-  if order.target == .web { return web(&h, &origins, asked.root, begins(order), &told) }
-  if order.target == .arm64 { return arm(&h, &origins) }
-  if not row.registers { return refuse(&h, "the target has no code") }
+  if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
+  if row.way == .objects { return objects(&h, &origins, order.target) }
+  if row.way == .none { return refuse(&h, "the target has no code") }
   if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
     return refuse(&h, "no module has a function `entry`, where a program begins")
   }
@@ -262,7 +262,7 @@ positional fn root_of(h: &Making) -> u32? {
 positional fn asks(h: &Making, order: Order, asked: &Asked) {
   let p = &h.program
   let root = asked.root
-  if order.shaders and order.target != .web { asks_stages(&h) }
+  if order.shaders and Targets.row(order.target).way != .module { asks_stages(&h) }
   if Targets.row(order.target).upper {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
@@ -283,7 +283,7 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
   }
   let m = &(p.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return }
   if not order.is_library { if let at = entry_of(&m) { let _ = h.versions.asked(root, at, 0) } }
-  if order.target == .web or order.is_library {
+  if Targets.row(order.target).way == .module or order.is_library {
     for k in 0..m.functions.count {
       let f = m.functions.get(k) else { break }
       if exported(f) { let _ = h.versions.asked(root, k, 0) }
@@ -444,7 +444,9 @@ positional fn web(
   return true
 }
 
-positional fn arm(h: &Making, origins: &Sealing.Origins) -> bool {
+// The code of each function by itself, for who links it.
+positional fn objects(h: &Making, origins: &Sealing.Origins, target: Targets.Which) -> bool {
+  let row = Targets.row(target)
   let m = &h.steps
   let names = Selection.index(&h.room, &m)
   let working = stack(Arenas.Arena)
@@ -455,11 +457,7 @@ positional fn arm(h: &Making, origins: &Sealing.Origins) -> bool {
     working.reset(0)
     let w = stack(Isel.Work)
     w.s.room.open(&working.source)
-    w.s.chip = .arm64
-    w.s.names = names
-    w.s.platform = .sysv
-    w.s.executable = true
-    w.s.upper = false
+    Targets.prepare(target, &w, names, .sysv, true)
     if not Pir.show(of = &m, function = f, to = &w.s.body) {
       is_right = refuse(&h, no_memory)
       break
@@ -468,10 +466,10 @@ positional fn arm(h: &Making, origins: &Sealing.Origins) -> bool {
     let out = stack(Emitted.Code)
     Targets.compile(&w, &m, [], f.inbound != .puck, &h.kept.source, &out)
     if w.s.fault != .none or out.fault != .none {
-      is_right = refuse(&h, "a fault of puckc: a function has no code for ARM64")
+      is_right = refuse(&h, h.room.joined(["a fault of puckc: a function has no code for ", row.told]))
       break
     }
-    if not Sealing.arm(&h.program, &origins, &h.versions, &m, f.name, &out, &h.room) {
+    if not Sealing.object(&h.program, &origins, &h.versions, &m, row.chip, f.name, &out, &h.room) {
       is_right = false
       break
     }

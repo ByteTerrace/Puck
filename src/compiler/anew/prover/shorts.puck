@@ -7,6 +7,7 @@
 /// Each costs a few operations of 64 bits. A common divisor is looked for only where no factor is 1 or -1.
 module Shorts
 import Edges
+import Integers
 
 /// The most atoms of one.
 export const most: u32 = 4
@@ -36,8 +37,7 @@ export positional fn held(end: Edges.End) -> i64? {
 /// The greatest whole number that is no more than [a] over [by], which is above zero.
 export positional fn floor(a: i64, by: i64) -> i64 {
   if by <= 1 { return a }
-  let made = a / by
-  return if a < 0 and a % by != 0 then sat(made - 1) else made
+  return Integers.floor_divide(a = a, b = by)
 }
 
 /// [times] without its sign. The least number, which has no opposite, stays.
@@ -76,14 +76,7 @@ export positional fn put(s: &Short, atom: u32, times: i64) -> bool {
 /// The greatest number by which both [a] and [b] can be divided, neither of which is below zero.
 export positional fn common(a: i64, b: i64) -> i64 {
   if a == 1 or b == 1 { return 1 }
-  var x = a
-  var y = b
-  while y > 0 bound 128 {
-    let rest = x % y
-    x = y
-    y = rest
-  }
-  return x
+  return wrap(i64(Integers.gcd(a = wrap(u64(a)), b = wrap(u64(b)))))
 }
 
 /// What the factors of all atoms of [s] have in common, or 1 for a sum without any.

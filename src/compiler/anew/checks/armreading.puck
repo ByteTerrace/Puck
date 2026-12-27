@@ -7,15 +7,13 @@ import Arm64Instructions
 import Lastcheck
 import Texts
 
+// How the names of the instructions that read and write in one step begin.
+const atomics: [[u8]] = ["cas", "swp", "ldadd", "ldclr", "ldeor", "ldset"]
+
 // The names that take another time for some numbers than for others, beside those of floating-point numbers.
 positional fn is_slow(name: [u8]) -> bool {
   if name == "udiv" or name == "sdiv" or name == "scvtf" or name == "ucvtf" { return true }
-  return begins(name, "f") and name != "fmov"
-}
-
-positional fn begins(text: [u8], front: [u8]) -> bool {
-  let own = text[0..length(front)] else { return false }
-  return own == front
+  return Texts.starts_with(text = name, front = "f") and name != "fmov"
 }
 
 // Whether the instruction [name] keeps a part of what its first operand held.
@@ -164,10 +162,11 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     }
     return true
   }
-  let is_atomic = begins(name, "cas") or begins(name, "swp") or begins(name, "ldadd") or begins(name, "ldclr")
-      or begins(name, "ldeor") or begins(name, "ldset")
-  let is_load = begins(name, "ld")
-  let is_store = begins(name, "st")
+  let is_atomic = any(for front in atomics {
+    Texts.starts_with(text = name, front = front)
+  })
+  let is_load = Texts.starts_with(text = name, front = "ld")
+  let is_store = Texts.starts_with(text = name, front = "st")
   let wide = Arm64Instructions.field(row, word, 'f') == 1
   var nth: u32 = 0
   var has_memory = false
@@ -186,13 +185,14 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
         if is_load or is_store or is_atomic {
           to.bytes = min(sat(to.bytes + width(name, token, wide)), 64)
           // A store reads all but the register that says whether it went through, which it writes.
-          let is_status = begins(name, "stlx") and nth == 0
+          let is_status = Texts.starts_with(text = name, front = "stlx") and nth == 0
           if is_load and not is_atomic { to.writes = to.writes | own }
           if is_status { to.writes = to.writes | own }
           if (is_store and not is_status) or is_atomic { to.reads = to.reads | own }
           if is_atomic and nth == 1 { to.writes = to.writes | own }
-          if begins(name, "cas") and nth == 0 { to.writes = to.writes | own }
-        } else if nth == 0 and not begins(name, "fcmp") and not begins(name, "ccm") {
+          if Texts.starts_with(text = name, front = "cas") and nth == 0 { to.writes = to.writes | own }
+        } else if nth == 0 and not Texts.starts_with(text = name, front = "fcmp")
+            and not Texts.starts_with(text = name, front = "ccm") {
           to.writes = to.writes | own
           if keeps_first(name) { to.reads = to.reads | own }
         } else {

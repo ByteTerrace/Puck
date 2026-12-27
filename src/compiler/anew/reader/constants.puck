@@ -209,7 +209,8 @@ export positional fn callable(c: &Writing.Writer, value: u32) -> u32 {
   let own = c.s.m.constants.get(step.number) else { return value }
   is.name = chooser_name(&c, own.name, 0)
   is.home = if own.home == 0 then c.s.m.name else own.home
-  return d.pure(Core.Step(op = .raw, type = c.s.typed(is)), stack([d.reads(step)[0] else nowhere]))
+  let nth = d.reads(step)[0] else nowhere
+  return d.pure(Core.Step(op = .raw, type = c.s.typed(is)), stack([nth]))
 }
 
 // The element [made] of the constant [own] of the module [home] with the number [nth]: each function in it is that

@@ -2,6 +2,7 @@
 ///
 /// Each costs a few products of 64 bits, but for a root, which takes 128 of them.
 module Intervals
+import Bits
 import Bounds
 import Core
 import Edges
@@ -12,7 +13,8 @@ import Relations
 export positional fn deposited(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
   let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
   if not mask.is_one() { return Bounds.between(0, bits) }
-  return Bounds.between(0, deposit(low_ones(64 - lzcnt(u64(clamp(x.high.near(), 0, greatest(u64))))), bits))
+  let below: u64 = Bits.low_mask(count = 64 - lzcnt(u64(clamp(x.high.near(), 0, greatest(u64)))))
+  return Bounds.between(0, deposit(below, bits))
 }
 
 // The same for the bits of a number of [x] at the set bits of the mask, one next to the other from the lowest place on.
@@ -20,11 +22,8 @@ export positional fn deposited(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Ra
 export positional fn gathered(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
   let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
   let count = if mask.is_one() then popcount(bits) else 64 - lzcnt(bits)
-  return Bounds.between(0, min(u64(clamp(x.high.near(), 0, greatest(u64))), low_ones(count)))
-}
-
-positional fn low_ones(count: u64 in 0..=64) -> u64 {
-  return if count == 0 then 0 else greatest(u64) >> (64 - count)
+  let below: u64 = Bits.low_mask(count = count)
+  return Bounds.between(0, min(u64(clamp(x.high.near(), 0, greatest(u64))), below))
 }
 
 // How many bits of a number of [x], which has [width], the step [op] counts.

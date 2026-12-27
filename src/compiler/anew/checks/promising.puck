@@ -3,18 +3,21 @@
 /// that whoever made the code said of secrets.
 ///
 ///     let p = stack(Promising.Maker)
-///     p.begin(is_arm = false, room = &room)
+///     p.begin(chip = .x64, room = &room)
 ///     p.takes(&types, &m, of)
 ///     for each call of the code { p.calls(&types, &m, callee, next) }      // or p.erases, p.reveals
 ///     p.ends()
 ///     Lastcheck.check(&p.promise, length(code), read, &found, from)
 module Promising
+import ArmReading
+import Chips
 import Lastcheck
 import Lists
 import Modules
 import SecretShapes
 import Supplies
 import Types
+import X64Reading
 
 // One word that a function takes or gives: where it goes by its class, and what is said of it.
 struct Word {
@@ -37,22 +40,30 @@ export struct Maker {
   called: Lists.List(Lastcheck.Called)
   flats: Lists.List(Lastcheck.Flat)
   buffered: &[u64] = []
-  is_arm: bool = false
+  cpu: Chips.Row             /// The processor whose code is checked.
   promise: Lastcheck.Promise
 }
 
-/// Begins anew, for code of ARM64 if [is_arm] and else of x86-64. All comes from the source of [room].
-export positional fn begin(p: &Maker, is_arm: bool, room: &Supplies.Supply) {
+/// Begins anew, for code of [chip]. All comes from the source of [room].
+export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) {
   p.room = room
   p.stretches = Lists.List(memory = [])
   p.shaped = Lists.List(memory = [])
   p.called = Lists.List(memory = [])
   p.flats = Lists.List(memory = [])
-  p.is_arm = is_arm
+  p.cpu = Chips.row(chip)
   p.buffered = p.room.zeros(64)
   p.promise = Lastcheck.Promise()
-  p.promise.stack_register = if is_arm then 31 else 4
-  p.promise.slot_base = if is_arm then 0 else 1
+  p.promise.stack_register = p.cpu.stack_register
+  p.promise.slot_base = p.cpu.slot_base
+}
+
+/// The instruction at the byte [at] of [code], as the reader of [chip] finds it.
+export positional fn instruction(chip: Chips.Chip, code: [u8], at: u32) -> Lastcheck.Seen {
+  return match chip {
+    x64 { X64Reading.read(code, at) }
+    arm64 { ArmReading.read(code, at) }
+  }
 }
 
 // ---- Shapes
@@ -164,12 +175,12 @@ struct Laid {
   spoils: bool = false
 }
 
-positional fn general(is_arm: bool, nth: u32, is_result: bool) -> u32 {
-  if is_arm { return if nth < 8 then nth else 128 }
-  let takes = stack([7u32, 6, 2, 1, 8, 9])
-  let gives = stack([0u32, 2, 1, 6, 7, 8, 9])
-  if is_result { return gives[nth] else 128 }
-  return takes[nth] else 128
+// The general register of the word [nth] of those that a function takes or, with [is_result], gives, or 128 where it
+// lies on the stack.
+positional fn general(p: &Maker, nth: u32, is_result: bool) -> u32 {
+  let all = if is_result then p.cpu.gives else p.cpu.arguments
+  let found = all[nth] else { return 128 }
+  return u32(found)
 }
 
 positional fn lies(p: &Maker, all: [Word], is_result: bool, to: &Laid) {
@@ -179,10 +190,10 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, to: &Laid) {
   for word in all {
     var at: u32 = 128
     if word.is_vector {
-      if vector < 8 { at = sat((if p.is_arm then 32u32 else 16) + vector) }
+      if vector < u32(p.cpu.vector_arguments) { at = sat(u32(p.cpu.vector_base) + vector) }
       vector = sat(vector + 1)
     } else {
-      at = general(p.is_arm, whole, is_result)
+      at = general(&p, whole, is_result)
       whole = sat(whole + 1)
     }
     if at < 128 {
@@ -267,20 +278,6 @@ export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], 
   p.promise.gives = out.secret
 }
 
-// The registers that a call leaves as they were.
-positional fn preserved(is_arm: bool) -> u128 {
-  var made: u128 = 0
-  if is_arm {
-    // x19 to x29 and the stack pointer, and v8 to v15.
-    for k in 19..30 { made = made | Lastcheck.bit(k) }
-    made = made | Lastcheck.bit(31)
-    for k in 40..48 { made = made | Lastcheck.bit(k) }
-  } else {
-    for k in stack([3u32, 4, 5, 12, 13, 14, 15]) { made = made | Lastcheck.bit(k) }
-  }
-  return made
-}
-
 /// Says that the instruction behind which the code is at [next] calls the function [callee] of [m].
 export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, callee: u32, next: u32) {
   let f = m.functions.get(callee) else { return }
@@ -314,7 +311,7 @@ export positional fn calls_types(
   one.fills = into.fills
   one.slots = if is_outside then into.secret_slots | into.public_slots else into.public_slots
   one.gives = if is_outside then 0 else out.secret
-  one.kills = ~preserved(p.is_arm)
+  one.kills = ~p.cpu.survive
   one.slot_leads = if is_outside then 0 else into.slot_leads
   one.spoils = into.spoils
   for k in 0..128 {
@@ -333,12 +330,12 @@ export positional fn calls_types(
 /// Says that the call behind which the code is at [next] is the routine that writes zeros over the bytes at its first
 /// operand, as many as its second says.
 export positional fn erases(p: &Maker, next: u32) {
-  let first: u32 = general(p.is_arm, 0, false)
-  let second: u32 = general(p.is_arm, 1, false)
+  let first: u32 = general(&p, 0, false)
+  let second: u32 = general(&p, 1, false)
   let one = stack(Lastcheck.Called)
   one.next = next
   one.hands = Lastcheck.bit(first) | Lastcheck.bit(second)
-  one.kills = ~preserved(p.is_arm)
+  one.kills = ~p.cpu.survive
   one.is_erase = true
   one.to = wrap(u8(first))
   one.count = wrap(u8(second))
@@ -347,13 +344,13 @@ export positional fn erases(p: &Maker, next: u32) {
 
 /// Says that the call behind which the code is at [next] is the routine that gives back a secret as a public value.
 export positional fn reveals(p: &Maker, next: u32) {
-  let first: u32 = general(p.is_arm, 0, false)
+  let first: u32 = general(&p, 0, false)
   let one = stack(Lastcheck.Called)
   one.next = next
   one.hands = Lastcheck.bit(first)
   one.takes = Lastcheck.bit(first)
   one.leads = Lastcheck.bit(first)
-  one.kills = ~preserved(p.is_arm)
+  one.kills = ~p.cpu.survive
   p.room.push(&p.called, one)
 }
 
@@ -378,17 +375,17 @@ export positional fn routine(p: &Maker, name: [u8], next: u32) -> bool {
       else if name == "wide direction4" then 4
       else 0
   if count == 0 { return false }
-  // A direction takes its lanes where the routine has them (`Chips.Row.lanes_of_routines`): rdi, rsi, r8 and r9.
-  let lanes = stack([7u32, 6, 8, 9])
+  // A direction takes its lanes where the routine has them ([Chips.Row.lanes_of_routines]).
+  let lanes = p.cpu.lanes_of_routines
   var hands: u128 = 0
   for k in 0..count {
-    let at = if is_direction and not p.is_arm then lanes[k] else general(p.is_arm, k, false)
+    let at = if is_direction then u32(lanes[k] else 0) else general(&p, k, false)
     hands = hands | Lastcheck.bit(at)
   }
   let one = stack(Lastcheck.Called)
   one.next = next
   one.hands = hands
-  one.kills = ~preserved(p.is_arm)
+  one.kills = ~p.cpu.survive
   p.room.push(&p.called, one)
   return true
 }

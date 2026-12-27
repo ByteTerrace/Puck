@@ -345,7 +345,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   asked.chosen = chosen.used()
   asked.source = digest_of_sources(&w, false, said.used())
   asked.pictures = digest_of_sources(&w, true, said.used())
-  asked.processor = if not row.registers then .web else if row.chip == .arm64 then .arm64 else .x86_64
+  asked.processor = row.processor
   asked.graphics = if not row.registers then Composing.graphics_web else Composing.graphics_vulkan
   asked.before = order.before
   asked.before_table = order.before_table
@@ -757,10 +757,10 @@ positional fn web(
 // What the linker links an image for. ARM has one code for all processors, x86-64 a second one for the upper
 // instructions if the order is for those.
 positional fn goal(order: Order) -> Linked.Goal {
-  let arm = Targets.row(order.target).chip == .arm64
+  let row = Targets.row(order.target)
   return Linked.Goal(
-    which = if arm then .arm64 else .x64,
-    wide = if arm then .arm64 else if Targets.row(order.target).upper then .x64_wide else .x64,
+    which = row.base,
+    wide = if row.upper then order.target else row.base,
     platform = if order.windows then .win64 else .sysv,
   )
 }

@@ -402,7 +402,7 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
       // a <= low * v + low - 1
       Relations.clear(&s)
       k.r.add(&s, a, 0, 1)
-      k.r.add(&s, v, 0, Proof.opposite(low))
+      k.r.add(&s, v, 0, Relations.opposite(low))
       s.more(1 - low else 0)
       k.r.learn(&s)
     }
@@ -464,7 +464,7 @@ positional fn scales(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32) {
   let s = stack(Relations.Sum)
   Relations.clear(&s)
   s.put(k.r.root(v), under)
-  k.r.add(&s, a, 0, Proof.opposite(times))
+  k.r.add(&s, a, 0, Relations.opposite(times))
   k.r.learn(&s)
   let back = stack(Relations.Sum)
   Relations.clear(&back)
@@ -547,7 +547,7 @@ positional fn beside(k: &Proof.Knowledge, v: u32, a: u32, by: Bounds.Range) {
     if high <= 1 << 64 {
       Relations.clear(&s)
       k.r.add(&s, v, 0, 1)
-      k.r.add(&s, a, 0, Proof.opposite(high))
+      k.r.add(&s, a, 0, Relations.opposite(high))
       k.r.learn(&s)
     }
   }

@@ -182,7 +182,7 @@ positional fn apart(k: &Proof.Knowledge, a: u32, b: u32) {
     k.r.learn(&other)
   } else if s.count == 1 and s.terms[0].times == 1 {
     // `x + 3 != 5`
-    let out = Proof.opposite(s.plus)
+    let out = Relations.opposite(s.plus)
     k.r.narrow(s.terms[0].atom, k.r.range(s.terms[0].atom).without(Edges.of(out)))
   }
 }

@@ -13,6 +13,8 @@
 /// them. A word of the frame is 8 bytes, counted from the stack pointer as it was on entry. One walk over the blocks
 /// of the code, a block again while more may be secret before it than it was walked with.
 module Lastcheck
+import BitWords
+import Integers
 import Memory
 import Supplies
 
@@ -239,15 +241,12 @@ positional fn covered(of: [Stretch], shape: u8, from: i64, to: i64) -> Covered {
 }
 
 positional fn word_bit(words: &[u64; 64], at: u32) -> bool {
-  let one = words[at / 64] else { return true }
-  return one & (1u64 << (at % 64)) != 0
+  // Past the end a word counts as a secret, which is the careful side.
+  return at >= 64 * 64 or BitWords.contains(of = words, number = at)
 }
 
 positional fn set_word(words: &[u64; 64], at: u32, secret: bool) {
-  let row = at / 64
-  if row >= 64 { return }
-  let mask = 1u64 << (at % 64)
-  words[row] = if secret then words[row] | mask else words[row] & ~mask
+  if at < 64 * 64 { BitWords.set(of = words, number = at, on = secret) }
 }
 
 // The word of the frame that the byte [at] lies in, counted from the stack pointer of the entry, or one behind all that
@@ -390,7 +389,9 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, found: &Finding, at:
 positional fn wipe(s: &State, from: i64, to: i64) {
   let lowest = i64(half_words) * 8
   let end = min(sat(to + lowest), i64(most_words) * 8)
-  var at = sat(max(sat(from + lowest), 0) + 7) / 8 * 8
+  let start = u64(max(sat(from + lowest), 0))
+  let up = Integers.align_up(x = start, to = 8u64) else greatest(u64)
+  var at = i64(up) else greatest(i64)
   while sat(at + 8) <= end bound greatest(u32) {
     set_word(&s.words, word_of(sat(at - lowest)), false)
     at = sat(at + 8)

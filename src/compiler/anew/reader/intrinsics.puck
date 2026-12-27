@@ -396,6 +396,43 @@ positional fn next_cut(c: &Writing.Writer, state: &Invoked) -> u32 {
   return one
 }
 
+// Whether the operand [one] of a `wrap` or `sat` is made of numbers that have no type, so that nothing says in what
+// width it works. A `sat` around a number alone clamps that to the place.
+positional fn lacks_width(c: &Writing.Writer, one: u32, becomes: Core.Op) -> bool {
+  if Calling.bare_of(&c, one) == .no { return false }
+  let inner = Typing.ungrouped(&c.s, one)
+  if becomes == .saturate and c.s.kind(inner) != .Binary and c.s.kind(inner) != .Invoke { return false }
+  for at in one..max(one, c.s.tree.node(one).next) {
+    // A local that is a number without a type, the end of a type and the length of a table have types of their own.
+    if c.s.kind(at) == .Name and c.draft.find(c.s.name(at, 0)) != nowhere { return false }
+    if c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Name {
+      let what = c.s.meaning(c.s.name(c.s.first(at), 0))
+      let does = if what.means == .built_in then Builtins.row(what.at).does else .nothing
+      if does == .end or does == .length { return false }
+    }
+  }
+  return true
+}
+
+// Tells that the `wrap` or `sat` [node], whose operand is [one], has no width, where a [want] is due.
+positional fn no_width(c: &Writing.Writer, node: u32, one: u32, want: u32) -> Writing.Found {
+  let own = c.s.m.functions.get(c.function) else { return c.broken() }
+  let due = if own.gives != 0 then own.gives else want
+  let is_integer = due != 0 and Operators.kind_of(&c, due).is_integer()
+  let type = if is_integer then Typing.told(&c.s, due) else "u64"
+  c.s.tell(
+    .T039,
+    node,
+    "`{a}` requires a concrete integer type\nhelp: Give one operand a type, for example `{b}`.",
+    c.s.word(node, 0),
+    type,
+  )
+  let named = first(for at in one..max(one, c.s.tree.node(one).next) where c.s.kind(at) == .Name { at }) else one
+  let span = c.s.tree.span(named)
+  c.s.book.more(span.start, span.end, c.s.kept.joined(["\nplaceholder: ", type, "(", c.s.word(named, 0), ")"]))
+  return c.broken()
+}
+
 positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let becomes: Core.Op = if Builtins.row(state.at).does == .wrap then .wrap else .saturate
   let given = state.found[0] else Writing.Found()
@@ -403,6 +440,7 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let node = state.node
   let want = state.want
   let is_number = state.is_placed and Operators.kind_of(&c, want).is_integer()
+  if state.conversion == 0 and lacks_width(&c, one, becomes) { return no_width(&c, node, one, want) }
   if state.conversion != 0 {
     // [after_cut] made sure that a whole number was converted.
     var of = given

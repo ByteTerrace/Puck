@@ -4,20 +4,13 @@
 /// One walk over all steps, and then a list of the functions that have changed, each of which is told to its callers: at
 /// most a few times each, since there are few effects.
 module Abilities
+import Effects
 import Lists
 import Output
 import Pir
 
 // That the function [caller] calls the one whose list this row is in, and the next row of that list.
 struct Calls { caller: u32 = 0 next: u32 = 0 }
-
-positional fn joined(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
-  if a == b or b == .pure { return a }
-  if a == .pure { return b }
-  if a == .node or b == .node { return .node }
-  if a == .gpu or b == .gpu { return .gpu }
-  return .present
-}
 
 /// Has each function of the program of [o] say what it does.
 export positional fn settle(o: &Output.Output) {
@@ -50,14 +43,14 @@ export positional fn settle(o: &Output.Output) {
     // A stage runs on a card, and so does its block that reads what every stage is pushed.
     if f.stage != .none or f.push != 0 { made = .gpu }
     if Pir.show(of = &o.m, function = f, to = &body) {
-      for value in body.values { if value.type.kind.is_float() { made = joined(made, .floats) } }
+      for value in body.values { if value.type.kind.is_float() { made = Effects.joined(made, .floats) } }
       for step in body.steps {
         match step.op {
-          load, store, stack, offset, index, load_lanes, store_lanes, fault { made = joined(made, .sim) }
+          load, store, stack, offset, index, load_lanes, store_lanes, fault { made = Effects.joined(made, .sim) }
           address {
             // Where the code of a function or a cell lies only a node may ask.
             let is_read = is_table[step.symbol] else false
-            made = if is_read then joined(made, .sim) else .node
+            made = if is_read then Effects.joined(made, .sim) else .node
           }
           call {
             let to = functions[step.symbol] else 0
@@ -70,7 +63,7 @@ export positional fn settle(o: &Output.Output) {
             let other = externals[step.symbol] else 0
             if other != 0 {
               let found = outside[other - 1] else { continue }
-              made = joined(made, found.effect)
+              made = Effects.joined(made, found.effect)
             }
           }
           convert {
@@ -81,10 +74,10 @@ export positional fn settle(o: &Output.Output) {
           call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire,
               store_release { made = .node }
           pause, stamp, processor, enabled_state, keep_stores, erase { made = .node }
-          discard, push, shown, computed { made = joined(made, .gpu) }
+          discard, push, shown, computed { made = Effects.joined(made, .gpu) }
           else {
             if step.op.within(.sha_rounds, .aes_inverse_mix) { made = .node }
-            if step.op.within(.shade_root, .shade_nearest) { made = joined(made, .gpu) }
+            if step.op.within(.shade_root, .shade_nearest) { made = Effects.joined(made, .gpu) }
           }
         }
       }
@@ -106,7 +99,7 @@ export positional fn settle(o: &Output.Output) {
       let one = calls.get(at - 1) else { break }
       at = one.next
       let own = &all[one.caller] else { continue }
-      let made = joined(own.effect, effect)
+      let made = Effects.joined(own.effect, effect)
       if made == own.effect { continue }
       own.effect = made
       if not (is_listed[one.caller] else true) {

@@ -7,7 +7,7 @@
 ///
 /// It costs one look for each function and each call, and the check itself for those with secrets.
 raw module Sealing
-import ArmReading
+import Chips
 import Core
 import Desks
 import Emitted
@@ -30,6 +30,9 @@ import Websecrets
 import X64Reading
 
 const nowhere: u32 = Pir.nowhere
+
+// What the names of the functions begin with that ask properties and identities.
+const asking: [u8] = "'asks."
 
 /// Where each function of the steps comes from, by its symbol.
 export struct Origins {
@@ -65,11 +68,18 @@ export positional fn renumbered(o: &Origins, v: &Versions.Versions, m: &Pir.Modu
     let symbol = Pir.find(of = &m, name = Pir.text(of = &v.o.m, symbol = one.symbol)) else { continue }
     o.by_symbol[symbol] = sat(k + 1) else { continue }
   }
+  // The functions that [Trying] writes around properties and identities come from no version.
+  for f in m.functions.used() {
+    if not Texts.starts_with(text = Pir.text(of = &m, symbol = f.name), front = asking) { continue }
+    o.by_symbol[f.name] = greatest(u32) else { continue }
+  }
 }
 
 positional fn origin(o: &Origins, v: &Versions.Versions, symbol: u32) -> Origin? {
   let found = o.by_symbol[symbol] else { return none }
   if found == 0 { return none }
+  // One that asks a property: it takes a public address and returns the number of a line, as an example does.
+  if found == greatest(u32) { return Origin(function = nowhere) }
   let one = v.all.get(found - 1) else { return none }
   return Origin(home = one.home, function = one.function, given = one.given)
 }
@@ -106,6 +116,7 @@ positional fn declares(types: &Types.Table, of: Signed) -> bool {
 
 // Whether the function at [at] takes, gives or holds a secret. An imported one is asked in its own module.
 positional fn hides(p: &Sourcing.Program, from: Origin) -> bool {
+  if from.function == nowhere { return false }
   let types = &Sourcing.table(&p)[0] else { return true }
   var home = from.home
   var at = from.function
@@ -140,6 +151,10 @@ export positional fn takes(
   symbol: u32,
 ) {
   let from = origin(&o, &v, symbol) else { return }
+  if from.function == nowhere {
+    maker.promise.results = Lastcheck.bit(0)
+    return
+  }
   let types = &Sourcing.table(&p)[0] else { return }
   let m = &module_of(&p, from.home)[0] else { return }
   let f = m.functions.get(from.function) else { return }
@@ -242,7 +257,7 @@ export positional fn x64(
     }
     if not checked { continue }
     let maker = stack(Promising.Maker)
-    Promising.begin(&maker, false, &room)
+    Promising.begin(&maker, .x64, &room)
     takes(&maker, &p, &o, &v, piece.name)
     for x in piece.fixups {
       if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, x.next) }
@@ -263,12 +278,13 @@ export positional fn x64(
   return true
 }
 
-/// The same of one function of ARM64, whose code [made] has and whose name is the symbol [symbol].
-export positional fn arm(
+/// The same of one function by itself, whose code for [chip] [made] has and whose name is the symbol [symbol].
+export positional fn object(
   p: &Sourcing.Program,
   o: &Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
+  chip: Chips.Chip,
   symbol: u32,
   made: &Emitted.Code,
   room: &Supplies.Supply,
@@ -283,18 +299,21 @@ export positional fn arm(
   for x in made.references.used() { if x.called and is_secret(&p, &o, &v, x.symbol) { checked = true } }
   if not checked { return true }
   let maker = stack(Promising.Maker)
-  Promising.begin(&maker, true, &room)
+  Promising.begin(&maker, chip, &room)
+  let cpu = Chips.row(chip)
   takes(&maker, &p, &o, &v, symbol)
-  // Each instruction has 4 bytes, so the next one stands 4 behind a call.
-  for x in made.references.used() { if x.called { call(&p, &o, &v, &m, &maker, x.symbol, sat(x.at + 4)) } }
+  for x in made.references.used() {
+    let next = if cpu.call_bytes == 0 then x.next else sat(x.at + cpu.call_bytes)
+    if x.called { call(&p, &o, &v, &m, &maker, x.symbol, next) }
+  }
   for x in made.told.used() {
-    if x.mark == .buffer { maker.buffers(-i64(x.number >> 32), i64(x.number & 0xFFFFFFFF)) }
+    if x.mark == .buffer { maker.buffers(-i64(x.number >> 32) - cpu.frame_under, i64(x.number & 0xFFFFFFFF)) }
   }
   maker.ends()
   let count = u32(min(length(made.bytes), nowhere))
   let code = made.bytes[0..count] else { return false }
   let found = stack(Lastcheck.Finding)
-  if not Lastcheck.check(&maker.promise, count, (byte) { ArmReading.read(code, byte) }, &found, &room.from) {
+  if not Lastcheck.check(&maker.promise, count, (byte) { Promising.instruction(chip, code, byte) }, &found, &room.from) {
     return tell(&p, name, found)
   }
   return true
@@ -320,6 +339,8 @@ export positional fn web(
       continue
     }
     if not marked and not hides(&p, from) { continue }
+    // One that asks a property has no declaration that the steps could differ from.
+    if from.function == nowhere { continue }
     let home = &module_of(&p, from.home)[0] else { return false }
     if not Websecrets.agrees(&types, &home, from.function, &m, row) {
       return refuse(&p, name, "SEC10 the steps do not say of secrets what the declaration says")

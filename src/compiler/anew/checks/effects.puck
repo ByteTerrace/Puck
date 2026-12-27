@@ -48,8 +48,8 @@ export positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
   return (m.functions.get(at) else Modules.Function(effect = .node)).effect
 }
 
-// What does both. A shader that reaches memory or counts with floating-point numbers is a shader still.
-positional fn both(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
+/// What does both. A shader that reaches memory or counts with floating-point numbers is a shader still.
+export positional fn joined(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
   if a == b or b == .pure { return a }
   if a == .pure { return b }
   if a == .node or b == .node { return .node }
@@ -62,7 +62,7 @@ positional fn both(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
 positional fn of_type(types: &Types.Table, type: u32) -> Pir.Effect {
   let row = types.row(type)
   var made: Pir.Effect = if row.traits & .floating != .none then .floats else .pure
-  if row.traits & (.addressed | .holds_address) != .none { made = both(made, .sim) }
+  if row.traits & (.addressed | .holds_address) != .none { made = joined(made, .sim) }
   return made
 }
 
@@ -141,7 +141,7 @@ positional fn walk_one(
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
   if supply.short { return false }
-  for value in body.values { effect = both(effect, of_type(&types, value.type)) }
+  for value in body.values { effect = joined(effect, of_type(&types, value.type)) }
   for k in 0..length(body.steps) {
     let step = body.step(wrap(k))
     let first = body.read(step, 0)
@@ -149,7 +149,7 @@ positional fn walk_one(
     if step.op == .table or step.op == .text or (is_there and step.op != .load) {
       for n in 0..step.count { in_table[sat(step.value + n)] = true else { break } }
     }
-    effect = both(effect, of_step(step, is_there))
+    effect = joined(effect, of_step(step, is_there))
     if makes_address(&types, &body, step) { effect = .node }
     if step.op == .shade or step.op == .sample or step.op == .discard { is_shaded = true }
     if step.op == .loop and step.node != 0 and tree.kind(step.node) == .While and is_unbounded(&tree, step.node) {
@@ -159,7 +159,7 @@ positional fn walk_one(
     var why = lacking(&types, &body, step)
     if step.op == .call {
       let to = m.functions.get(step.number) else { continue }
-      effect = both(effect, to.effect)
+      effect = joined(effect, to.effect)
       is_shaded = is_shaded or to.effect == .gpu or (e.shades[step.number] else false)
       is_endless = is_endless or (e.endless[step.number] else false)
       why = e.lacks[step.number] else .nothing
@@ -210,7 +210,7 @@ export positional fn work(
     for k in group {
       if not Callorder.has_code(&m, k) { continue }
       if not walk_one(&e, &types, &m, k, &tree, &from) { return false }
-      effect = both(effect, effect_at(&m, k))
+      effect = joined(effect, effect_at(&m, k))
       is_shaded = is_shaded or (e.shades[k] else false)
       is_endless = is_endless or (e.endless[k] else false)
       if lack == .nothing { lack = e.lacks[k] else .nothing }

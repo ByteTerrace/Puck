@@ -35,7 +35,7 @@ export struct Row {
   survive: u128 = 0            /// By bit the registers that hold what they held when a call returns.
   stack_register: u8 = 0       /// The stack pointer.
   slot_base: u32 = 0           /// The words between the stack pointer of the entry and the first word passed on it.
-  frame_under: i64 = 0         /// How far under the stack pointer of the entry the encoder counts the frame from.
+  frame_under: i64 in 0..=64 = 0         /// How far under the stack pointer of the entry the encoder counts the frame from.
   call_bytes: u32 = 0          /// The bytes from a reference of a call to the next instruction, or 0 where it says.
 }
 
@@ -134,14 +134,18 @@ export positional fn locator(chip: Chip) -> Locator {
 
 /// The place of the next argument, which is of [kind].
 export positional fn take(l: &Locator, convention: Pir.Convention, kind: Kinds.Kind) -> Operations.Place {
-  if l.chip == .arm64 {
-    let place = Aapcs64.place(&l.arm64, kind)
-    l.stacked = l.arm64.stacked
-    return place
+  match l.chip {
+    x64 {
+      let place = l.x64.take(convention, kind)
+      l.stacked = l.x64.stacked
+      return place
+    }
+    arm64 {
+      let place = Aapcs64.place(&l.arm64, kind)
+      l.stacked = l.arm64.stacked
+      return place
+    }
   }
-  let place = l.x64.take(convention, kind)
-  l.stacked = l.x64.stacked
-  return place
 }
 
 /// Has [give] begin with the first result.
@@ -152,14 +156,18 @@ export positional fn begin_results(l: &Locator) {
 
 /// The place of the next result, which is of [kind].
 export positional fn give(l: &Locator, kind: Kinds.Kind) -> Operations.Place {
-  if l.chip == .arm64 {
-    let place = Aapcs64.place(&l.arm64, kind)
-    l.stacked = l.arm64.stacked
-    return place
+  match l.chip {
+    x64 {
+      let place = l.x64.give(kind)
+      l.stacked = l.x64.stacked
+      return place
+    }
+    arm64 {
+      let place = Aapcs64.place(&l.arm64, kind)
+      l.stacked = l.arm64.stacked
+      return place
+    }
   }
-  let place = l.x64.give(kind)
-  l.stacked = l.x64.stacked
-  return place
 }
 
 // On x86-64 some instructions have their registers fixed (Intel SDM Vol. 2): DIV and MUL rax and rdx, shifts by cl

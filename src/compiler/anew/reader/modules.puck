@@ -194,6 +194,7 @@ export struct Param {
   type: u32 = 0
   node: u32 = nowhere
   can_miss: bool = false    /// Whether a call can leave the block out.
+  fills: u32 = 0            /// The population or name type for which this parameter of a test is drawn, or 0.
 }
 
 /// A number in a sum of a claim: [times] for each that the atom [atom] of the parameter [of] is, or of the result for

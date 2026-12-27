@@ -222,7 +222,7 @@ positional fn sums_of(k: &Proof.Knowledge, one: Proof.Open, step: u32) -> Spans.
       s.more(fact.plus)
       s.put(v, use.times)
       let turned = use.times * more else { continue }
-      s.more(Proof.opposite(turned))
+      s.more(Relations.opposite(turned))
       var are_there = true
       for term in fact.terms.each(k.r.terms.used()) {
         if term.atom == atom { continue }

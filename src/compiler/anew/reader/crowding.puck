@@ -1,0 +1,183 @@
+/// A `property` or an `identity` that takes a population, `property(of: &flock, id: flock.Id)`. Nothing can be drawn
+/// as the bytes of one, so that a list is drawn instead: the function takes a view of `T?`, or of `T` for members that
+/// stay in memory, and for a name beside it the number of a slot. The block begins with code that adds the elements:
+/// the element at each place of the list is the member of that slot, and one that is `none` leaves its slot free, with
+/// a generation that was used. A name is the one that the first member of its slot had.
+///
+/// It costs two walks over the parameters of a test.
+module Crowding
+import Building
+import Core
+import Draft
+import Lists
+import Modules
+import Operators
+import People
+import Settling
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The most members that a list is drawn with: a population of more is never full in a test.
+const most_drawn: u32 = 4096
+
+/// Has the parameters from [from] on, those of a test, be of types of which values can be drawn, and notes for which
+/// population or name type each such one is drawn ([Modules.Param.fills]).
+export positional fn change(c: &Writing.Writer, from: u32) {
+  let end = c.s.m.params.count
+  for k in from..max(from, end) {
+    let param = c.s.m.params.get(k) else { break }
+    let is = c.s.row(param.type).is
+    if is.form != .reference or c.s.row(is.of).is.form != .population { continue }
+    let of = c.s.row(is.of).is.of
+    let each = if c.s.row(of).traits & .in_place != .none then of else Typing.optional(&c.s, of)
+    let view = c.s.typed(Types.Type(form = .view, of = each))
+    if let row = &c.s.m.params.used()[k] {
+      row.fills = is.of
+      row.type = view
+    }
+  }
+  for k in from..max(from, end) {
+    let param = c.s.m.params.get(k) else { break }
+    let is = c.s.row(param.type).is
+    if is.form != .record or is.marks & .names == .none or not is_beside(&c, from, param.type) { continue }
+    let types = &c.s.desk.types[0] else { return }
+    let slot = types.enter_whole(.u32, 0, max(min(is.count, most_drawn), 1) - 1)
+    if let row = &c.s.m.params.used()[k] {
+      row.fills = param.type
+      row.type = slot
+    }
+  }
+}
+
+// Whether a population that is taken from the parameter [from] on has its members named by [names].
+positional fn is_beside(c: &Writing.Writer, from: u32, names: u32) -> bool {
+  return any(for k in from..max(from, c.s.m.params.count) {
+    let fills = (c.s.m.params.get(k) else Modules.Param()).fills
+    fills != 0 and c.s.row(fills).is.form == .population and Typing.names_of(&c.s, fills) == names
+  })
+}
+
+/// Writes the code with which the block of the test [f] begins: it makes the populations and the names, and has the
+/// parameters stand for them.
+export positional fn begin(c: &Writing.Writer, f: Modules.Function) {
+  for k in 0..f.params.count {
+    let param = c.s.param_of(f, k)
+    if param.fills != 0 and c.s.row(param.fills).is.form == .population { crowd(&c, param) }
+  }
+  for k in 0..f.params.count {
+    let param = c.s.param_of(f, k)
+    if param.fills != 0 and c.s.row(param.fills).is.form != .population { name(&c, f, param) }
+  }
+}
+
+// Makes the population for [param], and adds what its list says.
+positional fn crowd(c: &Writing.Writer, param: Modules.Param) {
+  let d = &c.draft
+  let local = d.find(param.name)
+  if local == nowhere { return }
+  let list = (d.locals.get(local) else Draft.Local()).value
+  let people = param.fills
+  let node = param.node
+  let long = c.s.plain(.u64)
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(people, true)), [])
+  let _ = d.put(Core.Step(op = .begin, flags = .made, type = people), stack([at]))
+  let here = Writing.Found(is = .place, type = people, value = at, writes = true)
+  let of = c.s.row(people).is.of
+  let each = c.s.row(param.type).is.of
+  let first = d.atom(list, 0)
+  let many = d.pure(
+    Core.Step(op = .least, type = long),
+    stack([d.atom(list, 1), d.number(long, max(c.s.row(people).is.count, 1))]),
+  )
+  let adding = turns(&c, many, node)
+  let found = element(&c, first, each, d.counter(adding), node)
+  let one = People.coming(&c, here, node)
+  let to = Settling.place(&c, one.there, of, true)
+  Building.fill(&c, to, if each == of then found else payload(&c, found, of), node)
+  let _ = People.come(&c, one, node)
+  ends(&c, adding)
+  // A slot is freed behind all of that, so that the next element does not take it.
+  if each != of {
+    let freeing = turns(&c, many, node)
+    let held = element(&c, first, each, d.counter(freeing), node)
+    let there = d.atom(held.value, 0)
+    let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([there]))
+    let _ = d.enter(way)
+    d.leave(way, [])
+    d.end()
+    let _ = d.enter(way)
+    let _ = People.remove(&c, here, People.name_at(&c, here, d.counter(freeing)), node)
+    d.leave(way, [])
+    d.end()
+    let _ = d.close(way, [])
+    ends(&c, freeing)
+  }
+  let _ = d.declare(Draft.Local(
+    name = param.name,
+    node = node,
+    type = people,
+    stands = .place,
+    value = at,
+    writes = true,
+  ))
+}
+
+// Begins a loop with one turn for each number below [many].
+positional fn turns(c: &Writing.Writer, many: u32, node: u32) -> u32 {
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  let step = Core.Step(op = .loop, flags = .counts | .made, type = long, node = node)
+  let at = d.begin_loop(step, stack([d.number(long, 0), many]), long, [])
+  let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([d.counter(at), many]))
+  Settling.leave_unless(&c, at, asked, node)
+  return at
+}
+
+positional fn ends(c: &Writing.Writer, at: u32) {
+  let d = &c.draft
+  d.again(at)
+  d.end()
+  let _ = d.close(at, [])
+}
+
+// The element [nth] of the list whose elements of the type [each] begin at [first].
+positional fn element(c: &Writing.Writer, first: u32, each: u32, nth: u32, node: u32) -> Writing.Found {
+  let d = &c.draft
+  let step = Core.Step(op = .element, type = d.place_type(each, false))
+  let place = Settling.place(&c, d.pure(step, stack([first, nth])), each, false)
+  return if c.s.row(each).traits & .in_place != .none then place else Settling.load(&c, place, node)
+}
+
+// What the optional value [found] holds, of the type [of], which is zeros where it is `none`.
+positional fn payload(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
+  let d = &c.draft
+  let all = stack(Lists.List(u32))
+  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, sat(u32(k) + 1))) }
+  return Operators.value(&c, d.make(of, all.used()), of)
+}
+
+// Has the parameter [param] of [f] stand for the name that is made of the slot that was drawn for it.
+positional fn name(c: &Writing.Writer, f: Modules.Function, param: Modules.Param) {
+  let d = &c.draft
+  let local = d.find(param.name)
+  if local == nowhere { return }
+  let slot = (d.locals.get(local) else Draft.Local()).value
+  for k in 0..f.params.count {
+    let other = c.s.param_of(f, k)
+    if other.fills == 0 or c.s.row(other.fills).is.form != .population { continue }
+    if Typing.names_of(&c.s, other.fills) != param.fills { continue }
+    let at = d.find(other.name)
+    if at == nowhere { return }
+    let value = (d.locals.get(at) else Draft.Local()).value
+    let here = Writing.Found(is = .place, type = other.fills, value = value, writes = true)
+    // The population says which number it has, as each of its names does.
+    let number = d.atom(People.name_at(&c, here, d.number(c.s.plain(.u64), 0)), 2)
+    let made = d.make(param.fills, stack([slot, d.number(c.s.plain(.u32), 1), number]))
+    let own = Draft.Local(name = param.name, node = param.node, type = param.fills, stands = .value, value = made)
+    let _ = d.declare(own)
+    return
+  }
+}

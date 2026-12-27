@@ -302,17 +302,17 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
       k.r.add(&s, v, term.lane, term.times)
     }
   }
-  let less = Proof.opposite(k.f.falls_by)
+  let less = Relations.opposite(k.f.falls_by)
   s.more(less)
   for term in k.f.falls.each(k.heads.terms) {
     if term.of == Modules.amount {
-      Bounding.put_amount(&k, &s, term.atom, 0, Proof.opposite(term.times))
+      Bounding.put_amount(&k, &s, term.atom, 0, Relations.opposite(term.times))
       continue
     }
     let whole = Sayings.param_value(&k, term.of)
     let atom = Sayings.given_atom(&k, whole, Sayings.atom_in(&k, whole, Proof.param_type(&k, k.f, term.of), term))
     if atom == nowhere { return false }
-    k.r.add(&s, atom, term.lane, Proof.opposite(term.times))
+    k.r.add(&s, atom, term.lane, Relations.opposite(term.times))
   }
   return not s.is_far and k.r.proves(&s)
 }

@@ -39,7 +39,7 @@ positional fn is_within(k: &Proof.Knowledge, v: u32, times: i256, end: Edges.End
   Relations.clear(&s)
   k.r.add(&s, v, 0, times)
   if let near = Relations.counted(end) {
-    s.more(Proof.opposite(near))
+    s.more(Relations.opposite(near))
     return not s.is_far and k.r.proves(&s)
   }
   return not s.is_far and k.r.most_of(&s).is_within(end)
@@ -96,7 +96,7 @@ export positional fn learned_gap(k: &Proof.Knowledge, a: u32, b: u32, gap: Edges
   Relations.clear(&s)
   Proof.add_atom(&k, &s, a, 1)
   Proof.add_atom(&k, &s, b, -1)
-  s.more(Proof.opposite(most))
+  s.more(Relations.opposite(most))
   // What the ranges say is no news.
   if s.is_far or not Edges.End().is_below(k.r.highest(&s)) { return }
   k.r.learn(&s)
@@ -139,7 +139,7 @@ positional fn put_amount_in(
   }
   let parts = types.types(is.by)
   let op = Pir.Op(wrap(u8(is.lanes))) else .nothing
-  let less = Proof.opposite(times)
+  let less = Relations.opposite(times)
   if is.form == .measure and (op == .add or op == .subtract) and length(parts) == 2 {
     put_amount_in(&k, &s, parts[0], given, times)
     put_amount_in(&k, &s, parts[1], given, if op == .add then times else less)
@@ -183,7 +183,7 @@ export positional fn is_most(k: &Proof.Knowledge, v: u32, high: i256) -> bool {
   let s = stack(Relations.Sum)
   Relations.clear(&s)
   k.r.add(&s, v, 0, 1)
-  s.more(Proof.opposite(high))
+  s.more(Relations.opposite(high))
   return not s.is_far and k.r.proves(&s)
 }
 
@@ -208,7 +208,7 @@ export positional fn past(k: &Proof.Knowledge, v: u32, type: u32, is_high: bool,
     s.more(if is_so then 0 else 1)
     return false
   }
-  s.more(if is_high then Proof.opposite(end) else end)
+  s.more(if is_high then Relations.opposite(end) else end)
   return true
 }
 
@@ -248,7 +248,7 @@ export positional fn by_lanes(k: &Proof.Knowledge, v: u32, limits: Bounds.Range)
     let s = stack(Relations.Sum)
     Relations.clear(&s)
     k.r.add(&s, v, lane, 1)
-    s.more(Proof.opposite(high))
+    s.more(Relations.opposite(high))
     if s.is_far or not k.r.proves(&s) { return false }
     Relations.clear(&s)
     k.r.add(&s, v, lane, -1)
@@ -272,6 +272,6 @@ export positional fn is_to(k: &Proof.Knowledge, v: u32, high: i256) {
   let s = stack(Relations.Sum)
   Relations.clear(&s)
   k.r.add(&s, v, 0, 1)
-  s.more(Proof.opposite(high))
+  s.more(Relations.opposite(high))
   k.r.learn(&s)
 }

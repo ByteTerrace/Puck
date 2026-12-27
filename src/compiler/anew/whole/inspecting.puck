@@ -5,7 +5,7 @@
 /// It takes the place of the checks of x86-64 and ARM64 in [Sealing] when that linker takes over. It costs one look for
 /// each function and each call, and the check itself for those with secrets.
 raw module Inspecting
-import ArmReading
+import Chips
 import Lastcheck
 import Linked
 import Lists
@@ -16,7 +16,6 @@ import Sourcing
 import Supplies
 import Targets
 import Versions
-import X64Reading
 
 // A function of the sources.
 struct Origin { home: u32 = 0 function: u32 = 0 }
@@ -82,7 +81,8 @@ export positional fn linked(
   code: &Linked.Program,
   room: &Supplies.Supply,
 ) -> bool {
-  let is_arm = Targets.row(code.which).chip == .arm64
+  let chip = Targets.row(code.which).chip
+  let cpu = Chips.row(chip)
   let text = code.text.used()
   for k in 0..code.functions.count {
     let placed = code.functions.get(k) else { break }
@@ -101,16 +101,15 @@ export positional fn linked(
     }
     if not checked { continue }
     let maker = stack(Promising.Maker)
-    Promising.begin(&maker, is_arm, &room)
+    Promising.begin(&maker, chip, &room)
     Sealing.takes(&maker, &p, &o, &v, piece.name)
     for x in piece.fixups {
-      // A distance of ARM64 counts from its instruction, which has 4 bytes.
-      let next = if is_arm then sat(x.at + 4) else x.next
+      // Where a distance counts from its instruction, the next one stands that many bytes behind it.
+      let next = if cpu.call_bytes == 0 then x.next else sat(x.at + cpu.call_bytes)
       if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, next) }
     }
-    // The encoder of ARM64 counts from the stack pointer of the entry, that of x86-64 from the frame pointer, which
-    // stands 8 under it.
-    let above: i64 = if is_arm then 0 else 8
+    // Some encoders count from the stack pointer of the entry, others from a frame pointer under it.
+    let above = cpu.frame_under
     for x in piece.told {
       if x.mark == .buffer { maker.buffers(-i64(x.number >> 32) - above, i64(x.number & 0xFFFFFFFF)) }
     }
@@ -119,10 +118,8 @@ export positional fn linked(
     let at = u64(placed.offset)
     let bytes = text[at..at + count] else { return refuse(&p, name, "SEC20 the code does not lie in the program") }
     let found = stack(Lastcheck.Finding)
-    let holds = if is_arm
-      then Lastcheck.check(&maker.promise, count, (byte) { ArmReading.read(bytes, byte) }, &found, &room.from)
-      else Lastcheck.check(&maker.promise, count, (byte) { X64Reading.read(bytes, byte) }, &found, &room.from)
-    if not holds { return tell(&p, name, found) }
+    let read = (byte) { Promising.instruction(chip, bytes, byte) }
+    if not Lastcheck.check(&maker.promise, count, read, &found, &room.from) { return tell(&p, name, found) }
   }
   return true
 }

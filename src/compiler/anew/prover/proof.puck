@@ -345,5 +345,3 @@ export positional fn is_sure(k: &Knowledge) -> bool { return all(for one in k.tu
 // Any number of turns.
 export fn any_turns() -> Bounds.Range { return Bounds.Range(low = Edges.End(), high = Edges.power(64)) }
 
-// The number [times] of a sum turned around ([Relations.Sum.is_far]).
-export positional fn opposite(times: i256) -> i256 { return if times == least(i256) then times else -times }
