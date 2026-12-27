@@ -378,7 +378,7 @@ export fn press(p: &Router, id: u32 in 0..=mouse, down: bool, window: fixed64x2,
     return false
   }
   if id == mouse and p.is_alone() { return false }
-  let found = under(p = &p, window = screen, point = point).part
+  let found = under(p = &p, window = window, point = point).part
   if found.of == .control {
     let command = found.number & 31
     p.held[id] = u8(command)
@@ -419,6 +419,13 @@ fn begin(p: &Router) {
   for i in 0..3 { all[i] = shown[i] }
   p.bind_as_usual()
   p.arrange(all)
+}
+
+example {
+  let p = stack(Router)
+  begin(p = &p)
+  not p.press(id = mouse, down = true, window = (1600, 800), point = (1400, 600))
+  p.holder(0).id == chat_id
 }
 
 fn hits(p: &Router, x: i32 in 0..=4000, y: i32 in 0..=4000) -> bool {
