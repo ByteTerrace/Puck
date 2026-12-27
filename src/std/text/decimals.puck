@@ -106,6 +106,9 @@ workload place(n: u32 in 14..=16, seed: u64) {
   read(text, 0)
 }
 
+// Ten to the power of eight, for eight digits at a time.
+const eight_tens = 100000000
+
 struct Run { digits: u64 end: u64 }
 
 // Goes on with [digits] over the digits from [from] on, up to eight at a time however many there are. What more than 19 of
@@ -117,11 +120,11 @@ positional fn all_digits(text: [u8], from: u64, digits: u64) -> Run where from <
     let word = load(u64, text[at..][0..8]) else { break }
     // Where all eight are digits, what follows does not wait for how many there are.
     if let eight = AsciiWords.eight_digits(word) {
-      all = wrap(all * 100000000 + eight)
+      all = wrap(all * eight_tens + eight)
       at += 8
       continue
     }
-    let count = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(128))
+    let count = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(ByteWords.top))
     if count == 0 { return Run(digits = all, end = at) }
     all = wrap(all * tens[count] + (AsciiWords.eight_digits(AsciiWords.behind_zeros(word, count)) else 0))
     return Run(digits = all, end = at + count)
@@ -173,7 +176,7 @@ positional fn take_apart(text: [u8], of: Decimal, to: &Apart) -> bool {
   // How many digits stand in front of the point, or for less than 0 how many zeros behind it.
   var place = i64(of.power) + digits_in(n = of.digits)
   // All these are done sooner than their zeros are written.
-  if place > 78 { return false }
+  if place > Texts.longest_number { return false }
   var has_begun = false
   let written = text[of.from..of.end] else ""
   for c in written {
@@ -194,7 +197,7 @@ positional fn take_apart(text: [u8], of: Decimal, to: &Apart) -> bool {
     place = max(place - 1, least(i32))
   }
   // The exponent can bring zeros in front of the point.
-  for _ in 0..clamp(place, 0, 78) { to.front = to.front * 10 else { return false } }
+  for _ in 0..clamp(place, 0, Texts.longest_number) { to.front = to.front * 10 else { return false } }
   return true
 }
 
@@ -401,12 +404,14 @@ const greatest_power: i32 = 324
 
 // The first 128 bits of 5 to each power from [least_power] to [greatest_power]. The highest is 1, and what follows them
 // is left out. 10 to that power has the same bits.
-const powers: [u128; 667] = [for i in 0..667 { first_bits(power = i32(i) + least_power) }]
+const powers: [u128; greatest_power - least_power + 1] = [
+  for i in 0..greatest_power - least_power + 1 { first_bits(power = i32(i) + least_power) }
+]
 
 // Each step loses less than one of 256 bits. So of the first 128 none is wrong, unless 119 bits behind them were all 0
 // or all 1. An example compares them all with the exact ones.
-fn first_bits(power: i32 in -342..=324) -> u128 {
-  var bits: u256 = 1u256 << 255
+fn first_bits(power: i32 in least_power..=greatest_power) -> u128 {
+  var bits: u256 = 1u256 << (bits(u256) - 1)
   for _ in 0..abs(power) {
     if power > 0 {
       // Five quarters of it, or five eighths where that is too much.
@@ -459,12 +464,18 @@ workload(n: u32 in 14..=17, seed: u64) {
   bits_of(text, read(text, 0), double)
 }
 
+// No finite number of 64 bits is as large as 10 to a higher power.
+const most_finite = 308
+// How many twos ten is, its logarithm to the base 2, in parts of 2^16.
+const twos_of_ten = 217706
+const twos_bits = 16
+
 // The bits of the number that is nearest to [digits] × 10^[power], without a sign. An infinite one has the exponent
 // [Format.beyond].
 positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
   if digits == 0 or power < least_power { return 0 }
   let infinite = u64(as.beyond) << as.bits
-  if power > 308 { return infinite }
+  if power > most_finite { return infinite }
   let above = lzcnt(digits)
   let word = digits << min(above, 63)
   let bits = powers[power - least_power] else { return 0 }
@@ -480,7 +491,11 @@ positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
   let shift: u32 = clamp(is_upper + 61 - as.bits, 0, 63)
   var kept = high >> shift
   // The exponent of 10^power in twos, and where the highest bit stands.
-  var exponent: i32 = clamp(((power * 217706) >> 16) + 63 + i32(is_upper) - i32(above) - as.least, -4000, 4000)
+  var exponent: i32 = clamp(
+    ((power * twos_of_ten) >> twos_bits) + 63 + i32(is_upper) - i32(above) - as.least,
+    -4000,
+    4000,
+  )
   if exponent <= 0 {
     // Too small for its highest bit to go without saying.
     if exponent < -62 { return 0 }
@@ -524,9 +539,13 @@ positional fn multiply(n: &Long, times: u64, plus: u64) {
   }
 }
 
+// Five to this power is the largest one that a word holds.
+const fives_in_word = 27
+const word_of_fives = 7450580596923828125
+
 positional fn times_five_to(n: &Long, power: u32) {
-  for _ in 0..power / 27 { multiply(&n, 7450580596923828125, 0) }
-  for _ in 0..power % 27 { multiply(&n, 5, 0) }
+  for _ in 0..power / fives_in_word { multiply(&n, word_of_fives, 0) }
+  for _ in 0..power % fives_in_word { multiply(&n, 5, 0) }
 }
 
 positional fn times_two_to(n: &Long, power: u32) {
@@ -537,13 +556,17 @@ positional fn times_two_to(n: &Long, power: u32) {
 // The most digits that a number halfway between two of 64 bits has.
 const most_told: u32 = 770
 
+// What is told apart here has no higher power of ten than this, and none of two than that.
+const farthest = 1000
+const most_twos = 1100
+
 // Whether the number [of] in [text] lies above what is halfway between the number with the bits [near] and the next one,
 // or just there while [near] is odd.
 positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bool {
   let one = stack(Long)
   let other = stack(Long)
   var count: u32 in 0..=most_told = 0
-  var power: i32 in -1000..=1000 = clamp(of.power + i32(most_digits))
+  var power: i32 in -farthest..=farthest = clamp(of.power + i32(most_digits))
   let written = text[of.from..of.end] else ""
   for c in written {
     if c == '-' or c == '.' or (c == '0' and count == 0) { continue }
@@ -552,18 +575,18 @@ positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bo
       if c == '0' { continue }
       // Whatever follows only says that it is more.
       multiply(&one, 10, 1)
-      power = max(power - 1, -1000)
+      power = max(power - 1, -farthest)
       break
     }
     multiply(&one, 10, c & 15)
     count += 1
-    power = max(power - 1, -1000)
+    power = max(power - 1, -farthest)
   }
-  let field: u32 = (near >> as.bits) & 0x7FF
+  let field: u32 = (near >> as.bits) & double.beyond
   let rest = near & ((1u64 << as.bits) - 1)
   let own = if field == 0 then rest else rest | (1u64 << as.bits)
   multiply(&other, 1, wrap(own * 2 + 1))
-  let twos: i32 = clamp(max(field, 1) + i64(as.least) - as.bits - 1, -1100, 1100)
+  let twos: i32 = clamp(max(field, 1) + i64(as.least) - as.bits - 1, -most_twos, most_twos)
   times_five_to(if power >= 0 then &one else &other, abs(power))
   let more = clamp(power - twos, -2400, 2400)
   times_two_to(if more >= 0 then &one else &other, abs(more))
@@ -626,13 +649,13 @@ positional fn times_all(to: &Long, of: Long, by: u128) {
 export positional fn bits_of_quotient(over: u128, under: u128 in 1.., as: Format) -> u64? {
   if over == 0 { return 0 }
   // With so many zeros behind it the quotient has at least 127 bits, more than any format keeps.
-  let zeros: u32 in 128..=255 = 128 + min(lzcnt(over), 127)
+  let zeros: u32 in bits(u128)..=bits(u256) - 1 = bits(u128) + min(lzcnt(over), bits(u128) - 1)
   let all = wrap(u256(over) << zeros)
   let quotient = all / under
-  let top: u32 in 0..=255 = 255 - min(lzcnt(quotient), 255)
+  let top: u32 in 0..bits(u256) = bits(u256) - 1 - min(lzcnt(quotient), bits(u256) - 1)
   let exponent = i64(top) - i64(zeros) - as.least
   // Below the least exponent there are fewer bits.
-  let off: u32 in 1..=255 = clamp(i64(top) - as.bits + max(1 - exponent, 0), 1, 255)
+  let off: u32 in 1..=bits(u256) - 1 = clamp(i64(top) - as.bits + max(1 - exponent, 0), 1, bits(u256) - 1)
   var whole: u64 = wrap(u64(quotient >> off))
   let half = (quotient >> (off - 1)) & 1 == 1
   let is_more = quotient & wrap((u256(1) << (off - 1)) - 1) != 0 or all % under != 0
@@ -663,6 +686,14 @@ property(digits: u32, places: u32 in 0..=9) {
 /// The number [digits] × 10^[power].
 export struct Shortest { digits: u64 = 0 power: i32 = 0 }
 
+// How many tens two is, its logarithm to the base 10, and what it is less for three quarters, both in parts of 2^22. And
+// how many twos ten is, in parts of 2^19.
+const tens_of_two = 1262611
+const tens_of_nearer = 524031
+const tens_bits = 22
+const twos_of_ten_finer = 1741647
+const finer_bits = 19
+
 /// Returns the shortest decimal that [bits_of] reads as the number with the bits [bits] of the format [as], without its
 /// sign, and the nearest one of these. Of an infinite number and of what is no number this says nothing.
 export positional fn shortest_of(bits: u64, as: Format) -> Shortest {
@@ -670,15 +701,15 @@ export positional fn shortest_of(bits: u64, as: Format) -> Shortest {
   let field: u32 = (bits >> as.bits) & as.beyond
   if rest == 0 and field == 0 { return Shortest() }
   let own: u64 in 1..1 << 54 = clamp(if field == 0 then rest else rest | (1u64 << as.bits))
-  let twos: i32 in -1100..=1100 = clamp(max(field, 1) + i64(as.least) - as.bits)
+  let twos: i32 in -most_twos..=most_twos = clamp(max(field, 1) + i64(as.least) - as.bits)
   if twos <= 0 and twos > -53 and own & ((1u64 << -twos) - 1) == 0 {
     return without_zeros(Shortest(digits = own >> -twos))
   }
   // The number four times, and what lies halfway to the one below and to the one above. The one below is only half as
   // far away where an exponent begins.
   let is_nearer = rest == 0 and field > 1
-  let power = (twos * 1262611 - (if is_nearer then 524031 else 0)) >> 22
-  let up: u32 = clamp(twos + ((-power * 1741647) >> 19) + 1, 0, 6)
+  let power = (twos * tens_of_two - (if is_nearer then tens_of_nearer else 0)) >> tens_bits
+  let up: u32 = clamp(twos + ((-power * twos_of_ten_finer) >> finer_bits) + 1, 0, 6)
   let there = bits_above(-power)
   let low = times(there, wrap((own * 4 - (if is_nearer then 1 else 2)) << up))
   let middle = times(there, wrap((own * 4) << up))
@@ -714,10 +745,10 @@ positional fn times(bits: u128, of: u64) -> u64 {
 
 positional fn without_zeros(of: Shortest) -> Shortest {
   var digits = of.digits
-  var power: i32 in -2000..=2000 = clamp(of.power)
+  var power: i32 in -2 * farthest..=2 * farthest = clamp(of.power)
   while digits != 0 and digits % 10 == 0 bound 20 {
     digits /= 10
-    power = min(power + 1, 2000)
+    power = min(power + 1, 2 * farthest)
   }
   return Shortest(digits = digits, power = power)
 }
@@ -818,7 +849,7 @@ export positional fn float32_of(text: [u8], of: Decimal) -> float32? {
 /// gives nothing.
 export positional fn float32_text(value: float32, to: &[u8; Texts.longest_number]) -> [u8] {
   let bits = raw(value)
-  if (bits >> 23) & 0xFF == 0xFF { return "" }
+  if (bits >> 23) & single.beyond == single.beyond { return "" }
   return written(shortest_of(bits, single), bits >> 31 == 1, to)
 }
 
