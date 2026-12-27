@@ -388,7 +388,7 @@ positional fn plain_until(text: [u8], from: u64) -> Plain {
   while at < length(text) bound Views.most {
     let block = text[at..][0..in_block] else { break }
     let stops = positions(for b in block where b == '"' or b == '\\' or b < ' ')
-    let wides = positions(for b in block where b >= 128)
+    let wides = positions(for b in block where b >= ByteWords.top)
     if stops != 0 {
       // The bits below the first stop.
       let before = (stops - 1) & ~stops
@@ -408,7 +408,7 @@ positional fn in_last(text: [u8], at: u64, is_wide: bool) -> Plain {
     let block = text[first..][0..in_block] else { return Plain(end = at, is_wide = is_wide) }
     let skips: u32 = clamp(at - first, 0, in_block - 1)
     let stops = positions(for b in block where b == '"' or b == '\\' or b < ' ') >> skips
-    let wides = positions(for b in block where b >= 128) >> skips
+    let wides = positions(for b in block where b >= ByteWords.top) >> skips
     if stops == 0 { return Plain(end = length(text), is_wide = is_wide or wides != 0) }
     let before = (stops - 1) & ~stops
     return Plain(end = first + skips + tzcnt(stops), is_wide = is_wide or wides & before != 0)
@@ -418,7 +418,7 @@ positional fn in_last(text: [u8], at: u64, is_wide: bool) -> Plain {
   while here < length(text) bound in_block {
     let c = text[here]
     if c == '"' or c == '\\' or c < ' ' { break }
-    if c >= 128 { has_wide = true }
+    if c >= ByteWords.top { has_wide = true }
     here += 1
   }
   return Plain(end = here, is_wide = has_wide)
@@ -456,7 +456,7 @@ positional fn short_text(text: [u8], at: u64) -> u64 where result <= length(text
   let block = text[at..at + in_block]
   if block[0] != '"' { return 0 }
   let quotes = positions(for b in block where b == '"')
-  let others = positions(for b in block where b == '\\' or b < ' ' or b >= 128)
+  let others = positions(for b in block where b == '\\' or b < ' ' or b >= ByteWords.top)
   let next = quotes & (quotes - 1 else 0)
   // What stands behind the end does not matter.
   if next == 0 or others & (next - 1) & ~next != 0 { return 0 }
@@ -554,14 +554,16 @@ workload(is_long: bool, digit: u8 in 0..=9) {
   escape(&stack(Reader(text = text)), 0)
 }
 
+const four_zeros: u64 = greatest(u32) / greatest(u8) * '0'
+
 // The number that four hexadecimal digits at [at] are.
-positional fn four_digits(text: [u8], at: u64) -> u32 in 0..=0xFFFF? {
+positional fn four_digits(text: [u8], at: u64) -> u32 in 0..=greatest(u16)? {
   let digits = text[at..at + 4] else { return none }
   // The other four are a number that is there.
-  let word = AsciiWords.lowered(load(u32, digits) | (u64(0x30303030) << 32))
+  let word = AsciiWords.lowered(load(u32, digits) | (four_zeros << 32))
   let nibbles = AsciiWords.eight_nibbles(word) else { return none }
   let bytes = AsciiWords.four_bytes(nibbles)
-  return ((bytes & 0xFF) << 8) | ((bytes >> 8) & 0xFF)
+  return ((bytes & greatest(u8)) << 8) | ((bytes >> 8) & greatest(u8))
 }
 
 example {
@@ -619,11 +621,17 @@ workload(is_apart: bool) {
   value_behind(&stack(Reader(text = text)), 0)
 }
 
+// A byte without any of these bits lies below the blank.
+const above_controls: u8 = ~u8(' ' - 1)
+
 // Marks the bytes of [word] that end the plain part of a text or are past ASCII. Above the first one there can be others
 // that are none.
 positional fn stops_in(word: u64) -> u64 {
-  let controls = ByteWords.marks_of_none(word & ByteWords.eight_times(0xE0))
-  return ByteWords.marks_of(word, '"') | ByteWords.marks_of(word, '\\') | controls | (word & ByteWords.eight_times(128))
+  let controls = ByteWords.marks_of_none(word & ByteWords.eight_times(above_controls))
+  return ByteWords.marks_of(word, '"')
+      | ByteWords.marks_of(word, '\\')
+      | controls
+      | (word & ByteWords.eight_times(ByteWords.top))
 }
 
 /// Goes on to the value of the member whose name stands at [at], if that is the one asked for with its quotes and its
@@ -700,7 +708,7 @@ export positional fn read_whole(r: &Reader, at: u64) -> Whole {
   // Up to seven digits are one word, whatever their number is.
   if let eight = text[first..][0..8] {
     let word = load(u64, eight)
-    let n = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(128))
+    let n = ByteWords.place_of(~AsciiWords.marks_of_digits(word) & ByteWords.eight_times(ByteWords.top))
     let c = byte(&r, sat(first + n))
     let is_plain = c != '.' and c | 0x20 != 'e' and (n == 1 or eight[0] != '0')
     if n > 0 and n < 8 and is_plain {
@@ -959,7 +967,7 @@ positional fn past_digits(text: [u8], from: u64) -> u64 where from <= result {
   var at = from
   while at < length(text) bound Views.most {
     let eight = text[at..][0..8] else { break }
-    let n = ByteWords.place_of(~AsciiWords.marks_of_digits(load(u64, eight)) & ByteWords.eight_times(128))
+    let n = ByteWords.place_of(~AsciiWords.marks_of_digits(load(u64, eight)) & ByteWords.eight_times(ByteWords.top))
     at += n
     if n < 8 { return at }
   }
@@ -1722,6 +1730,9 @@ workload(digits: u32) {
   put_number(&w, 0, Texts.decimal(digits, stack([u8; Texts.longest_number])))
 }
 
+// From 10^17 on a number has more digits than binary64 has to keep.
+const always_exact = 100000000000000000
+
 // Writes the number that [digits] are as RFC 8785 has it, which is as the language JavaScript writes the nearest
 // binary64: its shortest decimal. A number with a point or an exponent is rounded to that, as long as it has no more than
 // the 17 digits that such a number needs at most. Any other has to be the same number as that decimal. So 10^17 is taken,
@@ -1739,7 +1750,7 @@ positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let text = Decimals.written(near, is_negative, stack([u8; Texts.longest_number]))
   let again = Decimals.read(text, 0)
   let is_rounded = any(for c in digits where c == '.' or c | 0x20 == 'e')
-  let is_short = own.digits < 100000000000000000 and not own.is_cut
+  let is_short = own.digits < always_exact and not own.is_cut
   if not (is_rounded and is_short) and (own.is_cut or without_zeros(again) != without_zeros(own)) { w.fault = .outside }
   return put(&w, at, text)
 }
@@ -1782,8 +1793,8 @@ positional fn put_short_text(w: &Writer, at: u64, text: [u8]) -> u64 {
   if n > 16 {
     let first = text[0..16]
     let last = text[n - 16..]
-    let stops = positions(for b in first where b == '"' or b == '\\' or b < ' ' or b >= 128)
-        | positions(for b in last where b == '"' or b == '\\' or b < ' ' or b >= 128)
+    let stops = positions(for b in first where b == '"' or b == '\\' or b < ' ' or b >= ByteWords.top)
+        | positions(for b in last where b == '"' or b == '\\' or b < ' ' or b >= ByteWords.top)
     if stops != 0 { return 0 }
     let one = load(u128, first)
     let other = load(u128, last)
@@ -2054,7 +2065,7 @@ struct Behind { escaped: u64 next: u64 in 0..=1 }
 // Lemire, Parsing Gigabytes of JSON per Second, 2019, as simdjson has it now): the subtraction carries through a row, and
 // leaves the places of one parity in it.
 positional fn escaped_by(slashes: u64, first: u64 in 0..=1) -> Behind {
-  let odd: u64 = 0xAAAAAAAAAAAAAAAA
+  let odd: u64 = greatest(u64) / 3 * 2
   let own = slashes & ~first
   let codes = wrap(((own << 1) | odd) - own) ^ odd
   return Behind(escaped = codes ^ (slashes | first), next = (codes & slashes) >> 63)
