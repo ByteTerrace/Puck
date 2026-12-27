@@ -385,8 +385,7 @@ example {
 }
 
 // Whatever she wants, she is never inside of anything, and in the open she never comes higher than a held jump.
-property(seed: u64) {
-  let blocks = stack([Block; 14])
+fn carve(blocks: &[Block; 14], seed: u64) {
   for k in 0u32..14 {
     let r = hash((seed, k))
     let x = fixed64(u32(r % 97)) / 4 - 12
@@ -395,6 +394,11 @@ property(seed: u64) {
     let deep = fixed64(u32((r >> 24) % 17)) / 4 + 0.05
     blocks[k] = Block(lo = (x, y), hi = (x + wide, y + deep), is_slat = (r >> 32) % 4 == 0)
   }
+}
+
+property(seed: u64) {
+  let blocks = stack([Block; 14])
+  carve(blocks = &blocks, seed = seed)
   let own = stack(Body)
   own.now.at = (0, 12)
   var was_seen: fixed64x2 = (0, 12)
@@ -644,4 +648,39 @@ example {
   own.husk.stands and own.husk.v.x == 0 and own.husk.at.y == -4
   act(own = &own, ticks = husk_ticks, way = 0, blocks = floors)
   own.shed == 0
+}
+
+// In a random canyon too: wherever she leaves the ground or a wall without a jump, one that comes late ends where one in
+// time does.
+property(seed: u64) {
+  let blocks = stack([Block; 14])
+  carve(blocks = &blocks, seed = seed)
+  let own = stack(Body)
+  let before = stack(Body)
+  let one = stack(Body)
+  let other = stack(Body)
+  own.now.at = (0, 12)
+  var wish = Wish()
+  for t in 0u32..300 {
+    let r = hash((seed, t))
+    if r % 9 == 0 { wish.way = clamp(fixed64(u32((r >> 8) % 3)) - 1) }
+    before = own
+    moved(own = &own, wish = wish, blocks = blocks)
+    if own.now.at.y < -8 { placed(own = &own, at = (0, 12)) }
+    if own.since == 1 {
+      one = before
+      other = before
+      let late = 1 + u32((r >> 16) % grace)
+      var is_late = true
+      for k in 0..late + 9 {
+        // Whoever has come down again meanwhile is not late any more.
+        if k == late and other.since != late { is_late = false }
+        let way: fixed64 in -1..=1 = if k % 4 == 3 then -wish.way else wish.way
+        moved(own = &one, wish = Wish(way = way, jump = true, jumped = k == 0), blocks = blocks)
+        moved(own = &other, wish = Wish(way = way, jump = k >= late, jumped = k == late), blocks = blocks)
+      }
+      if is_late and one.now != other.now { return false }
+    }
+  }
+  true
 }
