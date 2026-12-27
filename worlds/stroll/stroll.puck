@@ -117,7 +117,7 @@ export enum Rule: u8 {
   command = 4     /// The command [Fault.at] was on, or is, and did not end or begin.
   light = 5       /// The light of the lamp [Fault.at] is not where the count of the ticks says.
   lit = 6         /// As many lamps burn as [Fault.is] says and not [Fault.due].
-  strikes = 7     /// The ends of all strikes are [Fault.is], and there were [Fault.due].
+  strikes = 7     /// Strike total or wrong outcome at a lamp (0 idle, 1 miss, 2 hit).
 }
 export struct Fault { rule: Rule = .none tick: u64 = 0 at: u32 = 0 is: i64 = 0 due: i64 = 0 }
 
@@ -292,9 +292,39 @@ positional fn burns(own: &State, lamp: u32 in 0..lamps) -> bool {
   return (own.burning[lamp >> 6] >> (lamp & 63)) & 1 != 0
 }
 
+// A stale nearest lamp must not turn a hit into an idle strike, even if the three totals still add up.
+example {
+  let own = stack(State)
+  own.me.pos = place_of(0)
+  own.near = 1
+  own.ticks = 1
+  own.turns[0] = 256
+  own.strike_at(0)
+  own.fault.rule == .strikes
+}
+
 // Strikes at the lamp that is nearest, [part] of 256 into the tick. The light is where it was at the end of the tick, less
 // the rest of the tick. The count of the ticks has to say the same.
 positional fn strike_at(own: &State, part: u32 in 0..=256) {
+  // Find a reachable unlit lamp from the map, independently of near. Their reach squares never overlap.
+  var lamp: u32 = lamps
+  var due: i64 = 0
+  for n in 0..lamps {
+    let d = abs(own.me.pos - place_of(n))
+    if d.x >= 0.16 or d.y >= 0.16 or own.burns(n) { continue }
+    lamp = n
+    let phase = own.light_at(n, wrap((own.ticks - 1) * 256 + part))
+    due = if phase < open_for then 2 else 1
+    break
+  }
+  let hits = own.hits
+  let misses = own.misses
+  own.strike_nearest(part)
+  let is: i64 = if hits != own.hits then 2 else if misses != own.misses then 1 else 0
+  if is != due { own.blame(rule = .strikes, at = lamp, is = is, due = due) }
+}
+
+positional fn strike_nearest(own: &State, part: u32 in 0..=256) {
   wrap(own.strikes += 1)
   let lamp = own.near
   if own.burns(lamp) or not own.is_near() {
