@@ -1,4 +1,4 @@
-/// What lies behind the night printer, drawn over its picture. `marks.show(view = 1)` or the left shoulder button
+/// What lies behind the night printer, drawn over its picture. `marks.show(view = .odds)` or the left shoulder button
 /// switches it.
 ///
 /// It reads the printer and never writes to it, and does nothing at rest.
@@ -21,7 +21,6 @@ export enum View: u8 {
   gains = 3
   draws = 4           /// The places of chance that the three strips came from, and the sheets.
 }
-const views: u32 = 5
 const past: u32 = 256
 const windows: u32 = Press.wide * Marks.rows
 
@@ -78,10 +77,11 @@ tick {
   }
 }
 
-/// Draws the view with a number of [View], and returns how many there are.
-export fn show(own: &State, _who: asker in 0..8, view: u32 in 0..views) -> u32 {
-  own.view = match view { 0 { .none } 1 { .odds } 2 { .marks } 3 { .gains } 4 { .draws } }
-  return views
+/// Draws a view, and returns the one before it.
+export fn show(own: &State, _who: asker in 0..8, view: View) -> View {
+  let was = own.view
+  own.view = view
+  return was
 }
 
 fn split(own: &State, value: u64) {
@@ -120,7 +120,7 @@ pass signs: graphics(screen, blend = over) {
     let c = square[i]
     let which = latest(view)
     if k == windows and which != .none {
-      return (on_screen(p = (-11.0, 7.1) + c * (4.6, 1.38), size = screen_size), (0.01, 0.012, 0.04, 1))
+      return (on_screen(p = (-11.0, 7.04) + c * (4.6, 1.24), size = screen_size), (0.01, 0.012, 0.04, 1))
     }
     if which == .odds {
       if k < 2 {

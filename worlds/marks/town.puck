@@ -227,7 +227,7 @@ pass numbers: graphics(screen) {
     let at = c * 0.5 + (0.5, 0.5)
     if n >= 80 {
       let j = min(u32(n) - 80, 56)
-      let p = ((float32(j) - 28) * 0.32, 8.53) + c * (0.13, 0.16)
+      let p = ((float32(j) - 28) * 0.32 - 0.6, 8.53) + c * (0.13, 0.16)
       return (on_screen(p = p, size = screen_size), at, DotLetters.dots(code = shown(keys[j])), (0.6, 0.7, 0.86))
     }
     let k = u32(n) / 10
