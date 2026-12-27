@@ -96,6 +96,8 @@ export enum Role {
   heard          /// Foreign code calls it.
   chosen         /// It calls the one that an element of a constant says.
   made           /// The checker writes it, and no source.
+  asked          /// An interface declares it, and whoever implements that has it.
+  pass           /// A shader runs it: a vertex, a fragment or a kernel of a pass.
 }
 
 /// More of a function.
@@ -134,6 +136,7 @@ export struct Function {
   whole: u32 = nowhere      /// Of a version the function that it is one of,
   next: u32 = nowhere       /// and the next version of the same.
   first: u32 = nowhere      /// The first version of it, if it has several.
+  twin: u32 = nowhere       /// The second function of its name, for floating-point numbers.
   lanes: u32 = 0            /// How many lanes a version is for.
   claims: Spans.Span = Spans.Span()  /// What its `where` says, in [Module.claims].
   ends: Spans.Span = Spans.Span()  /// What it gives back, in [Module.ends].
@@ -162,17 +165,25 @@ export struct Param {
 }
 
 /// A number in a sum of a claim: [times] for each that the atom [atom] of the parameter [of] is, or of the result for
-/// [result].
-export struct Term { of: u32 = 0 atom: u32 = 0 times: i256 = 0 }
+/// [result], or one that the declaration leaves open for [amount].
+export struct Term {
+  of: u32 = 0
+  atom: u32 = 0             /// Of an [amount] its type.
+  lane: u32 = 0             /// One more than the lane of a vector that is meant, or 0.
+  times: i256 = 0
+}
 
 /// In place of the number of a parameter: what the function gives.
 export const result: u32 = greatest(u32) - 1
+/// The same for a number that a type takes.
+export const amount: u32 = greatest(u32) - 2
 
 /// That the [terms] and [plus] are at most 0 together.
 export struct Claim {
   terms: Spans.Span = Spans.Span()  /// In [Module.terms].
   plus: i256 = 0
   node: u32 = nowhere
+  said: u32 = 0             /// The words of the source that say it.
   of_result: bool = false   /// Whether it says something of the result.
 }
 
@@ -201,10 +212,15 @@ export struct Script {
   node: u32 = nowhere
   function: u32 = nowhere   /// What goes on with it, in [Module.functions].
   field: u32 = nowhere      /// The member of the state, or of its struct, that keeps where it is.
-  of: u32 = 0               /// The struct each of which has one, or 0.
-  type: u32 = 0
+  of: u32 = 0               /// The name of the struct each of which has one, or 0.
+  led: u32 = nowhere        /// The parameter with that struct,
+  named: u32 = nowhere      /// and the one before it that has its name in a population, if there is one.
+  type: u32 = 0             /// The type of the field.
   gives: u32 = 0
 }
+
+/// A pass over the pixels of a screen or the elements of a buffer.
+export struct Pass { name: u32 = 0 node: u32 = nowhere }
 
 /// What a test is for.
 export enum Trial { none example property identity workload }
@@ -238,6 +254,7 @@ export struct Module {
   inputs: Lists.List(Input)
   randoms: Lists.List(Random)
   scripts: Lists.List(Script)
+  passes: Lists.List(Pass)
   cells: Lists.List(u32)    /// The names of its cells.
   tests: Lists.List(Test)
   sees: Lists.List(Seen)

@@ -1,0 +1,67 @@
+/// Begins with the code of a function, and keeps it when it is written.
+module Starting
+import Checking
+import Core
+import Modules
+import Opening
+import Reckoning
+import Signing
+import Stating
+
+const nowhere: u32 = Checking.nowhere
+
+/// Begins with the code of the function [f], the one with the number [at].
+export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) {
+  Reckoning.begin(&c)
+  c.is_constant = false
+  c.function = at
+  Opening.end(&c)
+  Opening.again(&c, f.opens)
+  Signing.name_version(&c, f)
+  c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
+  c.draws = f.role == .tick or f.role == .begin or f.role == .script
+  let block = c.child(f.node, .Block)
+  split_names(&c, block)
+  if c.plays and c.m.state != 0 {
+    let d = &c.draft
+    c.state = d.pure(Core.Step(op = .state, type = d.place_type(c.m.state, true)), [])
+  }
+  Stating.enter(&c, f)
+}
+
+// Notes the names of the variables to whose members something in [block] is assigned.
+positional fn split_names(c: &Checking.Checking, block: u32) {
+  if block == nowhere { return }
+  for at in block..c.tree.node(block).next {
+    if c.kind(at) != .Assign { continue }
+    var one = c.first(at)
+    if c.kind(one) == .Invoke { one = c.first(c.part(c.part(one, 1), 0)) }
+    if c.kind(one) == .Binary { one = c.first(one) }
+    if c.kind(one) != .Select { continue }
+    while c.kind(one) == .Select bound nowhere { one = c.first(one) }
+    if c.kind(one) != .Name { continue }
+    let name = c.name(one, 0)
+    if not any(for had in c.split.used() { had == name }) { c.work.push(&c.split, name) }
+  }
+}
+
+/// Keeps the code that is written as that of the function [at].
+export positional fn keep(c: &Checking.Checking, at: u32) {
+  let d = &c.draft
+  if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  let to = &c.m.core
+  let code = Core.Code(
+    steps = c.kept.put_all(&to.steps, d.steps.used()),
+    values = c.kept.put_all(&to.values, d.values.used()),
+    regions = c.kept.put_all(&to.regions, d.regions.used()),
+    operands = c.kept.put_all(&to.operands, d.operands.used()),
+    numbers = c.kept.put_all(&to.numbers, d.numbers.used()),
+    ways = c.kept.put_all(&to.ways, d.ways.used()),
+    handed = c.kept.put_all(&to.handed, d.handed.used()),
+  )
+  if let own = &c.m.functions.used()[at] {
+    own.code = code
+    own.state = .known
+  }
+  Opening.end(&c)
+}

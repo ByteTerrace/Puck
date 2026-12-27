@@ -1,0 +1,148 @@
+/// Structs with a number of lanes, each number of which makes a struct of its own:
+///
+///     export struct Box { minimum: fixed64xN maximum: fixed64xN } where N in 2..=3
+///     let flat: Boxes.Box(2) = Boxes.Box(minimum = (0, 0), maximum = (1, 1))
+///
+/// They stand one behind the other among [Modules.Module.declared], and the name `Box` means the first of them. While
+/// one is worked out, or a function for several numbers of lanes, `N` stands for a number of lanes.
+module Families
+import Checking
+import Modules
+import Naming
+
+const nowhere: u32 = Checking.nowhere
+
+/// The most lanes that one can have.
+export const most: u32 = 4
+
+/// Whether the struct [node] is a family. One with several `where` is none.
+export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
+  let part = c.child(node, .Where)
+  if part == nowhere or c.kind(c.after(node, part)) == .Where { return false }
+  return is_range(&c, part) and is_lanes(&c, node, part)
+}
+
+/// Whether the clause [part] of a `where` says from which number to which something goes, and no types.
+export positional fn is_range(c: &Checking.Checking, part: u32) -> bool {
+  let sign = c.tree.tokens.text(c.tree.node(c.first(part)).end)
+  return sign == ".." or sign == "..="
+}
+
+/// The name that the clause [part] declares. One behind another begins with a comma.
+export positional fn word_of(c: &Checking.Checking, part: u32) -> [u8] { return c.word(part, 1) }
+
+/// Whether the number of the clause [part] of the struct or the function [node] is one of lanes, and none that types
+/// take as `[T; N]` does ([Amounts]): something there has as many lanes, as `u32xN`, or is of a family, as `Box(N)`. A
+/// function has a version of its own for each of up to four numbers in any case, unless it leaves types open beside.
+export positional fn is_lanes(c: &Checking.Checking, node: u32, part: u32) -> bool {
+  return nested_lanes(&c, node, part) else false
+}
+
+positional fn nested_lanes(c: &Checking.Checking, node: u32, part: u32) -> bool depth 8 bound 4096 {
+  let word = word_of(&c, part)
+  let whole = c.tree.node(node)
+  if any(for at in whole.first..max(whole.first, whole.end) { has_lanes(c.tree.tokens.text(at), word) }) { return true }
+  if number(&c, c.first(part)) < 1 or number(&c, c.part(part, 1)) > most { return false }
+  if c.kind(node) != .Struct {
+    return not any(for at in node..max(node, whole.next) {
+      c.kind(at) == .Where and at != part and not is_range(&c, at)
+    })
+  }
+  let around = c.tree.parent(node)
+  for at in node..max(node, whole.next) {
+    if c.kind(at) != .NamedType or c.count(at) != 1 or c.word(c.first(at), 0) != word { continue }
+    // What another module declares is one as a rule with so few numbers.
+    if c.word(at, 1) == "." { return true }
+    var one = c.first(around)
+    while one != nowhere bound nowhere {
+      let own = c.child(one, .Where)
+      let is_it = c.kind(one) == .Struct and one != node and c.tree.declared(one) == c.word(at, 0)
+      if is_it and own != nowhere and is_range(&c, own) and (nested_lanes(&c, one, own) else false) { return true }
+      one = c.after(around, one)
+    }
+  }
+  return false
+}
+
+// Whether [text] is the type of vectors with as many lanes as the name [word] says, as `u32xN` is for `N`.
+positional fn has_lanes(text: [u8], word: [u8]) -> bool {
+  let from = length(text) - length(word) else { return false }
+  return from > 1 and text[from..] == word and text[from - 1] == 'x'
+}
+
+/// The number that [node] writes with one digit, or 9 for any other.
+export positional fn number(c: &Checking.Checking, node: u32) -> u32 {
+  let text = if c.kind(node) == .Number then c.word(node, 0) else ""
+  return if length(text) == 1 and text[0] >= '0' and text[0] <= '9' then text[0] - '0' else 9
+}
+
+/// The numbers of lanes that a clause allows: from [low] to [high].
+export struct Lanes { low: u32 = 0 high: u32 = 0 }
+
+/// The lanes that the clause [part] allows, or none if these are no numbers of lanes, which is told.
+export positional fn lanes_of(c: &Checking.Checking, part: u32) -> Lanes? {
+  let first = c.first(part)
+  let low = number(&c, first)
+  let end = number(&c, c.part(part, 1))
+  let high = if c.tree.tokens.text(c.tree.node(first).end) == ".." then sat(end - 1) else end
+  if low >= 1 and high <= most and low <= high { return Lanes(low = low, high = high) }
+  c.tell(
+    .T040,
+    part,
+    "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.",
+    "",
+    "",
+  )
+  c.book.more(c.tree.span(first).start, c.tree.span(part).end, "\nplaceholder: 2..=3")
+  return none
+}
+
+/// Declares the structs of the family [node], one for each number of lanes.
+export positional fn enter(c: &Checking.Checking, node: u32) {
+  let name = c.run(c.tree.declared(node))
+  let part = c.child(node, .Where)
+  let lanes = lanes_of(&c, part) else { return }
+  let had = c.declared(name)
+  if had.means != .nothing {
+    let token = c.tree.name_token(node) else c.tree.node(node).first
+    Naming.taken(&c, token, c.text(name), Naming.means_word(had.means))
+    return
+  }
+  let word = word_of(&c, part)
+  let has_one = any(for at in node..c.tree.node(node).next { c.kind(at) == .Member and is_in(&c, c.first(at), word) })
+  if not has_one {
+    c.tell(
+      .T040,
+      part,
+      "No member of this struct uses the parameter\nhelp: Use it in a member type or remove the clause.\nplaceholder: ",
+      "",
+      "",
+    )
+  }
+  for k in lanes.low..=min(lanes.high, most) {
+    let at = c.kept.put(&c.m.declared, Modules.Declared(
+      name = name,
+      node = node,
+      sort = .record,
+      is_exported = c.tree.is_exported(node),
+      is_positional = c.tree.is_positional(node),
+      lanes = k,
+    ))
+    if k > lanes.low { continue }
+    c.mean(Modules.Meaning(name = name, means = .type, at = at, is_exported = c.tree.is_exported(node)))
+  }
+}
+
+/// Whether the type [node] is written with [name], by itself or as in `Tx3` or `u32xN`.
+export positional fn is_in(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
+  if node == nowhere { return false }
+  let whole = c.tree.node(node)
+  for at in whole.first..max(whole.first, whole.end) {
+    let text = c.tree.tokens.text(at)
+    if text == name { return true }
+    for k in 0..min(length(text), 256) {
+      if text[k] == 'x' and (text[0..k] == name or text[k + 1..] == name) { return true }
+    }
+  }
+  return false
+}

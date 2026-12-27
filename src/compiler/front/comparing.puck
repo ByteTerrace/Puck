@@ -374,6 +374,10 @@ positional fn views(
     }
   }
   let bool_type = c.plain(.bool)
+  // Two texts that are written are compared here.
+  let p = d.maker(one.address)
+  let q = d.maker(two.address)
+  if p.op == .text and q.op == .text { return truth(&c, bool_of(&c, (c.text(p.number) == c.text(q.number)) == (op == .equal))) }
   let step = Core.Step(op = .is_same, type = bool_type, node = node, number = one.of)
   if one.count == two.count {
     let made = d.work(step, stack([one.address, two.address, one.count]))

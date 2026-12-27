@@ -11,6 +11,7 @@ import Modules
 import Naming
 import Opens
 import Operators
+import Relied
 import Types
 import Typing
 
@@ -21,7 +22,7 @@ const nowhere: u32 = Checking.nowhere
 /// Whether something of [type] can begin by itself, which `stack` and an array ask. If not, it is told at [node].
 export positional fn can_begin(c: &Checking.Checking, type: u32, node: u32) -> bool {
   let row = c.row(type)
-  if row.traits & .begins != .none { return true }
+  if row.traits & (.begins | .can_start) != .none { return true }
   c.tell(
     .A003,
     node,
@@ -74,7 +75,7 @@ positional fn erases(c: &Checking.Checking, type: u32) -> bool depth Checking.mo
 /// Whether [found], which stands at [node], is a source of memory that can be asked. If not, it is told.
 export positional fn is_source(c: &Checking.Checking, found: Checking.Found, node: u32) -> bool {
   let is = c.row(found.type).is
-  let is_one = is.form == .record and c.text(is.name) == "Source" and c.text(is.home) == "Memory"
+  let is_one = is.form == .record and c.text(is.name) == Relied.source and c.text(is.home) == Relied.memory
   if found.is == .place and found.writes and is_one { return true }
   c.tell(
     .T001,

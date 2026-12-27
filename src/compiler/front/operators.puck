@@ -616,15 +616,6 @@ positional fn shifted(
   y: u32,
 ) -> Checking.Found {
   let d = &c.draft
-  // A bare number that a variable count shifts takes its type from the place.
-  if a.is == .exact {
-    var found = a
-    found.is = .waiting
-    found.value = b.value
-    found.type = b.type
-    found.node = node
-    return found
-  }
   let type = bare(&c, a.type)
   let bits = kind_of(&c, type).width()
   let lanes = lanes_of(&c, b.type)
@@ -905,6 +896,16 @@ export positional fn complement(c: &Checking.Checking, found: Checking.Found, no
   }
   let type = bare(&c, found.type)
   if not is_set and c.draft.is_loose(found.value) { fits(&c, found.value, type, x) }
+  if let number = c.draft.constant(found.value) {
+    if is.form == .plain and is.lanes == 1 {
+      // All other bits of the type: one less than none, less the number.
+      let limits = Bounds.full(is.kind)
+      let turned = if limits.low == Edges.End() then limits.high.minus(number) else Edges.of(-1).minus(number)
+      var known = value(&c, c.draft.number_in(type, turned, 0), type)
+      known.is_cut = true
+      return known
+    }
+  }
   var it = value(&c, c.draft.pure(Core.Step(op = .complement, type = type), stack([found.value])), type)
   it.is_cut = true
   return it

@@ -110,6 +110,7 @@ export enum Op {
   // ---- Places
   member             /// The place of the member [Step.number] of the struct at a place.
   element            /// The place of an element behind the first, by the second.
+  whole              /// The place of a whole array, by that of its first element.
   holding            /// The place of what the variant [Step.number] of the enum at a place holds.
   stack              /// Room of the frame for its type, or for as many as the operand says.
   stack_many         /// Room of the frame for as many elements of the type of its place as the operand says.

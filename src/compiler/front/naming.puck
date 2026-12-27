@@ -395,15 +395,25 @@ export positional fn left_out(c: &Checking.Checking, node: u32, own: Draft.Local
   )
 }
 
-/// Tells at the token [token] if [name] stands for something already.
+/// Tells at the token [token] if a variable cannot be called [name], since that stands for something here.
 export positional fn is_free(c: &Checking.Checking, name: u32, token: u32) {
   let text = c.text(name)
   if text == "_" { return }
   let local = c.draft.find(name)
   let what = c.meaning(name).means
-  let has_field = what != .field and what != .input
-  if local == nowhere and (what == .nothing or what == .built_in or what == .kind or not (has_field or c.plays)) { return }
+  if local == nowhere and not clashes(&c, name, what) { return }
   taken(&c, token, text, if local != nowhere then local_word(&c, local) else means_word(what))
+}
+
+/// Whether [name], which [what] says the meaning of, stands for that wherever a variable or a parameter could. The name
+/// of a function stays that before a `(`, and only `tick` and `begin` read a field by its name.
+export positional fn clashes(c: &Checking.Checking, name: u32, what: Modules.Means) -> bool {
+  if any(for one in c.m.scripts.used() { one.name == name and one.of != 0 }) { return true }
+  return match what {
+    nothing, function, built_in, kind, lanes { false }
+    field, input { c.plays }
+    else { true }
+  }
 }
 
 /// Tells at the token [token] that [text] is the name of [what] already.

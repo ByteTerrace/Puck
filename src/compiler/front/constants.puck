@@ -159,9 +159,10 @@ export positional fn value_in(c: &Checking.Checking, numbers: [Edges.End], type:
     let lanes = max(is.lanes, 1)
     if is.form == .reference {
       // The address of a text is the run of its bytes.
-      let run = numbers[at] else Edges.End()
-      before = if run == Edges.End() then d.number(one, 0)
-          else d.pure(Core.Step(op = .text, type = one, number = clamp(run.near(), 0, greatest(u32))), [])
+      let run = (numbers[at] else Edges.End()).near()
+      before = if run == 0 then d.number(one, 0)
+          else if run > 0 then d.pure(Core.Step(op = .text, type = one, number = clamp(run, 0, greatest(u32))), [])
+          else first_of(&c, clamp(-1 - max(run, -1i256 - greatest(u32)), 0, greatest(u32)), one)
       d.room.push(&all, before)
     } else if lanes == 1 {
       d.room.push(&all, d.number_in(one, numbers[at] else Edges.End(), 0))
@@ -174,6 +175,15 @@ export positional fn value_in(c: &Checking.Checking, numbers: [Edges.End], type:
     at += lanes else { break }
   }
   return d.make(type, all.used())
+}
+
+// The place of the first element of the table [row], as one of the type [type].
+positional fn first_of(c: &Checking.Checking, row: u32, type: u32) -> u32 {
+  let d = &c.draft
+  let own = c.m.constants.get(row) else Modules.Constant()
+  let array = c.typed(Types.Type(form = .array, of = own.type, count = own.count))
+  let whole = d.pure(Core.Step(op = .table, type = d.place_type(array, false), number = row), [])
+  return d.pure(Core.Step(op = .element, type = type), stack([whole, d.number(c.plain(.u64), 0)]))
 }
 
 /// What the member [part] of a struct begins with where nobody gives it a value.
@@ -210,6 +220,11 @@ export positional fn known(c: &Checking.Checking, at: u32, to: &Lists.List(Edges
       for _ in 0..max(is.lanes, 1) { c.work.push(&to, number) }
     } else if step.op == .text {
       c.work.push(&to, Edges.of(step.number))
+    } else if step.op == .element and d.maker(d.reads(step)[0] else nowhere).op == .table {
+      // Numbers that a constant shows are another one, by its row below zero.
+      let nth = d.constant(d.reads(step)[1] else nowhere) else { return false }
+      if nth != Edges.End() { return false }
+      c.work.push(&to, Edges.of(-1 - i256(d.maker(d.reads(step)[0] else nowhere).number)))
     } else if step.op == .vector {
       for lane in d.reads(step) {
         let own = d.constant(lane) else { return false }

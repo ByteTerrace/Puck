@@ -1,0 +1,256 @@
+/// Which tests a module has. Behind a function or a constant stand its tests: a `property` or an `identity` for all
+/// values of what it takes, an `example`, and at last a `workload`, which says what usual calls are like. Each becomes a
+/// function ([Testing]).
+///
+/// A function with several versions has a `property` for each of them, but for those of `float32`, which is not the same
+/// on every machine. An open type is `u32` in a test: code that only moves its values cannot tell one type from another.
+module Tests
+import Amounts
+import Bodies
+import Checking
+import Draft
+import Lists
+import Modules
+import Naming
+import Opening
+import Signing
+import Spans
+import Starting
+import Testing
+import Types
+import Typing
+
+const nowhere: u32 = Checking.nowhere
+
+// The most elements that a view is drawn with, and the most bytes that all of them have.
+const most_elements: u32 = 40
+const most_bytes: u64 = 16384
+
+// What the tests stand behind that are read now.
+struct Owner {
+  node: u32 = nowhere
+  function: u32 = nowhere   // It, if it is a function,
+  property: u32 = nowhere   // and the last `property` behind it, by its test.
+  workloads: u32 = 0
+  is_named: bool = false    // Whether all `workload` blocks by now have a name.
+}
+
+/// Reads the tests of the module [node].
+export positional fn all(c: &Checking.Checking, node: u32) {
+  let own = stack(Owner())
+  var one = c.first(node)
+  while one != nowhere bound nowhere {
+    if c.kind(one) == .Example { test(&c, &own, one) } else {
+      own = Owner(node = one, function = function_of(&c, one))
+    }
+    one = c.after(node, one)
+  }
+}
+
+// The function that [node] declares, or [nowhere].
+positional fn function_of(c: &Checking.Checking, node: u32) -> u32 {
+  return first_position(for one in c.m.functions.used() where one.node == node and one.whole == nowhere) else nowhere
+}
+
+positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
+  let word = c.word(node, 0)
+  let kind = if own.node == nowhere then c.kind(0) else c.kind(own.node)
+  let is_timed = kind == .Function
+  let is_tested = is_timed or kind == .Constant or kind == .Script or kind == .Tick or kind == .Begin
+  if not is_tested or (word == "workload" and not is_timed) {
+    c.tell(
+      .X001,
+      node,
+      if word == "workload"
+          then "`{a}` needs a preceding function\nhelp: Place `{a}` immediately after what it times.\nplaceholder: "
+          else "`{a}` needs a preceding function, constant, `script`, `tick` or `begin`\nhelp: Place `{a}` immediately after what it tests.\nplaceholder: ",
+      word,
+      "",
+    )
+    return
+  }
+  let sort: Modules.Trial = if word == "example" then .example
+      else if word == "property" then .property
+      else if word == "identity" then .identity
+      else .workload
+  if sort == .workload { timed(&c, &own, node) } else if own.workloads > 0 {
+    c.tell_at(
+      .X001,
+      c.tree.node(node).first,
+      "`{a}` cannot follow `workload`\nhelp: Move this `{a}` block before the first `workload` block of the function.",
+      word,
+      "",
+    )
+    Naming.instead(&c, node, "\nplaceholder: ")
+  }
+  let f = c.m.functions.get(own.function) else Modules.Function()
+  if f.state == .broken and own.function != nowhere { return }
+  if f.first == nowhere or sort == .example or sort == .workload {
+    made(&c, &own, node, sort, own.function)
+    return
+  }
+  var at = f.first
+  while at != nowhere bound 64 {
+    let one = c.m.functions.get(at) else { break }
+    if one.marks & .floats == .none and one.state != .broken { made(&c, &own, node, sort, at) }
+    at = one.next
+  }
+}
+
+// Notes one more `workload`, and tells if it has no name beside others.
+positional fn timed(c: &Checking.Checking, own: &Owner, node: u32) {
+  let is_named = c.word(node, 1) != "("
+  if own.workloads > 0 and not (is_named and own.is_named) {
+    c.tell_at(
+      .X009,
+      c.tree.node(node).first,
+      "`{a}` has several `workload` blocks, and each needs a name of its own\nhelp: Write a name behind `workload`, as in `workload walking(...)`.",
+      c.tree.titled(own.node),
+      "",
+    )
+    Naming.instead(&c, node, "\nplaceholder: ")
+  }
+  own.is_named = is_named and (own.workloads == 0 or own.is_named)
+  own.workloads = sat(own.workloads + 1)
+}
+
+// Makes the function of the test [node], which is about the function [of].
+positional fn made(c: &Checking.Checking, own: &Owner, node: u32, sort: Modules.Trial, of: u32) {
+  let f = c.m.functions.get(of) else Modules.Function()
+  let row = stack(Modules.Function(
+    name = c.run(c.tree.titled(own.node)),
+    node = node,
+    home = c.m.name,
+    role = .test,
+    given = f.given,
+    lanes = f.lanes,
+  ))
+  let at = c.kept.put(&c.m.functions, row)
+  let nth = c.kept.put(&c.m.tests, Modules.Test(function = at, of = of, sort = sort, node = node))
+  Opening.end(&c)
+  names(&c, f)
+  let from = c.m.params.count
+  let list = c.child(node, .Parameters)
+  var one = if list == nowhere then nowhere else c.first(list)
+  var is_right = true
+  while one != nowhere bound nowhere {
+    let type = Typing.in_place(&c, Typing.said(&c, c.first(one), .parameter))
+    if not c.is_known(type) { is_right = false } else if not can_draw(&c, type, sort) {
+      undrawable(&c, node, one, type, sort)
+      is_right = false
+    }
+    c.kept.push(&c.m.params, Modules.Param(name = c.name(one, 0), type = type, node = one))
+    one = c.after(list, one)
+  }
+  c.kept.push(&c.m.params, Modules.Param(name = c.run("example.report"), type = c.plain(.ptr)))
+  row.params = Spans.since(at = from, end = c.m.params.count)
+  row.gives = c.plain(.u32)
+  if let kept = &c.m.functions.used()[at] { kept = row }
+  if is_right { body(&c, own, at, row, sort, f) }
+  if sort == .property { own.property = nth }
+}
+
+// Has the names of what [f] leaves open stand for what a test takes in their place: `u32` for a type, and for a number
+// no power of two, so that what is made of it is rounded, or the nearest that there is.
+positional fn names(c: &Checking.Checking, f: Modules.Function) {
+  if f.node == nowhere { return }
+  Signing.name_version(&c, f)
+  for open in c.types_in(f.opens) {
+    let name = c.row(open).is.name
+    if Amounts.is_one(&c, open) {
+      let ends = Amounts.ends(&c, open)
+      let number = clamp(max(ends.low.near(), min(ends.high.near(), 100)), 0, greatest(u32))
+      Opening.give(&c, name, .given, Amounts.number(&c, number))
+    } else {
+      Opening.give(&c, name, .given, c.plain(.u32))
+    }
+  }
+}
+
+positional fn body(
+  c: &Checking.Checking,
+  own: Owner,
+  at: u32,
+  row: Modules.Function,
+  sort: Modules.Trial,
+  f: Modules.Function,
+) {
+  Starting.begin(&c, at, row)
+  Opening.end(&c)
+  names(&c, f)
+  let last = Modules.Test()
+  let asked = (c.m.tests.get(own.property) else last).function
+  if sort == .example and asked != nowhere { Opening.give(&c, c.run("property"), .function, asked) }
+  let block = c.child(row.node, .Block)
+  c.is_test = true
+  let report = (c.draft.locals.last() else Draft.Local()).value
+  let count = c.count(block)
+  c.test = Checking.Test(
+    sort = sort,
+    node = row.node,
+    report = report,
+    last = if sort == .workload and count > 0 then c.part(block, count - 1) else nowhere,
+  )
+  for k in 0..c.draft.locals.count { Testing.names(&c, k) }
+  Bodies.block(&c, block)
+  if not c.draft.is_dead { c.draft.give_back(stack([c.draft.number(c.plain(.u32), 0)])) }
+  Starting.keep(&c, at)
+  c.is_test = false
+  c.test = Checking.Test()
+}
+
+// ---- What can be drawn
+
+positional fn is_number(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .plain and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .bool)
+}
+
+// Whether a value of [type] can be drawn for a test of the [sort].
+positional fn can_draw(c: &Checking.Checking, type: u32, sort: Modules.Trial) -> bool {
+  return if sort == .workload then is_number(&c, type) else (is_drawn(&c, type, false) else false)
+}
+
+/// Whether a value of [type] can be drawn: numbers, `bool`, enums, what is made of them, and views that are only read.
+/// Of what [lies] in memory nothing is a view.
+export positional fn is_drawn(
+  c: &Checking.Checking,
+  type: u32,
+  lies: bool,
+) -> bool depth Checking.most_nested bound greatest(u32) {
+  let row = c.row(type)
+  let is = row.is
+  if is.form == .plain { return is_number(&c, type) or is.kind == .snorm16 }
+  if is.form == .reference {
+    let of = c.row(is.of).is
+    return of.form == .population or (of.form == .record and is.of != c.m.state and (is_drawn(&c, is.of, true) else false))
+  }
+  if is.form == .population { return true }
+  if is.form == .array { return lies and (is_drawn(&c, is.of, true) else false) }
+  if is.form == .record {
+    if not lies and row.traits & .in_place != .none { return false }
+    return all(for one in c.parts(type) { is_drawn(&c, one.type, lies) else false })
+  }
+  if is.form == .maybe { return (lies or c.row(is.of).is.form != .view) and (is_drawn(&c, is.of, lies) else false) }
+  if is.form == .choice { return all(for one in c.parts(type) where one.type != 0 { is_drawn(&c, one.type, true) else false }) }
+  if is.form != .view or lies or is.marks & (.writes | .one) != .none { return false }
+  let count = if is.marks & .sized != .none then is.count else most_elements
+  return u64(count) * c.row(is.of).bytes <= most_bytes and (is_drawn(&c, is.of, true) else false)
+}
+
+positional fn undrawable(c: &Checking.Checking, node: u32, one: u32, type: u32, sort: Modules.Trial) {
+  let is = c.row(type).is
+  let is_state = is.form == .reference and c.m.state != 0 and is.of == c.m.state
+  c.tell_at(
+    if sort == .workload then .X007 else .X003,
+    c.tree.node(one).first,
+    if sort == .workload
+        then "`workload` cannot draw `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool` and vectors of them.\nhelp: Draw numbers, and make the value of them with `let` in the block."
+        else if is_state
+        then "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Draw the members that the block needs as parameters, and set them on `let {b} = stack(State)` in the block; or write an `example`."
+        else "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Use an explicit `example` block for this case.",
+    Typing.told(&c, type),
+    c.word(one, 0),
+  )
+  Naming.instead(&c, node, "\nplaceholder: ")
+}

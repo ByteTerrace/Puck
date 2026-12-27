@@ -378,6 +378,7 @@ export positional fn holds(c: &Checking, type: u32, one: u32) -> bool depth most
   if type == one { return true }
   let is = c.row(type).is
   if is.of != 0 and (c.holds(is.of, one) else false) { return true }
+  for number in c.types_in(is.by) { if number != 0 and (c.holds(number, one) else false) { return true } }
   for given in c.types_in(is.given) { if (c.holds(given, one) else false) { return true } }
   if is.form != .record and is.form != .choice and is.form != .behaviour { return false }
   for part in c.listed(is.parts) { if part.type != 0 and (c.holds(part.type, one) else false) { return true } }

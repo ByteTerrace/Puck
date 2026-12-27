@@ -1,0 +1,189 @@
+/// A number as the sum that it is: other numbers, each so many times, and a constant. `n + 1 <= length(v)` holds what
+/// `n < length(v)` holds because both are the same sum.
+///
+///     add(multiply(%a, 3), subtract(%b, 2))        // 3 of %a, 1 of %b, and -2
+///
+/// Whatever does not add up is a number of its own in the sum. A lane of a vector is one too, and the sum of a vector is
+/// that of its lanes.
+module Linear
+import Core
+import Edges
+
+const nowhere: u32 = Core.nowhere
+
+/// The most different numbers of one sum.
+export const most: u32 = 16
+
+// How deep sums stand in each other.
+const most_deep: u32 = 48
+
+/// The number [value], or its lane [lane] less 1 if that is not 0, so many [times].
+export struct Term { value: u32 = nowhere lane: u32 = 0 times: i256 = 0 }
+
+export struct Sum {
+  terms: [Term; 16]
+  count: u32 in 0..=16
+  plus: i256
+  is_far: bool              /// Whether it has too many numbers, or one that counts too often.
+}
+
+/// Begins with nothing in [s].
+export positional fn clear(s: &Sum) {
+  s.count = 0
+  s.plus = 0
+  s.is_far = false
+}
+
+/// The numbers in [s].
+export positional fn used(s: &Sum) -> [Term] { return s.terms[0..s.count] }
+
+/// Adds the number [plus] to [s].
+export positional fn more(s: &Sum, plus: i256) {
+  let made = s.plus + plus else {
+    s.is_far = true
+    return
+  }
+  s.plus = made
+}
+
+/// Adds the number [value] or the lane of it so many [times], as one of its own.
+export positional fn put(s: &Sum, value: u32, lane: u32, times: i256) {
+  if times == 0 { return }
+  for k in 0..s.count {
+    if s.terms[k].value != value or s.terms[k].lane != lane { continue }
+    let now = s.terms[k].times + times else {
+      s.is_far = true
+      return
+    }
+    if now != 0 {
+      s.terms[k].times = now
+      return
+    }
+    let last = s.terms[sat(s.count - 1)] else { return }
+    s.terms[k] = last
+    s.count = max(s.count, 1) - 1
+    return
+  }
+  if s.count >= most {
+    s.is_far = true
+    return
+  }
+  s.terms[s.count] = Term(value = value, lane = lane, times = times)
+  s.count += 1
+}
+
+/// Adds what the value [value] of [b] is so many [times] to [s], or what its lane [lane] less 1 is.
+export positional fn add(s: &Sum, b: &Core.Body, value: u32, lane: u32, times: i256) {
+  next_in(&s, &b, value, lane, times)
+}
+
+// The same, where what stands too deep in the sum is a number of its own.
+positional fn next_in(s: &Sum, b: &Core.Body, value: u32, lane: u32, times: i256) {
+  gather(&s, &b, value, lane, times) else { s.put(value, lane, times) }
+}
+
+positional fn scaled(s: &Sum, times: i256, by: Edges.End) -> i256 {
+  let number = by.held() else {
+    s.is_far = true
+    return 0
+  }
+  let made = times * number else {
+    s.is_far = true
+    return 0
+  }
+  return made
+}
+
+positional fn gather(
+  s: &Sum,
+  b: &Core.Body,
+  value: u32,
+  lane: u32,
+  times: i256,
+) depth most_deep bound 4096 {
+  if times == 0 or s.is_far { return }
+  let own = b.value(value)
+  if own.is == .constant {
+    s.more(scaled(&s, times, b.numbers[own.of] else Edges.End()))
+    return
+  }
+  let step = if own.is == .result then b.step(own.of) else Core.Step()
+  let first = b.read(step, 0)
+  let second = b.read(step, 1)
+  match step.op {
+    add {
+      next_in(&s, &b, first, lane, times)
+      next_in(&s, &b, second, lane, times)
+    }
+    subtract {
+      next_in(&s, &b, first, lane, times)
+      next_in(&s, &b, second, lane, opposite(times))
+    }
+    negate { next_in(&s, &b, first, lane, opposite(times)) }
+    multiply {
+      let is_second = constant(&b, second, lane) != none
+      let is_first = constant(&b, first, lane) != none
+      if is_second {
+        let next = scaled(&s, times, constant(&b, second, lane) else Edges.End())
+        next_in(&s, &b, first, lane, next)
+      } else if is_first {
+        let next = scaled(&s, times, constant(&b, first, lane) else Edges.End())
+        next_in(&s, &b, second, lane, next)
+      } else { s.put(value, lane, times) }
+    }
+    scale {
+      let above = b.numbers[step.number] else Edges.of(1)
+      let below = b.numbers[step.other] else Edges.of(1)
+      let next = if below == Edges.of(1) then scaled(&s, times, above) else 0
+      if next == 0 { s.put(value, lane, times) } else { next_in(&s, &b, first, lane, next) }
+    }
+    shift_left {
+      let count = constant(&b, second, 0) else Edges.of(-1)
+      let by = count.near()
+      if by < 0 or by > 200 or lane != 0 { s.put(value, lane, times) } else {
+        let next = scaled(&s, times, Edges.power(sat(u32(by))))
+        next_in(&s, &b, first, lane, next)
+      }
+    }
+    lane {
+      if lane != 0 { s.put(value, lane, times) } else {
+        let nth = sat(step.number + 1)
+        next_in(&s, &b, first, nth, times)
+      }
+    }
+    vector {
+      if lane == 0 { s.put(value, lane, times) } else {
+        let one = b.read(step, lane - 1)
+        next_in(&s, &b, one, 0, times)
+      }
+    }
+    total {
+      let lanes = min(step.count, 1) * lanes_of(&b, first)
+      if lanes == 0 or lane != 0 { s.put(value, lane, times) } else {
+        for k in 1..=lanes { next_in(&s, &b, first, k, times) }
+      }
+    }
+    else { s.put(value, lane, times) }
+  }
+}
+
+positional fn opposite(times: i256) -> i256 { return if times == least(i256) then 0 else -times }
+
+// How many lanes the vector [value] has, as the step that sums it up says ([Core.Step.number]).
+positional fn lanes_of(b: &Core.Body, value: u32) -> u32 {
+  let own = b.value(value)
+  let step = if own.is == .result then b.step(own.of) else Core.Step()
+  return if step.op == .vector then min(step.operands.count, 4) else 0
+}
+
+// The number that [value] or its lane [lane] less 1 is, if that is known.
+positional fn constant(b: &Core.Body, value: u32, lane: u32) -> Edges.End? {
+  let own = b.value(value)
+  if own.is == .constant { return b.numbers[own.of] else none }
+  if lane == 0 or own.is != .result { return none }
+  let step = b.step(own.of)
+  if step.op != .vector { return none }
+  let one = b.value(b.read(step, lane - 1))
+  if one.is != .constant { return none }
+  return b.numbers[one.of] else none
+}

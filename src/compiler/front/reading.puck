@@ -1,0 +1,121 @@
+/// Reads a module: its names, then its types, constants and signatures, each behind what it names, and then the bodies
+/// of its functions and its tests. What comes of that are the rows of [Modules.Module], and the mistakes in the book.
+///
+/// Whatever is wrong with one function is told there, and the next one is read as if nothing was.
+module Reading
+import Arenas
+import Bodies
+import Checking
+import Declaring
+import Entering
+import Grammar
+import Modules
+import Ordering
+import Pages
+import Reckoning
+import Said
+import Signing
+import Starting
+import Tests
+import Types
+import Wholes
+
+const nowhere: u32 = Checking.nowhere
+
+// The addresses that each arena of a module begins with.
+const first_bytes: u64 = 1 << 24
+
+// The words for the digits of numbers without a type that one item writes.
+const exact_words: u64 = 1 << 18
+
+/// What a module is read in: what stays of it, what lasts as long as one item, and the state between.
+export struct Read {
+  kept: Arenas.Arena
+  work: Arenas.Arena
+  checking: Checking.Checking
+}
+
+/// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
+/// The [types] are those of the process, and the [book] has what was told of the text by now.
+export struct Given {
+  tree: Grammar.Tree
+  node: u32
+  book: Said.Book
+  types: &[Types.Table]
+  others: &[Modules.Shown]
+  here: u32
+}
+
+/// Reads the module that [given] says into [to], which has [with_tests] too if somebody runs them. Returns `false` if
+/// the system gives no memory.
+export positional fn all(to: &Read, given: Given, with_tests: bool, by: &Pages.System) -> bool {
+  if not to.kept.open(by = &by, first = first_bytes) { return false }
+  if not to.work.open(by = &by, first = first_bytes) { return false }
+  let c = &to.checking
+  c.kept.open(&to.kept.source)
+  c.work.open(&to.work.source)
+  c.tree = given.tree
+  c.types = given.types
+  c.book = given.book
+  c.book.supply.open(&to.kept.source)
+  c.others = given.others
+  c.here = given.here
+  c.function = nowhere
+  c.fails = nowhere
+  c.m.exacts.pool = Wholes.Pool(words = c.kept.zeros(exact_words), used = 0, full = false)
+  c.unknown = c.typed(Types.Type(form = .special, name = c.run("unknown")))
+  c.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
+  c.speak()
+  let node = given.node
+  c.m.is_interface = c.kind(node) == .Interface
+  Entering.all(&c, node)
+  for item in Ordering.all(&c) { worked_out(&c, item) }
+  for k in 0..c.m.functions.count { read_body(&c, k) }
+  if with_tests { Tests.all(&c, node) }
+  c.m.is_broken = any(for one in c.book.mistakes.used() { not Said.is_remark(one.code) })
+  return not c.kept.short and not c.work.short and not c.book.supply.short
+}
+
+positional fn worked_out(c: &Checking.Checking, item: Ordering.Item) {
+  match item.sort {
+    type { Declaring.type(&c, item.at) }
+    constant { Reckoning.constant(&c, item.at) }
+    head { Signing.head(&c, item.at) }
+    body { read_body(&c, item.at) }
+  }
+}
+
+/// Reads the body of the function [at], or of each of its versions.
+export positional fn read_body(c: &Checking.Checking, at: u32) {
+  let f = c.m.functions.get(at) else { return }
+  if f.state != .begun or f.node == nowhere or f.role == .test { return }
+  if f.first != nowhere {
+    if let own = &c.m.functions.used()[at] { own.state = .known }
+    return
+  }
+  let block = c.child(f.node, .Block)
+  if block == nowhere {
+    if let own = &c.m.functions.used()[at] { own.state = .known }
+    return
+  }
+  // No code has a number without a type, so those of this function go when it is written.
+  let digits = c.m.exacts.pool.used
+  Starting.begin(&c, at, f)
+  Bodies.block(&c, block)
+  let d = &c.draft
+  if not d.is_dead {
+    if f.gives == 0 { d.give_back([]) } else {
+      c.tell_at(
+        .A007,
+        c.tree.node(f.node).first,
+        "A path through `{a}` ends without a result\nhelp: Return a value on every path.",
+        c.text(f.name),
+        "",
+      )
+      let end = sat(c.tree.span(block).end - 1)
+      c.book.more(end, end, "\nplaceholder:  return 0 ")
+    }
+  }
+  Starting.keep(&c, at)
+  c.m.exacts.pool.used = digits
+}

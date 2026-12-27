@@ -1,0 +1,472 @@
+/// What a `where` says of the numbers of a function, a struct or a state beside each other:
+///
+///     where taken + 1 <= bag and result <= length(words)
+///
+/// Each comparison is written as code of its own, in which the names stand for what a call hands over, and read as a sum
+/// ([Linear]): the one side less the other is at most 0. That is the claim ([Modules.Claim]), and `==` makes two.
+module Stating
+import Amounts
+import Bodies
+import Builtins
+import Checking
+import Core
+import Draft
+import Edges
+import Linear
+import Lists
+import Modules
+import Naming
+import Operators
+import Reckoning
+import Spans
+import Types
+import Typing
+import Views
+
+const nowhere: u32 = Checking.nowhere
+
+// The most different numbers of one claim.
+const most_named: u32 = 4
+
+// The most times that one counts.
+const most_times: i256 = greatest(i32)
+
+// ---- What a call hands over
+
+/// Begins the code of the function [f] with the values that it takes, each under its name. A block is known by the
+/// parameter that it is.
+export positional fn enter(c: &Checking.Checking, f: Modules.Function) {
+  let d = &c.draft
+  for k in 0..f.params.count {
+    let param = c.param_of(f, k)
+    let is = c.row(param.type).is
+    if is.form == .behaviour {
+      let _ = d.param(param.type, k, param.name)
+      let _ = d.declare(Draft.Local(
+        name = param.name,
+        node = param.node,
+        type = param.type,
+        stands = .block,
+        number = k,
+        can_miss = param.can_miss,
+      ))
+      continue
+    }
+    named(&c, param.name, param.type, param.node, d.param(param.type, k, param.name))
+  }
+}
+
+// Has [name] stand for the value [at] of the type [type].
+positional fn named(c: &Checking.Checking, name: u32, type: u32, node: u32, at: u32) {
+  let is = c.row(type).is
+  let leads = is.form == .reference
+  let _ = c.draft.declare(Draft.Local(
+    name = name,
+    node = node,
+    type = if leads then is.of else type,
+    stands = if leads then .place else .value,
+    value = at,
+    writes = leads and is.marks & .one == .none,
+  ))
+}
+
+// ---- Reading a clause
+
+// What a claim is about: the names of a function, the members of a struct, or the fields of a state.
+enum Whose { function members }
+
+/// Adds what the clause [node] says to [Modules.Module.claims], for the function [f], whose names are entered.
+export positional fn of_function(c: &Checking.Checking, f: Modules.Function, node: u32) {
+  read(&c, node, c.first(node), .function, f.params.count) else { far(&c, node) }
+}
+
+positional fn read(
+  c: &Checking.Checking,
+  clause: u32,
+  node: u32,
+  whose: Whose,
+  count: u32,
+) depth Checking.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c, node)
+  if c.kind(one) == .Binary and c.own(one) == "and" {
+    read(&c, clause, c.first(one), whose, count) else { return }
+    read(&c, clause, c.part(one, 1), whose, count) else { return }
+    return
+  }
+  if c.kind(one) == .Invoke and c.word(one, 0) == "all" {
+    let args = c.part(one, 1)
+    let pair = Typing.ungrouped(&c, c.first(c.first(args)))
+    if c.count(args) != 1 or c.kind(pair) != .Binary or not Bodies.signed(c.own(pair)).is_comparison() {
+      c.tell(
+        .T007,
+        one,
+        "`all` needs a comparison of vectors in a `where`\nhelp: Write each comparison in an `all` of its own.\nplaceholder: true",
+        "",
+        "",
+      )
+      return
+    }
+    compared(&c, pair, one, whose, count, true)
+    return
+  }
+  let is_one = c.kind(one) == .Binary and Bodies.signed(c.own(one)).is_comparison() and c.own(one) != "!="
+  if is_one { compared(&c, one, one, whose, count, false) } else if c.kind(one) == .Number {
+    c.tell(.T001, one, "A `where` needs a comparison, and `{}` is a number\nplaceholder: true", "", "")
+  } else { no_fact(&c, one) }
+  let _ = clause
+}
+
+// Reads the comparison [node], which [ask] says, for each lane of two vectors if it goes by [lanes].
+positional fn compared(c: &Checking.Checking, node: u32, ask: u32, whose: Whose, count: u32, lanes: bool) {
+  let d = &c.draft
+  c.in_lanes = lanes
+  let found = Bodies.expression(&c, node, 0)
+  c.in_lanes = false
+  if found.is != .value { return }
+  let step = d.maker(found.value)
+  if not step.op.is_comparison() or step.op == .unequal {
+    no_fact(&c, ask)
+    return
+  }
+  let reads = d.reads(step)
+  let a = reads[0] else { return }
+  let b = reads[1] else { return }
+  let body = stack(Core.Body)
+  d.show(&body)
+  let many = max(Operators.lanes_of(&c, d.type_of(a)), Operators.lanes_of(&c, d.type_of(b)))
+  for k in 0..max(many, 1) {
+    let lane = if many > 1 then k + 1 else 0
+    let is_less = step.op == .less or step.op == .at_most or step.op == .equal
+    let is_more = step.op == .greater or step.op == .at_least or step.op == .equal
+    let more: i256 = if step.op == .less or step.op == .greater then 1 else 0
+    let sum = stack(Linear.Sum)
+    if is_less {
+      sum.clear()
+      sum.add(&body, a, lane, 1)
+      sum.add(&body, b, lane, -1)
+      sum.more(more)
+      if not put(&c, &sum, ask, whose, count) { return }
+    }
+    if is_more {
+      sum.clear()
+      sum.add(&body, b, lane, 1)
+      sum.add(&body, a, lane, -1)
+      sum.more(more)
+      if not put(&c, &sum, ask, whose, count) { return }
+    }
+  }
+}
+
+// Puts the claim that [sum] is at most 0 behind the others. Returns whether it is one, and tells what is not.
+positional fn put(c: &Checking.Checking, sum: &Linear.Sum, ask: u32, whose: Whose, count: u32) -> bool {
+  let d = &c.draft
+  if sum.count == 0 {
+    no_fact(&c, ask)
+    return false
+  }
+  let from = c.m.terms.count
+  var of_result = false
+  // In the order of the parameters, so that a claim says the same however it is written.
+  let done = stack([bool; 16])
+  for _ in 0..sum.count {
+    var next = nowhere
+    var best = Modules.Term()
+    for k in 0..sum.count {
+      if done[k] { continue }
+      let own = term_of(&c, sum.terms[k], count) else {
+        refuse(&c, sum.terms[k].value, ask, whose)
+        return false
+      }
+      if next != nowhere and not is_before(own, best) { continue }
+      next = k
+      best = own
+    }
+    if next == nowhere { break }
+    done[next] = true else { break }
+    if best.of == Modules.result { of_result = true }
+    c.kept.push(&c.m.terms, best)
+  }
+  if sum.is_far or sum.count > most_named or any(for one in sum.used() { one.times > most_times or one.times < -most_times }) {
+    far(&c, ask)
+    return false
+  }
+  let _ = d
+  c.kept.push(&c.m.claims, Modules.Claim(
+    terms = Spans.since(at = from, end = c.m.terms.count),
+    plus = sum.plus,
+    node = ask,
+    said = c.run(c.tree.text_of(ask)),
+    of_result = of_result,
+  ))
+  return true
+}
+
+positional fn is_before(a: Modules.Term, b: Modules.Term) -> bool {
+  let x: u32 = if a.of == Modules.result then 0 else sat(a.of + 1)
+  let y: u32 = if b.of == Modules.result then 0 else sat(b.of + 1)
+  return x < y or (x == y and (a.atom < b.atom or (a.atom == b.atom and a.lane < b.lane)))
+}
+
+// The number [term] of a sum as one of a claim, or `none` where it is nothing that a call hands over.
+positional fn term_of(c: &Checking.Checking, term: Linear.Term, count: u32) -> Modules.Term? {
+  let d = &c.draft
+  let own = d.value(term.value)
+  let step = d.maker(term.value)
+  if step.op == .amount { return Modules.Term(of = Modules.amount, atom = step.type, times = term.times) }
+  let of = if own.is == .atom then d.value(own.of) else own
+  if of.is != .param or (of.of >= count and of.of != Modules.result) { return none }
+  let is = c.row(own.type).is
+  if is.form != .plain or is.kind.bytes() > 8 or is.kind.is_float() or is.kind == .bool or is.kind == .ptr { return none }
+  return Modules.Term(of = of.of, atom = if own.is == .atom then own.nth else 0, lane = term.lane, times = term.times)
+}
+
+// Tells why the number [value] cannot be in the claim [ask].
+positional fn refuse(c: &Checking.Checking, value: u32, ask: u32, whose: Whose) {
+  let d = &c.draft
+  let step = d.maker(value)
+  let own = d.value(value)
+  let of = if own.is == .atom then d.value(own.of) else own
+  if step.op == .load or (own.is == .atom and d.maker(own.of).op == .load) {
+    if whose == .members { inner_fact(&c, ask) } else { memory_fact(&c, ask) }
+    return
+  }
+  let is = c.row(own.type).is
+  if of.is == .param and is.form == .plain and is.kind.bytes() > 8 {
+    refused(
+      &c,
+      ask,
+      "A fact speaks of whole and fixed-point numbers up to 64 bits, and {a} names another\nhelp: Compare the numbers that it is made from.",
+    )
+    return
+  }
+  no_fact(&c, ask)
+}
+
+positional fn refused(c: &Checking.Checking, node: u32, say: [u8]) {
+  c.tell(.T047, node, say, c.quoted(node, "this"), "")
+  Naming.instead(&c, node, "\nplaceholder: true")
+}
+
+positional fn no_fact(c: &Checking.Checking, node: u32) {
+  refused(
+    &c,
+    node,
+    "A fact compares sums of names and numbers, and {a} is something else\nhelp: Write a comparison such as `taken <= bag`, `start + count <= length(v)` or `result < n`. Join several with `and`.",
+  )
+}
+
+positional fn far(c: &Checking.Checking, node: u32) {
+  refused(&c, node, "{a} counts too far for a fact\nnote: A fact has up to 4 names, each times at most 2147483647.")
+}
+
+positional fn memory_fact(c: &Checking.Checking, node: u32) {
+  refused(
+    &c,
+    node,
+    "A fact speaks of what a call hands over, and {a} reads memory\nhelp: Compare parameters, members of a struct that is passed by value, lengths of views, or `result`.",
+  )
+}
+
+positional fn inner_fact(c: &Checking.Checking, node: u32) {
+  refused(
+    &c,
+    node,
+    "A struct's fact speaks of its own members, and {a} names a member of a member\nnote: Whoever writes the inner struct alone could not know of it.\nhelp: Say it in the inner struct, or keep the number here.",
+  )
+}
+
+// ---- The result
+
+/// Has `result` stand for what the function gives, of the type [type].
+export positional fn name_result(c: &Checking.Checking, type: u32, node: u32) {
+  let is = c.row(type).is
+  let of = if is.form == .maybe then is.of else type
+  named(&c, c.run("result"), of, node, c.draft.param(of, Modules.result, 0))
+}
+
+/// Notes that what the function gives ends at the number that [node] says, by the name of a parameter: before it, or
+/// there if it is [inclusive]. Returns whether that is a sum of what a call hands over.
+export positional fn ends(c: &Checking.Checking, node: u32, said: u32, inclusive: bool, count: u32) -> bool {
+  let d = &c.draft
+  let end = Bodies.index(&c, node)
+  let own = d.find(c.run("result"))
+  let result = (d.locals.get(own) else Draft.Local()).value
+  if end == nowhere or result == nowhere { return false }
+  let body = stack(Core.Body)
+  d.show(&body)
+  let sum = stack(Linear.Sum)
+  sum.clear()
+  sum.add(&body, result, 0, 1)
+  sum.add(&body, end, 0, -1)
+  if not inclusive { sum.more(1) }
+  let from = c.m.claims.count
+  if not put(&c, &sum, node, .function, count) { return false }
+  if let one = &c.m.claims.used()[from] {
+    one.said = c.run(c.kept.joined([if inclusive then "result <= " else "result < ", c.tree.text_of(node)]))
+  }
+  let _ = said
+  return true
+}
+
+// ---- Depths
+
+/// What the clause [node] says of how deep the function [f] calls itself: a number, or a sum of its parameters, which
+/// goes behind [Modules.Module.terms].
+export positional fn depth(c: &Checking.Checking, f: &Modules.Function, node: u32) {
+  let part = c.first(node)
+  let d = &c.draft
+  let at = Bodies.index(&c, part)
+  if at == nowhere { return }
+  if let number = d.constant(at) {
+    let near = number.near()
+    if near < 1 or near > 65536 {
+      c.tell(
+        .E017,
+        part,
+        "Expected a depth in `1..=65536`, found {a}\nnote: The first call counts towards the depth.\nhelp: Limit the arguments or give a fixed depth.\nplaceholder: 64",
+        c.quoted(part, "another number"),
+        "",
+      )
+      return
+    }
+    f.depth = clamp(near, 1, 65536)
+    return
+  }
+  let body = stack(Core.Body)
+  d.show(&body)
+  let sum = stack(Linear.Sum)
+  sum.clear()
+  sum.add(&body, at, 0, 1)
+  let from = c.m.terms.count
+  for one in sum.used() {
+    let own = term_of(&c, one, f.params.count) else {
+      c.tell(
+        .E017,
+        part,
+        "Cannot use {a} as a depth\nhelp: Add or subtract whole parameters and constants, or give a fixed depth.\nplaceholder: 64",
+        c.quoted(part, "this expression"),
+        "",
+      )
+      return
+    }
+    c.kept.push(&c.m.terms, own)
+  }
+  f.falls = Spans.since(at = from, end = c.m.terms.count)
+  f.falls_by = sum.plus
+}
+
+/// How many calls the clause [node] allows in all.
+export positional fn total(c: &Checking.Checking, f: &Modules.Function, node: u32) {
+  let part = c.first(node)
+  let made = Typing.constant(&c, part, .u32) else { return }
+  let number = if made.is_there and c.m.exacts.is_whole(made.number) then c.m.exacts.end(made.number).near() else 0
+  if number < 1 or number > greatest(u32) {
+    c.tell(
+      .R009,
+      part,
+      "A bound is a constant from 1 through 4294967295\nhelp: Name the most turns that the loop can take.\nplaceholder: 64",
+      "",
+      "",
+    )
+    return
+  }
+  f.most_calls = clamp(number, 1, greatest(u32))
+  if f.depth == 0 and f.falls.count == 0 { f.depth = clamp(number, 1, 65536) }
+}
+
+// ---- Structs
+
+/// What the `where` behind the struct or the state [node] says of its members, which [type] has, as a run of facts
+/// ([Types.Type.facts]), or 0. A fact is a part with the words that say it as its name, and as its start the numbers of
+/// its sum: the constant, and then the member, the atom in that, the lane and how often it counts, for each.
+export positional fn of_struct(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let parts = c.parts(type)
+  Reckoning.begin(&c)
+  c.is_constant = false
+  for k in 0..length(parts) {
+    let own = parts[k]
+    // What stays in memory is known by its place, so that its numbers are none that a fact can name.
+    let is_there = c.row(own.type).traits & .in_place != .none
+    let as_ = if is_there then c.typed(Types.Type(form = .reference, marks = .one, of = own.type)) else own.type
+    named(&c, own.name, as_, node, c.draft.param(as_, sat(u32(k)), own.name))
+  }
+  let from = c.m.claims.count
+  let first = c.m.terms.count
+  var part = c.first(node)
+  while part != nowhere bound nowhere {
+    if c.kind(part) == .Fact { read(&c, part, c.first(part), .members, u32(min(length(parts), 1 << 20))) else { far(&c, part) } }
+    part = c.after(node, part)
+  }
+  let all = stack(Lists.List(Types.Part))
+  for k in from..max(from, c.m.claims.count) {
+    let one = c.m.claims.get(k) else { break }
+    let numbers = stack(Lists.List(i256))
+    c.work.push(&numbers, one.plus)
+    for term in one.terms.each(c.m.terms.used()) {
+      c.work.push_all(&numbers, [i256(term.of), i256(term.atom), i256(term.lane), term.times])
+    }
+    let bytes: &[u8] = c.work.zeros(32 * u64(numbers.count))
+    for m in 0..numbers.count { Views.write_number(&bytes, 32 * m, 32, wrap(u256(numbers.get(m) else 0))) }
+    c.work.push(&all, Types.Part(name = one.said, start = c.run(bytes)))
+  }
+  // They belong to the type, and to no function.
+  c.m.claims.truncate(from)
+  c.m.terms.truncate(first)
+  return if all.count == 0 then 0 else types.enter_parts(all.used())
+}
+
+/// The numbers of the fact [one] of a struct: the constant, and four for each number that it names.
+export positional fn numbers_of(c: &Checking.Checking, one: Types.Part, to: &Lists.List(i256)) {
+  let bytes = c.text(one.start)
+  for k in 0..length(bytes) / 32 { c.work.push(&to, wrap(i256(Views.read_number(bytes, sat(u32(32 * k)), 32, 0u256)))) }
+}
+
+/// Which start values of the members [parts] are not as the [facts] say: those of the declaration, or zeros. The first
+/// are told at the clause in [node] if each member has one.
+export positional fn starts(c: &Checking.Checking, node: u32, parts: [Types.Part], facts: u32) -> Types.Marks {
+  var marks: Types.Marks = .none
+  let all_begin = all(for one in parts { one.start != 0 or one.by != 0 or c.row(one.type).traits & .begins != .none })
+  for one in c.listed(facts) {
+    let numbers = stack(Lists.List(i256))
+    numbers_of(&c, one, &numbers)
+    var said = Edges.of(numbers.get(0) else 0)
+    let zero = said
+    for k in 0..(max(numbers.count, 1) - 1) / 4 {
+      let nth = numbers.get(1 + 4 * i64(k)) else 0
+      let part = parts[nth] else { break }
+      let atom = numbers.get(2 + 4 * i64(k)) else 0
+      let lane = numbers.get(3 + 4 * i64(k)) else 0
+      let times = numbers.get(4 + 4 * i64(k)) else 0
+      let number = start_of(&c, part, atom, lane)
+      said = said.plus(number.times(Edges.of(times)))
+    }
+    if Edges.End().is_below(zero) { marks = marks | .fails_zero }
+    if not Edges.End().is_below(said) { continue }
+    marks = marks | .fails
+    if not all_begin { continue }
+    c.tell(
+      .R021,
+      c.child(node, .Fact),
+      "The initial values of `{a}` violate `{b}`",
+      c.tree.declared(node),
+      c.text(one.name),
+    )
+  }
+  return marks
+}
+
+// The number that the lane [lane] of the atom [atom] of the member [part] begins with.
+positional fn start_of(c: &Checking.Checking, part: Types.Part, atom: i256, lane: i256) -> Edges.End {
+  if part.start == 0 { return Edges.End() }
+  let types = c.draft.atoms_of(part.type)
+  var at: u32 = 0
+  for k in 0..length(types) {
+    if atom == k { break }
+    at = sat(at + max(c.row(types[k]).is.lanes, 1))
+  }
+  let bytes = c.text(part.start)
+  let nth = sat(at + (if lane > 0 then sat(u32(lane - 1)) else 0))
+  let from: u32 = sat(nth * 32)
+  return if u64(from) + 32 > length(bytes) then Edges.End() else Edges.of(wrap(i256(Views.read_number(bytes, from, 32, 0u256))))
+}

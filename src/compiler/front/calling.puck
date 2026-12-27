@@ -610,8 +610,10 @@ export struct Heard { type: u32 = 0 lanes: u32 = 0 has_point: bool = false }
 export positional fn heard(c: &Checking.Checking, found: Checking.Found) -> Heard {
   if found.is == .value or found.is == .place { return Heard(type = found.type) }
   if found.is == .exact { return Heard(lanes = 1, has_point = not c.m.exacts.is_whole(found.exact)) }
-  if found.is == .waiting and c.kind(found.node) == .Group { return Heard(lanes = c.count(found.node)) }
-  return Heard()
+  if found.is != .waiting { return Heard() }
+  if c.kind(found.node) == .Group { return Heard(lanes = c.count(found.node)) }
+  if bare_of(&c, found.node) != .hangs { return Heard() }
+  return Heard(lanes = 1, has_point = decimal_in(&c, found.node) != nowhere)
 }
 
 // The versions of the function [at], in the order in which its `where` lists them.
@@ -793,14 +795,7 @@ export positional fn version(
       unsettled(&c, node, at, first, left, taken)
       return nowhere
     }
-    c.tell(
-      .T001,
-      (taken[left.wrong] else Checking.Taken(node = node)).node,
-      "The other arguments require `{a}` here\nplaceholder: {a}({})",
-      to.kind.name(),
-      "",
-    )
-    return nowhere
+    return first
   }
   if not is_one(left.all) {
     unsettled(&c, node, at, first, left, taken)
@@ -1555,6 +1550,91 @@ export positional fn makes(c: &Checking.Checking, node: u32) -> u32 {
   // `Seat(p)` is what lies at an address.
   let is_there = c.count(args) == 1 and not is_named_argument(&c, c.first(args)) and is.marks & .positional == .none
   return if is.form == .record and not is_there then own.type else 0
+}
+
+/// What an expression says of its type where all in it are numbers: nothing of that sort, that it is known without one,
+/// or that it hangs on what is only known when it runs, so that the place has to say it.
+export enum Bare { no number hangs }
+
+/// Which of these the expression [node] is.
+export positional fn bare_of(c: &Checking.Checking, node: u32) -> Bare {
+  if node == nowhere { return .no }
+  return nested_bare(&c, node) else .no
+}
+
+positional fn both(a: Bare, b: Bare) -> Bare {
+  return if a == .no or b == .no then .no else if a == .hangs or b == .hangs then .hangs else .number
+}
+
+positional fn nested_bare(c: &Checking.Checking, node: u32) -> Bare depth Checking.most_nested bound greatest(u32) {
+  let one = c.first(node)
+  match c.kind(node) {
+    Number {
+      let text = c.word(node, 0)
+      let is_plain = length(text) > 0 and text[0] != '\'' and Typing.suffix_of(text) == length(text)
+      return if is_plain then .number else .no
+    }
+    Name {
+      let run = c.name(node, 0)
+      let local = c.draft.find(run)
+      if local != nowhere { return if (c.draft.locals.get(local) else Draft.Local()).is_exact then .number else .no }
+      let what = c.meaning(run)
+      let is_one = what.means == .constant and (c.m.constants.get(what.at) else Modules.Constant()).holds == .exact
+      return if is_one or what.means == .lanes then .number else .no
+    }
+    Group { return if c.count(node) == 1 then (nested_bare(&c, one) else .no) else .no }
+    Unary { return if c.own(node) == "-" then (nested_bare(&c, one) else .no) else .no }
+    Binary {
+      let sign = c.own(node)
+      let is_question = sign == "==" or sign == "!=" or sign == "<" or sign == ">" or sign == "<=" or sign == ">="
+      if is_question or sign == "and" or sign == "or" { return .no }
+      let a = nested_bare(&c, one) else .no
+      let b = nested_bare(&c, c.part(node, 1)) else .no
+      if sign != "<<" and sign != ">>" { return both(a, b) }
+      // The count says nothing of the type.
+      return if a == .no then .no else if a == .hangs or b != .number then .hangs else .number
+    }
+    Conditional {
+      let a = nested_bare(&c, c.part(node, 1)) else .no
+      let b = nested_bare(&c, c.part(node, 2)) else .no
+      return if both(a, b) == .no then .no else .hangs
+    }
+    Instead {
+      let a = nested_bare(&c, one) else .no
+      let b = nested_bare(&c, c.part(node, 1)) else .no
+      return if both(a, b) == .no then .no else .hangs
+    }
+    Match {
+      var arm = c.after(node, one)
+      if arm == nowhere { return .no }
+      while arm != nowhere bound nowhere {
+        let body = c.part(arm, sat(c.count(arm) - 1))
+        let last = c.part(body, sat(c.count(body) - 1))
+        if c.kind(last) != .Value or (nested_bare(&c, c.first(last)) else .no) == .no { return .no }
+        arm = c.after(node, arm)
+      }
+      return .hangs
+    }
+    Invoke {
+      if c.kind(one) != .Name or c.draft.find(c.name(one, 0)) != nowhere { return .no }
+      let what = c.meaning(c.name(one, 0))
+      let does = if what.means == .built_in then Builtins.row(what.at).does else .nothing
+      if does != .extreme and does != .clamp and does != .absolute { return .no }
+      let args = c.part(node, 1)
+      var all = Bare.number
+      for k in 0..c.count(args) { all = both(all, nested_bare(&c, c.first(c.part(args, k))) else .no) }
+      return all
+    }
+    else { return .no }
+  }
+}
+
+/// The first number with a point that stands in [node], or [Checking.nowhere].
+export positional fn decimal_in(c: &Checking.Checking, node: u32) -> u32 {
+  for at in node..c.tree.node(node).next {
+    if c.kind(at) == .Number and any(for byte in c.word(at, 0) { byte == '.' }) { return at }
+  }
+  return nowhere
 }
 
 /// Whether something that [node] can give waits for a type: `none`, a variant without its enum, or a list.

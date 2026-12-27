@@ -1,0 +1,337 @@
+/// Gives each name that a module declares its row, before anything is read of what stands behind it. From here on a name
+/// means one thing in the whole module ([Checking.meaning]).
+module Entering
+import Checking
+import Core
+import Families
+import Grammar
+import Lists
+import Modules
+import Naming
+import Operators
+import Spans
+import Texts
+import Types
+import Typing
+
+const nowhere: u32 = Checking.nowhere
+
+/// Enters all that the module [node] declares.
+export positional fn all(c: &Checking.Checking, node: u32) {
+  var part = c.first(node)
+  while part != nowhere bound nowhere {
+    enter(&c, part)
+    part = c.after(node, part)
+  }
+}
+
+positional fn enter(c: &Checking.Checking, node: u32) {
+  match c.kind(node) {
+    Raw { c.m.is_raw = true }
+    Takes { c.m.implements = c.name(node, 1) }
+    Import { imported(&c, node) }
+    Struct {
+      if Families.is_one(&c, node) { Families.enter(&c, node) } else { declared(&c, node, .record) }
+    }
+    Enum { declared(&c, node, if c.word(node, if c.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice) }
+    State { state(&c, node) }
+    Constant { constant(&c, node) }
+    Function, InterfaceFunction { function(&c, node) }
+    Foreign {
+      var one = c.first(node)
+      while one != nowhere bound nowhere {
+        if c.kind(one) == .ForeignFunction { foreign(&c, node, one) }
+        one = c.after(node, one)
+      }
+    }
+    Tick { block(&c, node, .tick, "tick") }
+    Begin { block(&c, node, .begin, "begin") }
+    Migrate { block(&c, node, .migrate, "migrate") }
+    Entry { block(&c, node, .entry, "entry") }
+    Script { script(&c, node) }
+    Cell {
+      let name = named(&c, node)
+      if is_new(&c, name, node) { put(&c, name, .cell, c.kept.put(&c.m.cells, name), node) }
+    }
+    Random {
+      let name = named(&c, node)
+      let from = c.child(node, .Lineage)
+      let row = Modules.Random(
+        name = name,
+        node = node,
+        oldest = if from == nowhere then name else c.name(c.first(from), 0),
+        is_timeless = c.word(node, 0) == "timeless" or c.word(node, 1) == "timeless",
+      )
+      if is_new(&c, name, node) { put(&c, name, .random, c.kept.put(&c.m.randoms, row), node) }
+    }
+    Input { input(&c, node) }
+    Pass {
+      let name = named(&c, node)
+      if is_new(&c, name, node) { put(&c, name, .pass, c.kept.put(&c.m.passes, Modules.Pass(name = name, node = node)), node) }
+    }
+    else { }
+  }
+}
+
+// The name that [node] declares.
+positional fn named(c: &Checking.Checking, node: u32) -> u32 { return c.run(c.tree.declared(node)) }
+
+positional fn name_token(c: &Checking.Checking, node: u32) -> u32 {
+  return c.tree.name_token(node) else c.tree.node(node).first
+}
+
+positional fn put(c: &Checking.Checking, name: u32, means: Modules.Means, at: u32, node: u32) {
+  c.mean(Modules.Meaning(name = name, means = means, at = at, is_exported = c.tree.is_exported(node)))
+}
+
+/// Whether [name], which [node] declares, stands for nothing else in the module. If it does, it is told.
+export positional fn is_new(c: &Checking.Checking, name: u32, node: u32) -> bool {
+  let own = c.declared(name)
+  if own.means == .nothing { return c.text(name) != "" }
+  let text = c.text(name)
+  c.tell_at(
+    .N002,
+    name_token(&c, node),
+    "Name `{a}` is already declared\nnote: `{a}` already names {b} in this scope.\nhelp: Rename one of the declarations.",
+    text,
+    Naming.means_word(own.means),
+  )
+  Naming.instead(&c, node, "\nplaceholder: ")
+  return false
+}
+
+positional fn imported(c: &Checking.Checking, node: u32) {
+  let name = c.name(node, 1)
+  let at = c.module_named(name)
+  if any(for one in c.m.sees.used() { one.name == name and one.is_imported }) {
+    c.tell(
+      .N002,
+      node,
+      "Redundant `import {a}`\nhelp: Remove the duplicate `import`.\nplaceholder: ",
+      c.text(name),
+      "",
+    )
+    return
+  }
+  if at == nowhere { Naming.missing_import(&c, node) }
+  c.kept.push(&c.m.sees, Modules.Seen(name = name, is_imported = true, node = node, at = at))
+}
+
+positional fn declared(c: &Checking.Checking, node: u32, sort: Modules.Sort) {
+  let name = named(&c, node)
+  if not is_new(&c, name, node) { return }
+  let row = Modules.Declared(
+    name = name,
+    node = node,
+    sort = sort,
+    is_exported = c.tree.is_exported(node),
+    is_positional = c.tree.is_positional(node),
+  )
+  put(&c, name, .type, c.kept.put(&c.m.declared, row), node)
+}
+
+// Tells that the block [node] is not the first of its sort.
+positional fn is_twice(c: &Checking.Checking, node: u32, word: [u8]) {
+  c.tell(
+    .N003,
+    node,
+    "Duplicate `{a}` block in module\nhelp: Keep only one `{a}` block in the module.\nplaceholder: ",
+    word,
+    "",
+  )
+}
+
+positional fn state(c: &Checking.Checking, node: u32) {
+  if any(for one in c.m.declared.used() { one.sort == .state }) {
+    is_twice(&c, node, "state")
+    return
+  }
+  c.m.is_state_exported = c.tree.is_exported(node)
+  c.kept.push(&c.m.declared, Modules.Declared(
+    name = c.run("State"),
+    node = node,
+    sort = .state,
+    is_exported = c.tree.is_exported(node),
+  ))
+  var part = c.first(node)
+  var nth: u32 = 0
+  while part != nowhere bound nowhere {
+    if c.kind(part) == .Field {
+      let name = c.name(part, 0)
+      if is_new(&c, name, part) { c.mean(Modules.Meaning(name = name, means = .field, at = nth)) }
+      wrap(nth += 1)
+    }
+    part = c.after(node, part)
+  }
+}
+
+positional fn constant(c: &Checking.Checking, node: u32) {
+  let name = named(&c, node)
+  if not is_new(&c, name, node) { return }
+  let row = Modules.Constant(
+    name = name,
+    node = node,
+    is_exported = c.tree.is_exported(node),
+    is_said = Typing.is_type(c.kind(c.first(node))),
+    home = c.m.name,
+  )
+  put(&c, name, .constant, c.kept.put(&c.m.constants, row), node)
+}
+
+/// The marks that the words around the function [node] give it.
+export positional fn marks_of(c: &Checking.Checking, node: u32) -> Modules.Marks {
+  var marks: Modules.Marks = .none
+  if c.tree.is_exported(node) { marks = marks | .exported }
+  if c.tree.is_positional(node) { marks = marks | .positional }
+  if c.tree.is_extra(node) { marks = marks | .extra }
+  return marks
+}
+
+positional fn function(c: &Checking.Checking, node: u32) {
+  let name = named(&c, node)
+  let text = c.text(name)
+  if text == "tick" or text == "migrate" {
+    c.tell_at(
+      .N002,
+      name_token(&c, node),
+      "Function name `{a}` is reserved for a `{a}` block\nhelp: Write `{a} { ... }` for the block, or give the function another name.\nplaceholder: {a}_fn",
+      text,
+      "",
+    )
+    return
+  }
+  let row = Modules.Function(
+    name = name,
+    node = node,
+    home = c.m.name,
+    marks = marks_of(&c, node) | (if c.m.is_interface then .exported else .none),
+    role = if c.kind(node) == .InterfaceFunction then .asked else .plain,
+  )
+  let had = c.declared(name)
+  if had.means == .function and is_second(&c, had.at, node) {
+    let at = c.kept.put(&c.m.functions, row)
+    if let own = &c.m.functions.used()[at] {
+      own.marks = own.marks | .floats
+      own.whole = had.at
+    }
+    if let first = &c.m.functions.used()[had.at] { first.twin = at }
+    return
+  }
+  if not is_new(&c, name, node) { return }
+  let at = c.kept.put(&c.m.functions, row)
+  c.mean(Modules.Meaning(name = name, means = .function, at = at, is_exported = row.marks & .exported != .none))
+}
+
+// Whether [node] is the second function of the name of [at], which has the numbers of shaders:
+//
+//     fn part(x: fixed64) -> fixed64 in 0..1 { return from_raw(raw(x) & greatest(u16)) }
+//     fn part(x: float32) -> float32 { return fract(x) }
+positional fn is_second(c: &Checking.Checking, at: u32, node: u32) -> bool {
+  let first = c.m.functions.get(at) else { return false }
+  if first.twin != nowhere or floats(&c, first.node) or not floats(&c, node) { return false }
+  same_parameters(&c, first.node, node)
+  return true
+}
+
+// Whether a parameter of the function [node] says `float32`.
+positional fn floats(c: &Checking.Checking, node: u32) -> bool {
+  let all = c.child(node, .Parameters)
+  if all == nowhere { return false }
+  let own = c.tree.node(all)
+  return any(for k in own.first..max(own.first, own.end) { Texts.starts_with(text = c.tree.tokens.text(k), front = "float32") })
+}
+
+positional fn same_parameters(c: &Checking.Checking, first: u32, node: u32) {
+  let wanted = c.child(first, .Parameters)
+  let given = c.child(node, .Parameters)
+  let count = min(c.count(wanted), c.count(given))
+  for k in 0..count {
+    let one = c.part(wanted, k)
+    let other = c.part(given, k)
+    if c.word(one, 0) == c.word(other, 0) { continue }
+    c.tell_at(
+      .T033,
+      c.tree.node(other).first,
+      "The first declaration names this parameter `{a}`\nhelp: Use the same name here and in the body.\nplaceholder: {a}",
+      c.word(one, 0),
+      "",
+    )
+    return
+  }
+  if c.count(wanted) == c.count(given) { return }
+  c.tell(
+    .T033,
+    given,
+    "The two declarations need the same parameter names in the same order\nplaceholder: {a}",
+    c.tree.text_of(wanted),
+    "",
+  )
+}
+
+// The function [one] of the block [node], which another program has, or which is called at an address.
+positional fn foreign(c: &Checking.Checking, node: u32, one: u32) {
+  let name = named(&c, one)
+  if not is_new(&c, name, one) { return }
+  let row = Modules.Function(name = name, node = one, home = c.m.name, role = .foreign)
+  c.mean(Modules.Meaning(name = name, means = .function, at = c.kept.put(&c.m.functions, row)))
+  let _ = node
+}
+
+positional fn block(c: &Checking.Checking, node: u32, role: Modules.Role, word: [u8]) {
+  if any(for one in c.m.functions.used() { one.role == role }) {
+    is_twice(&c, node, word)
+    return
+  }
+  let marks: Modules.Marks = if role == .entry then .exported | .positional else .none
+  c.kept.push(&c.m.functions, Modules.Function(
+    name = c.run(word),
+    node = node,
+    home = c.m.name,
+    role = role,
+    marks = marks,
+  ))
+}
+
+positional fn input(c: &Checking.Checking, node: u32) {
+  let name = named(&c, node)
+  if not is_new(&c, name, node) { return }
+  c.mean(Modules.Meaning(name = name, means = .input, at = c.kept.put(&c.m.inputs, Modules.Input(name = name, node = node))))
+}
+
+// A script has a function that goes on with it, and a field of the state, or of the struct that each has one.
+positional fn script(c: &Checking.Checking, node: u32) {
+  let name = named(&c, node)
+  let given = c.child(node, .Parameters)
+  let first = if given == nowhere then nowhere else c.first(given)
+  let led = led_by(&c, given, first)
+  let function = c.kept.put(&c.m.functions, Modules.Function(
+    name = name,
+    node = node,
+    home = c.m.name,
+    role = .script,
+    marks = marks_of(&c, node),
+  ))
+  let row = Modules.Script(
+    name = name,
+    node = node,
+    function = function,
+    of = if led == nowhere then 0 else c.name(c.first(c.first(led)), 0),
+    led = led,
+    named = if led == nowhere or led == first then nowhere else first,
+  )
+  let at = c.kept.put(&c.m.scripts, row)
+  // Nobody can name that of a struct without the struct.
+  if led == nowhere and is_new(&c, name, node) { put(&c, name, .script, at, node) }
+}
+
+// The parameter that says of which struct each has the script, or [nowhere]. One of a member of a population can have
+// the name of that in front of it.
+positional fn led_by(c: &Checking.Checking, given: u32, first: u32) -> u32 {
+  if first == nowhere { return nowhere }
+  if c.kind(c.first(first)) == .ReferenceType { return first }
+  let next = c.after(given, first)
+  let type = c.first(first)
+  let words = sat(c.tree.node(type).end - c.tree.node(type).first)
+  let is_name = c.kind(type) == .NamedType and words > 1 and c.word(type, words - 1) == "Id"
+  return if is_name and next != nowhere and c.kind(c.first(next)) == .ReferenceType then next else nowhere
+}

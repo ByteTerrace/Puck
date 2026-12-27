@@ -483,6 +483,22 @@ export positional fn subtract(d: &Draft, a: u32, b: u32, type: u32) -> u32 {
   return d.pure(Core.Step(op = .add, type = type), stack([value, d.number_in(type, plus, 0)]))
 }
 
+/// The value that the function takes as its parameter [nth], under the name [name].
+export positional fn param(d: &Draft, type: u32, nth: u32, name: u32) -> u32 {
+  return d.room.put(&d.values, Core.Value(is = .param, type = type, of = nth, name = name))
+}
+
+/// The code as it is by now.
+export positional fn show(d: &Draft, to: &Core.Body) {
+  to.steps = d.steps.used()
+  to.values = d.values.used()
+  to.regions = d.regions.used()
+  to.operands = d.operands.used()
+  to.numbers = d.numbers.used()
+  to.ways = d.ways.used()
+  to.handed = d.handed.used()
+}
+
 // ---- Constructs
 
 /// Begins a construct, and returns its step. Its regions follow, each between [enter] and [end].

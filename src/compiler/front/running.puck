@@ -1,0 +1,12 @@
+/// Has code run while the module is checked, for a constant that is no number by itself.
+module Running
+import Checking
+import Edges
+import Lists
+
+/// Puts the numbers behind [to] that the value [at] of the draft comes to when its code runs. Returns whether it does.
+export positional fn value(c: &Checking.Checking, at: u32, to: &Lists.List(Edges.End)) -> bool {
+  let _ = c.draft.value(at)
+  let _ = to.count
+  return false
+}

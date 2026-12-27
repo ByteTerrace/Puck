@@ -1,0 +1,199 @@
+/// The order in which the types, the constants and the signatures of a module are worked out: each behind all that it
+/// names. A constant that calls a function also needs the body of that, and what this calls in turn, since the function
+/// runs for it.
+///
+/// Names say it, as each means one thing in a whole module. A type, a constant or a signature that comes back to itself
+/// is told here. Bodies can, as functions call each other.
+module Ordering
+import Checking
+import Lists
+import Modules
+import Naming
+import Views
+
+const nowhere: u32 = Checking.nowhere
+
+/// What is worked out by itself.
+export enum Sort { type constant head body }
+
+/// One of these, by its number among the rows of the module.
+export struct Item { sort: Sort = .type at: u32 = 0 }
+
+// An item that is followed: the next node of its source to look at, and the end of that.
+struct Open { item: Item at: u32 = 0 end: u32 = 0 }
+
+// What is known of each while names are followed: nothing, that it is open, or that it is done.
+struct Marks { types: &[u8] constants: &[u8] heads: &[u8] bodies: &[u8] }
+
+positional fn mark_of(m: &Marks, item: Item) -> u8 {
+  return match item.sort {
+    type { m.types[item.at] else 2 }
+    constant { m.constants[item.at] else 2 }
+    head { m.heads[item.at] else 2 }
+    body { m.bodies[item.at] else 2 }
+  }
+}
+
+positional fn mark(m: &Marks, item: Item, as_: u8) {
+  let to = match item.sort {
+    type { m.types }
+    constant { m.constants }
+    head { m.heads }
+    body { m.bodies }
+  }
+  to[item.at] = as_ else { return }
+}
+
+/// All types, constants and signatures, and the bodies that a constant needs, in an order in which each stands behind
+/// what it names.
+export positional fn all(c: &Checking.Checking) -> [Item] {
+  let to = stack(Lists.List(Item))
+  let m = stack(Marks)
+  m.types = c.work.zeros(c.m.declared.count)
+  m.constants = c.work.zeros(c.m.constants.count)
+  m.heads = c.work.zeros(c.m.functions.count)
+  m.bodies = c.work.zeros(c.m.functions.count)
+  for k in 0..c.m.declared.count { follow(&c, &m, Item(sort = .type, at = k), &to) }
+  for k in 0..c.m.constants.count { follow(&c, &m, Item(sort = .constant, at = k), &to) }
+  for k in 0..c.m.functions.count { follow(&c, &m, Item(sort = .head, at = k), &to) }
+  return to.used()
+}
+
+positional fn node_of(c: &Checking.Checking, item: Item) -> u32 {
+  return match item.sort {
+    type { (c.m.declared.get(item.at) else Modules.Declared()).node }
+    constant { (c.m.constants.get(item.at) else Modules.Constant()).node }
+    head, body { (c.m.functions.get(item.at) else Modules.Function()).node }
+  }
+}
+
+positional fn opened(c: &Checking.Checking, item: Item) -> Open {
+  let node = node_of(&c, item)
+  if node == nowhere { return Open(item = item) }
+  let block = c.child(node, .Block)
+  let end = c.tree.node(node).next
+  let is_function = item.sort == .head or item.sort == .body
+  let from = if item.sort == .body then block else node + 1
+  // The signature ends where the block begins, which stands last.
+  let until = if is_function and item.sort == .head and block != nowhere then block else end
+  return if from == nowhere then Open(item = item) else Open(item = item, at = from, end = until)
+}
+
+// Puts [first] behind all that it names, unless it is there.
+positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.List(Item)) {
+  if mark_of(&m, first) != 0 { return }
+  let open_ones = stack(Lists.List(Open))
+  open(&c, &m, first, &open_ones)
+  while open_ones.count > 0 bound nowhere {
+    let last = open_ones.count - 1
+    let one = open_ones.get(last) else { break }
+    if one.at >= one.end {
+      mark(&m, one.item, 2)
+      c.work.push(&to, one.item)
+      let _ = open_ones.pop()
+      continue
+    }
+    // One after another, so that what is open is only what leads here.
+    let needs = stack(Named)
+    named_by(&c, one.item, one.at, &needs)
+    var next = nowhere
+    for k in 0..needs.count {
+      let state = mark_of(&m, needs.items[k])
+      // Functions call each other, and no body waits for another one to end.
+      if state == 1 and needs.items[k].sort != .body { circle(&c, needs.items[k], one.at) }
+      if state == 0 and next == nowhere { next = k }
+    }
+    if next != nowhere { open(&c, &m, needs.items[next] else Item(), &open_ones) } else {
+      if let own = &open_ones.used()[last] { own.at = sat(own.at + 1) }
+    }
+  }
+}
+
+// Begins with [item], and with the signature of a body before that.
+positional fn open(c: &Checking.Checking, m: &Marks, item: Item, to: &Lists.List(Open)) {
+  mark(&m, item, 1)
+  c.work.push(&to, opened(&c, item))
+  let head = Item(sort = .head, at = item.at)
+  if item.sort != .body or mark_of(&m, head) != 0 { return }
+  mark(&m, head, 1)
+  c.work.push(&to, opened(&c, head))
+}
+
+// Puts into [all] what the node [node] of the item [item] names, that has to come before it.
+positional fn named_by(c: &Checking.Checking, item: Item, node: u32, all: &Named) {
+  all.count = 0
+  let kind = c.kind(node)
+  if kind != .Name and kind != .NamedType { return }
+  let text = c.word(node, 0)
+  let what = c.declared(c.run(text))
+  if what.means == .type {
+    all.put(Item(sort = .type, at = what.at))
+    // All structs of a family come together.
+    let own = c.m.declared.get(what.at) else Modules.Declared()
+    if own.lanes != 0 {
+      for k in sat(what.at + 1)..min(c.m.declared.count, sat(what.at + 4)) {
+        if (c.m.declared.get(k) else Modules.Declared()).node == own.node { all.put(Item(sort = .type, at = k)) }
+      }
+    }
+  }
+  if what.means == .constant { all.put(Item(sort = .constant, at = what.at)) }
+  if what.means == .field and kind == .NamedType {
+    // `flock.Id` is the name of a member of a field.
+    let state = first_position(for one in c.m.declared.used() where one.sort == .state) else nowhere
+    if state != nowhere { all.put(Item(sort = .type, at = state)) }
+  }
+  if what.means == .function and (item.sort == .constant or item.sort == .type) {
+    let is_called = c.kind(c.tree.parent(node)) == .Invoke and c.first(c.tree.parent(node)) == node
+    all.put(Item(sort = if is_called then .body else .head, at = what.at))
+  }
+  if what.means == .function and item.sort == .body { all.put(Item(sort = .body, at = what.at)) }
+}
+
+struct Named { items: [Item; 5] count: u32 in 0..=5 = 0 }
+
+positional fn put(n: &Named, one: Item) {
+  if n.count >= 5 { return }
+  n.items[n.count] = one
+  n.count += 1
+}
+
+// Tells that [item] depends on itself through what [node] names.
+positional fn circle(c: &Checking.Checking, item: Item, node: u32) {
+  let own = node_of(&c, item)
+  if item.sort == .constant {
+    let row = &c.m.constants.used()[item.at] else { return }
+    if row.state == .broken { return }
+    row.state = .broken
+    let value = c.part(own, sat(c.count(own) - 1))
+    c.tell(
+      .N006,
+      value,
+      "Constant `{a}` depends on itself\nhelp: Give the constant a value that does not refer to itself.\nplaceholder: 0",
+      c.text(row.name),
+      "",
+    )
+    return
+  }
+  if item.sort != .type { return }
+  let row = &c.m.declared.used()[item.at] else { return }
+  if row.state == .broken { return }
+  row.state = .broken
+  let name = c.text(row.name)
+  if row.sort == .choice or row.sort == .flags {
+    c.tell(
+      .N006,
+      node,
+      "Cyclic value definition in enum `{a}`\nhelp: Supply an explicit integer constant.\nplaceholder: 1",
+      name,
+      "",
+    )
+    return
+  }
+  c.tell(
+    .N006,
+    node,
+    "Type `{a}` depends on its own definition\nnote: A type containing itself by value would have no finite size.\nhelp: Break the dependency, for example by storing an index instead of a nested value.\nplaceholder: u32",
+    name,
+    "",
+  )
+}
