@@ -9,8 +9,11 @@
 /// are. On the laptop with the least card about 1,000 fit into a tick. With 2,048 one takes 8 ms, and 38 on the way
 /// home, which goes four ticks in one. `BroadPhase.pairs` takes most of it.
 ///
-/// What is only looked at has an instance of its own, `CourtLens`, and never a field here. So [digest] has all of this
-/// state, no view can change a round, and two machines with other views still agree on the court.
+/// `court.snag()` says which tick was not undone, and of it the first ball and bit. `court.fray(ball = 7, bit = 0)`
+/// plants such a fault, and `court.show(view = .loom)` draws the cloth that finds it.
+///
+/// What is only looked at has an instance of its own, `CourtLens` or `CourtLoom`, and never a field here. So [digest]
+/// has all of this state, no view can change a round, and two machines with other views still agree on the court.
 module Court
 import Bounces
 import Boxes
@@ -596,6 +599,14 @@ export fn hold(own: &State, _who: asker in 0..8, still: bool) -> fixed64 {
   return own.paddle
 }
 
+/// Turns one bit of where a ball is, which no tick can undo, to see that it is found and named. Returns whether there
+/// is such a ball.
+export fn fray(own: &State, _who: asker in 0..8, ball: u32 in 0..most, bit: u32 in 0..16) -> bool {
+  if ball >= own.balls { return false }
+  own.at[ball].x = from_raw(raw(own.at[ball].x) ^ (1i64 << bit))
+  return true
+}
+
 /// Lets the round go home and begins the next one in a scene, by its number in [Scene], with so many balls.
 export fn stage(own: &State, _who: asker in 0..8, scene: u32 in 0..4, balls: u32 in 1..=most) -> bool {
   own.scene = match scene { 0 { .serve } 1 { .seam } 2 { .rack } 3 { .rain } }
@@ -861,7 +872,8 @@ world court {
   seat gamepad
   Court(player = gamepad)
   CourtWindow(court = Court)
-  CourtLens(court = Court, player = gamepad)
+  CourtLoom(court = Court)
+  CourtLens(court = Court, player = gamepad, woven = CourtLoom)
   CourtGlass(court = Court)
   export sound = CourtGlass.sound
   export serve = Court.serve
@@ -869,8 +881,10 @@ world court {
   export stage = Court.stage
   export hold = Court.hold
   export sum_up = Court.sum_up
+  export fray = Court.fray
+  export snag = CourtLoom.snag
   export show = CourtLens.show
   export deepest = CourtLens.deepest
   // An edit needs room for the program before it and the one after it at once.
-  budget { cpu 4 MiB, gpu 2 MiB }
+  budget { cpu 4 MiB, gpu 3 MiB }
 }
