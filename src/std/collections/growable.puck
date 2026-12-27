@@ -39,7 +39,6 @@
 /// the compiler. A memory source cannot be part of state and worlds cannot import this module.
 module Growable
 import Arenas
-import Bits
 import Indexes
 import Lists
 import Maps
@@ -397,8 +396,7 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   let before = of.slots
   if least <= Indexes.capacity(slots = before) { return true }
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
-  // Round up to the smallest power of two meeting the three-quarter load limit and minimum slot count.
-  let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
+  let slots = max(Indexes.slots_for(count = least), first_slots) else { return false }
   // The old slots stay as they are where the source keeps them. Long ones that grow where they lie leave no block behind.
   if from.keeps and (from.stays_from == 0 or size(before) < from.stays_from) {
     let block = room([u64; slots], &from) else { return false }
@@ -426,17 +424,6 @@ export fn free_numbers(of: &Indexes.Index, from: &Memory.Source) ends of {
   of.count = 0
 }
 
-/// Inserts [number] using [hash], returning `false` if [from] cannot grow the index. Like [Indexes.insert], this skips
-/// duplicate detection.
-export fn put_number(
-  into: &Indexes.Index,
-  hash: fn(seed: u64) -> u64,
-  number: u32 in 0..=Indexes.most,
-  from: &Memory.Source,
-) -> bool {
-  return find_or_insert(into = &into, hash = hash, number = number, same = (_) { false }, from = &from) != none
-}
-
 /// Returns the existing number or inserts [number], returning `none` if [from] cannot grow the index. As in
 /// [Indexes.find_or_insert], [same] verifies candidates. Existing keys need no growth.
 export fn find_or_insert(
@@ -450,7 +437,7 @@ export fn find_or_insert(
   // A power-of-two table at the load limit needs twice the slots for just one more number.
   let least = min(into.count + 1, Indexes.most)
   if not reserve_numbers(of = &into, least = least, from = &from) { return none }
-  return if into.insert(hash = hash, number = number) then number else none
+  return into.find_or_insert(hash = hash, number = number, same = (_) { false })
 }
 
 /// Returns the number for [text] or inserts [number], returning `none` if [from] cannot grow the index. As in
@@ -665,7 +652,7 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
       let least = u32(draw >> 40) % 400
       fits = reserve_numbers(of = &index, least = least, from = &arena.source)
       fits == (Indexes.capacity(slots = index.slots) >= least)
-    } else if kind == 14 or seen[key] {
+    } else {
       fits = find_or_insert(
         into = &index,
         hash = (from) { hash(key, from) },
@@ -674,9 +661,6 @@ property(seed: u64, steps: u32 in 0..=600, keys: u32 in 1..=300, bytes: u32 in 0
         from = &arena.source,
       ) == key
       seen[key] = fits or seen[key]
-    } else {
-      fits = put_number(into = &index, hash = (from) { hash(key, from) }, number = key, from = &arena.source)
-      seen[key] = fits
     }
     index.count == count(for one in seen where one)
     // Both indexes must inherit the source seed on allocation. In production keep that seed unknown to anyone
