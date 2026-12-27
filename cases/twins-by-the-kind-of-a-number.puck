@@ -1,0 +1,16 @@
+/// Of two functions, one for exact numbers and one for floating-point ones, any exact number says which: a formula and
+/// a whole number go where the `fixed64` is due.
+module TwinsByTheKindOfANumber
+fn turn(q: unit64x2, v: fixed64x2) -> fixed64x2 { return (v.x * q.x - v.y * q.y, v.x * q.y + v.y * q.x) }
+fn turn(q: float32x2, v: float32x2) -> float32x2 { return (v.x * q.x - v.y * q.y, v.x * q.y + v.y * q.x) }
+fn scaled(v: fixed64, by: unit64) -> fixed64 { return v * by }
+fn scaled(v: float32, by: float32) -> float32 { return v * by }
+positional fn far(q: unit64x2, u: unit64x2) -> fixed64x2 { return turn(q = q, v = u * 1000) }
+positional fn single(u: unit64, by: unit64) -> fixed64 { return scaled(v = u * 1000, by = by) }
+positional fn whole(n: i32, by: unit64) -> fixed64 { return scaled(v = n, by = by) }
+
+example {
+  far((0, 1), (0.5, 0.25)) == (-250, 500)
+  single(0.5, 0.5) == 250
+  whole(7, 0.5) == 3.5
+}

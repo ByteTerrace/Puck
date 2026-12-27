@@ -88,6 +88,9 @@ export struct Way {
   given: Spans.Span = Spans.Span()   // There too: of the numbers that it hands on.
   held: Spans.Span = Spans.Span()    // In [Knowledge.held].
   gaps: Spans.Span = Spans.Span()    // In [Knowledge.gaps].
+  // Of the first way what it knows of the numbers that it hands on beside two others or more, by the values of the
+  // construct. A row stays as long as all ways know it.
+  sums: Spans.Span = Spans.Span()    // In [Knowledge.facts].
   // What the first way knows of numbers that are made in the construct. It counts where no other way leads on.
   news: Spans.Span = Spans.Span()    // In [Knowledge.ranges].
   inner: Spans.Span = Spans.Span()   // In [Knowledge.facts].
@@ -131,10 +134,10 @@ export struct Moving {
   is_open: bool = false     // and whether one that does not hold again goes to the end of the type.
 }
 
-/// That one number is at most [gap] more than another at the beginning of each turn.
+/// That a sum of numbers is at most [gap] at the beginning of each turn: how one of them is beside another, or all that
+/// a comparison has.
 export struct Guess {
-  high: u32 = nowhere
-  other: u32 = nowhere
+  terms: Spans.Span = Spans.Span()   // In [Knowledge.parts], whose atoms are places ([place_of]).
   gap: i256 = 0
   begins: i256 = 0          // What it is before the first turn.
   stays: bool = true
@@ -186,6 +189,7 @@ export struct Knowledge {
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
   trusted: Lists.List(Trusted)
+  products: Lists.List(u32)  // The values that products of two unknown numbers gave.
   rests: Lists.List(u32)    // The values that remainders gave,
   shares: Lists.List(u32)   // and those that quotients did.
   facts: Lists.List(Kept)
@@ -197,6 +201,7 @@ export struct Knowledge {
   question: u32
   moving: Lists.List(Moving)
   guesses: Lists.List(Guess)
+  parts: Lists.List(Relations.Term)
   turning: Lists.List(Turning)
   found: Lists.List(Found)
   /// Whether the walk got to the end. One that stopped before asked nothing of what comes behind.
@@ -265,6 +270,7 @@ export positional fn walk(
   k.ways = Lists.List(memory = [])
   k.takens = Lists.List(memory = [])
   k.trusted = Lists.List(memory = [])
+  k.products = Lists.List(memory = [])
   k.rests = Lists.List(memory = [])
   k.shares = Lists.List(memory = [])
   k.facts = Lists.List(memory = [])
@@ -276,6 +282,7 @@ export positional fn walk(
   k.question = 0
   k.moving = Lists.List(memory = [])
   k.guesses = Lists.List(memory = [])
+  k.parts = Lists.List(memory = [])
   k.turning = Lists.List(memory = [])
   k.found = Lists.List(memory = [])
   k.differs = false
@@ -774,7 +781,9 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       let up = unit.quotient(by)
       let down = from.quotient(by)
       let whole = Bounds.Range(low = x.low.times(up), high = x.high.times(up)).sure()
-      let near = Bounds.Range(low = nearest(whole.low, down), high = nearest(whole.high, down))
+      // A step of the formula that is no less than one of the type is not rounded away.
+      let stays = x.excludes_zero() and down.is_within(up)
+      let near = Bounds.Range(low = nearest(whole.low, down), high = nearest(whole.high, down), nonzero = stays)
       return if own.op == .round_wrap and not near.within(limits) then limits else Bounds.saturate(near, limits)
     }
     raw { return if is_number(&k, k.body.value(a).type) and x.within(limits) then x else limits }
@@ -965,7 +974,8 @@ positional fn quotients(x: Bounds.Range, y: Bounds.Range, p: Edges.End, q: Edges
       }
     }
   }
-  return all
+  // Each end can be apart from zero and what lies between them not.
+  return if all.is_empty() then all else Bounds.Range(low = all.low, high = all.high)
 }
 
 // Whether the value [v] is proved to lie in [to].
@@ -1131,7 +1141,10 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
       k.r.learn_less(a, 0, v)
       k.r.learn_less(b, 0, v)
     }
-    multiply { products(&k, v, a, b, x, y) }
+    multiply {
+      made_before(&k, own, v, a, b, x, y)
+      products(&k, v, a, b, x, y)
+    }
     whole_root { if is_positive { k.r.learn_less(v, 0, a) } }
     lane {
       // It is that lane, whatever stands for the vector.
@@ -1184,6 +1197,24 @@ positional fn powers(range: Bounds.Range) -> Bounds.Range {
     low = Edges.power(clamp(range.low.near(), 0, 255)),
     high = Edges.power(clamp(range.high.near(), 0, 255)),
   )
+}
+
+// Has the product [v] of [a] and [b] be the number that a step before made of the same two. A number that is read from
+// memory twice is two values, so nobody saw that where the code was written.
+positional fn made_before(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32, x: Bounds.Range, y: Bounds.Range) {
+  if x.is_one() or y.is_one() or k.row(own.type).is.lanes > 1 { return }
+  let p = k.r.root(a)
+  let q = k.r.root(b)
+  for w in k.products.used() {
+    let it = k.body.maker(w)
+    if w == v or it.type != own.type or unit_of(&k, w) != unit_of(&k, v) { continue }
+    let c = k.r.root(k.body.read(it, 0))
+    let d = k.r.root(k.body.read(it, 1))
+    if (c != p or d != q) and (c != q or d != p) { continue }
+    k.r.join(v, w)
+    return
+  }
+  if k.products.count < 32 and not any(for had in k.products.used() { had == v }) { k.room.push(&k.products, v) }
 }
 
 // What a product of two numbers that are not below zero says of itself beside either.
@@ -2034,6 +2065,9 @@ positional fn notes(k: &Knowledge, to: u32, step: u32, is_failure: bool) {
     let row = Spans.since(at = from, end = k.ranges.count)
     if pass == 0 { way.ranges = row } else { way.news = row }
   }
+  if not is_failure {
+    if first.of == nowhere { way.sums = sums_of(&k, one, step) } else { keeps_sums(&k, one, step, first.sums) }
+  }
   let own = k.ranges.count
   way.gaps.at = k.gaps.count
   hands_on(&k, one, step, is_failure)
@@ -2094,6 +2128,67 @@ positional fn is_met(k: &Knowledge, atom: u32) -> bool {
   if (k.met.get(atom) else k.question) == k.question { return true }
   let _ = k.met.set(index = atom, item = k.question)
   return false
+}
+
+// Notes what is known here of each number that the step [step] hands on beside two others or more, which were there
+// before the construct [one]: `at <= n - by`. Its place in the sum is that of the value which the construct gives.
+positional fn sums_of(k: &Knowledge, one: Open, step: u32) -> Spans.Span {
+  let from = k.facts.count
+  let to = k.body.step(one.step)
+  let own = k.body.step(step)
+  let s = stack(Relations.Sum)
+  for nth in 0..to.count {
+    let v = sat(to.value + nth)
+    let given = k.body.read(own, nth)
+    if not is_paired(&k, v, given) { continue }
+    Relations.clear(&s)
+    k.r.add(&s, given, 0, 1)
+    if s.is_far or s.count != 1 or s.terms[0].times != 1 { continue }
+    // The number is an atom and [more].
+    let atom = s.terms[0].atom
+    let more = s.plus
+    var at = k.r.uses_of.get(atom) else nowhere
+    for _ in 0..12 {
+      let use = k.r.uses.get(at) else { break }
+      at = use.next
+      let fact = k.r.facts.get(use.fact) else { break }
+      if fact.terms.count < 3 or fact.terms.count > most_together or k.facts.count - from >= 16 { continue }
+      Relations.clear(&s)
+      s.more(fact.plus)
+      s.put(v, use.times)
+      let turned = use.times * more else { continue }
+      s.more(opposite(turned))
+      var are_there = true
+      for term in fact.terms.each(k.r.terms.used()) {
+        if term.atom == atom { continue }
+        are_there = are_there and was_there(&k, term.atom, one)
+        s.put(term.atom, term.times)
+      }
+      if s.is_far or not are_there { continue }
+      k.room.push(&k.facts, Kept(terms = k.room.put_all(&k.terms, s.used()), plus = s.plus))
+    }
+  }
+  return Spans.since(at = from, end = k.facts.count)
+}
+
+// Drops each of [sums] that is not known here of what the step [step] hands on to the construct [one].
+positional fn keeps_sums(k: &Knowledge, one: Open, step: u32, sums: Spans.Span) {
+  let to = k.body.step(one.step)
+  let own = k.body.step(step)
+  let s = stack(Relations.Sum)
+  for at in sums.at..sat(sums.at + sums.count) {
+    let fact = k.facts.get(at) else { return }
+    if not fact.stays { continue }
+    Relations.clear(&s)
+    s.more(fact.plus)
+    for term in fact.terms.each(k.terms.used()) {
+      let is_given = term.atom >= to.value and term.atom - to.value < to.count
+      let given = if is_given then k.body.read(own, term.atom - to.value) else term.atom
+      if given == nowhere { s.is_far = true } else { add_atom(&k, &s, given, term.times) }
+    }
+    if not s.is_far and k.r.proves_in(&s, 40) { continue }
+    if let row = &k.facts.used()[at] { row.stays = false }
+  }
 }
 
 // Notes of each number that the step [step] hands on to the construct [one], or to its second region for a check that
@@ -2224,6 +2319,11 @@ positional fn closes(k: &Knowledge, at: u32, own: Core.Step) {
   meets(&k, at, one, false)
   for nth in 0..own.count { given(&k, at, one, sat(own.value + nth), nth) }
   if own.count > 1 { paired(&k, at, one) }
+  let first = first(for way in ways_since(&k, one.ways.at) where is_way(way, at, false) { way }) else Way()
+  for nth in 0..first.sums.count {
+    let row: u32 = sat(first.sums.at + nth)
+    if (k.facts.get(row) else Kept(stays = false)).stays { learns_kept(&k, row) }
+  }
   let is_kept = one.keeps and takes(&k, at, one, own)
   drops(&k, one, is_kept)
 }
@@ -3388,6 +3488,9 @@ const from_moving: u32 = 1 << 31
 const most_trials: u32 = 12
 const patient: u32 = 4
 
+// How many numbers a comparison has at most of which a guess takes them all together.
+const most_together: u32 = 4
+
 // Whether what is found now is so, and does not hang on the guess of a trial.
 positional fn is_sure(k: &Knowledge) -> bool { return all(for one in k.turning.used() { not one.is_trial }) }
 
@@ -3563,7 +3666,7 @@ positional fn tries(
 // - Of [Knowledge.moving] and [Knowledge.guesses] the rows from those of [found] on have the guesses, which are what a
 //   trial is for, and those of loops within, as [Knowledge.found] does. If a guess did not hold, [tries] takes back what
 //   was found within. The rows in front belong to the loops around and stay as they are.
-// - [Knowledge.rests] says which steps gave a remainder, which no way changes.
+// - [Knowledge.rests] and [Knowledge.products] say which steps gave a remainder or a product, which no way changes.
 // - [Knowledge.met] and [Knowledge.question] number questions, and each begins without the others.
 // - [Knowledge.trusted] names places. That one is there says only what is asked where ways meet.
 // - [Knowledge.outcomes], [Knowledge.made], [Knowledge.reached], [Knowledge.uncut] and [Knowledge.fails] are what the
@@ -3742,8 +3845,8 @@ positional fn begins_anew(k: &Knowledge, found: Found, over: u32) {
 }
 
 // Guesses which numbers of the step [own] at [at] stay beside each other: those that a comparison or an index in it has
-// together. Each is at most as much more than the other as before the first turn. Its numbers begin at the row [first],
-// and its guesses at [from].
+// together, each two of them and all. Each is at most as much more than the other as before the first turn. Its numbers
+// begin at the row [first], and its guesses at [from].
 positional fn guesses(k: &Knowledge, at: u32, end: u32, own: Core.Step, from: u32, first: u32) {
   if k.moving.count == first { return }
   // Few numbers can count alike, whether something compares them or not.
@@ -3751,7 +3854,10 @@ positional fn guesses(k: &Knowledge, at: u32, end: u32, own: Core.Step, from: u3
     for x in first..k.moving.count {
       for y in first..k.moving.count {
         if x == y or not is_counted(&k, x) or not is_counted(&k, y) { continue }
-        guess_at(&k, from, x | from_moving, y | from_moving)
+        guess_at(&k, from, stack([
+            Relations.Term(atom = x | from_moving, times = 1),
+            Relations.Term(atom = y | from_moving, times = -1)
+          ]))
       }
     }
   }
@@ -3769,6 +3875,19 @@ positional fn guesses(k: &Knowledge, at: u32, end: u32, own: Core.Step, from: u3
     k.r.add(&s, a, 0, 1)
     if b != nowhere and it.asks != .fits { k.r.add(&s, b, 0, -1) }
     if s.is_far or s.count < 2 { continue }
+    if s.count > 2 and s.count <= most_together {
+      // `at < n - by` hangs on all three.
+      let all = stack([Relations.Term; most_together])
+      var is_moving = false
+      for nth in 0..s.count {
+        let term = s.terms[nth]
+        let place = place_of(&k, at, own, first, term.atom)
+        all[nth] = Relations.Term(atom = place, times = term.times) else { break }
+        is_moving = is_moving or place >= from_moving
+      }
+      let places = all[0..s.count] else []
+      if is_moving and not any(for one in places { one.atom == nowhere }) { guess_at(&k, from, places) }
+    }
     for x in 0..s.count {
       for y in 0..s.count {
         if x == y { continue }
@@ -3777,7 +3896,10 @@ positional fn guesses(k: &Knowledge, at: u32, end: u32, own: Core.Step, from: u3
         if one == nowhere or other == nowhere or one == other or (one < from_moving and other < from_moving) {
           continue
         }
-        guess_at(&k, from, one, other)
+        guess_at(&k, from, stack([
+            Relations.Term(atom = one, times = 1),
+            Relations.Term(atom = other, times = -1)
+          ]))
       }
     }
   }
@@ -3798,7 +3920,16 @@ positional fn place_of(k: &Knowledge, at: u32, own: Core.Step, first: u32, atom:
       if is_it { return nth | from_moving }
     }
   }
-  return if was_there(&k, atom, open_of(&k, at)) then atom else nowhere
+  if not was_there(&k, atom, open_of(&k, at)) { return nowhere }
+  if atom < length(k.body.values) { return atom }
+  // One that only this walk has, as what lies in memory at the beginning of a turn, is another one in the next walk. A
+  // value that is the same number stays.
+  return first(for v in 0..u32(min(length(k.body.values), greatest(u32))) where k.r.same.get(v) != none
+      and k.r.root(v) == atom
+      and was_there(&k, v, open_of(&k, at)) {
+    v
+  })
+      else nowhere
 }
 
 // Which of the values that go on in the step [own] the value [v] of a turn is, or [Core.nowhere].
@@ -3819,22 +3950,28 @@ positional fn is_counted(k: &Knowledge, nth: u32) -> bool {
   return one.type.high.near() > 1 and one.first != nowhere
 }
 
-// Guesses that the number [a] stays beside [b], as [Guess] has the two.
-positional fn guess_at(k: &Knowledge, from: u32, a: u32, b: u32) {
+// Whether [a] and [b] are the same terms, in whichever order.
+positional fn is_one_sum(a: [Relations.Term], b: [Relations.Term]) -> bool {
+  if length(a) != length(b) { return false }
+  return all(for one in a { any(for it in b { it.atom == one.atom and it.times == one.times }) })
+}
+
+// Guesses that the sum of [terms] stays as it is before the first turn, as [Guess] has it.
+positional fn guess_at(k: &Knowledge, from: u32, terms: [Relations.Term]) {
   for nth in from..max(from, k.guesses.count) {
-    let had = k.guesses.get(nth) else { break }
-    if had.high == a and had.other == b { return }
+    let had = (k.guesses.get(nth) else Guess()).terms.of(k.parts.used()) else []
+    if is_one_sum(had, terms) { return }
   }
-  let one = begun_at(&k, a)
-  let other = begun_at(&k, b)
-  if one == nowhere or other == nowhere { return }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
-  add_atom(&k, &s, one, 1)
-  add_atom(&k, &s, other, -1)
+  for one in terms {
+    let atom = begun_at(&k, one.atom)
+    if atom == nowhere { return }
+    add_atom(&k, &s, atom, one.times)
+  }
   let gap = Relations.counted(k.r.most_of(&s)) else { return }
   if gap > 1 << 64 or gap < -(1 << 64) { return }
-  k.room.push(&k.guesses, Guess(high = a, other = b, gap = gap, begins = gap))
+  k.room.push(&k.guesses, Guess(terms = k.room.put_all(&k.parts, terms), gap = gap, begins = gap))
 }
 
 // What the number [place] is before the first turn.
@@ -3923,13 +4060,13 @@ positional fn stands(k: &Knowledge, found: Found, values: u32, turn: u32, is_tri
   for nth in found.guesses.at..sat(found.guesses.at + found.guesses.count) {
     let one = k.guesses.get(nth) else { break }
     if not one.stays { continue }
-    let a = now_at(&k, one.high)
-    let b = now_at(&k, one.other)
-    if a == nowhere or b == nowhere { continue }
     let s = stack(Relations.Sum)
     Relations.clear(&s)
-    add_atom(&k, &s, a, 1)
-    add_atom(&k, &s, b, -1)
+    for term in one.terms.each(k.parts.used()) {
+      let atom = now_at(&k, term.atom)
+      if atom == nowhere { s.is_far = true } else { add_atom(&k, &s, atom, term.times) }
+    }
+    if s.is_far { continue }
     s.more(opposite(one.gap))
     k.r.learn(&s)
   }
@@ -4024,18 +4161,19 @@ positional fn hands_over(k: &Knowledge, own: Core.Step) {
   for at in turning.guesses.at..sat(turning.guesses.at + turning.guesses.count) {
     let one = &k.guesses.used()[at] else { break }
     if not one.stays { continue }
-    let a = next_at(&k, own, one.high, turning.carried)
-    let b = next_at(&k, own, one.other, turning.carried)
     let s = stack(Relations.Sum)
     Relations.clear(&s)
-    if a != nowhere { add_atom(&k, &s, a, 1) }
-    if b != nowhere { add_atom(&k, &s, b, -1) }
+    var is_whole = true
+    for term in one.terms.each(k.parts.used()) {
+      let atom = next_at(&k, own, term.atom, turning.carried)
+      if atom == nowhere { is_whole = false } else { add_atom(&k, &s, atom, term.times) }
+    }
     let gap = s.plus
     s.more(opposite(one.gap))
-    if a != nowhere and b != nowhere and k.r.proves(&s) { continue }
+    if is_whole and k.r.proves(&s) { continue }
     has_moved = true
     s.plus = gap
-    let far_ = if a == nowhere or b == nowhere then Edges.most else k.r.most_of(&s)
+    let far_ = if is_whole then k.r.most_of(&s) else Edges.most
     let now = Relations.counted(far_) else greatest(i256)
     // One that moves once may stop there. One that moves each time goes on.
     if one.was_moved or far_.is_far() or now > 1 << 64 {

@@ -1,0 +1,23 @@
+/// What a loop compares can be the difference of two numbers. A counter that begins below it stays there, also where
+/// the loop is left in two ways, and in a loop around whose turns read the numbers from memory.
+module LoopsOverDifferences
+struct Rest { rest: [u8] }
+positional fn words(text: [u8]) -> u32 {
+  let rest = stack(Rest(rest = text))
+  var count: u32 = 0
+  while count < 9 bound 9 {
+    let from = rest.rest[2..] else { break }
+    var digits: u64 = 0
+    while digits < length(from) bound 64 {
+      if from[digits] == ' ' { break }
+      digits += 1
+    }
+    rest.rest = from[digits..]
+    count += 1
+  }
+  return count
+}
+
+example {
+  words("0xab 0xc") == 2 and words("a") == 0
+}

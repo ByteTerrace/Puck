@@ -341,7 +341,7 @@ positional fn is_function(c: &Checking.Checking, callee: u32) -> bool {
     let there = Typing.meant(&c, callee, 3)
     return there.means != .type
   }
-  let what = c.meaning(c.name(callee, 0))
+  let what = c.called(c.name(callee, 0))
   if what.means == .function { return true }
   if what.means != .built_in { return false }
   let does = Builtins.row(what.at).does
@@ -604,11 +604,21 @@ export positional fn unnamed_members(c: &Checking.Checking, node: u32, type: u32
 
 /// What is known of an argument where a version is chosen: its type, if it has one, or how many lanes a number without
 /// one has.
-export struct Heard { type: u32 = 0 lanes: u32 = 0 has_point: bool = false }
+export struct Heard {
+  type: u32 = 0
+  lanes: u32 = 0
+  has_point: bool = false
+  /// Whether it is a sum that can leave its type. The place says the version before such a one does, which goes into
+  /// any type that may hold it.
+  is_sum: bool = false
+}
 
 /// What [found] says of the version.
 export positional fn heard(c: &Checking.Checking, found: Checking.Found) -> Heard {
-  if found.is == .value or found.is == .place { return Heard(type = found.type) }
+  if found.is == .value or found.is == .place {
+    let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
+    return Heard(type = found.type, is_sum = is_whole and c.draft.is_loose(found.value))
+  }
   if found.is == .exact { return Heard(type = found.by, lanes = 1, has_point = not c.m.exacts.is_whole(found.exact)) }
   if found.is != .waiting { return Heard() }
   if c.kind(found.node) == .Group { return Heard(lanes = lanes_in(&c, found.node)) }
@@ -693,15 +703,20 @@ positional fn takes(c: &Checking.Checking, to: u32, given: u32) -> bool {
 // Which of [all] are left by what is known, and the first argument that none of them takes.
 struct Left { all: u64 = 0 wrong: u32 = nowhere type: u32 = 0 }
 
-positional fn chosen(c: &Checking.Checking, at: u32, all: [u32], heards: [Heard], want: u32) -> Left {
-  let f = c.m.functions.get(at) else { return Left() }
-  let is_exact = is_exact_here(&c)
-  var left = Left(all = (1 << min(length(all), 63)) - 1)
+// Leaves those of the versions [all] of [f] that take the types which [heards] say: the sums among them, or all others.
+// Returns whether one says any.
+positional fn by_types(
+  c: &Checking.Checking,
+  f: Modules.Function,
+  all: [u32],
+  heards: [Heard],
+  are_sums: bool,
+  left: &Left,
+) -> bool {
   var is_told = false
-  // Which parameters say it, one after another: those with a type before numbers without one.
   for nth in 0..length(heards) {
     let own = heards[nth]
-    if own.type == 0 or not differs(&c, f, nth) { continue }
+    if own.type == 0 or own.is_sum != are_sums or not differs(&c, f, nth) { continue }
     is_told = true
     let same = those(&c, all, (one) { takes(&c, c.param_of(one, nth).type, own.type) })
     // Public numbers can be read as secret ones where nothing takes them as they are.
@@ -726,6 +741,15 @@ positional fn chosen(c: &Checking.Checking, at: u32, all: [u32], heards: [Heard]
       }
     }
   }
+  return is_told
+}
+
+positional fn chosen(c: &Checking.Checking, at: u32, all: [u32], heards: [Heard], want: u32) -> Left {
+  let f = c.m.functions.get(at) else { return Left() }
+  let is_exact = is_exact_here(&c)
+  let left = stack(Left(all = (1 << min(length(all), 63)) - 1))
+  // Which parameters say it, one after another: those with a type before numbers without one.
+  var is_told = by_types(&c, f, all, heards, false, &left)
   for nth in 0..length(heards) {
     let own = heards[nth]
     if own.lanes == 0 or not differs(&c, f, nth) { continue }
@@ -742,6 +766,7 @@ positional fn chosen(c: &Checking.Checking, at: u32, all: [u32], heards: [Heard]
       if left.all & near != 0 { left.all = left.all & near }
     }
   }
+  if not is_one(left.all) { is_told = by_types(&c, f, all, heards, true, &left) or is_told }
   for nth in 0..length(heards) {
     if not heards[nth].has_point or not differs(&c, f, nth) { continue }
     let fit = those(&c, all, (one) { not Operators.kind_of(&c, c.param_of(one, nth).type).is_integer() })
@@ -811,11 +836,12 @@ export positional fn version(c: &Checking.Checking, node: u32, at: u32, taken: [
   let left = chosen(&c, at, all, heard_all(&c, taken), want)
   let first = all[tzcnt(left.all)] else { return nowhere }
   if left.wrong != nowhere {
-    // The place of the argument finds out whether a whole number of another type fits it.
+    // Where the others say which one it is the place of the argument finds out whether an exact number goes there.
     let to = c.row(c.param_of(c.m.functions.get(first) else Modules.Function(), left.wrong).type).is
     let given = c.row(left.type).is
-    let are_whole = to.form == .plain and given.form == .plain and to.kind.is_integer() and given.kind.is_integer()
-    if not is_one(left.all) or not are_whole or to.lanes != given.lanes {
+    let is_exact = given.kind.is_integer() or (given.kind.is_fixed() and to.kind.is_fixed())
+    let are_numbers = to.form == .plain and given.form == .plain and (to.kind.is_integer() or to.kind.is_fixed())
+    if not is_one(left.all) or not are_numbers or not is_exact or to.lanes != given.lanes {
       unsettled(&c, node, at, first, left, taken)
       return nowhere
     }
@@ -1725,7 +1751,7 @@ positional fn names_end(c: &Checking.Checking, node: u32) -> bool {
 positional fn is_end(c: &Checking.Checking, node: u32) -> bool {
   let callee = c.first(node)
   if c.kind(node) != .Invoke or c.kind(callee) != .Name { return false }
-  let what = c.meaning(c.name(callee, 0))
+  let what = c.called(c.name(callee, 0))
   return what.means == .built_in and Builtins.row(what.at).does == .end
 }
 
@@ -1833,11 +1859,31 @@ export positional fn waits(c: &Checking.Checking, node: u32) -> bool {
   }
 }
 
+/// Whether the call [node] is one of a function whose result is a whole number of a type that it leaves open.
+export positional fn gives_open(c: &Checking.Checking, node: u32) -> bool {
+  let callee = c.first(node)
+  var at = nowhere
+  if c.kind(callee) == .Name {
+    if c.draft.find(c.name(callee, 0)) != nowhere { return false }
+    let what = c.meaning(c.name(callee, 0))
+    if what.means == .function { at = what.at }
+  } else if c.kind(callee) == .Select {
+    let there = Typing.meant(&c, callee, 3)
+    if there.means == .function { at = imported(&c, there.home, there.at) }
+  }
+  let f = c.m.functions.get(at) else { return false }
+  let is = c.row(f.gives).is
+  if f.first == nowhere { return is.form == .open and is.marks & .number == .none and is.lanes <= 1 }
+  return Operators.is_whole(&c, f.gives) and any(for one in versions_of(&c, at) {
+        (c.m.functions.get(one) else Modules.Function()).gives != f.gives
+      })
+}
+
 /// Whether [node] is a `clamp(x)`, which takes the ends of its place.
 export positional fn is_clamp(c: &Checking.Checking, node: u32) -> bool {
   let one = Typing.ungrouped(&c, node)
   if c.kind(one) != .Invoke or c.kind(c.first(one)) != .Name or c.count(c.part(one, 1)) != 1 { return false }
-  let what = c.meaning(c.name(c.first(one), 0))
+  let what = c.called(c.name(c.first(one), 0))
   return what.means == .built_in and Builtins.row(what.at).does == .clamp
 }
 

@@ -91,19 +91,33 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
 // behind a statement, stays as long as something in front of it was asked, also if that is proved: so what the source
 // promises can change without it.
 positional fn needless(c: &Checking.Checking, k: &Knowledge.Knowledge) {
-  if c.is_for_several() or c.draft.is_broken { return }
   let steps = k.body.steps
   let runs: &[bool] = c.work.zeros(length(steps))
+  let fails: &[bool] = c.work.zeros(length(steps))
   for at in 0..length(steps) {
     let own = steps[at]
     if own.op != .check or own.to == nowhere { continue }
     let what = k.outcomes[at] else .open
+    if what == .open { fails[own.to] = true else { continue } }
     let around = k.body.step(own.to)
     let is_value = around.flags & .choice != .none or c.kind(around.node) == .If
     // What may be none by its type has to be opened, also where it is known to be there.
     if is_value and own.asks != .given and (what == .proved or what == .unreached) { continue }
     runs[own.to] = true else { continue }
   }
+  // Where something leads there, a block that has to leave does.
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .attempt or own.number == 0 or not (fails[at] else false) { continue }
+    c.tell(
+      .A011,
+      own.number,
+      "This `else` can fall through without a value\nhelp: Leave the block on every path through the `else`.",
+      "",
+      "",
+    )
+  }
+  if c.is_for_several() or c.draft.is_broken { return }
   for at in 0..length(steps) {
     let own = steps[at]
     let is_there = own.op == .attempt and own.other != 0 and (k.reached[at] else false)

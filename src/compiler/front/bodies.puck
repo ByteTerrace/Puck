@@ -114,9 +114,10 @@ positional fn expressed(
     Match { return matched(&c, node, want, true) }
     Instead { return instead(&c, node, want) }
     Invoke {
+      let ends = c.sense.ends
       if not is_reached(&c, node) { c.sense = Checking.Sense() }
       c.sense.is_low = c.sense.is_low and is_converted(&c, node)
-      return invoked(&c, node, want)
+      return invoked(&c, node, if want == 0 and ends != 0 and Calling.gives_open(&c, node) then ends else want)
     }
     Select, Element, Part {
       // The number that is taken out of something, or a part of it, hangs on all of that.
@@ -146,7 +147,7 @@ positional fn no_address(c: &Checking.Checking, node: u32, found: Checking.Found
 
 // Whether the call [node] is a conversion.
 positional fn is_converted(c: &Checking.Checking, node: u32) -> bool {
-  let means = if c.kind(c.first(node)) == .Name then c.meaning(c.name(c.first(node), 0)).means else .nothing
+  let means = if c.kind(c.first(node)) == .Name then c.called(c.name(c.first(node), 0)).means else .nothing
   return means == .kind or means == .given
 }
 
@@ -154,7 +155,7 @@ positional fn is_converted(c: &Checking.Checking, node: u32) -> bool {
 positional fn makes_whole(c: &Checking.Checking, node: u32) -> bool {
   let one = Typing.ungrouped(&c, node)
   if c.kind(one) != .Invoke or c.kind(c.first(one)) != .Name { return false }
-  let what = c.meaning(c.name(c.first(one), 0))
+  let what = c.called(c.name(c.first(one), 0))
   return what.means == .built_in and Builtins.row(what.at).does == .whole
 }
 
@@ -163,7 +164,7 @@ positional fn makes_whole(c: &Checking.Checking, node: u32) -> bool {
 positional fn is_reached(c: &Checking.Checking, node: u32) -> bool {
   let callee = c.first(node)
   if c.kind(callee) != .Name { return false }
-  let what = c.meaning(c.name(callee, 0))
+  let what = c.called(c.name(callee, 0))
   return what.means == .kind or what.means == .given or (what.means == .built_in and Builtins.row(what.at).passes)
 }
 
@@ -1422,7 +1423,7 @@ positional fn first_of(c: &Checking.Checking, all: Shown) -> u32 {
 export positional fn index(c: &Checking.Checking, node: u32) -> u32 {
   let long = c.plain(.u64)
   let sense = c.sense
-  c.sense = Checking.Sense(meets = true, is_free = true)
+  c.sense = Checking.Sense(meets = true, is_free = true, ends = long)
   let found = asked(&c, settled(&c, value(&c, node, 0), long, node), node)
   c.sense = sense
   if found.is == .broken { return nowhere }
@@ -1687,6 +1688,9 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
       else if beside_x != 0 then beside_x
       else due_beside(&c, op, first.type, 0)
   if op == .shift_left { c.sense.is_low = false }
+  if op != .shift_left and op != .shift_right and first.is == .value and Operators.is_whole(&c, first.type) {
+    c.sense.ends = Operators.bare(&c, first.type)
+  }
   let second = value(&c, y, set_beside(&c, first, y, beside_y))
   c.sense = sense
   // Two without a type say none for what is made of them.
@@ -2044,6 +2048,11 @@ positional fn hands_place(c: &Checking.Checking, node: u32, is_placed: bool) {
 // What [node] gives as one way of a choice. A place that is lent with `&` stays one: its address goes on.
 positional fn way_value(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let found = expression(&c, node, want)
+  // Another way shows elements, and so does this one.
+  if found.is == .place and c.row(found.type).is.form == .array and c.row(want).is.form == .view {
+    let made = view_in(&c, found, want, node)
+    return if made == nowhere then c.broken() else Operators.value(&c, made, want)
+  }
   if found.is != .place { return found }
   if c.draft.maker(found.value).op == .table and c.row(found.type).is.form == .array {
     // Of tables of several lengths a view shows either.
@@ -2611,13 +2620,7 @@ positional fn bound_to(
   let _ = d.enter(at)
   block(&c, other)
   if not d.is_dead {
-    c.tell(
-      .A011,
-      other,
-      "This `else` can fall through without a value\nhelp: Leave the block on every path through the `else`.",
-      "",
-      "",
-    )
+    falls_through(&c, at, other)
     d.is_dead = true
   }
   d.end()
@@ -2889,6 +2892,12 @@ positional fn target_of(c: &Checking.Checking, node: u32) -> Target depth 128 bo
   return Target()
 }
 
+// Notes that the block [other] behind an `else` ends without leaving. That is told where something in the construct [at]
+// leads there ([Proving]).
+positional fn falls_through(c: &Checking.Checking, at: u32, other: u32) {
+  if let own = &c.draft.steps.used()[at] { own.number = other }
+}
+
 // `x = e`, `x += e`, `wrap(x += e)` and `x = e else { .. }`.
 positional fn assign(c: &Checking.Checking, node: u32) {
   let d = &c.draft
@@ -2910,13 +2919,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   let _ = d.enter(at)
   block(&c, other)
   if not d.is_dead {
-    c.tell(
-      .A011,
-      other,
-      "This `else` can fall through without a value\nhelp: Leave the block on every path through the `else`.",
-      "",
-      "",
-    )
+    falls_through(&c, at, other)
     d.is_dead = true
   }
   d.end()
@@ -4492,11 +4495,7 @@ positional fn called(c: &Checking.Checking, node: u32, callee: u32, args: u32, w
     return chosen(&c, node, Operators.value(&c, own.value, own.type), args, want)
   }
   let is_query = c.kind(c.first(c.part(args, 0))) == .For
-  let named = c.meaning(run)
-  // Nobody calls a constant, so behind the name of one a call is one of the language all the same.
-  let what = if is_query or (named.means == .constant and local == nowhere and c.spoken(run).means == .built_in)
-      then c.spoken(run)
-      else named
+  let what = if is_query then c.spoken(run) else if local == nowhere then c.called(run) else c.meaning(run)
   if what.means == .nothing {
     let at = Playing.named(&c, c.word(callee, 0))
     if at != nowhere { return played(&c, node, at, args) }
@@ -4803,7 +4802,9 @@ positional fn call_made(
       let type = c.param_of(f, k).type
       let own = taken[k].found
       if own.is == .value or own.is == .place {
-        t.reads(&c.desk, type, counted_type(&c, own), if own.is == .place then 3 else 2)
+        // `count + 7` goes into any type that the place says, which may hold what its own does not.
+        let is_sum = own.is == .value and c.draft.is_loose(own.value)
+        t.reads(&c.desk, type, counted_type(&c, own), if own.is == .place then 3 else if is_sum then 0 else 2)
       }
       Calling.reads_list(&c, &t, type, own)
     }
@@ -6107,7 +6108,9 @@ positional fn addressed(
     // Behind the type stands the place, and behind that the values.
     let is_place = not has_type or k == 1
     let is_value = not is_place and own.does != .claim
-    one.found = if is_place then expression(&c, one.node, 0) else value(&c, one.node, if is_value then type else 0)
+    one.found = if is_place then expression(&c, one.node, 0)
+        else if is_value then whole(&c, one.node, type)
+        else value(&c, one.node, 0)
     if one.found.is == .place and c.row(one.found.type).is.form != .array { one.found = read(&c, one.found, one.node) }
     if one.found.is == .broken { is_right = false }
     if is_value and is_right {

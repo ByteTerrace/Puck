@@ -1252,7 +1252,7 @@ positional fn amount_by(
   let callee = c.part(inner, 0)
   let args = c.part(inner, 1)
   let name = c.word(callee, 0)
-  let what = c.meaning(c.run(name))
+  let what = c.called(c.run(name))
   if c.kind(callee) == .Name and what.means == .built_in and (name == "min" or name == "max") and c.count(args) == 2 {
     let a = amount_by(&c, c.first(c.part(args, 0)), loose) else 0
     let b = amount_by(&c, c.first(c.part(args, 1)), loose) else 0
@@ -1453,7 +1453,7 @@ positional fn called(
   if c.kind(callee) != .Name { return none }
   let args = c.part(node, 1)
   let one = c.first(c.part(args, 0))
-  let what = c.meaning(c.name(callee, 0))
+  let what = c.called(c.name(callee, 0))
   let name = c.word(callee, 0)
   let r = &c.m.exacts
   if what.means == .kind or (what.means == .given and c.count(args) == 1) {

@@ -122,7 +122,8 @@ positional fn moved_facts(desk: &Desks.Desk, facts: u32, was: [Types.Part], now:
 /// of a view, goes before what only gives a value, and that before what the place of the result asks for.
 export struct Taking {
   given: &[u32]             /// The type for each, or 0,
-  sure: &[u8]               /// and how surely: 3 for one that is exact, 2 for a value, 1 for the place.
+  /// and how surely: 3 for one that is exact, 2 for a value, 1 for the place, and 0 for a sum that can leave its type.
+  sure: &[u8]
   clash: u32                /// The first of them that two arguments say differently, or [Core.nowhere],
   other: u32                /// and what the second one said.
 }

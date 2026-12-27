@@ -1,0 +1,23 @@
+/// A quotient is zero where the number above is, and where it is too small for a step, however far its ends are from
+/// that.
+module QuotientsThatAreZero
+fn over(a: fixed64 in -2..=2, b: fixed64 in 1..=8) -> fixed64 {
+  return 1 / (a / b)  // says R002 "nonzero"
+}
+fn stored(a: fixed64 in -2..=2, b: fixed64 in 1..=8) -> fixed64 {
+  let c: fixed64 = a / b
+  return 1 / c  // says R002 "nonzero"
+}
+fn small(a: fixed64 in 0.001..=2, b: fixed64 in 1..=8000) -> fixed64 {
+  let c: fixed64 = a / b
+  return 1 / c  // says R002 "nonzero"
+}
+fn rounded(a: fixed64) -> fixed64 {
+  if a == 0 { return 0 }
+  return 1 / (a * 0.25)  // says R002 "nonzero"
+}
+fn right(a: fixed64 in 1..=2, b: fixed64 in 1..=8) -> fixed64 { return 1 / (a / b) }
+fn right_too(a: i32) -> fixed64 {
+  if a == 0 { return 0 }
+  return 1 / fixed64(a)
+}

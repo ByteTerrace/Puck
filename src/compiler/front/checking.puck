@@ -97,7 +97,9 @@ export struct Sense {
   /// Whether a number without a type may lie past the type of what stands beside it, as in a place that says a type, in
   /// a comparison and in an index. Anywhere else it is of that type.
   is_free: bool = false
-  ends: u32 = 0             /// The type of whole numbers that a `clamp(x)` in a formula is held to, or 0.
+  /// The type of whole numbers that the place of a formula has, or 0: a `clamp(x)` in that is held to it, and a call of
+  /// a function that leaves its type open gives it.
+  ends: u32 = 0
 }
 
 /// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place
@@ -538,6 +540,14 @@ export positional fn spoken(c: &Checking, name: u32) -> Modules.Meaning {
   let at = c.language.get(name) else { return Modules.Meaning() }
   return if at >= 256 then Modules.Meaning(name = name, means = .kind, at = at - 256)
       else Modules.Meaning(name = name, means = .built_in, at = at)
+}
+
+/// What a call of [name] means. Nobody calls a constant, so behind the name of one a call is one of the language.
+export positional fn called(c: &Checking, name: u32) -> Modules.Meaning {
+  let own = c.meaning(name)
+  if own.means != .constant { return own }
+  let said = c.spoken(name)
+  return if said.means == .built_in then said else own
 }
 
 /// The whole number in the run [run], as [Types.Part.number] has it.
