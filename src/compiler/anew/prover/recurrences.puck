@@ -537,8 +537,8 @@ export positional fn stands(k: &Proof.Knowledge, found: Proof.Found, values: u32
 // Knows of the number [one] in the turn [turn] what the last trial showed: where any turn puts it, and how far as many
 // turns bring it.
 positional fn settles(k: &Proof.Knowledge, one: Proof.Moving, turn: u32) {
-  if not one.is_met {
-    // No turn goes on, so there is one alone.
+  if one.next.is_empty() {
+    // No turn goes on, or each that does leaves the number as it is ([hands_over]): it is what the first turn had.
     if one.first == nowhere { return }
     if one.atom < length(k.body.values) and one.first < length(k.body.values) {
       Proof.same(&k, one.atom, one.first)

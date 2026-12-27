@@ -824,11 +824,9 @@ positional fn whole(
     }
     if type == 0 and is_exact {
       type = together(&c, one, other)
-      // The lesser or greater of the two is picked in that one type, so each has to be a number of it.
-      if type != 0 and (op == .least or op == .greatest) {
-        if a.is == .value { fits(&c, a.value, type, node) }
-        if b.is == .value { fits(&c, b.value, type, y) }
-      }
+      // The lesser or greater of the two is picked among the numbers as they are, so in a type that has all of both:
+      // whether what is picked goes to its place is asked there.
+      if type != 0 and (op == .least or op == .greatest) { type = holding_both(&c, one, other) }
     }
     if type == 0 and c.in_fact and is_whole(&c, one) and is_whole(&c, other) { type = c.s.plain(.i256) }
   }
@@ -881,6 +879,13 @@ positional fn whole(
     }
   }
   return value(&c, d.pure(Core.Step(op = op, type = type), stack([first, second])), type)
+}
+
+// The smallest signed type of 128 or 256 bits that has all numbers of the types [a] and [b].
+positional fn holding_both(c: &Writing.Writer, a: u32, b: u32) -> u32 {
+  let wide = Bounds.full(.i128)
+  let is_held = Bounds.full(kind_of(&c, a)).within(wide) and Bounds.full(kind_of(&c, b)).within(wide)
+  return c.s.plain(if is_held then .i128 else .i256)
 }
 
 // Where a constant of another type of whole numbers stands beside what a `min` or a `max` gives, what that took has

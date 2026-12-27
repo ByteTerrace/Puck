@@ -254,27 +254,63 @@ positional fn lay(
     }
     return
   }
-  if row.is.form == .record and run == 0 {
+  if row.is.form == .record {
     let all = s.listed(row.is.parts)
     let offsets = s.types_in(row.offsets)
-    for k in 0..length(all) { lay(&s, to, sat(at + (offsets[k] else 0)), all[k].type, all[k].start) }
+    let bytes = s.text(run)
+    var from: u64 = 0
+    for k in 0..length(all) {
+      // A run that is given has the numbers of the members one behind the other, and each else begins as its own says.
+      var own = all[k].start
+      if run != 0 {
+        let size = run_bytes(&s, all[k].type)
+        own = s.run(bytes[from..][0..size] else "")
+        sat(from += size)
+      }
+      lay(&s, to, sat(at + (offsets[k] else 0)), all[k].type, own)
+    }
     return
   }
-  // A run has 32 bytes for each lane of each number, and each number lies at its own spot.
-  let atoms = table.atoms(type)
-  let spots = s.types_in(row.spots)
-  let bytes = s.text(run)
-  var from: u64 = 0
-  for k in 0..length(atoms) {
-    let own = s.row(atoms[k]).is
-    let size = own.kind.bytes()
-    let first = sat(at + (spots[k] else 0))
-    for nth in 0..u32(max(own.lanes, 1)) {
-      let lane = bytes[from..][0..size] else ""
-      sat(from += 32)
-      Views.copy(to = to[sat(first + sat(nth * size))..] else to[0..0], from = lane) else { continue }
+  // An enum with payloads and a `T?` have the number that says which way it is, and behind it the numbers of each way.
+  // In memory only those of that way lie, where the payload begins (`spec/layout.md` §2).
+  if row.is.form == .maybe or (row.is.form == .choice and row.traits & .holds != .none) {
+    let bytes = s.text(run)
+    let tag = bytes[0] else 0
+    to[at] = tag else { return }
+    var held: u32 = 0
+    var from = run_lane
+    if row.is.form == .maybe {
+      if tag != 0 { held = row.is.of }
+    } else {
+      for one in s.listed(row.is.parts) {
+        if one.type == 0 { continue }
+        if u64(tag) == wrap(u64(Types.number_of(.i256, s.text(one.number)).near())) {
+          held = one.type
+          break
+        }
+        sat(from += run_bytes(&s, one.type))
+      }
     }
+    if held == 0 { return }
+    let size = run_bytes(&s, held)
+    lay(&s, to, sat(at + row.room), held, s.run(bytes[from..][0..size] else ""))
+    return
   }
+  // A run has 32 bytes for each lane, and the numbers of a value of one kind lie side by side.
+  let size = row.is.kind.bytes()
+  let bytes = s.text(run)
+  for nth in 0..u32(max(row.is.lanes, 1)) {
+    let lane = bytes[run_lane * nth..][0..size] else ""
+    Views.copy(to = to[sat(at + sat(nth * size))..] else to[0..0], from = lane) else { continue }
+  }
+}
+
+// The bytes of the run of constants of a value of [type].
+positional fn run_bytes(s: &Subjects.Subject, type: u32) -> u64 {
+  let table = &s.desk.types[0] else { return 0 }
+  var lanes: u64 = 0
+  for atom in table.atoms(type) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
+  return sat(lanes * run_lane)
 }
 
 // ---- What a world gives

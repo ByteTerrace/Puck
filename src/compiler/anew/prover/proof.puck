@@ -71,6 +71,19 @@ export struct Way {
   unlike: Spans.Span = Spans.Span()  // In [Proof.Knowledge.facts]: sums that are not 0.
 }
 
+/// Which numbers of the table [table] were looked at: in its rows [rows], each of [width] numbers, the [lanes] from
+/// [column] on.
+export struct Column {
+  table: u32 = nowhere
+  column: u64 = 0
+  width: u64 = 0
+  lanes: u32 = 0
+  rows: Spans.Span = Spans.Span()
+}
+
+/// That the numbers [at] lie in [range].
+export struct Looked { at: Column = Column() range: Bounds.Range = Bounds.Range() }
+
 /// A state that some step trusts ([Core.Op.trust]): where it lies, and its type.
 export struct Trusted { spot: u32 = nowhere type: u32 = 0 }
 
@@ -162,6 +175,9 @@ export struct Knowledge {
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
   trusted: Lists.List(Trusted)
+  // What was looked for in tables, since each walk of a loop asks the same again. One that another drives out is looked
+  // for again.
+  looked: &[Looked]         // By the hash of the column.
   products: Lists.List(u32)  // The values that products of two unknown numbers gave.
   rests: Lists.List(u32)    // The values that remainders gave,
   shares: Lists.List(u32)   // and those that quotients did.

@@ -95,7 +95,7 @@ export positional fn is_compound(s: &Subjects.Subject, node: u32) -> bool { retu
 // A number of the right kind may lie outside of what its place declares.
 export positional fn ranged(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, got: Bounds.Range, want: Bounds.Range) {
   let is_outside = not got.is_empty() and (want.high.is_below(got.low) or got.high.is_below(want.low))
-  let value = s.quoted(node, if is_outside then "This value" else "This value")
+  let value = s.quoted(node, "This value")
   let actual = shown(&s, kind, got)
   let expected = shown(&s, kind, want)
   let b = &s.book

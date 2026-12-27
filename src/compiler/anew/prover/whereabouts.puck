@@ -17,6 +17,7 @@ import Modules
 import Pir
 import Proof
 import Relations
+import Spans
 import Types
 
 const nowhere: u32 = Core.nowhere
@@ -75,7 +76,7 @@ export positional fn looked_up(k: &Proof.Knowledge, v: u32, number: u32, at: Bou
   for one in types.atoms(value.type) { width = sat(width + max(Proof.row(&k, one).is.lanes, 1)) }
   if width == 0 { return }
   if Proof.is_number(&k, value.type) {
-    among(&k, v, all, width, 0, at)
+    among(&k, v, all, number, width, 0, at)
     return
   }
   var atom = value.first
@@ -83,18 +84,38 @@ export positional fn looked_up(k: &Proof.Knowledge, v: u32, number: u32, at: Bou
     let one = k.body.value(atom)
     var before: u64 = 0
     for nth in 0..one.nth { before = sat(before + max(Proof.row(&k, types.atoms(value.type)[nth] else 0).is.lanes, 1)) }
-    if Proof.is_number(&k, one.type) { among(&k, atom, all, width, before, at) }
+    if Proof.is_number(&k, one.type) { among(&k, atom, all, number, width, before, at) }
     atom = one.next
   }
 }
 
-// Learns that the number [v] is one of the column [column] of [all], which has rows of [width], in the rows [at].
-positional fn among(k: &Proof.Knowledge, v: u32, all: [Edges.End], width: u64, column: u64, at: Bounds.Range) {
+/// How many columns of tables a walk keeps the ends of. A function reads a handful of tables.
+export const most_kept_columns: u64 = 16
+
+// Learns that the number [v] is one of the column [column] of [all], the numbers of the table [table], which has rows
+// of [width], in the rows [at].
+positional fn among(
+  k: &Proof.Knowledge,
+  v: u32,
+  all: [Edges.End],
+  table: u32,
+  width: u64,
+  column: u64,
+  at: Bounds.Range,
+) {
   let count = length(all) / max(width, 1)
   let first = u64(clamp(at.low.near(), 0, count))
   let end = min(u64(clamp(at.high.more(1).near(), 0, count)), count)
-  if end <= first or end - first > most_looked { return }
+  if end <= first or end - first > most_looked or end > greatest(u32) { return }
   let lanes = max(Proof.row(&k, k.body.value(v).type).is.lanes, 1)
+  let rows = Spans.Span(at = u32(first), count = u32(end - first))
+  let key = Proof.Column(table = table, column = column, width = width, lanes = lanes, rows = rows)
+  let place = hash(column, hash(rows, hash(table))) % most_kept_columns
+  let had = k.looked[place] else { return }
+  if had.at == key {
+    k.r.narrow(v, had.range)
+    return
+  }
   var range = Bounds.nothing
   for row in first..end {
     for lane in 0..lanes {
@@ -102,6 +123,7 @@ positional fn among(k: &Proof.Knowledge, v: u32, all: [Edges.End], width: u64, c
       range = range.join(Bounds.only(one))
     }
   }
+  if let to = &k.looked[place] { to = Proof.Looked(at = key, range = range) }
   k.r.narrow(v, range)
 }
 

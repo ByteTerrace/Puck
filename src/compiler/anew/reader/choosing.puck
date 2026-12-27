@@ -39,9 +39,10 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
     misses = misses or Settling.is_none(&c, Typing.ungrouped(&c.s, one))
   }
   if not waits { return 0 }
+  // Numbers can have types of their own, as the ends of types do: where those differ, none says it to the others, and
+  // [type_of_numbers] finds the one that holds all.
+  var said: u32 = 0
   for one in nodes {
-    // A number says no type to the others: where all are numbers, [type_of_numbers] finds the one that holds all.
-    if Calling.bare_of(&c, one) != .no { continue }
     // A `sat` of a rounded number has no width of its own, so it says none to the others.
     let type = if Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, one)) then 0 else Calling.hint(&c, one)
     // A view that says its length, or that can be written, says nothing of the others: whether all say as much is
@@ -50,9 +51,13 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
     let is = c.s.row(type).is
     if is.form == .view and is.marks & .sized != .none { return 0 }
     if is.form == .view and is.marks & .writes != .none and not lists_alone(&c, nodes) { return 0 }
-    if type != 0 { return if misses and c.s.row(type).is.form != .maybe then Typing.optional(&c.s, type) else type }
+    if type == 0 { continue }
+    let found = if misses and is.form != .maybe then Typing.optional(&c.s, type) else type
+    if Calling.bare_of(&c, one) == .no { return found }
+    if said != 0 and said != found { return 0 }
+    said = found
   }
-  return 0
+  return said
 }
 
 // Whether nothing of the ways [nodes] waits for a type but `[]`.

@@ -308,6 +308,8 @@ export positional fn made(
     windows = asked.is_windows,
     crew = Commands.deep_crew(&m),
     through = asked.through,
+    // What plays is made as fast as it can be.
+    polishes = asked.is_store,
   ))
   resume(&m, one.name, &asked, folder, &order)
   let is_made = Worldmaking.compose(&w, one.name, order)

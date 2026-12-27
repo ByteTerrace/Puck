@@ -280,15 +280,19 @@ positional fn call(
   calls(&maker, &p, &o, &v, &m, symbol, next)
 }
 
-// How many times the function [name] of the steps that came from the source writes zeros because that says so.
-positional fn erases_wanted(v: &Versions.Versions, name: [u8]) -> u32 {
+// How many steps [op] the function [name] had as it came from the source, or none if no source has it.
+positional fn wanted(v: &Versions.Versions, name: [u8], op: Pir.Op) -> u64? {
   let own = &v.o.m
-  let symbol = Pir.find(of = &own, name = name) else { return 0 }
+  let symbol = Pir.find(of = &own, name = name) else { return none }
   for f in own.functions.used() {
-    if f.name != symbol { continue }
-    return u32(min(count(for one in f.steps.each(own.steps.used()) where one.op == .erase), 0xFFFFFFFF))
+    if f.name == symbol { return count(for one in f.steps.each(own.steps.used()) where one.op == op) }
   }
-  return 0
+  return none
+}
+
+// How often [piece] calls the routine [name] of the compiler.
+positional fn calls_of(m: &Pir.Module, piece: Linked.Piece, name: [u8]) -> u64 {
+  return count(for x in piece.fixups where Pir.text(of = &m, symbol = x.symbol) == name)
 }
 
 /// Checks each function of [code], the steps [m] as the linker placed them. Returns `false`, and tells why in the
@@ -325,9 +329,14 @@ export positional fn linked(
     count_words(&maker, &m, piece.name)
     takes(&maker, &p, &o, &v, piece.name)
     // Bytes of a caller that stay as they were look like any others, so what a pass has left out is counted.
-    let erases = count(for x in piece.fixups where Pir.text(of = &m, symbol = x.symbol) == Routines.erase)
-    if erases < erases_wanted(&v, name) {
+    if calls_of(&m, piece, Routines.erase) < (wanted(&v, name, .erase) else 0) {
       return refuse(&p, name, "SEC20 the code leaves out an `erase` of the source")
+    }
+    // What a `reveal` gives is public whatever it is handed, so there are no more of them than the source has.
+    if let most = wanted(&v, name, .reveal) {
+      if calls_of(&m, piece, Routines.reveal) > most {
+        return refuse(&p, name, "SEC20 the code has a `reveal` that the source does not have")
+      }
     }
     for x in piece.fixups {
       // Where a distance counts from its instruction, the next one stands that many bytes behind it.

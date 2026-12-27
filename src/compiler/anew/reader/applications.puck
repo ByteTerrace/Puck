@@ -389,13 +389,16 @@ positional fn said_count(c: &Writing.Writer, f: Modules.Function, made: u32, typ
   return d.make(type, stack([d.atom(made, 0), d.number(c.s.plain(.u64), count)]))
 }
 
-// The number that [own] works out of what [taken] gives, as one that a type can take, or 0.
+// The number that [own] works out of what [taken] gives, as one that a type can take, or 0. Only where an argument is
+// a number of a type that is left open: known arguments alone do not turn a call into a constant.
 positional fn worked_out(c: &Writing.Writer, own: Modules.Function, taken: [Writing.Taken]) -> u32 {
   if own.formula == 0 { return 0 }
   let given = stack(Lists.List(u32))
+  var is_open = false
   for one in taken {
     let maker = c.draft.maker(one.value)
     if maker.op == .amount {
+      is_open = true
       c.work.push(&given, maker.type)
     } else {
       let number = c.draft.constant(one.value) else { return 0 }
@@ -403,6 +406,7 @@ positional fn worked_out(c: &Writing.Writer, own: Modules.Function, taken: [Writ
       c.work.push(&given, Amounts.number(&c.s.desk, clamp(number.near(), 0, greatest(u32))))
     }
   }
+  if not is_open { return 0 }
   let made = Opens.closed(&c.s.desk, own.formula, given.used(), nowhere)
   return if Amounts.is_one(&c.s.desk, made) then made else 0
 }

@@ -17,9 +17,18 @@ import Typing
 const nowhere: u32 = Core.nowhere
 
 // An index may lie outside of what it goes into.
-export positional fn within(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
+export positional fn within(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  f: Modules.Function,
+  own: Core.Step,
+  one: Proven.Shortfall,
+  v: u32,
+) {
   let kind = Phrasing.kind_at(&s, &body, v)
-  if own.sort != 0 or s.row(own.type).is.lanes > 1 {
+  // What a shader reads has a fixed number of elements too.
+  let is_fixed = one.second.is_one() and (f.marks & .shades != .none or is_of_table(&body, one.step, v))
+  if own.sort != 0 or s.row(own.type).is.lanes > 1 or is_fixed {
     table(&s, own.node, kind, one.first, u32(clamp(one.second.high.near(), 0, greatest(u32))))
     return
   }
@@ -28,6 +37,25 @@ export positional fn within(s: &Subjects.Subject, body: &Core.Body, own: Core.St
     return
   }
   outside(&s, own.node, kind, one.first, one.second, 1, false)
+}
+
+// How many steps can lie between the check of an index and the element that it is for: what brings both to one type.
+const most_between: u32 = 4
+
+// Whether the index [v], which the check at [at] asks, is one into a table of constants or into a row of one.
+positional fn is_of_table(body: &Core.Body, at: u32, v: u32) -> bool {
+  let step = first(for nth in at..sat(at + most_between) where body.step(nth).op == .element
+      and body.read(body.step(nth), 1) == v {
+    nth
+  }) else { return false }
+  var base = body.read(body.step(step), 0)
+  while base != nowhere bound greatest(u32) {
+    let maker = body.maker(base)
+    if maker.op == .table { return true }
+    if maker.op != .element { return false }
+    base = body.read(maker, 0)
+  }
+  return false
 }
 
 positional fn is_no_count(range: Bounds.Range) -> bool { return not range.within(Bounds.full(.u64)) }
@@ -145,6 +173,7 @@ export positional fn same_count(s: &Subjects.Subject, own: Core.Step, one: Prove
   let b = &s.book
   let node = own.node
   if not one.second.is_one() {
+    b.c = Phrasing.shown(&s, .u64, one.second)
     s.tell(
       .R011,
       node,

@@ -223,6 +223,8 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
   let all = stack(Lists.List(u8))
   let digest = stack([u8; 32])
   Sha256.hash(data = h.texts.used(), out = &digest)
+  // No other result of a store has a key that begins with this word.
+  h.room.push_all(&all, "made")
   h.room.push_all(&all, digest)
   h.room.push(&all, u8(order.target))
   for one in stack([
@@ -243,11 +245,9 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
     h.room.push(&all, ' ')
     h.room.push_all(&all, part)
   }
+  // A key of a store is a digest.
   Sha256.hash(data = all.used(), out = &digest)
-  let key = stack(Lists.List(u8))
-  h.room.push_all(&key, "made:")
-  h.room.push_all(&key, digest)
-  return key.used()
+  return h.room.copy(digest)
 }
 
 // Takes what an earlier [make] left under [key]: the messages, what is revealed, and the bytes.

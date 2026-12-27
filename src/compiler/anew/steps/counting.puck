@@ -555,8 +555,16 @@ export positional fn claimed(l: &Lowered.Lowered, x: u32, range: Bounds.Range, i
   let near = range.meet(full)
   if near.is_empty() { return x }
   let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
-  let extra = l.c.room.put_all(&l.c.numbers, numbers)
   let traits: Pir.Traits = if is_some and near.low.near() <= 0 and near.high.near() >= 0 then .nonzero else .none
+  // What just said the same says it still.
+  let said = l.c.step(l.c.maker(x))
+  if said.op == .prove
+      and (traits == .none or said.traits & traits != .none)
+      and (l.c.numbers.get(said.extra.at) else 0) == numbers[0]
+      and (l.c.numbers.get(sat(i64(said.extra.at) + 1)) else 0) == numbers[1] {
+    return x
+  }
+  let extra = l.c.room.put_all(&l.c.numbers, numbers)
   return l.give(Pir.Step(op = .prove, traits = traits, extra = extra), stack([x]), type)
 }
 

@@ -159,6 +159,9 @@ export struct Relations {
   stops: Lists.List(Stop)
   is_idle: bool             /// Whether nothing gets here, by what is known.
   left: u32                 /// How many more sums the proof may ask that runs.
+  // Whether the proof left some sum alone only since it took as many facts as it may one after the other. One that did
+  // not, and that had sums left to ask, finds nothing else with more facts.
+  is_shallow: bool
   changed: Lists.List(u32)  // The atoms whose ranges got narrower and whose facts were not told by now.
   met: &[Met]               // The sums that the proof asked already,
   met_terms: &[Term]        // the terms of each,
@@ -215,7 +218,8 @@ export positional fn mark(r: &Relations) -> Mark {
 // as it was at the mark. These rows are none of them, and why that is right:
 //
 // - [Relations.stops] says what the step that makes a value does with any number, which no way changes.
-// - [Relations.met], with what belongs to it, and [Relations.left] hold for one proof, and each begins without them.
+// - [Relations.met], with what belongs to it, [Relations.left] and [Relations.is_shallow] hold for one proof, and each
+//   begins without them.
 // - Atoms that came later stay, since what a way knew of them is needed behind its construct. No row of those that were
 //   there before leads to one.
 positional fn digest(r: &Relations, atoms: u32) -> u64 {
@@ -922,9 +926,10 @@ export positional fn proves_in(r: &Relations, s: &Sum, asked: u32) -> bool {
   for steps in 1..=most_steps {
     if steps == 5 or steps == 6 { continue }
     r.left = asked
+    r.is_shallow = false
     if r.asks(&s, steps, zero).is_within(zero) { return true }
     // One that was asked whole gets no further with more.
-    if r.left > 0 and steps >= 4 { return false }
+    if r.left > 0 and (steps >= 4 or not r.is_shallow) { return false }
   }
   return false
 }
@@ -941,7 +946,9 @@ export positional fn most_of(r: &Relations, s: &Sum) -> Edges.End {
   var best = r.highest(&s)
   for steps in 1..=3 {
     r.left = asked_for_least * steps
+    r.is_shallow = false
     best = best.lesser(r.asks(&s, steps, Edges.least))
+    if r.left > 0 and not r.is_shallow { break }
   }
   return best
 }
@@ -1016,7 +1023,11 @@ positional fn goes(
 ) -> Edges.End depth most_open bound greatest(u32) {
   if s.is_far { return Edges.most }
   var best = r.highest(&s)
-  if best.is_within(goal) or steps == 0 or r.left == 0 { return best }
+  if best.is_within(goal) or r.left == 0 { return best }
+  if steps == 0 {
+    r.is_shallow = r.is_shallow or any(for one in s.used() { goes_further(&r, one.atom, one.times > 0) })
+    return best
+  }
   let hash_ = hash_of(&s)
   if let had = asked_before(&r, &s, hash_, steps) { return best.lesser(had) }
   // One that comes back to itself on the way finds what its ranges say.
@@ -1329,7 +1340,11 @@ positional fn short_goes(
   has_goal: bool,
 ) -> Shorts.Top? depth most_open bound greatest(u32) {
   var best = short_top(&r, &s) else { return none }
-  if (has_goal and best.is_at_most(goal)) or steps == 0 or r.left == 0 { return best }
+  if (has_goal and best.is_at_most(goal)) or r.left == 0 { return best }
+  if steps == 0 {
+    r.is_shallow = r.is_shallow or any(for k in 0..s.count { goes_further(&r, s.atoms[k], s.times[k] > 0) })
+    return best
+  }
   let hash_ = short_hash(&s)
   if let had = short_before(&r, &s, hash_, steps) { return best.lower(had) }
   // One that comes back to itself on the way finds what its ranges say.
@@ -1384,6 +1399,17 @@ positional fn short_after(
   if found.is_open { return found }
   let all = found.at * g + plus else { return none }
   return Shorts.Top(at = Shorts.floor(all, of_s))
+}
+
+// Whether a fact, or what makes it, can say more of the term [atom], which counts above zero if it [is_up].
+positional fn goes_further(r: &Relations, atom: u32, is_up: bool) -> bool {
+  var at = r.uses_of.get(atom) else nowhere
+  while at != nowhere bound greatest(u32) {
+    let one = r.uses.get(at) else { break }
+    if one.is_up == is_up { return true }
+    at = one.next
+  }
+  return is_split(&r, atom, is_up)
 }
 
 // Whether [splits] can say more of the term [atom], which counts above zero if it [is_up].
@@ -1491,9 +1517,10 @@ positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool?
     wrap(r.proof += 1)
     let own = stack(Shorts.Short)
     own = s
+    r.is_shallow = false
     let found = short_after(&r, &own, 1, steps, 0, true) else { return none }
     if found.is_at_most(0) { return true }
-    if r.left > 0 and steps >= 4 { return false }
+    if r.left > 0 and (steps >= 4 or not r.is_shallow) { return false }
   }
   return false
 }
@@ -1506,8 +1533,10 @@ positional fn short_most(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
     wrap(r.proof += 1)
     let own = stack(Shorts.Short)
     own = s
+    r.is_shallow = false
     let found = short_after(&r, &own, 1, steps, 0, false) else { return none }
     best = best.lower(found)
+    if r.left > 0 and not r.is_shallow { break }
   }
   return best
 }

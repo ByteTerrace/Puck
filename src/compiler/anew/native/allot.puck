@@ -80,23 +80,11 @@ positional fn meet(segments: [LiveRanges.Segment], a: u32, b: u32) -> bool {
   return false
 }
 
-// Has [b] be a part of [a] if both can lie in one place: then their stretches are one chain.
-positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, second: u32) {
-  let a = s.root(first)
-  let b = s.root(second)
-  if a == b { return }
-  let one = c.regs.used()[a] else { return }
-  let other = c.regs.used()[b] else { return }
-  if one.vector != other.vector or one.bytes != other.bytes { return }
-  let x = lives.first[a] else { return }
-  let y = lives.first[b] else { return }
-  if x == 0 or y == 0 { return }
-  if meet(lives.segments.used(), x, y) {
-    if (s.partner[a] else 1) == 0 { s.partner[a] = wrap(b + 1) else { return } }
-    if (s.partner[b] else 1) == 0 { s.partner[b] = wrap(a + 1) else { return } }
-    return
-  }
-  // Two chains in order become one.
+// The first and the last stretch of a chain.
+struct Chain { head: u32 = 0 tail: u32 = 0 }
+
+// Makes one chain in order of those at [x] and [y], which meet nowhere.
+positional fn merged(lives: &LiveRanges.Lives, x: u32, y: u32) -> Chain {
   var p = x
   var q = y
   var head: u32 = 0
@@ -119,8 +107,28 @@ positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32,
     }
     tail = next
   }
-  lives.first[a] = head else { return }
-  lives.last[a] = tail else { return }
+  return Chain(head = head, tail = tail)
+}
+
+// Has [b] be a part of [a] if both can lie in one place: then their stretches are one chain.
+positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, second: u32) {
+  let a = s.root(first)
+  let b = s.root(second)
+  if a == b { return }
+  let one = c.regs.used()[a] else { return }
+  let other = c.regs.used()[b] else { return }
+  if one.vector != other.vector or one.bytes != other.bytes { return }
+  let x = lives.first[a] else { return }
+  let y = lives.first[b] else { return }
+  if x == 0 or y == 0 { return }
+  if meet(lives.segments.used(), x, y) {
+    if (s.partner[a] else 1) == 0 { s.partner[a] = wrap(b + 1) else { return } }
+    if (s.partner[b] else 1) == 0 { s.partner[b] = wrap(a + 1) else { return } }
+    return
+  }
+  let both = merged(&lives, x, y)
+  lives.first[a] = both.head else { return }
+  lives.last[a] = both.tail else { return }
   let weight = lives.weight[b] else { return }
   let had = lives.weight[a] else { return }
   lives.weight[a] = sat(had + weight) else { return }
@@ -395,64 +403,65 @@ positional fn size_class(bytes: u8) -> u32 in 0..4 {
   return if bytes > 32 then 3 else if bytes > 16 then 2 else if bytes > 8 then 1 else 0
 }
 
-// Gives the values in the frame their slots, and every part of a value the place of the whole. A slot is used again
-// once the last stretch of its value has ended.
+// A slot of the frame: where it is, and the stretches of the values in it that are still to come.
+struct Slot { at: u32 = 0 chain: u32 = 0 }
+
+// Gives the values in the frame their slots, and every part of a value the place of the whole. Values share a slot where
+// no stretch of one meets a stretch of another, also where one lives in a hole of the other: the stack of a call counts
+// against the budget of a world.
 positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Supplies.Supply, to: &Homes) {
   let count = c.regs.count
-  let segments = lives.segments.used()
   let points = u64(c.ins.count) + 1
-  // By instruction the values that begin there, and those whose slot is free from there on.
+  // By instruction the values that begin there.
   let first: &[u32] = room.zeros(points)
   let next: &[u32] = room.zeros(count)
-  let ends: &[u32] = room.zeros(points + 1)
-  let chained: &[u32] = room.zeros(count)
   if room.short { return }
   for j in 0..count {
     let v: u32 = sat(sat(count - 1) - j)
     if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register { continue }
     let head = lives.first[v] else { continue }
     if head == 0 { continue }
-    let begins = segments[head - 1] else { continue }
+    let begins = lives.segments.used()[head - 1] else { continue }
     let at = begins.from / LiveRanges.points
     next[v] = first[at] else { continue }
     first[at] = wrap(v + 1) else { continue }
   }
-  // Free slots of 8, 16, 32 and 64 bytes.
-  let spare = stack([Lists.List(u32); 4])
+  // The slots of 8, 16, 32 and 64 bytes.
+  let kept = stack([Lists.List(Slot); 4])
   for at in 0..points {
-    var done = ends[at] else 0
-    while done != 0 bound greatest(u32) {
-      let v = done - 1
-      done = chained[v] else 0
-      let slot = (to.of[v] else Home()).slot
-      let list = &spare[size_class((c.regs.used()[v] else Lir.Reg()).bytes)]
-      room.push(&list, slot)
-    }
+    let now = u64(at) * LiveRanges.points
     var chain = first[at] else 0
     while chain != 0 bound greatest(u32) {
       let v = chain - 1
       chain = next[v] else 0
       let bytes = (c.regs.used()[v] else Lir.Reg()).bytes
+      let own = lives.first[v] else { continue }
+      let list = &kept[size_class(bytes)]
       var slot: u32 = 0
       var found = false
-      let list = &spare[size_class(bytes)]
-      if list.count > 0 {
-        slot = list.used()[list.count - 1] else 0
-        list.truncate(sat(list.count - 1))
-        found = true
+      for k in 0..list.count {
+        var one = list.used()[k] else { break }
+        // What has ended meets nothing that begins from here on.
+        while one.chain != 0 bound greatest(u32) {
+          let stretch = lives.segments.used()[one.chain - 1] else { break }
+          if u64(stretch.to) > now { break }
+          one.chain = stretch.next
+        }
+        if one.chain == 0 or not meet(lives.segments.used(), one.chain, own) {
+          let both = merged(&lives, one.chain, own)
+          one.chain = both.head
+          slot = one.at
+          found = true
+        }
+        list.used()[k] = one else { break }
+        if found { break }
       }
       if not found {
         slot = to.slots
         to.slots = sat(to.slots + max(u32(bytes), 8))
+        room.push(&list, Slot(at = slot, chain = own))
       }
       if let home = &to.of[v] { home = Home(slot = slot) }
-      let tail = lives.last[v] else { continue }
-      if tail == 0 { continue }
-      // The first instruction that does not need it any more.
-      let end = segments[tail - 1] else { continue }
-      let free = min(u64(end.to) / LiveRanges.points + 1, points)
-      chained[v] = ends[free] else { continue }
-      ends[free] = wrap(v + 1) else { continue }
     }
   }
   for v in 0..count {

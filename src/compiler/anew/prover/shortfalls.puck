@@ -112,9 +112,11 @@ export positional fn failed(
   }
   for one in facts.fails {
     if not one.is_hole { continue }
-    let say = if one.is_mixed then "Mismatched units at operation "
-        else "Missing range check at operation "
-    s.stop(body.step(one.step).node, s.kept.joined([say, s.kept.decimal(one.step)]))
+    let own = body.step(one.step)
+    let say = if one.is_mixed then "Two numbers that meet here count in different units"
+        else if own.op == .check then "The walk never came to a range check here"
+        else s.kept.joined(["No range check stands before a number here that is ", Phrasing.shown(&s, .i256, one.first)])
+    s.stop(own.node, say)
     return
   }
   needless(&s, &body, &facts, is_several)
@@ -326,7 +328,7 @@ positional fn asked(
     widens {
       if one.cut != nowhere { Misfits.widened(&s, body.step(one.cut), Phrasing.kind_of(&s, own.type)) }
     }
-    within { Overruns.within(&s, &body, own, one, a) }
+    within { Overruns.within(&s, &body, f, own, one, a) }
     ends_within { Overruns.ends_within(&s, &body, own, one, a) }
     positive { Misfits.positive(&s, &body, own, one, a) }
     ordered { Overruns.ordered(&s, own, one) }

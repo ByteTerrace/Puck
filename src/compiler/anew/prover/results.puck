@@ -169,8 +169,8 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
       // and a sum that it stands in weighs it.
       if own.op == .multiply and not is_plain_product(&k, own.value, a, b) { return Bounds.any }
       let all = Bounds.result(own.op.machine(), x, y)
-      // No square is below zero, and none of its lanes.
-      return if own.op == .multiply and a == b then all.meet(Bounds.from(Edges.End())) else all
+      // No square is below zero, and none of its lanes. What was read from one place twice is one number.
+      return if own.op == .multiply and k.r.root(a) == k.r.root(b) then all.meet(Bounds.from(Edges.End())) else all
     }
     negate { return Bounds.result(.subtract, Bounds.exactly(0), x) }
     scale {

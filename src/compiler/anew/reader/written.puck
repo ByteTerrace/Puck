@@ -106,6 +106,17 @@ export positional fn lane_given(c: &Writing.Writer, state: &Lanes, part: u32, gi
   }
 }
 
+// The sign of the operator of which [node] is one side, maybe in brackets, or nothing if it is none.
+positional fn sign_over(c: &Writing.Writer, node: u32) -> [u8] {
+  var at = node
+  var above = c.s.tree.parent(at)
+  while at != 0 and c.s.kind(above) == .Group and c.s.count(above) == 1 bound nowhere {
+    at = above
+    above = c.s.tree.parent(at)
+  }
+  return if at != 0 and c.s.kind(above) == .Binary then c.s.own(above) else ""
+}
+
 /// The vector that the lanes make where its type is due.
 export positional fn tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Found {
   let type = state.type
@@ -126,10 +137,13 @@ export positional fn tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Found {
   let all = stack(Lists.List(u32))
   var is_right = true
   var is_formula = false
+  // What is added to is not stored yet, so a decimal in a lane is rounded with the whole sum, as it is by itself.
+  let sign = sign_over(&c, node)
+  let is_summed = sign == "+" or sign == "-"
   for k in 0..state.found.count {
     // A formula goes on as it is, and is rounded where the whole goes.
     let found = state.found.get(k) else c.broken()
-    let is_exact = c.sense.exact_lanes and found.is == .exact and Operators.kind_of(&c, one).is_fixed()
+    let is_exact = (c.sense.exact_lanes or is_summed) and found.is == .exact and Operators.kind_of(&c, one).is_fixed()
     let goes_on = is_exact or (found.is == .value
         and found.is_formula
         and Operators.kind_of(&c, found.type).is_fixed()
@@ -183,11 +197,15 @@ export positional fn own_tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Fou
   let lane = Operators.spread(&c, type, 1)
   let all = stack(Lists.List(u32))
   let is_fixed = Operators.kind_of(&c, lane).is_fixed()
+  // As a side of `==` itself the vector is compared as it is, so a decimal in it rounds to the type.
+  let sign = sign_over(&c, node)
+  let is_compared = sign == "==" or sign == "!="
   for k in 0..found.count {
     let one = found.get(k) else c.broken()
     let part = state.nodes.get(k) else node
     // A formula goes on as it is, and is rounded where the whole goes.
-    let goes_on = is_fixed and (one.is == .exact or (one.is == .value and Operators.bare(&c, one.type) == lane))
+    let goes_on = is_fixed
+        and ((one.is == .exact and not is_compared) or (one.is == .value and Operators.bare(&c, one.type) == lane))
     let own = if goes_on then Operators.in_fixed(&c, one, lane, part) else Settling.stored(&c, one, lane, part)
     if own == nowhere { return c.broken() }
     c.draft.room.push(&all, own)

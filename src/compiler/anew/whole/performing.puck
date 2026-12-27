@@ -98,6 +98,7 @@ positional fn host(m: &Shell.Shell, home: [u8]) -> [u8] {
   let order = stack(Making.Order(
     target = .x64,
     windows = Systems.own == .windows,
+    polishes = true,
     crew = Commands.deep_crew(&m),
   ))
   var program: [u8] = ""
