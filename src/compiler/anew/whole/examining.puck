@@ -197,7 +197,8 @@ positional fn run_coded(
   ended.text = words_of(&room)
   for k in 0..length(all) {
     let one = all[k] else { break }
-    if failed[k] else true { continue }
+    let is_told = failed[k] else true
+    if is_told { continue }
     let entry = Making.entry_at(&h, asking(&room, wrap(u32(k)))) else {
       Sourcing.complain(&h.program, "puckc", "a fault of puckc: a block has no machine code")
       break
@@ -211,8 +212,8 @@ positional fn run_coded(
     told.failed = sat(told.failed + 1)
     let how: [u8] = match ended.way {
       returned { "" }
-      fault { room.joined([" faulted as machine code: ", ended.text[0..ended.count] else ""]) }
-      endless { room.joined([" never ended as machine code: ", ended.text[0..ended.count] else ""]) }
+      fault { room.joined([" faulted as machine code: ", (ended.text[0..ended.count] else "")]) }
+      endless { room.joined([" never ended as machine code: ", (ended.text[0..ended.count] else "")]) }
     }
     tell(&h, &room, one, kept, how, " as machine code")
   }
