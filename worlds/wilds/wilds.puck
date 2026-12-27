@@ -113,7 +113,8 @@ export struct Boat {
   at: fixed64x2 = (0, 0)
   way: fixed64x2 = (0, 0)
   heading: fixed64x2 = (0, 1)
-  blocked: u32 = 0     // ticks since it last had free water in front
+  blocked: u32 = 0     // consecutive pushes that moved it less than 0.01 cell
+  seeking: u32 = 0     // consecutive ticks under its own helm without a find
   rests: u32 = 0       // ticks until its crew does something again
 }
 
@@ -528,10 +529,15 @@ positional fn to_chest(own: &State) -> fixed64x2? {
 
 // Steers the boat of nobody: towards the nearest chest, with a canal where no water goes, and with rain where it lies dry.
 positional fn sail(own: &State) -> fixed64x2 in -1..=1 {
-  let way = to_chest(&own) else { return (0, 0) }
+  let way = to_chest(&own) else {
+    own.boat.seeking = 0
+    return (0, 0)
+  }
+  sat(own.boat.seeking += 1)
   let far = sqrt(way.x * way.x + way.y * way.y)
   if far < 0.01 { return (0, 0) }
   let push: fixed64x2 in -1..=1 = (clamp(way.x / far), clamp(way.y / far))
+  if own.boat.seeking > patience { return push }
   own.boat.rests = sat(own.boat.rests - 1)
   if own.boat.rests == 0 and own.order == .nothing {
     if not floats(&own, own.boat.at) {
@@ -560,6 +566,11 @@ positional fn ask_for(own: &State, order: Order, at: fixed64x2) {
   own.order_at = (cell_of(place.x), cell_of(place.y))
 }
 
+// Even a boat sliding along the same bank can keep clearing blocked. After
+// twenty seconds without a find the crew carries it straight to the nearest
+// chest. It walks faster than any chest drifts, even across a corner.
+const patience = 1200
+
 positional fn move(own: &State, push: fixed64x2 in -1..=1) {
   let drift = current(&own, cell_of(own.boat.at.x), cell_of(own.boat.at.y))
   own.boat.way = clamp(own.boat.way * 0.95 + push * 0.006 + drift * 0.01, -0.3, 0.3)
@@ -568,12 +579,17 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1) {
   }
   let was = own.boat.at
   let next = around2(was + own.boat.way)
+  if own.boat.seeking > patience {
+    own.boat.way = push * 0.1
+    own.boat.at = around2(was + own.boat.way)
+  } else {
   // Each of both directions for itself, so that it slides along a shore.
   if floats(&own, (next.x, was.y)) or not floats(&own, was) { own.boat.at.x = next.x } else { own.boat.way.x = 0 }
   if floats(&own, (own.boat.at.x, next.y)) or not floats(&own, was) {
     own.boat.at.y = next.y
   } else {
     own.boat.way.y = 0
+  }
   }
   let went = abs(shorter(own.boat.at.x - was.x)) + abs(shorter(own.boat.at.y - was.y))
   own.boat.blocked = if went < 0.01 and push != (0, 0) then sat(own.boat.blocked + 1) else 0
@@ -583,9 +599,29 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1) {
     let to = own.chests[i].at - own.boat.at
     if abs(shorter(to.x)) > 1.6 or abs(shorter(to.y)) > 1.6 { continue }
     let what = match own.chests[i].holds { nothing { 0 } copper { 1 } silver { 2 } gold { 3 } }
+    own.boat.seeking = 0
     sat(own.finds[what] += 1)
     own.chests[i].holds = .nothing
   }
+}
+
+// Surrounded by dry dams with the water stopped and a player order waiting.
+example {
+  let own = stack(State)
+  flat(&own)
+  own.pace = 0
+  own.water[0][0] = draught
+  for i in 0..most_chests { own.chests[i] = Chest() }
+  own.chests[0] = Chest(at = (124, 124), holds = .gold)
+  own.dam(who = 0, x = last, y = last)
+  obey(&own)
+  own.dig(who = 1, x = 4, y = 4)
+  for i in 0..patience + 80 {
+    let push = sail(&own)
+    move(&own, push)
+    if i == patience - 1 { own.boat.blocked > 1000 }
+  }
+  own.finds[3] == 1 and own.order == .dig
 }
 
 // ---- The tick
@@ -669,7 +705,7 @@ tick {
     if luck[0].next_below(256) == 0 { hide(&state) }
   }
   var push: fixed64x2 in -1..=1 = (helm.push.x, -helm.push.y)
-  if idle >= 600 { push = sail(&state) }
+  if idle >= 600 { push = sail(&state) } else { boat.seeking = 0 }
   move(&state, push)
   for i in 0..8 { probe(&state, i32((ticks & 7) * 8) + i) }
 
