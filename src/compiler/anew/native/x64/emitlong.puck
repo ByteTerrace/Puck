@@ -15,9 +15,44 @@ const most: u64 = 0x7FFFFFFFFFFFFFFF
 // 2^64 as the bits of an `f64`.
 const two_to_64: u64 = 0x43F0000000000000
 
+// The rows of the instructions that are asked for by name, each found once.
+const the_addsd: Instructions.Named = Seats.named("addsd")
+const the_cmpxchg: Instructions.Named = Seats.named("cmpxchg")
+const the_cpuid: Instructions.Named = Seats.named("cpuid")
+const the_crc32: Instructions.Named = Seats.named("crc32")
+const the_cvtsi2sd: Instructions.Named = Seats.named("cvtsi2sd")
+const the_cvttsd2si: Instructions.Named = Seats.named("cvttsd2si")
+const the_div: Instructions.Named = Seats.named("div")
+const the_imul: Instructions.Named = Seats.named("imul")
+const the_lea: Instructions.Named = Seats.named("lea")
+const the_lfence: Instructions.Named = Seats.named("lfence")
+const the_mov: Instructions.Named = Seats.named("mov")
+const the_movdqu64: Instructions.Named = Seats.named("movdqu64")
+const the_movq: Instructions.Named = Seats.named("movq")
+const the_movups: Instructions.Named = Seats.named("movups")
+const the_mul: Instructions.Named = Seats.named("mul")
+const the_mulsd: Instructions.Named = Seats.named("mulsd")
+const the_neg: Instructions.Named = Seats.named("neg")
+const the_pause: Instructions.Named = Seats.named("pause")
+const the_pclmulqdq: Instructions.Named = Seats.named("pclmulqdq")
+const the_pextrq: Instructions.Named = Seats.named("pextrq")
+const the_pxorq: Instructions.Named = Seats.named("pxorq")
+const the_rcr: Instructions.Named = Seats.named("rcr")
+const the_sar: Instructions.Named = Seats.named("sar")
+const the_shl: Instructions.Named = Seats.named("shl")
+const the_shlx: Instructions.Named = Seats.named("shlx")
+const the_shr: Instructions.Named = Seats.named("shr")
+const the_shrd: Instructions.Named = Seats.named("shrd")
+const the_shrx: Instructions.Named = Seats.named("shrx")
+const the_sqrtsd: Instructions.Named = Seats.named("sqrtsd")
+const the_test: Instructions.Named = Seats.named("test")
+const the_ud1: Instructions.Named = Seats.named("ud1")
+const the_xgetbv: Instructions.Named = Seats.named("xgetbv")
+const the_xorps: Instructions.Named = Seats.named("xorps")
+
 positional fn name(text: [u8]) -> Instructions.Named { return Seats.named(text) }
 positional fn alu(w: &Seats.Work, member: u8, to: u8, from: u8) { w.pair(EmitWords.alu_row(member), 8, to, from) }
-positional fn copy(w: &Seats.Work, to: u8, from: u8) { w.pair(Seats.named("mov"), 8, to, from) }
+positional fn copy(w: &Seats.Work, to: u8, from: u8) { w.pair(the_mov, 8, to, from) }
 
 positional fn divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let defs = c.defined(i)
@@ -68,13 +103,13 @@ positional fn wide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn carryless(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let defs = c.defined(i)
   let uses = c.used(i)
-  let movq = name("movq")
+  let movq = the_movq
   let first = w.held(uses[0] else Lir.Arg(), Seats.r11)
   w.pair(movq, 8, Seats.xmm14, first)
   let second = w.held(uses[1] else Lir.Arg(), Seats.r11)
   w.pair(movq, 8, Seats.xmm15, second)
   w.n.add(Assembler.Note(
-    row = name("pclmulqdq").row,
+    row = the_pclmulqdq.row,
     size = 16,
     a = Seats.xmm14,
     b = Seats.xmm14,
@@ -86,7 +121,7 @@ positional fn carryless(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.pair(movq, 8, low, Seats.xmm14)
   w.put(defs[0] else Lir.Arg(), low)
   let high = w.target(defs[1] else Lir.Arg(), Seats.r11)
-  w.pair_with(name("pextrq"), 8, high, Seats.xmm14, 1)
+  w.pair_with(the_pextrq, 8, high, Seats.xmm14, 1)
   w.put(defs[1] else Lir.Arg(), high)
 }
 
@@ -97,24 +132,24 @@ positional fn fixed_multiply(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let k: i64 = i.number & 63
   w.get(Seats.rax, uses[0] else Lir.Arg())
   let from = w.held(uses[1] else Lir.Arg(), Seats.r11)
-  w.one(name("imul"), 8, from)
+  w.one(the_imul, 8, from)
   // Half a step less one, and one more where the quotient is odd, then down.
   copy(&w, Seats.r10, Seats.rax)
-  w.pair_with(name("shrd"), 8, Seats.r10, Seats.rdx, k)
+  w.pair_with(the_shrd, 8, Seats.r10, Seats.rdx, k)
   w.with(EmitWords.alu_row(4), 4, Seats.r10, 1)
   w.n.load(Seats.r11, (1u64 << u32((k - 1) & 63)) - 1)
   alu(&w, 0, Seats.r10, Seats.r11)
   alu(&w, 0, Seats.rax, Seats.r10)
   w.with(EmitWords.alu_row(2), 8, Seats.rdx, 0)
-  w.pair_with(name("shrd"), 8, Seats.rax, Seats.rdx, k)
-  w.with(name("sar"), 8, Seats.rdx, k)
+  w.pair_with(the_shrd, 8, Seats.rax, Seats.rdx, k)
+  w.with(the_sar, 8, Seats.rdx, k)
   // It fits a word where the high word is the sign of the low one.
   copy(&w, Seats.r10, Seats.rdx)
-  w.with(name("sar"), 8, Seats.r10, 63)
+  w.with(the_sar, 8, Seats.r10, 63)
   w.n.load(Seats.r11, most)
   alu(&w, 6, Seats.r10, Seats.r11)
   copy(&w, Seats.r11, Seats.rax)
-  w.with(name("sar"), 8, Seats.r11, 63)
+  w.with(the_sar, 8, Seats.r11, 63)
   alu(&w, 7, Seats.rdx, Seats.r11)
   EmitWords.move_if(&w, .unequal, 8, Seats.rax, Seats.r10)
   w.put(d, Seats.rax)
@@ -128,7 +163,7 @@ positional fn fixed_divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let x = uses[0] else { return }
   let y = uses[1] else { return }
   let k: i64 = i.number & 63
-  let neg = name("neg")
+  let neg = the_neg
   w.get(Seats.r10, y)
   copy(&w, Seats.rax, Seats.r10)
   w.one(neg, 8, Seats.rax)
@@ -140,22 +175,22 @@ positional fn fixed_divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   EmitWords.move_if(&w, .sign, 8, Seats.rax, Seats.rcx)
   copy(&w, Seats.rcx, Seats.rax)
   copy(&w, Seats.rdx, Seats.rcx)
-  w.with(name("shr"), 8, Seats.rdx, 64 - k)
-  w.with(name("shl"), 8, Seats.rax, k)
+  w.with(the_shr, 8, Seats.rdx, 64 - k)
+  w.with(the_shl, 8, Seats.rax, k)
   let over = w.n.new_label()
   let round_up = w.n.new_label()
   let done = w.n.new_label()
   let held = w.n.new_label()
   alu(&w, 7, Seats.rdx, Seats.r10)
   w.n.jump_if_so(.above_or_equal, over)
-  w.one(name("div"), 8, Seats.r10)
+  w.one(the_div, 8, Seats.r10)
   // Up where the rest is more than half the divisor, or half and the quotient odd.
   copy(&w, Seats.r11, Seats.r10)
   alu(&w, 5, Seats.r11, Seats.rdx)
   alu(&w, 7, Seats.rdx, Seats.r11)
   w.n.jump_if_so(.above, round_up)
   w.n.jump_if_so(.unequal, done)
-  w.with(name("test"), 4, Seats.rax, 1)
+  w.with(the_test, 4, Seats.rax, 1)
   w.n.jump_if_so(.equal, done)
   w.n.bind(round_up, 0)
   w.with(EmitWords.alu_row(0), 8, Seats.rax, 1)
@@ -172,14 +207,14 @@ positional fn fixed_divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.n.load(Seats.rdx, most)
   if i.member == 1 {
     copy(&w, Seats.rcx, Seats.r11)
-    w.with(name("shr"), 8, Seats.rcx, 63)
+    w.with(the_shr, 8, Seats.rcx, 63)
     alu(&w, 0, Seats.rdx, Seats.rcx)
   }
   alu(&w, 7, Seats.rax, Seats.rdx)
   EmitWords.move_if(&w, .above, 8, Seats.rax, Seats.rdx)
   copy(&w, Seats.rdx, Seats.rax)
   w.one(neg, 8, Seats.rdx)
-  w.pair(name("test"), 8, Seats.r11, Seats.r11)
+  w.pair(the_test, 8, Seats.r11, Seats.r11)
   EmitWords.move_if(&w, .sign, 8, Seats.rax, Seats.rdx)
   w.put(d, Seats.rax)
 }
@@ -187,7 +222,7 @@ positional fn fixed_divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // n - rcx^2 in r11:r10, where n is the two words, with the borrow in the carry flag.
 positional fn short_of(w: &Seats.Work, low: Lir.Arg, high: Lir.Arg) {
   copy(&w, Seats.rax, Seats.rcx)
-  w.one(name("mul"), 8, Seats.rcx)
+  w.one(the_mul, 8, Seats.rcx)
   w.get(Seats.r10, low)
   w.get(Seats.r11, high)
   alu(&w, 5, Seats.r10, Seats.rax)
@@ -201,29 +236,29 @@ positional fn root(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let low = uses[0] else { return }
   let high = uses[1] else { return }
-  let to_double = name("cvtsi2sd")
-  let add = name("addsd")
+  let to_double = the_cvtsi2sd
+  let add = the_addsd
   w.get(Seats.r11, high)
   w.three(to_double, 8, Seats.xmm14, Seats.xmm14, Seats.r11)
   w.n.load(Seats.r11, two_to_64)
-  w.pair(name("movq"), 8, Seats.xmm15, Seats.r11)
-  w.three(name("mulsd"), 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
+  w.pair(the_movq, 8, Seats.xmm15, Seats.r11)
+  w.three(the_mulsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
   w.get(Seats.r11, low)
-  w.with(name("shr"), 8, Seats.r11, 1)
+  w.with(the_shr, 8, Seats.r11, 1)
   w.three(to_double, 8, Seats.xmm15, Seats.xmm15, Seats.r11)
   w.three(add, 8, Seats.xmm15, Seats.xmm15, Seats.xmm15)
   w.three(add, 8, Seats.xmm14, Seats.xmm14, Seats.xmm15)
-  w.three(name("sqrtsd"), 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
-  w.pair(name("cvttsd2si"), 8, Seats.rcx, Seats.xmm14)
+  w.three(the_sqrtsd, 8, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+  w.pair(the_cvttsd2si, 8, Seats.rcx, Seats.xmm14)
   // Nothing divides by 0.
   w.n.load(Seats.r11, 1)
-  w.pair(name("test"), 8, Seats.rcx, Seats.rcx)
+  w.pair(the_test, 8, Seats.rcx, Seats.rcx)
   EmitWords.move_if(&w, .equal, 8, Seats.rcx, Seats.r11)
   w.get(Seats.rax, low)
   w.get(Seats.rdx, high)
-  w.one(name("div"), 8, Seats.rcx)
+  w.one(the_div, 8, Seats.rcx)
   alu(&w, 0, Seats.rax, Seats.rcx)
-  w.with(name("rcr"), 8, Seats.rax, 1)
+  w.with(the_rcr, 8, Seats.rax, 1)
   copy(&w, Seats.rcx, Seats.rax)
   short_of(&w, low, high)
   w.with(EmitWords.alu_row(3), 8, Seats.rcx, 0)
@@ -254,15 +289,15 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let low = uses[0] else { return }
   let high = uses[1] else { return }
   let by = uses[2] else { return }
-  let shlx = name("shlx")
-  let shrx = name("shrx")
+  let shlx = the_shlx
+  let shrx = the_shrx
   w.get(Seats.r11, by)
   copy(&w, Seats.r10, Seats.r11)
   w.with(EmitWords.alu_row(6), 4, Seats.r10, 63)
   if i.member == 0 {
     // The bits that cross over are the low word shifted down by 64 less the count, in two steps since that can be 64.
     w.get(Seats.rax, low)
-    w.with(name("shr"), 8, Seats.rax, 1)
+    w.with(the_shr, 8, Seats.rax, 1)
     w.three(shrx, 8, Seats.rax, Seats.rax, Seats.r10)
     w.get(Seats.rdx, high)
     w.three(shlx, 8, Seats.rdx, Seats.rdx, Seats.r11)
@@ -270,7 +305,7 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.get(Seats.rax, low)
     w.three(shlx, 8, Seats.rax, Seats.rax, Seats.r11)
     w.n.load(Seats.r10, 0)
-    w.with(name("test"), 4, Seats.r11, 64)
+    w.with(the_test, 4, Seats.r11, 64)
     EmitWords.move_if(&w, .unequal, 8, Seats.rdx, Seats.rax)
     EmitWords.move_if(&w, .unequal, 8, Seats.rax, Seats.r10)
   } else {
@@ -284,11 +319,11 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.three(name(if i.member == 2 then "sarx" else "shrx"), 8, Seats.rdx, Seats.rdx, Seats.r11)
     if i.member == 2 {
       w.get(Seats.r10, high)
-      w.with(name("sar"), 8, Seats.r10, 63)
+      w.with(the_sar, 8, Seats.r10, 63)
     } else {
       w.n.load(Seats.r10, 0)
     }
-    w.with(name("test"), 4, Seats.r11, 64)
+    w.with(the_test, 4, Seats.r11, 64)
     EmitWords.move_if(&w, .unequal, 8, Seats.rax, Seats.rdx)
     EmitWords.move_if(&w, .unequal, 8, Seats.rdx, Seats.r10)
   }
@@ -304,8 +339,8 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
     zero_wide(&w, m, bytes)
     return
   }
-  let lea = name("lea")
-  w.three(name("xorps"), 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
+  let lea = the_lea
+  w.three(the_xorps, 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
   w.memory(lea, 8, Seats.r10, m)
   // The loop counts in 16s. What an `erase` of a part leaves behind the last of them goes by words.
   let whole = bytes - bytes % 16
@@ -314,7 +349,7 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   w.memory(lea, 8, Seats.r11, end)
   let again = w.n.new_label()
   w.n.bind(again, 0)
-  w.into(name("movups"), 16, Seats.Mem(base = Seats.r10, buffer = m.buffer), Seats.xmm15)
+  w.into(the_movups, 16, Seats.Mem(base = Seats.r10, buffer = m.buffer), Seats.xmm15)
   w.with(EmitWords.alu_row(0), 8, Seats.r10, 16)
   alu(&w, 7, Seats.r10, Seats.r11)
   w.n.jump_if_so(.unequal, again)
@@ -322,7 +357,7 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
     if 8 * k >= bytes % 16 { break }
     var one = end
     one.disp = sat(end.disp + wrap(i32(8 * k)))
-    w.into_number(name("mov"), 8, one, 0)
+    w.into_number(the_mov, 8, one, 0)
   }
 }
 
@@ -331,8 +366,8 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
 // (Intel SDM Vol. 1 §15.5). `xorps` would do that only with VEX: in a function without vectors of 32 bytes it is written
 // the old way and keeps what lies above, which the loop would then store.
 positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
-  let lea = name("lea")
-  w.three(name("pxorq"), 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
+  let lea = the_lea
+  w.three(the_pxorq, 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
   w.memory(lea, 8, Seats.r10, m)
   let whole = bytes - bytes % 64
   var end = m
@@ -340,7 +375,7 @@ positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   w.memory(lea, 8, Seats.r11, end)
   let again = w.n.new_label()
   w.n.bind(again, 0)
-  w.into(name("movdqu64"), 64, Seats.Mem(base = Seats.r10, buffer = m.buffer), Seats.xmm15)
+  w.into(the_movdqu64, 64, Seats.Mem(base = Seats.r10, buffer = m.buffer), Seats.xmm15)
   w.with(EmitWords.alu_row(0), 8, Seats.r10, 64)
   alu(&w, 7, Seats.r10, Seats.r11)
   w.n.jump_if_so(.unequal, again)
@@ -349,13 +384,13 @@ positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
     if 16 * (k + 1) > rest { break }
     var one = end
     one.disp = sat(end.disp + wrap(i32(16 * k)))
-    w.into(name("movups"), 16, one, Seats.xmm15)
+    w.into(the_movups, 16, one, Seats.xmm15)
   }
   for k in 0..2u64 {
     if 8 * k >= rest % 16 { break }
     var one = end
     one.disp = sat(end.disp + wrap(i32(rest - rest % 16 + 8 * k)))
-    w.into_number(name("mov"), 8, one, 0)
+    w.into_number(the_mov, 8, one, 0)
   }
 }
 
@@ -363,7 +398,7 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let from = uses[0] else { return }
   let bytes = uses[1] else { return }
-  let mov = name("mov")
+  let mov = the_mov
   let m = w.place(from, Lir.Arg(), 1, 0)
   if bytes.what == .number and bytes.number <= 128 {
     for k in 0..16u32 {
@@ -379,10 +414,10 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     return
   }
   w.get(Seats.r11, bytes)
-  w.memory(name("lea"), 8, Seats.r10, m)
+  w.memory(the_lea, 8, Seats.r10, m)
   let again = w.n.new_label()
   let done = w.n.new_label()
-  w.pair(name("test"), 8, Seats.r11, Seats.r11)
+  w.pair(the_test, 8, Seats.r11, Seats.r11)
   w.n.jump_if_so(.equal, done)
   w.n.bind(again, 0)
   let last = Seats.Mem(base = Seats.r10, index = Seats.r11, disp = -8, buffer = m.buffer)
@@ -398,7 +433,7 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let base = uses[0] else { return }
   let value = uses[1] else { return }
   let m = Seats.Mem(base = w.held(base, Seats.r10))
-  let mov = name("mov")
+  let mov = the_mov
   if i.member <= 1 {
     w.get(Seats.r11, value)
     w.into(name(if i.member == 0 then "xchg" else "xadd"), i.size, m, Seats.r11)
@@ -414,7 +449,7 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if i.member == 5 {
     w.get(Seats.rax, value)
     w.get(Seats.r11, uses[2] else Lir.Arg())
-    w.into(name("cmpxchg"), i.size, m, Seats.r11)
+    w.into(the_cmpxchg, i.size, m, Seats.r11)
     w.put(d, Seats.rax)
     return
   }
@@ -426,7 +461,7 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.get(Seats.r11, value)
   let member: u8 = if i.member == 2 then 4 else if i.member == 3 then 1 else 6
   w.pair(EmitWords.alu_row(member), i.size, Seats.r11, Seats.rax)
-  w.into(name("cmpxchg"), i.size, m, Seats.r11)
+  w.into(the_cmpxchg, i.size, m, Seats.r11)
   w.n.jump_if_so(.unequal, again)
   w.put(d, Seats.rax)
 }
@@ -434,15 +469,15 @@ positional fn atomic(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn stamp(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let base = c.used(i)[0] else { return }
-  let fence = name("lfence")
+  let fence = the_lfence
   if i.number > 0 { w.n.load(Seats.rcx, wrap(sat(i.number - (if i.number < 3 then 1 else 3)))) }
   w.bare(fence)
   w.bare(name(if i.number == 0 then "rdtsc" else if i.number < 3 then "rdpru" else "rdpmc"))
   w.bare(fence)
-  w.with(name("shl"), 8, Seats.rdx, 32)
+  w.with(the_shl, 8, Seats.rdx, 32)
   alu(&w, 1, Seats.rax, Seats.rdx)
   let m = Seats.Mem(base = w.held(base, Seats.r10))
-  w.into(name("mov"), 8, m, Seats.rax)
+  w.into(the_mov, 8, m, Seats.rax)
   w.put(d, Seats.rax)
 }
 
@@ -456,7 +491,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     carryless { carryless(&w, &c, i) }
     checksum {
       w.get(Seats.r10, uses[0] else Lir.Arg())
-      w.read(name("crc32"), 8, Seats.r10, uses[1] else Lir.Arg(), Seats.r11)
+      w.read(the_crc32, 8, Seats.r10, uses[1] else Lir.Arg(), Seats.r11)
       w.put(defs[0] else Lir.Arg(), Seats.r10)
     }
     deposit, gather {
@@ -475,24 +510,24 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     zero_bytes { zero(&w, &c, i) }
     atomic { atomic(&w, &c, i) }
     stamp { stamp(&w, &c, i) }
-    pause { w.bare(name("pause")) }
+    pause { w.bare(the_pause) }
     fault {
       // What hears the fault reads `ud1 eax, [rip + text]` (`src/host/faults.puck`).
       let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
-      w.memory(name("ud1"), 4, Seats.rax, m)
+      w.memory(the_ud1, 4, Seats.rax, m)
     }
     cpuid {
       w.get(Seats.rax, uses[0] else Lir.Arg())
       w.get(Seats.rcx, uses[1] else Lir.Arg())
-      w.bare(name("cpuid"))
+      w.bare(the_cpuid)
       // The words in the order of the values: EAX, EBX, ECX and EDX.
       let from = stack([Seats.rax, 3, Seats.rcx, Seats.rdx])
       for k in 0..4 { w.put(defs[k] else Lir.Arg(), from[k]) }
     }
     xcr0 {
       w.pair(EmitWords.alu_row(6), 4, Seats.rcx, Seats.rcx)
-      w.bare(name("xgetbv"))
-      w.with(name("shl"), 8, Seats.rdx, 32)
+      w.bare(the_xgetbv)
+      w.with(the_shl, 8, Seats.rdx, 32)
       alu(&w, 1, Seats.rax, Seats.rdx)
       w.put(defs[0] else Lir.Arg(), Seats.rax)
     }

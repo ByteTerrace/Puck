@@ -362,6 +362,13 @@ positional fn simulation(
   types: &Types.Table,
   book: &Said.Book,
 ) {
+  // Where something in it was told already that the simulation cannot have, that says it.
+  let own = tree.span(f.node)
+  if any(for one in book.mistakes.used() {
+    (one.code == .E001 or one.code == .E002) and one.start >= own.start and one.start < own.end
+  }) {
+    return
+  }
   let is_endless = e.endless[at] else false
   if is_endless {
     for part in f.node..max(f.node, tree.node(f.node).next) {

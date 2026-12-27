@@ -100,7 +100,7 @@ fn work(given: ptr) -> u32 {
     if not Coding.function(&hand.bench, &seen, names, f, name, goal, which, &made, &told) { continue }
     let room = stack(Supplies.Supply)
     room.open(&hand.kept.source)
-    job.text = room.copy(Kept.written(&room, &made))
+    job.text = Kept.written(&room, &made)
   }
   return 0
 }

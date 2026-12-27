@@ -592,7 +592,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC04,
         at.start,
         at.end,
-        "A view of secrets goes into a place that shows what all may read\nnote: What is worked out of a secret is a secret, and stays one until the code says otherwise.\nhelp: Say `secret` in the type of that place. If all may know the bytes, say `reveal(...)`.",
+        SecretShapes.shown_to_all,
         "",
         "",
       )
@@ -602,7 +602,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC04,
         at.start,
         at.end,
-        "This buffer is public, and the place writes secrets through its view\nnote: Memory keeps a secret only where its type says so.\nhelp: Say `secret` in the type of the buffer, as in `stack([secret u8; 32])`.",
+        SecretShapes.written_public,
         "",
         "",
       )

@@ -1074,7 +1074,7 @@ export positional fn ends_of(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) 
 // it.
 positional fn end_at(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) -> Edges.End? {
   let made = constant(&s, node, kind) else {
-    s.tell(.R013, node, "Both bounds of this range must be known numbers.", "", "")
+    if not waits_for_code(&s, node) { s.tell(.R013, node, "Both bounds of this range must be known numbers.", "", "") }
     return none
   }
   if made.is_broken { return none }
@@ -1230,8 +1230,35 @@ positional fn of_constant(s: &Subjects.Subject, node: u32, most: u32) -> u32 {
   if made.is_there and r.is_whole(made.number) and end.near() >= 1 and end.near() <= most {
     return Amounts.number(&s.desk, clamp(end.near(), 0, greatest(u32)))
   }
-  no_count(&s, node, most)
+  if not waits_for_code(&s, node) { no_count(&s, node, most) }
   return 0
+}
+
+/// Tells that the `match` or the query [node] stands where a constant is due: it takes code, and none runs there.
+export positional fn no_code(s: &Subjects.Subject, node: u32) {
+  let name = s.word(node, 0)
+  s.tell(
+    .E002,
+    node,
+    if s.kind(node) == .Match
+        then "A constant cannot contain a `{a}`\nhelp: Make the choice in a function or write its result here."
+        else "A constant cannot run a loop for `{a}`\nhelp: Run the loop in a function or write its result here.",
+    name,
+    "",
+  )
+  let at = s.tree.span(node)
+  s.book.more(at.start, at.end, if name == "any" or name == "all" then "\nplaceholder: false" else "\nplaceholder: 0")
+}
+
+// Tells it for the first `match` or query in [node], which a type cannot wait for. Returns whether there is one.
+positional fn waits_for_code(s: &Subjects.Subject, node: u32) -> bool {
+  for at in node..max(node, s.tree.node(node).next) {
+    let is_query = s.kind(at) == .Invoke and any(for k in 0..s.count(at) { s.kind(s.part(at, k)) == .For })
+    if s.kind(at) != .Match and not is_query { continue }
+    no_code(&s, at)
+    return true
+  }
+  return false
 }
 
 /// Tells that [node] is no count of 1 to [most].

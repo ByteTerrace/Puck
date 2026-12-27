@@ -120,6 +120,16 @@ export positional fn names(
   var local = Draft.Local(node = node, type = type, stands = .value, changes = changes)
   var own = found
   if own.is == .broken {
+    // The value not fitting and the type not being the simulation's are two things to mend.
+    if c.plays and type != 0 and Operators.kind_of(&c, type).is_float() {
+      c.s.tell(
+        .E001,
+        c.s.first(node),
+        "A simulation variable cannot have type `{a}`\nhelp: Use fixed-point arithmetic so all machines agree.\nplaceholder: fixed64",
+        Typing.told(&c.s, type),
+        "",
+      )
+    }
     if not d.is_dead and not c.is_constant { c.s.missed(node) }
     local.type = if type == 0 then c.s.desk.unknown else type
     local.value = nowhere

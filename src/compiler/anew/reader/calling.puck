@@ -1952,6 +1952,20 @@ export positional fn decimal_in(c: &Writing.Writer, node: u32) -> u32 {
   return nowhere
 }
 
+// Whether the call [node] is a `sat` of a whole number that is made of one with a point, as `sat(floor(x))`: it gives
+// the whole number that what stands beside it is.
+positional fn takes_width_beside(c: &Writing.Writer, node: u32) -> bool {
+  if not is_built_in(&c, node, .sat) { return false }
+  let args = c.s.part(node, 1)
+  return c.s.count(args) == 1 and is_built_in(&c, Typing.ungrouped(&c.s, c.s.first(c.s.first(args))), .whole)
+}
+
+positional fn is_built_in(c: &Writing.Writer, node: u32, does: Builtins.Does) -> bool {
+  if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name { return false }
+  let what = c.s.called(c.s.name(c.s.first(node), 0))
+  return what.means == .built_in and Builtins.row(what.at).does == does
+}
+
 /// Whether something that [node] can give waits for a type: `none`, a variant without its enum, or a list.
 export positional fn waits(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
@@ -1961,7 +1975,9 @@ export positional fn waits(c: &Writing.Writer, node: u32) -> bool {
     Unary { return c.s.own(one) == "~" and (waits_below(&c, c.s.first(one)) else false) }
     Dotted, List { return true }
     Group { return c.s.count(one) > 1 and hint(&c, one) == 0 }
-    Invoke { return c.s.kind(c.s.first(one)) == .Dotted or hangs_by_look(&c, one) }
+    Invoke {
+      return c.s.kind(c.s.first(one)) == .Dotted or hangs_by_look(&c, one) or takes_width_beside(&c, one)
+    }
     Binary, Conditional { return waits_below(&c, one) else false }
     else { return false }
   }

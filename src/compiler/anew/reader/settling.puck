@@ -29,7 +29,17 @@ const most_deep: u32 = 1600
 export positional fn no_address(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
   let is_read = found.is == .value or found.is == .place
   if c.s.m.is_raw or not is_read or Operators.kind_of(&c, found.type) != .ptr { return found }
-  Rooms.needs_raw(&c.s, node, "Using a pointer")
+  if c.plays and c.s.kind(node) == .Name and c.s.word(node, 0) == "null" {
+    c.s.tell(
+      .E002,
+      node,
+      "The simulation cannot use an address here\nhelp: Move the operation outside the simulation or use a view.",
+      "",
+      "",
+    )
+  } else {
+    Rooms.needs_raw(&c.s, node, "Using a pointer")
+  }
   return c.broken()
 }
 
@@ -301,6 +311,7 @@ export positional fn whole_view(c: &Writing.Writer, at: u32, type: u32, writes: 
 export positional fn place_in(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
   let to = c.s.row(type).is
   if found.type != to.of and c.s.row(found.type).same != c.s.row(to.of).same {
+    if Operators.tells_secrecy(&c, found.type, to.of, node) { return nowhere }
     c.s.tell(
       .T001,
       node,

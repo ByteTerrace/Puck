@@ -101,19 +101,11 @@ export positional fn no_query(c: &Writing.Writer, node: u32) {
   let name = c.s.word(node, 0)
   if c.shades {
     c.s.tell(.E003, node, "A shader cannot use {a}", c.s.kept.joined(["`", name, "`"]), "")
-  } else {
-    c.s.tell(
-      .E002,
-      node,
-      if c.s.kind(node) == .Match
-          then "A constant cannot contain a `{a}`\nhelp: Make the choice in a function or write its result here."
-          else "A constant cannot run a loop for `{a}`\nhelp: Run the loop in a function or write its result here.",
-      name,
-      "",
-    )
+    let at = c.s.tree.span(node)
+    c.s.book.more(at.start, at.end, if name == "any" or name == "all" then "\nplaceholder: false" else "\nplaceholder: 0")
+    return
   }
-  let at = c.s.tree.span(node)
-  c.s.book.more(at.start, at.end, if name == "any" or name == "all" then "\nplaceholder: false" else "\nplaceholder: 0")
+  Typing.no_code(&c.s, node)
 }
 
 /// Tells that [one] stands where the query [node] needs a loop.

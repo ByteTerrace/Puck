@@ -12,6 +12,7 @@ import JsonCode
 import Lists
 import Modules
 import Naming
+import Opening
 import Rooms
 import Texts
 import Typing
@@ -367,7 +368,10 @@ positional fn function(c: &Writing.Writer, node: u32) {
 //     fn part(x: float32) -> float32 { return fract(x) }
 positional fn is_second(c: &Writing.Writer, at: u32, node: u32) -> bool {
   let first = c.s.m.functions.get(at) else { return false }
-  if first.twin != nowhere or floats(&c, first.node) or not floats(&c, node) { return false }
+  // One whose types include the float types has these versions already, and a second one declares the name anew.
+  if first.twin != nowhere or floats(&c, first.node) or chooses_floats(&c, first.node) or not floats(&c, node) {
+    return false
+  }
   same_parameters(&c, first.node, node)
   return true
 }
@@ -380,6 +384,19 @@ positional fn floats(c: &Writing.Writer, node: u32) -> bool {
   return any(for k in own.first..max(own.first, own.end) {
     Texts.starts_with(text = c.s.tree.tokens.text(k), front = "float32")
   })
+}
+
+// Whether a `where` of the function [node] lets a type be one of a group that has the float types.
+positional fn chooses_floats(c: &Writing.Writer, node: u32) -> bool {
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Where {
+      let group = Opening.group_of(&c.s, part)
+      if group == "fractional" or group == "number" { return true }
+    }
+    part = c.s.after(node, part)
+  }
+  return false
 }
 
 positional fn same_parameters(c: &Writing.Writer, first: u32, node: u32) {

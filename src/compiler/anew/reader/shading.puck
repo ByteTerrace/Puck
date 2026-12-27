@@ -170,13 +170,7 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
   let moment = c.moment
   let one = found[0] else { return c.broken() }
   if not c.shades {
-    c.s.tell(
-      .E001,
-      node,
-      "Only a shader can read a snapshot with `{a}`\nhelp: Use the value itself here.\nplaceholder: {b}",
-      c.s.word(node, 0),
-      c.s.tree.text_of(c.s.first(c.s.part(c.s.part(node, 1), 0))),
-    )
+    Drawing.outside_shader(&c, node)
     return c.broken()
   }
   if one.is == .broken { return one }
@@ -236,7 +230,7 @@ export positional fn no_snapshot(c: &Writing.Writer, node: u32) -> Writing.Found
 export positional fn of_snapshot(c: &Writing.Writer, node: u32, part: u32, found: Writing.Found) {
   if not c.shades or c.s.kind(node) != .Var or c.s.kind(part) != .Invoke { return }
   let word = c.s.word(part, 0)
-  if word != "shown" and word != "shown_now" and word != "shown_before" and word != "latest" { return }
+  if not Drawing.is_snapshot_word(word) { return }
   if found.is == .value and c.s.row(found.type).is.form == .plain { return }
   c.s.tell_at(
     .E007,
@@ -333,6 +327,16 @@ export positional fn read(c: &Writing.Writer, found: Writing.Found, node: u32) -
         return c.broken()
       }
       return Operators.loaded(&c, found)
+    }
+    if is.form == .choice and c.s.row(found.type).traits & .holds != .none {
+      c.s.tell(
+        .E007,
+        node,
+        "A shader opens the snapshot of an enum with payloads by a `match`\nhelp: Write `match {a} { ... }` in its place.",
+        c.s.tree.text_of(node),
+        "",
+      )
+      return c.broken()
     }
     // Inside a `shown(..)` what is worked out is in the stored types, and converted as a whole.
     let value = Operators.loaded(&c, found)

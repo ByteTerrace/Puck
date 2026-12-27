@@ -59,7 +59,11 @@ export positional fn made(
   if lanes == 1 and has > 1 and to.kind != .ptr and to.kind != .bool {
     // Each lane by itself.
     let each = Operators.spread(&c, type, has)
-    let made = single(&c, found, each, x)
+    var made = single(&c, found, each, x)
+    // A widening keeps the numbers and so takes no step, but no shader has vectors of 128 bits: the value says its type.
+    if made == found.value and Operators.kind_of(&c, each).bytes() == 16 and Operators.kind_of(&c, found.type).bytes() < 16 {
+      made = d.pure(Core.Step(op = .wrap, type = each), stack([made]))
+    }
     return if made == nowhere then c.broken() else Operators.value(&c, made, each)
   }
   if has != 1 and lanes != 1 {

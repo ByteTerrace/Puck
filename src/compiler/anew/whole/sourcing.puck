@@ -42,6 +42,16 @@ import Vetting
 
 const nowhere: u32 = Core.nowhere
 
+// The words of what only the whole of a program can find.
+const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
+const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."
+const names_itself: [u8] = "Module `{a}` names itself in front of what it declares\n"
+    "help: Leave out `{a}.`; local declarations are already in scope."
+const import_cycle: [u8] = "Import of `{a}` by `{b}` closes a cycle\n"
+    "help: Remove one dependency or move shared declarations into a third module."
+const named_cycle: [u8] = "Use of `{a}` in `{b}` closes a cycle\n"
+    "help: Remove one dependency or move shared declarations into a third module."
+
 // How often a module is read for what has to be written behind it.
 const most_readings: u32 = 64
 // And all of them, for what tests ask for.
@@ -90,6 +100,7 @@ export struct Program {
   messages: Lists.List(u8)
   page: Excerpts.Page      // Where a message is written before it goes behind the others.
   told: Lists.List(Told)   /// The same messages in their parts, for who holds them against something.
+  settled: u32             // How many of [told] are put behind [messages].
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
@@ -418,26 +429,52 @@ positional fn twice(p: &Program, k: u32) {
     if other.name != one.name or other.file != one.file { continue }
     let t = &table(&p)[0] else { return }
     let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
-    place(&p, one.path, file.tree.tokens.source, file.tree.span(one.node).start)
-    p.room.push_all(&p.messages, "error N002: Duplicate module or interface name `")
-    p.room.push_all(&p.messages, t.run(one.name))
-    p.room.push_all(&p.messages, "`\n")
-    p.wrong = sat(p.wrong + 1)
+    let tree = &file.tree
+    let token = tree.name_token(one.node) else { return }
+    let at = tree.tokens.token(token)
+    tell(&p, one.path, tree.tokens.source, .N002, Grammar.Span(at.start, at.end), doubled, t.run(one.name),
+        "module or interface", Grammar.Span(0, 0))
     return
   }
 }
 
 // Tells that the `import` or the use at [node] of the unit [k] leads to the unit [at], which is read for the sake of
-// this one.
+// this one, or is this one. An import can go as a whole, and code that names a module cannot.
 positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   let one = p.units.get(k) else { return }
   let t = &table(&p)[0] else { return }
-  let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
-  place(&p, one.path, file.tree.tokens.source, file.tree.span(node).start)
-  p.room.push_all(&p.messages, "error N013: Import cycle: `")
-  p.room.push_all(&p.messages, t.run((p.units.get(at) else Unit()).name))
-  p.room.push_all(&p.messages, "` imports this module in turn\n")
-  p.wrong = sat(p.wrong + 1)
+  let tree = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
+  let is_import = tree.kind(node) == .Import
+  let first = tree.node(node).first
+  let name = tree.tokens.token(if is_import then sat(first + 1) else first)
+  let text = if at == k then (if is_import then itself else names_itself)
+      else (if is_import then import_cycle else named_cycle)
+  tell(&p, one.path, tree.tokens.source, .N013, Grammar.Span(name.start, name.end), text,
+      t.run((p.units.get(at) else Unit()).name), t.run(one.name),
+      if is_import then tree.span(node) else Grammar.Span(0, 0))
+}
+
+/// Tells a mistake of the program as a whole at the bytes [at] of the file [path] with the text [source], as
+/// [Said.tell] takes it. [item], if it is not empty, is what an edit can take away.
+positional fn tell(
+  p: &Program,
+  path: [u8],
+  source: [u8],
+  code: Said.Code,
+  at: Grammar.Span,
+  text: [u8],
+  first: [u8],
+  second: [u8],
+  item: Grammar.Span,
+) {
+  let b = stack(Said.Book)
+  b.source = source
+  let fits = b.supply.run(from = &p.room.from, work = () {
+    Said.tell(&b, code, at.start, at.end, text, first, second)
+    if item.end > item.start { Said.more(&b, item.start, item.end, "\nplaceholder: ") }
+  })
+  if not fits { p.room.mark_short() return }
+  for one in b.mistakes.used() { say(&p, path, source, one, b.edits.used(), b.words.used()) }
 }
 
 // The units that the unit [from] names, and those that they name, as far as what is read with it goes.
@@ -514,8 +551,11 @@ positional fn read_unit(
       continue
     }
     let at = named(&names, &declared, &t, &tree, id)
+    // Imports and uses together form no cycle, and a module is one with itself.
+    let kind = tree.kind(id)
+    let is_link = kind == .Import or kind == .Name or kind == .NamedType
+    if at == k and unit.is_asked and is_link { cycle(&p, k, id, at) }
     if at != nowhere and at != k {
-      // Imports and uses together form no cycle.
       if unit.is_asked and (p.units.get(at) else Unit()).state == 1 {
         cycle(&p, k, id, at)
       }
@@ -797,7 +837,7 @@ positional fn words_of(words: [u8], run: Said.Run) -> [u8] {
 }
 
 // Keeps the message [one] of the file [path] until all are read, when [settle] shows them.
-positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
+export positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
   p.room.push(&p.told, Told(path = path, source = source, said = one, all = edits, words = words))
   if Said.is_remark(one.code) { return }
   p.wrong = sat(p.wrong + 1)
@@ -805,13 +845,13 @@ positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edit
   if one.code != .D001 { p.room.push(&p.faulty, path) }
 }
 
-// Puts the messages behind the others, as `puckc` shows them: each once, by path and place, those of a module that
+// Puts the messages that are not yet there behind the others, as `puckc` shows them: each once, by path and place, those of a module that
 // imports one with a mistake behind all others, since they may go with that, the remarks behind the mistakes, and
 // those that say the same of one name as one. The count is that of what was said, and [Program.told] is put into the
 // same order.
-positional fn settle(p: &Program) {
-  if p.told.count == 0 { return }
-  let all = p.told.used()
+export positional fn settle(p: &Program) {
+  if p.told.count <= p.settled { return }
+  let all = p.told.used()[p.settled..] else { return }
   let kept = stack(Lists.List(u32))
   for k in 0..length(all) {
     let one = all[k] else { break }
@@ -829,6 +869,7 @@ positional fn settle(p: &Program) {
     if (later[a] else false) == y then is_before(all, a, b) else y
   })
   let sorted = stack(Lists.List(Told))
+  for k in 0..p.settled { p.room.push(&sorted, p.told.get(k) else break) }
   for k in kept.used() {
     let one = all[k] else { break }
     p.room.push(&sorted, filled(&p, one, []))
@@ -856,6 +897,7 @@ positional fn settle(p: &Program) {
     }
   }
   p.told = sorted
+  p.settled = sorted.count
 }
 
 // [one] with its parts as words and how it is shown, with the places of [also] where it holds again.

@@ -83,7 +83,7 @@ positional fn compare(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let y = held(&w, uses[1] else Lir.Arg(), Seats.xmm15)
   let op = Pir.Op(i.member) else { return }
   let turned = op == .less or op == .at_most
-  w.pair(Seats.named("ucomiss"), 4, if turned then y else x, if turned then x else y)
+  w.pair(the_ucomiss, 4, if turned then y else x, if turned then x else y)
   let to = w.target(d, Seats.r10)
   if op == .equal or op == .unequal {
     let is_equal = op == .equal
@@ -101,15 +101,15 @@ positional fn to_float(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let from = w.held(c.used(i)[0] else Lir.Arg(), Seats.r11)
   let to = target(&w, d)
-  let convert = Seats.named("cvtsi2ss")
+  let convert = the_cvtsi2ss
   // The conversion keeps the upper lanes, so it would wait for who wrote the register last.
-  w.three(Seats.named("xorps"), 16, to, to, to)
+  w.three(the_xorps, 16, to, to, to)
   w.three(convert, 8, to, to, from)
   if i.number != 1 {
     w.n.load(Seats.r10, wrap(i.number))
-    w.three(Seats.named("xorps"), 16, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+    w.three(the_xorps, 16, Seats.xmm14, Seats.xmm14, Seats.xmm14)
     w.three(convert, 8, Seats.xmm14, Seats.xmm14, Seats.r10)
-    w.three(Seats.named("divss"), 4, to, to, Seats.xmm14)
+    w.three(the_divss, 4, to, to, Seats.xmm14)
   }
   w.put(d, to)
 }
@@ -145,9 +145,9 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       if i.signed then by_width(width, "pmaxsb", "pmaxsw", "pmaxsd", "pmaxsq")
           else by_width(width, "pmaxub", "pmaxuw", "pmaxud", "pmaxuq")
     }
-    bits_and { Seats.named("pand") }
-    bits_or { Seats.named("por") }
-    bits_xor { Seats.named("pxor") }
+    bits_and { the_pand }
+    bits_or { the_por }
+    bits_xor { the_pxor }
     shift_left { by_width(width, "", "psllvw", "psllvd", "psllvq") }
     shift_right {
       if i.signed then by_width(width, "", "psravw", "psravd", "psravq")
@@ -157,18 +157,18 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     lanes_squeeze { by_width(width, "permb", "permw", "permd", "permd") }
     lanes_equal { by_width(width, "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq") }
     lanes_above { by_width(width, "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq") }
-    lanes_lookup { Seats.named("pshufb") }
+    lanes_lookup { the_pshufb }
     lanes_upper { Seats.named(if i.signed then "pmulhw" else "pmulhuw") }
     lanes_pairs { Seats.named(if width == 1 then "pmaddubsw" else "pmaddwd") }
-    else { Seats.named("permd") }
+    else { the_permd }
   }
   // VPERMD takes the index in front of what it takes the lanes from.
   let turned = op == .lanes_squeeze
   // The bit logic of 64 bytes has its names by the lane.
   var named = row
-  if i.size == 64 and op == .bits_and { named = Seats.named("pandq") }
-  if i.size == 64 and op == .bits_or { named = Seats.named("porq") }
-  if i.size == 64 and op == .bits_xor { named = Seats.named("pxorq") }
+  if i.size == 64 and op == .bits_and { named = the_pandq }
+  if i.size == 64 and op == .bits_or { named = the_porq }
+  if i.size == 64 and op == .bits_xor { named = the_pxorq }
   let x = held(&w, if turned then b else a, Seats.xmm14)
   let y = held(&w, if turned then a else b, Seats.xmm15)
   let to = target(&w, d)
@@ -184,13 +184,13 @@ positional fn lanes_of_one(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let from = held(&w, a, Seats.xmm15)
   let to = target(&w, d)
   if op == .lanes_ones {
-    w.pair(Seats.named("popcntq"), i.size, to, from)
+    w.pair(the_popcntq, i.size, to, from)
   } else if op == .lanes_zeros {
     w.pair(by_width(i.disp, "", "", "plzcntd", "plzcntq"), i.size, to, from)
   } else if op == .lanes_sum {
     // The sum of the differences from zero is the sum.
-    w.three(Seats.named("pxor"), i.size, Seats.xmm14, Seats.xmm14, Seats.xmm14)
-    w.three(Seats.named("psadbw"), i.size, to, from, Seats.xmm14)
+    w.three(the_pxor, i.size, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+    w.three(the_psadbw, i.size, to, from, Seats.xmm14)
   } else {
     let signed = op == .lanes_widened_signed
     let wide = i.number
@@ -238,7 +238,7 @@ positional fn chosen(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if Notes.is_vector(at) {
     three_with(&w, "pblendvb", i.size, to, x, at.register, number)
   } else {
-    let row = Seats.named("pblendvb")
+    let row = the_pblendvb
     w.n.add(Assembler.Note(
       number = number,
       disp = at.disp,
@@ -274,7 +274,7 @@ positional fn tabled(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if Notes.is_vector(at) {
     three_with(&w, "pternlogd", i.size, to, y, at.register, i64(i.member))
   } else {
-    let row = Seats.named("pternlogd")
+    let row = the_pternlogd
     w.n.add(Assembler.Note(
       number = i64(i.member),
       disp = at.disp,
@@ -300,7 +300,7 @@ positional fn packed(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let from = held(&w, uses[0] else Lir.Arg(), Seats.xmm15)
   let bits = w.held(uses[1] else Lir.Arg(), Seats.r11)
   let mask: u8 = Assembler.first_mask + 1
-  w.pair(Seats.named("kmovq"), 8, mask, bits)
+  w.pair(the_kmovq, 8, mask, bits)
   let to = target(&w, d)
   let row = by_width(i.disp, "pcompressb", "pcompressw", "pcompressd", "pcompressq")
   w.n.add(Assembler.Note(
@@ -322,7 +322,7 @@ positional fn broadcast(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   // Zero in each lane takes no number from anywhere.
   if a.what == .number and a.number == 0 {
     let cleared = target(&w, d)
-    w.three(Seats.named("xorps"), 16, cleared, cleared, cleared)
+    w.three(the_xorps, 16, cleared, cleared, cleared)
     w.put(d, cleared)
     return
   }
@@ -364,7 +364,7 @@ positional fn half(w: &Seats.Work, to: u8, uses: [Lir.Arg], first: u64, width: u
       low_bytes(&w, Seats.r10, uses[at] else Lir.number(0), width)
       for j in 1..each {
         low_bytes(&w, Seats.r11, uses[sat(at + u64(j))] else Lir.number(0), width)
-        w.with(Seats.named("shl"), 4, Seats.r11, i64(8 * width * j))
+        w.with(the_shl, 4, Seats.r11, i64(8 * width * j))
         w.pair(EmitWords.alu_row(1), 4, Seats.r10, Seats.r11)
       }
     }
@@ -413,7 +413,7 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   if width < 4 {
     let past = at % 4
-    if past != 0 { w.with(Seats.named("shr"), 4, to, i64(8 * past)) }
+    if past != 0 { w.with(the_shr, 4, to, i64(8 * past)) }
     w.n.extend(to, Notes.register(to), wrap(u8(width)), i.signed)
   }
   w.put(d, to)
@@ -428,15 +428,15 @@ positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let op = Pir.Op(i.member) else { return }
   w.get(Seats.xmm15, a)
   if op == .aes_key_words {
-    w.pair_with(Seats.named("aeskeygenassist"), 16, Seats.xmm15, Seats.xmm15, 0)
+    w.pair_with(the_aeskeygenassist, 16, Seats.xmm15, Seats.xmm15, 0)
   } else if op == .aes_inverse_mix {
-    w.pair(Seats.named("aesimc"), 16, Seats.xmm15, Seats.xmm15)
+    w.pair(the_aesimc, 16, Seats.xmm15, Seats.xmm15)
   } else {
     let b = held(&w, uses[1] else Lir.Arg(), Seats.xmm14)
     if op == .sha_rounds { w.get(Assembler.first_vector, uses[2] else Lir.Arg()) }
     if op.within(.sha1_choose, .sha1_parity_late) {
       let round = i64(rank(op)) - i64(rank(Pir.Op.sha1_choose))
-      w.pair_with(Seats.named("sha1rnds4"), 16, Seats.xmm15, b, round)
+      w.pair_with(the_sha1rnds4, 16, Seats.xmm15, b, round)
     } else if op.within(.aes_round, .aes_inverse_last_round) {
       let name = match op {
         aes_round { "aesenc" }
@@ -465,6 +465,34 @@ positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // The mask register of the instruction at hand, which holds nothing from one instruction of [Lir] to the next.
 const k1: u8 = Assembler.first_mask + 1
 
+// The rows of the instructions that are asked for by name, each found once.
+const the_aesimc: Instructions.Named = Seats.named("aesimc")
+const the_aeskeygenassist: Instructions.Named = Seats.named("aeskeygenassist")
+const the_cvtsi2ss: Instructions.Named = Seats.named("cvtsi2ss")
+const the_divss: Instructions.Named = Seats.named("divss")
+const the_kmovq: Instructions.Named = Seats.named("kmovq")
+const the_mov: Instructions.Named = Seats.named("mov")
+const the_movq: Instructions.Named = Seats.named("movq")
+const the_pand: Instructions.Named = Seats.named("pand")
+const the_pandq: Instructions.Named = Seats.named("pandq")
+const the_pblendvb: Instructions.Named = Seats.named("pblendvb")
+const the_permd: Instructions.Named = Seats.named("permd")
+const the_permq: Instructions.Named = Seats.named("permq")
+const the_popcntq: Instructions.Named = Seats.named("popcntq")
+const the_por: Instructions.Named = Seats.named("por")
+const the_porq: Instructions.Named = Seats.named("porq")
+const the_psadbw: Instructions.Named = Seats.named("psadbw")
+const the_pshufb: Instructions.Named = Seats.named("pshufb")
+const the_pternlogd: Instructions.Named = Seats.named("pternlogd")
+const the_pxor: Instructions.Named = Seats.named("pxor")
+const the_pxorq: Instructions.Named = Seats.named("pxorq")
+const the_sha1rnds4: Instructions.Named = Seats.named("sha1rnds4")
+const the_shl: Instructions.Named = Seats.named("shl")
+const the_shr: Instructions.Named = Seats.named("shr")
+const the_sqrtss: Instructions.Named = Seats.named("sqrtss")
+const the_ucomiss: Instructions.Named = Seats.named("ucomiss")
+const the_xorps: Instructions.Named = Seats.named("xorps")
+
 // Which predicate of VPCMP says the comparison [op] (Intel SDM Vol. 2, VPCMPD).
 positional fn predicate(op: Pir.Op) -> i64 {
   return if op == .equal then 0 else if op == .less then 1 else if op == .at_most then 2
@@ -491,13 +519,13 @@ positional fn mask_compare(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     numbered = true,
   ))
   let to = w.target(d, Seats.r10)
-  w.pair(Seats.named("kmovq"), 8, to, k1)
+  w.pair(the_kmovq, 8, to, k1)
   w.put(d, to)
 }
 
 positional fn takes_mask(w: &Seats.Work, a: Lir.Arg) {
   let bits = w.held(a, Seats.r11)
-  w.pair(Seats.named("kmovq"), 8, k1, bits)
+  w.pair(the_kmovq, 8, k1, bits)
 }
 
 positional fn mask_choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
@@ -541,7 +569,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = c.defined(i)[0] else { return true }
       let from = held(&w, c.used(i)[0] else Lir.Arg(), Seats.xmm14)
       let to = target(&w, d)
-      w.three(Seats.named("sqrtss"), 4, to, from, from)
+      w.three(the_sqrtss, 4, to, from, from)
       w.put(d, to)
     }
     float_bits {
@@ -549,7 +577,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = c.defined(i)[0] else { return true }
       w.get(Seats.r10, c.used(i)[0] else Lir.Arg())
       // Of a slot of the frame the number has only the lower half.
-      if i.member == 0 { w.pair(Seats.named("mov"), 4, Seats.r10, Seats.r10) }
+      if i.member == 0 { w.pair(the_mov, 4, Seats.r10, Seats.r10) }
       if i.member == 1 { w.with(EmitWords.alu_row(4), 4, Seats.r10, 0x7FFFFFFF) }
       if i.member == 2 { w.with(EmitWords.alu_row(6), 4, Seats.r10, -0x80000000) }
       w.put(d, Seats.r10)
@@ -574,14 +602,14 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = c.defined(i)[0] else { return true }
       let from = w.held(c.used(i)[0] else Lir.Arg(), Seats.r11)
       let to = target(&w, d)
-      w.pair(Seats.named("movq"), 8, to, from)
+      w.pair(the_movq, 8, to, from)
       w.put(d, to)
     }
     from_vector {
       let d = c.defined(i)[0] else { return true }
       let from = held(&w, c.used(i)[0] else Lir.Arg(), Seats.xmm15)
       let to = w.target(d, Seats.r10)
-      w.pair(Seats.named("movq"), 8, to, from)
+      w.pair(the_movq, 8, to, from)
       w.put(d, to)
     }
     sha { scramble(&w, &c, i) }
@@ -594,7 +622,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = c.defined(i)[0] else { return true }
       let from = held(&w, c.used(i)[0] else Lir.Arg(), Seats.xmm15)
       let to = target(&w, d)
-      w.pair_with(Seats.named("permq"), i.size, to, from, i.number)
+      w.pair_with(the_permq, i.size, to, from, i.number)
       w.put(d, to)
     }
     else { return false }

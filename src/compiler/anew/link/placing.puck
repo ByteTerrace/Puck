@@ -29,6 +29,7 @@ import Pir
 import Pushes
 import Routines
 import Selection
+import Sha256
 import Spans
 import Supplies
 import Targets
@@ -41,6 +42,9 @@ const nowhere: u32 = Pir.nowhere
 // The addresses of the arena in which the code of a program stays.
 const first_bytes: u64 = 1 << 27
 
+// And those of what one function needs on the way.
+const scratch_bytes: u64 = 1 << 20
+
 // The most cores that a link can use.
 const most_hands: u32 = 64
 
@@ -48,6 +52,7 @@ const most_hands: u32 = 64
 export struct Linker {
   arena: Arenas.Arena
   room: Supplies.Supply
+  scratch: Arenas.Arena          // What one function needs while it is placed, and nothing keeps: it begins anew.
   names: [Selection.Entry]
   goal: Linked.Goal
   first: u32                     /// The function that the start of a program calls, or 0 for `entry`.
@@ -76,6 +81,7 @@ export positional fn open(l: &Linker, goal: Linked.Goal, by: &Pages.System) -> b
   if not l.arena.open(by = &by, first = first_bytes) { return false }
   l.room.open(&l.arena.source)
   l.keys.steps.room.open(&l.arena.source)
+  if not l.scratch.open(by = &by, first = scratch_bytes) { return false }
   return Coding.open(&l.bench, &by)
 }
 
@@ -83,6 +89,7 @@ export positional fn open(l: &Linker, goal: Linked.Goal, by: &Pages.System) -> b
 export positional fn close(l: &Linker) {
   for k in 0..length(l.hands) { if let hand = &l.hands[k] { Waves.close(&hand) } }
   Coding.close(&l.bench)
+  l.scratch.close()
   l.arena.close()
 }
 
@@ -235,8 +242,12 @@ positional fn piece(
 ) -> Linked.Piece? {
   let row = asked.row
   let made = stack(Linked.Fresh)
+  // The lists of what is read back, and the text to keep, are of this function alone: [keep] copies what stays.
+  l.scratch.reset(0)
+  let passing = stack(Supplies.Supply)
+  passing.open(&l.scratch.source)
   if asked.there != "" and not cache.verifies {
-    if not Kept.read(&l.room, asked.there, &made) {
+    if not Kept.read(&passing, asked.there, &made) {
       told.write("the code that was cached cannot be read")
       return none
     }
@@ -244,13 +255,13 @@ positional fn piece(
     return l.keep(&m, asked.name, row, &made)
   }
   let began = Clocks.now(l.clock)
-  if asked.text == "" or not Kept.read(&l.room, asked.text, &made) {
+  if asked.text == "" or not Kept.read(&passing, asked.text, &made) {
     if not l.make(&m, asked, &made, &told) { return none }
   }
   wrap(l.spent += Clocks.now(l.clock) - began)
   if row != 0 { wrap(l.made += 1) }
   if asked.key != "" {
-    let text = Kept.written(&l.room, &made)
+    let text = Kept.written(&passing, &made)
     if asked.there != "" and asked.there != text {
       told.write("the code of `")
       told.write(Pir.text(of = &m, symbol = asked.name))
@@ -508,28 +519,39 @@ positional fn callees_first(l: &Linker, p: &Plan) -> [u32] {
   return made.used()
 }
 
+// Whether the digest number [n] of [all] is [digest].
+positional fn is_at(all: [u8], n: u32, digest: [u8]) -> bool {
+  let from = all[sat(u64(n) * 32)..] else []
+  let one = from[0..32] else []
+  return one == digest
+}
+
 // Has [p.stand] say whose code each function has: its own, or that of an earlier version of it that is the same.
 positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
   let count = u32(min(length(p.order), nowhere))
   p.stand = l.room.zeros(count)
   for k in 0..count { p.stand[k] = k else { return } }
-  let keys = stack(Lists.List([u8]))
+  let keys = stack(Lists.List(u8))  // The digests, of 32 bytes each, one behind the other.
   let owners = stack(Lists.List(u32))
   let index = stack(Indexes.Index)
   for k in l.callees_first(&p) {
     let one = p.order[k] else { break }
     if one.row == 0 or (p.depths.cycle[k] else 0) != 0 { continue }
-    // All that decides what the function is where it lies: its stem, its bytes and what each place of them names.
+    // All that decides what the function is where it lies: its stem, its bytes and what each place of them names. Two
+    // are the same where the digests of that are, so that no text of it stays.
+    l.scratch.reset(0)
+    let passing = stack(Supplies.Supply)
+    passing.open(&l.scratch.source)
     let key = stack(Lists.List(u8))
     let stem = CodeKeys.stem_of(Pir.text(of = &m, symbol = one.name))
-    l.room.push_number(&key, length(stem))
-    l.room.push_all(&key, stem)
-    l.room.push_number(&key, one.line)
-    l.room.push(&key, ' ')
-    l.room.push_number(&key, one.frame)
-    l.room.push(&key, ' ')
-    l.room.push_number(&key, length(one.bytes))
-    l.room.push_all(&key, one.bytes)
+    passing.push_number(&key, length(stem))
+    passing.push_all(&key, stem)
+    passing.push_number(&key, one.line)
+    passing.push(&key, ' ')
+    passing.push_number(&key, one.frame)
+    passing.push(&key, ' ')
+    passing.push_number(&key, length(one.bytes))
+    passing.push_all(&key, one.bytes)
     for x in one.fixups {
       let to = if x.sort == .function then Linked.entry(&p.at, x.symbol) else 0
       for word in stack([
@@ -540,21 +562,27 @@ positional fn join(l: &Linker, m: &Pir.Module, p: &Plan) {
         if to == 0 then x.symbol else (p.stand[to - 1] else x.symbol),
         if to == 0 then 0 else 1
       ]) {
-        l.room.push_number(&key, word)
-        l.room.push(&key, ' ')
+        passing.push_number(&key, word)
+        passing.push(&key, ' ')
       }
     }
-    let text = key.used()
-    let next = keys.count
+    // A key that was cut short would join what differs.
+    if passing.short {
+      l.room.mark_short()
+      return
+    }
+    let digest = stack([u8; 32])
+    Sha256.hash(data = key.used(), out = &digest)
+    let next = keys.count / 32
     let found = Growable.find_or_insert_text(
       into = &index,
-      text = text,
+      text = digest,
       number = next,
-      same = (n) { (keys.get(n) else "") == text },
+      same = (n) { is_at(keys.used(), n, digest) },
       from = &l.room.from,
     ) else { return }
     if found == next {
-      l.room.push(&keys, text)
+      l.room.push_all(&keys, digest)
       l.room.push(&owners, k)
       continue
     }

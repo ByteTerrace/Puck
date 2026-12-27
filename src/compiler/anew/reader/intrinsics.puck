@@ -249,7 +249,18 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
       else Operators.bare(&c, Settling.inner_of(&c, want))
   let own = Builtins.row(at)
   let state = stack(Invoked(node = node, at = at, args = args, want = want, ends = ends, is_placed = is_placed))
-  if own.is_raw { Rooms.needs_raw(&c.s, node, c.s.kept.joined(["`", c.s.word(node, 0), "`"])) }
+  if own.does == .address and c.plays and not c.s.m.is_raw {
+    // In the simulation the address is what is wrong, not that the module is not raw.
+    c.s.tell(
+      .E002,
+      node,
+      "The simulation cannot depend on an address\nhelp: Use an index or pass a view.\nplaceholder: 0",
+      "",
+      "",
+    )
+  } else if own.is_raw {
+    Rooms.needs_raw(&c.s, node, c.s.kept.joined(["`", c.s.word(node, 0), "`"]))
+  }
   match own.does {
     stack { begins_room(&c, &state) }
     grant { begins_grant(&c, &state) }
@@ -395,7 +406,8 @@ positional fn next_cut(c: &Writing.Writer, state: &Invoked) -> u32 {
     c.sense = Writing.Sense(cuts = cuts, is_low = cuts, unplaced = cuts, meets = true)
     return state.converted
   }
-  let is_number = state.is_placed and Operators.kind_of(&c, state.want).is_integer()
+  // A type that is asked of a whole number made of one with a point says its width, also beside other numbers.
+  let is_number = (state.is_placed or makes_whole(&c, one)) and Operators.kind_of(&c, state.want).is_integer()
   let is_single = is_number and Operators.lanes_of(&c, state.want) == 1
   c.sense = Writing.Sense(cuts = cuts, is_low = cuts, unplaced = cuts and not is_single, meets = is_number and cuts)
   state.wants = if is_number and makes_whole(&c, one) then state.want else 0
@@ -448,7 +460,7 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let one = argument(&c, &state, 0)
   let node = state.node
   let want = state.want
-  let is_number = state.is_placed and Operators.kind_of(&c, want).is_integer()
+  let is_number = (state.is_placed or makes_whole(&c, one)) and Operators.kind_of(&c, want).is_integer()
   if state.conversion == 0 and lacks_width(&c, one, becomes) { return no_width(&c, node, one, want) }
   if state.conversion != 0 {
     // [after_cut] made sure that a whole number was converted.

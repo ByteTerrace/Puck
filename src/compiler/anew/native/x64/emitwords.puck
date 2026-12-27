@@ -8,9 +8,22 @@ import Seats
 
 const no_register: u8 = Instructions.no_register
 
+// The rows of the instructions that are asked for by name, each found once.
+const the_add: Instructions.Named = Seats.named("add")
+const the_bswap: Instructions.Named = Seats.named("bswap")
+const the_bt: Instructions.Named = Seats.named("bt")
+const the_imul: Instructions.Named = Seats.named("imul")
+const the_lea: Instructions.Named = Seats.named("lea")
+const the_mov: Instructions.Named = Seats.named("mov")
+const the_mul: Instructions.Named = Seats.named("mul")
+const the_neg: Instructions.Named = Seats.named("neg")
+const the_rorx: Instructions.Named = Seats.named("rorx")
+const the_sar: Instructions.Named = Seats.named("sar")
+const the_stc: Instructions.Named = Seats.named("stc")
+
 /// The row of the family of add with the member [member]: 0 add, 1 or, 2 adc, 3 sbb, 4 and, 5 sub, 6 xor, 7 cmp.
 export positional fn alu_row(member: u8) -> Instructions.Named {
-  return Instructions.Named(row = Seats.named("add").row, member = member)
+  return Instructions.Named(row = the_add.row, member = member)
 }
 
 positional fn shift_row(member: u8) -> Instructions.Named {
@@ -45,13 +58,13 @@ positional fn times(w: &Seats.Work, size: u8, to: u8, a: Lir.Arg, by: u64) {
     } else {
       let from = w.held(a, Seats.r10)
       let m = Seats.Mem(base = from, index = from, scale = wrap(u8(odd - 1)))
-      w.memory(Seats.named("lea"), size, to, m)
+      w.memory(the_lea, size, to, m)
     }
     if shifts != 0 { w.with(shift_row(0), size, to, wrap(shifts)) }
     return
   }
   let from = w.held(a, Seats.r10)
-  w.pair_with(Seats.named("imul"), size, to, from, wrap(by))
+  w.pair_with(the_imul, size, to, from, wrap(by))
 }
 
 // Whether the carry that an instruction takes or gives is held by the flag alone.
@@ -67,7 +80,7 @@ positional fn two_operands(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let b = uses[1] else { return }
   let own = w.register_of(d)
   let multiplies = i.op == .multiply
-  let row = if multiplies then Seats.named("imul") else alu_row(i.member)
+  let row = if multiplies then the_imul else alu_row(i.member)
   var to = w.target(d, Seats.r10)
   var first = a
   var second = b
@@ -133,7 +146,7 @@ positional fn rotate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     let right = if i.member == 1 then turns else (wide - turns) % wide
     let from = w.held(a, Seats.r10)
     let to = w.target(d, Seats.r10)
-    w.pair_with(Seats.named("rorx"), i.size, to, from, wrap(right))
+    w.pair_with(the_rorx, i.size, to, from, wrap(right))
     w.put(d, to)
     return
   }
@@ -143,7 +156,7 @@ positional fn rotate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let far = if i.member == 0 then "shrx" else "shlx"
   let from = w.held(a, Seats.r10)
   w.get(Seats.rcx, by)
-  w.one(Seats.named("neg"), 8, Seats.rcx)
+  w.one(the_neg, 8, Seats.rcx)
   w.three(Seats.named(far), i.size, Seats.rcx, from, Seats.rcx)
   let count = w.held(by, Seats.r11)
   w.three(Seats.named(near), i.size, Seats.r10, from, count)
@@ -223,7 +236,7 @@ positional fn load(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   let to = w.target(d, Seats.r11)
   if i.bytes >= 8 {
-    w.memory(Seats.named("mov"), 8, to, m)
+    w.memory(the_mov, 8, to, m)
   } else {
     let row = Notes.reading(i.bytes, i.signed)
     w.memory(Instructions.Named(row = row, member = 0), i.bytes, to, m)
@@ -252,7 +265,7 @@ positional fn store(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.into(Seats.named(name), max(i.bytes, 4), m, from)
     return
   }
-  let row = Seats.named("mov")
+  let row = the_mov
   if at.at == .number and i.bytes != 2 and (i.bytes < 8 or Notes.is_small(at.number)) {
     var number = at.number
     if i.bytes < 8 { number = number & (greatest(u64) >> (sat(64 - 8 * u32(i.bytes)) & 63)) }
@@ -275,7 +288,7 @@ positional fn count(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let to = w.target(d, Seats.r10)
   if i.member == 3 {
     w.get(to, a)
-    w.one(Seats.named("bswap"), i.size, to)
+    w.one(the_bswap, i.size, to)
   } else {
     let name = if i.member == 0 then "popcnt" else if i.member == 1 then "lzcnt" else "tzcnt"
     let from = w.held(a, Seats.r11)
@@ -292,7 +305,7 @@ positional fn saturate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if i.signed {
     // Where it stops follows from the sign of the first number alone, for a sum and for a difference.
     w.get(Seats.rax, a)
-    w.with(Seats.named("sar"), 8, Seats.rax, 63)
+    w.with(the_sar, 8, Seats.rax, 63)
     w.n.load(Seats.r11, 0x7FFFFFFFFFFFFFFF)
     w.pair(alu_row(6), 8, Seats.rax, Seats.r11)
   }
@@ -318,7 +331,7 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   if i.member == 7 and not i.signed {
     w.get(Seats.rax, a)
     let from = w.held(b, Seats.r11)
-    w.one(Seats.named("mul"), i.size, from)
+    w.one(the_mul, i.size, from)
     answer(&w, Seats.r11, .overflow)
     w.put(over, Seats.r11)
     w.put(d, Seats.rax)
@@ -327,7 +340,7 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.get(Seats.r10, a)
   if i.member == 7 {
     let from = w.held(b, Seats.r11)
-    w.pair(Seats.named("imul"), i.size, Seats.r10, from)
+    w.pair(the_imul, i.size, Seats.r10, from)
   } else {
     var member = i.member
     var from = no_register
@@ -335,7 +348,7 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     if at.at == .number and not Seats.is_small(at.number, i.size) { from = w.held(b, Seats.r11) }
     if carry.what == .number {
       if carry.number != 0 {
-        w.bare(Seats.named("stc"))
+        w.bare(the_stc)
         member = if i.member == 0 then 2 else 3
       }
     } else if is_in_flag(&w, carry) {
@@ -344,9 +357,9 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       // The flag gets the lowest bit of the truth value, which takes no register.
       let there = w.spot(carry)
       if there.at == .register {
-        w.with(Seats.named("bt"), 4, there.register, 0)
+        w.with(the_bt, 4, there.register, 0)
       } else {
-        w.into_number(Seats.named("bt"), 4, Seats.Mem(base = there.register, disp = there.disp), 0)
+        w.into_number(the_bt, 4, Seats.Mem(base = there.register, disp = there.disp), 0)
       }
       member = if i.member == 0 then 2 else 3
     }
@@ -390,7 +403,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = defs[0] else { return true }
       let from = w.held(uses[0] else Lir.Arg(), Seats.r10)
       let to = w.target(d, Seats.r10)
-      w.memory(Seats.named("lea"), 8, to, Seats.Mem(base = from, disp = sat(i32(i.number))))
+      w.memory(the_lea, 8, to, Seats.Mem(base = from, disp = sat(i32(i.number))))
       w.put(d, to)
     }
     set {
@@ -407,7 +420,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = defs[0] else { return true }
       let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
       let to = w.target(d, Seats.r11)
-      w.memory(Seats.named("lea"), 8, to, m)
+      w.memory(the_lea, 8, to, m)
       w.put(d, to)
     }
     count { count(&w, &c, i) }
@@ -415,7 +428,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       let d = defs[0] else { return true }
       let a = uses[0] else { return true }
       w.get(Seats.r11, a)
-      w.one(Seats.named("neg"), i.size, Seats.r11)
+      w.one(the_neg, i.size, Seats.r11)
       // Where the negated number is below 0 the number itself was not.
       let from = w.held(a, Seats.r10)
       move_if(&w, .sign, i.size, Seats.r11, from)

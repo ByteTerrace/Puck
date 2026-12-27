@@ -27,6 +27,14 @@ import X64Needs
 // not a whole one, so that the touches do not all fall into one set of the first cache.
 const stride: u32 = 4032
 
+// The rows of the instructions that are asked for by name, each found once.
+const the_add: Instructions.Named = Seats.named("add")
+const the_lea: Instructions.Named = Seats.named("lea")
+const the_mov: Instructions.Named = Seats.named("mov")
+const the_ret: Instructions.Named = Seats.named("ret")
+const the_test: Instructions.Named = Seats.named("test")
+const the_zeroupper: Instructions.Named = Seats.named("zeroupper")
+
 // ---- The frame
 
 // Lays out the frame of the function in [s], whose values have the places [homes].
@@ -72,7 +80,7 @@ positional fn on_register(name: [u8], r: u8) -> Assembler.Note {
 positional fn on_stack(member: u8, bytes: u32) -> Assembler.Note {
   return Assembler.Note(
     number = i64(bytes),
-    row = Seats.named("add").row,
+    row = the_add.row,
     member = member,
     size = 8,
     a = Seats.rsp,
@@ -90,7 +98,7 @@ positional fn framing(w: &Seats.Work, note: Assembler.Note, before: u32, behind:
 positional fn touch(w: &Seats.Work, bytes: u32) {
   let steps = bytes / stride
   if steps == 0 { return }
-  let test = Seats.named("test")
+  let test = the_test
   if steps <= 8 {
     for p in 0..steps {
       let m = Seats.Mem(base = Seats.rsp, disp = sat(i32(-(i64(p) + 1) * stride)))
@@ -98,10 +106,10 @@ positional fn touch(w: &Seats.Work, bytes: u32) {
     }
     return
   }
-  let lea = Seats.named("lea")
+  let lea = the_lea
   let far = Seats.Mem(base = Seats.rsp, disp = sat(i32(-i64(steps) * stride)))
   Seats.memory(&w, lea, 8, Seats.r11, far)
-  Seats.pair(&w, Seats.named("mov"), 8, Seats.rax, Seats.rsp)
+  Seats.pair(&w, the_mov, 8, Seats.rax, Seats.rsp)
   let again = w.n.new_label()
   w.n.bind(again, steps)
   Seats.with(&w, EmitWords.alu_row(5), 8, Seats.rax, i64(stride))
@@ -194,9 +202,9 @@ positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) 
   }
   Seats.move_all(&w, moves)
   // Code of others can be slow while the upper halves hold something.
-  if outside and w.n.vexed { Seats.bare(&w, Seats.named("zeroupper")) }
+  if outside and w.n.vexed { Seats.bare(&w, the_zeroupper) }
   give_back(&w)
-  Seats.bare(&w, Seats.named("ret"))
+  Seats.bare(&w, the_ret)
 }
 
 positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
@@ -221,7 +229,7 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   Seats.move_all(&w, moves)
   if has_pointer { Seats.move(&w, Notes.register(Seats.r11), waits) }
   if call.thunk != Lir.none_such {
-    if w.n.vexed { Seats.bare(&w, Seats.named("zeroupper")) }
+    if w.n.vexed { Seats.bare(&w, the_zeroupper) }
     if not has_pointer and call.target != Lir.none_such {
       let slot = Notes.Spot(symbol = call.target, at = .outside, register = Instructions.no_register)
       Seats.move(&w, Notes.register(Seats.r11), slot)
@@ -389,7 +397,7 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
   }
   out.steps = steps
   let whole: u8 = u8(min(steps.count, 15))
-  let ret = Seats.named("ret").row
+  let ret = the_ret.row
   for k in 0..length(notes) {
     let one = notes[k]
     let p = placed[k] else { break }

@@ -13,6 +13,7 @@ import Exacts
 import Kinds
 import Lists
 import Said
+import SecretShapes
 import Subjects
 import Types
 import Typing
@@ -238,6 +239,7 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
     )
     return
   }
+  if tells_secrecy(&c, found.type, type, node) { return }
   if Typing.told(&c.s, type) == Typing.told(&c.s, found.type) {
     c.s.tell(.T001, node, "The limits or arguments of `{a}` do not match this place", Typing.told(&c.s, type), "")
     return
@@ -249,6 +251,18 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
     Typing.told(&c.s, type),
     Typing.told(&c.s, found.type),
   )
+}
+
+/// Tells `SEC04` at [node] where a value of the type [from] does not go where [to] is due for what is secret in them
+/// alone, and returns whether that is so.
+export positional fn tells_secrecy(c: &Writing.Writer, from: u32, to: u32, node: u32) -> bool {
+  let types = &c.s.desk.types[0] else { return false }
+  match SecretShapes.parts_ways(&types, from, to) {
+    none { return false }
+    shown { c.s.tell(.SEC04, node, SecretShapes.shown_to_all, "", "") }
+    written { c.s.tell(.SEC04, node, SecretShapes.written_public, "", "") }
+  }
+  return true
 }
 
 /// Asks that the number [at] lies in the type [type], which is told of [node] where it is not proved.

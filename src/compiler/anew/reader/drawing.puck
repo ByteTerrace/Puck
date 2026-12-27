@@ -443,6 +443,22 @@ positional fn settings(c: &Writing.Writer, at: u32, node: u32) {
   let _ = c.s.m.passes.set(index = at, item = row)
 }
 
+/// Tells that the call [node] of `shown` or its like stands where no shader runs.
+export positional fn outside_shader(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .E001,
+    node,
+    "Only a shader can read a snapshot with `{a}`\nhelp: Use the value itself here.\nplaceholder: {b}",
+    c.s.word(node, 0),
+    c.s.tree.text_of(c.s.first(c.s.part(c.s.part(node, 1), 0))),
+  )
+}
+
+/// Whether [word] is that of a call which reads a snapshot.
+export positional fn is_snapshot_word(word: [u8]) -> bool {
+  return word == "shown" or word == "shown_now" or word == "shown_before" or word == "latest"
+}
+
 // The colour [node] that clears the screen: four numbers as they stand, or a constant of the type `float32x4`.
 positional fn cleared(c: &Writing.Writer, node: u32, to: &Modules.Pass) {
   let bits = stack([u32; 4])
@@ -467,6 +483,13 @@ positional fn cleared(c: &Writing.Writer, node: u32, to: &Modules.Pass) {
     }
   }
   if not is_right {
+    // A snapshot among them is what is wrong first: no snapshot is read where the pass is declared.
+    for at in node..max(node, c.s.tree.node(node).next) {
+      if c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Name and is_snapshot_word(c.s.word(at, 0)) {
+        outside_shader(&c, at)
+        return
+      }
+    }
     c.s.tell(
       .T018,
       node,
