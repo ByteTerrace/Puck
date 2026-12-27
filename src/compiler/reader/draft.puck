@@ -111,6 +111,8 @@ export struct Draft {
   node: u32                 /// The node that steps come from.
   writes: u32               /// How often memory or a variable may have changed by now.
   is_broken: bool           /// Whether something in it is wrong, so that steps are missing.
+  /// The node of a construct of two ways that got a third one, which nothing would ever run.
+  third_way: u32?
   // The first way that left each construct and began each loop again, by the number of its step.
   lefts_of: Lists.List(u32)
   agains_of: Lists.List(u32)
@@ -772,6 +774,9 @@ positional fn opened(d: &Draft, at: u32) -> Open {
 export positional fn enter(d: &Draft, at: u32) -> u32 {
   let all = d.open_ones.used()
   let one = &all[sat(length(all) - 1)] else { return 0 }
+  let owner = d.step(at)
+  let has_two = owner.op == .branch or owner.op == .attempt
+  if has_two and one.last != 0 and owner.region != one.last and d.third_way == none { d.third_way = owner.node }
   let region = d.room.put(&d.regions, Core.Region(owner = at, parent = one.region, first = d.steps.count))
   if one.last == 0 {
     if let own = &d.steps.used()[at] { own.region = region }
