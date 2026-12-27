@@ -169,9 +169,9 @@ positional fn forbidden(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.fails(&r, &j, "put where the condition does not hold", is_put, .refused, "AuthorizationPermissionMismatch")
 }
 
-positional fn fetch(j: &Jobs.Job, url: [u8], response: &HttpRequests.Response) -> bool {
-  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
-  return url != "" and HttpRequests.send(&j, &request, &response)
+positional fn fetch(j: &Jobs.Job, url: Secrets.Secret, response: &HttpRequests.Response) -> bool {
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = Secrets.reveal(url))))
+  return Secrets.is_there(url) and HttpRequests.send(&j, &request, &response)
 }
 
 positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
@@ -185,7 +185,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     "read by a link, without a sign-in",
     fetch(&j, link, &response) and response.status == 200 and response.body == "1",
   )
-  let far = stack(AzureSignatures.Terms(
+  let far = stack(AzureSignatures.Sas(
     blob = one,
     permissions = "r",
     addresses = "198.51.100.10",
@@ -201,7 +201,7 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
   let whom = stack(far)
   whom.addresses = ""
-  whom.agent = "77777777-7777-4777-8777-777777777777"
+  whom.authorized_object_id = "77777777-7777-4777-8777-777777777777"
   let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &whom), &response)
   // The service writes the agent into its logs and takes the word of whoever has the key for them.
   let what = HttpRequests.header(&response, "x-ms-error-code")
@@ -234,15 +234,17 @@ positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
   let place = j.variable("PUCK_LIVE_VAULT")
   let id = j.new_uuid()
   let name = j.room.joined(["puck-identity-test-", id])
-  let is_set = id != "" and KeyVaults.set(&j, place, &who, name, "made up", "text/plain")
+  let is_set = id != "" and KeyVaults.put(&j, place, &who, name, Secrets.lying("made up"), "text/plain")
   TrialRuns.works(&r, &j, "set a secret", is_set)
   if not is_set { return }
   TrialRuns.works(&r, &j, "get it", Secrets.reveal(KeyVaults.get(&j, place, &who, name, "")) == "made up")
-  let all = stack(Lists.List(KeyVaults.Known))
-  let next = stack(Texts.Cursor(rest = ""))
-  var is_listed = KeyVaults.list(&j, place, &who, &all, &next)
-  while is_listed and next.rest != "" bound 100 { is_listed = KeyVaults.list(&j, place, &who, &all, &next) }
-  TrialRuns.works(&r, &j, "list it", is_listed and any(for one in all.used() { one.name == name }))
+  let page = stack(KeyVaults.Page)
+  var found = false
+  while KeyVaults.list(&j, place, &who, &page) bound greatest(u32) {
+    found = any(for one in page.secrets.used() { one.name == name })
+    if found or not Secrets.is_there(page.marker) { break }
+  }
+  TrialRuns.works(&r, &j, "list it", found)
   TrialRuns.works(&r, &j, "delete it", KeyVaults.remove(&j, place, &who, name))
   let is_there = Secrets.is_there(KeyVaults.get(&j, place, &who, name, ""))
   TrialRuns.fails(&r, &j, "get what is gone", is_there, .absent, "SecretNotFound")

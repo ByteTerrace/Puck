@@ -880,15 +880,73 @@ positional fn boxes(r: &TrialRuns.Run) {
   } else {
     TrialRuns.works(&r, &j, "open a container", false)
   }
-  if AzureSignatures.shared_key(&j, &who, BlobStand.account, BlobStand.account_key)
+  if AzureSignatures.shared_key(&j, &who, BlobStand.account, Secrets.lying(BlobStand.account_key))
       and open(&r, &j, &box, "keys", &who) {
     StorageTrials.all(&r, &j, &box, .blobs, "Blob Storage by the key of the account, with links by it")
+    let how = stack(Storage.How)
+    let thing = stack(Storage.Thing)
+    TrialRuns.works(
+      &r,
+      &j,
+      "implicit content type",
+      Storage.put(&j, &box, "snapshots", "", &how, &thing) and thing.kind == "application/octet-stream",
+    )
+    TrialRuns.fails(
+      &r,
+      &j,
+      "keep snapshots by default",
+      Storage.remove(&j, &box, "snapshots", &how),
+      .unmet,
+      "SnapshotsPresent",
+    )
+    TrialRuns.works(
+      &r,
+      &j,
+      "snapshots only, then include the base",
+      AzureBlobs.remove_snapshots(&j, &box, "snapshots", &how, .only)
+          and Storage.look(&j, &box, "snapshots", &how, &thing)
+          and AzureBlobs.remove_snapshots(&j, &box, "snapshots", &how, .include),
+    )
+    let unusual = stack(Storage.Page(prefix = "no-etag", things = Lists.List(memory = [])))
+    TrialRuns.works(
+      &r,
+      &j,
+      "missing list Etag stays empty",
+      Storage.list(&j, &box, &unusual)
+          and unusual.things.count == 1
+          and (unusual.things.get(0) else Storage.Thing()).etag == "",
+    )
+    unusual.most = 5001
+    TrialRuns.fails(
+      &r,
+      &j,
+      "invalid page size preserves the last page",
+      Storage.list(&j, &box, &unusual) or unusual.things.count != 1,
+      .wrong,
+      "5000",
+    )
+    let failed = TrialRuns.count(&r, "failed")
+    let _ = TrialRuns.tell(&r, .blobs, "fail?status=503&times=1")
+    let repeated = Storage.put(&j, &box, "once", "", &how, &thing)
+    TrialRuns.fails(
+      &r,
+      &j,
+      "never replay a versioned write",
+      repeated or TrialRuns.count(&r, "failed") != failed + 1,
+      .busy,
+      "503",
+    )
     // Somebody else goes in with the signature alone.
     let link = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list | .write, seconds = 3600)))
     let guest = stack(Credentials.Credential)
     let own = stack(Storage.Box)
     let page = stack(Storage.Page(things = Lists.List(memory = [])))
-    let is_in = AzureSignatures.handed_over(&j, &guest, Texts.nth_part(j.room.copy(link), '?', 1))
+    let is_in = AzureSignatures.sas(
+      &j,
+      &guest,
+      j.room.joined([TrialRuns.origin(&r, .blobs), "/", BlobStand.account]),
+      Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)),
+    )
         and open(&r, &j, &own, "keys", &guest)
         and Storage.list(&j, &own, &page)
     TrialRuns.works(&r, &j, "a signature that was handed over", is_in and page.things.count > 0)
@@ -907,29 +965,64 @@ positional fn boxes(r: &TrialRuns.Run) {
 }
 
 positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
-  let terms = stack(AzureSignatures.Terms(
+  let terms = stack(AzureSignatures.Sas(
     blob = "plain",
     permissions = "r",
     addresses = "127.0.0.1-127.0.0.9",
     correlation = "66666666-6666-4666-8666-666666666666",
-    agent = "77777777-7777-4777-8777-777777777777",
-    user = "88888888-8888-4888-8888-888888888888",
+    authorized_object_id = "77777777-7777-4777-8777-777777777777",
   ))
-  let link = AzureBlobs.delegated_link(&j, &box, &terms)
+  let link = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &terms))
   let response = stack(HttpRequests.Response)
   let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = link)))
   let is_read = link != ""
       and HttpRequests.send(&j, &request, &response)
       and response.status == 200
       and length(response.body) == 5
-  let has_all = all(for part in stack(["saoid=7777", "sduoid=8888", "scid=6666", "sip=127.0.0.1-127.0.0.9", "skoid="]) {
+  let has_all = all(for part in stack(["saoid=7777", "scid=6666", "sip=127.0.0.1-127.0.0.9", "skoid="]) {
     Texts.find(text = link, part = part) != none
   })
-  TrialRuns.works(&r, &j, "a link with an address range, an agent, a user and a correlation", is_read and has_all)
+  TrialRuns.works(
+    &r,
+    &j,
+    "a link with an address range, an authorized principal and a correlation",
+    is_read and has_all,
+  )
+  let bound_user = stack(terms)
+  bound_user.delegated_user_object_id = "88888888-8888-4888-8888-888888888888"
+  let restricted = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &bound_user))
+  request.message.url = restricted
+  TrialRuns.hold(
+    &r,
+    "a user-bound link alone grants nothing",
+    Texts.find(text = restricted, part = "sduoid=8888") != none
+        and HttpRequests.send(&j, &request, &response)
+        and response.status == 403,
+    "",
+  )
+  let invalid = stack(terms)
+  invalid.permissions = "wr"
+  TrialRuns.fails(
+    &r,
+    &j,
+    "reject unordered rights",
+    Secrets.is_there(AzureBlobs.delegated_link(&j, &box, &invalid)),
+    .wrong,
+    "ordered",
+  )
+  let long = stack(Storage.Link(may = .read, seconds = 604801))
+  TrialRuns.fails(
+    &r,
+    &j,
+    "never shorten a SAS",
+    Secrets.is_there(Storage.link(&j, &box, "plain", &long)),
+    .wrong,
+    "seven days",
+  )
   let far = stack(terms)
   far.addresses = "198.51.100.10"
   let request_far = stack(HttpRequests.Request(
-    message = Http.Request(method = "GET", url = AzureBlobs.delegated_link(&j, &box, &far)),
+    message = Http.Request(method = "GET", url = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &far))),
   ))
   let _ = HttpRequests.send(&j, &request_far, &response)
   TrialRuns.hold(&r, "which is good from there alone", response.status == 403, "")
@@ -960,20 +1053,44 @@ positional fn vaults(r: &TrialRuns.Run) {
   if not Entra.application(&j, &who, &app, &stack(Entra.Options)) { return }
   var is_set = true
   for name in stack(["first", "second", "third"]) {
-    is_set = is_set and KeyVaults.set(&j, place, &who, name, "a \"word\"\n", "text/plain")
+    is_set = is_set and KeyVaults.put(&j, place, &who, name, Secrets.lying("a \"word\"\n"), "text/plain")
   }
   TrialRuns.works(&r, &j, "set, with the tenant and the scope of its challenge", is_set)
   let got = KeyVaults.get(&j, place, &who, "second", "")
   TrialRuns.works(&r, &j, "get", Secrets.reveal(got) == "a \"word\"\n")
-  let all = stack(Lists.List(KeyVaults.Known))
-  let next = stack(Texts.Cursor(rest = ""))
-  let is_listed = KeyVaults.list(&j, place, &who, &all, &next)
-  var rounds: u32 = 0
-  while next.rest != "" bound 10 {
-    if not KeyVaults.list(&j, place, &who, &all, &next) { break }
-    rounds = sat(rounds + 1)
-  }
-  TrialRuns.works(&r, &j, "list all pages", is_listed and all.count == 3 and rounds == 1)
+  let page = stack(KeyVaults.Page)
+  let is_listed = KeyVaults.list(&j, place, &who, &page)
+      and page.secrets.count == 2
+      and Secrets.is_there(page.marker)
+      and KeyVaults.list(&j, place, &who, &page)
+      and page.secrets.count == 1
+      and not Secrets.is_there(page.marker)
+  TrialRuns.works(&r, &j, "list all pages", is_listed)
+  TrialRuns.teach(&r, "bad vault page", "yes")
+  let bad = KeyVaults.list(&j, place, &who, &page)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "reject another origin before returning its marker",
+    bad or page.secrets.count != 1 or Secrets.is_there(page.marker),
+    .failed,
+    "nextLink",
+  )
+  TrialRuns.teach(&r, "bad vault page", "")
+  TrialRuns.teach(&r, "vault moved", "yes")
+  let other = KeyVaults.get(&j, place, &who, "second", "")
+  TrialRuns.fails(&r, &j, "a fresh challenge sees a tenant change", Secrets.is_there(other), .refused, "tenant")
+  TrialRuns.teach(&r, "vault moved", "")
+  let reflected = KeyVaults.put(&j, place, &who, "reflection", Secrets.lying("brief"), "")
+  TrialRuns.hold(
+    &r,
+    "a short reflected secret only appears in the private error body",
+    not reflected
+        and Texts.find(text = j.reason(), part = "brief") == none
+        and Jobs.code(&j) == ""
+        and Texts.find(text = Secrets.reveal(j.error_body), part = "brief") != none,
+    "",
+  )
   TrialRuns.works(&r, &j, "delete", KeyVaults.remove(&j, place, &who, "second"))
   TrialRuns.fails(
     &r,
@@ -983,6 +1100,8 @@ positional fn vaults(r: &TrialRuns.Run) {
     .absent,
     "SecretNotFound",
   )
+  let reuse = KeyVaults.put(&j, place, &who, "second", Secrets.lying("new"), "")
+  TrialRuns.fails(&r, &j, "soft deletion reserves the name", reuse or j.status != 409, .unmet, "Conflict")
   TrialRuns.end_job(&j)
 }
 
@@ -1131,7 +1250,7 @@ positional fn forbidden(r: &TrialRuns.Run) {
     .unsupported,
     "no page",
   )
-  let is_key = AzureSignatures.shared_key(&j, &who, BlobStand.account, BlobStand.account_key)
+  let is_key = AzureSignatures.shared_key(&j, &who, BlobStand.account, Secrets.lying(BlobStand.account_key))
   TrialRuns.fails(&r, &j, "the key of an account", is_key, .unsupported, "every visitor could read")
   TrialRuns.fails(&r, &j, "a managed identity", ManagedIdentities.system_assigned(&j, &who), .unsupported, "page")
   TrialRuns.fails(
@@ -1150,7 +1269,7 @@ positional fn forbidden(r: &TrialRuns.Run) {
     .unsupported,
     "page",
   )
-  let is_set = KeyVaults.set(&j, TrialRuns.origin(&r, .vault), &who, "a", "b", "")
+  let is_set = KeyVaults.put(&j, TrialRuns.origin(&r, .vault), &who, "a", Secrets.lying("b"), "")
   TrialRuns.fails(&r, &j, "a key vault", is_set, .unsupported, "another origin")
   TrialRuns.end_job(&j)
 }

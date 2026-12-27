@@ -39,9 +39,19 @@ A token is wanted of the tenant of the credential. Another one that a service na
 
 ## Links
 
-`Storage.link` signs by the key of an account if the credential is one, else by a user delegation.
-`AzureBlobs.delegated_link` also takes an address range, a correlation id, and whom the link is for. The service only
-writes that agent (`saoid`) into its log and does not check it.
+`Storage.link` returns a `Secrets.Secret`. Reveal it only to send the request. An account key signs a service SAS.
+With an Entra principal the box obtains and reuses a user delegation key for up to seven days. A supplied SAS
+cannot sign another one. Use `AzureSignatures.sas` with the exact account endpoint to consume a SAS query.
+
+`AzureBlobs.delegated_link` takes `AzureSignatures.Sas`. An authorized object ID (`saoid`) asserts authorization
+without an extra POSIX ACL check. A delegated user object ID (`sduoid`) requires that user's bearer token too.
+
+## Secrets
+
+`KeyVaults.put` takes a `Secrets.Secret` and creates a version. `get` returns one. `list` replaces a
+`KeyVaults.Page` while its marker leads to another page. `remove` soft-deletes all versions and reserves the name.
+Use `Jobs.code` for known error codes. The complete untrusted response is available in `j.error_body` and can
+contain secrets. Never log it.
 
 ## What a page needs
 

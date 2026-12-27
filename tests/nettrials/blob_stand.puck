@@ -112,7 +112,7 @@ export positional fn blobs(t: &Stands.Talk) {
       for i in 1..max(d.nodes.count, 1) {
         let one = d.nodes.used()[i] else { break }
         let found = &ThingStand.staged(&t, box, a.name, "", one.text, 0)
-        if one.name != "Latest" or length(found) == 0 {
+        if one.name != "Uncommitted" or length(found) == 0 {
           let _ = Stands.refuse_xml(&t, 400, "InvalidBlockList", "The specified block list is invalid.")
           return
         }
@@ -142,16 +142,42 @@ export positional fn blobs(t: &Stands.Talk) {
     return
   }
   if t.method == "DELETE" {
+    if a.name == "snapshots" {
+      let selection = Stands.header(&t, "x-ms-delete-snapshots")
+      if selection == "only" {
+        let _ = Stands.answer(&t, 202, "", "")
+        return
+      }
+      if selection != "include" {
+        let _ = Stands.refuse_xml(
+          &t,
+          409,
+          "SnapshotsPresent",
+          "This operation is not permitted while the blob has snapshots.",
+        )
+        return
+      }
+    }
     own[0].is_there = false
     let _ = Stands.answer(&t, 202, "", "")
     return
   }
   let range = Stands.header(&t, "x-ms-range")
   ThingStand.give(&t, &own[0], if range != "" then range else Stands.header(&t, "Range"))
+  if t.status == 416 { Stands.put_header(&t, "x-ms-error-code", "InvalidRange") }
 }
 
 positional fn list(t: &Stands.Talk, box: [u8]) {
   let j = &Stands.job_of(&t)[0]
+  if Stands.asked(&t, "prefix") == "no-etag" {
+    let _ = Stands.answer(
+      &t,
+      200,
+      "application/xml",
+      "<EnumerationResults><Blobs><Blob><Name>no-etag</Name><Properties><Content-Length>0</Content-Length></Properties></Blob></Blobs><NextMarker/></EnumerationResults>",
+    )
+    return
+  }
   let all = stack(Lists.List(ThingStand.Line))
   let most = Texts.parse_u64(text = Stands.asked(&t, "maxresults")) else 5000
   let has_more = ThingStand.lines_of(
@@ -387,6 +413,7 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
     "\n",
     Stands.asked(&t, "ses"),
     "\n",
+    if is_delegated and Stands.asked(&t, "sv") == "2026-04-06" then "\n\n" else "",
     Stands.asked(&t, "rscc"),
     "\n",
     Stands.asked(&t, "rscd"),
@@ -402,6 +429,17 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   let key = if is_delegated then key_for(&t, Stands.asked(&t, "skoid"), Stands.asked(&t, "ske")) else account_key
   if Stands.asked(&t, "sig") != sign(&t, key, all.used()) {
     return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "Signature did not match.")
+  }
+  if Stands.asked(&t, "sduoid") != "" {
+    let claims = stack(JsonTrees.Tree)
+    if not Stands.is_ticket(&t, Stands.bearer(&t), &claims) or claims.text_of("oid") != Stands.asked(&t, "sduoid") {
+      return Stands.refuse_xml(
+        &t,
+        403,
+        "AuthenticationFailed",
+        "This link requires a bearer token for the specified user.",
+      )
+    }
   }
   let now = Stands.now(&t)
   let until = Dates.read_rfc3339(text = Stands.asked(&t, "se")) else 0
@@ -448,7 +486,7 @@ positional fn delegation_key(t: &Stands.Talk) {
   let from = Dates.read_rfc3339(text = d.text_of(0, "Start")) else 0
   let until = Dates.read_rfc3339(text = d.text_of(0, "Expiry")) else 0
   let now = Stands.now(&t)
-  if from == 0 or until <= now or until > now + 7 * 86400 {
+  if from == 0 or until <= now or until > now + 7 * 86400 or until > sat(from + 7 * 86400) {
     let _ = Stands.refuse_xml(&t, 400, "InvalidXmlNodeValue", "a key holds for seven days at most")
     return
   }
@@ -477,17 +515,12 @@ export positional fn vault(t: &Stands.Talk) {
   let d = stack(JsonTrees.Tree)
   let token = Stands.bearer(&t)
   if token == "" or not Stands.is_ticket(&t, token, &d) or d.text_of("aud") != vault_scope {
+    let tenant = if Stands.text_of(&s, "vault moved") != "" then EntraStand.other_tenant else EntraStand.tenant
     Stands.put_header(
       &t,
       "WWW-Authenticate",
       j.room.joined([
-        "Bearer authorization=\"",
-        Stands.origin_of(&s, .entra),
-        "/",
-        EntraStand.tenant,
-        "\", resource=\"",
-        vault_scope,
-        "\""
+        "Bearer authorization=\"", "https://login.microsoftonline.com/", tenant, "\", resource=\"", vault_scope, "\""
       ]),
     )
     let _ = Stands.answer(
@@ -498,9 +531,18 @@ export positional fn vault(t: &Stands.Talk) {
     )
     return
   }
-  if Stands.asked(&t, "api-version") == "" or Texts.nth_part(t.path, '/', 1) != "secrets" { return }
+  if Stands.asked(&t, "api-version") != "2026-04-01" or Texts.nth_part(t.path, '/', 1) != "secrets" { return }
   let name = Texts.nth_part(t.path, '/', 2)
   if name == "" {
+    if Stands.text_of(&s, "bad vault page") != "" {
+      let _ = Stands.answer(
+        &t,
+        200,
+        "application/json",
+        "{\"value\":[],\"nextLink\":\"https://example.invalid/secrets?api-version=x\"}",
+      )
+      return
+    }
     let all = stack(Lists.List(ThingStand.Line))
     let has_more = ThingStand.lines_of(&t, "vault", "", "", Stands.asked(&t, "after"), 2, &all)
     let _ = Stands.answer(&t, 200, "application/json", "{\"value\":[")
@@ -521,7 +563,7 @@ export positional fn vault(t: &Stands.Talk) {
     }
     Stands.put(&t, ["],\"nextLink\":"])
     if has_more {
-      Stands.put(&t, ["\"", Stands.origin_of(&s, .vault), "/secrets?api-version=7.4&after=", last, "\"}"])
+      Stands.put(&t, ["\"", Stands.origin_of(&s, .vault), "/secrets?api-version=2026-04-01&after=", last, "\"}"])
     } else {
       Stands.put(&t, ["null}"])
     }
@@ -529,6 +571,21 @@ export positional fn vault(t: &Stands.Talk) {
   }
   let own = &ThingStand.find(&t, "vault", name)
   if t.method == "PUT" {
+    if any(for deleted in s.things.used() {
+      deleted.door == t.door and deleted.box == "vault" and not deleted.is_there and deleted.name == name
+    }) {
+      let _ = Stands.answer(
+        &t,
+        409,
+        "application/json",
+        "{\"error\":{\"code\":\"Conflict\",\"message\":\"The name is reserved.\",\"innererror\":{\"code\":\"ObjectIsDeletedButRecoverable\"}}}",
+      )
+      return
+    }
+    if name == "reflection" {
+      let _ = Stands.answer(&t, 400, "application/json", "{\"error\":{\"code\":\"brief\",\"message\":\"brief\"}}")
+      return
+    }
     if not d.read_from(t.body, &j.room) or d.text_of("value") == "" {
       let _ = Stands.answer(
         &t,
@@ -558,7 +615,7 @@ export positional fn vault(t: &Stands.Talk) {
   let body: [u8] = JsonRooms.text_of(
     value = Told(
       value = found[0].pieces[0] else "",
-      id = j.room.joined([Stands.origin_of(&s, .vault), "/secrets/", name, "/1"]),
+      id = j.room.joined([Stands.origin_of(&s, .vault), "/secrets/", name, "/11111111111111111111111111111111"]),
     ),
     indent = 0,
     more = &j.room,

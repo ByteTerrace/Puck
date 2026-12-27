@@ -24,12 +24,17 @@ raw module Storage
 import HttpRequests
 import Jobs
 import Lists
+import Secrets
 import Surroundings
 import Texts
+
+// Upper bound on the shared work queue. Services choose their own part limit up to this many.
+const upload_limit: u32 = 50000
 
 /// A container, and how to reach it. The section of a service fills it. It lives as long as the base.
 export struct Box {
   name: [u8] = ""            /// The container.
+  part_limit: u32 in 1..=upload_limit = 10000    /// Maximum parts per upload, set by the service.
   does: u64 = 0              /// The address of a `fn(job, own, act: u32, call: ptr) -> u32`.
   own: u64 = 0               /// What the service needs for it.
 }
@@ -105,7 +110,7 @@ export struct Call {
   size: u64 = 0
   part: Part
   got: u64 = 0
-  url: [u8] = ""
+  url: Secrets.Secret = Secrets.Secret()
   thing: ptr = null            // Where what is known of the thing goes ([Thing]).
   page: ptr = null             // The [Page] of a list.
 }
@@ -141,7 +146,12 @@ export positional fn take_range(
   let range = HttpRequests.header(&response, "Content-Range")
   let total = Texts.parse_u64(text = Texts.nth_part(range, '/', 1)) else greatest(u64)
   if not is_there {
-    if response.status != 416 { return false }
+    if response.status != 416
+        or total == greatest(u64)
+        or call.from < total
+        or range != j.room.joined(["bytes */", j.room.decimal(total)]) {
+      return false
+    }
     j.clear()
     call.got = 0
     if total != greatest(u64) { t.size = total }
@@ -150,8 +160,17 @@ export positional fn take_range(
   t.kind = HttpRequests.header(&response, "Content-Type")
   call.got = length(response.body)
   if response.status == 206 {
-    if not Texts.starts_with(text = range, front = j.room.joined(["bytes ", j.room.decimal(call.from), "-"]))
-        or total == greatest(u64) {
+    let last = sat(sat(call.from + call.got) - 1)
+    if total == greatest(u64)
+        or call.got == 0
+        or range != j.room.joined([
+              "bytes ",
+              j.room.decimal(call.from),
+              "-",
+              j.room.decimal(last),
+              "/",
+              j.room.decimal(total)
+            ]) {
       return j.fail(.failed, [what, ": the service gave another range than the one asked for"])
     }
     t.size = total
@@ -210,16 +229,22 @@ export positional fn look(j: &Jobs.Job, box: &Box, name: [u8], how: &How, thing:
 export positional fn list(j: &Jobs.Job, box: &Box, page: &Page) -> bool {
   let call = stack(Call)
   new_call(&call, "", &stack(How), &stack(Thing))
+  let before = page
   page.things = Lists.List(memory = [])
   call.page = address(page)
-  return does(&j, &box, .list, &call)
+  if does(&j, &box, .list, &call) { return true }
+  page = before
+  return false
 }
 
 /// Takes the thing [name] away. It says `true` as well if there was none, which only some services tell.
 export positional fn remove(j: &Jobs.Job, box: &Box, name: [u8], how: &How) -> bool {
   let call = stack(Call)
   new_call(&call, name, &how, &stack(Thing))
-  return does(&j, &box, .remove, &call) or (j.why == .absent and not is_no_container(&j))
+  if does(&j, &box, .remove, &call) { return true }
+  if j.why != .absent or is_no_container(&j) { return false }
+  j.clear()
+  return true
 }
 
 positional fn is_no_container(j: &Jobs.Job) -> bool {
@@ -235,13 +260,13 @@ export positional fn note(j: &Jobs.Job, box: &Box, name: [u8], how: &How, thing:
 }
 
 /// Returns an address with which anybody can do with the thing [name] what [link] says and nothing else, as long as it
-/// says, or an empty text once the job says why not. Without a name it is for all of the container, where the service
+/// says, or an empty secret once the job says why not. Without a name it is for all of the container, where the service
 /// has that. Whoever reads the address has the right that is in it: do not write it into a log.
-export positional fn link(j: &Jobs.Job, box: &Box, name: [u8], link: &Link) -> [u8] {
+export positional fn link(j: &Jobs.Job, box: &Box, name: [u8], link: &Link) -> Secrets.Secret {
   let call = stack(Call)
   new_call(&call, name, &stack(How), &stack(Thing))
   call.link = link
-  return if does(&j, &box, .link, &call) then call.url else ""
+  return if does(&j, &box, .link, &call) then call.url else Secrets.Secret()
 }
 
 // ---- In parts
@@ -311,7 +336,7 @@ fn lane(given: ptr) -> u32 {
 
 positional fn work(w: &Work, j: &Jobs.Job) {
   j.until = w.until
-  while atomic_add(u32, address(w.failed), 0) == 0 bound most_parts + 1 {
+  while atomic_add(u32, address(w.failed), 0) == 0 bound upload_limit + 1 {
     let number = atomic_add(u32, address(w.next), 1)
     if number >= w.count { return }
     if (w.is_done[number] else '1') == '1' { continue }
@@ -323,6 +348,7 @@ positional fn work(w: &Work, j: &Jobs.Job) {
       let first = &Jobs.at_address(w.first)[0]
       let _ = first.fail(j.why, [j.reason()])
       first.note(j.status, Jobs.code(&j))
+      first.error_body = Secrets.kept(Secrets.reveal(j.error_body), &first.room)
     }
     return
   }
@@ -410,13 +436,27 @@ positional fn go(w: &Work, j: &Jobs.Job, lanes: u32) -> bool {
   return false
 }
 
+// Round up twice, first to whole bytes and then to MiB. Subtract before dividing, even for a maximum file size.
+positional fn upload_width(size: u64, limit: u32 in 1..=upload_limit, least: u64 in 5242880..=1 << 30) -> u64 {
+  let mib: u64 = 1 << 20
+  let needed = sat(size - 1) / limit
+  return if needed < least then least else sat((needed / mib + 1) * mib)
+}
+
+property(size: u64, limit: u32 in 1..=upload_limit) {
+  let width = upload_width(size, limit, 8388608)
+  width >= 8388608 and sat(size - 1) / width < limit
+}
+
 // Sends what [w] names in parts, and puts them together.
 positional fn send_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &Thing) -> bool {
   w.box = box
   w.how = how
   w.goes_up = true
-  w.part_bytes = part_size(w.size, wanted_part(&how))
-  w.count = u32(min((w.size + w.part_bytes - 1) / w.part_bytes else 1, most_parts + 1))
+  w.part_bytes = upload_width(w.size, box.part_limit, wanted_part(&how))
+  w.count = u32(1 + sat(w.size - 1) / w.part_bytes) else {
+    return j.fail(.wrong, ["too many parts for an upload"])
+  }
   let begun = stack(Call)
   new_call(&begun, w.name, &how, &thing)
   begun.size = w.size
@@ -437,6 +477,7 @@ positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   let status = j.status
   let text = j.room.copy(j.reason())
   let code = j.room.copy(Jobs.code(&j))
+  let error_body = j.error_body
   let call = stack(Call)
   new_call(&call, w.name, &how, &stack(Thing))
   call.upload = w.upload
@@ -444,6 +485,7 @@ positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   let _ = j.fail(why, [text])
   j.why = why
   j.note(status, code)
+  j.error_body = error_body
 }
 
 // Puts the parts that are there together.
@@ -488,7 +530,10 @@ export positional fn upload(j: &Jobs.Job, box: &Box, name: [u8], bytes: [u8], ho
 export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8], how: &How, thing: &Thing) -> bool {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
   if file == 0 { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
-  let size = Surroundings.size_of(file) else 0
+  let size = Surroundings.size_of(file) else {
+    Surroundings.close_file(file)
+    return j.fail(.wrong, ["cannot determine the size of the upload file"])
+  }
   var is_done = false
   if size <= wanted_part(&how) {
     Surroundings.close_file(file)

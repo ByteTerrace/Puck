@@ -80,6 +80,7 @@ export struct Job {
   until: u64                         /// The nanosecond of [Surroundings.now] at which the work has to be done, or 0.
   why: Why                           /// Why the last call did not work.
   status: u32                        /// The status that the service answered then, or 0.
+  error_body: Secrets.Secret           /// Untrusted service error bytes until the next call. May contain credentials.
   code: [u8; 64]                     // What the service calls it.
   code_count: u32 in 0..=64
   text: [u8; reason_bytes]
@@ -330,6 +331,7 @@ export positional fn file(j: &Job, path: [u8], most: u64) -> [u8]? {
 
 /// Forgets why something did not work.
 export positional fn clear(j: &Job) {
+  j.error_body = Secrets.Secret()
   j.why = .nothing
   j.status = 0
   j.code_count = 0
@@ -340,6 +342,7 @@ export positional fn clear(j: &Job) {
 /// Notes [why], or [Why.late] once the time of [limit] is over, and says it by [parts]. Returns `false`, so that a
 /// function can return it.
 export positional fn fail(j: &Job, why: Why, parts: [[u8]]) -> bool {
+  j.error_body = Secrets.Secret()
   // Whoever gives up at the end of the time knows only what it waited for in vain.
   j.why = if is_over(&j) then .late else why
   j.status = 0

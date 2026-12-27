@@ -19,9 +19,78 @@ import Surroundings
 import Texts
 import Urls
 import Views
+import Uuids
 
 /// The version of the storage services that everything here speaks (`x-ms-version`).
-export const version: [u8] = "2025-07-05"
+export const version: [u8] = "2026-04-06"
+
+/// Time ceiling for a delegation key and for links under the Storage contract.
+export const week: u32 = 7 * 24 * 60 * 60
+
+// Storage account naming rules and the two Blob endpoint formats. Private Link uses the normal hostname.
+positional fn is_account(name: [u8]) -> bool {
+  return length(name) >= 3
+      and length(name) <= 24
+      and all(for c in name { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) })
+}
+
+/// Returns the account at a Blob endpoint, or empty for an untrusted address. Only loopback uses path addressing.
+export positional fn account_name(url: &Urls.Url) -> [u8] {
+  if url.is_v6 { return "" }
+  if url.scheme == "http" and url.host == "127.0.0.1" {
+    let name = Texts.nth_part(url.path, '/', 1)
+    return if is_account(name) then name else ""
+  }
+  if url.scheme != "https" or url.port != 443 { return "" }
+  let r = stack(Texts.Cursor(rest = url.host))
+  let name = r.read_part('.')
+  if not is_account(name) { return "" }
+  for suffix in stack(["blob.core.windows.net", "blob.core.usgovcloudapi.net", "blob.core.chinacloudapi.cn"]) {
+    if r.rest == suffix { return name }
+  }
+  let zone = r.read_part('.')
+  if r.rest == "blob.storage.azure.net"
+      and length(zone) == 3
+      and zone[0] == 'z'
+      and Texts.is_digit(c = zone[1])
+      and Texts.is_digit(c = zone[2]) {
+    return name
+  }
+  return ""
+}
+
+example {
+  let url = stack(Urls.Url)
+  Urls.read(text = "https://abc.z99.blob.storage.azure.net", to = &url) and account_name(&url) == "abc"
+  for bad in stack([
+    "https://abc.blob.core.windows.net.example",
+    "http://169.254.169.254/abc",
+    "https://abc.z00.blob.storage.azure.net:444",
+    "https://abc.example",
+  ]) {
+    Urls.read(text = bad, to = &url) and account_name(&url) == ""
+  }
+}
+
+// Authorize with Shared Key. Only runs outside quoted strings collapse, including tabs.
+positional fn normalized(j: &Jobs.Job, value: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  var quoted = false
+  var escape = false
+  var space = false
+  for c in value {
+    if not quoted and (c == ' ' or c == '\t') {
+      space = to.count != 0
+      continue
+    }
+    if space { j.room.push(&to, ' ') }
+    space = false
+    if not escape and c == '"' { quoted = not quoted }
+    escape = quoted and not escape and c == '\\'
+    j.room.push(&to, c)
+  }
+  return to.used()
+}
 
 struct Pair { name: [u8] = "" value: [u8] = "" }
 
@@ -36,6 +105,13 @@ export positional fn string_to_sign(
   size: u64,
 ) -> [u8] {
   let all = stack(Lists.List(u8))
+  for i in 0..length(headers) {
+    let h = headers[i]
+    if any(for prev in headers[0..i] { Texts.is_same_word(a = h.name, b = prev.name) }) {
+      let _ = j.fail(.wrong, ["Shared Key: combine duplicate headers before signing"])
+      return ""
+    }
+  }
   for name in stack([
     "",
     "Content-Encoding",
@@ -52,6 +128,7 @@ export positional fn string_to_sign(
   ]) {
     let value = if name == "" then method
         else if name == "Content-Length" then (if size == 0 then "" else j.room.decimal(size))
+        else if name == "Date" and Http.header_of(headers, "x-ms-date") != "" then ""
         else Http.header_of(headers, name)
     j.room.push_all(&all, value)
     j.room.push(&all, '\n')
@@ -62,7 +139,7 @@ export positional fn string_to_sign(
     let name = j.room.copy(one.name)
     for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
     if Texts.starts_with(text = name, front = "x-ms-") {
-      j.room.push(&own, Pair(name = name, value = Texts.trimmed(one.value)))
+      j.room.push(&own, Pair(name = name, value = normalized(&j, one.value)))
     }
   }
   j.room.sort(items = &own.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
@@ -73,8 +150,16 @@ export positional fn string_to_sign(
   while r.rest != "" bound greatest(u32) {
     let pair = stack(Texts.Cursor(rest = r.read_part('&')))
     let name = j.room.copy(decoded(&j, pair.read_part('=')))
+    let value = decoded(&j, pair.rest)
+    if name == ""
+        or any(for c in name { c == ':' or c <= ' ' })
+        or any(for c in value { c == '\r' or c == '\n' })
+        or (value == "" and pair.rest != "") {
+      let _ = j.fail(.wrong, ["Shared Key: check the query names and percent escapes"])
+      return ""
+    }
     for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
-    j.room.push(&query, Pair(name = name, value = decoded(&j, pair.rest)))
+    j.room.push(&query, Pair(name = name, value = value))
   }
   j.room.sort(items = &query.used(), less = (a, b) {
     Views.is_less(a = a.name, b = b.name) or (a.name == b.name and Views.is_less(a = a.value, b = b.value))
@@ -96,17 +181,17 @@ positional fn decoded(j: &Jobs.Job, text: [u8]) -> [u8] {
   return Urls.decode(text = text, form = false, to = &to) else ""
 }
 
-/// Returns the signature of [text] under [key], both as the service has them: in Base64. An empty text if [key] is no
-/// Base64, or if the job has no memory.
-export positional fn sign(j: &Jobs.Job, key: [u8], text: [u8]) -> [u8] {
-  let bytes: &[u8] = j.room.zeros(length(key))
-  let own = Base64.decode(text = key, to = &bytes, form = .plain) else ""
-  if length(own) == 0 { return "" }
-  // The signature goes with the request, for all to read.
+// Base64 decoders and wire writers take byte views. Keep both copies in the job's wiped arena.
+positional fn sign(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secret {
+  let bytes: &[u8] = j.room.zeros(key.count)
+  let own = Base64.decode(text = Secrets.reveal(key), to = &bytes, form = .plain) else ""
+  if length(own) == 0 { return Secrets.Secret() }
   let mac = stack([u8; Hmac.mac_bytes])
   Hmac.mac_revealed(own, text, &mac)
-  let to: &[u8] = j.room.zeros(44)
-  return Base64.encode(bytes = mac, to = &to, form = .plain) else ""
+  let to: &[u8] = j.room.zeros(Base64.encoded_length(length(mac), .plain))
+  let result = Secrets.lying(Base64.encode(bytes = mac, to = &to, form = .plain) else "")
+  erase(&mac)
+  return result
 }
 
 // ---- The key of an account
@@ -115,7 +200,7 @@ struct Account { name: [u8] key: Secrets.Secret }
 
 /// The key [key] of the storage account [account], in Base64 as the portal shows it. Whoever has it may do anything in
 /// the account, so a principal with a role is better ([Entra], [ManagedIdentities]).
-export positional fn shared_key(j: &Jobs.Job, to: &Credentials.Credential, account: [u8], key: [u8]) -> bool {
+export positional fn shared_key(j: &Jobs.Job, to: &Credentials.Credential, account: [u8], key: Secrets.Secret) -> bool {
   j.clear()
   to = Credentials.Credential()
   if Surroundings.is_page() {
@@ -126,13 +211,17 @@ export positional fn shared_key(j: &Jobs.Job, to: &Credentials.Credential, accou
       ],
     )
   }
-  let room: &[u8] = j.room.zeros(length(key))
-  let bytes = Base64.decode(text = key, to = &room, form = .plain) else ""
-  if account == "" or length(bytes) == 0 {
+  let room: &[u8] = j.room.zeros(key.count)
+  let bytes = Base64.decode(text = Secrets.reveal(key), to = &room, form = .plain) else ""
+  if j.room.short { return j.short() }
+  if not is_account(account) or length(bytes) == 0 {
     return j.fail(.wrong, ["shared key: it takes the name of an account and its key"])
   }
   let base = &j.base_of()[0].room
-  let own: &[Account] = base.copy(stack([Account(name = base.copy(account), key = Secrets.kept(key, &base))]))
+  let own: &[Account] = base.copy(stack([
+    Account(name = base.copy(account), key = Secrets.kept(Secrets.reveal(key), &base))
+  ]))
+  if base.short or j.room.short { return j.short() }
   to = Credentials.Credential(
     name = "shared key",
     gives = u64(address(give_key)),
@@ -155,14 +244,6 @@ fn give_key(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
 /// Whether [who] signs with the key of an account.
 export positional fn is_shared_key(who: &Credentials.Credential) -> bool { return who.gives == u64(address(give_key)) }
 
-/// The name and the key of an account that [who] has, for a link that it signs.
-export positional fn key_of(who: &Credentials.Credential, key: &Secrets.Secret) -> [u8] {
-  if not is_shared_key(&who) { return "" }
-  let own = &account_at(ptr(who.own))[0]
-  key = own.key
-  return own.name
-}
-
 fn apply_key(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
@@ -172,33 +253,48 @@ fn apply_key(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let date = j.room.copy(Dates.http(seconds = min(now, Dates.seconds_end - 1), to = &stack([u8; Dates.longest])))
   Credentials.put_header(&j, &asked, "x-ms-date", date)
   let url = stack(Urls.Url)
-  if not Urls.read(text = asked.message.url, to = &url) {
-    let _ = j.fail(.wrong, ["shared key: the address is none"])
+  if not Urls.read(text = asked.message.url, to = &url) or account_name(&url) != account.name {
+    let _ = j.fail(.wrong, ["shared key: the endpoint must belong to this account"])
     return 0
   }
   let message = &asked.message
   let text = string_to_sign(&j, account.name, message.method, &url, message.headers, length(message.body))
-  let signature = sign(&j, Secrets.reveal(Credentials.grant_at(grant)[0].value), text)
-  if signature == "" {
+  if text == "" { return 0 }
+  let signature = sign(&j, Credentials.grant_at(grant)[0].value, text)
+  if not Secrets.is_there(signature) {
     let _ = if j.room.short then j.short() else j.fail(.wrong, ["shared key: the key of the account is no Base64"])
     return 0
   }
-  Credentials.put_header(&j, &asked, "Authorization", j.room.joined(["SharedKey ", account.name, ":", signature]))
-  return if j.room.short then 0 else 1
+  Credentials.put_header(
+    &j,
+    &asked,
+    "Authorization",
+    j.room.joined(["SharedKey ", account.name, ":", Secrets.reveal(signature)]),
+  )
+  if j.room.short { let _ = j.short() return 0 }
+  return 1
 }
 
 // ---- An address with a signature in it
 
-/// A shared access signature that somebody handed over, with or without the `?` in front of it.
-export positional fn handed_over(j: &Jobs.Job, to: &Credentials.Credential, signature: [u8]) -> bool {
+/// Uses an existing Blob or container SAS query, with or without its leading question mark. Pin the exact account
+/// [endpoint] used by AzureBlobs.open. The service checks the signature and any policy.
+export positional fn sas(j: &Jobs.Job, to: &Credentials.Credential, endpoint: [u8], signature: Secrets.Secret) -> bool {
   j.clear()
-  let bare: [u8] = signature[if Texts.starts_with(text = signature, front = "?") then 1 else 0..] else ""
-  if Urls.value_of(pairs = bare, name = "sig") == none {
-    to = Credentials.Credential()
-    return j.fail(.wrong, ["shared access signature: there is no `sig` in it"])
+  to = Credentials.Credential()
+  let at = stack(Urls.Url)
+  if not Urls.read(text = endpoint, to = &at)
+      or account_name(&at) == ""
+      or any(for c in endpoint { c == '?' or c == '#' }) {
+    return j.fail(.wrong, ["SAS: supply the Blob account endpoint without a query"])
   }
+  let input = stack(Texts.Cursor(rest = Secrets.reveal(signature)))
+  let _ = input.consume_prefix("?")
+  let bare = input.rest
+  if not valid_query(&j, bare) { return false }
   let base = &j.base_of()[0].room
-  let own: &[Account] = base.copy(stack([Account(name = "", key = Secrets.kept(bare, &base))]))
+  let own: &[Account] = base.copy(stack([Account(name = base.copy(endpoint), key = Secrets.kept(bare, &base))]))
+  if base.short or j.room.short { return j.short() }
   to = Credentials.Credential(
     name = "shared access signature",
     gives = u64(address(give_signature)),
@@ -217,17 +313,33 @@ fn give_signature(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
 fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
-  let text = Secrets.reveal(account_at(own)[0].key)
-  // A second try finds it there already.
-  if Texts.find(text = asked.message.url, part = text) != none { return 1 }
+  let saved = &account_at(own)[0]
+  let at = stack(Urls.Url)
+  let endpoint = stack(Urls.Url)
+  if not Urls.read(text = asked.message.url, to = &at)
+      or not Urls.read(text = saved.name, to = &endpoint)
+      or not Urls.same_origin(a = &at, b = &endpoint)
+      or account_name(&at) != account_name(&endpoint) {
+    let _ = j.fail(.wrong, ["SAS: the request is for another account"])
+    return 0
+  }
+  let text = Secrets.reveal(saved.key)
+  // A retry can carry this exact suffix already. A substring of the path is never a credential.
+  if at.query == text { return 1 }
+  if at.query != "" {
+    let suffix = j.room.joined(["&", text])
+    if j.room.short { let _ = j.short() return 0 }
+    if Texts.ends_with(text = at.query, end = suffix) { return 1 }
+  }
   let sign = if Texts.find(text = asked.message.url, part = "?") == none then "?" else "&"
   asked.message.url = j.room.joined([asked.message.url, sign, text])
-  return if j.room.short then 0 else 1
+  if j.room.short { let _ = j.short() return 0 }
+  return 1
 }
 
 /// What a signature lets whoever has it do, in the letters of the service and in their order: those of a container, or
 /// of a blob, which have no `l`.
-export struct Terms {
+export struct Sas {
   account: [u8] = ""
   container: [u8] = ""
   blob: [u8] = ""              /// Empty for all of the container.
@@ -239,19 +351,20 @@ export struct Terms {
   version_id: [u8] = ""
   // For a user delegation alone:
   correlation: [u8] = ""
-  agent: [u8] = ""             /// The object id of whom the service takes for the one who asks (`saoid`).
-  user: [u8] = ""              /// The object id of the only user who may use it (`sduoid`).
+  /// The object id of whom the service takes for the one who asks (`saoid`).
+  authorized_object_id: [u8] = ""
+  delegated_user_object_id: [u8] = ""              /// The object id of the only user who may use it (`sduoid`).
 }
 
-/// The key that Entra ID gives a principal ("Get User Delegation Key").
-export struct Delegation {
+/// The key that Blob Storage gives a principal ("Get User Delegation Key").
+export struct UserDelegationKey {
   object: [u8] = ""
   tenant: [u8] = ""
   start: [u8] = ""
   expiry: [u8] = ""
   service: [u8] = ""
   version: [u8] = ""
-  value: [u8] = ""
+  value: Secrets.Secret = Secrets.Secret()
 }
 
 positional fn time_text(j: &Jobs.Job, seconds: u64) -> [u8] {
@@ -259,13 +372,13 @@ positional fn time_text(j: &Jobs.Job, seconds: u64) -> [u8] {
   return j.room.copy(Dates.rfc3339(seconds = min(seconds, Dates.seconds_end - 1), to = &stack([u8; Dates.longest])))
 }
 
-positional fn resource_kind(t: &Terms) -> [u8] {
+positional fn resource_kind(t: &Sas) -> [u8] {
   return if t.blob == "" then "c" else if t.version_id != "" then "bv" else "b"
 }
 
-positional fn protocols(t: &Terms) -> [u8] { return if t.is_open then "https,http" else "https" }
+positional fn protocols(t: &Sas) -> [u8] { return if t.is_open then "https,http" else "https" }
 
-positional fn canonical(j: &Jobs.Job, t: &Terms) -> [u8] {
+positional fn canonical(j: &Jobs.Job, t: &Sas) -> [u8] {
   if t.blob == "" { return j.room.joined(["/blob/", t.account, "/", t.container]) }
   return j.room.joined(["/blob/", t.account, "/", t.container, "/", t.blob])
 }
@@ -280,7 +393,7 @@ positional fn lines(j: &Jobs.Job, texts: [[u8]]) -> [u8] {
 }
 
 /// Returns what a service SAS signs, by the layout of version 2020-12-06 and later.
-export positional fn service_text(j: &Jobs.Job, t: &Terms) -> [u8] {
+export positional fn service_string_to_sign(j: &Jobs.Job, t: &Sas) -> [u8] {
   return lines(
     &j,
     [
@@ -304,8 +417,8 @@ export positional fn service_text(j: &Jobs.Job, t: &Terms) -> [u8] {
   )
 }
 
-/// Returns what a user delegation SAS signs, by the layout of version 2025-07-05.
-export positional fn delegation_text(j: &Jobs.Job, t: &Terms, d: &Delegation) -> [u8] {
+// Version 2026-04-06 adds two lines before the response overrides, even without srh and srq.
+positional fn delegation_string_to_sign(j: &Jobs.Job, t: &Sas, d: &UserDelegationKey) -> [u8] {
   return lines(
     &j,
     [
@@ -319,17 +432,19 @@ export positional fn delegation_text(j: &Jobs.Job, t: &Terms, d: &Delegation) ->
       d.expiry,
       d.service,
       d.version,
-      t.agent,
+      t.authorized_object_id,
       "",                          // signedUnauthorizedUserObjectId
       t.correlation,
       "",                          // signedKeyDelegatedUserTenantId
-      t.user,
+      t.delegated_user_object_id,
       t.addresses,
       protocols(&t),
       version,
       resource_kind(&t),
       t.version_id,
       "",                          // signedEncryptionScope
+      "",                          // canonicalized signed request headers
+      "",                          // canonicalized signed request query parameters
       "",                          // rscc, rscd, rsce, rscl and rsct
       "",
       "",
@@ -348,12 +463,43 @@ positional fn put(j: &Jobs.Job, to: &Lists.List(u8), name: [u8], value: [u8]) {
   for c in value { j.room.push_all(&to, Urls.encoded(c, false, &one)) }
 }
 
-/// Returns the parameters of a signature for [t], signed with [key], the key of the account or that of [d], which has
-/// no object for the first. An empty text if [key] is no Base64, or if the job has no memory.
-export positional fn signed(j: &Jobs.Job, t: &Terms, d: &Delegation, key: [u8]) -> [u8] {
-  let is_delegated = d.object != ""
-  let signature = sign(&j, key, if is_delegated then delegation_text(&j, &t, &d) else service_text(&j, &t))
-  if signature == "" { return "" }
+/// Signs the parameters of a validated service or delegation SAS. The account key never leaves its credential. Returns
+/// an empty secret on failure. The result lives in the job.
+export positional fn sign_sas(
+  j: &Jobs.Job,
+  t: &Sas,
+  d: &UserDelegationKey,
+  who: &Credentials.Credential,
+) -> Secrets.Secret {
+  let is_delegated = not is_shared_key(&who)
+  if not validate(&j, &t, j.now(), is_delegated) { return Secrets.Secret() }
+  if is_delegated
+      and (d.service != "b"
+          or d.version != version
+          or Uuids.read(d.object) == none
+          or Uuids.read(d.tenant) == none
+          or (Dates.read_rfc3339(text = d.expiry) else 0) < t.expiry) {
+    let _ = j.fail(.wrong, ["SAS: expected a Blob delegation key valid through expiry"])
+    return Secrets.Secret()
+  }
+  var key = d.value
+  if not is_delegated {
+    let account = &account_at(ptr(who.own))[0]
+    if account.name != t.account {
+      let _ = j.fail(.wrong, ["SAS: the key belongs to another account"])
+      return Secrets.Secret()
+    }
+    key = account.key
+  }
+  let signature = sign(
+    &j,
+    key,
+    if is_delegated then delegation_string_to_sign(&j, &t, &d) else service_string_to_sign(&j, &t),
+  )
+  if not Secrets.is_there(signature) {
+    let _ = if j.room.short then j.short() else j.fail(.failed, ["SAS: expected a Base64 signing key"])
+    return Secrets.Secret()
+  }
   let all = stack(Lists.List(u8))
   put(&j, &all, "sv", version)
   put(&j, &all, "sr", resource_kind(&t))
@@ -369,10 +515,157 @@ export positional fn signed(j: &Jobs.Job, t: &Terms, d: &Delegation, key: [u8]) 
     put(&j, &all, "ske", d.expiry)
     put(&j, &all, "sks", d.service)
     put(&j, &all, "skv", d.version)
-    put(&j, &all, "saoid", t.agent)
+    put(&j, &all, "saoid", t.authorized_object_id)
     put(&j, &all, "scid", t.correlation)
-    put(&j, &all, "sduoid", t.user)
+    put(&j, &all, "sduoid", t.delegated_user_object_id)
   }
-  put(&j, &all, "sig", signature)
-  return all.used()
+  put(&j, &all, "sig", Secrets.reveal(signature))
+  put(&j, &all, "versionid", t.version_id)
+  if j.room.short {
+    let _ = j.short()
+    return Secrets.Secret()
+  }
+  return Secrets.lying(all.used())
+}
+
+// Create a service SAS, Create a user delegation SAS and the Blob SDK permission order (including y and i).
+positional fn ordered(permissions: [u8], resource: [u8]) -> bool {
+  if permissions == "" { return false }
+  let order = if resource == "c" then "racwdxyltfmeopi"
+      else if resource == "b" then "racwdxytmeopi"
+      else if resource == "bv" then "rxyt"
+      else ""
+  let r = stack(Texts.Cursor(rest = order))
+  for c in permissions {
+    let _ = r.read_until(c) else { return false }
+  }
+  return true
+}
+
+positional fn ipv4(text: [u8]) -> u32? {
+  if Texts.ends_with(text = text, end = ".") { return none }
+  let r = stack(Texts.Cursor(rest = text))
+  var ip: u32 = 0
+  for i in 0..4 {
+    let part = r.read_part('.')
+    if (i == 3) != (r.rest == "") { return none }
+    if length(part) > 1 and part[0] == '0' { return none }
+    let byte = Texts.parse_u64(text = part) else { return none }
+    if byte > 255 { return none }
+    ip = (ip << 8) | u32(byte)
+  }
+  return ip
+}
+
+positional fn addresses_ok(text: [u8]) -> bool {
+  if text == "" { return true }
+  let r = stack(Texts.Cursor(rest = text))
+  let first = ipv4(r.read_part('-')) else { return false }
+  if r.rest == "" { return not Texts.ends_with(text = text, end = "-") }
+  let last = ipv4(r.rest) else { return false }
+  return first <= last
+}
+
+positional fn within_week(now: u64, start: u64, expiry: u64) -> bool {
+  return expiry < Dates.seconds_end
+      and expiry > max(start, now)
+      and expiry <= sat(min(now, if start == 0 then now else start) + week)
+}
+
+example {
+  ordered("rw", "b") and ordered("rl", "c") and ordered("racwdxltmeop", "c")
+  not ordered("wr", "c") and not ordered("rr", "b") and not ordered("l", "b") and not ordered("", "c")
+  within_week(100, 0, 100 + week) and not within_week(100, 99, 100 + week)
+  not within_week(100, 0, 101 + week) and not within_week(100, 120, 119) and not within_week(100, 120, 120)
+  addresses_ok("192.0.2.1-192.0.2.3") and not addresses_ok("192.0.2.3-192.0.2.1")
+  not addresses_ok("256.0.0.1") and not addresses_ok("1..2.3") and not addresses_ok("0.0.0.0-")
+}
+
+/// Checks the requested resource, rights and duration before asking for a delegation key.
+export positional fn validate(j: &Jobs.Job, t: &Sas, now: u64, delegated: bool) -> bool {
+  if not ordered(t.permissions, resource_kind(&t)) {
+    return j.fail(
+      .wrong,
+      ["SAS: use ordered, unique permissions for the resource, e.g. rw for a blob or rl for its container"],
+    )
+  }
+  if t.version_id != "" and (t.blob == "" or Dates.read_rfc3339(text = t.version_id) == none) {
+    return j.fail(.wrong, ["SAS: a version needs a blob and its version timestamp"])
+  }
+  if not within_week(now, t.start, t.expiry) {
+    return j.fail(.wrong, ["SAS: expiry must follow the start and now, and be within seven days of both"])
+  }
+  if not addresses_ok(t.addresses) {
+    return j.fail(.wrong, ["SAS: supply one IPv4 address or an ascending IPv4 range"])
+  }
+  for id in stack([t.correlation, t.authorized_object_id, t.delegated_user_object_id]) {
+    if id != "" and (not delegated or Uuids.read(id) == none) {
+      return j.fail(.wrong, ["SAS: correlation and object IDs must be UUIDs and require user delegation"])
+    }
+  }
+  return true
+}
+
+// Only SAS parameters may come from the caller. In particular, never append comp, restype or a fragment.
+positional fn valid_query(j: &Jobs.Job, query: [u8]) -> bool {
+  let invalid = "SAS: expected a Blob SAS query with unique fields, a signature and valid permissions and dates"
+  if any(for c in query { c <= ' ' or c >= 127 or c == '#' or c == '?' or c == '\\' })
+      or Texts.ends_with(text = query, end = "&") {
+    return j.fail(.wrong, [invalid])
+  }
+  let r = stack(Texts.Cursor(rest = query))
+  while r.rest != "" bound greatest(u32) {
+    let pair = stack(Texts.Cursor(rest = r.read_part('&')))
+    let key = pair.read_part('=')
+    if not any(for k in stack([
+      "sig",
+      "sv",
+      "sr",
+      "sp",
+      "st",
+      "se",
+      "sip",
+      "spr",
+      "si",
+      "skoid",
+      "sktid",
+      "skt",
+      "ske",
+      "sks",
+      "skv",
+      "saoid",
+      "suoid",
+      "scid",
+      "skdutid",
+      "sduoid",
+      "ses",
+      "rscc",
+      "rscd",
+      "rsce",
+      "rscl",
+      "rsct",
+    ]) { k == key }) or Urls.value_of(pairs = query, name = key) == none or decoded(&j, pair.rest) == "" {
+      return j.fail(.wrong, [invalid])
+    }
+  }
+  let sig = decoded(&j, Urls.value_of(pairs = query, name = "sig") else "")
+  let bytes = stack([u8; Hmac.mac_bytes])
+  let mac = Base64.decode(text = sig, to = &bytes, form = .plain) else ""
+  erase(&bytes)
+  let rights = Urls.value_of(pairs = query, name = "sp") else ""
+  let policy = Urls.value_of(pairs = query, name = "si") != none
+  let resource = Urls.value_of(pairs = query, name = "sr") else ""
+  if length(mac) != Hmac.mac_bytes
+      or Urls.value_of(pairs = query, name = "sv") == none
+      or (resource != "b" and resource != "c")
+      or ((rights != "" or not policy) and not ordered(rights, resource)) {
+    return j.fail(.wrong, [invalid])
+  }
+  let from = decoded(&j, Urls.value_of(pairs = query, name = "st") else "")
+  let until = decoded(&j, Urls.value_of(pairs = query, name = "se") else "")
+  let start = Dates.read_rfc3339(text = from) else 0
+  if from != "" and start == 0 { return j.fail(.wrong, [invalid]) }
+  if policy and until == "" { return true }
+  let expiry = Dates.read_rfc3339(text = until) else 0
+  return within_week(j.now(), start, expiry) or j.fail(.wrong, [invalid])
 }

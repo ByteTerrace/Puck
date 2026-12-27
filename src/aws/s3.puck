@@ -22,6 +22,7 @@ import Http
 import HttpRequests
 import Jobs
 import Lists
+import Secrets
 import Signatures4
 import Storage
 import Texts
@@ -500,13 +501,13 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   if may == .list { query = "list-type=2" }
   let want = stack(Credentials.Want(scope = "s3", origin = s.origin, region = s.region))
   let seconds = if wanted.seconds == 0 then 3600 else wanted.seconds
-  c.url = AwsCredentials.presigned(
+  c.url = Secrets.lying(AwsCredentials.presigned(
     &j,
     &s.who,
     &want,
     method,
     address_of(&j, &s, c.name, query),
     clamp(seconds, 1, 604800),
-  )
-  return c.url != ""
+  ))
+  return Secrets.is_there(c.url)
 }
