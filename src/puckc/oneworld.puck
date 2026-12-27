@@ -17,6 +17,7 @@ import Shell
 import SourceDigests
 import Texts
 import Why
+import Wrongs
 
 // By the words behind `--platform`, and the folder of a store with the code tables of each ([Processors.names]).
 positional struct System { word: [u8] processor: [u8] }
@@ -44,34 +45,32 @@ const now = "frequency_hz = 0.9"
 
 /// Composes the worlds of the checkout at [home] together for each system. Says what is wrong with that or differs, and
 /// returns whether nothing is. [holds] needs what this makes.
-export positional fn has_plans(m: &Shell.Shell, home: [u8]) -> bool {
-  return same_plans(&m, home, m.room.joined([home, "/out/one"]))
+export positional fn has_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
+  return same_plans(&m, &wrong, home, m.room.joined([home, "/out/one"]))
 }
 
 /// Tries the rest with the worlds of the checkout at [home]. Says what is not one, and returns whether all is.
-export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
+export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
   let out = m.room.joined([home, "/out/one"])
-  var is_good = same_refusals(&m, home, out)
-  is_good = same_by_seed(&m, home, out) and is_good
-  is_good = are_told_apart(&m, home, m.room.joined([out, "/edits"])) and is_good
+  var is_good = same_refusals(&m, &wrong, home, out)
+  is_good = same_by_seed(&m, &wrong, home, out) and is_good
+  is_good = are_told_apart(&m, &wrong, home, m.room.joined([out, "/edits"])) and is_good
   for name in played {
     if Os.times_asked() != 0 { return false }
     let mark = m.arena.mark()
-    is_good = plays(&m, m.room.joined([home, "/worlds/", name]), m.room.joined([out, "/", name])) and is_good
+    is_good = plays(&m, &wrong, m.room.joined([home, "/worlds/", name]), m.room.joined([out, "/", name])) and is_good
     m.arena.reset(mark)
   }
-  is_good = replays(&m, home, out) and is_good
-  return undone(&m, home, out) and is_good
+  is_good = replays(&m, &wrong, home, out) and is_good
+  return undone(&m, &wrong, home, out) and is_good
 }
 
-positional fn say(m: &Shell.Shell, parts: [[u8]]) -> bool {
-  Shell.say(m.room.joined(parts))
-  return false
-}
+// Says what is well, or what cannot be known here.
+positional fn tell(m: &Shell.Shell, parts: [[u8]]) { Shell.say(m.room.joined(parts)) }
 
 // ---- The plans
 
-positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   for system in systems {
     let folder = m.room.joined([out, "/", system.word])
     if not m.clear(m.room.joined([folder, "/w"])) { return false }
@@ -83,7 +82,7 @@ positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     m.verifies_cache = system.word == systems[0].word
     let ended = Building.compose(&m, words)
     m.verifies_cache = proved
-    if ended != 0 { return say(&m, ["the worlds have no plan for ", system.word, "\n"]) }
+    if ended != 0 { return wrong.add(&m, ["the worlds have no plan for ", system.word, "\n"]) }
   }
   let files = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([out, "/", systems[0].word, "/w"]), false, &files) { return false }
@@ -95,7 +94,7 @@ positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
       let folder = m.room.joined([out, "/", system.word])
       if (m.read(m.room.joined([folder, "/w/", name])) else "") != first {
         sat(differ += 1)
-        let _ = say(&m, [name, " is another world for ", system.word, " than for ", systems[0].word, "\n"])
+        let _ = wrong.add(&m, [name, " is another world for ", system.word, " than for ", systems[0].word, "\n"])
         continue
       }
       // Whether it is admitted is decided by what it is counted with, which no code may pass.
@@ -107,7 +106,7 @@ positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
       let is_read = CodeTables.pass(&pen, &table)
       if is_read and table.stack <= table.counted { continue }
       sat(differ += 1)
-      let _ = say(
+      let _ = wrong.add(
         &m,
         [
           name,
@@ -123,7 +122,7 @@ positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     }
   }
   if differ != 0 or files.count == 0 { return false }
-  let _ = say(
+  tell(
     &m,
     [
       m.room.decimal(files.count),
@@ -134,7 +133,7 @@ positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
 }
 
 // A world that is too much for one processor is so for each, by the same code.
-positional fn same_refusals(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   var is_good = true
   for code in refusals {
     for system in systems {
@@ -144,11 +143,11 @@ positional fn same_refusals(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
       let ended = run_program(&m, m.own_path(), ["compose", path, "--platform", system.word, "--out", folder], said)
       let is_told = Texts.find(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "])) != none
       if ended == 1 and is_told { continue }
-      is_good = say(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
+      is_good = wrong.add(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
     }
   }
   if is_good {
-    let _ = say(&m, ["what a budget refuses is refused for Windows, for Linux and for a page\n"])
+    tell(&m, ["what a budget refuses is refused for Windows, for Linux and for a page\n"])
   }
   return is_good
 }
@@ -188,14 +187,11 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 }
 
 // Has the compiler of the seed make the plans too. That one is another than this program wherever the two are compared.
-positional fn same_by_seed(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+positional fn same_by_seed(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   let seed = m.room.joined([home, "/bootstrap/seed/puckc", Shell.suffix])
   // Each way to make the digest of a source has its own tag, which lies in a compiler as it is.
   if Texts.find(text = m.read(seed) else "", part = SourceDigests.tag) == none {
-    let _ = say(
-      &m,
-      ["the seed makes the digest of a source in another way, so nothing says whether both make one world\n"],
-    )
+    tell(&m, ["the seed makes the digest of a source in another way, so nothing says whether both make one world\n"])
     return true
   }
   let folder = m.room.joined([out, "/seed"])
@@ -210,18 +206,15 @@ positional fn same_by_seed(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     let own = rules_in(&m, m.room.joined([out, "/", systems[0].word]), name)
     let theirs = rules_in(&m, folder, name)
     if ended != 0 or theirs == "" {
-      let _ = say(
-        &m,
-        ["the seed makes no plans that this compiler reads, so nothing says whether both make one world\n"],
-      )
+      tell(&m, ["the seed makes no plans that this compiler reads, so nothing says whether both make one world\n"])
       return true
     }
     if own == theirs { continue }
     sat(differ += 1)
-    let _ = say(&m, [name, " has other rules by the compiler of the seed\n"])
+    let _ = wrong.add(&m, [name, " has other rules by the compiler of the seed\n"])
   }
   if differ != 0 { return false }
-  let _ = say(&m, [m.room.decimal(files.count), " worlds have the same rules by the compiler of the seed\n"])
+  tell(&m, [m.room.decimal(files.count), " worlds have the same rules by the compiler of the seed\n"])
   return true
 }
 
@@ -493,7 +486,7 @@ const edits: [Edit] = [
 struct Made { plan: [u8] = "" rules: [u8] = "" }
 
 // Makes a plan of each source and one after each edit, and compares the two.
-positional fn are_told_apart(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+positional fn are_told_apart(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   let library: [Text] = [
     Text(path = source, bytes = m.read(m.room.joined([home, "/worlds/", edited, source])) else ""),
     Text(path = "/library.puck", bytes = m.read(m.room.joined([home, copied_module])) else "")
@@ -517,7 +510,7 @@ positional fn are_told_apart(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     }
     let first = &before[u32(one.source)]
     if first.rules == "" { first = made_with(&m, out, name, files, Edit(what = "", leaves = .plan)) }
-    if first.rules == "" { return say(&m, [name, ", which is edited, has no plan\n"]) }
+    if first.rules == "" { return wrong.add(&m, [name, ", which is edited, has no plan\n"]) }
     let mark = m.arena.mark()
     let made = made_with(&m, out, name, files, one)
     let leaves: Leaves = if made.plan == first.plan then .plan
@@ -525,20 +518,20 @@ positional fn are_told_apart(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
         else .nothing
     if one.leaves == .plan { sat(kept += 1) }
     if made.rules == "" {
-      is_good = say(&m, [name, " has no plan after an edit: ", one.what, "\n"])
+      is_good = wrong.add(&m, [name, " has no plan after an edit: ", one.what, "\n"])
     } else if leaves != one.leaves {
       let is = match leaves {
         plan { "the same world and picture" }
         rules { "the same world with another plan" }
         nothing { "another world" }
       }
-      is_good = say(&m, [name, " is ", is, " after an edit: ", one.what, "\n"])
+      is_good = wrong.add(&m, [name, " is ", is, " after an edit: ", one.what, "\n"])
     }
     m.arena.reset(mark)
   }
   if not is_good { return false }
   let others: u32 = sat(length(edits) - kept)
-  let _ = say(
+  tell(
     &m,
     [
       "a world is the same after ",
@@ -691,7 +684,7 @@ positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Record
 
 positional fn lines_of(text: [u8]) -> u64 { return count(for c in text where c == '\n') }
 
-positional fn plays(m: &Shell.Shell, folder: [u8], out: [u8]) -> bool {
+positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u8]) -> bool {
   let name = Paths.name_of(folder)
   let first = m.room.joined([out, "/own"])
   if not m.clear(m.room.joined([out, "/own/run"])) { return false }
@@ -699,7 +692,7 @@ positional fn plays(m: &Shell.Shell, folder: [u8], out: [u8]) -> bool {
   let store = store_in(&m, first)
   let recorded = recordings(&m, store)
   let expected = if whole == "" or length(recorded) == 0 then "" else replay(&m, store, store, recorded, Edits())
-  if expected == "" { return say(&m, [name, " was not recorded and played again\n"]) }
+  if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
   for k in 1..length(forms) {
     let own = m.room.joined([out, "/", forms[k].word])
@@ -708,17 +701,17 @@ positional fn plays(m: &Shell.Shell, folder: [u8], out: [u8]) -> bool {
     let is_made = run(&m, folder, own, forms[k], "1", ["--fresh"]) != ""
     let there = if is_made then replay(&m, store_in(&m, own), store, recorded, Edits()) else ""
     if there != expected {
-      let first_difference = first_apart(expected, there, recorded)
-      is_good = say(&m, [name, " has another chain or state ", forms[k].said, ": ", first_difference, "\n"])
-      tell_parting(&m, folder, m.room.joined([own, "/apart"]), forms[k], recorded, first_difference)
+      let difference = first_apart(expected, there, recorded)
+      is_good = wrong.add(&m, [name, " has another chain or state ", forms[k].said, ": ", difference, "\n"])
+      tell_parting(&m, folder, m.room.joined([own, "/apart"]), forms[k], recorded, difference)
     }
     // And a save goes on with another.
     let begun = run(&m, folder, own, forms[0], half, ["--fresh"]) != ""
     let ended = if begun then run(&m, folder, own, forms[k], half, []) else ""
-    if ended != whole { is_good = say(&m, [name, " does not go on ", forms[k].said, " as it began: ", ended]) }
+    if ended != whole { is_good = wrong.add(&m, [name, " does not go on ", forms[k].said, " as it began: ", ended]) }
   }
   if is_good {
-    let _ = say(
+    tell(
       &m,
       [
         name,
@@ -800,7 +793,7 @@ const undo_at = "200"
 
 // Plays each `*.replay` beside a world with the code of each form, tick by tick, and once more while the world is edited on
 // the way, and the edit undone. (`puckc states` holds them to what they say.)
-positional fn replays(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+positional fn replays(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   let files = stack(Lists.List(Shell.Path))
   if not m.list_all(m.room.joined([home, "/worlds"]), ".replay", &files) { return false }
   m.sort_paths(&files.used())
@@ -810,25 +803,25 @@ positional fn replays(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     let mark = m.arena.mark()
     // A folder for each: this process holds the file `open` of a store that it made until it ends, so it cannot clear it.
     let world = Paths.name_of(Paths.folder_of(one.text))
-    is_good = replayed(&m, one.text, m.room.joined([out, "/", world, "-", Paths.name_of(one.text)])) and is_good
+    is_good = replayed(&m, &wrong, one.text, m.room.joined([out, "/", world, "-", Paths.name_of(one.text)])) and is_good
     m.arena.reset(mark)
   }
   return is_good
 }
 
-positional fn replayed(m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
+positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [u8]) -> bool {
   let folder = Paths.folder_of(file)
   let name = m.room.joined([Paths.name_of(folder), "/", Paths.name_of(file)])
   if ReplayFiles.goes_on(m.read(file) else "") {
-    return say(&m, [name, " has no `end`, so it would be played for ever\n"])
+    return wrong.add(&m, [name, " has no `end`, so it would be played for ever\n"])
   }
   if not m.clear(out) { return false }
   let first = m.room.joined([out, "/own"])
-  if not run_replay(&m, folder, first, file, ["--record"]) { return say(&m, [name, " was not played\n"]) }
+  if not run_replay(&m, folder, first, file, ["--record"]) { return wrong.add(&m, [name, " was not played\n"]) }
   let store = store_in(&m, first)
   let recorded = recordings(&m, store)
   let expected = if length(recorded) == 0 then "" else replay(&m, store, store, recorded, Edits())
-  if expected == "" { return say(&m, [name, " was not recorded and played again\n"]) }
+  if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
   for form in forms {
     if form.word == "" { continue }
@@ -836,7 +829,7 @@ positional fn replayed(m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
     let is_made = run_to(&m, folder, own, form, "1", ["--fresh"])
     let there = if is_made then replay(&m, store_in(&m, own), store, recorded, Edits()) else ""
     if there == expected { continue }
-    is_good = say(
+    is_good = wrong.add(
       &m,
       [name, " has another chain or state ", form.said, ": ", first_apart(expected, there, recorded), "\n"],
     )
@@ -846,27 +839,30 @@ positional fn replayed(m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
   let copy = m.room.joined([out, "/worlds/", Paths.name_of(folder)])
   let text = copied(&m, folder, copy)
   let at = Texts.find(text = text.bytes, part = "\ntick {\n") else {
-    return say(&m, [name, " has no world with `tick {` to change\n"])
+    return wrong.add(&m, [name, " has no world with `tick {` to change\n"])
   }
   let end = sat(at + length("\ntick {\n"))
   let changed = m.room.joined([text.bytes[0..end], "  if false { return }\n", text.bytes[end..]])
   let own = m.room.joined([out, "/u"])
-  if not m.write(text.path, changed, false) { return say(&m, ["cannot write `", text.path, "`\n"]) }
+  if not m.write(text.path, changed, false) { return wrong.add(&m, ["cannot write `", text.path, "`\n"]) }
   let begun = run_to(&m, copy, own, forms[0], "1", ["--fresh"])
   let changed_plans = edit_in(&m, store_in(&m, own))
-  if not m.write(text.path, text.bytes, false) { return say(&m, ["cannot write `", text.path, "`\n"]) }
+  if not m.write(text.path, text.bytes, false) { return wrong.add(&m, ["cannot write `", text.path, "`\n"]) }
   // This plan is made out of the one before, so it has other bytes than one of a new world.
   let goes_on = begun and run_to(&m, copy, own, forms[0], "1", [])
   let both = Edits(changed = changed_plans, undone = edit_in(&m, store_in(&m, own)))
   let there = if goes_on then replay(&m, store_in(&m, own), store, recorded, both) else ""
   if there != "" and not reaches(there, both) {
-    return say(&m, [name, ": no world that `", text.path, "` changes ticks at ", edit_at, ", where the edit comes\n"])
+    return wrong.add(
+      &m,
+      [name, ": no world that `", text.path, "` changes ticks at ", edit_at, ", where the edit comes\n"],
+    )
   }
   if not is_back(expected, there, both, edit_in(&m, store)) {
-    return say(&m, [name, " is another world after an edit that was undone, or the edit left it the same\n"])
+    return wrong.add(&m, [name, " is another world after an edit that was undone, or the edit left it the same\n"])
   }
   if is_good {
-    let _ = say(
+    tell(
       &m,
       [
         name,
@@ -1003,26 +999,26 @@ positional fn is_back(whole: [u8], part: [u8], both: Edits, first: [u8]) -> bool
 
 // ---- An edit that is undone
 
-positional fn undone(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+positional fn undone(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   let text = m.read(m.room.joined([home, "/worlds/", edited, source])) else ""
   let at = Texts.find(text = text, part = was) else {
-    return say(&m, [edited, " has no `", was, "` to change any more\n"])
+    return wrong.add(&m, [edited, " has no `", was, "` to change any more\n"])
   }
   let folder = m.room.joined([out, "/worlds/", edited])
   let path = m.room.joined([folder, source])
   let own = m.room.joined([out, "/undone"])
   Shell.make_folders(path)
-  if not m.write(path, text, false) { return say(&m, ["cannot write `", path, "`\n"]) }
+  if not m.write(path, text, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let fresh = run(&m, folder, own, forms[0], ticks, ["--fresh"])
   let changed = m.room.joined([text[0..at], now, text[at + length(was)..]])
-  if not m.write(path, changed, false) { return say(&m, ["cannot write `", path, "`\n"]) }
+  if not m.write(path, changed, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let begun = run(&m, folder, own, forms[0], "1", ["--fresh"]) != ""
-  if not m.write(path, text, false) { return say(&m, ["cannot write `", path, "`\n"]) }
+  if not m.write(path, text, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let rest = m.room.decimal(sat((Texts.parse_u64(text = ticks) else 1) - 1))
   let again = if begun then run(&m, folder, own, forms[0], rest, []) else ""
   if fresh == "" or again != fresh {
-    return say(&m, [edited, " is another world after an edit that was undone: ", again, "  and not ", fresh])
+    return wrong.add(&m, [edited, " is another world after an edit that was undone: ", again, "  and not ", fresh])
   }
-  let _ = say(&m, [edited, " is the world that it was after an edit that was undone\n"])
+  tell(&m, [edited, " is the world that it was after an edit that was undone\n"])
   return true
 }
