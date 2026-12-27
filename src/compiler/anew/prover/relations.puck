@@ -549,14 +549,12 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       }
     }
     scale {
-      // By a whole factor it is that multiple. One that divides too is a number of its own, beside which the walk
-      // notes what the two are to each other.
-      let factor = r.body.numbers[step.number] else Edges.End()
-      let divisor = r.body.numbers[step.other] else Edges.End()
-      if divisor != Edges.of(1) or factor == Edges.End() {
-        atomic(&r, &s, value, lane, times)
+      // Where the factor divides without a rest it is that multiple, as with a factor over itself, which changes
+      // nothing. One that divides is a number of its own, beside which the walk notes what the two are to each other.
+      if let by = whole_factor(&r, step) {
+        gather(&r, &s, first, lane, scaled(&s, times, by))
       } else {
-        gather(&r, &s, first, lane, scaled(&s, times, factor))
+        atomic(&r, &s, value, lane, times)
       }
     }
     negate {
@@ -625,6 +623,16 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
     }
     else { atomic(&r, &s, value, lane, times) }
   }
+}
+
+/// The whole number by which the scaling [step] multiplies, or `none` where it divides.
+export positional fn whole_factor(r: &Relations, step: Core.Step) -> Edges.End? {
+  let factor = r.body.numbers[step.number] else { return none }
+  let divisor = r.body.numbers[step.other] else { return none }
+  if not Edges.End().is_below(divisor) { return none }
+  let by = factor.quotient(divisor)
+  if by.times(divisor) != factor { return none }
+  return by
 }
 
 // The number [times] of a sum turned around ([Sum.is_far]).

@@ -123,6 +123,7 @@ export positional fn block_begins(
 export positional fn block_ends(c: &Writing.Writer, b: &Blocks, k: u32, one: Block, made: u32) {
   let d = &c.draft
   let values = stack(Lists.List(u32))
+  if one.gives != 0 and made == nowhere and not d.is_dead { c.s.missed(one.body) }
   if one.gives != 0 { d.room.push(&values, if made == nowhere then d.unknown_value(one.gives) else made) }
   let _ = c.around.pop()
   d.answer(b.at, values.used(), b.changed)

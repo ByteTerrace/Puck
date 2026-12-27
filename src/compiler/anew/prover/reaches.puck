@@ -138,6 +138,13 @@ positional fn part(
     )
   }
   let step = known.body.maker(v)
+  // One that changes no unit is its operand, so a name that stands behind it is still that name.
+  if step.op == .scale {
+    let from = known.body.read(step, 0)
+    if from != nowhere and unit_of(&known, types, from) == unit_of(&known, types, v) {
+      return part(&r, &known, types, &room, from)
+    }
+  }
   let op: Polynomials.Op = match step.op {
     add { .add }
     subtract { .subtract }

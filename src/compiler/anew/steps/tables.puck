@@ -140,9 +140,15 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
     while types.row(cell).is.form == .array bound Types.most_deep { cell = types.row(cell).is.of }
     let kind = types.row(cell).is.kind
     for number in numbers { put_number(&o, kind, number) }
+    let cells = cells_of(kind)
     o.room.push(
       &o.m.tables,
-      Pir.Table(name = made, type = Pir.single(kind = kind), count = max(u32(length(numbers)), 1), at = first),
+      Pir.Table(
+        name = made,
+        type = Pir.single(kind = cells.kind),
+        count = u32(clamp(length(numbers) * cells.each, 1, greatest(u32))),
+        at = first,
+      ),
     )
     return made
   }
@@ -169,11 +175,24 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
     }
   }
   // The lanes of a vector lie one behind the other, and are looked up one by one.
+  let cells = cells_of(kind)
   o.room.push(
     &o.m.tables,
-    Pir.Table(name = made, type = Pir.single(kind = kind), count = max(sat(count * lanes), 1), at = first),
+    Pir.Table(
+      name = made,
+      type = Pir.single(kind = cells.kind),
+      count = u32(clamp(u64(count) * lanes * cells.each, 1, greatest(u32))),
+      at = first,
+    ),
   )
   return made
+}
+
+// PIR has no table of numbers of 256 bits: each is four words there, the lowest first.
+struct Cells { kind: Kinds.Kind = .u64 each: u32 = 1 }
+
+positional fn cells_of(kind: Kinds.Kind) -> Cells {
+  return if kind.bytes() == 32 then Cells(kind = .u64, each = 4) else Cells(kind = kind, each = 1)
 }
 
 positional fn is_of(one: Tabled, key: Tabled) -> bool {

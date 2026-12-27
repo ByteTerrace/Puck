@@ -159,6 +159,10 @@ positional fn gather(
       part(&s, &d, unit, first, lane, times, is_beside)
       part(&s, &d, unit, second, lane, opposite(times), is_beside)
     }
+    scale {
+      // The number that its operand is, counted in other steps.
+      part(&s, &d, unit, first, lane, times, is_beside)
+    }
     negate {
       // A fixed-point number counts once, for or against.
       if is_whole {

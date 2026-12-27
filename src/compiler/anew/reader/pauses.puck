@@ -446,6 +446,7 @@ export positional fn begins_each(
     ),
     parts.names,
   )
+  if not over.is_right and not d.is_dead { c.s.missed(node) }
   state.until = if over.is_right then over.until else d.unknown_value(type)
   // The end that the source says is the last number where the loop reaches it.
   state.is_reached = parts.is_inclusive

@@ -643,6 +643,7 @@ positional fn value_line(c: &Writing.Writer, node: u32) {
     return
   }
   let found = expression(&c, part, 0)
+  if found.is == .broken and not c.draft.is_dead { c.s.missed(node) }
   if found.is == .broken or found.is == .nothing { return }
   if is_call { Standalones.dropped(&c, found, node) } else { Standalones.unused(&c, node) }
 }
@@ -662,7 +663,13 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
   let part = c.s.first(node)
   let other = c.s.part(node, 1)
   if other == nowhere {
-    if c.is_test { value_line(&c, node) } else { Standalones.dropped(&c, expression(&c, part, 0), node) }
+    if c.is_test {
+      value_line(&c, node)
+      return
+    }
+    let found = expression(&c, part, 0)
+    if found.is == .broken and not c.draft.is_dead { c.s.missed(node) }
+    Standalones.dropped(&c, found, node)
     return
   }
   let fails = c.fails
@@ -1396,7 +1403,9 @@ positional fn unary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
 positional fn condition(c: &Writing.Writer, node: u32) -> u32 {
   let sense = Settling.begins_condition(&c)
   let given = expression(&c, node, c.s.plain(.bool))
-  return Settling.condition(&c, sense, given, node)
+  let asked = Settling.condition(&c, sense, given, node)
+  if asked == nowhere and not c.draft.is_dead and not c.is_constant { c.s.missed(node) }
+  return asked
 }
 
 positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {

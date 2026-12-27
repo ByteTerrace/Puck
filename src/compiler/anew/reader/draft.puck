@@ -431,18 +431,40 @@ export positional fn in_unit(d: &Draft, at: u32, unit: Edges.End, type: u32) -> 
   return d.pure_in(Core.Step(op = .scale, type = type, number = by, other = over), stack([at]), index)
 }
 
-// Has what a way gives be what `close` can still bring to the unit of the other ways: a `scale` by one. A constant
-// needs none, since it is made anew.
+// Has what a way gives be what `close` can still bring to the unit and the type of the other ways: a `scale` by one. A
+// constant needs none, since it is made anew. Whole numbers are held so too, since the other ways may have fractions,
+// which nobody knows before all of them are read, and no step can be put behind a way that is closed.
 positional fn held_open(d: &Draft, value: u32) -> u32 {
   if value == nowhere or d.value(value).is == .constant { return value }
   let type = d.type_of(value)
-  if not d.row(type).is.kind.is_fixed() { return value }
+  let is = d.row(type).is
+  let is_number = is.form == .plain and (is.kind.is_fixed() or is.kind.is_integer())
+  // Who a number names and which flags it holds are not counted.
+  if not is_number or is.marks & (.names | .set) != .none { return value }
   let own = d.value(value)
   let by = d.unit_of(d.unit(value))
   let at = d.put(Core.Step(op = .scale, type = type, number = by, other = by), stack([value]))
   let made = d.give(at, type, own.unit)
   if let row = &d.values.used()[made] { row.is_loose = own.is_loose }
   return made
+}
+
+// Has the `scale` that holds [given] open give a [type] that counts steps as the number [unit] of the function says.
+positional fn set_held(d: &Draft, given: u32, type: u32, unit: Edges.End, index: u32) {
+  let step = d.value(given).of
+  if d.step(step).op != .scale { return }
+  let from = d.reads(d.step(step))[0] else nowhere
+  if from == nowhere { return }
+  let is_loose = d.value(given).is_loose or d.leaves(from, type)
+  if let own = &d.steps.used()[step] {
+    own.type = type
+    own.number = d.unit_of(unit)
+  }
+  if let one = &d.values.used()[given] {
+    one.type = type
+    one.unit = index
+    one.is_loose = is_loose
+  }
 }
 
 // Brings what the ways, the last of which is [head], give as their number [k] to one unit, and returns that as a value
@@ -468,8 +490,7 @@ positional fn settle_unit(d: &Draft, head: u32, k: u32, type: u32) -> u32 {
     if d.value(given).is == .constant {
       let _ = d.operands.set(index = i64(step.operands.at) + k, item = d.in_unit(given, unit, type))
     } else if d.value(given).is == .result {
-      if let own = &d.steps.used()[d.value(given).of] { own.number = d.unit_of(unit) }
-      d.set_unit(given, index)
+      d.set_held(given, type, unit, index)
     }
   }
   return index

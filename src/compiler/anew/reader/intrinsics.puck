@@ -303,11 +303,33 @@ export positional fn given(c: &Writing.Writer, state: &Invoked, given: Writing.F
   state.found[k] = given else { return }
   state.count = sat(k + 1)
   match own.does {
-    wrap, sat { c.sense = state.sense }
+    wrap, sat { after_cut(&c, &state, given) }
     load, store, share, swap_if, claim, keep { given_addressed(&c, &state, k) }
     stack, grant, length, size, end, bits, address, snapshot, shade, corner, draw, draw_at, erase, reveal, pack { }
     else { given_value(&c, &state, k) }
   }
+}
+
+// Behind the part of a `wrap` or a `sat`. Around a conversion of a whole number it says what becomes of one that does
+// not fit. Around any other conversion, as `wrap(u64(p))` of an address, the argument itself is read after all.
+positional fn after_cut(c: &Writing.Writer, state: &Invoked, given: Writing.Found) {
+  if state.conversion == 0 {
+    c.sense = state.sense
+    return
+  }
+  let at = state.converted
+  let value = Settling.asked(&c, Settling.value(&c, given, at), at)
+  let of = Settling.settled(&c, value, c.s.plain(.i32), at)
+  c.sense = state.sense
+  let is_whole = of.is == .broken
+      or Operators.kind_of(&c, of.type).is_integer()
+      or (of.is == .exact and c.s.m.exacts.is_whole(of.exact))
+  if is_whole {
+    state.found[0] = of else { return }
+    return
+  }
+  state.conversion = 0
+  state.count = 0
 }
 
 /// What the call gives, once all of its parts are there.
@@ -381,28 +403,17 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let want = state.want
   let is_number = state.is_placed and Operators.kind_of(&c, want).is_integer()
   if state.conversion != 0 {
-    let at = state.converted
-    let value = Settling.asked(&c, Settling.value(&c, given, at), at)
-    var of = Settling.settled(&c, value, c.s.plain(.i32), at)
+    // [after_cut] made sure that a whole number was converted.
+    var of = given
     if of.is == .broken { return of }
-    if Operators.kind_of(&c, of.type).is_integer() or (of.is == .exact and c.s.m.exacts.is_whole(of.exact)) {
-      let lanes = if of.is == .value then max(Operators.lanes_of(&c, of.type), 1) else 1
-      let type = Operators.spread(&c, state.conversion, lanes)
-      // A number without a type is one of what it is converted to.
-      if of.is == .exact and of.by == 0 { of.by = type }
-      var made = Building.cut(&c, of, becomes, type, node, one)
-      made.is_cut = of.is == .value and Operators.kind_of(&c, of.type) == Operators.kind_of(&c, type)
-      let is_other = lanes == 1 and is_number
-      return if becomes == .wrap and is_other then Building.cut(&c, made, .wrap, want, node, one) else made
-    }
-    c.s.tell(
-      .T019,
-      node,
-      "`sat` goes around one operation that can leave its type\nhelp: Put it around the sum, the product or the conversion itself.\nplaceholder: 0",
-      "",
-      "",
-    )
-    return c.broken()
+    let lanes = if of.is == .value then max(Operators.lanes_of(&c, of.type), 1) else 1
+    let type = Operators.spread(&c, state.conversion, lanes)
+    // A number without a type is one of what it is converted to.
+    if of.is == .exact and of.by == 0 { of.by = type }
+    var made = Building.cut(&c, of, becomes, type, node, one)
+    made.is_cut = of.is == .value and Operators.kind_of(&c, of.type) == Operators.kind_of(&c, type)
+    let is_other = lanes == 1 and is_number
+    return if becomes == .wrap and is_other then Building.cut(&c, made, .wrap, want, node, one) else made
   }
   let is_vector = given.is == .value and Operators.lanes_of(&c, given.type) > 1
   let found = Settling.settled(&c, given, if is_number or is_vector then want else c.s.plain(.i32), one)
@@ -508,7 +519,15 @@ positional fn given_value(c: &Writing.Writer, state: &Invoked, k: u64) {
 
 /// The type as which the part that [next] gave last is read once more beside the others, or 0.
 export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.Found) -> u32 {
-  if given.is != .waiting or length(state.taken) == 0 { return 0 }
+  if given.is != .waiting { return 0 }
+  let does = Builtins.row(state.at).does
+  if does == .wrap or does == .sat {
+    // A choice of bare numbers in a `wrap` or a `sat` is of its place, else an `i32`. Lanes wait for [Bodies.rested].
+    if c.s.kind(given.node) == .Group and c.s.count(given.node) > 1 { return 0 }
+    let is_number = state.is_placed and Operators.kind_of(&c, state.want).is_integer()
+    return if is_number and state.conversion == 0 then state.want else c.s.plain(.i32)
+  }
+  if length(state.taken) == 0 { return 0 }
   let read = state.found[0..min(state.count, length(state.found))]
   let other = first(for it in read where it.is == .value { it })
       else Writing.Found(is = .nothing)
@@ -1076,9 +1095,12 @@ positional fn packed(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
 
 positional fn shaded(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   var is_right = true
+  // A snapshot is of a place, whose members and elements are then read where they are used.
+  let is_shown = Builtins.row(state.at).does == .snapshot
   for k in 0..length(state.found) {
     let one = argument(&c, &state, k)
-    let came = Settling.value(&c, state.found[k] else Writing.Found(), one)
+    let given = state.found[k] else Writing.Found()
+    let came = if is_shown and given.is == .place then given else Settling.value(&c, given, one)
     state.found[k] = came else { break }
     if came.is == .broken { is_right = false }
   }

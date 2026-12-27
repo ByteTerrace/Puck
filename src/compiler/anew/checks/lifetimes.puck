@@ -40,6 +40,9 @@ import Types
 
 const nowhere: u32 = Core.nowhere
 
+// How often a loop is walked at the most. All that it can add is bits, so it settles long before.
+const most_walks: u32 = 64
+
 /// What is wrong.
 export enum Why: u8 {
   none = 0
@@ -103,7 +106,8 @@ export struct Lifetimes {
   failed: &[State] = []   /// or in its second region.
   made_at: &[u32] = []    /// Of each step one more than the place that it makes, or 0.
   abodes: &[Abodes.Abode] = []
-  holds: &[u64] = []      /// Of each place what is stored in it.
+  holds: &[u64] = []      /// Of each place what is stored in it,
+  ever: &[u64] = []       /// and what ever was: a write takes out what is over, and another puts it back.
   refers: &[u32] = []     /// Of each reference the type of what is around it.
   faults: &[Fault] = []
   undo: &[u64] = []       /// Of each `room` what it moved, which is not so where it fails.
@@ -488,6 +492,14 @@ positional fn use_of(l: &Lifetimes, at: u32, v: u32, how: Why) {
   }
 }
 
+// Has the walk go once more if the place [k] holds something that it never held.
+positional fn grew(l: &Lifetimes, k: u32, what: u64) {
+  let had = l.ever[k] else { return }
+  if had | what == had { return }
+  l.ever[k] = had | what else { return }
+  l.changed = true
+}
+
 // Puts a view that leads to [what] into the places [to]. A write to one member of one struct takes all that was there.
 positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
   let is_one = is_member and to & (to - min(1, to)) == 0
@@ -497,7 +509,7 @@ positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
     let made = (if is_one then had & ~l.now.dead else had) | what
     if had != made {
       l.holds[k] = made else { continue }
-      l.changed = true
+      grew(&l, k, made)
     }
     if is_one {
       l.now.written = l.now.written | Abodes.bit(k)
@@ -512,7 +524,7 @@ positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
       let had_there = l.holds[n] else { continue }
       if had_there | what != had_there {
         l.holds[n] = had_there | what else { continue }
-        l.changed = true
+        grew(&l, n, what)
       }
     }
   }
@@ -1154,7 +1166,8 @@ positional fn marked(l: &Lifetimes, v: u32) -> u32 {
 }
 
 // Has what the callee of the call [step] at [at] can write through its parameters be there again, as that left it.
-positional fn refilled(l: &Lifetimes, at: u32, of: u64) {
+// Only the members [members] that it writes are as new as the call, which counts where memory ends behind a mark.
+positional fn refilled(l: &Lifetimes, at: u32, of: u64, members: u64) {
   for k in 0..l.count {
     let one = abode(&l, k)
     if one.kind != .found and one.kind != .place { continue }
@@ -1166,10 +1179,11 @@ positional fn refilled(l: &Lifetimes, at: u32, of: u64) {
       if of & Abodes.bit(n) != 0 and is_of(one, to) and is_it and Abodes.begins(to.path, one.path) { is_under = true }
     }
     if not is_under { continue }
-    l.now.written = l.now.written & ~Abodes.bit(k)
+    let is_new = members & (1 | Abodes.bit(one.path & 0xFF)) != 0
+    if is_new { l.now.written = l.now.written & ~Abodes.bit(k) }
     if one.kind != .found { continue }
     l.now.dead = l.now.dead & ~Abodes.bit(k)
-    if let row = &l.abodes[k] { row.born = at }
+    if is_new { if let row = &l.abodes[k] { row.born = at } }
   }
 }
 
@@ -1292,6 +1306,8 @@ positional fn calls(
     }
     note_read(&l, read)
   }
+  // What the call gives back or moves is what lay there before it wrote anything.
+  let was_written = l.now.written
   var gives: u64 = 0
   var filled: u64 = 0
   var fresh: u64 = 0
@@ -1305,7 +1321,7 @@ positional fn calls(
     let row = types.row(param.type)
     if (row.is.form == .view and row.is.marks & .writes != .none)
         or (row.is.form == .reference and row.is.marks & .one == .none) {
-      refilled(&l, at, leads(&l, v))
+      refilled(&l, at, leads(&l, v), Summaries.each(&m, others, step.number, n).writes)
       overwritten(&l, &types, row.is.of)
     }
     let what = leads(&l, v)
@@ -1330,8 +1346,11 @@ positional fn calls(
     if whole.result & Summaries.inside(Summaries.param_bit(n)) != 0 { gives = gives | contents(&l, what) }
   }
   let facts = lies.used()
+  let now_written = l.now.written
+  l.now.written = was_written
   ended_by(&l, &types, &m, at, step, f, others, whole, facts)
   let gone = moved_by(&l, &types, &m, at, step, f, whole, facts)
+  l.now.written = l.now.written & now_written
   // What the callee has put there is what is there now, whatever it gave back before.
   l.now.dead = l.now.dead & ~(filled | fresh)
   l.now.rewritten = l.now.rewritten | fresh
@@ -1802,7 +1821,7 @@ positional fn blocks(
   let changed = wrap(step.count - (if step.type != 0 then 1 else 0))
   var all: u64 = 0
   for k in 0..step.operands.count { all = all | leads(&l, l.body.read(step, k)) }
-  while true bound greatest(u32) {
+  for _ in 0..most_walks {
     l.changed = false
     var next = entry
     var one = step.region
@@ -1876,7 +1895,7 @@ positional fn construct(
       if v != nowhere { flow(&l, wrap(first.params.at + k), leads(&l, v), refs(&l, v)) }
     }
     var entry = before
-    while true bound greatest(u32) {
+    for _ in 0..most_walks {
       l.changed = false
       l.now = entry
       walk_region(&l, &types, &m, others, step.region, &facts, &room)
@@ -1946,6 +1965,7 @@ export positional fn walk(
   l.made_at = supply.zeros(steps)
   l.abodes = supply.zeros(64)
   l.holds = supply.zeros(64)
+  l.ever = supply.zeros(64)
   l.refers = supply.zeros(64)
   l.faults = supply.zeros(16)
   l.undo = supply.zeros(steps)

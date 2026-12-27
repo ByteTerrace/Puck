@@ -35,6 +35,15 @@ export positional fn failed(
     s.stop(f.node, "the walk that proves this function stopped before its end")
     return
   }
+  // A test of a function for several types takes one of them, so what is needless there can be there for another.
+  var is_several = is_quiet
+  if f.role == .test {
+    for one in s.m.tests.used() {
+      if one.function != function { continue }
+      let of = s.m.functions.get(one.of) else { continue }
+      is_several = is_several or of.opens != 0 or of.whole != nowhere
+    }
+  }
   // Of a formula that would take too many bits nobody knows how far it reaches, so that is told first.
   widths(&s, &body, f, &facts)
   for one in facts.fails {
@@ -73,7 +82,7 @@ export positional fn failed(
     s.stop(body.step(one.step).node, s.kept.joined([say, s.kept.decimal(one.step)]))
     return
   }
-  needless(&s, &body, &facts, is_quiet)
+  needless(&s, &body, &facts, is_several)
 }
 
 // Tells which numbers are worked out in more bits than there are ([Widths]).

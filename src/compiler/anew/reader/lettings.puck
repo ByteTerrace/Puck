@@ -115,6 +115,7 @@ export positional fn names(
   var local = Draft.Local(node = node, type = type, stands = .value, changes = changes)
   var own = found
   if own.is == .broken {
+    if not d.is_dead and not c.is_constant { c.s.missed(node) }
     local.type = if type == 0 then c.s.desk.unknown else type
     local.value = nowhere
     local.stands = if type == 0 then .nothing else .value
@@ -160,6 +161,7 @@ export positional fn names(
   }
   if own.is != .broken and type == 0 { own = Settling.named_value(&c, own, part) }
   if own.is == .broken {
+    if not d.is_dead and not c.is_constant { c.s.missed(node) }
     local.stands = .nothing
     local.type = c.s.desk.unknown
     let _ = Referring.declare(&c, local, token)

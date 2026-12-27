@@ -1,0 +1,25 @@
+/// Puts numbers as bytes behind a list, and fills it up to an even place: what writers of files and of machine code do.
+///
+///     room.push_all(&file, magic)
+///     Pushes.number(&room, &file, u32(length(rows)))
+///     Pushes.fill_to(&room, &file, 16, 0)
+///
+/// Goes to: `Supplies`, beside `push_leb`, as `push_bytes` and `fill_to`.
+module Pushes
+import Arenas
+import Lists
+import Supplies
+
+/// Puts all bytes of [item] behind [to], the lowest first.
+export positional fn number(of: &Supplies.Supply, to: &Lists.List(u8), item: T) where T in u16, u32, u64 {
+  let bytes = stack([u8; size(T)])
+  store(T, bytes, item)
+  of.push_all(&to, bytes)
+}
+
+/// Puts so many of [with] behind [to] that its length is a multiple of [step].
+export positional fn fill_to(of: &Supplies.Supply, to: &Lists.List(u8), step: u32 in 1.., with: u8) {
+  let over = to.count % step
+  if over == 0 { return }
+  for _ in over..step { of.push(&to, with) }
+}

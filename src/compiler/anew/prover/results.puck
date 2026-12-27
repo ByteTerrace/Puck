@@ -131,7 +131,7 @@ export positional fn reached(k: &Proof.Knowledge, v: u32) {
   if v == nowhere or not Proof.kind_of(&k, k.body.value(v).type).is_fixed() { return }
   let op = k.body.maker(v).op
   let is_made = op == .add or op == .subtract or op == .multiply or op == .negate or op == .absolute
-  if not is_made and op != .least and op != .greatest and op != .vector and op != .select { return }
+  if not is_made and op != .least and op != .greatest and op != .vector and op != .select and op != .scale { return }
   if let range = k.reach.of(&k.r, k.types, &k.desk, v) { k.r.narrow(v, range) }
 }
 
@@ -451,7 +451,8 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
 positional fn scales(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32) {
   let factor = k.body.numbers[own.number] else { return }
   let divisor = k.body.numbers[own.other] else { return }
-  if divisor == Edges.of(1) or not Edges.End().is_below(divisor) { return }
+  // One that is a whole multiple is read from the code.
+  if k.r.whole_factor(k.body.maker(v)) != none or not Edges.End().is_below(divisor) { return }
   let times = Relations.counted(factor) else { return }
   let under = Relations.counted(divisor) else { return }
   // under * v - times * a = 0

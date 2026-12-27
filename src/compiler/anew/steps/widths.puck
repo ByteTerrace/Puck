@@ -51,6 +51,9 @@ export struct Long { low: u256 = 0 high: u256 = 0 is_below: bool = false is_far:
 /// Between which numbers the value [value] lies, where these are too far off to be the ends of a range.
 export struct Reach { value: u32 = nowhere low: Long = Long() high: Long = Long() }
 
+/// The counter of a loop whose next turn has a number that its type does not, and the [kind] that has both.
+export struct Counter { value: u32 = nowhere kind: Kinds.Kind = .u64 }
+
 export struct Widths {
   room: Supplies.Supply
   types: &[Types.Table]
@@ -58,6 +61,7 @@ export struct Widths {
   made: [Bounds.Range]      // Between which numbers each value lies, in the steps that it counts.
   reads: &[Read]
   reaches: Lists.List(Reach)
+  counters: Lists.List(Counter)
 }
 
 /// Looks at the code [body], of whose values [made] says where they lie.
@@ -73,10 +77,30 @@ export positional fn begin(
   w.body = body
   w.made = made
   w.reaches = Lists.List(memory = [])
+  w.counters = Lists.List(memory = [])
+  for step in body.steps { counts_past(&w, step) }
   w.reads = w.room.zeros(length(body.values))
   for step in body.steps { reaches_by(&w, step) }
   // Each step stands behind what it reads, so one walk from the end finds all readers of a number before its maker.
   for n in 0..length(body.steps) { reads_of(&w, body.steps[length(body.steps) - 1 - n]) }
+}
+
+// `for i in n..=n` makes the number behind `n` before it asks whether that turn comes, also where `n` is the greatest
+// one of its type. Then the counter is wider than its type, so that the question sees the number itself.
+positional fn counts_past(w: &Widths, step: Core.Step) {
+  if step.op != .again or step.to == nowhere or step.operands.count == 0 { return }
+  let loop_ = w.body.step(step.to)
+  if loop_.flags & .counts == .none { return }
+  let region = w.body.regions[loop_.region] else { return }
+  let counter = region.params.at
+  let is = w.plain(w.body.value(counter).type)
+  if not is.kind.is_integer() { return }
+  let next = w.range(w.body.read(step, 0))
+  let full = Bounds.full(is.kind)
+  if next.within(full) { return }
+  if let kind = kind_for(next.join(full), is.kind) {
+    w.room.push(&w.counters, Counter(value = counter, kind = kind))
+  }
 }
 
 // ---- Types
@@ -193,6 +217,10 @@ export positional fn kind(w: &Widths, v: u32) -> Kinds.Kind? {
   let range = w.range(v)
   let is_own = value.unit == 0 and range.within(Bounds.full(is.kind))
   if value.is == .constant { return if is_own then is.kind else kind_for(range, is.kind) }
+  if value.is == .carried {
+    // A function has few loops that need this.
+    for one in w.counters.used() { if one.value == v { return one.kind } }
+  }
   if value.unit == 0 and not value.is_loose { return is.kind }
   let low = w.low(v)
   if low != .none { return low }

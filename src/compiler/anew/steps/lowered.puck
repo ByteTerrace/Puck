@@ -165,6 +165,8 @@ export positional fn kind_in(l: &Lowered, range: Bounds.Range, kind: Kinds.Kind)
 /// type stands as one piece for each, and one of 256 bits or more as its words ([words_in]).
 export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
   let own = l.plain(l.body.value(v).type)
+  // PIR has no vector of addresses, so these lanes are words.
+  if own.kind == .ptr and own.lanes > 1 { return Pir.vector(kind = .u64, lanes = own.lanes) }
   if own.kind == .none or own.kind == .ptr or own.kind.is_float() { return own }
   if let kind = l.widths.kind(v) { return Pir.vector(kind = kind, lanes = own.lanes) }
   if l.words_in(v) == 0 { return own }

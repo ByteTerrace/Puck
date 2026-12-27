@@ -380,6 +380,7 @@ export positional fn each_opens(
   } else {
     let type = if over.is_right then over.type else c.s.plain(.u32)
     let from = if over.is_right then over.from else d.number(type, 0)
+    if not over.is_right and not d.is_dead { c.s.missed(node) }
     let until = if over.is_right then over.until else d.unknown_value(type)
     if not own.is_there and over.is_right { counted(&c, over, parts) }
     let flags: Core.Traits = if own.is_there then .counts | .limited else .counts

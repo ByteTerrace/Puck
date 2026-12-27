@@ -1,0 +1,26 @@
+/// The upper half of products that no type has whole.
+///
+/// Goes to: `Integers`, beside `high_product`, which is the same for 64 bits.
+module Products
+
+/// The upper 256 bits of the product of [x] and [y], which has 512.
+export positional fn high(x: u256, y: u256) -> u256 {
+  let a: u128 = wrap(u128(x >> 128))
+  let b: u128 = wrap(u128(x))
+  let c: u128 = wrap(u128(y >> 128))
+  let d: u128 = wrap(u128(y))
+  let ad = mul_wide(a, d)
+  let bc = mul_wide(b, c)
+  let half: u256 = greatest(u128)
+  let middle = (mul_wide(b, d) >> 128) + (ad & half) + (bc & half)
+  return wrap(mul_wide(a, c) + (ad >> 128) + (bc >> 128) + (middle >> 128))
+}
+// (2^256 - 1)^2 = 2^512 - 2^257 + 1
+example { high(greatest(u256), greatest(u256)) == greatest(u256) - 1 }
+example { high(1 << 255, 2) == 1 }
+example { high(greatest(u128), greatest(u128)) == 0 }
+property(x: u256, y: u256, n: u32 in 0..256) {
+  high(x, y) == high(y, x)
+  // A power of two moves the bits up by so many.
+  high(x, u256(1) << n) == (if n == 0 then 0 else x >> (256 - n))
+}
