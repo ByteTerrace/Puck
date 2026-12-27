@@ -72,14 +72,20 @@ export fn twice_area(of: Pane) -> i64 {
 /// Whether [of] has three corners or more, no corner goes in, and it goes around once.
 export fn is_convex(of: Pane) -> bool {
   if of.count < 3 { return false }
+  // Each directed edge supports the whole polygon. Distinct vertices rule out a second trip around it.
   for i in 0..of.count {
     let a = corner(of, i)
     let b = next(of, i)
-    let c = if i + 2 < of.count then corner(of, i + 2) else corner(of, i + 2 - of.count)
-    if (a == b) or cross(a, b, c) < 0 { return false }
+    var inside = false
+    for j in 0..of.count {
+      if j == i { continue }
+      let c = corner(of, j)
+      let side = cross(a, b, c)
+      if (a == c) or side < 0 { return false }
+      inside = inside or side > 0
+    }
+    if not inside { return false }
   }
-  // All corners lie on one side of what goes from the first one to each other one, so it does not go around twice.
-  for i in 1..of.count { if cross(corner(of, 0), corner(of, i), next(of, i)) < 0 { return false } }
   return true
 }
 
@@ -125,9 +131,9 @@ positional fn between(
   part: i64 in 0..=0x1000000000,
   whole: i64 in 1..=0x2000000000,
 ) -> i32x2 in -half..=half {
-  let x = Integers.nearest_divide(a = (i64(b.x) - a.x) * part, b = whole)
-  let y = Integers.nearest_divide(a = (i64(b.y) - a.y) * part, b = whole)
-  return (clamp(a.x + x, -half, half), clamp(a.y + y, -half, half))
+  let x = Integers.nearest_divide(a = i64(a.x) * whole + (i64(b.x) - a.x) * part, b = whole)
+  let y = Integers.nearest_divide(a = i64(a.y) * whole + (i64(b.y) - a.y) * part, b = whole)
+  return (clamp(x, -half, half), clamp(y, -half, half))
 }
 
 /// Cuts [pane] along the line from [from] to [to], which have to lie on both sides of it. If it parts, [pane] keeps one
@@ -153,19 +159,19 @@ export fn cut(pane: &Pane, other: &Pane, from: i32x2 in -reach..=reach, to: i32x
     let here = sides[i]
     let there = if i + 1 < pane.count then sides[i + 1] else sides[0]
     let a = corner(pane, i)
-    var meets = here == 0
-    var at: i32x2 in -half..=half = a
     if here >= 0 { has_room = push(&one, a) and has_room }
     if here <= 0 { has_room = push(&two, a) and has_room }
     if (here > 0 and there < 0) or (here < 0 and there > 0) {
       // The same place for both halves, and also for whoever goes around the other way.
-      at = between(a, next(pane, i), abs(here), max(abs(here) + abs(there), 1))
+      let b = next(pane, i)
+      let start = cross(a, b, from)
+      let finish = cross(a, b, to)
+      if min(start, finish) > 0 or max(start, finish) < 0 { return Cut() }
+      let at = between(a, b, abs(here), max(abs(here) + abs(there), 1))
       has_room = push(&one, at) and has_room
       has_room = push(&two, at) and has_room
-      meets = true
-    }
-    if meets {
-      let along = (i64(at.x) - from.x) * way_x + (i64(at.y) - from.y) * way_y
+    } else if here == 0 {
+      let along = (i64(a.x) - from.x) * way_x + (i64(a.y) - from.y) * way_y
       if along < 0 or along > far { return Cut() }
     }
   }
@@ -182,9 +188,9 @@ export fn cut(pane: &Pane, other: &Pane, from: i32x2 in -reach..=reach, to: i32x
   return Cut(how = .parted, dust = dust)
 }
 
-/// Whether [at] lies in [of], and so deep that no edge is nearer than [margin]. With a margin below zero also what lies
-/// so far outside of an edge.
+/// Strictly deeper than [margin], or with a negative margin inside or within that distance of the closed polygon.
 export fn holds(of: Pane, at: i32x2 in -reach..=reach, margin: i32 in -64..=64) -> bool {
+  var inside = true
   for i in 0..of.count {
     let a = corner(of, i)
     let b = next(of, i)
@@ -193,10 +199,22 @@ export fn holds(of: Pane, at: i32x2 in -reach..=reach, margin: i32 in -64..=64) 
     let y = i64(b.y) - a.y
     let limit = (x * x + y * y) * margin * margin
     let is_far = i128(side) * side > limit
-    let is_in = if margin >= 0 then side > 0 and is_far else side >= 0 or not is_far
-    if not is_in { return false }
+    if margin >= 0 {
+      if side <= 0 or not is_far { return false }
+    } else if side < 0 {
+      if is_far { return false }
+      inside = false
+      // Outside a corner, the closest point is an endpoint, not on the extension of either side.
+      let dx = i64(at.x) - a.x
+      let dy = i64(at.y) - a.y
+      let along = dx * x + dy * y
+      if along >= 0 and along <= x * x + y * y { return of.count >= 3 }
+      let px = if along < 0 then dx else dx - x
+      let py = if along < 0 then dy else dy - y
+      if px * px + py * py <= margin * margin { return of.count >= 3 }
+    }
   }
-  return of.count >= 3
+  return inside and of.count >= 3
 }
 
 // A cut through the middle, one through two corners, one along the rim and one that ends within.
@@ -245,4 +263,92 @@ property(lines: [i32x4 in -20000..=20000], at: i32x2 in -half..=half) {
     if holds(of = own, at = at, margin = -8) { sat(near += 1) }
   }
   twice == sheet and deep <= 1 and near >= 1
+}
+
+// All local turns and all triangles from the first corner can be positive on a second trip around the rim.
+example {
+  let pane = stack(Pane)
+  make_whole(pane = &pane)
+  for i in 0..4 { pane.corners[i + 4] = pane.corners[i] }
+  pane.count = 8
+  not is_convex(of = pane)
+  pane.count = 3
+  pane.corners[2] = (0, -half)
+  not is_convex(of = pane)
+}
+
+example {
+  // Nearest-even rounding belongs to the point, not the distance from a particular end.
+  between((0, 0), (1, 3), 1, 2) == between((1, 3), (0, 0), 1, 2)
+}
+
+example {
+  let a = stack(Pane)
+  let b = stack(Pane)
+  a.count = 3
+  a.corners[0] = (0, 0)
+  a.corners[1] = (12000, 11999)
+  a.corners[2] = (-12000, 12000)
+  a.settle()
+  // The first crossing is at y = 2999.75. The line starts inside, just short of it.
+  cut(pane = &a, other = &b, from = (3000, 3000), to = (3000, 20000)).how == .missed
+  cut(pane = &a, other = &b, from = (3000, 20000), to = (3000, 2999)).how == .parted
+}
+
+example {
+  let pane = stack(Pane)
+  make_whole(pane = &pane)
+  not holds(of = pane, at = (half - 8, 0), margin = 8)
+  holds(of = pane, at = (half - 9, 0), margin = 8)
+  holds(of = pane, at = (half + 8, 0), margin = -8)
+  not holds(of = pane, at = (half + 8, half + 8), margin = -8)
+}
+
+// Reversing a line exchanges the halves. A second pass along the rounded seam cannot cut a usable sliver.
+property(a: i32x2 in -reach..=reach, b: i32x2 in -reach..=reach) {
+  let left = stack(Pane)
+  let right = stack(Pane)
+  let back = stack(Pane)
+  let rest = stack(Pane)
+  left.make_whole()
+  back.make_whole()
+  let how = left.cut(other = &right, from = a, to = b)
+  how == back.cut(other = &rest, from = b, to = a)
+  if how.how == .parted {
+    left.count == rest.count and right.count == back.count and left.twice == rest.twice and right.twice == back.twice
+    for i in 0..left.count { left.corners[i] == rest.corners[i] }
+    for i in 0..right.count { right.corners[i] == back.corners[i] }
+    left.cut(other = &rest, from = a, to = b).how != .parted
+    right.cut(other = &rest, from = b, to = a).how != .parted
+  }
+}
+
+example {
+  let a = stack(Pane)
+  let b = stack(Pane)
+  a.make_whole()
+  a.cut(other = &b, from = (0, 0), to = (0, 0)).how == .missed
+  a.cut(other = &b, from = (-half + 1, -half), to = (-half + 2, half)).how == .parted
+  a.twice == least and b.twice == sheet - least
+}
+
+// Clip one tip off a decagon. The larger half would need an eleventh corner.
+example {
+  let a = stack(Pane)
+  let b = stack(Pane)
+  a.count = corners_most
+  a.corners[0] = (0, -10000)
+  a.corners[1] = (6000, -8000)
+  a.corners[2] = (9500, -3000)
+  a.corners[3] = (9500, 3000)
+  a.corners[4] = (6000, 8000)
+  a.corners[5] = (0, 10000)
+  a.corners[6] = (-6000, 8000)
+  a.corners[7] = (-9500, 3000)
+  a.corners[8] = (-9500, -3000)
+  a.corners[9] = (-6000, -8000)
+  a.settle()
+  let before = a.twice
+  a.cut(other = &b, from = (-half, -9000), to = (half, -9000)).how == .crowded
+  a.twice == before and a.count == corners_most
 }
