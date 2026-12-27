@@ -17,7 +17,12 @@ const sight = 1.5
 // The most by which a moth in darkness turns to one side, in the units of a gradient of light.
 const wander = 10
 
+/// Number of steering decisions exposed to Watch each turn.
+export const ears = 16
+
 export state {
+  /// Neighbours' contribution before goal, inertia and the speed limit.
+  pull: [fixed64x3; ears]
   active: u32 in 1..=count = 64
   inspect: u32 in 1..=count = 24
   retain: u32 in 1..=kept = 8
@@ -137,6 +142,7 @@ fn headings(
   cells: [SpatialGrid.Cell],
 ) -> bool {
   let next = stack([fixed64x3; own.active])
+  let first = own.turns % ((own.active + ears - 1) / ears) * ears
   let weights = Flocks.Weights(
     radius = 0.7,
     separation = 1,
@@ -199,6 +205,12 @@ fn headings(
         own.rank = kept + 1
         return false
       }
+    }
+    if i >= first and i < first + ears {
+      // Flocks rounds each weighted component before adding them.
+      let alignment: fixed64x3 = steering.alignment * weights.alignment
+      let cohesion: fixed64x3 = steering.cohesion * weights.cohesion
+      own.pull[i % ears] = steering.separation + alignment + cohesion
     }
     next[i] = steering.desired * 1.5
   }

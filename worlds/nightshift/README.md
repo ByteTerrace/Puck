@@ -19,6 +19,8 @@ Hold **south** to shield against red beetles. A bite stuns you for one
 second, costs six seconds of heat and breaks a cell if you have one.
 The shield drains heat twice as fast as darkness. Release it near a lit
 lamp to warm up. Press **east** to burn one cell for up to 15 seconds.
+In the last ten seconds of warmth the glass frosts over. Watch for the
+keeper's shiver and the little light on the hood turning blue.
 
 The four gauges show heat, pack, progress toward shelter and time to
 the next surge. Every 30 seconds a surge blows one cell in a lit socket
@@ -105,6 +107,7 @@ Only active items cast rays. Use item zero outside the two single-light views.
 | `.speeds` | Desired velocities from the last turn |
 | `.changed` | Changed walls and heat in mint, previous keeper position in red |
 | `.proof` | Green for agreement, magenta for a wrong sight mask or shift age |
+| `.parliament` | All 64 votes on which lamps to keep |
 
 Proof traces from tile centres to all six socket centres within eight
 metres. A corner touching either closed square blocks the ray. Compare
@@ -122,6 +125,27 @@ at(60, Watch.history)
 at(61, nightshift.last)
 at(62, nightshift.fault)
 ```
+
+## The moth parliament
+
+Ask `nightshift.view(mode = .parliament, item = 0)`. Sixty-four houses
+share this instant. Keep the moths where they are and erase the last twelve
+waves from any subset of the six lamps. How few lamps could shelter enough
+moths? A lamp that just went out still has a vote.
+
+The column keeps a subset of the northern lamps, the row a subset of the
+southern ones. Count from zero, adding 1 for west, 2 for middle and 4 for
+east. White dots are warm, lavender dots cold. The bar below each house
+shows the share sheltered. Mint frames meet the quota. Gold frames meet
+it with the fewest lamps. Winning the game still takes all six.
+
+Read `NightGlass.votes[19]` (8 times row 2 plus column 3) for the north-west,
+north-middle and south-middle lamps. Watch's walking distances and wave ages give
+each tile a six-bit set of lamps that could keep it warm. Count the moths
+by set. Summing over subsets of the erased lamps counts every cold moth
+once. In this view `NightGlass.votes[63]` should equal `Moths.safe`.
+With seed 7 at tick 900, lamp 1 alone still shelters 15 moths despite the
+surge. Read `NightGlass.votes[2]` again at tick 924.
 
 ## Catch the first bad tick
 
@@ -147,24 +171,41 @@ the north and south shortcuts. Busiest counts the last steering snapshot.
 * Check both legs of the keeper's step against nearby closed squares.
   Allow 12 raw steps below the 0.3 m radius for eight of sweep skin, three
   of slack and one of rounding. All other simulation comparisons are exact.
-* Watch works out the sockets from its copy of the tick before, with the surge
-  that was due. Only a keeper who stands on a socket can add to that.
-* The keeper's heat follows from the heat before it, the tile, the shield, a
-  burned cell and a bite. A bite with an empty pack shows nowhere else, so
-  Watch takes any loss of a bite's size for one.
-* Every moth stands where its heading takes it from where it was, or a wall
-  holds it. Sixteen at a time are listened to for five turns. One that keeps
-  its heading in the dark all that while is `deaf`.
+* Watch predicts refills, stock, the pack and each socket in transfer order.
+  Check the shutter request against the keeper and flock, then both blades
+  and the change flag on the next tick.
+* Trace six patrols from the seed, carrying signed raw remainders. A bite
+  needs an unshielded crossing outside the 30 ticks of stun. Check the heat
+  and the broken cell separately, even when the pack is empty.
+* Every moth flies from its seeded hatch or previous position. A tile and
+  two 16-bit fractions preserve every step in six bytes per moth. Check
+  steering in rotating groups of 16, including the hatch. Rebuild the goal
+  from the draw, gradient or orbit, then blend with the prior velocity and
+  the neighbours' pull. A wrong heading outside the sample can escape.
+  Watch takes that pull and the keeper's button states as inputs. It shares
+  the crossing and crate geometry with the game.
 * A shift is won in the tick in which the keeper stands at the arrow with six
   lamps lit and enough moths in the warmth. It is lost without heat or time.
+  Watch keeps its own score. For `score`, subjects 0 through 4 mean rounds,
+  wins, losses, fastest win and shelter target. 18001 denotes no best time.
 
-Each of these rules names its own fault. Planted in a copy, seed 7:
+Faults planted in copies with seed 7
 
 | Planted | Named | At tick |
 | --- | --- | --- |
 | Heat stays the same in the dark | `warmth` | 1 |
-| Moth 3 never moves | `motion` | 2 |
-| Moth 3 ignores its headings | `deaf` | 30 |
+| Moth 6 hatches a quarter metre east | `motion` | 1 |
+| Moth 3 ignores its headings | `deaf` | 1 |
+| Moth 0 ignores its headings only in light | `deaf` | 72 |
+| The first shutter stays put | `shutter` | 3 |
+| A bite from across the room | `warmth` | 10 |
+| Beetle 2 skips a step | `patrol` | 12 |
+| The keeper walks past the first socket | `fuel` | 36 |
+| No refill and no credit | `depot` | 900 |
+| One delivery counts twice | `score` | 1461 |
+| The fastest time gains a tick | `score` | 1461 |
+| Each win adds seven instead of eight | `score` | 1552 |
+| A beetle lets the unshielded keeper pass | `bite` | 1814 |
 | Moth 9 jumps a metre at age 50 | `motion` | 50 |
 | A swung door leaves the old light | `heat` | 561 |
 | Lamp 5 never lights | `heat` | 570 |
