@@ -852,7 +852,9 @@ positional fn step(w: &Work, code: &Code, found: &Lists.List(Finding), nth: u32)
     return
   }
   // The instructions that give zeros whatever their operands hold.
-  let same = not i.memory and second != 0 and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)
+  // With a number the field that would name a second register belongs to the opcode, and can look like the first one.
+  let names_two = second != 0 and not is_number(second)
+  let same = not i.memory and names_two and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)
   let clears = same and name == family and (i.member == with_xor or i.member == with_subtract)
   let wipes = same and any(for one in vector_zeros { one == name }) and i.veil == 0
   // Whether it reads a secret: by a register, a vector, a mask, the flags or its memory.
@@ -1235,6 +1237,9 @@ const asks_first: [u8] = [0x48, 0x85, 0xFF, 0x74, 0x03, 0x48, 0x89, 0xF0, 0xC3]
 const reads_by_first: [u8] = [0x48, 0x8B, 0x04, 0x3E, 0xC3]
 // mov rax, rdi; xor edx, edx; div rsi; ret: a division of the first parameter.
 const divides_first: [u8] = [0x48, 0x89, 0xF8, 0x31, 0xD2, 0x48, 0xF7, 0xF6, 0xC3]
+// mov rsi, rdi; xor esi, 1 or xor esi, esi; test rsi, rsi; je +0; ret: only the second leaves nothing of the parameter.
+const turns_a_bit: [u8] = [0x48, 0x89, 0xFE, 0x83, 0xF6, 0x01, 0x48, 0x85, 0xF6, 0x74, 0x00, 0xC3]
+const clears_itself: [u8] = [0x48, 0x89, 0xFE, 0x31, 0xF6, 0x48, 0x85, 0xF6, 0x74, 0x00, 0xC3]
 // push rbx; cpuid; pop rbx; ret: what a processor says goes to rax, rbx, rcx and rdx, and the stack stays where it is.
 const asks_processor: [u8] = [0x53, 0x0F, 0xA2, 0x5B, 0xC3]
 
@@ -1271,5 +1276,7 @@ example {
   finds(bytes = reads_by_first, secret = false, gives = false, why = .address) == 0
   finds(bytes = divides_first, secret = true, gives = true, why = .timing) == 1
   finds(bytes = divides_first, secret = false, gives = false, why = .timing) == 0
+  finds(bytes = turns_a_bit, secret = true, gives = true, why = .jump) == 1
+  finds(bytes = clears_itself, secret = true, gives = true, why = .jump) == 0
   finds(bytes = asks_processor, secret = true, gives = false, why = .frame) == 0
 }
