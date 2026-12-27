@@ -1,0 +1,221 @@
+/// Makes the code of a program from its roots: of each function that is reached its version for the types and the blocks
+/// with which it is called. All of it goes into one module of steps ([Pir]), where nothing is left open.
+///
+///     versions.begin(types, others, &system)
+///     let _ = versions.asked(home = 0, function = 3, given = 0)
+///     versions.make()
+///
+/// A function that nobody calls has no code. One that leaves a type open has a version for each type that it is called
+/// with, and the walk that proves it runs again for that: with the type known, more is.
+module Versions
+import Arenas
+import Core
+import Edited
+import Indexes
+import Lists
+import Lowering
+import Modules
+import Pages
+import Pir
+import Spans
+import Supplies
+import Types
+
+const nowhere: u32 = greatest(u32)
+
+/// The function [function] of the module [home], for the types [given] in place of those that it leaves open.
+export struct Version {
+  home: u32 = 0
+  function: u32 = 0
+  given: u32 = 0
+  symbol: u32 = 0           /// What it is called.
+  lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere].
+}
+
+export struct Versions {
+  kept: Arenas.Arena
+  room: Supplies.Supply     /// What lasts as long as the program.
+  work: Arenas.Arena
+  now: Supplies.Supply      // What lasts as long as one function.
+  m: Pir.Module
+  w: Lowering.Lowering
+  types: &[Types.Table]
+  others: &[Modules.Shown]
+  root: u32                 /// The module whose functions keep their names.
+  all: Lists.List(Version)
+  index: Indexes.Index
+}
+
+const first_bytes: u64 = 1 << 24
+
+/// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
+export positional fn begin(v: &Versions, types: &[Types.Table], others: &[Modules.Shown], root: u32, by: &Pages.System) -> bool {
+  if not v.kept.open(by = &by, first = first_bytes) { return false }
+  if not v.work.open(by = &by, first = first_bytes) { return false }
+  if not v.w.l.c.arena.open(by = &by, first = first_bytes) or not v.w.l.proof.open(&by) { return false }
+  v.room.open(&v.kept.source)
+  v.now.open(&v.work.source)
+  v.w.l.c.room.open(&v.w.l.c.arena.source)
+  v.w.l.c.rows.open(&v.kept.source)
+  v.types = types
+  v.others = others
+  v.root = root
+  v.m.name = symbol(&v, text(&v, (others[root] else Modules.Shown(name = 0)).name))
+  return true
+}
+
+/// Gives back all memory.
+export positional fn close(v: &Versions) {
+  v.w.l.proof.close()
+  v.w.l.c.arena.close()
+  v.work.close()
+  v.kept.close()
+}
+
+positional fn text(v: &Versions, run: u32) -> [u8] {
+  let types = &v.types[0] else { return "" }
+  return types.run(run)
+}
+
+/// The number of the name [name] in the module.
+export positional fn symbol(v: &Versions, name: [u8]) -> u32 {
+  let made = Pir.symbol(of = &v.m, name = name, from = &v.room.from) else {
+    v.room.mark_short()
+    return 0
+  }
+  return made
+}
+
+/// The name of the function [function] of the module [home] for the types [given], which has code from here on.
+export positional fn asked(v: &Versions, home: u32, function: u32, given: u32) -> u32 {
+  let m = &(v.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
+  let own = m.functions.get(function) else { return 0 }
+  if own.marks & .imported != .none {
+    let there = first_position(for one in v.others where one.own == own.home or one.name == own.home) else { return 0 }
+    return known(&v, there, own.there, given)
+  }
+  return known(&v, home, function, given)
+}
+
+positional fn known(v: &Versions, home: u32, function: u32, given: u32) -> u32 {
+  for one in v.all.used() { if one.home == home and one.function == function and one.given == given { return one.symbol } }
+  let m = &(v.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
+  let own = m.functions.get(function) else { return 0 }
+  let to = stack(Lists.List(u8))
+  if home != v.root {
+    v.now.push_all(&to, text(&v, (v.others[home] else Modules.Shown(name = 0)).name))
+    v.now.push_all(&to, ".")
+  }
+  v.now.push_all(&to, text(&v, own.name))
+  if given != 0 {
+    v.now.push_all(&to, "'")
+    v.now.push_number(&to, given)
+  }
+  let made = symbol(&v, to.used())
+  v.room.push(&v.all, Version(home = home, function = function, given = given, symbol = made))
+  return made
+}
+
+/// Makes the code of all that was asked for, and of all that this calls.
+export positional fn make(v: &Versions) {
+  for k in 0..greatest(u32) {
+    if k >= v.all.count { break }
+    lowers(&v, k)
+  }
+  effects(&v)
+}
+
+positional fn lowers(v: &Versions, nth: u32) {
+  let one = v.all.get(nth) else { return }
+  let shown = v.others[one.home] else { return }
+  let m = &shown.module[0] else { return }
+  let f = m.functions.get(one.function) else { return }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
+    lacking(&v, nth, 0)
+    return
+  }
+  v.work.reset(0)
+  v.now.open(&v.work.source)
+  let heads = m.heads(v.others)
+  v.w.l.proof.walk(body, f, heads, v.types, m.is_raw)
+  Edited.renew(&v.w.l.c, &v.w.l.written)
+  v.w.l.begin(body, f, heads, v.types)
+  v.w.writes()
+  if v.w.l.lacks != nowhere { lacking(&v, nth, v.w.l.lacks) }
+  for call in v.w.calls.used() {
+    let name = asked(&v, one.home, call.function, call.given)
+    if let step = &v.w.l.c.steps.used()[call.row] { step.symbol = name }
+  }
+  puts(&v, one, f)
+}
+
+positional fn lacking(v: &Versions, nth: u32, step: u32) {
+  if let one = &v.all.used()[nth] { one.lacks = step }
+}
+
+// Puts the function that was written behind the others.
+positional fn puts(v: &Versions, one: Version, f: Modules.Function) {
+  let c = &v.w.l.c
+  if not Edited.write(&c, 0, &v.w.l.written) {
+    v.room.mark_short()
+    return
+  }
+  let made = stack(Pir.Function)
+  made = Pir.begin(of = &v.m)
+  made.name = one.symbol
+  for _ in Edited.params(&c, 0) { v.room.push(&v.m.params, Pir.Param()) }
+  let types = stack(Lists.List(Pir.Type))
+  Lowering.leaves(&v.w.l, f.gives, &types)
+  for type in types.used() { v.room.push(&v.m.outcomes, Pir.Outcome(type = type)) }
+  made.params = Spans.since(at = made.params.at, end = v.m.params.count)
+  made.gives = Spans.since(at = made.gives.at, end = v.m.outcomes.count)
+  Edited.put_into(&v.w.l.written, &v.m, &c, &v.room)
+  Pir.finish(of = &v.m, function = &made)
+  v.room.push(&v.m.functions, made)
+}
+
+// ---- What each may do
+
+// Has each function say what it does and what those do that it calls.
+positional fn effects(v: &Versions) {
+  let all = v.m.functions.used()
+  for _ in 0..=length(all) {
+    var is_new = false
+    for k in 0..length(all) {
+      let made = effect_of(&v, all[k])
+      if made != all[k].effect {
+        all[k].effect = made
+        is_new = true
+      }
+    }
+    if not is_new { return }
+  }
+}
+
+positional fn joined(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
+  if a == b or b == .pure { return a }
+  if a == .pure { return b }
+  if a == .node or b == .node { return .node }
+  if a == .gpu or b == .gpu { return .gpu }
+  return .present
+}
+
+positional fn effect_of(v: &Versions, f: Pir.Function) -> Pir.Effect {
+  var made = f.effect
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &v.m, function = f, to = &body) { return made }
+  for value in body.values { if value.type.kind.is_float() { made = joined(made, .floats) } }
+  for step in body.steps {
+    match step.op {
+      load, store, stack, offset, index, address, load_lanes, store_lanes { made = joined(made, .sim) }
+      call {
+        if let other = Pir.function(of = &v.m, symbol = step.symbol) { made = joined(made, other.effect) }
+      }
+      call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire, store_release { made = .node }
+      else { }
+    }
+  }
+  for value in body.values { if value.type.kind == .ptr and made == .pure { made = .sim } }
+  return made
+}

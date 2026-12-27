@@ -1,0 +1,1588 @@
+/// Makes the steps of a processor ([Pir]) of the core of a function, by what [Knowledge] found out about it: what was
+/// proved is not asked again, and what is never reached has no code.
+///
+/// **Ways.** In core a way can leave everything around it. In [Pir] a region ends where it ends, with values for the
+/// step that it belongs to. So each construct is written in one of two manners:
+///
+/// - If one way alone goes on behind it, what comes behind is written *into* that way. An early return costs a
+///   comparison and nothing else.
+///
+///       if n == 0 { return 7 }        %r = if eq %n, 0 { yield 7 }
+///       return work(n)                     else { %w = call @work(%n) yield %w }
+///                                     return %r
+///
+/// - Else its ways meet in a *join*. Each says where it goes and with which values ([Exit]). Once all of them are
+///   written the join has a place for each value of each of these goals, where goals that cannot both be meant share
+///   places, and a number that says which one it is if there are several.
+///
+/// **Loops** are asked at their end whether they turn again, and once in front for the first turn. The question is
+/// written twice for that, so a turn is as long as its work.
+///
+/// **Blocks** that a call hands over are functions of their own ([Versions]). They take what they read of the function
+/// around them, and take and give what they change there. A function that is handed one takes the same along and hands
+/// it to each call of the block.
+module Lowering
+import Bounds
+import Core
+import Counting
+import Edges
+import Edited
+import Knowledge
+import Lists
+import Lowered
+import Modules
+import Pir
+import Spans
+import Types
+import Views
+
+const nowhere: u32 = Lowered.nowhere
+
+// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and what comes
+// behind an early return stands in it.
+const most_deep: u32 = 12000
+
+// Where a way goes. Of a step of core so many times [sorts], and one of these behind it.
+const sorts: u32 = 4
+const behind_it: u32 = 0
+const again_in: u32 = 1
+const failed_in: u32 = 2
+// Out of the function, or of the block.
+const out: u32 = nowhere - 1
+
+/// That a way leaves the join that is open: the step that ends its region, or none for the region in which the join
+/// began, where it goes, and with which values. The question at the end of a turn goes either of two ways: on [if_so],
+/// and else to [other].
+export struct Exit {
+  row: u32 = nowhere
+  to: u32 = nowhere
+  values: Spans.Span = Spans.Span()
+  if_so: u32 = nowhere
+  other: u32 = nowhere
+  others: Spans.Span = Spans.Span()
+}
+
+/// A step with regions that is the last of its region: what it gives is what the step [end] behind it hands on.
+export struct Tail { row: u32 = nowhere end: u32 = nowhere }
+
+/// Ways that meet.
+export struct Join {
+  region: u32 = 0
+  exits: u32 = 0            // Where its rows begin.
+  tails: u32 = 0
+  top: u32 = nowhere        // The step with regions that is the last in its own region,
+  direct: u32 = nowhere     // or the one way out if there is none.
+  is_loop: bool = false
+}
+
+/// Where ways of a join go, and in which of its places each value stands.
+export struct Goal { to: u32 = nowhere at: Spans.Span = Spans.Span() }
+
+/// What a join came to.
+export struct Closed {
+  goals: Spans.Span = Spans.Span()   // In [Lowering.goals].
+  places: Spans.Span = Spans.Span()  // In [Lowering.values].
+  which: u32 = nowhere               // The value that says which goal it is, by its number.
+}
+
+/// A call of another function, whose name [Versions] has.
+export struct Call {
+  row: u32 = 0
+  function: u32 = nowhere
+  given: u32 = 0            // The types for what that leaves open.
+  step: u32 = 0             // The step of core.
+}
+
+export struct Lowering {
+  l: Lowered.Lowered
+  ways: &[u32]              // Of each step with regions how many ways go on behind it,
+  fails: &[u32]             // and how many checks go to its second region.
+  goes_out: &[bool]         // Whether a way in it leaves something around it.
+  stands_in: &[u32]         // The region that each step stands in.
+  nests: &[bool]            // Whether what comes behind it is written into the way that goes on.
+  opened: &[u32]            // In which join.
+  is_small: &[bool]
+  used: &[bool]             // Of each value whether somebody reads it.
+  exits: Lists.List(Exit)
+  tails: Lists.List(Tail)
+  joins: Lists.List(Join)
+  goals: Lists.List(Goal)
+  values: Lists.List(u32)
+  types: Lists.List(Pir.Type)
+  heads: Lists.List(Head)   // The loops that are open.
+  calls: Lists.List(Call)
+  symbols: Lists.List(u32)
+}
+
+/// A loop whose turn is written.
+export struct Head {
+  step: u32 = nowhere
+  row: u32 = nowhere
+  index: u32 = nowhere      // The value that counts its turns.
+  test: u32 = nowhere       // The branch that asks whether it turns again, if it is asked at the end.
+}
+
+/// Writes the code of the function that [w.l] began with, into the rows that that has.
+export positional fn writes(w: &Lowering) {
+  let count = length(w.l.body.steps)
+  w.ways = w.l.c.room.zeros(count)
+  w.fails = w.l.c.room.zeros(count)
+  w.goes_out = w.l.c.room.zeros(count)
+  w.stands_in = w.l.c.room.zeros(count)
+  w.nests = w.l.c.room.zeros(count)
+  w.opened = w.l.c.room.zeros(count)
+  w.is_small = w.l.c.room.zeros(count)
+  w.used = w.l.c.room.zeros(length(w.l.body.values))
+  w.exits = Lists.List(memory = [])
+  w.tails = Lists.List(memory = [])
+  w.joins = Lists.List(memory = [])
+  w.goals = Lists.List(memory = [])
+  w.values = Lists.List(memory = [])
+  w.types = Lists.List(memory = [])
+  w.heads = Lists.List(memory = [])
+  w.calls = Lists.List(memory = [])
+  surveys(&w)
+  asks(&w)
+  let own = region(&w, 0)
+  takes_params(&w)
+  begin_join(&w, false)
+  runs(&w, own.first, own.end) else { w.l.lack(0) }
+  let closed = close(&w)
+  let all = closed.places.of(w.values.used()) else []
+  let _ = w.l.put(Pir.Step(op = .leave), if closed.goals.count == 0 then nothing_given(&w) else all)
+  w.l.c.remove(w.l.first)
+}
+
+// ---- What a function takes and gives
+
+// Has each parameter be what stands for it at the beginning.
+positional fn takes_params(w: &Lowering) {
+  let params = stack(Lists.List(u32))
+  let heads = w.l.f.params
+  for nth in 0..heads.count {
+    let param = w.l.heads.params[i64(heads.at) + nth] else { break }
+    if w.l.row(param.type).is.form == .behaviour { continue }
+    let v = param_value(&w, nth)
+    let all = stack(Lists.List(Pir.Type))
+    leaves(&w.l, param.type, &all)
+    let own = stack(Lists.List(u32))
+    for type in all.used() {
+      let made = w.l.named(type, param.name, if all.count > 1 then own.count else nowhere)
+      w.l.c.room.push(&params, made)
+      w.l.c.room.push(&own, made)
+    }
+    if v != nowhere { takes(&w.l, v, param.type, own.used()) }
+  }
+  w.l.c.set_params(w.l.region, params.used())
+}
+
+positional fn param_value(w: &Lowering, nth: u32) -> u32 {
+  let all = w.l.body.values
+  return first(for v in 0..u32(min(length(all), greatest(u32) - 1)) where all[v].is == .param and all[v].of == nth) else nowhere
+}
+
+/// Puts behind [to] the types of the values that a value of [type] is where it is handed over (`spec/abi.md` §1).
+export positional fn leaves(l: &Lowered.Lowered, type: u32, to: &Lists.List(Pir.Type)) {
+  if type == 0 { return }
+  let is = l.row(type).is
+  let all = stack(Lists.List(Lowered.Piece))
+  let inner = if is.form == .maybe then is.of else type
+  l.pieces_of(inner, 0, &all)
+  for one in all.used() { l.c.room.push(&to, one.type) }
+  if is.form == .maybe and not is_view(&l, is.of) { l.c.room.push(&to, Pir.single(kind = .bool)) }
+}
+
+positional fn is_view(l: &Lowered.Lowered, type: u32) -> bool {
+  let is = l.row(type).is
+  return is.form == .view and is.marks & .sized == .none
+}
+
+// Has the value [v] of the type [type] be the values [own] that were handed over.
+positional fn takes(l: &Lowered.Lowered, v: u32, type: u32, own: [u32]) {
+  let is = l.row(type).is
+  if is.form != .maybe {
+    if l.type_at(v) != 0 { l.sets(v, own[0] else nowhere) } else { l.set_run(v, own) }
+    return
+  }
+  let to = stack(Lists.List(u32))
+  let count = length(own)
+  if is_view(&l, is.of) {
+    // One that is not there has a length that no view has.
+    let word = Pir.single(kind = .u64)
+    l.c.room.push(&to, l.both(.unequal, .proved, own[1] else l.zero(word), l.constant(word, greatest(u64))))
+    l.c.room.push_all(&to, own)
+  } else {
+    l.c.room.push(&to, own[max(count, 1) - 1] else l.truth(false))
+    l.c.room.push_all(&to, own[0..max(count, 1) - 1] else [])
+  }
+  l.set_run(v, to.used())
+}
+
+// Puts behind [to] the values that the value [v] is as one of [type] that is handed over.
+positional fn gives(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.List(u32)) {
+  if type == 0 { return }
+  let is = l.row(type).is
+  let own = l.plain(type)
+  if own.kind != .none and own.kind.bytes() < 32 {
+    l.c.room.push(&to, if l.type_at(v) != 0 then l.one(v) else l.as_type(v, own))
+    return
+  }
+  let all = l.all_of(v)
+  if is.form != .maybe {
+    l.c.room.push_all(&to, all)
+    return
+  }
+  let flag = all[0] else l.truth(false)
+  if is_view(&l, is.of) {
+    let word = Pir.single(kind = .u64)
+    l.c.room.push(&to, all[1] else l.zero(Pir.single(kind = .ptr)))
+    l.c.room.push(&to, l.chosen(flag, all[2] else l.zero(word), l.constant(word, greatest(u64))))
+    return
+  }
+  l.c.room.push_all(&to, all[1..] else [])
+  l.c.room.push(&to, flag)
+}
+
+// What the function gives where nothing gets to its end.
+positional fn nothing_given(w: &Lowering) -> [u32] {
+  let all = stack(Lists.List(Pir.Type))
+  leaves(&w.l, w.l.f.gives, &all)
+  let to = stack(Lists.List(u32))
+  for type in all.used() { w.l.c.room.push(&to, w.l.zero(type)) }
+  return to.used()
+}
+
+// ---- What is where, and who needs what
+
+positional fn region(w: &Lowering, number: u32) -> Core.Region { return w.l.body.regions[number] else Core.Region() }
+
+// The first region of the step [at].
+positional fn region_of(w: &Lowering, at: u32) -> Core.Region { return region(&w, w.l.body.step(at).region) }
+
+// Where the region ends in which the step [at] stands.
+positional fn end_around(w: &Lowering, at: u32) -> u32 { return region(&w, w.stands_in[at] else 0).end }
+
+positional fn is_whole(w: &Lowering, v: u32) -> bool { return w.l.whole[v] else true }
+
+positional fn is_nested(w: &Lowering, at: u32) -> bool { return w.nests[at] else false }
+
+positional fn goes_soon(w: &Lowering, at: u32) -> bool { return w.is_small[at] else false }
+
+positional fn behind(w: &Lowering, at: u32) -> u32 {
+  let own = w.l.body.step(at)
+  var end = sat(at + 1)
+  var region = own.region
+  while region != 0 bound greatest(u32) {
+    let one = w.l.body.regions[region] else { break }
+    end = max(end, one.end)
+    region = one.beside
+  }
+  return end
+}
+
+positional fn is_reached(w: &Lowering, at: u32) -> bool {
+  return w.l.proof.reached[at] else true
+}
+
+positional fn is_open(w: &Lowering, at: u32) -> bool {
+  return (w.l.proof.outcomes[at] else .open) == .open
+}
+
+// Counts the ways that go on behind each construct, and notes which leave what is around them.
+positional fn surveys(w: &Lowering) {
+  let regions = w.l.body.regions
+  for r in 0..u32(min(length(regions), greatest(u32))) {
+    let own = regions[r]
+    var at = own.first
+    while at < own.end bound greatest(u32) {
+      w.stands_in[at] = r else { break }
+      at = behind(&w, at)
+    }
+  }
+  for at in 0..u32(min(length(w.l.body.steps), greatest(u32))) {
+    if not is_reached(&w, at) { continue }
+    let own = w.l.body.step(at)
+    match own.op {
+      leave {
+        if let one = &w.ways[own.to..][0..1] { if own.to != nowhere { one[0] = sat(one[0] + 1) } }
+        leaves_around(&w, at, own.to)
+      }
+      again, answer { leaves_around(&w, at, own.to) }
+      check {
+        if own.to == nowhere or not is_open(&w, at) { continue }
+        if let one = &w.fails[own.to..][0..1] { one[0] = sat(one[0] + 1) }
+        leaves_around(&w, at, own.to)
+      }
+      else { }
+    }
+  }
+  for at in 0..u32(min(length(w.l.body.steps), greatest(u32))) {
+    if w.l.body.step(at).region != 0 { w.is_small[at] = ends_soon(&w, at) else { return } }
+  }
+}
+
+// Notes that a way leaves all that stands around the step [at] up to the construct [to].
+positional fn leaves_around(w: &Lowering, at: u32, to: u32) {
+  var region = w.stands_in[at] else { return }
+  while true bound greatest(u32) {
+    let owner = region(&w, region).owner
+    if owner == nowhere or owner == to { return }
+    w.goes_out[owner] = true else { return }
+    region = w.stands_in[owner] else { return }
+  }
+}
+
+// Whether what comes behind the construct [at] is no more than where the way goes, so that it can be written for each
+// way by itself.
+positional fn ends_soon(w: &Lowering, at: u32) -> bool {
+  let end = end_around(&w, at)
+  var next = behind(&w, at)
+  for _ in 0..4 {
+    if next >= end { return false }
+    let own = w.l.body.step(next)
+    if own.op == .leave or own.op == .answer { return true }
+    if own.op != .make and own.op != .variant and own.op != .note { return false }
+    next = sat(next + 1)
+  }
+  return false
+}
+
+// Marks the values that somebody reads, and those of which all pieces are needed.
+positional fn asks(w: &Lowering) {
+  let steps = w.l.body.steps
+  // Whoever hands a value on needs of it what is needed behind. Loops go round, so this is done until nothing changes.
+  for _ in 0..64 {
+    var is_new = false
+    for n in 0..length(steps) {
+      let at = u32(length(steps) - 1 - n) else { break }
+      let own = steps[at] else { break }
+      is_new = asks_of(&w, at, own) or is_new
+    }
+    if not is_new { return }
+  }
+}
+
+positional fn asks_of(w: &Lowering, at: u32, own: Core.Step) -> bool {
+  let reads = w.l.body.reads(own)
+  var is_new = false
+  let _ = at
+  match own.op {
+    leave {
+      let to = w.l.body.step(own.to)
+      for nth in 0..u32(min(length(reads), 1 << 20)) {
+        let v = if own.to == nowhere then nowhere else sat(to.value + nth)
+        is_new = asks_like(&w, reads[nth], v) or is_new
+      }
+    }
+    again {
+      let params = region_of(&w, own.to).params
+      for nth in 0..u32(min(length(reads), 1 << 20)) { is_new = asks_like(&w, reads[nth], sat(params.at + nth)) or is_new }
+    }
+    loop {
+      let params = region(&w, own.region).params
+      for nth in 0..u32(min(length(reads), 1 << 20)) {
+        is_new = asks_like(&w, reads[nth], if nth < params.count then sat(params.at + nth) else nowhere) or is_new
+      }
+    }
+    check {
+      // A check of one value needs the numbers of it that it asks about, and hands others to its second region.
+      for v in reads { is_new = marks(&w, v, own.asks == .keeps) or is_new }
+      if own.to != nowhere {
+        let second = region_of(&w, own.to).beside
+        let params = region(&w, second).params
+        for nth in 0..params.count {
+          let given = w.l.body.operands[u64(own.extra) + nth] else nowhere
+          is_new = asks_like(&w, given, sat(params.at + nth)) or is_new
+        }
+      }
+    }
+    make, variant {
+      let needs_all = is_whole(&w, own.value)
+      for v in reads {
+        is_new = marks(&w, v, false) or is_new
+        // The atoms of an enum are found in its words.
+        let value = w.l.body.value(v)
+        if needs_all and value.is == .atom { is_new = marks(&w, value.of, true) or is_new }
+      }
+    }
+    note, assume { }
+    else { for v in reads { is_new = marks(&w, v, true) or is_new } }
+  }
+  return is_new
+}
+
+// Marks [v], which stands for [to] behind, as that is marked.
+positional fn asks_like(w: &Lowering, v: u32, to: u32) -> bool {
+  if v == nowhere { return false }
+  if to == nowhere { return marks(&w, v, true) }
+  let is_used = w.used[to] else true
+  let all_of_it = is_whole(&w, to)
+  var is_new = false
+  if is_used and (all_of_it or w.l.plain(w.l.body.value(to).type).kind != .none) { is_new = marks(&w, v, all_of_it) }
+  var atom = w.l.body.value(to).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    let there = w.l.atom(v, one.nth)
+    if there != nowhere and is_marked(&w, atom) { is_new = marks(&w, there, false) or is_new }
+    atom = one.next
+  }
+  return is_new
+}
+
+positional fn is_marked(w: &Lowering, v: u32) -> bool { return w.used[v] else true }
+
+positional fn marks(w: &Lowering, v: u32, is_whole: bool) -> bool {
+  if v == nowhere { return false }
+  var is_new = false
+  if not (w.used[v] else true) {
+    w.used[v] = true else { return false }
+    is_new = true
+  }
+  if is_whole and not is_whole(&w, v) {
+    w.l.whole[v] = true else { return false }
+    is_new = true
+  }
+  return is_new
+}
+
+// ---- Joins
+
+positional fn begin_join(w: &Lowering, is_loop: bool) {
+  w.l.c.room.push(&w.joins, Join(region = w.l.region, exits = w.exits.count, tails = w.tails.count, is_loop = is_loop))
+}
+
+positional fn join(w: &Lowering) -> Join { return w.joins.get(i64(w.joins.count) - 1) else Join() }
+
+// Ends the region that is written with a way that goes to [to] with [values].
+positional fn exits(w: &Lowering, one: Exit) {
+  var own = one
+  let now = join(&w)
+  if w.l.region != now.region { own.row = w.l.put(Pir.Step(op = .yield), []) }
+  let at = w.l.c.room.put(&w.exits, own)
+  if own.row == nowhere { if let row = &w.joins.used()[sat(w.joins.count - 1)] { row.direct = at } }
+}
+
+// Has the step [row] with regions, the last of the region that is written, hand on what its ways give.
+positional fn tail(w: &Lowering, row: u32) {
+  if w.l.region == join(&w).region {
+    if let own = &w.joins.used()[sat(w.joins.count - 1)] { own.top = row }
+    return
+  }
+  let end = w.l.put(Pir.Step(op = .yield), [])
+  w.l.c.room.push(&w.tails, Tail(row = row, end = end))
+}
+
+// Nothing gets to the end of the region that is written.
+positional fn dead(w: &Lowering) { exits(&w, Exit()) }
+
+// The types of [values], behind those of [Lowering.types].
+positional fn typed(w: &Lowering, values: Spans.Span) -> Spans.Span {
+  let at = w.types.count
+  for v in values.each(w.values.used()) { w.l.c.room.push(&w.types, w.l.c.type(v)) }
+  return Spans.since(at = at, end = w.types.count)
+}
+
+// Gives each goal of the join that is open a place for each of its values. The first [fixed] places are those of a loop,
+// for what it carries.
+positional fn close(w: &Lowering) -> Closed {
+  let own = w.joins.pop() else Join()
+  let goals = w.goals.count
+  let slots = stack(Lists.List(Pir.Type))
+  for at in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(at) else { break }
+    if one.to != nowhere { goal(&w, goals, &slots, one.to, one.values) }
+  }
+  let count = sat(w.goals.count - goals)
+  let is_several = count > 1
+  let places = w.values.count
+  if own.direct != nowhere {
+    // One way alone gets out, and stands where the join began.
+    let one = w.exits.get(own.direct) else Exit()
+    let made = w.l.c.room.put_all(&w.values, one.values.each(stack_of(&w)))
+    cut(&w, own)
+    return Closed(goals = Spans.Span(at = goals, count = count), places = made)
+  }
+  if own.top == nowhere {
+    cut(&w, own)
+    return Closed()
+  }
+  let tag = Pir.single(kind = if count == 2 then .bool else .u32)
+  for at in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(at) else { break }
+    let row = stack(Lists.List(u32))
+    let nth = goal_of(&w, goals, one.to)
+    let there = (w.goals.get(nth) else Goal()).at
+    for k in 0..slots.count {
+      let which = first_position(for it in there.each(w.values.used()) where it == k) else nowhere
+      let value = if which == nowhere or one.to == nowhere then nowhere else (w.values.get(i64(one.values.at) + which) else nowhere)
+      w.l.c.room.push(&row, if value == nowhere then w.l.zero(slots.get(k) else Pir.Type()) else value)
+    }
+    if is_several { w.l.c.room.push(&row, w.l.constant(tag, if one.to == nowhere then 0 else sat(nth - goals))) }
+    w.l.c.set_reads(one.row, row.used())
+  }
+  if is_several { w.l.c.room.push(&slots, tag) }
+  for at in own.tails..max(own.tails, w.tails.count) {
+    let one = w.tails.get(at) else { break }
+    let made = given(&w, one.row, slots.used())
+    w.l.c.set_reads(one.end, w.l.c.gives(one.row))
+    let _ = made
+  }
+  let made = given(&w, own.top, slots.used())
+  let all = w.l.c.room.put_all(&w.values, w.l.c.gives(own.top))
+  let _ = made
+  let _ = places
+  cut(&w, own)
+  let which = if is_several then (w.values.get(i64(all.at) + slots.count - 1) else nowhere) else nowhere
+  return Closed(
+    goals = Spans.Span(at = goals, count = count),
+    places = Spans.Span(at = all.at, count = if is_several then sat(slots.count - 1) else slots.count),
+    which = which,
+  )
+}
+
+positional fn stack_of(w: &Lowering) -> [u32] { return w.values.used() }
+
+positional fn cut(w: &Lowering, own: Join) {
+  w.exits.truncate(own.exits)
+  w.tails.truncate(own.tails)
+}
+
+// Has the step [row] give a value of each of [types].
+positional fn given(w: &Lowering, row: u32, types: [Pir.Type]) -> u32 {
+  let all = stack(Lists.List(u32))
+  for type in types { w.l.c.room.push(&all, w.l.fresh(type)) }
+  w.l.c.set_gives(row, all.used())
+  let step = w.l.c.step(row)
+  if step.op == .branch and length(types) == 0 and step.other != 0 {
+    // Without a result a branch needs no second region that does nothing.
+    let ends = w.l.c.ends(step.other)
+    if ends.first == ends.last and w.l.c.step(ends.first).op == .yield {
+      if let own = &w.l.c.steps.used()[row] { own.other = 0 }
+    }
+  }
+  return all.count
+}
+
+// Notes the goal [to] with values like [values], if it is new, and gives each of them a place.
+positional fn goal(w: &Lowering, from: u32, slots: &Lists.List(Pir.Type), to: u32, values: Spans.Span) {
+  if goal_of(&w, from, to) < w.goals.count { return }
+  let at = stack(Lists.List(u32))
+  for v in values.each(w.values.used()) {
+    let type = w.l.c.type(v)
+    // Goals do not meet, so what one has no use for another one can have.
+    var place = nowhere
+    for k in 0..slots.count {
+      if slots.get(k) != type or any(for had in at.used() { had == k }) { continue }
+      place = k
+      break
+    }
+    if place == nowhere { place = w.l.c.room.put(&slots, type) }
+    w.l.c.room.push(&at, place)
+  }
+  let span = w.l.c.room.put_all(&w.values, at.used())
+  w.l.c.room.push(&w.goals, Goal(to = to, at = span))
+}
+
+positional fn goal_of(w: &Lowering, from: u32, to: u32) -> u32 {
+  for k in from..w.goals.count { if (w.goals.get(k) else Goal()).to == to { return k } }
+  return w.goals.count
+}
+
+// The values that [closed] has for its goal [nth].
+positional fn values_for(w: &Lowering, closed: Closed, nth: u32) -> [u32] {
+  let one = w.goals.get(i64(closed.goals.at) + nth) else { return [] }
+  let to = stack(Lists.List(u32))
+  let is_direct = closed.goals.count == 1 and one.at.count == closed.places.count
+  for k in 0..one.at.count {
+    let place = if is_direct and closed.which == nowhere and one.at.count == closed.places.count then place_or(&w, one, k, closed) else (w.values.get(i64(one.at.at) + k) else 0)
+    w.l.c.room.push(&to, w.values.get(i64(closed.places.at) + place) else nowhere)
+  }
+  return to.used()
+}
+
+positional fn place_or(w: &Lowering, one: Goal, k: u32, closed: Closed) -> u32 {
+  let _ = closed
+  return w.values.get(i64(one.at.at) + k) else k
+}
+
+// Goes from the end of [closed] to its goals from [from] on, whichever it is.
+positional fn goes_on(w: &Lowering, closed: Closed, from: u32) depth most_deep bound greatest(u32) {
+  if closed.goals.count == 0 {
+    dead(&w)
+    return
+  }
+  let one = w.goals.get(i64(closed.goals.at) + from) else Goal()
+  let values = values_for(&w, closed, from)
+  if from + 1 >= closed.goals.count {
+    go(&w, one.to, values)
+    return
+  }
+  let type = w.l.c.type(closed.which)
+  let cond = if type.kind == .bool then w.l.of_one(.complement, closed.which, type)
+      else w.l.both(.equal, .proved, closed.which, w.l.constant(type, from))
+  let around = w.l.region
+  let row = w.l.put(Pir.Step(op = .branch), stack([cond]))
+  enters(&w, row, false)
+  go(&w, one.to, values)
+  enters(&w, row, true)
+  goes_on(&w, closed, from + 1)
+  w.l.region = around
+  tail(&w, row)
+}
+
+// Begins to write the first region of the step [row], or the second one.
+positional fn enters(w: &Lowering, row: u32, is_second: bool) {
+  let region = w.l.c.region(row)
+  if let own = &w.l.c.steps.used()[row] { if is_second { own.other = region } else { own.region = region } }
+  w.l.region = region
+}
+
+// Goes to [to] with [values]: on with what stands behind the construct, if that is written into this way.
+positional fn go(w: &Lowering, to: u32, values: [u32]) depth most_deep bound greatest(u32) {
+  if to != out and to != nowhere {
+    let at = to / sorts
+    let is_here = (w.opened[at] else 0) == w.joins.count
+    if to % sorts == behind_it and is_nested(&w, at) and (is_here or goes_soon(&w, at)) {
+      binds(&w, at, values)
+      runs(&w, behind(&w, at), end_around(&w, at))
+      return
+    }
+    if to % sorts == failed_in and is_here and is_nested(&w, at) {
+      second(&w, at, values)
+      return
+    }
+  }
+  exits(&w, Exit(to = to, values = w.l.c.room.put_all(&w.values, values)))
+}
+
+// Writes the second region of the attempt [at], which begins with [values].
+positional fn second(w: &Lowering, at: u32, values: [u32]) depth most_deep bound greatest(u32) {
+  let region = region_of(&w, at).beside
+  let own = w.l.body.regions[region] else {
+    dead(&w)
+    return
+  }
+  binds_all(&w, own.params, values)
+  runs(&w, own.first, own.end)
+}
+
+// ---- Which values go along
+
+// Puts behind [to] what stands for the value [v] of core where a way hands it on as [as_].
+positional fn hands(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
+  if not is_marked(&w, as_) and not is_whole(&w, as_) and w.l.body.value(as_).first == nowhere { return }
+  if v == nowhere { return }
+  let type = w.l.body.value(as_).type
+  if w.l.type_at(as_) != 0 {
+    w.l.c.room.push(&to, w.l.one(v))
+    return
+  }
+  let class = w.l.class(as_)
+  if class.kind != .none and class.kind.bytes() < 32 {
+    if w.l.is_laned(as_) {
+      for k in 0..class.lanes { w.l.c.room.push(&to, w.l.into(Counting.lane_of(&w.l, v, k), Pir.lane(of = class))) }
+      return
+    }
+    w.l.c.room.push(&to, Counting.in_steps(&w.l, v, w.l.unit(as_), class))
+    return
+  }
+  if class.kind.bytes() == 32 {
+    w.l.c.room.push_all(&to, Counting.words(&w.l, v))
+    return
+  }
+  let _ = type
+  if is_whole(&w, as_) {
+    w.l.c.room.push_all(&to, w.l.all_of(v))
+    return
+  }
+  var atom = w.l.body.value(as_).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    if is_marked(&w, atom) { hands_atom(&w, w.l.atom(v, one.nth), atom, &to) }
+    atom = one.next
+  }
+}
+
+// The same for an atom, which is a number or a place.
+positional fn hands_atom(w: &Lowering, v: u32, as_: u32, to: &Lists.List(u32)) {
+  let class = w.l.class(as_)
+  if v == nowhere {
+    if class.kind.bytes() == 32 { for _ in 0..4 { w.l.c.room.push(&to, w.l.zero(Pir.single(kind = .u64))) } } else { w.l.c.room.push(&to, w.l.zero(class)) }
+    return
+  }
+  if w.l.type_at(as_) != 0 { w.l.c.room.push(&to, w.l.one(v)) } else if class.kind.bytes() == 32 {
+    w.l.c.room.push_all(&to, Counting.words(&w.l, v))
+  } else { w.l.c.room.push(&to, w.l.as_type(v, class)) }
+}
+
+// Puts behind [to] the types of what [hands] puts for the value [v].
+positional fn held_as(w: &Lowering, v: u32, to: &Lists.List(Pir.Type)) {
+  if not is_marked(&w, v) and not is_whole(&w, v) and w.l.body.value(v).first == nowhere { return }
+  let type = w.l.body.value(v).type
+  if w.l.type_at(v) != 0 {
+    w.l.c.room.push(&to, Pir.single(kind = .ptr))
+    return
+  }
+  let class = w.l.class(v)
+  let word = Pir.single(kind = .u64)
+  if class.kind.bytes() == 32 {
+    for _ in 0..4 { w.l.c.room.push(&to, word) }
+    return
+  }
+  if class.kind != .none {
+    if w.l.is_laned(v) { for _ in 0..class.lanes { w.l.c.room.push(&to, Pir.lane(of = class)) } } else { w.l.c.room.push(&to, class) }
+    return
+  }
+  if is_whole(&w, v) {
+    let all = stack(Lists.List(Lowered.Piece))
+    w.l.pieces_of(type, 0, &all)
+    for one in all.used() { w.l.c.room.push(&to, one.type) }
+    return
+  }
+  var atom = w.l.body.value(v).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    if is_marked(&w, atom) {
+      let own = if w.l.type_at(atom) != 0 then Pir.single(kind = .ptr) else w.l.class(atom)
+      if own.kind.bytes() == 32 { for _ in 0..4 { w.l.c.room.push(&to, word) } } else { w.l.c.room.push(&to, own) }
+    }
+    atom = one.next
+  }
+}
+
+// Has the value [v] be those of [values] from [from] on that [held_as] says, and returns where the next one begins.
+positional fn holds(w: &Lowering, v: u32, values: [u32], from: u32) -> u32 {
+  if not is_marked(&w, v) and not is_whole(&w, v) and w.l.body.value(v).first == nowhere { return from }
+  let types = stack(Lists.List(Pir.Type))
+  held_as(&w, v, &types)
+  let end = sat(from + types.count)
+  let own = values[from..end] else { return end }
+  if w.l.type_at(v) != 0 {
+    w.l.sets(v, own[0] else nowhere)
+    return end
+  }
+  let class = w.l.class(v)
+  if (class.kind != .none and not w.l.is_laned(v) and class.kind.bytes() < 32) {
+    w.l.set(v, own[0] else nowhere)
+    return end
+  }
+  if class.kind != .none or is_whole(&w, v) {
+    w.l.set_run(v, own)
+    return end
+  }
+  var next: u64 = 0
+  var atom = w.l.body.value(v).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    if is_marked(&w, atom) {
+      let is_long = w.l.type_at(atom) == 0 and w.l.class(atom).kind.bytes() == 32
+      if is_long {
+        w.l.set_run(atom, own[next..][0..4] else [])
+        next = sat(next + 4)
+      } else {
+        w.l.sets(atom, own[next] else nowhere)
+        next = sat(next + 1)
+      }
+    }
+    atom = one.next
+  }
+  return end
+}
+
+// Has what the construct [at] gives be [values].
+positional fn binds(w: &Lowering, at: u32, values: [u32]) {
+  let own = w.l.body.step(at)
+  binds_all(&w, Spans.Span(at = own.value, count = own.count), values)
+}
+
+positional fn binds_all(w: &Lowering, which: Spans.Span, values: [u32]) {
+  var next: u32 = 0
+  for nth in 0..which.count { next = holds(&w, sat(which.at + nth), values, next) }
+}
+
+// ---- Steps one after the other
+
+// Writes the steps from [from] up to before [end], where their region ends, and where that goes.
+positional fn runs(w: &Lowering, from: u32, end: u32) depth most_deep bound greatest(u32) {
+  var at = from
+  while at < end bound greatest(u32) {
+    let own = w.l.body.step(at)
+    if not is_reached(&w, at) { break }
+    match own.op {
+      branch, choose, attempt, loop {
+        if construct(&w, at, own) { return }
+        at = behind(&w, at)
+        continue
+      }
+      leave {
+        leaves_to(&w, own)
+        return
+      }
+      again {
+        turns_again(&w, own)
+        return
+      }
+      check {
+        if own.to != nowhere and is_open(&w, at) {
+          splits(&w, at, own, end)
+          return
+        }
+      }
+      fault {
+        faults(&w, own)
+        break
+      }
+      else { plain(&w, at, own) }
+    }
+    at = behind(&w, at)
+  }
+  dead(&w)
+}
+
+positional fn leaves_to(w: &Lowering, own: Core.Step) depth most_deep bound greatest(u32) {
+  let to = stack(Lists.List(u32))
+  let there = goal_with(&w, own, &to)
+  go(&w, there, to.used())
+}
+
+// Where the step [own] leaves to, and puts what it hands on behind [to].
+positional fn goal_with(w: &Lowering, own: Core.Step, to: &Lists.List(u32)) -> u32 {
+  if own.to == nowhere {
+    let v = w.l.body.read(own, 0)
+    if v != nowhere { gives(&w.l, v, w.l.f.gives, &to) }
+    return out
+  }
+  let target = w.l.body.step(own.to)
+  for nth in 0..target.count { hands(&w, w.l.body.read(own, nth), sat(target.value + nth), &to) }
+  return sorts * min(own.to, 1 << 29) + behind_it
+}
+
+// Writes the construct [at], and returns whether what comes behind it is written too.
+positional fn construct(w: &Lowering, at: u32, own: Core.Step) -> bool depth most_deep bound greatest(u32) {
+  let ways = sat((w.ways[at] else 0) + (if own.op == .loop and asked_first(&w, own) then 1 else 0))
+  let leaves = w.goes_out[at] else false
+  let is_soon = leaves and goes_soon(&w, at)
+  if ways <= 1 or is_soon {
+    notes_nest(&w, at, true)
+    opens(&w, at, own)
+    return true
+  }
+  begin_join(&w, false)
+  notes_nest(&w, at, false)
+  opens(&w, at, own)
+  let closed = close(&w)
+  let one = w.goals.get(closed.goals.at) else Goal()
+  if closed.goals.count == 1 and one.to == sorts * min(at, 1 << 29) + behind_it {
+    binds(&w, at, values_for(&w, closed, 0))
+    return false
+  }
+  notes_nest(&w, at, true)
+  goes_on(&w, closed, 0)
+  return true
+}
+
+positional fn notes_nest(w: &Lowering, at: u32, nests: bool) {
+  w.nests[at] = nests else { return }
+  w.opened[at] = w.joins.count else { return }
+}
+
+positional fn opens(w: &Lowering, at: u32, own: Core.Step) depth most_deep bound greatest(u32) {
+  match own.op {
+    branch { branches(&w, at, own) }
+    attempt { attempts(&w, at, own) }
+    choose { chooses(&w, at, own) }
+    loop { loops(&w, at, own) }
+    else { }
+  }
+}
+
+positional fn branches(w: &Lowering, at: u32, own: Core.Step) depth most_deep bound greatest(u32) {
+  let first = region(&w, own.region)
+  let other = region(&w, first.beside)
+  let goes_first = is_reached(&w, first.first)
+  let goes_second = first.beside == 0 or is_reached(&w, other.first)
+  let cond = w.l.body.read(own, 0)
+  let known = w.l.range(cond)
+  if not goes_second or known == Bounds.exactly(1) {
+    runs(&w, first.first, first.end)
+    return
+  }
+  if not goes_first or known == Bounds.exactly(0) {
+    if first.beside == 0 { go(&w, sorts * min(at, 1 << 29) + behind_it, []) } else { runs(&w, other.first, other.end) }
+    return
+  }
+  let around = w.l.region
+  let row = w.l.put(Pir.Step(op = .branch), stack([w.l.as_type(cond, Pir.single(kind = .bool))]))
+  enters(&w, row, false)
+  runs(&w, first.first, first.end)
+  enters(&w, row, true)
+  if first.beside == 0 { go(&w, sorts * min(at, 1 << 29) + behind_it, []) } else { runs(&w, other.first, other.end) }
+  w.l.region = around
+  tail(&w, row)
+}
+
+positional fn attempts(w: &Lowering, at: u32, own: Core.Step) depth most_deep bound greatest(u32) {
+  let first = region(&w, own.region)
+  let fails = w.fails[at] else 0
+  let other = region(&w, first.beside)
+  let is_short = sat(other.end - other.first) <= 2
+  if fails <= 1 or is_short {
+    // Each way that fails has the second region for itself.
+    runs(&w, first.first, first.end)
+    return
+  }
+  begin_join(&w, false)
+  runs(&w, first.first, first.end)
+  let closed = close(&w)
+  goes_on(&w, closed, 0)
+}
+
+// Goes on with the rest of the region if the check [own] at [at] holds, and else to the attempt that it is for.
+positional fn splits(w: &Lowering, at: u32, own: Core.Step, end: u32) depth most_deep bound greatest(u32) {
+  let cond = tested(&w, own)
+  let around = w.l.region
+  let row = w.l.put(Pir.Step(op = .branch, answers = .mostly), stack([cond]))
+  enters(&w, row, false)
+  runs(&w, sat(at + 1), end)
+  enters(&w, row, true)
+  let to = stack(Lists.List(u32))
+  let second = region_of(&w, own.to).beside
+  let params = region(&w, second).params
+  for nth in 0..params.count { hands(&w, w.l.body.operands[u64(own.extra) + nth] else nowhere, sat(params.at + nth), &to) }
+  fails_to(&w, own.to, to.used())
+  w.l.region = around
+  tail(&w, row)
+}
+
+// Goes to the second region of the attempt [at].
+positional fn fails_to(w: &Lowering, at: u32, values: [u32]) depth most_deep bound greatest(u32) {
+  let first = w.l.body.regions[w.l.body.step(at).region] else Core.Region()
+  let other = region(&w, first.beside)
+  let is_short = sat(other.end - other.first) <= 2
+  if (w.fails[at] else 0) <= 1 or is_short {
+    second(&w, at, values)
+    return
+  }
+  exits(&w, Exit(to = sorts * min(at, 1 << 29) + failed_in, values = w.l.c.room.put_all(&w.values, values)))
+}
+
+// ---- A choice by a number
+
+positional fn chooses(w: &Lowering, at: u32, own: Core.Step) depth most_deep bound greatest(u32) {
+  let asked = w.l.body.read(own, 0)
+  let rows = Spans.Span(at = own.number, count = own.other).of(w.l.body.ways) else []
+  arms(&w, at, own, asked, rows, own.region)
+}
+
+// Asks for the arm [region] and those behind it.
+positional fn arms(
+  w: &Lowering,
+  at: u32,
+  own: Core.Step,
+  asked: u32,
+  rows: [Core.Way],
+  region: u32,
+) depth most_deep bound greatest(u32) {
+  let arm = w.l.body.regions[region] else {
+    dead(&w)
+    return
+  }
+  if not is_reached(&w, arm.first) and arm.beside != 0 {
+    arms(&w, at, own, asked, rows, arm.beside)
+    return
+  }
+  // The last one that can be meant needs no question.
+  var behind = arm.beside
+  while behind != 0 bound greatest(u32) {
+    let one = w.l.body.regions[behind] else { break }
+    if is_reached(&w, one.first) { break }
+    behind = one.beside
+  }
+  let is_rest = any(for one in rows where one.region == region { one.is_rest })
+  if behind == 0 or is_rest {
+    runs(&w, arm.first, arm.end)
+    return
+  }
+  let x = w.l.one(asked)
+  let type = w.l.c.type(x)
+  var cond = nowhere
+  for one in rows {
+    if one.region != region { continue }
+    let is_it = if one.low == one.high then w.l.both(.equal, .proved, x, w.l.number(type, one.low))
+        else between(&w, x, w.l.range(asked), one.low, one.high)
+    cond = if cond == nowhere then is_it else w.l.both(.bits_or, .proved, cond, is_it)
+  }
+  let around = w.l.region
+  let row = w.l.put(Pir.Step(op = .branch, answers = .guessed), stack([if cond == nowhere then w.l.truth(false) else cond]))
+  enters(&w, row, false)
+  runs(&w, arm.first, arm.end)
+  enters(&w, row, true)
+  arms(&w, at, own, asked, rows, behind)
+  w.l.region = around
+  tail(&w, row)
+}
+
+// Whether [x], which lies in [range], is one of [low] to [high].
+positional fn between(w: &Lowering, x: u32, range: Bounds.Range, low: Edges.End, high: Edges.End) -> u32 {
+  let type = w.l.c.type(x)
+  let is_above = low.is_within(range.low)
+  let is_below = range.high.is_within(high)
+  let one = if is_above then nowhere else w.l.both(.at_least, .proved, x, w.l.number(type, low))
+  let other = if is_below then nowhere else w.l.both(.at_most, .proved, x, w.l.number(type, high))
+  if one == nowhere and other == nowhere { return w.l.truth(true) }
+  if one == nowhere { return other }
+  if other == nowhere { return one }
+  return w.l.both(.bits_and, .proved, one, other)
+}
+
+// ---- Loops
+
+// The branch in front of all else in the loop [own] that asks whether it turns again, or [nowhere]: what it needs is
+// worked out without a change to anything, so it can be asked at the end of the turn before.
+positional fn test_of(w: &Lowering, own: Core.Step) -> u32 {
+  let region = w.l.body.regions[own.region] else { return nowhere }
+  var at = region.first
+  for _ in 0..12 {
+    if at >= region.end { return nowhere }
+    let step = w.l.body.step(at)
+    if step.op == .branch { break }
+    if not is_quiet(step.op) or not is_reached(&w, at) { return nowhere }
+    at = sat(at + 1)
+  }
+  let step = w.l.body.step(at)
+  if step.op != .branch { return nowhere }
+  let first = w.l.body.regions[step.region] else { return nowhere }
+  let other = w.l.body.regions[first.beside] else { return nowhere }
+  let on = w.l.body.step(first.first)
+  let off = w.l.body.step(other.first)
+  if on.op != .leave or on.to != at or off.op != .leave or off.to != region(&w, own.region).owner { return nowhere }
+  return if is_reached(&w, first.first) and is_reached(&w, other.first) then at else nowhere
+}
+
+// Whether a step does nothing but give a value.
+positional fn is_quiet(op: Core.Op) -> bool {
+  return match op {
+    add, subtract, multiply, divide, remainder, scale, negate, absolute, least, greatest, clamp { true }
+    shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, to_nearest, to_floor, raw { true }
+    vector, lane, insert, total, every, some, equal, unequal, less, at_most, greater, at_least, select { true }
+    count_ones, leading_zeros, trailing_zeros, make, variant, member, element, whole, holding, state, load, note { true }
+    else { false }
+  }
+}
+
+// Whether the loop [own] asks in front of its first turn whether that comes at all.
+positional fn asked_first(w: &Lowering, own: Core.Step) -> bool { return test_of(&w, own) != nowhere }
+
+positional fn loops(w: &Lowering, at: u32, own: Core.Step) depth most_deep bound greatest(u32) {
+  let region = w.l.body.regions[own.region] else { return }
+  let begins = stack(Lists.List(u32))
+  for nth in 0..region.params.count { hands(&w, w.l.body.read(own, nth), sat(region.params.at + nth), &begins) }
+  let test = test_of(&w, own)
+  if test == nowhere {
+    turns(&w, at, own, region, begins.used(), test)
+    return
+  }
+  // In front of the first turn.
+  binds_all(&w, region.params, begins.used())
+  let cond = asks_test(&w, region.first, test)
+  if w.l.known(cond) == 1 {
+    turns(&w, at, own, region, begins.used(), test)
+    return
+  }
+  let around = w.l.region
+  let row = w.l.put(Pir.Step(op = .branch), stack([cond]))
+  enters(&w, row, false)
+  turns(&w, at, own, region, begins.used(), test)
+  enters(&w, row, true)
+  binds_all(&w, region.params, begins.used())
+  let to = stack(Lists.List(u32))
+  let off = off_of(&w, test)
+  for nth in 0..own.count { hands(&w, w.l.body.read(off, nth), sat(own.value + nth), &to) }
+  go(&w, sorts * min(at, 1 << 29) + behind_it, to.used())
+  w.l.region = around
+  tail(&w, row)
+}
+
+// The step that leaves the loop where the branch [test] says that it does not turn again.
+positional fn off_of(w: &Lowering, test: u32) -> Core.Step {
+  let first = w.l.body.regions[w.l.body.step(test).region] else Core.Region()
+  return w.l.body.step(region(&w, first.beside).first)
+}
+
+// Writes what the branch [test] asks, the steps from [from] on.
+positional fn asks_test(w: &Lowering, from: u32, test: u32) -> u32 {
+  for at in from..max(from, test) { plain(&w, at, w.l.body.step(at)) }
+  return w.l.as_type(w.l.body.read(w.l.body.step(test), 0), Pir.single(kind = .bool))
+}
+
+// Writes the loop [own] at [at] itself, which begins with [begins], and goes on where its ways lead.
+positional fn turns(
+  w: &Lowering,
+  at: u32,
+  own: Core.Step,
+  region: Core.Region,
+  begins: [u32],
+  test: u32,
+) depth most_deep bound greatest(u32) {
+  let around = w.l.region
+  let has_index = any(for step in w.l.body.steps { step.op == .turns_left and step.number == at })
+  let row = w.l.put(Pir.Step(op = .loop, traits = if has_index then .indexed else .none), begins)
+  enters(&w, row, false)
+  let inner = w.l.region
+  let params = stack(Lists.List(u32))
+  for v in begins { w.l.c.room.push(&params, w.l.fresh(w.l.c.type(v))) }
+  let index = if has_index then w.l.fresh(Pir.single(kind = .u32)) else nowhere
+  binds_all(&w, region.params, params.used())
+  w.l.c.room.push(&w.heads, Head(step = at, row = row, index = index, test = test))
+  begin_join(&w, true)
+  if test == nowhere { runs(&w, region.first, region.end) } else {
+    // What the question worked out is there in the turn as well.
+    let _ = asks_test(&w, region.first, test)
+    runs(&w, behind(&w, test), region.end)
+  }
+  let _ = w.heads.pop()
+  w.l.region = inner
+  let closed = close_loop(&w, at, row, begins, params.used(), index)
+  w.l.region = around
+  bounds(&w, at, own, row)
+  goes_on(&w, closed, 0)
+}
+
+// How often the loop [own] turns at most.
+positional fn bounds(w: &Lowering, at: u32, own: Core.Step, row: u32) {
+  let step = &w.l.c.steps.used()[row] else { return }
+  let _ = at
+  if own.flags & .limited != .none {
+    step.number = i64(own.number) + 1
+    step.traits = step.traits | .ends
+    return
+  }
+  if own.flags & .counts == .none { return }
+  let from = w.l.range(w.l.body.read(own, 0))
+  let until = w.l.range(w.l.body.read(own, sat(own.operands.count - 1)))
+  let most = until.high.minus(from.low).near()
+  step.number = clamp(most, 1, 1 << 32)
+  step.traits = step.traits | .ends
+}
+
+// Begins the next turn with what the step [own] hands on, or asks first whether there is one.
+positional fn turns_again(w: &Lowering, own: Core.Step) depth most_deep bound greatest(u32) {
+  let at = own.to
+  let target = w.l.body.step(at)
+  let region = w.l.body.regions[target.region] else Core.Region()
+  let to = stack(Lists.List(u32))
+  for nth in 0..region.params.count { hands(&w, w.l.body.read(own, nth), sat(region.params.at + nth), &to) }
+  let head = first(for one in w.heads.used() where one.step == at) else Head()
+  let again = sorts * min(at, 1 << 29) + again_in
+  let values = w.l.c.room.put_all(&w.values, to.used())
+  if head.test == nowhere {
+    exits(&w, Exit(to = again, values = values))
+    return
+  }
+  // The question for the next turn, with what that begins with.
+  binds_all(&w, region.params, to.used())
+  let cond = asks_test(&w, region.first, head.test)
+  let others = stack(Lists.List(u32))
+  let off = off_of(&w, head.test)
+  for nth in 0..target.count { hands(&w, w.l.body.read(off, nth), sat(target.value + nth), &others) }
+  var ends = sorts * min(at, 1 << 29) + behind_it
+  if goes_soon(&w, at) and is_nested(&w, at) {
+    // What comes behind the loop only says where the way goes, so the question leads there at once.
+    let values_ = stack(Lists.List(u32))
+    w.l.c.room.push_all(&values_, others.used())
+    binds(&w, at, values_.used())
+    others.clear()
+    var next = behind(&w, at)
+    while w.l.body.step(next).op != .leave and w.l.body.step(next).op != .answer bound 8 { next = sat(next + 1) }
+    ends = goal_with(&w, w.l.body.step(next), &others)
+  }
+  exits(&w, Exit(
+    to = again,
+    values = values,
+    if_so = cond,
+    other = ends,
+    others = w.l.c.room.put_all(&w.values, others.used()),
+  ))
+}
+
+// Gives what the ways out of the loop [at] need a place among what it carries, and ends its turn. The loop is the step
+// [row], and begins with [begins] for its [params].
+positional fn close_loop(w: &Lowering, at: u32, row: u32, begins: [u32], params: [u32], index: u32) -> Closed {
+  let own = w.joins.pop() else Join()
+  let goals = w.goals.count
+  let again = sorts * min(at, 1 << 29) + again_in
+  let slots = stack(Lists.List(Pir.Type))
+  let carried = stack(Lists.List(u32))
+  for v in begins {
+    w.l.c.room.push(&carried, slots.count)
+    w.l.c.room.push(&slots, w.l.c.type(v))
+  }
+  w.l.c.room.push(&w.goals, Goal(to = again, at = w.l.c.room.put_all(&w.values, carried.used())))
+  // First the goals that a question at the end leads to beside another turn: they share a place with what is carried
+  // only where both are one value.
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    if one.other != nowhere { beside(&w, own, goals, &slots, one) }
+  }
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    if one.to != nowhere { goal(&w, goals, &slots, one.to, one.values) }
+  }
+  // Another turn is no goal of what comes behind.
+  let count = sat(w.goals.count - goals)
+  let is_several = count > 2
+  let truth = Pir.single(kind = .bool)
+  let tag = Pir.single(kind = if count == 3 then .bool else .u32)
+  let ends = sat(slots.count + (if is_several then 1 else 0))
+  let last = stack(Lists.List(u32))
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    let to = stack(Lists.List(u32))
+    let nth = goal_of(&w, goals, one.to)
+    let there = (w.goals.get(nth) else Goal()).at
+    let other = if one.other == nowhere then Spans.Span() else (w.goals.get(goal_of(&w, goals, one.other)) else Goal()).at
+    for k in 0..slots.count {
+      var value = nowhere
+      if one.to != nowhere { value = value_at(&w, there, one.values, k) }
+      if value == nowhere { value = value_at(&w, other, one.others, k) }
+      w.l.c.room.push(&to, if value == nowhere then w.l.zero(slots.get(k) else truth) else value)
+    }
+    if is_several {
+      let which = if one.other != nowhere then goal_of(&w, goals, one.other) else nth
+      w.l.c.room.push(&to, w.l.constant(tag, if one.to == nowhere then 0 else sat(max(which, goals + 1) - goals - 1)))
+    }
+    w.l.c.room.push(&to, if one.if_so != nowhere then one.if_so else w.l.truth(one.to == again))
+    if one.row == nowhere { w.l.c.room.push_all(&last, to.used()) } else { w.l.c.set_reads(one.row, to.used()) }
+  }
+  if is_several { w.l.c.room.push(&slots, tag) }
+  let gives = stack(Lists.List(Pir.Type))
+  w.l.c.room.push_all(&gives, slots.used())
+  w.l.c.room.push(&gives, truth)
+  for n in own.tails..max(own.tails, w.tails.count) {
+    let one = w.tails.get(n) else { break }
+    let _ = given(&w, one.row, gives.used())
+    w.l.c.set_reads(one.end, w.l.c.gives(one.row))
+  }
+  if own.top != nowhere {
+    let _ = given(&w, own.top, gives.used())
+    w.l.c.room.push_all(&last, w.l.c.gives(own.top))
+  }
+  if last.count == 0 { for type in gives.used() { w.l.c.room.push(&last, w.l.zero(type)) } }
+  let _ = w.l.put(Pir.Step(op = .next, traits = .optional), last.used())
+  // What it carries beside what it began with begins as zeros.
+  let starts = stack(Lists.List(u32))
+  let all = stack(Lists.List(u32))
+  if index != nowhere { w.l.c.room.push(&all, index) }
+  w.l.c.room.push_all(&starts, begins)
+  w.l.c.room.push_all(&all, params)
+  for k in u32(min(length(begins), 1 << 20))..max(u32(min(length(begins), 1 << 20)), slots.count) {
+    let type = slots.get(k) else { break }
+    w.l.c.room.push(&starts, w.l.zero(type))
+    w.l.c.room.push(&all, w.l.fresh(type))
+  }
+  w.l.c.set_reads(row, starts.used())
+  w.l.c.set_params(w.l.region, all.used())
+  let _ = given(&w, row, slots.used())
+  let made = w.l.c.room.put_all(&w.values, w.l.c.gives(row))
+  cut(&w, own)
+  let _ = ends
+  return Closed(
+    goals = Spans.Span(at = sat(goals + 1), count = sat(count - 1)),
+    places = Spans.Span(at = made.at, count = if is_several then sat(slots.count - 1) else slots.count),
+    which = if is_several then (w.values.get(i64(made.at) + slots.count - 1) else nowhere) else nowhere,
+  )
+}
+
+// The value of [values] whose place, one of [there], is [k], or [nowhere].
+positional fn value_at(w: &Lowering, there: Spans.Span, values: Spans.Span, k: u32) -> u32 {
+  let which = first_position(for it in there.each(w.values.used()) where it == k) else { return nowhere }
+  return w.values.get(i64(values.at) + which) else nowhere
+}
+
+// Notes the goal to which the question of [one] leads beside another turn.
+positional fn beside(w: &Lowering, own: Join, from: u32, slots: &Lists.List(Pir.Type), one: Exit) {
+  if goal_of(&w, from, one.other) < w.goals.count { return }
+  let at = stack(Lists.List(u32))
+  for nth in 0..one.others.count {
+    let type = w.l.c.type(w.values.get(i64(one.others.at) + nth) else nowhere)
+    var place = nowhere
+    for k in 0..slots.count {
+      if slots.get(k) != type or any(for had in at.used() { had == k }) { continue }
+      if not is_alike(&w, own, one.other, nth, k) { continue }
+      place = k
+      break
+    }
+    if place == nowhere { place = w.l.c.room.put(&slots, type) }
+    w.l.c.room.push(&at, place)
+  }
+  w.l.c.room.push(&w.goals, Goal(to = one.other, at = w.l.c.room.put_all(&w.values, at.used())))
+}
+
+// Whether each question that leads to [other] has as the value [nth] for that what it carries at [k].
+positional fn is_alike(w: &Lowering, own: Join, other: u32, nth: u32, k: u32) -> bool {
+  for n in own.exits..max(own.exits, w.exits.count) {
+    let one = w.exits.get(n) else { break }
+    if one.other != other { continue }
+    let carried = w.values.get(i64(one.values.at) + k) else nowhere
+    let given = w.values.get(i64(one.others.at) + nth) else nowhere
+    if k >= one.values.count or carried != given { return false }
+  }
+  return true
+}
+
+// ---- What a check asks
+
+// Whether what the check [own] asks holds, worked out where it runs.
+positional fn tested(w: &Lowering, own: Core.Step) -> u32 {
+  let l = &w.l
+  let a = l.body.read(own, 0)
+  let b = l.body.read(own, 1)
+  let word = Pir.single(kind = .u64)
+  match own.asks {
+    given, holds { return l.as_type(a, Pir.single(kind = .bool)) }
+    fits { return fits(&l, own, a) }
+    within, ends_within {
+      let op: Pir.Op = if own.asks == .within then .less else .at_most
+      let range = l.range(a)
+      if range.within(Bounds.full(.i64)) or range.within(Bounds.full(.u64)) {
+        // As one without a sign, less than nothing is past every end.
+        return l.both(op, .proved, l.resized_low(l.one(a), word), l.as_type(b, word))
+      }
+      let type = Pir.single(kind = .i128)
+      let is_above = l.both(.at_least, .proved, l.as_type(a, type), l.zero(type))
+      return l.both(.bits_and, .proved, is_above, l.both(op, .proved, l.as_type(a, type), l.as_type(b, type)))
+    }
+    ordered, limits, long_enough { return Counting.ask(&l, .at_most, a, b) }
+    same_count { return Counting.ask(&l, .equal, a, b) }
+    nonzero { return l.both(.unequal, .proved, l.one(a), l.zero(l.c.type(l.one(a)))) }
+    positive { return l.both(.at_least, .proved, l.one(a), l.zero(l.c.type(l.one(a)))) }
+    nibble { return between(&w, l.one(a), l.range(a), Edges.End(), Edges.of(15)) }
+    shifts {
+      let width: i256 = if own.sort != 0 then 256 else max(l.plain(own.type).kind.width(), 1)
+      return between(&w, l.one(a), l.range(a), Edges.End(), Edges.of(width - 1))
+    }
+    divides {
+      let x = l.one(a)
+      let y = l.one(b)
+      let least = Bounds.full(l.plain(own.type).kind).low
+      let is_least = l.both(.equal, .proved, x, l.number(l.c.type(x), least))
+      let is_down = l.both(.equal, .proved, y, l.number(l.c.type(y), Edges.of(-1)))
+      return l.of_one(.complement, l.both(.bits_and, .proved, is_least, is_down), Pir.single(kind = .bool))
+    }
+    else {
+      l.lack(own.node)
+      return l.truth(true)
+    }
+  }
+}
+
+// Whether the number [v] is one of the type of the check [own].
+positional fn fits(l: &Lowered.Lowered, own: Core.Step, v: u32) -> u32 {
+  let types = &l.types[0] else { return l.truth(true) }
+  let all = types.limits(own.type)
+  let type = l.plain(own.type)
+  let truth = Pir.single(kind = .bool)
+  let maker = l.body.maker(v)
+  let is_word = type.lanes == 1 and (type.kind == .u32 or type.kind == .u64 or type.kind == .i32 or type.kind == .i64)
+  let op: Pir.Op = match maker.op {
+    add { .add_carry }
+    subtract { .subtract_borrow }
+    multiply { .multiply_carry }
+    else { .nothing }
+  }
+  if op != .nothing and is_word and all == Bounds.full(type.kind) {
+    let x = l.body.read(maker, 0)
+    let y = l.body.read(maker, 1)
+    if l.range(x).within(all) and l.range(y).within(all) and l.unit(x) == Edges.of(1) and l.unit(y) == Edges.of(1) {
+      // The word is what goes on, and the processor says whether it is past an end.
+      let made = l.fresh(type)
+      let over = l.fresh(truth)
+      let reads = stack(Lists.List(u32))
+      l.c.room.push(&reads, l.as_type(x, type))
+      l.c.room.push(&reads, l.as_type(y, type))
+      if op != .multiply_carry { l.c.room.push(&reads, l.truth(false)) }
+      let _ = l.c.append(Pir.Step(op = op), reads.used(), stack([made, over]), l.region)
+      l.set(v, made)
+      return l.of_one(.complement, over, truth)
+    }
+  }
+  let range = l.range(v)
+  let is_apart = l.unit(v) != Edges.of(1) and not l.class(v).kind.is_fixed()
+  if l.is_laned(v) or l.class(v).kind.bytes() == 32 or is_apart {
+    l.lack(own.node)
+    return l.truth(true)
+  }
+  let x = l.one(v)
+  let from = l.c.type(x)
+  var found = nowhere
+  for k in 0..max(from.lanes, 1) {
+    let one = l.lane(x, k)
+    let is_above = all.low.is_within(range.low)
+    let is_below = range.high.is_within(all.high)
+    let kind = Pir.lane(of = from)
+    if not is_above {
+      let test = l.both(.at_least, .proved, one, l.number(kind, all.low))
+      found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
+    }
+    if not is_below {
+      let test = l.both(.at_most, .proved, one, l.number(kind, all.high))
+      found = if found == nowhere then test else l.both(.bits_and, .proved, found, test)
+    }
+  }
+  return if found == nowhere then l.truth(true) else found
+}
+
+// Ends the program with where the step [own] stands.
+positional fn faults(w: &Lowering, own: Core.Step) {
+  w.l.lack(own.node)
+  let _ = w.l.put(Pir.Step(op = .fault), stack([w.l.zero(Pir.single(kind = .ptr))]))
+}
+
+// ---- Steps without ways
+
+positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
+  let l = &w.l
+  if Counting.step(&l, at, own) { return }
+  let a = l.body.read(own, 0)
+  let b = l.body.read(own, 1)
+  let types = &l.types[0] else { return }
+  match own.op {
+    // What a value is made of stands for its atoms, wherever somebody asks for one.
+    nothing, check, assume, note, make, variant { }
+    member {
+      let of = l.type_at(a)
+      let offsets = types.types(l.row(of).offsets)
+      l.places[own.value] = Lowered.behind(l.place(a), offsets[own.number] else 0) else { return }
+    }
+    holding { l.places[own.value] = Lowered.behind(l.place(a), l.row(l.type_at(a)).room) else { return } }
+    whole { l.places[own.value] = l.place(a) else { return } }
+    holder {
+      let offsets = types.types(l.row(own.other).offsets)
+      let from = l.place(a)
+      l.places[own.value] = Lowered.Place(base = from.base, at = sat(from.at - (offsets[own.number] else 0))) else { return }
+    }
+    element { l.places[own.value] = element(&l, own, a, b) else { return } }
+    stack {
+      let row = l.row(l.type_at(own.value))
+      let made = l.give(Pir.Step(op = .stack, number = max(row.bytes, 1)), [], Pir.single(kind = .ptr))
+      l.sets(own.value, made)
+    }
+    begin { begins(&w, at, own, a) }
+    load { l.loads(own.value, l.body.value(own.value).type, l.place(a), .none) }
+    store { l.stores(b, own.type, l.place(a), .none) }
+    text, table { l.sets(own.value, l.give(Pir.Step(op = .address, symbol = own.number), [], Pir.single(kind = .ptr))) }
+    look_up { l.lack(at) }
+    turns_left {
+      let head = first(for one in w.heads.used() where one.step == own.number) else Head()
+      let half = Pir.single(kind = .u32)
+      let most = w.l.body.step(own.number).number
+      l.sets(own.value, l.both(.less, .proved, if head.index == nowhere then l.zero(half) else head.index, l.constant(half, most)))
+    }
+    call { calls(&w, at, own) }
+    reveal {
+      let made = stack(Lists.List(u32))
+      for x in l.all_of(a) { l.c.room.push(&made, l.of_one(.reveal, x, l.c.type(x))) }
+      if l.type_at(own.value) != 0 { l.sets(own.value, made.get(0) else nowhere) } else { l.set_run(own.value, made.used()) }
+    }
+    else { l.lack(at) }
+  }
+}
+
+// The place of the element [b] behind the place [a].
+positional fn element(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> Lowered.Place {
+  let from = l.place(a)
+  let size = max(l.row(l.type_at(own.value)).bytes, 1)
+  let range = l.range(b)
+  if range.is_one() {
+    let bytes = range.low.near() * size else 0
+    return Lowered.Place(base = from.base, at = clamp(i256(from.at) + clamp(bytes, -(1 << 40), 1 << 40), least(i64), greatest(i64)))
+  }
+  let x = l.one(b)
+  let has = l.c.type(x)
+  let index = if has.kind.bytes() < 4 or has.kind.bytes() > 8 then l.into(x, Pir.single(kind = .u64)) else x
+  let made = l.give(Pir.Step(op = .index, number = size), stack([from.base, index]), Pir.single(kind = .ptr))
+  return Lowered.Place(base = made, at = from.at)
+}
+
+// Has what lies at the place [a] begin as its type says. Room of the frame is zeros already where it is made.
+positional fn begins(w: &Lowering, at: u32, own: Core.Step, a: u32) {
+  let l = &w.l
+  let types = &l.types[0] else { return }
+  let row = l.row(own.type)
+  let maker = l.body.value(a)
+  let is_fresh = maker.is == .result and l.body.step(maker.of).op == .stack and own.type == l.type_at(a)
+  if not is_fresh { l.lack(at) }
+  if row.traits & .begins_apart != .none { starts(&l, own.type, l.place(a)) else { return } }
+  let _ = types
+}
+
+// Writes the numbers with which a value of [type] begins that are not zero.
+positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound 1 << 20 {
+  let types = &l.types[0] else { return }
+  let row = types.row(type)
+  if row.traits & .begins_apart == .none { return }
+  if row.is.form != .record {
+    l.lack(0)
+    return
+  }
+  let parts = types.parts(row.is.parts)
+  let offsets = types.types(row.offsets)
+  for k in 0..length(parts) {
+    let part = parts[k]
+    let place = Lowered.behind(to, offsets[k] else 0)
+    if part.start == 0 {
+      starts(&l, part.type, place)
+      continue
+    }
+    if Views.is_zero(of = types.run(part.start)) { continue }
+    begins_as(&l, part.type, types.run(part.start), place)
+  }
+}
+
+// Writes the numbers of [run], 32 bytes for each lane of each atom, as a value of [type].
+positional fn begins_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) {
+  let types = &l.types[0] else { return }
+  let atoms = types.atoms(type)
+  var next: u64 = 0
+  for nth in 0..u32(min(length(atoms), 1 << 20)) {
+    let own = l.plain(atoms[nth])
+    let spot = l.spot(type, nth)
+    let lanes = stack(Lists.List(u32))
+    for _ in 0..max(own.lanes, 1) {
+      let number = Types.number_of(.i256, run[32 * min(next, 1 << 40)..][0..32] else "")
+      if own.kind.bytes() < 32 { l.c.room.push(&lanes, l.number(Pir.lane(of = own), number)) } else {
+        for k in 0..4 { l.write(l.constant(Pir.single(kind = .u64), u64(wrap(u64(number.bits() >> (64 * k))))), Lowered.behind(to, sat(spot.at + 8 * u32(k))), .none) }
+      }
+      wrap(next += 1)
+    }
+    if own.kind.bytes() >= 32 { continue }
+    l.write(l.vector(lanes.used(), own), Lowered.behind(to, spot.at), .none)
+  }
+}
+
+// ---- Calls
+
+positional fn calls(w: &Lowering, at: u32, own: Core.Step) {
+  let l = &w.l
+  let f = l.heads.functions[own.number] else {
+    l.lack(at)
+    return
+  }
+  if own.region != 0 { l.lack(at) }
+  let operands = stack(Lists.List(u32))
+  var nth: u32 = 0
+  for k in 0..f.params.count {
+    let param = l.heads.params[i64(f.params.at) + k] else { break }
+    if l.row(param.type).is.form == .behaviour { continue }
+    let v = l.body.read(own, nth)
+    wrap(nth += 1)
+    if v != nowhere { gives(&l, v, l.body.value(v).type, &operands) }
+  }
+  let types = stack(Lists.List(Pir.Type))
+  leaves(&l, own.type, &types)
+  let results = stack(Lists.List(u32))
+  for type in types.used() { l.c.room.push(&results, l.fresh(type)) }
+  let row = l.c.append(Pir.Step(op = .call), operands.used(), results.used(), l.region)
+  l.c.room.push(&w.calls, Call(row = row, function = own.number, given = own.other, step = at))
+  if own.type != 0 and own.count > 0 { takes(&l, own.value, own.type, results.used()) }
+}

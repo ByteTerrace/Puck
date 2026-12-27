@@ -15,6 +15,7 @@
 ///
 /// Nothing here asks the tree or tells a mistake: [Proving] does.
 module Knowledge
+import Arenas
 import Bounds
 import Contents
 import Core
@@ -69,8 +70,8 @@ export struct Open {
   keeps: bool = false       // Whether it gives a truth value or what may be none, so that each way counts.
 }
 
-/// A range that a way knows of an atom, and which other one it is, if it is one.
-export struct Narrowed { atom: u32 = 0 range: Bounds.Range = Bounds.Range() same: u32 = nowhere }
+/// A range that a way knows of an atom, which other one it is, if it is one, and the first of its lanes.
+export struct Narrowed { atom: u32 = 0 range: Bounds.Range = Bounds.Range() same: u32 = nowhere lanes: u32 = nowhere }
 
 /// That the number [own] that a way hands on is at most [high] more than the atom [other], and that at most [low] more
 /// than it.
@@ -153,6 +154,9 @@ export struct Turning {
 }
 
 export struct Knowledge {
+  arena: Arenas.Arena       // What the last walk found lies here, until the next one begins.
+  lasting: Arenas.Arena     // Room for formulas, which every walk takes again.
+  desk: Supplies.Supply
   r: Relations.Relations
   c: Contents.Contents
   reach: Reaches.Reach
@@ -182,6 +186,9 @@ export struct Knowledge {
   found: Lists.List(Found)
   /// Whether the walk got to the end. One that stopped before asked nothing of what comes behind.
   is_whole: bool
+  /// Whether each trial looks whether it left all as it found it ([Relations.Relations.is_checked]).
+  is_checked: bool
+  differs: bool             /// Whether one did not.
 }
 
 // ---- Types
@@ -211,34 +218,50 @@ positional fn is_number(k: &Knowledge, type: u32) -> bool {
 
 // ---- Beginning
 
-/// Walks the code [body] of the function [f] of a module whose functions say [heads], in memory of [room]. What lies in
-/// the memory of one that [is_raw] nobody knows.
+/// Opens [k] for walks. Returns `false` if the system gives no memory.
+export positional fn open(k: &Knowledge, by: &Pages.System) -> bool {
+  if not k.arena.open(by = &by, first = 1 << 20) or not k.lasting.open(by = &by, first = 1 << 20) { return false }
+  k.desk.open(&k.lasting.source)
+  return true
+}
+
+/// Gives back the memory that [open] took, with all that the last walk found.
+export positional fn close(k: &Knowledge) {
+  k.arena.close()
+  k.lasting.close()
+}
+
+/// Walks the code [body] of the function [f] of a module whose functions say [heads]. What lies in the memory of one
+/// that [is_raw] nobody knows. What it finds stays until the next walk.
 export positional fn walk(
   k: &Knowledge,
   body: Core.Body,
   f: Modules.Function,
   heads: Modules.Heads,
   types: &[Types.Table],
-  room: Supplies.Supply,
   is_raw: bool,
 ) {
-  k.room = room
-  k.fails.clear()
-  k.opened.clear()
-  k.ways.clear()
-  k.takens.clear()
-  k.rests.clear()
-  k.facts.clear()
-  k.terms.clear()
-  k.ranges.clear()
-  k.held.clear()
-  k.gaps.clear()
-  k.met.clear()
+  k.arena.reset(0)
+  k.room.open(&k.arena.source)
+  k.fails = Lists.List(memory = [])
+  k.opened = Lists.List(memory = [])
+  k.ways = Lists.List(memory = [])
+  k.takens = Lists.List(memory = [])
+  k.rests = Lists.List(memory = [])
+  k.facts = Lists.List(memory = [])
+  k.terms = Lists.List(memory = [])
+  k.ranges = Lists.List(memory = [])
+  k.held = Lists.List(memory = [])
+  k.gaps = Lists.List(memory = [])
+  k.met = Lists.List(memory = [])
   k.question = 0
-  k.moving.clear()
-  k.guesses.clear()
-  k.turning.clear()
-  k.found.clear()
+  k.moving = Lists.List(memory = [])
+  k.guesses = Lists.List(memory = [])
+  k.turning = Lists.List(memory = [])
+  k.found = Lists.List(memory = [])
+  k.differs = false
+  k.r.is_checked = k.is_checked
+  k.c.is_checked = k.is_checked
   k.is_whole = false
   k.body = body
   k.f = f
@@ -247,8 +270,8 @@ export positional fn walk(
   k.outcomes = k.room.zeros(length(body.steps))
   k.made = k.room.zeros(length(body.values))
   k.reached = k.room.zeros(length(body.steps))
-  k.r.begin(room, &k.body)
-  k.c.begin(types, room, length(body.values), is_raw)
+  k.r.begin(k.room, &k.body)
+  k.c.begin(types, k.room, length(body.values), is_raw)
   for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
     let value = k.body.value(v)
     if value.is == .constant or value.is == .param or value.is == .unset { begins(&k, v) }
@@ -283,7 +306,8 @@ positional fn gives(k: &Knowledge, v: u32, range: Bounds.Range) {
     if own.unit == 0 and not own.is_loose { now = now.meet(k.limits(own.type)) }
   }
   renew(&k, v, now)
-  if let to = &k.made[v] { to = now }
+  let is_told = is_sure(&k)
+  if is_told { if let to = &k.made[v] { to = now } }
   // The atoms that somebody asks for are there with it.
   var atom = own.first
   while atom != nowhere bound greatest(u32) {
@@ -291,7 +315,7 @@ positional fn gives(k: &Knowledge, v: u32, range: Bounds.Range) {
     let limits = if is_number(&k, one.type) then k.limits(one.type) else Bounds.any
     renew(&k, atom, limits)
     between_ends(&k, atom, one.type)
-    if let to = &k.made[atom] { to = limits }
+    if is_told { if let to = &k.made[atom] { to = limits } }
     atom = one.next
   }
   counted(&k, v)
@@ -312,16 +336,8 @@ positional fn between_ends(k: &Knowledge, v: u32, type: u32) {
 
 // Has nothing be known of the atom [at] but that it lies in [range]. A loop makes its values anew in each walk.
 positional fn renew(k: &Knowledge, at: u32, range: Bounds.Range) {
-  k.r.room.push(&k.r.log, Relations.Undo(what = .range, atom = at, range = k.r.ranges.get(at) else Bounds.any))
-  let _ = k.r.ranges.set(index = at, item = range)
-  let _ = k.r.same.set(index = at, item = at)
-  let _ = k.r.lanes.set(index = at, item = nowhere)
-  let had = k.r.uses_of.get(at) else nowhere
-  if had != nowhere {
-    k.r.room.push(&k.r.log, Relations.Undo(what = .use, atom = at, other = had))
-    let _ = k.r.uses_of.set(index = at, item = nowhere)
-  }
-  let _ = k.c.of_value.set(index = at, item = nowhere)
+  k.r.renew(at, range)
+  k.c.places(at, nowhere)
 }
 
 // The length of a view is no more than a view of its elements can have.
@@ -383,9 +399,11 @@ positional fn run(k: &Knowledge, region: u32) depth most_deep bound greatest(u32
 positional fn step(k: &Knowledge, at: u32) -> u32 depth most_deep bound greatest(u32) {
   let own = k.body.step(at)
   if not k.r.is_idle {
-    reach(&k, at)
     let is_end = own.op == .leave and own.to == nowhere
-    if (is_end or not Core.takes_loose(own.op)) and is_sure(&k) { holds_types(&k, at, own) }
+    if is_sure(&k) {
+      reach(&k, at)
+      if is_end or not Core.takes_loose(own.op) { holds_types(&k, at, own) }
+    }
   }
   match own.op {
     branch { return branch(&k, at, own) else nowhere }
@@ -572,7 +590,7 @@ positional fn reached(k: &Knowledge, v: u32) {
   let op = k.body.maker(v).op
   let is_made = op == .add or op == .subtract or op == .multiply or op == .negate or op == .absolute
   if not is_made and op != .least and op != .greatest and op != .vector and op != .select { return }
-  if let range = k.reach.of(&k.r, k.types, &k.room, v) { k.r.narrow(v, range) }
+  if let range = k.reach.of(&k.r, k.types, &k.desk, v) { k.r.narrow(v, range) }
 }
 
 // Knows that the sum [v] lies in its type, where its parts say that by how they are beside each other.
@@ -914,7 +932,7 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
       k.r.learn(&s)
     }
     remainder {
-      if k.rests.count < 16 { k.room.push(&k.rests, v) }
+      if k.rests.count < 16 and not any(for had in k.rests.used() { had == v }) { k.room.push(&k.rests, v) }
       if not is_positive { return }
       k.r.learn_less(v, 0, a)
       if y.low.near() > 0 { k.r.learn_less(v, 1, b) }
@@ -1023,10 +1041,10 @@ positional fn spot_of(k: &Knowledge, v: u32) -> u32 { return found_or(&k, v) els
 //     let p = &v[i]
 //     if i == 3 { p.x = 1 }      // here it is `v[3]`, and behind this it is not
 positional fn places(k: &Knowledge, v: u32) {
-  if type_at(&k, v) != 0 { let _ = k.c.of_value.set(index = v, item = spot_of(&k, v)) }
+  if type_at(&k, v) != 0 { k.c.places(v, spot_of(&k, v)) }
   var atom = k.body.value(v).first
   while atom != nowhere bound greatest(u32) {
-    if type_at(&k, atom) != 0 { let _ = k.c.of_value.set(index = atom, item = spot_of(&k, atom)) }
+    if type_at(&k, atom) != 0 { k.c.places(atom, spot_of(&k, atom)) }
     atom = k.body.value(atom).next
   }
 }
@@ -1710,6 +1728,8 @@ positional fn was_there(k: &Knowledge, atom: u32, one: Open) -> bool {
 positional fn notes(k: &Knowledge, to: u32, step: u32, is_failure: bool) {
   let one = open_of(&k, to)
   if one.step == nowhere { return }
+  // Of a way that leaves the loop which a trial is for nothing stays.
+  if any(for it in k.turning.used() { it.is_trial and it.step >= to }) { return }
   let first = first(for it in ways_since(&k, one.ways.at) where it.of == to and it.is_failure == is_failure) else Way()
   var way = Way(of = to, step = step, is_failure = is_failure)
   way.facts.at = k.facts.count
@@ -1760,7 +1780,12 @@ positional fn notes(k: &Knowledge, to: u32, step: u32, is_failure: bool) {
       if it.what == .use or was_there(&k, it.atom, one) != (pass == 0) or is_met(&k, it.atom) { continue }
       let other = k.r.same.get(it.atom) else it.atom
       if pass == 0 { k.room.push(&k.ranges, Narrowed(atom = it.atom, range = k.r.range(it.atom))) } else {
-        k.room.push(&k.ranges, Narrowed(atom = it.atom, range = k.r.ranges.get(it.atom) else Bounds.any, same = other))
+        k.room.push(&k.ranges, Narrowed(
+          atom = it.atom,
+          range = k.r.ranges.get(it.atom) else Bounds.any,
+          same = other,
+          lanes = k.r.lanes.get(it.atom) else nowhere,
+        ))
       }
     }
     let row = Spans.since(at = from, end = k.ranges.count)
@@ -2079,7 +2104,7 @@ positional fn meets(k: &Knowledge, at: u32, one: Open, is_failure: bool) {
 positional fn goes_on_with(k: &Knowledge, way: Way) {
   for nth in 0..way.news.count {
     let it = k.ranges.get(i64(way.news.at) + nth) else { break }
-    k.r.bring(it.atom, it.same, it.range)
+    k.r.bring(it.atom, it.same, it.range, it.lanes)
   }
   for nth in 0..way.inner.count { learns_kept(&k, sat(way.inner.at + nth)) }
 }
@@ -2195,7 +2220,7 @@ positional fn joined(k: &Knowledge, at: u32, one: Open, v: u32, nth: u32, of: u3
   let row = k.body.value(v)
   if row.unit == 0 and not row.is_loose and is_number(&k, row.type) { all = all.meet(k.limits(row.type)) }
   k.r.narrow(v, all)
-  if let to = &k.made[v] { to = all }
+  if is_sure(&k) { if let to = &k.made[v] { to = all } }
   if count == 1 and is_number(&k, row.type) { same(&k, v, alone) } else if count > 1 { partners(&k, at, from, v, nth, of) }
 }
 
@@ -2672,7 +2697,9 @@ positional fn fails(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
 }
 
 // Notes what became of the check at [at].
-positional fn comes(k: &Knowledge, at: u32, outcome: Outcome) { k.outcomes[at] = outcome else { return } }
+positional fn comes(k: &Knowledge, at: u32, outcome: Outcome) {
+  if is_sure(&k) { k.outcomes[at] = outcome else { return } }
+}
 
 positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
   match own.asks {
@@ -3056,8 +3083,12 @@ positional fn tries(
 ) -> bool depth most_deep bound greatest(u32) {
   if found.moving.count == 0 { return true }
   var is_closer = false
+  let moving = k.moving.count
+  let guessed = k.guesses.count
+  let others = k.found.count
   for _ in 0..most_trials {
     let lengths = lengths_of(&k)
+    let digest = if k.is_checked then digest(&k, found) else 0
     for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
       if let one = &k.moving.used()[nth] {
         one.next = Bounds.nothing
@@ -3066,15 +3097,55 @@ positional fn tries(
     }
     let has_moved = walked(&k, at, own, found, known, held, true)
     cut(&k, lengths)
+    if k.is_checked and digest != digest(&k, found) { k.differs = true }
     // What stayed is so. With the numbers as close as that says, more of the other guesses can hold.
     if not has_moved and (is_closer or not comes_closer(&k, found)) { return true }
     if not has_moved { is_closer = true }
     // What was found of the loops in it hangs on the guess that did not hold.
-    for nth in 0..k.found.count {
-      if let one = &k.found.used()[nth] { if one.step > at and one.step < end { one.step = nowhere } }
-    }
+    k.found.truncate(others)
+    k.moving.truncate(moving)
+    k.guesses.truncate(guessed)
   }
+  let _ = end
   return false
+}
+
+// What the rows of [k] say beside those of [Relations] and [Contents], which look for themselves. A trial leaves all of
+// them as it found them, but for these:
+//
+// - Of [Knowledge.moving] and [Knowledge.guesses] the rows from those of [found] on have the guesses, which are what a
+//   trial is for, and those of loops within, as [Knowledge.found] does. If a guess did not hold, [tries] takes back what
+//   was found within. The rows in front belong to the loops around and stay as they are.
+// - [Knowledge.rests] says which steps gave a remainder, which no way changes.
+// - [Knowledge.met] and [Knowledge.question] number questions, and each begins without the others.
+// - [Knowledge.outcomes], [Knowledge.made], [Knowledge.reached] and [Knowledge.fails] are what the walk is for. No trial
+//   writes there.
+positional fn digest(k: &Knowledge, found: Found) -> u64 {
+  var all: u64 = 1
+  for nth in 0..min(found.moving.at, k.moving.count) {
+    let one = k.moving.get(nth) else { break }
+    all = Relations.stirred_range(Relations.stirred_range(Relations.stirred(all, one.atom), one.guess), one.next)
+    all = Relations.stirred_range(all, Bounds.Range(low = one.least, high = one.most, nonzero = one.is_met))
+  }
+  for nth in 0..min(found.guesses.at, k.guesses.count) {
+    let one = k.guesses.get(nth) else { break }
+    all = hash(one.was_moved, hash(one.stays, hash(Relations.stirred(all, one.gap))))
+  }
+  for one in k.opened.used() { all = hash(one.step, hash(all)) }
+  for one in k.turning.used() { all = hash(one.turn, hash(one.step, hash(if one.has_moved then 1u32 else 0, hash(all)))) }
+  for one in k.ways.used() { all = hash(one, hash(all)) }
+  for one in k.held.used() { all = hash(one, hash(all)) }
+  for one in k.facts.used() { all = Relations.stirred(Relations.stirred(hash(one.terms, hash(all)), one.plus), if one.stays then 1 else 0) }
+  for one in k.terms.used() { all = Relations.stirred(Relations.stirred(all, one.atom), one.times) }
+  for one in k.ranges.used() { all = Relations.stirred_range(Relations.stirred(Relations.stirred(all, one.atom), one.same), one.range) }
+  for one in k.takens.used() { all = Relations.stirred_range(hash(one.way, hash(one.value, hash(one.writes, hash(all)))), one.range) }
+  for one in k.gaps.used() {
+    all = Relations.stirred_range(Relations.stirred(Relations.stirred(all, one.own), one.other), Bounds.Range(low = one.low, high = one.high))
+  }
+  for one in k.made { all = Relations.stirred_range(all, one) }
+  for one in k.outcomes { all = hash(one, hash(all)) }
+  for one in k.reached { all = hash(one, hash(all)) }
+  return hash(k.fails.count, hash(all))
 }
 
 // How many rows the lists had that say what ways know.
@@ -3318,7 +3389,6 @@ fn any_turns() -> Bounds.Range { return Bounds.Range(low = Edges.End(), high = E
 // Begins a turn in the region [region] of the step [own] at [at]. Of what goes on nothing is known but what [found] says.
 positional fn begin_turn(k: &Knowledge, at: u32, own: Core.Step, region: u32, found: Found, is_trial: bool) {
   let params = (k.body.regions[region] else Core.Region()).params
-  for nth in 0..params.count { begins(&k, sat(params.at + nth)) }
   let is_limited = own.op == .loop and own.flags & .limited != .none
   let turn = k.r.new_atom(if is_limited then Bounds.between(0, own.number) else any_turns())
   let carried = carried_by(&k, own)
@@ -3330,6 +3400,8 @@ positional fn begin_turn(k: &Knowledge, at: u32, own: Core.Step, region: u32, fo
     guesses = found.guesses,
     is_trial = is_trial,
   ))
+  // From here on what is found belongs to that row.
+  for nth in 0..params.count { begins(&k, sat(params.at + nth)) }
   if is_counting(own) { counts_from(&k, own, params.at, turn) }
   stands(&k, found, begun_with(&k, region, carried), turn, is_trial)
 }
@@ -3427,6 +3499,9 @@ positional fn hands_over(k: &Knowledge, own: Core.Step) {
   let nth = first(for n in 0..length(all) where all[length(all) - 1 - n].step == own.to { length(all) - 1 - n }) else { return }
   let turning = all[nth] else Turning()
   if not turning.is_trial { return }
+  // A trial within this turn says nothing of it. The loop that it is for is walked once more with what stayed.
+  let within = all[nth + 1..] else []
+  if any(for one in within { one.is_trial }) { return }
   var has_moved = turning.has_moved
   for at in turning.moving.at..sat(turning.moving.at + turning.moving.count) {
     let one = &k.moving.used()[at] else { break }

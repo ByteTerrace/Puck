@@ -1,0 +1,862 @@
+/// What the code of a function is made with, from its core to steps of a processor ([Pir]): which type of these each
+/// number takes, of which *pieces* a value is, and where something lies.
+///
+/// **A number has the type of its kind** where it is known to be one of that. One that may lie outside, as a sum on the
+/// way to a quotient, takes the least type of 32, 64, 128 or 256 bits that has all that it can be. So the code is exact
+/// as the core is, and what was proved to fit costs nothing.
+///
+/// **A value of several numbers is its pieces**, one behind the other: those of a struct, the address and the length of
+/// a view, whether something is there and what it is. What holds one of several things ([Types.Traits.holds]) is the
+/// words that it takes in memory, and a number of 256 bits is four. The atoms that the core asks for are found in the
+/// pieces where the value is made ([opens]), so they can be read wherever that can.
+///
+/// The steps are written into [Edited.Code], the form that the passes work on.
+module Lowered
+import Bounds
+import Core
+import Edges
+import Edited
+import Kinds
+import Knowledge
+import Lists
+import Modules
+import Pir
+import Spans
+import Types
+import Views
+
+export const nowhere: u32 = Pir.nowhere
+
+/// Where something lies: so many bytes behind an address.
+export struct Place { base: u32 = nowhere at: i64 = 0 }
+
+/// A piece of a value: its type, and how many bytes behind the beginning of the value it lies in memory.
+export struct Piece { type: Pir.Type = Pir.Type() at: u32 = 0 }
+
+/// Where an atom stands in a value.
+export struct Spot {
+  type: Pir.Type = Pir.Type()
+  piece: u32 = 0            /// The piece that it is, or in which it begins,
+  bits: u32 = 0             /// and how many bits lie in front of it there.
+  at: u32 = 0               /// How many bytes behind the beginning of the value it lies in memory.
+  in_words: bool = false    /// Whether it is a part of the words of an enum.
+}
+
+/// Which of the atoms of a value comes next.
+export struct Cursor { at: u32 = 0 }
+
+/// A constant that stands at the beginning of the function.
+export struct Known { type: Pir.Type = Pir.Type() bits: u128 = 0 value: u32 = 0 }
+
+export struct Lowered {
+  c: Edited.Code
+  written: Edited.Written
+  proof: Knowledge.Knowledge  /// What is known of the function.
+  body: Core.Body
+  f: Modules.Function
+  heads: Modules.Heads
+  types: &[Types.Table]
+  region: u32               /// The region that is written.
+  first: u32                // The step before which constants stand.
+  constants: Lists.List(Known)
+  now: &[u32]               /// Of each value that is one number the one in the code.
+  runs: &[Spans.Span]       /// Of each that stands whole its pieces, in [pieces].
+  pieces: Lists.List(u32)
+  places: &[Place]          /// Of each that is a place where that is.
+  whole: &[bool]            /// Of each whether somebody needs all of it.
+  lacks: u32                /// The first step for which nothing here has code, or [nowhere].
+}
+
+/// Begins with the function [f], whose code is [body], in memory of [l.c.room]. Its first region is there, with nothing
+/// in it.
+export positional fn begin(
+  l: &Lowered,
+  body: Core.Body,
+  f: Modules.Function,
+  heads: Modules.Heads,
+  types: &[Types.Table],
+) {
+  l.body = body
+  l.f = f
+  l.heads = heads
+  l.types = types
+  l.constants = Lists.List(memory = [])
+  l.pieces = Lists.List(memory = [])
+  l.lacks = nowhere
+  l.now = l.c.room.zeros(length(body.values))
+  Views.fill(to = l.now, value = nowhere)
+  l.runs = l.c.room.zeros(length(body.values))
+  l.places = l.c.room.zeros(length(body.values))
+  l.whole = l.c.room.zeros(length(body.values))
+  l.region = l.c.region(nowhere)
+  l.first = l.c.append(Pir.Step(op = .nothing), [], [], l.region)
+}
+
+/// Notes that nothing here has code for the step [at].
+export positional fn lack(l: &Lowered, at: u32) { l.lacks = min(l.lacks, at) }
+
+// ---- Types
+
+export positional fn row(l: &Lowered, type: u32) -> Types.Row {
+  let types = &l.types[0] else { return Types.Row(is = Types.Type()) }
+  return types.row(type)
+}
+
+/// The type in the code of a number of the type [type], an address among them, or the kind `none` for what is none.
+export positional fn plain(l: &Lowered, type: u32) -> Pir.Type {
+  let is = l.row(type).is
+  return match is.form {
+    plain { Pir.vector(kind = is.kind, lanes = wrap(u8(max(is.lanes, 1)))) }
+    choice { if l.row(type).traits & .holds != .none then Pir.Type() else Pir.single(kind = is.kind) }
+    tag { Pir.single(kind = .u8) }
+    reference, owner { Pir.single(kind = .ptr) }
+    entry { Pir.single(kind = .u32) }
+    special { if l.row(type).leaves == 0 then Pir.Type() else Pir.single(kind = .ptr) }
+    else { Pir.Type() }
+  }
+}
+
+/// Between which numbers the value [v] was proved to lie, in the steps that it counts.
+export positional fn range(l: &Lowered, v: u32) -> Bounds.Range {
+  let value = l.body.value(v)
+  if value.is == .constant { return Bounds.only(l.body.numbers[value.of] else Edges.End()) }
+  return l.proof.made[v] else Bounds.any
+}
+
+/// How many steps of the value [v] are the number 1.
+export positional fn unit(l: &Lowered, v: u32) -> Edges.End {
+  return l.proof.unit_of(v)
+}
+
+/// The type of the lanes of a whole number that lies in [range], for one that was meant as [kind].
+export positional fn kind_for(range: Bounds.Range, kind: Kinds.Kind) -> Kinds.Kind {
+  let has_sign = range.low.near() < 0
+  if kind.is_fixed() {
+    if range.within(Bounds.full(.i64)) { return .i64 }
+    return if range.within(Bounds.full(.i128)) then .i128 else .i256
+  }
+  if range.within(Bounds.full(kind)) and kind != .bool { return kind }
+  if kind.bytes() <= 4 {
+    if not has_sign and range.within(Bounds.full(.u32)) { return .u32 }
+    if range.within(Bounds.full(.i32)) { return .i32 }
+  }
+  if has_sign {
+    if range.within(Bounds.full(.i64)) { return .i64 }
+    return if range.within(Bounds.full(.i128)) then .i128 else .i256
+  }
+  if range.within(Bounds.full(.u64)) { return .u64 }
+  return if range.within(Bounds.full(.u128)) then .u128 else .u256
+}
+
+/// The type that the number [v] has in the code. One with several lanes that are wider than those of its type stands as
+/// one piece for each.
+export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
+  let value = l.body.value(v)
+  let own = l.plain(value.type)
+  if own.kind == .none or own.kind == .ptr or own.kind.is_float() { return own }
+  if value.is == .constant {
+    let at = l.range(v)
+    return if value.unit == 0 and at.within(Bounds.full(own.kind)) then own else Pir.vector(kind = kind_for(at, own.kind), lanes = own.lanes)
+  }
+  if value.unit == 0 and not value.is_loose { return own }
+  let range = l.range(v)
+  // A number that is stored counts the steps of its type.
+  if value.unit == 0 and not own.kind.is_fixed() and range.within(Bounds.full(own.kind)) { return own }
+  return Pir.vector(kind = kind_for(range, own.kind), lanes = own.lanes)
+}
+
+/// Whether the number [v] stands as one piece for each lane: a vector whose numbers its type does not hold.
+export positional fn is_laned(l: &Lowered, v: u32) -> bool {
+  let class = l.class(v)
+  return class.lanes > 1 and class != l.plain(l.body.value(v).type)
+}
+
+// ---- Steps
+
+/// A value of [type] that nothing gives yet.
+export positional fn fresh(l: &Lowered, type: Pir.Type) -> u32 { return l.c.fresh(type, nowhere, "t.", l.c.values.count) }
+
+/// The same for the piece [nth] of what the source calls by the run [name], or for all of it for [nowhere].
+export positional fn named(l: &Lowered, type: Pir.Type, name: u32, nth: u32) -> u32 {
+  let types = &l.types[0] else { return l.fresh(type) }
+  let to = stack(Lists.List(u8))
+  l.c.room.push_all(&to, types.run(name))
+  if to.count == 0 { return l.fresh(type) }
+  if nth != nowhere {
+    l.c.room.push_all(&to, "'")
+    l.c.room.push_number(&to, nth)
+  }
+  return l.c.fresh(type, nowhere, to.used(), 0)
+}
+
+/// Writes a step like [row] that reads [operands] and gives a value of [type].
+export positional fn give(l: &Lowered, row: Pir.Step, operands: [u32], type: Pir.Type) -> u32 {
+  let made = l.fresh(type)
+  let _ = l.c.append(row, operands, [made], l.region)
+  return made
+}
+
+/// Writes a step like [row] that reads [operands] and gives nothing. Returns its number.
+export positional fn put(l: &Lowered, row: Pir.Step, operands: [u32]) -> u32 {
+  return l.c.append(row, operands, l.c.no_values(), l.region)
+}
+
+/// The constant whose lanes all have the bits [bits]. All constants stand at the beginning, so every step can read them.
+export positional fn constant(l: &Lowered, type: Pir.Type, bits: u128) -> u32 {
+  let all = l.constants.used()
+  for n in 0..min(length(all), 48) {
+    let one = all[length(all) - 1 - n]
+    if one.type == type and one.bits == bits { return one.value }
+  }
+  let made = l.fresh(type)
+  let _ = l.c.add(Pir.Step(op = .constant, extra = l.c.lanes_of(bits, type)), l.c.no_values(), [made], l.first)
+  l.c.room.push(&l.constants, Known(type = type, bits = bits, value = made))
+  return made
+}
+
+/// The constant that is the number [number], a whole one, for each lane of [type]. Its low bits count.
+export positional fn number(l: &Lowered, type: Pir.Type, number: Edges.End) -> u32 {
+  return l.constant(type, Bounds.bits(type.kind, wrap(i256(number.bits()))))
+}
+
+export positional fn truth(l: &Lowered, is_so: bool) -> u32 { return l.constant(Pir.single(kind = .bool), if is_so then 1 else 0) }
+
+/// Zero, no address, or what does not hold.
+export positional fn zero(l: &Lowered, type: Pir.Type) -> u32 { return l.constant(type, 0) }
+
+/// The number that [x] is, if it is a constant.
+export positional fn known(l: &Lowered, x: u32) -> u128? {
+  let step = l.c.step(l.c.maker(x))
+  if step.op != .constant { return none }
+  return l.c.numbers.get(step.extra.at)
+}
+
+/// The step [op] of [a] and [b], which have one type or of which the second is one lane.
+export positional fn both(l: &Lowered, op: Pir.Op, mode: Pir.Mode, a: u32, b: u32) -> u32 {
+  let x = l.c.type(a)
+  let gives = if op.is_comparison() then Pir.vector(kind = .bool, lanes = x.lanes) else x
+  return l.give(Pir.Step(op = op, mode = mode), stack([a, b]), gives)
+}
+
+export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> u32 { return l.give(Pir.Step(op = op), stack([a]), type) }
+
+/// The second of three if [cond] holds, else the third.
+export positional fn chosen(l: &Lowered, cond: u32, yes: u32, no: u32) -> u32 {
+  if yes == no { return yes }
+  if let bits = l.known(cond) { return if bits != 0 then yes else no }
+  return l.give(Pir.Step(op = .select), stack([cond, yes, no]), l.c.type(yes))
+}
+
+// ---- The same number in another type
+
+/// The number [x] in the type [to], which has it. A fixed-point number stands for the steps that it counts.
+export positional fn into(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
+  let from = l.c.type(x)
+  if from == to { return x }
+  if to.kind == .bool or from.kind == .bool { return l.of_truth(x, to) }
+  let steps = if from.kind.is_fixed() then l.steps_of(x) else x
+  return if to.kind.is_fixed() then l.stored(steps, to) else l.resized_whole(steps, to)
+}
+
+// The same for whole numbers alone. The number fits, so its low bits are all of it.
+positional fn resized_whole(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
+  let from = l.c.type(x)
+  if from == to or from.kind == .none or to.kind == .none or from.lanes != to.lanes { return x }
+  if to.lanes == 1 {
+    if let bits = l.known(x) {
+      let size = 8 * u32(min(from.kind.bytes(), 16))
+      let is_below = from.kind.is_signed() and size > 0 and size <= 128 and (bits >> (size - 1)) & 1 != 0
+      let whole = if is_below and size < 128 then bits | (greatest(u128) << size) else bits
+      return l.constant(to, whole & lane_mask(to.kind))
+    }
+  }
+  let is_wider = to.kind.bytes() > from.kind.bytes()
+  let keeps = is_wider and (from.kind.is_signed() == to.kind.is_signed() or not from.kind.is_signed())
+  return l.of_one(if keeps then .convert else .wrap, x, to)
+}
+
+positional fn lane_mask(kind: Kinds.Kind) -> u128 {
+  let size = 8 * min(kind.bytes(), 16)
+  return if size >= 128 then greatest(u128) else (1u128 << size) - 1
+}
+
+// A truth value as the number 1 or 0, or the other way round.
+positional fn of_truth(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
+  let from = l.c.type(x)
+  if to.kind == .bool {
+    if let bits = l.known(x) { return l.truth(bits != 0) }
+    return l.both(.unequal, .proved, x, l.zero(from))
+  }
+  return l.chosen(x, l.constant(to, 1), l.zero(to))
+}
+
+/// The steps that the fixed-point number [x] counts, as a whole number.
+export positional fn steps_of(l: &Lowered, x: u32) -> u32 {
+  let from = l.c.type(x)
+  let to = Pir.vector(kind = if from.kind == .fixed32 then .i32 else .i64, lanes = from.lanes)
+  if from.lanes <= 1 { return l.steps_of_one(x) }
+  let lanes = stack(Lists.List(u32))
+  for k in 0..from.lanes { l.c.room.push(&lanes, l.steps_of_one(l.lane(x, k))) }
+  return l.vector(lanes.used(), to)
+}
+
+positional fn steps_of_one(l: &Lowered, x: u32) -> u32 {
+  let to = Pir.single(kind = if l.c.type(x).kind == .fixed32 then .i32 else .i64)
+  if let bits = l.known(x) { return l.constant(to, bits) }
+  return l.of_one(.raw, x, to)
+}
+
+/// The fixed-point number of [to] that counts [x] steps.
+export positional fn stored(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
+  if to.lanes <= 1 { return l.stored_one(x, to) }
+  let lanes = stack(Lists.List(u32))
+  for k in 0..to.lanes { l.c.room.push(&lanes, l.stored_one(l.lane(x, k), Pir.lane(of = to))) }
+  return l.vector(lanes.used(), to)
+}
+
+positional fn stored_one(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
+  let word = Pir.single(kind = .i64)
+  if let bits = l.known(l.resized_whole(x, word)) { return l.constant(to, bits & lane_mask(to.kind)) }
+  let long = if to.kind == .fixed32 then Pir.single(kind = .fixed64) else to
+  let made = l.of_one(.raw, l.resized_whole(x, word), long)
+  // Only the longer one is made of steps.
+  return if long == to then made else l.of_one(.narrow, made, to)
+}
+
+/// The lane [nth] of [x].
+export positional fn lane(l: &Lowered, x: u32, nth: u32) -> u32 {
+  let type = l.c.type(x)
+  if type.lanes <= 1 { return x }
+  let maker = l.c.step(l.c.maker(x))
+  if maker.op == .vector { return l.c.listed(maker.operands)[nth] else x }
+  if maker.op == .constant { return l.constant(Pir.lane(of = type), l.c.numbers.get(i64(maker.extra.at) + nth) else 0) }
+  return l.give(Pir.Step(op = .extract, number = nth), stack([x]), Pir.lane(of = type))
+}
+
+/// The vector of [type] with the lanes [lanes].
+export positional fn vector(l: &Lowered, lanes: [u32], type: Pir.Type) -> u32 {
+  if type.lanes <= 1 { return lanes[0] else l.zero(type) }
+  return l.give(Pir.Step(op = .vector), lanes, type)
+}
+
+// ---- Values
+
+/// The value [v], one number, in the type [to], which has it. Of steps nothing is said here: it counts its own.
+export positional fn as_type(l: &Lowered, v: u32, to: Pir.Type) -> u32 {
+  let value = l.body.value(v)
+  if value.is == .constant { return l.number(to, l.body.numbers[value.of] else Edges.End()) }
+  if value.is == .unset { return l.zero(to) }
+  return l.into(l.one(v), to)
+}
+
+/// The value [v], one number, in the type that it has ([class]).
+export positional fn one(l: &Lowered, v: u32) -> u32 {
+  let value = l.body.value(v)
+  if value.is == .constant { return l.number(l.class(v), l.body.numbers[value.of] else Edges.End()) }
+  if value.is == .unset { return l.zero(l.class(v)) }
+  let had = l.now[v] else nowhere
+  if had != nowhere { return had }
+  if l.type_at(v) != 0 { return l.pointer(l.places[v] else Place()) }
+  let run = l.run_of(v)
+  return run[0] else l.zero(l.class(v))
+}
+
+/// The pieces of [v] if it stands whole, or as several.
+export positional fn run_of(l: &Lowered, v: u32) -> [u32] { return (l.runs[v] else Spans.Span()).of(l.pieces.used()) else [] }
+
+/// Has [x] be the value [v].
+export positional fn set(l: &Lowered, v: u32, x: u32) { l.now[v] = x else { return } }
+
+/// Has [x] be the value [v], a number or a place.
+export positional fn sets(l: &Lowered, v: u32, x: u32) {
+  if l.type_at(v) != 0 { l.places[v] = Place(base = x) else { return } } else { l.set(v, x) }
+}
+
+/// Has [pieces] be the value [v], and finds the atoms in them that somebody asks for.
+export positional fn set_run(l: &Lowered, v: u32, pieces: [u32]) {
+  l.notes_run(v, pieces)
+  l.opens(v)
+}
+
+positional fn notes_run(l: &Lowered, v: u32, pieces: [u32]) {
+  let run = l.c.room.put_all(&l.pieces, pieces)
+  l.runs[v] = run else { return }
+  if length(pieces) == 1 { l.set(v, pieces[0]) }
+}
+
+/// The type of what lies at the place [v], or 0 if it is none.
+export positional fn type_at(l: &Lowered, v: u32) -> u32 {
+  let is = l.row(l.body.value(v).type).is
+  return if is.form == .reference or is.form == .owner then max(is.of, 1) else 0
+}
+
+/// The atom [nth] of the value [v] as a value of the core, or [nowhere] where nobody asked for it.
+export positional fn atom(l: &Lowered, v: u32, nth: u32) -> u32 {
+  let own = l.body.value(v)
+  if own.is == .result {
+    let step = l.body.step(own.of)
+    if step.op == .make { return l.body.read(step, nth) }
+  }
+  var at = own.first
+  while at != nowhere bound greatest(u32) {
+    let one = l.body.value(at)
+    if one.nth == nth { return at }
+    at = one.next
+  }
+  return if nth == 0 and l.plain(own.type).kind != .none then v else nowhere
+}
+
+// Finds the atoms of [v] that somebody asks for in its pieces.
+positional fn opens(l: &Lowered, v: u32) {
+  let own = l.body.value(v)
+  var at = own.first
+  while at != nowhere bound greatest(u32) {
+    let one = l.body.value(at)
+    let spot = l.spot(own.type, one.nth)
+    l.takes(at, spot, l.run_of(v))
+    at = one.next
+  }
+}
+
+// Has the atom [v] be what stands at [spot] among [pieces].
+positional fn takes(l: &Lowered, v: u32, spot: Spot, pieces: [u32]) {
+  if spot.type.kind.bytes() == 32 {
+    l.notes_run(v, pieces[spot.piece..][0..4] else [])
+    return
+  }
+  let x = l.read_spot(spot, pieces)
+  if l.type_at(v) != 0 { l.places[v] = Place(base = x) else { return } } else { l.set(v, x) }
+}
+
+/// What stands at [spot] among [pieces].
+export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
+  let piece = pieces[spot.piece] else { return l.zero(spot.type) }
+  if not spot.in_words { return piece }
+  if spot.type.lanes <= 1 { return l.from_bits(l.bits_at(pieces, spot.piece, spot.bits, spot.type.kind), spot.type.kind) }
+  let lanes = stack(Lists.List(u32))
+  let size = 8 * u32(spot.type.kind.bytes())
+  for k in 0..spot.type.lanes {
+    let all = sat(spot.bits + k * size)
+    let bits = l.bits_at(pieces, sat(spot.piece + all / 64), all % 64, spot.type.kind)
+    l.c.room.push(&lanes, l.from_bits(bits, spot.type.kind))
+  }
+  return l.vector(lanes.used(), spot.type)
+}
+
+// The bits of a number of [kind] behind the first [bits] of the piece [nth], as one without a sign.
+positional fn bits_at(l: &Lowered, pieces: [u32], nth: u32, bits: u32, kind: Kinds.Kind) -> u32 {
+  let word = pieces[nth] else { return l.zero(Pir.single(kind = .u64)) }
+  let type = l.c.type(word)
+  if kind.bytes() == 16 {
+    let wide = Pir.single(kind = .u128)
+    let high = l.both(.shift_left, .wrap, l.into(pieces[sat(nth + 1)] else word, wide), l.constant(wide, 64))
+    return l.both(.bits_or, .proved, l.into(word, wide), high)
+  }
+  let moved = if bits == 0 then word else l.both(.shift_right, .proved, word, l.constant(type, bits))
+  let own: Kinds.Kind = if kind.bytes() == 1 then .u8 else if kind.bytes() == 2 then .u16 else if kind.bytes() == 4 then .u32 else .u64
+  return if own == type.kind then moved else l.of_one(.wrap, moved, Pir.single(kind = own))
+}
+
+/// The number of [kind] with the bits of [x], which has as many and no sign.
+export positional fn from_bits(l: &Lowered, x: u32, kind: Kinds.Kind) -> u32 {
+  let type = Pir.single(kind = kind)
+  if l.c.type(x) == type { return x }
+  if kind == .bool { return l.both(.unequal, .proved, x, l.zero(l.c.type(x))) }
+  if kind.is_fixed() {
+    let word: Kinds.Kind = if kind == .fixed32 then .i32 else .i64
+    return l.stored(l.of_one(.wrap, x, Pir.single(kind = word)), type)
+  }
+  return l.of_one(if kind == .float32 then .raw else .wrap, x, type)
+}
+
+/// The bits of [x] as a number without a sign of as many.
+export positional fn to_bits(l: &Lowered, x: u32) -> u32 {
+  let kind = l.c.type(x).kind
+  let word: Kinds.Kind = if kind.bytes() == 1 then .u8 else if kind.bytes() == 2 then .u16 else if kind.bytes() == 4 then .u32
+      else if kind.bytes() == 16 then .u128 else .u64
+  if kind == word { return x }
+  let to = Pir.single(kind = word)
+  if kind == .bool { return l.of_truth(x, to) }
+  if kind.is_fixed() { return l.of_one(.wrap, l.steps_of(x), to) }
+  if let bits = l.known(x) { return l.constant(to, bits) }
+  return l.of_one(if kind == .float32 then .raw else .wrap, x, to)
+}
+
+// ---- Pieces
+
+/// Puts behind [to] the pieces of a value of the type [type], which lies so many bytes behind [at].
+export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(Piece)) depth Types.most_deep + 1 bound 1 << 20 {
+  let row = l.row(type)
+  let is = row.is
+  let word = Pir.single(kind = .u64)
+  match is.form {
+    record {
+      let types = &l.types[0] else { return }
+      let parts = types.parts(is.parts)
+      let offsets = types.types(row.offsets)
+      for k in 0..length(parts) { l.pieces_of(parts[k].type, sat(at + (offsets[k] else 0)), &to) }
+      return
+    }
+    view {
+      l.c.room.push(&to, Piece(type = Pir.single(kind = .ptr), at = at))
+      if is.marks & .sized == .none { l.c.room.push(&to, Piece(type = word, at = sat(at + 8))) }
+      return
+    }
+    maybe {
+      l.c.room.push(&to, Piece(type = Pir.single(kind = .bool), at = at))
+      l.pieces_of(is.of, at, &to)
+      return
+    }
+    choice {
+      if row.traits & .holds != .none {
+        if row.bytes <= 8 {
+          let kind: Kinds.Kind = if row.bytes == 1 then .u8 else if row.bytes == 2 then .u16 else if row.bytes == 4 then .u32 else .u64
+          l.c.room.push(&to, Piece(type = Pir.single(kind = kind), at = at))
+        } else { for k in 0..row.bytes / 8 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) } }
+        return
+      }
+    }
+    else { }
+  }
+  let own = l.plain(type)
+  if own.kind == .none { return }
+  if own.kind.bytes() == 32 { for k in 0..4u32 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) } } else {
+    l.c.room.push(&to, Piece(type = own, at = at))
+  }
+}
+
+/// How many pieces a value of [type] has.
+export positional fn piece_count(l: &Lowered, type: u32) -> u32 {
+  let all = stack(Lists.List(Piece))
+  l.pieces_of(type, 0, &all) else { return 0 }
+  return all.count
+}
+
+/// Where the atom [nth] stands in a value of the type [type].
+export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
+  let types = &l.types[0] else { return Spot() }
+  let found = stack(Spot)
+  var of = type
+  var left = nth
+  for _ in 0..=2 * Types.most_deep {
+    let row = types.row(of)
+    let is = row.is
+    let firsts = types.firsts(of)
+    if is.form == .record {
+      let parts = types.parts(is.parts)
+      var which: u64 = 0
+      for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+      let part = parts[which] else { return found }
+      let at = types.types(row.offsets)[which] else 0
+      if not found.in_words { for k in 0..which { found.piece = sat(found.piece + l.piece_count(parts[k].type)) } }
+      moves(&found, at)
+      left = sat(left - (firsts[which] else 0))
+      of = part.type
+      continue
+    }
+    if is.form == .maybe {
+      if left == 0 {
+        found.type = Pir.single(kind = .bool)
+        return found
+      }
+      found.piece = sat(found.piece + 1)
+      left -= 1
+      of = is.of
+      continue
+    }
+    if is.form == .choice and row.traits & .holds != .none {
+      found.in_words = true
+      if left == 0 {
+        found.type = Pir.single(kind = .u8)
+        return found
+      }
+      let parts = types.parts(is.parts)
+      var which: u64 = 0
+      for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+      moves(&found, row.room)
+      left = sat(left - (firsts[which] else 0))
+      of = (parts[which] else Types.Part()).type
+      continue
+    }
+    if is.form == .view {
+      if left != 0 and not found.in_words { found.piece = sat(found.piece + 1) }
+      if left != 0 { moves(&found, 8) }
+      found.type = Pir.single(kind = if left == 0 then .ptr else .u64)
+      return found
+    }
+    found.type = l.plain(of)
+    return found
+  }
+  return found
+}
+
+// Goes [bytes] on: in memory, and in the words of an enum by as many bits.
+positional fn moves(spot: &Spot, bytes: u32) {
+  spot.at = sat(spot.at + bytes)
+  if not spot.in_words { return }
+  let all: u32 = min(u64(spot.bits) + 8 * u64(bytes), greatest(u32))
+  spot.piece = sat(spot.piece + all / 64)
+  spot.bits = all % 64
+}
+
+/// All pieces of the value [v].
+export positional fn all_of(l: &Lowered, v: u32) -> [u32] {
+  let had = l.run_of(v)
+  if length(had) > 0 { return had }
+  let to = stack(Lists.List(u32))
+  let value = l.body.value(v)
+  if value.is == .unset {
+    l.zeros(value.type, &to)
+    return to.used()
+  }
+  let maker = l.body.maker(v)
+  if maker.op == .make {
+    let atoms = l.body.reads(maker)
+    let at = stack(Cursor)
+    l.gathers(value.type, atoms, &at, &to) else { return [] }
+    return to.used()
+  }
+  if maker.op == .variant {
+    let inner = stack(Lists.List(u32))
+    let types = &l.types[0] else { return [] }
+    let part = types.parts(l.row(value.type).is.parts)[maker.number] else Types.Part()
+    let at = stack(Cursor)
+    l.gathers(part.type, l.body.reads(maker), &at, &inner) else { return [] }
+    l.packs(value.type, maker.number, inner.used(), &to)
+    return to.used()
+  }
+  let own = l.plain(value.type)
+  if own.kind == .none { return [] }
+  if own.kind.bytes() == 32 {
+    let word = Pir.single(kind = .u64)
+    let number = l.body.numbers[value.of] else Edges.End()
+    for k in 0..4 { l.c.room.push(&to, l.constant(word, u64(wrap(u64(number.bits() >> (64 * k)))))) }
+    return to.used()
+  }
+  l.c.room.push(&to, l.as_type(v, own))
+  return to.used()
+}
+
+// The pieces of a value of [type] that is all zeros.
+positional fn zeros(l: &Lowered, type: u32, to: &Lists.List(u32)) {
+  let all = stack(Lists.List(Piece))
+  l.pieces_of(type, 0, &all) else { return }
+  for one in all.used() { l.c.room.push(&to, l.zero(one.type)) }
+}
+
+// Puts behind [to] the pieces of a value of [type] whose atoms are those of [atoms] from [at] on.
+positional fn gathers(
+  l: &Lowered,
+  type: u32,
+  atoms: [u32],
+  at: &Cursor,
+  to: &Lists.List(u32),
+) depth Types.most_deep + 1 bound 1 << 20 {
+  let types = &l.types[0] else { return }
+  let row = types.row(type)
+  let is = row.is
+  if type == 0 { return }
+  if is.form == .record {
+    for part in types.parts(is.parts) { l.gathers(part.type, atoms, &at, &to) }
+    return
+  }
+  if is.form == .choice and row.traits & .holds != .none {
+    l.gathers_one(type, atoms, &at, &to)
+    return
+  }
+  if is.form == .maybe {
+    l.c.room.push(&to, l.as_type(atoms[at.at] else nowhere, Pir.single(kind = .bool)))
+    at.at = sat(at.at + 1)
+    l.gathers(is.of, atoms, &at, &to)
+    return
+  }
+  let count: u32 = if is.form == .view and is.marks & .sized == .none then 2 else 1
+  for nth in 0..count {
+    let v = atoms[sat(at.at + nth)] else { return }
+    if l.type_at(v) != 0 { l.c.room.push(&to, l.one(v)) } else {
+      let own = if is.form == .view then Pir.single(kind = .u64) else l.plain(type)
+      if own.kind.bytes() == 32 { l.c.room.push_all(&to, l.all_of(v)) } else { l.c.room.push(&to, l.as_type(v, own)) }
+    }
+  }
+  at.at = sat(at.at + count)
+}
+
+// The same for a value of the enum [type], whose atoms are which variant it is and all that any of them holds.
+positional fn gathers_one(
+  l: &Lowered,
+  type: u32,
+  atoms: [u32],
+  at: &Cursor,
+  to: &Lists.List(u32),
+) depth Types.most_deep + 1 bound 1 << 20 {
+  let types = &l.types[0] else { return }
+  let count = u32(min(length(types.atoms(type)), 1 << 20))
+  let tag = atoms[at.at] else { return }
+  let value = l.body.value(tag)
+  let from = at.at
+  at.at = sat(at.at + count)
+  if value.is == .atom {
+    // They are those of one value, so its words are that.
+    let whole = l.body.value(value.of)
+    let spot = l.spot(whole.type, value.nth)
+    let pieces = l.all_of(value.of)
+    l.c.room.push_all(&to, pieces[spot.piece..][0..l.piece_count(type)] else [])
+    return
+  }
+  let firsts = types.firsts(type)
+  let parts = types.parts(types.row(type).is.parts)
+  let is_known = value.is == .constant
+  let number = if is_known then l.range(tag).low else Edges.End()
+  var found: u32 = 0
+  for k in 0..u32(length(parts)) {
+    let own = l.number_of_variant(type, k)
+    if is_known and own != number { continue }
+    let inner = stack(Lists.List(u32))
+    let next = stack(Cursor)
+    next.at = sat(from + (firsts[k] else 0))
+    if parts[k].type != 0 { l.gathers(parts[k].type, atoms, &next, &inner) }
+    let words = stack(Lists.List(u32))
+    l.packs(type, k, inner.used(), &words)
+    if found == 0 { l.c.room.push_all(&to, words.used()) } else {
+      // Whichever it is says which words count.
+      let is_it = l.both(.equal, .proved, l.as_type(tag, Pir.single(kind = .u8)), l.number(Pir.single(kind = .u8), own))
+      let begins = sat(to.count - words.count)
+      for w in 0..words.count {
+        let _ = to.set(index = i64(begins) + w, item = l.chosen(is_it, words.get(w) else nowhere, to.get(i64(begins) + w) else nowhere))
+      }
+    }
+    wrap(found += 1)
+  }
+}
+
+/// The number that says that a value of the enum [type] is its variant [nth].
+export positional fn number_of_variant(l: &Lowered, type: u32, nth: u32) -> Edges.End {
+  let types = &l.types[0] else { return Edges.End() }
+  let is = types.row(type).is
+  let part = types.parts(is.parts)[nth] else Types.Part()
+  return if is.marks & .numbered == .none then Edges.of(nth) else Types.number_of(.i256, types.run(part.number))
+}
+
+// Puts behind [to] the words of the variant [nth] of the enum [type], which holds the pieces [inner].
+positional fn packs(l: &Lowered, type: u32, nth: u32, inner: [u32], to: &Lists.List(u32)) {
+  let types = &l.types[0] else { return }
+  let row = types.row(type)
+  let words = stack(Lists.List(Piece))
+  l.pieces_of(type, 0, &words) else { return }
+  let first = to.count
+  for one in words.used() { l.c.room.push(&to, l.zero(one.type)) }
+  let kind = (words.get(0) else Piece()).type
+  let size = 8 * u32(max(kind.kind.bytes(), 1))
+  let _ = to.set(index = first, item = l.number(kind, l.number_of_variant(type, nth)))
+  let part = types.parts(row.is.parts)[nth] else Types.Part()
+  let own = stack(Lists.List(Piece))
+  if part.type != 0 { l.pieces_of(part.type, row.room, &own) else { return } }
+  for k in 0..own.count {
+    let piece = own.get(k) else { break }
+    let x = inner[k] else { break }
+    for n in 0..max(piece.type.lanes, 1) {
+      let lane_bits = 8 * u32(piece.type.kind.bytes())
+      let from: u32 = min(8 * u64(piece.at) + u64(n) * lane_bits, greatest(u32))
+      var bits = l.to_bits(l.lane(x, n))
+      for part_ in 0..max(lane_bits / 64, 1) {
+        let at: u32 = min(u64(from) + 64 * u64(part_), greatest(u32))
+        let which = i64(first) + i64(at / size)
+        var one = if part_ == 0 then bits else l.both(.shift_right, .proved, bits, l.constant(l.c.type(bits), 64))
+        if l.c.type(one) != kind { one = l.resized(one, kind) }
+        if at % size != 0 { one = l.both(.shift_left, .wrap, one, l.constant(kind, at % size)) }
+        let had = to.get(which) else { break }
+        let _ = to.set(index = which, item = if l.known(had) == 0 then one else l.both(.bits_or, .proved, had, one))
+      }
+    }
+  }
+}
+
+/// The low bits of the whole number [x] in the type [to], one lane.
+export positional fn resized_low(l: &Lowered, x: u32, to: Pir.Type) -> u32 { return l.resized_whole(x, to) }
+
+/// The low bits of [x], a whole number without a sign, in the type [to] without one.
+export positional fn resized(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
+  if l.c.type(x) == to { return x }
+  if let bits = l.known(x) { return l.constant(to, bits & lane_mask(to.kind)) }
+  return l.of_one(if to.kind.bytes() > l.c.type(x).kind.bytes() then .convert else .wrap, x, to)
+}
+
+// ---- Places
+
+/// The address [place] as a value.
+export positional fn pointer(l: &Lowered, place: Place) -> u32 {
+  if place.at == 0 { return place.base }
+  return l.give(Pir.Step(op = .offset, number = place.at), stack([place.base]), Pir.single(kind = .ptr))
+}
+
+/// Where the value [v] leads, a place.
+export positional fn place(l: &Lowered, v: u32) -> Place {
+  let had = l.places[v] else Place()
+  if had.base != nowhere { return had }
+  let now = l.now[v] else nowhere
+  if now != nowhere { return Place(base = now) }
+  return Place(base = l.zero(Pir.single(kind = .ptr)))
+}
+
+/// The place [bytes] behind [from].
+export positional fn behind(from: Place, bytes: u32) -> Place { return Place(base = from.base, at = sat(from.at + bytes)) }
+
+/// Reads a number of [type] at [from].
+export positional fn read(l: &Lowered, type: Pir.Type, from: Place, traits: Pir.Traits) -> u32 {
+  return l.give(Pir.Step(op = .load, traits = traits, number = from.at), stack([from.base]), type)
+}
+
+/// Writes [x] at [to].
+export positional fn write(l: &Lowered, x: u32, to: Place, traits: Pir.Traits) {
+  let _ = l.put(Pir.Step(op = .store, traits = traits, number = to.at), stack([x, to.base]))
+}
+
+/// Reads the value [v] of the type [type], which lies at [from]: all of it if somebody needs that, and else the atoms
+/// that somebody asks for.
+export positional fn loads(l: &Lowered, v: u32, type: u32, from: Place, traits: Pir.Traits) {
+  let own = l.plain(type)
+  if own.kind != .none and own.kind.bytes() < 32 {
+    let x = l.read(own, from, traits)
+    if l.type_at(v) != 0 { l.places[v] = Place(base = x) else { return } } else { l.set(v, x) }
+    return
+  }
+  let is_whole = l.whole[v] else true
+  if is_whole {
+    let all = stack(Lists.List(Piece))
+    l.pieces_of(type, 0, &all) else { return }
+    let found = stack(Lists.List(u32))
+    for one in all.used() { l.c.room.push(&found, l.read(one.type, behind(from, one.at), traits | .loose)) }
+    l.set_run(v, found.used())
+    return
+  }
+  var at = l.body.value(v).first
+  while at != nowhere bound greatest(u32) {
+    let one = l.body.value(at)
+    let spot = l.spot(type, one.nth)
+    if spot.type.kind.bytes() == 32 {
+      let words = stack(Lists.List(u32))
+      for k in 0..4 { l.c.room.push(&words, l.read(Pir.single(kind = .u64), behind(from, sat(spot.at + 8 * u32(k))), traits | .loose)) }
+      l.set_run(at, words.used())
+    } else {
+      let x = l.read(spot.type, behind(from, spot.at), traits | .loose)
+      if l.type_at(at) != 0 { l.places[at] = Place(base = x) else { return } } else { l.set(at, x) }
+    }
+    at = one.next
+  }
+}
+
+/// Writes the value [v] as one of [type] at [to].
+export positional fn stores(l: &Lowered, v: u32, type: u32, to: Place, traits: Pir.Traits) {
+  let own = l.plain(type)
+  if own.kind != .none and own.kind.bytes() < 32 {
+    l.write(if l.type_at(v) != 0 then l.one(v) else l.as_type(v, own), to, traits)
+    return
+  }
+  let all = stack(Lists.List(Piece))
+  l.pieces_of(type, 0, &all) else { return }
+  let pieces = l.all_of(v)
+  for k in 0..all.count {
+    let one = all.get(k) else { break }
+    l.write(pieces[k] else l.zero(one.type), behind(to, one.at), traits | .loose)
+  }
+}

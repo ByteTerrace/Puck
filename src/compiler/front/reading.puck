@@ -49,6 +49,7 @@ export struct Given {
   others: &[Modules.Shown]
   here: u32
   proves: bool = true       /// Whether what its code asks is proved. Who only calls it needs no more than its heads.
+  is_checked: bool = false  /// Whether the proofs look whether they go back to where they were ([Knowledge]).
 }
 
 /// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
@@ -65,6 +66,8 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.others = given.others
   c.here = given.here
   c.proves = given.proves
+  if c.proves and not c.proof.open(&by) { return false }
+  c.proof.is_checked = given.is_checked
   c.function = nowhere
   c.fails = nowhere
   c.nobody = nowhere

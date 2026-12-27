@@ -23,12 +23,16 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   let f = c.m.functions.get(at) else { return }
   let body = stack(Core.Body)
   c.draft.show(&body)
-  c.proof.walk(body, f, c.m.heads(c.others), c.types, c.work, c.m.is_raw)
+  c.proof.walk(body, f, c.m.heads(c.others), c.types, c.m.is_raw)
   tell(&c, &c.proof)
 }
 
 positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   if not k.is_whole { c.stop(k.f.node, "the walk that proves this function stopped before its end") }
+  if k.differs or k.r.differs or k.c.differs {
+    let whose = if k.r.differs then "of the relations" else if k.c.differs then "of the memory" else "of a trial"
+    c.stop(k.f.node, c.kept.joined(["a walk went back and did not find all rows ", whose, " as they were"]))
+  }
   for one in k.fails.used() {
     let own = k.body.step(one.step)
     if one.is_hole {

@@ -51,8 +51,16 @@ export struct Spot {
 /// That the atom [atom] lies at the spot [spot].
 export struct Held { spot: u32 = 0 atom: u32 = 0 is_over: bool = false }
 
+/// That the value [value] was found to be the spot [spot] before.
+export struct Was { value: u32 = 0 spot: u32 = nowhere }
+
 /// Where a walk stood.
-export struct Mark { held: u32 = 0 over: u32 = 0 }
+export struct Mark {
+  held: u32 = 0
+  over: u32 = 0
+  log: u32 = 0
+  digest: u64 = 0           // What all rows said, if [Contents.is_checked].
+}
 
 export struct Contents {
   room: Supplies.Supply
@@ -61,16 +69,21 @@ export struct Contents {
   spots: Lists.List(Spot)
   next: Lists.List(u32)     // The spot before it with the same hash.
   heads: &[u32]
-  of_value: Lists.List(u32) /// The spot that each value is, as a place, or [Core.nowhere] where nobody asked.
+  of_value: Lists.List(u32) /// The spot that each value is, as a place, or [Core.nowhere] where none was found.
+  log: Lists.List(Was)
   lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
   held: Lists.List(Held)
   over: Lists.List(u32)     // The rows of [held] that ended, one after the other.
   writes: u32               /// How often something was written, or may have been.
+  /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
+  is_checked: bool
+  differs: bool             /// Whether something was not as it was.
 }
 
 /// Begins with nothing known, for [count] values.
 export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.Supply, count: u64, is_raw: bool) {
   let empty = stack(Contents)
+  empty.is_checked = c.is_checked
   c = empty
   c.types = types
   c.room = room
@@ -86,15 +99,48 @@ export positional fn row(c: &Contents, type: u32) -> Types.Row {
   return types.row(type)
 }
 
-export positional fn mark(c: &Contents) -> Mark { return Mark(held = c.held.count, over = c.over.count) }
+export positional fn mark(c: &Contents) -> Mark {
+  return Mark(
+    held = c.held.count,
+    over = c.over.count,
+    log = c.log.count,
+    digest = if c.is_checked then c.digest() else 0,
+  )
+}
+
+// What all rows say. [go_back] finds each as it was at the mark. These rows are none of them, and why that is right:
+//
+// - [Contents.spots], with the lists by which they are found, are names of places. That one has a name says nothing.
+// - [Contents.lent] only grows. Room that one way lent is lent behind it too, and of what is lent less is known.
+// - [Contents.writes] only counts. Two moments with one count had no write between them.
+positional fn digest(c: &Contents) -> u64 {
+  var all: u64 = 1
+  for one in c.held.used() { all = hash(one, hash(all)) }
+  for one in c.over.used() { all = hash(one, hash(all)) }
+  for one in c.of_value.used() { all = hash(one, hash(all)) }
+  return all
+}
+
+/// Notes that the value [value] is the spot [spot], or nothing for [Core.nowhere].
+export positional fn places(c: &Contents, value: u32, spot: u32) {
+  let had = c.of_value.get(value) else nowhere
+  if had == spot { return }
+  c.room.push(&c.log, Was(value = value, spot = had))
+  let _ = c.of_value.set(index = value, item = spot)
+}
 
 /// Forgets what was learned since [to], and knows again what ended since.
 export positional fn go_back(c: &Contents, to: Mark) {
+  while c.log.count > to.log bound greatest(u32) {
+    let one = c.log.pop() else { break }
+    let _ = c.of_value.set(index = one.value, item = one.spot)
+  }
   while c.over.count > to.over bound greatest(u32) {
     let at = c.over.pop() else { break }
     if let one = &c.held.used()[at] { one.is_over = false }
   }
   c.held.truncate(to.held)
+  if c.is_checked and c.digest() != to.digest { c.differs = true }
 }
 
 // ---- Spots

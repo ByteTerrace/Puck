@@ -69,7 +69,7 @@ export struct Fact { terms: Spans.Span = Spans.Span() plus: i256 = 0 }
 export struct Use { fact: u32 = 0 next: u32 = nowhere times: i256 = 0 }
 
 /// What changed.
-export enum What { range same use }
+export enum What { range same use lanes }
 
 /// What to put back.
 export struct Undo { what: What = .range atom: u32 = 0 range: Bounds.Range = Bounds.Range() other: u32 = 0 }
@@ -78,7 +78,15 @@ export struct Undo { what: What = .range atom: u32 = 0 range: Bounds.Range = Bou
 export struct Stop { value: u32 = nowhere ends: Bounds.Range = Bounds.Range() }
 
 /// Where a walk stood: how much was known then.
-export struct Mark { log: u32 = 0 facts: u32 = 0 terms: u32 = 0 uses: u32 = 0 is_idle: bool = false }
+export struct Mark {
+  log: u32 = 0
+  facts: u32 = 0
+  terms: u32 = 0
+  uses: u32 = 0
+  is_idle: bool = false
+  atoms: u32 = 0            // Which atoms there were,
+  digest: u64 = 0           // and what all rows said, if [Relations.is_checked].
+}
 
 export struct Relations {
   room: Supplies.Supply
@@ -99,6 +107,9 @@ export struct Relations {
   met: &[Met]               // The sums that the proof asked already,
   met_terms: &[Term]        // the terms of each,
   proof: u64                // and the number of that proof.
+  /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
+  is_checked: bool
+  differs: bool             /// Whether something was not as it was.
 }
 
 // ---- Beginning, and going back
@@ -106,6 +117,7 @@ export struct Relations {
 /// Begins with the code of a function.
 export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Body) {
   let empty = stack(Relations)
+  empty.is_checked = r.is_checked
   r = empty
   r.room = room
   r.body = body
@@ -131,7 +143,44 @@ export positional fn mark(r: &Relations) -> Mark {
     terms = r.terms.count,
     uses = r.uses.count,
     is_idle = r.is_idle,
+    atoms = r.ranges.count,
+    digest = if r.is_checked then r.digest(r.ranges.count) else 0,
   )
+}
+
+// What all rows say of the first [atoms] atoms. Every write to them goes into [Relations.log], so [go_back] finds each
+// as it was at the mark. These rows are none of them, and why that is right:
+//
+// - [Relations.stops] says what the step that makes a value does with any number, which no way changes.
+// - [Relations.met], with what belongs to it, and [Relations.left] hold for one proof, and each begins without them.
+// - Atoms that came later stay, since what a way knew of them is needed behind its construct. No row of those that were
+//   there before leads to one.
+positional fn digest(r: &Relations, atoms: u32) -> u64 {
+  var all: u64 = if r.is_idle then 1 else 0
+  for k in 0..min(atoms, r.ranges.count) {
+    all = stirred_range(all, r.ranges.get(k) else Bounds.any)
+    all = stirred(all, r.same.get(k) else nowhere)
+    all = stirred(all, r.uses_of.get(k) else nowhere)
+    all = stirred(all, r.lanes.get(k) else nowhere)
+  }
+  for one in r.facts.used() { all = stirred(stirred(stirred(all, one.terms.at), one.terms.count), one.plus) }
+  for one in r.terms.used() { all = stirred(stirred(all, one.atom), one.times) }
+  for one in r.uses.used() { all = stirred(stirred(stirred(all, one.fact), one.next), one.times) }
+  return stirred(all, r.changed.count)
+}
+
+/// The digest [all] with the number [number] behind it.
+export positional fn stirred(all: u64, number: i256) -> u64 {
+  let words = wrap(u256(number))
+  var made = all
+  for k in 0..4 { made = hash(wrap(u64(words >> (64 * k))), hash(made)) }
+  return made
+}
+
+/// The same with the range [range].
+export positional fn stirred_range(all: u64, range: Bounds.Range) -> u64 {
+  let low = stirred(stirred(all, range.low.at), range.low.laps)
+  return stirred(stirred(stirred(low, range.high.at), range.high.laps), if range.nonzero then 1 else 0)
 }
 
 /// Forgets what was learned since [to].
@@ -142,12 +191,38 @@ export positional fn go_back(r: &Relations, to: Mark) {
       range { let _ = r.ranges.set(index = one.atom, item = one.range) }
       same { let _ = r.same.set(index = one.atom, item = one.other) }
       use { let _ = r.uses_of.set(index = one.atom, item = one.other) }
+      lanes { let _ = r.lanes.set(index = one.atom, item = one.other) }
     }
   }
   r.facts.truncate(to.facts)
   r.terms.truncate(to.terms)
   r.uses.truncate(to.uses)
   r.is_idle = to.is_idle
+  if r.is_checked and r.digest(to.atoms) != to.digest { r.differs = true }
+}
+
+/// Has [atom] be one that lies in [range] and of which nothing else is known: a walk makes its value anew.
+export positional fn renew(r: &Relations, atom: u32, range: Bounds.Range) {
+  r.room.push(&r.log, Undo(what = .range, atom = atom, range = r.ranges.get(atom) else Bounds.any))
+  let _ = r.ranges.set(index = atom, item = range)
+  let same = r.same.get(atom) else atom
+  if same != atom {
+    r.room.push(&r.log, Undo(what = .same, atom = atom, other = same))
+    let _ = r.same.set(index = atom, item = atom)
+  }
+  r.set_lanes(atom, nowhere)
+  let had = r.uses_of.get(atom) else nowhere
+  if had == nowhere { return }
+  r.room.push(&r.log, Undo(what = .use, atom = atom, other = had))
+  let _ = r.uses_of.set(index = atom, item = nowhere)
+}
+
+/// Has the lanes of [atom] be the four atoms from [first] on.
+export positional fn set_lanes(r: &Relations, atom: u32, first: u32) {
+  let had = r.lanes.get(atom) else nowhere
+  if had == first { return }
+  r.room.push(&r.log, Undo(what = .lanes, atom = atom, other = had))
+  let _ = r.lanes.set(index = atom, item = first)
 }
 
 // ---- Atoms
@@ -181,8 +256,10 @@ export positional fn join(r: &Relations, atom: u32, other: u32) {
   r.narrow(b, was)
 }
 
-/// Has [atom] be the number [other] and lie in [range] again, as it was where a way left that alone leads on.
-export positional fn bring(r: &Relations, atom: u32, other: u32, range: Bounds.Range) {
+/// Has [atom] be the number [other] and lie in [range] again, with the [lanes] that it had if it had some, as it was
+/// where a way left that alone leads on.
+export positional fn bring(r: &Relations, atom: u32, other: u32, range: Bounds.Range, lanes: u32) {
+  if lanes != nowhere { r.set_lanes(atom, lanes) }
   r.room.push(&r.log, Undo(what = .same, atom = atom, other = r.same.get(atom) else atom))
   let _ = r.same.set(index = atom, item = other)
   r.room.push(&r.log, Undo(what = .range, atom = atom, range = r.ranges.get(atom) else Bounds.any))
@@ -197,11 +274,17 @@ export positional fn lane_of(r: &Relations, value: u32, lane: u32) -> u32 {
     // These atoms stay when the walk goes back, so they begin with nothing that is known here alone.
     first = r.new_atom(Bounds.any)
     for _ in 1..4 { let _ = r.new_atom(Bounds.any) }
-    let _ = r.lanes.set(index = own, item = first)
+    r.set_lanes(own, first)
   }
   // A lane lies where the whole does.
   let atom = sat(first + min(lane, 3))
-  r.closer(atom, r.ranges.get(own) else Bounds.any)
+  let at = r.root(atom)
+  let was = r.ranges.get(at) else Bounds.any
+  let now = was.meet(r.ranges.get(own) else Bounds.any)
+  if now != was and not r.is_idle {
+    r.room.push(&r.log, Undo(what = .range, atom = at, range = was))
+    let _ = r.ranges.set(index = at, item = now)
+  }
   return atom
 }
 
