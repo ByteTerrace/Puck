@@ -195,7 +195,7 @@ positional fn changed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], list: [u
   }
   for one in order { put_call(&w, one, &f, was, now) }
   let _ = w.finish(&m) else { return 1 }
-  let is_right = w.recheck(&m)
+  let is_right = w.recheck(&m, [])
   if not w.save(&m, []) { return 1 }
   let end = if is_right then ", checks passed"
       else w.names.table.room.joined(["; errors that remain: ", w.names.table.room.decimal(w.errors)])

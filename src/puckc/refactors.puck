@@ -491,9 +491,16 @@ positional fn was_right(w: &Work, at: u32) -> bool {
   return any(for k in pages.at..pages.end() { (w.names.standing[k] else .wrong) == .exact })
 }
 
-/// Checks the programs that have an edited source as they will be, and says what is wrong. Returns `false` if anything
-/// is, and [Work.errors] has how much.
-export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
+// Whether the source [at] is edited and has one of [pages], or any if these are none.
+positional fn is_asked(w: &Work, at: u32, pages: [u32]) -> bool {
+  return Alterations.is_edited(&w.edits, at)
+      and (length(pages) == 0 or any(for one in pages { page(&w, one).source == at }))
+}
+
+/// Checks the programs that have an edited source as they will be, and says what is wrong. With [pages] it looks at the
+/// edited sources of these alone and at what they need. Returns `false` if anything is wrong, and [Work.errors] has how
+/// much.
+export positional fn recheck(w: &Work, m: &Shell.Shell, pages: [u32]) -> bool {
   let t = &w.names.table
   let after = &w.after
   w.errors = 1
@@ -501,7 +508,9 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
   for at in 0..t.sources.count { if not put_after(&w, &m, at) { return no_memory() } }
   for k in 0..t.pages.count {
     let one = &t.pages.used()[k] else { break }
-    if (w.names.standing[k] else .wrong) == .exact { one.made = w.names.made_of(k) }
+    // What was made before a rename has the names of then.
+    let is_known = (w.names.standing[k] else .wrong) == .exact and not w.names.is_carried(k)
+    if is_known { one.made = w.names.made_of(k) }
   }
   w.errors = 0
   for p in 0..t.programs.count {
@@ -512,16 +521,16 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
     let marks: &[bool] = t.room.zeros(t.sources.count)
     var has = false
     for at in files {
-      if Alterations.is_edited(&w.edits, at) {
+      if is_asked(&w, at, pages) {
         has = true
-      } else if not w.names.is_marked(at) or not was_right(&w, at) {
+      } else if length(pages) != 0 or not w.names.is_marked(at) or not was_right(&w, at) {
         // What was wrong before says nothing of these edits.
         continue
       }
       marks[at] = true else { break }
     }
     if not has { continue }
-    spread(&after, files, &marks)
+    spread(&w, files, &marks)
     let made = Checkout.checked(&m, &after, p, marks, .signatures)
     let s = &made[0] else {
       w.errors = 1
@@ -534,7 +543,7 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
       let part = s.parts.get(k) else { break }
       let path = (s.sources.get(part.source) else Sessions.Source()).path
       let is_one = any(for at in files {
-        Alterations.is_edited(&w.edits, at) and (t.sources.get(at) else Symbols.Source()).path == path
+        is_asked(&w, at, pages) and (t.sources.get(at) else Symbols.Source()).path == path
       })
       if is_one { m.room.push(&asked, k) }
     }
@@ -551,7 +560,8 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
 
 // Marks what the marked files of the program need: the files whose modules they name, and what the checker calls for
 // what is written without a name.
-positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
+positional fn spread(w: &Work, files: [u32], marks: &[bool]) {
+  let t = &w.after
   let open = stack(Lists.List(u32))
   for at in files {
     let one = t.sources.get(at) else { continue }
@@ -566,7 +576,11 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
     let at = open.pop() else { break }
     let tree = &t.tree(at)[0].tree
     let near = stack(Lists.List(Shell.Path))
-    for k in 0..wrap(u32(length(tree.tokens.kinds))) {
+    // Of what is as it was the store knows it. What is edited can need more now.
+    let is_known = not Alterations.is_edited(&w.edits, at)
+    if is_known { put_asked(&w, at, &near) }
+    let count = if is_known then 0 else wrap(u32(length(tree.tokens.kinds)))
+    for k in 0..count {
       if (tree.tokens.kinds[k] else .End) != .Name { continue }
       let text = tree.tokens.text(k)
       let first = text[0] else ' '
@@ -586,6 +600,14 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
       marks[to] = true else { continue }
       t.room.push(&open, to)
     }
+  }
+}
+
+// Puts the names of the modules that the source [at] needs, as it was read, behind [to].
+positional fn put_asked(w: &Work, at: u32, to: &Lists.List(Shell.Path)) {
+  let pages = (w.names.table.sources.get(at) else Symbols.Source()).pages
+  for k in pages.at..pages.end() {
+    w.after.room.push_all(&to, kept_of(&w)[0].module(w.names.modules.get(k) else nowhere).asks)
   }
 }
 

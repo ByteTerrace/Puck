@@ -52,6 +52,7 @@ export struct Module {
   face: u64 = 0
   /// Whether all that is said here follows from a rename and not from a check: then [made] is of the text before.
   is_carried: bool = false
+  needs_made: bool = false     // Whether it has to be checked for [made] alone ([forget_carried]).
   made: u64 = 0                // The address of its [CachedModules.Made], for the next check of others, or 0.
   /// What its names stood for when it was right last, as `References.write` has it, and the tree of that, or 0.
   names: [u8] = ""
@@ -442,7 +443,7 @@ positional fn stand(s: &Store, map: &Map, at: u32) -> Standing depth 4096 bound 
       made = .later
     }
   }
-  if made == .exact and (one.tree != tree or one.seen != seen_by(&s, &map, one)) { made = .later }
+  if made == .exact and (one.tree != tree or one.needs_made or one.seen != seen_by(&s, &map, one)) { made = .later }
   if made == .exact and not one.is_right { made = .wrong }
   map.of[at] = made else { return made }
   return made
@@ -489,7 +490,7 @@ export positional fn settle(s: &Store, m: &Shell.Shell, program: u32, wanted: [u
         let one = s.module(at)
         if not is_near or (map.of[at] else .wrong) != .later { continue }
         let is_ready = turn == most_rounds
-            or (if others == 0 then one.tree != s.tree(one.file)
+            or (if others == 0 then one.tree != s.tree(one.file) or one.needs_made
                 else all(for name in one.asks { is_known(&map, name.text, at) }))
         if not is_ready { continue }
         count += 1 else { break }
@@ -560,6 +561,8 @@ positional fn check(s: &Store, m: &Shell.Shell, program: u32, marks: [bool]) -> 
   for k in 0..length(marks) { if marks[k] { files[s.module(wrap(u32(k))).file] = true else { break } } }
   s.lend(&m, program, files, &session)
   session.list()
+  let before = stack(Map)
+  s.map(&m, program, &before)
   let places: &[u32] = m.room.zeros(session.parts.count)
   for k in 0..length(places) {
     let part = &session.parts.used()[k] else { break }
@@ -583,11 +586,18 @@ positional fn check(s: &Store, m: &Shell.Shell, program: u32, marks: [bool]) -> 
     let one = &s.modules.used()[places[k]] else { continue }
     // What failed for something that it needs is none the wiser.
     if part.is_cut { continue }
+    if one.tree != s.tree(one.file) { one.needs_made = false }
     one.tree = s.tree(one.file)
     one.is_right = part.state == .checked and part.made != 0
-    if not one.is_right { continue }
+    if not one.is_right {
+      one.needs_made = false
+      continue
+    }
+    // For who sees it nothing changed if it was known before. After a rename the digest there is no true one.
+    let was_exact = (before.of[places[k]] else .wrong) == .exact or one.needs_made
+    if not was_exact { one.face = digest(part.shown) }
     one.is_carried = false
-    one.face = digest(part.shown)
+    one.needs_made = false
     note_names(&m, &one, CachedModules.made_at(part.made)[0].names)
     one.made = session.hand_made(wrap(u32(k)))
   }
@@ -755,19 +765,14 @@ export positional fn verify(s: &Store, m: &Shell.Shell, program: u32) -> [u8] {
   return ""
 }
 
-/// Has the modules [wanted] of the program [program], and all that these need, count as not checked where that follows
-/// from a rename alone: for somebody who needs what a check makes of them.
+/// Has the modules [wanted] of the program [program] count as not checked where what is known of them follows from a
+/// rename alone: for somebody who needs what a check makes of them.
 export positional fn forget_carried(s: &Store, m: &Shell.Shell, program: u32, wanted: [u32]) {
   let map = stack(Map)
   s.map(&m, program, &map)
-  let near: &[bool] = m.room.zeros(s.modules.count)
-  for at in wanted { spread(&s, &m, &map, at, &near) }
-  for at in 0..length(near) {
-    if not near[at] { continue }
-    if let one = &s.modules.used()[at] {
-      if one.is_carried { one.tree = 0 }
-      one.is_carried = false
-    }
+  for at in wanted {
+    if (map.of[at] else .wrong) != .exact { continue }
+    if let one = &s.modules.used()[at] { one.needs_made = one.is_carried }
   }
 }
 

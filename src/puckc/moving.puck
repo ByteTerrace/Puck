@@ -336,7 +336,7 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
   let end = w.tree(v.to)[0].tree.span(page(&w, v.to).node).end
   w.put(v.to, end, end, text.used())
   let _ = w.finish(&m) else { return 1 }
-  if not w.recheck(&m) {
+  if not w.recheck(&m, []) {
     Refactors.say("Refused (no files written): ", what, "")
     return 1
   }

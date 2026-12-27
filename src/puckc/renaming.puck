@@ -92,8 +92,8 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   m.lap("reading the comments")
   let _ = w.finish(&m) else { return 1 }
   m.lap("laying out the new texts")
-  let why = check_needed(&w, every.used(), todo.used())
-  if why != "" and not is_checked(&w, &m, todo.used(), what, why) { return 1 }
+  let doubt = doubt_of(&w, every.used(), todo.used())
+  if doubt.why != "" and not is_checked(&w, &m, todo.used(), what, doubt) { return 1 }
   m.lap("making sure")
   look_at_json(&w, todo.used())
   if not w.save(&m, renamed_in(&w, todo.used())) or not rename_files(&w, &m, todo.used()) { return 1 }
@@ -183,59 +183,118 @@ positional fn has_bare(tree: &Grammar.Tree, first: u32, end: u32, name: [u8]) ->
   return false
 }
 
-// Why only a check can say that nothing but names changes, or nothing where that is clear: no other thing in reach has
-// the new name, and neither a world nor the system knows the old one.
-positional fn check_needed(w: &Refactors.Work, every: [Symbols.Name], all: [Wish]) -> [u8] {
+// Why only a check can say that nothing but names changes, or nothing where that is clear, and which pages it has to
+// look at: all that are edited if [pages] names none.
+struct Doubt { why: [u8] = "" pages: [u32] = [] }
+
+// Puts [page] behind [to], once.
+positional fn put_page(w: &Refactors.Work, to: &Lists.List(u32), page: u32) {
+  if not any(for one in to.used() { one == page }) { w.names.table.room.push(&to, page) }
+}
+
+// It is clear where no other thing in reach has the new name, and neither a world nor the system knows the old one.
+positional fn doubt_of(w: &Refactors.Work, every: [Symbols.Name], all: [Wish]) -> Doubt {
   let t = &w.names.table
+  let pages = stack(Lists.List(u32))
   for k in 0..t.pages.count {
     let page = page(&w, k)
     if (page.kind == .World or page.kind == .Node) and Alterations.is_edited(&w.edits, page.source) {
-      return "a world has the name too"
+      return Doubt(why = "a world has the name too")
     }
   }
   for one in all {
-    let n = one.name
-    let tree = &w.tree(n.page)[0].tree
     let now = t.room.joined(["`", one.now, "`"])
-    if Comments.is_word(one.now) { return t.room.joined([now, " is a word of the language"]) }
-    if any(for other in t.pages.used() { other.name == one.now }) { return t.room.joined([now, " is a module"]) }
-    let where = t.room.joined([now, " is there already in `", page(&w, n.page).name, "`"])
-    if n.is_parameter or one.start != nowhere {
-      let item = tree.node(item_at(&w, n.page, declared_at(&w, one)))
-      if has_bare(&tree, item.first, item.end, one.now) { return where }
-      continue
+    // Behind a dot most words can stand, so there only the declaration has to show that.
+    let is_field = one.start == nowhere and w.tree(one.name.page)[0].tree.kind(one.name.item) == .Member
+    if Comments.is_word(one.now) {
+      if not is_field { return Doubt(why = t.room.joined([now, " is a word of the language"])) }
+      put_page(&w, &pages, one.name.page)
     }
-    let kind = tree.kind(n.item)
-    if kind == .Input or kind == .ForeignFunction { return "somebody outside of the program knows the name" }
-    if n.member != "" and is_saved(&w, n) { return "a save has the name" }
-    if any(for other in every { other.page == n.page and (other.of == one.now or other.member == one.now) }) {
-      return where
+    if any(for other in t.pages.used() { other.name == one.now }) {
+      return Doubt(why = t.room.joined([now, " is a module"]))
     }
-    // A member, a variant and a module can stand by themselves anywhere, and all else only in its own module.
-    let is_far = n.member != "" or n.of == ""
-    for k in 0..t.pages.count {
-      let near = page(&w, k)
-      if k != n.page and not (is_far and Alterations.is_edited(&w.edits, near.source)) { continue }
-      let own = &w.tree(k)[0].tree
-      let whole = own.node(near.node)
-      if has_bare(&own, whole.first, whole.end, one.now) {
-        return t.room.joined([now, " is there already in `", near.name, "`"])
+    let kind = w.tree(one.name.page)[0].tree.kind(one.name.item)
+    if one.start == nowhere and (kind == .Input or kind == .ForeignFunction) {
+      return Doubt(why = "somebody outside of the program knows the name")
+    }
+    if one.start == nowhere and not one.name.is_parameter and one.name.member != "" and is_saved(&w, one.name) {
+      return Doubt(why = "a save has the name")
+    }
+    put_doubtful(&w, every, one, &pages)
+  }
+  let first = pages.get(0) else { return Doubt() }
+  let now = (all[0] else Wish()).now
+  let why = t.room.joined(["`", now, "` is there already in `", page(&w, first).name, "`"])
+  return Doubt(why = why, pages = pages.used())
+}
+
+// Puts the pages behind [to] in which the new name of [one] can come to mean something else, or something else come to
+// mean that.
+positional fn put_doubtful(w: &Refactors.Work, every: [Symbols.Name], one: Wish, to: &Lists.List(u32)) {
+  let t = &w.names.table
+  let n = one.name
+  let tree = &w.tree(n.page)[0].tree
+  if n.is_parameter or one.start != nowhere {
+    let item = tree.node(item_at(&w, n.page, declared_at(&w, one)))
+    if has_bare(&tree, item.first, item.end, one.now) { put_page(&w, &to, n.page) }
+    return
+  }
+  let has_item = any(for other in every { other.page == n.page and other.of == one.now })
+  if n.member != "" {
+    let is_twice = any(for other in every {
+      other.page == n.page and other.of == n.of and other.member == one.now and not other.is_parameter
+    })
+    let of = w.names.item_of(n.page, n.of)
+    if has_item or is_twice { put_page(&w, &to, n.page) }
+    // The member of a struct stands behind a dot wherever it is, but for what the struct says of itself. So `x.now()`
+    // alone can be something else, where the module has a function of that name.
+    if of != nowhere and tree.kind(of) == .Struct {
+      let whole = tree.node(of)
+      if has_bare(&tree, whole.first, whole.end, one.now) { put_page(&w, &to, n.page) }
+      if has_item { put_edited(&w, &to) }
+      return
+    }
+  } else if n.of != "" {
+    let has_member = any(for other in every {
+      other.page == n.page and other.member == one.now and not other.is_parameter
+    })
+    if has_item { put_page(&w, &to, n.page) }
+    // `x.now()` can be that member then.
+    if has_member {
+      for each in t.incoming(n.page) {
+        let r = stack(each)
+        if r.name == n.of and w.before(&r) != nowhere { put_page(&w, &to, r.from) }
       }
     }
   }
-  return ""
+  // A variant, what a state has and a module can stand by themselves anywhere, and all else only in its own module.
+  let is_far = n.member != "" or n.of == ""
+  for k in 0..t.pages.count {
+    let there = page(&w, k)
+    if k != n.page and not (is_far and Alterations.is_edited(&w.edits, there.source)) { continue }
+    let own = &w.tree(k)[0].tree
+    let whole = own.node(there.node)
+    if has_bare(&own, whole.first, whole.end, one.now) { put_page(&w, &to, k) }
+  }
 }
 
-// Checks what is edited as it will be, for the reason [why], and that it does what it did. Says what is in the way.
-positional fn is_checked(w: &Refactors.Work, m: &Shell.Shell, todo: [Wish], what: [u8], why: [u8]) -> bool {
+positional fn put_edited(w: &Refactors.Work, to: &Lists.List(u32)) {
+  for k in 0..w.names.table.pages.count {
+    if Alterations.is_edited(&w.edits, page(&w, k).source) { put_page(&w, &to, k) }
+  }
+}
+
+// Checks the pages of [doubt] as they will be, and that they do what they did. Says what is in the way.
+positional fn is_checked(w: &Refactors.Work, m: &Shell.Shell, todo: [Wish], what: [u8], doubt: Doubt) -> bool {
   let t = &w.names.table
-  let edited = stack(Lists.List(u32))
-  for k in 0..t.pages.count { if Alterations.is_edited(&w.edits, page(&w, k).source) { t.room.push(&edited, k) } }
-  if not w.are_exact(&m, edited.used()) {
-    Refactors.say("Only a check can say that nothing but names changes: ", why, "")
+  let pages = stack(Lists.List(u32))
+  t.room.push_all(&pages, doubt.pages)
+  if pages.count == 0 { put_edited(&w, &pages) }
+  if not w.are_exact(&m, pages.used()) {
+    Refactors.say("Only a check can say that nothing but names changes: ", doubt.why, "")
     return false
   }
-  if not w.recheck(&m) {
+  if not w.recheck(&m, pages.used()) {
     Refactors.say("Refused (no files written): ", what, "")
     return false
   }
