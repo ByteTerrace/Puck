@@ -195,6 +195,9 @@ export positional fn run(
         continue
       }
       Inliner.tell_again(&c, &to, &m, &t, f.name, k, &keys)
+      // The rows that it wrote are in the module, and their room is given back.
+      let nothing = stack(Edited.Written)
+      to = nothing
     }
     if not make_row(&c, &to, &w, &m, own, k) { break }
     let is_touched = w.blocks.count != 0
@@ -224,6 +227,9 @@ export positional fn again(
   let own = w.all[f.name] else { return }
   let is_one = is_asked(&w, &m, &keys, own, f)
   Inliner.tell_again(&c, &to, &m, &t, f.name, row, &keys)
+  // The rows that it wrote are in the module, and their room is given back.
+  let nothing = stack(Edited.Written)
+  to = nothing
   if is_one and not make_row(&c, &to, &w, &m, own, row) { return }
   let now = m.functions.get(row) else { return }
   keys.expect(&m, now, (keys.codes[f.name] else CachedSteps.Code()).digest)

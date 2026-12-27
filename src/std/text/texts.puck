@@ -1607,7 +1607,7 @@ const tens: [u64] = [1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 1000000
 const most_unit: u32 = 19
 const unit_tens: [u64; most_unit + 1] = [for k in 0..=most_unit {
     var power: u64 = 1
-    for _ in 0..k { wrap(power *= 10) }
+    for _ in 0..k { power *= 10 }
     power
   }]
 const unit_bits = 62

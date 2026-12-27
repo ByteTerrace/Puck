@@ -179,7 +179,6 @@ export struct Slot {
   lies: [i32; 2]               // The same as the gamepad says it, also while it does not count yet ([waits]).
   waits: u32                   // Bits 0 and 1 for the sticks, 2 and 3 for the triggers.
   turn: u32                    // Which turn of the focus this is, by [Focus.turn_of].
-  asked_at: u32                // When [mine_of] was called last.
   triggers: [i32; 2]
   buttons: Gamepads.Buttons
   pressed: Gamepads.Buttons
@@ -336,19 +335,11 @@ positional fn is_near(value: i32) -> bool {
   return max(abs(i32(Controls.lower(value))), abs(i32(Controls.upper(value)))) < Controls.goes_up
 }
 
-/// What [player] wants by the own controls since the last call: the commands that `Focus.answers` was told of. Call it
-/// after each [take], for it also does what the parts answer themselves, such as trading places.
-export fn mine_of(state: &Connected, player: u32 in 0..4, now: u32) -> Bindings.Given {
-  let slot = &state.entries[player]
-  let from = slot.asked_at
-  slot.asked_at = now
-  let given = state.focus.told_of(
-    player = player,
-    from = from,
-    span = clamp(wrap(now - from), 1, Bindings.longest_tick),
-  )
+/// Does what all players asked of the parts by their own controls until [now], such as trading places. Call it after
+/// each [take].
+export positional fn heed_people(state: &Connected, now: u32) {
+  for k in 0u32..4 { state.focus.come(k, now) }
   state.renew()
-  return given
 }
 
 /// What lies under the pointer, for who draws it: this never goes into a tick. The wheels are how far they turned since
@@ -1669,7 +1660,8 @@ example {
   t.state.focus.world_of(0) == 1 and t.state.focus.world_of(1) == 1
   t.state.gamepad_of(player = 0, now = 5000, all = false).buttons == .north
   t.state.entries[1].buttons == .none and t.state.entries[1].count == 0
-  t.state.mine_of(player = 1, now = 5000) == Bindings.Given()
+  t.state.heed_people(5000)
+  t.state.focus.world_of(0) == 1 and t.state.gamepad_of(player = 0, now = 6000, all = false).buttons == .north
 }
 
 // Lifting a drag gives the stick back, even when the gamepad sends no new report.

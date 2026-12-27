@@ -479,7 +479,8 @@ more that a program can number. They work whoever has the focus. No part hears o
 focus goes over in between. On a screen without keys a part of the sort `control` is one: pressed, it is that command, and
 the focus stays where it is. A control belongs to the player only while somebody answers its command (`answers`).
 Otherwise it is an ordinary one, so a world alone in its window has the button that would trade. Commands of the player
-go to the program that answers (`Devices.mine_of`) and never into a tick.
+go to the program that answers (`Focus.told_of`) and never into a tick. The node answers none, so it only has the parts
+act (`Devices.heed_people`).
 
 `back` returns the focus to the main place and the pointer from a part that has it for itself, which gets it again with the
 next press on it. `trade` lets the part with the focus, or the next one if the main one has it, change places with

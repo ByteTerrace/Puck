@@ -384,6 +384,11 @@ export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=longest_ti
   given.way_too = r.way_of(binds = binds, asked = asked, command = 1)
   given.way_third = r.way_of(binds = binds, asked = asked, command = 2)
   given.way_last = r.way_of(binds = binds, asked = asked, command = 3)
+  r.begin_anew()
+}
+
+/// Begins anew as [take] does and tells nothing, for who wants no more than [taken] said.
+export fn begin_anew(r: &Reader) {
   r.began = 0
   r.ended = 0
   r.touched = 0
