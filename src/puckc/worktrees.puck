@@ -110,14 +110,15 @@ positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 
 }
 
 // Opening a loose ref by another spelling works on Windows. Git can then write that spelling to HEAD and miss that
-// the branch is checked out elsewhere. Compare directory entries, including each part of a name with slashes.
-positional fn other_case(m: &Shell.Shell, base: [u8], name: [u8], folders: bool) -> [u8] {
+// the branch is checked out elsewhere. Compare directory entries, including each part of a name with slashes. It is `none`
+// once this said that they cannot be read.
+positional fn other_case(m: &Shell.Shell, base: [u8], name: [u8], folders: bool) -> [u8]? {
   let r = stack(Texts.Cursor(rest = name))
   var at = base
   while r.rest != "" bound 100 {
     let part = r.read_part('/')
     let entries = stack(Lists.List(Shell.Path))
-    m.list(at, folders or r.rest != "", &entries)
+    if not m.list(at, folders or r.rest != "", &entries) { return none }
     for entry in entries.used() {
       let word = Paths.name_of(entry.text)
       if word != part and Texts.is_same_word(a = word, b = part) { return entry.text }
@@ -141,13 +142,13 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   if length(path) + length("/.git") > limit or length(private) + 40 > limit {
     return Workspace.refuse(first = "worktree path too long: ", second = path, third = "")
   }
-  let dir_other = other_case(&m, base, name, true)
+  let dir_other = other_case(&m, base, name, true) else { return 1 }
   if dir_other != "" { return Workspace.refuse(first = "use the spelling of ", second = dir_other, third = "") }
   if Shell.is_folder(path) or Shell.is_file(path) {
     return Workspace.refuse(first = "worktree path already exists: ", second = path, third = "")
   }
   let heads = m.room.joined([home.common, "/refs/heads"])
-  let other = other_case(&m, heads, name, false)
+  let other = other_case(&m, heads, name, false) else { return 1 }
   if other != "" { return Workspace.refuse(first = "use the spelling of ", second = other, third = "") }
   let branch = m.room.joined(["refs/heads/", name])
   let packed = Repositories.packed_spelling(&m, home, branch)
@@ -169,7 +170,7 @@ positional fn remove(m: &Shell.Shell, name: [u8]) -> u32 {
   if not is_name(name) { return Workspace.refuse(first = "invalid worktree name ", second = name, third = "") }
   let home = home_of(&m) else { return 2 }
   let base = m.room.joined([home.main, "/.worktrees"])
-  let other = other_case(&m, base, name, true)
+  let other = other_case(&m, base, name, true) else { return 1 }
   if other != "" { return Workspace.refuse(first = "use the spelling of ", second = other, third = "") }
   let path = m.room.joined([base, "/", name])
   return git(&m, home, m.room.joined(["worktree\0remove\0", path, "\0"]))

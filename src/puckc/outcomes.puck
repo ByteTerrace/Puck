@@ -63,13 +63,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let folders = stack(Lists.List(Shell.Path))
   let there = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([home, "/worlds"]), true, &there)
+  if not m.list(m.room.joined([home, "/worlds"]), true, &there) { return 1 }
   m.sort_paths(&there.used())
   for folder in there.used() {
     let name = Paths.name_of(folder.text)
     if names.count != 0 and not any(for one in names.used() { one.text == name }) { continue }
     let sources = stack(Lists.List(Shell.Path))
-    m.list_all(folder.text, ".puck", &sources)
+    if not m.list_all(folder.text, ".puck", &sources) { return 1 }
     if sources.count == 0 {
       Shell.say(m.room.joined(["worlds/", name, " has no sources and is passed over\n"]))
       continue
@@ -82,7 +82,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let whole = names.count == 0
   if whole and not OneWorld.has_plans(&m, home) {
-    Shell.say("The worlds cannot be composed together, and what the compiler says of that stands above. Nothing was played")
+    Shell.say("The worlds have no common plan for all systems: what is wrong stands above. Nothing was played")
     Shell.say(if keep then ", and spec/states.txt stays as it is\n" else "\n")
     return 1
   }
@@ -206,7 +206,7 @@ positional fn play_replays(m: &Shell.Shell, folders: [Shell.Path], out: [u8], ke
   var count: u32 = 0
   for folder in folders {
     let files = stack(Lists.List(Shell.Path))
-    m.list_all(folder.text, ".replay", &files)
+    if not m.list_all(folder.text, ".replay", &files) { return false }
     m.sort_paths(&files.used())
     for file in files.used() {
       let mark = m.arena.mark()

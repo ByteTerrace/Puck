@@ -159,11 +159,19 @@ positional fn read_secret(m: &Shell.Shell, path: [u8], to: &[u8; Keys.secret_byt
   return true
 }
 
+// Nobody can make a key again that is lost. So one that is there and cannot be read stays, and that is a failure: whether
+// there is none, only the step that makes the file says. On Linux the file has the mode 0600 from that step on. On
+// Windows it has an access list of its own from then on, which takes nothing from the folder and names two: its owner and
+// the system. An administrator can still take the file over.
 positional fn key(m: &Shell.Shell, path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
-  if not Shell.is_file(path) {
+  if m.read(path) == none {
+    let why = m.why()
     if not Keys.new_secret(secret) { return refuse("the system makes no key", "", "") }
-    if not m.write(path, m.room.copy(secret), false) { return cannot(&m, "write", path) }
+    if not m.write_secret(path, m.room.copy(secret)) {
+      let first = m.room.joined(["cannot read `", path, "`: ", why])
+      return refuse(first, ". No new key takes its place: ", m.why())
+    }
   } else if not read_secret(&m, path, secret) {
     return 1
   }
@@ -403,8 +411,10 @@ positional fn collect(
   for who in Processors.names {
     if who == "" { continue }
     let path = m.room.joined([folder, "/code/", who, "/", digits])
-    if not Shell.is_file(path) { continue }
-    let table = product(&m, folder, (m.read(path) else "")[0..64] else "") else { return false }
+    if Shell.is_absent(path) { continue }
+    // Without this one the release would go out, and nobody with such a processor could play it.
+    let line = m.read(path) else { return cannot(&m, "read", path) == 0 }
+    let table = product(&m, folder, line[0..64] else "") else { return false }
     has_code = true
     m.room.push(&tables, Publishing.Product(kind = "code", name = who, plan = digits, bytes = table))
     if not collect_for(&m, folder, m.room.copy(name), bytes, table, who, &to) { return false }

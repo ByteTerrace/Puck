@@ -1,0 +1,267 @@
+/// The warden of the four pastures. All worlds that are due get what they are given before any of them ticks, so what
+/// the warden is given in one tick is the state of all pastures at one instant, whatever their clocks are. In every
+/// such picture these hold:
+///
+/// - Each sheep is known to at least one pasture (`lost`).
+/// - At most one of those who know it has not asked a neighbour to take it (`doubled`). A sheep that was taken is known
+///   to both until the word comes back, and the one that waits for the word holds it still.
+/// - There are as many more places in the books than sheep as were taken and not heard of (`miscounted`): the sum of
+///   `come` less that of `gone`. The same must be so of the sums of the weights, which finds two that changed places.
+/// - No pasture disagrees with itself (`astray`).
+///
+/// It changes nothing, and nobody asks it anything that a pasture could hear of.
+module Warden
+import BitWords
+import Histories
+import Meadow
+
+/// What is wrong.
+export enum Verdict { fine lost doubled miscounted misweighed astray }
+
+/// What one look at the four pastures found.
+export struct Look {
+  verdict: Verdict = .fine
+  mark: u32 = 0           /// the first sheep that it is about, if it is about one
+  tick: u64 = 0           /// the tick of the warden
+  copies: u32 = 0         /// sheep in two books at once, on their way
+  grazing: u32 = 0
+  asleep: u32 = 0
+}
+
+const pastures: u32 = 4
+
+input west: Meadow.Ledger?
+input east: Meadow.Ledger?
+input moor: Meadow.Ledger?
+input fell: Meadow.Ledger?
+input west_here: [u64; Meadow.words]?
+input east_here: [u64; Meadow.words]?
+input moor_here: [u64; Meadow.words]?
+input fell_here: [u64; Meadow.words]?
+input west_held: [u64; Meadow.words]?
+input east_held: [u64; Meadow.words]?
+input moor_held: [u64; Meadow.words]?
+input fell_held: [u64; Meadow.words]?
+
+export state {
+  now: Look                       // the last look,
+  first_wrong: Look               // the first one that found something,
+  wrongs: u32 = 0                 // and how many did
+  looks: u32 = 0
+  blind: u32 = 0                  // ticks in which a pasture had nothing to show
+  most_copies: u32 = 0
+  log: Histories.History(Look, 256)      // the latest looks
+  books: [Meadow.Ledger; pastures]
+}
+
+/// What the four pastures show at one instant.
+export struct Shown {
+  books: [Meadow.Ledger; pastures]
+  here: [[u64; Meadow.words]; pastures] = 0
+  held: [[u64; Meadow.words]; pastures] = 0
+}
+
+/// Says what is wrong with what the pastures show, or that nothing is.
+export fn judged(of: Shown) -> Look {
+  var look = Look()
+  var come: u64 = 0
+  var gone: u64 = 0
+  var come_sum: u64 = 0
+  var gone_sum: u64 = 0
+  var here_sum: u64 = 0
+  var astray: u32 = 0
+  for p in 0..pastures {
+    let book = of.books[p]
+    wrap(come += book.come)
+    wrap(gone += book.gone)
+    wrap(come_sum += book.come_sum)
+    wrap(gone_sum += book.gone_sum)
+    wrap(here_sum += book.here_sum)
+    look.grazing = sat(look.grazing + book.grazing)
+    look.asleep = sat(look.asleep + book.asleep)
+    sat(astray += book.astray)
+  }
+  var places: u64 = 0
+  for w in 0..Meadow.words {
+    var any: u64 = 0          // whom somebody knows,
+    var sure: u64 = 0         // whom somebody knows and has not asked about,
+    var twice: u64 = 0        // and of these whom two do.
+    for p in 0..pastures {
+      let here = of.here[p][w]
+      let own = here & ~of.held[p][w]
+      twice = twice | (sure & own)
+      sure = sure | own
+      any = any | here
+      wrap(places += popcount(here))
+    }
+    if look.verdict != .fine { continue }
+    if any != greatest(u64) {
+      look.verdict = .lost
+      look.mark = w * 64 + tzcnt(~any)
+    } else if twice != 0 {
+      look.verdict = .doubled
+      look.mark = w * 64 + tzcnt(twice)
+    }
+  }
+  look.copies = sat(u32(sat(places - Meadow.marks)))
+  if look.verdict != .fine { return look }
+  if wrap(come - gone) != wrap(places - Meadow.marks) {
+    look.verdict = .miscounted
+  } else if wrap(here_sum - (come_sum - gone_sum)) != Meadow.whole_sum {
+    look.verdict = .misweighed
+  } else if astray != 0 {
+    look.verdict = .astray
+  }
+  return look
+}
+
+fn gather(
+  of: &Shown,
+  p: u32 in 0..pastures,
+  book: Meadow.Ledger,
+  here: [u64; Meadow.words],
+  held: [u64; Meadow.words],
+) {
+  of.books[p] = book
+  of.here[p] = here
+  of.held[p] = held
+}
+
+tick {
+  let shown = stack(Shown)
+  var seen: u32 = 0
+  if let book = west {
+    if let here = west_here {
+      if let held = west_held {
+        gather(of = &shown, p = 0, book = book, here = here, held = held)
+        seen += 1
+      }
+    }
+  }
+  if let book = east {
+    if let here = east_here {
+      if let held = east_held {
+        gather(of = &shown, p = 1, book = book, here = here, held = held)
+        seen += 1
+      }
+    }
+  }
+  if let book = moor {
+    if let here = moor_here {
+      if let held = moor_held {
+        gather(of = &shown, p = 2, book = book, here = here, held = held)
+        seen += 1
+      }
+    }
+  }
+  if let book = fell {
+    if let here = fell_here {
+      if let held = fell_held {
+        gather(of = &shown, p = 3, book = book, here = here, held = held)
+        seen += 1
+      }
+    }
+  }
+  // One that has not begun, or that has stopped, shows nothing. Then nobody can say anything of all.
+  if seen < pastures { sat(blind += 1) return }
+  var look = judged(of = shown)
+  wrap(looks += 1)
+  look.tick = looks
+  if look.verdict != .fine {
+    if wrongs == 0 { first_wrong = look }
+    sat(wrongs += 1)
+  }
+  most_copies = max(most_copies, look.copies)
+  now = look
+  log.add(tick = looks, entry = look)
+  books = shown.books
+}
+
+// Four pastures with a quarter of the sheep each.
+fn settled(of: &Shown) {
+  for i in 0..Meadow.marks { put(of = &of, p = i % pastures, mark = i) }
+}
+
+fn put(of: &Shown, p: u32 in 0..pastures, mark: u32 in 0..Meadow.marks) {
+  BitWords.add(to = &of.here[p], number = mark)
+  wrap(of.books[p].here_sum += Meadow.weight(mark = mark))
+}
+
+// The pasture [to] has taken a sheep of [from], which waits for the word.
+fn hand(of: &Shown, from: u32 in 0..pastures, to: u32 in 0..pastures, mark: u32 in 0..Meadow.marks) {
+  BitWords.add(to = &of.held[from], number = mark)
+  put(of = &of, p = to, mark = mark)
+  wrap(of.books[to].come += 1)
+  wrap(of.books[to].come_sum += Meadow.weight(mark = mark))
+}
+
+example {
+  let shown = stack(Shown)
+  settled(of = &shown)
+  judged(of = shown).verdict == .fine
+  // On its way it is in two books, and with a third pasture that was quick in three. Nothing is wrong with that.
+  hand(of = &shown, from = 1, to = 2, mark = 5)
+  judged(of = shown) == Look(copies = 1)
+  hand(of = &shown, from = 2, to = 3, mark = 5)
+  judged(of = shown) == Look(copies = 2)
+  // The first forgot that it asked.
+  BitWords.remove(from = &shown.held[1], number = 5)
+  judged(of = shown) == Look(verdict = .doubled, mark = 5, copies = 2)
+}
+
+example {
+  let shown = stack(Shown)
+  settled(of = &shown)
+  BitWords.remove(from = &shown.here[3], number = 8191)
+  judged(of = shown) == Look(verdict = .lost, mark = 8191)
+  // Somebody has a sheep, asks about it as is right, and nobody wrote down that it came.
+  BitWords.add(to = &shown.here[3], number = 8191)
+  BitWords.add(to = &shown.here[0], number = 9)
+  BitWords.add(to = &shown.held[0], number = 9)
+  judged(of = shown) == Look(verdict = .miscounted, copies = 1)
+  // The number is right, and it was another sheep.
+  shown.books[0].come = 1
+  shown.books[0].come_sum = Meadow.weight(mark = 10)
+  wrap(shown.books[0].here_sum += Meadow.weight(mark = 9))
+  judged(of = shown) == Look(verdict = .misweighed, copies = 1)
+}
+
+world warden {
+  rate 10
+  port west_order from west.order
+  port east_order from east.order
+  port moor_order from moor.order
+  port fell_order from fell.order
+  port west from west.book
+  port east from east.book
+  port moor from moor.book
+  port fell from fell.book
+  port west_here from west.here
+  port east_here from east.here
+  port moor_here from moor.here
+  port fell_here from fell.here
+  port west_held from west.held
+  port east_held from east.held
+  port moor_held from moor.held
+  port fell_held from fell.held
+  Warden(
+    west = west,
+    east = east,
+    moor = moor,
+    fell = fell,
+    west_here = west_here,
+    east_here = east_here,
+    moor_here = moor_here,
+    fell_here = fell_here,
+    west_held = west_held,
+    east_held = east_held,
+    moor_held = moor_held,
+    fell_held = fell_held,
+  )
+  Shepherd(west = west_order, east = east_order, moor = moor_order, fell = fell_order)
+  export drill = Shepherd.drill
+  export now = Warden.now
+  export first_wrong = Warden.first_wrong
+  export wrongs = Warden.wrongs
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

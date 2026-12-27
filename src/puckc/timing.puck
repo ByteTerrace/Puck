@@ -16,7 +16,6 @@ import Sessions
 import Shell
 import Supplies
 import Texts
-import Twice
 import Views
 import Workspace
 
@@ -130,7 +129,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let out = m.room.joined([home, "/out/times"])
     for _ in 0..runs {
       let mark = m.arena.mark()
-      Twice.clear(&m, out)
+      if not m.clear(out) { return 1 }
       let first = stack(Sessions.Session)
       let second = stack(Sessions.Session)
       let is_built = build(&m, job, false, out, &cold, &first, &second)
@@ -144,7 +143,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         return Workspace.refuse(first = "`", second = job.name, third = last)
       }
     }
-    Twice.clear(&m, out)
+    if not m.clear(out) { return 1 }
     for k in 0..length(stages) {
       let first = cold[k] else 0
       let second = warm[k] else 0
@@ -209,7 +208,7 @@ positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) -> bo
   for part in node_parts { m.room.push(&node, Shell.Path(text = m.room.joined([home, part]))) }
   m.room.push(&to, Job(name = "node", paths = node.used()))
   let worlds = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([home, "/worlds"]), true, &worlds)
+  if not m.list(m.room.joined([home, "/worlds"]), true, &worlds) { return false }
   m.sort_paths(&worlds.used())
   for one in worlds.used() {
     m.room.push(&to, Job(name = Paths.name_of(one.text), paths = one_path(&m, one.text)))

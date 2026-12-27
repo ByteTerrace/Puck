@@ -1,0 +1,22 @@
+/// Answers at once, and asks [Registry] something in the same tick.
+module Clerk
+import Registry
+
+input stamp: Registry.stamp
+
+export state { worked: u32 = 0 }
+
+export fn work(own: &State, who: asker in 0..1, n: u32) -> u32 {
+  sat(own.worked += n)
+  return n
+}
+
+tick { if not stamp.waits { let _ = stamp.ask(n = 1) } }
+
+world clerk {
+  rate 60
+  port stamp from registry.stamp
+  Clerk(stamp = stamp)
+  export work = Clerk.work
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
