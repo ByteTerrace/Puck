@@ -1,0 +1,14 @@
+/// A world that takes nearly all memory that the node has for worlds. What `--twice` needs beside it, 64 KiB for the
+/// last inputs, does not fit any more.
+module Vast
+const cells: u32 = 16742000
+state { all: [u64; cells] = 0 ticks: u32 = 0 }
+tick {
+  all[ticks % cells] = ticks
+  wrap(ticks += 1)
+}
+world full {
+  rate 60
+  Vast()
+  budget { cpu 256 MiB, gpu 1 MiB, tick 9 ms @ deck }
+}

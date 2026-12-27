@@ -5127,7 +5127,11 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   w.settle(&g, true)
   if not played and boot.record() { start_keeping(host, &node, &w, resumes) }
   if (g.arena >= late_least or boot.is_twice()) and w.late.memory.bytes == 0 {
-    let _ = take(host, &node, .worlds, &w.late.memory, sat(late_room + length(w.around[g.around].input_of())))
+    let room = sat(late_room + length(w.around[g.around].input_of()))
+    // Without it a world is hashed after each tick, which takes longer and changes nothing else.
+    if not take(host, &node, .worlds, &w.late.memory, room) and boot.is_twice() {
+      log_world(host, &w, "BUD04 its ticks do not run twice: the worlds pool has no room for their inputs")
+    }
   }
   w.queue_boot(count(for n in 0..u32(length(switches)) where switches[n].at > t))
   w.behind = resumes and not played and w.switches_left() == 0 and w.offer.plan != held.plan
