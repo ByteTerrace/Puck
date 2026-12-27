@@ -240,7 +240,8 @@ export positional fn thread(start: ptr, with: ptr, stack: u64) -> bool {
 
 // ---- Files
 
-/// What a file is opened for: to read it, to write a new and empty one, or to write into one that is there.
+/// What a file is opened for: to read it, to write a new and empty one, or to write into one that is there, which
+/// creates none.
 export enum Use: u32 { reads = 0 begins = 1 goes_on = 2 }
 
 /// Opens the file [path], which ends with a NUL. Returns 0 if that cannot be.
@@ -285,7 +286,8 @@ export positional fn keep_file(path: [u8], bytes: [u8]) -> bool {
       and keeps_file(at = f, path = address(path), bytes = address(bytes), count = length(bytes)) == 1
 }
 
-/// Moves the file [from] to [to], over what is there.
+/// Moves the file [from] to [to], over what is there. After a power cut [to] has all of the old bytes or all of the new
+/// ones.
 export positional fn move_file(from: [u8], to: [u8]) -> bool {
   let f = own(.file_move)
   return f != null

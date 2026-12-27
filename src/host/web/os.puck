@@ -127,6 +127,14 @@ export fn open_append(path: ptr) -> u64 { return opened(path, 2) }
 /// Opens or creates a file and writes over what it has.
 export fn open_over(path: ptr) -> u64 { return opened(path, 3) }
 
+/// Does [open_over] for a file that is there. It creates none.
+export fn open_present(path: ptr) -> u64 {
+  let there = open_read(path = path)
+  if there == 0 { return 0 }
+  close(file = there)
+  return open_over(path = path)
+}
+
 /// Returns the bytes of an open file.
 export fn file_size(file: u64) -> u64? { return file_size_of(file = clamp(file)) else none }
 
@@ -246,6 +254,12 @@ export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool { return each_ent
 
 /// Calls [visit] with [given] and the name of each folder in [path].
 export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool { return each_entry(path, true, given, visit) }
+
+/// A page has no folder that leads to another one.
+export fn each_link(path: ptr, given: ptr, visit: ptr) -> bool { return true }
+
+/// Nor is one of them that.
+export fn is_link(path: ptr) -> bool? { return false }
 
 /// Whether [path] is a folder.
 export fn is_directory(path: ptr) -> bool { return folder_is(path = path) != 0 }

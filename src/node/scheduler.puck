@@ -282,6 +282,7 @@ state {
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
   edit: [u8; 16] = 0  // The XXH3-128 of the last edit that was read, and the value of names then.
   edit_names: u64 = 0
+  edit_waits: u32 = 0          // An edit is there and not settled, so no question starts a world ([follow]). Atomic.
   code: [u8; 32] = 0  // The digest of the code table of the node itself.
 }
 
@@ -2089,6 +2090,13 @@ positional fn serve_step(
       let bytes = w.state_of()[step.offset..u64(step.offset) + step.bytes] else {
         return answered(&node, &o, &room, step, at, "", "the state has no such bytes")
       }
+      if step.taken != 0 {
+        let bit = step.taken - 1
+        let byte = w.state_of()[bit / 8] else 0
+        if (byte >> (bit & 7)) & 1 == 0 {
+          return answered(&node, &o, &room, step, at, "", "nobody is at this place now")
+        }
+      }
       return answered(&node, &o, &room, step, at, bytes, "")
     }
     ask { return serve_ask(host, &node, &o, &room, step, i, at) }
@@ -2156,7 +2164,18 @@ positional fn is_shown_there(node: &State, step: Consoles.Step) -> bool {
   if not w.has_state() { return false }
   let exports = view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.exports
   let end = u64(step.offset) + step.bytes
-  return any(for one in exports { step.offset >= one.offset and end <= u64(one.offset) + one.bytes })
+  return any(for one in exports { shows(one, step.offset, end) and shows_bit(one, step.taken) })
+}
+
+positional fn shows(one: Plans.Export, from: u32, end: u64) -> bool {
+  return from >= one.offset and end <= u64(one.offset) + one.bytes
+}
+
+// Whether the byte of the bit [taken], as in [Consoles.Step.taken], lies in what is exported, if there is one.
+positional fn shows_bit(one: Plans.Export, taken: u64) -> bool {
+  if taken == 0 { return true }
+  let at = (taken - 1) / 8
+  return at >= one.offset and at < u64(one.offset) + one.bytes
 }
 
 // What the worlds of the node are, in [to], and no more of them than fit there.
@@ -3617,7 +3636,8 @@ positional fn edits(node: &State) -> bool {
 }
 
 // Returns true while a world has yet to take an answer that another one decided. An edit can change the types of both, so
-// it waits, and no question is decided meanwhile ([seal_world]).
+// it waits, and no question is decided meanwhile ([seal_world]). It does not wait for a world that ticks no more, as it
+// takes none, nor for what the node refuses itself, which no state holds: that would come again with each question.
 positional fn answers_wait(node: &State) -> bool {
   node.link()
   var next: u32 = 0
@@ -3625,11 +3645,11 @@ positional fn answers_wait(node: &State) -> bool {
     let at = node.asking.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.standing() != .active { continue }
+    if not w.runs() { continue }
     let q = stack(Question)
     let decided = stack(Decided)
     while next_question(w.asks_of(), w.state_of(), &q) bound 4294967295 {
-      if node.answer_to(&w, &q, &decided) { return true }
+      if node.answer_to(&w, &q, &decided) and not decided.refused { return true }
     }
   }
   return false
@@ -4096,7 +4116,7 @@ enum Shortage {
 // run without a clock has to have the same worlds at the same ticks each time, but it is the clock that says when a save
 // puts away what rests. So it has one save made at once, tries again, and leaves the rest to the next instant.
 positional fn may_start(host: Host, node: &State, now: u64) -> bool {
-  if not is_timeless() { return now >= node.retry }
+  if not is_timeless() { return now >= node.retry and load_acquire(u32, address(node.edit_waits)) == 0 }
   if node.has_begun { return false }      // The worker may be about to say that there is no room.
   let is_past = node.shortage == .retried or node.shortage == .lasting
   if is_past and node.shortage_at != node.instants { node.shortage = .none }
@@ -5773,9 +5793,40 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
 
 // Reads the edit that the composer renamed into place after publishing all its objects, and offers each world its plan. One
 // edit is settled before the next is read. Logs when there is none to read, and when there is one again.
+//
+// While worlds come and go all the time there may never be a moment without one that is being prepared. So from the time an
+// edit is seen until all worlds have it or have refused it, no question starts a world ([may_start]). Those that wait have
+// one a little later, on the new plan.
 positional fn follow(host: Host, node: &State) {
-  if not node.coming.is_empty() or not node.switching.is_empty() or not node.called.is_empty() { return }
-  if node.is_offered(&node.busy) { return }
+  let is_free = node.coming.is_empty()
+      and node.switching.is_empty()
+      and node.called.is_empty()
+      and not node.is_offered(&node.busy)
+  if not is_free {
+    if node.edit_waits == 0 and node.heard == 0 and is_edited(host, &node) {
+      store_release(u32, address(node.edit_waits), 1)
+    }
+    return
+  }
+  let waits = if offers(host, &node) then 1 else 0
+  if atomic_exchange(u32, address(node.edit_waits), waits) != 0 and waits == 0 { ring_ticks(host, &node) }
+}
+
+// Whether the store has another edit than the last one that was taken.
+positional fn is_edited(host: Host, node: &State) -> bool {
+  let view = stack(8)
+  let count = stack(8)
+  if host.edit(view = view, length = count) != 0 { return false }
+  let text = view_from_pointer([u8], load(ptr, view), min(load(u64, count), most_edit))
+  let hash = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = text, out = hash)
+  host.release(object = address(text))
+  return hash != node.edit
+}
+
+// Offers each world the plan that the edit in the store has for it, if it has not seen that yet. Returns true if one got
+// an offer.
+positional fn offers(host: Host, node: &State) -> bool {
   let view = stack(8)
   let count = stack(8)
   var answer = host.edit(view = view, length = count)
@@ -5784,9 +5835,9 @@ positional fn follow(host: Host, node: &State) {
     let hash = stack([u8; Xxh128.digest_bytes])
     let names = atomic_add(u64, address(node.names), 0)
     Xxh128.hash(data = text, out = hash)
-    if node.heard == 0 and hash == node.edit and names == node.edit_names {
+    if node.heard == 0 and hash == node.edit and names == node.edit_names and node.edit_waits == 0 {
       host.release(object = address(text))
-      return
+      return false
     }
     node.edit = hash
     node.edit_names = names
@@ -5812,7 +5863,7 @@ positional fn follow(host: Host, node: &State) {
           else "NOD35 the file edit in the store could not be read, so the worlds take no edits for now; close other programs that use the game folder",
     )
   }
-  if answer != 0 { return }
+  if answer != 0 { return false }
   var new = false
   var next: u32 = 0
   for _ in 0..worlds_most {
@@ -5830,7 +5881,7 @@ positional fn follow(host: Host, node: &State) {
     }
     if w.offer.plan != w.named { new = true }
   }
-  if not new { return }
+  if not new { return false }
   var switches = false
   next = 0
   for _ in 0..worlds_most {
@@ -5850,6 +5901,7 @@ positional fn follow(host: Host, node: &State) {
     let was = atomic_exchange(u32, address(node.again), 1)
     ring_ticks(host, &node)
   }
+  return switches
 }
 
 // Returns the index of the pattern of w's family, or none.

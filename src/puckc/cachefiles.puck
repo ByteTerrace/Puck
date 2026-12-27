@@ -112,7 +112,7 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return Workspace.refuse(first = "there is no cache at `", second = folder, third = "`")
   }
   let files = stack(Lists.List(Shell.Path))
-  m.list(folder, false, &files)
+  if not m.list(folder, false, &files) { return 1 }
   let rows = stack(Lists.List(Row))
   let known = stack(Lists.List([u8]))
   m.room.push(&known, Commands.own_digest(&m))

@@ -678,26 +678,7 @@ positional fn clear(r: &Run, m: &Shell.Shell) {
     Shell.warn(m.room.joined(["puckc: `", r.folder, "` keeps what the workers of this run wrote and said\n"]))
     return
   }
-  remove_all(&m, r.folder)
+  // If it cannot, it says so, and the run is as good.
+  let _ = m.remove_all(r.folder)
   Shell.remove_folder(root)
-}
-
-// Takes the folder at [path] away, with all that lies in it.
-positional fn remove_all(m: &Shell.Shell, path: [u8]) {
-  let files = stack(Lists.List(Shell.Path))
-  m.list_all(path, "", &files)
-  for one in files.used() { Shell.remove(one.text) }
-  let folders = stack(Lists.List(Shell.Path))
-  m.room.push(&folders, Shell.Path(text = path))
-  var next: u32 = 0
-  while next < folders.count bound greatest(u32) {
-    let one = folders.used()[next] else { break }
-    next += 1
-    m.list(one.text, true, &folders)
-  }
-  // A folder goes once those in it are gone, and those were found behind it.
-  while true bound greatest(u32) {
-    let one = folders.pop() else { break }
-    Shell.remove_folder(one.text)
-  }
 }
