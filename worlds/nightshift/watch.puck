@@ -1,0 +1,219 @@
+/// Checks the shift after the last transfer. Readers can still see the first failure after a new shift.
+module Watch
+import Histories
+input house: Greenhouse
+input shift: Shift
+input stores: Stores
+input lamps: Lamps
+input light: Light
+input keeper: Keeper
+input moths: Moths
+
+const w = Greenhouse.width
+const h = Greenhouse.height
+const area = Greenhouse.area
+
+/// The rule which failed first.
+export enum Kind { clear cells heat flight plane trapped shelter grid wall history }
+/// Values for wall contacts are in raw steps.
+export struct Fault {
+  tick_number: u32 = 0
+  kind: Kind = .clear
+  subject: u32 = 0
+  other: u32 = 0
+  measured: i64 = 0
+  permitted: i64 = 0
+}
+/// One sample at the end of a tick.
+export struct Entry {
+  number: u32 = 0
+  age: u32 = 0
+  heat: u32 = 0
+  pack: u32 = 0
+  supplied: u64 = 0
+  accounted: u64 = 0
+  active: u32 = 0
+  safe: u32 = 0
+  busiest: u32 = 0
+  doors: u32 = 0
+  burning: u32 = 0
+  pos: fixed64x2 = (0, 0)
+}
+export state {
+  fault: Fault
+  last: Entry
+  history: Histories.History(Entry, 256)
+  distance: [[u8; area]; 6]
+  sight: [u32; area]
+  built: bool = false
+}
+
+/// Reads a sample by tick, starting at one.
+export fn sample(own: &State, who: asker in 0..8, number: u32) -> Entry? {
+  if number == 0 { return none }
+  return own.history.at(number - 1)
+}
+
+fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
+  if own.fault.kind == .clear {
+    own.fault = Fault(
+      tick_number = sat(own.history.count + 1),
+      kind = kind,
+      subject = a,
+      other = b,
+      measured = got,
+      permitted = need,
+    )
+  }
+}
+
+// A breadth-first walk from a socket, independent of Light's local recurrence.
+fn distances(walls: [[bool; w]; h], start: Greenhouse.Tile, out: &[u8; area]) {
+  let queue = stack([Greenhouse.Tile; area])
+  for i in 0..area { out[i] = Light.power }
+  out[start.y * w + start.x] = 0
+  queue[0] = start
+  var tail: u32 in 1..=area = 1
+  for i in 0..area {
+    if i >= tail { break }
+    let tile = queue[i]
+    let d = out[tile.y * w + tile.x]
+    if d >= Light.power - 1 { continue }
+    for k in 0..4 {
+      let x = tile.x + (if k == 0 then -1 else if k == 1 then 1 else 0)
+      let y = tile.y + (if k == 2 then -1 else if k == 3 then 1 else 0)
+      let p = Greenhouse.Tile(x = x, y = y) else { continue }
+      let j = p.y * w + p.x
+      if walls[p.y][p.x] or out[j] != Light.power or tail == area { continue }
+      out[j] = d + 1
+      queue[tail] = p
+      tail += 1
+    }
+  }
+}
+
+// A wave can wait in a tile. The youngest source at least distance steps old wins.
+fn expected(distance: [[u8; area]; 6], past: [u32; 6], j: u32 in 0..area) -> u32 {
+  var arrivals: u32 = 0
+  for i in 0..6 { arrivals = arrivals | (past[i] & (4095u32 << min(distance[i][j], 12))) }
+  return if arrivals == 0 then 0 else sat(12 - tzcnt(arrivals))
+}
+
+// Closed squares count even at a corner. Rebuild only when the walls move.
+fn visible(walls: [[bool; w]; h], a: Greenhouse.Tile, b: Greenhouse.Tile) -> bool {
+  let by = b.center() - a.center()
+  if sum(by * by) >= 64 { return false }
+  for y in min(a.y, b.y)..=max(a.y, b.y) {
+    for x in min(a.x, b.x)..=max(a.x, b.x) {
+      if not walls[y][x] { continue }
+      let box = Boxes.Box(minimum = (fixed64(x), fixed64(y)), maximum = (fixed64(x + 1), fixed64(y + 1)))
+      if let hit = Boxes.clip_segment(of = box, from = a.center(), by = by) { return false }
+    }
+  }
+  return true
+}
+
+example {
+  let walls = stack([[bool; w]; h])
+  let a = Greenhouse.Tile(x = 2, y = 2)
+  let b = Greenhouse.Tile(x = 4, y = 4)
+  visible(walls = walls, a = a, b = b)
+  walls[2][3] = true
+  not visible(walls = walls, a = a, b = b) and not visible(walls = walls, a = b, b = a)
+}
+
+tick {
+  if not built or house.changed {
+    for i in 0..6 { distances(walls = house.walls[..], start = Lamps.tile(i = i), out = &distance[i]) }
+    for j in 0..area {
+      let b = Greenhouse.Tile(x = j % w, y = j / w)
+      var mask: u32 = 0
+      for i in 0..6 {
+        if visible(walls = house.walls[..], a = Lamps.tile(i = i), b = b) { mask = mask | (1u32 << i) }
+      }
+      sight[j] = mask
+    }
+    built = true
+  }
+  // Check the entire field between successive propagation steps.
+  for y in 0..h {
+    if shift.phase == .working and not house.changed and shift.age != 0 and y % 3 != shift.age % 3 { continue }
+    for x in 0..w {
+      let want = expected(distance = distance[..], past = light.past[..], j = y * w + x)
+      let got = light.glow[y][x]
+      if want != got { state.report(kind = .heat, a = x, b = y, got = got, need = want) }
+    }
+  }
+  let input_cells = 15u64 + shift.initial + stores.credits
+  let total = sum(for n in stores.stock { u64(n) })
+      + sum(for n in lamps.fuel { u64(n) })
+      + keeper.bag
+      + keeper.broken
+      + keeper.used
+      + lamps.outages
+  if total != input_cells {
+    state.report(kind = .cells, a = shift.rounds, b = shift.age, got = total, need = input_cells)
+  }
+  if moths.failed {
+    state.report(kind = .grid, a = moths.observer, b = moths.rank, got = moths.measured, need = moths.permitted)
+  }
+  var safe: u32 = 0
+  for i in 0..moths.active {
+    let m = moths.swarm[i]
+    let p = m.position
+    let t = Greenhouse.tile(at = (p.x, p.y))
+    if p.z != 0 { state.report(kind = .plane, a = i, b = t.y * w + t.x, got = raw(p.z), need = 0) }
+    if house.walls[t.y][t.x] { state.report(kind = .trapped, a = i, b = t.y * w + t.x, got = 1, need = 0) }
+    if m.index != i {
+      state.report(kind = .flight, a = i, b = t.y * w + t.x, got = m.index, need = i)
+    }
+    if light.glow[t.y][t.x] >= 6 { sat(safe += 1) }
+  }
+  if safe != moths.safe { state.report(kind = .shelter, a = 0, b = 0, got = moths.safe, need = safe) }
+  let t = Greenhouse.tile(at = keeper.pos)
+  for y in max(t.y - 1, 0)..=min(t.y + 1, h - 1) {
+    for x in max(t.x - 1, 0)..=min(t.x + 1, w - 1) {
+      if not house.walls[y][x] { continue }
+      // The two axis legs form an L. For each one the nearest gap to a square is the gap of their bounding intervals.
+      let bend = (keeper.pos.x, keeper.from_pos.y)
+      for i in 0..2 {
+        let end = if i == 0 then keeper.from_pos else keeper.pos
+        let gap = max(min(end, bend) - (x + 1, y + 1), (x, y) - max(end, bend), fixed64x2(0))
+        let q = raw(clamp(gap, 0, 64))
+        let d = i64(isqrt(u64(sum(q * q))))
+        let need = raw(fixed64(Greenhouse.radius)) - 12
+        if d < need { state.report(kind = .wall, a = x, b = y, got = d, need = need) }
+      }
+    }
+  }
+  last = Entry(
+    number = sat(history.count + 1),
+    age = shift.age,
+    heat = keeper.heat,
+    pack = keeper.bag,
+    supplied = input_cells,
+    accounted = total,
+    active = moths.active,
+    safe = safe,
+    busiest = moths.worst,
+    doors = (if house.open[0] then 1 else 0) + (if house.open[1] then 2 else 0),
+    burning = count(for n in lamps.fuel where n == 2),
+    pos = keeper.pos,
+  )
+  if not history.write(last) { state.report(kind = .history, a = 0, b = 0, got = history.count, need = 0) }
+}
+
+example {
+  let own = stack(State)
+  own.report(kind = .cells, a = 1, b = 2, got = 17, need = 15)
+  own.report(kind = .wall, a = 3, b = 4, got = 0, need = 1)
+  own.fault.kind == .cells and own.fault.measured == 17 and own.fault.tick_number == 1
+}
+
+property(age: u32 in 0..12, steps: u8 in 0..=12) {
+  let distance = stack([[u8; area]; 6])
+  let past = stack([u32; 6])
+  distance[0][0] = steps
+  past[0] = 1u32 << age
+  expected(distance = distance, past = past, j = 0) == (if steps <= age then 12 - age else 0)
+}
