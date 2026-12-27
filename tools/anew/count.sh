@@ -88,9 +88,16 @@ faulty() {
   flat=${2##*/}; flat=${flat%.puck}; at=$o/try/$1; said=$at/$flat.txt
   timeout $make_time "$make" x64 $at/$flat$exe $2 -- @$o/std.list > $said 2>&1; code=$?
   got=$(awk -f $here/says.awk code=$code $2 $said)
+  # What only a run or a proof tells is asked of `check`, which knows cases by itself and names what does not fit. `words`:
+  # code and line fit, and the message lacks words that the case asks for.
+  if echo "$got" | grep -Eq ' X0(04|11|12)( |$)'; then
+    timeout $make_time $o/bin/puckc$exe check $2 > $said 2>&1; code=$?
+    case $code in 0) how=right ;; 1) how=words; grep -Eq ': (missing expected|unexpected) diagnostic' $said && how=other ;; 124) how=slow ;; *) how=stops ;; esac
+    got="$how	${got#*	}"
+  fi
   # What is wrong in a world or a node is told where its plan is made, and what is wrong in a new state of it where the
   # plan before it lies in the same folder.
-  if [ "${got%%	*}" != right ] && grep -Eq '^(world|node) ' $2; then
+  if [ "${got%%	*}" != right ] && ! echo "$got" | grep -Eq ' X0(04|11|12)( |$)' && grep -Eq '^(world|node) ' $2; then
     before=${2%.puck}.before.puck
     [ ! -f $before ] || timeout $make_time $o/bin/puckc$exe compose $before --out $at/$flat.d > /dev/null 2>&1
     timeout $make_time $o/bin/puckc$exe compose $2 --out $at/$flat.d >> $said 2>&1; composed=$?
@@ -132,9 +139,8 @@ target() {
 
 refused() {
   commands; begins faulty; ls cases/refused/*.puck | xargs -P $jobs -I{} sh $here/count.sh --faulty faulty {}; ends faulty
-  # A case that says X004, X011 or X012 speaks of what only a card or a node can tell.
-  awk -F'\t' '$1 == "none" || $2 ~ / X0(04|11|12)( |$)/ { left++; next }
-    { k = $2 ~ / E01(1|4|8|9)( |$)/ ? "E011 E014 E018 E019" : "all others"; n[k "\t" $1]++; all[k]++ }
+  awk -F'\t' '$1 == "none" { left++; next }
+    { k = $2 ~ / X0(04|11|12)( |$)/ ? "X004 X011 X012" : $2 ~ / E01(1|4|8|9)( |$)/ ? "E011 E014 E018 E019" : "all others"; n[k "\t" $1]++; all[k]++ }
     END { for (k in n) { split(k, w, "\t"); line[w[1]] = line[w[1]] "  " w[2] " " n[k] }
       for (k in line) print "faulty " k " (" all[k] "):" line[k]; print "left out: " left + 0 }' $o/faulty.txt | sort
   awk -F'\t' '$1 == "passes" || $1 == "stops" { print "  " $1 "  " $3 "  wants" $2 }' $o/faulty.txt
