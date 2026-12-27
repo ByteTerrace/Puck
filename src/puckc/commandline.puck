@@ -328,18 +328,10 @@ export const opt_unjudged: Option = Option(
   word = "--unjudged",
   says = "List the functions that the memory check left before their end, each with the module it is in.",
 )
-export const opt_passes: Option = Option(word = "--passes", says = "Check the results of compiler optimization passes.")
-export const opt_invited: Option = Option(
-  word = "--invited",
-  says = "Test with the calls inlined as in a linked program.",
-)
+export const opt_passes: Option = Option(word = "--passes", says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.")
 export const opt_scribble: Option = Option(
   word = "--scribble",
   says = "Overwrite memory below the stack after each instruction on the first test inputs.",
-)
-export const opt_trace: Option = Option(
-  word = "--trace",
-  says = "Repeat trials with the tracing interpreter used by why.",
 )
 export const opt_update_cases: Option = Option(
   word = "--update-cases",
@@ -348,7 +340,7 @@ export const opt_update_cases: Option = Option(
 export const opt_worker: Option = Option(
   word = "--worker",
   value = "<file>",
-  says = "Worker option. Write check records to this file and read the round's list beside it.",
+  says = "Worker option. Judge this one file as a program of its own.",
 )
 export const opt_check: Option = Option(word = "--check", says = "Check for discrepancies without writing files.")
 export const opt_serve: Option = Option(word = "--serve", says = "Serve the page on loopback until interrupted.")
@@ -797,9 +789,7 @@ export const bindings: [Binding] = [
   (verb_check, opt_platform_web_check),
   (verb_check, opt_unjudged),
   (verb_check, opt_passes),
-  (verb_check, opt_invited),
   (verb_check, opt_scribble),
-  (verb_check, opt_trace),
   (verb_check, opt_update_cases),
   (verb_check, opt_worker),
   (verb_explain, opt_check),
@@ -1116,17 +1106,15 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
   if name == verb_check {
     if has(words, opt_worker) {
       if n > 0 { return Problem(reason = "omit paths with", word = opt_worker.word) }
-      for o in stack([opt_root, opt_fix, opt_trace, opt_update_cases]) {
+      for o in stack([opt_root, opt_fix, opt_update_cases]) {
         if has(words, o) { return conflict(opt_worker, o) }
       }
     }
     if has(words, opt_each) {
       if has(words, opt_fix) { return conflict(opt_each, opt_fix) }
-      if has(words, opt_trace) { return conflict(opt_each, opt_trace) }
     }
     if has(words, opt_update_cases) {
       if has(words, opt_fix) { return conflict(opt_update_cases, opt_fix) }
-      if has(words, opt_trace) { return conflict(opt_update_cases, opt_trace) }
     }
     if n == 0 and not has(words, opt_root) and not has(words, opt_worker) {
       return Problem(reason = "supply paths or", word = opt_root.word)
@@ -1312,7 +1300,7 @@ example {
   accepts("replay", ["a.replay"])
   accepts("profile", ["a", "--", "--not-ours"])
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
-  accepts("check", ["a", "--platform", "web", "--trace"])
+  accepts("check", ["a", "--platform", "web", "--passes"])
   accepts("explain", ["T011.stack"])
   accepts("format", ["a", "--check"])
   accepts("build", ["a"])
@@ -1428,7 +1416,6 @@ example {
   not accepts("why", ["a", "--seed", "7"])
   not accepts("check", ["a", "--each", "--fix"])
   not accepts("check", ["a", "--update-cases", "--fix"])
-  not accepts("check", ["a", "--each", "--trace"])
   not accepts("check", ["--worker", "pipe"])
   accepts("check", ["--each", "--worker", "pipe"])
   accepts("measure", ["--decisions", "a.json"])
