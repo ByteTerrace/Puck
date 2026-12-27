@@ -483,7 +483,7 @@ positional fn put_others(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists
 positional fn drop_imports(w: &Refactors.Work, v: &Move, needs: [Need]) {
   let all = w.names.table.references.used()
   for k in 0..w.names.table.pages.count {
-    if not Alterations.is_edited(&w.edits, page(&w, k).source) { continue }
+    if not w.is_edited(page(&w, k).source) { continue }
     let tree = &w.tree(k)[0].tree
     var item = Symbols.next_item(&tree, page(&w, k).node, nowhere)
     while item != nowhere bound nowhere {

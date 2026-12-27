@@ -8,6 +8,8 @@ import Commands
 import Crews
 import Files
 import Grammar
+import Growable
+import Indexes
 import KeptFiles
 import KeptPrograms
 import Lists
@@ -41,6 +43,7 @@ export struct Work {
   kept: ptr                        // The [KeptPrograms.Store], which can be [own].
   own: KeptPrograms.Store
   edits: Alterations.Edits
+  places: Indexes.Index            // The edits by what they are.
   look: Lists.List(Shell.Path)     /// What the author should look at, a line each.
   next: &[Next]                    /// The new text of each source that has one.
   errors: u32                      /// How many mistakes [recheck] said.
@@ -98,7 +101,36 @@ export positional fn slice(w: &Work, at: u32, start: u32, end: u32) -> [u8] {
 
 /// Has the bytes [start] to [end] of the source of the page [at] become [text].
 export positional fn put(w: &Work, at: u32, start: u32, end: u32, text: [u8]) {
-  let _ = Alterations.put(&w.names.table, &w.edits, page(&w, at).source, start, end, text)
+  w.put_in(page(&w, at).source, start, end, text)
+}
+
+/// Does [put] for the source [at], once for each such edit.
+export positional fn put_in(w: &Work, at: u32, start: u32, end: u32, text: [u8]) {
+  let t = &w.names.table
+  let all = w.edits.list.used()
+  let key = t.room.joined([t.room.decimal(at), " ", t.room.decimal(start), " ", t.room.decimal(end), " ", text])
+  let next = w.edits.list.count
+  let had = Growable.find_or_insert_text(
+    into = &w.places,
+    text = key,
+    number = min(next, Indexes.most),
+    same = (k) {
+      let one = all[k] else Alterations.Edit()
+      one.source == at and one.start == start and one.end == end and one.text == text and not one.gone
+    },
+    from = &t.room.from,
+  ) else {
+    t.room.mark_short()
+    return
+  }
+  if had == next { t.room.push(&w.edits.list, Alterations.Edit(source = at, start = start, end = end, text = text)) }
+}
+
+/// Whether something of the source [at] is edited.
+export positional fn is_edited(w: &Work, at: u32) -> bool {
+  // Once the new texts are there nothing is added.
+  if let one = w.next[at] { return one.file != 0 }
+  return Alterations.is_edited(&w.edits, at)
 }
 
 /// Says [first], [second] and [third] in a line.
@@ -308,7 +340,11 @@ export struct Said { was: [u8] now: [u8] }
 /// now on: in words and in the code that they show, what has both names is meant for sure, as `Texts.find`. A link has
 /// a reference of its own, and stays here.
 export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Said]) {
+  let front = w.names.table.room.joined([module, "."])
   for k in 0..w.names.table.sources.count {
+    let source = (w.names.table.sources.get(k) else Symbols.Source()).text
+    // Most say nothing of it.
+    if not any(for one in names { is_said(source, front, one.was) }) { continue }
     let tokens = &w.names.table.tree(k)[0].tree.tokens
     for i in 0..length(tokens.kinds) {
       let text = tokens.trivia(sat(u32(i)))
@@ -327,19 +363,23 @@ export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Sa
         let name = word_at(text, sat(dot + 1))
         let one = first(for one in names where one.was == name) else { continue }
         let part = behind(start, length(module))
-        if home != module { let _ = Alterations.put(&w.names.table, &w.edits, k, start, part, home) }
+        if home != module { w.put_in(k, start, part, home) }
         if one.now == one.was { continue }
-        let _ = Alterations.put(
-          &w.names.table,
-          &w.edits,
-          k,
-          behind(part, 1),
-          behind(part, sat(length(name) + 1)),
-          one.now,
-        )
+        w.put_in(k, behind(part, 1), behind(part, sat(length(name) + 1)), one.now)
       }
     }
   }
+}
+
+// Whether [text] has [front] and right behind it [name].
+positional fn is_said(text: [u8], front: [u8], name: [u8]) -> bool {
+  var at: u64 = 0
+  while at < length(text) bound Views.most {
+    let next = Texts.find_word(text = text, word = name, from = at) else { return false }
+    if Texts.ends_with(text = text[0..next], end = front) { return true }
+    at = next + 1
+  }
+  return false
 }
 
 positional fn behind(at: u32, bytes: u64) -> u32 {
@@ -427,16 +467,18 @@ fn lay_out(given: ptr) -> u32 {
 /// if the system gives no memory.
 export positional fn finish(w: &Work, m: &Shell.Shell) -> u32? {
   let t = &w.names.table
-  w.next = t.room.zeros(t.sources.count)
+  let is_one: &[bool] = m.room.zeros(t.sources.count)
+  for one in w.edits.list.used() { if not one.gone { is_one[one.source] = true else { continue } } }
   let layouts = stack(Lists.List(Layout))
-  for k in 0..length(w.next) {
+  for k in 0..length(is_one) {
     let at = wrap(u32(k))
-    if not Alterations.is_edited(&w.edits, at) { continue }
+    if not is_one[k] { continue }
     m.room.push(&layouts, Layout(at = k, text = Alterations.applied(&t, &w.edits, at), by = u64(address(m.system))))
   }
   let given = stack(Lists.List(u64))
   for k in 0..layouts.count { if let one = &layouts.used()[k] { m.room.push(&given, u64(address(one))) } }
   Crews.run(Commands.crew(&m), address(lay_out), given.used())
+  w.next = t.room.zeros(t.sources.count)
   for one in layouts.used() {
     let to = &w.next[one.at] else { break }
     to = Next(text = KeptFiles.text_at(one.file), file = one.file)
@@ -453,15 +495,15 @@ positional fn put_after(w: &Work, m: &Shell.Shell, at: u32) -> bool {
   let t = &w.names.table
   let after = &w.after
   var one = t.sources.get(at) else { return false }
-  let is_edited = Alterations.is_edited(&w.edits, at)
+  let is_new = is_edited(&w, at)
   let before = one.pages
-  if is_edited {
+  if is_new {
     let next = w.next[at] else Next()
     one.text = next.text
     one.file = next.file
   }
   let from = after.pages.count
-  if is_edited {
+  if is_new {
     let tree = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
     var node: u32 = 1
     while node < tree.node(0).next bound nowhere {
@@ -493,7 +535,7 @@ positional fn was_right(w: &Work, at: u32) -> bool {
 
 // Whether the source [at] is edited and has one of [pages], or any if these are none.
 positional fn is_asked(w: &Work, at: u32, pages: [u32]) -> bool {
-  return Alterations.is_edited(&w.edits, at)
+  return is_edited(&w, at)
       and (length(pages) == 0 or any(for one in pages { page(&w, one).source == at }))
 }
 
@@ -577,7 +619,7 @@ positional fn spread(w: &Work, files: [u32], marks: &[bool]) {
     let tree = &t.tree(at)[0].tree
     let near = stack(Lists.List(Shell.Path))
     // Of what is as it was the store knows it. What is edited can need more now.
-    let is_known = not Alterations.is_edited(&w.edits, at)
+    let is_known = not is_edited(&w, at)
     if is_known { put_asked(&w, at, &near) }
     let count = if is_known then 0 else wrap(u32(length(tree.tokens.kinds)))
     for k in 0..count {
@@ -628,7 +670,7 @@ export positional fn save(w: &Work, m: &Shell.Shell, renamed: [CarriedNames.Rena
   let all = stack(Lists.List(Rewriting.Rewrite))
   var is_inside = true
   for k in 0..w.names.table.sources.count {
-    if not Alterations.is_edited(&w.edits, k) { continue }
+    if not is_edited(&w, k) { continue }
     let one = w.names.table.sources.get(k) else { break }
     let next = &w.next[k] else { break }
     let file = w.names.files.get(k) else { break }
@@ -683,7 +725,7 @@ export positional fn say_done(w: &Work, what: [u8], end: [u8]) {
   Shell.say(": updated ")
   var is_first = true
   for k in 0..w.names.table.sources.count {
-    if not Alterations.is_edited(&w.edits, k) { continue }
+    if not is_edited(&w, k) { continue }
     Shell.say(if is_first then "" else ", ")
     is_first = false
     Shell.say((w.names.table.sources.get(k) else Symbols.Source()).path)

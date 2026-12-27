@@ -96,10 +96,12 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   if doubt.why != "" and not is_checked(&w, &m, todo.used(), what, doubt) { return 1 }
   m.lap("making sure")
   look_at_json(&w, todo.used())
+  // Once the files are written nobody knows any more what was wrong with them.
+  let left = left_open(&w, &m, todo.used())
   if not w.save(&m, renamed_in(&w, todo.used())) or not rename_files(&w, &m, todo.used()) { return 1 }
   m.lap("writing the files")
   w.say_done(what, "")
-  say_open(&w, &m, todo.used())
+  Shell.say(left)
   look_at_pages(&w, &m, todo.used()[0..asks] else [])
   m.lap("looking at documents")
   return 0
@@ -198,7 +200,7 @@ positional fn doubt_of(w: &Refactors.Work, every: [Symbols.Name], all: [Wish]) -
   let pages = stack(Lists.List(u32))
   for k in 0..t.pages.count {
     let page = page(&w, k)
-    if (page.kind == .World or page.kind == .Node) and Alterations.is_edited(&w.edits, page.source) {
+    if (page.kind == .World or page.kind == .Node) and w.is_edited(page.source) {
       return Doubt(why = "a world has the name too")
     }
   }
@@ -271,7 +273,7 @@ positional fn put_doubtful(w: &Refactors.Work, every: [Symbols.Name], one: Wish,
   let is_far = n.member != "" or n.of == ""
   for k in 0..t.pages.count {
     let there = page(&w, k)
-    if k != n.page and not (is_far and Alterations.is_edited(&w.edits, there.source)) { continue }
+    if k != n.page and not (is_far and w.is_edited(there.source)) { continue }
     let own = &w.tree(k)[0].tree
     let whole = own.node(there.node)
     if has_bare(&own, whole.first, whole.end, one.now) { put_page(&w, &to, k) }
@@ -280,7 +282,7 @@ positional fn put_doubtful(w: &Refactors.Work, every: [Symbols.Name], one: Wish,
 
 positional fn put_edited(w: &Refactors.Work, to: &Lists.List(u32)) {
   for k in 0..w.names.table.pages.count {
-    if Alterations.is_edited(&w.edits, page(&w, k).source) { put_page(&w, &to, k) }
+    if w.is_edited(page(&w, k).source) { put_page(&w, &to, k) }
   }
 }
 
@@ -353,25 +355,28 @@ positional fn may_be(w: &Refactors.Work, at: Namings.Open, all: [Wish]) -> bool 
   return false
 }
 
-// Says which places nobody can tell anything of now, and which modules count as they were when they were right last.
-positional fn say_open(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
+// Which places nobody can tell anything of now, and which modules count as they were when they were right last.
+positional fn left_open(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> [u8] {
+  let room = &w.names.table.room
   let lines = stack(Lists.List(Shell.Path))
+  let said = stack(Lists.List(u8))
   for one in w.names.open_places.used() {
     if not may_be(&w, one, all) { continue }
     let line = w.line(one.page, w.tree(one.page)[0].tree.tokens.token(one.token).start)
     if any(for had in lines.used() { had.text == line }) { continue }
-    if lines.count == 0 { Refactors.say("Left as they are, since nobody can say now what they stand for:", "", "") }
-    w.names.table.room.push(&lines, Shell.Path(text = line))
-    Refactors.say("  ", line, w.why_not(&m, one.page))
+    if lines.count == 0 { room.push_all(&said, "Left as they are, since nobody can say now what they stand for:\n") }
+    room.push(&lines, Shell.Path(text = line))
+    room.push_all(&said, room.joined(["  ", line, w.why_not(&m, one.page), "\n"]))
   }
   var is_first = true
   for k in 0..w.names.table.pages.count {
     let is_old = w.names.before[k] else false
-    if not is_old or not Alterations.is_edited(&w.edits, page(&w, k).source) { continue }
-    if is_first { Refactors.say("Taken as they were when they were right last:", "", "") }
+    if not is_old or not w.is_edited(page(&w, k).source) { continue }
+    if is_first { room.push_all(&said, "Taken as they were when they were right last:\n") }
     is_first = false
-    Refactors.say("  ", page(&w, k).name, w.why_not(&m, k))
+    room.push_all(&said, room.joined(["  ", page(&w, k).name, w.why_not(&m, k), "\n"]))
   }
+  return said.used()
 }
 
 // Reads a list of names, each with its new one behind it in the line.
@@ -526,16 +531,20 @@ positional fn prepare(
   let room = &w.names.table.room
   let found = stack(Lists.List(Wish))
   let there = spot(&w, asked.name)
+  // What can be meant ends with the last word of it.
+  let near = stack(Lists.List(Symbols.Name))
+  let last = Refactors.last_word(asked.name)
+  for n in every { if last_of(&w, n) == last { room.push(&near, n) } }
   if there.page != nowhere {
     if not w.names.gather_all(&m, stack([there.page]), []) { return .failed }
     find_spot(&w, every, there, &found)
   } else {
     // A whole name comes before the end of a longer one: a module has no other name than that of `Contacts.Near`.
-    let is_whole = any(for n in every { text_of(&w, n) == asked.name })
+    let is_whole = any(for n in near.used() { text_of(&w, n) == asked.name })
     // A parameter needs the name of its function, unless nothing else has the name.
     for parameters in 0..2 {
       if parameters == 1 and found.count > 0 and is_plain(asked.name) { break }
-      for n in every {
+      for n in near.used() {
         if is_whole and text_of(&w, n) != asked.name { continue }
         if n.is_parameter == (parameters == 1) and is_meant(&w, n, asked.name) {
           room.push(&found, Wish(name = n, was = last_of(&w, n)))
@@ -544,7 +553,6 @@ positional fn prepare(
     }
   }
   if found.count == 0 and there.page == nowhere {
-    let last = Refactors.last_word(asked.name)
     let next = w.names.table.room.joined([(asked.name[0..length(asked.name) - length(last)] else ""), asked.now])
     if any(for n in every { is_meant(&w, n, next) }) {
       Refactors.say(
@@ -705,7 +713,8 @@ positional fn put_token(w: &Refactors.Work, page: u32, node: u32, nth: u32, was:
   let token = tree.own_token_of(id = node, kind = .Name, nth = nth) else { return false }
   if tree.tokens.text(token) != was { return false }
   let one = tree.tokens.token(token)
-  return Alterations.put(&w.names.table, &w.edits, page(&w, page).source, one.start, one.end, now)
+  w.put(page, one.start, one.end, now)
+  return true
 }
 
 // The `Instance.name` that the export [node] of a world gives, or [nowhere].
