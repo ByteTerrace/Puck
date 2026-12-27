@@ -1511,8 +1511,8 @@ positional fn parts(s: &State, name: u8, word: u32, d: u32, n: u32, m: u32) -> u
   return s.go_on()
 }
 
-// `smull`, `umull` and those with a 2, which read the upper half of each source (C7.2.301, C7.2.385). A product is twice
-// as wide as what it is of.
+// `smull`, `umull` and those with a 2, which read the upper half of each source (C7.2.301, C7.2.385). A product is
+// twice as wide as what it is of.
 positional fn products(s: &State, name: u8, word: u32, d: u32, n: u32, m: u32) -> u32 {
   let bits = sized(word)
   if bits > 32 { return instruction }

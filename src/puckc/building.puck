@@ -4,6 +4,7 @@ import Blueprints
 import Builds
 import Checkouts
 import Linking
+import Holdings
 import Lists
 import MemoryMap
 import Messages
@@ -235,7 +236,10 @@ positional fn say_takers(m: &Shell.Shell, b: &Builds.Build, world: &Builds.World
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
   p.read(world.plan, &m.room.from)
-  if Blueprints.pass(&p, &plan) { Takers.say(&m, &plan, b.layouts(&plan)) }
+  if not Blueprints.pass(&p, &plan) { return }
+  let layouts = stack(Lists.List(Holdings.Layout))
+  for one in b.layouts(&plan) { m.room.push(&layouts, Holdings.Layout(name = one.name, text = one.text)) }
+  Takers.say(&m, &plan, layouts.used())
 }
 
 /// Says what is worth knowing of a plan.

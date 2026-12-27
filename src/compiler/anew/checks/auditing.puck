@@ -66,12 +66,15 @@ positional fn says(m: &Modules.Module, at: u32, made: [Modules.Kept], keep: &Sup
   if not any(for one in made { not has(had, one) }) or length(had) >= Lifetimes.most_said { return false }
   let first = m.kept.count
   let before = u32(length(had))
-  for k in 0..before {
-    let one = m.kept.get(i64(f.keeps.at) + k) else { break }
-    keep.push(&m.kept, one)
-  }
+  // They stand in the order in which the function does that, so those of now come first.
   for one in made {
     if m.kept.count - first >= Lifetimes.most_said { break }
+    let so_far = m.kept.used()[first..] else []
+    if not has(so_far, one) { keep.push(&m.kept, one) }
+  }
+  for k in 0..before {
+    if m.kept.count - first >= Lifetimes.most_said { break }
+    let one = m.kept.get(i64(f.keeps.at) + k) else { break }
     let so_far = m.kept.used()[first..] else []
     if not has(so_far, one) { keep.push(&m.kept, one) }
   }
@@ -103,7 +106,7 @@ positional fn publish(
   let rows = stack([Modules.Kept; 64])
   let all = stack([Summaries.Said; 64])
   all[0] = Summaries.Said(what = Summaries.as_said(Summaries.Entry(), .read))
-  var count: u32 = sat(declared(&types, &m, f, &all[1..]) + 1)
+  var count: u32 = 1
   for n in 0..min(f.params.count, 16) {
     let shows = ((reveals >> n) & 1) | (((reveals >> (n + 16)) & 1) << 1)
     if shows == 0 { continue }
@@ -111,8 +114,15 @@ positional fn publish(
     all[count] = Summaries.Said(what = what, by = Summaries.Entry(rest = shows)) else { break }
     wrap(count += 1)
   }
-  for k in 0..min(l.says, 64) {
+  // What is declared to end is over once all that it reads was read.
+  let ends = stack([Summaries.Said; 16])
+  let many = min(declared(&types, &m, f, ends), 16)
+  for k in 0..min(l.says, sat(64 - count - many)) {
     all[count] = l.said[k] else { break }
+    wrap(count += 1)
+  }
+  for k in 0..many {
+    all[count] = ends[k] else { break }
     wrap(count += 1)
   }
   for k in 0..min(count, 64) { rows[k] = Summaries.row_of(all[k]) }

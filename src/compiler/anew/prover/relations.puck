@@ -54,7 +54,30 @@ const most_steps: u32 = 7
 // How many calls that takes at most: of [goes], [splits] and [stops] for each.
 const most_open: u32 = 3 * most_steps + 3
 
+// How many asked sums are kept at once. One that another one drives out is asked again, so this costs time alone.
 const met_count: u64 = 64
+
+// So many sums a question may ask for each fact that it takes one after the other, where the least number is wanted and
+// no goal ends the search, and so many whether two places are apart, which every write asks of all that is known. One
+// that finds nothing by then says that nothing is known.
+const asked_for_least: u32 = 24
+const asked_apart: u32 = 24
+
+// How many parts of sums are read from the code for one question. What lies behind counts as numbers of their own.
+const most_gathered: u32 = 4096
+
+// The longest shift that a sum takes for a factor. A longer one leaves too little of 256 bits for the sum, and is a
+// number of its own.
+const longest_shift: u32 = 200
+
+// How many divisions the common divisor of two numbers of 256 bits takes at most: 1.45 for each bit, for two numbers of
+// Fibonacci that follow each other.
+const most_divisions: u32 = 3 * bits(u256) / 2
+
+// How many facts around a number are told that it lies closer. One that is not told says less, and nothing wrong.
+const most_told_around: u32 = 32
+
+const number_words: u32 = bits(u256) / bits(u64)
 
 /// How great a sum is at most that the proof with the number [proof] asked with so many [steps] left. Its [count] terms
 /// lie at the row among [Relations.met_terms], since two sums can have one [hash].
@@ -74,8 +97,8 @@ export struct Term { atom: u32 = nowhere times: i256 = 0 }
 
 /// Some atoms, each so many times, and a number.
 export struct Sum {
-  terms: [Term; 16]
-  count: u32 in 0..=16
+  terms: [Term; most]
+  count: u32 in 0..=most
   plus: i256
   /// Whether it has too many atoms, or one that counts too often. So no number in any other sum is the least of `i256`,
   /// which has no opposite.
@@ -199,7 +222,7 @@ positional fn digest(r: &Relations, atoms: u32) -> u64 {
 export positional fn stirred(all: u64, number: i256) -> u64 {
   let words = wrap(u256(number))
   var made = all
-  for k in 0..4 { made = hash(wrap(u64(words >> (64 * k))), hash(made)) }
+  for k in 0..number_words { made = hash(wrap(u64(words >> (bits(u64) * k))), hash(made)) }
   return made
 }
 
@@ -353,7 +376,7 @@ positional fn settle(r: &Relations) {
 positional fn tells(r: &Relations, atom: u32) {
   var at = r.uses_of.get(atom) else nowhere
   var count: u32 = 0
-  while at != nowhere and count < 32 bound nowhere {
+  while at != nowhere and count < most_told_around bound nowhere {
     let one = r.uses.get(at) else { return }
     r.follow(r.facts.get(one.fact) else Fact(), atom)
     at = one.next
@@ -538,7 +561,7 @@ positional fn by_ratio(s: &Sum, times: i256, whole: Edges.End, part: Edges.End) 
 
 // Adds [value] as the sum that it is. A part that stands deeper than is looked counts as a number of its own: less is
 // known of the whole then, and nothing that is not so.
-positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256) depth most_deep bound 4096 {
+positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256) depth most_deep bound most_gathered {
   if times == 0 or s.is_far { return }
   let own = r.body.value(value)
   if own.is == .constant {
@@ -611,7 +634,7 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
     shift_left {
       let count = known(&r, second, 0) else Edges.of(-1)
       let by = count.near()
-      if by < 0 or by > 200 or lane != 0 {
+      if by < 0 or by > longest_shift or lane != 0 {
         atomic(&r, &s, value, lane, times)
       } else {
         let more = scaled(&s, times, Edges.power(sat(u32(by))))
@@ -787,7 +810,7 @@ positional fn common(a: i256, b: i256) -> i256 {
   }
   var x = a
   var y = b
-  while y > 0 bound 512 {
+  while y > 0 bound most_divisions {
     let rest = x % y
     x = y
     y = rest
@@ -852,7 +875,7 @@ export positional fn most_of(r: &Relations, s: &Sum) -> Edges.End {
   // What one fact says is found before the many that several say.
   var best = r.highest(&s)
   for steps in 1..=3 {
-    r.left = 24 * steps
+    r.left = asked_for_least * steps
     best = best.lesser(r.asks(&s, steps, Edges.least))
   }
   return best
@@ -1175,7 +1198,7 @@ positional fn short_answers(r: &Relations, s: &Shorts.Short, hash_: u64, steps: 
 positional fn short_without(
   r: &Relations,
   s: &Shorts.Short,
-  nth: u32 in 0..16,
+  nth: u32 in 0..Shorts.most,
   by: Use,
   to: &Shorts.Short,
   of_s: &[i64; 1],
@@ -1298,7 +1321,7 @@ positional fn is_split(r: &Relations, atom: u32, is_up: bool) -> bool {
 positional fn short_splits(
   r: &Relations,
   s: &Shorts.Short,
-  nth: u32 in 0..16,
+  nth: u32 in 0..Shorts.most,
   steps: u32,
   goal: i128,
   has_goal: bool,
@@ -1395,7 +1418,7 @@ positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool?
 positional fn short_most(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
   var best = short_top(&r, &s) else { return none }
   for steps in 1..=3 {
-    r.left = 24 * steps
+    r.left = asked_for_least * steps
     wrap(r.proof += 1)
     let own = stack(Shorts.Short)
     own = s
@@ -1430,10 +1453,10 @@ export positional fn is_apart(r: &Relations, s: &Sum) -> bool {
   let up = stack(Sum)
   up = s
   up.more(1)
-  if r.proves_in(&up, 24) { return true }
+  if r.proves_in(&up, asked_apart) { return true }
   let down = stack(Sum)
   clear(&down)
   down.put_all(&s, -1)
   down.more(1)
-  return r.proves_in(&down, 24)
+  return r.proves_in(&down, asked_apart)
 }

@@ -176,7 +176,7 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
       for row in along.first..along.past {
         // These are cell numbers, so their words exist.
         let first = row * columns + across.first
-        BitWords.add_range(to = landings, at = first, count = across.past - across.first) else { return false }
+        BitWords.add_range(to = landings, at = first, count = sat(across.past - across.first)) else { return false }
       }
       start += words + 1
     }
@@ -218,7 +218,7 @@ export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory
     // [radius].
     let first = if row < radius then radius - row else 0
     let past = if row > radius then side - (row - radius) else side
-    BitWords.add_range(to = cells, at = row * side + first, count = past - first) else { return false }
+    BitWords.add_range(to = cells, at = row * side + first, count = sat(past - first)) else { return false }
   }
   of.leave_out_landings()
   return true

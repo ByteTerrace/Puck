@@ -261,7 +261,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.loads = is_load or is_atomic
     to.stores = is_store or is_atomic
   }
-  // One register, whose bytes stay in their order: the names of those that widen a number with its sign have an `s` more.
+  // One register, whose bytes stay in their order: the names of those that widen a number with its sign have an `s`
+  // more.
   let widens = any(for k in 2..length(name) { name[k] == 's' })
   to.is_copy = (is_load or is_store) and not is_atomic and data == 1 and not widens
   if line.sets_flags { to.writes = to.writes | Lastcheck.flag_bit }

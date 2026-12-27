@@ -24,6 +24,15 @@ import Whereabouts
 
 const nowhere: u32 = Core.nowhere
 
+// How many facts a way notes, how many of the things that a state says, a bit of a word for each, and how many sums of
+// what a way hands on. What goes past these is not known behind the construct, which says less and nothing wrong.
+const most_kept: u32 = 96
+const most_still: u32 = bits(u64)
+const most_sums: u32 = 16
+
+// So many sums are asked whether another way knows what the first one did.
+const asked_again: u32 = 40
+
 export positional fn begin_open(k: &Proof.Knowledge, at: u32) {
   k.room.push(
     &k.opened,
@@ -70,7 +79,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
     // The facts that came since it began: first those of numbers that were there before, and then the others.
     for pass in 0..2 {
       for at in one.known.facts..max(one.known.facts, k.r.facts.count) {
-        if k.facts.count - way.facts.at >= 96 { break }
+        if k.facts.count - way.facts.at >= most_kept { break }
         let fact = k.r.facts.get(at) else { break }
         let terms = fact.terms.of(k.r.terms.used()) else []
         if all(for it in terms { Proof.was_there(&k, it.atom, one) }) != (pass == 0) { continue }
@@ -86,7 +95,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
     if one.keeps {
       way.inner.at = k.facts.count
       for at in one.known.facts..max(one.known.facts, k.r.facts.count) {
-        if k.facts.count - way.inner.at >= 96 { break }
+        if k.facts.count - way.inner.at >= most_kept { break }
         let fact = k.r.facts.get(at) else { break }
         let terms = fact.terms.of(k.r.terms.used()) else []
         k.room.push(&k.facts, Proof.Kept(terms = k.room.put_all(&k.terms, terms), plus = fact.plus))
@@ -101,7 +110,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
       Relations.clear(&s)
       s.more(fact.plus)
       for it in fact.terms.each(k.terms.used()) { s.put(k.r.root(it.atom), it.times) }
-      if k.r.proves_in(&s, 40) { continue }
+      if k.r.proves_in(&s, asked_again) { continue }
       if let row = &k.facts.used()[at] { row.stays = false }
     }
   }
@@ -163,9 +172,9 @@ positional fn holds_still(k: &Proof.Knowledge) -> u64 {
   let s = stack(Relations.Sum)
   for it in k.trusted.used() {
     for one in types.parts(types.row(it.type).is.facts) {
-      if nth >= 64 { return all }
+      if nth >= most_still { return all }
       let is_said = Whereabouts.fact_sum(&k, one, Proof.Holder(spot = it.spot), it.type, &s)
-      if is_said and k.r.proves_in(&s, 40) { all = all | (1u64 << nth) }
+      if is_said and k.r.proves_in(&s, asked_again) { all = all | (1u64 << nth) }
       nth += 1
     }
   }
@@ -179,7 +188,7 @@ positional fn known_still(k: &Proof.Knowledge, all: u64) {
   let s = stack(Relations.Sum)
   for it in k.trusted.used() {
     for one in types.parts(types.row(it.type).is.facts) {
-      if nth >= 64 { return }
+      if nth >= most_still { return }
       let holder = Proof.Holder(spot = it.spot)
       if (all >> nth) & 1 != 0 and Whereabouts.fact_sum(&k, one, holder, it.type, &s) { k.r.learn(&s) }
       nth += 1
@@ -217,7 +226,7 @@ positional fn sums_of(k: &Proof.Knowledge, one: Proof.Open, step: u32) -> Spans.
       let use = k.r.uses.get(at) else { break }
       at = use.next
       let fact = k.r.facts.get(use.fact) else { break }
-      if fact.terms.count < 3 or fact.terms.count > Proof.most_together or k.facts.count - from >= 16 { continue }
+      if fact.terms.count < 3 or fact.terms.count > Proof.most_together or k.facts.count - from >= most_sums { continue }
       Relations.clear(&s)
       s.more(fact.plus)
       s.put(v, use.times)
@@ -252,7 +261,7 @@ positional fn keeps_sums(k: &Proof.Knowledge, one: Proof.Open, step: u32, sums: 
       let is_alike = given != nowhere and (not is_given or Proof.unit_of(&k, given) == Proof.unit_of(&k, term.atom))
       if is_alike { Proof.add_atom(&k, &s, given, term.times) } else { s.is_far = true }
     }
-    if not s.is_far and k.r.proves_in(&s, 40) { continue }
+    if not s.is_far and k.r.proves_in(&s, asked_again) { continue }
     if let row = &k.facts.used()[at] { row.stays = false }
   }
 }

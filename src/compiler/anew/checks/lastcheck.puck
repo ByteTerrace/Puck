@@ -28,7 +28,8 @@ const most_bytes: u32 = word_bytes * most_words
 
 /// How many registers a set has a bit for, the flags among them.
 export const registers: u32 = 128
-/// How many words above the stack pointer are told of, a bit each. A function that takes and gives more there is refused.
+/// How many words above the stack pointer are told of, a bit each. A function that takes and gives more there is
+/// refused.
 export const most_slots: u32 = row_bits
 
 // The flags are the last register.
@@ -96,8 +97,8 @@ export struct Seen {
   is_sparse: bool = false  /// Whether it can leave some of the bytes that it stores to as they were.
   is_wide: bool = false   /// Whether it works on more than the 16 low bytes of vector registers.
   keeps_wide: bool = false  /// Whether it leaves what lies above those in the registers that it writes.
-  /// Whether it only copies bytes, in their order, from memory to one register or from one there. What lies above them in
-  /// a register is zero then, or stays as it was with [keeps_wide].
+  /// Whether it only copies bytes, in their order, from memory to one register or from one there. What lies above them
+  /// in a register is zero then, or stays as it was with [keeps_wide].
   is_copy: bool = false
   has_home: bool = false  /// Whether whoever made the code says of which buffer it names memory ([Promise.homes]),
   home_from: i64 = 0      /// where that begins, from the stack pointer of the entry on,
@@ -147,8 +148,8 @@ export struct Reach {
 }
 
 /// The buffer of the frame of which the instruction at [at] names memory, as whoever made the code says. It lies at
-/// `from..to` from the stack pointer of the entry on. The check believes it only where the bytes agree, since the offset
-/// alone does not say it: `b[i - 1]` begins in front of `b`.
+/// `from..to` from the stack pointer of the entry on. The check believes it only where the bytes agree, since the
+/// offset alone does not say it: `b[i - 1]` begins in front of `b`.
 export struct Home { at: u32 = 0 from: i64 = 0 to: i64 = 0 }
 
 /// What the functions that ran before may have left of secrets where the frame lies.
@@ -245,10 +246,11 @@ struct State {
   // it: one without VEX writes the 16 low bytes alone.
   short: u128 = 0
   varies: u128 = 0        // Of each register whether it leads somewhere behind [at] that is not known.
-  // Of each register with an address in the frame whether that was made from the buffer in which [at] lies. Then it leads
-  // nowhere else, whatever is added to it (`spec/secrets.md` §3.2).
+  // Of each register with an address in the frame whether that was made from the buffer in which [at] lies. Then it
+  // leads nowhere else, whatever is added to it (`spec/secrets.md` §3.2).
   own: u128 = 0
-  // Of each register that holds a secret by its bytes which of them may be one, as a copy of a struct has it from memory.
+  // Of each register that holds a secret by its bytes which of them may be one, as a copy of a struct has it from
+  // memory.
   parts: [u64; registers]
   shape: [u8; registers]
   at: [i64; registers]
@@ -462,8 +464,8 @@ positional fn holds_secret(promise: &Promise, s: &State, from: i64, is_loose: bo
 }
 
 // What a load of [count] bytes from a place of the frame that nobody knows may find: a secret if some buffer holds one,
-// and an address that lies in one of them. One of secret memory counts as a secret itself. Where [is_own] it lies in the
-// buffer of the address [at].
+// and an address that lies in one of them. One of secret memory counts as a secret itself. Where [is_own] it lies in
+// the buffer of the address [at].
 positional fn anywhere(promise: &Promise, s: &State, count: u32, at: i64, is_own: bool) -> Loaded {
   var made = Loaded(is_loose = true)
   let has_buffers = any(for one in promise.buffers { one != 0 })
@@ -903,7 +905,10 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
         s.kept[k] = Kept(word = one.word, shape = blurred(one.shape), varies = true, is_own = one.is_own, at = one.at)
       }
     }
-    if i.loads { made = anywhere(&promise, &s, count, to.at, to.is_own) }
+    if i.loads {
+      made = anywhere(&promise, &s, count, to.at, to.is_own)
+      if is_far { made.secret = s.has_far }
+    }
     return made
   }
   let had_secret = any_secret(&s, first, count)
@@ -946,7 +951,8 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
       if is_one and not may_hide(&promise, sat(to.at + k), sat(sat(to.at + k) + 1)) {
         found = Finding(at = at, why = .stored)
       }
-      // What a step reads and writes at once keeps what was secret there, and so does one that leaves some of the bytes.
+      // What a step reads and writes at once keeps what was secret there, and so does one that leaves some of the
+      // bytes.
       if is_one or not (had_secret and (i.loads or i.is_sparse)) { mark(&s, place, 1, is_one) }
     }
     for word in low..=high {

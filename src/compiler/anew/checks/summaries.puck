@@ -71,6 +71,14 @@ export positional fn param(of: Entry) -> u32 { return u32(of.rest & 0xF) }
 /// The way behind what lies there.
 export positional fn inner(of: Entry) -> u64 { return of.rest >> 16 }
 
+/// Of what ends, in [Entry.rest] of the second: that it does so only where the parameter [nth] holds, or where it does
+/// not.
+export positional fn on(nth: u32, holds: bool) -> u64 { return (u64(nth & 0xF) << 1) + 2 + u64(holds) }
+/// Which parameter such a word speaks of,
+export positional fn on_param(on: u64) -> u32 { return u32((on >> 1) & 0x1F) - 1 else 0 }
+/// and whether that holds.
+export positional fn on_holds(on: u64) -> bool { return on & 1 != 0 }
+
 /// Whether [of] says [flag].
 export positional fn has(of: Entry, flag: u64) -> bool { return of.rest & flag != 0 }
 

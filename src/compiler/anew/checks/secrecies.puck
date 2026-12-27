@@ -8,7 +8,7 @@
 ///     if s.is_secret(&body, value) { ... }
 ///
 /// One function, in as many walks over its steps as a loop takes to settle, which are two or three. A value takes
-/// 25 bytes and a step 14.
+/// 24 bytes and a step 14.
 module Secrecies
 import Core
 import Memory
@@ -30,7 +30,6 @@ export struct Held {
 /// What is known of the values and the steps of one function.
 export struct Secrecies {
   values: &[Held] = []
-  taint: &[bool] = []    /// Of a room: the compiler put a secret there for itself, whatever its type says.
   ways: &[bool] = []     /// Of a step: a secret chose the way to it.
   counts: &[bool] = []   /// Of a value: a number taken out of a value of several ([is_count]).
   /// For each step the last that leaves, begins again, answers or fails to it, and for each of those the one before.
@@ -72,10 +71,12 @@ positional fn in_side(body: &Core.Body, at: u32) -> bool {
 }
 
 /// Whether the step [at] stands in such a side or asks about what one gave, by the way back through what made that. A
-/// check like that may rest on nothing that the choice asks.
+/// check like that may rest on nothing that the choice asks. An index into what a choice gave, which stands behind it,
+/// is not one of these: a secret says there which memory is read, and that is told (`SEC02`).
 export positional fn hangs_on_veil(body: &Core.Body, at: u32) -> bool {
   if in_side(&body, at) { return true }
   let own = body.step(at)
+  if own.asks == .within { return false }
   return any(for n in 0..own.operands.count { from_side(&body, body.read(own, n), 8) })
 }
 
@@ -335,7 +336,7 @@ positional fn look_params(
 }
 
 // What stands behind the place that [step] finds from the one that it reads first.
-positional fn found(s: &Secrecies, b: &Core.Body, types: &Types.Table, step: Core.Step) -> Held {
+positional fn found(s: &Secrecies, b: &Core.Body, types: &Types.Table, step: Core.Step, given: [u32]) -> Held {
   let from = b.read(step, 0)
   if from == nowhere { return Held() }
   var made = held(&s, &b, from)
@@ -347,12 +348,12 @@ positional fn found(s: &Secrecies, b: &Core.Body, types: &Types.Table, step: Cor
   let row = types.row(made.shows)
   if step.op == .member {
     let part = types.parts(row.is.parts)[step.number] else Types.Part()
-    made.shows = SecretShapes.hiding(&types, part.type, [])
+    made.shows = SecretShapes.hiding(&types, part.type, given)
   } else if step.op == .element {
     // Through an index that nobody knows one of a row of structs may be any of them.
     let by = b.values[b.read(step, 1)] else Core.Value()
     let is_mixed = row.is.form == .record
-        and SecretShapes.declared(&types, made.shows, []) != SecretShapes.full(&types, made.shows)
+        and SecretShapes.declared(&types, made.shows, given) != SecretShapes.full(&types, made.shows)
     if is_mixed and by.is != .constant { made.every = true }
   } else if step.op == .holding {
     return Held(mask = made.mask)
@@ -381,7 +382,7 @@ positional fn made_by(
           else SecretShapes.hiding(&types, is.of, given)
       return Held(shows = shows, root = sat(v + 1))
     }
-    member, element, whole, holding, holder { return found(&s, &b, &types, step) }
+    member, element, whole, holding, holder { return found(&s, &b, &types, step, given) }
     load, read, read_acquire, exchange {
       let from = b.read(step, 0)
       let place = held(&s, &b, from)
@@ -389,8 +390,7 @@ positional fn made_by(
       if place.shows != 0 {
         made.mask = if place.every then all else SecretShapes.declared(&types, place.shows, given)
       }
-      let is_put = place.root != 0 and (s.taint[place.root - 1] else false)
-      if is_put or place.mask != 0 { made.mask = all }
+      if place.mask != 0 { made.mask = all }
       return made
     }
     call {
@@ -453,19 +453,6 @@ positional fn made_by(
   }
 }
 
-// Has a room that the compiler fills for itself hold the secret that it puts there.
-positional fn look_store(s: &Secrecies, b: &Core.Body, step: Core.Step) {
-  if step.op != .store or step.flags & .made == .none or not secret_read(&s, &b, step, 1) { return }
-  let to = held(&s, &b, b.read(step, 0))
-  if to.root == 0 { return }
-  let room = wrap(to.root - 1)
-  if (b.values[room] else Core.Value()).is != .result or b.maker(room).op != .stack { return }
-  if not (s.taint[room] else true) {
-    s.taint[room] = true else { return }
-    s.changed = true
-  }
-}
-
 /// Works out which values of [body] are secrets, the code of the function [of] of [m], with the types [given] for those
 /// that it leaves open, or none. All comes from [from], and `false` says that this had not enough.
 export positional fn work(
@@ -481,7 +468,6 @@ export positional fn work(
   supply.open(&from)
   let steps = length(body.steps)
   s.values = supply.zeros(length(body.values))
-  s.taint = supply.zeros(length(body.values))
   s.ways = supply.zeros(steps)
   s.counts = supply.zeros(length(body.values))
   s.lefts = supply.zeros(steps)
@@ -522,7 +508,6 @@ export positional fn work(
       let step = body.step(wrap(k))
       let at: u32 = wrap(k)
       if step.region != 0 { look_params(&s, &body, &types, &m, at, step) }
-      look_store(&s, &body, step)
       for nth in 0..step.count {
         let made = made_by(&s, &body, &types, at, step, nth, given)
         note(&s, &body, &types, wrap(step.value + nth), made, step.op == .reveal)

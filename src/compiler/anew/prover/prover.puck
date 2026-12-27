@@ -386,7 +386,7 @@ positional fn notes_use(k: &Proof.Knowledge, at: u32, own: Core.Step) {
 // wrote.
 positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
   let all = k.body.reads(own)
-  for nth in 0..u32(min(length(all), 1 << 20)) {
+  for nth in 0..u32(min(length(all), greatest(u32))) {
     let v = all[nth]
     let value = k.body.value(v)
     if value.unit != 0 or not Proof.is_number(&k, value.type) { continue }

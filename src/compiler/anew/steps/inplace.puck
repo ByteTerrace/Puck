@@ -148,12 +148,12 @@ export positional fn finish(
 
 positional fn holds_secret(c: &Edited.Code, w: &Blocks.Work, name: u32) -> bool {
   if (w.all[name] else Blocks.Own()).secret { return true }
-  return any(
-    for at in c.order(0) {
-      let step = c.step(at)
-      (step.op == .stack and step.shape != 0) or (step.op == .call and (w.all[step.symbol] else Blocks.Own()).secret)
-    }
-  )
+  for at in c.order(0) {
+    let step = c.step(at)
+    if step.op == .stack and step.shape != 0 { return true }
+    if step.op == .call and (w.all[step.symbol] else Blocks.Own()).secret { return true }
+  }
+  return false
 }
 
 // An address as the pointer that it begins at and the bytes behind that.

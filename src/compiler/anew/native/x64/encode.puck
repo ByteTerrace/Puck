@@ -294,8 +294,8 @@ positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwindi
       called = o.called,
     ))
   }
-  // What the last check for secrets is told of the frame. Where the buffers lie is told of every function: also one that
-  // has no secret of its own is checked, if it calls some that has.
+  // What the last check for secrets is told of the frame. Where the buffers lie is told of every function: also one
+  // that has no secret of its own is checked, if it calls some that has.
   for b in 0..length(w.frame.buffers) {
     let down = w.frame.buffers[b] else 0
     let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)

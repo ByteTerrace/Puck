@@ -49,7 +49,8 @@ export struct Abode {
   type: u32 = 0          /// The type at the start of the memory, or 0. Only the base has it, as all that follows.
   is_sum: bool = false   /// Of what was found: whether it stands for all that the members of a struct showed.
   level: u32 = 0         /// Of what was found: how many views lie on the way.
-  born: u32 = 0          /// The step that made it.
+  born: u32 = 0          /// The step that made it,
+  way: u64 = 0           /// and by which answers that step was come to, where it is walked for each apart ([Forkings]).
   source: u64 = 0        /// Of a `room` what it was taken from,
   lies: u64 = 0          /// and where that has its memory.
   ender: u32 = 0         /// The step that gave its memory back.

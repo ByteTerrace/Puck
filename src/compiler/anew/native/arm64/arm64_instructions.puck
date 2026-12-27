@@ -9,15 +9,15 @@ import Texts
 // A line of the table is a name as the manual writes it, the operands, and the 32 bits from the highest one down.
 //
 // - In the bits a digit stands for itself and a letter for a bit of the field with that letter. `_` only parts them for
-//   the eye. The fields: `d`, `n`, `m` and `a` are registers, which the manual calls Rd or Rt, Rn, Rm or Rs, and Ra or
-//   Rt2. `i` is a number, `r` and `s` are the two of a bit field, or a shift count, `f` says 64 bits, `q` a whole vector
-//   of 16 bytes, `z` the size of a lane or of a float, `c` is a condition, `o` an extension, `h` a kind of shift or the
-//   place of 16 bits, `v` the four flags, `x` the lane of a vector, and `l` the low bits of an address.
+// the eye. The fields: `d`, `n`, `m` and `a` are registers, which the manual calls Rd or Rt, Rn, Rm or Rs, and Ra or
+// Rt2. `i` is a number, `r` and `s` are the two of a bit field, or a shift count, `f` says 64 bits, `q` a whole vector
+// of 16 bytes, `z` the size of a lane or of a float, `c` is a condition, `o` an extension, `h` a kind of shift or the
+// place of 16 bits, `v` the four flags, `x` the lane of a vector, and `l` the low bits of an address.
 // - An operand is a letter for what it is and the letter of its field, and some have more behind that:
 //   - `R` is a general register of 8 bytes, or of 4 without `f`, in which 31 is zero. `P` is the same where 31 is the
 //     stack pointer. `X` and `W` are of 8 and 4 bytes whatever `f` says, and `E` has 8 bytes only where the extension
 //     `o` takes all of them.
-//   - `B`, `H`, `S`, `D` and `Q` are the low 1, 2, 4, 8 and 16 bytes of a vector register. `F` is a float by `z`, of 4 or
+// - `B`, `H`, `S`, `D` and `Q` are the low 1, 2, 4, 8 and 16 bytes of a vector register. `F` is a float by `z`, of 4 or
 //     8 bytes, and `Z` the low bytes that a lane of size `z` has.
 //   - `V` is a vector register with its lanes behind a dot: `t` by `z` and `q`, `h` and `T` the same with half and with
 //     a whole register, `b` bytes by `q`, `w` the lanes twice as wide as `z` says, `l` those with `q`, `f` floats by

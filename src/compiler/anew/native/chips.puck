@@ -32,8 +32,8 @@ export struct Row {
   vector_arguments: u8 = 8     /// How many vector registers, from [vector_base] on, take and give words.
   survive: u128 = 0            /// By bit the registers that hold what they held when a call returns.
   stack_register: u8 = 0       /// The stack pointer.
-  /// By bit the register that has where a function returns to, as it is called and behind its return, or none where that
-  /// lies on the stack. It says nothing of what a function works on.
+  /// By bit the register that has where a function returns to, as it is called and behind its return, or none where
+  /// that lies on the stack. It says nothing of what a function works on.
   link: u128 = 0
   slot_base: u32 = 0           /// The words between the stack pointer of the entry and the first word passed on it.
   frame_under: i64 in 0..=64 = 0         /// How far under the stack pointer of the entry the encoder counts the frame from.

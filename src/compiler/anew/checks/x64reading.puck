@@ -150,8 +150,8 @@ positional fn is_upper_byte(code: [u8], at: u32, o: Operand, i: Instructions.Ste
   return byte & rex_mask != rex
 }
 
-// Whether two prefixes stand in front of the instruction at [at]. Which of them counts the table of instructions does not
-// say, and the assembler writes one at most.
+// Whether two prefixes stand in front of the instruction at [at]. Which of them counts the table of instructions does
+// not say, and the assembler writes one at most.
 positional fn has_two_prefixes(code: [u8], at: u32) -> bool {
   let first = code[at] else 0
   let second = code[sat(at + 1)] else 0

@@ -119,8 +119,14 @@ positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32,
   let weight = lives.weight[b] else { return }
   let had = lives.weight[a] else { return }
   lives.weight[a] = sat(had + weight) else { return }
-  if (s.wish[a] else 0) == no_wish { s.wish[a] = s.wish[b] else no_wish }
-  if (s.partner[a] else 1) == 0 { s.partner[a] = s.partner[b] else 0 }
+  if (s.wish[a] else 0) == no_wish {
+    let wish = s.wish[b] else no_wish
+    s.wish[a] = wish else { return }
+  }
+  if (s.partner[a] else 1) == 0 {
+    let partner = s.partner[b] else 0
+    s.partner[a] = partner else { return }
+  }
   s.of[b] = wrap(a + 1) else { return }
 }
 

@@ -872,8 +872,8 @@ positional fn whole(
 // Where a constant of another type of whole numbers stands beside what a `min` or a `max` gives, what that took has
 // to be of its type.
 positional fn held_beside(c: &Writing.Writer, found: Writing.Found, other: Writing.Found, node: u32) {
-  if found.is != .value or other.is != .exact or other.type == 0 { return }
-  if kind_of(&c, other.type) == kind_of(&c, found.type) { return }
+  if found.is != .value or other.is != .exact or other.by == 0 { return }
+  if kind_of(&c, other.by) == kind_of(&c, found.type) { return }
   let made = c.draft.maker(found.value)
   if made.op != .least and made.op != .greatest { return }
   for k in 0..2 {

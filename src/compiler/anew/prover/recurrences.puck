@@ -54,6 +54,11 @@ export const most_trials: u32 = 12
 
 export const patient: u32 = 4
 
+// How many numbers in memory are followed from turn to turn, and how many guesses a loop has. Of others nothing is known
+// at the beginning of a turn.
+const most_moving: u32 = 24
+const most_guesses: u32 = 24
+
 // Forgets what any step from [from] to before [end] can write. A place that a later one of them gives away is one that
 // an earlier one can write in the next turn.
 export positional fn touched(k: &Proof.Knowledge, from: u32, end: u32) {
@@ -205,7 +210,7 @@ export positional fn gathers(k: &Proof.Knowledge, own: Core.Step, over: u32) {
     let it = k.c.held.get(k.c.over.get(nth) else nowhere) else { break }
     let type = k.c.show(it.spot).type
     if not Proof.is_number(&k, type) or Proof.row(&k, type).is.lanes > 1 { continue }
-    if count >= 24 or k.c.known(it.spot) != nowhere { continue }
+    if count >= most_moving or k.c.known(it.spot) != nowhere { continue }
     moves(&k, Proof.Moving(first = it.atom, spot = it.spot, type = Proof.limits(&k, type)))
     wrap(count += 1)
   }
@@ -285,7 +290,7 @@ export positional fn guesses(k: &Proof.Knowledge, at: u32, end: u32, own: Core.S
     let asks = it.op == .check
         and (it.asks == .within or it.asks == .ends_within or it.asks == .ordered or it.asks == .fits)
     if not it.op.is_comparison() and not asks { continue }
-    if k.guesses.count >= sat(from + 24) { return }
+    if k.guesses.count >= sat(from + most_guesses) { return }
     let a = k.body.read(it, 0)
     let b = k.body.read(it, 1)
     if a == nowhere { continue }
@@ -332,7 +337,7 @@ export positional fn guesses(k: &Proof.Knowledge, at: u32, end: u32, own: Core.S
 positional fn stays_below(k: &Proof.Knowledge, limit: u32, at: u32, end: u32, own: Core.Step, from: u32, first: u32) {
   if limit == nowhere or k.body.value(limit).is == .constant { return }
   for x in first..k.moving.count {
-    if k.guesses.count >= sat(from + 24) { return }
+    if k.guesses.count >= sat(from + most_guesses) { return }
     if not is_counted(&k, x) or not is_replaced(&k, x, at, end, own) { continue }
     guess_at(&k, from, stack([
         Relations.Term(atom = x | from_moving, times = 1),

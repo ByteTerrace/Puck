@@ -13,6 +13,7 @@ import Blueprints
 import CodeTables
 import Commands
 import Grammar
+import Holdings
 import Lists
 import Paths
 import Pens
@@ -20,7 +21,9 @@ import PlanDigests
 import Processors
 import Sha256
 import Shell
+import Stores
 import Systems
+import Takers
 import Targets
 import Texts
 import Worldmaking
@@ -150,7 +153,7 @@ export positional fn gather(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.Lis
 }
 
 // Has [w] take each of [sources] and the files beside them that their constants name.
-positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [Source]) {
+export positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [Source]) {
   for one in sources {
     Worldmaking.add(&w, one.path, one.text, one.is_asked)
     let names = stack(Lists.List([u8]))
@@ -219,15 +222,16 @@ positional fn lead(m: &Shell.Shell, path: [u8], digest: [u8]) -> bool {
 positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], order: &Worldmaking.Order) {
   let head = m.read(m.room.joined([asked.out, "/w/", name])) else { return }
   let digest = head[0..64] else { return }
-  let layouts = stack(Lists.List([u8]))
-  var plan: [u8] = ""
-  if let text = object(&m, folder, digest) { if layouts_of(&m, folder, text, &layouts) { plan = text } }
-  if plan == "" {
+  let layouts = stack(Lists.List(Holdings.Layout))
+  if Stores.read_plan(&m, digest, folder, &layouts) != "" {
     Shell.warn(m.room.joined(["puckc: the plan of `", name, "` is not whole in ", folder, ", so nothing is taken over from it\n"]))
     return
   }
+  let plan = object(&m, folder, digest) else { return }
   order.before = plan
-  order.layouts = layouts.used()
+  let texts = stack(Lists.List([u8]))
+  for one in layouts.used() { m.room.push(&texts, one.text) }
+  order.layouts = texts.used()
   let code = m.read(m.room.joined([asked.out, "/code/", processor(&asked), "/", digest])) else { return }
   let table = object(&m, folder, code[0..64] else "") else { return }
   let bytes: &[u8] = m.room.zeros(Pens.digest_bytes)
@@ -238,36 +242,7 @@ positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], o
   if CodeTables.pass(&pen, &read) { order.before_before = read.before }
 }
 
-// Puts each layout that the plan [text] names into [to]. Returns `false` if one is missing.
-positional fn layouts_of(m: &Shell.Shell, folder: [u8], text: [u8], to: &Lists.List([u8])) -> bool {
-  let plan = stack(Blueprints.Plan)
-  let p = stack(Pens.Pen)
-  p.read(text, &m.room.from)
-  if not Blueprints.pass(&p, &plan) { return false }
-  let names = stack(Lists.List([u8]))
-  for one in plan.blocks { m.room.push(&names, one.layout) }
-  for one in plan.seats { m.room.push(&names, one.layout) }
-  for one in plan.ports { m.room.push(&names, one.layout) }
-  for one in plan.exports { m.room.push(&names, one.layout) }
-  for one in plan.asks {
-    m.room.push(&names, one.question)
-    m.room.push(&names, one.answer)
-  }
-  for one in plan.answers {
-    m.room.push(&names, one.question)
-    m.room.push(&names, one.answer)
-  }
-  let seen = stack(Lists.List([u8]))
-  for name in names.used() {
-    if any(for x in seen.used() { x == name }) or not any(for c in name { c != 0 }) { continue }
-    let bytes = object(&m, folder, m.room.hex(name)) else { return false }
-    m.room.push(&seen, name)
-    m.room.push(&to, bytes)
-  }
-  return true
-}
-
-/// Makes the plan of [one], puts its files into [folder] and what leads to them under [Asked.out], and fills [to].
+// Makes the plan of [one], puts its files into [folder] and what leads to them under [Asked.out], and fills [to].
 /// Says what is wrong, and what is worth knowing of the plan unless it is for a store.
 export positional fn made(
   m: &Shell.Shell,
@@ -321,7 +296,7 @@ positional fn write(
   to.plan = m.room.copy(w.made.plan)
   if asked.is_store { return true }
   if not lead(&m, m.room.joined([asked.out, "/w/", one.name]), plan) { return false }
-  say(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules))
+  say(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules), folder)
   return true
 }
 
@@ -333,6 +308,7 @@ positional fn say(
   one: Named,
   digest: [u8],
   rules: [u8],
+  folder: [u8],
 ) {
   Shell.say(if one.is_node then "node " else "world ")
   Shell.say(one.name)
@@ -373,4 +349,11 @@ positional fn say(
     Shell.say("\n")
     rest = rest[sat(2 + count)..] else ""
   }
+  if one.is_node { return }
+  let layouts = stack(Lists.List(Holdings.Layout))
+  if Stores.read_plan(&m, digest, folder, &layouts) != "" { return }
+  let taken = stack(Blueprints.Plan)
+  let pen_of = stack(Pens.Pen)
+  pen_of.read(bytes, &m.room.from)
+  if Blueprints.pass(&pen_of, &taken) { Takers.say(&m, &taken, layouts.used()) }
 }

@@ -1,10 +1,14 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done]; what it does lies in a module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Takers
 import Assembling
+import Checkouts
+import Lists
 import Os
 import Performing
+import Reviewing
 import Shell
+import Shipping
 import Witnessing
 
 entry(start: ptr) -> u32 {
@@ -25,11 +29,15 @@ fn command(start: ptr) -> u32 {
     return 1
   }
   let all = m.arguments() else { return 2 }
-  return done(&m, (all[0] else Shell.Path()).text, all[min(1, length(all))..])
+  let rest = stack(Lists.List(Shell.Path))
+  if not Checkouts.put_rest(&m, all, &rest) { return 2 }
+  return done(&m, (all[0] else Shell.Path()).text, rest.used())
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.
 positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
+  if word == "check" { return Reviewing.check(&m, rest) }
+  if word == "link" { return Shipping.link(&m, rest) }
   if word == "compose" { return Assembling.compose(&m, rest) }
   if word == "run" { return Performing.run(&m, rest) }
   if word == "states" { return Witnessing.states(&m, rest) }

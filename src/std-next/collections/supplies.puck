@@ -220,13 +220,13 @@ workload(n: u32 in 1..=64) {
 /// Concatenates [parts] in order without separators, returning an empty string on failure.
 export positional fn joined(of: &Supply, parts: [[u8]]) -> [u8] {
   var count: u64 = 0
-  for part in parts { sat(count += length(part)) }
+  for part in parts { count += length(part) }
   let all: &[u8] = of.zeros(count)
   var at: u64 = 0
   for part in parts {
     let to = &all[at..] else { return [] }
     Views.copy(to = to, from = part) else { return [] }
-    sat(at += length(part))
+    at += length(part)
   }
   return all
 }

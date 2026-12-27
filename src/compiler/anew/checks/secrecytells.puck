@@ -104,7 +104,8 @@ positional fn types_of_view(w: &Walk, types: &Types.Table, type: u32) -> u32 {
 // Holds what is put into the memory at the place that [step] reads first: its operand [nth].
 positional fn stored(w: &Walk, types: &Types.Table, at: u32, step: Core.Step, nth: u32) {
   let v = w.body.read(step, nth)
-  if v == nowhere or step.flags & .made != .none { return }
+  // Also what the compiler stores for a list or a population: the source says the type of that place.
+  if v == nowhere { return }
   let to = shows(&w, step, 0)
   let known = Secrecies.held(&w.s, &w.body, v)
   if known.mask & ~(if to == 0 then 0 else SecretShapes.declared(&types, to, w.given)) != 0 {
@@ -333,6 +334,11 @@ positional fn can_keep(types: &Types.Table, m: &Modules.Module, step: Core.Step)
   })
 }
 
+// Whether what stands in the regions of [step] can run more than once: a loop, and a call that is handed blocks.
+positional fn runs_again(step: Core.Step) -> bool {
+  return step.op == .loop or (step.op == .call and step.region != 0)
+}
+
 // Behind which step nobody reads what the step [at] showed to all: the last that reads the view that it gave, or what
 // was made of it. A view that is stored, carried round a loop or handed out of a construct or the function can be read
 // for good. So a buffer can take the next secret once nothing looks at what was revealed of it.
@@ -386,7 +392,7 @@ positional fn read_until(w: &Walk, types: &Types.Table, m: &Modules.Module, at: 
     if not reads { continue }
     if step.op == .call_block or step.op == .call_at or step.op == .call_host { return greatest(u32) }
     if step.op == .call and can_keep(&types, &m, step) { return greatest(u32) }
-    last = if step.op == .loop then max(k, sat(w.body.behind(k) - 1)) else max(last, k)
+    last = if runs_again(step) then max(k, sat(w.body.behind(k) - 1)) else max(last, k)
     for n in 0..step.count {
       let v = sat(step.value + n)
       let is_within = step.op == .element or step.op == .member or step.op == .whole or step.op == .holding
@@ -395,10 +401,11 @@ positional fn read_until(w: &Walk, types: &Types.Table, m: &Modules.Module, at: 
       wrap(count += 1)
     }
   }
-  // A read within a loop that began behind what showed it is read again in its next turns.
+  // A read within a loop or a block that began behind what showed it can be read again: in the next turns, or when the
+  // call runs the block once more.
   var until = sat(last + 1)
   for k in sat(at + 1)..max(sat(at + 1), last) {
-    if w.body.step(k).op != .loop { continue }
+    if not runs_again(w.body.step(k)) { continue }
     let end = w.body.behind(k)
     if last < end { until = max(until, end) }
   }

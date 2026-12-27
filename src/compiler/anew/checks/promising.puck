@@ -57,9 +57,10 @@ export struct Maker {
   shown: &[u64] = []                     /// and by byte of the frame whether a type calls it public there.
   frozen: [u64; 4] = 0                   /// The shapes of memory that is only read, a bit each.
   cpu: Chips.Row             /// The processor whose code is checked.
-  /// How many words the code hands over and gives back at the next function that is told of, or [not_counted]. More than
-  /// its types come to are what a pass added, as how deep a recursion may still go: they are public to the function, and
-  /// each call of it is held to that. Fewer are a convention that nobody knows here, and nothing holds then.
+  /// How many words the code hands over and gives back at the next function that is told of, or [not_counted]. More
+  /// than its types come to are what a pass added, as how deep a recursion may still go: they are public to the
+  /// function, and each call of it is held to that. Fewer are a convention that nobody knows here, and nothing holds
+  /// then.
   all_takes: u32 = greatest(u32)
   all_gives: u32 = greatest(u32)
   promise: Lastcheck.Promise

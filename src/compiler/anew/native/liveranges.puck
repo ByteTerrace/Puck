@@ -104,7 +104,8 @@ positional fn cut(c: &Lir.Code, room: &Supplies.Supply, g: &Graph) -> u32 {
   }
   for b in 0..blocks {
     let ways = after(&c, &g, b)
-    for to in [ways.one, ways.two] {
+    for k in 0..2u32 {
+      let to = if k == 0 then ways.one else ways.two
       if to == 0 { continue }
       let n = g.from[to - 1] else { continue }
       g.from[to - 1] = sat(n + 1) else { continue }
@@ -121,7 +122,8 @@ positional fn cut(c: &Lir.Code, room: &Supplies.Supply, g: &Graph) -> u32 {
   if room.short { return 0 }
   for b in 0..blocks {
     let ways = after(&c, &g, b)
-    for to in [ways.one, ways.two] {
+    for k in 0..2u32 {
+      let to = if k == 0 then ways.one else ways.two
       if to == 0 { continue }
       let at = sat((g.from[to - 1] else 0) - 1)
       g.from[to - 1] = at else { continue }
@@ -279,7 +281,9 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
     let i = c.ins.used()[n] else { break }
     let depth = to.depth[n] else 0
     let cost: u32 = if i.cold then 0 else costs[min(depth, 3)]
-    for writes in [true, false] {
+    // First what it writes: each goes in front in its chain.
+    for k in 0..2u32 {
+      let writes = k == 0
       for one in (if writes then c.defined(i) else c.used(i)) {
         if one.what != .value { continue }
         let next = heads[one.value] else { continue }

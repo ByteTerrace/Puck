@@ -1,0 +1,276 @@
+/// Which conditions a function asks more than once, or chooses a reference by, and from where to where that matters:
+/// there [Lifetimes] walks the steps twice, once for either answer. What one way ends and another one reads are then no
+/// longer mixed up. In the terms of abstract interpretation this parts the traces by the conditions that they met
+/// (Mauborgne and Rival, Trace Partitioning in Abstract Interpretation Based Static Analyzers, 2005).
+///
+/// Two conditions are one if they ask the same of the same values: in core a value never changes within a turn. What is
+/// read from memory twice is two values. A step that asks is looked up by its number. Worked out once for each function,
+/// in one walk over its steps and one over those that ask.
+///
+/// Any condition can be left out without harm: then both ways of it are taken together, which says more than is so.
+module Forkings
+import Core
+import Kinds
+import Lists
+import Memory
+import Nosmaller
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// How many conditions of one function are parted at the most.
+const most: u32 = 256
+
+/// What a condition asks: whether [a] holds, or whether [a] and [b] are as [op] says. [is_not] says that it is the
+/// opposite.
+export struct Question { op: Core.Op = .nothing a: u32 = nowhere b: u32 = nowhere is_not: bool = false }
+
+/// One that is asked, of the steps from [first] to before [end], which both stand in the region [region].
+export struct Parting {
+  asks: Question = Question()
+  region: u32 = 0
+  first: u32 = nowhere
+  end: u32 = 0
+  next: u32 = 0      /// One more than the number of the next that begins at the same step, or of the same value.
+}
+
+/// Those of a function.
+export struct Forkings {
+  all: Lists.List(Parting)
+  starts: &[u32] = []  /// Of each step one more than the number of the first that begins there,
+  asks: &[u32] = []    /// and two times one more than that which it asks, with 1 beside that if it is the opposite.
+  once: &[u32] = []    /// Of each loop of one turn the step that asks whether there is another one.
+}
+
+positional fn is_same(body: &Core.Body, a: u32, b: u32) -> bool {
+  if a == b { return true }
+  let x = Nosmaller.number(&body, a) else { return false }
+  let y = Nosmaller.number(&body, b) else { return false }
+  return x == y
+}
+
+/// Whether [one] and [other] ask the same, or the opposite.
+export positional fn is_one(body: &Core.Body, one: Question, other: Question) -> bool {
+  if one.op != other.op or not is_same(&body, one.a, other.a) { return false }
+  return one.op == .nothing or is_same(&body, one.b, other.b)
+}
+
+/// What the condition [v] asks.
+export positional fn question(types: &Types.Table, body: &Core.Body, v: u32) -> Question {
+  var at = v
+  var is_not = false
+  while body.maker(at).op == .complement bound greatest(u32) {
+    at = body.read(body.maker(at), 0)
+    is_not = not is_not
+  }
+  let step = body.maker(at)
+  if not Core.is_comparison(step.op) or step.operands.count != 2 { return Question(a = at, is_not = is_not) }
+  let a = body.read(step, 0)
+  let b = body.read(step, 1)
+  if step.op == .equal { return Question(op = .equal, a = a, b = b, is_not = is_not) }
+  if step.op == .unequal { return Question(op = .equal, a = a, b = b, is_not = not is_not) }
+  // Of numbers that can be none at all the opposite of `<` is not `>=`.
+  let type = body.value(a).type
+  let row = types.row(type)
+  if row.is.form != .plain or not row.is.kind.is_integer() { return Question(a = at, is_not = is_not) }
+  if step.op == .less { return Question(op = .less, a = a, b = b, is_not = is_not) }
+  if step.op == .at_least { return Question(op = .less, a = a, b = b, is_not = not is_not) }
+  let is_above_zero = Nosmaller.number(&body, b) == 0 and Types.limits(&types, type).low.near() >= 0
+  let is_greater = step.op == .greater
+  // Whether a number that is never below zero is above it is whether it is not zero.
+  if is_above_zero { return Question(op = .equal, a = a, b = b, is_not = is_not == not is_greater) }
+  return Question(op = .less, a = b, b = a, is_not = is_not == is_greater)
+}
+
+// The region in which the value [v] is made, or 0 for what is there from the start.
+positional fn home(body: &Core.Body, v: u32) -> u32 {
+  if v == nowhere { return 0 }
+  let one = body.value(v)
+  return if one.is == .constant or one.is == .param then 0 else one.region
+}
+
+positional fn depth(body: &Core.Body, region: u32) -> u32 {
+  var count: u32 = 0
+  var at = region
+  while at != 0 bound greatest(u32) {
+    at = (body.regions[at] else Core.Region()).parent
+    count = sat(count + 1)
+  }
+  return count
+}
+
+// The step of the region [around] that [at], a step of [region], stands in or is.
+positional fn outer_step(body: &Core.Body, at: u32, region: u32, around: u32) -> u32 {
+  var step = at
+  var home = region
+  while home != around and home != 0 bound greatest(u32) {
+    let one = body.regions[home] else { break }
+    step = one.owner
+    home = one.parent
+  }
+  return step
+}
+
+// The nearest region that both stand in.
+positional fn common(body: &Core.Body, a: u32, b: u32) -> u32 {
+  var x = a
+  var y = b
+  var deep = depth(&body, x)
+  var other = depth(&body, y)
+  while x != y bound greatest(u32) {
+    if deep >= other {
+      x = (body.regions[x] else Core.Region()).parent
+      deep = sat(deep - 1)
+    } else {
+      y = (body.regions[y] else Core.Region()).parent
+      other = sat(other - 1)
+    }
+  }
+  return x
+}
+
+// Whether a step that does [op] finds a place behind the one that it is given, or takes a value along.
+positional fn goes_on(op: Core.Op) -> bool {
+  return match op {
+    member, element, whole, holding, holder, make, note, select { true }
+    else { false }
+  }
+}
+
+// Whether a value of [type] is a reference that can be written through.
+positional fn is_reference(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  return row.is.form == .reference and row.is.marks & .one == .none
+}
+
+/// Works them out for the code of [body]. All memory comes from [from], and `false` says that this had not enough.
+export positional fn work(to: &Forkings, types: &Types.Table, body: &Core.Body, from: &Memory.Source) -> bool {
+  let room = stack(Supplies.Supply)
+  room.open(&from)
+  let count = u32(min(length(body.steps), nowhere))
+  let none_yet = stack(Lists.List(Parting))
+  to.all = none_yet
+  to.starts = room.zeros(count)
+  to.asks = room.zeros(count)
+  to.once = room.zeros(count)
+  if not any(for one in body.steps { one.op == .branch or one.op == .select }) { return not room.short }
+  // The region of each step: one region lies behind another one that it stands in.
+  let homes: &[u32] = room.zeros(count)
+  for r in 1..u32(min(length(body.regions), nowhere)) {
+    let one = body.regions[r] else { break }
+    for at in one.first..one.end {
+      let its = homes[at] else 0
+      let had = body.regions[its] else { break }
+      if had.first <= one.first and one.end <= had.end { homes[at] = r else { break } }
+    }
+  }
+  // Up to where each value is used, by what is found behind it too, and how many calls stand before each step.
+  let last: &[u32] = room.zeros(length(body.values))
+  let calls: &[u32] = room.zeros(sat(u64(count) + 1))
+  if room.short { return false }
+  for k in 0..count {
+    let at = wrap(count - 1 - k)
+    let step = body.steps[at] else { break }
+    var end = at
+    if goes_on(step.op) and step.count > 0 { end = max(end, last[step.value] else 0) }
+    for v in body.reads(step) {
+      var whole = v
+      while whole != nowhere bound greatest(u32) {
+        last[whole] = max(last[whole], end) else { break }
+        let one = body.value(whole)
+        if one.is != .atom { break }
+        whole = one.of
+      }
+    }
+  }
+  for at in 0..count {
+    let op = (body.steps[at] else Core.Step()).op
+    let is_call = op == .call or op == .call_block or op == .room
+    calls[at + 1] = wrap(calls[at] + (if is_call then 1u32 else 0)) else { break }
+  }
+  // Those that ask the same are found by the first value that they ask of.
+  let heads: &[u32] = room.zeros(length(body.values))
+  let times: &[u32] = room.zeros(most)
+  if room.short { return false }
+  for at in 0..count {
+    let step = body.steps[at] else { break }
+    if step.op == .loop { once(&to, &body, at, step) }
+    if step.op != .branch and step.op != .select { continue }
+    let asks = question(&types, &body, body.read(step, 0))
+    let own = homes[at] else 0
+    var nth = heads[asks.a] else { continue }
+    while nth != 0 bound greatest(u32) {
+      let had = to.all.get(nth - 1) else { break }
+      if is_one(&body, had.asks, asks) { break }
+      nth = had.next
+    }
+    let is_new = nth == 0
+    if is_new {
+      if to.all.count >= most { continue }
+      room.push(&to.all, Parting(asks = asks, region = own, first = at, end = at, next = heads[asks.a]))
+      nth = to.all.count
+      heads[asks.a] = nth else { return false }
+    }
+    let one = &to.all.used()[sat(nth - 1)] else { continue }
+    to.asks[at] = wrap(nth * 2) | (if asks.is_not then 1u32 else 0) else { return false }
+    times[sat(nth - 1)] = sat((times[sat(nth - 1)] else 0) + 1) else { return false }
+    let around = common(&body, one.region, own)
+    one.first = outer_step(&body, one.first, one.region, around)
+    one.end = outer_step(&body, one.end, one.region, around)
+    one.region = around
+    one.end = max(one.end, outer_step(&body, at, own, around))
+    // Which reference was chosen matters as long as that is used.
+    if step.count > 0 and is_reference(&types, body.value(step.value).type) {
+      let use = last[step.value] else at
+      times[sat(nth - 1)] = 2 else { return false }
+      let use_home = homes[use] else around
+      if common(&body, around, use_home) == around {
+        one.end = max(one.end, outer_step(&body, use, use_home, around))
+      }
+    }
+  }
+  for k in 0..to.all.count {
+    let one = &to.all.used()[k] else { break }
+    // Of what is asked in a loop and known before that each turn asks the same.
+    let known = if depth(&body, home(&body, one.asks.a)) >= depth(&body, home(&body, one.asks.b)) then home(&body, one.asks.a)
+        else home(&body, one.asks.b)
+    var at = one.region
+    while at != known and at != 0 bound greatest(u32) {
+      let own = body.regions[at] else { break }
+      let around = body.step(own.owner).op
+      if around == .loop or around == .call {
+        one.first = outer_step(&body, one.first, one.region, own.parent)
+        one.end = outer_step(&body, one.end, one.region, own.parent)
+        one.region = own.parent
+      }
+      at = own.parent
+    }
+    one.end = body.behind(one.end)
+    one.next = 0
+    let is_worth = (times[k] else 0) > 1 and (calls[one.end] else 0) != (calls[one.first] else 0)
+    if not is_worth {
+      one.first = nowhere
+      continue
+    }
+    one.next = to.starts[one.first] else 0
+    to.starts[one.first] = k + 1 else { return false }
+  }
+  return not room.short
+}
+
+// Notes the step that asks for another turn of the loop [at], if that has one turn and no more.
+positional fn once(to: &Forkings, body: &Core.Body, at: u32, step: Core.Step) {
+  if step.flags & .counts == .none { return }
+  let from = Nosmaller.number(&body, body.read(step, 0)) else { return }
+  let until = Nosmaller.number(&body, body.read(step, sat(step.operands.count - 1))) else { return }
+  if until - from != 1 { return }
+  let head = body.regions[step.region] else { return }
+  for k in head.first..min(head.end, sat(head.first + 4)) {
+    let one = body.step(k)
+    if one.op != .branch { continue }
+    let asks = body.maker(body.read(one, 0))
+    if asks.op == .less and body.read(asks, 0) == head.params.at { to.once[at] = k else { return } }
+    return
+  }
+}

@@ -19,9 +19,9 @@ export const furthest: i128 = 1 << 80
 const farthest: i128 = 1 << 100
 
 export struct Short {
-  atoms: [u32; 16]
-  times: [i64 in -widest..=widest; 16]
-  count: u32 in 0..=16
+  atoms: [u32; most]
+  times: [i64 in -widest..=widest; most]
+  count: u32 in 0..=most
   plus: i128 in -farthest..=farthest
 }
 

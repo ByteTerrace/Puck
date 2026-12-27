@@ -50,8 +50,8 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
   return true
 }
 
-// An interface says as many start values as the type that it names has numbers. That differs where the declaration says
-// none for what a variant holds, and where the numbers are those of a `T?`, which the interface has as an enum that
+// An interface says as many start values as the type that it names has numbers. What a variant holds begins as a value
+// of its type does, with what that declares for its members. A count differs besides where the numbers are those of a `T?`, which the interface has as an enum that
 // counts in words. Only the pass that measures the types knows how many there are, so it goes over those in front.
 // What begins as zeros gets as many zeros. Costs a pass over the types for each type that says start values.
 positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
@@ -71,7 +71,9 @@ positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
         var way = of.variants[k]
         if way.type != 0 {
           let held = measured.types[way.type - 1] else { return false }
-          way.lanes = as_many(&s, way.lanes, Interfaces.lanes(held.parts))
+          // A variant that says nothing begins as its type does.
+          let said = if length(way.lanes) == 0 then held.start else way.lanes
+          way.lanes = as_many(&s, said, Interfaces.lanes(held.parts))
           if of.marks == Interfaces.is_optional { way.begins = held.begins }
         }
         ways[k] = way
@@ -686,14 +688,18 @@ positional fn names(s: &Subjects.Subject, run: u32) -> [[u8]] {
   return texts
 }
 
-// The values of the run [start], which has 32 bytes for each lane. An interface has 16.
+// The bytes of one number in a run of constants, which is as wide as the widest, and of one in an interface.
+const run_lane: u64 = size(u256)
+const face_lane: u64 = size(u128)
+
+// The values of the run [start].
 positional fn lanes(s: &Subjects.Subject, start: u32) -> [Interfaces.Lane] {
   if start == 0 { return [] }
   let bytes = s.text(start)
-  let all: &[Interfaces.Lane] = s.kept.zeros(length(bytes) / 32)
+  let all: &[Interfaces.Lane] = s.kept.zeros(length(bytes) / run_lane)
   for nth in 0..length(all) {
-    let one = bytes[32 * nth..32 * nth + 16] else { break }
-    all[nth] = Interfaces.Lane(low = load(u64, one[0..8]), high = load(u64, one[8..16]))
+    let one = bytes[run_lane * nth..run_lane * nth + face_lane] else { break }
+    all[nth] = Interfaces.Lane(low = load(u64, one[0..size(u64)]), high = load(u64, one[size(u64)..face_lane]))
   }
   return all
 }
@@ -732,7 +738,7 @@ positional fn begins(s: &Subjects.Subject, part: Types.Part) -> u32 {
   let table = &s.desk.types[0] else { return 1 }
   var lanes: u64 = 0
   for atom in table.atoms(element) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
-  return if length(s.text(part.start)) > sat(32 * lanes) then 2 else 1
+  return if length(s.text(part.start)) > sat(run_lane * lanes) then 2 else 1
 }
 
 positional fn members(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.Member] {

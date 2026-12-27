@@ -80,3 +80,85 @@ export positional fn has_source(types: &Types.Table, type: u32) -> bool depth 8 
   }
   return false
 }
+
+/// Whether [type] is a bare address, of which nobody knows what lies there.
+export positional fn is_address(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  return row.is.form == .plain and row.is.kind == .ptr
+}
+
+/// Whether a value of the type [of] holds one of the type [one] somewhere, or is one.
+export positional fn contains(types: &Types.Table, of: u32, one: u32) -> bool depth 64 bound greatest(u32) {
+  if of == one { return true }
+  let row = types.row(of)
+  if row.is.form == .array or row.is.form == .population or row.is.form == .maybe {
+    return contains(&types, row.is.of, one)
+  }
+  if row.is.form != .record and row.is.form != .choice { return false }
+  for part in types.parts(row.is.parts) { if part.type != 0 and contains(&types, part.type, one) { return true } }
+  return false
+}
+
+/// Whether a view of what lies in a value of the type [shown] can lie in a value of the type [into]: that has a view or a
+/// reference of something in it. With [is_inside] what the views in [shown] show counts in place of that itself, and
+/// with [is_written] only what can be written through [into] counts, as for a parameter, and not that itself, as for
+/// what a function gives. A type that is left open can hold any.
+export positional fn can_hold(types: &Types.Table, into: u32, shown: u32, is_inside: bool, is_written: bool) -> bool {
+  return nested_holds(&types, into, shown, is_inside, is_written, most_deep)
+}
+
+// How many views in one another are looked behind. What lies deeper counts as if it could.
+const most_deep: u32 = 6
+
+positional fn nested_holds(
+  types: &Types.Table,
+  into: u32,
+  shown: u32,
+  is_inside: bool,
+  is_written: bool,
+  left: u32,
+) -> bool depth 64 bound greatest(u32) {
+  if left == 0 { return true }
+  let row = types.row(into)
+  match row.is.form {
+    open { return not is_written }
+    view, reference {
+      if not is_written and is_shown_in(&types, shown, row.is.of, is_inside, left) { return true }
+      let writes = if row.is.form == .view then row.is.marks & .writes != .none else row.is.marks & .one == .none
+      if is_written and not writes { return false }
+      return nested_holds(&types, row.is.of, shown, is_inside, false, left - 1)
+    }
+    array, population, maybe { return nested_holds(&types, row.is.of, shown, is_inside, is_written, left) }
+    record, choice {
+      return any(for part in types.parts(row.is.parts) {
+        part.type != 0 and nested_holds(&types, part.type, shown, is_inside, is_written, left - 1)
+      })
+    }
+    else { return false }
+  }
+}
+
+// Whether a view of [one] can show something in a value of the type [shown], or in what the views in that show.
+positional fn is_shown_in(
+  types: &Types.Table,
+  shown: u32,
+  one: u32,
+  is_inside: bool,
+  left: u32,
+) -> bool depth 64 bound greatest(u32) {
+  if left == 0 or types.row(one).is.form == .open or types.row(shown).is.form == .open { return true }
+  if not is_inside { return contains(&types, shown, one) }
+  let row = types.row(shown)
+  match row.is.form {
+    view, reference {
+      return contains(&types, row.is.of, one) or is_shown_in(&types, row.is.of, one, true, left - 1)
+    }
+    array, population, maybe { return is_shown_in(&types, row.is.of, one, true, left) }
+    record, choice {
+      return any(for part in types.parts(row.is.parts) {
+        part.type != 0 and is_shown_in(&types, part.type, one, true, left - 1)
+      })
+    }
+    else { return false }
+  }
+}

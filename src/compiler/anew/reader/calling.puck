@@ -1432,6 +1432,7 @@ positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most
     Name {
       let text = c.s.word(node, 0)
       if text == "true" or text == "false" { return c.s.plain(.bool) }
+      if text == "null" { return c.s.plain(.ptr) }
       return type_of_name(&c, c.s.name(node, 0))
     }
     Group {

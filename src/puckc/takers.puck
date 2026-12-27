@@ -5,11 +5,11 @@
 /// (`spec/budget.md` §3).
 raw module Takers
 import Blueprints
+import Holdings
 import Layouts
 import Lists
 import PresentBuffers
 import Readers
-import Sessions
 import Shell
 
 // How often the state is there.
@@ -32,7 +32,7 @@ struct Search {
 }
 
 /// Names what takes the most of the need of [plan], with the texts of the [layouts] that it names.
-export positional fn say(m: &Shell.Shell, plan: &Blueprints.Plan, layouts: [Sessions.Layout]) {
+export positional fn say(m: &Shell.Shell, plan: &Blueprints.Plan, layouts: [Holdings.Layout]) {
   let s = stack(Search)
   s.shown = plan.shown
   // An edit also needs room for the plan before, which is no field of this one.
