@@ -9,11 +9,17 @@
 module Urls
 import Texts
 
+/// The ports of the two schemes.
+export const https_port = 443
+export const http_port = 80
+// The first byte behind the signs of ASCII.
+const delete = 0x7F
+
 /// The parts of an address, each as it stands there and none of them decoded.
 export struct Url {
   scheme: [u8] = ""         /// In small letters or as it was, without the `:`.
   host: [u8] = ""           /// A name or an address, that of IPv6 without its brackets.
-  port: u32 in 0..=65535 = 0  /// The one that is said, or that of the scheme for `http` and `https`, or 0.
+  port: u32 in 0..=greatest(u16) = 0  /// The one that is said, or that of the scheme for `http` and `https`, or 0.
   path: [u8] = ""           /// From its `/` on, or empty.
   query: [u8] = ""          /// Without the `?`.
   fragment: [u8] = ""       /// Without the `#`.
@@ -25,7 +31,7 @@ export struct Url {
 /// something to: other programs read such ones differently.
 export fn read(text: [u8], to: &Url) -> bool {
   to = Url()
-  if any(for c in text { c <= ' ' or c >= 127 or c == '\\' }) { return false }
+  if any(for c in text { c <= ' ' or c >= delete or c == '\\' }) { return false }
   let r = stack(Texts.Cursor(rest = text))
   let scheme = r.read_until(':') else { return false }
   if scheme == "" or not all(for c in scheme {
@@ -52,13 +58,13 @@ export fn read(text: [u8], to: &Url) -> bool {
     a.rest = authority[length(host)..]
   }
   if host == "" { return false }
-  var port: u32 in 0..=65535 = if Texts.is_same_word(a = scheme, b = "https") then 443
-      else if Texts.is_same_word(a = scheme, b = "http") then 80
+  var port: u32 in 0..=greatest(u16) = if Texts.is_same_word(a = scheme, b = "https") then https_port
+      else if Texts.is_same_word(a = scheme, b = "http") then http_port
       else 0
   if a.rest != "" {
     if not a.consume_prefix(":") { return false }
     let number = Texts.parse_u64(text = a.rest) else { return false }
-    if number == 0 or number > 65535 { return false }
+    if number == 0 or number > greatest(u16) { return false }
     port = u32(number)
   }
   to = Url(
