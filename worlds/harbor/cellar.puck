@@ -1,0 +1,32 @@
+/// A cellar for each number, with a barrel of fish in it. Nobody is there: a second after somebody shut the door the
+/// world falls asleep, fish and all, and wakes when somebody opens it.
+module Cellar
+
+export state {
+  fish: u32 = 0
+  opened: u32 = 0
+  ticks: u32 = 0      // how long it was awake
+}
+
+/// Puts [puts] fish into the barrel of the cellar [number], takes [takes] out, and returns how many are in it then.
+export fn open(own: &State, who: asker in 0..2, number: u32 in 0..256, puts: u32, takes: u32) -> u32 {
+  own.fish = sat(own.fish + puts)
+  own.fish = sat(own.fish - takes)
+  sat(own.opened += 1)
+  return own.fish
+}
+
+tick { sat(ticks += 1) }
+
+example {
+  let own = stack(State)
+  own.open(who = 0, number = 3, puts = 9, takes = 0) == 9
+  own.open(who = 1, number = 3, puts = 1, takes = 4) == 6
+}
+
+world cellar by number for 1 seconds {
+  rate 20
+  Cellar()
+  export open = Cellar.open
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

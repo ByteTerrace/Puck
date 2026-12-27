@@ -1,5 +1,6 @@
 # What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.
-boats tick 36000 holds 59f3984d6a202fa842494c4fb584dd59
+boats tick 36000 holds 2c418207d5020456dde70cf37c29bb7a
+cellar tick 11629 holds e1a317c12fb7bdd2185539e6048dd7ae
 cells tick 36000 holds 0eae6642127fb62f71cb6a6aa298802f
 court tick 36000 holds 7907f59aca145cc5b5428a27caa8c3c1
 east tick 36000 holds 16a35025d039f35b9a3d34b4e5609d37
@@ -11,11 +12,13 @@ moor tick 18000 holds 4157ac0498684180a3f09289e461f8af
 nightshift tick 36000 holds 27ee41689bea86ec1555da1b8d3ed4dd
 pinball tick 36000 holds 78b56a9d0371eab5e6a560e2abf185c3
 rustler tick 1200 holds fb0021db57ce44b007c54574aeb03432
+scales tick 6000 holds c30cb6a2450a0e050d542093aca5269f
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
 slice tick 36000 holds 1e1fa95d1314d341786258788b0a89cc
 stroll tick 36000 holds ba5e9112d02905383ad757afc99a2fe4
-tide tick 18000 holds 4969212c1a57dd9aa9ed27dfabaedcbe
+tide tick 18000 holds f884bb337b451e952487e860133e5aa6
 twin tick 36000 holds ecb5c66b5e8cdc7c31d6d39878793d81
+voyage tick 24 holds 6285482da6d0a1854cc0791e090fd1d4
 warden tick 6000 holds 52c57b71f8bae73172d81fc6dbda5652
 west tick 36000 holds ce7cd5da3ad821902540585f8763e2a6
 wilds tick 36000 holds 552d34130aeec55b07418fdfb57989a8
