@@ -331,6 +331,16 @@ positional fn counted(m: &Shell.Shell, b: &Bench, name: [u8], ticks: [u8], out: 
 positional fn try_rows(m: &Shell.Shell, b: &Bench) {
   let guests = counted(&m, &b, "guests", "3000", "guests", "--fresh\0")
   expect(&m, &b, "rows: a guest waits at two functions of a house", has(guests, "Street.done = 12"), guests)
+  let whole = behind(counted(&m, &b, "fall", "100", "fall", "--fresh\0"), "falls tick 100, state ")
+  let failed = behind(counted(&m, &b, "fall", "130", "fall", "--fresh\0"), "falls tick 100, state ")
+  let is_back = whole != "" and whole == failed
+  expect(
+    &m,
+    &b,
+    "rows: a world that fails has the state of its last tick",
+    is_back,
+    m.room.joined([whole, " ", failed]),
+  )
   try_halves(&m, &b, "rooms", "bank", stack(["1000", "500"]), "rows: the same whether a room is put away or rests")
   try_halves(&m, &b, "crowd", "fair", stack(["60", "30"]), "rows: the clock does not say who finds room")
 }
