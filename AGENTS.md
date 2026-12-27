@@ -51,6 +51,9 @@ After the branch is merged, save any ignored files you need and run `puckc workt
 Fix each unrelated fault in a separate commit with a regression case.
 Tests stand beside the code, as examples, properties, identities and cases.
 Do not take timings on a busy machine or on a development PC. The Steam Deck measures Zen 2, the Steam Machine Zen 4.
+Cores of one machine can differ. Those of the Steam Machine reach 4.84 or 3.54 GHz alone, and the Surface has two kinds
+too. Pin a run on one thread to a named fast core, give the core and the clock beside each number, and compare only what
+ran on the same one. A number without its core is no evidence for a difference of less than half.
 
 Land finished work promptly on `vnext`. Check branches that are ready together in one run.
 What links lands. Nothing waits for a landing, and a known fault does not hold it up.
