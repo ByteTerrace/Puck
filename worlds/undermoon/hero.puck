@@ -20,6 +20,8 @@ export const grace: u32 = 6
 /// For how many ticks a husk is there, and from how many ticks of falling on one is left behind.
 export const husk_ticks: u32 = 150
 export const falls_first: u32 = 3
+/// How long one sees that she has landed.
+export const landed_ticks: u32 = 12
 /// The highest that the feet come above the ground of a jump, where there is no wall.
 export const highest: fixed64 = 3.01
 
@@ -73,6 +75,8 @@ export struct Body {
   eased: fixed64x2 = (0, 0)
   /// For how many ticks she has stood quite still, or crouched.
   still: u32 = 0
+  /// Begins at [landed_ticks] as she lands from a fall, and is gone soon. No rule reads it.
+  landed: u32 in 0..=landed_ticks = 0
   /// For how many ticks a press that came too early still counts.
   early: u32 in 0..=grace = 0
   /// As she was before the tick in which she left the ground or a wall without a jump, how many ticks ago that is, and
@@ -91,6 +95,7 @@ export fn placed(own: &Body, at: fixed64x2) {
   own.now = Motion(at = at, stands = true)
   own.eased = (0, 0)
   own.still = 0
+  own.landed = 0
   own.early = 0
   own.since = 0
   own.shed = 0
@@ -308,6 +313,8 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
   own.eased = (own.eased - leap) * 0.84375
   if all(abs(own.eased) < fixed64x2(0.01)) { own.eased = (0, 0) }
   let is_still = wish.way == 0 and own.now.stands and own.now.v == (0, 0) and own.now.at == before.at
+  let has_landed = own.now.stands and not before.stands and before.v.y < -9
+  own.landed = if has_landed then landed_ticks else sat(own.landed - 1)
   own.still = if is_still and own.now.is_low == before.is_low then sat(own.still + 1) else 0
 }
 

@@ -7,6 +7,7 @@ import Layers
 import Hero
 import Lattices
 import Perlin
+import Pilot
 
 input game: Undermoon
 
@@ -176,19 +177,16 @@ pass lane: graphics(screen) {
   draw 6, instances = length(Canyon.blocks)
 }
 
-fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
-  let d = b - a
-  let q = p - a - d * clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)
-  return sqrt(q.x * q.x + q.y * q.y) - r
-}
-
-// The one who plays, and the dial.
+// The dial, the husk of one who fell, and the one who plays.
 pass figures: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, n: u32) {
     let hero = (float32(shown(game.now.hero.now.at.x)), float32(shown(game.now.hero.now.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
+    let shell = (float32(latest(game.now.hero.husk.at.x)), float32(latest(game.now.hero.husk.at.y)))
     let p = corners[i] * 2.2
-    let at: float32x2 = if n == 0 then (float32(Canyon.dial) + 1, 1.6) else hero + (0, 1)
+    let at = if n == 0 then (float32(Canyon.dial) + 1, float32(1.6))
+        else if n == 1 then shell + (0, 1)
+        else hero + (0, 1)
     (
       (
         Layers.seen(
@@ -205,50 +203,46 @@ pass figures: graphics(screen, blend = over) {
     )
   }
   fragment(p: float32x2, n: u32) -> color0 {
+    let sharp: float32 = 40
     if n == 0 {
       let r = sqrt(p.x * p.x + p.y * p.y)
-      let ring = min(
-        abs(r - 1.3) - 0.12,
-        min(abs(r - 0.8) - 0.05, capsule(p = p, a = (0, -1.6), b = (0.5, 1), r = 0.07)),
-      )
-      let cover = clamp(0.5 - ring * 40, 0, 1)
+      let hand = Pilot.rod(p = p, a = (0, -1.6), b = (0.5, 1), ra = 0.07, rb = 0.07)
+      let ring = min(abs(r - 1.3) - 0.12, min(abs(r - 0.8) - 0.05, hand))
+      let cover = clamp(0.5 - ring * sharp, 0, 1)
       let bronze: float32x3 = (0.1, 0.42, 0.38)
       return ((bronze + pale * smooth(from = 0, to = 1.4, x = p.y - p.x) * 0.4) * cover, cover)
     }
-    let v: float32x2 = (float32(latest(game.now.hero.now.v.x)), float32(latest(game.now.hero.now.v.y)))
-    let is_left = latest(game.now.hero.now.faces) < 0
-    let low = if latest(game.now.hero.now.is_low) then float32(0.55) else 1
-    let q: float32x2 = (if is_left then -p.x else p.x, (p.y + 1) / low)
-    let speed = abs(v.x) / 7.5
-    let step = Angles.sin(turns = float32(shown(game.now.hero.now.at.x)) * 0.41)
-    let lean = speed * 0.14
-    let air = not latest(game.now.hero.now.stands)
-    let stride = if air then float32(0.6) else step * speed
-    let legs = min(
-      capsule(p = q, a = (0, 0.85), b = (stride * 0.42, 0.1 + max(-stride, 0) * 0.2), r = 0.1),
-      capsule(p = q, a = (0, 0.85), b = (-stride * 0.42, 0.1 + max(stride, 0) * 0.2), r = 0.1),
+    if n == 1 {
+      let left = float32(latest(game.now.hero.shed)) / float32(Hero.husk_ticks)
+      if left <= 0 { discard }
+      let side: float32 = if latest(game.now.hero.husk.faces) < 0 then -1 else 1
+      let lies = latest(game.now.hero.husk.stands)
+      let look = Pilot.Look(v = (3, -18), stands = 0)
+      let turned = if lies then float32(0.25) else (1 - left) * 1.2
+      let light = Pilot.husk(p = (p.x * side, p.y + 1), look = look, turned = turned, sharp = sharp)
+      return (light * smooth(from = 0, to = 0.4, x = left), 0)
+    }
+    let side: float32 = if latest(game.now.hero.now.faces) < 0 then -1 else 1
+    let look = Pilot.Look(
+      v = (float32(shown(game.now.hero.now.v.x)) * side, float32(shown(game.now.hero.now.v.y))),
+      walked = float32(shown(game.now.hero.now.at.x)) * side,
+      stands = if latest(game.now.hero.now.stands) then 1 else 0,
+      low = if latest(game.now.hero.now.is_low) then 1 else 0,
+      wall = if latest(game.now.hero.now.wall) != 0 then 1 else 0,
+      landed = float32(shown(game.now.hero.landed)) / float32(Hero.landed_ticks),
+      heard = if latest(game.now.hero.early) != 0 then 1 else 0,
+      still = clamp(float32(latest(game.now.hero.still)) / 60, 0, 1),
+      clock = float32(shown(game.now.ticks) % 6000) / 60,
     )
-    let trunk = capsule(p = q, a = (0, 0.85), b = (lean, 1.35), r = 0.2)
-    let head = capsule(p = q, a = (lean * 1.3, 1.7), b = (lean * 1.3 + 0.04, 1.7), r = 0.2)
-    // A scarf that hangs, or flies behind.
-    let wind = speed + abs(v.y) * 0.03
-    let tail: float32x2 = (
-      lean - 0.3 - wind * 0.6,
-      1.3 - 0.35 * (1 - clamp(wind, 0, 1)) + Angles.sin(turns = float32(shown(game.now.ticks)) * 0.03) * 0.08
-    )
-    let scarf = capsule(p = q, a = (lean, 1.47), b = tail, r = 0.075)
-    let body = min(legs, min(trunk, head))
-    let cover = clamp(0.5 - min(body, scarf) * 40, 0, 1)
-    let rim = smooth(from = -0.09, to = -0.02, x = body)
+    let she = Pilot.drawn(p = (p.x * side, p.y + 1), look = look, sharp = sharp)
+    if she.cover <= 0 { discard }
+    // The moon stands behind her to the left, and the red light takes what it finds.
     let bare = float32(latest(game.now.bare)) / 3
-    var ink: float32x3 = (0.02, 0.024, 0.06) + pale * rim * clamp(0.3 + p.y * 0.3 - p.x * 0.4, 0.05, 0.6)
-    ink = ink + danger * bare * (0.25 + rim)
-    if scarf < body { ink = (0.95, 0.85, 0.66) }
-    let visor = capsule(p = q, a = (lean * 1.3 + 0.08, 1.72), b = (lean * 1.3 + 0.2, 1.72), r = 0.05)
-    if visor < 0 { ink = (0.65, 1.1, 1) }
-    return (ink * cover, cover)
+    let moon = 0.34 + 0.16 * clamp(p.y - p.x * 0.6, -1, 1)
+    let color = she.color * (pale * moon + haze * 1.4) + she.color * danger * bare * 1.1 + she.glows
+    return (color * she.cover, she.cover)
   }
-  draw 6, instances = 2
+  draw 6, instances = 3
 }
 
 // What stands before the lane, nearly black.
