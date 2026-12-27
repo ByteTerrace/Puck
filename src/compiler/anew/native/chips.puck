@@ -25,6 +25,18 @@ export struct Row {
   results: [u8] = []           /// Where a routine of the compiler gives its results, in their order.
   lanes_of_routines: [u8] = [] /// Where the routine for a direction takes the lanes and gives them back.
   reach: i64 = 1 << 31         /// How many bytes a call by its place goes back or forth.
+
+  // What follows is the convention of this language (`spec/abi.md` §1). The last check reads it, which takes nothing
+  // that the choice of instructions decided.
+
+  arguments: [u8] = []         /// The general registers of the words that a function takes, in their order,
+  gives: [u8] = []             /// and of those that it gives.
+  vector_arguments: u8 = 8     /// How many vector registers, from [vector_base] on, take and give words.
+  survive: u128 = 0            /// By bit the registers that hold what they held when a call returns.
+  stack_register: u8 = 0       /// The stack pointer.
+  slot_base: u32 = 0           /// The words between the stack pointer of the entry and the first word passed on it.
+  frame_under: i64 = 0         /// How far under the stack pointer of the entry the encoder counts the frame from.
+  call_bytes: u32 = 0          /// The bytes from a reference of a call to the next instruction, or 0 where it says.
 }
 
 /// The rows by the number of their [Chip].
@@ -39,6 +51,13 @@ export const rows: [Row] = [
     changed = 0xFFFF0FC7,
     results = [0, 2, 8, 9],
     lanes_of_routines = [7, 6, 8, 9],
+    arguments = [7, 6, 2, 1, 8, 9],
+    gives = [0, 2, 1, 6, 7, 8, 9],
+    // rbx, rsp, rbp and r12 to r15.
+    survive = 0xF038,
+    stack_register = 4,
+    slot_base = 1,
+    frame_under = 8,
   ),
   Row(
     chip = .arm64,
@@ -83,6 +102,12 @@ export const rows: [Row] = [
     lanes_of_routines = [0, 1, 2, 3],
     // `bl` has 26 bits of instructions (Arm ARM C6.2).
     reach = 1 << 27,
+    arguments = [0, 1, 2, 3, 4, 5, 6, 7],
+    gives = [0, 1, 2, 3, 4, 5, 6, 7],
+    // x19 to x29 and the stack pointer, and v8 to v15.
+    survive = 0x0000FF00BFF80000,
+    stack_register = 31,
+    call_bytes = 4,
   )
 ]
 

@@ -19,6 +19,7 @@ import LiveRanges
 import Memory
 import Pages
 import Pir
+import Processors
 import Routines
 import Selection
 import Supplies
@@ -35,6 +36,14 @@ export enum Which: u8 {
   shader = 4           /// WGSL or SPIR-V, in `anew/shaders`.
 }
 
+/// Which way a program of a target is made.
+export enum Way: u8 {
+  image = 0            /// Code that the linker places in a program or an image.
+  objects = 1          /// The code of each function by itself, with its references.
+  module = 2           /// One module of WebAssembly.
+  none = 3             /// No program: only what stands in one, as a shader does.
+}
+
 /// What a target has.
 export struct Row {
   name: [u8] = ""
@@ -42,15 +51,19 @@ export struct Row {
   registers: bool = true
   upper: bool = false
   vector_bytes: u8 = 16        /// The widest vector that its instructions take.
+  way: Way = .image
+  base: Which = .x64           /// The target whose code runs on every machine of its processor.
+  processor: Processors.Processor = .x86_64  /// What a plan calls its processor.
+  told: [u8] = ""              /// What a message calls it.
 }
 
 /// The rows by the number of their [Which].
 export const rows: [Row] = [
-  Row(name = "x64", chip = .x64, vector_bytes = 32),
-  Row(name = "x64 wide", chip = .x64, upper = true, vector_bytes = 64),
-  Row(name = "arm64", chip = .arm64),
-  Row(name = "web", registers = false),
-  Row(name = "shader", registers = false)
+  Row(name = "x64", chip = .x64, vector_bytes = 32, told = "x86-64"),
+  Row(name = "x64 wide", chip = .x64, upper = true, vector_bytes = 64, told = "x86-64"),
+  Row(name = "arm64", chip = .arm64, way = .objects, base = .arm64, processor = .arm64, told = "ARM64"),
+  Row(name = "web", registers = false, way = .module, processor = .web, told = "WebAssembly"),
+  Row(name = "shader", registers = false, way = .none, processor = .web, told = "shaders")
 ]
 
 /// The row of [which].

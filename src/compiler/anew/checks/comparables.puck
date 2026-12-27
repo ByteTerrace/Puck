@@ -1,0 +1,201 @@
+/// Which of the types that a function leaves open it compares, and which it asks the order of, itself or through what
+/// it calls, and `T011` for a call that gives such a type which cannot be that. What may be compared holds no view.
+/// What may be ordered has an order of its own, or the call hands over the rule that the function goes by instead.
+///
+/// [Modules.Function.compares] has a bit for each open type. [Modules.Function.ranks] has such bits four times, 16 bits
+/// each: first those whose order is asked for in any case, then those for which it is asked for only where a call
+/// leaves out the first, second or third of the function's parameters that are functions.
+///
+/// One walk over the steps of a function, and over all steps again for each that asks for an order.
+module Comparables
+import Core
+import Grammar
+import Kinds
+import Modules
+import Said
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+/// What a function asks of the types that it leaves open.
+export struct Asked { compares: u64 = 0 ranks: u64 = 0 }
+
+/// A bit for each open type that [f] compares or orders, also where that hangs on what a call hands over.
+export positional fn any_of(f: Modules.Function) -> u64 {
+  let r = f.ranks
+  return f.compares | ((r | (r >> 16) | (r >> 32) | (r >> 48)) & 0xFFFF)
+}
+
+// The bit of the open type number [n] at the level [level], which is 0 for any case.
+positional fn at_level(n: u64, level: u32) -> u64 {
+  if n >= 16 or level > 3 { return 0 }
+  return 1u64 << u32((u64(level) * 16 + n) & 63)
+}
+
+// The type that holds what an array, a view or a place of [type] is of.
+positional fn element_of(types: &Types.Table, type: u32) -> u32 {
+  var at = type
+  for _ in 0..16 {
+    let row = types.row(at)
+    let form = row.is.form
+    if form != .array and form != .view and form != .reference and form != .maybe { break }
+    at = row.is.of
+  }
+  return at
+}
+
+// The number of the open type that [type] is or is an array of, or 64.
+positional fn open_of(types: &Types.Table, type: u32) -> u64 {
+  let row = types.row(element_of(&types, type))
+  return if row.is.form == .open then u64(row.is.count) else 64
+}
+
+// Which of the parameters that are functions the parameter [nth] of [f] is, counted from 1.
+positional fn level_of(types: &Types.Table, m: &Modules.Module, f: Modules.Function, nth: u32) -> u32 {
+  var level: u32 = 0
+  for k in 0..f.params.count {
+    let param = m.params.get(sat(i64(f.params.at) + k)) else Modules.Param()
+    if types.row(param.type).is.form != .behaviour { continue }
+    level = sat(level + 1)
+    if k == nth { return level }
+  }
+  return 0
+}
+
+// The level under which the step [at] runs: that of a function that a call left out, or 0.
+positional fn guard_of(
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  body: &Core.Body,
+  at: u32,
+) -> u32 {
+  for step in body.steps {
+    if step.op != .branch or step.region == 0 { continue }
+    let given = body.read(step, 0)
+    if given == nowhere { continue }
+    let asks = body.maker(given)
+    if asks.op != .given_block { continue }
+    let first = body.regions[step.region] else { continue }
+    if first.beside == 0 { continue }
+    let other = body.regions[first.beside] else { continue }
+    if at >= other.first and at < other.end { return level_of(&types, &m, f, asks.number) }
+  }
+  return 0
+}
+
+/// What the function [of] of [m] asks, whose code is [body]. What it calls has to say its own first.
+export positional fn asked(types: &Types.Table, m: &Modules.Module, of: u32, body: &Core.Body) -> Asked {
+  let f = m.functions.get(of) else { return Asked() }
+  var made = Asked(compares = f.compares, ranks = f.ranks)
+  if f.opens == 0 { return made }
+  for k in 0..u32(length(body.steps)) {
+    let step = body.step(k)
+    if step.op == .equal or step.op == .unequal or step.op == .hash or step.op == .rank {
+      let v = body.values[body.read(step, 0)] else { continue }
+      let n = open_of(&types, v.type)
+      if n >= 16 { continue }
+      if step.op == .rank {
+        made.ranks = made.ranks | at_level(n, guard_of(&types, &m, f, &body, k))
+      } else {
+        made.compares = made.compares | at_level(n, 0)
+      }
+    } else if step.op == .is_same {
+      made.compares = made.compares | at_level(open_of(&types, step.number), 0)
+    } else if step.op == .call {
+      let to = m.functions.get(step.number) else { continue }
+      if to.compares == 0 and to.ranks == 0 { continue }
+      let given = types.types(step.other)
+      for n in 0..min(length(given), 16) {
+        let own = open_of(&types, given[n])
+        if own >= 16 { continue }
+        if to.compares & at_level(n, 0) != 0 { made.compares = made.compares | at_level(own, 0) }
+        if to.ranks & at_level(n, 0) != 0 {
+          made.ranks = made.ranks | at_level(own, guard_of(&types, &m, f, &body, k))
+        }
+        for g in 1..4u32 {
+          if to.ranks & at_level(n, g) == 0 { continue }
+          let one = body.handed[sat(step.extra + g - 1)] else Core.Handed()
+          if one.is == .nothing {
+            made.ranks = made.ranks | at_level(own, guard_of(&types, &m, f, &body, k))
+          } else if one.is == .param {
+            made.ranks = made.ranks | at_level(own, level_of(&types, &m, f, one.number))
+          }
+        }
+      }
+    }
+  }
+  return made
+}
+
+// Whether the values of [type] have an order of their own that a word can hold. Of one that is left open each call of
+// the function that leaves it open says it.
+positional fn may_rank(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  if row.is.form == .open { return true }
+  if row.is.form == .choice { return row.is.marks & (.set | .optional) == .none and row.traits & .holds == .none }
+  let kind = row.is.kind
+  let is_number = kind.is_integer() or kind == .fixed32 or kind == .fixed64 or kind == .unit64 or kind == .bool
+  return row.is.form == .plain and row.is.lanes == 1 and is_number and kind.bytes() <= 8
+}
+
+// What a message calls the type [type].
+positional fn name_of(types: &Types.Table, type: u32) -> [u8] {
+  let row = types.row(type)
+  if row.is.form == .plain { return row.is.kind.name() }
+  if row.is.form == .view { return "a view" }
+  if row.is.form == .array { return "an array" }
+  return types.run(row.is.name)
+}
+
+// The name of the open type number [n] of [f].
+positional fn open_name(types: &Types.Table, f: Modules.Function, n: u64) -> [u8] {
+  for one in types.types(f.opens) {
+    let row = types.row(one)
+    if u64(row.is.count) == n { return types.run(row.is.name) }
+  }
+  return "T"
+}
+
+/// Tells into [book] each call of the function whose code is [body] that gives a type which cannot be compared or
+/// ordered to one that does that.
+export positional fn check(
+  types: &Types.Table,
+  m: &Modules.Module,
+  body: &Core.Body,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+) {
+  for step in body.steps {
+    if step.op != .call { continue }
+    let to = m.functions.get(step.number) else { continue }
+    if to.compares == 0 and to.ranks == 0 { continue }
+    let given = types.types(step.other)
+    for n in 0..min(length(given), 16) {
+      let type = given[n]
+      let row = types.row(type)
+      // A secret among them is told as one (`SEC07`).
+      if type == 0 or row.traits & (.hides | .leads) != .none { continue }
+      let has_view = to.compares & at_level(n, 0) != 0 and row.traits & .holds_view != .none
+      var is_ranked = to.ranks & at_level(n, 0) != 0
+      for g in 1..4u32 {
+        if to.ranks & at_level(n, g) == 0 { continue }
+        if (body.handed[sat(step.extra + g - 1)] else Core.Handed()).is == .nothing { is_ranked = true }
+      }
+      let lacks_order = is_ranked and not may_rank(&types, type)
+      if not has_view and not lacks_order { continue }
+      let at = tree.span(step.node)
+      book.tell(
+        .T011,
+        at.start,
+        at.end,
+        if has_view
+            then "This call compares values of `{a}`, but `{b}` holds a view\nhelp: Compare the elements of the view instead.\nplaceholder: false"
+            else "Without a rule this call goes by the order that `{a}` has of its own, and `{b}` has none in a `u64`\nhelp: Hand over a rule that says which of two values comes first.\nplaceholder: 0",
+        open_name(&types, to, n),
+        name_of(&types, type),
+      )
+      break
+    }
+  }
+}

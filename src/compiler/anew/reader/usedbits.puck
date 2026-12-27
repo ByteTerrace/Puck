@@ -78,8 +78,7 @@ positional fn is_exact(c: &Writing.Writer, node: u32, type: u32, bits: u32, widt
   let is = c.s.row(type).is
   let by = c.s.types_in(is.by)
   let many = if length(by) == 1 then by[0] else Amounts.number(&c.s.desk, is.count)
-  let more = Amounts.worked(&c.s.desk, .add, bits, Amounts.number(&c.s.desk, sat(width - 1)), false)
-  if more != 0 and Amounts.worked(&c.s.desk, .divide, more, Amounts.number(&c.s.desk, width), false) == many { return true }
+  if is_by_form(&c, many, bits, width) { return true }
   let open = alone(&c, bits, alone(&c, many, 0))
   if open == nowhere {
     unproved(&c, node, bits, width)
@@ -117,6 +116,56 @@ positional fn is_exact(c: &Writing.Writer, node: u32, type: u32, bits: u32, widt
   }
   if high - low < most_tried { return true }
   unproved(&c, node, bits, width)
+  return false
+}
+
+// A number as one that is left open, or what is made of such, and a constant that is added to it. The first is 0 for a
+// constant alone.
+positional struct Sum { of: u32 plus: i64 }
+
+positional fn sum(c: &Writing.Writer, type: u32) -> Sum {
+  var at = type
+  var plus: i64 = 0
+  while true bound Desks.most_nested {
+    if let count = Amounts.known(&c.s.desk, at) { return (0, wrap(plus + count)) }
+    let op = Amounts.op_of(c.s.row(at).is)
+    let of = Amounts.by(&c.s.desk, at)
+    let a = of[0] else { break }
+    let b = of[1] else { break }
+    if op != .add and op != .subtract { break }
+    if let count = Amounts.known(&c.s.desk, b) {
+      plus = if op == .add then wrap(plus + count) else wrap(plus - count)
+      at = a
+    } else if let count = Amounts.known(&c.s.desk, a) {
+      if op == .subtract { break }
+      plus = wrap(plus + count)
+      at = b
+    } else {
+      break
+    }
+  }
+  return (at, plus)
+}
+
+// Whether [many] elements of [width] bits are by their form just as many as [bits] take: `(bits + width - 1) / width`,
+// or `many * width` for all of them, each with constants that are added on the way.
+positional fn is_by_form(c: &Writing.Writer, many: u32, bits: u32, width: u32) -> bool {
+  let (count, more) = sum(&c, many)
+  let (used, behind) = sum(&c, bits)
+  if used == 0 { return count == 0 and wrap(behind + (width - 1)) / max(i64(width), 1) == more }
+  let of = Amounts.by(&c.s.desk, count)
+  if Amounts.op_of(c.s.row(count).is) == .divide and (Amounts.known(&c.s.desk, of[1] else 0) else 0) == width {
+    let (whole, plus) = sum(&c, of[0] else 0)
+    if whole == used { return wrap(plus + more * width - behind) == width - 1 }
+  }
+  let by = Amounts.by(&c.s.desk, used)
+  if Amounts.op_of(c.s.row(used).is) != .multiply { return false }
+  for nth in 0..2 {
+    if (Amounts.known(&c.s.desk, by[nth] else 0) else 0) != width { continue }
+    let (one, plus) = sum(&c, by[1 - nth] else 0)
+    let left: i64 = wrap((more - plus) * width - behind)
+    if one == count and left >= 0 and left < width { return true }
+  }
   return false
 }
 

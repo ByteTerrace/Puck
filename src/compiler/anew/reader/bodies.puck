@@ -208,6 +208,20 @@ positional fn bind(c: &Writing.Writer, node: u32) {
   let found = given_to(&c, node, part, c.s.after(node, part), type, is_dropped)
   if is_dropped { return }
   let is_sum = Lettings.is_sum(&c, part)
+  // All of an array, as `row.v[..]`, is that array, and no `var` without a type can go on from it to a part.
+  if changes and type == 0 and c.s.kind(part) == .Part and c.s.part(part, 1) == nowhere
+      and c.s.part(part, 2) == nowhere {
+    let of = c.s.row(Calling.hint(&c, c.s.first(part))).is
+    if of.form == .array {
+      c.s.tell(
+        .T026,
+        node,
+        "A binding of type `{a}` must keep the same place",
+        c.s.kept.joined(["&", Typing.told(&c.s, Calling.hint(&c, c.s.first(part)))]),
+        "",
+      )
+    }
+  }
   Lettings.names(&c, nameable(&c, found, part), type, node, part, token, changes, is_sum)
 }
 
@@ -1422,14 +1436,14 @@ positional fn listed_turns(
     state.is_right = false
     return 0
   }
-  let from = d.constant(index(&c, parts.from) else nowhere)
-  let until = d.constant(index(&c, parts.until) else nowhere)
-  let a = from else {
+  let first = index(&c, parts.from)
+  let second = index(&c, parts.until)
+  let a = d.constant(first) else {
     c.s.kept.push(&c.s.unsure, parts.from)
     state.is_right = false
     return 0
   }
-  let b = until else {
+  let b = d.constant(second) else {
     c.s.kept.push(&c.s.unsure, parts.until)
     state.is_right = false
     return 0

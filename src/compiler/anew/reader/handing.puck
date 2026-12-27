@@ -242,14 +242,15 @@ export positional fn block_call(c: &Writing.Writer, node: u32, local: u32) -> Ty
 /// The call [node] of the function that [found], a value of an entry, says: the function that chooses takes the number
 /// of that first.
 export positional fn entry_call(c: &Writing.Writer, node: u32, found: Writing.Found) -> Typed {
-  let is = c.s.row(found.type).is
-  let at = Dispatching.chooser(&c, found.value)
+  let value = Constants.callable(&c, found.value)
+  let is = c.s.row(c.draft.type_of(value)).is
+  let at = Dispatching.chooser(&c, value)
   if at == nowhere { return Typed() }
   let step = Core.Step(op = .call, type = is.of, node = node, number = at)
   let parts = c.s.listed(is.parts)
   // A constant that is no table has one function, which is known.
   let f = c.s.m.functions.get(at) else Modules.Function()
-  return matched(&c, node, step, parts, if f.params.count > length(parts) then found.value else nowhere)
+  return matched(&c, node, step, parts, if f.params.count > length(parts) then value else nowhere)
 }
 
 positional fn matched(c: &Writing.Writer, node: u32, step: Core.Step, parts: [Types.Part], lead: u32) -> Typed {

@@ -12,6 +12,7 @@
 module Auditing
 import Abodes
 import Callorder
+import Comparables
 import Core
 import Effects
 import Grammar
@@ -179,7 +180,11 @@ export positional fn summaries(
   if not order.sort(&m, &from) { return false }
   let effects = stack(Effects.Effects)
   if not effects.work(&types, &m, &order, &tree, &from) { return false }
-  for k in 0..m.functions.count { open_rows(&types, &m, k, &keep) }
+  for k in 0..m.functions.count {
+    open_rows(&types, &m, k, &keep)
+    // The reader noted each `rank` as if it ran in any case. The walks below say under what it does.
+    if Callorder.has_code(&m, k) { if let row = &m.functions.used()[k] { row.ranks = 0 } }
+  }
   for g in 0..order.count {
     let group = order.group(g)
     var is_new = true
@@ -190,9 +195,12 @@ export positional fn summaries(
         let f = m.functions.get(at) else { continue }
         let body = stack(Core.Body)
         if not Core.show(&m.core, f.code, &body) { continue }
-        let compared = Secrecies.compares(&types, &m, at, &body)
-        if compared != (f.compares | f.ranks) {
-          if let row = &m.functions.used()[at] { row.compares = row.compares | compared }
+        let asked = Comparables.asked(&types, &m, at, &body)
+        if asked.compares != f.compares or asked.ranks != f.ranks {
+          if let row = &m.functions.used()[at] {
+            row.compares = asked.compares
+            row.ranks = asked.ranks
+          }
           is_new = true
         }
         if keeps(&types, &m, others, at, &facts, &keep, &from) { is_new = true }
@@ -225,6 +233,7 @@ export positional fn function(
   let s = stack(Secrecies.Secrecies)
   if not s.work(&types, &m, at, &body, [], &from) { return false }
   SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book)
+  Comparables.check(&types, &m, &body, &tree, &book)
   let l = stack(Lifetimes.Lifetimes(body = body))
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
   LifetimeTells.tell(&l, &types, &m, at, &tree, &book)

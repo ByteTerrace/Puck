@@ -171,7 +171,7 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
 /// value, where what stands around would have to run before the arms or could not go on behind one. Such a `match` is
 /// read where only names and numbers stand in front of it and no arm leaves or changes a variable.
 export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
-  if only_says(&c, node) else false { return }
+  if only_says(&c, node) { return }
   var at = node
   var above = c.s.tree.parent(at)
   while at != 0 and c.s.kind(above) == .Group and c.s.count(above) == 1 bound nowhere {
@@ -180,9 +180,9 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   }
   if at == 0 { return }
   let around = c.s.kind(above)
-  let ends = around == .Let or around == .Var or around == .Return or around == .Value
+  let is_value_line = around == .Let or around == .Var or around == .Return or around == .Value
   // All that the line gives or stores.
-  if ends and at == c.s.part(above, sat(c.s.count(above) - 1)) { return }
+  if is_value_line and at == c.s.part(above, sat(c.s.count(above) - 1)) { return }
   if around == .Assign and at == c.s.part(above, 1) { return }
   while above != 0 and not is_a_line(c.s.kind(above)) bound nowhere { above = c.s.tree.parent(above) }
   let line = c.s.kind(above)
@@ -204,12 +204,15 @@ positional fn is_a_line(kind: Grammar.SyntaxKind) -> bool {
 }
 
 // Whether each arm of the `match` [node] is one value, or one such `match`.
-positional fn only_says(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+positional fn only_says(c: &Writing.Writer, node: u32) -> bool { return nested_only_says(&c, node) else false }
+
+positional fn nested_only_says(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
   var arm = c.s.after(node, c.s.first(node))
   while arm != nowhere bound nowhere {
     let body = c.s.part(arm, sat(c.s.count(arm) - 1))
     let one = c.s.first(body)
-    let says = (c.s.kind(one) == .Value and c.s.count(one) == 1) or (c.s.kind(one) == .Match and only_says(&c, one))
+    let says = (c.s.kind(one) == .Value and c.s.count(one) == 1)
+        or (c.s.kind(one) == .Match and nested_only_says(&c, one))
     if c.s.count(body) != 1 or not says { return false }
     arm = c.s.after(node, arm)
   }
@@ -252,7 +255,9 @@ positional fn disturbs(c: &Writing.Writer, node: u32) -> bool {
     let kind = c.s.kind(one)
     if kind == .Return or kind == .Break or kind == .Continue { return true }
     if kind == .Assign {
+      // With a sign, as in `y += 1`, the place is the first part of the sum.
       var to = c.s.first(one)
+      if c.s.tree.adds(one) { to = c.s.first(to) }
       while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere { to = c.s.first(to) }
       if c.s.kind(to) == .Name and c.draft.find(c.s.name(to, 0)) != nowhere { return true }
     }

@@ -7,6 +7,7 @@ import Constants
 import Core
 import Edges
 import Exacts
+import Modules
 import Naming
 import Operators
 import People
@@ -267,12 +268,35 @@ export positional fn wants_borrowed(c: &Writing.Writer, want: u32) -> u32 {
   return if c.s.row(want).is.form == .view then want else 0
 }
 
+/// Whether [node] is a field or an input that `tick` and `begin` name, or a member of one, of which there is no
+/// reference: only what holds arrays is always in its place.
+export positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
+  if not c.plays { return false }
+  var at = node
+  while c.s.kind(at) == .Select or (c.s.kind(at) == .Group and c.s.count(at) == 1) bound nowhere { at = c.s.first(at) }
+  if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { return false }
+  let what = c.s.meaning(c.s.name(at, 0))
+  let type = if what.means == .field then (c.s.parts(c.s.m.state)[what.at] else Types.Part()).type
+      else if what.means == .input then (c.s.m.inputs.get(what.at) else Modules.Input()).type
+      else 0
+  return type != 0 and c.s.row(type).traits & .in_place == .none
+}
+
+/// Tells that no reference leads to what [node] takes or stands before.
+export positional fn no_reference(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", ""
+  )
+  return c.broken()
+}
+
 /// `&x`: where something lies, so that whoever gets it writes there. [given] is what `x` gave.
 export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Found, want: u32) -> Writing.Found {
   let x = c.s.first(node)
   if c.s.kind(Typing.ungrouped(&c.s, x)) == .List { return Written.no_room_in(&c, x) }
   let found = Settling.settled(&c, given, wants_borrowed(&c, want), x)
   if found.is == .broken { return found }
+  if is_value_field(&c, x) { return no_reference(&c, node) }
   if found.is == .place {
     if not found.writes {
       Naming.cannot_borrow(&c.s, x, node)

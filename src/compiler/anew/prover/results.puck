@@ -175,13 +175,16 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
       let factor = k.body.numbers[own.number] else { return Bounds.any }
       let divisor = k.body.numbers[own.other] else { return Bounds.any }
       if not Edges.End().is_below(divisor) { return Bounds.any }
-      // A factor over itself changes nothing, and no product is made: that of a long number would be given up on.
-      if factor == divisor { return x }
-      let whole = Bounds.result(.multiply, x, Bounds.only(factor))
-      if whole.is_empty() { return whole }
+      // What both have in common goes away first: the product with a great unit is past what an end holds, also where
+      // the number that it comes to is small. So a factor over itself changes nothing.
+      let common = Edges.common_divisor(factor, divisor)
+      let up = factor.quotient(common)
+      let down = divisor.quotient(common)
+      let whole = if up == Edges.of(1) then x else Bounds.result(.multiply, x, Bounds.only(up))
+      if whole.is_empty() or down == Edges.of(1) { return whole }
       return Bounds.Range(
-        low = Intervals.floor(whole.low, divisor),
-        high = Intervals.floor(whole.high.turned(), divisor).turned(),
+        low = Intervals.floor(whole.low, down),
+        high = Intervals.floor(whole.high.turned(), down).turned(),
         nonzero = whole.nonzero,
       )
     }

@@ -126,7 +126,9 @@ positional fn block(
   let frame: &[u8] = room.zeros(i.bytes)
   let input = stack(Domains.Input)
   var made: u64 = 0
-  for place in 0..count {
+  // Both ways of counting give far less than a `u32` holds.
+  let turns: u32 = u32(min(count, u64(greatest(u32))))
+  for place in 0..turns {
     let is_made = if is_all then Exhausting.nth(&i, &room, place, &input) else Corners.make(&i, &room, place, &input)
     if room.short { return refuse(&p, &room, ["the system gives no memory"]) }
     if not is_made { continue }
@@ -290,10 +292,11 @@ positional fn is_never(v: &Versions.Versions, row: u32, nth: u32) -> bool {
   let body = stack(Pir.Body)
   let own = v.o.m.functions.get(row) else { return false }
   if not Pir.show(of = &v.o.m, function = own, to = &body) { return false }
-  let store = first(for s in body.steps where s.op == .store and s.number == i64(conditions_at + nth)) else {
+  let store = first(for s in body.steps where s.op == .store and s.number == i64(sat(conditions_at + nth))) else {
     return false
   }
-  let value = body.values[Pir.reads(of = &body, step = store)[0] else Pir.nowhere] else { return false }
+  let operand: u32 = Pir.reads(of = &body, step = store)[0] else Pir.nowhere
+  let value = body.values[operand] else { return false }
   let made = body.steps[value.step] else { return false }
   if made.op != .constant or made.extra.count != 1 { return false }
   return (body.numbers[made.extra.at] else 1) == 0

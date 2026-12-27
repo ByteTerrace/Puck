@@ -199,6 +199,19 @@ export positional fn chooser_name(c: &Writing.Writer, name: u32, nth: u32) -> u3
   return c.s.run(c.s.kept.joined([c.s.text(name), "'call", last]))
 }
 
+/// The function [value] as one that can be called. The element of a table that a constant takes is a function still,
+/// and the call of it in the code of a constant goes to the one that chooses, with the number of the element.
+export positional fn callable(c: &Writing.Writer, value: u32) -> u32 {
+  let d = &c.draft
+  var is = c.s.row(d.type_of(value)).is
+  let step = d.maker(value)
+  if not c.is_constant or is.form != .entry or is.name != 0 or step.op != .look_up { return value }
+  let own = c.s.m.constants.get(step.number) else { return value }
+  is.name = chooser_name(&c, own.name, 0)
+  is.home = if own.home == 0 then c.s.m.name else own.home
+  return d.pure(Core.Step(op = .raw, type = c.s.typed(is)), stack([d.reads(step)[0] else nowhere]))
+}
+
 // The element [made] of the constant [own] of the module [home] with the number [nth]: each function in it is that
 // number, of the type of the place with the name of the function that chooses there. While a constant is made it is a
 // function still.

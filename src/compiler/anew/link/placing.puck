@@ -279,7 +279,7 @@ positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &Build
   l.see(&m)
   let before = l.clock
   let began = Clocks.now(before)
-  Waves.make(l.crew, l.hands, &l.keys.seen, l.names, l.goal, jobs.used(), &l.room, &by)
+  Waves.make(l.crew, l.hands, &m, &l.keys.seen, l.names, l.goal, jobs.used(), &l.room, &by)
   wrap(l.spent += Clocks.now(before) - began)
   for k in 0..jobs.count {
     let job = jobs.get(k) else { break }
@@ -373,14 +373,15 @@ positional fn gather(
         one = fresh.get(taken) else { return false }
         sat(taken += 1)
       }
-      let made = (if is_new then l.piece(&m, one, &cache, &told) else l.had(one.name, one.wide)) else { return false }
       if is_new {
+        let own = l.piece(&m, one, &cache, &told) else { return false }
         if one.wide {
-          enter(&l.room, &l.wide_at, one.name, wrap(l.room.put(&l.wide, made) + 1))
+          enter(&l.room, &l.wide_at, one.name, wrap(l.room.put(&l.wide, own) + 1))
         } else {
-          enter(&l.room, &l.low_at, one.name, wrap(l.room.put(&l.low, made) + 1))
+          enter(&l.room, &l.low_at, one.name, wrap(l.room.put(&l.low, own) + 1))
         }
       }
+      let made = l.had(one.name, one.wide) else { return false }
       enter(&l.room, &r.at, made.name, wrap(l.room.put(&r.pieces, made) + 1))
       for x in made.fixups { if x.sort == .function { l.want(&r, x.symbol) } }
       for x in made.fixups {
@@ -658,7 +659,7 @@ positional fn lay_out(
       let there = guessed[twin] else 0
       let away: u32 = if there > offset then there - offset else wrap(offset - there)
       // What is in between moves things apart by far less than half of what a call reaches.
-      if away >= reach / 2 and not any(for one in far.used() { one == x.symbol }) {
+      if away >= reach / 2 and not any(for had in far.used() { had == x.symbol }) {
         l.room.push(&far, x.symbol)
       }
     }

@@ -473,32 +473,3 @@ export positional fn work(
   }
   return true
 }
-
-/// The types that are left open whose values the function [of] of [m] compares, ranks or hashes, itself or through
-/// what it calls: a bit for each. What it calls has to say its own first.
-export positional fn compares(types: &Types.Table, m: &Modules.Module, of: u32, body: &Core.Body) -> u64 {
-  let f = m.functions.get(of) else { return 0 }
-  var made = f.compares | f.ranks
-  if f.opens == 0 { return made }
-  for step in body.steps {
-    if step.op == .equal or step.op == .unequal or step.op == .hash or step.op == .rank {
-      let v = body.values[body.read(step, 0)] else { continue }
-      made = made | open_bit(&types, v.type)
-    } else if step.op == .is_same {
-      made = made | open_bit(&types, step.number)
-    } else if step.op == .call {
-      let to = m.functions.get(step.number) else { continue }
-      let given = types.types(step.other)
-      for n in 0..length(given) {
-        if (to.compares | to.ranks) & SecretShapes.bit(n) != 0 { made = made | open_bit(&types, given[n]) }
-      }
-    }
-  }
-  return made
-}
-
-// The bit of the open type that [type] is or is an array of, or none.
-positional fn open_bit(types: &Types.Table, type: u32) -> u64 {
-  let row = types.row(SecretShapes.element_of(&types, type))
-  return if row.is.form == .open then SecretShapes.bit(row.is.count) else 0
-}
