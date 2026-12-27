@@ -153,7 +153,6 @@ export state {
   again_ticks: u32 in 1..past_most = 60
   again_runs: u32 in 0..=again_most = 0
   walked_again: u64 = 0                      /// How many ticks were walked again.
-  is_nudged: u32 in 0..=line_most = line_most
   views: Views = .none
   fault: Fault = Fault()
   commands: [Bindings.Bind; 32]
@@ -168,6 +167,12 @@ begin {
 
 tick {
   ticks = wrap(ticks + 1)
+  // Check before the next step can hide a difference by clamping at an edge or putting both on a post.
+  for n in 0..count {
+    let delay = state.delay_of(n)
+    let due = state.before(delay)
+    if followers[n] != due { state.blame(rule = .follower, at = n, is = floor(followers[n].pos.x * 65536), due = floor(due.pos.x * 65536)) }
+  }
   let is_idle = told.on == 0 and told.began == 0 and told.ended == 0 and told.way == 0 and told.way_too == 0
   quiet = if is_idle then sat(quiet + 1) else 0
   state.hold_commands(told.on, told.began, told.ended)
@@ -446,6 +451,13 @@ example {
   Bindings.is_on(given = given, command = home)
 }
 
+example {
+  let own = stack(State)
+  own.followers[0].pos.x = least_step
+  tick(own = &own, told = Bindings.Given())
+  own.fault.rule == .follower
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
@@ -474,9 +486,10 @@ export fn look_at(own: &State, who: asker in 0..askers, at: Views) -> bool {
 
 /// Moves one follower by the least step there is. [State.fault] has to name that one in the next tick.
 export fn nudge(own: &State, who: asker in 0..askers, nth: u32 in 0..line_most) -> bool {
+  if nth >= own.count { return false }
   let x = own.followers[nth].pos.x
   own.followers[nth].pos.x = if x > 0 then x - least_step else x + least_step
-  return nth < own.count
+  return true
 }
 
 /// Puts the walker on the lamp [lamp].
