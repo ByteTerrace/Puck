@@ -219,8 +219,9 @@ pass figures: graphics(screen, blend = over) {
       let lies = latest(game.now.hero.husk.stands)
       let look = Pilot.Look(v = (3, -18), stands = 0)
       let turned = if lies then float32(0.25) else (1 - left) * 1.2
-      let light = Pilot.husk(p = (p.x * side, p.y + 1), look = look, turned = turned, sharp = sharp)
-      return (light * smooth(from = 0, to = 0.4, x = left), 0)
+      let shell = Pilot.husk(p = (p.x * side, p.y + 1), look = look, air = haze * 1.7, turned = turned, sharp = sharp)
+      let there = shell.cover * smooth(from = 0, to = 0.4, x = left)
+      return (shell.color * there, there)
     }
     let side: float32 = if latest(game.now.hero.now.faces) < 0 then -1 else 1
     let look = Pilot.Look(
