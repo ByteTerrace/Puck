@@ -15,8 +15,8 @@ const width = Greenhouse.width
 const height = Greenhouse.height
 const kept = SpatialGrid.most_kept
 const sight = 1.5
-// The most by which a moth in darkness turns to one side, in the units of a gradient of light.
-const wander = 10
+/// The most by which a moth in darkness turns to one side, in the units of a gradient of light.
+export const wander = 10
 
 /// Number of steering decisions exposed to Watch each turn.
 export const ears = 16

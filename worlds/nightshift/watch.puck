@@ -338,7 +338,7 @@ fn supply(
   if age == 0 { own.refills = 0 }
   for i in 0..3 {
     var n: u32 in 0..=5 = if age == 0 then 5 else own.crates[i]
-    if age % 900 == 0 and n < 5 { n += 1 sat(own.refills += 1) }
+    if age % Shift.interval == 0 and n < 5 { n += 1 sat(own.refills += 1) }
     let crate = Stores.depots[i]
     if age > 0 and bag < 4 and all(abs(at - crate) <= 1) and Greenhouse.reaches(at = at, crate = crate) {
       let taken = min(n, 4 - bag)
@@ -549,8 +549,9 @@ fn aim(p: fixed64x2, glow: [[u8 in 0..=Light.power; w]; h], draw: u32) -> fixed6
   let t = Greenhouse.tile(at = p)
   let power = glow[t.y][t.x]
   if power == 0 {
-    let pick = Random.below(draw = draw, n = 441)
-    return (fixed64(pick % 21) - 10, fixed64(pick / 21) - 10, 0)
+    let width: u32 = Moths.wander * 2 + 1
+    let pick = Random.below(draw = draw, n = width * width)
+    return (fixed64(pick % width) - Moths.wander, fixed64(pick / width) - Moths.wander, 0)
   }
   if power == 12 { return (t.y + 0.5 - p.y, p.x - (t.x + 0.5), 0) }
   let x = clamp(t.x, 1, w - 2)
@@ -584,6 +585,7 @@ fn hear(own: &State, i: u32, previous: fixed64x3, goal: fixed64x3, pull: fixed64
 example {
   let own = stack(State)
   let glow = stack([[u8 in 0..=Light.power; w]; h])
+  aim(p = (5.5, 5.5), glow = glow, draw = 0) == (-Moths.wander, -Moths.wander, 0)
   glow[5][5] = 11
   glow[5][6] = 12
   let toward = aim(p = (5.5, 5.5), glow = glow, draw = 0)
