@@ -13,6 +13,7 @@ export struct Run {
   vertical: Orbit.Ledger
   age: u32 in 0..=Orbit.duration = 0
   command: u8 = 0
+  issued: u64 = 0
   boarded: u32? = none
   result: Result = .flying
 }
@@ -109,14 +110,15 @@ script fingerprint() {
   }
   let e = hash(course, hash(rest, hash(jets, hash(pilot.ticks_left, hash(pilot.running, d)))))
   let f = hash(totals, hash(forecast, hash(branches, hash(horizon, e))))
-  digest = MulCrc.hash(data = tape[..], seed = hash(wrong, hash(era, f)))
-  beat = Orbit.Beat(era = era, age = run.age, ship = run.ship)
+  digest = MulCrc.hash(data = tape[..], seed = hash(wrong, hash(era, hash(run.issued, f))))
+  beat = Orbit.Beat(era = era, age = run.age, ship = run.ship, issued = run.issued)
 }
 
 fn advance(own: &State, command: u8) {
   let i = own.run.age
   if i >= Orbit.duration { return }
   let before = own.run.ship
+  wrap(own.run.issued += Orbit.entry(index = i, command = command))
   own.tape[i] = command
   own.run.age += 1
   own.run.command = if before.fuel == 0 then 0 else command
@@ -225,8 +227,18 @@ fn predict(own: &State) {
   }
 }
 
+fn verify_tape(own: &State) {
+  // Rewind can destroy evidence. Check the stored bytes before reading or replacing them.
+  var recorded: u64 = 0
+  for j in 0..own.run.age {
+    if own.tape[j] != 0 { wrap(recorded += Orbit.entry(index = j, command = own.tape[j])) }
+  }
+  own.wrong.compare(what = .tape, at = own.clock, number = own.run.age, expected = own.run.issued, got = recorded)
+}
+
 tick {
   sat(clock += 1)
+  state.verify_tape()
   fingerprint()
   if pad.is_pressed(.west) {
     state.rewind()
@@ -330,6 +342,15 @@ example {
   far.run.ship.y.v = greatest(fixed64)
   far.advance(command = 0)
   far.wrong.what == .overflow
+}
+
+example {
+  let own = stack(State)
+  own.launch(_who = 0, course = .manual)
+  own.advance(command = 1)
+  own.tape[0] = 2
+  tick(own = &own)
+  own.wrong.what == .tape and own.wrong.count == 1
 }
 
 world moon {

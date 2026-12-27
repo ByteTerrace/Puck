@@ -19,7 +19,12 @@ export struct Ship {
   fuel: u32 in 0..=tank = tank
 }
 
-export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship }
+export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship issued: u64 = 0 }
+
+// Include requests after fuel runs out. They are still part of the tape.
+export fn entry(index: u32, command: u8) -> u64 {
+  return if command == 0 then 0 else hash(command, index)
+}
 
 // The exact incoming speed in sixtieths of a raw step includes the unspent impulse.
 // Carry the midpoint numerator through a second divider. Halving pull.step loses odd bits.
@@ -203,7 +208,7 @@ example {
   edge == Axis(p = greatest(fixed64), v = 1)
 }
 
-export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow }
+export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow tape }
 export struct Report {
   what: Fault = .clear
   tick: u64 = 0
