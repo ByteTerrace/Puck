@@ -1,0 +1,36 @@
+/// Structs that a loop carries are swapped with one in memory and handed to a function that gives one back: what a call
+/// was given first is read before what fills its later arguments is written.
+module StructsThatATurnSwaps
+struct S0 { m0: u64 m1: u64 m3: u64 m4: u64 m5: u64 m7: u64 m8: u64 m9: u64 }
+fn made(n: u64 in 0..1000) -> S0 {
+  return S0(m0 = n, m1 = n + 1, m3 = n + 2, m4 = n + 3, m5 = n + 4, m7 = n + 5, m8 = n + 6, m9 = n + 7)
+}
+fn pass0(a: S0, b: S0) -> S0 {
+  var x = a
+  return x
+}
+fn run() -> u64 {
+  var v0 = made(n = 10)
+  var v1 = made(n = 20)
+  var v2 = made(n = 30)
+  var v3 = made(n = 40)
+  let v4 = stack([S0; 1])
+  v4[0] = made(n = 50)
+  v1 = v4[0]
+  for i0 in 0..4 {
+    let t = v4[0]
+    v4[0] = v2
+    v2 = t
+    if i0 == 0 {
+      v0 = v1
+      v2 = v3
+    } else {
+      v1 = pass0(a = v3, b = v2)
+      v4[0] = v1
+    }
+    v3 = pass0(a = v0, b = v2)
+    v3 = if i0 == 0 then v3 else v2
+  }
+  return v4[0].m9
+}
+example { run() == 57 }
