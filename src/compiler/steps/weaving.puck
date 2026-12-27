@@ -560,7 +560,16 @@ export positional fn hands(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
   var atom = w.l.body.value(as_).first
   while atom != nowhere bound greatest(u32) {
     let one = w.l.body.value(atom)
-    if is_marked(&w, atom) { hands_atom(&w, w.l.atom(v, one.nth), atom, &to) }
+    if is_marked(&w, atom) {
+      let there = w.l.atom(v, one.nth)
+      let maker = w.l.body.maker(v)
+      // A place, or a number of 256 bits, that only another variant would hold is a zero as for any other atom.
+      if there == nowhere and maker.op == .variant and one.nth == 0 {
+        w.l.c.room.push(&to, w.l.tag_of(maker, w.l.class(atom)))
+      } else {
+        hands_atom(&w, there, atom, &to)
+      }
+    }
     atom = one.next
   }
 }
