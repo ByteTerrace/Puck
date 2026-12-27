@@ -1,0 +1,679 @@
+/// The courts share a clock for blows. The sea has a clock of its own.
+module Courts
+
+export const across: u32 = 128
+export const most: u32 = 1024
+export const whole: u8 = 120
+const cells = across * across
+const flags: u32 = 8
+const wall: i32 = 1800
+const beat: u32 = 30
+
+export struct Keep { at: fixed64x2 life: i32 }
+
+export struct Order {
+  to: u32 in 0..cells
+  fighting: bool
+  swim: bool = false
+  fresh: bool
+  used: bool = false
+  distance: [u16; cells]
+}
+
+export struct Armies {
+  keeps: [Keep; 2]
+  living: [u32 in 0..=most; 2]
+  at: [[fixed64x2; most]; 2]
+  way: [[fixed64x2; most]; 2]
+  life: [[u8; most]; 2]
+  struck: [[u32; most]; 2]
+  picked: [[bool; most]; 2]
+  born: [u32; 2]
+  fallen: [u32; 2]
+  drowned: [u32; 2]
+  limit: u32 in 0..=most = 0
+  orders: [[Order; flags]; 2]
+  flag: [[u32 in 0..=flags; most]; 2]
+  full: [bool; 2]
+  seed: u32
+  fault: Fault = .clean
+  busiest: u32 = 0
+}
+
+export enum Fault { clean sort dead blows census }
+
+export fn count_fallen(own: &Armies, court: u32 in 0..2) -> u32 { return own.fallen[court] }
+export fn count_drowned(own: &Armies, court: u32 in 0..2) -> u32 { return own.drowned[court] }
+
+positional fn shore(p: fixed64x2) -> fixed64x2 in 0..=127 { return clamp(p) }
+positional fn square(p: fixed64x2) -> fixed64 {
+  let v: fixed64x2 in -127..=127 = clamp(p)
+  return sum(v * v)
+}
+
+// At exactly half a cell the courts round in opposite directions.
+positional fn axis(x: fixed64, c: u32 in 0..2) -> u32 in 0..across {
+  let a: fixed64 in 0..=127 = clamp(x)
+  return if c == 0 then u32(floor(a + 0.5)) else 127 - u32(floor(127.5 - a))
+}
+positional fn cell(p: fixed64x2, c: u32 in 0..2) -> u32 in 0..cells {
+  return axis(p.y, c) * across + axis(p.x, c)
+}
+positional fn point(k: u32 in 0..cells) -> fixed64x2 in 0..=127 {
+  return (fixed64(k % across), fixed64(k / across))
+}
+positional fn height(board: [[i32; across]; across], k: u32 in 0..cells) -> i32 {
+  return board[k / across][k % across]
+}
+positional fn beside(k: u32 in 0..cells, d: u32 in 0..4) -> u32 in 0..cells {
+  if d == 0 and k % across < 127 { return k + 1 }
+  if d == 1 and k % across > 0 { return k - 1 }
+  if d == 2 and k < cells - across { return k + across }
+  if d == 3 and k >= across { return k - across }
+  return k
+}
+
+fn birth(own: &Armies, c: u32 in 0..2, width: u32 in 1..=32) {
+  let i = own.living[c]
+  if i >= own.limit { return }
+  let n = wrap(u32(own.born[c] + own.seed)) % (width * width)
+  let half = fixed64(width - 1) / 2
+  let offset: fixed64x2 = (fixed64(n % width) - half, fixed64(n / width) - half)
+  own.at[c][i] = shore(shore(own.keeps[c].at) + offset * (if c == 0 then 0.875 else -0.875))
+  own.way[c][i] = (0, 0)
+  own.life[c][i] = whole
+  own.struck[c][i] = 0
+  own.flag[c][i] = flags
+  own.picked[c][i] = false
+  own.living[c] = i + 1
+  wrap(own.born[c] += 1)
+}
+
+/// Restart both courts at their keeps with this many soldiers and this ceiling.
+export fn muster(own: &Armies, number: u32 in 0..=most) {
+  let seed = own.seed
+  let spots = stack([fixed64x2; 2])
+  for c in 0..2 { spots[c] = own.keeps[c].at }
+  own = Armies(seed = seed, limit = number)
+  for c in 0..2 { own.keeps[c] = Keep(at = spots[c], life = wall) }
+  for c in 0..2 {
+    for i in 0..number {
+      own.birth(
+        c = c,
+        width = if number <= 64 then 8 else if number <= 100 then 10 else if number <= 512 then 23 else 32,
+      )
+    }
+  }
+}
+
+export fn begin_match(own: &Armies, seed: u32, keeps: [fixed64x2; 2]) {
+  own = Armies(seed = seed)
+  for c in 0..2 { own.keeps[c] = Keep(at = shore(keeps[c]), life = wall) }
+  own.limit = 64
+  for c in 0..2 { for i in 0..64 { own.birth(c = c, width = 8) } }
+  own.limit = 100
+}
+
+export fn pick(own: &Armies, court: u32 in 0..2, at: fixed64x2, wide: fixed64) -> u32 {
+  var total: u32 = 0
+  let radius = clamp(wide, 0, 180)
+  for i in 0..own.living[court] {
+    let hit = square(shore(own.at[court][i]) - shore(at)) <= radius * radius
+    own.picked[court][i] = hit
+    if hit { wrap(total += 1) }
+  }
+  return total
+}
+
+/// Flags belong to groups, including those no longer picked. A ninth distinct destination leaves orders intact and
+/// raises full until the next send.
+export fn send(own: &Armies, court: u32 in 0..2, to: fixed64x2, is_fighting: bool) {
+  let c = court
+  let goal = cell(to, c)
+  let held = stack([bool; flags])
+  own.full[c] = false
+  var any_picked = false
+  for i in 0..own.living[c] {
+    let f = own.flag[c][i]
+    if own.picked[c][i] { any_picked = true } else if f < flags { held[f] = true }
+  }
+  if not any_picked { return }
+  var slot: u32 in 0..=flags = flags
+  for f in 0..flags {
+    if not held[f] and slot == flags { slot = f }
+    if held[f] and own.orders[c][f].to == goal and own.orders[c][f].fighting == is_fighting { slot = f break }
+  }
+  if slot == flags { own.full[c] = true return }
+  if not held[slot] {
+    own.orders[c][slot] = Order(to = goal, fighting = is_fighting, fresh = true)
+  }
+  for i in 0..own.living[c] { if own.picked[c][i] { own.flag[c][i] = slot } }
+}
+
+// Reverse the directed edges. A soldier can jump down a scarp.
+fn flood(order: &Order, ground: [[i32; across]; across], water: [[i32; across]; across]) {
+  let q = stack([u32 in 0..cells; cells])
+  let goal = order.to
+  if order.fresh { order.swim = not order.fighting and height(water, goal) > 900 }
+  order.fresh = false
+  order.distance = 0
+  if not order.swim and height(water, goal) > 900 { return }
+  order.distance[goal] = 1
+  q[0] = goal
+  var end: u32 in 0..=cells = 1
+  for i in 0..cells {
+    if i >= end { break }
+    let k = q[i]
+    let high = height(ground, k)
+    for d in 0..4 {
+      let j = beside(k, d)
+      if order.distance[j] != 0 or (not order.swim and height(water, j) > 900) { continue }
+      if i64(high) - height(ground, j) > 3000 { continue }
+      if end < cells {
+        q[end] = j
+        end += 1
+        order.distance[j] = sat(order.distance[k] + 1)
+      }
+    }
+  }
+}
+
+fn routes(own: &Armies, c: u32 in 0..2, tick: u32, ground: [[i32; across]; across], water: [[i32; across]; across]) {
+  for f in 0..flags { own.orders[c][f].used = false }
+  for i in 0..own.living[c] {
+    let f = own.flag[c][i]
+    if f < flags { own.orders[c][f].used = true }
+  }
+  for f in 0..flags {
+    if own.orders[c][f].used and (own.orders[c][f].fresh or tick % 16 == f * 2) {
+      own.orders[c][f].flood(ground = ground, water = water)
+    }
+  }
+}
+
+const bins = 64 * 64
+struct Crowd {
+  start: [u32 in 0..=most; bins + 1]
+  id: [u32 in 0..most; most]
+}
+positional fn bin(p: fixed64x2) -> u32 in 0..bins {
+  let a = shore(p)
+  return u32(floor(a.y / 2)) * 64 + u32(floor(a.x / 2))
+}
+
+fn blame(own: &Armies, what: Fault) { if own.fault == .clean { own.fault = what } }
+
+// Count backwards into each interval. Check the permutation against
+// positions, including the ends of empty intervals.
+fn gather(own: &Armies, c: u32 in 0..2, row: &Crowd) {
+  let n = own.living[c]
+  for i in 0..n {
+    let b = bin(own.at[c][i])
+    row.start[b] = clamp(row.start[b] + 1)
+  }
+  var total: u32 in 0..=most = 0
+  for b in 0..bins {
+    own.busiest = max(own.busiest, row.start[b])
+    total = clamp(total + row.start[b])
+    row.start[b] = total
+  }
+  row.start[bins] = total
+  for i in 0..n {
+    let b = bin(own.at[c][i])
+    let end = row.start[b]
+    if end == 0 { own.blame(what = .sort) return }
+    row.start[b] = end - 1
+    row.id[end - 1] = i
+  }
+  let seen = stack([bool; most])
+  if total != n { own.blame(what = .sort) }
+  for t in 0..n {
+    let i = row.id[t]
+    let b = bin(own.at[c][i])
+    if i >= n or seen[i] or t < row.start[b] or t >= row.start[b + 1] { own.blame(what = .sort) }
+    seen[i] = true
+  }
+}
+
+struct Meeting {
+  push: fixed64x2 in -2048..=2048 = (0, 0)
+  target: u32 in 0..=most = most
+  near: fixed64 = 2.25
+}
+
+positional fn walk(own: &Armies, rows: [Crowd; 2], c: u32 in 0..2, i: u32 in 0..most) -> Meeting {
+  let p = shore(own.at[c][i])
+  let b = bin(p)
+  var m = Meeting()
+  for side in 0..2 {
+    for y in max(0, i32(b / 64) - 1)..min(64, i32(b / 64) + 2) {
+      let left = u32(y) * 64 + u32(max(0, i32(b % 64) - 1))
+      let right = u32(y) * 64 + min(64, b % 64 + 2)
+      for t in rows[side].start[left]..rows[side].start[right] {
+        let j = rows[side].id[t]
+        if side == c and i == j { continue }
+        let d = p - shore(own.at[side][j])
+        let r = square(d)
+        if side != c and (r < m.near or (r == m.near and j < m.target)) {
+          m.near = r
+          m.target = j
+        }
+        if r < 0.64 {
+          if r == 0 {
+            let sign: fixed64 = if (side == c and i < j) == (c == 0) then 1 else -1
+            m.push = clamp(m.push + (sign * 0.2, 0))
+          } else {
+            m.push = clamp(m.push + d * (0.64 - r))
+          }
+        }
+      }
+    }
+  }
+  return m
+}
+
+positional fn allowed(
+  ground: [[i32; across]; across],
+  water: [[i32; across]; across],
+  k: u32 in 0..cells,
+  j: u32 in 0..cells,
+  swim: bool,
+) -> bool {
+  return (swim or height(water, j) <= 900) and i64(height(ground, j)) - height(ground, k) <= 3000
+}
+
+// If the sea has cut every way, approach the near bank. Test live
+// heights even on a route drawn only a tick ago.
+positional fn heading(
+  order: &Order,
+  k: u32 in 0..cells,
+  p: fixed64x2 in 0..=127,
+  ground: [[i32; across]; across],
+  water: [[i32; across]; across],
+  c: u32 in 0..2,
+) -> fixed64x2 {
+  let goal = point(order.to)
+  if k == order.to { return (0, 0) }
+  let here = order.distance[k]
+  var best = square(goal - point(k))
+  var aim: fixed64x2 = (0, 0)
+  for d in 0..4 {
+    let j = beside(k, if c == 0 then d else d ^ 1)
+    if j == k or not allowed(ground, water, k, j, order.swim) { continue }
+    let next = order.distance[j]
+    let close = square(goal - point(j))
+    if here == 0 {
+      if close >= best { continue }
+    } else {
+      if next == 0 or next >= here { continue }
+      if aim != 0 and close >= best { continue }
+    }
+    best = close
+    aim = point(j) - p
+  }
+  return aim
+}
+
+positional fn stride(v: fixed64x2, pace: fixed64 in 0..=1) -> fixed64x2 in -1..=1 {
+  if v == 0 { return (0, 0) }
+  return clamp(unit_vector(v) * pace)
+}
+
+fn move(
+  own: &Armies,
+  c: u32 in 0..2,
+  i: u32 in 0..most,
+  m: Meeting,
+  stop: bool,
+  ground: [[i32; across]; across],
+  water: [[i32; across]; across],
+) {
+  let p = shore(own.at[c][i])
+  let k = cell(p, c)
+  let depth = height(water, k)
+  let f = own.flag[c][i]
+  var swim = false
+  var aim: fixed64x2 = (0, 0)
+  if not stop and f < flags {
+    swim = own.orders[c][f].swim
+    aim = heading(&own.orders[c][f], k, p, ground, water, c)
+  }
+  let pace: fixed64 = if depth < 200 then 0.125 else 0.0625
+  var v: fixed64x2 in -1025..=1025 = clamp(stride(aim, pace) + m.push * 0.5)
+  if square(v) > pace * pace { v = stride(v, pace) }
+  if depth > 900 {
+    // The standing depth supplies the only local indication of current.
+    // On level water drift out of the central channel towards the sea.
+    var deepest = depth
+    var drift: fixed64x2 = (0, 0)
+    for d in 0..4 {
+      let j = beside(k, if c == 0 then d else d ^ 1)
+      if height(water, j) > deepest { deepest = height(water, j) drift = point(j) - point(k) }
+    }
+    if drift == 0 { drift = (0, if p.y < 63.5 or (p.y == 63.5 and c == 0) then -1 else 1) }
+    v = clamp(drift * 0.09375 + stride(aim, 0.0625))
+    swim = true
+  }
+  let dest = shore(p + v)
+  let j = cell(dest, c)
+  let x = cell((dest.x, p.y), c)
+  let y = cell((p.x, dest.y), c)
+  let open_x = allowed(ground, water, k, x, swim)
+  let open_y = allowed(ground, water, k, y, swim)
+  var next = p
+  if open_x
+      and open_y
+      and allowed(ground, water, k, j, swim)
+      and allowed(ground, water, x, j, swim)
+      and allowed(ground, water, y, j, swim) {
+    next = dest
+  } else if open_x {
+    next = (dest.x, p.y)
+  } else if open_y {
+    next = (p.x, dest.y)
+  }
+  own.way[c][i] = next - p
+}
+
+struct Volley {
+  hits: [u32; most]
+  siege: u32
+  given: u32
+}
+
+fn decide(
+  own: &Armies,
+  c: u32 in 0..2,
+  tick: u32,
+  rows: [Crowd; 2],
+  out: &Volley,
+  ground: [[i32; across]; across],
+  water: [[i32; across]; across],
+) {
+  for i in 0..own.living[c] {
+    let p = shore(own.at[c][i])
+    if own.life[c][i] == 0 { own.blame(what = .dead) continue }
+    let m = walk(&own, rows, c, i)
+    let f = own.flag[c][i]
+    let fight = f == flags or own.orders[c][f].fighting or cell(p, c) == own.orders[c][f].to
+    let siege = square(p - shore(own.keeps[1 - c].at)) <= 16
+    let stop = fight and (m.target < most or siege)
+    if stop and height(water, cell(p, c)) <= 900 and wrap(u32(tick - own.struck[c][i])) >= beat {
+      if m.target < most { wrap(out.hits[m.target] += 1) } else { wrap(out.siege += 1) }
+      own.struck[c][i] = tick
+      wrap(out.given += 1)
+    }
+    own.move(c = c, i = i, m = m, stop = stop, ground = ground, water = water)
+  }
+}
+
+fn settle(own: &Armies, c: u32 in 0..2, incoming: &Volley, water: [[i32; across]; across]) {
+  var taken = incoming.siege
+  own.keeps[c].life = i32(max(0, i64(own.keeps[c].life) - incoming.siege))
+  var n: u32 in 0..=most = 0
+  for i in 0..own.living[c] {
+    let p = shore(own.at[c][i])
+    let deep = height(water, cell(p, c)) > 900
+    let hurt = i64(incoming.hits[i]) * 15
+    wrap(taken += incoming.hits[i])
+    let left = i64(own.life[c][i]) - hurt - (if deep then 1 else 0)
+    if left <= 0 {
+      if hurt < own.life[c][i] { wrap(own.drowned[c] += 1) } else { wrap(own.fallen[c] += 1) }
+    } else if n < most {
+      own.at[c][n] = shore(p + clamp(own.way[c][i], -1, 1))
+      own.way[c][n] = own.way[c][i]
+      own.life[c][n] = u8(left)
+      own.struck[c][n] = own.struck[c][i]
+      own.picked[c][n] = own.picked[c][i]
+      own.flag[c][n] = own.flag[c][i]
+      n += 1
+    }
+  }
+  own.living[c] = n
+  if taken != incoming.given { own.blame(what = .blows) }
+  if u64(n) + own.fallen[c] + own.drowned[c] != own.born[c] { own.blame(what = .census) }
+}
+
+export fn step(own: &Armies, tick: u32, ground: [[i32; across]; across], water: [[i32; across]; across]) {
+  if own.keeps[0].life <= 0 or own.keeps[1].life <= 0 { return }
+  let rows = stack([Crowd; 2])
+  let volleys = stack([Volley; 2])
+  for c in 0..2 {
+    if tick % 60 == 0 { own.birth(c = c, width = 8) }
+    own.routes(c = c, tick = tick, ground = ground, water = water)
+    own.gather(c = c, row = &rows[c])
+  }
+  for c in 0..2 {
+    own.decide(c = c, tick = tick, rows = rows, out = &volleys[c], ground = ground, water = water)
+  }
+  for c in 0..2 { own.settle(c = c, incoming = &volleys[1 - c], water = water) }
+}
+
+// Reference walk with no bins, no ordering assumption and no early exits.
+positional fn plain(own: &Armies, c: u32 in 0..2, i: u32 in 0..most) -> Meeting {
+  var m = Meeting()
+  for side in 0..2 {
+    for j in 0..own.living[side] {
+      if side == c and i == j { continue }
+      let d = shore(own.at[c][i]) - shore(own.at[side][j])
+      let r = d.x * d.x + d.y * d.y
+      if side != c and r <= 2.25 and (m.target == most or r < m.near) { m.target = j m.near = r }
+      if r == 0 {
+        let sign: fixed64 = if (side == c and i < j) == (c == 0) then 1 else -1
+        m.push = clamp(m.push + (sign * 0.2, 0))
+      } else if r < 0.64 {
+        m.push = clamp(m.push + d * (0.64 - r))
+      }
+    }
+  }
+  return m
+}
+
+fn march(own: &Armies, c: u32 in 0..2) {
+  let _ = own.pick(court = c, at = (64, 64), wide = 180)
+  own.send(court = c, to = own.keeps[1 - c].at, is_fighting = true)
+}
+
+example {
+  let a = stack(Armies)
+  let spots = stack([fixed64x2; 2])
+  spots[0] = (3, 4)
+  spots[1] = (6, 6)
+  a.begin_match(seed = 13, keeps = spots)
+  a.muster(number = 100)
+  let rows = stack([Crowd; 2])
+  for c in 0..2 { a.gather(c = c, row = &rows[c]) }
+  for c in 0..2 {
+    for i in 0..a.living[c] {
+      let m = walk(&a, rows, c, i)
+      let r = plain(&a, c, i)
+      m.target == r.target and m.near == r.near and m.push == r.push
+    }
+  }
+  a.fault == .clean
+}
+
+fn pair(own: &Armies) {
+  own = Armies(seed = 0)
+  for c in 0..2 {
+    own.keeps[c] = Keep(at = (20 + fixed64(c) * 80, 60), life = wall)
+    own.at[c][0] = (63 + fixed64(c), 60)
+    own.life[c][0] = 15
+    own.living[c] = 1
+    own.born[c] = 1
+    own.flag[c][0] = flags
+  }
+}
+
+example {
+  let a = stack(Armies)
+  let board = stack([[i32; across]; across])
+  a.pair()
+  a.step(tick = beat, ground = board, water = board)
+  a.fallen[0] == 1 and a.fallen[1] == 1 and a.fault == .clean
+  a.pair()
+  let sea = stack([[i32; across]; across])
+  sea[60][63] = 901
+  a.life[0][0] = 1
+  a.step(tick = 1, ground = board, water = sea)
+  a.drowned[0] == 1 and a.living[0] == 0 and a.fault == .clean
+}
+
+example {
+  let a = stack(Armies)
+  let land = stack([[i32; across]; across])
+  let sea = stack([[i32; across]; across])
+  a.pair()
+  a.living[1] = 0
+  a.born[1] = 0
+  a.march(c = 0)
+  for y in 0..across { sea[y][65] = 901 }
+  for t in 1..33 { a.step(tick = t, ground = land, water = sea) }
+  a.at[0][0].x == 63.5 and a.life[0][0] == 15
+  sea[60][65] = 900
+  for t in 33..81 { a.step(tick = t, ground = land, water = sea) }
+  a.at[0][0].x > 65 and a.life[0][0] == 15
+  a.fault == .clean
+}
+
+positional fn turn(p: fixed64x2) -> fixed64x2 { return fixed64x2(127) - shore(p) }
+
+fn agrees(a: &Armies, b: &Armies, turned: bool) -> bool {
+  for c in 0..2 {
+    let s = if turned then 1 - c else c
+    if a.living[c] != b.living[s]
+        or a.keeps[c].life != b.keeps[s].life
+        or a.fallen[c] != b.fallen[s]
+        or a.drowned[c] != b.drowned[s] {
+      return false
+    }
+    for i in 0..a.living[c] {
+      let p = b.at[s][i]
+      let v: fixed64x2 in -1..=1 = clamp(b.way[s][i])
+      if a.at[c][i] != (if turned then turn(p) else p)
+          or a.way[c][i] != (if turned then -v else v)
+          or a.life[c][i] != b.life[s][i]
+          or a.struck[c][i] != b.struck[s][i]
+          or a.picked[c][i] != b.picked[s][i] {
+        return false
+      }
+    }
+  }
+  return a.fault == .clean and b.fault == .clean
+}
+
+example {
+  let a = stack(Armies)
+  let b = stack(Armies)
+  let replay = stack(Armies)
+  let spots = stack([fixed64x2; 2])
+  spots[0] = (47, 61)
+  spots[1] = (76, 63)
+  let reverse = stack([turn(spots[1]), turn(spots[0])])
+  let land = stack([[i32; across]; across])
+  let sea = stack([[i32; across]; across])
+  let other = stack([[i32; across]; across])
+  a.begin_match(seed = 17, keeps = spots)
+  b.begin_match(seed = 17, keeps = reverse)
+  replay.begin_match(seed = 17, keeps = spots)
+  for c in 0..2 {
+    a.march(c = c)
+    replay.march(c = c)
+    b.march(c = 1 - c)
+  }
+  for t in 1..361 {
+    if t == 140 {
+      for y in 60..64 {
+        sea[y][60] = 1000
+        other[127 - y][67] = 1000
+      }
+    }
+    a.step(tick = t, ground = land, water = sea)
+    b.step(tick = t, ground = land, water = other)
+    replay.step(tick = t, ground = land, water = sea)
+    agrees(a = &a, b = &b, turned = true)
+    agrees(a = &a, b = &replay, turned = false)
+  }
+  a.fallen[0] + a.fallen[1] > 0
+}
+
+// One refresh of both fields and fifteen ordinary ticks, on an open plain.
+fn column(seed: u32, number: u32 in 0..=most) -> u32 {
+  let a = stack(Armies)
+  let spots = stack([fixed64x2; 2])
+  spots[0] = (32, 62)
+  spots[1] = (95, 65)
+  a.begin_match(seed = seed, keeps = spots)
+  a.muster(number = number)
+  for c in 0..2 { a.march(c = c) }
+  let board = stack([[i32; across]; across])
+  for t in 0..16 { a.step(tick = t, ground = board, water = board) }
+  return if a.fault == .clean then a.busiest else 0
+}
+
+example {
+  column(seed = 0, number = 100) > 0
+  column(seed = 0, number = 512) > 0
+  column(seed = 0, number = most) > 0
+}
+
+example {
+  let land = stack([[i32; across]; across])
+  let sea = stack([[i32; across]; across])
+  let route = stack(Order)
+  route.to = 63
+  land[0][63] = 3001
+  route.flood(ground = land, water = sea)
+  route.distance[62] == 0
+  land[0][63] = 3000
+  sea[0][62] = 900
+  route.flood(ground = land, water = sea)
+  route.distance[62] == 2
+  sea[0][62] = 901
+  route.flood(ground = land, water = sea)
+  route.distance[62] == 0 and route.distance[61] == 5
+  route.to = 62
+  route.fresh = true
+  route.flood(ground = land, water = sea)
+  route.swim and route.distance[61] == 2
+}
+
+// Two equally short ways round a flooded cell must turn with the board.
+example {
+  let route = stack(Order)
+  let board = stack([[i32; across]; across])
+  let sea = stack([[i32; across]; across])
+  route.to = cell((67, 63), 0)
+  sea[63][64] = 901
+  route.flood(ground = board, water = sea)
+  let east = heading(&route, cell((63, 63), 0), (63, 63), board, sea, 0)
+  route.to = cell((60, 64), 1)
+  sea[63][64] = 0
+  sea[64][63] = 901
+  route.flood(ground = board, water = sea)
+  let west = heading(&route, cell((64, 64), 1), (64, 64), board, sea, 1)
+  east == (0, 1) and west == (0, -1)
+}
+
+// Thirty soldiers within reach. Count every half second, including the
+// last one, and check that the next tick leaves the fallen keep alone.
+example {
+  let a = stack(Armies)
+  let board = stack([[i32; across]; across])
+  a.pair()
+  a.living[1] = 0
+  a.born[1] = 0
+  a.living[0] = 30
+  a.born[0] = 30
+  for i in 0..30 {
+    a.at[0][i] = (97.5 + fixed64(i % 6), 58 + fixed64(i / 6))
+    a.life[0][i] = whole
+    a.flag[0][i] = flags
+  }
+  for t in 1..1800 { a.step(tick = t, ground = board, water = board) }
+  a.keeps[1].life == 30
+  a.step(tick = 1800, ground = board, water = board)
+  a.keeps[1].life == 0 and a.fault == .clean
+  a.step(tick = 1830, ground = board, water = board)
+  a.struck[0][0] == 1800
+}

@@ -13,11 +13,11 @@ seed 11
 170  release 1 north
 200  trigger 1 left 1
 290  trigger 1 left 0
-291  holds wilds 34cd7ebd44b1837a82af2d0883d3f891
+291  holds wilds 998649343dcdfab4d929ef1f9b8ed67a
 300  stick 1 left 0.8 0.2
 340  press 1 east
 380  release 1 east
 600  trigger 1 left 1
 900  trigger 1 left 0
-1200 holds wilds 528cfec0cd65063adef7eba9942d3c65
+1200 holds wilds 56a8c9da90290b1589ab53a847c53b11
 1200 end
