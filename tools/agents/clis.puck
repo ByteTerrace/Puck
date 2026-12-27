@@ -56,17 +56,7 @@ export positional fn arguments(cli: Cli, order: Talks.Order, others: [[u8]], mor
       if order.model != "" { more.push_all(&to, more.joined(["--model\0", order.model, "\0"])) }
       if order.effort != "" { more.push_all(&to, more.joined(["--effort\0", order.effort, "\0"])) }
     }
-    codex {
-      more.push_all(&to, "app-server\0")
-      // Its sandbox keeps the Git folders of a worktree, which lie outside of that, from being written. It wants both
-      // named. A key with points would be taken apart at the point of `.git`, so they stand in the value.
-      if order.git != "" {
-        let git = Talks.quoted(order.git, &more)
-        let common = Talks.quoted(order.common, &more)
-        more.push_all(&to, "--config\0permissions.puck.filesystem={")
-        more.push_all(&to, more.joined([common, "=\"write\",", git, "=\"write\"}\0"]))
-      }
-    }
+    codex { more.push_all(&to, "app-server\0") }
     agy { more.push_all(&to, "acp\0") }
   }
   for one in others {
@@ -82,12 +72,6 @@ example {
   let order = Talks.Order(session = "s", model = "m")
   arguments(.agy, order, ["--sandbox"], &t.talk.more) == "acp\0--sandbox\0"
   arguments(.codex, order, [], &t.talk.more) == "app-server\0"
-  arguments(
-    .codex,
-    Talks.Order(git = "/a/.git/worktrees/b", common = "/a/.git"),
-    [],
-    &t.talk.more,
-  ) == "app-server\0--config\0permissions.puck.filesystem={\"/a/.git\"=\"write\",\"/a/.git/worktrees/b\"=\"write\"}\0"
   arguments(
     .claude,
     order,

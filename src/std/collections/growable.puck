@@ -226,16 +226,20 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
 
 struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
 
-/// Ensures the ring can hold [least] elements in queue order, returning `false` without changes on failure. Even if the
-/// last arena block grows in place, wrapped elements may move. Refresh both used and unused views.
+// A stream of events grows in an arena with room to double.
+const events: u32 = 64
+const event_bytes = 2 * events * size(u32)
+
+/// Ensures the ring can hold [least] elements in queue order, returning `false` without changes on failure. Like
+/// [reserve] it doubles a full ring, and asks for exactly [least] if that much is not to be had. Growth can copy the
+/// old block and move one part of a wrapped queue. Finish any transfers and discard both sets of views before growing,
+/// even in place.
 export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
   let own = of
   let have = length(own.memory)
   if least <= have { return true }
-  // Doubling limits repeated copies during a sequence of single-element pushes.
   let wanted = max(least, have * 2, first_capacity)
   let more = room([T; wanted], &from, own.memory) else {
-    // Near the end of an arena the exact request may still fit.
     if least == wanted { return false }
     let enough = room([T; least], &from, own.memory) else { return false }
     of = closed_up(ring = own, memory = enough)
@@ -243,6 +247,14 @@ export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> 
   }
   of = closed_up(ring = own, memory = more)
   return true
+}
+
+workload(head: u32 in 0..events, more: u32 in 1..=events) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; event_bytes]))
+  let memory = room([u32; events], &arena.source) else { return }
+  let ring = stack(Rings.Ring(memory = memory, head = head, count = events))
+  reserve_ring(of = &ring, least = events + more, from = &arena.source)
 }
 
 // The longer [memory] starts with the old layout of [ring]. Extra space splits a wrapped queue, so move its shorter
@@ -257,24 +269,55 @@ fn closed_up(
   let first = have - ring.head
   if ring.count <= first { return Rings.Ring(memory = memory, head = ring.head, count = ring.count) }
   let second = ring.count - first
-  if second < first and Views.copy_within(items = memory, to = have, from = 0, count = second) {
+  if second <= first and second <= length(memory) - have {
+    move_up(to = &memory[have..], from = memory[0..second])
     return Rings.Ring(memory = memory, head = ring.head, count = ring.count)
   }
   let head = length(memory) - first
-  let _ = Views.copy_within(items = memory, to = head, from = ring.head, count = first)
+  move_up(to = &memory[head..], from = memory[ring.head..have])
   return Rings.Ring(memory = memory, head = head, count = ring.count)
 }
 
-/// Returns ring storage to its original source [from] and resets the head, length and capacity to zero.
+// Growth by less than a part can put its new start inside it. Copy from the end in both cases.
+fn move_up(to: &[T], from: [T]) where T in any where length(from) <= length(to) {
+  let n = length(from)
+  for i in 0..n { to[n - 1 - i] = from[n - 1 - i] }
+}
+
+/// Discards all elements and returns the whole allocation to its original source [from]. Discard all copies and views.
+/// The ring has zero capacity and can be used again. Releasing an empty allocation does nothing.
 export fn free_ring(of: &Rings.Ring(T), from: &Memory.Source) ends of where T in zeroed {
   free_room(block = of.memory, from = &from)
   of = Rings.Ring(memory = [])
 }
 
-/// Appends [item] to [to], returning `false` without changes if [from] cannot grow the ring. To cap memory and discard
-/// the oldest element when full, use [Rings.push_latest].
+workload(held: u32 in 0..=events) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; event_bytes]))
+  let memory = room([u32; events], &arena.source) else { return }
+  let ring = stack(Rings.Ring(memory = memory, count = held))
+  free_ring(of = &ring, from = &arena.source)
+}
+
+/// Appends [item], returning `false` without changes on failure. A full ring grows as [reserve_ring] says. Doubling
+/// gives constant amortized cost. Where only one more slot is to be had each time, filling the ring can take quadratic
+/// time. Use [reserve_ring] once if you know the size. Growth invalidates views. For a fixed capacity use [Rings.push]
+/// or [Rings.push_or_overwrite].
 export fn push_ring(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
-  return to.push(item) or (reserve_ring(of = &to, least = u64(to.count) + 1, from = &from) and to.push(item))
+  return to.push(item) or push_ring_grown(to = &to, item = item, from = &from)
+}
+
+workload(head: u32 in 0..events, held: u32 in 0..=events, item: u32) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; event_bytes]))
+  let memory = room([u32; events], &arena.source) else { return }
+  let ring = stack(Rings.Ring(memory = memory, head = head, count = held))
+  push_ring(to = &ring, item = item, from = &arena.source)
+}
+
+// Keep allocation off the path with a free slot. After a failed resize the original block is intact.
+fn push_ring_grown(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
+  return reserve_ring(of = &to, least = u64(to.count) + 1, from = &from) and to.push(item)
 }
 
 // Check every starting position, including the end, and every occupancy. Growth preserves order, extends the final
@@ -290,8 +333,8 @@ property(head: u32 in 0..=7, count: u32 in 0..=7, least: u32 in 8..=20, is_forei
   reserve_ring(of = &ring, least = least, from = &arena.source)
   let capacity: u32 = length(ring.memory)
   capacity == max(least, 14) and ring.count == count and ring.head < capacity
-  // Each allocation begins at a multiple of 16 bytes.
-  arena.in_use() == (if is_foreign then 32 + capacity * 4 else capacity * 4)
+  // The old seven-word allocation and its alignment padding remain before a new block.
+  arena.in_use() == (if is_foreign then 2 * Memory.aligned else 0) + capacity * size(u32)
   // Exercise every newly available slot.
   for i in count..capacity { ring.push(100 + i) }
   not ring.push(0)
@@ -327,23 +370,41 @@ example {
   ring.pop() == none
 }
 
-// Check in-place doubling for every starting position, no allocation with spare capacity and exact-size fallback near
-// the arena limit.
+// A one-slot extension forces overlapping moves. A failed reserve leaves even the free slots and head intact.
+property(head: u32 in 0..=65, count: u32 in 0..=65) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 66]))
+  let memory = room([u8; 65], &arena.source) else { return false }
+  for i in 0..65 { memory[i] = i + 1 }
+  let ring = stack(Rings.Ring(memory = memory, head = head, count = count))
+  not reserve_ring(of = &ring, least = 67, from = &arena.source)
+  ring.count == count and ring.head == head and length(ring.memory) == 65 and arena.in_use() == 65
+  for i in 0..65 { (ring.memory[i] else 0) == i + 1 }
+  reserve_ring(of = &ring, least = 66, from = &arena.source) and arena.in_use() == 66
+  ring.count == count and length(ring.memory) == 66
+  for i in 0..count { ring.pop() == (head + i) % 65 + 1 }
+  ring.pop() == none
+}
+
+// The first push asks for the first capacity, and a full ring doubles. Near the end of the arena only what is needed is
+// taken. A smaller request never shrinks the ring.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 96]))
   let ring = stack(Rings.Ring(u32))
   push_ring(to = &ring, item = 0, from = &arena.source)
-  reserve_ring(of = &ring, least = 8, from = &arena.source) and length(ring.memory) == 8
+  length(ring.memory) == first_capacity and arena.in_use() == first_capacity * size(u32)
   for i in 1..9u32 { push_ring(to = &ring, item = i, from = &arena.source) }
   length(ring.memory) == 16 and arena.in_use() == 64
   ring.drop_first(3)
   ring.head == 3 and reserve_ring(of = &ring, least = 16, from = &arena.source) and arena.in_use() == 64
   reserve_ring(of = &ring, least = 17, from = &arena.source)
   length(ring.memory) == 17 and arena.in_use() == 68 and ring.head == 3 and ring.count == 6
+  reserve_ring(of = &ring, least = 1, from = &arena.source) and length(ring.memory) == 17
   for i in 0..6u32 { ring.get(i) == i + 3 }
   not reserve_ring(of = &ring, least = 25, from = &arena.source)
   length(ring.memory) == 17 and ring.count == 6 and ring.get(5) == 8
+  free_ring(of = &ring, from = &arena.source)
   free_ring(of = &ring, from = &arena.source)
   ring.count == 0 and ring.head == 0 and length(ring.memory) == 0 and not ring.push(1) and arena.in_use() == 0
 }
@@ -355,20 +416,22 @@ property(seed: u64, steps: u32 in 0..=200, bytes: u32 in 0..=4096) {
   arena.over(stack([u8; 4096])[0..bytes])
   let ring = stack(Rings.Ring(u32))
   let log = stack([u32; 200])
-  let saved = stack([u32; 256])
+  let saved = stack([u32; 256])  // Doubling can reach 256 slots for 200 pushes.
   var left: u32 = 0
   var came: u32 = 0
   for i in 0..steps {
     let draw = SplitMix64.at(seed = seed, index = i)
     if draw % 8 < 5 {
       let was = ring
+      let used = arena.in_use()
       let n = length(ring.memory)
       for k in 0..n { saved[k] = ring.memory[k] else { return false } }
       if push_ring(to = &ring, item = i, from = &arena.source) {
         log[came] = i else { return false }
         came += 1
       } else {
-        ring.head == was.head and ring.count == n and length(ring.memory) == n and bytes < 4096
+        arena.in_use() == used and bytes < 4096
+        ring.head == was.head and ring.count == was.count and was.count == n and length(ring.memory) == n
         for k in 0..n { ring.memory[k] == (saved[k] else 0) }
       }
     } else if draw % 8 < 7 {
@@ -579,15 +642,16 @@ example {
   let set = stack(Sets.Set(u32))
   for round in 0..2u32 {
     push(to = &list, item = round, from = &arena.source)
-    push_ring(to = &ring, item = round, from = &arena.source)
     put(into = &map, key = round, value = 7, from = &arena.source)
     add(to = &set, key = round, from = &arena.source) == true
+    // Allocate the single u32 last. Alignment padding after it would prevent the arena reclaiming it.
+    push_ring(to = &ring, item = round, from = &arena.source)
     // Each collection must contain exactly this round's additions.
     list.count == 1 and list.get(0) == round and ring.pop() == round and map.get(round) == 7 and set.contains(round)
     // Release in reverse order to reclaim the entire arena tail. Releasing an empty collection costs nothing.
+    free_ring(of = &ring, from = &arena.source)
     free_set(of = &set, from = &arena.source)
     free_map(of = &map, from = &arena.source)
-    free_ring(of = &ring, from = &arena.source)
     free(of = &list, from = &arena.source)
     free(of = &list, from = &arena.source)
     arena.in_use() == 0

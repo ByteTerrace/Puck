@@ -165,6 +165,8 @@ args app-server
 read "initialize"
 say {"id":$id,"result":{}}
 read "initialized"
+read "config/read"
+say {"id":$id,"result":{"layers":[]}}
 """
 const codex_begins: [u8] = """
 read "thread/start"

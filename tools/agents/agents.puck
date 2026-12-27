@@ -673,7 +673,18 @@ positional fn probe(m: &Shell.Shell, w: &Wish, store: [u8]) -> u32 {
   }
   for one in clis.used() {
     let state = if not one.is_installed then "is not installed"
-        else m.room.joined([one.version, if one.is_signed_in then ", signed in" else ", not signed in", "  ", one.path])
+        else m.room.joined([
+          one.version,
+          // It fails the same way if it cannot read its settings, and says which on its standard error.
+          if one.is_signed_in then ", signed in"
+              else m.room.joined([
+                ", nobody is signed in or it refuses its settings (`",
+                Clis.name_of(one.cli),
+                " ",
+                Clis.sign_in_of(one.cli),
+                "` tells)"
+              ]), "  ", one.path
+        ])
     Shell.say(m.room.joined([Clis.name_of(one.cli), "  ", state, "\n"]))
   }
   for one in running.used() { tell_line(&m, one) }

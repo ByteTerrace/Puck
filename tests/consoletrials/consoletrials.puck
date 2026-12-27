@@ -36,7 +36,10 @@ fn command(start: ptr) -> u32 {
   try_channels(&m, &b)
   try_replay(&m, &b)
   try_loss(&m, &b)
-  if (all[2] else Shell.Path()).text == "--window" { try_pictures(&m, &b) }
+  if (all[2] else Shell.Path()).text == "--window" {
+    try_pictures(&m, &b)
+    try_results(&m, &b)
+  }
   Shell.say(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
   return if b.wrong == 0 then 0 else 1
 }
@@ -436,4 +439,41 @@ positional fn try_pictures(m: &Shell.Shell, b: &Bench) {
     let _ = close(&t)
   }
   expect(&m, &b, "a picture: the same tick shows the same", names[0] != "" and names[0] == names[1], names[1])
+}
+
+// A world of three compute passes, one of them too large to be told, with a graphics pass between them. Its tick counts
+// from 7 on, so the passes give for tick 40 what `try_results` asks for.
+const telling: [u8] = """
+module Telling
+state { n: u32 = 7 at: fixed64 = 1.5 }
+tick { wrap(n += 1) }
+pass big: compute(1000) { kernel(i: element_index) -> u32 { wrap(u32(i) + latest(n)) } }
+pass few: compute(3) { kernel(i: element_index) -> u32x2 { (big[i * 400], latest(n)) } }
+pass draw: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (float32(few[1].x & 255) / 255, 0.5, 0.2, 1) }
+  draw 3
+}
+pass one: compute(1) { kernel(i: element_index) -> fixed64 { latest(at) + fixed64(i) } }
+world telling { rate 60 Telling() budget { cpu 64 KiB, gpu 1 MiB } }
+"""
+
+// What the small compute passes gave on the card comes with the picture, and of the large one why it does not.
+positional fn try_results(m: &Shell.Shell, b: &Bench) {
+  let path = m.room.joined([b.folder, "/telling.puck"])
+  let is_written = m.write(path, telling, false)
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let run = call(&m, &t, "start", m.room.joined(["\"path\":\"", path, "\",\"window\":true,\"paused\":true"]))
+  let _ = lines(&m, &t, "resume")
+  let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":40}}")
+  let results = member(all, "/result/structuredContent/lines/0/value/results")
+  let said = m.room.joined([run, if results == "" then all else results])
+  let few = "{\"pass\":\"Telling.few\",\"elements\":3,\"words\":2,\"values\":[47,47,447,47,847,47],\"why\":\"\"}"
+  let one = "{\"pass\":\"Telling.one\",\"elements\":1,\"words\":2,\"values\":[98304,0],\"why\":\"\"}"
+  let big = "{\"pass\":\"Telling.big\",\"elements\":1000,\"words\":1,\"values\":[],\"why\":\"too large to be told\"}"
+  expect(&m, &b, "results: a world for them", is_written, path)
+  expect(&m, &b, "results: what small compute passes gave on the card", has(results, few) and has(results, one), said)
+  expect(&m, &b, "results: a large one says why it is not told", has(results, big), said)
+  let _ = close(&t)
 }

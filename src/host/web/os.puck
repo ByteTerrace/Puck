@@ -259,7 +259,7 @@ export fn working_directory(to: &[u8; 1024]) -> [u8]? {
 /// Writes the variable [name] that the page has for the program to [to] and returns it, or `none` if there is none or
 /// [to] is too short.
 export fn variable(name: ptr, to: &[u8]) -> [u8]? {
-  let count = variable_of(name = name, to = address(to), room = u32(length(to)))
+  let count = variable_of(name = name, to = address(to), room = length(to))
   if count <= 0 { return none }
   return to[0..count] else none
 }
