@@ -46,7 +46,7 @@ example {
 }
 
 tick {
-  if shift.age == 0 { state = State() }
+  if shift.age == 0 or house.changed { state = State() }
   if shift.phase != .working or shift.age % 3 != 0 { return }
   state.spread(house.walls[..])
   sat(waves += 1)

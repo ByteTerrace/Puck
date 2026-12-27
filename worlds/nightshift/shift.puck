@@ -69,7 +69,7 @@ export fn reset(own: &State, who: asker in 0..8, scene: Scene, seed: u32) -> boo
 tick {
   if requested {
     requested = false
-    initial = if scene == .whiteout then 12 else if scene == .knot then 2 else 0
+    initial = if scene == .whiteout then 12 else if scene == .knot or scene == .blackout then 2 else 0
     return
   }
   if phase != .working { return }

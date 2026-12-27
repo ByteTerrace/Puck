@@ -34,6 +34,7 @@ export struct Entry {
   accounted: u64 = 0
   safe: u32 = 0
   busiest: u32 = 0
+  doors: u32 = 0
   burning: u32 = 0
   pos: fixed64x2 = (0, 0)
 }
@@ -97,7 +98,7 @@ fn expected(distance: [[u8; area]; 6], past: [u32; 6], j: u32 in 0..area) -> u32
 }
 
 tick {
-  if not built {
+  if not built or house.changed {
     for i in 0..6 { distances(walls = house.walls[..], start = Lamps.tile(i = i), out = &distance[i]) }
     built = true
   }
@@ -157,6 +158,7 @@ tick {
     accounted = total,
     safe = safe,
     busiest = moths.worst,
+    doors = (if house.open[0] then 1 else 0) + (if house.open[1] then 2 else 0),
     burning = count(for n in lamps.fuel where n == 2),
     pos = keeper.pos,
   )

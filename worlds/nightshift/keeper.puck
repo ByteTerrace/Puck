@@ -34,6 +34,7 @@ export state {
   ready: bool = false
   burns: bool = false
   broken: u32 = 0
+  swinging: bool = false
   manual: bool = false
 }
 
@@ -93,6 +94,8 @@ tick {
     manual = true
     stick = gamepad
   } else if not manual {
+    if house.open[0] and (stop == 3 or stop == 4) { stop = if returning then 2 else 5 }
+    if house.open[1] and (stop == 16 or stop == 17) { stop = if returning then 15 else 18 }
     let north_out = any(for i in 0..3 { lamps.fuel[i] < 2 })
     stick = state.pilot(rounds = shift.rounds, lit = lamps.ready(), north_out = north_out)
   }
@@ -124,6 +127,12 @@ tick {
     bag += taken
   }
   if bag > 0 { bag -= lamps.feed(at = pos, carried = bag) }
+  let swing = if manual then Gamepads.is_down(gamepad = stick, some = .north)
+      else shift.rounds % 2 == 0 and (shift.age == 2 or shift.age == 560)
+  if swing and not swinging {
+    let _ = house.swing(south = if manual then pos.y > 10 else shift.age > 2, keeper = pos, swarm = moths.swarm[..])
+  }
+  swinging = swing
   let here = Greenhouse.tile(at = pos)
   heat = temperature(heat = heat, glow = light.glow[here.y][here.x], guarding = shield)
   ready = lamps.ready() and moths.safe * 256 >= shift.target * Moths.count
@@ -254,8 +263,8 @@ pass pieces: graphics(screen) {
 world nightshift {
   rate 30
   seat gamepad
-  Greenhouse()
   Shift()
+  Greenhouse(shift = Shift)
   Stores(shift = Shift)
   Lamps(shift = Shift)
   Light(house = Greenhouse, lamps = Lamps, shift = Shift)

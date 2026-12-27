@@ -1,5 +1,6 @@
 /// A row of three houses above another row. Each tile measures one metre across.
 module Greenhouse
+input shift: Shift
 import Boxes
 import Sweeps
 import Segments
@@ -24,6 +25,10 @@ export struct Tile {
 }
 
 export state {
+  open: [bool; 2]
+  queued: [bool; 2]
+  changed: bool = false
+  refused: bool = false
   /// Walls and planting beds block movement and light.
   walls: [[bool; width]; height]
 }
@@ -138,4 +143,46 @@ export fn bitten(
   let by = (to - at) - (bug - was)
   let near = Segments.closest_points(a = (start.x, 0, start.y), a_by = (by.x, 0, by.y), b = (0, 0, 0), b_by = (0, 0, 0))
   return sum(near.separation * near.separation) <= (radius + 0.25) * (radius + 0.25)
+}
+
+// Owner calls come after flight and walking. Nobody moves again before the blades change.
+export fn swing(own: &State, south: bool, keeper: fixed64x2, swarm: [SpatialGrid.Point]) -> bool {
+  let i = if south then 1 else 0
+  let x = if south then 21 else 15
+  let y = i * 10 + (if own.open[i] then 5 else 3)
+  own.refused = all(abs(keeper - (x + 0.5, y + 0.5)) <= 0.5 + radius)
+  if not own.refused {
+    for m in swarm {
+      let t = tile(at = (m.position.x, m.position.y))
+      if t.x == x and t.y == y { own.refused = true break }
+    }
+  }
+  own.queued[i] = not own.refused
+  return not own.refused
+}
+
+tick {
+  changed = false
+  refused = false
+  for i in 0..2 {
+    let next = if shift.age == 0 then false else open[i] != queued[i]
+    queued[i] = false
+    if next == open[i] { continue }
+    open[i] = next
+    changed = true
+    let x = if i == 0 then 15 else 21
+    walls[i * 10 + 3][x] = next
+    walls[i * 10 + 5][x] = not next
+  }
+}
+
+example {
+  let own = stack(State)
+  let flock = stack([SpatialGrid.Point; 1])
+  not own.swing(south = false, keeper = (14.75, 3.5), swarm = flock)
+  flock[0].position = (15.1, 3.1, 0)
+  not own.swing(south = false, keeper = (12, 3), swarm = flock)
+  flock[0].position = (14.9, 3.1, 0)
+  own.swing(south = false, keeper = (12, 3), swarm = flock)
+  own.queued[0] and not own.refused
 }

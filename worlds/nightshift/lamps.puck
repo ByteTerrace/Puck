@@ -11,6 +11,7 @@ export fn tile(i: u32 in 0..6) -> Greenhouse.Tile {
 }
 
 export state {
+  warning: u32 in 0..=6 = 6
   /// Number of lamps knocked out by surges this shift.
   outages: u32 = 0
   /// Cells already installed in each socket.
@@ -21,9 +22,21 @@ tick {
   if shift.age == 0 {
     state = State()
     for i in 0..6 { if i * 2 < shift.initial { fuel[i] = 2 } }
-  } else if shift.phase == .working and shift.age % Shift.interval == 0 {
-    // A surge blows one cell in a powered socket.
+  }
+  if shift.phase != .working { return }
+  let every: u32 = if shift.scene == .blackout then 90 else Shift.interval
+  let age: u32 = shift.age
+  if age > 0 and age % every == 0 {
     state.surge(Random.below(draw = Lattices.hash2(seed = shift.seed, x = shift.age, y = 91), n = 6))
+  }
+  warning = 6
+  let left = every - age % every
+  if left <= 90 {
+    let first = Random.below(draw = Lattices.hash2(seed = shift.seed, x = i32(age + left), y = 91), n = 6)
+    for i in 0..6 {
+      let j = (first + i) % 6
+      if fuel[j] == 2 { warning = j break }
+    }
   }
 }
 
