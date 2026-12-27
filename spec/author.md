@@ -77,7 +77,8 @@ uses the new speed and keeps `x`. A rejected edit leaves the last accepted
 plan running. Close the window and repeat the command to resume.
 
 The [run directory](../src/puckc/README.md#playing-worlds) depends on
-the world names. `--fresh` replaces that run’s save. For a field rename, preserve the key with
+the world names. `--fresh` replaces that run’s save, and follows no link
+into another folder. For a field rename, preserve the key with
 [`from`](layout.md#5-field-identity-and-lineage). For a change of units,
 use a [new field and a conversion](lang.md#2-migration).
 

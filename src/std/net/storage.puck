@@ -26,6 +26,8 @@ import Jobs
 import Lists
 import Surroundings
 import Texts
+import Views
+import Xxh128
 
 /// A container, and how to reach it. The section of a service fills it. It lives as long as the base.
 export struct Box {
@@ -263,6 +265,7 @@ struct Work {
   count: u32
   parts: &[Part]
   is_done: &[u8]                // One for each part that is there, `1`, else `0`.
+  sums: &[u8] = []              // Of a download to a file the digest of each of these parts, and zeros for the others.
   notes: [u8]                   // The file that says so for a later start, if this is a download to a file.
   head: [u8]                    // What stands before that in it.
   goes_up: bool
@@ -377,7 +380,9 @@ positional fn down(w: &Work, j: &Jobs.Job, number: u32) -> bool {
   let b = &j.base_of()[0]
   b.lock()
   if let done = &w.is_done[number..number + 1] { done[0] = '1' }
-  if w.notes != "" { let _ = Surroundings.keep_file(w.notes, j.room.joined([w.head, w.is_done])) }
+  let sum = u64(number) * Xxh128.digest_bytes
+  if let own = &w.sums[sum..sum + Xxh128.digest_bytes] { Xxh128.hash(data = part, out = own) }
+  if w.notes != "" { let _ = Surroundings.keep_file(w.notes, j.room.joined([w.head, w.sums])) }
   b.unlock()
   return true
 }
@@ -522,9 +527,38 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
   return is_done
 }
 
+// Takes over the parts that [noted] has a digest of, if they lie in the file. The bytes in it count and not the notes:
+// a program that ends leaves the notes beside a file that is moved away already, and a power cut can leave them without
+// the bytes, or with those of an earlier try. The system writes both to the disk in any order, so none of these is told
+// from a good one by the times or the sizes. What is not as noted is fetched again.
+positional fn take_over(j: &Jobs.Job, w: &Work, noted: [u8]) -> bool {
+  let buffer: &[u8] = j.room.zeros(1 << 20)
+  let sum = stack([u8; Xxh128.digest_bytes])
+  for number in 0..w.count {
+    let from = u64(number) * Xxh128.digest_bytes
+    let known = noted[from..from + Xxh128.digest_bytes] else { return true }
+    if Views.is_zero(of = known) { continue }
+    var place = min(sat(u64(number) * w.part_bytes), w.size)
+    let end = min(sat(place + w.part_bytes), w.size)
+    let h = stack(Xxh128.Hasher)
+    while place < end bound greatest(u32) {
+      let some = &buffer[0..min(length(buffer), sat(end - place))]
+      let got = Surroundings.read_file(w.file, place, &some) else 0
+      if got == 0 { break }
+      h.update(some[0..got] else "")
+      place = sat(place + got)
+    }
+    h.finish(sum)
+    if place != end or sum != known { continue }
+    if let own = &w.sums[from..from + Xxh128.digest_bytes] { Views.copy(to = own, from = sum) }
+    if let done = &w.is_done[number..number + 1] { done[0] = '1' }
+  }
+  return length(buffer) > 0 or j.short()
+}
+
 /// Writes the thing [name] to the file [path], by ranges and several at a time. Until it is whole it is called
-/// `<path>.part`, and beside it `<path>.parts` says which thing it is of and what is there. So the same call goes on
-/// where another one stopped, also one of a program that ended, if the thing is still the same.
+/// `<path>.part`, and beside it `<path>.parts` says which thing it is of and which bytes are there. So the same call
+/// goes on where another one stopped, also one of a program that ended, if the thing is still the same.
 export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8], how: &How, thing: &Thing) -> bool {
   if not look(&j, &box, name, &how, &thing) { return false }
   if thing.etag == "" { return j.fail(.failed, ["the service gives the thing no tag, so its parts could be of two"]) }
@@ -535,13 +569,20 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
   let notes = j.room.joined([path, ".parts\0"])
   let head = j.room.joined([thing.etag, "\n", j.room.decimal(size), " ", j.room.decimal(part_bytes), "\n"])
   let is_done: &[u8] = j.room.zeros(count)
+  let sums: &[u8] = j.room.zeros(count * Xxh128.digest_bytes)
   if j.room.short or length(is_done) != count { return j.short() }
   for i in 0..length(is_done) { is_done[i] = '0' }
-  let before = j.file(j.room.joined([path, ".parts"]), 65536) else ""
+  let before = j.file(j.room.joined([path, ".parts"]), 1 << 20) else ""
+  var noted: [u8] = ""
   var file: u64 = 0
-  if Texts.starts_with(text = before, front = head) and length(before) == length(head) + length(is_done) {
+  if Texts.starts_with(text = before, front = head) and length(before) == length(head) + length(sums) {
+    // Without the file that they are of, the notes say nothing.
     file = Surroundings.open_file(own, .goes_on)
-    if file != 0 { for i in 0..length(is_done) { is_done[i] = before[length(head) + i] } }
+    if file != 0 and (Surroundings.size_of(file) else greatest(u64)) > size {
+      Surroundings.close_file(file)
+      file = 0
+    }
+    if file != 0 { noted = before[length(head)..] }
   }
   if file == 0 { file = Surroundings.open_file(own, .begins) }
   if file == 0 { return j.fail(.wrong, ["the file `", path, ".part` cannot be written"]) }
@@ -561,6 +602,7 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
     count = count,
     parts = [],
     is_done = is_done,
+    sums = sums,
     notes = notes,
     head = head,
     goes_up = false,
@@ -570,9 +612,16 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
     running = 0,
     first = null,
   ))
-  let is_whole = go(&w, &j, how.lanes)
+  let is_whole = take_over(&j, &w, noted) and go(&w, &j, how.lanes)
+  let held = Surroundings.size_of(file) else greatest(u64)
   Surroundings.close_file(file)
   if not is_whole { return false }
+  // What takes the place of a good file is counted first.
+  if held != size {
+    return j.fail(.failed, ["the file `", path, ".part` has another size than what was written to it"])
+  }
+  // The notes go last. If the program ends before that, they are beside no file, or beside a new one with other bytes,
+  // and [take_over] finds nothing for them.
   if not Surroundings.move_file(own, j.room.joined([path, "\0"])) {
     return j.fail(.wrong, ["the file `", path, "` cannot be written"])
   }

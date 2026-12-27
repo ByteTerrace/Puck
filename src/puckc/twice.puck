@@ -36,7 +36,7 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for k in 0..2 {
     let folder = m.room.joined([home, if k == 0 then "/out/hashes/0" else "/out/hashes/1"])
     folders[k] = Shell.Path(text = folder)
-    clear(&m, folder)
+    if not m.clear(folder) { return 1 }
     m.system.secret = seeds[k]
     m.most = if k == 0 then most else 1
     let link = stack(Lists.List(Shell.Path))
@@ -69,8 +69,8 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   } else {
     Shell.say("the two compilers differ: a hash or the order of threads decides something in src/compiler\n")
   }
-  let one = plans_of(&m, folders[0].text)
-  let two = plans_of(&m, folders[1].text)
+  let one = plans_of(&m, folders[0].text) else { return 1 }
+  let two = plans_of(&m, folders[1].text) else { return 1 }
   var differ: u32 = 0
   for plan in one {
     let name = Paths.name_of(plan.text)
@@ -97,17 +97,10 @@ positional fn made_of(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
   return if plan == "" or table == "" then "" else m.room.joined([plan, table])
 }
 
-positional fn plans_of(m: &Shell.Shell, folder: [u8]) -> [Shell.Path] {
+// The files that name the plans in [folder], or `none` once it said that they cannot be listed.
+positional fn plans_of(m: &Shell.Shell, folder: [u8]) -> [Shell.Path]? {
   let all = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([folder, "/w"]), false, &all)
+  if not m.list(m.room.joined([folder, "/w"]), false, &all) { return none }
   m.sort_paths(&all.used())
   return all.used()
-}
-
-/// Takes away the files under [folder]. The folders stay.
-export positional fn clear(m: &Shell.Shell, folder: [u8]) {
-  if not Shell.is_folder(folder) { return }
-  let files = stack(Lists.List(Shell.Path))
-  m.list_all(folder, "", &files)
-  for file in files.used() { Shell.remove(file.text) }
 }

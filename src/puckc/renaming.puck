@@ -680,7 +680,7 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   let home = Workspace.home(&m)
   if home == "" { return }
   let pages = stack(Lists.List(Shell.Path))
-  LinkChecks.list_checkout(&m, home, ".md", &pages)
+  if not LinkChecks.list_checkout(&m, home, ".md", &pages) { return }
   for page in pages.used() {
     let text = m.read(page.text) else { continue }
     let lines = stack(Texts.Cursor(rest = text))
