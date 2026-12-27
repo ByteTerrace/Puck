@@ -84,6 +84,9 @@ export state {
   gone: [u32 in 0..=longest; bricks] = 0     /// the tick with which it went, or 0
   left: u32 in 0..=bricks = bricks
   marks: [u64; stops] = 0
+  // These observations concern the last slice entering the tick, not the first slice leaving it.
+  drift: [fixed64; longest + 1] = 0
+  contacts: [u32; longest + 1] = 0
   first_energy: fixed64 = 0                  /// of all balls, times [Bounces.scale]
   work: fixed64 = 0                          /// what the paddle gave
   off: fixed64 = 0                          /// how far the energy is off now, as a part of it
@@ -221,7 +224,8 @@ fn pair_up(
 
 /// A number for all that a tick changes and undoes.
 export fn digest(own: &State) -> u64 {
-  var all: u64 = hash(own.balls, own.clock)
+  let physical = hash(own.paddle, hash(own.work, hash(own.left, hash(own.balls, own.clock))))
+  var all: u64 = hash(own.off, hash(own.pairs, physical))
   for i in 0..own.balls { wrap(all += hash((own.at[i].x, own.at[i].y, own.way[i].x, own.way[i].y), i)) }
   // No capacity has a part in it: an edit that raises one leaves a round as it is.
   for k in 0..bricks { wrap(all += hash((own.met[k], own.gone[k]), k + (1 << 24))) }
@@ -266,6 +270,7 @@ fn given(own: &State, clock: u32 in 1..=longest, slice: u32 in 0..Bounces.slices
 // One tick on.
 fn ahead(own: &State) {
   if own.clock >= longest { return }
+  own.is_back = false
   let push = stack([fixed64x2; most])
   let touched = stack([bool; bricks])
   own.clock += 1
@@ -300,6 +305,8 @@ fn ahead(own: &State) {
     if own.gone[k] == 0 { left += 1 }
   }
   own.left = left
+  own.drift[clock] = own.off
+  own.contacts[clock] = own.pairs
   if clock % stride == 0 { own.marks[clock / stride] = own.digest() }
 }
 
@@ -319,7 +326,8 @@ fn behind(own: &State) {
   if clock == 0 { return }
   let push = stack([fixed64x2; most])
   let touched = stack([bool; bricks])
-  own.compare()
+  if not own.is_back and clock % stride == 0 { own.compare() }
+  own.is_back = true
   for k in 0..bricks {
     if own.gone[k] == clock {
       own.gone[k] = 0
@@ -330,17 +338,22 @@ fn behind(own: &State) {
   for s in 0..Bounces.slices {
     let slice = Bounces.slices - 1 - s
     let paddle = own.paddle_at(clock = clock, slice = slice + 1)
-    let p = own.push_all(clock = clock, paddle = paddle, push = &push, touched = &touched)
+    let _ = own.push_all(clock = clock, paddle = paddle, push = &push, touched = &touched)
     for i in 0..own.balls {
       own.way[i] -= push[i]
       own.at[i] -= own.way[i]
     }
     own.work -= own.given(clock = clock, slice = slice)
-    own.pairs = p.touches
   }
+  own.paddles[clock] = 0
+  own.drift[clock] = 0
+  own.contacts[clock] = 0
+  if clock % stride == 0 { own.marks[clock / stride] = 0 }
   own.clock = clock - 1
+  own.off = own.drift[own.clock]
+  own.pairs = own.contacts[own.clock]
   own.paddle = own.paddles[own.clock]
-  if own.clock == 0 { own.compare() }
+  own.compare()
 }
 
 // Holds the state against what the way there wrote down for this tick.
@@ -349,7 +362,7 @@ fn compare(own: &State) {
   let standing = count(for g in own.gone where g == 0)
   if standing != own.left { own.note(what = .bricks, number = own.left) }
   if own.clock % stride != 0 { return }
-  wrap(own.undone += 1)
+  sat(own.undone += 1)
   if own.marks[own.clock / stride] != own.digest() { own.note(what = .back, number = own.clock / stride) }
 }
 
@@ -399,6 +412,7 @@ fn launch(own: &State, seed: u32x2) {
   own.paddles[0] = own.paddle
   own.work = 0
   own.off = 0
+  own.pairs = 0
   own.worst_drift = 0
   own.most_met = 0
   own.most_deep = 0
@@ -444,8 +458,7 @@ begin { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
 tick {
   let holds = Gamepads.is_down(gamepad = player, some = .left_shoulder | .right_shoulder | .west)
   if player.push.x != 0 { idle = 0 } else { idle = min(idle + 1, patience) }
-  is_back = is_home or owed > 0 or holds
-  if is_back {
+  if is_home or owed > 0 or holds {
     for _ in 0..(if is_home then haste else 1) { state.behind() }
     sat(owed -= 1)
     if clock == 0 {
@@ -543,6 +556,39 @@ example {
     let forces = own.push_all(clock = 0, paddle = 0, push = &push, touched = stack([bool; bricks]))
     all(for p in own.at { not is_lost(at = p) })
     forces.stored == 0 and forces.touches == 0
+  }
+}
+
+// An interrupted return must check the stop it reaches even if we go forward next.
+example {
+  let own = stack(State)
+  own.asked = 1
+  own.launch(seed = (4, 5))
+  for i in 0..stride { own.ahead() }
+  let at_stop = own.digest()
+  own.paddle = 1
+  own.digest() != at_stop
+  own.ahead()
+  own.work += 1
+  own.behind()
+  own.clock == stride and own.wrong.what == .back
+}
+
+// Turning at the drain and returning over the same contact restores the instruments too.
+example {
+  let own = stack(State)
+  own.balls = 2
+  own.at[0] = (0, Bounces.lost)
+  own.at[1] = (0.23, Bounces.lost - 0.05)
+  own.way[0] = (0, speed)
+  own.way[1] = (0, -speed)
+  own.marks[0] = own.digest()
+  let save = own.digest()
+  for _ in 0..8 {
+    own.ahead()
+    is_lost(at = own.at[0])
+    own.behind()
+    own.digest() == save and own.off == 0 and own.pairs == 0
   }
 }
 
