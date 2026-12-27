@@ -22,6 +22,8 @@ export struct Tracker {
   begun: bool = false
 }
 
+// The most that is kept of it, 16 turns in a second.
+const most_bias = 16 * bias_steps
 // How far each sample draws the pose to gravity, and the gyroscope to rest while nobody moves the device.
 const trust = 0.02
 // Slower than this, in turns per second, and with gravity alone it counts as lying still.
@@ -35,7 +37,7 @@ const longest: u32 = 20000
 export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16..=16, micros: u32) -> fixed64x3 {
   let heavy = Vectors.magnitude(v = pull)
   if Vectors.magnitude(v = rate) < still and abs(heavy - 1) < 0.1 {
-    t.bias = clamp(t.bias + (rate * bias_steps - t.bias) * trust, -16384, 16384)
+    t.bias = clamp(t.bias + (rate * bias_steps - t.bias) * trust, -most_bias, most_bias)
   }
   // The first one says from where on to count.
   if not t.begun or micros == 0 {
