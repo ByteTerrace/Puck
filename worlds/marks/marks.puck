@@ -98,7 +98,8 @@ export state {
   flash: u32 = 0                             /// ticks left of the light of the last stamp
   last: Press.Best                           /// where the last stamp went
   // The one who plays when nobody does.
-  automatic: bool = true
+  pilot_ticks: u32 = 1 from idle            /// zero while the player has the press
+  retired automatic
   goal: Press.Best
   witness: Press.Best
   searched: [u64; slots] = 0
@@ -320,8 +321,8 @@ tick {
   let fresh = now & ~was
   was = now
   // Give a human time to think. Only an explicit handoff resumes the pilot.
-  if (fresh & .start) != .none { automatic = true straight = false }
-  if (now & ~Gamepads.Buttons.start) != .none or player.push != 0 { automatic = false }
+  if (fresh & .start) != .none { pilot_ticks = 1 straight = false }
+  if (now & ~Gamepads.Buttons.start) != .none or player.push != 0 { pilot_ticks = 0 }
   if (fresh & (.up | .right_shoulder)) != .none { straight = not straight }
   var step: i32 = 0
   if Gamepads.is_down(gamepad = player, some = .left) or player.push.x < -0.4 { step = -1 }
@@ -374,7 +375,8 @@ tick {
     state.check_offer(i = i, index = index, words = words)
   }
   if phase == .printing and not opens {
-    if automatic {
+    if pilot_ticks > 0 {
+      sat(pilot_ticks += 1)
       // A rule-only edit can preserve the entire layout, including both
       // cached answers. A kind number alone does not identify a changed cut.
       for i in 0..slots {
@@ -506,7 +508,7 @@ example {
   let skyline = own.wanted[0]
   let first = own.offers[0]
   tick(own = &own, player = Gamepads.Gamepad(buttons = .left_shoulder))
-  own.automatic and own.was == .none
+  own.pilot_ticks > 0 and own.was == .none
   tick(own = &own, player = Gamepads.Gamepad(buttons = .east | .south))
   own.stamped == 1
   open_ticket(own = &own, _who = 0, number = greatest(u32)) == 1
@@ -738,10 +740,10 @@ example {
   let own = stack(State)
   tick(own = &own)
   tick(own = &own, player = Gamepads.Gamepad(buttons = .east))
-  not own.automatic
+  own.pilot_ticks == 0
   for _ in 0..4 { tick(own = &own, player = Gamepads.Gamepad(buttons = .start)) }
   tick(own = &own)
-  own.automatic and own.wrong == Wrong()
+  own.pilot_ticks > 0 and own.wrong == Wrong()
 }
 
 world marks {
