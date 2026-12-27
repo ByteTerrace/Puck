@@ -14,10 +14,10 @@ seed 7
 40   stick 2 left -0.5 0.25
 90   stick 2 left 0 0
 1200 stick 1 left 0 0
-1500 holds east a450590d27d6ba638616cc96455cf2f6
-1500 holds fell ce465f6765a8e1134b828bbaab85e4cc
-1500 holds moor d14f9977657663caea09858333060d27
-1500 holds rustler ae7b7cc4fcc6e8949440f046d8351264
-1500 holds warden c9b9bd4752c9940f7955e319b5ee0b5c
-1500 holds west ceb29b7421e35075037d1eb439ed74ad
+1500 holds east 7af382f78a3a49fabd29dfc3f7848ad5
+1500 holds fell 7fec27dbe43b849863f556c3abd59bb9
+1500 holds moor e58e1ab58a20dcacc886da445eedd039
+1500 holds rustler 1e6b2e8de9e0219f60b6f906537160f7
+1500 holds warden f806c93ccbcfe5d8461da784fce29cd4
+1500 holds west bde42982f8d4d78f9bda7fb10d6f0197
 1500 end
