@@ -67,6 +67,7 @@ const force_at: u32 = 48
 const y_at: u32 = 32
 const x_at: u32 = 16
 const began: u64 = 1 << 15
+const cancelled_bit: u64 = 1 << 7
 const ended: u64 = 1 << 14
 
 /// A touch as [State] holds it. [x], [y] and [force] go up to 65,535.
@@ -82,7 +83,7 @@ export fn packed(
 ) -> u64 {
   let front = (u64(force) << force_at) | (u64(y) << y_at) | (u64(x) << x_at)
   return front
-      | (if cancelled then 128 else 0)
+      | (if cancelled then cancelled_bit else 0)
       | (if begins then began else 0)
       | (if ends then ended else 0)
       | (u64(id) << 8)
@@ -96,13 +97,13 @@ export fn touch(devices: State, nth: u32) -> Touch? {
   let bits = if nth < 4 then devices.touches[lane]
       else if nth < 8 then devices.touches_more[lane]
       else devices.touches_last[lane]
-  let sort = Sort(u8(bits & 0x7F)) else { return none }
+  let sort = Sort(u8(bits & (cancelled_bit - 1))) else { return none }
   if sort == .none { return none }
   return Touch(
     sort = sort,
     id = u8((bits >> 8) & 63),
     began = bits & began != 0,
-    cancelled = bits & 128 != 0,
+    cancelled = bits & cancelled_bit != 0,
     ended = bits & ended != 0,
     x = fixed64((bits >> x_at) & 0xFFFF) / 65535,
     y = fixed64((bits >> y_at) & 0xFFFF) / 65535,

@@ -772,6 +772,11 @@ to be refused, and its mend. Then it ends the run as Ctrl+C does and has the wor
 A run that dies or hangs is told with its exit code and what it said last. With
 `PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
 
+Whether all worlds can be composed together is asked first: a module name that two worlds have ends it in seconds. What
+was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
+pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
+of all worlds together, so it is no substitute for the whole before a push.
+
 ## Asking why
 
 Trace the sources that ran. A write counts even if it repeats a value.
