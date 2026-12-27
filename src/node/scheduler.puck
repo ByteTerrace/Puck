@@ -2982,7 +2982,9 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   let state = arena(&g)
   // Claim the slot before stepping so both before and after halves copy straight from the arena without extra buffers.
   // If readers have pins on all slots but the newest, skip publication instead of blocking.
-  let slot = PresentBuffers.try_acquire_write_slot(region = g.region(), count = g.present)
+  // Without a window nobody reads them.
+  let slot = if Os.headless() then null
+      else PresentBuffers.try_acquire_write_slot(region = g.region(), count = g.present)
   if slot != null {
     Plans.copies(list = p.shown, source = state, to = PresentBuffers.previous_state(slot = slot, count = g.present))
   }
