@@ -1283,10 +1283,13 @@ positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
     }
     return c.broken()
   }
-  let nth = index(&c, at)
-  if nth == nowhere { return c.broken() }
   let d = &c.draft
-  let _ = d.check(.within, stack([nth, all.count]), found.type, at, c.fails)
+  // The row of a table can have an element for each variant of an enum. Every one of these has one.
+  let by = (if is.form == .array then c.types_in(is.given)[0] else 0) else 0
+  let which = if by == 0 then index(&c, at) else placed(&c, at, by)
+  if which == nowhere { return c.broken() }
+  let nth = if by == 0 then which else d.pure(Core.Step(op = .raw, type = c.plain(.u64)), stack([which]))
+  if by == 0 { let _ = d.check(.within, stack([nth, all.count]), found.type, at, c.fails) }
   let there = d.pure(Core.Step(op = .element, type = d.place_type(all.of, all.writes)), stack([all.address, nth]))
   return place(&c, there, all.of, all.writes)
 }
@@ -1834,7 +1837,8 @@ positional fn way_out(c: &Checking.Checking, at: u32, found: Checking.Found, wan
   if want != 0 and own.is != .broken and own.is != .nothing and (is_maybe or is_other) {
     known.value = stored(&c, own, want, node)
     known.type = want
-    if known.value == nowhere { known.is = .broken }
+    // A number without a type has that of the place from here on.
+    known.is = if known.value == nowhere then .broken else .value
   }
   let left = c.draft.operands.count
   c.draft.leave(at, stack([if known.is == .value then known.value else nowhere]))

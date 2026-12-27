@@ -2423,6 +2423,15 @@ positional fn linked(w: &Lowering, row: Pir.Step, type: Pir.Type, link: Link) ->
   return made
 }
 
+// What the column [link] of a constant table has at the index [at], as one of [type].
+positional fn linked_by(w: &Lowering, at: [u32], type: Pir.Type, link: Link) -> u32 {
+  let made = w.l.give(Pir.Step(op = .lookup), at, type)
+  var own = link
+  own.row = w.l.c.maker(made)
+  w.l.c.room.push(&w.links, own)
+  return made
+}
+
 // The element of a constant table that the number [a] says, column by column.
 positional fn looks_up(w: &Lowering, own: Core.Step, a: u32) {
   let l = &w.l
@@ -2436,9 +2445,26 @@ positional fn looks_up(w: &Lowering, own: Core.Step, a: u32) {
     let is_place = l.row(atoms[nth]).is.form == .reference
     let word = Pir.single(kind = .u64)
     let own_type = l.plain(atoms[nth])
-    let row = Pir.Step(op = .lookup)
-    let x = l.give(row, stack([index]), if is_place then Pir.single(kind = .u32) else own_type)
-    w.l.c.room.push(&w.links, Link(row = l.c.maker(x), is = .table, number = own.number, other = nth + 1))
+    if l.row(atoms[nth]).is.form == .entry {
+      // What is called is said by the number of the element, so no table has it.
+      w.l.c.room.push(&made, l.zero(own_type))
+      continue
+    }
+    let column = Link(is = .table, number = own.number, other = nth + 1)
+    if not is_place and own_type.lanes > 1 {
+      let lanes = stack(Lists.List(u32))
+      let count = Edges.of(own_type.lanes)
+      let range = l.range_here(a)
+      let first = l.both(.multiply, .proved, l.into(index, word), l.constant(word, own_type.lanes))
+      for k in 0..own_type.lanes {
+        let at = l.both(.add, .proved, first, l.constant(word, k))
+        let here = Bounds.Range(low = range.low.times(count).more(k), high = range.high.times(count).more(k))
+        w.l.c.room.push(&lanes, linked_by(&w, stack([Counting.proved(&l, at, here)]), Pir.lane(of = own_type), column))
+      }
+      w.l.c.room.push(&made, l.vector(lanes.used(), own_type))
+      continue
+    }
+    let x = linked_by(&w, stack([index]), if is_place then Pir.single(kind = .u32) else own_type, column)
     if not is_place {
       w.l.c.room.push(&made, x)
       continue

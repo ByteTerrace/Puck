@@ -595,13 +595,14 @@ positional fn table_of(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
   }
   let first = v.m.data.count
   if column == 0 {
-    // All of it as it lies in memory: each element has one number.
-    let kind = types.row(atoms[0] else 0).is.kind
+    // All of it as it lies in memory: each element is numbers of one kind, also where it is an array of these.
+    var cell = own.type
+    while types.row(cell).is.form == .array bound Types.most_deep { cell = types.row(cell).is.of }
+    let kind = types.row(cell).is.kind
     for number in numbers { put_number(&v, kind, number) }
-    let lanes = max(types.row(atoms[0] else 0).is.lanes, 1)
     v.room.push(
       &v.m.tables,
-      Pir.Table(name = made, type = Pir.single(kind = kind), count = max(count * lanes else count, 1), at = first),
+      Pir.Table(name = made, type = Pir.single(kind = kind), count = max(u32(length(numbers)), 1), at = first),
     )
     return made
   }
@@ -633,9 +634,10 @@ positional fn table_of(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
       put_number(&v, kind, if is_place then Edges.of(placed(&v, home, number, type, &bytes)) else number)
     }
   }
+  // The lanes of a vector lie one behind the other, and are looked up one by one.
   v.room.push(
     &v.m.tables,
-    Pir.Table(name = made, type = Pir.vector(kind = kind, lanes = wrap(u8(lanes))), count = max(count, 1), at = first),
+    Pir.Table(name = made, type = Pir.single(kind = kind), count = max(sat(count * lanes), 1), at = first),
   )
   return made
 }
