@@ -440,7 +440,7 @@ begin { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
 
 tick {
   let holds = Gamepads.is_down(gamepad = player, some = .left_shoulder | .right_shoulder | .west)
-  if player.push != 0 or player.buttons != .none { idle = 0 } else { idle = min(idle + 1, patience) }
+  if player.push.x != 0 { idle = 0 } else { idle = min(idle + 1, patience) }
   is_back = is_home or owed > 0 or holds
   if is_back {
     for _ in 0..(if is_home then haste else 1) { state.behind() }
@@ -510,6 +510,22 @@ example {
   own.digest() == first
   own.undone == 6
   own.wrong == Wrong()
+}
+
+example {
+  let plain = stack(State)
+  let looking = stack(State)
+  plain.asked = 1
+  plain.launch(seed = (1, 2))
+  looking.asked = 1
+  looking.launch(seed = (1, 2))
+  plain.at[0] = (5, 5)
+  looking.at[0] = (5, 5)
+  plain.way[0] = (0, 0.03)
+  looking.way[0] = (0, 0.03)
+  tick(own = &plain)
+  tick(own = &looking, player = Gamepads.Gamepad(buttons = .north))
+  plain.paddle == looking.paddle and plain.idle == looking.idle
 }
 
 world court {
