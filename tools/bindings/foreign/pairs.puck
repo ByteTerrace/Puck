@@ -1,9 +1,9 @@
 /// Reads `pairs.txt`: what of a file of ours stands for what of the sources, where the code itself does not say so. The
-/// head of that file says how it is written. The module is raw because [Shell] is.
+/// head of that file says how it is written. The module is raw because Program is.
 raw module Pairs
 import Lists
 import Models
-import Shell
+import Program
 import Texts
 
 /// What C headers are read for a system.
@@ -42,7 +42,7 @@ export positional fn cut(r: &Texts.Cursor, at: u8) -> [u8] {
 }
 
 /// Reads [text] to [p]. Returns `false` once it said which line is wrong.
-export positional fn read(m: &Shell.Shell, text: [u8], p: &Pairs) -> bool {
+export positional fn read(m: &Program.Program, text: [u8], p: &Pairs) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
   var number: u32 = 0
   while lines.rest != "" bound greatest(u32) {
@@ -57,7 +57,7 @@ export positional fn read(m: &Shell.Shell, text: [u8], p: &Pairs) -> bool {
   return true
 }
 
-positional fn read_line(m: &Shell.Shell, p: &Pairs, line: [u8]) -> bool {
+positional fn read_line(m: &Program.Program, p: &Pairs, line: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = line))
   let word = cut(&r, ' ')
   if word == "headers" {

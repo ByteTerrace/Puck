@@ -4,9 +4,9 @@
 /// the way alone.
 ///
 /// The left stick, the cross, WASD, the arrows or a finger on the screen walk, and the right stick looks ahead. The
-/// lowest button or the space bar strikes. The left trigger or shift goes slowly, a second press of the right button or
-/// F runs, the upper button or Q covers the lantern, and holding the view button or H goes home. The menu button or M
-/// changes sticks and hands while all that goes on.
+/// lowest button, Space or a tap of H strikes. The left trigger or shift goes slowly, a second press of the right
+/// button or F runs, the upper button or Q covers the lantern, and holding the view button or H goes home. The menu
+/// button or M changes sticks and hands while all that goes on.
 ///
 /// What it stresses: what the player meant, from the controls through a table that changes while they are held, with
 /// times within a tick, for hours. And what makes replays possible: who gets the same input does the same, to the last
@@ -66,10 +66,10 @@ const least_step: fixed64 = 0.0000152587890625
 const usual: [Bindings.Bind] = [
   Bindings.Bind(control = Controls.left_stick, command = walk, dead = 0.12),
   Bindings.Bind(control = Controls.right_stick, command = look, dead = 0.12, curve = 0.5),
-  Bindings.Bind(control = 268, command = walk, toward = .up),
-  Bindings.Bind(control = 269, command = walk, toward = .down),
-  Bindings.Bind(control = 270, command = walk, toward = .left),
-  Bindings.Bind(control = 271, command = walk, toward = .right),
+  Bindings.Bind(control = 272, command = walk, toward = .up),
+  Bindings.Bind(control = 273, command = walk, toward = .down),
+  Bindings.Bind(control = 274, command = walk, toward = .left),
+  Bindings.Bind(control = 275, command = walk, toward = .right),
   Bindings.Bind(control = 17, command = walk, toward = .up),
   Bindings.Bind(control = 31, command = walk, toward = .down),
   Bindings.Bind(control = 30, command = walk, toward = .left),
@@ -80,25 +80,30 @@ const usual: [Bindings.Bind] = [
   Bindings.Bind(control = 106, command = walk, toward = .right),
   Bindings.Bind(control = 256, command = strike),
   Bindings.Bind(control = 57, command = strike),
-  Bindings.Bind(control = Controls.left_trigger, command = slow),
+  Bindings.Bind(control = 264, command = slow),
   Bindings.Bind(control = 42, command = slow),
   Bindings.Bind(control = 257, command = run, how = .double),
   Bindings.Bind(control = 33, command = run, how = .double),
   Bindings.Bind(control = 259, command = cover, how = .toggle),
   Bindings.Bind(control = 16, command = cover, how = .toggle),
-  Bindings.Bind(control = 264, command = home, how = .hold),
+  Bindings.Bind(control = 266, command = home, how = .hold),
   Bindings.Bind(control = 35, command = home, how = .hold),
-  Bindings.Bind(control = 265, command = swap),
+  Bindings.Bind(control = 35, after = 400, command = strike, how = .tap),
+  Bindings.Bind(control = 267, command = swap),
   Bindings.Bind(control = 50, command = swap)
 ]
 
-/// What a player did in a tick, as far as the walk is concerned.
+/// What the player did and what the history strip shows. Only the walker can light a lamp.
+export enum Strike: u8 { none = 0 idle = 1 miss = 2 hit = 3 }
+
 export struct Wish {
   way: fixed64x2 in -1..=1 = (0, 0)
   look: fixed64x2 in -1..=1 = (0, 0)
   is_slow: bool = false
   runs: bool = false
   goes_home: bool = false
+  strike: Strike = .none
+  placed: u16 in 0..=lamps = 0  /// A put replaces this step. One plus the lamp number, or zero for a walk.
 }
 
 /// Somebody who walks. All of it follows from the wishes.
@@ -114,13 +119,13 @@ export struct Step { wish: Wish = Wish() walker: Walker }
 /// What broke. Only the first one is kept.
 export enum Rule: u8 {
   none = 0
-  follower = 1    /// The follower [Fault.at] is not as the walker was.
+  straggler = 1    /// The follower [Fault.at] is not as the walker was.
   again = 2       /// Walking [Fault.at] ticks again ended elsewhere.
   lanes = 3       /// Two springs of one lane are not one of two.
   command = 4     /// The command [Fault.at] was on, or is, and did not end or begin.
   light = 5       /// The light of the lamp [Fault.at] is not where the count of the ticks says.
   lit = 6         /// As many lamps burn as [Fault.is] says and not [Fault.due].
-  strikes = 7     /// The ends of all strikes are [Fault.is], and there were [Fault.due].
+  strikes = 7     /// Strike total or wrong outcome at a lamp (0 idle, 1 miss, 2 hit).
 }
 export struct Fault { rule: Rule = .none tick: u64 = 0 at: u32 = 0 is: i64 = 0 due: i64 = 0 }
 
@@ -150,18 +155,16 @@ export state {
   misses: u32 = 0                            /// The light was not at the top.
   idle: u32 = 0                              /// The lamp burned already, or none was near.
   row: u32 = 0                               /// How many hits there were since the last miss.
-  last_hit: u64 = 0
   way_walked: fixed64 = 0
   count: u32 in 0..=line_most = 8
   gap: u32 in 1..=64 = 24                    /// How many ticks one walks behind the one before.
   again_ticks: u32 in 1..past_most = 60
   again_runs: u32 in 0..=again_most = 0
   walked_again: u64 = 0                      /// How many ticks were walked again.
-  is_nudged: u32 in 0..=line_most = line_most
   views: Views = .none
   fault: Fault = Fault()
   commands: [Bindings.Bind; 32]
-  followers: [Walker; line_most]
+  train: [Walker; line_most]
   past: Histories.History(Step, past_most)
 }
 
@@ -172,6 +175,14 @@ begin {
 
 tick {
   ticks = wrap(ticks + 1)
+  // Check before the next step can hide a difference by clamping at an edge or putting both on a post.
+  for n in 0..count {
+    let delay = state.delay_of(n)
+    let due = state.before(delay)
+    if train[n] != due {
+      state.blame(rule = .straggler, at = n, is = floor(train[n].pos.x * 65536), due = floor(due.pos.x * 65536))
+    }
+  }
   let is_idle = told.on == 0 and told.began == 0 and told.ended == 0 and told.way == 0 and told.way_too == 0
   quiet = if is_idle then sat(quiet + 1) else 0
   state.hold_commands(told.on, told.began, told.ended)
@@ -200,7 +211,9 @@ tick {
   if alone != me.pace { state.blame(rule = .lanes, at = 0, is = 0, due = 0) }
   let went = abs(me.pos - was)
   way_walked = way_walked + went.x + went.y
-  past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
+  let before = strikes
+  let before_hits = hits
+  let before_misses = misses
   near = nearest(of = me.pos)
 
   if Bindings.has_begun(given = told, command = strike) {
@@ -210,6 +223,10 @@ tick {
     let is_there = state.is_near()
     if is_there and not burns_now { state.strike_at(255) }
   }
+  if before != strikes {
+    wish.strike = if before_hits != hits then .hit else if before_misses != misses then .miss else .idle
+  }
+  past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
   state.walk_line()
   state.walk_again()
   state.audit()
@@ -217,6 +234,10 @@ tick {
 
 // The camera swings after the walker, and looks ahead where the player wants to.
 fn walked(from: Walker, wish: Wish) -> Walker {
+  if wish.placed != 0 {
+    let at = place_of(wish.placed - 1)
+    return Walker(pos = at, eye = Springs.Spring(position = at, target = at))
+  }
   let home_way = clamp(from.pos * -2, -1, 1)
   let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
   let goal = (if wish.goes_home then home_way else wish.way) * speed
@@ -284,9 +305,39 @@ positional fn burns(own: &State, lamp: u32 in 0..lamps) -> bool {
   return (own.burning[lamp >> 6] >> (lamp & 63)) & 1 != 0
 }
 
+// A stale nearest lamp must not turn a hit into an idle strike, even if the three totals still add up.
+example {
+  let own = stack(State)
+  own.me.pos = place_of(0)
+  own.near = 1
+  own.ticks = 1
+  own.turns[0] = 256
+  own.strike_at(0)
+  own.fault.rule == .strikes
+}
+
 // Strikes at the lamp that is nearest, [part] of 256 into the tick. The light is where it was at the end of the tick, less
 // the rest of the tick. The count of the ticks has to say the same.
 positional fn strike_at(own: &State, part: u32 in 0..=256) {
+  // Find a reachable unlit lamp from the map, independently of near. Their reach squares never overlap.
+  var lamp: u32 = lamps
+  var due: i64 = 0
+  for n in 0..lamps {
+    let d = abs(own.me.pos - place_of(n))
+    if d.x >= 0.16 or d.y >= 0.16 or own.burns(n) { continue }
+    lamp = n
+    let phase = own.light_at(n, wrap((own.ticks - 1) * 256 + part))
+    due = if phase < open_for then 2 else 1
+    break
+  }
+  let hits = own.hits
+  let misses = own.misses
+  own.strike_nearest(part)
+  let is: i64 = if hits != own.hits then 2 else if misses != own.misses then 1 else 0
+  if is != due { own.blame(rule = .strikes, at = lamp, is = is, due = due) }
+}
+
+positional fn strike_nearest(own: &State, part: u32 in 0..=256) {
   wrap(own.strikes += 1)
   let lamp = own.near
   if own.burns(lamp) or not own.is_near() {
@@ -295,14 +346,13 @@ positional fn strike_at(own: &State, part: u32 in 0..=256) {
   }
   let back = 256 - part
   let at = (own.turns[lamp] % round + round - back) % round
-  let due = own.light_at(lamp, wrap(own.ticks * 256 - back))
+  let due = own.light_at(lamp, wrap((own.ticks - 1) * 256 + part))
   if at != due { own.blame(rule = .light, at = lamp, is = at, due = due) }
   if is_open(at = at) {
     own.burning[lamp >> 6] = own.burning[lamp >> 6] | (1u64 << (lamp & 63))
     wrap(own.hits += 1)
     wrap(own.lit += 1)
     wrap(own.row += 1)
-    own.last_hit = own.ticks
   } else {
     wrap(own.misses += 1)
     own.row = 0
@@ -326,6 +376,19 @@ fn finds_way(own: &State) -> Wish {
   return Wish()
 }
 
+// Two strikes on consecutive ticks must both survive a put and remain visible after the next step.
+example {
+  let own = stack(State)
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.place(0)
+  for i in 0..2 { tick(own = &own, told = Bindings.Given(began = 16, ended = 16)) }
+  own.place(1)
+  tick(own = &own, told = Bindings.Given())
+  let first_step = own.past.last(back = 2) else { return false }
+  let next_step = own.past.last(back = 1) else { return false }
+  first_step.wish.strike == .hit and next_step.wish.strike == .idle and own.fault == Fault()
+}
+
 // ---- Those who follow
 
 // How the walker was [back] ticks ago, or at the very beginning if there were not so many.
@@ -342,10 +405,10 @@ fn walk_line(own: &State) {
   for n in 0..own.count {
     let delay = own.delay_of(n)
     let step = own.past.last(back = delay) else { break }
-    own.followers[n] = walked(from = own.followers[n], wish = step.wish)
-    if own.followers[n] != step.walker {
-      let off = own.followers[n].pos - step.walker.pos
-      own.blame(rule = .follower, at = n, is = i64(floor(off.x * 65536)), due = 0)
+    own.train[n] = walked(from = own.train[n], wish = step.wish)
+    if own.train[n] != step.walker {
+      let off = own.train[n].pos - step.walker.pos
+      own.blame(rule = .straggler, at = n, is = i64(floor(off.x * 65536)), due = 0)
     }
   }
 }
@@ -374,7 +437,8 @@ property(wishes: [Wish], at: u32 in 0..8) {
   own.again_runs = 4
   own.again_ticks = 12
   for i in 0u32..24 {
-    let wish = if length(wishes) == 0 then Wish() else wishes[i % length(wishes)]
+    var wish = if length(wishes) == 0 then Wish() else wishes[i % length(wishes)]
+    wish.placed = 0
     own.ticks = wrap(own.ticks + 1)
     own.me = walked(from = own.me, wish = wish)
     own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
@@ -382,12 +446,12 @@ property(wishes: [Wish], at: u32 in 0..8) {
     own.walk_again()
   }
   own.fault == Fault()
-  own.followers[at & 3].pos.x = own.followers[at & 3].pos.x / 2 + 0.25
+  own.train[at & 3].pos.x = own.train[at & 3].pos.x / 2 + 0.25
   own.ticks = wrap(own.ticks + 1)
   own.me = walked(from = own.me, wish = Wish())
   own.past.add(tick = wrap(u32(own.ticks)), entry = Step(walker = own.me))
   own.walk_line()
-  own.fault.rule == .follower and own.fault.at == at & 3
+  own.fault.rule == .straggler and own.fault.at == at & 3
 }
 
 // ---- What always holds
@@ -399,7 +463,8 @@ fn blame(own: &State, rule: Rule, at: u32, is: i64, due: i64) {
 
 // What is on now and was not before has begun, and what was on and is not has ended.
 positional fn hold_commands(own: &State, on: u32, began: u32, ended: u32) {
-  let wrong = (on & ~own.was_on & ~began) | (own.was_on & ~on & ~ended)
+  let missing = (on & ~own.was_on & ~began) | (own.was_on & ~on & ~ended)
+  let wrong = missing | ((began ^ ended) & ~(on ^ own.was_on))
   if wrong != 0 { own.blame(rule = .command, at = tzcnt(wrong), is = on, due = own.was_on) }
   own.was_on = on
 }
@@ -411,6 +476,8 @@ fn audit(own: &State) {
   var all: u32 = 0
   for word in own.burning { sat(all += u32(popcount(word))) }
   if all != own.lit { own.blame(rule = .lit, at = 0, is = all, due = own.lit) }
+  let this_night: u32 = wrap(own.hits - own.nights * lamps)
+  if all != this_night { own.blame(rule = .lit, at = 0, is = all, due = this_night) }
   let told_of: u32 = wrap(own.hits + own.misses + own.idle)
   if told_of != own.strikes { own.blame(rule = .strikes, at = 0, is = told_of, due = own.strikes) }
   if own.lit == lamps {
@@ -430,6 +497,105 @@ fn set_table(own: &State) {
   }
 }
 
+example {
+  let r = stack(Bindings.Reader)
+  let own = stack(State)
+  own.set_table()
+  for b in stack([
+    Controls.button(.up),
+    Controls.button(.start),
+    Controls.button(.back),
+    Controls.button(.left_trigger)
+  ]) {
+    r.hear(binds = own.commands, change = Controls.Change(control = u16(min(b, 511)), value = 1, time = 1))
+  }
+  let given = stack(Bindings.Given)
+  r.take(binds = own.commands, from = 0, span = 410000, given = &given)
+  given.way == (0, -1)
+  Bindings.is_on(given = given, command = swap)
+  Bindings.is_on(given = given, command = slow)
+  Bindings.is_on(given = given, command = home)
+}
+
+example {
+  let own = stack(State)
+  own.train[0].pos.x = least_step
+  tick(own = &own, told = Bindings.Given())
+  own.fault.rule == .straggler
+}
+
+example {
+  let own = stack(State)
+  own.hold_commands(0, 1, 0)
+  own.fault.rule == .command
+}
+
+example {
+  let own = stack(State)
+  own.ticks = 1
+  own.turns[1] = begins_at(1) + 256
+  own.hits = 1
+  own.strikes = 1
+  own.audit()
+  own.fault.rule == .lit
+}
+
+// Lamp 128 closes exactly halfway through tick 65. The last open step and the first closed one touch.
+example {
+  for part in 127u32..129 {
+    let own = stack(State)
+    own.me.pos = place_of(128)
+    own.ticks = 64
+    for n in 0..lamps { own.turns[n] = (begins_at(n) + 64 * 256) % round }
+    tick(own = &own, told = Bindings.Given(began = 16, ended = 16, times = (u64(part) << 32, 0, 0, 0)))
+    own.hits == 128 - part and own.misses == part - 127 and own.fault == Fault()
+  }
+}
+
+// H goes down at 4,294,658,000 us. The 400 ms hold is due 8 ms into tick 257704, across the clock wrap.
+example {
+  let own = stack(State)
+  own.set_table()
+  let r = stack(Bindings.Reader)
+  r.hear(binds = own.commands, change = Controls.Change(control = 35, value = 1, time = 4294658000))
+  r.hear(binds = own.commands, change = Controls.Change(control = 257, value = 1, time = 4294883333))
+  r.hear(binds = own.commands, change = Controls.Change(control = 257, value = 0, time = 4294916666))
+  let g = stack(Bindings.Given)
+  r.take(binds = own.commands, from = 4294950000, span = 16666, given = &g)
+  g.began == 0
+  r.hear(binds = own.commands, change = Controls.Change(control = 257, value = 1, time = 20037))
+  r.take(binds = own.commands, from = 16037, span = 16667, given = &g)
+  g.began == 64 and Bindings.began_at(given = g, command = run) * 256 == 61
+  r.take(binds = own.commands, from = 82704, span = 16666, given = &g)
+  g.began == 256 and Bindings.began_at(given = g, command = home) * 256 == 122
+}
+
+// A switch ends the toggle. The two resting inputs exchange jobs without waiting for another report.
+example {
+  let own = stack(State)
+  own.set_table()
+  let before = stack([Bindings.Bind; 32])
+  before = own.commands
+  let r = stack(Bindings.Reader)
+  let g = stack(Bindings.Given)
+  r.hear(binds = before, change = Controls.Change(control = 368, value = Controls.pair(32767, 0), time = 1))
+  r.hear(binds = before, change = Controls.Change(control = 369, value = Controls.pair(0, -32767), time = 2))
+  r.hear(binds = before, change = Controls.Change(control = 16, value = 1, time = 3))
+  r.hear(binds = before, change = Controls.Change(control = 267, value = 1, time = 4))
+  r.take(binds = before, from = 0, span = 16000, given = &g)
+  let other = stack(State)
+  other.views = .places | .sticks | .past | .lights
+  tick(own = &own, told = g)
+  tick(own = &other, told = g)
+  own.is_left and own.is_covered and g.way == (1, 0) and g.way_too == (0, -1)
+  r.change_table(was = before, now = own.commands, time = 16000)
+  r.take(binds = own.commands, from = 16000, span = 16000, given = &g)
+  tick(own = &own, told = g)
+  tick(own = &other, told = g)
+  g.way == (0, -1) and g.way_too == (1, 0) and not own.is_covered
+  own.me == other.me and own.was_on == other.was_on and own.fault == Fault() and other.fault == Fault()
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
@@ -441,13 +607,26 @@ export fn again(own: &State, who: asker in 0..askers, runs: u32 in 0..=again_mos
   return true
 }
 
-/// Has so many follow, each [gap] ticks behind the one before, and forgets the last [Fault].
+/// Has so many follow, each [gap] ticks behind the one before, and forgets the last [Fault]. Refuses a line whose last
+/// follower would need more than 255 ticks of history.
 export fn line(own: &State, who: asker in 0..askers, count: u32 in 0..=line_most, gap: u32 in 1..=64) -> bool {
+  return own.form(count, gap)
+}
+
+positional fn form(own: &State, count: u32 in 0..=line_most, gap: u32 in 1..=64) -> bool {
+  if count * gap >= past_most { return false }
   own.count = count
   own.gap = gap
-  for n in 0..count { own.followers[n] = own.before(own.delay_of(n)) }
+  for n in 0..count { own.train[n] = own.before(own.delay_of(n)) }
   own.fault = Fault()
   return true
+}
+
+example {
+  let own = stack(State)
+  own.form(128, 1)
+  not own.form(128, 2)
+  own.delay_of(127) == 128
 }
 
 /// Lays these views over the picture, and takes the others away.
@@ -458,18 +637,36 @@ export fn look_at(own: &State, who: asker in 0..askers, at: Views) -> bool {
 
 /// Moves one follower by the least step there is. [State.fault] has to name that one in the next tick.
 export fn nudge(own: &State, who: asker in 0..askers, nth: u32 in 0..line_most) -> bool {
-  let x = own.followers[nth].pos.x
-  own.followers[nth].pos.x = if x > 0 then x - least_step else x + least_step
-  return nth < own.count
+  if nth >= own.count { return false }
+  let x = own.train[nth].pos.x
+  own.train[nth].pos.x = if x > 0 then x - least_step else x + least_step
+  return true
 }
 
 /// Puts the walker on the lamp [lamp].
 export fn put(own: &State, who: asker in 0..askers, lamp: u32 in 0..lamps) -> bool {
-  own.me = Walker(pos = place_of(lamp))
-  own.me.eye = Springs.Spring(position = own.me.pos, target = own.me.pos)
-  let _ = own.past.drop_latest()
-  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(walker = own.me))
+  own.place(lamp)
   return true
+}
+
+positional fn place(own: &State, lamp: u32 in 0..lamps) {
+  var wish = Wish(placed = u16(lamp + 1))
+  if let latest_step = own.past.last(back = 0) { wish.strike = latest_step.wish.strike }
+  own.me = walked(from = own.me, wish = wish)
+  own.near = lamp
+  let _ = own.past.drop_latest()
+  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
+}
+
+example {
+  let own = stack(State)
+  own.count = 1
+  own.gap = 1
+  own.again_runs = 3
+  tick(own = &own, told = Bindings.Given())
+  own.place(0)
+  tick(own = &own, told = Bindings.Given())
+  own.fault == Fault() and own.train[0].pos == (-4, -4)
 }
 
 // ---- The picture
@@ -483,6 +680,7 @@ pass water: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
     return ((end, 0, 1), end * (screen_size.x / screen_size.y, 1) + shown(me.eye.position))
   }
   fragment(at: float32x2) -> color0 {
+    // WGSL has no remainder of 64 bits. The water jumps once in two years.
     let time = float32(wrap(u32(latest(ticks))) % 6000) / 60
     let wave = sin_turns(at.x * 1.3 + time * 0.07 + sin_turns(at.y * 0.9 - time * 0.05) * 0.4)
     let ripple = sin_turns(at.y * 4 + wave * 0.6 + time * 0.2) * 0.5 + 0.5
@@ -529,7 +727,7 @@ pass walkers: graphics(screen, blend = add) {
     if u32(n) > latest(count) { return ((2, 2, 0, 1), (0, 0), (0, 0, 0)) }
     let nth = if n == 0 then 0 else u32(n) - 1
     let is_me = n == 0
-    let pos = if is_me then shown(me.pos) else shown(followers[nth].pos)
+    let pos = if is_me then shown(me.pos) else shown(train[nth].pos)
     let end: float32x2 = ends[i]
     let part = float32(nth) / max(float32(latest(count)), 1)
     let size: float32 = if is_me then 0.13 else 0.085
@@ -564,9 +762,12 @@ pass laid_over: graphics(screen, blend = over) {
       let speed = length_of(of = pace)
       let x = -0.95 + (float32(n) + end.x * 0.4) * 1.9 / 256
       let high = min(speed * 5, 0.3)
-      let is_hit = wrap(latest(ticks) - latest(last_hit)) == u64(255 - u32(n)) and latest(last_hit) != 0
-      let ink: float32x4 = if is_hit then (1, 0.8, 0.2, 1) else (0.3, 0.7, 0.8, 0.6)
-      return ((x, 0.97 - (end.y * 0.5 + 0.5) * (if is_hit then 0.3 else high), 0, 1), ink)
+      let mark = latest(past.entries[at].wish.strike)
+      let ink: float32x4 = if mark == .hit then (1, 0.8, 0.2, 1)
+          else if mark == .miss then (1, 0.2, 0.1, 1)
+          else if mark == .idle then (0.7, 0.65, 0.7, 1)
+          else (0.3, 0.7, 0.8, 0.6)
+      return ((x, 0.97 - (end.y * 0.5 + 0.5) * (if mark != .none then 0.3 else high), 0, 1), ink)
     }
     if n < 384 {
       let nth = u32(n) - 256
@@ -578,7 +779,7 @@ pass laid_over: graphics(screen, blend = over) {
         float32(latest(past.entries[at].walker.pos.x)),
         float32(latest(past.entries[at].walker.pos.y))
       )
-      let is: float32x2 = (float32(latest(followers[nth].pos.x)), float32(latest(followers[nth].pos.y)))
+      let is: float32x2 = (float32(latest(train[nth].pos.x)), float32(latest(train[nth].pos.y)))
       let off = length_of(of = due - is)
       let size: float32 = if off > 0 then 0.06 else 0.02
       let ink: float32x4 = if off > 0 then (1, 0.1, 0.1, 1) else (0.5, 1, 0.6, 0.8)

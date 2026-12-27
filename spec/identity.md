@@ -42,7 +42,7 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 |---|---|
 | TLS | that of the system, with its checks, always. No option turns it off. |
 | Without TLS | only to loopback and to the addresses of the link, 169.254.0.0/16, where a platform has its endpoints ([`Trusted`](../src/std/net/trusted.puck)) |
-| Tried again | no connection, a broken answer, silence, and 408, 429, 500, 502, 503, 504 |
+| Tried again | no connection, a broken answer, silence, and 408, 429, 500, 502, 503, 504; and what a request names beside them, as that to the endpoint of a machine does with 404 and 410 |
 | Tries, pause | 4, and 0.8 s doubled each time up to 60 s, a fifth more or less, and never less than `Retry-After`. If that is more than 60 s there is no other try, and the reason says it |
 | Once | a write with a condition: only after a 429 or a 503, since behind a lost answer it would meet itself |
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |

@@ -178,9 +178,6 @@ export fn open_append(path: ptr) -> u64 { return handle(descriptor = sys_open(pa
 /// Opens or creates a file for in-place read/write (`O_CREAT | O_RDWR | O_CLOEXEC`, mode 0644). Returns `0` on failure.
 export fn open_over(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80042, 420)) }
 
-/// Does [open_over] for a file that is there (without `O_CREAT`). It creates none.
-export fn open_present(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x80002)) }
-
 /// Returns the file size in bytes (rewinding offset to 0), or `none` if seeking fails and for a directory, which
 /// [last_error] then says. Linux opens a directory for reading and gives it a size, which can be more than any memory
 /// has.

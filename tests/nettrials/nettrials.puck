@@ -4,19 +4,24 @@
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
 ///                                     ends with the page, with 0 if all held
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-raw module NetTrials takes Arenas, AzureBlobs, AzureTrials, BlobLinks, BlobStand, Bytes, Cpu, Credentials, Entra, EntraApps, EntraDevice, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Seals, Secrets, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns
+raw module NetTrials takes Arenas, AzureBlobs, AzureTrials, BlobLinks, BlobStand, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, EntraStand, Environment, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Program, Seals, Secrets, Services, Sockets, Stands, Startup, Storage, StorageTrials, Streams, Surroundings, ThingStand, Threads, Tls, TrialRuns
 import AzureTrials
 import BlobStand
+import Console
 import EntraStand
+import Environment
+import FileSystem
 import Jobs
 import Lists
 import LiveTrials
 import Native
 import Os
 import PageStand
+import Program
 import Stands
 import StorageTrials
 import Surroundings
+import SystemErrors
 import Texts
 import ThingStand
 import TrialRuns
@@ -33,23 +38,15 @@ fn serve(given: ptr) {
   }
 }
 
-// Makes the folder [said] if there is none, and returns its whole path. The shell of a tool begins in a folder of the
-// system, where a path from here on would lead elsewhere.
-positional fn whole_folder(base: &Jobs.Base, said: [u8]) -> [u8] {
+// Makes the folder [said] if there is none, and returns its whole path, or nothing once it said why it cannot. The shell
+// of a tool begins in a folder of the system, where a path from here on would lead elsewhere.
+positional fn whole_folder(p: &Program.Program, said: [u8]) -> [u8] {
   if said == "" { return "" }
-  let first = said[0] else '/'
-  let is_whole = first == '/' or first == '\\' or (said[1] else ' ') == ':'
-  let here = Os.working_directory(to = &stack([u8; 1024])) else { return "" }
-  let path = if is_whole then base.room.joined([said]) else base.room.joined([here, "/", said])
-  for i in 1..length(path) {
-    if path[i] != '/' and path[i] != '\\' { continue }
-    let _ = Os.make_dir(path = address(base.room.joined([path[0..i], "\0"])))
-  }
-  if not Os.make_dir(path = address(base.room.joined([path, "\0"]))) {
-    let _ = Os.warn(text = "The folder cannot be made.\n")
-    return ""
-  }
-  return path
+  let why = stack(SystemErrors.Failure)
+  let path = p.environment.whole_path(said, &p.room, &why) else ""
+  if path != "" and FileSystem.create_folders(path, .visible, &why) { return path }
+  Console.write_error(p.room.joined(["The folder `", said, "` cannot be made: ", p.reason(&why), "\n"]))
+  return ""
 }
 
 // Waits until the page has said its last line, for 5 minutes at most, and returns 0 if all of it held.
@@ -82,18 +79,32 @@ positional fn finish(r: &TrialRuns.Run, side: &Jobs.Job) -> u32 {
   return if r.bad == 0 then 0 else 1
 }
 
-entry(start: ptr) -> u32 {
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(2) }
+  let words = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &words, &why) { return p.end(2) }
+  return p.end(tried(&p, words.used()))
+}
+
+positional fn word(all: [Environment.Argument], nth: u32) -> [u8] {
+  return (all[nth] else Environment.Argument()).text
+}
+
+positional fn tried(p: &Program.Program, words: [Environment.Argument]) -> u32 {
   let _ = Os.hear_faults()
   Native.begin()
   let base = &Jobs.open_base()[0] else { return 2 }
   let side = &Jobs.open(&base)[0] else { return 2 }
-  let word = stack([u8; 1024])
-  let first = base.room.copy(Os.argument(start = start, index = 1, to = &word) else "")
-  let second = base.room.copy(Os.argument(start = start, index = 2, to = &word) else "")
-  let third = base.room.copy(Os.argument(start = start, index = 3, to = &word) else "")
+  let first = word(words, 0)
+  let second = word(words, 1)
+  let third = word(words, 2)
   let is_kept = first == "serve"
   let is_live = first == "live"
-  let folder = whole_folder(&base, if is_kept or is_live then second else first)
+  let folder = whole_folder(&p, if is_kept or is_live then second else first)
   if folder == "" {
     Surroundings.say("nettrials <folder> [loud], or nettrials serve <folder> <port>\n")
     return 2
@@ -117,7 +128,7 @@ entry(start: ptr) -> u32 {
   ThingStand.open_box(&s, .vault, "vault")
   if is_kept {
     Surroundings.say("The stand-ins are open.\n")
-    if Texts.trimmed(Os.argument(start = start, index = 4, to = &word) else "") == "once" {
+    if word(words, 3) == "once" {
       return wait_for_page(&s, &side)
     }
     while true unbounded { Surroundings.sleep(60000) }

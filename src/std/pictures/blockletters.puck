@@ -1,0 +1,68 @@
+/// Five by six lettering for signs on glass and paper.
+module BlockLetters
+
+const glyph_width = 5
+const glyph_height = 6
+// The rows of each glyph from the top, one bit for each dot, the leftmost first. Digits come before capitals.
+/// The mask of a digit, a letter or a punctuation mark. An open box stands for a missing glyph.
+export positional fn dots(code: u32) -> u32 {
+  let upper = if code >= 'a' and code <= 'z' then code - 32 else code
+  return match upper {
+    48 { 0x1d19d72e }
+    49 { 0x08c2108e }
+    50 { 0x1d10889f }
+    51 { 0x3c17062e }
+    52 { 0x04654be2 }
+    53 { 0x3f0f043e }
+    54 { 0x0f0f462e }
+    55 { 0x3e111108 }
+    56 { 0x1d17462e }
+    57 { 0x1d18bc3e }
+    65 { 0x1d18fe31 }
+    66 { 0x3d1f463e }
+    67 { 0x1f08420f }
+    68 { 0x3d18c63e }
+    69 { 0x3f0f421f }
+    70 { 0x3f0f4210 }
+    71 { 0x1f085e2f }
+    72 { 0x231fc631 }
+    73 { 0x1c42108e }
+    74 { 0x0e210a4c }
+    75 { 0x232a6292 }
+    76 { 0x2108421f }
+    77 { 0x23bac631 }
+    78 { 0x239ace31 }
+    79 { 0x1d18c62e }
+    80 { 0x3d18fa10 }
+    81 { 0x1d18d64d }
+    82 { 0x3d18fa51 }
+    83 { 0x1f07043e }
+    84 { 0x3e421084 }
+    85 { 0x2318c62e }
+    86 { 0x2318c544 }
+    87 { 0x2318d6aa }
+    88 { 0x22a21151 }
+    89 { 0x23151084 }
+    90 { 0x3e11111f }
+    32 { 0 }
+    46 { 4 }
+    44 { 136 }
+    33 { 0x08421004 }
+    35 { 0x15f5694a }
+    45 { 31 << 10 }
+    else { 0x3e318c7f }
+  }
+}
+
+/// Whether this point in the glyph, from (-1,-1) to (1,1), has ink.
+export positional fn is_lit(mask: u32, local: float32x2) -> bool {
+  let uv = (local + (1, 1)) * (2.5, 3.0)
+  let x: u32 = sat(floor(uv.x))
+  let y: u32 = sat(floor(uv.y))
+  let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
+  return ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) != 0
+}
+
+example {
+  dots('a') == dots('A') and dots(' ') == 0 and dots(0x1f41f) != 0
+}
