@@ -4,7 +4,7 @@ cells tick 36000 holds 0eae6642127fb62f71cb6a6aa298802f
 court tick 36000 holds 9418ed98087d4185a97a1a59c2eaec08
 east tick 36000 holds 2f20ec8553035111f63ccf3ea63bce7f
 fell tick 2400 holds ed5bc0fb3bcc5023ea068028e0f541ef
-gloves tick 36000 holds e5723d3391dc4064fa27266dfb8692d9
+gloves tick 36000 holds 5b74d2c839819abc64bb22bd24749eac
 marks tick 36000 holds 6a88e9d35b899bac4900e98d98f7a8bb
 moon tick 9000 holds b70d22eabb1f9eb074198cfa8e6141e1
 moor tick 7200 holds 6d3ec6ec04146a00f31772baf9e22bfa
@@ -13,7 +13,7 @@ pinball tick 36000 holds 509f3ef45d401123bb5f1f1d46ad6ae6
 rustler tick 1200 holds 3db91bfe1b044bb5a560debf1dd59d12
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
 slice tick 36000 holds 1e1fa95d1314d341786258788b0a89cc
-stroll tick 36000 holds 284e593981f187d600a4db2e492334eb
+stroll tick 36000 holds f970c67eb7929177d8d5c2255f356094
 tide tick 18000 holds 4969212c1a57dd9aa9ed27dfabaedcbe
 twin tick 36000 holds a1c3867885aea211d9762869011009e7
 warden tick 6000 holds 665388b3f6842573ad4ed4eda0205957

@@ -401,12 +401,23 @@ This cancellation applies to the player’s own controls too. Unplugging cannot 
 A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 8,192 queued
 characters. `TextInput.Text.missed` counts whole characters refused for lack of room since the previous delivery,
 saturating at the maximum u32. Leaving the writing field clears both queue and count. The current composition has its own 128 bytes on every writing tick, even during a long paste.
+The composition caret is a byte offset between characters. Round it back to the preceding boundary if necessary.
 Commit a composition once, even when a browser reports the same edit at both the end of composition and input.
 Losing keyboard focus cancels an unfinished dead key on Linux even if the world keeps writing.
 
+In a continuous raw seat, a newly down key, mouse button or pad button also has its pressed bit. The first
+eight physical presses are in time order, stable on ties, even when the binding changes fill up. Each key,
+click or pad press has its mask bit. Wheel steps and finger or pen starts have control numbers but no mask.
+The south and east buttons made from screen contacts have no separate timed entry. A replacement pad starts
+from rest. A record alone cannot distinguish a fresh press from a stale one with the same time and bits.
+
+A pose is absent (four zeros) or a unit quaternion. Its components pass through signed steps of 1/32767.
+Allow 0.00025 on the squared length after conversion to fixed64, including rounding of four products.
+Push adds the cross to the left stick and clamps each axis to the interval from -1 to 1.
+
 The mouse, screen and gamepad share twelve contact places per player, in order of arrival. A place stays taken
 through the tick that tells of the end. `PlayerDevices.State.missed_touches` counts new contacts turned away
-since the last tick. They need a fresh begin to take a place. A cancelled contact ends with both `ended` and
+since the last tick. They need a fresh begin to take a place. Only one contact of a sort and number can remain down. A continuation needs a live contact of that identity in the previous tick. A lift and a fresh start can share a tick in either slot order. A cancelled contact ends with both `ended` and
 `cancelled` set, including a screen stroke interrupted by blur. An ordinary lift sets only `ended`.
 `PlayerDevices.State.blurred` tells the keyboard player of a loss of focus since the last tick, so a world
 can cancel a gesture held by a key too.
@@ -418,7 +429,8 @@ a second finger for east. Going from one finger to two presses east, even if one
 A binding acts by [`How`](../src/std/input/bindings.puck): at once and as long as the control is down, as a tap, once it was
 down for some time, with a second press, or as a switch. Of the rows for a control those act that ask for the most others
 to be down, so Ctrl+S is no S. For sticks, trigger travel and motion, choose these rows when sampling the direction.
-These times count in microseconds of the stream and not in ticks. A second press must precede
+These times count in microseconds of the stream and not in ticks. A tap ends strictly before its deadline. A hold starts at its deadline.
+A second press must precede
 the double deadline measured from the first press. At the deadline a pending tap acts, even if the reader has
 already heard the next press by the time the tick takes it. When a world changes its
 table, all commands end, and what is still held goes on only if it says where something goes.
