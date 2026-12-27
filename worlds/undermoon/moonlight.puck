@@ -428,7 +428,10 @@ pass figures: graphics(screen, blend = over) {
     let side: float32 = if latest(game.now.hero.now.faces) < 0 then -1 else 1
     // Only the light takes her for a stone. Whoever waits in the shade keeps her colours, so that one finds her.
     let is_curled = latest(game.is_hers) and latest(game.hers.is_curled)
-    let is_watched = is_curled or latest(game.now.bare) > 0
+    // In the full dark the small one is no stone. It sits and holds its feelers up, and waits for her.
+    let away = abs(float32(latest(game.now.hero.now.at.x)) - float32(latest(game.now.light)))
+    let is_waiting = is_curled and away >= float32(Undermoon.sight)
+    let is_watched = (is_curled and not is_waiting) or latest(game.now.bare) > 0
     let look = Pilot.Look(
       v = (float32(shown(game.now.hero.now.v.x)) * side, float32(shown(game.now.hero.now.v.y))),
       walked = float32(shown(game.now.hero.now.at.x)) * side,
@@ -436,7 +439,7 @@ pass figures: graphics(screen, blend = over) {
       low = if latest(game.now.hero.now.is_low) or is_curled then 1 else 0,
       wall = if latest(game.now.hero.now.wall) != 0 then 1 else 0,
       landed = float32(shown(game.now.hero.landed)) / float32(Hero.landed_ticks),
-      heard = if latest(game.now.hero.early) != 0 then 1 else 0,
+      heard = if latest(game.now.hero.early) != 0 or is_waiting then 1 else 0,
       still = if is_watched then clamp(float32(latest(game.now.hero.still)) / float32(Undermoon.stony), 0, 1) else 0,
       clock = float32(shown(game.now.ticks) % 6000) / 60,
     )
