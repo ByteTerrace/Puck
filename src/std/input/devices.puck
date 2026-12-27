@@ -82,8 +82,11 @@ export fn open(ring: &Ring, now: u64) {
   ring.capacity = events_most
 }
 
+/// So many nanoseconds, in which the clock of the system counts, are a microsecond, in which the events do.
+export const microsecond = 1000
+
 /// The time of an event at [now], the clock of the system in nanoseconds.
-export fn time_at(ring: &Ring, now: u64) -> u32 { return wrap(u32(wrap(now - ring.opened) / 1000)) }
+export fn time_at(ring: &Ring, now: u64) -> u32 { return wrap(u32(wrap(now - ring.opened) / microsecond)) }
 
 /// Appends one event to [ring]. Returns `false` if it is full or not open. Call only from the thread that writes.
 export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time: u32) -> bool {
@@ -136,6 +139,9 @@ const spare_changes: u32 = 20
 /// How a [Kind.motion] counts: so many steps for a turn, and so many for 1 g.
 export const turn_steps = 1 << 18
 export const gravity_steps = 4096
+// [Controls.turning] counts 65,536 for a turn, each so many of [turn_steps], and no event more than so many of those.
+const told_step = turn_steps >> 16
+const most_turn = 100000
 
 /// A finger, the tip of a pen or the mouse. [sort] is none where nobody touches.
 export struct Contact {
@@ -336,7 +342,11 @@ export fn mine_of(state: &Connected, player: u32 in 0..4, now: u32) -> Bindings.
   let slot = &state.entries[player]
   let from = slot.asked_at
   slot.asked_at = now
-  let given = state.focus.told_of(player = player, from = from, span = clamp(wrap(now - from), 1, 100000000))
+  let given = state.focus.told_of(
+    player = player,
+    from = from,
+    span = clamp(wrap(now - from), 1, Bindings.longest_tick),
+  )
   state.renew()
   return given
 }
@@ -588,11 +598,13 @@ positional fn moves(s: &Slot, code: u32, value: i32, time: u32) {
     sat(s.turned[1] += y)
     // To the right is against the turn around an axis that goes up, and so is down against that around x. A change counts
     // in 1/65,536 of a turn, and what is less waits.
-    let across = clamp(s.rest_turns[0] - y, -100000, 100000)
-    let along = clamp(s.rest_turns[1] - x, -100000, 100000)
-    s.rest_turns[0] = across % 4
-    s.rest_turns[1] = along % 4
-    if across / 4 != 0 or along / 4 != 0 { s.note(Controls.turning, Controls.pair(across / 4, along / 4), time) }
+    let across = clamp(s.rest_turns[0] - y, -most_turn, most_turn)
+    let along = clamp(s.rest_turns[1] - x, -most_turn, most_turn)
+    s.rest_turns[0] = across % told_step
+    s.rest_turns[1] = along % told_step
+    if across / told_step != 0 or along / told_step != 0 {
+      s.note(Controls.turning, Controls.pair(across / told_step, along / told_step), time)
+    }
   }
   if code == 1 { sat(s.turned[2] += x) }
 }
@@ -857,9 +869,14 @@ positional fn type_or_point(state: &Connected, event: &Event) {
   keys.here = true
 }
 
+/// An event of a wheel has so much for a step, as Windows has it (`WHEEL_DELTA`).
+export const wheel_step = 120
+// So many steps at once are told.
+const most_wheel = 8
+
 // Each step of a wheel is a press. One that turns without steps gives a press with each event.
 positional fn steps(s: &Slot, control: u32 in 0..Controls.most, value: i32, time: u32) {
-  for k in 0..clamp(abs(i64(value)) / 120, 1, 8) { s.note(control, 1, time) }
+  for k in 0..clamp(abs(i64(value)) / wheel_step, 1, most_wheel) { s.note(control, 1, time) }
 }
 
 // The mouse as a contact while its left button is down.
@@ -917,10 +934,13 @@ fn scalar_of(value: i32, count: u32) -> u32 in 0..Utf8.scalar_end? {
   return one.scalar
 }
 
+// The control character behind the signs of ASCII.
+const delete: u32 = 0x7F
+
 // Takes what is typed.
 positional fn write(k: &Keys, event: &Event) {
   if event.kind == .letter {
-    if event.code >= 128 { return }
+    if event.code >= length(k.letters.of) { return }
     k.letters.of[event.code] = u32(clamp(event.value, 0, i32(Utf8.scalar_end - 1)))
     let word = (event.code >> 6) & 1
     k.told[word] = k.told[word] | (1u64 << (event.code & 63))
@@ -940,7 +960,7 @@ positional fn write(k: &Keys, event: &Event) {
     return
   }
   // Keys that write nothing send control characters. They are told as keys.
-  if scalar < ' ' or scalar == 0x7F { return }
+  if scalar < ' ' or scalar == delete { return }
   if k.typed >= waiting_most {
     sat(k.missed += 1)
     return
@@ -1094,7 +1114,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
   let presses = stack([u32; PlayerDevices.presses_most])
   for i in 0..min(slot.recorded, PlayerDevices.presses_most) {
     let one = slot.timed[i]
-    let at = min(u64(slot.elapsed(one.time)) * 65536 / span, 65535)
+    let at = min(u64(slot.elapsed(one.time)) * PlayerDevices.press_steps / span, PlayerDevices.press_steps - 1)
     presses[i] = PlayerDevices.pressed(control = clamp(one.control, 1, Controls.most - 1), at = u16(at))
   }
   devices.presses = (presses[0], presses[1], presses[2], presses[3])
@@ -1256,7 +1276,7 @@ export fn given_of(
   reader.take(
     binds = binds,
     from = slot.rested_at,
-    span = clamp(wrap(now - slot.rested_at), 1, 100000000),
+    span = clamp(wrap(now - slot.rested_at), 1, Bindings.longest_tick),
     given = &given,
   )
   given.took = slot.took
@@ -1335,7 +1355,13 @@ export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
 
 struct Trial { ring: Ring state: Connected }
 positional fn says(t: &Trial, kind: Kind, code: u32 in 0..=65535, device: u32, value: i32, at: u32) {
-  let _ = t.ring.put(kind = kind, code = u16(code), device = device, value = value, time = wrap(at * 1000))
+  let _ = t.ring.put(
+    kind = kind,
+    code = u16(code),
+    device = device,
+    value = value,
+    time = wrap(at * Controls.millisecond),
+  )
 }
 positional fn takes(t: &Trial) -> bool { return t.ring.take(&t.state) }
 positional fn begins(t: &Trial) { t.ring.open(0) }
