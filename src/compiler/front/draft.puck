@@ -99,6 +99,7 @@ export struct Draft {
   is_dead: bool             /// Whether nothing gets here, since what stands before has left.
   locals: Lists.List(Local)
   node: u32                 /// The node that steps come from.
+  writes: u32               /// How often memory or a variable may have changed by now.
   // The first way that left each construct and began each loop again, by the number of its step.
   lefts_of: Lists.List(u32)
   agains_of: Lists.List(u32)
@@ -268,6 +269,7 @@ export positional fn put(d: &Draft, step: Core.Step, operands: [u32]) -> u32 {
   var own = step
   own.operands = d.room.put_all(&d.operands, operands)
   if own.node == 0 { own.node = d.node }
+  if Core.may_write(own.op) { d.writes = sat(d.writes + 1) }
   d.room.push(&d.lefts_of, nowhere)
   d.room.push(&d.agains_of, nowhere)
   d.room.push(&d.fails_of, nowhere)
@@ -1063,6 +1065,7 @@ export positional fn standing(d: &Draft, at: u32) -> u32 {
 /// Has the variable [at], which can be taken apart, stand for [value].
 export positional fn assign(d: &Draft, at: u32, value: u32) {
   let own = d.locals.get(at) else { return }
+  d.writes = sat(d.writes + 1)
   if own.atoms == 0 {
     d.set(at, value)
     return

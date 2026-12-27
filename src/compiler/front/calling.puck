@@ -1520,6 +1520,42 @@ positional fn of_call(
   return if t.is_whole() then Opens.closed(&c.desk, f.gives, t.given, node) else 0
 }
 
+// The same for an argument, of which a list says what it holds.
+positional fn hint_of_argument(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c, node)
+  if c.kind(one) != .List { return nested_hint(&c, node) else 0 }
+  var part = c.first(one)
+  while part != nowhere bound nowhere {
+    let of = nested_hint(&c, part) else 0
+    if of != 0 { return c.typed(Types.Type(form = .view, of = Operators.bare(&c, of))) }
+    part = c.after(one, part)
+  }
+  return 0
+}
+
+/// The type that the argument [nth] of the call [node] of [f] has by what the others are, or by their look where they
+/// are not worked out yet, and by the [want] of the place, or 0 where all of that does not say it.
+export positional fn said_by_others(
+  c: &Checking.Checking,
+  f: Modules.Function,
+  taken: [Checking.Taken],
+  nth: u64,
+  want: u32,
+  node: u32,
+) -> u32 {
+  if f.first != nowhere { return 0 }
+  let t = stack(Opens.Taking)
+  t.begin(&c.desk, length(c.types_in(f.opens)))
+  for k in 0..length(taken) {
+    if k == nth or taken[k].node == nowhere { continue }
+    let own = taken[k].found
+    let type = if own.is == .value or own.is == .place then own.type else hint(&c, taken[k].node)
+    if type != 0 { t.reads(&c.desk, c.param_of(f, k).type, type, 2) }
+  }
+  if want != 0 { t.reads(&c.desk, f.gives, want, 1) }
+  return known_of(&c, c.param_of(f, nth).type, t.given, node)
+}
+
 // The types that the arguments [args] of a call of [f] have by their look, one for each parameter and 0 where nothing
 // says it. The value [led] in front of the dot goes first, if there is one.
 positional fn hinted(
@@ -1536,7 +1572,7 @@ positional fn hinted(
     let said = name_of(&c, part)
     let run = if said == "" then 0 else c.run(said)
     let own = if run == 0 then nth else (first(for k in 0..f.params.count where c.param_of(f, k).name == run) else nth)
-    types[own] = nested_hint(&c, c.first(part)) else 0 else { break }
+    types[own] = hint_of_argument(&c, c.first(part)) else 0 else { break }
     wrap(nth += 1)
     part = c.after(args, part)
   }

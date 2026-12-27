@@ -260,6 +260,15 @@ export positional fn is_quiet(op: Op) -> bool {
   }
 }
 
+/// Whether what a later step reads from memory can be another number behind a step that does [op].
+export positional fn may_write(op: Op) -> bool {
+  return match op {
+    store, copy, begin, fill, move_elements, pack, room, erase, write, exchange, write_release, machine { true }
+    call, call_block, call_at, call_host, draw, play, wait, goes_on, shade { true }
+    else { false }
+  }
+}
+
 /// Whether a step that does [op] works with the places among its operands only where it stands: it reads and writes
 /// there, or finds another place behind one. Any other gives them to somebody, as a call does, or has another value
 /// lead there, as a way out of a choice. Then a write that nobody can follow may be a write to room of the function.

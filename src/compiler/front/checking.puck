@@ -71,6 +71,7 @@ export struct Found {
   /// Whether it is a formula of a `unit64` and a number that has no fixed-point type, which can be a `fixed64` as well.
   is_free: bool = false
   is_owned: bool = false    /// Whether it is the state of another module, which only the functions of that change.
+  written: u32 = 0          /// Of what waits for a type: [Draft.Draft.writes] where it stands in the source.
 }
 
 /// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place
@@ -183,7 +184,7 @@ export struct Checking {
   is_constant: bool         /// Whether a constant is worked out,
   gives: u32                /// and the type of what a `return` in its block gives.
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
-  in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
+  in_lanes: u32             /// The comparison of vectors that is one of each lane, as directly in `all`, or 0.
   in_fact: bool             /// Whether a `where` is read, which counts exactly whatever types its numbers have.
   cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
   /// Whether nothing stands between that and what is read but sums, products and choices, which take the low bits of a

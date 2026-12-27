@@ -1,0 +1,68 @@
+/// Parts that wait for a type are read where they stand, before a later one writes: arguments of an open function,
+/// lanes, vectors in lists, variants, and a comparison of lanes with another comparison in it.
+module PartsInOrder
+enum Side { nobody one(u32) }
+struct Box { n: u32 = 0 m: u32 = 3 s: Side = .nobody }
+positional fn bump(b: &Box) -> u32 {
+  b.n = (b.n * 3 + 1) & 255
+  return b.n
+}
+positional fn both(b: &Box) -> u32x2 {
+  b.m = (b.m * 5 + 3) & 255
+  b.n = 100
+  return (b.m, 7)
+}
+positional fn turned(b: &Box) -> Side {
+  b.n = b.n ^ 1
+  b.s = .one(b.n)
+  return .one(5)
+}
+positional fn first_of(a: T, b: T) -> T where T in any {
+  let _ = b
+  return a
+}
+positional fn of_pairs(v: [u32x2; 2]) -> u32 { return (v[0].x & 255) + (v[0].y & 255) * 3 + (v[1].x & 255) * 5 }
+positional fn open_one(b: &Box) -> u32x2 { return first_of((b.n, b.m), both(&b)) }
+positional fn listed(b: &Box) -> u32 { return of_pairs([(b.n, b.m), both(&b)]) }
+positional fn in_lanes(b: &Box) -> u32x2 { return (if b.n == 5 then 1 else 2, bump(&b)) }
+positional fn a_side(b: &Box) -> bool { return .one(b.n) == turned(&b) }
+positional fn on_the_right(b: &Box) -> bool {
+  return turned(&b) != (if bump(&b) == 0 then Side.nobody else Side.one(b.n))
+}
+positional fn inside(v: u32x2, w: u32x2) -> bool { return all(v <= (if all(w < v) then w else (9, 9))) }
+positional fn some(b: &Box, w: u32x2) -> bool { return any((if w == (b.n, 7) then w else (8, 8)) <= both(&b)) }
+
+example {
+  let b = stack(Box)
+  b.n = 5
+  open_one(&b) == (5, 3)
+}
+example {
+  let b = stack(Box)
+  b.n = 5
+  listed(&b) == 104
+}
+example {
+  let b = stack(Box)
+  b.n = 5
+  in_lanes(&b) == (1, 16)
+}
+example {
+  let b = stack(Box)
+  b.n = 5
+  a_side(&b)
+}
+example {
+  let b = stack(Box)
+  b.n = 1
+  on_the_right(&b)
+}
+example {
+  not inside((3, 3), (1, 2))
+  inside((3, 3), (3, 2))
+}
+example {
+  let b = stack(Box)
+  b.n = 5
+  some(&b, (5, 7))
+}

@@ -210,7 +210,8 @@ positional fn numbers(
     return c.broken()
   }
   let is_order = op != .equal and op != .unequal
-  if lanes > 1 and is_order and not c.in_lanes {
+  let is_each = c.in_lanes == node
+  if lanes > 1 and is_order and not is_each {
     c.tell(
       .T007,
       node,
@@ -254,8 +255,8 @@ positional fn numbers(
   // Each lane by itself, and for a value of its own whether all are the same.
   let bools = c.typed(Types.Type(form = .plain, kind = .bool, lanes = wrap(u16(lanes))))
   let inner: Core.Op = if op == .unequal then .equal else op
-  let each = d.pure(Core.Step(op = if c.in_lanes then op else inner, type = bools), stack([left, right]))
-  if c.in_lanes { return Operators.value(&c, each, bools) }
+  let each = d.pure(Core.Step(op = if is_each then op else inner, type = bools), stack([left, right]))
+  if is_each { return Operators.value(&c, each, bools) }
   let made = d.pure(Core.Step(op = .every, type = c.plain(.bool)), stack([each]))
   return truth(&c, if op == .unequal then opposite(&c, made) else made)
 }
@@ -335,8 +336,10 @@ positional fn with_none(
   let bool_type = c.plain(.bool)
   let one = inside(&c, a, of)
   let two = inside(&c, b, other)
-  c.in_lanes = false
+  let around = c.in_lanes
+  c.in_lanes = 0
   let same = compared_inside(&c, one, two, node, x, y)
+  c.in_lanes = around
   if same.is != .value { return c.broken() }
   let yes = d.number(bool_type, 1)
   let first = if p.form == .maybe then d.atom(a.value, 0) else yes

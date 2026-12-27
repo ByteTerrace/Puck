@@ -129,10 +129,10 @@ positional fn read(
 // Reads the comparison [node], which [ask] says, for each lane of two vectors if it goes by [lanes].
 positional fn compared(c: &Checking.Checking, node: u32, ask: u32, whose: Whose, count: u32, lanes: bool) {
   let d = &c.draft
-  c.in_lanes = lanes
+  c.in_lanes = if lanes then node else 0
   c.in_fact = true
   let found = Bodies.expression(&c, node, 0)
-  c.in_lanes = false
+  c.in_lanes = 0
   c.in_fact = false
   if found.is != .value { return }
   let step = d.maker(found.value)

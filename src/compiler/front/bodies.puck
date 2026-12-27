@@ -128,8 +128,7 @@ positional fn is_reached(c: &Checking.Checking, node: u32) -> bool {
 }
 
 positional fn waiting(c: &Checking.Checking, node: u32) -> Checking.Found {
-  let _ = &c
-  return Checking.Found(is = .waiting, node = node)
+  return Checking.Found(is = .waiting, node = node, written = c.draft.writes)
 }
 
 /// The value that [node] gives: what lies in memory is read.
@@ -253,6 +252,16 @@ export positional fn settled(
   if found.is == .constant { return Constants.value_of(&c, found, node) }
   if found.is != .waiting { return found }
   if found.node == nowhere { return c.broken() }
+  if found.written != c.draft.writes and may_differ(&c, found.node) {
+    c.tell(
+      .T039,
+      found.node,
+      "Nothing says the type of this before what stands behind it runs, which can write what this reads\nhelp: Give it a name and a type on a line before.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
   if is_number_node(&c, found.node) { return numeric(&c, found.node, type) }
   if type == 0 {
     untyped(&c, found, node)
@@ -276,6 +285,47 @@ export positional fn settled(
   }
 }
 
+// [found], which the part [node] gave, before another part behind it is worked out. Whoever works out several parts one
+// after the other hands each to this: what waits for a type would else be made when the others are there, and read what
+// they wrote. It is made as what stands beside a [type], which is that of the others by their look, or 0. Where nobody
+// can say one it goes on waiting, and [settled] refuses it if something was written since. The products in it are of the
+// fixed-point type [due], if that is not 0.
+positional fn rested(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  type: u32,
+  want: u32,
+  due: u32,
+  node: u32,
+) -> Checking.Found {
+  if found.is != .waiting { return found }
+  if type != 0 { return beside(&c, found, Checking.Found(is = .value, type = type), want, due, node) }
+  let is_vector = c.kind(found.node) == .Group and c.count(found.node) > 1
+  return if is_vector then tuple_beside(&c, found.node, due) else found
+}
+
+// Whether what [node] gives can be another value behind a step that writes: it reads memory or a variable, or calls
+// something.
+positional fn may_differ(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) {
+    (c.kind(at) == .Invoke and c.kind(c.first(at)) != .Dotted)
+        or (c.kind(at) == .Name and is_unsteady(&c, c.name(at, 0)))
+  })
+}
+
+// Whether the name [name] stands for something that can change.
+positional fn is_unsteady(c: &Checking.Checking, name: u32) -> bool {
+  let at = c.draft.find(name)
+  if at == nowhere {
+    let what = c.meaning(name)
+    return what.means == .field or what.means == .input
+  }
+  let own = c.draft.locals.get(at) else Draft.Local()
+  let row = c.row(own.type)
+  let leads = row.is.form == .reference or row.is.form == .view or row.traits & .holds_view != .none
+  return own.stands != .value or own.changes or leads
+}
+
 // Whether [node] is the word `none`.
 positional fn is_none(c: &Checking.Checking, node: u32) -> bool {
   return c.kind(node) == .Name and c.word(node, 0) == "none" and c.draft.find(c.name(node, 0)) == nowhere
@@ -294,6 +344,11 @@ positional fn is_number_node(c: &Checking.Checking, node: u32) -> bool {
 positional fn numeric(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   let is = c.row(type).is
   if type != 0 { return expression(&c, node, if is.form == .maybe then is.of else type) }
+  let vector = vector_in(&c, node)
+  if vector != nowhere {
+    untyped(&c, waiting(&c, vector), vector)
+    return c.broken()
+  }
   if c.kind(node) == .Invoke and Calling.bare_of(&c, node) == .no {
     // Nothing says what a call gives, which tells that.
     c.decides = true
@@ -311,6 +366,13 @@ positional fn numeric(c: &Checking.Checking, node: u32, type: u32) -> Checking.F
     "",
   )
   return c.broken()
+}
+
+// The vector that stands first among the operands of [node], or [nowhere].
+positional fn vector_in(c: &Checking.Checking, node: u32) -> u32 {
+  var at = Typing.ungrouped(&c, node)
+  while c.kind(at) == .Binary bound nowhere { at = Typing.ungrouped(&c, c.first(at)) }
+  return if c.kind(at) == .Group then at else nowhere
 }
 
 // Tells that nothing says what type [found] has.
@@ -680,11 +742,15 @@ positional fn tuple(c: &Checking.Checking, node: u32, type: u32) -> Checking.Fou
 
 // The type of the vector that the values in the brackets [node] give without a type around them, once one of them has
 // one, or 0. These are worked out and stand in [found].
-positional fn lanes_typed(c: &Checking.Checking, node: u32, found: &Lists.List(Checking.Found)) -> u32 {
+positional fn lanes_typed(c: &Checking.Checking, node: u32, due: u32, found: &Lists.List(Checking.Found)) -> u32 {
   var lane: u32 = 0
   var part = c.first(node)
   while part != nowhere bound nowhere {
-    let own = value(&c, part, lane)
+    var own = value(&c, part, if lane == 0 then due else lane)
+    if own.is == .waiting {
+      let look = if lane == 0 then Calling.hint(&c, node) else lane
+      if look != 0 { own = settled(&c, own, Operators.spread(&c, look, 1), part) }
+    }
     c.draft.room.push(&found, own)
     if own.is == .value and Operators.lanes_of(&c, own.type) == 1 and lane == 0 { lane = Operators.bare(&c, own.type) }
     part = c.after(node, part)
@@ -695,9 +761,12 @@ positional fn lanes_typed(c: &Checking.Checking, node: u32, found: &Lists.List(C
 }
 
 /// The vector in the brackets [node], whose lanes say its type.
-export positional fn own_tuple(c: &Checking.Checking, node: u32) -> Checking.Found {
+export positional fn own_tuple(c: &Checking.Checking, node: u32) -> Checking.Found { return tuple_beside(&c, node, 0) }
+
+// The same where the products in the lanes are of the fixed-point type [due], or of their own for 0.
+positional fn tuple_beside(c: &Checking.Checking, node: u32, due: u32) -> Checking.Found {
   let found = stack(Lists.List(Checking.Found))
-  let type = lanes_typed(&c, node, &found)
+  let type = lanes_typed(&c, node, if due == 0 then 0 else Operators.spread(&c, due, 1), &found)
   if any(for one in found.used() { one.is == .broken }) { return c.broken() }
   if type == 0 { return waiting(&c, node) }
   let lane = Operators.spread(&c, type, 1)
@@ -1393,7 +1462,7 @@ positional fn unary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fou
     let at = Operators.constant_in(&c, made.number.negated(), made.type, node)
     return if at == nowhere then c.broken() else Operators.value(&c, at, made.type)
   }
-  let found = asked(&c, beside(&c, value(&c, x, want), Checking.Found(is = .nothing), want, x), x)
+  let found = asked(&c, beside(&c, value(&c, x, want), Checking.Found(is = .nothing), want, formula_in(&c, want), x), x)
   if found.is == .broken { return found }
   return if sign == "~" then Operators.complement(&c, found, node, x) else Operators.negated(&c, found, node, x)
 }
@@ -1477,7 +1546,10 @@ positional fn binary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fo
 // The sum [op] of [x] and [y] in [node], where a [want] is due.
 positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y: u32, want: u32) -> Checking.Found {
   // A place of `fixed64` says so to a product of a `unit64` and a bare number, and so does one that stands beside it.
-  let beside_x = if is_formula_type(&c, want) then want else formula_in(&c, Calling.hint(&c, y))
+  let is_told = is_formula_type(&c, want)
+  let beside_x = if not is_told then due_beside(&c, op, Calling.hint(&c, y), 0)
+      else if is_own_factor(&c, op, x, want) then 0
+      else want
   // Whole numbers in a sum of sums meet in the type of the place too.
   let is_sum = Operators.kind_of(&c, want).is_integer() and c.kind(Typing.ungrouped(&c, x)) == .Binary
   let low = c.is_low
@@ -1492,16 +1564,52 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
       first = numeric(&c, first.node, Operators.spread(&c, type, 1))
     }
   }
-  let beside_y = if beside_x != 0 then beside_x else formula_in(&c, first.type)
+  let is_count = op == .shift_left or op == .shift_right
+  let look = if is_count then want else Calling.hint(&c, y)
+  first = rested(&c, first, look, want, due_beside(&c, op, look, want), x)
+  let beside_y = if is_told and is_own_factor(&c, op, y, want) then 0
+      else if is_told then want
+      else if beside_x != 0 then beside_x
+      else due_beside(&c, op, first.type, 0)
   if op == .shift_left { c.is_low = false }
   let second = value(&c, y, beside_y)
   c.is_low = low
+  // Two without a type say none for what is made of them.
+  if want == 0 and first.is == .waiting and second.is == .waiting { return waiting(&c, node) }
   return combined(&c, op, first, second, node, if want == 0 then beside_y else want)
 }
 
 // The type [type] if it is a `fixed64`, or 0.
 positional fn formula_in(c: &Checking.Checking, type: u32) -> u32 {
   return if Operators.kind_of(&c, type) == .fixed64 then Operators.bare(&c, type) else 0
+}
+
+// The type that [op] says to the products beside something of the [other] type, in a place of the type [want]. The
+// factors of a product of vectors have types of their own.
+positional fn due_beside(c: &Checking.Checking, op: Core.Op, other: u32, want: u32) -> u32 {
+  let type = formula_in(&c, other)
+  if op == .multiply and Operators.lanes_of(&c, if type == 0 then want else type) > 1 { return 0 }
+  return if type == 0 then formula_in(&c, want) else type
+}
+
+// Whether [node], a factor of a product of vectors where a [want] is due, is a choice between vectors that are written
+// there and whose lanes have another type. They keep that, as a name of one does.
+positional fn is_own_factor(c: &Checking.Checking, op: Core.Op, node: u32, want: u32) -> bool {
+  if op != .multiply or Operators.lanes_of(&c, want) < 2 or not chooses_written(&c, node) { return false }
+  let type = Calling.hint(&c, node)
+  return is_formula_type(&c, type) and Operators.kind_of(&c, type) != Operators.kind_of(&c, want)
+}
+
+// Whether [node] is a choice of which each way is a vector that is written there.
+positional fn chooses_written(c: &Checking.Checking, node: u32) -> bool {
+  let one = Typing.ungrouped(&c, node)
+  return c.kind(one) == .Conditional and is_vector_node(&c, c.part(one, 1)) and is_vector_node(&c, c.part(one, 2))
+}
+
+// Whether [node] is a vector that is written there.
+positional fn is_vector_node(c: &Checking.Checking, node: u32) -> bool {
+  let one = Typing.ungrouped(&c, node)
+  return c.kind(one) == .Group and c.count(one) > 1
 }
 
 // Whether a place of the type [type] says so to a product in it.
@@ -1521,8 +1629,8 @@ positional fn combined(
   let x = c.first(node)
   let y = c.part(node, 1)
   if first.is == .broken or second.is == .broken { return c.broken() }
-  let a = asked(&c, beside(&c, first, second, want, x), x)
-  let b = asked(&c, beside(&c, second, a, want, y), y)
+  let a = asked(&c, beside(&c, first, second, want, due_beside(&c, op, second.type, want), x), x)
+  let b = asked(&c, beside(&c, second, a, want, due_beside(&c, op, a.type, want), y), y)
   if a.is == .broken or b.is == .broken { return c.broken() }
   // The steps from here on are those of the whole.
   c.draft.node = node
@@ -1550,19 +1658,22 @@ positional fn beside(
   found: Checking.Found,
   other: Checking.Found,
   want: u32,
+  due: u32,
   node: u32,
 ) -> Checking.Found {
   if found.is != .waiting { return found }
   let is_group = c.kind(found.node) == .Group
   if other.is != .value and other.is != .place and is_group {
     // The lanes say it where one of them does.
-    if Calling.hint(&c, found.node) != 0 or Operators.lanes_of(&c, want) < 2 { return own_tuple(&c, found.node) }
+    if Calling.hint(&c, found.node) != 0 or Operators.lanes_of(&c, want) < 2 {
+      return tuple_beside(&c, found.node, due)
+    }
   }
   if other.is == .value or other.is == .place {
     let is = c.row(other.type).is
     // A vector that is written beside a number, or beside one of the same lanes, has the type that its lanes say.
     if c.kind(found.node) == .Group and c.count(found.node) > 1 {
-      let own = own_tuple(&c, found.node)
+      let own = tuple_beside(&c, found.node, due)
       if own.is != .waiting { return own }
       let lanes = c.count(found.node)
       let type = if is.form == .plain and is.lanes == 1 then Operators.spread(&c, other.type, lanes) else other.type
@@ -1688,15 +1799,22 @@ positional fn compared(c: &Checking.Checking, op: Core.Op, x: u32, y: u32, node:
   let cuts = c.cuts
   c.cuts = false
   var first = side(&c, x, of_y)
-  // The variant of an enum has its type by then, so what it holds is read in front of the other side.
-  let there = Operators.bare(&c, if c.row(said).is.form == .maybe then c.row(said).is.of else said)
-  if is_led and first.is == .waiting and c.row(there).is.form == .choice { first = settled(&c, first, there, x) }
+  first = rested(
+    &c,
+    first,
+    if c.row(said).is.form == .maybe then c.row(said).is.of else said,
+    0,
+    formula_in(&c, said),
+    x,
+  )
   let has = if first.is == .value or first.is == .place then Operators.bare(&c, first.type) else 0
   let second = side(&c, y, if Calling.waits(&c, y) and has != 0 then has else formula_in(&c, first.type))
   c.cuts = cuts
   if first.is == .broken or second.is == .broken { return c.broken() }
-  let a = beside(&c, if first.is == .constant then Constants.value_of(&c, first, x) else first, second, 0, x)
-  let b = beside(&c, if second.is == .constant then Constants.value_of(&c, second, y) else second, a, 0, y)
+  let one = if first.is == .constant then Constants.value_of(&c, first, x) else first
+  let a = beside(&c, one, second, 0, formula_in(&c, second.type), x)
+  let other = if second.is == .constant then Constants.value_of(&c, second, y) else second
+  let b = beside(&c, other, a, 0, formula_in(&c, a.type), y)
   if a.is == .broken or b.is == .broken { return c.broken() }
   if a.is == .nothing or b.is == .nothing {
     c.tell(
@@ -4477,9 +4595,10 @@ positional fn call_made(
     let shows = is.form == .reference or (is.form == .view and c.row(own.type).is.form == .array)
     if own.is == .place and not shows { own = read(&c, own, one.node) }
     if own.is == .constant { own = Constants.value_of(&c, own, one.node) }
-    if own.is == .waiting and c.kind(own.node) == .Group and not is_said {
-      let vector = own_tuple(&c, own.node)
-      if vector.is != .waiting { own = vector }
+    if own.is == .waiting and not is_said {
+      own = rested(&c, own, 0, 0, 0, one.node)
+      let there = if own.is != .waiting then 0 else Calling.said_by_others(&c, f, taken, nth, want, node)
+      if there != 0 { own = settled(&c, own, there, one.node) }
     }
     one.found = own
     if is_said and own.is != .broken { one.value = stored(&c, own, type, one.node) }
@@ -5419,12 +5538,17 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
     if taken[k].found.is == .waiting and own.does == .ask {
       taken[k].found = settled(&c, taken[k].found, Operators.spread(&c, c.plain(.u32), 4), one_of)
     }
+    if taken[k].found.is == .waiting and length(taken) > 1 {
+      var type = first(for it in taken[0..k] where it.found.is == .value { it.found.type }) else 0
+      for it in taken[k + 1..] { type = if type == 0 then Calling.hint(&c, it.node) else type }
+      taken[k].found = rested(&c, taken[k].found, type, want, formula_in(&c, type), one_of)
+    }
   }
   // One that waits for a type has that of another one.
   for k in 0..length(taken) {
     if taken[k].found.is != .waiting { continue }
     let other = first(for it in taken where it.found.is == .value { it.found }) else Checking.Found(is = .nothing)
-    taken[k].found = beside(&c, taken[k].found, other, want, taken[k].node)
+    taken[k].found = beside(&c, taken[k].found, other, want, formula_in(&c, other.type), taken[k].node)
   }
   if any(for it in taken { it.found.is == .broken }) { return c.broken() }
   return Natives.made(&c, node, own, taken, want)
@@ -5603,7 +5727,11 @@ positional fn list_here(c: &Checking.Checking, node: u32, want: u32) -> Checking
     of = Calling.hint(&c, part)
     part = c.after(node, part)
   }
-  if of == 0 { return Checking.Found(is = .waiting, node = node, is_made = true) }
+  if of == 0 {
+    var found = waiting(&c, node)
+    found.is_made = true
+    return found
+  }
   let view = c.typed(Types.Type(
     form = .view,
     marks = .writes,
@@ -6010,13 +6138,14 @@ positional fn of_lanes(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, 
       "",
     )
   }
-  c.in_lanes = own.way != .sum
   // The place takes the sum, and the lanes of a vector that is written here have a type of their own.
   let inner = Typing.ungrouped(&c, one)
+  let around = c.in_lanes
+  c.in_lanes = if own.way != .sum then inner else 0
   let is_written = c.kind(inner) == .Group and c.count(inner) > 1
   let found = if is_written then settled(&c, own_tuple(&c, inner), 0, one)
       else settled(&c, value(&c, one, if own.way == .sum then want else 0), want, one)
-  c.in_lanes = false
+  c.in_lanes = around
   if found.is == .broken { return found }
   if own.way == .sum {
     if found.is == .exact { return found }
