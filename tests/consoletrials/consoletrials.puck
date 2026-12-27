@@ -64,8 +64,8 @@ fn command(start: ptr) -> u32 {
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
     try_results(&m, &b)
-    try_steps(&m, &b, "short", "ShortSteps", 36)
-    try_steps(&m, &b, "long", "LongSteps", 33)
+    try_shader(&m, &b, "short", "ShortSteps", 36)
+    try_shader(&m, &b, "long", "LongSteps", 33)
   }
   Shell.say(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
   return if b.wrong == 0 then 0 else 1
@@ -697,7 +697,7 @@ positional fn try_results(m: &Shell.Shell, b: &Bench) {
 }
 
 // The card comes to the same as the tick in each step of `tests/shadertrials/<folder>`, whose module is [module].
-positional fn try_steps(m: &Shell.Shell, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
+positional fn try_shader(m: &Shell.Shell, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let path = m.room.joined(["\"path\":\"tests/shadertrials/", folder, "\",\"window\":true,\"paused\":true"])
