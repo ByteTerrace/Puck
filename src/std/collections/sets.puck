@@ -77,11 +77,12 @@ fn forget(from: &Set(K), key: K) -> u32? where K in any {
 /// Removes [key] in order, returning `false` if absent. Each following key moves one place toward the front and gets a
 /// new index position.
 export fn remove(from: &Set(K), key: K) -> bool where K in any {
-  let at = from.forget(key) else { return false }
   let keys = from.keys.used()
-  from.index.move_down(gap = at, past = from.keys.count, hash = (number, seed) {
-    hash_at(keys = keys, at = number, seed = seed)
-  })
+  let at = from.index.remove_and_shift(
+    hash = (seed) { hash(key, seed) },
+    same = (n) { is_key(keys = keys, at = n, key = key) },
+    hash_at = (number, seed) { hash_at(keys = keys, at = number, seed = seed) },
+  ) else { return false }
   return from.keys.remove(at) != none
 }
 
