@@ -1,8 +1,13 @@
 /// The court as a cloth. Each tick of a round weaves a row out of the balls, the panes and the paddle, as they lie in
 /// memory. Time that goes back unravels it, and of a tick that was really undone nothing is left.
 ///
-/// [Court.State.wrong] can only say every 60 ticks that a digest is another one. The first thread that hangs out of the
-/// cloth has the tick, the ball and the bit: `court.snag()`. It is on in every view, and writes nothing into the court.
+/// [Court.State.wrong] checks the mechanics and compares a digest every 60 ticks. Here `court.snag()` locates a single
+/// changed bit on any row actually revisited. A four-tick jump skips three rows. The cloth neither checks the rules nor
+/// sees a mistake repeated on both trips. It is on in every view, and writes nothing into the court.
+///
+/// A single change selects one primary word and one bit. That bit in the last seven words spells the group or column,
+/// so undoing its rotation recovers the original bit. Two changes either leave two primary bits or cancel there and
+/// leave a difference in the group. Three can look like one and four can vanish.
 module CourtLoom
 import Looms
 
@@ -45,8 +50,8 @@ export struct Found {
   bit: u32 in 0..128 = 0
   tick: u32 = 0
   round: u32 = 0
-  was: u64 = 0
-  now: u64 = 0
+  was: u64 = 0    /// The combined thread before decoding.
+  now: u64 = 0    /// Its value on the way back.
 }
 
 export state {
@@ -273,4 +278,21 @@ example {
   words[0] == 0 and own.loom.unweave(tick = 2, threads = words) == false
   own.name()
   own.found.part == .multiple
+
+  // Two such pairs at different slots leave the same tag twice. A
+  // checkpoint digest still has each of these positions separately.
+  at[1].x = from_raw(2)
+  at[25].x = from_raw(1)
+  row_of(to = &words, at = at, way = way, n = 26, met = met, gone = met)
+  all(for v in words { v == 0 })
+
+  // A pane uses its column as its group. The high half records first touch.
+  own.loom.snag = none
+  own.found = Found()
+  own.loom.weave(tick = 3, threads = stack([u64; threads]))
+  met[Court.bricks - 1] = 2048
+  row_of(to = &words, at = at, way = way, n = 0, met = met, gone = stack([u32; Court.bricks]))
+  own.loom.unweave(tick = 3, threads = words) == false
+  own.name()
+  own.found.part == .panes and own.found.number == Court.bricks - 1 and own.found.bit == 43
 }
