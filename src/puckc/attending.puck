@@ -1,9 +1,10 @@
 /// `puckc attend`: does one command after the other in the same process for [McpWorkers], in one folder. So files,
 /// programs and what their names stand for stay known from one to the next, and only what changed is looked at again.
 ///
-/// A request is a [Request] and then the words, each with a NUL behind it. What the command says goes to standard
-/// output, and behind it an [end_mark]. It ends when nobody has the other end of the pipe any more. The module is raw
-/// because it reads from a pipe that it was given by number.
+/// A request is the operation that it is, the number of bytes of its words, and these, each with a NUL behind it. What
+/// the command says goes to standard output, and behind that a NUL, the operation, the exit code and a line end.
+/// Nothing else says a NUL. It ends when nobody has the other end of the pipe any more. The module is raw because it
+/// reads from a pipe that it was given by number.
 raw module Attending
 import Asking
 import Changing
@@ -14,7 +15,6 @@ import Moving
 import Os
 import Renaming
 import Shell
-import Supplies
 import Texts
 import Usage
 import Views
@@ -24,29 +24,36 @@ import Workspace
 export const most_words: u32 = 32768
 
 /// What stands in front of the words of a request.
-export struct Request { id: [u8; Consoles.id_bytes] bytes: u32 }
-const request_bytes: u64 = Consoles.id_bytes + size(u32)
+export const request_bytes: u32 = Consoles.id_bytes + 4
 
-/// The request [id] for the command with these [words], as it goes into the pipe.
-export positional fn request(r: &Supplies.Supply, id: [u8; Consoles.id_bytes], words: [u8]) -> [u8] {
-  let bytes = stack([u8; 4])
-  store(u32, &bytes, clamp(length(words)))
-  return r.joined([id, bytes, words])
+/// Has [to] be what stands in front of the words of the request [id], which have [count] bytes.
+export positional fn put_request(to: &[u8; request_bytes], id: [u8], count: u32) {
+  for k in 0..Consoles.id_bytes { to[k] = id[k] else 0 }
+  store(u32, to[Consoles.id_bytes..request_bytes], count)
 }
 
-/// What stands behind all that the command [id] said, in front of its exit code and a line end. Nothing else says a NUL.
-export positional fn end_mark(r: &Supplies.Supply, id: [u8; Consoles.id_bytes]) -> [u8] {
-  return r.joined(["\0", r.hex(id), " "])
+/// What stands in front of the exit code of the process itself, for whoever waits to hear from it.
+export const last_mark: [u8] = "\000000000000000000000000000000000 "
+
+/// The exit code in [mark], which is all from the NUL on.
+export positional fn code_of(mark: [u8]) -> u32 {
+  return clamp(Texts.parse_u64(text = Texts.trimmed(mark[length(last_mark)..] else "")) else 1)
 }
 
-/// The commands that gain from what stays known.
+example { code_of("\0000102030405060708090a0b0c0d0e0f 12\n") == 12 and code_of("\0") == 1 }
+
+// The commands that gain from what stays known.
 const known: [[u8]] = ["rename", "change", "move", "ask"]
 
-/// Whether the command [words] can be done here.
+/// Whether the command [words] can be done here. An option that every command takes is for a process of its own.
 export positional fn takes(words: [[u8]]) -> bool {
   let first = words[0] else ""
+  let always: [[u8]] = ["--in", "--within", "--cores", "--cache"]
   return any(for one in known { one == first })
+      and not any(for one in words { any(for option in always { Texts.starts_with(text = one, front = option) }) })
 }
+
+example { takes(["rename", "a", "b"]) and not takes(["links"]) and not takes(["ask", "a", "--cache-report"]) }
 
 /// Does the command with the words behind its name.
 export positional fn attend(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -62,15 +69,14 @@ export positional fn attend(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let room = view_from_pointer(&[u8], at + size(KeptPrograms.Store), most_words)
   let front = stack([u8; request_bytes])
   while is_filled(from, front) unbounded {
-    let bytes = load(u32, front[Consoles.id_bytes..Consoles.id_bytes + 4])
+    let bytes = load(u32, front[Consoles.id_bytes..request_bytes])
     let said = &room[0..bytes] else { return 1 }
     if not is_filled(from, &said) { return 1 }
     let mark = m.arena.mark()
     m.last = Shell.now()
     let code = done(&m, said)
-    let id = stack([u8; Consoles.id_bytes])
-    Views.copy(to = id, from = front[0..Consoles.id_bytes])
-    Shell.say(m.room.joined([end_mark(&m.room, id), m.room.decimal(code), "\n"]))
+    let id = m.room.hex(front[0..Consoles.id_bytes])
+    Shell.say(m.room.joined(["\0", id, " ", m.room.decimal(code), "\n"]))
     m.arena.reset(mark)
   }
   return 0

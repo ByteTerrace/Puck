@@ -497,7 +497,12 @@ Each call says the `folder` that it works in, so one server is enough for all wo
 writes and removes nothing outside of that folder but what is cached, except that `worktree` makes its folder beside the
 checkout. `--in <dir>` and `--within <dir>` do both on a command line. With `root`, the paths are the folders in which
 modules are looked up. `wait` with `cancel` ends a command that writes no sources. Longer answers than 40,000 bytes name
-the file with the rest. And these are for worlds:
+the file with the rest.
+
+`rename`, `change`, `move` and `ask` are done by a [process](mcpworkers.puck) that stays as long as the session, one for
+each of up to four folders. It keeps the programs that it has read, so only what changed is looked at again.
+
+And these are for worlds:
 
 | Tool | Arguments | |
 |---|---|---|

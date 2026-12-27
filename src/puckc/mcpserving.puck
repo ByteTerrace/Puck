@@ -17,6 +17,7 @@ import Letters
 import Lists
 import Mcp
 import McpCommands
+import McpWorkers
 import Nodes
 import Os
 import Paths
@@ -124,6 +125,7 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   w.program = m.room.joined([m.own_path(), "\0"])
   w.written = Os.marked(path = address(w.program)) else 0
   let _ = Os.listen_quit()
+  McpWorkers.open(&w.commands.workers, &m)
   if not InputLines.begin(&w.lines, message_most, &m.system) { return 1 }
   while Os.times_asked() == 0 unbounded {
     let mark = m.arena.mark()
