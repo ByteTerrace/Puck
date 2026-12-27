@@ -150,6 +150,8 @@ positional fn members(c: &Checking.Checking, node: u32, kind: Grammar.SyntaxKind
     }
     part = c.after(node, part)
   }
+  // What a member begins with can be wrong, and its type is known.
+  let _ = Reckoning.end(&c)
   return is_right
 }
 
@@ -184,8 +186,10 @@ positional fn member(c: &Checking.Checking, node: u32, at: Typing.Place) -> Type
     c.tell(.T048, value, "A population starts without members\nhelp: Use `add` to create a member.", "", "")
     return own
   }
-  let open = if row.is.form == .plain then Typing.open_number(&c, value) else 0
-  if open != 0 { return begins_by(&c, value, own, open) }
+  if row.is.form == .plain and Typing.names_open(&c, value) {
+    let open = Typing.amount(&c, value)
+    return if open == 0 then own else begins_by(&c, value, own, open)
+  }
   if row.is.form == .view and row.is.marks & (.one | .sized) == .none {
     let is_text = row.is.marks & .writes == .none and row.is.of == c.plain(.u8)
     let is_empty = c.kind(value) == .List and c.count(value) == 0
@@ -410,6 +414,7 @@ positional fn choice(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
     }
     part = c.after(node, part)
   }
+  let _ = Reckoning.end(&c)
   if all.count == 0 {
     let end = sat(c.tree.span(node).end - 1)
     c.tell(.T010, node, "An enum or flag set needs a variant", "", "")

@@ -184,6 +184,9 @@ export struct Checking {
   stays: Lists.List(Keep)
   needs: Lists.List(Spans.Span)
   sets: Lists.List(Set)
+  /// What a constant, a type or an input is made with and nobody knows, and how many mistakes there were before it.
+  unsure: Lists.List(u32)
+  told: u32
   homes: Lists.List(Home)
   has_rows: bool            /// Whether a population of the module has members with scripts.
   row_of_choice: u32        /// The variable with the row that a way of the choice that is written leads into, or none.

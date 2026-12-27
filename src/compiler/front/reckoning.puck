@@ -14,6 +14,7 @@ import Lists
 import Modules
 import Naming
 import Operators
+import Proving
 import Spans
 import Types
 import Typing
@@ -36,6 +37,24 @@ export positional fn begin(c: &Checking.Checking) {
   c.played = nowhere
   c.ticks = nowhere
   c.row_of_choice = nowhere
+  c.unsure.clear()
+  c.told = c.book.mistakes.count
+}
+
+/// Ends what [begin] began: asks what each number needs where it stands, and tells what does not hold. Of what nobody
+/// knows that is told where nothing else is. Returns whether all is right.
+export positional fn end(c: &Checking.Checking) -> bool {
+  let is_right = Proving.constants(&c)
+  let told = c.book.mistakes.count
+  for node in c.unsure.used() {
+    let at = c.tree.span(node)
+    let known = c.book.mistakes.used()[c.told..told] else []
+    if any(for one in known { one.start >= at.start and one.end <= at.end }) { continue }
+    unknown(&c, node)
+  }
+  let has_all = c.unsure.count == 0
+  c.unsure.clear()
+  return is_right and has_all
 }
 
 /// Tells that [node] is nothing that is known while a module is checked.
@@ -66,7 +85,7 @@ positional fn numbers(c: &Checking.Checking, at: u32, node: u32, to: &Lists.List
   to.truncate(from)
   if Running.value(&c, at, &to) { return true }
   to.truncate(from)
-  unknown(&c, node)
+  c.kept.push(&c.unsure, node)
   return false
 }
 
@@ -257,10 +276,11 @@ export positional fn constant(c: &Checking.Checking, at: u32) {
   row.state = .broken
   let type = if own.is_said then c.first(own.node) else nowhere
   let part = c.part(own.node, sat(c.count(own.node) - 1))
-  let is_right = if part == nowhere or part == type then false
+  let is_known = if part == nowhere or part == type then false
       else if type == nowhere then unsaid(&c, &row, part)
       else said(&c, &row, type, part)
-  if is_right { row.state = .known }
+  let is_right = end(&c)
+  if is_known and is_right { row.state = .known }
   let _ = c.m.constants.set(index = at, item = row)
   Dispatching.declare(&c, at)
 }

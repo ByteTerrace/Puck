@@ -27,6 +27,20 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   tell(&c, &c.proof)
 }
 
+/// Asks the same of what a constant is made with, the default of a member or an input, or a number in a type, and tells
+/// what does not hold. Returns whether all of it does.
+export positional fn constants(c: &Checking.Checking) -> bool {
+  let d = &c.draft
+  if not c.proves or not any(for one in d.steps.used() { one.op == .check }) { return true }
+  if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  let body = stack(Core.Body)
+  d.show(&body)
+  let told = c.book.mistakes.count
+  c.proof.walk(body, Modules.Function(), c.m.heads(c.others), c.types, c.m.is_raw)
+  tell(&c, &c.proof)
+  return c.book.mistakes.count == told
+}
+
 positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   if not k.is_whole { c.stop(k.f.node, "the walk that proves this function stopped before its end") }
   if k.differs or k.r.differs or k.c.differs {
@@ -35,15 +49,30 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   }
   for one in k.fails.used() {
     let own = k.body.step(one.step)
-    if one.is_hole {
-      let say = "a number that may lie outside of its type goes on, and nobody asked: step "
-      c.stop(own.node, c.kept.joined([say, c.kept.decimal(one.step)]))
-    } else if own.op == .leave {
-      promised(&c, &k, own, one)
-    } else {
-      asked(&c, &k, own, one)
-    }
+    if one.is_hole or follows(&c, &k, own, one) { continue }
+    if own.op == .leave { promised(&c, &k, own, one) } else { asked(&c, &k, own, one) }
   }
+  // A number goes on though a check of it failed, and that was told.
+  if any(for one in k.fails.used() { not one.is_hole }) { return }
+  for one in k.fails.used() {
+    let say = "a number that may lie outside of its type goes on, and nobody asked: step "
+    c.stop(k.body.step(one.step).node, c.kept.joined([say, c.kept.decimal(one.step)]))
+    return
+  }
+}
+
+// Whether the number that the check [own] asks about lies outside only because a part of it does, which is told there:
+// of `(0, 12)` that is the 12.
+positional fn follows(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure) -> bool {
+  if own.asks != .fits { return false }
+  let whole = c.tree.span(own.node)
+  for had in k.fails.used() {
+    if not had.is_never or had.step >= one.step { continue }
+    let part = c.tree.span(k.body.step(had.step).node)
+    let is_less = part.start > whole.start or part.end < whole.end
+    if part.start >= whole.start and part.end <= whole.end and is_less { return true }
+  }
+  return false
 }
 
 // ---- What a number is
@@ -128,6 +157,16 @@ positional fn fit(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step
     ranged(&c, node, kind, got, c.limits(own.type))
     return
   }
+  if k.body.value(v).is == .constant and one.is_never and not has_call(&c, node) {
+    c.tell(
+      .T002,
+      node,
+      "`{}` is outside the range of `{a}`\nhelp: Choose a value in range or use a wider type.",
+      kind.name(),
+      "",
+    )
+    return
+  }
   if (maker.op == .quotient or maker.op == .root) and kind == .unit64 {
     past_unit(&c, node)
     return
@@ -151,6 +190,13 @@ positional fn fit(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step
     return
   }
   needs(&c, node, kind, got, from)
+}
+
+// Whether a function of a module is called in [node], and not only what the language has.
+positional fn has_call(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) where c.kind(at) == .Invoke {
+    c.meaning(c.name(at, 0)).means == .function
+  })
 }
 
 positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range, source: Kinds.Kind) {

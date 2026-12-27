@@ -48,6 +48,13 @@ export positional fn spread(c: &Checking.Checking, type: u32, lanes: u32) -> u32
   return c.typed(is)
 }
 
+/// The type of one lane of a vector of [type], with the limits that this has.
+export positional fn lane_of(c: &Checking.Checking, type: u32) -> u32 {
+  var is = c.row(type).is
+  is.lanes = 1
+  return c.typed(is)
+}
+
 /// [type] without its limits: what an operator of its numbers gives.
 export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
   let is = c.row(type).is
@@ -334,7 +341,9 @@ export positional fn rounded(c: &Checking.Checking, at: u32, type: u32, node: u3
   let base = bare(&c, type)
   if let number = c.draft.constant(at) {
     let r = &c.m.exacts
-    return constant(&c, r.divide(r.of(number), r.of(c.draft.unit(at))), type)
+    let known = constant(&c, r.divide(r.of(number), r.of(c.draft.unit(at))), type)
+    if type != base { fits(&c, known, type, node) }
+    return known
   }
   let made = if is_stored then at else c.draft.pure(Core.Step(op = .round, type = base), stack([at]))
   // A quotient or a root of `unit64` is stored by itself, and may lie past the end of that.

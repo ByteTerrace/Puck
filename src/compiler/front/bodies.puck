@@ -624,9 +624,7 @@ positional fn tuple(c: &Checking.Checking, node: u32, type: u32) -> Checking.Fou
     )
     return c.broken()
   }
-  var lane = is
-  lane.lanes = 1
-  let one = c.typed(lane)
+  let one = Operators.lane_of(&c, type)
   let all = stack(Lists.List(u32))
   var part = c.first(node)
   var is_right = true
@@ -1466,6 +1464,10 @@ positional fn combined(
   if a.is == .broken or b.is == .broken { return c.broken() }
   let is_shift = op == .shift_left or op == .shift_right
   if is_shift and a.is == .exact and b.is == .value {
+    // Between constants a shift is exact, whatever type the count has.
+    if let count = c.draft.constant(b.value) {
+      return Operators.arithmetic(&c, op, a, Operators.exact(c.m.exacts.of(count)), node, x, y, want)
+    }
     // A bare number that a variable count shifts has the type of the place.
     let kind = Operators.kind_of(&c, want)
     let to = if kind.is_integer() then Operators.spread(&c, want, 1) else c.plain(.i32)
@@ -2474,7 +2476,7 @@ positional fn target_of(c: &Checking.Checking, node: u32) -> Target depth 128 bo
         else 9
     if nth >= is.lanes { return Target() }
     own.lane = nth
-    own.type = Operators.spread(&c, base.type, 1)
+    own.type = Operators.lane_of(&c, base.type)
     return own
   }
   return Target()
@@ -2555,7 +2557,7 @@ positional fn assign_there(c: &Checking.Checking, node: u32, one: u32) {
     return
   }
   if let lane = lane_there(&c, one) {
-    let single = Operators.spread(&c, lane.found.type, 1)
+    let single = Operators.lane_of(&c, lane.found.type)
     let made = placed(&c, from, single)
     if made != nowhere { put_lane(&c, lane, made) }
     return
@@ -2726,7 +2728,7 @@ positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around
   }
   if let one = lane_there(&c, x) {
     let whole = read(&c, one.found, x)
-    let single = Operators.spread(&c, one.found.type, 1)
+    let single = Operators.lane_of(&c, one.found.type)
     let made = stepped(&c, op, lane(&c, whole, one.nth), y, node, becomes, single, around)
     if made != nowhere { put_lane(&c, one, made) }
     return

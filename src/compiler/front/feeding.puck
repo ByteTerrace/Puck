@@ -30,6 +30,7 @@ export positional fn all(c: &Checking.Checking) {
     Reckoning.begin(&c)
     let row = stack(own)
     typed(&c, &row)
+    let _ = Reckoning.end(&c)
     let _ = c.m.inputs.set(index = k, item = row)
   }
 }

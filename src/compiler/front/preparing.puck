@@ -6,6 +6,7 @@ import Bodies
 import Checking
 import Exacts
 import Operators
+import Proving
 import Reckoning
 import Typing
 
@@ -52,6 +53,7 @@ positional fn number(c: &Checking.Checking, node: u32) {
       made.is_there = true
     }
   }
+  if made.is_there and not Proving.constants(&c) { made.is_there = false }
   c.book.cut(mark)
   if made.is_there { c.work.push(&c.worked, made) }
 }

@@ -56,6 +56,7 @@ export struct Failure {
   /// Whether nobody asked what the step needs: a number that may lie outside of its type is stored or handed over. That
   /// is a fault of the compiler.
   is_hole: bool = false
+  is_never: bool = false                  /// Whether it cannot hold, whatever the numbers are.
 }
 
 /// A construct that is walked.
@@ -2703,7 +2704,12 @@ positional fn asked(k: &Knowledge, at: u32, own: Core.Step) {
     }
     k.room.push(&k.fails, Failure(step = at, first = first, second = second, holds_low = low_holds))
   }
+  let known = k.r.mark()
   learns(&k, own, a, b)
+  // One that never holds is told, and what comes behind it is looked at as if nobody had asked.
+  if is_so or own.to != nowhere or not k.r.is_idle { return }
+  k.r.go_back(known)
+  if is_sure(&k) { if let one = &k.fails.used()[sat(k.fails.count - 1)] { one.is_never = one.step == at } }
 }
 
 // Knows that the check [own] does not hold. Of one that asks two things nobody knows which one failed.
