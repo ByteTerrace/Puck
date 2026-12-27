@@ -517,8 +517,8 @@ All of them read the one [skill](../../.claude/skills/puck-vnext/SKILL.md) of th
 Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.md) to read the skill directly.
 
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
-the library, [Shell](shell.puck), `src/host/faults.puck`, `src/host/gates.puck` and the folders `src/host/<system>` and
-`src/host/children/<system>`, and run it at the root.
+the library, [Shell](shell.puck), `src/system/*.puck`, `src/host/faults.puck`, `src/host/gates.puck` and the folders
+`src/system/<system>`, `src/host/<system>` and `src/host/children/<system>`, and run it at the root.
 
 ## A page of the web
 
