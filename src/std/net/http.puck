@@ -378,9 +378,12 @@ export positional fn read_response_head(c: &Connection, was_head: bool, room: &S
   c.ends_with_connection = head.body.framing == .until_close
   c.left = head.body.length
   c.is_complete = c.left == 0 and not c.is_chunked and not c.ends_with_connection
-  c.is_persistent = not head.is_1_0 and not Texts.is_same_word(a = header(&c, "connection"), b = "close")
+  c.is_persistent = not head.is_1_0 and not HttpMessages.closes_connection(head.fields)
   return true
 }
+
+// Passes over what came before [rest], which is the end of it.
+positional fn pass(c: &Connection, rest: [u8]) { c.at = max(c.at, sat(c.filled - length(rest))) }
 
 // Reads the line that says how long the next chunk is (section 7.1).
 positional fn read_chunk_size(c: &Connection) -> bool {
@@ -388,16 +391,13 @@ positional fn read_chunk_size(c: &Connection) -> bool {
     let text = come(&c)
     let r = stack(Texts.Cursor(rest = text))
     if c.is_first_chunk or r.consume_prefix("\r\n") {
-      if let line = r.read_until('\n') {
-        if not Texts.ends_with(text = line, end = "\r") { return fail(&c, .malformed_response) }
-        let number = Texts.trimmed(Texts.nth_part(line, ';', 0))
-        if number == "" or length(number) > 15 { return fail(&c, .malformed_response) }
-        let size = Texts.parse_hexadecimal(text = number) else { return fail(&c, .malformed_response) }
-        let used = length(text) - length(r.rest) else 0
-        c.at = min(sat(c.at + used), c.filled)
-        c.left = u64(size) else { return fail(&c, .malformed_response) }
+      let line = HttpMessages.next_line(&r)
+      if line.is == .malformed { return fail(&c, .malformed_response) }
+      if line.is == .whole {
+        c.left = HttpMessages.chunk_size(line.text) else { return fail(&c, .malformed_response) }
+        pass(&c, r.rest)
         c.is_first_chunk = false
-        return size != 0 or read_trailers(&c)
+        return c.left != 0 or read_trailers(&c)
       }
     } else if length(text) >= 2 {
       return fail(&c, .malformed_response)
@@ -409,22 +409,27 @@ positional fn read_chunk_size(c: &Connection) -> bool {
   return false
 }
 
-// Passes over what stands behind the last chunk, up to an empty line.
+// Passes over the fields behind the last chunk, up to an empty line.
 positional fn read_trailers(c: &Connection) -> bool {
+  var count: u64 = 0
   while true unbounded {
     let text = come(&c)
-    var end: u64 = 0
-    if Texts.starts_with(text = text, front = "\r\n") {
-      end = 2
-    } else if let at = Texts.find(text = text, part = "\r\n\r\n") {
-      end = at + 4
+    let r = stack(Texts.Cursor(rest = text))
+    let line = HttpMessages.next_line(&r)
+    let is_end = line.is == .whole and line.text == ""
+    if line.is == .malformed or (line.is == .whole and not is_end and not HttpMessages.is_field(line.text)) {
+      return fail(&c, .malformed_response)
     }
-    if end > 0 {
-      c.at = min(sat(c.at + end), c.filled)
+    if line.is == .whole { pass(&c, r.rest) }
+    if is_end {
       c.is_complete = true
       return true
     }
-    if length(text) > longest_line { return fail(&c, .malformed_response) }
+    sat(count += length(line.text))
+    if sat(count + (if line.is == .part then length(text) else 0)) > longest_line {
+      return fail(&c, .malformed_response)
+    }
+    if line.is == .whole { continue }
     let got = more(&c) else { return false }
     if got == 0 { return fail(&c, .connection_lost) }
   }

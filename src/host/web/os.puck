@@ -662,6 +662,9 @@ export fn connect(s: u64, to: ptr) -> bool { return false }
 export fn connected(s: u64) -> bool { return false }
 export fn unfinished() -> bool { return false }
 export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? { return none }
+export positional fn poll_all(sockets: [u64], milliseconds: u32 in 0..=1000) -> u32? where length(sockets) <= 8 {
+  return none
+}
 export fn send(s: u64, bytes: [u8]) -> i64 { return -1 }
 export fn send_at_once(s: u64) { }
 export fn end_sending(s: u64) { }

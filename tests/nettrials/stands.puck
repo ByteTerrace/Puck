@@ -6,7 +6,8 @@
 /// is what the rules of a real account have to allow the page, and shows how much: see [cross].
 ///
 /// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`. A
-/// `drip` is answered at once, but one byte at a time.
+/// `drip` is answered at once, but one byte at a time. The answer to `wire` is the body of the request, from its status
+/// line on, to see what a client makes of one that no server should give.
 raw module Stands
 import Base64
 import Http
@@ -478,6 +479,10 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
     have = min(sat(have + got), size)
   }
   t.body = body
+  if t.path == wire {
+    let slow = Texts.parse_u64(text = asked(&t, "slow")) else 0
+    return give_slowly(link, body, slow)
+  }
   let is_whole = respond(&s, &t)
   let answer = stack(Lists.List(u8))
   let kept = if Texts.is_same_word(a = header(&t, "Connection"), b = "close") then "close" else "keep-alive"
@@ -511,6 +516,7 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
 }
 
 const drip: [u8] = "/stand/drip"
+const wire: [u8] = "/stand/wire"
 
 // Sends the last [slow] bytes of [answer] one after the other, a tenth of a second apart.
 positional fn give_slowly(link: u64, answer: [u8], slow: u64) -> bool {

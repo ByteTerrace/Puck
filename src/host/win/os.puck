@@ -749,6 +749,18 @@ export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? {
   return if got < 0 then none else got > 0
 }
 
+// `WSAPOLLFD`, with POLLRDNORM and POLLRDBAND for what is asked.
+struct Polled { socket: u64 = 0 asked: u16 = 0x300 told: u16 = 0 }
+
+/// Waits up to [milliseconds] until one of [sockets] has something to receive, or a fault that the next call on it
+/// tells. Returns the bits of all that have, from the lowest one on, or `none` on failure.
+export positional fn poll_all(sockets: [u64], milliseconds: u32 in 0..=1000) -> u32? where length(sockets) <= 8 {
+  let all = stack([Polled; 8])
+  for i in 0..length(sockets) { all[i] = Polled(socket = sockets[i]) }
+  if WSAPoll(sockets = address(all), count = u32(length(sockets)), milliseconds = milliseconds) < 0 { return none }
+  return sum(for i in 0..u32(length(sockets)) where all[i].told != 0 { 1u32 << i })
+}
+
 /// Sends the first of [bytes] that fit on socket [s], and returns how many, or a number below 1 on failure.
 export fn send(s: u64, bytes: [u8]) -> i64 {
   return winsock_send(s = s, bytes = address(bytes), count = i32(min(length(bytes), 1048576)), flags = 0)

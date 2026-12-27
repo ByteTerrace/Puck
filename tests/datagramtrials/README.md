@@ -13,5 +13,13 @@ and releases it after the node reports the conflict. [The peer](peer.puck) uses 
 0, 120 and 121 bytes and a burst larger than one batch. The driver checks a failed send followed by a good one,
 a change of port during traffic, shutdown, replay and a world without a datagram export.
 
+[The relay for a page](relay.puck) has a trial of its own, on the ports 18746 and 18747. It ends with 0 if all datagrams
+came through both ways and more than half of them at once:
+
+```
+out/puckc.exe link tests/datagramtrials/relay.puck src/puckc/datagramserving.puck src/puckc/httpconnections.puck src/os/udp.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/relay.exe
+out/relay.exe
+```
+
 [Udp](../../src/os/udp.puck) tests the change between loopback and all addresses without binding a public socket.
 Its examples also supply read errors, interrupted reads and a full batch without relying on network conditions.

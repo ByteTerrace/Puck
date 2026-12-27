@@ -97,6 +97,7 @@ for is denied, the agent hears that, and the turn goes on.
   `command(git reset)` does not stop `git reset --hard`, and `command(regex:(?i)git\s+reset.*)` does. A session begins
   in the mode that asks before each edit. Unless the settings chose another, it gets `auto`, as a headless run has.
   In a linked worktree, its terminal sandbox cannot reach the repository's `.git` directory outside the worktree.
+  It also ends a turn in good order that has no answer, which counts as failed here and says so.
 
 ## What it cannot do
 
