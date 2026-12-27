@@ -431,7 +431,7 @@ world moon {
   rate 60
   seat gamepad
   Flight(pad = gamepad)
-  port twin from twin.faults
+  port twin from twin.verified
   Look(flight = Flight, pad_input = gamepad, twin = twin)
   export launch = Flight.launch
   export dial = Flight.dial

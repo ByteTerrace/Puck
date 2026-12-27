@@ -21,6 +21,17 @@ export struct Ship {
 
 export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship issued: u64 = 0 }
 
+/// Latest comparison sent back to the display. Each byte of wave is one quarter-step's vertical travel remainder,
+/// scaled for the instrument.
+export struct Verification {
+  pulse: u64 = 0
+  era: u32 = 0
+  age: u32 in 0..=duration = 0
+  checks: u32 = 0
+  faults: u32 = 0
+  wave: u32 = 0
+}
+
 // Include requests after fuel runs out. They are still part of the tape.
 export fn entry(index: u32, command: u8) -> u64 {
   return if command == 0 then 0 else hash(command, index)

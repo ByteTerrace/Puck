@@ -27,6 +27,8 @@ export state {
   read: u64 = 0
   ticks: u64 = 0
   report: Report
+  wave: u32 = 0
+  verified: Orbit.Verification
   faults: u32 = 0                            /// how often anything was not the same
 }
 
@@ -75,6 +77,8 @@ fn follow(own: &State, their: Orbit.Beat, commands: [u8; Orbit.duration]) {
     own.part = 0
     own.jets = 0
     own.read = 0
+    own.wave = 0
+    own.verified = Orbit.Verification()
     sat(own.report.again += 1)
   }
   let late = max(their.age, own.flown) - own.flown
@@ -92,6 +96,8 @@ fn follow(own: &State, their: Orbit.Beat, commands: [u8; Orbit.duration]) {
     if not Orbit.part_of(ship = &own.ship, command = own.jets, parts = parts, is_first = own.part == 0) {
       own.report.wrong.compare(what = .overflow, at = own.ticks, number = own.flown, expected = 1, got = 0)
     }
+    let height: u32 in 0..256 = clamp(abs(own.ship.y.travel.remainder) * 256 / 115200)
+    own.wave = (own.wave << 8) | height
     if own.part + 1 < parts {
       own.part += 1
     } else {
@@ -121,6 +127,11 @@ tick {
   let commands = tape else { return }
   state.follow(their = their, commands = commands)
   faults = sat(u32(report.wrong.count))
+  if flown == their.age and part == 0 {
+    verified = Orbit.Verification(era = era, age = flown, checks = report.checks, faults = faults, wave = wave)
+  }
+  verified.pulse = ticks
+  verified.faults = faults
 }
 
 // Two commands of the lander take eight ticks here. Then the lander is moved by the least that there is.
@@ -212,5 +223,6 @@ world twin {
   Twin(beat = beat, tape = tape)
   export report = Twin.report
   export faults = Twin.faults
+  export verified = Twin.verified
   budget { cpu 128 KiB, gpu 0 }
 }

@@ -5,7 +5,7 @@ import Orbit
 input flight: Flight
 input pad_input: Gamepads.Gamepad
 // What the world beside this one found, which flies the same tape at another rate.
-input twin: u32?
+input twin: Orbit.Verification?
 
 export enum View: u8 { none = 0 carries = 1 paths = 2 tape = 3 }
 
@@ -29,6 +29,14 @@ state {
   success: bool = false
   drops: u32 = 0
   is_apart: bool = false
+  era: u32 = 0
+  checks: u32 = 0
+  linked: bool = false
+  pulse: u64 = 0
+  received: u32 in 0..=Orbit.duration = 0
+  waves: [u32; 10] = 0
+  filled: u32 in 0..=10 = 0
+  message: u32 in 0..12 = 0
 }
 
 /// Switch the overlay and return the previous one.
@@ -38,15 +46,46 @@ export fn show(own: &State, _who: asker in 0..8, view: View) -> View {
   return was
 }
 
+fn receive(own: &State, twin: Orbit.Verification?, time: u32, failed: bool) {
+  // The display reads both ports one instant after their senders finish.
+  // Only consecutive confirmations make a continuous trace.
+  own.linked = false
+  if let proof = twin {
+    own.is_apart = proof.faults != 0 or failed
+    let live = proof.pulse != own.pulse
+    own.pulse = proof.pulse
+    if live
+        and proof.era == own.era
+        and proof.age > 0
+        and proof.age <= time
+        and time <= proof.age + 2
+        and not own.is_apart {
+      own.linked = true
+      if proof.age != own.received {
+        if proof.age != own.received + 1 { own.filled = 0 }
+        for j in 0..9 { own.waves[j] = own.waves[j + 1] }
+        own.waves[9] = proof.wave
+        own.filled = min(own.filled + 1, 10)
+        own.received = proof.age
+        own.checks = proof.checks
+      }
+    }
+  }
+  if not own.linked { own.filled = 0 own.received = 0 }
+  own.is_apart = own.is_apart or failed
+}
+
 random grit
 tick {
-  if let faults = twin { is_apart = faults != 0 }
   if pad_input.is_pressed(.right_shoulder) or pad_input.is_pressed(.left_shoulder) {
     mode = match mode { none { .carries } carries { .paths } paths { .tape } tape { .none } }
   }
   let ship = flight.run.ship
   let time = flight.run.age
-  if time < age {
+  if time < age or era != flight.era {
+    era = flight.era
+    filled = 0
+    received = 0
     ghost = trail
     previous = used
     used = min(time / 10, used)
@@ -58,6 +97,22 @@ tick {
   pad = Orbit.dock(age = time)
   aboard = flight.run.boarded != none
   success = match flight.run.result { landed(_) { true } else { false } }
+  state.receive(twin = twin, time = time, failed = flight.wrong.count != 0)
+  message = if flight.course != .manual then 0 else if aboard then 2 else 1
+  if flight.rest != 0 {
+    message = match Orbit.approach(ship = ship, age = time) {
+      safe { if aboard then 3 else 4 }
+      left { 5 }
+      right { 6 }
+      fast { 7 }
+      sliding { 8 }
+      high { 9 }
+    }
+  } else if flight.course == .manual and ship.fuel == 0 {
+    message = 10
+  } else if flight.course == .manual and time >= 448 and time <= 454 and flight.run.command & 4 == 0 {
+    message = 11
+  }
   if flight.rest == 0 {
     let slot = min(time / 10, samples - 1)
     trail[slot] = (ship.x.p, ship.y.p)
@@ -95,6 +150,18 @@ example {
     tick(own = &view, flight = &craft)
     view.age == 0 and view.mode == i and view.used == 1
   }
+}
+
+// A stopped peer must leave a gap even when the lander is at rest.
+example {
+  let view = stack(State)
+  let proof = Orbit.Verification(pulse = 8, age = 2, checks = 2, wave = 123)
+  view.receive(twin = proof, time = 2, failed = false)
+  view.linked and view.waves[9] == 123
+  view.receive(twin = proof, time = 2, failed = false)
+  not view.linked and view.filled == 0
+  view.receive(twin = Orbit.Verification(pulse = 12, age = 2, faults = 1), time = 2, failed = false)
+  not view.linked and view.is_apart
 }
 
 const quad: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
@@ -385,7 +452,7 @@ pass instruments: graphics(screen) {
       if n == 416 {
         p.y -= clamp(margin / 50000, -0.17, 0.17)
         half = (0.032, 0.009)
-        c = if margin < -1100 then (1, 0.12, 0.07) else if margin < 1500 then (0.11, 1, 0.66) else (1, 0.73, 0.15)
+        c = if margin < -1152 then (1, 0.12, 0.07) else if margin < 1500 then (0.11, 1, 0.66) else (1, 0.73, 0.15)
       }
     } else if mode == 1 and n < 183 {
       let at = (u32(n) - 55) % 64
@@ -408,7 +475,7 @@ pass instruments: graphics(screen) {
       } else if mode == 3 and n >= 175 and n < 415 {
         let j = n - 175
         let jets = shown(flight.tape[j * 5])
-        p = (-1 + float32(j) / 120, 0.888)
+        p = (-1 + float32(j) / 120, 0.733)
         half = (0.003, if jets & 4 != 0 then 0.045 else 0.012)
         c = if jets & 3 != 0 then (0, 0.8, 1) else if jets == 0 then (0.14, 0.14, 0.18) else (1, 0.47, 0.08)
       }
@@ -417,4 +484,100 @@ pass instruments: graphics(screen) {
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 6, instances = 417
+}
+
+// Each span covers the same time. A single blue arc and four amber arcs meet
+// at a white rivet only when both worlds agreed, including the carried bits.
+pass spans: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, wave: u32, lit: u32) {
+    let c = quad[i]
+    let x = u32(n)
+    let p = (-0.715 + float32(n) * 0.15, 0.86) + c * (0.075, 0.084)
+    (((p * fit(size = screen_size)), 0, 1), c, latest(waves[x]), if x + latest(filled) >= 10 then 1 else 0)
+  }
+  fragment(q: float32x2, wave: u32, lit: u32) -> color0 {
+    let x = (q.x + 1) * 0.5
+    if lit == 0 {
+      if abs(q.y) > 0.04 or abs(q.x) > 0.8 { discard }
+      return (0.31, 0.23, 0.39, 1)
+    }
+    if abs(q.x) + abs(q.y) * 1.12 > 0.85 and abs(q.y) < 0.13 and abs(q.x) > 0.88 {
+      return (1, 1, 0.94, 1)
+    }
+    let n = min(sat(u32(sat(floor(x * 4)))), 3)
+    let h = float32((wave >> (24 - n * 8)) & 255) / 255
+    let t = fract(x * 4) * 2 - 1
+    let top = -0.73 * (1 - q.x * q.x)
+    let bottom = (0.39 + 0.46 * h) * (1 - t * t)
+    if abs(q.y - top) < 0.069 { return (0.27, 0.9, 1, 1) }
+    if abs(q.y - bottom) < 0.125 { return (1, 0.65, 0.16, 1) }
+    discard
+  }
+  draw 6, instances = 10
+}
+
+const radio: [[u8; 12]] = [
+  "PILOT       ",
+  "YOUR SHIP   ",
+  "ABOARD      ",
+  "RESCUED     ",
+  "NO PASSENGER",
+  "LEFT OF PAD ",
+  "RIGHT OF PAD",
+  "HARD LANDING",
+  "SIDEWAYS    ",
+  "OUT OF TIME ",
+  "EMPTY TANK  ",
+  "LIFT NOW    ",
+  "60 HZ       ",
+  "240 HZ      ",
+  "EXACT       ",
+  "NO LINK     ",
+  "MISMATCH    ",
+  "FUEL        ",
+  "BEST        ",
+  "Q RETRY     ",
+]
+
+pass radio_text: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
+    let c = quad[i]
+    let at = (c + (1, 1)) * 0.5
+    let k = u32(n) / 12
+    let x = u32(n) % 12
+    let blue: float32x3 = (0.35, 0.92, 1)
+    let amber: float32x3 = (1, 0.7, 0.28)
+    let green: float32x3 = (0.24, 1, 0.64)
+    let red: float32x3 = (1, 0.35, 0.39)
+    let msg = latest(message)
+    let link = if latest(is_apart) then 16 else if latest(linked) then 14 else 15
+    let word = if k < 2 then 12 + k else if k < 4 then link else if k == 4 then msg else 12 + k
+    var bits = DotLetters.dots(code = shown(radio[word][min(x, 11)]))
+    if k == 3 {
+      bits = if link == 14 and x < 10 then DotLetters.digit(value = latest(checks), place = 9 - x, least = 1) else 0
+    }
+    if (k == 5 or k == 6) and x >= 5 and x < 8 {
+      let value = if k == 5 then latest(flight.run.ship.fuel) else latest(flight.totals.best_return)
+      bits = DotLetters.digit(value = value, place = 7 - x, least = 1)
+    }
+    if k == 7 and latest(flight.rest) == 0 { bits = 0 }
+    let ink = if k == 0 then blue
+        else if k == 1 then amber
+        else if k < 4 then (if link == 14 then green else red)
+        else if k == 4 then (if msg == 3 then green else if msg >= 4 and msg < 11 then red else amber)
+        else blue
+    let start: float32x2 = if k < 2 then (-1.13, 0.82 + float32(k) * 0.085)
+        else if k < 4 then (0.76, if k == 2 then 0.82 else 0.905)
+        else if k == 4 then (-0.41, -0.946)
+        else if k == 5 then (0.23, -0.946)
+        else if k == 6 then (0.65, -0.946)
+        else (-0.41, -0.855)
+    let p = start + (float32(x) * 0.04, 0) + c * (0.0166, 0.02)
+    (((p * fit(size = screen_size)), 0, 1), at, bits, ink)
+  }
+  fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if not DotLetters.is_lit(dots = bits, at = at) { discard }
+    (ink, 1)
+  }
+  draw 6, instances = 96
 }
