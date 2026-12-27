@@ -7,6 +7,7 @@ import Bounces
 import Gamepads
 import Histories
 import Letters
+import Vectors
 
 input court: Court
 input player: Gamepads.Gamepad
@@ -62,12 +63,9 @@ fn find_contacts(own: &State, places: [fixed64x2; Court.most], n: u32 in 0..=Cou
       if by == 0 { continue }
       let deep = Bounces.depth(by = by)
       if deep > best.deep { best = Pair(a = a, b = b, deep = deep, since = own.ticks) }
+      let normal = Vectors.unit(v = from) else { continue }
       if own.drawn < most_drawn {
-        own.contacts[own.drawn] = Contact(
-          at = places[b] + from / 2,
-          out = by / max(deep * deep, 0.001) * 2,
-          deep = deep,
-        )
+        own.contacts[own.drawn] = Contact(at = places[b] + from / 2, out = normal * 1.0, deep = deep)
         own.drawn += 1
       }
     }
