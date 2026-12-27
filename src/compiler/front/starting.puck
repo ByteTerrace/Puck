@@ -2,6 +2,7 @@
 module Starting
 import Checking
 import Core
+import Chances
 import Keeping
 import Modules
 import Opening
@@ -35,7 +36,10 @@ export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) 
     c.state = d.pure(Core.Step(op = .state, type = d.place_type(c.m.state, true)), [])
   }
   // What a script begins with lies in the state.
-  if f.role != .script { Stating.enter(&c, f) }
+  if f.role != .script {
+    Chances.begin(&c, f.node, nowhere)
+    Stating.enter(&c, f)
+  }
   Keeping.begins(&c, f)
 }
 

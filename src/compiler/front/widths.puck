@@ -543,8 +543,8 @@ positional fn formula(w: &Widths, own: Core.Step) -> Bounds.Range? {
 /// of fixed-point numbers goes too far.
 export enum Why { too_long together formula }
 
-/// That the number [value] has no width where the step [step] works with it, which has room for [most] bits. It takes
-/// [bits], or 0 for more than are counted.
+/// That the number [value] has no width where a step works with it that has room for [most] bits. It takes [bits], or 0
+/// for more than are counted.
 export struct Refusal { why: Why = .too_long value: u32 = nowhere bits: u32 = 0 most: u32 = 0 }
 
 /// The number that has no width where the step [own] works with it, or `none` if each has one. What lies in the way of

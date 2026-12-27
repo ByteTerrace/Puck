@@ -1,0 +1,149 @@
+/// What the code of an instance finds beside its state (`spec/abi.md`, "Entry points"): the number of the tick, the
+/// inputs that its world gives it, and the words by which it draws. All of it lies behind one address, that of its
+/// [TickEnvs.TickEnv]. The node fills that, and here a test that plays a `tick` does.
+module Ticking
+import Edges
+import Lists
+import Lowered
+import Modules
+import Origins
+import Philox
+import Pir
+import Sha256
+import Spans
+import TickEnvs
+
+const nowhere: u32 = Lowered.nowhere
+
+// ---- What is read
+
+/// The number of the tick that is played.
+export positional fn tick_number(l: &Lowered.Lowered, env: u32) -> u32 {
+  return l.read(Pir.single(kind = .u64), Lowered.Place(base = env, at = TickEnvs.tick_at()), .none)
+}
+
+/// Where the input [at] of [inputs] lies, one that is no number.
+export positional fn input(l: &Lowered.Lowered, env: u32, inputs: [Modules.Input], at: u32) -> Lowered.Place {
+  let there = Lowered.Place(base = env, at = i64(TickEnvs.input_at(nth = place_of(inputs, at))))
+  return Lowered.Place(base = l.read(Pir.single(kind = .ptr), there, .none))
+}
+
+// How many of the inputs in front of the one at [at] have an address, since they are no numbers.
+positional fn place_of(inputs: [Modules.Input], at: u32) -> u32 {
+  return count(for k in 0..min(at, length(inputs)) where not inputs[k].is_number)
+}
+
+// ---- Draws
+
+/// The word that the source and the block with the words [says] give at the [index], by Philox4x32 with ten rounds
+/// (`spec/arithmetic.md` §4). For one [is_timeless] the tick counts for nothing.
+export positional fn drawn(l: &Lowered.Lowered, env: u32, says: [u8], index: u32, is_timeless: bool) -> u32 {
+  let word = Pir.single(kind = .u32)
+  let long = Pir.single(kind = .u64)
+  let own = l.c.type(index)
+  var key_a = own_word(&l, env, says, 0)
+  var key_b = own_word(&l, env, says, 1)
+  var w3 = own_word(&l, env, says, 2)
+  // A block has four words, so the index says which block and which word of it.
+  let at = l.both(.shift_right, .proved, index, l.constant(own, 2))
+  let now = if is_timeless then at else tick_number(&l, env)
+  var w0 = low(&l, at)
+  var w1 = if is_timeless then high(&l, at) else low(&l, now)
+  var w2 = if is_timeless then l.zero(word) else high(&l, now)
+  for round in 0..Philox.rounds {
+    if round > 0 {
+      key_a = l.both(.add, .wrap, key_a, l.constant(word, Philox.key_steps.x))
+      key_b = l.both(.add, .wrap, key_b, l.constant(word, Philox.key_steps.y))
+    }
+    let one = l.both(.multiply, .wrap, l.into(w0, long), l.constant(long, Philox.multipliers.x))
+    let two = l.both(.multiply, .wrap, l.into(w2, long), l.constant(long, Philox.multipliers.y))
+    w0 = mixed(&l, mixed(&l, high(&l, two), w1), key_a)
+    w1 = low(&l, two)
+    w2 = mixed(&l, mixed(&l, high(&l, one), w3), key_b)
+    w3 = low(&l, one)
+  }
+  let nth = low(&l, index)
+  if let known = l.known(nth) {
+    let which = known & 3
+    return if which == 0 then w0 else if which == 1 then w1 else if which == 2 then w2 else w3
+  }
+  let is_odd = has_bit(&l, nth, 1)
+  let first = l.chosen(is_odd, w1, w0)
+  return l.chosen(has_bit(&l, nth, 2), l.chosen(is_odd, w3, w2), first)
+}
+
+// The draw word [nth] of the instance, mixed with that of the source.
+positional fn own_word(l: &Lowered.Lowered, env: u32, says: [u8], nth: u32 in 0..3) -> u32 {
+  let word = Pir.single(kind = .u32)
+  let own = l.read(word, Lowered.Place(base = env, at = TickEnvs.draw_at(nth = nth)), .none)
+  return mixed(&l, own, l.constant(word, load(u32, says[4 * nth..]) else 0))
+}
+
+positional fn mixed(l: &Lowered.Lowered, a: u32, b: u32) -> u32 { return l.both(.bits_xor, .proved, a, b) }
+
+positional fn low(l: &Lowered.Lowered, x: u32) -> u32 { return l.resized(x, Pir.single(kind = .u32)) }
+
+positional fn high(l: &Lowered.Lowered, x: u32) -> u32 {
+  if l.c.type(x).kind == .u32 { return l.zero(Pir.single(kind = .u32)) }
+  return low(&l, l.both(.shift_right, .proved, x, l.constant(l.c.type(x), 32)))
+}
+
+positional fn has_bit(l: &Lowered.Lowered, x: u32, bit: u32) -> u32 {
+  let word = Pir.single(kind = .u32)
+  return l.both(.unequal, .proved, l.both(.bits_and, .proved, x, l.constant(word, bit)), l.zero(word))
+}
+
+// ---- What a test has for them
+
+/// The address of what the tick with the number [nth] finds in a test: [given] has the address of each of the [inputs],
+/// or [nowhere] for one that is all zeros. The instance is the one of the module [name] in the world `example`.
+export positional fn made(l: &Lowered.Lowered, inputs: [Modules.Input], given: [u32], nth: u32, name: [u8]) -> u32 {
+  let word = Pir.single(kind = .u32)
+  let count = place_of(inputs, u32(min(length(inputs), greatest(u32))))
+  let env = l.give(Pir.Step(op = .stack, number = i64(TickEnvs.input_at(nth = count))), [], Pir.single(kind = .ptr))
+  l.write(nth, Lowered.Place(base = env, at = TickEnvs.tick_at()), .none)
+  let drawn_ = stack([u8; 12])
+  words_of(name, &drawn_)
+  for k in 0..3u32 {
+    l.write(
+      l.constant(word, load(u32, drawn_[4 * k..])),
+      Lowered.Place(base = env, at = TickEnvs.draw_at(nth = k)),
+      .none,
+    )
+  }
+  l.write(l.constant(word, count), Lowered.Place(base = env, at = TickEnvs.inputs_at()), .none)
+  // Nobody writes an input but one that asks another world, so that all others can share the same zeros.
+  var most: u32 = 8
+  for k in 0..length(inputs) {
+    if not inputs[k].is_number and not inputs[k].is_owner { most = max(most, l.row(inputs[k].type).bytes) }
+  }
+  var zeros = nowhere
+  for k in 0..u32(min(length(inputs), greatest(u32))) {
+    if inputs[k].is_number { continue }
+    var at = given[k] else nowhere
+    if at == nowhere {
+      let asks = asks_other(&l, inputs[k].type)
+      if zeros == nowhere or asks {
+        let room_ = l.give(Pir.Step(op = .stack, number = most), [], Pir.single(kind = .ptr))
+        if asks { at = room_ } else { zeros = room_ }
+      }
+      if at == nowhere { at = zeros }
+    }
+    l.write(at, Lowered.Place(base = env, at = i64(TickEnvs.input_at(nth = place_of(inputs, k)))), .none)
+  }
+  return env
+}
+
+// Whether the input of the type [type] is a question to another world, which the tick writes to.
+positional fn asks_other(l: &Lowered.Lowered, type: u32) -> bool {
+  let is = l.row(type).is
+  let of = if is.form == .array then l.row(is.of).is else is
+  return of.marks & .asks != .none
+}
+
+// Writes the draw words of the instance that a test plays to [to]. It draws no number that another one draws.
+positional fn words_of(name: [u8], to: &[u8; 12]) {
+  let world = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = "example", out = world)
+  Origins.draws(out = &to, world = world, instance = name)
+}

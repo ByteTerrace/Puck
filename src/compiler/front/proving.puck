@@ -55,7 +55,7 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   widths(&c, &k)
   for one in k.fails.used() {
     let own = k.body.step(one.step)
-    if one.is_hole or Core.may_end(own.asks) or follows(&c, &k, own, one) { continue }
+    if one.is_hole or Core.may_end(own) or follows(&c, &k, own, one) { continue }
     if own.asks == .falls {
       // It stands in front of its call.
       c.kept.push(&c.loose, Checking.Loose(function = c.function, step = call_behind(&k, one.step, own)))
@@ -65,7 +65,7 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   }
   // A number goes on though a check of it failed, and that was told.
   let is_told = any(for one in k.fails.used() where not one.is_hole {
-    not Core.may_end(k.body.step(one.step).asks) and k.body.step(one.step).asks != .falls
+    not Core.may_end(k.body.step(one.step)) and k.body.step(one.step).asks != .falls
   })
   if is_told { return }
   for one in k.fails.used() {

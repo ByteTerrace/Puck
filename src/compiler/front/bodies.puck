@@ -24,6 +24,7 @@ import Core
 import Cycles
 import Dispatching
 import Draft
+import Chances
 import Edges
 import Exacts
 import Gathering
@@ -3071,7 +3072,12 @@ positional fn assigned(c: &Checking.Checking, node: u32) -> [u32] {
   let all = stack(Lists.List(u32))
   for at in node..max(node, c.tree.node(node).next) {
     if c.ticks != nowhere and Playing.is_tick(&c, at) { noted(&c, &all, c.ticks) }
-    if c.kind(at) == .Wait and c.script != nowhere { waited(&c, at, &all) }
+    if c.kind(at) == .Wait and c.script != nowhere {
+      waited(&c, at, &all)
+      for one in c.counted.used() { noted(&c, &all, one.local) }
+    }
+    let counts = Chances.count_of(&c, at)
+    if counts != nowhere { noted(&c, &all, counts) }
     if c.kind(at) != .Assign { continue }
     var one = c.first(at)
     if c.kind(one) == .Invoke { one = c.first(c.part(c.part(one, 1), 0)) }
@@ -3213,6 +3219,7 @@ positional fn turn(c: &Checking.Checking, node: u32) {
   let fails = c.fails
   let past = begin_past(&c, own, node)
   c.fails = nowhere
+  if waits { d.rests() }
   let flags: Core.Traits = if own.is_free then .none else .limited
   let at = d.begin_loop(
     Core.Step(op = .loop, flags = flags, node = node, number = own.count),
@@ -5607,10 +5614,16 @@ positional fn drawn(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, arg
     at = placed(&c, part, if is_timeless then c.plain(.u64) else word)
   }
   if source == nowhere or (own.does == .draw_at and at == nowhere) { return c.broken() }
-  let step = Core.Step(op = .draw, type = word, node = node, number = source)
-  let made = if at == nowhere then d.work(step, []) else d.work(step, stack([at]))
-  if at != nowhere { let _ = d.check(.apart, stack([at]), word, node, nowhere) }
-  return Operators.value(&c, made, word)
+  if own.does == .draw_at {
+    let _ = d.check(.apart, stack([at]), word, node, nowhere)
+  } else {
+    at = Chances.next(&c, source, node)
+    if at == nowhere {
+      c.stop(node, "a draw that nobody counts")
+      return c.broken()
+    }
+  }
+  return Operators.value(&c, Chances.drawn(&c, source, at, node), word)
 }
 
 // `erase(&v)` and `reveal(x)`.
@@ -6009,7 +6022,10 @@ export positional fn script(c: &Checking.Checking, at: u32, node: u32) {
   let there = Stirring.member_of(&c, Scripting.whose(&c, own), own.field)
   c.script_at = there.value
   c.entry_names = d.locals.count
-  let _ = d.put(Core.Step(op = .goes_on, node = own.node), stack([Stirring.tag(&c, there)]))
+  let tag = Stirring.tag(&c, there)
+  Chances.begin(&c, node, if own.of == 0 then nowhere else Chances.number_given(&c))
+  let _ = d.put(Core.Step(op = .goes_on, node = own.node), stack([tag]))
+  d.enters()
   let held = kept_there(&c, there, Waiting.begins)
   for k in 0..f.params.count {
     let param = c.param_of(f, k)
@@ -6116,6 +6132,7 @@ positional fn wait(c: &Checking.Checking, node: u32) {
   stands(&c, if is_inside then Scripting.in_ticks(&c, one_tick) else over, nth, values.used(), nowhere)
   let _ = d.put(Core.Step(op = .wait, node = node, number = nth), [])
   // From here on another tick is played.
+  d.rests()
   let there = place(&c, c.script_at, own.type, true)
   let held_now = kept_there(&c, there, nth)
   let kept = stack(Lists.List(u32))
@@ -6138,6 +6155,7 @@ positional fn wait(c: &Checking.Checking, node: u32) {
     if local.is_gone or local.stands != .value or local.atoms != 0 or is_kept or local.value == nowhere { continue }
     d.set(k, nowhere)
   }
+  Chances.rests(&c)
   goes_behind(&c, node, asks, is_inside)
 }
 
@@ -6170,12 +6188,12 @@ positional fn kept_value(c: &Checking.Checking, keep: Checking.Keep, node: u32, 
 // the outermost one in, and then whether the `wait` is.
 positional fn goes_behind(c: &Checking.Checking, node: u32, asks: bool, is_inside: bool) {
   let d = &c.draft
-  for k in 0..c.untils.count {
-    let one = c.untils.get(k) else { break }
-    leave_if(&c, one.over, is_over(&c, one.node), one.node)
-  }
   let own = c.m.scripts.get(c.script) else { return }
   let there = place(&c, c.script_at, own.type, true)
+  for k in 0..c.untils.count {
+    let one = c.untils.get(k) else { break }
+    leaves_until(&c, one, there)
+  }
   if is_inside {
     // Such a script is asked in each tick.
     let wake = d.standing(d.find(c.run(Waiting.wakes)))
@@ -6204,6 +6222,24 @@ positional fn goes_behind(c: &Checking.Checking, node: u32, asks: bool, is_insid
     let _ = d.close(way, [])
   }
   if c.can_restart { Scripting.mark(&c, there) }
+}
+
+// Goes on behind the `until` [one] if that is over, in the tick in which the script at [there] was asked. It runs from
+// there on, and its mark says so before the next `wait`.
+positional fn leaves_until(c: &Checking.Checking, one: Checking.Until, there: Checking.Found) {
+  let d = &c.draft
+  let asked = is_over(&c, one.node)
+  if asked == nowhere { return }
+  if let known = d.constant(asked) { if known == Edges.End() { return } }
+  let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = one.node), stack([asked]))
+  let _ = d.enter(way)
+  if c.can_restart { Scripting.mark(&c, there) }
+  d.leave(one.over, [])
+  d.end()
+  let _ = d.enter(way)
+  d.leave(way, [])
+  d.end()
+  let _ = d.close(way, [])
 }
 
 // Leaves the construct [at] where [asked] holds.
@@ -6404,6 +6440,7 @@ positional fn each_waiting(c: &Checking.Checking, over: Range, parts: Each, node
   // A loop that waits in each turn counts its turns for one tick, and never gets past a limit.
   let limit_ = if flags == .limited then own else Limit()
   let past = begin_past(&c, limit_, node)
+  d.rests()
   let at = d.begin_loop(Core.Step(op = .loop, flags = flags, node = node, number = own.count), [], 0, changed.used())
   let now = if over.over == .numbers and over.is_right then d.standing(i) else d.number(type, 0)
   let last = if end == nowhere then until

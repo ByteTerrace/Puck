@@ -155,7 +155,9 @@ export enum Op {
   turns_left         /// Whether the loop [Step.number] may turn once more, by its `bound`.
   call_at            /// Calls the function at the address that the first operand is, by [Step.sort].
   call_host          /// Calls the function [Step.number] of the table of the host.
-  draw               /// Draws from the random source [Step.number], at the index that the operand is.
+  /// Draws a word at the index that the operand is. The run [Step.number] has what the source and the block give for
+  /// that (`spec/arithmetic.md` §4), and a [Step.sort] of 1 says that the tick counts for nothing.
+  draw
   /// Runs the `tick` or the `begin` [Step.number] of a test: with the state at the first operand, as the tick that the
   /// second one says, and with the inputs at the others. One of these that is 0 is all zeros.
   play
@@ -306,8 +308,11 @@ export enum Check {
   lasts
 }
 
-/// Whether a check that [asks] this is asked while the program runs where nobody proved it, and ends the program.
-export positional fn may_end(asks: Check) -> bool { return asks == .turns or asks == .calls }
+/// Whether the check [own] is asked while the program runs where nobody proved it, and ends the program. Of one that
+/// [Check.holds] [Step.other] is what is said then, or 0 for one that has to be proved.
+export positional fn may_end(own: Step) -> bool {
+  return own.asks == .turns or own.asks == .calls or (own.asks == .holds and own.other != 0)
+}
 
 /// One step.
 export struct Step {

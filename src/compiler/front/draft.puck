@@ -112,6 +112,10 @@ export struct Draft {
   asked: Lists.List(Asked)
   known: Indexes.Index      // The steps that only work something out, by what they are,
   constants: Indexes.Index  // and the constants.
+  // What a script works out in front of a `wait` is not there behind it, where another tick begins: only what stands in
+  // front of the step [entered], at which each tick comes in, or behind the last `wait`.
+  entered: u32
+  rested: u32
   marks: Lists.List(u32)    // For each local the number of the last question that met it.
   question: u32
 }
@@ -270,6 +274,13 @@ export positional fn put(d: &Draft, step: Core.Step, operands: [u32]) -> u32 {
   return d.room.put(&d.steps, own)
 }
 
+/// Notes that each tick of a script comes in at the step that was put last, and goes on somewhere behind it.
+export positional fn enters(d: &Draft) { d.entered = d.steps.count }
+
+/// Notes that another tick can come to what is put from here on, so that nothing from before is there: behind a `wait`,
+/// and in a loop that has one.
+export positional fn rests(d: &Draft) { d.rested = d.steps.count }
+
 // Has the step [at] give a value of [type], behind those that it gives. This is the one place that says whether its
 // number may lie outside of the type: it may unless the op says that it does not, or that it is as its operands are.
 positional fn give(d: &Draft, at: u32, type: u32, unit: u32) -> u32 {
@@ -327,6 +338,7 @@ export positional fn pure_in(d: &Draft, step: Core.Step, operands: [u32], unit: 
           and other.sort == step.sort
           and d.value(other.value).unit == unit
           and d.reads(other) == operands
+          and (n < d.entered or n >= d.rested)
           and d.sees(d.value(other.value).region)
     },
     from = &d.room.from,

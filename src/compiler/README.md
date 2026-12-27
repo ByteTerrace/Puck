@@ -57,6 +57,8 @@ A truth has one owner, and everybody else asks it.
 | How wide a number is worked out, or that none is wide enough | [`Widths`](front/widths.puck), for the check and the code alike |
 | Which failed check gets which words | [`Proving`](front/proving.puck) |
 | Which type of the machine a number takes, and of which pieces a value is | [`Lowered`](front/lowered.puck) |
+| Which functions call each other, how deep that goes, and which calls are counted | [`Cycles`](front/cycles.puck) |
+| Which word of its source a block draws next | [`Chances`](front/chances.puck) |
 | Which functions a program has, and what each is called | [`Versions`](front/versions.puck) |
 | Which modules of the library the language leans on | [`Relied`](front/relied.puck) |
 
@@ -102,6 +104,10 @@ function around it, and takes and gives what it changes there. Whoever is handed
 hands it to each call. So a block can be handed on, also by a function that calls itself, and whether one goes into the
 other is a question of price for the passes.
 
+[`Filling`](front/filling.puck) puts the types of a version into its core. A type that is left open is one number of
+whatever holds it, and a struct in its place is several, so the numbers behind it move, and the facts of a `where` with
+them. What comes of it is the core that somebody would have written for these types.
+
 Tables and texts are written when code first names them. A text is called by a digest of its bytes, a version by its
 place among those of its function. What a function does (its effects) is closed over calls at the end.
 
@@ -125,6 +131,10 @@ passes work on ([`Edited`](edited.puck)). What was proved is not asked again, an
 - **A value that is read behind a construct** goes along on each way that leads there. In core the reader only names it.
 - **Much memory at once** is written by [`Storing`](front/storing.puck): what is short step by step, and what is long or
   not known as a loop.
+- **A script** is one function. It ends at each `wait`, and goes in at the one where it stands: a construct around that
+  is entered with what the state kept of its variables, and nothing else is known there.
+- **A tick** finds its number, its inputs and the words that it draws behind one address, which
+  [`Ticking`](front/ticking.puck) reads. A test that plays a tick fills that room by itself.
 
 The interpreter refuses a `prove` that is false, and a sum that does not fit and does not say so. What `front` claims in
 the code is asked a second time there.

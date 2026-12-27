@@ -265,6 +265,9 @@ positional fn lowers(v: &Versions, nth: u32) {
   let heads = m.heads(v.others)
   let cycle = m.cycles.get(f.cycle - 1) else Modules.Cycle()
   v.w.counts = cycle
+  v.w.inputs = m.inputs.used()
+  v.w.scripts = m.scripts.used()
+  v.w.module = text(&v, name_of(&v, one.home))
   if one.given != 0 { Filling.fill(&v.now, &v.w.desk, one.given, &body, &f) }
   let is_whole_one = one.counts == .goes_on or not Modules.is_counted(cycle)
   v.w.l.proof.walk(body, f, heads, v.types, m.is_raw)

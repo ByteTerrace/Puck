@@ -124,6 +124,9 @@ export struct Keep { scoped: u32 = 0 name: u32 = 0 }
 /// That the code of the function [by] starts or stops the script [script], where the call [node] does.
 export struct Set { by: u32 = nowhere script: u32 = nowhere node: u32 = nowhere starts: bool = false }
 
+/// How often the block that is written drew from the random source [source] by now: the variable [local].
+export struct Counted { source: u32 = nowhere local: u32 = nowhere }
+
 /// That the call by the step [step] of the function [function] does not show that it is less deep than that.
 export struct Loose { function: u32 = nowhere step: u32 = nowhere }
 
@@ -197,6 +200,9 @@ export struct Checking {
   told: u32
   homes: Lists.List(Home)
   loose: Lists.List(Loose)
+  counted: Lists.List(Counted)
+  drawn_from: u32           /// The value from which the block that is written counts its draws,
+  drawn_by_struct: bool     /// and whether each struct has some to itself.
   has_rows: bool            /// Whether a population of the module has members with scripts.
   row_of_choice: u32        /// The variable with the row that a way of the choice that is written leads into, or none.
   can_restart: bool         /// Whether something can begin the script anew while it runs.
