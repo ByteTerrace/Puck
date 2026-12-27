@@ -5815,6 +5815,9 @@ positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   node.saver.at = sat(now + save_every)
   node.saver.count = 0
   node.add_gone()
+  // The copies of this save go where those of the last one lie. A world that is not in it would else go on to keep its
+  // pages there.
+  for at in 0..worlds_most { if node.used.contains(at) { node.worlds[at].copying.retire() } }
   var to = ptr(saves().at)
   var next: u32 = 0
   for _ in 0..worlds_most {
