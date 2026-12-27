@@ -10,14 +10,14 @@ seed 7
 6    release 1 east
 60   stick 1 left 1 0
 165  press 1 south
-167  holds undermoon c1a67bddefd7bb826acfcf18afaf9476
+167  holds undermoon 6342d374909b3cd5c1f14068a1b9abd6
 189  release 1 south
 195  press 1 south
 205  release 1 south
 240  stick 1 left 0 0
 242  press 1 east
-400  holds undermoon 151b137025105d9fe9637013d724cbe5
-700  holds undermoon 8974355ea249e52d990e5a565e8214b0
+400  holds undermoon 8d0518c7a01e91cc4bfdcca2ecbc7bc3
+700  holds undermoon 961454845555c482a9692bf0a25ff738
 720  release 1 east
 740  stick 1 left 1 0
 780  end

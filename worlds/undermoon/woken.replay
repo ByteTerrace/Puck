@@ -1,0 +1,17 @@
+# N wakes her, who comes for her egg. One runs, jumps over the first stones, and then stands still and is reached, and it
+# begins once more.
+world undermoon
+seed 7
+
+10   key n down
+14   key n up
+20   key d down
+134  key space down
+150  key space up
+206  key space down
+222  key space up
+240  holds undermoon b42bd2361d4f5aaa5f9b7b2fca99496c
+250  key d up
+330  holds undermoon 66c93edeff8477b371cf34f97eb3dad1
+420  holds undermoon a85c281d111bf18ed668e724388ed126
+440  end

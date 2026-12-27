@@ -1,9 +1,10 @@
 /// A slot canyon at night, seen from the side. Far behind it something walks on six long legs, with a lantern for a
 /// belly, and looks for something. What stands between that red light and the lane throws a shadow onto the lane, and
 /// since the light goes one way, each shadow goes the other. Stay in a shadow, and walk with it. Reach the far end
-/// before the pale moon has set, which takes a minute. There lies an egg: hers. She was looking for that and never for
-/// you. Another night begins, with a light that is quicker. Whoever was seen for too long, or fell, goes back to the
-/// last high place, and the moon does not wait. Once it is down, the night is lost.
+/// before the pale moon has set, which takes a minute. There lies an egg: hers. Whoever lifts it wakes her, and she
+/// comes for it through the canyon ([Stampede]). She was looking for that and never for you. Another night begins, with
+/// a light that is quicker. Whoever was seen for too long, or fell, goes back to the last high place, and the moon does
+/// not wait. Once it is down, the night is lost.
 ///
 /// Caught in the red, stand quite still. After a third of a second the light takes you for a stone, and goes on. But it
 /// does not forget what it has seen, the moon sinks, and whoever stirs is somebody again.
@@ -15,7 +16,8 @@
 /// light comes, and it builds the way over.
 ///
 /// Move with the stick, A and D or the arrows. The lowest button or Space jumps, higher if it is held. Down or S ducks,
-/// and with a jump goes through a slat. Whoever does nothing for a while sees somebody else play.
+/// and with a jump goes through a slat. N or the uppermost button wakes her at once. Whoever does nothing for a while
+/// sees somebody else play.
 ///
 /// What it stresses: that a picture and a rule mean the same shadow. The rules reckon it in fixed point by a ray from
 /// the light, and the card draws it in floats from the same columns. And that a tick is cheap: the one who plays by
@@ -30,10 +32,12 @@ import Controls
 import GamepadModels
 import Hero
 import Small
+import Stampede
 
 const walk = 0
 const jump = 1
 const duck = 2
+const wake = 3
 const usual: [Bindings.Bind] = [
   Bindings.Bind(control = Controls.left_stick, command = walk, dead = 0.2),
   Bindings.Bind(control = 105, command = walk, toward = .left),
@@ -49,7 +53,9 @@ const usual: [Bindings.Bind] = [
   Bindings.Bind(control = 275, command = walk, toward = .right),
   Bindings.Bind(control = 256, command = jump),
   Bindings.Bind(control = 57, command = jump),
-  Bindings.Bind(control = 103, command = jump)
+  Bindings.Bind(control = 103, command = jump),
+  Bindings.Bind(control = 49, command = wake),
+  Bindings.Bind(control = 259, command = wake)
 ]
 
 input told: Bindings.Given
@@ -93,7 +99,7 @@ export enum Rule { none stone shadow }
 export struct Fault { rule: Rule = .none tick: u32 = 0 at: fixed64x2 in -256..=256 = (0, 0) }
 
 export state {
-  commands: [Bindings.Bind; 16]
+  commands: [Bindings.Bind; 20]
   now: Game
   view: fixed64x2 in -128..=128 = (8, 5)
   hand: GamepadModels.Family = .none
@@ -106,6 +112,9 @@ export state {
   /// Where she is. In a night of the hero the lantern hangs straight down from her.
   her: fixed64 = dawn
   is_hers_next: bool = true             /// whether the morning that comes leads to a night of hers
+  /// Whether she comes for her egg, and all of that.
+  is_rush: bool = false
+  rush: Stampede.Rush
   homes: u32 = 0                        /// how often she got her egg from the small one
 }
 
@@ -296,6 +305,7 @@ fn begin_hers(own: &State) {
 /// Begins a night of hers, or one of the hero, and leaves whoever asks the time to take the stick.
 export fn turn(own: &State, who: asker in 0..8, hers: bool) -> bool {
   own.quiet = 0
+  own.is_rush = false
   own.now.found = 0
   own.now.rest = 0
   if hers {
@@ -305,6 +315,14 @@ export fn turn(own: &State, who: asker in 0..8, hers: bool) -> bool {
     own.now.anew()
   }
   return true
+}
+
+// She hears her egg, and comes for it.
+fn wake_her(own: &State) {
+  own.is_hers = false
+  own.now.found = 0
+  own.rush.anew()
+  own.is_rush = true
 }
 
 fn play_hers(own: &State, way: fixed64 in -1..=1) {
@@ -333,6 +351,20 @@ tick {
   if told.took != .none { hand = told.took }
   sat(quiet += 1)
   if is_new { quiet = 0 }
+  if Bindings.has_begun(given = told, command = wake) and not is_rush { state.wake_her() }
+  if is_rush {
+    let does = Hero.Wish(
+      way = clamp(told.way.x),
+      jump = Bindings.is_on(given = told, command = jump),
+      jumped = Bindings.has_begun(given = told, command = jump),
+    )
+    if rush.play(wish = does, is_alone = quiet >= 600) {
+      is_rush = false
+      // The morning is over with that, and the next night begins.
+      now.found = 1
+    }
+    return
+  }
   var wish = Hero.Wish()
   let was_hers = is_hers
   if is_hers {
@@ -353,6 +385,7 @@ tick {
   if not was_hers {
     let is_morning = now.found != 0
     state.play(wish = wish)
+    if now.found != 0 and not is_morning { state.wake_her() }
     if is_morning and now.found == 0 {
       if is_hers_next { state.begin_hers() }
       is_hers_next = true
@@ -397,5 +430,8 @@ world undermoon {
   export commands = Undermoon.commands
   export turn = Undermoon.turn
   Moonlight(game = Undermoon)
-  budget { cpu 8 MiB, gpu 8 MiB }
+  Storm(game = Undermoon)
+  Thunder(game = Undermoon)
+  export sound = Thunder.sound
+  budget { cpu 8 MiB, gpu 24 MiB }
 }
