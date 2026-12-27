@@ -593,7 +593,7 @@ positional fn direction(c: &Checking.Checking, found: Checking.Found, x: u32) ->
 
 /// The struct that a sum with a carry gives, or for one of those that take away the difference with a borrow.
 export positional fn carry_type(c: &Checking.Checking, word: u32, adds: bool) -> u32 {
-  let types = &c.types[0] else { return 0 }
+  let types = &c.desk.types[0] else { return 0 }
   return c.typed(Types.Type(
     form = .record,
     name = c.run(if adds then "Carried" else "Borrowed"),

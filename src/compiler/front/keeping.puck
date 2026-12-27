@@ -55,7 +55,7 @@ export positional fn breaks(c: &Checking.Checking, parts: [Types.Part], one: Typ
     let times = Edges.of(numbers.get(4 + 4 * i64(k)) else 0)
     if nth == Modules.amount {
       // It has to hold for each number that the declaration allows.
-      let ends = Amounts.ends(&c, clamp(atom, 0, greatest(u32)))
+      let ends = Amounts.ends(&c.desk, clamp(atom, 0, greatest(u32)))
       said = said.plus((if times.near() > 0 then ends.high else ends.low).times(times))
       continue
     }

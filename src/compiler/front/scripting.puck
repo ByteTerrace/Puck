@@ -744,7 +744,7 @@ export positional fn whose(c: &Checking.Checking, own: Modules.Script) -> Checki
   var slot = number
   if own.within != 0 {
     let crowd = c.typed(Types.Type(form = .reference, marks = .writes, of = own.within))
-    let types = &c.types[0] else { return found }
+    let types = &c.desk.types[0] else { return found }
     let last = max(c.row(own.within).is.count, 1) - 1
     people = Checking.Found(is = .place, type = own.within, value = d.param(crowd, u32(Given.crowd), 0), writes = true)
     slot = d.param(types.enter_whole(.u32, 0, last), u32(Given.slot), 0)

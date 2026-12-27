@@ -7,6 +7,7 @@ module Checking
 import Bounds
 import Builtins
 import Core
+import Desks
 import Draft
 import Edges
 import Exacts
@@ -15,6 +16,7 @@ import Growable
 import Kinds
 import Knowledge
 import Lists
+import Machines
 import Maps
 import Memory
 import Modules
@@ -29,7 +31,7 @@ import Wholes
 export const nowhere: u32 = greatest(u32)
 
 /// How many expressions and statements can stand in each other.
-export const most_nested: u32 = 128
+export const most_nested: u32 = Desks.most_nested
 
 /// The name of a tuple, which has a record type without a declaration.
 export const tuple_name: [u8] = "(,)"
@@ -149,7 +151,7 @@ export struct Checking {
   work: Supplies.Supply     /// What lasts as long as the item that is checked.
   tree: Grammar.Tree
   node: u32                 /// The node of the module.
-  types: &[Types.Table]
+  desk: Desks.Desk          /// The types of the process, and room to make some.
   book: Said.Book
   m: Modules.Module
   others: &[Modules.Shown]  /// All modules of the program that can be named, this one too,
@@ -160,6 +162,7 @@ export struct Checking {
   draft: Draft.Draft
   proof: Knowledge.Knowledge  /// What is known of the numbers of the code that was written last.
   proves: bool              /// Whether what code asks is proved.
+  machine: &[Machines.Machine]  /// What runs the functions that a constant calls: one, or none where nothing does.
   function: u32             /// The function that is written, or [nowhere].
   worked: Lists.List(Worked)
   brought: Maps.Map(u64, u32)  /// The number here of each function of another module that is called, by both numbers.
@@ -172,7 +175,8 @@ export struct Checking {
   plays: bool               /// Whether the fields of the state go by their names here, as in `tick`.
   shades: bool              /// Whether a shader runs this.
   draws: bool               /// Whether random numbers can be drawn here.
-  is_constant: bool         /// Whether a constant is worked out.
+  is_constant: bool         /// Whether a constant is worked out,
+  gives: u32                /// and the type of what a `return` in its block gives.
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
   in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
   cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
@@ -208,7 +212,6 @@ export struct Checking {
   can_restart: bool         /// Whether something can begin the script anew while it runs.
   entry_names: u32          /// How many names a script has before those that the state keeps.
   older: u32                /// The type of the state before, which `migrate` reads, or 0 where nobody knows it.
-  unknown: u32              /// The type of what has a mistake.
 }
 
 // ---- The tree
@@ -282,35 +285,19 @@ export positional fn quoted(c: &Checking, node: u32, otherwise: [u8]) -> [u8] {
 // ---- Texts and types
 
 /// The number of the text [text] among all names.
-export positional fn run(c: &Checking, text: [u8]) -> u32 {
-  let types = &c.types[0] else { return 0 }
-  let number = types.enter_run(text)
-  if number == 0 { c.kept.mark_short() }
-  return number
-}
+export positional fn run(c: &Checking, text: [u8]) -> u32 { return c.desk.run(text) }
 
 /// The text with the number [run].
-export positional fn text(c: &Checking, run: u32) -> [u8] {
-  let types = &c.types[0] else { return "" }
-  return types.run(run)
-}
+export positional fn text(c: &Checking, run: u32) -> [u8] { return c.desk.text(run) }
 
 /// The number of the name that [node] has at its token [at].
 export positional fn name(c: &Checking, node: u32, at: u32) -> u32 { return c.run(c.word(node, at)) }
 
 /// What is known of the type [type].
-export positional fn row(c: &Checking, type: u32) -> Types.Row {
-  let types = &c.types[0] else { return Types.Row(is = Types.Type()) }
-  return types.row(type)
-}
+export positional fn row(c: &Checking, type: u32) -> Types.Row { return c.desk.row(type) }
 
 /// The number of the type [it].
-export positional fn typed(c: &Checking, it: Types.Type) -> u32 {
-  let types = &c.types[0] else { return 0 }
-  let number = types.enter(it)
-  if number == 0 { c.kept.mark_short() }
-  return number
-}
+export positional fn typed(c: &Checking, it: Types.Type) -> u32 { return c.desk.typed(it) }
 
 /// The type of one number of [kind].
 export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
@@ -319,52 +306,37 @@ export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
 
 /// The type of how many elements a view of [of] can show.
 export positional fn count_type(c: &Checking, of: u32) -> u32 {
-  let types = &c.types[0] else { return 0 }
+  let types = &c.desk.types[0] else { return 0 }
   return types.count_type(of)
 }
 
 /// The members of the struct [type], or the variants of an enum.
 export positional fn parts(c: &Checking, type: u32) -> [Types.Part] {
-  let types = &c.types[0] else { return [] }
+  let types = &c.desk.types[0] else { return [] }
   let is = types.row(type).is
   return types.parts(if is.form == .record or is.form == .choice then is.parts else 0)
 }
 
 /// The parts that the run [run] lists.
 export positional fn listed(c: &Checking, run: u32) -> [Types.Part] {
-  let types = &c.types[0] else { return [] }
+  let types = &c.desk.types[0] else { return [] }
   return types.parts(run)
 }
 
 /// The types that the run [run] lists.
-export positional fn types_in(c: &Checking, run: u32) -> [u32] {
-  let types = &c.types[0] else { return [] }
-  return types.types(run)
-}
+export positional fn types_in(c: &Checking, run: u32) -> [u32] { return c.desk.types_in(run) }
 
 /// The run that lists [types], or 0 for none.
-export positional fn list_of(c: &Checking, types: [u32]) -> u32 {
-  let table = &c.types[0] else { return 0 }
-  return if length(types) == 0 then 0 else table.enter_types(types)
-}
+export positional fn list_of(c: &Checking, types: [u32]) -> u32 { return c.desk.list_of(types) }
 
 /// The run of the whole number [value], as [Types.Type.low] has it.
-export positional fn limit(c: &Checking, value: Edges.End) -> u32 {
-  let bytes = stack([u8; 32])
-  Views.write_number(&bytes, 0, 32, value.bits())
-  return c.run(bytes)
-}
+export positional fn limit(c: &Checking, value: Edges.End) -> u32 { return c.desk.limit(value) }
 
 /// Between which numbers one of the type [type] lies, or each lane of a vector ([Types.limits]).
-export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
-  let types = &c.types[0] else { return Bounds.any }
-  return types.limits(type)
-}
+export positional fn limits(c: &Checking, type: u32) -> Bounds.Range { return c.desk.limits(type) }
 
 /// Whether [type] is a type at all, and no mistake.
-export positional fn is_known(c: &Checking, type: u32) -> bool {
-  return type != 0 and type != c.unknown and c.row(type).traits & .broken == .none
-}
+export positional fn is_known(c: &Checking, type: u32) -> bool { return c.desk.is_known(type) }
 
 // ---- Names
 
@@ -542,4 +514,4 @@ export positional fn spoken(c: &Checking, name: u32) -> Modules.Meaning {
 export positional fn number_in_run(c: &Checking, run: u32) -> Edges.End { return Types.number_of(.i256, c.text(run)) }
 
 /// What stands for something with a mistake.
-export positional fn broken(c: &Checking) -> Found { return Found(is = .broken, type = c.unknown) }
+export positional fn broken(c: &Checking) -> Found { return Found(is = .broken, type = c.desk.unknown) }

@@ -15,6 +15,8 @@ source -> tokens -> tree -> MODULE -> CORE -> KNOWLEDGE -> mistakes
                                         |         |
                                         v         v
                                       VERSIONS: LOWERING -> PIR -> verifier -> interpreter
+                                                                                   |
+                                        ^------------ numbers of constants --------'
 ```
 
 ## One core
@@ -49,7 +51,7 @@ A truth has one owner, and everybody else asks it.
 
 | Truth | Owner |
 |---|---|
-| What a type is made of, its bytes, whether zero is one of it, whether it hides a secret | [`Types`](front/types.puck), for a written type and for one that was closed alike |
+| What a type is made of, its bytes, whether zero is one of it, whether it hides a secret | [`Types`](front/types.puck), for a written type and for one that was closed alike. Who makes types has a [`Desk`](front/desks.puck) for it: the checker, and whoever makes versions |
 | What a name means | [`Checking.meaning`](front/checking.puck): one thing in a whole module |
 | In which order declarations are worked out | [`Ordering`](front/ordering.puck), from the names in them |
 | What a number can be, and how two are to each other | [`Knowledge`](front/knowledge.puck): checks, code and messages ask the same facts |
@@ -110,6 +112,20 @@ them. What comes of it is the core that somebody would have written for these ty
 
 Tables and texts are written when code first names them. A text is called by a digest of its bytes, a version by its
 place among those of its function. What a function does (its effects) is closed over calls at the end.
+
+## Constants
+
+A constant is an expression as any other, and what it comes to is kept as numbers. What is no number by itself runs while
+the module is checked ([`Running`](front/running.puck)):
+
+- A call whose arguments are known runs where it stands. What it gives is a known number from there on, so every rule that
+  asks for one is right about it, and nothing has to be proved of what the function might have given.
+- A block with a loop runs as a whole once it is written. What it asks is proved as in any function.
+
+[`Machines`](front/machines.puck) makes the code by the way that a program takes, and has the interpreter run it with all
+of its claims. [`Ordering`](front/ordering.puck) sees to it that the bodies are there: those of what a constant calls,
+and those of all functions in a table through which one of these calls. Where a function has no code since a mistake in it
+was told, the constant is broken and nothing more is said.
 
 ## From core to steps
 

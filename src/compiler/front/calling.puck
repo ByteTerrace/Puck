@@ -831,7 +831,7 @@ export positional fn hangs(c: &Checking.Checking, at: u32, taken: [Checking.Take
   let f = c.m.functions.get(at) else { return false }
   if f.first == nowhere and f.opens == 0 { return false }
   if any(for one in taken { one.found.is == .value or one.found.is == .place }) { return false }
-  if f.first == nowhere { return Opens.is_open(&c, f.gives) }
+  if f.first == nowhere { return Opens.is_open(&c.desk, f.gives) }
   return not is_one(chosen(&c, at, versions_of(&c, at), heard_all(&c, taken), 0).all)
 }
 
@@ -889,13 +889,13 @@ export positional fn reads_list(c: &Checking.Checking, t: &Opens.Taking, type: u
   if is.form != .view and is.form != .array { return }
   let by = c.types_in(is.by)
   if length(by) == 1 and c.row(by[0]).is.form == .open {
-    t.note(c.row(by[0]).is.count, Amounts.number(&c, c.count(found.node)), 3)
+    t.note(c.row(by[0]).is.count, Amounts.number(&c.desk, c.count(found.node)), 3)
   }
   var part = c.first(found.node)
   while part != nowhere bound nowhere {
     let of = hint(&c, part)
     if of != 0 {
-      t.reads(&c, is.of, of, 2)
+      t.reads(&c.desk, is.of, of, 2)
       return
     }
     part = c.after(found.node, part)
@@ -948,8 +948,8 @@ positional fn disagree(
   var at = node
   for k in 0..length(taken) {
     let alone = stack(Opens.Taking)
-    alone.begin(&c, length(t.given))
-    alone.reads(&c, c.param_of(f, k).type, taken[k].found.type, 2)
+    alone.begin(&c.desk, length(t.given))
+    alone.reads(&c.desk, c.param_of(f, k).type, taken[k].found.type, 2)
     if (alone.given[t.clash] else 0) == t.other and taken[k].node != nowhere { at = taken[k].node }
   }
   c.book.c = c.text(c.row(c.types_in(f.opens)[t.clash] else 0).is.name)
@@ -966,10 +966,10 @@ positional fn disagree(
 export positional fn fits_open(c: &Checking.Checking, open: u32, given: u32, node: u32) -> bool {
   let is = c.row(open).is
   let name = c.text(is.name)
-  if Amounts.is_one(&c, open) {
-    let ends = Amounts.ends(&c, open)
-    if Amounts.ends(&c, given).within(ends) { return true }
-    c.book.c = Amounts.told(&c, given)
+  if Amounts.is_one(&c.desk, open) {
+    let ends = Amounts.ends(&c.desk, open)
+    if Amounts.ends(&c.desk, given).within(ends) { return true }
+    c.book.c = Amounts.told(&c.desk, given)
     c.book.d = Typing.shown_range(&c, .u32, ends)
     c.tell(.R015, node, "`{a}` cannot be {c}: its declaration allows {d}", name, "")
     return false
@@ -1000,7 +1000,7 @@ export positional fn fits_open(c: &Checking.Checking, open: u32, given: u32, nod
 
 positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives: u32, taken: [Checking.Taken]) {
   let name = c.text(c.row(open).is.name)
-  if Amounts.is_one(&c, open) {
+  if Amounts.is_one(&c.desk, open) {
     c.tell(
       .T041,
       node,
@@ -1010,7 +1010,7 @@ positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives: u32, 
     )
     return
   }
-  if not Opens.is_open(&c, gives) or not c.holds(gives, open) {
+  if not Opens.is_open(&c.desk, gives) or not c.holds(gives, open) {
     c.tell(
       .T041,
       node,
@@ -1057,7 +1057,7 @@ positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives: u32, 
 
 /// The types that the struct [type] leaves open where it is declared.
 export positional fn opens_of(c: &Checking.Checking, type: u32) -> [u32] {
-  if not Opens.is_open(&c, type) { return [] }
+  if not Opens.is_open(&c.desk, type) { return [] }
   let given = c.types_in(c.row(type).is.given)
   // A struct with what is open given is one of the function around, whose own types stay as they are.
   let own = first(for one in c.m.declared.used() where one.type == type) else Modules.Declared()
@@ -1126,7 +1126,7 @@ export positional fn counted(c: &Checking.Checking, f: Modules.Function, of: u32
 // The number that the [term] of what [f] asks names among those that a call gives as [taken].
 positional fn atom_of(c: &Checking.Checking, f: Modules.Function, taken: [Checking.Taken], term: Modules.Term) -> u32 {
   let v = (taken[term.of] else Checking.Taken()).value
-  let types = &c.types[0] else { return nowhere }
+  let types = &c.desk.types[0] else { return nowhere }
   // A struct in the place of a type that the function leaves open has more atoms than that.
   return c.draft.atom(v, types.atom_in(c.param_of(f, term.of).type, c.draft.type_of(v), term.atom))
 }
@@ -1234,9 +1234,9 @@ export positional fn version_by(c: &Checking.Checking, at: u32, type: u32, node:
     of = all[tzcnt(left.all)] else at
   } else if f.opens != 0 {
     let t = stack(Opens.Taking)
-    t.begin(&c, length(c.types_in(f.opens)))
-    for k in 0..length(parts) { t.reads(&c, c.param_of(f, k).type, parts[k].type, 3) }
-    if is.of != 0 { t.reads(&c, f.gives, is.of, 3) }
+    t.begin(&c.desk, length(c.types_in(f.opens)))
+    for k in 0..length(parts) { t.reads(&c.desk, c.param_of(f, k).type, parts[k].type, 3) }
+    if is.of != 0 { t.reads(&c.desk, f.gives, is.of, 3) }
     if not t.is_whole() or t.clash != nowhere { return Core.Handed() }
     given = c.list_of(t.given)
   } else if f.twin != nowhere {
@@ -1249,7 +1249,7 @@ export positional fn version_by(c: &Checking.Checking, at: u32, type: u32, node:
 
 /// [type] with the types [given] in place of what it leaves open.
 export positional fn closed(c: &Checking.Checking, type: u32, given: [u32], node: u32) -> u32 {
-  return if type == 0 or length(given) == 0 then type else Opens.closed(&c, type, given, node)
+  return if type == 0 or length(given) == 0 then type else Opens.closed(&c.desk, type, given, node)
 }
 
 /// The function [at] by its name [node], where one of the type [type] is due.
@@ -1469,7 +1469,7 @@ positional fn of_call(
     }
     let what = c.meaning(run)
     if what.means == .kind { return c.plain(Kinds.nth(what.at) else .none) }
-    if what.means == .given { return if Amounts.is_one(&c, what.at) then 0 else what.at }
+    if what.means == .given { return if Amounts.is_one(&c.desk, what.at) then 0 else what.at }
     if let vector = Typing.vector_named(&c, c.word(callee, 0)) { return vector }
     if what.means == .built_in { return of_built_in(&c, node, Builtins.row(what.at), args) else 0 }
     if what.means != .function { return 0 }
@@ -1487,7 +1487,7 @@ positional fn of_call(
   }
   let f = c.m.functions.get(at) else { return 0 }
   if f.gives == 0 { return 0 }
-  if f.first == nowhere and not Opens.is_open(&c, f.gives) { return f.gives }
+  if f.first == nowhere and not Opens.is_open(&c.desk, f.gives) { return f.gives }
   // The types of the arguments say which version it is, or what stands for the open ones.
   let types = hinted(&c, f, args, if leads == 1 then c.first(callee) else nowhere)
   if f.first != nowhere {
@@ -1499,9 +1499,9 @@ positional fn of_call(
     return (c.m.functions.get(all[tzcnt(left.all)] else 0) else Modules.Function()).gives
   }
   let t = stack(Opens.Taking)
-  t.begin(&c, length(c.types_in(f.opens)))
-  for k in 0..length(types) { t.reads(&c, c.param_of(f, k).type, types[k], 2) }
-  return if t.is_whole() then Opens.closed(&c, f.gives, t.given, node) else 0
+  t.begin(&c.desk, length(c.types_in(f.opens)))
+  for k in 0..length(types) { t.reads(&c.desk, c.param_of(f, k).type, types[k], 2) }
+  return if t.is_whole() then Opens.closed(&c.desk, f.gives, t.given, node) else 0
 }
 
 // The types that the arguments [args] of a call of [f] have by their look, one for each parameter and 0 where nothing
@@ -1531,7 +1531,7 @@ positional fn hinted(
 /// [taken] says anything of, by its look. The first [leads] of them are worked out. Nothing is written for that.
 export positional fn is_said_by_place(c: &Checking.Checking, at: u32, taken: [Checking.Taken], leads: u32) -> bool {
   let f = c.m.functions.get(at) else { return false }
-  if f.gives == 0 or (f.first == nowhere and not Opens.is_open(&c, f.gives)) { return false }
+  if f.gives == 0 or (f.first == nowhere and not Opens.is_open(&c.desk, f.gives)) { return false }
   let types: &[u32] = c.work.zeros(length(taken))
   for k in 0..length(types) {
     let one = taken[k] else { break }
@@ -1542,8 +1542,8 @@ export positional fn is_said_by_place(c: &Checking.Checking, at: u32, taken: [Ch
     return not any(for k in 0..length(types) { differs(&c, f, k) })
   }
   let t = stack(Opens.Taking)
-  t.begin(&c, length(c.types_in(f.opens)))
-  for k in 0..length(types) { t.reads(&c, c.param_of(f, k).type, types[k], 2) }
+  t.begin(&c.desk, length(c.types_in(f.opens)))
+  for k in 0..length(types) { t.reads(&c.desk, c.param_of(f, k).type, types[k], 2) }
   let given: [u32] = t.given
   for nth in 0..length(given) {
     if given[nth] != 0 or not any_open(&c, f.gives, nth) { continue }
@@ -1786,7 +1786,7 @@ positional fn known_of(c: &Checking.Checking, type: u32, given: [u32], node: u32
     let _ = f
     if any_open(&c, type, k) { return 0 }
   }
-  return Opens.closed(&c, type, given, node)
+  return Opens.closed(&c.desk, type, given, node)
 }
 
 positional fn any_open(c: &Checking.Checking, type: u32, nth: u64) -> bool {

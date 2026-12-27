@@ -69,23 +69,23 @@ positional fn number(c: &Checking.Checking, node: u32) -> u32 {
   let made = Typing.constant(&c, node, .none) else { return 0 }
   if not made.is_there or not c.m.exacts.is_whole(made.number) { return 0 }
   let count = c.m.exacts.end(made.number).near()
-  return if count < 1 or count > greatest(u32) then 0 else Amounts.number(&c, clamp(count, 1, greatest(u32)))
+  return if count < 1 or count > greatest(u32) then 0 else Amounts.number(&c.desk, clamp(count, 1, greatest(u32)))
 }
 
 // Whether the array [type] has just the elements of [width] bits that [bits] take, which is told if not.
 positional fn is_exact(c: &Checking.Checking, node: u32, type: u32, bits: u32, width: u32) -> bool {
   let is = c.row(type).is
   let by = c.types_in(is.by)
-  let many = if length(by) == 1 then by[0] else Amounts.number(&c, is.count)
-  let more = Amounts.worked(&c, .add, bits, Amounts.number(&c, sat(width - 1)), false)
-  if more != 0 and Amounts.worked(&c, .divide, more, Amounts.number(&c, width), false) == many { return true }
+  let many = if length(by) == 1 then by[0] else Amounts.number(&c.desk, is.count)
+  let more = Amounts.worked(&c.desk, .add, bits, Amounts.number(&c.desk, sat(width - 1)), false)
+  if more != 0 and Amounts.worked(&c.desk, .divide, more, Amounts.number(&c.desk, width), false) == many { return true }
   let open = alone(&c, bits, alone(&c, many, 0))
   if open == nowhere {
     unproved(&c, node, bits, width)
     return false
   }
   // Without a number that is left open there is one try.
-  let ends = Amounts.ends(&c, open)
+  let ends = Amounts.ends(&c.desk, open)
   let low = if open == 0 then 0 else clamp(ends.low.near(), 0, greatest(u32))
   let high = if open == 0 then 0 else clamp(ends.high.near(), 0, greatest(u32))
   for turn in 0..=most_tried {
@@ -133,7 +133,7 @@ positional fn unproved(c: &Checking.Checking, node: u32, bits: u32, width: u32) 
 
 // How many elements of [width] bits hold [bits], as a source says it.
 positional fn length_for(c: &Checking.Checking, bits: u32, width: u32) -> [u8] {
-  let said = Amounts.text(&c, bits)
+  let said = Amounts.text(&c.desk, bits)
   let is_name = all(for byte in said { byte != ' ' })
   let sum = if is_name then said else c.kept.joined(["(", said, ")"])
   return c.kept.joined(["(", sum, " + ", c.kept.decimal(sat(width - 1)), ") / ", c.kept.decimal(width)])
@@ -147,16 +147,16 @@ positional fn alone(
 ) -> u32 depth Checking.most_nested bound greatest(u32) {
   if c.row(type).is.form == .open { return if before == 0 or before == type then type else nowhere }
   var one = before
-  for of in Amounts.by(&c, type) { if one != nowhere { one = alone(&c, of, one) else nowhere } }
+  for of in Amounts.by(&c.desk, type) { if one != nowhere { one = alone(&c, of, one) else nowhere } }
   return one
 }
 
 // What the number [type] is where the one that is left open is [n].
 positional fn at(c: &Checking.Checking, type: u32, n: u32) -> u32? depth Checking.most_nested bound greatest(u32) {
-  if let count = Amounts.known(&c, type) { return count }
+  if let count = Amounts.known(&c.desk, type) { return count }
   let is = c.row(type).is
   if is.form == .open { return n }
-  let of = Amounts.by(&c, type)
+  let of = Amounts.by(&c.desk, type)
   let a = at(&c, of[0] else 0, n) else { return none }
   let b = at(&c, of[1] else 0, n) else { return none }
   return Amounts.work(Amounts.op_of(is), a, b)
@@ -168,7 +168,7 @@ export positional fn begins(c: &Checking.Checking, node: u32, own: Types.Part) {
   let is = c.row(own.type).is
   let width = clamp(c.row(is.of).is.kind.width(), 1, 256)
   // Whatever number is chosen, the last element has one bit.
-  let used = Amounts.known(&c, own.bits) else 0
+  let used = Amounts.known(&c.desk, own.bits) else 0
   let kept: u32 = if used != 0 and is.by == 0 then clamp(i64(used) - (i64(is.count) - 1) * width, 1, 256) else 1
   let last = start[sat(length(start) - 32)..]
   for k in kept..width {

@@ -29,8 +29,8 @@
 /// it to each call of the block.
 module Lowering
 import Bounds
-import Checking
 import Core
+import Desks
 import Counting
 import Edges
 import Edited
@@ -136,7 +136,7 @@ export const equal_bytes: u32 = 1
 
 export struct Lowering {
   l: Lowered.Lowered
-  desk: Checking.Checking   /// Room for types that something is put into.
+  desk: Desks.Desk           /// Room for types that something is put into.
   given: u32                /// The types for what the function leaves open, as a run.
   ways: &[u32]              // Of each step with regions how many ways go on behind it,
   fails: &[u32]             // and how many checks go to its second region.
@@ -607,6 +607,20 @@ positional fn gives(l: &Lowered.Lowered, v: u32, type: u32, to: &Lists.List(u32)
   }
   l.c.room.push_all(&to, all[1..] else [])
   l.c.room.push(&to, flag)
+}
+
+/// The pieces of a value of [type] with their places in memory, in the order in which [gives] hands them over. Of a
+/// view that may be none its length says that too, so there are none of that type here.
+export positional fn handed_pieces(l: &Lowered.Lowered, type: u32) -> [Lowered.Piece] {
+  let all = stack(Lists.List(Lowered.Piece))
+  let is = l.row(type).is
+  if is.form == .maybe and is_view(&l, is.of) { return all.used() }
+  l.pieces_of(type, 0, &all)
+  if is.form != .maybe { return all.used() }
+  let to = stack(Lists.List(Lowered.Piece))
+  l.c.room.push_all(&to, all.used()[1..] else [])
+  l.c.room.push(&to, all.get(0) else Lowered.Piece())
+  return to.used()
 }
 
 // What the function, or the block of the region [region], gives where nothing gets to its end.

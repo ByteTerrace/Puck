@@ -102,7 +102,7 @@ positional fn entered(
   parts: [Types.Part],
   marks: Types.Marks,
 ) -> u32 {
-  let types = &c.types[0] else { return 0 }
+  let types = &c.desk.types[0] else { return 0 }
   var is = Types.Type(
     form = .record,
     marks = marks,
@@ -164,7 +164,7 @@ positional fn member(c: &Checking.Checking, node: u32, at: Typing.Place) -> Type
     called = called(&c, node),
   )
   if not c.is_known(type) or not Typing.keeps(&c, type, c.first(node), at) {
-    own.type = c.unknown
+    own.type = c.desk.unknown
     return own
   }
   let bits = c.child(node, .Bits)
@@ -223,11 +223,11 @@ positional fn begins_by(c: &Checking.Checking, value: u32, own: Types.Part, open
   let is = c.row(own.type).is
   let by = c.types_in(is.by)
   let highest = by[1] else 0
-  let ends = Amounts.ends(&c, open)
+  let ends = Amounts.ends(&c.desk, open)
   let limits = c.limits(own.type)
   // It is the end of its type itself, or lies within whatever number is chosen.
   let is_low = not ends.low.is_below(limits.low) and (by[0] else 0) == 0
-  let most = if highest == 0 then limits.high else Amounts.ends(&c, highest).low
+  let most = if highest == 0 then limits.high else Amounts.ends(&c.desk, highest).low
   let is_high = highest == open or not most.is_below(ends.high)
   if is.form != .plain or is.lanes != 1 or not is.kind.is_integer() or not is_low or not is_high {
     c.tell(
@@ -259,7 +259,7 @@ positional fn state(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
   // Scripts without a `state` stand for one that declares nothing.
   if c.kind(node) != .State {
     if not Scripting.members(&c, 0, node, &parts) { return 0 }
-    let types = &c.types[0] else { return 0 }
+    let types = &c.desk.types[0] else { return 0 }
     return c.typed(Types.Type(
       form = .record,
       marks = .state,
@@ -432,7 +432,7 @@ positional fn choice(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
     )
     return 0
   }
-  let types = &c.types[0] else { return 0 }
+  let types = &c.desk.types[0] else { return 0 }
   if not is_right { return 0 }
   return c.typed(Types.Type(
     form = .choice,

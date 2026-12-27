@@ -285,7 +285,7 @@ const usual_rate: u32 = 60
 export positional fn count_seconds(c: &Checking.Checking) {
   let name = c.run(rate)
   if c.declared(name).means != .nothing { return }
-  let types = &c.types[0] else { return }
+  let types = &c.desk.types[0] else { return }
   let type = types.enter_whole(.u32, 1, most_rate)
   let value = Constants.keep(&c, type, stack([Edges.of(usual_rate)]))
   let row = Modules.Input(name = name, type = type, is_number = true, is_begun = true, constant = value)
@@ -377,10 +377,10 @@ positional fn is_held(c: &Checking.Checking, waits: u32, count: u32, at: u32) ->
 /// known. A part without a type is one with a mistake.
 export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
   let own = c.m.scripts.get(nth) else { return Types.Part() }
-  let types = &c.types[0] else { return Types.Part() }
+  let types = &c.desk.types[0] else { return Types.Part() }
   let f = c.m.functions.get(own.function) else { return Types.Part() }
   let name = c.text(own.name)
-  if f.state == .broken { return Types.Part(name = own.name, type = c.unknown) }
+  if f.state == .broken { return Types.Part(name = own.name, type = c.desk.unknown) }
   for k in 0..own.scope.count {
     let at: u32 = sat(own.scope.at + k)
     let one = c.scopes.get(at) else { break }
@@ -440,7 +440,7 @@ export positional fn is_script(c: &Checking.Checking, type: u32) -> bool {
 
 // The variant [name] that holds the members [parts], if there is one.
 positional fn holding(c: &Checking.Checking, name: u32, number: u32, parts: [Types.Part]) -> Types.Part {
-  let types = &c.types[0] else { return Types.Part() }
+  let types = &c.desk.types[0] else { return Types.Part() }
   if length(parts) == 0 { return Types.Part(name = name, number = number) }
   let type = c.typed(Types.Type(
     form = .record,

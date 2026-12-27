@@ -42,7 +42,8 @@ export enum Counts {
   asks
 }
 
-/// The function [function] of the module [home], for the types [given] in place of those that it leaves open.
+/// The function [function] of the module [home], for the types [given] in place of those that it leaves open. It is no
+/// function of that for [nowhere], but code that somebody else had ([code]).
 export struct Version {
   home: u32 = 0
   function: u32 = 0
@@ -72,6 +73,8 @@ export struct Versions {
   others: &[Modules.Shown]
   root: u32                 /// The module whose functions keep their names.
   all: Lists.List(Version)
+  done: u32                 // How many of them have code.
+  misses: bool              /// Whether a mistake that was told took a function its code.
   handings: Lists.List(Lowering.Handing)
   lists: Lists.List(Pir.Type)
   tabled: Lists.List(Tabled)
@@ -84,6 +87,36 @@ export struct Versions {
 export enum Sound: u8 { unasked = 0 asked = 1 whole = 2 broken = 3 }
 
 const first_bytes: u64 = 1 << 24
+
+/// The row of the function [name] among those of the program, the last one of that name, or `none` where it has no
+/// code.
+export positional fn row_of(v: &Versions, name: u32) -> u32? {
+  let all = v.m.functions.used()
+  let last = first(for k in 0..length(all) where all[length(all) - 1 - k].name == name { length(all) - 1 - k }) else {
+    return none
+  }
+  return u32(last)
+}
+
+/// Makes the code of all that was asked for since, as [makes] does, for somebody who runs it. A function that has not
+/// all of its code is taken away, so that a run ends where one calls it.
+export positional fn makes_runs(v: &Versions) {
+  let from = v.done
+  makes(&v)
+  for k in from..max(from, v.all.count) { drops(&v, k) }
+}
+
+positional fn drops(v: &Versions, nth: u32) {
+  let one = v.all.get(nth) else { return }
+  if one.lacks == nowhere { return }
+  if let row = row_of(&v, one.symbol) { if let own = &v.m.functions.used()[row] { own.name = 0 } }
+}
+
+/// Has the modules be [others], of which more can be read by now than when it began.
+export positional fn sees(v: &Versions, others: &[Modules.Shown]) {
+  v.others = others
+  if length(v.sound) != length(others) { v.sound = v.room.zeros(length(others)) }
+}
 
 /// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
 export positional fn begin(
@@ -105,8 +138,7 @@ export positional fn begin(
   v.sound = v.room.zeros(length(others))
   v.root = root
   v.w.desk.types = types
-  v.w.desk.kept.open(&v.kept.source)
-  v.w.desk.work.open(&v.work.source)
+  v.w.desk.room.open(&v.kept.source)
   v.w.desk.unknown = v.w.desk.typed(Types.Type(form = .special, name = v.w.desk.run("unknown")))
   v.m.name = symbol(&v, text(&v, name_of(&v, root)))
   return true
@@ -238,13 +270,21 @@ positional fn is_handed(v: &Versions, one: Version, handed: [Lowering.Handing], 
 
 // ---- Making them
 
-/// Makes the code of all that was asked for, and of all that this calls.
+/// Makes the code of all that was asked for, and of all that this calls, and says what each does.
 export positional fn make(v: &Versions) {
-  for k in 0..greatest(u32) {
-    if k >= v.all.count { break }
-    lowers(&v, k)
-  }
+  makes(&v)
   effects(&v)
+}
+
+/// Makes the code of all that was asked for since, and of all that this calls.
+export positional fn makes(v: &Versions) {
+  while v.done < v.all.count bound greatest(u32) {
+    let nth = v.done
+    v.done = sat(nth + 1)
+    lowers(&v, nth)
+  }
+  // What the last function was made with goes with its memory.
+  v.w.types = Lists.List(memory = [])
 }
 
 positional fn lowers(v: &Versions, nth: u32) {
@@ -254,14 +294,40 @@ positional fn lowers(v: &Versions, nth: u32) {
   let f = stack(Modules.Function)
   f = m.functions.get(one.function) else { return }
   let body = stack(Core.Body)
-  let is_whole = is_sound(&v, one.home) else false
+  let is_whole = (is_sound(&v, one.home) else false) and not f.is_wrong
   if not is_whole or not Core.show(&m.core, f.code, &body) or length(body.regions) == 0 {
+    v.misses = v.misses or not is_whole
     lacking(&v, nth, 0, 0)
     return
   }
+  lowers_as(&v, nth, one, &m, &body, &f)
+}
+
+/// Makes the code of [body], which takes nothing and gives a value of the type [type], as a function of the module
+/// [home] with the name [name], which others can have by now. What it calls is made by who asks next.
+export positional fn code(v: &Versions, home: u32, name: u32, body: &Core.Body, type: u32) {
+  makes(&v)
+  let shown = v.others[home] else { return }
+  let m = &shown.module[0] else { return }
+  let one = Version(home = home, function = nowhere, symbol = name)
+  let nth = v.room.put(&v.all, one)
+  v.done = v.all.count
+  let f = stack(Modules.Function(state = .known, gives = type, cycle = 0))
+  lowers_as(&v, nth, one, &m, &body, &f)
+  drops(&v, nth)
+}
+
+// Makes the code of the version [one], which is [f] with the code [body] in the module [m].
+positional fn lowers_as(
+  v: &Versions,
+  nth: u32,
+  one: Version,
+  m: &Modules.Module,
+  body: &Core.Body,
+  f: &Modules.Function,
+) {
   v.work.reset(0)
   v.now.open(&v.work.source)
-  v.w.desk.work.open(&v.work.source)
   let heads = m.heads(v.others)
   let cycle = m.cycles.get(f.cycle - 1) else Modules.Cycle()
   v.w.counts = cycle
@@ -303,7 +369,8 @@ positional fn lowers(v: &Versions, nth: u32) {
   }
 }
 
-positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
+/// Whether the module [home] and all that it names are without a mistake.
+export positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound greatest(u32) {
   let had = v.sound[home] else { return false }
   if had != .unasked { return had != .broken }
   let m = &(v.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
@@ -493,8 +560,8 @@ positional fn puts(v: &Versions, name: u32, region: u32, is_on: bool, f: Modules
 
 // ---- Tables
 
-// The table of the bytes of the run [run]. Two programs give it one name, which its bytes say.
-positional fn text_table(v: &Versions, run: u32) -> u32 {
+/// The table of the bytes of the run [run]. Two programs give it one name, which its bytes say.
+export positional fn text_table(v: &Versions, run: u32) -> u32 {
   if let had = first(for one in v.texts.used() where one.run == run { one.symbol }) { return had }
   let bytes = text(&v, run)
   let name = stack(Lists.List(u8))
@@ -532,9 +599,9 @@ positional fn bytes_table(v: &Versions, name: u32, bytes: [u8]) {
   )
 }
 
-// The table of the constant [at] of the module [home]: all of it for a [column] of 0, one of the numbers of each element,
-// or for [nowhere] the bytes to which the addresses in it lead.
-positional fn table(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
+/// The table of the constant [at] of the module [home]: all of it for a [column] of 0, one of the numbers of each
+/// element, or for [nowhere] the bytes to which the addresses in it lead.
+export positional fn table(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
   let m = &(v.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
   let own = m.constants.get(at) else { return 0 }
   if own.there != nowhere {

@@ -36,7 +36,7 @@ export positional fn all(c: &Checking.Checking) {
 }
 
 positional fn typed(c: &Checking.Checking, own: &Modules.Input) {
-  own.type = c.unknown
+  own.type = c.desk.unknown
   let node = c.first(own.node)
   if is_owner(&c, node) {
     owner(&c, &own, node)
@@ -47,7 +47,7 @@ positional fn typed(c: &Checking.Checking, own: &Modules.Input) {
     own.type = asked
     if c.kind(node) != .ArrayType or not c.is_known(asked) { return }
     let count = Typing.counted(&c, c.part(node, 1), Asking.most_places)
-    own.type = if count == 0 then c.unknown
+    own.type = if count == 0 then c.desk.unknown
         else c.typed(Types.Type(form = .array, of = asked, count = c.row(count).is.count))
     return
   }

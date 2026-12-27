@@ -360,7 +360,7 @@ export positional fn depth(c: &Checking.Checking, f: &Modules.Function, node: u3
     }
     c.kept.push(&c.m.terms, own)
     let type = d.type_of(one.value)
-    let limits = if own.of == Modules.amount then Amounts.ends(&c, own.atom) else c.limits(type)
+    let limits = if own.of == Modules.amount then Amounts.ends(&c.desk, own.atom) else c.limits(type)
     range = Bounds.result(.add, range, Bounds.result(.multiply, limits, Bounds.exactly(own.times)))
   }
   if sum.is_far {
@@ -412,7 +412,7 @@ export positional fn total(c: &Checking.Checking, f: &Modules.Function, node: u3
 /// ([Types.Type.facts]), or 0. A fact is a part with the words that say it as its name, and as its start the numbers of
 /// its sum: the constant, and then the member, the atom in that, the lane and how often it counts, for each.
 export positional fn of_struct(c: &Checking.Checking, node: u32, type: u32) -> u32 {
-  let types = &c.types[0] else { return 0 }
+  let types = &c.desk.types[0] else { return 0 }
   let parts = c.parts(type)
   Reckoning.begin(&c)
   c.is_constant = false

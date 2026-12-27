@@ -13,6 +13,7 @@ import Entering
 import Feeding
 import Grammar
 import Keeping
+import Machines
 import Modules
 import Ordering
 import Pages
@@ -60,9 +61,10 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not to.work.open(by = &by, first = first_bytes) { return false }
   let c = &to.checking
   c.kept.open(&to.kept.source)
+  c.desk.room.open(&to.kept.source)
   c.work.open(&to.work.source)
   c.tree = given.tree
-  c.types = given.types
+  c.desk.types = given.types
   c.book = given.book
   c.book.supply.open(&to.kept.source)
   c.others = given.others
@@ -75,14 +77,20 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.nobody = nowhere
   c.missed = nowhere
   c.m.exacts.pool = Wholes.Pool(words = c.kept.zeros(exact_words), used = 0, full = false)
-  c.unknown = c.typed(Types.Type(form = .special, name = c.run("unknown")))
+  c.desk.unknown = c.typed(Types.Type(form = .special, name = c.run("unknown")))
   c.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
   c.speak()
   let node = given.node
   c.m.is_interface = c.kind(node) == .Interface
   Entering.all(&c, node)
   Scripting.place(&c)
-  for item in Ordering.all(&c) { worked_out(&c, item) }
+  let items = Ordering.all(&c)
+  if any(for item in items { may_run(&c, item) }) {
+    c.machine = room([Machines.Machine; 1], &to.kept.source) else { return false }
+    let one = &c.machine[0]
+    one.begin(c.desk.types, c.others, c.here, &by)
+  }
+  for item in items { worked_out(&c, item) }
   Feeding.all(&c)
   Scripting.look(&c)
   c.node = node
@@ -108,7 +116,15 @@ positional fn nothing_silent(c: &Checking.Checking) {
 }
 
 positional fn has_room(c: &Checking.Checking) -> bool {
-  return not c.kept.short and not c.work.short and not c.book.supply.short
+  return not c.kept.short and not c.work.short and not c.desk.room.short and not c.book.supply.short
+}
+
+/// Gives back all memory of [to].
+export positional fn close(to: &Read) {
+  if let one = &to.checking.machine[0] { one.close() }
+  to.checking.proof.close()
+  to.work.close()
+  to.kept.close()
 }
 
 /// Reads the tests of the module [to]. They can use modules that use this one, so all [others] have to be read by then.
@@ -119,14 +135,49 @@ export positional fn tests(to: &Read, others: &[Modules.Shown]) -> bool {
   return has_room(&c)
 }
 
+// Whether [node] can be something that no number is by itself: a way that code goes, or a call.
+positional fn takes_code(c: &Checking.Checking, node: u32) -> bool {
+  let kind = c.kind(node)
+  if kind == .Binary { return c.own(node) == "and" or c.own(node) == "or" }
+  return kind == .Invoke or kind == .Block or kind == .For or kind == .Conditional or kind == .Match
+}
+
+// Whether code can run for [item]: a constant or a type calls a function, or a block with a loop makes the constant.
+positional fn may_run(c: &Checking.Checking, item: Ordering.Item) -> bool {
+  if item.sort == .body { return true }
+  if item.sort != .constant { return false }
+  let node = (c.m.constants.get(item.at) else Modules.Constant()).node
+  if node == nowhere { return false }
+  return any(for at in node..c.tree.node(node).next { takes_code(&c, at) })
+}
+
+// Whether the function [at] chooses among the functions in the constant [of].
+positional fn chooses(c: &Checking.Checking, at: u32, of: u32) -> bool {
+  let f = c.m.functions.get(at) else { return false }
+  return f.role == .chosen and f.chooses == of
+}
+
 positional fn worked_out(c: &Checking.Checking, item: Ordering.Item) {
   if item.sort == .type { Preparing.all(&c, (c.m.declared.get(item.at) else Modules.Declared()).node) }
   if item.sort == .constant { Preparing.all(&c, (c.m.constants.get(item.at) else Modules.Constant()).node) }
   match item.sort {
     type { Declaring.type(&c, item.at) }
-    constant { Reckoning.constant(&c, item.at) }
+    constant {
+      Reckoning.constant(&c, item.at)
+      // Those that choose among the functions in it can run for the next one.
+      if length(c.machine) != 0 { for k in 0..c.m.functions.count { if chooses(&c, k, item.at) { read_body(&c, k) } } }
+    }
     head { Signing.head(&c, item.at) }
-    body { read_body(&c, item.at) }
+    body {
+      read_body(&c, item.at)
+      // It can be any of its versions that is called.
+      var one = (c.m.functions.get(item.at) else Modules.Function()).first
+      while one != nowhere bound nowhere {
+        read_body(&c, one)
+        one = (c.m.functions.get(one) else Modules.Function()).next
+      }
+    }
+    entries { }
   }
 }
 
@@ -159,6 +210,7 @@ export positional fn read_body(c: &Checking.Checking, at: u32) {
   }
   // No code has a number without a type, so those of this function go when it is written.
   let digits = c.m.exacts.pool.used
+  let told = c.book.mistakes.count
   Starting.begin(&c, at, f)
   match f.role {
     tick { Bodies.whole_tick(&c, block) }
@@ -183,5 +235,7 @@ export positional fn read_body(c: &Checking.Checking, at: u32) {
     }
   }
   Starting.keep(&c, at)
+  let new = c.book.mistakes.used()[told..] else []
+  if let own = &c.m.functions.used()[at] { own.is_wrong = any(for one in new { not Said.is_remark(one.code) }) }
   c.m.exacts.pool.used = digits
 }

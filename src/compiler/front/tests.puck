@@ -165,10 +165,10 @@ positional fn names(c: &Checking.Checking, f: Modules.Function) {
   Signing.name_version(&c, f)
   for open in c.types_in(f.opens) {
     let name = c.row(open).is.name
-    if Amounts.is_one(&c, open) {
-      let ends = Amounts.ends(&c, open)
+    if Amounts.is_one(&c.desk, open) {
+      let ends = Amounts.ends(&c.desk, open)
       let number = clamp(max(ends.low.near(), min(ends.high.near(), 100)), 0, greatest(u32))
-      Opening.give(&c, name, .given, Amounts.number(&c, number))
+      Opening.give(&c, name, .given, Amounts.number(&c.desk, number))
     } else {
       Opening.give(&c, name, .given, c.plain(.u32))
     }

@@ -30,11 +30,11 @@ export positional fn is_asker(c: &Checking.Checking, node: u32) -> bool {
 
 /// The type of an input that asks for the function [at] of the module [home], or 0 if nobody can ask for that.
 export positional fn record_of(c: &Checking.Checking, home: u32, at: u32) -> u32 {
-  let m = &c.home_of(home)[0] else { return c.unknown }
+  let m = &c.home_of(home)[0] else { return c.desk.unknown }
   let to = m.functions.get(at) else { return 0 }
-  if to.state == .broken { return c.unknown }
+  if to.state == .broken { return c.desk.unknown }
   if to.asker == 0 and to.role != .script { return 0 }
-  let types = &c.types[0] else { return 0 }
+  let types = &c.desk.types[0] else { return 0 }
   let given = stack(Lists.List(Types.Part))
   // The state goes before the rest, and a script lies in it.
   let first: u32 = if to.role == .script then 0 else 1

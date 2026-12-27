@@ -15,6 +15,7 @@ import Modules
 import Naming
 import Operators
 import Proving
+import Running
 import Spans
 import Types
 import Typing
@@ -23,12 +24,13 @@ const nowhere: u32 = Checking.nowhere
 
 /// Begins with something that no function has: it is written into a draft of its own, and none of its names is left.
 export positional fn begin(c: &Checking.Checking) {
-  c.draft.begin(c.types, c.work)
+  c.draft.begin(c.desk.types, c.work)
   c.function = nowhere
   c.fails = nowhere
   c.around.clear()
   c.split.clear()
   c.is_constant = true
+  c.gives = 0
   c.plays = false
   c.shades = false
   c.draws = false
@@ -75,18 +77,25 @@ export positional fn unknown(c: &Checking.Checking, node: u32) {
 /// Puts the numbers behind [to] that [node] gives as a value of the type [type], one for each lane of each of its
 /// atoms. Returns whether it is known, and tells why not.
 export positional fn value(c: &Checking.Checking, node: u32, type: u32, to: &Lists.List(Edges.End)) -> bool {
+  let from = c.draft.steps.count
+  // It can run by itself, so nothing in it was worked out for what stands in front.
+  c.draft.rests()
+  c.gives = type
   let at = if c.kind(node) == .Block then Bodies.block_value(&c, node, type) else Bodies.placed(&c, node, type)
-  return at != nowhere and numbers(&c, at, node, &to)
+  return at != nowhere and numbers(&c, at, from, node, &to)
 }
 
-// Puts the numbers behind [to] that the value [at] is, which [node] gives.
-positional fn numbers(c: &Checking.Checking, at: u32, node: u32, to: &Lists.List(Edges.End)) -> bool {
-  let from = to.count
-  if Constants.known(&c, at, &to) { return true }
-  to.truncate(from)
-  if Running.value(&c, at, &to) { return true }
-  to.truncate(from)
-  c.kept.push(&c.unsure, node)
+// Puts the numbers behind [to] that the value [at] is, which [node] gives by the steps from [from] on.
+positional fn numbers(c: &Checking.Checking, at: u32, from: u32, node: u32, to: &Lists.List(Edges.End)) -> bool {
+  let first = to.count
+  // Where a `return` can end it, what stands at its end is not all of it.
+  let steps = c.draft.steps.used()[from..] else []
+  let returns = any(for own in steps { own.op == .leave and own.to == nowhere })
+  if not returns and Constants.known(&c, at, &to) { return true }
+  to.truncate(first)
+  if Running.value(&c, at, from, &to) { return true }
+  to.truncate(first)
+  if not Running.follows(&c) { c.kept.push(&c.unsure, node) }
   return false
 }
 
@@ -344,7 +353,7 @@ positional fn same(c: &Checking.Checking, own: &Modules.Constant, at: u32) -> bo
 positional fn keeps(c: &Checking.Checking, own: &Modules.Constant, at: u32, node: u32) -> bool {
   if not Typing.keeps(&c, own.type, node, .constant) { return false }
   let all = stack(Lists.List(Edges.End))
-  if not numbers(&c, at, node, &all) { return false }
+  if not numbers(&c, at, 0, node, &all) { return false }
   own.holds = .value
   own.numbers = c.kept.put_all(&c.m.numbers, all.used())
   return true
@@ -386,6 +395,7 @@ positional fn said(c: &Checking.Checking, own: &Modules.Constant, type: u32, nod
     return false
   }
   own.type = to
+  c.gives = to
   let made = if c.kind(inner) == .Block then Bodies.block_value(&c, inner, to) else Bodies.placed(&c, node, to)
   return made != nowhere and keeps(&c, &own, made, node)
 }
@@ -442,7 +452,7 @@ positional fn array(c: &Checking.Checking, own: &Modules.Constant, type: u32, no
     }
     return holds(&c, &own, is.of, is.count, 0, all.used())
   }
-  if by == c.unknown { return false }
+  if by == c.desk.unknown { return false }
   let of = Typing.said(&c, c.first(type), .element)
   if not c.is_known(of) or not can_hold(&c, of, c.first(type)) { return false }
   let parts = c.parts(by)

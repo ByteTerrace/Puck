@@ -129,6 +129,7 @@ export struct Function {
   role: Role = .plain
   marks: Marks = .none
   state: State = .unknown   /// How far its code is.
+  is_wrong: bool = false    /// Whether a mistake in its code was told, so that nobody runs it.
   params: Spans.Span = Spans.Span()  /// In [Module.params].
   gives: u32 = 0            /// The type of its result, or 0,
   said: u32 = 0             /// and that of which its claims speak where types were put in for what it leaves open.

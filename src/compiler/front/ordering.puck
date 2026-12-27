@@ -1,6 +1,6 @@
 /// The order in which the types, the constants and the signatures of a module are worked out: each behind all that it
 /// names. A constant that calls a function also needs the body of that, and what this calls in turn, since the function
-/// runs for it.
+/// runs for it. What calls a function that a constant names, as a table of them, needs the bodies of all of these.
 ///
 /// Names say it, as each means one thing in a whole module. A type, a constant or a signature that comes back to itself
 /// is told here. Bodies can, as functions call each other.
@@ -15,8 +15,9 @@ import Waiting
 
 const nowhere: u32 = Checking.nowhere
 
-/// What is worked out by itself.
-export enum Sort { type constant head body }
+/// What is worked out by itself. The [entries] of a constant are nothing by themselves: they stand behind the bodies of
+/// all functions that it names, for whoever calls one of them.
+export enum Sort { type constant head body entries }
 
 /// One of these, by its number among the rows of the module.
 export struct Item { sort: Sort = .type at: u32 = 0 }
@@ -31,7 +32,7 @@ struct Open {
 }
 
 // What is known of each while names are followed: nothing, that it is open, or that it is done.
-struct Marks { types: &[u8] constants: &[u8] heads: &[u8] bodies: &[u8] }
+struct Marks { types: &[u8] constants: &[u8] heads: &[u8] bodies: &[u8] entries: &[u8] }
 
 positional fn mark_of(m: &Marks, item: Item) -> u8 {
   return match item.sort {
@@ -39,6 +40,7 @@ positional fn mark_of(m: &Marks, item: Item) -> u8 {
     constant { m.constants[item.at] else 2 }
     head { m.heads[item.at] else 2 }
     body { m.bodies[item.at] else 2 }
+    entries { m.entries[item.at] else 2 }
   }
 }
 
@@ -48,6 +50,7 @@ positional fn mark(m: &Marks, item: Item, as_: u8) {
     constant { m.constants }
     head { m.heads }
     body { m.bodies }
+    entries { m.entries }
   }
   to[item.at] = as_ else { return }
 }
@@ -59,6 +62,7 @@ export positional fn all(c: &Checking.Checking) -> [Item] {
   let m = stack(Marks)
   m.types = c.work.zeros(c.m.declared.count)
   m.constants = c.work.zeros(c.m.constants.count)
+  m.entries = c.work.zeros(c.m.constants.count)
   m.heads = c.work.zeros(c.m.functions.count)
   m.bodies = c.work.zeros(c.m.functions.count)
   // What a start gives a script is a part of the state.
@@ -72,7 +76,7 @@ export positional fn all(c: &Checking.Checking) -> [Item] {
 positional fn node_of(c: &Checking.Checking, item: Item) -> u32 {
   return match item.sort {
     type { (c.m.declared.get(item.at) else Modules.Declared()).node }
-    constant { (c.m.constants.get(item.at) else Modules.Constant()).node }
+    constant, entries { (c.m.constants.get(item.at) else Modules.Constant()).node }
     head, body { (c.m.functions.get(item.at) else Modules.Function()).node }
   }
 }
@@ -125,7 +129,8 @@ positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.L
     for k in 0..needs.count {
       let state = mark_of(&m, needs.items[k])
       // Functions call each other, and no body waits for another one to end.
-      if state == 1 and needs.items[k].sort != .body { circle(&c, needs.items[k], one.at) }
+      let is_code = needs.items[k].sort == .body or needs.items[k].sort == .entries
+      if state == 1 and not is_code { circle(&c, needs.items[k], one.at) }
       if state == 0 and next == nowhere { next = k }
     }
     if next != nowhere {
@@ -199,7 +204,15 @@ positional fn named_by(c: &Checking.Checking, item: Item, node: u32, all: &Named
       }
     }
   }
-  if what.means == .constant { all.put(Item(sort = .constant, at = what.at)) }
+  if item.sort == .entries {
+    if what.means == .function { all.put(Item(sort = .body, at = what.at)) }
+    if what.means == .constant { all.put(Item(sort = .entries, at = what.at)) }
+    return
+  }
+  if what.means == .constant {
+    all.put(Item(sort = .constant, at = what.at))
+    if item.sort == .body { all.put(Item(sort = .entries, at = what.at)) }
+  }
   if what.means == .field and kind == .NamedType {
     // A parameter takes the population `flock`.
     let state = first_position(for one in c.m.declared.used() where one.sort == .state) else nowhere
@@ -208,10 +221,20 @@ positional fn named_by(c: &Checking.Checking, item: Item, node: u32, all: &Named
   // The `where` of a struct speaks of its members, also of one that is called as a function is.
   let is_member = kind == .Name and item.sort == .type and is_in_fact(&c, node)
   if what.means == .function and (item.sort == .constant or item.sort == .type) and not is_member {
-    let is_called = c.kind(c.tree.parent(node)) == .Invoke and c.first(c.tree.parent(node)) == node
-    all.put(Item(sort = if is_called then .body else .head, at = what.at))
+    all.put(Item(sort = if runs(&c, node) then .body else .head, at = what.at))
   }
   if what.means == .function and item.sort == .body { all.put(Item(sort = .body, at = what.at)) }
+}
+
+// Whether the function that [node] names runs for what names it: it is called there, or handed to one that is. One that
+// is an element of a table, or a member of a struct in one, runs for whoever calls that.
+positional fn runs(c: &Checking.Checking, node: u32) -> bool {
+  let whole = c.tree.parent(node)
+  if c.kind(whole) == .Invoke { return c.first(whole) == node }
+  if c.kind(whole) != .Argument { return false }
+  let call = c.tree.parent(c.tree.parent(whole))
+  let callee = c.first(call)
+  return c.kind(call) == .Invoke and c.kind(callee) == .Name and c.declared(c.name(callee, 0)).means == .function
 }
 
 // Whether [node] stands in the clause of a struct or a state that says something of its members.

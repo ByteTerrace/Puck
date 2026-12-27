@@ -330,7 +330,7 @@ export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
 // Whether whoever writes [type] writes [one] too. The members of a struct with a name are asked where that is declared.
 positional fn names(c: &Checking.Checking, type: u32, one: u32) -> bool depth Checking.most_nested bound greatest(u32) {
   let is = c.row(type).is
-  if type == one or Opens.is_one(&c, type, one) { return true }
+  if type == one or Opens.is_one(&c.desk, type, one) { return true }
   if is.of != 0 and (names(&c, is.of, one) else false) { return true }
   for given in c.types_in(is.given) { if (names(&c, given, one) else false) { return true } }
   let is_tuple = is.form == .record and c.text(is.name) == Checking.tuple_name
@@ -435,13 +435,13 @@ positional fn begun_result(c: &Checking.Checking, node: u32) -> u32 {
   let is_maybe = c.kind(node) == .MaybeType
   let one = if is_maybe then c.first(node) else node
   let of = Typing.said(&c, c.first(one), .said)
-  if not c.is_known(of) { return c.unknown }
+  if not c.is_known(of) { return c.desk.unknown }
   let sides = Typing.sides_of(&c, one)
   var is = c.row(of).is
   let made = Typing.constant(&c, sides.low, is.kind) else Typing.Constant()
   if not made.is_there or not c.m.exacts.is_whole(made.number) or not is.kind.is_integer() {
     c.tell(.R013, sides.low, "The lower bound must be a known integer.", "", "")
-    return c.unknown
+    return c.desk.unknown
   }
   let low = c.m.exacts.end(made.number)
   let full = c.limits(of)

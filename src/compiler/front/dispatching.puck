@@ -38,7 +38,7 @@ export positional fn declare(c: &Checking.Checking, at: u32) {
     if is.form != .entry { continue }
     let from = c.m.params.count
     if own.holds == .table {
-      let types = &c.types[0] else { return }
+      let types = &c.desk.types[0] else { return }
       let which = types.enter_whole(.u32, 0, max(u64(own.count) * cells.count, 1) - 1)
       c.kept.push(&c.m.params, Modules.Param(name = c.run(element_name), type = which))
     }

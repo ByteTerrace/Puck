@@ -580,6 +580,36 @@ export positional fn show(d: &Draft, to: &Core.Body) {
   to.handed = d.handed.used()
 }
 
+/// What a draft was before [begin_whole].
+export struct Whole { steps: u32 = 0 operands: u32 = 0 region: Core.Region = Core.Region() is_dead: bool = false }
+
+/// Has the code from the step [from] on be a function that gives the value [at], until [end_whole] takes that back.
+export positional fn begin_whole(d: &Draft, from: u32, at: u32) -> Whole {
+  let before = Whole(
+    steps = d.steps.count,
+    operands = d.operands.count,
+    region = d.regions.get(0) else Core.Region(),
+    is_dead = d.is_dead,
+  )
+  d.give_back(stack([at]))
+  if let own = &d.regions.used()[0] {
+    own.first = from
+    own.end = d.steps.count
+  }
+  return before
+}
+
+/// Goes on with the draft as it was [before].
+export positional fn end_whole(d: &Draft, before: Whole) {
+  d.steps.truncate(before.steps)
+  d.lefts_of.truncate(before.steps)
+  d.agains_of.truncate(before.steps)
+  d.fails_of.truncate(before.steps)
+  d.operands.truncate(before.operands)
+  if let own = &d.regions.used()[0] { own = before.region }
+  d.is_dead = before.is_dead
+}
+
 // ---- Constructs
 
 /// Begins a construct, and returns its step. Its regions follow, each between [enter] and [end].

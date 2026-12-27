@@ -24,7 +24,7 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   let f = c.m.functions.get(at) else { return }
   let body = stack(Core.Body)
   c.draft.show(&body)
-  c.proof.walk(body, f, c.m.heads(c.others), c.types, c.m.is_raw)
+  c.proof.walk(body, f, c.m.heads(c.others), c.desk.types, c.m.is_raw)
   tell(&c, &c.proof)
   // How often each loop turns counts for how many calls it can make ([Cycles]).
   let steps = c.draft.steps.used()
@@ -40,7 +40,7 @@ export positional fn constants(c: &Checking.Checking) -> bool {
   let body = stack(Core.Body)
   d.show(&body)
   let told = c.book.mistakes.count
-  c.proof.walk(body, Modules.Function(), c.m.heads(c.others), c.types, c.m.is_raw)
+  c.proof.walk(body, Modules.Function(), c.m.heads(c.others), c.desk.types, c.m.is_raw)
   tell(&c, &c.proof)
   return c.book.mistakes.count == told
 }
@@ -437,7 +437,7 @@ positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range, lanes
 positional fn widths(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   if not k.is_whole { return }
   let w = stack(Widths.Widths)
-  w.begin(k.room, c.types, k.body, k.made)
+  w.begin(k.room, c.desk.types, k.body, k.made)
   let steps = k.body.steps
   for at in 0..length(steps) {
     let own = steps[at]

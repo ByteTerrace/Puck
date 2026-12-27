@@ -8,100 +8,101 @@
 /// a struct holds decides ([reads]), then the values, which have to agree, then what the place asks for.
 module Opens
 import Amounts
-import Checking
+import Core
+import Desks
 import Lists
 import Spans
 import Types
 import Views
 
-const nowhere: u32 = Checking.nowhere
+const nowhere: u32 = Core.nowhere
 
 /// Whether something in [type] is left open.
-export positional fn is_open(c: &Checking.Checking, type: u32) -> bool {
-  return c.row(type).traits & .open != .none
+export positional fn is_open(desk: &Desks.Desk, type: u32) -> bool {
+  return desk.row(type).traits & .open != .none
 }
 
 /// Whether [one] and [other] are the same declaration, whatever types they are given.
-export positional fn is_one(c: &Checking.Checking, one: u32, other: u32) -> bool {
-  let a = c.row(one).is
-  let b = c.row(other).is
+export positional fn is_one(desk: &Desks.Desk, one: u32, other: u32) -> bool {
+  let a = desk.row(one).is
+  let b = desk.row(other).is
   return a.form == b.form and a.name == b.name and a.home == b.home and (a.form == .record or a.form == .choice)
 }
 
 /// [type] with the types [with] in place of those that it leaves open, by their numbers. What a written type has to
 /// keep to is asked of it at [node] too.
-export positional fn closed(c: &Checking.Checking, type: u32, with: [u32], node: u32) -> u32 {
+export positional fn closed(desk: &Desks.Desk, type: u32, with: [u32], node: u32) -> u32 {
   let _ = node
-  if not is_open(&c, type) { return type }
-  return nested_closed(&c, type, with) else c.unknown
+  if not is_open(&desk, type) { return type }
+  return nested_closed(&desk, type, with) else desk.unknown
 }
 
 positional fn nested_closed(
-  c: &Checking.Checking,
+  desk: &Desks.Desk,
   type: u32,
   with: [u32],
-) -> u32 depth Checking.most_nested bound greatest(u32) {
-  var is = c.row(type).is
+) -> u32 depth Desks.most_nested bound greatest(u32) {
+  var is = desk.row(type).is
   if is.form == .open { return with[is.count] else type }
-  if c.row(type).traits & .open == .none { return type }
-  if is.of != 0 { is.of = nested_closed(&c, is.of, with) else c.unknown }
-  if is.form == .plain and is.marks & .follows != .none and not is_open(&c, is.of) {
+  if desk.row(type).traits & .open == .none { return type }
+  if is.of != 0 { is.of = nested_closed(&desk, is.of, with) else desk.unknown }
+  if is.form == .plain and is.marks & .follows != .none and not is_open(&desk, is.of) {
     // `secret_as(B, u32)`, where `B` is said now: a secret if that is one.
-    let hides = c.row(is.of).traits & .hides != .none
+    let hides = desk.row(is.of).traits & .hides != .none
     is.marks = is.marks & ~.follows
     if hides { is.marks = is.marks | .secret }
     is.of = 0
   }
   if is.by != 0 {
-    let was = Amounts.by(&c, type)
+    let was = Amounts.by(&desk, type)
     let now = stack([u32; 2])
     for k in 0..min(length(was), 2) {
-      now[k] = if was[k] == 0 then 0 else (nested_closed(&c, was[k], with) else c.unknown)
+      now[k] = if was[k] == 0 then 0 else (nested_closed(&desk, was[k], with) else desk.unknown)
     }
     if is.form == .measure {
-      let made = Amounts.worked(&c, Amounts.op_of(is), now[0], now[1], false)
-      return if made == 0 then c.unknown else made
+      let made = Amounts.worked(&desk, Amounts.op_of(is), now[0], now[1], false)
+      return if made == 0 then desk.unknown else made
     }
-    is = Amounts.closed(&c, is, now[0..min(length(was), 2)])
+    is = Amounts.closed(&desk, is, now[0..min(length(was), 2)])
   }
   if is.form == .record or is.form == .choice or is.form == .behaviour or is.form == .entry {
-    let types = &c.types[0] else { return type }
+    let types = &desk.types[0] else { return type }
     let was = types.parts(is.parts)
-    let parts: &[Types.Part] = c.kept.zeros(length(was))
+    let parts: &[Types.Part] = desk.room.zeros(length(was))
     for k in 0..min(length(parts), length(was)) {
       parts[k] = was[k]
-      parts[k].type = nested_closed(&c, was[k].type, with) else c.unknown
+      parts[k].type = nested_closed(&desk, was[k].type, with) else desk.unknown
       if was[k].by != 0 {
-        parts[k].by = nested_closed(&c, was[k].by, with) else c.unknown
-        if let count = Amounts.known(&c, parts[k].by) {
+        parts[k].by = nested_closed(&desk, was[k].by, with) else desk.unknown
+        if let count = Amounts.known(&desk, parts[k].by) {
           parts[k].by = 0
           let bytes = stack([u8; 32])
           Views.write_number(&bytes, 0, 32, u256(count))
-          parts[k].start = c.run(bytes)
+          parts[k].start = desk.run(bytes)
         }
       }
-      if was[k].bits != 0 { parts[k].bits = nested_closed(&c, was[k].bits, with) else c.unknown }
+      if was[k].bits != 0 { parts[k].bits = nested_closed(&desk, was[k].bits, with) else desk.unknown }
     }
-    if is.facts != 0 { is.facts = moved_facts(&c, is.facts, was, parts) }
+    if is.facts != 0 { is.facts = moved_facts(&desk, is.facts, was, parts) }
     is.parts = types.enter_parts(parts)
   }
   if is.given != 0 {
-    let was = c.types_in(is.given)
-    let given: &[u32] = c.kept.zeros(length(was))
-    for k in 0..min(length(given), length(was)) { given[k] = nested_closed(&c, was[k], with) else c.unknown }
-    is.given = c.list_of(given)
+    let was = desk.types_in(is.given)
+    let given: &[u32] = desk.room.zeros(length(was))
+    for k in 0..min(length(given), length(was)) { given[k] = nested_closed(&desk, was[k], with) else desk.unknown }
+    is.given = desk.list_of(given)
   }
-  return c.typed(is)
+  return desk.typed(is)
 }
 
 // The [facts] of a struct with the members [was], which are the members [now]: a fact names an atom of a member by its
 // number there, and a member can have more of them now.
-positional fn moved_facts(c: &Checking.Checking, facts: u32, was: [Types.Part], now: [Types.Part]) -> u32 {
-  let types = &c.types[0] else { return facts }
-  let all: &[Types.Part] = c.kept.zeros(length(types.parts(facts)))
+positional fn moved_facts(desk: &Desks.Desk, facts: u32, was: [Types.Part], now: [Types.Part]) -> u32 {
+  let types = &desk.types[0] else { return facts }
+  let all: &[Types.Part] = desk.room.zeros(length(types.parts(facts)))
   for k in 0..length(all) {
     let one = types.parts(facts)[k] else { break }
-    let bytes = c.kept.copy(types.run(one.start))
+    let bytes = desk.room.copy(types.run(one.start))
     // The constant, and then the member, the atom in that, the lane and how often it counts, for each.
     for nth in 0..(max(length(bytes) / 32, 1) - 1) / 4 {
       let which = Views.read_number(bytes, u32(min(32 + 128 * nth, greatest(u32))), 8, 0u64)
@@ -112,7 +113,7 @@ positional fn moved_facts(c: &Checking.Checking, facts: u32, was: [Types.Part], 
       if a != b { Views.write_number(&bytes, at, 8, u64(types.atom_in(a, b, atom))) }
     }
     all[k] = one
-    all[k].start = c.run(bytes)
+    all[k].start = desk.run(bytes)
   }
   return types.enter_parts(all)
 }
@@ -122,14 +123,14 @@ positional fn moved_facts(c: &Checking.Checking, facts: u32, was: [Types.Part], 
 export struct Taking {
   given: &[u32]             /// The type for each, or 0,
   sure: &[u8]               /// and how surely: 3 for one that is exact, 2 for a value, 1 for the place.
-  clash: u32                /// The first of them that two arguments say differently, or [Checking.nowhere],
+  clash: u32                /// The first of them that two arguments say differently, or [Core.nowhere],
   other: u32                /// and what the second one said.
 }
 
 /// Begins with nothing said of [count] types.
-export positional fn begin(t: &Taking, c: &Checking.Checking, count: u64) {
-  t.given = c.work.zeros(count)
-  t.sure = c.work.zeros(count)
+export positional fn begin(t: &Taking, desk: &Desks.Desk, count: u64) {
+  t.given = desk.room.zeros(count)
+  t.sure = desk.room.zeros(count)
   t.clash = nowhere
 }
 
@@ -149,87 +150,89 @@ export positional fn note(t: &Taking, open: u32, type: u32, sure: u8) {
 }
 
 /// Reads what [said], the type of an argument, says of what [takes], the type of its parameter, leaves open.
-export positional fn reads(t: &Taking, c: &Checking.Checking, takes: u32, said: u32, sure: u8) {
-  nested_reads(&t, &c, takes, said, sure) else { return }
+export positional fn reads(t: &Taking, desk: &Desks.Desk, takes: u32, said: u32, sure: u8) {
+  nested_reads(&t, &desk, takes, said, sure) else { return }
 }
 
 positional fn nested_reads(
   t: &Taking,
-  c: &Checking.Checking,
+  desk: &Desks.Desk,
   takes: u32,
   said: u32,
   sure: u8,
-) depth Checking.most_nested bound greatest(u32) {
-  if not is_open(&c, takes) or not c.is_known(said) { return }
-  let to = c.row(takes).is
-  let from = c.row(said).is
+) depth Desks.most_nested bound greatest(u32) {
+  if not is_open(&desk, takes) or not desk.is_known(said) { return }
+  let to = desk.row(takes).is
+  let from = desk.row(said).is
   if to.form == .open {
-    if to.marks & .number == .none { t.note(to.count, bare(&c, said, sure), sure) }
+    if to.marks & .number == .none { t.note(to.count, bare(&desk, said, sure), sure) }
     return
   }
   if to.form == .maybe {
-    nested_reads(&t, &c, to.of, if from.form == .maybe then from.of else said, sure) else { return }
+    nested_reads(&t, &desk, to.of, if from.form == .maybe then from.of else said, sure) else { return }
     return
   }
   if to.form == .plain {
-    if to.marks & .follows != .none { nested_reads(&t, &c, to.of, said, 1) else { return } }
-    if to.by != 0 and from.form == .plain { reads_ends(&t, &c, to.by, from.by, takes, said) }
+    if to.marks & .follows != .none { nested_reads(&t, &desk, to.of, said, 1) else { return } }
+    if to.by != 0 and from.form == .plain { reads_ends(&t, &desk, to.by, from.by, takes, said) }
     return
   }
   let shows = to.form == .view or to.form == .array
   if shows and (from.form == .view or from.form == .array or from.form == .table) {
-    nested_reads(&t, &c, to.of, from.of, 3) else { return }
-    let of = Amounts.by(&c, takes)
+    nested_reads(&t, &desk, to.of, from.of, 3) else { return }
+    let of = Amounts.by(&desk, takes)
     if length(of) == 1 {
-      let own = Amounts.by(&c, said)
+      let own = Amounts.by(&desk, said)
       let is_sized = from.form != .view or from.marks & .sized != .none
-      if is_sized { reads_number(&t, &c, of[0], if length(own) == 1 then own[0] else Amounts.number(&c, from.count)) }
+      if is_sized {
+        reads_number(&t, &desk, of[0], if length(own) == 1 then own[0] else Amounts.number(&desk, from.count))
+      }
     }
     return
   }
   if to.form == .reference {
-    nested_reads(&t, &c, to.of, if from.form == .reference then from.of else said, 3) else { return }
+    nested_reads(&t, &desk, to.of, if from.form == .reference then from.of else said, 3) else { return }
     return
   }
-  if (to.form == .record or to.form == .choice) and is_one(&c, takes, said) {
-    let wants = c.types_in(to.given)
-    let has = c.types_in(from.given)
+  if (to.form == .record or to.form == .choice) and is_one(&desk, takes, said) {
+    let wants = desk.types_in(to.given)
+    let has = desk.types_in(from.given)
     for k in 0..min(length(wants), length(has)) {
-      if Amounts.is_one(&c, wants[k]) {
-        reads_number(&t, &c, wants[k], has[k])
+      if Amounts.is_one(&desk, wants[k]) {
+        reads_number(&t, &desk, wants[k], has[k])
       } else {
-        nested_reads(&t, &c, wants[k], has[k], 3) else { return }
+        nested_reads(&t, &desk, wants[k], has[k], 3) else { return }
       }
     }
   }
 }
 
 // Reads what the number [said] says of [takes], where that is a number left open.
-positional fn reads_number(t: &Taking, c: &Checking.Checking, takes: u32, said: u32) {
-  let to = c.row(takes).is
+positional fn reads_number(t: &Taking, desk: &Desks.Desk, takes: u32, said: u32) {
+  let to = desk.row(takes).is
   if to.form == .open { t.note(to.count, said, 3) }
 }
 
 // The same for the ends [by] of a number, whose limits are those of [said].
-positional fn reads_ends(t: &Taking, c: &Checking.Checking, by: u32, own: u32, takes: u32, said: u32) {
-  let wants = Amounts.listing(&c, by)
-  let has = Amounts.listing(&c, own)
-  let ends = c.limits(said)
+positional fn reads_ends(t: &Taking, desk: &Desks.Desk, by: u32, own: u32, takes: u32, said: u32) {
+  let wants = Amounts.listing(&desk, by)
+  let has = Amounts.listing(&desk, own)
+  let ends = desk.limits(said)
   let _ = takes
-  if length(wants) != 2 or c.row(said).is.low == 0 { return }
+  if length(wants) != 2 or desk.row(said).is.low == 0 { return }
   if wants[1] != 0 {
-    let open = c.row(wants[1]).is
+    let open = desk.row(wants[1]).is
     let known: u32 = if length(has) == 2 and has[1] != 0 then has[1]
-        else Amounts.number(&c, clamp(ends.high.near(), 0, greatest(u32)))
+        else Amounts.number(&desk, clamp(ends.high.near(), 0, greatest(u32)))
     if open.form == .open {
       t.note(open.count, known, 3)
     } else if open.form == .measure {
       // `0..N` ends one below `N`.
-      let parts = Amounts.listing(&c, open.by)
-      let is_less = length(parts) == 2 and Amounts.op_of(open) == .subtract and Amounts.known(&c, parts[1]) == 1
-      let first = if length(parts) == 2 then c.row(parts[0]).is else Types.Type()
+      let parts = Amounts.listing(&desk, open.by)
+      let is_less = length(parts) == 2 and Amounts.op_of(open) == .subtract and Amounts.known(&desk, parts[1]) == 1
+      let first = if length(parts) == 2 then desk.row(parts[0]).is else Types.Type()
       if is_less and first.form == .open {
-        t.note(first.count, Amounts.worked(&c, .add, known, Amounts.number(&c, 1), false), 3)
+        t.note(first.count, Amounts.worked(&desk, .add, known, Amounts.number(&desk, 1), false), 3)
       }
     }
   }
@@ -237,11 +240,11 @@ positional fn reads_ends(t: &Taking, c: &Checking.Checking, by: u32, own: u32, t
 
 /// The type that a value of [type] stands for where a type is left open: a number goes without the range of its place,
 /// unless what holds it says that range [sure].
-export positional fn bare(c: &Checking.Checking, type: u32, sure: u8) -> u32 {
-  var is = c.row(type).is
+export positional fn bare(desk: &Desks.Desk, type: u32, sure: u8) -> u32 {
+  var is = desk.row(type).is
   if sure == 3 or is.form != .plain or is.low == 0 { return type }
   is.low = 0
   is.high = 0
   is.by = 0
-  return c.typed(is)
+  return desk.typed(is)
 }

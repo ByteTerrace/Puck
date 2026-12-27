@@ -192,7 +192,7 @@ positional fn held(c: &Checking.Checking, one: Call, numbers: [u32]) {
     return
   }
   // So would a call that gives its type inside another one.
-  if any(for it in c.types_in(own.other) { Opens.is_open(&c, it) and c.row(it).is.form != .open }) {
+  if any(for it in c.types_in(own.other) { Opens.is_open(&c.desk, it) and c.row(it).is.form != .open }) {
     grows(&c, own.node)
     return
   }

@@ -17,14 +17,14 @@ export positional fn type_of(c: &Checking.Checking, around: u32, own: Builtins.B
   let type = Typing.type_in(&c, node)
   if type == 0 {
     c.tell(.T018, node, "`{a}` needs the type first, as in `{a}(u32, ...)`", c.word(around, 0), "")
-    return c.unknown
+    return c.desk.unknown
   }
-  if not c.is_known(type) { return c.unknown }
+  if not c.is_known(type) { return c.desk.unknown }
   let row = c.row(type)
   if own.does == .claim {
     if row.is.form == .view { return type }
     c.tell(.T018, node, "`view_from_pointer` needs the type of a view first, as in `[u8]`", "", "")
-    return c.unknown
+    return c.desk.unknown
   }
   if own.does == .share or own.does == .swap_if {
     let is_order = own.op == .load_acquire or own.op == .store_release
@@ -40,7 +40,7 @@ export positional fn type_of(c: &Checking.Checking, around: u32, own: Builtins.B
       c.word(around, 0),
       "",
     )
-    return c.unknown
+    return c.desk.unknown
   }
   let is_flags = row.is.form == .choice and row.is.marks & .set != .none
   let is_number = row.is.form == .plain and (row.is.kind.is_integer() or c.m.is_raw)
@@ -53,7 +53,7 @@ export positional fn type_of(c: &Checking.Checking, around: u32, own: Builtins.B
       Typing.told(&c, type),
       "",
     )
-    return c.unknown
+    return c.desk.unknown
   }
   if row.is.form == .record {
     c.tell(
@@ -63,7 +63,7 @@ export positional fn type_of(c: &Checking.Checking, around: u32, own: Builtins.B
       Typing.told(&c, type),
       "",
     )
-    return c.unknown
+    return c.desk.unknown
   }
   c.tell(
     .T031,
@@ -72,7 +72,7 @@ export positional fn type_of(c: &Checking.Checking, around: u32, own: Builtins.B
     Typing.told(&c, type),
     "",
   )
-  return c.unknown
+  return c.desk.unknown
 }
 
 // The address that an operand is, or the first byte of the view that it is, with how many elements that has.
