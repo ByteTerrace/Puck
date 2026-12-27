@@ -3,7 +3,7 @@
 From the root on Windows run
 
 ```
-out/puckc.exe link tests/datagramtrials/peer.puck src/os/udp.puck src/std src/puckc/shell.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/peer.exe
+out/puckc.exe link tests/datagramtrials/peer.puck src/os/udp.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/peer.exe
 node tests/datagramtrials/trials.mjs out/puckc.exe out/peer.exe
 ```
 

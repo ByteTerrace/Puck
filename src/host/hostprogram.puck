@@ -136,6 +136,7 @@ fn read_asked(to: &Asked) -> bool {
         else if word == "--network" then Boots.networked
         else if word == "--beside" then Boots.beside
         else if word == "--paused" then Boots.paused
+        else if word == "--twice" then Boots.twice
         else if word == "--console" then consoled
         else if word == "--trial" then trying
         else 0

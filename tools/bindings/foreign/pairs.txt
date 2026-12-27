@@ -25,7 +25,7 @@ number STD_OUTPUT_HANDLE : const standard_output: u32 = <0xFFFFFFF5>
 number STD_ERROR_HANDLE : const standard_error: u32 = <0xFFFFFFF4>
 number STD_INPUT_HANDLE : GetStdHandle(which = <0xFFFFFFF6>)
 number MB_ICONERROR : style = <16>)
-number FILE_ATTRIBUTE_NORMAL : disposition = disposition, flags = <0x80>)
+number FILE_ATTRIBUTE_NORMAL : flags = if flushes then 0x80000080 else <0x80>,
 number GENERIC_READ : fn open_read(path: ptr) -> u64 { return opened(path = path, access = <0x80000000>
 number FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE : access = 0x80000000, share = <7>
 number OPEN_EXISTING : access = 0x80000000, share = 7, disposition = <3>)
@@ -50,8 +50,8 @@ number ERROR_LOCK_VIOLATION : code == 32 or code == <33>
 number ERROR_ACCESS_DENIED : code == 33 or code == <5>
 number ERROR_FILE_NOT_FOUND : return code == <2> or
 number ERROR_PATH_NOT_FOUND : code == 2 or code == <3>
-number FILE_ATTRIBUTE_DIRECTORY : is_directory = found.attributes & <0x10>
-number ERROR_NO_MORE_FILES : let whole = GetLastError() == <18>
+number FILE_ATTRIBUTE_DIRECTORY : found.attributes & <0x10> == 0
+number ERROR_NO_MORE_FILES : let is_whole = code == <18>
 number ERROR_FILENAME_EXCED_RANGE : const too_long: u32 = <206>
 number ERROR_INVALID_NAME : then too_long else <123>)
 number ERROR_ACCESS_DENIED : if GetLastError() != <5>
@@ -272,23 +272,40 @@ number ERROR_FILE_NOT_FOUND : <2> { no_file } 3
 number ERROR_PATH_NOT_FOUND : 2 { no_file } <3>
 number ERROR_TOO_MANY_OPEN_FILES : <4> { too_many }
 number ERROR_ACCESS_DENIED : <5> { "no permission, or
-number ERROR_NOT_ENOUGH_MEMORY : <8>, 14 { no_memory }
-number ERROR_OUTOFMEMORY : 8, <14> { no_memory }
+number ERROR_NOT_ENOUGH_MEMORY : <8>, 14, 1455 { no_memory }
+number ERROR_OUTOFMEMORY : 8, <14>, 1455 { no_memory }
+number ERROR_COMMITMENT_LIMIT : 8, 14, <1455> { no_memory }
+number ERROR_INVALID_FUNCTION : <1>, 50, 120 { no_support }
+number ERROR_NOT_SUPPORTED : 1, <50>, 120 { no_support }
+number ERROR_CALL_NOT_IMPLEMENTED : 1, 50, <120> { no_support }
+number ERROR_INVALID_HANDLE : <6>, 109, 232, 233 { is_closed }
+number ERROR_BROKEN_PIPE : 6, <109>, 232, 233 { is_closed }
+number ERROR_NO_DATA : 6, 109, <232>, 233 { is_closed }
+number ERROR_PIPE_NOT_CONNECTED : 6, 109, 232, <233> { is_closed }
+number ERROR_BAD_NETPATH : <53>, 67 { "there is no such server
+number ERROR_BAD_NET_NAME : 53, <67> { "there is no such server
 number ERROR_NOT_SAME_DEVICE : <17> { elsewhere }
 number ERROR_WRITE_PROTECT : <19> { read_only }
 number ERROR_NOT_READY : <21> { "that disk is not ready" }
-number ERROR_SHARING_VIOLATION : <32>, 33, 1224 { is_held }
-number ERROR_LOCK_VIOLATION : 32, <33>, 1224 { is_held }
-number ERROR_USER_MAPPED_FILE : 32, 33, <1224> { is_held }
+number ERROR_SHARING_VIOLATION : <32>, 33, 170, 303, 1224 { is_held }
+number ERROR_LOCK_VIOLATION : 32, <33>, 170, 303, 1224 { is_held }
+number ERROR_BUSY : 32, 33, <170>, 303, 1224 { is_held }
+number ERROR_DELETE_PENDING : 32, 33, 170, <303>, 1224 { is_held }
+number ERROR_USER_MAPPED_FILE : 32, 33, 170, 303, <1224> { is_held }
 number ERROR_HANDLE_DISK_FULL : <39>, 112 { no_room }
 number ERROR_DISK_FULL : 39, <112> { no_room }
 number ERROR_FILE_EXISTS : <80>, 183 { is_there }
 number ERROR_ALREADY_EXISTS : 80, <183> { is_there }
-number ERROR_INVALID_NAME : <123> { "that is no name
+number ERROR_INVALID_NAME : <123>, 161, 1113 { no_name }
+number ERROR_BAD_PATHNAME : 123, <161>, 1113 { no_name }
+number ERROR_NO_UNICODE_TRANSLATION : 123, 161, <1113> { no_name }
 number ERROR_DIR_NOT_EMPTY : <145> { is_full }
-number ERROR_FILENAME_EXCED_RANGE : <206> { too_long }
+number ERROR_BUFFER_OVERFLOW : <111>, 206 { too_long }
+number ERROR_FILENAME_EXCED_RANGE : 111, <206> { too_long }
+number ERROR_DIRECTORY : <267> { no_folder }
 number ERROR_DIRECTORY_NOT_SUPPORTED : <336> { is_folder }
 number ERROR_DISK_QUOTA_EXCEEDED : <1295> { no_quota }
+number ERROR_CANT_RESOLVE_FILENAME : <1921> { "its links
 
 headers linux -_GNU_SOURCE=1 unistd.h fcntl.h errno.h dirent.h dlfcn.h poll.h pthread.h sched.h signal.h time.h ucontext.h stdio.h stdlib.h netinet/in.h sys/file.h sys/inotify.h sys/ioctl.h sys/mman.h sys/random.h sys/socket.h sys/stat.h sys/syscall.h sys/vfs.h sys/wait.h linux/futex.h linux/input.h linux/magic.h drm/drm.h drm/drm_mode.h vulkan/vulkan_core.h -xcb_connection_t=void -xcb_window_t=unsigned -xcb_visualid_t=unsigned vulkan/vulkan_xcb.h
 
@@ -328,7 +345,7 @@ number EINVAL : return code == <22> or
 number ENOSYS : code == 22 or code == <38>
 number EOPNOTSUPP : code == 22 or code == 38 or code == <95>
 number struct dirent.d_type : load(u8, found + <18>)
-number DT_DIR : load(u8, found + 18) == <4>
+number S_IFDIR : if mode == <0x4000> { return .directory }
 number struct dirent.d_name : does(name = found + <19>
 number EEXIST : create_dir(path = path) or errno() == <17>
 number PROT_READ | PROT_WRITE : length = 4096, protection = <3>)
@@ -382,7 +399,7 @@ number SIGUSR1 : const stop_request: i32 = <10>
 number SIGILL : const illegal_instruction: i32 = <4>
 number SIGFPE : const arithmetic_exception: i32 = <8>
 number SIGSEGV : const segmentation_fault: i32 = <11>
-number SIGBUS : segmentation_fault, <7>]
+number SIGBUS : single_step, <7>]
 number SIGTERM : const quits: [i32] = [<15>
 number SIGINT : const quits: [i32] = [15, <2>
 number SIGHUP : const quits: [i32] = [15, 2, <1>]
@@ -466,7 +483,7 @@ number ENOMEM : <12> { no_memory }
 number EBUSY : <16> { "it is busy" }
 number EEXIST : <17> { is_there }
 number EXDEV : <18> { elsewhere }
-number ENOTDIR : <20> { "a part of
+number ENOTDIR : <20> { no_folder }
 number EISDIR : <21> { is_folder }
 number ENFILE : <23>, 24 { too_many }
 number EMFILE : 23, <24> { too_many }

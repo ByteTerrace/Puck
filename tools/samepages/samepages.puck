@@ -6,17 +6,20 @@
 /// goes through 256 pages for one of two rows and tells the least, the middle and the most nanoseconds of a call, and
 /// how many pages took half as much again as the middle one.
 ///
-///     bootstrap/seed/puckc link tools/samepages src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out out/samepages.exe
+///     bootstrap/seed/puckc link tools/samepages src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out out/samepages.exe
 ///
 /// Hold it to one core. An i7-1255U took 106 ns for a count of 300 keys, and 171 to 193 in 16 of the 256 pages where
 /// the rows share offsets. No page was slow where they do not. A copy of 8,000 bytes took 65 ns, and 478 in one page
 /// where the target begins 64 bytes further on in a page.
-raw module SamePages takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, SamePages, Shell
-import Shell
+raw module SamePages takes Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, SamePages, Services, Startup, Streams, Threads
+import Console
+import Os
+import Program
 import Sorts
+import SystemErrors
 import Views
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
 
 const pages: u64 = 256
 const page: u64 = 4096
@@ -56,7 +59,7 @@ fn timed(way: Way, one: ptr, other: ptr) -> u64 {
   let counts = view_from_pointer(&[u32], other, buckets)
   var best = greatest(u64)
   for _ in 0..8 {
-    let before = Shell.now()
+    let before = Os.now_ns()
     for _ in 0..64 {
       match way {
         counts_one_by_one { one_by_one(of = from[0..keys], counts = counts) }
@@ -64,7 +67,7 @@ fn timed(way: Way, one: ptr, other: ptr) -> u64 {
         copies { Views.copy_items(to = to, from = from) }
       }
     }
-    best = min(best, wrap(Shell.now() - before))
+    best = min(best, wrap(Os.now_ns() - before))
   }
   return best / 64
 }
@@ -75,23 +78,25 @@ fn tell(name: [u8], way: Way, memory: ptr, offset: u64 in 0..page) {
   for k in 0..pages { took[k] = timed(way = way, one = memory + k * page, other = memory + behind * page + offset) }
   Sorts.sort(items = took, room = stack([u64; pages]))
   let middle = took[pages / 2]
-  Shell.say(name)
-  Shell.say(": least ")
-  Shell.say_number(took[0])
-  Shell.say(", middle ")
-  Shell.say_number(middle)
-  Shell.say(", most ")
-  Shell.say_number(took[pages - 1])
-  Shell.say(" ns, slow in ")
-  Shell.say_number(count(for it in took where it / 3 > middle / 2))
-  Shell.say(" of 256 pages\n")
+  Console.write(name)
+  Console.write(": least ")
+  Console.write_number(took[0])
+  Console.write(", middle ")
+  Console.write_number(middle)
+  Console.write(", most ")
+  Console.write_number(took[pages - 1])
+  Console.write(" ns, slow in ")
+  Console.write_number(count(for it in took where it / 3 > middle / 2))
+  Console.write(" of 256 pages\n")
 }
 
 fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  if not p.open(start, stack(SystemErrors.Failure)) { return p.end(2) }
   let memory = Os.reserve(bytes = 1024 * page)
   if memory == null {
-    Shell.warn("samepages: the system gives no memory\n")
-    return 2
+    Console.write_error("samepages: the system gives no memory\n")
+    return p.end(2)
   }
   for k in 0..1024u64 { store(u64, memory + k * page, 1) }
   tell(name = "count, rows share offsets", way = .counts_one_by_one, memory = memory, offset = 640)
@@ -101,5 +106,5 @@ fn command(start: ptr) -> u32 {
   tell(name = "copy to the same offset  ", way = .copies, memory = memory, offset = 0)
   tell(name = "copy, 64 bytes further   ", way = .copies, memory = memory, offset = 64)
   tell(name = "copy, 2048 bytes further ", way = .copies, memory = memory, offset = 2048)
-  return 0
+  return p.end(0)
 }

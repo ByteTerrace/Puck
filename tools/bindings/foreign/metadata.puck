@@ -1,12 +1,12 @@
 /// Reads Microsoft's win32metadata (https://github.com/microsoft/win32metadata), one or more `.winmd` files that refer
 /// to each other, as x64 sees them. Such a file is a program without code whose tables ECMA-335 describes in part II,
-/// chapters 22 to 25. The module is raw because [Shell] is.
+/// chapters 22 to 25. The module is raw because Program is.
 raw module Metadata
 import Lists
 import Models
 import Ours
 import Phrases
-import Shell
+import Program
 import Texts
 
 // The columns of the tables 0 to 0x29, by their number. A digit is a number of as many bytes; S, G and B are places in
@@ -120,7 +120,7 @@ struct Place { file: u32 = 0 row: u32 = 0 }
 // A type as a signature has it. A structure says where it is, and an array what one of its elements takes.
 struct Laid { kind: Models.Kind = Models.Kind() align: u32 = 1 inside: Place = Place() step: u32 = 0 }
 
-positional fn fail(m: &Shell.Shell, d: &Metadata, what: [[u8]]) {
+positional fn fail(m: &Program.Program, d: &Metadata, what: [[u8]]) {
   if not d.failed { Models.told(&m, what) }
   d.failed = true
 }
@@ -132,7 +132,7 @@ positional fn number_at(bytes: [u8], at: u64, count: u32) -> u32 {
 }
 
 /// Adds the file in [bytes]. Returns `false` if it is no metadata.
-export positional fn open(m: &Shell.Shell, d: &Metadata, bytes: [u8]) -> bool {
+export positional fn open(m: &Program.Program, d: &Metadata, bytes: [u8]) -> bool {
   // The program header, then the directory of the CLI in it, then the metadata that this names.
   let program: u64 = number_at(bytes, 0x3C, 4)
   let sections = number_at(bytes, sat(program + 6), 2)
@@ -174,7 +174,7 @@ positional fn placed(bytes: [u8], table: u64, sections: u32, address: u32) -> u6
   return 0
 }
 
-positional fn read_tables(m: &Shell.Shell, d: &Metadata, bytes: [u8], start: u64) {
+positional fn read_tables(m: &Program.Program, d: &Metadata, bytes: [u8], start: u64) {
   let wide = number_at(bytes, sat(start + 6), 1)
   let base: u32 = sat(sat(d.files.count - 1) * tables_each)
   var at = sat(start + 24)
@@ -344,7 +344,7 @@ positional fn find_type(d: &Metadata, space: [u8], name: [u8], is_any: bool) -> 
 }
 
 // The type that a row of the references names. A type within another is looked for in that.
-positional fn referred(m: &Shell.Shell, d: &Metadata, file: u32, row: u32) -> Place {
+positional fn referred(m: &Program.Program, d: &Metadata, file: u32, row: u32) -> Place {
   let names = stack([u32; 8])
   var inner: u32 in 0..=8 = 0
   var at = row
@@ -381,13 +381,13 @@ positional fn pointer(name: [u8]) -> Laid {
   return Laid(kind = Models.Kind(shape = .pointer, bytes = 8, name = name), align = 8)
 }
 
-positional fn shown(m: &Shell.Shell, k: Models.Kind) -> [u8] {
+positional fn shown(m: &Program.Program, k: Models.Kind) -> [u8] {
   return Models.shown(&m, k.shape, k.bytes, k.signed, k.name)
 }
 
 // Reads a type of a signature (II.23.2.12) for its size. What a pointer leads to is read only for its name if not
 // [is_sized], since a structure may hold pointers to itself.
-positional fn type(m: &Shell.Shell, d: &Metadata, c: &Cursor, is_sized: bool) -> Laid depth 24 bound 1048576 {
+positional fn type(m: &Program.Program, d: &Metadata, c: &Cursor, is_sized: bool) -> Laid depth 24 bound 1048576 {
   let code = byte(&c)
   if code == 0x01 { return Laid() }
   if code == 0x02 or code == 0x05 { return whole(1, false) }
@@ -485,7 +485,7 @@ struct Found { path: [u8] = "" offset: u32 = 0 bytes: u32 = 0 step: u32 = 0 }
 // Lays out the structure [at]. Puts all its members into [to] if it [collects] them, with those of the structures in it,
 // behind [front] and [offset]. Members without a name of their own only pass theirs on.
 positional fn measure(
-  m: &Shell.Shell,
+  m: &Program.Program,
   d: &Metadata,
   at: Place,
   front: [u8],
@@ -526,7 +526,7 @@ positional fn measure(
 }
 
 /// Fills [s] with what is [wanted]. Returns `false` once it said what is wrong.
-export positional fn read(m: &Shell.Shell, d: &Metadata, wanted: &Models.Wanted, s: &Models.Model) -> bool {
+export positional fn read(m: &Program.Program, d: &Metadata, wanted: &Models.Wanted, s: &Models.Model) -> bool {
   for one in wanted.functions.used() { read_function(&m, &d, one.text, &s) }
   for one in wanted.constants.used() { read_constant(&m, &d, one.text, &s) }
   for one in wanted.records.used() {
@@ -542,7 +542,7 @@ export positional fn read(m: &Shell.Shell, d: &Metadata, wanted: &Models.Wanted,
 
 // Notes the member that [wanted] says. Headers derive some structures where the metadata nests them, so a path may leave
 // out what comes before it, if one member alone has it. It may end with the number of an element.
-positional fn read_member(m: &Shell.Shell, wanted: Models.Member, all: [Found], s: &Models.Model) {
+positional fn read_member(m: &Program.Program, wanted: Models.Member, all: [Found], s: &Models.Model) {
   let open = first_position(for c in wanted.path where c == '[') else u32(length(wanted.path))
   let plain = wanted.path[0..open] else ""
   let index = Models.number(wanted.path[u64(open) + 1..sat(length(wanted.path) - 1)] else "") else 0
@@ -565,7 +565,7 @@ positional fn read_member(m: &Shell.Shell, wanted: Models.Member, all: [Found], 
   }
 }
 
-positional fn read_function(m: &Shell.Shell, d: &Metadata, name: [u8], s: &Models.Model) {
+positional fn read_function(m: &Program.Program, d: &Metadata, name: [u8], s: &Models.Model) {
   for file in 0..d.files.count {
     for row in 1..=rows(&d, file, method) {
       if not is_named(&d, file, cell(&d, file, method, row, 3), name) { continue }
@@ -589,7 +589,7 @@ positional fn read_function(m: &Shell.Shell, d: &Metadata, name: [u8], s: &Model
 }
 
 positional fn read_signature(
-  m: &Shell.Shell,
+  m: &Program.Program,
   d: &Metadata,
   file: u32,
   row: u32,
@@ -622,7 +622,7 @@ positional fn read_signature(
   )
 }
 
-positional fn read_constant(m: &Shell.Shell, d: &Metadata, name: [u8], s: &Models.Model) {
+positional fn read_constant(m: &Program.Program, d: &Metadata, name: [u8], s: &Models.Model) {
   let c = stack(Cursor)
   for file in 0..d.files.count {
     for row in 1..=rows(&d, file, field) {

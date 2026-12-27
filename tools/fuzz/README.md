@@ -74,10 +74,11 @@ the library with `=>`.
 
 ## Build it
 
-    bootstrap/seed/puckc link tools/fuzz src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out out/fuzz/fuzz
+    bootstrap/seed/puckc link tools/fuzz src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out out/fuzz/fuzz
 
 For Windows take `src/host/win`, `--platform windows` and `out/fuzz/fuzz.exe`.
-To check it, give `check` the same paths.
+To check it, give `check` the same paths, and `src/system/*.puck` with
+`src/system/linux` or `src/system/win` besides, which `link` finds by itself.
 
 ## Try the kinds themselves
 

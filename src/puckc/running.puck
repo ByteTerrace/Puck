@@ -83,6 +83,7 @@ struct Options {
   network: bool = false
   beside: bool = false
   record: bool = false
+  twice: bool = false
   // Whether the worlds play already, in the page that gives this command: it starts none, and its edits begin from what
   // plays.
   joins: bool = false
@@ -906,6 +907,10 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.record = true
       continue
     }
+    if word == "--twice" {
+      to.twice = true
+      continue
+    }
     if word == "--network" {
       to.network = true
       continue
@@ -1311,6 +1316,7 @@ positional fn play_in(
   if o.network { add(&m, &p, "--network") }
   if o.beside { add(&m, &p, "--beside") }
   if o.record { add(&m, &p, "--record") }
+  if o.twice { add(&m, &p, "--twice") }
   if o.console { add(&m, &p, "--console") }
   if o.paused { add(&m, &p, "--paused") }
   if o.no_gamepads and not Os.set_variable(name = "PUCK_DEVICES", value = "none") {

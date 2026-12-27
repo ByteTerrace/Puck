@@ -10,6 +10,7 @@
 /// path among the arguments can be opened. Look with `Utf8.valid` at what goes into a document.
 raw module Environment
 import Lists
+import Paths
 import Services
 import Startup
 import Supplies
@@ -112,6 +113,22 @@ export positional fn working_folder(e: &Environment, room: &Supplies.Supply, why
   return asked(room = &room, name = ".", why = &why, does = (at, bytes) {
     Startup.working_folder(start = e.start, to = view(at = at, bytes = bytes))
   })
+}
+
+/// Returns [path] from the root on, as it is meant from the [working_folder]: for another program that stands
+/// elsewhere, for keys and for what people read. [Paths.whole] has the rules, and what is no path there is refused as
+/// `bad_name`.
+export positional fn whole_path(
+  e: &Environment,
+  path: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> [u8]? {
+  let here = e.working_folder(&room, &why) else { return none }
+  let to: &[u8] = room.zeros(sat(length(here) + length(path) + 2))
+  if let made = Paths.whole(path = path, here = here, to = &to) { return made }
+  why = SystemErrors.Failure(kind = if room.short then .no_memory else .bad_name, path = path)
+  return none
 }
 
 /// Returns the path of the file of this program.

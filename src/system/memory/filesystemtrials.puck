@@ -73,6 +73,8 @@ example {
   not write(&b, "d/..", "", .visible) and was(&b, .bad_name, "d/..")
   Disk.link(&b.world, at(&b, "l"), at(&b, "d/f")) and Disk.link(&b.world, at(&b, "m"), at(&b, "d"))
   has(&b, "l", old_text) and has(&b, "m/f", old_text)
+  FileSystem.kind_of(at(&b, "l"), &b.why) == .link and FileSystem.kind_behind(at(&b, "l"), &b.why) == .file
+  FileSystem.kind_behind(at(&b, "m"), &b.why) == .folder and FileSystem.kind_behind(at(&b, "n"), &b.why) == .absent
   not write(&b, "l", "", .visible) and was(&b, .is_link, "l")
   // A link on the way is a folder like others.
   write(&b, "m/g/h", new_text, .stored) and has(&b, "d/g/h", new_text)
