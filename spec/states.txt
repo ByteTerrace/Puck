@@ -13,7 +13,7 @@ pinball tick 36000 holds 509f3ef45d401123bb5f1f1d46ad6ae6
 rustler tick 1200 holds 3db91bfe1b044bb5a560debf1dd59d12
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
 slice tick 36000 holds 1e1fa95d1314d341786258788b0a89cc
-stroll tick 36000 holds 43ff0f506a12207f39409739e28c6caa
+stroll tick 36000 holds ba5e9112d02905383ad757afc99a2fe4
 tide tick 18000 holds 4969212c1a57dd9aa9ed27dfabaedcbe
 twin tick 36000 holds a1c3867885aea211d9762869011009e7
 warden tick 6000 holds 665388b3f6842573ad4ed4eda0205957

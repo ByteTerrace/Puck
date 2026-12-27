@@ -197,6 +197,7 @@ Which of two neighbours to take:
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
+- [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and

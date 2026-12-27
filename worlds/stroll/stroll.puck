@@ -17,7 +17,8 @@
 /// bit. Nobody in the line copies the walker. Each works out the way again from what the players did then. What always
 /// has to hold, or [State.fault] says what broke first:
 ///
-/// - Each model agrees with a seal of the walker and the lamps at the end of its tick.
+/// - Each model agrees with a seal of the walker and the lamps at the end of its tick. Who edits how one walks changes
+///   what the log says, so the four seconds start anew then ([State.gait]).
 /// - Only a small walker back in the present can light the lamp under the table.
 /// - Each follower stands, moves and looks as the walker did so many ticks ago.
 /// - A command is on, begins and ends in an order that makes sense.
@@ -33,9 +34,8 @@
 /// coverage by the next floor. Steam, the desktop, indexing and agents ran alongside each measurement, with no other
 /// checks running. Across all six reports from `--frames 1800`, including warmup, the card averaged 0.575 ms at tick
 /// 350 and peaked at 1.926 ms. At 370 it averaged 0.846 ms and peaked at 2.657 ms. The longest interval between calls
-/// at 370 was 4.057 ms. With no input for 36,000 ticks the walk averaged 3.753 us per tick, 32.539 us including the
-/// node. The arena is 71,616 bytes including the seats, up from 70,656. The five lamp masks are rebuilt from the log
-/// each tick.
+/// at 370 was 4.057 ms. With no input for 36,000 ticks the walk averaged 3.84 us per tick, trying its own gait. The
+/// arena is 71,616 bytes including the seats, up from 70,656. The five lamp masks are rebuilt from the log each tick.
 ///
 /// Run with `--paused --replay worlds/stroll/table.replay --frames 1800`, send `step(350)` and `capture` on standard
 /// input together and keep it open until the reports finish.
@@ -52,6 +52,7 @@ import Bindings
 import Controls
 import Histories
 import Springs
+import SplitMix64
 import Paints
 input told: Bindings.Given
 
@@ -183,6 +184,7 @@ export state {
   // Rebuilt every tick from the hit log for the passes. Never used to advance a lamp.
   glints: [u32; 5]
   cracks: u32 = 0
+  gait: u32 = 0                              /// What a few steps from the middle come to, to see an edit of them.
   burning: [u64; 1]                          /// A bit for each lamp.
   lit: u32 = 0
   nights: u32 = 0
@@ -206,12 +208,18 @@ export state {
 
 begin {
   state.set_table()
+  gait = gait_now()
   state.place(8)
   for n in 0..lamps { turns[n] = begins_at(n) }
 }
 
 tick {
   ticks = wrap(ticks + 1)
+  let gait_is = gait_now()
+  if gait != gait_is {
+    gait = gait_is
+    state.starts_anew()
+  }
   // Check before the next step can hide a difference by clamping at an edge or putting both on a post.
   for n in 0..count {
     let delay = state.delay_of(n)
@@ -308,6 +316,36 @@ tick {
   state.models()
 }
 
+// Whoever saves an edit of how one walks changes what the log says: a step of a second ago would end elsewhere today,
+// and the proof would accuse everybody. So the floor tries its own gait in each tick, and starts the four seconds anew
+// if it is another one.
+fn gait_now() -> u32 {
+  var h: u32 = 0
+  var one = Walker()
+  for wish in stack([
+    Wish(way = (1, -0.5), look = (0.5, 1)),
+    Wish(way = (-1, 1), runs = true),
+    Wish(way = (0.5, 1), is_slow = true),
+    Wish(goes_home = true)
+  ]) {
+    one = walked(from = one, wish = wish)
+    h = seal(one, h)
+  }
+  return h
+}
+
+fn starts_anew(own: &State) {
+  own.past.clear()
+  for n in 0..line_most { own.train[n] = Walker() }
+  own.cracks = 0
+  own.depth = 0
+  own.growing = 0
+}
+
+positional fn speed_of(wish: Wish) -> fixed64 {
+  return if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
+}
+
 // The camera swings after the walker, and looks ahead where the player wants to.
 fn walked(from: Walker, wish: Wish) -> Walker {
   if wish.placed != 0 {
@@ -315,7 +353,7 @@ fn walked(from: Walker, wish: Wish) -> Walker {
     return Walker(pos = at, eye = Springs.Spring(position = at, target = at))
   }
   let home_way = clamp(((0, 3.2) - from.pos) * 2, -1, 1)
-  let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
+  let speed = speed_of(wish)
   let goal = (if wish.goes_home then home_way else wish.way) * speed
   let pace = from.pace.follow(target = goal, frequency_hz = 3, bounce = 0, response = 0, ticks_per_second = 60)
   let pos = clamp(from.pos + pace.position, (-4, -4), (4, 4))
@@ -338,7 +376,7 @@ positional fn through(step: Walker, door: u8) -> Walker {
 positional fn springs_alone(own: &State, wish: Wish) -> Springs.Spring(2) {
   let was = own.me.pace
   let home_way = clamp(((0, 3.2) - own.me.pos) * 2, -1, 1)
-  let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
+  let speed = speed_of(wish)
   let goal = (if wish.goes_home then home_way else wish.way) * speed
   let x: Springs.Spring(1) = Springs.Spring(
     position = was.position.x,
@@ -496,7 +534,9 @@ fn walk_line(own: &State) {
   for n in 0..own.count {
     let delay = own.delay_of(n)
     let step = own.past.last(back = delay) else { break }
-    own.train[n] = walked(from = own.train[n], wish = step.wish)
+    // The first step of the log is where one sets out.
+    let sets_out = own.past.gone == 0 and delay + 1 == own.past.count
+    own.train[n] = if sets_out then step.walker else walked(from = own.train[n], wish = step.wish)
     if own.train[n] != step.walker {
       let off = own.train[n].pos - step.walker.pos
       own.blame(rule = .straggler, at = n, is = i64(floor(off.x * 65536)), due = 0)
@@ -508,7 +548,7 @@ fn walk_again(own: &State) {
   if own.again_runs == 0 { return }
   for k in 0..own.again_runs {
     let back = 1 + k % own.again_ticks
-    if back > own.past.count { continue }
+    if back >= own.past.count { continue }
     var one = own.before(back)
     for i in 0..back {
       let step = own.past.last(back = back - 1 - i) else { break }
@@ -797,7 +837,9 @@ fn models(own: &State) {
     let depth = min(age / 60, 4)
     own.glints[depth] = mask
     let record = &own.past.entries[(at + 255) % 256]
-    let copy = walked(from = own.before(age + 1), wish = record.wish)
+    // Nothing is before the first step, so its seal alone speaks for it.
+    let copy = if age + 1 == own.past.count then record.walker
+        else walked(from = own.before(age + 1), wish = record.wish)
     let hash = seal(copy, own.glints[depth])
     let n = age / own.gap
     let wrong = n > 0 and n <= own.count and n * own.gap == age and own.train[min(n - 1, 127)] != record.walker
@@ -860,6 +902,21 @@ example {
   own.burns(below) and own.lit == 2 and own.glints[1] == 256 and own.cracks == 0
 }
 
+// An edit of the gait, seen from within: the log goes, whoever is in the past is back on the floor, and nobody is accused
+// while the line sets out again.
+example {
+  let own = stack(State)
+  own.gait = 1
+  own.count = 6
+  for i in 0..400 {
+    if i == 200 { own.gait = 1 }
+    tick(own = &own, told = Bindings.Given(way = if i / 20 % 2 == 0 then (0.5, 1) else (-1, -1)))
+    if i == 200 and (own.past.count != 1 or own.depth != 0) { return false }
+    if own.fault != Fault() or own.cracks != 0 { return false }
+  }
+  own.past.count == 200 and own.train[5] == own.before(120) and own.train[5] != Walker()
+}
+
 // The last hit turns the eleven other visible lights and the hidden one off. The table must retain
 // the previous morning until the last hit arrives.
 example {
@@ -903,6 +960,49 @@ example {
   let then_ = own.past.last(back = 60) else { return false }
   own.fault == Fault() and not own.is_covered and not own.small
   then_.wish.tiny and then_.wish.covered and then_.walker.pace.position.x > 0
+}
+
+// Whatever a player does, at any time, and whoever looks: no rule breaks, and the one who is looked at walks as the other.
+property(seed: u64) {
+  let a = stack(State)
+  let b = stack(State)
+  for n in 0..lamps {
+    a.turns[n] = begins_at(n)
+    b.turns[n] = begins_at(n)
+  }
+  var on: u32 = 0
+  var way: fixed64x2 = (0, 0)
+  for i in 0..700 {
+    let r = SplitMix64.at(seed = seed, index = i)
+    let was = on
+    if r % 16 == 0 { on = on ^ (1u32 << (4 + u32((r >> 8) % 5))) }
+    if (r >> 16) % 24 == 0 { way = (fixed64(i32((r >> 24) % 3) - 1), fixed64(i32((r >> 28) % 3) - 1)) }
+    if (r >> 16) % 24 == 1 { way = (0, if a.me.pos.y > 0 then -1 else 1) }
+    let told = Bindings.Given(
+      on = on,
+      began = on & ~was,
+      ended = was & ~on,
+      way = clamp(way, -1, 1),
+      times = (wrap(r * 31), wrap(r * 77), 0, 0),
+    )
+    tick(own = &a, told = told)
+    tick(own = &b, told = told)
+    let act = (r >> 32) % 64
+    if act == 0 {
+      a.place(u32((r >> 40) % lamps))
+      b.place(u32((r >> 40) % lamps))
+    }
+    if act == 1 {
+      let _ = a.form(u32((r >> 40) % 40), 1 + u32((r >> 48) % 6))
+      let _ = b.form(u32((r >> 40) % 40), 1 + u32((r >> 48) % 6))
+    }
+    b.views = Views(u32((r >> 50) % 32))
+    if a.fault.rule != .none { return false }
+    if b.fault != a.fault or a.me != b.me or a.lit != b.lit or a.depth != b.depth or a.small != b.small {
+      return false
+    }
+  }
+  true
 }
 
 // ---- Paint
