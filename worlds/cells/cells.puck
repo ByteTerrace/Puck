@@ -164,9 +164,10 @@ export fn counts(s: &State, who: asker in 0..2) -> Counts {
     if s.gathered {
       now.pairs = s.living * (s.living - 1)
     } else {
-      let ranked = stack([Mote; limit])
-      for t in 0..s.living { ranked[t] = mote(&s, s.order[t]) }
-      for i in 0..s.living { wrap(now.pairs += walk(&s, i, ranked).count) }
+      let ranked = stack([Position; limit])
+      let colours = stack([u8 in 0..3; limit])
+      s.pack(ranked = ranked, colours = colours)
+      for i in 0..s.living { wrap(now.pairs += walk(&s, i, ranked, colours).count) }
     }
   }
   var met: u32 = 0
@@ -301,6 +302,7 @@ struct Force {
 }
 const pull: [i32] = [170, -240, 480, 480, 170, -240, -240, 480, 170]
 
+struct Position { p: u32x2 code: u32 }
 struct Mote {
   p: u32x2
   code: u32
@@ -308,6 +310,15 @@ struct Mote {
 }
 positional fn mote(s: &State, i: u32 in 0..limit) -> Mote {
   return Mote(p = s.place[i], code = Drill.mix(i), kind = s.kind[i])
+}
+
+// A separate byte per colour saves three padding bytes per mote on the stack.
+fn pack(s: &State, ranked: &[Position; limit], colours: &[u8 in 0..3; limit]) {
+  for t in 0..s.living {
+    let id = s.order[t]
+    ranked[t] = Position(p = s.place[id], code = Drill.mix(id))
+    colours[t] = s.kind[id]
+  }
 }
 
 // Signed division truncates toward zero on both sides of the seam.
@@ -334,7 +345,7 @@ positional fn contact(one: Mote, two: Mote, f: Force) -> Force {
   return a
 }
 
-positional fn walk(s: &State, i: u32 in 0..limit, ranked: [Mote; limit]) -> Force {
+positional fn walk(s: &State, i: u32 in 0..limit, ranked: [Position; limit], colours: [u8 in 0..3; limit]) -> Force {
   let one = mote(&s, i)
   let p = one.p
   var a = Force()
@@ -343,7 +354,10 @@ positional fn walk(s: &State, i: u32 in 0..limit, ranked: [Mote; limit]) -> Forc
     for x in 0..3 {
       let col = spread(wrap((p.x >> 28) + x - 1) & 15)
       let key = (row | col) & 255
-      for t in s.starts[key]..s.starts[key + 1] { a = contact(one, ranked[t], a) }
+      for t in s.starts[key]..s.starts[key + 1] {
+        let it = ranked[t]
+        a = contact(one, Mote(p = it.p, code = it.code, kind = colours[t]), a)
+      }
     }
   }
   // The mote itself adds one contact, no force, no checksum and no conversion.
@@ -377,9 +391,10 @@ positional fn plain(s: &State, i: u32 in 0..limit) -> Force {
 
 fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -> Sample {
   let n = s.living
-  // In each cell the inner loop reads a run of 16-byte records.
-  let ranked = stack([Mote; limit])
-  for t in 0..n { ranked[t] = mote(&s, s.order[t]) }
+  // In each cell the inner loop reads positions and colours in order.
+  let ranked = stack([Position; limit])
+  let colours = stack([u8 in 0..3; limit])
+  s.pack(ranked = ranked, colours = colours)
   let next = stack([u8 in 0..3; n])
   let probe = s.age % n
   let exact = plain(&s, probe)
@@ -400,7 +415,7 @@ fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -
   var counted: u32 = 0
   let velocities = stack([i32x2; n])
   for i in 0..n {
-    var a = walk(&s, i, ranked)
+    var a = walk(&s, i, ranked, colours)
     if i == probe and s.fault == .reference { wrap(a.count += 1) }
     let x_push: i64 = wrap(a.x + a.close_x)
     let y_push: i64 = wrap(a.y + a.close_y)
