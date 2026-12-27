@@ -1,0 +1,59 @@
+/// Works out the numbers in types that are more than a number, a name and what these add up to: `[u8; steps[3]]`, or
+/// `u32 in 0..=wrap(top * top)`. That takes the whole of what an expression can be ([Bodies]), which nothing that reads
+/// a type can call. So it is done before, and [Typing.constant] finds the numbers in [Subjects.Subject.worked].
+module Preparing
+import Bodies
+import Core
+import Operators
+import Reckoning
+import Subjects
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Works out what stands in the types of [node], and writes it down. What is no constant stays as it is, and whoever
+/// reads the type tells it.
+export positional fn all(c: &Writing.Writer, node: u32) {
+  c.s.worked.clear()
+  if node == nowhere { return }
+  for at in node..c.s.tree.node(node).next {
+    match c.s.kind(at) {
+      RangedType, Where { each(&c, at, 0) }
+      ArrayType { each(&c, at, 1) }
+      Bound, Between { each(&c, at, 0) }
+      else { }
+    }
+  }
+}
+
+positional fn each(c: &Writing.Writer, node: u32, first: u32) {
+  for k in first..c.s.count(node) { number(&c, c.s.part(node, k)) }
+}
+
+positional fn number(c: &Writing.Writer, node: u32) {
+  let kind = c.s.kind(node)
+  let is_more = kind == .Binary or kind == .Invoke or kind == .Element or kind == .Conditional or kind == .Unary
+  if not is_more or Typing.names_open(&c.s, node) { return }
+  // Whatever is told of one that is no constant is told again where it is read.
+  let mark = c.s.book.mark()
+  if let known = Typing.constant(&c.s, node, .none) { if known.is_there or known.is_broken { c.s.book.cut(mark) return } }
+  Reckoning.begin(&c)
+  let found = Bodies.expression(&c, node, 0)
+  let settled_one = if found.is == .waiting then Bodies.settled(&c, found, 0, node) else found
+  let own = if settled_one.is == .place then Bodies.read(&c, settled_one, node) else settled_one
+  var made = Subjects.Worked(node = node)
+  if own.is == .exact {
+    made.number = own.exact
+    made.is_there = true
+  } else if own.is == .value and Operators.is_whole(&c, own.type) {
+    if let end = c.draft.constant(own.value) {
+      made.number = c.s.m.exacts.of(end)
+      made.type = own.type
+      made.is_there = true
+    }
+  }
+  if made.is_there and not Reckoning.constant_code(&c) { made.is_there = false }
+  c.s.book.cut(mark)
+  if made.is_there { c.s.work.push(&c.s.worked, made) }
+}

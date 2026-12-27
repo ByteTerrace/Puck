@@ -1,0 +1,331 @@
+/// What the turns of a loop come to where one stands for a value, as in `sum(for b in boats where b.moored { b.cargo
+/// })`. The answer so far is a variable that no source names, and each turn that `where` picks has it stand for another
+/// value. [Bodies] walks the loop.
+module Gathering
+import Builtins
+import Writing
+import Core
+import Draft
+import Edges
+import Kinds
+import Lists
+import Operators
+import Types
+import Typing
+
+const nowhere: u32 = Core.nowhere
+
+// ---- What stands in the call
+
+/// Whether the loop [loop] has the parts that [way] goes by: where its `where` and its block stand, and whether it goes
+/// over a range. What is missing or too much is told.
+export positional fn has_parts(
+  c: &Writing.Writer,
+  node: u32,
+  way: Builtins.Way,
+  where_: u32,
+  body: u32,
+  loop: u32,
+) -> bool {
+  let name = c.s.word(node, 0)
+  let has_block = body != nowhere
+  if has_block and way == .count {
+    c.s.tell(.T018, body, "`count` takes no block\nhelp: Use `where` to choose what to count.\nplaceholder: ", "", "")
+    return false
+  }
+  if has_block and way == .positions {
+    c.s.tell(
+      .T018,
+      body,
+      "`positions` takes no block\nhelp: Use `where` to choose the elements whose bits are set.\nplaceholder: ",
+      "",
+      "",
+    )
+    return false
+  }
+  if where_ == nowhere and (way == .first or way == .position or way == .positions) {
+    c.s.tell(
+      .T018,
+      if has_block then body else loop,
+      if has_block and way == .first
+          then "`{a}` needs a `where`\nhelp: Put the condition after `where`. The block gives the result."
+          else "`{a}` needs a `where`\nhelp: Put the condition after `where`.",
+      name,
+      "",
+    )
+    return false
+  }
+  if has_block and way == .position {
+    c.s.tell(
+      .T018,
+      body,
+      "`first_position` takes no block\nhelp: The position is the result. To get a value from the item, use `first`.\nplaceholder: ",
+      "",
+      "",
+    )
+    return false
+  }
+  if has_block or way != .all { return true }
+  c.s.tell(
+    .T018,
+    loop,
+    "`all` needs a block\nhelp: The block says what has to hold in each turn, as in `all(for d in depths { d >= 4 })`.",
+    "",
+    "",
+  )
+  return false
+}
+
+/// Tells that `first_position` goes over a range, or over [people], which have no positions.
+export positional fn no_position(c: &Writing.Writer, loop: u32, people: bool, over: [u8]) {
+  c.s.tell(
+    .T018,
+    loop,
+    if people
+        then "`first_position` needs a list, and `{a}` is a population\nhelp: Members have IDs instead of positions: `first(for (id, one) in {a} where ... { id })`."
+        else "`first_position` needs a list, and this is a range\nhelp: Use `first`, which gives the number itself.",
+    over,
+    "",
+  )
+}
+
+/// Tells that no loop runs where the query [node] stands: in a constant or in a shader.
+export positional fn no_query(c: &Writing.Writer, node: u32) {
+  let name = c.s.word(node, 0)
+  if c.shades {
+    c.s.tell(.E003, node, "A shader cannot use {a}", c.s.kept.joined(["`", name, "`"]), "")
+  } else {
+    c.s.tell(
+      .E002,
+      node,
+      "A constant cannot run a loop for `{a}`\nhelp: Run the loop in a function or write its result here.",
+      name,
+      "",
+    )
+  }
+  let at = c.s.tree.span(node)
+  c.s.book.more(at.start, at.end, if name == "any" or name == "all" then "\nplaceholder: false" else "\nplaceholder: 0")
+}
+
+/// Tells that [one] stands where the query [node] needs a loop.
+export positional fn no_loop(c: &Writing.Writer, node: u32, one: u32) {
+  c.s.tell(
+    .T018,
+    one,
+    "`{a}` needs a loop\nhelp: Name what it goes over, as in `{a}(for it in items where it > 0)`.",
+    c.s.word(node, 0),
+    "",
+  )
+  let at = c.s.tree.span(node)
+  c.s.book.more(at.start, at.end, "\nplaceholder: 0")
+}
+
+// ---- What the answer is
+
+/// The type that a turn of [way] is due to give, where the answer goes to a place of the type [want], or 0.
+export positional fn due(c: &Writing.Writer, way: Builtins.Way, want: u32) -> u32 {
+  return match way {
+    any, all { c.s.plain(.bool) }
+    sum, first, less, more {
+      let is = c.s.row(want).is
+      if is.form == .maybe then is.of else want
+    }
+    else { 0 }
+  }
+}
+
+/// The answer in front of the first turn. The ways that go by what a turn gives have one of its type once that is known
+/// ([Draft.begins_with]).
+export positional fn begins_as(c: &Writing.Writer, way: Builtins.Way) -> u32 {
+  let d = &c.draft
+  return match way {
+    any { d.number(c.s.plain(.bool), 0) }
+    all { d.number(c.s.plain(.bool), 1) }
+    else { d.number(c.s.plain(.u32), 0) }
+  }
+}
+
+/// How many bits a block of [count] elements has to have, one for each: 8, 16, 32 or 64, or 0 for any other number.
+export positional fn bits_of(count: Edges.End) -> u32 {
+  return if count == Edges.of(8) then 8
+      else if count == Edges.of(16) then 16
+      else if count == Edges.of(32) then 32
+      else if count == Edges.of(64) then 64
+      else 0
+}
+
+/// The type of a set with a bit for each of [bits] elements.
+export positional fn set_type(c: &Writing.Writer, bits: u32) -> u32 {
+  return c.s.plain(if bits == 8 then .u8 else if bits == 16 then .u16 else if bits == 64 then .u64 else .u32)
+}
+
+/// The answer after a turn in which the loop is at [i], for the ways that ask nothing but where that is, or [nowhere].
+/// [now] is the answer before.
+export positional fn counted(
+  c: &Writing.Writer,
+  node: u32,
+  way: Builtins.Way,
+  now: u32,
+  i: u32,
+  from: u32,
+  until: u32,
+  want: u32,
+) -> u32 {
+  let d = &c.draft
+  let word = c.s.plain(.u32)
+  if way == .count { return d.add(now, d.number(word, 1), word) }
+  let at = d.subtract(i, from, d.type_of(i))
+  if way == .position {
+    let is = c.s.row(want).is
+    let place = if is.form == .maybe then is.of else want
+    if place != 0 and not Operators.is_whole(&c, place) {
+      Operators.mismatch(&c, Operators.value(&c, at, word), want, node)
+      return nowhere
+    }
+    let type = if place == 0 then word else place
+    Operators.fits(&c, at, type, node)
+    return d.pure(Core.Step(op = .least, type = Operators.bare(&c, type)), stack([at, at]))
+  }
+  let ends = d.subtract(until, from, d.type_of(until))
+  let bits = bits_of(d.constant(ends) else Edges.End())
+  if bits == 0 {
+    c.s.tell(
+      .T018,
+      c.s.first(c.s.first(c.s.part(node, 1))),
+      "`positions` needs a loop of 8, 16, 32 or 64 steps, a bit for each\nhelp: Go over a view of such a length, as in `block: [u8; 32]` or `text[at..][0..64]`.",
+      "",
+      "",
+    )
+    return nowhere
+  }
+  let type = set_type(&c, bits)
+  let one = d.pure(Core.Step(op = .shift_left, type = type), stack([d.number(type, 1), at]))
+  return d.pure(Core.Step(op = .bits_or, type = type), stack([now, one]))
+}
+
+/// The answer after a turn that gives [found], of the type that the place takes if [due] is one. [now] is the answer
+/// before, and [there] says whether there was one.
+export positional fn gathered(
+  c: &Writing.Writer,
+  node: u32,
+  way: Builtins.Way,
+  found: Writing.Found,
+  now: u32,
+  there: u32,
+  due: u32,
+  body: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  let at = if body == nowhere then node else body
+  if found.is == .nothing {
+    c.s.tell(.T022, at, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
+    return c.broken()
+  }
+  if way == .any or way == .all {
+    let is_truth = found.is == .value
+        and Operators.kind_of(&c, found.type) == .bool
+        and Operators.lanes_of(&c, found.type) == 1
+    if is_truth { return found }
+    Operators.mismatch(&c, found, c.s.plain(.bool), at)
+    return c.broken()
+  }
+  if way == .first { return first(&c, found, due, at) }
+  // A bare number is an `i32`, as everywhere.
+  var own = found
+  if own.is == .exact {
+    let type = if Operators.kind_of(&c, due).is_integer() then Operators.bare(&c, due)
+        else if own.by != 0 then own.by
+        else c.s.plain(.i32)
+    let value = Operators.constant_in(&c, own.exact, type, at)
+    if value == nowhere { return c.broken() }
+    own = Operators.value(&c, value, type)
+  }
+  let kind = Operators.kind_of(&c, own.type)
+  if own.is != .value or not (kind.is_integer() or kind.is_fixed()) or Operators.lanes_of(&c, own.type) != 1 {
+    c.s.tell(
+      .T006,
+      at,
+      "This query needs numbers, but its values are `{a}`\nhelp: Give it a number for each step.\nplaceholder: { 0 }",
+      Typing.told(&c.s, own.type),
+      "",
+    )
+    return c.broken()
+  }
+  let type = Operators.bare(&c, own.type)
+  let one = if kind.is_fixed() then Operators.rounded(&c, own.value, type, at) else own.value
+  // All partial sums are exact, so only the last one has to fit ([comes_to]).
+  if way == .sum { return Operators.value(&c, d.add(now, one, type), type) }
+  Operators.fits(&c, one, type, at)
+  // The first turn has nothing to compare with.
+  let asks: Core.Op = if way == .less then .less else .greater
+  let nearer = d.pure(Core.Step(op = asks, type = c.s.plain(.bool)), stack([one, now]))
+  let is_first = d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([there]))
+  let takes = d.pure(Core.Step(op = .bits_or, type = c.s.plain(.bool)), stack([is_first, nearer]))
+  return Operators.value(&c, d.pure(Core.Step(op = .select, type = type), stack([takes, one, now])), type)
+}
+
+// What a `first` gives in the turn that it picks.
+positional fn first(c: &Writing.Writer, found: Writing.Found, due: u32, node: u32) -> Writing.Found {
+  let row = c.s.row(found.type)
+  if row.is.form == .maybe {
+    c.s.tell(
+      .T032,
+      node,
+      "This value may be `none`, which already says that `first` found nothing\nhelp: Give it another value with `else`, or leave out the block and open it behind the loop.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  if row.is.form == .reference or row.traits & .in_place != .none {
+    c.s.tell(
+      .T011,
+      node,
+      "`first` cannot give what stays in memory\nhelp: Give its name or its index in the block.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let own = Operators.loaded(&c, found)
+  if own.is == .value and due == 0 { Operators.fits(&c, own.value, Operators.bare(&c, own.type), node) }
+  if own.is == .exact {
+    let type = if Operators.kind_of(&c, due) != .none then due else if own.by != 0 then own.by else c.s.plain(.i32)
+    let at = Operators.constant_in(&c, own.exact, type, node)
+    return if at == nowhere then c.broken() else Operators.value(&c, at, type)
+  }
+  if own.is != .value { return c.broken() }
+  if due != 0 and Operators.kind_of(&c, due) != .none {
+    let at = Operators.number_in(&c, own, due, node)
+    return if at == nowhere then c.broken() else Operators.value(&c, at, due)
+  }
+  return own
+}
+
+/// What the query [node] comes to, once its loop is over: the answer [result] of the type [type], and [there], whether
+/// there was one.
+export positional fn comes_to(
+  c: &Writing.Writer,
+  node: u32,
+  way: Builtins.Way,
+  type: u32,
+  result: u32,
+  there: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  if result == nowhere { return c.broken() }
+  match way {
+    less, more, first, position {
+      let maybe = Typing.optional(&c.s, type)
+      let all = stack(Lists.List(u32))
+      d.room.push(&all, there)
+      for k in 0..length(d.atoms_of(type)) { d.room.push(&all, d.atom(result, sat(u32(k)))) }
+      return Operators.value(&c, d.make(maybe, all.used()), maybe)
+    }
+    sum, count {
+      Operators.fits(&c, result, type, node)
+      return Operators.value(&c, result, type)
+    }
+    else { return Operators.value(&c, result, type) }
+  }
+}

@@ -1,0 +1,82 @@
+/// Begins with the code of a function, and keeps it when it is written.
+module Starting
+import Writing
+import Core
+import Chances
+import Keeping
+import Modules
+import Opening
+import Preparing
+import Reckoning
+import Signing
+import Stating
+
+const nowhere: u32 = Core.nowhere
+
+/// Begins with the code of the function [f], the one with the number [at].
+export positional fn begin(c: &Writing.Writer, at: u32, f: Modules.Function) {
+  Opening.end(&c)
+  Opening.again(&c, f.opens)
+  Signing.name_version(&c, f)
+  if f.role != .chosen { Preparing.all(&c, f.node) }
+  Reckoning.begin(&c)
+  c.is_constant = false
+  c.function = at
+  c.untils.clear()
+  c.makings.clear()
+  c.homes.clear()
+  c.named.clear()
+  c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
+  c.draws = f.role == .tick or f.role == .begin or f.role == .script
+  if f.role == .chosen { return }
+  let block = c.s.child(f.node, .Block)
+  split_names(&c, block)
+  if c.plays and c.s.m.state != 0 {
+    let d = &c.draft
+    c.state = d.pure(Core.Step(op = .state, type = d.place_type(c.s.m.state, true)), [])
+  }
+  // What a script begins with lies in the state.
+  if f.role != .script {
+    Chances.begin(&c, f.node, nowhere)
+    Stating.enter(&c, f)
+    Stating.asks(&c, f)
+  }
+  Keeping.begins(&c, f)
+}
+
+// Notes the names of the variables to whose members something in [block] is assigned.
+positional fn split_names(c: &Writing.Writer, block: u32) {
+  if block == nowhere { return }
+  for at in block..c.s.tree.node(block).next {
+    if c.s.kind(at) != .Assign { continue }
+    var one = c.s.first(at)
+    if c.s.kind(one) == .Invoke { one = c.s.first(c.s.part(c.s.part(one, 1), 0)) }
+    if c.s.kind(one) == .Binary { one = c.s.first(one) }
+    if c.s.kind(one) != .Select { continue }
+    while c.s.kind(one) == .Select bound nowhere { one = c.s.first(one) }
+    if c.s.kind(one) != .Name { continue }
+    let name = c.s.name(one, 0)
+    if not any(for had in c.split.used() { had == name }) { c.work.push(&c.split, name) }
+  }
+}
+
+/// Keeps the code that is written as that of the function [at], and tells what it asks and nobody proves.
+export positional fn keep(c: &Writing.Writer, at: u32) {
+  let d = &c.draft
+  if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  let to = &c.s.m.core
+  let code = Core.Code(
+    steps = c.s.kept.put_all(&to.steps, d.steps.used()),
+    values = c.s.kept.put_all(&to.values, d.values.used()),
+    regions = c.s.kept.put_all(&to.regions, d.regions.used()),
+    operands = c.s.kept.put_all(&to.operands, d.operands.used()),
+    numbers = c.s.kept.put_all(&to.numbers, d.numbers.used()),
+    ways = c.s.kept.put_all(&to.ways, d.ways.used()),
+    handed = c.s.kept.put_all(&to.handed, d.handed.used()),
+  )
+  if let own = &c.s.m.functions.used()[at] {
+    own.code = code
+    own.state = .known
+  }
+  Opening.end(&c)
+}

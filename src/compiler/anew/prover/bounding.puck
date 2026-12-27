@@ -1,0 +1,272 @@
+/// Whether a number is proved to lie between two ends, also where an end is a number that a declaration leaves open,
+/// and what is learned where it does. Each question is one proof or two ([Relations.Relations.proves]).
+module Bounding
+import Bounds
+import Contents
+import Core
+import Edges
+import Pir
+import Proof
+import Relations
+
+const nowhere: u32 = Core.nowhere
+
+// Learns of the atom [v] that it lies between the ends of [type] where these are numbers that are left open.
+export positional fn between_ends(k: &Proof.Knowledge, v: u32, type: u32) {
+  if length(type_ends(&k, type)) == 0 { return }
+  for side in 0..2 {
+    let s = stack(Relations.Sum)
+    if past(&k, v, type, side == 0, &s) { k.r.learn(&s) }
+  }
+}
+
+// Whether the value [v] is proved to lie in [to].
+export positional fn fits(k: &Proof.Knowledge, v: u32, to: Bounds.Range) -> bool {
+  if to.is_empty() { return k.r.is_idle }
+  let x = Proof.range_of(&k, v)
+  return (x.high.is_within(to.high) or is_within(&k, v, 1, to.high))
+      and (to.low.is_within(x.low) or is_within(&k, v, -1, to.low.turned()))
+}
+
+// Whether so many [times] the value [v] is proved to be no more than [end], which can be further off than a sum counts.
+positional fn is_within(k: &Proof.Knowledge, v: u32, times: i256, end: Edges.End) -> bool {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, times)
+  if let near = Relations.counted(end) {
+    s.more(Proof.opposite(near))
+    return not s.is_far and k.r.proves(&s)
+  }
+  return not s.is_far and k.r.most_of(&s).is_within(end)
+}
+
+// The atom that is the number [type], one that a declaration leaves open or that is made of such. With [given] it is
+// that of another function, for which nothing is known of what it is made of.
+export positional fn amount_atom(k: &Proof.Knowledge, type: u32, given: u32) -> u32 depth 32 bound 4096 {
+  let spot = k.c.spot(Contents.Spot(
+    is = .amount,
+    nth = type,
+    index = if given == 0 then nowhere else given,
+    type = type,
+  ))
+  let had = k.c.known(spot)
+  if had != nowhere { return had }
+  let atom = k.r.new_atom(Proof.limits(&k, type))
+  k.c.hold(spot, atom)
+  let is = Proof.row(&k, type).is
+  let types = &k.types[0] else { return atom }
+  let parts = types.types(is.by)
+  let op = Pir.Op(wrap(u8(is.lanes))) else .nothing
+  if is.form != .measure or length(parts) != 2 or given != 0 { return atom }
+  let by = Proof.row(&k, parts[1]).is
+  if op == .divide and by.form == .measure and by.by == 0 and by.count > 0 {
+    // by * q <= a <= by * q + by - 1
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    put_amount_in(&k, &s, parts[0], 0, -1)
+    s.put(atom, by.count)
+    k.r.learn(&s)
+    Relations.clear(&s)
+    put_amount_in(&k, &s, parts[0], 0, 1)
+    s.put(atom, -i256(by.count))
+    s.more(1 - i256(by.count))
+    k.r.learn(&s)
+  }
+  if op == .least or op == .greatest {
+    for part in parts {
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      put_amount_in(&k, &s, part, 0, if op == .least then -1 else 1)
+      s.put(atom, if op == .least then 1 else -1)
+      k.r.learn(&s)
+    }
+  }
+  return atom
+}
+
+export positional fn learned_gap(k: &Proof.Knowledge, a: u32, b: u32, gap: Edges.End) {
+  let most = Relations.counted(gap) else { return }
+  if gap.is_far() { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  Proof.add_atom(&k, &s, a, 1)
+  Proof.add_atom(&k, &s, b, -1)
+  s.more(Proof.opposite(most))
+  // What the ranges say is no news.
+  if s.is_far or not Edges.End().is_below(k.r.highest(&s)) { return }
+  k.r.learn(&s)
+}
+
+// The number that the run [given] of types has for [type], if that is left open. It is one of the function here, also
+// where both are called the same.
+positional fn opened_by(k: &Proof.Knowledge, given: u32, type: u32) -> u32? {
+  if given == 0 or Proof.row(&k, type).is.form != .open { return none }
+  let types = &k.types[0] else { return none }
+  return types.types(given)[Proof.row(&k, type).is.count] else none
+}
+
+// Adds the number that the type [type] is so many [times] to [s]. What a function leaves open is what the run [given]
+// of types has for it, unless that is 0.
+export positional fn put_amount(k: &Proof.Knowledge, s: &Relations.Sum, type: u32, given: u32, times: i256) {
+  put_amount_in(&k, &s, type, given, times) else { s.is_far = true }
+}
+
+positional fn put_amount_in(
+  k: &Proof.Knowledge,
+  s: &Relations.Sum,
+  type: u32,
+  given: u32,
+  times: i256,
+) depth 32 bound 4096 {
+  if let own = opened_by(&k, given, type) {
+    put_amount_in(&k, &s, own, 0, times)
+    return
+  }
+  let is = Proof.row(&k, type).is
+  let types = &k.types[0] else { return }
+  if is.form == .measure and is.by == 0 {
+    let made = times * is.count else {
+      s.is_far = true
+      return
+    }
+    s.more(made)
+    return
+  }
+  let parts = types.types(is.by)
+  let op = Pir.Op(wrap(u8(is.lanes))) else .nothing
+  let less = Proof.opposite(times)
+  if is.form == .measure and (op == .add or op == .subtract) and length(parts) == 2 {
+    put_amount_in(&k, &s, parts[0], given, times)
+    put_amount_in(&k, &s, parts[1], given, if op == .add then times else less)
+    return
+  }
+  if is.form == .measure and op == .multiply and length(parts) == 2 {
+    for nth in 0..2 {
+      let by = Proof.row(&k, parts[nth]).is
+      if by.form != .measure or by.by != 0 { continue }
+      let made = times * by.count else {
+        s.is_far = true
+        return
+      }
+      put_amount_in(&k, &s, parts[1 - nth], given, made)
+      return
+    }
+  }
+  s.put(k.r.root(amount_atom(&k, type, given)), times)
+}
+
+// Whether [a] is at most [b], two numbers that can count in different steps.
+export positional fn at_most(k: &Proof.Knowledge, a: u32, b: u32) -> bool {
+  let p = Proof.unit_of(&k, a)
+  let q = Proof.unit_of(&k, b)
+  if Proof.range_of(&k, a).high.is_ratio_within(p, Proof.range_of(&k, b).low, q) { return true }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add_apart(&s, a, b)
+  return k.r.proves(&s)
+}
+
+export positional fn is_least(k: &Proof.Knowledge, v: u32, low: i256) -> bool {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, -1)
+  s.more(low)
+  return not s.is_far and k.r.proves(&s)
+}
+
+export positional fn is_most(k: &Proof.Knowledge, v: u32, high: i256) -> bool {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  s.more(Proof.opposite(high))
+  return not s.is_far and k.r.proves(&s)
+}
+
+// Puts into [s] what is at most 0 if [v] is no greater than the greatest number of the type [type] ([is_high]), or no
+// less than its least. Returns `false` where that end is further off than a sum counts. Then [s] says only what the
+// ranges know here, for a proof: nothing follows from it, and least of all that something is not so.
+export positional fn past(k: &Proof.Knowledge, v: u32, type: u32, is_high: bool, s: &Relations.Sum) -> bool {
+  let limits = Proof.limits(&k, type)
+  let by = type_ends(&k, type)
+  Relations.clear(&s)
+  Proof.add_atom(&k, &s, v, if is_high then 1 else -1)
+  let open = by[if is_high then 1 else 0] else 0
+  if open != 0 {
+    put_amount(&k, &s, open, 0, if is_high then -1 else 1)
+    return true
+  }
+  let end = Relations.counted(if is_high then limits.high else limits.low) else {
+    let x = Proof.range_there(&k, v)
+    let is_so = if is_high then x.high.is_within(limits.high) or k.r.most_of(&s).is_within(limits.high)
+        else limits.low.is_within(x.low) or k.r.most_of(&s).is_within(limits.low.turned())
+    Relations.clear(&s)
+    s.more(if is_so then 0 else 1)
+    return false
+  }
+  s.more(if is_high then Proof.opposite(end) else end)
+  return true
+}
+
+// The numbers left open that are the ends of [type], or 0 for one that is known.
+export positional fn type_ends(k: &Proof.Knowledge, type: u32) -> [u32] {
+  let types = &k.types[0] else { return [] }
+  let is = types.row(type).is
+  return if is.form == .plain then types.types(is.by) else []
+}
+
+export positional fn fits_type(k: &Proof.Knowledge, v: u32, type: u32) -> bool {
+  let limits = Proof.limits(&k, type)
+  let is_open = length(type_ends(&k, type)) > 0
+  let x = Proof.range_of(&k, v)
+  let has = Proof.unit_of(&k, v)
+  let due = Proof.step_of(&k, type)
+  // A formula counts other steps than the type that it goes to.
+  if has != due {
+    return limits.low.is_ratio_within(due, x.low, has) and x.high.is_ratio_within(has, limits.high, due)
+  }
+  if not is_open and x.within(limits) { return true }
+  for side in 0..2 {
+    let s = stack(Relations.Sum)
+    let _ = past(&k, v, type, side == 0, &s)
+    if s.is_far or not k.r.proves(&s) { return by_lanes(&k, v, limits) }
+  }
+  return true
+}
+
+// Whether each lane of the vector [v] lies in [limits].
+export positional fn by_lanes(k: &Proof.Knowledge, v: u32, limits: Bounds.Range) -> bool {
+  let lanes = min(Proof.row(&k, k.body.value(v).type).is.lanes, 4)
+  if lanes < 2 { return false }
+  let low = Relations.counted(limits.low) else { return false }
+  let high = Relations.counted(limits.high) else { return false }
+  for lane in 1..=lanes {
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    k.r.add(&s, v, lane, 1)
+    s.more(Proof.opposite(high))
+    if s.is_far or not k.r.proves(&s) { return false }
+    Relations.clear(&s)
+    k.r.add(&s, v, lane, -1)
+    s.more(low)
+    if s.is_far or not k.r.proves(&s) { return false }
+  }
+  return true
+}
+
+// Learns that [v] is at least [low].
+export positional fn is_from(k: &Proof.Knowledge, v: u32, low: i256) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, -1)
+  s.more(low)
+  k.r.learn(&s)
+}
+
+// Learns that [v] is at most [high].
+export positional fn is_to(k: &Proof.Knowledge, v: u32, high: i256) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  s.more(Proof.opposite(high))
+  k.r.learn(&s)
+}

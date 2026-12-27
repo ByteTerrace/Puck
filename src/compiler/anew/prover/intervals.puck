@@ -1,0 +1,143 @@
+/// Between which numbers quotients, roots, shifts and counts of bits lie. Numbers alone: nothing here knows a function.
+///
+/// Each costs a few products of 64 bits, but for a root, which takes 128 of them.
+module Intervals
+import Bounds
+import Core
+import Edges
+import Relations
+
+// Between which numbers the low bits of a number of [x] lie at the set bits of one of [mask]: these are some of its
+// bits, and of a mask that is known only as many as the number has.
+export positional fn deposited(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
+  let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
+  if not mask.is_one() { return Bounds.between(0, bits) }
+  return Bounds.between(0, deposit(low_ones(64 - lzcnt(u64(clamp(x.high.near(), 0, greatest(u64))))), bits))
+}
+
+// The same for the bits of a number of [x] at the set bits of the mask, one next to the other from the lowest place on.
+// None of them goes up.
+export positional fn gathered(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
+  let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
+  let count = if mask.is_one() then popcount(bits) else 64 - lzcnt(bits)
+  return Bounds.between(0, min(u64(clamp(x.high.near(), 0, greatest(u64))), low_ones(count)))
+}
+
+positional fn low_ones(count: u64 in 0..=64) -> u64 {
+  return if count == 0 then 0 else greatest(u64) >> (64 - count)
+}
+
+// How many bits of a number of [x], which has [width], the step [op] counts.
+export positional fn bits_counted(op: Core.Op, x: Bounds.Range, width: i256 in 0..=256) -> Bounds.Range {
+  let all = Bounds.between(0, width)
+  let is_some = x.excludes_zero()
+  if op == .trailing_zeros { return if is_some then Bounds.between(0, max(width, 1) - 1) else all }
+  if x.low.near() < 0 or x.high.is_far() {
+    return if is_some and op == .leading_zeros then Bounds.between(0, max(width, 1) - 1) else all
+  }
+  // Of a number that is not below zero the highest bit says it.
+  let high = bits_in(x.high)
+  if op == .count_ones { return Bounds.between(if is_some then 1 else 0, high) }
+  return Bounds.between(max(width - high, 0), max(width - bits_in(x.low), 0))
+}
+
+// How many bits the number [n] needs, which is not below zero.
+positional fn bits_in(n: Edges.End) -> i256 in 0..=256 {
+  let whole: u256 = n.bits()
+  return 256 - i256(lzcnt(whole))
+}
+
+/// The numbers of [range], of whose steps [from] are the number 1, in steps of which [to] are, rounded outward.
+export positional fn in_steps(range: Bounds.Range, from: Edges.End, to: Edges.End) -> Bounds.Range {
+  if from == to or range.is_empty() { return range }
+  let by = Edges.common_divisor(from, to)
+  let up = to.quotient(by)
+  let down = from.quotient(by)
+  let whole = Bounds.Range(low = range.low.times(up), high = range.high.times(up)).sure()
+  let low = floor(whole.low, down)
+  let high = floor(whole.high.turned(), down).turned()
+  return Bounds.Range(low = low, high = high, nonzero = range.nonzero)
+}
+
+// The greatest whole number that is no more than [a] over [by], which is above zero. An [a] that goes on without an end
+// is an end of a range on that side ([Bounds.sure]), and stays one.
+export positional fn floor(a: Edges.End, by: Edges.End) -> Edges.End {
+  if a.is_far() or by == Edges.of(1) { return a }
+  let made = a.quotient(by)
+  return if a.near() < 0 and made.times(by) != a then made.more(-1) else made
+}
+
+// The whole number nearest to [a] over [by], the even one of two.
+export positional fn nearest(a: Edges.End, by: Edges.End) -> Edges.End {
+  if a.is_far() or by == Edges.of(1) { return a }
+  let below = floor(a, by)
+  let rest = a.minus(below.times(by))
+  let twice = rest.times(Edges.of(2))
+  let is_odd = below.rest(Edges.of(2)) != Edges.End()
+  return if by.is_below(twice) or (twice == by and is_odd) then below.more(1) else below
+}
+
+// The greatest whole number whose square is no more than [n], or 0 for less than nothing.
+export positional fn root_of(n: Edges.End) -> Edges.End {
+  if n.near() <= 0 { return Edges.End() }
+  if not n.is_within(Edges.positive(greatest(u256))) { return Edges.most }
+  let whole: u256 = n.bits()
+  var root: u128 = 0
+  for k in 0..128 {
+    let next = root | (1u128 << (127 - k))
+    if mul_wide(next, next) <= whole { root = next }
+  }
+  return Edges.positive(root)
+}
+
+// Where the quotient of a number of [x] by one of [y] lies, of whose steps [p] and [q] are the number 1, in steps of
+// which [unit] are. Nothing is divided by zero.
+export positional fn quotients(
+  x: Bounds.Range,
+  y: Bounds.Range,
+  p: Edges.End,
+  q: Edges.End,
+  unit: Edges.End,
+) -> Bounds.Range {
+  var all = Bounds.nothing
+  // a / p over b / q, in steps of which [unit] are 1: a * times over b * down.
+  let by = Edges.common_divisor(q, p)
+  let left = p.quotient(by)
+  let more = Edges.common_divisor(unit, left)
+  let times = q.quotient(by).times(unit.quotient(more))
+  let down = left.quotient(more)
+  // Below zero and above it the ends of the divisor say where the ends lie.
+  for side in 0..2 {
+    let part = if side == 0 then y.meet(Bounds.from(Edges.of(1))) else y.meet(Bounds.up_to(Edges.of(-1)))
+    if part.is_empty() { continue }
+    for a in stack([x.low, x.high]) {
+      for b in stack([part.low, part.high]) {
+        if a.is_far() or b.is_far() { return Bounds.any }
+        let over = (if side == 0 then a else a.turned()).times(times)
+        let under = b.size().times(down)
+        if over.is_far() or under.is_far() { return Bounds.any }
+        let low = floor(over, under)
+        let high = floor(over.turned(), under).turned()
+        all = all.join(Bounds.Range(low = low, high = high))
+      }
+    }
+  }
+  // Each end can be apart from zero and what lies between them not.
+  return if all.is_empty() then all else Bounds.Range(low = all.low, high = all.high)
+}
+
+// Of a number of [range] two to the power of it.
+export positional fn powers(range: Bounds.Range) -> Bounds.Range {
+  if range.low.near() < 0 or range.high.near() > 200 { return Bounds.Range() }
+  return Bounds.Range(
+    low = Edges.power(clamp(range.low.near(), 0, 255)),
+    high = Edges.power(clamp(range.high.near(), 0, 255)),
+  )
+}
+
+// The greatest whole number that is no more than [a] over [by], or less than that if it [is_strict].
+export positional fn below(a: Edges.End, by: Edges.End, is_strict: bool) -> Edges.End {
+  let whole = Relations.counted(by) else { return Edges.most }
+  let end = a.as_high()
+  return Relations.floor(if is_strict then end.more(-1) else end, max(whole, 1))
+}

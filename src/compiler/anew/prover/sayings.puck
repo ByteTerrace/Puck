@@ -1,0 +1,162 @@
+/// What the clauses of a function say in the numbers of the code here: of a call, of the function itself and of what it
+/// gives back. A clause has at most four names, so each question is a handful of look-ups.
+module Sayings
+import Bounding
+import Bounds
+import Core
+import Modules
+import Proof
+import Relations
+import Spans
+
+const nowhere: u32 = Core.nowhere
+
+// Learns what the function of the call [own] promises of its result [v]. Of one that may be none that is only so where
+// there is one.
+export positional fn claimed(k: &Proof.Knowledge, own: Core.Step, v: u32) {
+  let f = Proof.callee(&k, own)
+  let is_sure = Proof.row(&k, k.body.value(v).type).is.form != .maybe
+  let flag = if is_sure then nowhere else Proof.atom_of(&k, v, 0)
+  let from = k.facts.count
+  for claim in f.claims.each(k.heads.claims) {
+    if not claim.of_result { continue }
+    let s = stack(Relations.Sum)
+    if not claim_of(&k, f, claim, own, v, &s) { continue }
+    if is_sure {
+      k.r.learn(&s)
+    } else if flag != nowhere {
+      k.room.push(&k.facts, Proof.Kept(terms = k.room.put_all(&k.terms, s.used()), plus = s.plus))
+    }
+  }
+  if k.facts.count == from { return }
+  let way = Proof.Way(inner = Spans.since(at = from, end = k.facts.count))
+  // Two rows for the flag: what is known if it is set, and that it may not be.
+  k.room.push(&k.takens, Proof.Taken(value = flag, range = Bounds.exactly(0)))
+  k.room.push(&k.takens, Proof.Taken(value = flag, range = Bounds.exactly(1), writes = nowhere, way = way))
+}
+
+// Puts what [claim] of the function [f] says into [s], for the operands of [own] and the result [v]. Returns `false`
+// where it names what nobody asked for.
+positional fn claim_of(
+  k: &Proof.Knowledge,
+  f: Modules.Function,
+  claim: Modules.Claim,
+  own: Core.Step,
+  v: u32,
+  s: &Relations.Sum,
+) -> bool {
+  Relations.clear(&s)
+  s.more(claim.plus)
+  for term in claim.terms.each(k.heads.terms) {
+    if term.of == Modules.amount {
+      Bounding.put_amount(&k, &s, term.atom, if own.op == .call then own.other else 0, term.times)
+      continue
+    }
+    let whole = if term.of == Modules.result then v else k.body.read(own, operand_of(&k, f, term.of))
+    let said = if term.of == Modules.result then f.gives else Proof.param_type(&k, f, term.of)
+    let atom = if whole == nowhere then nowhere else Proof.atom_of(&k, whole, atom_in(&k, whole, said, term))
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, term.times)
+  }
+  return not s.is_far
+}
+
+// Which operand of a call of [f] is for the parameter [nth]. A block is none.
+positional fn operand_of(k: &Proof.Knowledge, f: Modules.Function, nth: u32) -> u32 {
+  return count(for at in 0..nth where Proof.row(&k, Proof.param_type(&k, f, at)).is.form != .behaviour)
+}
+
+// Puts what [claim] says of the result [v] into [s]. Returns `false` where it names what nobody asked for.
+export positional fn given_sum(k: &Proof.Knowledge, claim: Modules.Claim, v: u32, s: &Relations.Sum) -> bool {
+  Relations.clear(&s)
+  s.more(claim.plus)
+  for term in claim.terms.each(k.heads.terms) {
+    if term.of == Modules.amount {
+      Bounding.put_amount(&k, &s, term.atom, 0, term.times)
+      continue
+    }
+    let whole = if term.of == Modules.result then v else param_value(&k, term.of)
+    let said = if term.of == Modules.result then said_gives(&k) else Proof.param_type(&k, k.f, term.of)
+    let atom = given_atom(&k, whole, atom_in(&k, whole, said, term))
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, term.times)
+  }
+  return not s.is_far
+}
+
+// The type of the result of which the claims of the function speak.
+export positional fn said_gives(k: &Proof.Knowledge) -> u32 { return if k.f.said != 0 then k.f.said else k.f.gives }
+
+// Which atom of the value [v] the [term] of a claim names, which was said of the type [said]. One that may be none has
+// a flag in front of what it is, and what the function leaves open can be a struct here.
+export positional fn atom_in(k: &Proof.Knowledge, v: u32, said: u32, term: Modules.Term) -> u32 {
+  if v == nowhere { return term.atom }
+  let type = k.body.value(v).type
+  let is_maybe = term.of == Modules.result and Proof.row(&k, type).is.form == .maybe
+  let nth = if is_maybe then sat(term.atom + 1) else term.atom
+  let types = &k.types[0] else { return nth }
+  return types.atom_in(said, type, nth)
+}
+
+// Whether the least number of the type of the result is one that [claim] allows, which says where its range ends.
+export positional fn has_room(k: &Proof.Knowledge, claim: Modules.Claim) -> bool {
+  if not claim.is_end { return false }
+  let is = Proof.row(&k, k.f.gives).is
+  let of = if is.form == .maybe then is.of else k.f.gives
+  let low = Relations.counted(Proof.limits(&k, of).low) else { return false }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.more(claim.plus)
+  s.more(low)
+  for term in claim.terms.each(k.heads.terms) {
+    if term.of == Modules.result { continue }
+    if term.of == Modules.amount {
+      Bounding.put_amount(&k, &s, term.atom, 0, term.times)
+      continue
+    }
+    let whole = param_value(&k, term.of)
+    let atom = given_atom(&k, whole, atom_in(&k, whole, Proof.param_type(&k, k.f, term.of), term))
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, term.times)
+  }
+  return not s.is_far and k.r.proves(&s)
+}
+
+// Whether [v] is known to be none.
+export positional fn is_nothing(k: &Proof.Knowledge, v: u32) -> bool {
+  if Proof.row(&k, k.body.value(v).type).is.form != .maybe { return false }
+  let flag = Proof.atom_of(&k, v, 0)
+  return flag != nowhere and k.r.range(flag) == Bounds.exactly(0)
+}
+
+// The atom [nth] of [v], also of a value that is made of others.
+export positional fn given_atom(k: &Proof.Knowledge, v: u32, nth: u32) -> u32 {
+  return if v == nowhere then nowhere else Proof.atom_of(&k, v, nth)
+}
+
+// The value of the parameter [nth] of the function.
+export positional fn param_value(k: &Proof.Knowledge, nth: u32) -> u32 {
+  let all = k.body.values
+  return first(for v in 0..u32(min(length(all), greatest(u32))) where all[v].is == .param and all[v].of == nth)
+      else nowhere
+}
+
+// The sum that the check [own] of a claim asks to be at most 0. Its operands are the numbers that the claim names.
+export positional fn asked_sum(k: &Proof.Knowledge, claim: Modules.Claim, own: Core.Step, s: &Relations.Sum) {
+  Relations.clear(&s)
+  s.more(claim.plus)
+  var nth: u32 = 0
+  for term in claim.terms.each(k.heads.terms) {
+    let v = k.body.read(own, nth)
+    wrap(nth += 1)
+    if v == nowhere {
+      if term.of == Modules.amount {
+        Bounding.put_amount(&k, &s, term.atom, own.type, term.times)
+      } else {
+        s.is_far = true
+      }
+      continue
+    }
+    k.r.add(&s, v, term.lane, term.times)
+  }
+}

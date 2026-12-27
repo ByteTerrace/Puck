@@ -1,0 +1,215 @@
+/// The interface that a module implements, and whether the module does what that declares. Others call the module by
+/// the interface and prove what that says, so whatever the module asks beyond it nobody would prove.
+///
+///     interface Os platform { fn windows() -> bool }
+///     raw module Headless implements Os
+///     export fn windows() -> bool { return false }
+///
+/// One look for each function of the interface.
+module Conforming
+import Bounds
+import Core
+import Lists
+import Modules
+import Spellings
+import Subjects
+import Typing
+
+const nowhere: u32 = Core.nowhere
+
+/// Notes which interface the module of [c] implements, which begins at [node], and tells if there is none of that name,
+/// or if that is one for a system and the module is not raw.
+export positional fn begin(s: &Subjects.Subject, node: u32) {
+  if s.m.is_interface {
+    s.m.is_platform = s.word(node, 2) == "platform"
+    return
+  }
+  if s.tree.tokens.text(header(&s, node, 2)) != "implements" { return }
+  s.m.implements = s.run(s.tree.tokens.text(header(&s, node, 3)))
+  let at = interface_at(&s)
+  if at == nowhere {
+    missing(&s, node)
+    return
+  }
+  let m = &s.home_of(at)[0] else { return }
+  if not m.is_platform or s.tree.tokens.text(s.tree.node(node).first) == "raw" { return }
+  s.tell_at(
+    .E012,
+    header(&s, node, 3),
+    "Only a `raw` module can implement a platform interface\nhelp: Import the interface if you only need to call it.",
+    "",
+    "",
+  )
+  let start = s.tree.span(node).start
+  s.book.more(start, start, "\nplaceholder: raw ")
+}
+
+// The interface that the module implements among [Subjects.Subject.others], or [nowhere].
+positional fn interface_at(s: &Subjects.Subject) -> u32 {
+  let name = s.m.implements
+  return first_position(for one in s.others where one.is_interface and one.name == name) else nowhere
+}
+
+// The token [nth] of the head of the module [node], behind the word `raw` if it has that.
+positional fn header(s: &Subjects.Subject, node: u32, nth: u32 in 0..=3) -> u32 {
+  let first = s.tree.node(node).first
+  let behind = if s.tree.tokens.text(first) == "raw" then nth + 1 else nth
+  return sat(first + behind)
+}
+
+positional fn missing(s: &Subjects.Subject, node: u32) {
+  let asked = s.text(s.m.implements)
+  let best = stack(Spellings.Closest(word = asked))
+  for one in s.others { if one.is_interface { best.offer(s.text(one.name)) } }
+  let near = best.name
+  let at = header(&s, node, 3)
+  if near != "" {
+    s.tell_at(.N015, at, "Cannot find interface `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", asked, near)
+    return
+  }
+  let say = "Cannot find interface `{a}`\nhelp: Include the file declaring that interface on the command line."
+  s.tell_at(.N015, at, say, asked, "")
+  s.book.more(s.tree.tokens.token(sat(at - 1)).start, s.tree.tokens.token(at).end, "\nplaceholder: ")
+}
+
+/// Tells what the module of [c], which begins at [node], shows otherwise than its interface declares. All of it was
+/// read by now.
+export positional fn all(s: &Subjects.Subject, node: u32) {
+  if s.m.implements == 0 { return }
+  let there = interface_at(&s)
+  if there == nowhere { return }
+  let m = &s.home_of(there)[0] else { return }
+  let own = stack(Lists.List(u32))
+  let rows = stack(Lists.List(u32))
+  shown(&s, &own, &rows)
+  let asked = stack(Lists.List(u32))
+  let wants = stack(Lists.List(u32))
+  for k in 0..m.functions.count {
+    s.work.push(&asked, (m.functions.get(k) else Modules.Function()).name)
+    s.work.push(&wants, k)
+  }
+  if not are_named(&s, node, own.used(), asked.used()) { return }
+  for k in 0..rows.count {
+    let f = s.m.functions.get(rows.get(k) else nowhere) else { break }
+    let want = m.functions.get(wants.get(k) else nowhere) else { break }
+    if not is_alike(&s, f, &m, want) {
+      let say = "Function `{a}` has signature `{b}`, but interface `{c}` declares `{d}`"
+      s.book.c = s.text(s.m.implements)
+      s.book.d = signature(&s, want.params.of(m.params.used()) else [], want.gives)
+      let own_way = signature(&s, f.params.of(s.m.params.used()) else [], f.gives)
+      s.tell_at(.T025, header(&s, node, 1), say, s.kept.joined([s.text(own_name(&s)), ".", s.text(f.name)]), own_way)
+      return
+    }
+    if any(for claim in f.claims.each(s.m.claims.used()) { not claim.of_result }) {
+      let say = "Function `{a}` says facts of its parameters, and interface `{b}` does not: whoever calls it by the interface proves nothing"
+      s.tell_at(.T025, header(&s, node, 1), say, s.text(f.name), s.text(s.m.implements))
+      return
+    }
+  }
+}
+
+positional fn own_name(s: &Subjects.Subject) -> u32 { return (s.others[s.here] else Modules.Shown(name = 0)).own }
+
+// Puts the names of all that the module shows into [names], and of its functions which ones these are into [rows]. They
+// stand in the order of the source, functions first.
+positional fn shown(s: &Subjects.Subject, names: &Lists.List(u32), rows: &Lists.List(u32)) {
+  for k in 0..s.m.functions.count {
+    let f = s.m.functions.get(k) else { break }
+    if f.marks & .exported == .none or f.marks & .imported != .none or f.whole != nowhere or f.opens != 0 { continue }
+    if f.role != .plain or f.first != nowhere { continue }
+    s.work.push(&names, f.name)
+    s.work.push(&rows, k)
+  }
+  for one in s.m.scripts.used() {
+    let f = s.m.functions.get(one.function) else { continue }
+    if f.marks & .exported != .none { s.work.push(&names, one.name) }
+  }
+  for f in s.m.functions.used() {
+    let is_open = f.opens != 0 or f.first != nowhere
+    if is_open
+        and f.role == .plain
+        and f.whole == nowhere
+        and f.marks & .exported != .none
+        and f.marks & .imported == .none {
+      s.work.push(&names, f.name)
+    }
+  }
+  for one in s.m.declared.used() { if one.is_exported { s.work.push(&names, one.name) } }
+  for one in s.m.constants.used() { if one.is_exported and one.there == nowhere { s.work.push(&names, one.name) } }
+}
+
+// Whether the module shows the functions [asked] in their order and nothing else, by the names [own]. Tells what is
+// otherwise.
+positional fn are_named(s: &Subjects.Subject, node: u32, own: [u32], asked: [u32]) -> bool {
+  let words = stack(Lists.List(u8))
+  let is_short = put_others(&s, &words, "missing ", asked, own)
+  let is_long = put_others(&s, &words, if is_short then "; unexpected " else "unexpected ", own, asked)
+  if is_short or is_long {
+    s.book.c = words.used()
+    s.tell_at(
+      .N014,
+      header(&s, node, 1),
+      "Module `{a}` does not match interface `{b}`: {c}",
+      s.text(own_name(&s)),
+      s.text(s.m.implements),
+    )
+    return false
+  }
+  if own == asked { return true }
+  put_names(&s, &words, " exports ", own)
+  s.kept.push_all(&words, s.kept.joined([", but interface `", s.text(s.m.implements)]))
+  put_names(&s, &words, "` declares ", asked)
+  s.kept.push_all(&words, " in that order")
+  s.tell_at(.N014, header(&s, node, 1), "Module `{a}`{b}", s.text(own_name(&s)), words.used())
+  return false
+}
+
+// Puts those of [all] that are not among [others] behind [to], with [before] in front, and returns whether there are any.
+positional fn put_others(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8], all: [u32], others: [u32]) -> bool {
+  let left = stack(Lists.List(u32))
+  for one in all { if not any(for other in others { other == one }) { s.work.push(&left, one) } }
+  put_names(&s, &to, before, left.used())
+  return left.count > 0
+}
+
+positional fn put_names(s: &Subjects.Subject, to: &Lists.List(u8), before: [u8], names: [u32]) {
+  if length(names) == 0 { return }
+  s.kept.push_all(&to, before)
+  for k in 0..length(names) {
+    s.kept.push_all(&to, if k == 0 then "`" else ", `")
+    s.kept.push_all(&to, s.text(names[k]))
+    s.kept.push(&to, '`')
+  }
+}
+
+// Whether the function [f] takes and gives the same as [want], which the interface [m] declares.
+positional fn is_alike(s: &Subjects.Subject, f: Modules.Function, m: &Modules.Module, want: Modules.Function) -> bool {
+  let one = f.params.of(s.m.params.used()) else []
+  let two = want.params.of(m.params.used()) else []
+  if length(one) != length(two) or f.gives != want.gives { return false }
+  for k in 0..min(length(one), length(two)) { if one[k].type != two[k].type { return false } }
+  return true
+}
+
+positional fn signature(s: &Subjects.Subject, params: [Modules.Param], gives: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  s.kept.push_all(&to, "fn(")
+  for k in 0..length(params) {
+    if k > 0 { s.kept.push_all(&to, ", ") }
+    put_type(&s, &to, params[k].type)
+  }
+  s.kept.push_all(&to, ") -> ")
+  if gives == 0 { s.kept.push_all(&to, "()") } else { put_type(&s, &to, gives) }
+  return to.used()
+}
+
+// A range belongs to the signature, so that two of one type can differ by it.
+positional fn put_type(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) {
+  s.kept.push_all(&to, Typing.told(&s, type))
+  let is = s.row(type).is
+  if is.form != .plain or not is.kind.is_integer() or s.limits(type) == Bounds.full(is.kind) { return }
+  let range = Typing.shown_range(&s, is.kind, s.limits(type))
+  s.kept.push_all(&to, " in ")
+  // It stands inside the quotes of the signature.
+  s.kept.push_all(&to, range[1..sat(length(range) - 1)] else range)
+}

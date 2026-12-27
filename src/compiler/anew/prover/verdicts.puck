@@ -1,0 +1,370 @@
+/// What becomes of each check: whether it holds here, what is noted for one that may fail, and what is known from there
+/// on. One proof for each check, and some hundred checks in a long function.
+module Verdicts
+import Bounding
+import Bounds
+import Core
+import Edges
+import Intervals
+import Kinds
+import Meetings
+import Modules
+import Premises
+import Proof
+import Relations
+import Results
+import Sayings
+import Whereabouts
+
+const nowhere: u32 = Core.nowhere
+
+// Asks what the function promises of what it gives back, where the step [own] at [at] leaves it.
+export positional fn promised(k: &Proof.Knowledge, at: u32, own: Core.Step) {
+  var is_right = true
+  let v = k.body.read(own, 0)
+  // None promises nothing.
+  if v == nowhere or Sayings.is_nothing(&k, v) { return }
+  let known = k.r.mark()
+  let held = k.c.mark()
+  if Proof.row(&k, k.body.value(v).type).is.form == .maybe { Premises.holds(&k, Proof.atom_of(&k, v, 0), true) }
+  for nth in 0..k.f.claims.count {
+    let which = sat(k.f.claims.at + nth)
+    let claim = k.heads.claims[which] else { return }
+    if not claim.of_result { continue }
+    let s = stack(Relations.Sum)
+    if Sayings.given_sum(&k, claim, v, &s) and k.r.proves(&s) { continue }
+    is_right = false
+    if not Proof.is_sure(&k) { continue }
+    let whole = claim.terms.each(k.heads.terms)
+    let of = first(for term in whole where term.of == Modules.result {
+      Sayings.given_atom(&k, v, Sayings.atom_in(&k, v, Sayings.said_gives(&k), term))
+    }) else nowhere
+    k.room.push(
+      &k.fails,
+      Proof.Failure(
+        step = at,
+        first = if of == nowhere then Bounds.any else Proof.range_of(&k, of),
+        claim = which,
+        has_room = Sayings.has_room(&k, claim),
+      ),
+    )
+  }
+  k.r.go_back(known)
+  k.c.go_back(held)
+  Proof.comes(&k, at, if is_right then .proved else .failed)
+}
+
+// Asks the check [own] at [at], and knows from there on what it says.
+export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
+  if k.r.is_idle {
+    Proof.comes(&k, at, .unreached)
+    return
+  }
+  let a = k.body.read(own, 0)
+  let b = k.body.read(own, 1)
+  if own.asks != .given and own.asks != .holds {
+    Results.reached(&k, a)
+    Results.reached(&k, b)
+  }
+  let is_so = is_true(&k, own, a, b)
+  Proof.comes(&k, at, if is_so then .proved else if own.to != nowhere then .open else .failed)
+  if not is_so and own.to != nowhere {
+    let known = k.r.mark()
+    let held = k.c.mark()
+    fails(&k, own, a, b)
+    if not k.r.is_idle { Meetings.notes(&k, own.to, at, true) }
+    k.r.go_back(known)
+    k.c.go_back(held)
+  }
+  if not is_so and own.to == nowhere and Proof.is_sure(&k) {
+    let first = if a == nowhere then Bounds.any else Proof.range_of(&k, a)
+    let second = if b == nowhere then Bounds.any else Proof.range_of(&k, b)
+    var low_holds = false
+    if own.asks == .fits and length(Bounding.type_ends(&k, own.type)) > 0 {
+      let s = stack(Relations.Sum)
+      let _ = Bounding.past(&k, a, own.type, false, &s)
+      low_holds = not s.is_far and k.r.proves(&s)
+    }
+    k.room.push(&k.fails, Proof.Failure(step = at, first = first, second = second, holds_low = low_holds))
+  }
+  let known = k.r.mark()
+  learns(&k, own, a, b)
+  // One that never holds is told, and what comes behind it is looked at as if nobody had asked.
+  if is_so or own.to != nowhere or not k.r.is_idle { return }
+  k.r.go_back(known)
+  if Proof.is_sure(&k) { if let one = &k.fails.used()[sat(k.fails.count - 1)] { one.is_never = one.step == at } }
+}
+
+// Knows that the check [own] does not hold. Of one that asks two things nobody knows which one failed.
+positional fn fails(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  match own.asks {
+    given, holds {
+      Premises.holds(&k, a, false)
+      return
+    }
+    nonzero {
+      k.r.narrow(a, Bounds.exactly(0))
+      return
+    }
+    claim {
+      let f = k.heads.functions[own.other] else { return }
+      let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return }
+      Sayings.asked_sum(&k, claim, own, &s)
+    }
+    keeps { if not kept_sum(&k, own, a, &s) { return } }
+    ordered, limits, long_enough {
+      if Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
+      k.r.add(&s, a, 0, 1)
+      k.r.add(&s, b, 0, -1)
+    }
+    positive { k.r.add(&s, a, 0, -1) }
+    else { return }
+  }
+  let back = stack(Relations.Sum)
+  Relations.clear(&back)
+  back.put_all(&s, -1)
+  back.more(1)
+  k.r.learn(&back)
+}
+
+positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
+  match own.asks {
+    fits { return Bounding.fits_type(&k, a, own.type) }
+    within { return Bounding.is_least(&k, a, 0) and k.r.is_less(a, 1, b) }
+    ends_within { return Bounding.is_least(&k, a, 0) and k.r.is_less(a, 0, b) }
+    ordered, limits, long_enough { return Bounding.at_most(&k, a, b) }
+    counts { return Bounding.fits(&k, a, count_limits(&k, own)) }
+    same_count { return k.r.is_less(a, 0, b) and k.r.is_less(b, 0, a) }
+    nibble { return Bounding.fits(&k, a, Bounds.between(0, 15)) }
+    nonzero {
+      let x = Proof.range_of(&k, a)
+      return x.excludes_zero() or Bounding.is_least(&k, a, 1) or Bounding.is_most(&k, a, -1)
+    }
+    divides {
+      let x = Proof.range_of(&k, a)
+      let y = Proof.range_of(&k, b)
+      let is_least_one = x.low == Bounds.full(Proof.kind_of(&k, own.type)).low
+      return not is_least_one or y.low.near() > -1 or y.high.near() < -1
+    }
+    shifts { return Bounding.fits(&k, a, shift_ends(&k, own)) }
+    positive { return Bounding.is_least(&k, a, 0) }
+    given, holds { return k.r.range(a) == Bounds.exactly(1) }
+    claim {
+      let f = k.heads.functions[own.other] else { return false }
+      let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return false }
+      let s = stack(Relations.Sum)
+      Sayings.asked_sum(&k, claim, own, &s)
+      return not s.is_far and k.r.proves(&s)
+    }
+    keeps {
+      let s = stack(Relations.Sum)
+      return kept_sum(&k, own, a, &s) and k.r.proves(&s)
+    }
+    widens { return cut_at(&k, a, own.type) == nowhere }
+    turns { return in_turns(&k, own) }
+    calls {
+      // From outside of its cycle there is always one more.
+      let f = k.heads.functions[own.number] else { return false }
+      return f.cycle == 0 or (f.cycle != nowhere and f.cycle != k.f.cycle)
+    }
+    falls { return is_less_deep(&k, own) }
+    trips { return Bounding.is_most(&k, a, greatest(u32)) }
+    lasts { return Bounding.is_most(&k, a, greatest(u32)) and Bounding.is_least(&k, b, 1) }
+    // No numbers say these.
+    whole_steps, apart, lives, none { return true }
+  }
+}
+
+// Whether the depth of the call that the check [own] stands in front of is less than that of the function here. Both
+// are sums of parameters.
+positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
+  let f = k.heads.functions[own.other] else { return false }
+  if k.f.falls.count == 0 { return false }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.more(f.falls_by)
+  s.more(1)
+  var nth: u32 = 0
+  for term in f.falls.each(k.heads.terms) {
+    let v = k.body.read(own, nth)
+    wrap(nth += 1)
+    if v == nowhere { return false }
+    if term.of == Modules.amount {
+      Bounding.put_amount(&k, &s, term.atom, own.type, term.times)
+    } else {
+      k.r.add(&s, v, term.lane, term.times)
+    }
+  }
+  let less = Proof.opposite(k.f.falls_by)
+  s.more(less)
+  for term in k.f.falls.each(k.heads.terms) {
+    if term.of == Modules.amount {
+      Bounding.put_amount(&k, &s, term.atom, 0, Proof.opposite(term.times))
+      continue
+    }
+    let whole = Sayings.param_value(&k, term.of)
+    let atom = Sayings.given_atom(&k, whole, Sayings.atom_in(&k, whole, Proof.param_type(&k, k.f, term.of), term))
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, Proof.opposite(term.times))
+  }
+  return not s.is_far and k.r.proves(&s)
+}
+
+/// The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider
+/// type [wide], or [nowhere] if none does. A part of another type was turned into this one by whoever wrote it.
+positional fn cut_at(k: &Proof.Knowledge, v: u32, wide: u32) -> u32 {
+  return cut_in(&k, v, Proof.kind_of(&k, wide), Proof.kind_of(&k, k.body.value(v).type)) else v
+}
+
+positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) -> u32 depth 64 bound 4096 {
+  let own = k.body.value(v)
+  let has = Proof.kind_of(&k, own.type)
+  // One of another width became as wide by a conversion, or was asked where it did.
+  if own.is != .result or own.is_said or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
+  let step = k.body.step(own.of)
+  let full = Bounds.full(has)
+  let a = k.body.read(step, 0)
+  let from = k.made[a] else Bounds.any
+  match step.op {
+    // One that changed nothing gives what it was given, and that can be cut.
+    wrap { if not (k.uncut[own.of] else false) { return own.of } }
+    saturate {
+      // It stops at an end that the wider type has too, as the 0 of two types without a sign.
+      let more = Bounds.full(wide)
+      let is_low = full.low.is_within(from.low) or full.low == more.low
+      let is_whole = k.uncut[own.of] else false
+      if not is_whole and not (is_low and from.high.is_within(full.high)) { return own.of }
+    }
+    complement { return if has.is_signed() then nowhere else own.of }
+    bits_and {
+      // What one side has no bits for the other can lose.
+      let b = k.body.read(step, 1)
+      if from.low.near() >= 0 and cut_in(&k, a, wide, kind) == nowhere { return nowhere }
+      let other = k.made[b] else Bounds.any
+      if other.low.near() >= 0 and cut_in(&k, b, wide, kind) == nowhere { return nowhere }
+    }
+    // Of these the parts were asked to be numbers of their type, or are none of it.
+    shift_right, shift_left, divide, remainder, add, subtract, multiply, negate, absolute, least, greatest, clamp { }
+    bits_or, bits_xor, select { }
+    branch, choose, attempt {
+      for at in own.of..behind(&k, own.of, step) {
+        let way = k.body.step(at)
+        if way.op != .leave or way.to != own.of or not (k.reached[at] else false) { continue }
+        let found = cut_in(&k, k.body.read(way, own.nth), wide, kind)
+        if found != nowhere { return found }
+      }
+      return nowhere
+    }
+    else { return nowhere }
+  }
+  for one in k.body.reads(step) {
+    let found = cut_in(&k, one, wide, kind)
+    if found != nowhere { return found }
+  }
+  return nowhere
+}
+
+// How many elements a view of the type [type] can have.
+positional fn count_limits(k: &Proof.Knowledge, own: Core.Step) -> Bounds.Range {
+  let types = &k.types[0] else { return Bounds.any }
+  return types.count_limits(own.type, own.sort != 0)
+}
+
+// By how many bits the shift of the check [own] can go.
+positional fn shift_ends(k: &Proof.Knowledge, own: Core.Step) -> Bounds.Range {
+  return Bounds.between(0, if own.sort != 0 then 255 else max(i256(Proof.kind_of(&k, own.type).width()), 1) - 1)
+}
+
+// The sum that the fact [Core.Step.number] of the struct [Core.Step.type] says of the value [v], or of what lies at the
+// place [v].
+positional fn kept_sum(k: &Proof.Knowledge, own: Core.Step, v: u32, s: &Relations.Sum) -> bool {
+  let types = &k.types[0] else { return false }
+  let one = types.parts(types.row(own.type).is.facts)[own.number] else { return false }
+  let is_place = Proof.row(&k, k.body.value(v).type).is.form == .reference
+  var holder = Proof.Holder(value = v)
+  if is_place { holder = Proof.Holder(spot = Whereabouts.spot_of(&k, v)) }
+  return Whereabouts.fact_sum(&k, one, holder, own.type, &s)
+}
+
+// Knows what the check [own] says, which holds from here on.
+positional fn learns(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) {
+  match own.asks {
+    fits {
+      let due = Proof.step_of(&k, own.type)
+      if Proof.unit_of(&k, a) != due {
+        // A formula counts other steps than the type that it goes to.
+        k.r.narrow(a, Intervals.in_steps(Proof.limits(&k, own.type), due, Proof.unit_of(&k, a)))
+        return
+      }
+      for side in 0..2 {
+        let s = stack(Relations.Sum)
+        if Bounding.past(&k, a, own.type, side == 0, &s) { k.r.learn(&s) }
+      }
+      if length(Bounding.type_ends(&k, own.type)) == 0 { k.r.narrow(a, Proof.limits(&k, own.type)) }
+    }
+    within {
+      k.r.learn_less(a, 1, b)
+      k.r.narrow(a, Bounds.from(Edges.End()))
+      Bounding.is_from(&k, a, 0)
+    }
+    ends_within {
+      k.r.learn_less(a, 0, b)
+      Bounding.is_from(&k, a, 0)
+    }
+    ordered, limits, long_enough { Premises.learns_apart(&k, a, b, 0) }
+    same_count {
+      k.r.learn_less(a, 0, b)
+      k.r.learn_less(b, 0, a)
+    }
+    nibble { k.r.narrow(a, Bounds.between(0, 15)) }
+    counts {
+      let limits = count_limits(&k, own)
+      k.r.narrow(a, limits)
+      // The parts of a sum know it too: a loop to `length(v)` counts to the sum that the view was made with.
+      if let high = Relations.counted(limits.high) { Bounding.is_to(&k, a, high) }
+    }
+    nonzero { k.r.narrow(a, k.r.range(a).without(Edges.End())) }
+    shifts {
+      Bounding.is_from(&k, a, 0)
+      k.r.narrow(a, shift_ends(&k, own))
+    }
+    positive { Bounding.is_from(&k, a, 0) }
+    given, holds { Premises.holds(&k, a, true) }
+    trips { Bounding.is_to(&k, a, greatest(u32)) }
+    claim {
+      let f = k.heads.functions[own.other] else { return }
+      let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return }
+      let s = stack(Relations.Sum)
+      Sayings.asked_sum(&k, claim, own, &s)
+      k.r.learn(&s)
+    }
+    keeps {
+      let s = stack(Relations.Sum)
+      if kept_sum(&k, own, a, &s) { k.r.learn(&s) }
+    }
+    turns {
+      let turn = turn_of(&k, own.number)
+      if turn != nowhere { k.r.narrow(turn, Bounds.up_to(Edges.of(i256(k.body.step(own.number).number) - 1))) }
+    }
+    else { }
+  }
+}
+
+// The atom that counts the turns of the loop [step], if that is walked.
+positional fn turn_of(k: &Proof.Knowledge, step: u32) -> u32 {
+  let all = k.turning.used()
+  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == step { all[length(all) - 1 - n].turn })
+      else nowhere
+}
+
+positional fn in_turns(k: &Proof.Knowledge, own: Core.Step) -> bool {
+  let turn = turn_of(&k, own.number)
+  if turn == nowhere { return false }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.put(k.r.root(turn), 1)
+  s.more(1 - i256(k.body.step(own.number).number))
+  return k.r.proves(&s)
+}

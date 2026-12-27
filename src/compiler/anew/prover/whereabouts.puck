@@ -1,0 +1,442 @@
+/// Which places the values of a function are, what is known of what lies there, and what a step can write. A load is
+/// the question that comes most often, and takes one look-up ([Contents]).
+module Whereabouts
+import Bounding
+import Bounds
+import Contents
+import Core
+import Edges
+import Modules
+import Pir
+import Proof
+import Relations
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// How many constructs can be open at once. The parser lets nothing stand deeper than 100 in each other.
+const most_deep: u32 = 2400
+
+// Notes that somebody else is given the places among the operands of the step [own]. Of a store that is what it stores.
+export positional fn gives_away(k: &Proof.Knowledge, own: Core.Step) {
+  let from: u64 = if own.op == .store or own.op == .write then 1 else 0
+  let given = k.body.reads(own)[from..] else []
+  for v in given { lends(&k, v) }
+}
+
+// Notes it of the place that [v] is, or of each that a view in it shows.
+positional fn lends(k: &Proof.Knowledge, v: u32) {
+  if v == nowhere { return }
+  let type = k.body.value(v).type
+  let row = Proof.row(&k, type)
+  if row.is.form == .reference {
+    k.c.lend(spot_of(&k, v))
+    return
+  }
+  if row.traits & .holds_view == .none { return }
+  let types = &k.types[0] else { return }
+  let atoms = types.atoms(type)
+  for nth in 0..u32(min(length(atoms), Types.most_atoms)) {
+    if Proof.row(&k, atoms[nth]).is.form != .reference { continue }
+    let atom = Proof.atom_of(&k, v, nth)
+    if atom != nowhere { k.c.lend(spot_of(&k, atom)) }
+  }
+}
+
+// The most elements of a table among which the least and the greatest number are looked for.
+export const most_looked: u64 = 1024
+
+// Learns between which numbers the value [v] lies that is an element of the table [number], one of those that [at]
+// says.
+export positional fn looked_up(k: &Proof.Knowledge, v: u32, number: u32, at: Bounds.Range) {
+  let own = k.heads.constants[number] else { return }
+  let all = k.heads.numbers_of(own)
+  let types = &k.types[0] else { return }
+  let value = k.body.value(v)
+  var width: u64 = 0
+  for one in types.atoms(value.type) { width = sat(width + max(Proof.row(&k, one).is.lanes, 1)) }
+  if width == 0 { return }
+  if Proof.is_number(&k, value.type) {
+    among(&k, v, all, width, 0, at)
+    return
+  }
+  var atom = value.first
+  while atom != nowhere bound greatest(u32) {
+    let one = k.body.value(atom)
+    var before: u64 = 0
+    for nth in 0..one.nth { before = sat(before + max(Proof.row(&k, types.atoms(value.type)[nth] else 0).is.lanes, 1)) }
+    if Proof.is_number(&k, one.type) { among(&k, atom, all, width, before, at) }
+    atom = one.next
+  }
+}
+
+// Learns that the number [v] is one of the column [column] of [all], which has rows of [width], in the rows [at].
+positional fn among(k: &Proof.Knowledge, v: u32, all: [Edges.End], width: u64, column: u64, at: Bounds.Range) {
+  let count = length(all) / max(width, 1)
+  let first = u64(clamp(at.low.near(), 0, count))
+  let end = min(u64(clamp(at.high.more(1).near(), 0, count)), count)
+  if end <= first or end - first > most_looked { return }
+  let lanes = max(Proof.row(&k, k.body.value(v).type).is.lanes, 1)
+  var range = Bounds.nothing
+  for row in first..end {
+    for lane in 0..lanes {
+      let one = all[sat(sat(row * width) + column + lane)] else { return }
+      range = range.join(Bounds.only(one))
+    }
+  }
+  k.r.narrow(v, range)
+}
+
+// The spot that the value [v] is, a place. One that no walk came by yet, as a loop forgets what its turns write before
+// it walks them, is what its code says, and nothing of that is kept.
+export positional fn spot_of(
+  k: &Proof.Knowledge,
+  v: u32,
+) -> u32 { return found_or(&k, v) else k.c.spot(Contents.Spot()) }
+
+// Finds the spots of the value [v] and of its atoms where they are made. What is known there holds wherever they are
+// used, and what is known elsewhere may not.
+//
+// After `let p = &v[i]` the place is `v[3]` within `if i == 3 { p.x = 1 }`, and behind that it is not.
+export positional fn places(k: &Proof.Knowledge, v: u32) {
+  if type_at(&k, v) != 0 { k.c.places(v, spot_of(&k, v)) }
+  var atom = k.body.value(v).first
+  while atom != nowhere bound greatest(u32) {
+    if type_at(&k, atom) != 0 { k.c.places(atom, spot_of(&k, atom)) }
+    atom = k.body.value(atom).next
+  }
+}
+
+// The type of what lies at the place [v].
+positional fn type_at(k: &Proof.Knowledge, v: u32) -> u32 {
+  let is = Proof.row(&k, k.body.value(v).type).is
+  return if is.form == .reference then is.of else 0
+}
+
+positional fn found_spot(k: &Proof.Knowledge, v: u32) -> u32 depth most_deep bound greatest(u32) {
+  let own = k.body.value(v)
+  let type = type_at(&k, v)
+  if own.is == .param { return k.c.spot(Contents.Spot(is = .param, nth = own.of, type = type)) }
+  let address = Contents.Spot(is = .address, nth = k.r.root(v), type = type)
+  if own.is != .result { return k.c.spot(address) }
+  let step = k.body.step(own.of)
+  let base = k.body.read(step, 0)
+  match step.op {
+    state { return k.c.spot(Contents.Spot(is = .state, nth = step.number, type = type)) }
+    input { return k.c.spot(Contents.Spot(is = .input, nth = step.number, type = type)) }
+    stack, stack_many { return k.c.spot(Contents.Spot(is = .room, nth = own.of, type = type)) }
+    text { return k.c.spot(Contents.Spot(is = .constant, nth = step.number, type = type)) }
+    table { return k.c.spot(Contents.Spot(is = .constant, nth = step.number, plus = 1, type = type)) }
+    member { return k.c.member(found_or(&k, base), step.number, type) }
+    holding { return k.c.member(found_or(&k, base), step.number | (1 << 31), type) }
+    whole { return found_or(&k, base) }
+    holder {
+      let inner = k.c.show(found_or(&k, base))
+      return if inner.is == .member and inner.nth == step.number then inner.of else k.c.spot(address)
+    }
+    element { return element_at(&k, found_or(&k, base), k.body.read(step, 1), type) }
+    // The bytes of what lies at a place.
+    place_at {
+      let maker = k.body.maker(base)
+      return if maker.op == .address then found_or(&k, k.body.read(maker, 0)) else k.c.spot(address)
+    }
+    else { return k.c.spot(address) }
+  }
+}
+
+positional fn found_or(k: &Proof.Knowledge, v: u32) -> u32 depth most_deep bound greatest(u32) {
+  if v == nowhere { return k.c.spot(Contents.Spot()) }
+  let had = k.c.of_value.get(v) else nowhere
+  if had != nowhere { return had }
+  return found_spot(&k, v) else k.c.spot(Contents.Spot())
+}
+
+// The spot of the element [nth] of the array at the spot [of], or behind the element that this is.
+positional fn element_at(k: &Proof.Knowledge, of: u32, nth: u32, type: u32) -> u32 {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, nth, 0, 1)
+  var base = of
+  let inner = k.c.show(of)
+  // The first element of a slice is one of the whole.
+  if inner.is == .element and inner.type == type {
+    base = inner.of
+    if inner.index != nowhere { s.put(k.r.root(inner.index), 1) }
+    s.more(inner.plus)
+  }
+  let is_near = s.plus >= least(i64) and s.plus <= greatest(i64)
+  let plus: i64 = clamp(s.plus, least(i64), greatest(i64))
+  if not s.is_far and is_near and s.count == 0 {
+    return k.c.spot(Contents.Spot(is = .element, of = base, plus = plus, type = type))
+  }
+  if not s.is_far and is_near and s.count == 1 and s.terms[0].times == 1 {
+    let step = Contents.Spot(is = .element, of = base, index = s.terms[0].atom, plus = plus, type = type)
+    return k.c.spot(step)
+  }
+  let step = Contents.Spot(is = .element, of = of, index = nth, type = type)
+  return k.c.spot(step)
+}
+
+// What a load gives: what lies there, if that is known, and else it lies there from now on.
+export positional fn loaded(k: &Proof.Knowledge, own: Core.Step, a: u32) {
+  let spot = spot_of(&k, a)
+  let v = own.value
+  let value = k.body.value(v)
+  facts_at(&k, spot)
+  if Proof.is_number(&k, value.type) or Proof.row(&k, value.type).is.form == .reference {
+    met(&k, v, spot)
+    // An element of a table is one of its numbers.
+    let inner = k.c.show(spot)
+    let whole = k.c.show(inner.of)
+    if inner.is == .element and whole.is == .constant and whole.plus == 1 {
+      let by = if inner.index == nowhere then Bounds.exactly(inner.plus)
+          else Proof.range_there(&k, inner.index).plus(inner.plus)
+      looked_up(&k, v, whole.nth, by)
+    }
+    return
+  }
+  var atom = value.first
+  while atom != nowhere bound greatest(u32) {
+    let one = k.body.value(atom)
+    met(&k, atom, k.c.leaf(spot, value.type, one.nth))
+    atom = one.next
+  }
+}
+
+positional fn met(k: &Proof.Knowledge, v: u32, spot: u32) {
+  let had = k.c.known(spot)
+  if had == nowhere {
+    k.c.hold(spot, v)
+  } else if had < length(k.body.values) {
+    Proof.same(&k, v, had)
+  } else {
+    k.r.join(v, had)
+  }
+}
+
+// Notes that [v] is written to the place [a], as a value of [type].
+export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32) {
+  let spot = spot_of(&k, a)
+  // What the struct around says holds up to here, and is asked again behind the write.
+  facts_at(&k, spot)
+  written(&k, spot, false)
+  let of = k.body.value(v).type
+  if Proof.is_number(&k, of) or Proof.row(&k, of).is.form == .reference {
+    k.c.hold(spot, plain_atom(&k, v))
+    return
+  }
+  let types = &k.types[0] else { return }
+  for nth in 0..u32(min(length(types.atoms(type)), 64)) {
+    let atom = Proof.atom_of(&k, v, nth)
+    if atom != nowhere { k.c.hold(k.c.leaf(spot, type, nth), plain_atom(&k, atom)) }
+  }
+}
+
+// An atom that is the number [v], also where that is a sum or a constant.
+positional fn plain_atom(k: &Proof.Knowledge, v: u32) -> u32 { return v }
+
+// Forgets what the spot [spot] can be, or all from there on if it is [open_ended], as a copy to a view is.
+export positional fn written(k: &Proof.Knowledge, spot: u32, open_ended: bool) {
+  let own = k.c.show(spot)
+  // Many elements behind the first one: the whole that this lies in.
+  let whole = if open_ended and own.is == .element then own.of else spot
+  k.c.written(&k.r, whole)
+}
+
+// What lies at [spot] begins as its type [type] says.
+export positional fn begun(k: &Proof.Knowledge, spot: u32, type: u32) {
+  let types = &k.types[0] else { return }
+  let is = types.row(type).is
+  if is.form != .record { return }
+  let parts = types.parts(is.parts)
+  for nth in 0..u32(min(length(parts), 64)) {
+    let part = parts[nth]
+    let row = types.row(part.type)
+    if not Proof.is_number(&k, part.type) or row.is.lanes > 1 or part.by != 0 or row.is.kind.is_fixed() { continue }
+    var first = Edges.End()
+    if part.start != 0 {
+      let bytes = types.run(part.start)[0..32] else { continue }
+      first = Types.number_of(.i256, bytes)
+    }
+    let atom = k.r.new_atom(Bounds.only(first))
+    k.c.hold(k.c.member(spot, nth, part.type), atom)
+  }
+}
+
+// Learns what the `where` of the struct or the state [type] says of the members of [own].
+export positional fn told_all(k: &Proof.Knowledge, own: Proof.Holder, type: u32) {
+  let types = &k.types[0] else { return }
+  let s = stack(Relations.Sum)
+  for one in types.parts(types.row(type).is.facts) { if fact_sum(&k, one, own, type, &s) { k.r.learn(&s) } }
+}
+
+// The same where it lies or is a value, and of each struct in that. What a state says holds only where somebody proved
+// it ([Core.Op.trust]).
+export positional fn told_by(k: &Proof.Knowledge, own: Proof.Holder, type: u32) depth most_deep bound greatest(u32) {
+  let types = &k.types[0] else { return }
+  let is = types.row(type).is
+  if is.form != .record { return }
+  if is.marks & .state == .none { told_all(&k, own, type) }
+  if own.value == nowhere { return }
+  let parts = types.parts(is.parts)
+  let firsts = types.firsts(type)
+  for nth in 0..u32(min(length(parts), 64)) {
+    if types.row(parts[nth].type).is.form != .record { continue }
+    told_by(&k, Proof.Holder(value = own.value, first = sat(own.first + (firsts[nth] else 0))), parts[nth].type)
+  }
+}
+
+// Learns what the types of the structs that the spot [spot] lies in say of their members.
+positional fn facts_at(k: &Proof.Knowledge, spot: u32) {
+  let types = &k.types[0] else { return }
+  var at = spot
+  for _ in 0..8 {
+    let own = k.c.show(at)
+    if own.is != .member and own.is != .atom { return }
+    at = own.of
+    let whole = k.c.show(at)
+    let is = types.row(whole.type).is
+    if is.facts == 0 or is.marks & .state != .none { continue }
+    // Once while nothing of it is written.
+    let mark = k.c.spot(Contents.Spot(is = .atom, of = at, nth = nowhere, type = whole.type))
+    if k.c.known(mark) != nowhere { continue }
+    k.c.hold(mark, k.r.new_atom(Bounds.any))
+    told_by(&k, Proof.Holder(spot = at), whole.type) else { return }
+  }
+}
+
+// Puts into [s] what is at most 0 by the fact [one] of the struct [type], whose members are those of [own]. Returns
+// `false` where it names what nobody asked for.
+export positional fn fact_sum(
+  k: &Proof.Knowledge,
+  one: Types.Part,
+  own: Proof.Holder,
+  type: u32,
+  s: &Relations.Sum,
+) -> bool {
+  let types = &k.types[0] else { return false }
+  let bytes = types.run(one.start)
+  let is = types.row(type).is
+  let parts = types.parts(is.parts)
+  let firsts = types.firsts(type)
+  Relations.clear(&s)
+  s.more(word_in(bytes, 0))
+  for nth in 0..(max(length(bytes) / 32, 1) - 1) / 4 {
+    let which: u32 = clamp(word_in(bytes, 1 + 4 * nth), 0, greatest(u32))
+    let atom: u32 = clamp(word_in(bytes, 2 + 4 * nth), 0, greatest(u32))
+    let lane: u32 = clamp(word_in(bytes, 3 + 4 * nth), 0, 4)
+    let times = word_in(bytes, 4 + 4 * nth)
+    if which == Modules.amount {
+      // A number that the declaration leaves open is what this type has in its place, and none of the function here.
+      Bounding.put_amount(&k, &s, atom, is.given, times)
+    } else if own.spot != nowhere {
+      let part = parts[which] else { return false }
+      let there = content(&k, k.c.leaf(k.c.member(own.spot, which, part.type), part.type, atom))
+      if there < length(k.body.values) { k.r.add(&s, there, lane, times) } else { s.put(k.r.root(there), times) }
+    } else {
+      let number = sat(own.first + sat((firsts[which] else 0) + atom))
+      let there = Proof.atom_of(&k, own.value, number)
+      if there != nowhere {
+        k.r.add(&s, there, lane, times)
+      } else {
+        let kind = types.atoms((parts[which] else Types.Part()).type)[atom] else 0
+        let made = k.body.maker(own.value)
+        // Of one that is made here every number is known.
+        if made.op == .make or lane != 0 or not Proof.is_number(&k, kind) { return false }
+        s.put(k.r.root(unread(&k, own.value, number, kind)), times)
+      }
+    }
+  }
+  return not s.is_far
+}
+
+// The atom for the single value [nth] of [v], of the type [type], which no step reads.
+positional fn unread(k: &Proof.Knowledge, v: u32, nth: u32, type: u32) -> u32 {
+  let spot = k.c.spot(Contents.Spot(is = .amount, nth = nth, index = v, plus = 1, type = type))
+  let had = k.c.known(spot)
+  if had != nowhere { return had }
+  let atom = k.r.new_atom(Proof.limits(&k, type))
+  k.c.hold(spot, atom)
+  return atom
+}
+
+positional fn word_in(bytes: [u8], nth: u64) -> i256 {
+  return Types.number_of(.i256, bytes[32 * min(nth, 1 << 40)..][0..32] else "").near()
+}
+
+// The atom that lies at [spot]. One that nobody read yet gets one.
+positional fn content(k: &Proof.Knowledge, spot: u32) -> u32 {
+  let had = k.c.known(spot)
+  if had != nowhere { return had }
+  let type = k.c.show(spot).type
+  let atom = k.r.new_atom(if Proof.is_number(&k, type) then Proof.limits(&k, type) else Bounds.any)
+  k.c.hold(spot, atom)
+  Bounding.between_ends(&k, atom, type)
+  return atom
+}
+
+// Forgets what the step [own] can write, and notes to whom an address is given.
+export positional fn effects(k: &Proof.Knowledge, own: Core.Step) {
+  let a = k.body.read(own, 0)
+  match own.op {
+    store { written(&k, spot_of(&k, a), false) }
+    copy, begin { written(&k, spot_of(&k, a), false) }
+    fill, move_elements, erase, pack { written(&k, spot_of(&k, a), true) }
+    room {
+      k.c.lend(spot_of(&k, a))
+      k.c.written(&k.r, spot_of(&k, a))
+    }
+    write, write_release, exchange, keep_stores, call_at, call_host, call_block { k.c.all_written() }
+    play, machine { k.c.all_written() }
+    wait { k.c.forgotten() }
+    call { reaches(&k, own) }
+    else { }
+  }
+}
+
+// Forgets what the function of the call [own] can write of what it is given.
+positional fn reaches(k: &Proof.Knowledge, own: Core.Step) {
+  let f = k.heads.functions[own.number] else {
+    k.c.all_written()
+    return
+  }
+  if f.role == .script {
+    k.c.all_written()
+    return
+  }
+  var nth: u32 = 0
+  var goes_on = false
+  for at in 0..f.params.count {
+    let type = Proof.param_type(&k, f, at)
+    let is = Proof.row(&k, type).is
+    if is.form == .behaviour { continue }
+    let v = k.body.read(own, nth)
+    wrap(nth += 1)
+    if v == nowhere { continue }
+    if is.form == .reference {
+      let spot = spot_of(&k, v)
+      k.c.lend(spot)
+      if is.marks & .one != .none {
+        // Who only reads a struct can still write what a view in it shows.
+        goes_on = goes_on or Proof.row(&k, is.of).traits & .writes_through != .none
+        continue
+      }
+      k.c.written(&k.r, spot)
+      goes_on = goes_on or Proof.row(&k, is.of).traits & .writes_through != .none
+    } else if is.form == .view {
+      let address = Proof.atom_of(&k, v, 0)
+      if address == nowhere {
+        goes_on = true
+        continue
+      }
+      let spot = spot_of(&k, address)
+      k.c.lend(spot)
+      if is.marks & .writes != .none { written(&k, spot, true) }
+      goes_on = goes_on or Proof.row(&k, is.of).traits & .writes_through != .none
+    } else if Proof.row(&k, type).traits & (.writes_through | .holds_address | .open) != .none {
+      goes_on = true
+    }
+  }
+  if goes_on { k.c.reached() }
+  if u8(f.effect) >= u8(Pir.Effect.node) { k.c.all_written() }
+}

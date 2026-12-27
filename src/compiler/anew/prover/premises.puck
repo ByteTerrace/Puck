@@ -1,0 +1,292 @@
+/// What follows where a truth value is so, or is not: comparisons of numbers, what joins them, and which way of a
+/// construct alone can have given it. Each condition is a handful of facts, each one a proof at most.
+module Premises
+import Bounds
+import Core
+import Edges
+import Intervals
+import Meetings
+import Proof
+import Relations
+import Results
+
+const nowhere: u32 = Core.nowhere
+
+// Learns that the truth value [v] is [is_so].
+export positional fn holds(k: &Proof.Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so) else { return } }
+
+positional fn known_as(k: &Proof.Knowledge, v: u32, is_so: bool) depth 64 bound greatest(u32) {
+  if v == nowhere or k.r.is_idle { return }
+  k.r.narrow(v, Bounds.exactly(if is_so then 1 else 0))
+  Meetings.took(&k, v)
+  if k.r.is_idle { return }
+  let own = k.body.value(k.r.root(v))
+  let value = if k.r.root(v) < length(k.body.values) then own else k.body.value(v)
+  if value.is != .result { return }
+  let step = k.body.step(value.of)
+  let a = k.body.read(step, 0)
+  let b = k.body.read(step, 1)
+  match step.op {
+    complement { known_as(&k, a, not is_so) }
+    bits_and, bits_or {
+      // Both hold, or neither does. Of one that is not so the other says it once the first is known.
+      if (step.op == .bits_and) == is_so {
+        known_as(&k, a, is_so)
+        known_as(&k, b, is_so)
+        return
+      }
+      let other = Bounds.exactly(if is_so then 0 else 1)
+      if k.r.range(a) == other { known_as(&k, b, is_so) } else if k.r.range(b) == other { known_as(&k, a, is_so) }
+    }
+    equal, unequal, less, at_most, greater, at_least {
+      let op = if is_so then step.op else step.op.opposite()
+      if Proof.kind_of(&k, step.number) == .bool and (op == .equal or op == .unequal) {
+        // Two truth values.
+        let one = k.r.range(a)
+        let other = k.r.range(b)
+        if other.is_one() { known_as(&k, a, (other.low.near() == 1) == (op == .equal)) }
+        if one.is_one() { known_as(&k, b, (one.low.near() == 1) == (op == .equal)) }
+        return
+      }
+      relates(&k, op, a, b)
+      Meetings.took(&k, a)
+      Meetings.took(&k, b)
+    }
+    every, some {
+      if (step.op == .every) != is_so { return }
+      let lanes = k.body.value(a)
+      let inner = if lanes.is == .result then k.body.step(lanes.of) else Core.Step()
+      if not inner.op.is_comparison() { return }
+      each_lane(&k, if is_so then inner.op else inner.op.opposite(), k.body.read(inner, 0), k.body.read(inner, 1))
+    }
+    select {
+      // One of the two is known to be what this is not, so it is the other.
+      let not_so = Bounds.exactly(if is_so then 0 else 1)
+      let c = k.body.read(step, 2)
+      if k.r.range(b) == not_so {
+        known_as(&k, a, false)
+        known_as(&k, c, is_so)
+      } else if k.r.range(c) == not_so {
+        known_as(&k, a, true)
+        known_as(&k, b, is_so)
+      }
+    }
+    branch { from_ways(&k, value, step, is_so) }
+    else { }
+  }
+}
+
+// Learns that [a] is at most [b], or [gap] steps less, where these are so fine that both count whole ones.
+export positional fn learns_apart(k: &Proof.Knowledge, a: u32, b: u32, gap: i256) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add_apart(&s, a, b)
+  s.more(gap)
+  k.r.learn(&s)
+}
+
+// Learns what the comparison [op] of two numbers says.
+positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
+  if not Proof.is_number(&k, k.body.value(a).type) and Proof.row(&k, k.body.value(a).type).is.form != .open { return }
+  let x = Proof.range_of(&k, a)
+  let y = Proof.range_of(&k, b)
+  let is_past = x.low.is_far() or x.high.is_far() or y.low.is_far() or y.high.is_far()
+  if Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
+  if is_past {
+    scaled(&k, op, a, b)
+    if op == .less or op == .at_most or op == .equal { learns_apart(&k, a, b, if op == .less then 1 else 0) }
+    if op == .greater or op == .at_least or op == .equal { learns_apart(&k, b, a, if op == .greater then 1 else 0) }
+    return
+  }
+  // What a comparison says of a sum its own range keeps too.
+  if op == .less or op == .at_most or op == .equal {
+    let gap: i256 = if op == .less then 1 else 0
+    k.r.narrow(a, Bounds.up_to(y.high.more(-gap)))
+    k.r.narrow(b, Bounds.from(x.low.more(gap)))
+  }
+  if op == .greater or op == .at_least or op == .equal {
+    let gap: i256 = if op == .greater then 1 else 0
+    k.r.narrow(a, Bounds.from(y.low.more(gap)))
+    k.r.narrow(b, Bounds.up_to(x.high.more(-gap)))
+  }
+  // What is left of a quotient has the sign of what was divided, and is no further from zero.
+  let maker = k.body.maker(a)
+  if maker.op == .remainder and k.r.range(a).high.near() < 0 {
+    k.r.learn_less(k.body.read(maker, 0), 0, a)
+    for q in k.shares.used() { Results.shares(&k, a, q) }
+  }
+  match op {
+    less { k.r.learn_less(a, 1, b) }
+    at_most { k.r.learn_less(a, 0, b) }
+    greater { k.r.learn_less(b, 1, a) }
+    at_least { k.r.learn_less(b, 0, a) }
+    equal {
+      k.r.learn_less(a, 0, b)
+      k.r.learn_less(b, 0, a)
+    }
+    unequal {
+      if y.is_one() { k.r.narrow(a, x.without(y.low)) }
+      if x.is_one() { k.r.narrow(b, y.without(x.low)) }
+      apart(&k, a, b)
+    }
+    else { }
+  }
+}
+
+// Two numbers that count in different steps, or of which one is past what a proof counts with: each lies within the
+// ends of the other.
+positional fn scaled(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
+  let p = Proof.unit_of(&k, a)
+  let q = Proof.unit_of(&k, b)
+  let x = Proof.range_of(&k, a)
+  let y = Proof.range_of(&k, b)
+  if op == .unequal {
+    if p == q and y.is_one() { k.r.narrow(a, x.without(y.low)) }
+    if p == q and x.is_one() { k.r.narrow(b, y.without(x.low)) }
+    return
+  }
+  // a / p against b / q
+  let is_below = op == .less or op == .at_most or op == .equal
+  let is_above = op == .greater or op == .at_least or op == .equal
+  let is_strict = op == .less or op == .greater
+  if is_below {
+    k.r.narrow(a, Bounds.up_to(Intervals.below(y.high.times(p), q, is_strict)))
+    k.r.narrow(b, Bounds.from(Intervals.below(x.low.times(q).turned(), p, is_strict).turned()))
+  }
+  if is_above {
+    k.r.narrow(a, Bounds.from(Intervals.below(y.low.times(p).turned(), q, is_strict).turned()))
+    k.r.narrow(b, Bounds.up_to(Intervals.below(x.high.times(q), p, is_strict)))
+  }
+}
+
+// Of two that are not the same, one of which is known to be no greater, that is the less.
+positional fn apart(k: &Proof.Knowledge, a: u32, b: u32) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, b, 0, -1)
+  if s.is_far { return }
+  let other = stack(Relations.Sum)
+  Relations.clear(&other)
+  other.put_all(&s, -1)
+  if k.r.proves_in(&s, 60) {
+    s.more(1)
+    k.r.learn(&s)
+  } else if k.r.proves_in(&other, 60) {
+    other.more(1)
+    k.r.learn(&other)
+  } else if s.count == 1 and s.terms[0].times == 1 {
+    // `x + 3 != 5`
+    let out = Proof.opposite(s.plus)
+    k.r.narrow(s.terms[0].atom, k.r.range(s.terms[0].atom).without(Edges.of(out)))
+  }
+}
+
+positional fn each_lane(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
+  let lanes = min(Proof.row(&k, k.body.value(a).type).is.lanes, 4)
+  if Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
+  for lane in 1..=max(lanes, 1) {
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    let is_less = op == .less or op == .at_most
+    let is_more = op == .greater or op == .at_least
+    if not is_less and not is_more and op != .equal { return }
+    k.r.add(&s, a, lane, if is_more then -1 else 1)
+    k.r.add(&s, b, lane, if is_more then 1 else -1)
+    if op == .less or op == .greater { s.more(1) }
+    k.r.learn(&s)
+    if op != .equal { continue }
+    let other = stack(Relations.Sum)
+    Relations.clear(&other)
+    other.put_all(&s, -1)
+    k.r.learn(&other)
+  }
+  // Where all lanes lie the vector does.
+  if lanes < 2 { return }
+  var all = k.r.range(k.r.lane_of(a, 0))
+  for lane in 1..lanes { all = all.join(k.r.range(k.r.lane_of(a, lane))) }
+  k.r.narrow(a, all)
+}
+
+// Learns that the result [value] of a construct is [is_so]: if one way alone gives that, that way was taken.
+positional fn from_ways(
+  k: &Proof.Knowledge,
+  value: Core.Value,
+  own: Core.Step,
+  is_so: bool) depth 64 bound greatest(u32,
+) {
+  var way = nowhere
+  var given = nowhere
+  var region = own.region
+  var nth: u32 = 0
+  while region != 0 bound greatest(u32) {
+    let one = k.body.regions[region] else { return }
+    // Only the last step of a region leaves it here, as a choice of values has it.
+    let last = k.body.step(sat(max(one.end, 1) - 1))
+    if last.op != .leave or last.to != value.of { return }
+    let gives = k.body.read(last, value.nth)
+    let range = k.r.range(gives)
+    let is_other = range == Bounds.exactly(if is_so then 0 else 1)
+    if not is_other {
+      if way != nowhere { return }
+      way = nth
+      given = gives
+    }
+    wrap(nth += 1)
+    region = one.beside
+  }
+  if way == nowhere {
+    k.r.is_idle = true
+    return
+  }
+  known_as(&k, k.body.read(own, 0), way == 0)
+  known_as(&k, given, is_so)
+}
+
+// Whether the truth value [v] cannot be [is_so] by how two numbers are to each other here. Their ranges say it where it
+// is learned.
+export positional fn refuted(k: &Proof.Knowledge, v: u32, is_so: bool) -> bool {
+  let own = k.body.value(v)
+  if own.is != .result { return false }
+  let step = k.body.step(own.of)
+  if not step.op.is_comparison() or Proof.kind_of(&k, step.number) == .bool { return false }
+  let a = k.body.read(step, 0)
+  let b = k.body.read(step, 1)
+  if not Proof.is_number(&k, k.body.value(a).type) or Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return false }
+  let op = if is_so then step.op.opposite() else step.op
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  let is_less = op == .less or op == .at_most
+  if not is_less and op != .greater and op != .at_least { return false }
+  k.r.add(&s, a, 0, if is_less then 1 else -1)
+  k.r.add(&s, b, 0, if is_less then -1 else 1)
+  if op == .less or op == .greater { s.more(1) }
+  return s.count > 1 and k.r.proves_in(&s, 40)
+}
+
+// Learns of [asked] what the arm [region] says of it, whose [rows] are among those of all arms.
+export positional fn chosen(k: &Proof.Knowledge, asked: u32, rows: [Core.Way], region: u32) {
+  if asked == nowhere { return }
+  var all = Bounds.nothing
+  var is_rest = false
+  for one in rows {
+    if one.region != region { continue }
+    if one.is_rest { is_rest = true } else { all = all.join(Bounds.Range(low = one.low, high = one.high)) }
+  }
+  if not is_rest {
+    k.r.narrow(asked, all)
+    return
+  }
+  // What no other arm takes: the ends move in as long as one of them does.
+  var left = k.r.range(asked)
+  for _ in 0..=length(rows) {
+    let before = left
+    for one in rows {
+      if one.is_rest { continue }
+      if one.low.is_within(left.low) and left.low.is_within(one.high) { left.low = one.high.more(1) }
+      if one.low.is_within(left.high) and left.high.is_within(one.high) { left.high = one.low.more(-1) }
+    }
+    if left == before { break }
+  }
+  k.r.narrow(asked, if left.is_empty() then Bounds.nothing else left)
+}

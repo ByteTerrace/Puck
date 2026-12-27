@@ -1,0 +1,213 @@
+/// Numbers that a source writes, and what it makes of them alone: exact fractions, however long.
+///
+///     const third = 1.0 / 3
+///     let x: fixed64 = third * 3     // 1, and not one step less
+///
+/// They have no type. Where one goes it is the nearest number of the type there, or has to be one of them. A type whose
+/// numbers count steps says how many of these are 1.
+module Exacts
+import BigIntegers
+import Edges
+import Wholes
+
+/// Where their digits lie.
+export struct Room { pool: Wholes.Pool }
+
+/// A fraction in lowest terms, whose [bottom] is above zero. One that is written with a point, or made of such a one,
+/// is a decimal whatever it is worth: `1.0 / 3` is a third, and `1 / 3` is 0.
+export struct Number {
+  top: Wholes.Whole = Wholes.Whole()
+  bottom: Wholes.Whole = Wholes.Whole()
+  has_point: bool = false
+  /// Whether it is `-0.0`, which is a number of its own for a floating-point type alone.
+  is_minus_zero: bool = false
+}
+
+/// The number [a] of the room [from] with digits in [r].
+export positional fn copied(r: &Room, from: &Room, a: Number) -> Number {
+  let top = Wholes.words(pool = &from.pool, a = a.top)
+  let bottom = Wholes.words(pool = &from.pool, a = a.bottom)
+  return Number(
+    top = r.pool.of(words = top, is_negative = a.top.size < 0),
+    bottom = r.pool.of(words = bottom, is_negative = false),
+    has_point = a.has_point,
+    is_minus_zero = a.is_minus_zero,
+  )
+}
+
+/// The whole number [value].
+export fn whole(r: &Room, value: i64) -> Number {
+  return Number(top = r.pool.number(value), bottom = r.pool.number(1))
+}
+
+/// The whole number [value].
+export fn of(r: &Room, value: Edges.End) -> Number {
+  let size = value.size()
+  let low = size.bits()
+  let words = stack([u64; 5])
+  for k in 0..4 { words[k] = wrap(u64(low >> (64 * k))) }
+  // [Edges.End.laps] count on from the nearest multiple of 2^256.
+  words[4] = max(size.laps - (if size.at < 0 then 1 else 0), 0)
+  return Number(top = r.pool.of(words = words, is_negative = value.near() < 0), bottom = r.pool.number(1))
+}
+
+/// [top] over [bottom], which is not zero, in lowest terms.
+export positional fn over(r: &Room, top: Wholes.Whole, bottom: Wholes.Whole) -> Number {
+  let is_below = bottom.size < 0
+  let x = if is_below then top.negated() else top
+  let y = if is_below then bottom.negated() else bottom
+  if x.size == 0 { return Number(top = x, bottom = r.pool.number(1)) }
+  let shared = r.pool.common_divisor(a = if x.size < 0 then x.negated() else x, b = y)
+  if r.pool.value(shared) == 1 { return Number(top = x, bottom = y) }
+  return Number(top = r.pool.divide(x, shared), bottom = r.pool.divide(y, shared))
+}
+
+/// The number with these [digits], of which one can be a point, or `none` for any other text.
+export positional fn decimal(r: &Room, digits: [u8]) -> Number? {
+  let words = stack([u64; 64])
+  let plain = stack([u8; 1200])
+  var count: u32 in 0..=1200 = 0
+  var places: u32 = 0
+  var is_behind = false
+  for one in digits {
+    if one == '_' { continue }
+    if one == '.' and not is_behind {
+      is_behind = true
+      continue
+    }
+    if count >= 1200 { return none }
+    plain[count] = one
+    count = min(count, 1199) + 1
+    if is_behind { wrap(places += 1) }
+  }
+  if not BigIntegers.read_decimal(text = plain[0..count], out = words) { return none }
+  let top = r.pool.of(words = words, is_negative = false)
+  if places == 0 { return Number(top = top, bottom = r.pool.number(1)) }
+  var bottom = r.pool.number(1)
+  let ten = r.pool.number(10)
+  for _ in 0..min(places, 1200) { bottom = r.pool.multiply(bottom, ten) }
+  return with_point(r.over(top, bottom), true)
+}
+
+// [a], of which [has_point] says whether it is a decimal.
+positional fn with_point(a: Number, has_point: bool) -> Number {
+  var made = a
+  made.has_point = has_point
+  return made
+}
+
+/// Whether [a] is a whole number, and no decimal.
+export positional fn is_whole(r: &Room, a: Number) -> bool { return not a.has_point and r.pool.value(a.bottom) == 1 }
+
+/// Whether [a] is zero.
+export positional fn is_zero(a: Number) -> bool { return a.top.size == 0 }
+
+/// [a] with the other sign.
+export positional fn negated(a: Number) -> Number {
+  let is_minus_zero = a.is_zero() and a.has_point and not a.is_minus_zero
+  return Number(top = a.top.negated(), bottom = a.bottom, has_point = a.has_point, is_minus_zero = is_minus_zero)
+}
+
+export positional fn add(r: &Room, a: Number, b: Number) -> Number {
+  let top = r.pool.add(r.pool.multiply(a.top, b.bottom), r.pool.multiply(b.top, a.bottom))
+  return with_point(r.over(top, r.pool.multiply(a.bottom, b.bottom)), a.has_point or b.has_point)
+}
+
+export positional fn subtract(r: &Room, a: Number, b: Number) -> Number { return r.add(a, b.negated()) }
+
+export positional fn multiply(r: &Room, a: Number, b: Number) -> Number {
+  let made = r.over(r.pool.multiply(a.top, b.top), r.pool.multiply(a.bottom, b.bottom))
+  return with_point(made, a.has_point or b.has_point)
+}
+
+/// [a] over [b], which is not zero.
+export positional fn divide(r: &Room, a: Number, b: Number) -> Number {
+  let made = r.over(r.pool.multiply(a.top, b.bottom), r.pool.multiply(a.bottom, b.top))
+  return with_point(made, a.has_point or b.has_point)
+}
+
+/// The lesser of the two, or the greater one for [is_greatest]. It is a decimal if one of them is.
+export positional fn extreme(r: &Room, a: Number, b: Number, is_greatest: bool) -> Number {
+  return with_point(if (r.compare(a, b) < 0) == is_greatest then b else a, a.has_point or b.has_point)
+}
+
+/// Whether [a] is less than [b] (-1), equal to it (0) or greater (1).
+export positional fn compare(r: &Room, a: Number, b: Number) -> i32 in -1..=1 {
+  let x = r.pool.multiply(a.top, b.bottom)
+  let y = r.pool.multiply(b.top, a.bottom)
+  return r.pool.compare(x, y)
+}
+
+/// The greatest whole number that is no greater than [a].
+export positional fn floor(r: &Room, a: Number) -> Number {
+  return Number(top = r.pool.divide(a.top, a.bottom), bottom = r.pool.number(1))
+}
+
+/// [a] without what stands behind its point.
+export positional fn toward_zero(r: &Room, a: Number) -> Number {
+  return if a.top.size < 0 then r.floor(a.negated()).negated() else r.floor(a)
+}
+
+/// The nearest whole number to [a], a tie to the even one.
+export positional fn nearest(r: &Room, a: Number) -> Number {
+  let two = r.whole(2)
+  let one = r.whole(1)
+  let below = r.floor(a)
+  let rest = r.multiply(r.subtract(a, below), two)
+  let side = r.compare(rest, one)
+  if side < 0 { return below }
+  let above = r.add(below, one)
+  if side > 0 { return above }
+  return if r.is_whole(r.divide(below, two)) then below else above
+}
+
+/// The whole number [a] as an end of a range. One past all of these stops at the last of them on its side.
+export positional fn end(r: &Room, a: Number) -> Edges.End {
+  let words = Wholes.words(pool = &r.pool, a = a.top)
+  var made = Edges.End()
+  if length(words) > 5 {
+    made = Edges.most
+  } else {
+    for k in 0..length(words) {
+      let one = words[length(words) - 1 - k]
+      made = made.times(Edges.power(64)).plus(Edges.of(one))
+    }
+  }
+  return if a.top.size < 0 then made.turned() else made
+}
+
+example {
+  let r = stack(Room(pool = Wholes.Pool(words = stack([u64; 512]), used = 0, full = false)))
+  let third = over(&r, r.pool.number(1), r.pool.number(3))
+  r.compare(r.multiply(third, r.whole(3)), r.whole(1)) == 0
+  let some = r.decimal("0.21") else { return false }
+  let more = r.multiply(some, r.whole(10))
+  r.compare(more, r.decimal("2.10") else r.whole(0)) == 0
+  not r.is_whole(more) and r.end(r.floor(more)) == Edges.of(2) and r.end(r.nearest(more)) == Edges.of(2)
+  r.end(r.nearest(r.decimal("2.5") else r.whole(0))) == Edges.of(2)
+  r.end(r.nearest(r.decimal("3.5") else r.whole(0))) == Edges.of(4)
+  r.end(r.nearest(r.decimal("2.5") else r.whole(0)).negated()) == Edges.of(-2)
+  r.end(r.toward_zero(more.negated())) == Edges.of(-2)
+  let far = Edges.positive(greatest(u256))
+  r.end(r.of(far)) == far and r.end(r.of(far.turned())) == far.turned()
+  r.end(r.multiply(r.of(far), r.of(far))) == Edges.most
+}
+
+example {
+  // What has a point once keeps it.
+  let r = stack(Room(pool = Wholes.Pool(words = stack([u64; 512]), used = 0, full = false)))
+  let one = r.decimal("1.0") else { return false }
+  not r.is_whole(one) and r.is_whole(r.whole(1)) and r.compare(one, r.whole(1)) == 0
+  not r.is_whole(r.multiply(one, r.whole(3))) and not r.is_whole(r.divide(r.whole(6), one).negated())
+  not r.is_whole(r.extreme(r.whole(3), one, true)) and r.is_whole(r.nearest(one)) and r.is_whole(r.floor(one))
+  let zero = r.decimal("0.0") else { return false }
+  zero.negated().is_minus_zero and not zero.negated().negated().is_minus_zero and not r.whole(0).negated().is_minus_zero
+}
+
+/// The low 256 bits of the whole number [a], as those of a number with a sign.
+export positional fn low_bits(r: &Room, a: Number) -> Edges.End {
+  let words = Wholes.words(pool = &r.pool, a = a.top)
+  var bits: u256 = 0
+  for k in 0..min(length(words), 4) { bits = bits | (u256(words[k]) << (64 * k)) }
+  return Edges.of(wrap(i256(if a.top.size < 0 then wrap(0 - bits) else bits)))
+}

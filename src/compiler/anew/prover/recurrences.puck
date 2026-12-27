@@ -1,0 +1,677 @@
+/// What holds at the beginning of every turn of a loop, and of every block of a call. A turn begins with what the one
+/// before handed on. The blocks of a call can run any number of times, one after another and in any order, so with what
+/// they change it is the same, and both are walked alike: first in trials, and then once as they are.
+///
+/// A trial guesses what holds at the beginning of each turn, and finds out whether that holds again where a turn that
+/// begins so goes on. What it finds is true of that guess alone. So nothing of it is told or kept but what goes on, and
+/// that counts only if in the end one trial kept every guess.
+///
+/// What a turn did to a guess is noted in the row of that turn ([Proof.Turning.has_moved]). A loop that stands in
+/// another one walks trials of its own, and has a row of its own for each.
+///
+/// A loop has a few numbers that go on and at most 24 guesses, and is walked at most 13 times.
+module Recurrences
+import Bounds
+import Core
+import Edges
+import Meetings
+import Proof
+import Relations
+import Results
+import Whereabouts
+
+const nowhere: u32 = Core.nowhere
+
+/// The most turns that the loop [at] takes, by its header, by what is known of its ends or by who made it, or `none`
+/// where nobody can say a number that 32 bits hold.
+export positional fn most_turns(k: &Proof.Knowledge, at: u32) -> u32? {
+  let own = k.body.step(at)
+  if own.flags & .limited != .none { return own.number }
+  if own.flags & .counts == .none {
+    if own.flags & .made != .none and own.other != 0 { return own.other }
+    return none
+  }
+  let from = k.made[k.body.read(own, 0)] else { return none }
+  let until = k.made[k.body.read(own, sat(own.operands.count - 1))] else { return none }
+  if from.is_empty() or until.is_empty() { return 0 }
+  let most = until.high.minus(from.low)
+  if most.is_far() or most.near() > greatest(u32) { return none }
+  let turns: u32 = clamp(most.near(), 0, greatest(u32))
+  return turns
+}
+
+export const from_moving: u32 = 1 << 31
+
+// How many trials there are at most, and from which one on a guess that does not hold is given up at once.
+export const most_trials: u32 = 12
+
+export const patient: u32 = 4
+
+// Forgets what any step from [from] to before [end] can write. A place that a later one of them gives away is one that
+// an earlier one can write in the next turn.
+export positional fn touched(k: &Proof.Knowledge, from: u32, end: u32) {
+  for at in from..max(from, end) {
+    let own = k.body.step(at)
+    if not Core.stays_here(own.op) { Whereabouts.gives_away(&k, own) }
+  }
+  for at in from..max(from, end) { Whereabouts.effects(&k, k.body.step(at)) }
+}
+
+// How many values go on from turn to turn in the step [own], a loop or a call that hands over blocks.
+export positional fn carried_by(k: &Proof.Knowledge, own: Core.Step) -> u32 {
+  if own.op == .loop { return (k.body.regions[own.region] else Core.Region()).params.count }
+  return if own.type == 0 then own.count else sat(own.count - 1)
+}
+
+// The first of the [carried] values with which a turn in the region [region] begins. A block takes others before them.
+positional fn begun_with(k: &Proof.Knowledge, region: u32, carried: u32) -> u32 {
+  let params = (k.body.regions[region] else Core.Region()).params
+  return sat(params.at + sat(params.count - carried))
+}
+
+// What the rows of [k] say beside those of [Relations] and [Contents], which look for themselves. A trial leaves all of
+// them as it found them, but for these:
+//
+// - Of [Proof.Knowledge.moving] and [Proof.Knowledge.guesses] the rows from those of [found] on have the guesses, which
+//   are what a
+//   trial is for, and those of loops within, as [Proof.Knowledge.found] does. If a guess did not hold, [tries] takes
+// back what
+//   was found within. The rows in front belong to the loops around and stay as they are.
+// - [Proof.Knowledge.rests] and [Proof.Knowledge.products] say which steps gave a remainder or a product, which no way
+//   changes.
+// - [Proof.Knowledge.met] and [Proof.Knowledge.question] number questions, and each begins without the others.
+// - [Proof.Knowledge.trusted] names places. That one is there says only what is asked where ways meet.
+// - [Proof.Knowledge.outcomes], [Proof.Knowledge.made], [Proof.Knowledge.reached], [Proof.Knowledge.uncut] and
+//   [Proof.Knowledge.fails] are what the
+//   walk is for. No trial writes there.
+export positional fn digest(k: &Proof.Knowledge, found: Proof.Found) -> u64 {
+  var all: u64 = 1
+  for nth in 0..min(found.moving.at, k.moving.count) {
+    let one = k.moving.get(nth) else { break }
+    all = Relations.stirred_range(Relations.stirred_range(Relations.stirred(all, one.atom), one.guess), one.next)
+    all = Relations.stirred_range(all, Bounds.Range(low = one.least, high = one.most, nonzero = one.is_met))
+  }
+  for nth in 0..min(found.guesses.at, k.guesses.count) {
+    let one = k.guesses.get(nth) else { break }
+    all = hash(one.was_moved, hash(one.stays, hash(Relations.stirred(all, one.gap))))
+  }
+  for one in k.opened.used() { all = hash(one.step, hash(all)) }
+  for one in k.turning.used() {
+    all = hash(one.turn, hash(one.step, hash(if one.has_moved then 1u32 else 0, hash(all))))
+  }
+  for one in k.ways.used() { all = hash(one, hash(all)) }
+  for one in k.held.used() { all = hash(one, hash(all)) }
+  for one in k.facts.used() {
+    all = Relations.stirred(Relations.stirred(hash(one.terms, hash(all)), one.plus), if one.stays then 1 else 0)
+  }
+  for one in k.terms.used() { all = Relations.stirred(Relations.stirred(all, one.atom), one.times) }
+  for one in k.ranges.used() {
+    all = Relations.stirred_range(Relations.stirred(Relations.stirred(all, one.atom), one.same), one.range)
+  }
+  for one in k.takens.used() {
+    all = Relations.stirred_range(hash(one.way, hash(one.value, hash(one.writes, hash(all)))), one.range)
+  }
+  for one in k.gaps.used() {
+    all = Relations.stirred_range(
+      Relations.stirred(Relations.stirred(all, one.own), one.other),
+      Bounds.Range(low = one.low, high = one.high),
+    )
+  }
+  for one in k.made { all = Relations.stirred_range(all, one) }
+  for one in k.outcomes { all = hash(one, hash(all)) }
+  for one in k.reached { all = hash(one, hash(all)) }
+  return hash(k.fails.count, hash(all))
+}
+
+// How many rows the lists had that say what ways know.
+export struct Lengths { ways: u32 facts: u32 terms: u32 ranges: u32 held: u32 gaps: u32 takens: u32 }
+
+export positional fn lengths_of(k: &Proof.Knowledge) -> Lengths {
+  return Lengths(
+    ways = k.ways.count,
+    facts = k.facts.count,
+    terms = k.terms.count,
+    ranges = k.ranges.count,
+    held = k.held.count,
+    gaps = k.gaps.count,
+    takens = k.takens.count,
+  )
+}
+
+// Forgets the ways that were noted since the lists had the lengths [to], and what they knew.
+export positional fn cut(k: &Proof.Knowledge, to: Lengths) {
+  k.ways.truncate(to.ways)
+  k.facts.truncate(to.facts)
+  k.terms.truncate(to.terms)
+  k.ranges.truncate(to.ranges)
+  k.held.truncate(to.held)
+  k.gaps.truncate(to.gaps)
+  k.takens.truncate(to.takens)
+}
+
+// Has the guesses of [found] be what the last trial showed, where some of them moved. Returns whether that is any
+// closer than what they were.
+export positional fn comes_closer(k: &Proof.Knowledge, found: Proof.Found) -> bool {
+  var is_closer = false
+  for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+    let one = &k.moving.used()[nth] else { break }
+    if one.first == nowhere or not one.is_met { continue }
+    let now = Proof.range_there(&k, one.first).meet(one.type).join(one.next)
+    if now.is_empty() or not now.within(one.guess) or (now.low == one.guess.low and now.high == one.guess.high) {
+      continue
+    }
+    one.guess = now
+    is_closer = true
+  }
+  var had_moved = false
+  for nth in found.guesses.at..sat(found.guesses.at + found.guesses.count) {
+    if let one = &k.guesses.used()[nth] { had_moved = had_moved or not one.stays or one.was_moved }
+  }
+  if not is_closer or not had_moved { return false }
+  for nth in found.guesses.at..sat(found.guesses.at + found.guesses.count) {
+    if let one = &k.guesses.used()[nth] {
+      one.stays = true
+      one.was_moved = false
+      one.gap = one.begins
+    }
+  }
+  return true
+}
+
+// Lists the numbers that go on from turn to turn in the step [own]: what it carries, and what lies in memory where a
+// turn writes, which are the rows that ended since there were [over].
+export positional fn gathers(k: &Proof.Knowledge, own: Core.Step, over: u32) {
+  let from = k.moving.count
+  let carried = carried_by(&k, own)
+  // A call was given what its blocks change behind its arguments, and gives it back behind its result.
+  let before: u32 = if own.op == .loop then 0 else sat(own.operands.count - carried)
+  let counts: u32 = if is_counting(own) then 1 else 0
+  for which in counts..max(counts, carried) {
+    let first = k.body.read(own, sat(before + which))
+    var region = own.region
+    while region != 0 bound greatest(u32) {
+      gathers_of(&k, from, which, sat(begun_with(&k, region, carried) + which), first)
+      region = (k.body.regions[region] else Core.Region()).beside
+    }
+    if own.op != .loop { gathers_of(&k, from, which, sat(sat(own.value + sat(own.count - carried)) + which), first) }
+  }
+  var count: u32 = 0
+  for nth in over..max(over, k.c.over.count) {
+    let it = k.c.held.get(k.c.over.get(nth) else nowhere) else { break }
+    let type = k.c.show(it.spot).type
+    if not Proof.is_number(&k, type) or Proof.row(&k, type).is.lanes > 1 { continue }
+    if count >= 24 or k.c.known(it.spot) != nowhere { continue }
+    moves(&k, Proof.Moving(first = it.atom, spot = it.spot, type = Proof.limits(&k, type)))
+    wrap(count += 1)
+  }
+}
+
+// Whether the step [own] is a loop that counts.
+positional fn is_counting(own: Core.Step) -> bool { return own.op == .loop and own.flags & .counts != .none }
+
+// Lists the numbers of the value [v] behind the row [from], unless they stand there. A turn begins with [v] as the
+// value [which] of those that go on, and the first turn with [first].
+positional fn gathers_of(k: &Proof.Knowledge, from: u32, which: u32, v: u32, first: u32) {
+  let own = k.body.value(v)
+  if Proof.is_number(&k, own.type) {
+    if is_gathered(&k, from, which, nowhere) { return }
+    // A formula counts steps of its own, and what a query adds up can be past its type.
+    let limits = if own.unit != 0 or own.is_loose then Bounds.any else Proof.limits(&k, own.type)
+    moves(&k, Proof.Moving(which = which, first = first, type = limits))
+    return
+  }
+  var atom = own.first
+  while atom != nowhere bound greatest(u32) {
+    let one = k.body.value(atom)
+    atom = one.next
+    if not Proof.is_number(&k, one.type) or is_gathered(&k, from, which, one.nth) { continue }
+    let there = if first == nowhere then nowhere else Proof.atom_of(&k, first, one.nth)
+    moves(&k, Proof.Moving(which = which, nth = one.nth, first = there, type = Proof.limits(&k, one.type)))
+  }
+}
+
+positional fn is_gathered(k: &Proof.Knowledge, from: u32, which: u32, nth: u32) -> bool {
+  let all = k.moving.used()
+  return any(for one in all[min(from, length(all))..] { one.which == which and one.nth == nth })
+}
+
+// Lists [one]. The first guess is that it stays where it begins.
+positional fn moves(k: &Proof.Knowledge, one: Proof.Moving) {
+  var own = one
+  own.guess = if one.first == nowhere then one.type else Proof.range_there(&k, one.first).meet(one.type)
+  k.room.push(&k.moving, own)
+}
+
+// Has what [found] says of memory begin with what lay there just now: what ended since there were [over] such rows.
+// The walk that found it had other atoms for that.
+export positional fn begins_anew(k: &Proof.Knowledge, found: Proof.Found, over: u32) {
+  for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+    let one = &k.moving.used()[nth] else { break }
+    if one.spot == nowhere { continue }
+    one.first = nowhere
+    for row in over..max(over, k.c.over.count) {
+      let it = k.c.held.get(k.c.over.get(row) else nowhere) else { break }
+      if it.spot == one.spot { one.first = it.atom }
+    }
+  }
+}
+
+// Guesses which numbers of the step [own] at [at] stay beside each other: those that a comparison or an index in it has
+// together, each two of them and all. Each is at most as much more than the other as before the first turn. Its numbers
+// begin at the row [first], and its guesses at [from].
+export positional fn guesses(k: &Proof.Knowledge, at: u32, end: u32, own: Core.Step, from: u32, first: u32) {
+  if k.moving.count == first { return }
+  // Few numbers can count alike, whether something compares them or not.
+  if k.moving.count - first <= 6 {
+    for x in first..k.moving.count {
+      for y in first..k.moving.count {
+        if x == y or not is_counted(&k, x) or not is_counted(&k, y) { continue }
+        guess_at(&k, from, stack([
+            Relations.Term(atom = x | from_moving, times = 1),
+            Relations.Term(atom = y | from_moving, times = -1)
+          ]))
+      }
+    }
+  }
+  // A number that takes the place of the counter, as the best place so far, stays below the end of that.
+  if is_counting(own) { stays_below(&k, k.body.read(own, sat(own.operands.count - 1)), at, end, own, from, first) }
+  for step in sat(at + 1)..max(sat(at + 1), end) {
+    let it = k.body.step(step)
+    let asks = it.op == .check
+        and (it.asks == .within or it.asks == .ends_within or it.asks == .ordered or it.asks == .fits)
+    if not it.op.is_comparison() and not asks { continue }
+    if k.guesses.count >= sat(from + 24) { return }
+    let a = k.body.read(it, 0)
+    let b = k.body.read(it, 1)
+    if a == nowhere { continue }
+    let of = k.body.value(a).type
+    if not Proof.is_number(&k, of) or Proof.row(&k, of).is.lanes > 1 { continue }
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    k.r.add(&s, a, 0, 1)
+    if b != nowhere and it.asks != .fits { k.r.add(&s, b, 0, -1) }
+    if s.is_far or s.count < 2 { continue }
+    if s.count > 2 and s.count <= Proof.most_together {
+      // `at < n - by` hangs on all three.
+      let all = stack([Relations.Term; Proof.most_together])
+      var is_moving = false
+      for nth in 0..s.count {
+        let term = s.terms[nth]
+        let place = place_of(&k, at, own, first, term.atom)
+        all[nth] = Relations.Term(atom = place, times = term.times) else { break }
+        is_moving = is_moving or place >= from_moving
+      }
+      let places = all[0..s.count] else []
+      if is_moving and not any(for one in places { one.atom == nowhere }) { guess_at(&k, from, places) }
+    }
+    for x in 0..s.count {
+      for y in 0..s.count {
+        if x == y { continue }
+        let one = place_of(&k, at, own, first, s.terms[x].atom)
+        let other = place_of(&k, at, own, first, s.terms[y].atom)
+        if one == nowhere or other == nowhere or one == other or (one < from_moving and other < from_moving) {
+          continue
+        }
+        guess_at(&k, from, stack([
+            Relations.Term(atom = one, times = 1),
+            Relations.Term(atom = other, times = -1)
+          ]))
+        if one >= from_moving and other < from_moving { stays_below(&k, other, at, end, own, from, first) }
+      }
+    }
+  }
+}
+
+// Guesses that each of the numbers from the row [first] on whose place another one takes stays beside the value
+// [limit], which no turn changes. One that counts on is compared with it where that matters.
+positional fn stays_below(k: &Proof.Knowledge, limit: u32, at: u32, end: u32, own: Core.Step, from: u32, first: u32) {
+  if limit == nowhere or k.body.value(limit).is == .constant { return }
+  for x in first..k.moving.count {
+    if k.guesses.count >= sat(from + 24) { return }
+    if not is_counted(&k, x) or not is_replaced(&k, x, at, end, own) { continue }
+    guess_at(&k, from, stack([
+        Relations.Term(atom = x | from_moving, times = 1),
+        Relations.Term(atom = limit, times = -1)
+      ]))
+  }
+}
+
+// Whether a turn of the loop [own] at [at] gives the number [nth] of those that go on another one in its place, and
+// none that is worked out from it.
+positional fn is_replaced(k: &Proof.Knowledge, nth: u32, at: u32, end: u32, own: Core.Step) -> bool {
+  let one = k.moving.get(nth) else { return false }
+  if one.which == nowhere or one.nth != nowhere or own.op != .loop { return false }
+  let carried = carried_by(&k, own)
+  let now = sat(begun_with(&k, own.region, carried) + one.which)
+  for step in sat(at + 1)..max(sat(at + 1), end) {
+    let it = k.body.step(step)
+    if it.op != .again or it.to != at { continue }
+    let next = k.body.read(it, sat(sat(it.operands.count - carried) + one.which))
+    if next == now or next == nowhere { continue }
+    let is_worked = goes_on(&k, next, now, false) else true
+    if not is_worked { return true }
+  }
+  return false
+}
+
+// The number among [Proof.Knowledge.moving], from [first] on, of what the atom [atom] of a turn is, marked as one, or
+// the atom itself if it was there before the step [own] at [at], or [nowhere].
+positional fn place_of(k: &Proof.Knowledge, at: u32, own: Core.Step, first: u32, atom: u32) -> u32 {
+  if atom < length(k.body.values) {
+    let it = k.body.value(atom)
+    let maker = if it.is == .result then k.body.step(it.of) else Core.Step()
+    let spot = if maker.op == .load then Whereabouts.spot_of(&k, k.body.read(maker, 0)) else nowhere
+    let which = carried_as(&k, own, if it.is == .atom then it.of else atom)
+    for nth in first..max(first, k.moving.count) {
+      let one = k.moving.get(nth) else { break }
+      let is_it = if one.spot != nowhere then one.spot == spot
+          else one.which == which and one.nth == (if it.is == .atom then it.nth else nowhere)
+      if is_it { return nth | from_moving }
+    }
+  }
+  if not Proof.was_there(&k, atom, Meetings.open_of(&k, at)) { return nowhere }
+  if atom < length(k.body.values) { return atom }
+  // One that only this walk has, as what lies in memory at the beginning of a turn, is another one in the next walk. A
+  // value that is the same number stays.
+  return first(for v in 0..u32(min(length(k.body.values), greatest(u32))) where k.r.same.get(v) != none
+      and k.r.root(v) == atom
+      and Proof.was_there(&k, v, Meetings.open_of(&k, at)) {
+    v
+  })
+      else nowhere
+}
+
+// Which of the values that go on in the step [own] the value [v] of a turn is, or [Core.nowhere].
+positional fn carried_as(k: &Proof.Knowledge, own: Core.Step, v: u32) -> u32 {
+  let carried = carried_by(&k, own)
+  var region = own.region
+  while region != 0 bound greatest(u32) {
+    let first = begun_with(&k, region, carried)
+    if v >= first and v - first < carried { return v - first }
+    region = (k.body.regions[region] else Core.Region()).beside
+  }
+  return nowhere
+}
+
+// Whether the number [nth] that goes on is a whole one, and no truth value.
+positional fn is_counted(k: &Proof.Knowledge, nth: u32) -> bool {
+  let one = k.moving.get(nth) else { return false }
+  return one.type.high.near() > 1 and one.first != nowhere
+}
+
+// Whether [a] and [b] are the same terms, in whichever order.
+positional fn is_one_sum(a: [Relations.Term], b: [Relations.Term]) -> bool {
+  if length(a) != length(b) { return false }
+  return all(for one in a { any(for it in b { it.atom == one.atom and it.times == one.times }) })
+}
+
+// Guesses that the sum of [terms] stays as it is before the first turn, as [Guess] has it.
+positional fn guess_at(k: &Proof.Knowledge, from: u32, terms: [Relations.Term]) {
+  for nth in from..max(from, k.guesses.count) {
+    let had = (k.guesses.get(nth) else Proof.Guess()).terms.of(k.parts.used()) else []
+    if is_one_sum(had, terms) { return }
+  }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  for one in terms {
+    let atom = begun_at(&k, one.atom)
+    if atom == nowhere { return }
+    Proof.add_atom(&k, &s, atom, one.times)
+  }
+  let gap = Relations.counted(k.r.most_of(&s)) else { return }
+  if gap > 1 << 64 or gap < -(1 << 64) { return }
+  k.room.push(&k.guesses, Proof.Guess(terms = k.room.put_all(&k.parts, terms), gap = gap, begins = gap))
+}
+
+// What the number [place] is before the first turn.
+positional fn begun_at(k: &Proof.Knowledge, place: u32) -> u32 {
+  return if place < from_moving then place else (k.moving.get(place & ~from_moving) else Proof.Moving()).first
+}
+
+// The atom of the number [place] in the turn that is walked.
+positional fn now_at(k: &Proof.Knowledge, place: u32) -> u32 {
+  return if place < from_moving then place else (k.moving.get(place & ~from_moving) else Proof.Moving()).atom
+}
+
+// Begins a turn in the region [region] of the step [own] at [at]. Of what goes on nothing is known but what [found]
+// says.
+export positional fn begin_turn(
+  k: &Proof.Knowledge,
+  at: u32,
+  own: Core.Step,
+  region: u32,
+  found: Proof.Found,
+  is_trial: bool,
+) {
+  let params = (k.body.regions[region] else Core.Region()).params
+  // The source says how often it turns at most, or whoever made it does.
+  let is_limited = own.op == .loop and own.flags & .limited != .none
+  let most = if is_limited then own.number else if own.op == .loop then own.other else 0
+  let turn = k.r.new_atom(if is_limited or most != 0 then Bounds.between(0, most) else Proof.any_turns())
+  let carried = carried_by(&k, own)
+  k.room.push(
+    &k.turning,
+    Proof.Turning(
+      step = at,
+      turn = turn,
+      carried = carried,
+      moving = found.moving,
+      guesses = found.guesses,
+      is_trial = is_trial,
+    ),
+  )
+  // From here on what is found belongs to that row.
+  for nth in 0..params.count { Results.begins(&k, sat(params.at + nth)) }
+  if is_counting(own) { counts_from(&k, own, params.at, turn) }
+  stands(&k, found, begun_with(&k, region, carried), turn, is_trial)
+  if not Proof.is_sure(&k) { return }
+  // One that can be past its type has the room in the code that this says.
+  for nth in 0..params.count {
+    let v = sat(params.at + nth)
+    if not k.body.value(v).is_loose { continue }
+    if let to = &k.made[v] { to = Proof.range_there(&k, v) }
+  }
+}
+
+// Knows where the counter [v] of the loop [own] is in the turn [turn]: as many turns behind where it began, which is
+// the least that it is. It stops at the end, unless that lies in front of where it began.
+positional fn counts_from(k: &Proof.Knowledge, own: Core.Step, v: u32, turn: u32) {
+  let from = k.body.read(own, 0)
+  let until = k.body.read(own, sat(own.operands.count - 1))
+  let last = Proof.range_of(&k, until).high
+  k.r.narrow(v, Bounds.up_to(Proof.range_of(&k, from).high.greater(last)))
+  // A turn behind the first one begins no further than the end.
+  k.r.narrow(turn, Bounds.up_to(last.minus(Proof.range_of(&k, from).low).greater(Edges.End())))
+  if k.r.is_less(from, 0, until) { k.r.learn_less(v, 0, until) }
+  k.r.learn_less(from, 0, v)
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  k.r.add(&s, from, 0, -1)
+  s.put(turn, -1)
+  k.r.learn(&s)
+  let other = stack(Relations.Sum)
+  Relations.clear(&other)
+  other.put_all(&s, -1)
+  k.r.learn(&other)
+}
+
+// Knows of what goes on what [found] says holds at the beginning of each turn, here of the one [turn], which begins
+// with the values from [values] on. A trial takes the guesses for true.
+export positional fn stands(k: &Proof.Knowledge, found: Proof.Found, values: u32, turn: u32, is_trial: bool) {
+  for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+    let one = &k.moving.used()[nth] else { break }
+    if one.spot != nowhere {
+      one.atom = k.r.new_atom(one.type)
+      k.c.hold(one.spot, one.atom)
+    } else {
+      let v = sat(values + one.which)
+      one.atom = if one.nth == nowhere then v else Proof.atom_of(&k, v, one.nth)
+    }
+    if one.atom == nowhere { continue }
+    if is_trial { k.r.narrow(one.atom, one.guess) } else if found.is_settled { settles(&k, one, turn) }
+  }
+  if not is_trial and not found.is_settled { return }
+  for nth in found.guesses.at..sat(found.guesses.at + found.guesses.count) {
+    let one = k.guesses.get(nth) else { break }
+    if not one.stays { continue }
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    for term in one.terms.each(k.parts.used()) {
+      let atom = now_at(&k, term.atom)
+      if atom == nowhere { s.is_far = true } else { Proof.add_atom(&k, &s, atom, term.times) }
+    }
+    if s.is_far { continue }
+    s.more(Proof.opposite(one.gap))
+    k.r.learn(&s)
+  }
+}
+
+// Knows of the number [one] in the turn [turn] what the last trial showed: where any turn puts it, and how far as many
+// turns bring it.
+positional fn settles(k: &Proof.Knowledge, one: Proof.Moving, turn: u32) {
+  if not one.is_met {
+    // No turn goes on, so there is one alone.
+    if one.first == nowhere { return }
+    if one.atom < length(k.body.values) and one.first < length(k.body.values) {
+      Proof.same(&k, one.atom, one.first)
+    } else {
+      k.r.join(one.atom, one.first)
+    }
+    return
+  }
+  let first = if one.first == nowhere then one.type else Proof.range_there(&k, one.first)
+  k.r.narrow(one.atom, first.join(one.next))
+  if one.first == nowhere { return }
+  far(&k, one.atom, one.first, one.most, turn)
+  far(&k, one.first, one.atom, one.least.turned(), turn)
+}
+
+// Learns that [a] is at most [each] more than [b] for each turn before [turn].
+positional fn far(k: &Proof.Knowledge, a: u32, b: u32, each: Edges.End, turn: u32) {
+  let by = Relations.counted(each) else { return }
+  if each.is_far() or by > 1 << 128 { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  Proof.add_atom(&k, &s, a, 1)
+  Proof.add_atom(&k, &s, b, -1)
+  if by > 0 { s.put(k.r.root(turn), Proof.opposite(by)) }
+  k.r.learn(&s)
+}
+
+// The step [own] ends a turn of the loop [Core.Step.to], or a block, and hands on what goes on. In a trial that says
+// which guesses hold again.
+export positional fn again(k: &Proof.Knowledge, own: Core.Step) {
+  if not k.r.is_idle { hands_over(&k, own) }
+  k.r.is_idle = true
+}
+
+positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
+  let all = k.turning.used()
+  let nth = first(for n in 0..length(all) where all[length(all) - 1 - n].step == own.to { length(all) - 1 - n }) else {
+    return
+  }
+  let turning = all[nth] else Proof.Turning()
+  if not turning.is_trial { return }
+  // A trial within this turn says nothing of it. The loop that it is for is walked once more with what stayed.
+  let within = all[nth + 1..] else []
+  if any(for one in within { one.is_trial }) { return }
+  var has_moved = turning.has_moved
+  for at in turning.moving.at..sat(turning.moving.at + turning.moving.count) {
+    let one = &k.moving.used()[at] else { break }
+    let next = goes_to(&k, own, one, turning.carried)
+    let is_known = next != nowhere and one.atom != nowhere
+    let now = if is_known then Proof.range_there(&k, next).meet(one.type) else one.type
+    one.next = one.next.join(now)
+    if not now.within(one.guess) {
+      if one.is_open or goes_on(&k, next, one.atom, false) {
+        // What lies outside of the guess opens it on that side.
+        if now.low.is_below(one.guess.low) { one.guess.low = one.type.low }
+        if one.guess.high.is_below(now.high) { one.guess.high = one.type.high }
+        one.guess.nonzero = false
+      } else {
+        // What takes the place of another one is no further off in any turn, if it does not hang on that.
+        one.guess = one.guess.join(now)
+      }
+      one.has_moved = true
+      has_moved = true
+    }
+    var most = Edges.most
+    var least = Edges.least
+    if is_known {
+      let up = stack(Relations.Sum)
+      Relations.clear(&up)
+      Proof.add_atom(&k, &up, next, 1)
+      Proof.add_atom(&k, &up, one.atom, -1)
+      let down = stack(Relations.Sum)
+      Relations.clear(&down)
+      down.put_all(&up, -1)
+      most = k.r.most_of(&up)
+      least = k.r.most_of(&down).turned()
+    }
+    one.most = if one.is_met then one.most.greater(most) else most
+    one.least = if one.is_met then one.least.lesser(least) else least
+    one.is_met = true
+  }
+  for at in turning.guesses.at..sat(turning.guesses.at + turning.guesses.count) {
+    let one = &k.guesses.used()[at] else { break }
+    if not one.stays { continue }
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    var is_whole = true
+    for term in one.terms.each(k.parts.used()) {
+      let atom = next_at(&k, own, term.atom, turning.carried)
+      if atom == nowhere { is_whole = false } else { Proof.add_atom(&k, &s, atom, term.times) }
+    }
+    let gap = s.plus
+    s.more(Proof.opposite(one.gap))
+    if is_whole and k.r.proves(&s) { continue }
+    has_moved = true
+    s.plus = gap
+    let far_ = if is_whole then k.r.most_of(&s) else Edges.most
+    let now = Relations.counted(far_) else greatest(i256)
+    // One that moves once may stop there. One that moves each time goes on.
+    if one.was_moved or far_.is_far() or now > 1 << 64 {
+      one.stays = false
+    } else {
+      one.gap = max(now, one.gap)
+      one.was_moved = true
+    }
+  }
+  if let row = &k.turning.used()[nth] { row.has_moved = has_moved }
+}
+
+// Whether the number [v] is worked out from the number [now], as the next one of a count is, and does not just take its
+// place, as the best so far does. [is_worked] says whether something was worked out already with what [v] is.
+positional fn goes_on(k: &Proof.Knowledge, v: u32, now: u32, is_worked: bool) -> bool depth 8 bound 64 {
+  if v >= length(k.body.values) { return false }
+  if v == now or k.r.root(v) == k.r.root(now) { return is_worked }
+  let own = k.body.maker(v)
+  if Core.is_way(own.op) {
+    let at = k.body.value(v).of
+    for nth in at..behind(&k, at, own) {
+      let way = k.body.step(nth)
+      if way.op != .leave or way.to != at { continue }
+      let does = goes_on(&k, k.body.read(way, sat(v - own.value)), now, is_worked) else true
+      if does { return true }
+    }
+    return false
+  }
+  if own.op == .load or own.op == .look_up or Core.may_write(own.op) { return false }
+  let takes_one = own.op == .least or own.op == .greatest or own.op == .select or own.op == .clamp
+  return any(for one in k.body.reads(own) { goes_on(&k, one, now, is_worked or not takes_one) else true })
+}
+
+// What the number [one] is in the next turn, which the step [own] begins with [carried] values behind all else that it
+// gives, or [nowhere].
+positional fn goes_to(k: &Proof.Knowledge, own: Core.Step, one: Proof.Moving, carried: u32) -> u32 {
+  if one.spot != nowhere { return k.c.known(one.spot) }
+  let whole = k.body.read(own, sat(sat(own.operands.count - carried) + one.which))
+  if whole == nowhere { return nowhere }
+  return if one.nth == nowhere then whole else Proof.atom_of(&k, whole, one.nth)
+}
+
+positional fn next_at(k: &Proof.Knowledge, own: Core.Step, place: u32, carried: u32) -> u32 {
+  if place < from_moving { return place }
+  return goes_to(&k, own, k.moving.get(place & ~from_moving) else Proof.Moving(), carried)
+}

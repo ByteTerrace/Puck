@@ -1,0 +1,1094 @@
+/// What is told where a name stands for nothing, or for something that its place cannot use: names, members, variants,
+/// functions and modules, each with the one that it is most like.
+module Naming
+import Core
+import Draft
+import Lists
+import Modules
+import Spellings
+import Subjects
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The types that a guess at a type goes by.
+const plain_types: [[u8]] = [
+  "u8",
+  "u16",
+  "u32",
+  "u64",
+  "u128",
+  "i8",
+  "i16",
+  "i32",
+  "i64",
+  "i128",
+  "i256",
+  "fixed32",
+  "fixed64",
+  "float32",
+  "bool",
+  "ptr",
+]
+
+// The functions of the language that a guess at a function goes by.
+const built_ins: [[u8]] = [
+  "clamp",
+  "min",
+  "max",
+  "abs",
+  "wrap",
+  "sat",
+  "sum",
+  "count",
+  "any",
+  "all",
+  "first",
+  "first_position",
+  "positions",
+  "look_up",
+  "pack",
+  "length",
+  "isqrt",
+  "round",
+  "floor",
+  "ceil",
+  "stack",
+  "address",
+  "load",
+  "store",
+  "next_random",
+  "random_at",
+  "rank",
+]
+
+// ---- Where an edit goes
+
+/// The token of the name behind the last dot of [node].
+export positional fn last_token(s: &Subjects.Subject, node: u32) -> u32 { return sat(s.tree.node(node).end - 1) }
+
+/// The name behind the last dot of [node].
+export positional fn last_name(s: &Subjects.Subject, node: u32) -> [u8] {
+  return s.tree.tokens.text(last_token(&s, node))
+}
+
+/// Adds the words [say] to the last mistake, with an edit in place of [node].
+export positional fn instead(s: &Subjects.Subject, node: u32, say: [u8]) {
+  let at = s.tree.span(node)
+  s.book.more(at.start, at.end, say)
+}
+
+/// The same with an edit in front of [node].
+export positional fn before(s: &Subjects.Subject, node: u32, say: [u8]) {
+  let at = s.tree.span(node)
+  s.book.more(at.start, at.start, say)
+}
+
+/// The same with an edit in place of the token [token].
+export positional fn at_token(s: &Subjects.Subject, token: u32, say: [u8]) {
+  let at = s.tree.tokens.token(token)
+  s.book.more(at.start, at.end, say)
+}
+
+// The statement around [node], or [node] itself.
+positional fn line_of(s: &Subjects.Subject, node: u32) -> u32 {
+  var at = node
+  while at != 0 bound nowhere {
+    let kind = s.kind(at)
+    if kind == .Assign or kind == .Call or kind == .Value or kind == .Let or kind == .Var { return at }
+    if kind == .Block or kind == .Function { return node }
+    at = s.tree.parent(at)
+  }
+  return node
+}
+
+/// The name that everything in [node] hangs on: `a` in `a.b[2]`.
+export positional fn root_of(s: &Subjects.Subject, node: u32) -> u32 {
+  var at = node
+  while s.kind(at) == .Select or s.kind(at) == .Element or s.kind(at) == .Part or s.kind(at) == .Unary bound nowhere {
+    at = s.first(at)
+  }
+  return at
+}
+
+// ---- Near names
+
+// The local, constant, field or input that [word] is most like.
+positional fn near_value(c: &Writing.Writer, word: [u8]) -> [u8] {
+  let best = stack(Spellings.Closest(word = word))
+  for one in c.draft.locals.used() { if not one.is_gone and one.name != 0 { best.offer(c.s.text(one.name)) } }
+  for one in c.s.m.constants.used() { if one.home == c.s.m.name { best.offer(c.s.text(one.name)) } }
+  if not c.plays { return best.name }
+  if c.s.m.state != 0 { for one in c.s.parts(c.s.m.state) { best.offer(c.s.text(one.name)) } }
+  for one in c.s.m.inputs.used() { best.offer(c.s.text(one.name)) }
+  return best.name
+}
+
+positional fn near_function(s: &Subjects.Subject, word: [u8]) -> [u8] {
+  let best = stack(Spellings.Closest(word = word))
+  for one in s.m.functions.used() { if is_callable(&s, one) { best.offer(s.text(one.name)) } }
+  for text in built_ins { best.offer(text) }
+  return best.name
+}
+
+// Whether a source of this module can call [f] by its name alone.
+positional fn is_callable(s: &Subjects.Subject, f: Modules.Function) -> bool {
+  let is_plain = f.role == .plain or f.role == .foreign or f.role == .block
+  return is_plain and f.home == s.m.name and f.whole == nowhere
+}
+
+positional fn near_type(s: &Subjects.Subject, word: [u8]) -> [u8] {
+  let best = stack(Spellings.Closest(word = word))
+  for one in s.m.declared.used() { if one.sort != .state { best.offer(s.text(one.name)) } }
+  for text in plain_types { best.offer(text) }
+  return best.name
+}
+
+/// The module that [word] is most like, but for this one.
+export positional fn near_module(s: &Subjects.Subject, word: [u8]) -> [u8] {
+  let best = stack(Spellings.Closest(word = word))
+  for one in s.others { if one.name != s.m.name and one.name != 0 { best.offer(s.text(one.name)) } }
+  return best.name
+}
+
+/// The name of a [means] that [m] shows and [word] is most like.
+export positional fn near_shown(s: &Subjects.Subject, m: &Modules.Module, means: Modules.Means, word: [u8]) -> [u8] {
+  let best = stack(Spellings.Closest(word = word))
+  for one in m.meanings.used() {
+    let is_so = one.means == means or (means == .constant and one.means == .function)
+    if one.is_exported and is_so { best.offer(s.text(one.name)) }
+  }
+  return best.name
+}
+
+/// The member of the struct [type], or the variant, that [word] is most like.
+export positional fn near_part(s: &Subjects.Subject, type: u32, word: [u8]) -> [u8] {
+  let best = stack(Spellings.Closest(word = word))
+  for one in s.parts(type) { if not is_hidden(s.text(one.name)) { best.offer(s.text(one.name)) } }
+  return best.name
+}
+
+// Whether [name] is one that no source can write.
+positional fn is_hidden(name: [u8]) -> bool { return length(name) == 0 or name[0] == '\'' }
+
+/// The members of the struct [type] as a message lists them, up to 16.
+export positional fn members_of(s: &Subjects.Subject, type: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  var written: u32 = 0
+  for one in s.parts(type) {
+    let name = s.text(one.name)
+    if is_hidden(name) or written >= 16 { continue }
+    if written > 0 { s.kept.push_all(&to, ", ") }
+    s.kept.push(&to, '`')
+    s.kept.push_all(&to, name)
+    s.kept.push(&to, '`')
+    wrap(written += 1)
+  }
+  return to.used()
+}
+
+// The interface by which others name the module [name], or nothing.
+positional fn interface_of(s: &Subjects.Subject, name: [u8]) -> [u8] {
+  let run = s.run(name)
+  let one = first(for it in s.others where it.own == run and it.name != run { it.name }) else { return "" }
+  return s.text(one)
+}
+
+/// The name of the enum of this module, if it is the only one, that has a variant [name].
+export positional fn enum_with(s: &Subjects.Subject, name: [u8]) -> u32 {
+  let run = s.run(name)
+  var found: u32 = 0
+  for one in s.m.declared.used() {
+    if one.type == 0 or s.row(one.type).is.form != .choice { continue }
+    if not any(for part in s.parts(one.type) { part.name == run }) { continue }
+    if found != 0 { return 0 }
+    found = one.type
+  }
+  return found
+}
+
+// ---- Names of values
+
+/// Tells that [text], which stands at [node], names nothing here, or nothing that is a value.
+export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
+  let what = c.s.meaning(c.s.run(text)).means
+  if what == .function or what == .built_in {
+    c.s.tell(
+      .N008,
+      node,
+      "Expected a value, but `{a}` is a function\nhelp: Call it with arguments.\nplaceholder: 0",
+      text,
+      "",
+    )
+    return
+  }
+  if text == "state" and c.plays {
+    no_state(&c.s, node)
+    return
+  }
+  let parent = c.s.tree.parent(node)
+  if text == "own" and c.plays and c.s.kind(parent) == .Assign {
+    c.s.tell(.N001, node, "Cannot find `own` in this scope\nhelp: Write `state = State()`.\nplaceholder: state", "", "")
+    return
+  }
+  if text == "old" {
+    c.s.tell(
+      .N007,
+      node,
+      "Cannot use `old` outside a `migrate` block\nhelp: Remove `old` or move this logic into a `migrate` block.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return
+  }
+  let choice = enum_with(&c.s, text)
+  if choice != 0 {
+    c.s.tell(
+      .N001,
+      node,
+      "Cannot find `{a}` in this scope\nname: {a}\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
+      text,
+      Typing.told(&c.s, choice),
+    )
+    return
+  }
+  if (c.s.tree.tokens.kinds[c.s.tree.node(node).end] else .End) == .Dot {
+    no_module(&c, node, text)
+    return
+  }
+  let near = near_value(&c, text)
+  if near != "" {
+    c.s.tell(
+      .N001,
+      node,
+      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      text,
+      near,
+    )
+    return
+  }
+  c.s.tell(
+    .N001,
+    node,
+    "Cannot find `{a}` in this scope\nname: {a}\nhelp: Check the spelling and where the name is declared.\nplaceholder: 0",
+    text,
+    "",
+  )
+}
+
+// Tells that `state` is no value where its fields have names of their own.
+positional fn no_state(s: &Subjects.Subject, node: u32) {
+  let parent = s.tree.parent(node)
+  if s.m.state == 0 and s.kind(parent) == .Unary {
+    s.tell(
+      .T036,
+      parent,
+      "This module has no `state` block\nhelp: Declare one, or leave `&state` out.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return
+  }
+  let is_target = s.kind(parent) == .Select
+      and s.kind(s.tree.parent(parent)) == .Assign
+      and s.first(s.tree.parent(parent)) == parent
+  if not is_target {
+    s.tell(
+      .N001,
+      node,
+      "Cannot find `state` in this scope\nhelp: The fields of the state go by their own names here. Leave out `state.`.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return
+  }
+  s.tell(
+    .N001,
+    node,
+    "Cannot find `state` in this scope\nhelp: The fields of the state go by their own names here. Leave out `state.`.",
+    "",
+    "",
+  )
+  let end = s.tree.tokens.token(last_token(&s, parent)).start
+  s.book.more(s.tree.span(node).start, end, "\nsuggestion: ")
+}
+
+/// Tells that [text], which stands at [node] before a dot, is neither a value nor a module.
+export positional fn no_module(c: &Writing.Writer, node: u32, text: [u8]) {
+  let hidden = interface_of(&c.s, text)
+  if hidden != "" {
+    c.s.tell(
+      .N001,
+      node,
+      "Module `{a}` implements an interface, and others call it by that\nhelp: Name `{b}` in its place.\nsuggestion: {b}",
+      text,
+      hidden,
+    )
+    return
+  }
+  let best = stack(Spellings.Closest(word = text))
+  for near in stack([near_value(&c, text), near_type(&c.s, text), near_module(&c.s, text)]) {
+    if near != "" { best.offer(near) }
+  }
+  if best.name != "" {
+    c.s.tell(
+      .N001,
+      node,
+      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      text,
+      best.name,
+    )
+    return
+  }
+  c.s.tell(
+    .N001,
+    node,
+    "Cannot find `{a}` in this scope\nname: {a}\nnote: No module among the sources has this name either.\nhelp: Check the spelling, or pass the file or directory of the module on the command line (for example `puckc check mine src/std`).\nplaceholder: 0",
+    text,
+    "",
+  )
+}
+
+/// The run of the names that the declaration [node] says it had before, or with [is_bare] of those of them whose
+/// payload is dropped.
+export positional fn earlier(s: &Subjects.Subject, node: u32, is_bare: bool) -> u32 {
+  let lineage = s.child(node, .Lineage)
+  if lineage == nowhere { return 0 }
+  let all = stack(Lists.List(u32))
+  var one = s.first(lineage)
+  while one != nowhere bound nowhere {
+    if not is_bare or s.word(one, 1) == "(" { s.work.push(&all, s.name(one, 0)) }
+    one = s.after(lineage, one)
+  }
+  return s.list_of(all.used())
+}
+
+/// Tells that the type [node] of an input is neither a type nor a module.
+export positional fn no_owner(s: &Subjects.Subject, node: u32) {
+  let name = s.tree.text_of(node)
+  let near = near_module(&s, name)
+  if near != "" {
+    s.tell(.N004, node, "Unknown module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
+    return
+  }
+  s.tell(
+    .N004,
+    node,
+    "Unknown module `{a}`\nnote: An unqualified input type can name a local type or an owner module.\nhelp: Pass the folder containing that module.\nplaceholder: u32",
+    name,
+    "",
+  )
+}
+
+/// Whether the program has the module [name] of the library, which something at [node] stands for that the language
+/// has. Tells it if not.
+export positional fn relies_on(s: &Subjects.Subject, name: [u8], node: u32) -> bool {
+  if s.module_named(s.run(name)) != Core.nowhere { return true }
+  s.tell(
+    .N004,
+    node,
+    "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
+    name,
+    "",
+  )
+  return false
+}
+
+/// Tells that the import at [node] names no module.
+export positional fn missing_import(s: &Subjects.Subject, node: u32) {
+  let name = s.word(node, 1)
+  let token = sat(s.tree.node(node).first + 1)
+  let hidden = interface_of(&s, name)
+  let near = near_module(&s, name)
+  if hidden != "" {
+    s.tell_at(
+      .N004,
+      token,
+      "Module `{a}` implements an interface, and others call it by that\nhelp: Import `{b}` in its place.\nsuggestion: {b}",
+      name,
+      hidden,
+    )
+  } else if near != "" {
+    s.tell_at(.N004, token, "Cannot find module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
+  } else {
+    s.tell_at(
+      .N004,
+      token,
+      "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
+      name,
+      "",
+    )
+    instead(&s, node, "\nplaceholder: ")
+  }
+}
+
+/// Tells that the name that [own] has is a block that a call can leave out.
+export positional fn left_out(c: &Writing.Writer, node: u32, own: Draft.Local) {
+  c.s.tell(
+    .N001,
+    node,
+    "A call can leave `{a}` out, and then there is none here\nhelp: Open it with `if let`, and use the name from there in the part behind it.\nplaceholder: 0",
+    c.s.text(own.name),
+    "",
+  )
+}
+
+/// Tells at the token [token] if a variable cannot be called [name], since that stands for something here.
+export positional fn is_free(c: &Writing.Writer, name: u32, token: u32) {
+  let text = c.s.text(name)
+  if text == "_" { return }
+  let local = c.draft.find(name)
+  let what = c.s.meaning(name).means
+  if local == nowhere and not clashes(&c, name, what) { return }
+  taken(&c.s, token, text, if local != nowhere then local_word(&c, local) else means_word(what))
+}
+
+/// Whether [name], which [what] says the meaning of, stands for that wherever a variable or a parameter could. The name
+/// of a function stays that before a `(`, and only `tick` and `begin` read a field by its name.
+export positional fn clashes(c: &Writing.Writer, name: u32, what: Modules.Means) -> bool {
+  if any(for one in c.s.m.scripts.used() { one.name == name and one.of != 0 }) { return true }
+  return match what {
+    nothing, function, built_in, kind, lanes { false }
+    field, input { c.plays }
+    else { true }
+  }
+}
+
+/// Tells at the token [token] that [text] is the name of [what] already.
+export positional fn taken(s: &Subjects.Subject, token: u32, text: [u8], what: [u8]) {
+  s.tell_at(
+    .N002,
+    token,
+    "Name `{a}` is already declared\nnote: `{a}` already names {b} in this scope.\nhelp: Rename one of the declarations.",
+    text,
+    what,
+  )
+  s.book.c = s.kept.joined([text, "2"])
+  at_token(&s, token, "\nsuggestion: {c}")
+}
+
+positional fn local_word(c: &Writing.Writer, at: u32) -> [u8] {
+  let own = c.draft.locals.get(at) else { return "a local" }
+  let kind = c.s.kind(own.node)
+  return if kind == .Function or kind == .Parameter then "a parameter"
+      else if kind == .For then "a loop variable"
+      else "a local"
+}
+
+/// What a message calls something that a name can mean.
+export positional fn means_word(what: Modules.Means) -> [u8] {
+  return match what {
+    type, kind { "a type" }
+    given { "a type parameter" }
+    lanes { "a lane parameter" }
+    constant { "a constant" }
+    function { "a function" }
+    field { "a state field" }
+    input { "an input" }
+    random { "a random source" }
+    cell { "a cell" }
+    script { "a script" }
+    pass { "a pass" }
+    module { "a module" }
+    built_in { "a function of the language" }
+    nothing { "something" }
+  }
+}
+
+// ---- What a function does not reach
+
+/// Tells that the field or the input [what], which [node] names, is not to be had here.
+export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what: Modules.Meaning) {
+  if c.function == nowhere or c.is_constant {
+    c.s.tell(
+      .N009,
+      node,
+      if what.means == .input
+          then "Cannot use module number input `{a}` here\nnote: Lengths, ranges, and constants must be shared across all instances.\nhelp: Use a constant upper bound here, and branch on `{a}` in `begin` or `tick`.\nplaceholder: 1"
+          else "Cannot use state field `{a}` here\nnote: Lengths, ranges, and constants must be shared across all instances.\nhelp: Use a constant upper bound here, and branch on `{a}` in `begin` or `tick`.\nplaceholder: 1",
+      text,
+      "",
+    )
+    return
+  }
+  if what.means == .input {
+    let own = c.s.m.inputs.get(what.at) else Modules.Input()
+    c.s.tell(
+      .N009,
+      node,
+      "Function cannot access input `{a}` directly\nhelp: Add the parameter `{a}: {b}` and pass `{a} = {a}`.\nplaceholder: 0",
+      text,
+      Typing.told(&c.s, own.type),
+    )
+    return
+  }
+  let own = state_param(&c)
+  let parent = c.s.tree.parent(node)
+  if c.s.kind(parent) == .Assign and c.s.first(parent) == node {
+    unassignable_field(&c.s, node, text, own)
+    return
+  }
+  if own != "" {
+    c.s.tell(.N009, node, "Function cannot access state field `{a}` directly\nhelp: Write `{b}.{a}`.", text, own)
+    before(&c.s, node, "\nsuggestion: {b}.")
+    return
+  }
+  let type = (c.s.parts(c.s.m.state)[what.at] else Types.Part()).type
+  let row = c.s.row(type)
+  if row.is.form != .population and row.traits & .in_place != .none {
+    c.s.tell(
+      .N009,
+      node,
+      "Function cannot access state field `{a}` directly\nhelp: Take the parameter `own: &State` and write `own.{a}`. Callers in `tick` pass `own = &state`.\nplaceholder: 0",
+      text,
+      "",
+    )
+    return
+  }
+  c.s.tell(
+    .N009,
+    node,
+    "Function cannot access state field `{a}` directly\nhelp: Add the parameter `{a}: {b}` and pass `{a} = {a}`. To change the field, return its new value.\nplaceholder: 0",
+    text,
+    Typing.told(&c.s, type),
+  )
+}
+
+// The parameter by which this function has the state, or nothing.
+positional fn state_param(c: &Writing.Writer) -> [u8] {
+  if c.s.m.state == 0 { return "" }
+  for one in c.draft.locals.used() {
+    if one.is_gone { continue }
+    if one.stands == .place and one.type == c.s.m.state { return c.s.text(one.name) }
+  }
+  return ""
+}
+
+positional fn unassignable_field(s: &Subjects.Subject, node: u32, text: [u8], own: [u8]) {
+  if own != "" {
+    s.tell(
+      .N011,
+      node,
+      "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Write `{b}.{a}`.",
+      text,
+      own,
+    )
+    before(&s, node, "\nsuggestion: {b}.")
+    return
+  }
+  s.tell(
+    .N011,
+    node,
+    "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Return the new value, or take the parameter `own: &State` and assign `own.{a}`.",
+    text,
+    "",
+  )
+  instead(&s, line_of(&s, node), "\nplaceholder: ")
+}
+
+// ---- What cannot be written
+
+/// Tells that the variable or parameter [own], which [node] writes to, keeps what it stands for.
+export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Local) {
+  let root = root_of(&c.s, node)
+  let name = c.s.text(own.name)
+  let line = line_of(&c.s, node)
+  let kind = c.s.kind(own.node)
+  if kind == .For {
+    copied_by_loop(&c, root, own, name)
+    return
+  }
+  if kind == .Let {
+    let from = c.s.part(own.node, sat(c.s.count(own.node) - 1))
+    let text = c.s.tree.text_of(from)
+    let is_there = c.s.kind(from) == .Element
+        or (c.s.m.is_raw and c.s.kind(from) == .Invoke and c.s.row(own.type).is.form == .record)
+    if c.s.kind(c.s.tree.parent(own.node)) == .If {
+      c.s.tell(
+        .N011,
+        root,
+        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Copy `{a}` into a `var`, change that, and assign it to `{b}`.",
+        name,
+        text,
+      )
+    } else if is_there and node != root {
+      c.s.tell(
+        .N011,
+        root,
+        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Write `let {a} = &{b}` to change it in place.",
+        name,
+        text,
+      )
+      before(&c.s, from, "\nsuggestion: &")
+      return
+    } else if node != root and (c.s.kind(from) == .Name or c.s.kind(from) == .Select) {
+      c.s.book.c = c.s.tree.tokens.source[c.s.tree.span(root).end..c.s.tree.span(node).end] else ""
+      c.s.tell(
+        .N011,
+        root,
+        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Assign `{b}{c}` to change it there.",
+        name,
+        text,
+      )
+    } else {
+      c.s.tell(
+        .N011,
+        root,
+        "Cannot reassign immutable `let` binding `{a}`\nhelp: Use `var` for a mutable local variable.",
+        name,
+        "",
+      )
+    }
+    instead(&c.s, line, "\nplaceholder: ")
+    return
+  }
+  let is = c.s.row(own.type).is
+  if is.form == .view and is.marks & .writes != .none {
+    c.s.tell(
+      .N011,
+      root,
+      "`{a}` views as many elements as its caller says, and is not written as a whole\nhelp: Write each element, as in `for i in 0..length({a}) { {a}[i] = 0 }`.",
+      name,
+      "",
+    )
+  } else if is.form == .record {
+    c.s.tell(
+      .N011,
+      root,
+      "Cannot assign to `{a}`\nhelp: Give `{a}` the type `&{b}` to change what the caller has.",
+      name,
+      Typing.told(&c.s, own.type),
+    )
+  } else {
+    c.s.tell(
+      .N011,
+      root,
+      "Cannot assign to read-only target `{a}`\nhelp: Use a writable view (`&[...]`) or `&T` to modify its contents.",
+      name,
+      "",
+    )
+  }
+  instead(&c.s, line, "\nplaceholder: ")
+}
+
+// The same for what the loop [own] comes from gives each turn.
+positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, name: [u8]) {
+  let line = line_of(&c.s, root)
+  if own.counts {
+    c.s.tell(
+      .N011,
+      root,
+      "Cannot assign to `{a}`, the counter of a `for` loop\nhelp: Use a separate `var` if you need a mutable copy.",
+      name,
+      "",
+    )
+    instead(&c.s, line, "\nplaceholder: ")
+    return
+  }
+  let over = c.s.first(own.node)
+  let text = c.s.tree.text_of(over)
+  let local = c.draft.locals.get(c.draft.find(c.s.name(over, 0))) else Draft.Local()
+  let field = c.s.meaning(c.s.name(over, 0))
+  let type = if c.s.kind(over) != .Name then 0
+      else if local.type != 0 then local.type
+      else if field.means == .field then (c.s.parts(c.s.m.state)[field.at] else Types.Part()).type
+      else 0
+  let is = c.s.row(type).is
+  if is.form == .population and c.s.row(is.of).is.form == .record {
+    c.s.tell(
+      .N011,
+      root,
+      "Cannot assign to `{a}`, a copy of a member of `{b}`\nhelp: Write `for {a} in &{b}` to change the members.",
+      name,
+      text,
+    )
+    before(&c.s, over, "\nsuggestion: &")
+    return
+  }
+  if is.form == .view and is.marks & .writes == .none {
+    c.s.book.c = Typing.told(&c.s, is.of)
+    c.s.tell(
+      .N011,
+      root,
+      "Cannot assign to `{a}`, a copy of an element of `{b}`\nhelp: `{b}` is only read here. Give it the type `&[{c}]`.",
+      name,
+      text,
+    )
+  } else if is.form == .population {
+    c.s.tell(
+      .N011,
+      root,
+      "Cannot assign to `{a}`, a copy of a member of `{b}`\nhelp: Write `for (id, {a}) in {b}` and assign `{b}[id] = ... else { continue }`.",
+      name,
+      text,
+    )
+  } else {
+    c.s.tell(
+      .N011,
+      root,
+      "Cannot assign to `{a}`, a copy of an element of `{b}`\nhelp: Assign through an index or take a writable reference.",
+      name,
+      text,
+    )
+  }
+  instead(&c.s, line, "\nplaceholder: ")
+}
+
+/// Tells that what [found] is, which [node] names, cannot be written.
+export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.Found) {
+  let root = root_of(&c.s, node)
+  let name = c.s.tree.text_of(root)
+  let line = line_of(&c.s, node)
+  let what = if c.s.kind(root) == .Name and c.draft.find(c.s.name(root, 0)) == nowhere then c.s.meaning(c.s.name(root, 0))
+      else Modules.Meaning()
+  if what.means == .input {
+    let own = c.s.m.inputs.get(what.at) else Modules.Input()
+    c.s.tell(
+      .N011,
+      if found.is == .place then root else node,
+      if own.is_owner
+          then "Cannot assign to owner input `{a}`\nnote: Only its own module can modify this state.\nhelp: Call an exported function on `{a}` instead."
+          else if own.is_number then "Cannot assign to module number input `{a}`\nnote: Inputs are read-only."
+          else "Cannot assign to input `{a}`\nnote: Inputs are read-only.",
+      name,
+      "",
+    )
+  } else if found.is != .place {
+    c.s.tell(.N011, line, "Assignment target must be a state field, `var`, or memory location\nplaceholder: ", "", "")
+    return
+  } else if c.s.kind(root) == .Name and c.s.row(local_type(&c, root)).is.form == .record {
+    c.s.tell(
+      .N011,
+      node,
+      "Cannot assign to `{a}`, which is only read here\nhelp: Take `{b}` with `&` to modify it.",
+      c.s.tree.text_of(node),
+      name,
+    )
+  } else {
+    c.s.tell(
+      .N011,
+      node,
+      "Cannot assign to `{a}` through a read-only view\nhelp: Use a writable view (`&[T]`) to modify this value.",
+      c.s.tree.text_of(node),
+      "",
+    )
+  }
+  instead(&c.s, line, "\nplaceholder: ")
+}
+
+// The type of the local that [node] names, or 0.
+positional fn local_type(c: &Writing.Writer, node: u32) -> u32 {
+  return (c.draft.locals.get(c.draft.find(c.s.name(node, 0))) else Draft.Local()).type
+}
+
+/// Tells that `&` in [around] stands before the place [node], which is only read.
+export positional fn cannot_borrow(s: &Subjects.Subject, node: u32, around: u32) {
+  s.tell(
+    .N011,
+    around,
+    "Cannot take writable reference to `{a}` through a read-only view\nhelp: Use a writable view (`&[T]`) to obtain a mutable reference.\nplaceholder: {a}",
+    s.tree.text_of(node),
+    "",
+  )
+}
+
+// ---- Members and variants
+
+/// Tells that [type] has no member [name], which [node] asks for behind its last dot.
+export positional fn no_member(s: &Subjects.Subject, node: u32, type: u32, name: [u8]) {
+  let token = last_token(&s, node)
+  let is = s.row(type).is
+  if is.form == .open {
+    s.tell_at(
+      .N010,
+      token,
+      "`{a}` stands for every type here, so nothing says that it has a member `{b}`\nhelp: Take what you need of it as a parameter, or a block that gives it.",
+      Typing.told(&s, type),
+      name,
+    )
+    instead(&s, node, "\nplaceholder: 0")
+    return
+  }
+  if is.form == .special {
+    s.tell(.N008, node, "Host entry `{a}` requires a call\nplaceholder: 0", name, "")
+    return
+  }
+  s.tell_at(.N010, token, "`{a}` has no member `{b}`", Typing.told(&s, type), name)
+  member_help(&s, token, node, type, name)
+}
+
+// Adds the members that there are, and the nearest one.
+positional fn member_help(s: &Subjects.Subject, token: u32, node: u32, type: u32, name: [u8]) {
+  let is_struct = s.row(type).is.form == .record
+  let list = if is_struct then members_of(&s, type) else ""
+  let near = if is_struct then near_part(&s, type, name) else ""
+  s.book.c = list
+  if list != "" { at_token(&s, token, "\nnote: Members are {c}.") }
+  if near != "" {
+    s.book.c = near
+    at_token(&s, token, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+    return
+  }
+  let one = if is_struct then first_member(&s, type) else ""
+  if one != "" {
+    s.book.c = one
+    at_token(&s, token, "\nplaceholder: {c}")
+  } else {
+    instead(&s, node, "\nplaceholder: 0")
+  }
+}
+
+/// The first member of the struct [type] that a source can name.
+export positional fn first_member(s: &Subjects.Subject, type: u32) -> [u8] {
+  for one in s.parts(type) { if not is_hidden(s.text(one.name)) { return s.text(one.name) } }
+  return ""
+}
+
+/// Tells what is wrong with the value [part] of a struct of the type [type], which names no member, names one a second
+/// time or has no name.
+export positional fn wrong_member(s: &Subjects.Subject, type: u32, part: u32) {
+  let owner = Typing.told(&s, type)
+  if s.tree.own_token(part) == none {
+    s.tell(.T033, part, "`{a}` takes its members by name", owner, "")
+    s.book.c = first_member(&s, type)
+    if s.book.c != "" { before(&s, part, "\nplaceholder: {c} = ") }
+    return
+  }
+  let name = s.word(part, 0)
+  let run = s.run(name)
+  if any(for one in s.parts(type) { one.name == run }) {
+    s.tell(.T021, part, "`{b}` of `{a}` has a value already\nhelp: Keep one of the two.", owner, name)
+    return
+  }
+  let token = s.tree.node(part).first
+  s.tell_at(.N010, token, "`{a}` has no member `{b}`", owner, name)
+  s.book.c = members_of(&s, type)
+  if s.book.c != "" { at_token(&s, token, "\nnote: Members are {c}.") }
+  s.book.c = near_part(&s, type, name)
+  if s.book.c != "" { at_token(&s, token, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}") }
+}
+
+/// Tells that the enum [type] has no variant [name], which [node] names last.
+export positional fn no_variant(s: &Subjects.Subject, node: u32, type: u32, name: [u8]) {
+  let token = last_token(&s, node)
+  s.tell_at(.N010, token, "Enum `{a}` has no variant `{b}`", Typing.told(&s, type), name)
+  let near = near_part(&s, type, name)
+  s.book.c = if near != "" then near else s.text((s.parts(type)[0] else Types.Part()).name)
+  at_token(&s, token, if near != "" then "\nhelp: Did you mean `{c}`?\nsuggestion: {c}" else "\nplaceholder: {c}")
+}
+
+/// Tells that `.name` at [node] stands where a [type] is due, which is no enum.
+export positional fn no_enum(s: &Subjects.Subject, node: u32, type: u32) {
+  let name = last_name(&s, node)
+  let of = enum_with(&s, name)
+  let is = s.row(type).is
+  let counts = is.form == .plain and is.kind.is_integer() and of != 0
+  s.book.c = if of == 0 then "" else Typing.told(&s, of)
+  s.tell(
+    .T001,
+    node,
+    if counts
+        then "This place needs `{a}`, and `.{b}` is a variant of `{c}`\nhelp: Convert it.\nsuggestion: {a}({c}.{b})"
+        else "This place needs `{a}`, and `.{b}` is a variant of an enum\nplaceholder: 0",
+    Typing.told(&s, type),
+    name,
+  )
+}
+
+// ---- Functions
+
+/// Tells that the call of [callee], which has the name [name], calls nothing.
+export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [u8]) {
+  let call = s.tree.parent(callee)
+  if name == "State" {
+    s.tell(
+      .N001,
+      callee,
+      "Cannot find function `State`\nhelp: The start value of a state can only be assigned to it. Write `state = State()`.",
+      "",
+      "",
+    )
+    instead(&s, call, "\nplaceholder: 0")
+    return
+  }
+  if name == "layout" {
+    s.tell(
+      .N001,
+      call,
+      "`layout` gives a value only to a constant of its own\nhelp: Declare `const seat: [u8; 32] = {}` and use that.",
+      "",
+      "",
+    )
+    return
+  }
+  if name == "random" or name == "rand" {
+    let sea = if s.m.randoms.count > 0 then s.text((s.m.randoms.get(0) else Modules.Random()).name) else "sea"
+    let args = s.part(call, 1)
+    s.book.c = if s.count(args) == 1 then s.tree.text_of(s.first(args)) else "6"
+    s.tell(
+      .N001,
+      callee,
+      "Cannot find function `{a}`\nnote: A number at random is drawn from a source that the module declares, so that a replay draws the same.\nhelp: `{b}` gives any `u32`, and `Random.below(draw = {b}, n = {c})` one below `{c}`, from the standard module `Random`.",
+      name,
+      s.kept.joined(["next_random(", sea, ")"]),
+    )
+    instead(&s, call, "\nplaceholder: {b}")
+    return
+  }
+  if is_position(name) {
+    no_position(&s, callee, name)
+    return
+  }
+  let near = near_function(&s, name)
+  if near != "" {
+    s.tell(.N001, callee, "Cannot find function `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
+    return
+  }
+  s.tell(
+    .N001,
+    callee,
+    "Cannot find function `{a}`\nhelp: Check the function name and qualify imported functions with their module.",
+    name,
+    "",
+  )
+  instead(&s, call, "\nplaceholder: 0")
+}
+
+// Whether [name] is what others call `first_position`.
+positional fn is_position(name: [u8]) -> bool {
+  return name == "find_index" or name == "first_index" or name == "index_of" or name == "position"
+}
+
+positional fn no_position(s: &Subjects.Subject, callee: u32, name: [u8]) {
+  let call = s.tree.parent(callee)
+  s.tell(
+    .N001,
+    callee,
+    "Cannot find function `{a}`\nhelp: `first_position(for it in items where it == one)` gives the place of the first match, or `none`.",
+    name,
+    "",
+  )
+  let is_query = s.kind(s.first(s.first(s.part(call, 1)))) == .For
+  if is_query { instead(&s, callee, "\nsuggestion: first_position") } else { instead(&s, call, "\nplaceholder: 0") }
+}
+
+/// Tells that the module with the number [at] shows no function [name], which [callee] calls.
+export positional fn no_function(s: &Subjects.Subject, callee: u32, at: u32, name: [u8]) {
+  if length(s.home_of(at)) == 0 { return }
+  if is_position(name) {
+    no_position(&s, callee, name)
+    return
+  }
+  s.tell(
+    .N010,
+    callee,
+    "Module `{a}` does not export function `{b}`\nhelp: Check the function name in `{a}`.",
+    s.word(callee, 0),
+    name,
+  )
+  instead(&s, s.tree.parent(callee), "\nplaceholder: 0")
+}
+
+/// Tells that [name] is a member of the struct [type] and also a function of its module, so that [callee] says neither.
+export positional fn shadowed(s: &Subjects.Subject, callee: u32, type: u32, name: [u8]) {
+  let home = s.row(type).is.home
+  let module = s.text(if home == 0 then s.m.name else home)
+  s.book.c = module
+  s.book.d = if home == s.m.name or home == 0 then name else s.kept.joined([module, ".", name])
+  s.tell(
+    .N008,
+    callee,
+    "`{a}` is a member of `{b}` and also a function of `{c}`\nhelp: Call the function as `{d}(...)`.",
+    name,
+    Typing.told(&s, type),
+  )
+  instead(&s, s.tree.parent(callee), "\nplaceholder: 0")
+}
+
+/// Tells that no function [name] goes on what [found] is, before the dot of [callee]. [has] says whether the module of
+/// its type has one of that name, which then does not take such a value first.
+export positional fn no_method(c: &Writing.Writer, callee: u32, found: Writing.Found, name: [u8], has: bool) {
+  let call = c.s.tree.parent(callee)
+  let token = last_token(&c.s, callee)
+  let is = c.s.row(found.type).is
+  let base = c.s.first(callee)
+  if is.form == .maybe {
+    c.s.tell(
+      .T032,
+      base,
+      "`{a}` may be `none`, which has no functions\nhelp: Open it first, as in `if let one = &{a}`, and make the call on `one`.",
+      c.s.tree.text_of(base),
+      "",
+    )
+    instead(&c.s, call, "\nplaceholder: 0")
+    return
+  }
+  let type = if found.is == .exact then "integer" else Typing.told(&c.s, found.type)
+  if name == "tick" or name == "begin" {
+    c.s.book.c = c.s.tree.text_of(base)
+    c.s.tell_at(
+      .N010,
+      token,
+      "`{a}` has no function `{b}`\nname: {b}\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
+      type,
+      name,
+    )
+    instead(&c.s, call, "\nplaceholder: 0")
+    return
+  }
+  let home = c.s.text(if is.home == 0 then c.s.m.name else is.home)
+  if is.form == .owner {
+    c.s.tell_at(.N010, token, "Module `{a}` does not export function `{b}`", home, name)
+    instead(&c.s, call, "\nplaceholder: 0")
+    return
+  }
+  let run = c.s.run(name)
+  if is.form == .record and any(for one in c.s.parts(found.type) { one.name == run }) {
+    c.s.tell_at(
+      .N010,
+      token,
+      "`{a}` has no function `{b}`\nname: {b}\nnote: `{b}` is a member of `{a}`.\nhelp: Remove the parentheses.",
+      type,
+      name,
+    )
+    c.s.book.c = c.s.tree.text_of(callee)
+    instead(&c.s, call, "\nplaceholder: {c}")
+    return
+  }
+  if has {
+    c.s.book.c = if is.home == c.s.m.name or is.home == 0 then name else c.s.kept.joined([home, ".", name])
+    c.s.tell_at(
+      .N010,
+      token,
+      "`{a}` has no function `{b}`\nname: {b}\nnote: `{c}` does not take a `{a}` first.\nhelp: Call it as `{c}(...)`.",
+      type,
+      name,
+    )
+    instead(&c.s, call, "\nplaceholder: 0")
+    return
+  }
+  let best = stack(Spellings.Closest(word = name))
+  let at = if is.home == 0 then nowhere else c.s.module_named(is.home)
+  if let m = &c.s.home_of(at)[0] {
+    for one in m.functions.used() {
+      if one.home == m.name and (one.marks & .exported != .none or at == c.s.here) { best.offer(c.s.text(one.name)) }
+    }
+  }
+  if best.name != "" {
+    c.s.tell_at(.N010, token, "`{a}` has no function `{b}`\nname: {b}", type, name)
+    c.s.book.c = best.name
+    at_token(&c.s, token, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}")
+    return
+  }
+  c.s.book.c = home
+  c.s.tell_at(
+    .N010,
+    token,
+    "`{a}` has no function `{b}`\nname: {b}\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
+    type,
+    name,
+  )
+  instead(&c.s, call, "\nplaceholder: 0")
+}

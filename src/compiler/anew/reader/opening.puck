@@ -1,0 +1,261 @@
+/// What a `where` leaves open: types, as `T in any`, numbers that types take, as `N in 1..=64`, and what a function has
+/// a version for each of: listed types, as `T in u32, u64`, and lanes, as `N in 2..=4`.
+///
+/// A name of these stands in [Subjects.Subject.given] while the declaration is read.
+module Opening
+import Core
+import Edges
+import Families
+import Kinds
+import Lists
+import Modules
+import Naming
+import Subjects
+import Types
+import Typing
+
+const nowhere: u32 = Core.nowhere
+
+// The most types that one declaration leaves open.
+const most: u32 = 64
+
+/// Has each type and number that the declaration [node] leaves open stand for itself, and returns the run of these, or
+/// 0. What chooses a version is passed over.
+export positional fn begin(s: &Subjects.Subject, node: u32) -> u32 {
+  let all = stack(Lists.List(u32))
+  var part = s.first(node)
+  while part != nowhere bound nowhere {
+    if s.kind(part) == .Where and all.count < most {
+      let type = if Families.is_range(&s, part)
+          then (if Families.is_lanes(&s, node, part) then 0 else number(&s, part, all.count))
+          else open(&s, node, part, all.count)
+      if type != 0 {
+        s.work.push(&all, type)
+        give(&s, s.run(Families.word_of(&s, part)), .given, type)
+      }
+    }
+    part = s.after(node, part)
+  }
+  return s.list_of(all.used())
+}
+
+/// Has [name] stand for [at] until [end] ends that.
+export positional fn give(s: &Subjects.Subject, name: u32, means: Modules.Means, at: u32) {
+  s.work.push(&s.given, Modules.Meaning(name = name, means = means, at = at))
+}
+
+/// Has the types of the run [opens] stand under their names again.
+export positional fn again(s: &Subjects.Subject, opens: u32) {
+  for one in s.types_in(opens) { give(&s, s.row(one).is.name, .given, one) }
+}
+
+/// Ends all names that [give] gave.
+export positional fn end(s: &Subjects.Subject) { s.given.clear() }
+
+// Whether the name that the clause [part] gives stands for nothing in the module.
+positional fn is_free(s: &Subjects.Subject, part: u32) {
+  let text = Families.word_of(&s, part)
+  let run = s.run(text)
+  let what = s.meaning(run).means
+  if what == .nothing or what == .built_in { return }
+  Naming.taken(&s, sat(s.tree.node(part).first + 1), text, Naming.means_word(what))
+}
+
+/// The one word that the clause [part] says behind its `in`, or nothing.
+export positional fn group_of(s: &Subjects.Subject, part: u32) -> [u8] {
+  return if s.count(part) == 1 then s.word(s.first(part), 0) else ""
+}
+
+// The type that the clause [part] leaves open, or 0 if it lists some to choose from.
+positional fn open(s: &Subjects.Subject, node: u32, part: u32, nth: u32) -> u32 {
+  let group = group_of(&s, part)
+  if group != "any" and group != "zeroed" and group != "data" {
+    if s.kind(node) == .Struct {
+      s.tell(.T040, part, "An open type must use `any` or `zeroed`", "", "")
+      s.book.more(s.tree.span(s.first(part)).start, s.tree.span(part).end, "\nplaceholder: any")
+    }
+    return 0
+  }
+  is_free(&s, part)
+  let marks: Types.Marks = if group == "zeroed" then .zeroed else if group == "data" then .data else .none
+  return s.typed(Types.Type(form = .open, count = nth, name = s.run(Families.word_of(&s, part)), marks = marks))
+}
+
+// The number that the clause [part] leaves open.
+positional fn number(s: &Subjects.Subject, part: u32, nth: u32) -> u32 {
+  is_free(&s, part)
+  let first = s.first(part)
+  let low = end_of(&s, first)
+  let last = end_of(&s, s.part(part, 1))
+  let high = if s.tree.tokens.text(s.tree.node(first).end) == ".." then sat(last - 1) else last
+  if low < 0 or low > high or high > greatest(u32) {
+    s.tell(
+      .T040,
+      part,
+      "The numbers that a type takes go from a constant to one that is no less, at most 4294967295\nhelp: Write `1..=64`, or a constant for an end.",
+      "",
+      "",
+    )
+    s.book.more(s.tree.span(first).start, s.tree.span(part).end, "\nplaceholder: 1..=64")
+    return 0
+  }
+  return s.typed(Types.Type(
+    form = .open,
+    marks = .number,
+    count = nth,
+    name = s.run(Families.word_of(&s, part)),
+    low = s.limit(Edges.of(low)),
+    high = s.limit(Edges.of(high)),
+  ))
+}
+
+positional fn end_of(s: &Subjects.Subject, node: u32) -> i256 {
+  let made = Typing.constant(&s, node, .none) else { return -1 }
+  if not made.is_there or not s.m.exacts.is_whole(made.number) { return -1 }
+  return s.m.exacts.end(made.number).near()
+}
+
+// ---- What a function has a version for
+
+/// A type that a version is for, and how many lanes, or 0.
+export struct Version { type: u32 = 0 lanes: u32 = 0 }
+
+const wholes: [Kinds.Kind] = [.i8, .i16, .i32, .i64, .i128, .i256, .u8, .u16, .u32, .u64, .u128, .u256]
+const fractions: [Kinds.Kind] = [.fixed64, .unit64, .float32]
+
+/// Lists what the function [node] has a version for, in the order in which its `where` says it, or nothing for one that
+/// has none.
+export positional fn versions(s: &Subjects.Subject, node: u32, alone: Kinds.Kind) -> [Version] {
+  let types = stack(Lists.List(u32))
+  var lanes = Families.Lanes()
+  var has_types = false
+  var has_lanes = false
+  var part = s.first(node)
+  while part != nowhere bound nowhere {
+    if s.kind(part) == .Where {
+      if Families.is_range(&s, part) {
+        if Families.is_lanes(&s, node, part) {
+          if has_lanes { twice(&s, part, "A function can choose only one lane count") }
+          has_lanes = true
+          is_free(&s, part)
+          is_used(&s, node, part)
+          lanes = Families.lanes_of(&s, part) else Families.Lanes(low = 1, high = 0)
+        }
+      } else {
+        let group = group_of(&s, part)
+        if group != "any" and group != "zeroed" and group != "data" {
+          if has_types { twice(&s, part, "A function can choose only one numeric type") }
+          has_types = true
+          is_free(&s, part)
+          is_used(&s, node, part)
+          listed(&s, node, part, group, &types)
+        }
+      }
+    }
+    part = s.after(node, part)
+  }
+  if not has_types and not has_lanes { return [] }
+  if not has_types { s.work.push(&types, if alone == .none then 0 else s.plain(alone)) }
+  if not has_lanes { lanes = Families.Lanes(low = 0, high = 0) }
+  let to = stack(Lists.List(Version))
+  for type in types.used() {
+    for n in lanes.low..=min(lanes.high, Families.most) { s.kept.push(&to, Version(type = type, lanes = n)) }
+  }
+  return to.used()
+}
+
+positional fn twice(s: &Subjects.Subject, part: u32, say: [u8]) {
+  s.tell(.T040, part, say, "", "")
+  Naming.instead(&s, part, "\nplaceholder: ")
+}
+
+// Tells that neither a parameter nor the result of [node] says what the clause [part] chooses, if none does.
+positional fn is_used(s: &Subjects.Subject, node: u32, part: u32) {
+  let word = Families.word_of(&s, part)
+  if is_said(&s, node, word) { return }
+  s.tell(.T040, part, "Neither a parameter nor the result of `{a}` says what `{b}` is", s.tree.declared(node), word)
+  let after = s.after(node, part)
+  let at = s.tree.span(part)
+  if s.word(part, 0) == "where" and after != nowhere and s.kind(after) == .Where {
+    s.book.more(at.start, s.tree.tokens.token(s.tree.node(after).first).end, "\nplaceholder: where")
+  } else {
+    s.book.more(at.start, at.end, "\nplaceholder: ")
+  }
+}
+
+/// Whether a parameter or the result of the function [node] says what [name] is, so that a call can.
+export positional fn is_said(s: &Subjects.Subject, node: u32, name: [u8]) -> bool {
+  var part = s.first(node)
+  while part != nowhere bound nowhere {
+    let kind = s.kind(part)
+    if kind == .Parameters {
+      if any(for k in 0..s.count(part) { Families.is_in(&s, s.first(s.part(part, k)), name) }) { return true }
+    } else if Typing.is_type(kind) and Families.is_in(&s, part, name) {
+      return true
+    }
+    part = s.after(node, part)
+  }
+  return false
+}
+
+positional fn listed(s: &Subjects.Subject, node: u32, part: u32, group: [u8], to: &Lists.List(u32)) {
+  let word = Families.word_of(&s, part)
+  let is_ranged = has(&s, s.child(node, .Parameters), word, true)
+  let is_wide = has(&s, node, word, false)
+  if group == "integer" or group == "signed" or group == "unsigned" or group == "number" {
+    for kind in wholes {
+      let is_so = group == "integer" or group == "number" or (group == "signed") == kind.is_signed()
+      if is_so and not (is_wide and kind.bytes() > 16) { s.work.push(&to, s.plain(kind)) }
+    }
+  }
+  if group == "fractional" or group == "number" {
+    for kind in fractions { if not (is_ranged and kind == .float32) { s.work.push(&to, s.plain(kind)) } }
+  }
+  if to.count > 0 { return }
+  var one = s.first(part)
+  while one != nowhere bound nowhere {
+    // `secret u8` is a type of its own beside `u8`: whole numbers of up to 128 bits can be one.
+    let hides = s.kind(one) == .SecretType
+    let kind = Kinds.named(text = s.word(if hides then s.first(one) else one, 0)) else .none
+    let is_known = any(for own in wholes { own == kind }) or (not hides and any(for own in fractions { own == kind }))
+    var type = Types.Type(form = .plain, kind = kind, lanes = 1)
+    if hides { type.marks = .secret }
+    let number = if is_known then s.typed(type) else 0
+    let is_twice = any(for own in to.used() { own == number })
+    if not is_known or is_twice or (hides and kind.bytes() > 16) {
+      s.tell(
+        .T040,
+        part,
+        if is_twice then "A type occurs twice in the same `where` clause"
+            else if s.count(part) > 1 then "A type group must stand alone in `where`"
+            else "`{a}` is neither a numeric type nor a group of them\nhelp: The groups are `integer`, `signed`, `unsigned`, `fractional` and `number`. For a type of any kind, write `any` or `zeroed` alone.",
+        s.tree.text_of(one),
+        "",
+      )
+      let is_single = s.count(part) == 1
+      let start = s.tree.span(s.first(part)).start
+      s.book.a = s.tree.text_of(s.first(part))
+      s.book.more(start, s.tree.span(part).end, if is_single then "\nplaceholder: u32" else "\nplaceholder: {a}")
+      return
+    }
+    s.work.push(&to, number)
+    one = s.after(part, one)
+  }
+}
+
+// Whether something in [node] is a vector of the type [name], or with [is_ranged] whether it has limits.
+positional fn has(s: &Subjects.Subject, node: u32, name: [u8], is_ranged: bool) -> bool {
+  if node == nowhere { return false }
+  for at in node..s.tree.node(node).next {
+    let kind = s.kind(at)
+    if is_ranged and kind != .RangedType { continue }
+    let text = s.word(at, 0)
+    if is_ranged {
+      if text == name { return true }
+    } else if kind == .NamedType or kind == .Name {
+      let size = length(name)
+      if length(text) == size + 2 and text[0..size] == name and text[size] == 'x' { return true }
+    }
+  }
+  return false
+}

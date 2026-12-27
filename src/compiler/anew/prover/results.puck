@@ -1,0 +1,548 @@
+/// What each step that is no way makes: between which numbers its result lies, and what it says of the result beside
+/// the operands. Asked once for each step of each walk.
+///
+/// The operands and the result of a sum, a comparison and a choice count in one unit, so no number here is weighed by
+/// its unit but for a product, a quotient, a root, a rounding and a scaling.
+module Results
+import Bounding
+import Bounds
+import Core
+import Edges
+import Intervals
+import Proof
+import Relations
+import Whereabouts
+
+const nowhere: u32 = Core.nowhere
+
+// Has the value [v] be one of its type, with its atoms.
+export positional fn begins(k: &Proof.Knowledge, v: u32) {
+  gives(&k, v, Bounds.any)
+  Whereabouts.places(&k, v)
+}
+
+// Has the value [v] lie in [range] and in its type where it is made, unless it is a sum that may go past that.
+positional fn gives(k: &Proof.Knowledge, v: u32, range: Bounds.Range) {
+  let own = k.body.value(v)
+  var now = range
+  if own.is == .constant {
+    now = Bounds.only(k.body.numbers[own.of] else Edges.End())
+  } else if Proof.is_number(&k, own.type) {
+    if own.unit == 0 and not own.is_loose { now = now.meet(Proof.limits(&k, own.type)) }
+  }
+  Proof.renew(&k, v, now)
+  let is_told = Proof.is_sure(&k)
+  if is_told { if let to = &k.made[v] { to = now } }
+  // The atoms that somebody asks for are there with it.
+  var atom = own.first
+  while atom != nowhere bound greatest(u32) {
+    let one = k.body.value(atom)
+    let limits = if Proof.is_number(&k, one.type) then Proof.limits(&k, one.type) else Bounds.any
+    Proof.renew(&k, atom, limits)
+    Bounding.between_ends(&k, atom, one.type)
+    if is_told { if let to = &k.made[atom] { to = limits } }
+    atom = one.next
+  }
+  counted(&k, v)
+  if own.unit == 0 and not own.is_loose { Bounding.between_ends(&k, v, own.type) }
+  let is_fresh = own.is == .result and k.body.step(own.of).flags & .fresh != .none
+  if not is_fresh { Whereabouts.told_by(&k, Proof.Holder(value = v), own.type) else { return } }
+}
+
+// The length of a view is no more than a view of its elements can have.
+positional fn counted(k: &Proof.Knowledge, v: u32) {
+  let type = k.body.value(v).type
+  let is = Proof.row(&k, type).is
+  if is.form != .view or is.marks & .sized != .none { return }
+  let count = Proof.atom_of(&k, v, 1)
+  if count == nowhere { return }
+  let bytes = Proof.row(&k, is.of).bytes
+  let is_open = Proof.row(&k, is.of).traits & .open != .none
+  let most = if bytes == 0 or is_open then greatest(u32) else greatest(u32) / bytes
+  k.r.narrow(count, Bounds.between(0, most))
+}
+
+// What the step [own] gives, and what it does to memory.
+export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
+  let a = k.body.read(own, 0)
+  let b = k.body.read(own, 1)
+  let v = own.value
+  match own.op {
+    store {
+      Whereabouts.stores(&k, a, b, own.type)
+      return
+    }
+    copy, fill, move_elements, erase, begin {
+      let spot = Whereabouts.spot_of(&k, a)
+      Whereabouts.written(&k, spot, own.op != .copy and own.op != .begin)
+      if own.op == .begin { Whereabouts.begun(&k, spot, own.type) }
+      return
+    }
+    pack { Whereabouts.written(&k, Whereabouts.spot_of(&k, a), true) }
+    address { k.c.lend(Whereabouts.spot_of(&k, a)) }
+    // The report of a test is nothing that the program knows of.
+    write { if own.flags & .made == .none { k.c.all_written() } }
+    write_release, exchange, keep_stores, call_at, call_host, play, machine { k.c.all_written() }
+    room {
+      k.c.lend(Whereabouts.spot_of(&k, a))
+      k.c.written(&k.r, Whereabouts.spot_of(&k, a))
+    }
+    else { }
+  }
+  if own.count == 0 { return }
+  let at = k.body.value(v).of
+  if (own.op == .wrap or own.op == .saturate) and Proof.is_sure(&k) and Proof.is_number(&k, own.type) {
+    k.uncut[at] = Bounding.fits_type(&k, a, own.type) else { return }
+  }
+  gives(&k, v, range_by(&k, own, a, b))
+  if own.op == .reveal { revealed(&k, v, a) }
+  if own.op == .look_up { Whereabouts.looked_up(&k, v, own.number, x_range(&k, a)) }
+  if own.op == .load { Whereabouts.loaded(&k, own, a) } else { knows(&k, own, v, a, b) }
+  Whereabouts.places(&k, v)
+}
+
+positional fn x_range(k: &Proof.Knowledge, v: u32) -> Bounds.Range {
+  return if v == nowhere then Bounds.any else Proof.range_of(&k, v)
+}
+
+// Has the public value [v] be the secret one [a].
+positional fn revealed(k: &Proof.Knowledge, v: u32, a: u32) {
+  if Proof.is_number(&k, k.body.value(v).type) {
+    k.r.join(v, a)
+    return
+  }
+  var atom = k.body.value(v).first
+  while atom != nowhere bound greatest(u32) {
+    let one = k.body.value(atom)
+    let there = Proof.atom_of(&k, a, one.nth)
+    if there != nowhere { k.r.join(atom, there) }
+    atom = one.next
+  }
+}
+
+// Knows how far the formula [v] of fixed-point numbers reaches, also where a name stands in it more than once.
+export positional fn reached(k: &Proof.Knowledge, v: u32) {
+  if v == nowhere or not Proof.kind_of(&k, k.body.value(v).type).is_fixed() { return }
+  let op = k.body.maker(v).op
+  let is_made = op == .add or op == .subtract or op == .multiply or op == .negate or op == .absolute
+  if not is_made and op != .least and op != .greatest and op != .vector and op != .select { return }
+  if let range = k.reach.of(&k.r, k.types, &k.desk, v) { k.r.narrow(v, range) }
+}
+
+// Knows that the sum [v] lies in its type, where its parts say that by how they are beside each other.
+positional fn nearer(k: &Proof.Knowledge, v: u32) {
+  if v == nowhere { return }
+  let own = k.body.value(v)
+  if not own.is_loose or own.is == .constant or own.unit != 0 { return }
+  let limits = Proof.limits(&k, own.type)
+  if Proof.range_of(&k, v).within(limits) or not Bounding.fits(&k, v, limits) { return }
+  k.r.narrow(v, limits)
+}
+
+// Between which numbers the step [own] of [a] and [b] gives one.
+positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
+  // What is no sum any more needs to know its operands by themselves.
+  match own.op {
+    multiply, scale, divide, remainder, shift_right, bits_and, bits_or, bits_xor, absolute, wrap, saturate,
+        whole_root, deposit, gather {
+      nearer(&k, a)
+      nearer(&k, b)
+    }
+    round, round_wrap, to_nearest, to_floor, root, quotient, less, at_most, greater, at_least, equal, unequal {
+      reached(&k, a)
+      reached(&k, b)
+    }
+    else { }
+  }
+  let limits = Proof.limits(&k, own.type)
+  let unit = Proof.unit_of(&k, own.value)
+  let x = if a == nowhere then Bounds.any else Proof.range_of(&k, a)
+  let y = if b == nowhere then Bounds.any else Proof.range_of(&k, b)
+  match own.op {
+    add, subtract, multiply, divide, remainder, least, greatest, shift_left, shift_right, bits_and, bits_or, bits_xor {
+      let all = Bounds.result(own.op.machine(), x, y)
+      // No square is below zero, and none of its lanes.
+      return if own.op == .multiply and a == b then all.meet(Bounds.from(Edges.End())) else all
+    }
+    negate { return Bounds.result(.subtract, Bounds.exactly(0), x) }
+    scale {
+      let factor = k.body.numbers[own.number] else { return Bounds.any }
+      let divisor = k.body.numbers[own.other] else { return Bounds.any }
+      if not Edges.End().is_below(divisor) { return Bounds.any }
+      let whole = Bounds.result(.multiply, x, Bounds.only(factor))
+      if whole.is_empty() { return whole }
+      return Bounds.Range(
+        low = Intervals.floor(whole.low, divisor),
+        high = Intervals.floor(whole.high.turned(), divisor).turned(),
+        nonzero = whole.nonzero,
+      )
+    }
+    absolute {
+      let far = x.low.size().greater(x.high.size())
+      let near = if x.low.near() >= 0 then x.low else if x.high.near() <= 0 then x.high.turned() else Edges.End()
+      return Bounds.Range(low = near, high = far, nonzero = x.excludes_zero())
+    }
+    clamp {
+      let z = Proof.range_of(&k, k.body.read(own, 2))
+      return Bounds.result(.least, Bounds.result(.greatest, x, y), z)
+    }
+    wrap { return if x.within(limits) or Bounding.fits(&k, a, limits) then x else limits }
+    saturate { return Bounds.saturate(x, limits) }
+    round, round_wrap {
+      // What both kinds of steps have in common goes away first, so that the product stays short.
+      let from = Proof.unit_of(&k, a)
+      let by = Edges.common_divisor(unit, from)
+      let up = unit.quotient(by)
+      let down = from.quotient(by)
+      let whole = Bounds.Range(low = x.low.times(up), high = x.high.times(up)).sure()
+      // A step of the formula that is no less than one of the type is not rounded away.
+      let stays = x.excludes_zero() and down.is_within(up)
+      let low = Intervals.nearest(whole.low, down)
+      let near = Bounds.Range(low = low, high = Intervals.nearest(whole.high, down), nonzero = stays)
+      return if own.op == .round_wrap and not near.within(limits) then limits else Bounds.saturate(near, limits)
+    }
+    raw { return if Proof.is_number(&k, k.body.value(a).type) and x.within(limits) then x else limits }
+    select {
+      if x == Bounds.exactly(1) { return y }
+      let z = Proof.range_of(&k, k.body.read(own, 2))
+      return if x == Bounds.exactly(0) then z else y.join(z)
+    }
+    vector {
+      var all = x
+      for one in k.body.reads(own) { all = all.join(Proof.range_of(&k, one)) }
+      return all
+    }
+    lane, lane_at, insert { return if own.op == .insert then x.join(y) else x }
+    total {
+      let count = Edges.of(max(Proof.row(&k, k.body.value(a).type).is.lanes, 1))
+      return Bounds.Range(low = x.low.times(count), high = x.high.times(count))
+    }
+    count_ones, leading_zeros, trailing_zeros {
+      return Intervals.bits_counted(own.op, x, i256(Proof.kind_of(&k, k.body.value(a).type).width()))
+    }
+    equal, unequal, less, at_most, greater, at_least { return compared(&k, own, a, b) }
+    rank {
+      // The least number of a type with a sign comes to 0, and all others to as much more as they are.
+      let kind = Proof.kind_of(&k, k.body.value(a).type)
+      if not Proof.is_number(&k, k.body.value(a).type) or Proof.row(&k, k.body.value(a).type).traits & .open != .none {
+        return limits
+      }
+      if kind.is_integer() and kind.is_signed() { return x.moved(Edges.power(sat(kind.width() - 1))) }
+      return if kind.is_integer() or kind == .bool then x else limits
+    }
+    complement {
+      if x.is_one() and limits == Bounds.full(.bool) { return Bounds.exactly(if x.low == Edges.End() then 1 else 0) }
+      return limits
+    }
+    to_nearest, to_floor {
+      if Proof.kind_of(&k, k.body.value(a).type).is_float() { return Bounds.any }
+      let from = Proof.unit_of(&k, a)
+      if own.op == .to_floor {
+        return Bounds.Range(low = Intervals.floor(x.low, from), high = Intervals.floor(x.high, from))
+      }
+      return Bounds.Range(low = Intervals.nearest(x.low, from), high = Intervals.nearest(x.high, from))
+    }
+    whole_root { return Bounds.Range(low = Intervals.root_of(x.low), high = Intervals.root_of(x.high)) }
+    root {
+      if Proof.kind_of(&k, own.type).is_float() { return Bounds.any }
+      // The root of a / p, in steps of its own: that of a * t * t / p.
+      let from = Proof.unit_of(&k, a)
+      let square = unit.times(unit)
+      let by = Edges.common_divisor(square, from)
+      let up = square.quotient(by)
+      let down = from.quotient(by)
+      let whole = Bounds.Range(low = x.low.greater(Edges.End()).times(up), high = x.high.times(up)).sure()
+      let high = Intervals.floor(whole.high, down).more(1)
+      if high.is_far() { return limits }
+      let low = Intervals.floor(whole.low, down)
+      let near = Bounds.Range(low = Intervals.root_of(low), high = Intervals.root_of(high).more(1))
+      return if Proof.kind_of(&k, own.type) == .unit64 then near else Bounds.saturate(near, limits)
+    }
+    quotient {
+      if Proof.kind_of(&k, own.type).is_float() { return Bounds.any }
+      let near = Intervals.quotients(x, y, Proof.unit_of(&k, a), Proof.unit_of(&k, b), unit)
+      return if Proof.kind_of(&k, own.type) == .unit64 then near else Bounds.saturate(near, limits)
+    }
+    amount { return Proof.limits(&k, own.type) }
+    deposit { return Intervals.deposited(x, y) }
+    gather { return Intervals.gathered(x, y) }
+    // As many as it chooses, of a block of so many.
+    pack { return Bounds.between(0, own.number) }
+    // No type takes more than what a view can show.
+    bytes_of { return Bounds.between(0, greatest(u32)) }
+    else { return Bounds.any }
+  }
+}
+
+// Whether a comparison holds, if that is known here.
+positional fn compared(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
+  let both = Bounds.between(0, 1)
+  if not Proof.is_number(&k, k.body.value(a).type) or Proof.row(&k, k.body.value(a).type).is.lanes > 1 { return both }
+  let p = Proof.unit_of(&k, a)
+  let q = Proof.unit_of(&k, b)
+  if p != q { return both }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add_apart(&s, a, b)
+  let x = Proof.range_of(&k, a)
+  let y = Proof.range_of(&k, b)
+  // Which ends say it: those of the difference, or those of each beside the other. Of two numbers past the last end
+  // nobody knows which is the greater one.
+  let is_apart = s.is_far
+  let high = if is_apart then 0 else k.r.highest(&s).near()
+  let low = if is_apart then 0 else k.r.lowest(&s).near()
+  let is_less = if is_apart then x.high.is_ratio_below(p, y.low, q) else high < 0
+  let is_within = if is_apart then x.high.is_ratio_within(p, y.low, q) else high <= 0
+  let is_more = if is_apart then y.high.is_ratio_below(q, x.low, p) else low > 0
+  let is_from = if is_apart then y.high.is_ratio_within(q, x.low, p) else low >= 0
+  let is_so = match own.op {
+    less { is_less }
+    at_most { is_within }
+    greater { is_more }
+    at_least { is_from }
+    equal { is_within and is_from }
+    unequal { is_less or is_more }
+    else { false }
+  }
+  let is_not = match own.op {
+    less { is_from }
+    at_most { is_more }
+    greater { is_within }
+    at_least { is_less }
+    equal { is_less or is_more }
+    unequal { is_within and is_from }
+    else { false }
+  }
+  return if is_so then Bounds.exactly(1) else if is_not then Bounds.exactly(0) else both
+}
+
+// What a step says of its result beside its operands.
+positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
+  // A number that is left open is one, whoever names it.
+  if own.op == .amount { k.r.join(v, Bounding.amount_atom(&k, own.type, 0)) }
+  if a == nowhere or not Proof.is_number(&k, own.type) { return }
+  if own.op == .scale {
+    scales(&k, own, v, a)
+    return
+  }
+  let x = Proof.range_of(&k, a)
+  let y = if b == nowhere then Bounds.any else Proof.range_of(&k, b)
+  let is_positive = x.low.near() >= 0
+  match own.op {
+    wrap, saturate {
+      let limits = Proof.limits(&k, own.type)
+      if x.within(limits) or (own.op == .wrap and k.r.range(v) == x) {
+        Proof.same(&k, v, a)
+      } else if own.op == .saturate {
+        k.r.held_to(v, limits)
+      }
+    }
+    raw {
+      let is_kept = x.within(Proof.limits(&k, own.type))
+      if is_kept and Proof.is_number(&k, k.body.value(a).type) { Proof.same(&k, v, a) }
+    }
+    round {
+      if Proof.unit_of(&k, a) != Proof.unit_of(&k, v) { return }
+      let limits = Proof.limits(&k, own.type)
+      if x.within(limits) { Proof.same(&k, v, a) } else { k.r.held_to(v, limits) }
+    }
+    select {
+      if x == Bounds.exactly(1) { Proof.same(&k, v, b) }
+      if x == Bounds.exactly(0) { Proof.same(&k, v, k.body.read(own, 2)) }
+    }
+    least {
+      in_order(&k, v, a)
+      in_order(&k, v, b)
+    }
+    greatest {
+      in_order(&k, a, v)
+      in_order(&k, b, v)
+    }
+    clamp {
+      in_order(&k, b, v)
+      in_order(&k, v, k.body.read(own, 2))
+    }
+    absolute {
+      if Proof.unit_of(&k, a) != Proof.unit_of(&k, v) { return }
+      k.r.learn_less(a, 0, v)
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      k.r.add(&s, a, 0, -1)
+      k.r.add(&s, v, 0, -1)
+      k.r.learn(&s)
+    }
+    divide, shift_right {
+      if own.op == .divide {
+        if k.shares.count < 16 and not any(for had in k.shares.used() { had == v }) { k.room.push(&k.shares, v) }
+        if x.high.near() <= 0 { for r in k.rests.used() { shares(&k, r, v) } }
+      }
+      if not is_positive { return }
+      let by = if own.op == .divide then y else Intervals.powers(y)
+      if by.low.near() < 1 { return }
+      k.r.learn_less(v, 0, a)
+      let low = Relations.counted(by.low) else { return }
+      // low * v <= a
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      k.r.add(&s, v, 0, low)
+      k.r.add(&s, a, 0, -1)
+      k.r.learn(&s)
+      if not by.is_one() { return }
+      // a <= low * v + low - 1
+      Relations.clear(&s)
+      k.r.add(&s, a, 0, 1)
+      k.r.add(&s, v, 0, Proof.opposite(low))
+      s.more(1 - low else 0)
+      k.r.learn(&s)
+    }
+    remainder {
+      if k.rests.count < 16 and not any(for had in k.rests.used() { had == v }) { k.room.push(&k.rests, v) }
+      if y.low.near() > 0 {
+        // It is nearer to zero than what divides, on both sides of that.
+        k.r.learn_less(v, 1, b)
+        if not is_positive {
+          let s = stack(Relations.Sum)
+          Relations.clear(&s)
+          k.r.add(&s, v, 0, -1)
+          k.r.add(&s, b, 0, -1)
+          s.more(1)
+          k.r.learn(&s)
+        }
+      }
+      if is_positive { k.r.learn_less(v, 0, a) }
+    }
+    bits_and {
+      if is_positive { k.r.learn_less(v, 0, a) }
+      if y.low.near() >= 0 { k.r.learn_less(v, 0, b) }
+    }
+    bits_or, bits_xor {
+      if not is_positive or y.low.near() < 0 { return }
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      k.r.add(&s, v, 0, 1)
+      k.r.add(&s, a, 0, -1)
+      k.r.add(&s, b, 0, -1)
+      k.r.learn(&s)
+      if own.op == .bits_xor { return }
+      k.r.learn_less(a, 0, v)
+      k.r.learn_less(b, 0, v)
+    }
+    multiply {
+      made_before(&k, own, v, a, b, x, y)
+      products(&k, v, a, b, x, y)
+    }
+    whole_root { if is_positive { k.r.learn_less(v, 0, a) } }
+    lane {
+      // It is that lane, whatever stands for the vector.
+      if Proof.unit_of(&k, a) == Proof.unit_of(&k, v) { k.r.join(v, k.r.lane_of(a, own.number)) }
+    }
+    else { }
+  }
+}
+
+// What [v], which is [a] scaled, is beside it: so many times the one are so many times the other. A whole factor alone
+// needs nothing, since sums read it from the code.
+positional fn scales(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32) {
+  let factor = k.body.numbers[own.number] else { return }
+  let divisor = k.body.numbers[own.other] else { return }
+  if divisor == Edges.of(1) or not Edges.End().is_below(divisor) { return }
+  let times = Relations.counted(factor) else { return }
+  let under = Relations.counted(divisor) else { return }
+  // under * v - times * a = 0
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.put(k.r.root(v), under)
+  k.r.add(&s, a, 0, Proof.opposite(times))
+  k.r.learn(&s)
+  let back = stack(Relations.Sum)
+  Relations.clear(&back)
+  back.put_all(&s, -1)
+  k.r.learn(&back)
+}
+
+// Learns of the quotient [q] and the remainder [r] of the same two numbers, a = q * b + r with none of a, q and r above
+// zero, that q is no less than a - r.
+export positional fn shares(k: &Proof.Knowledge, r: u32, q: u32) {
+  let rest = k.body.maker(r)
+  let share = k.body.maker(q)
+  let a = k.body.read(rest, 0)
+  let b = k.body.read(rest, 1)
+  if k.body.read(share, 0) != a or k.body.read(share, 1) != b or Proof.range_of(&k, b).low.near() < 1 { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, r, 0, -1)
+  k.r.add(&s, q, 0, -1)
+  k.r.learn(&s)
+}
+
+// Learns that [a] is at most [b], or each lane of it.
+positional fn in_order(k: &Proof.Knowledge, a: u32, b: u32) {
+  if b == nowhere or Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
+  let x = Proof.row(&k, k.body.value(a).type).is.lanes
+  let y = Proof.row(&k, k.body.value(b).type).is.lanes
+  let lanes = min(max(x, y), 4)
+  if lanes <= 1 {
+    k.r.learn_less(a, 0, b)
+    return
+  }
+  for lane in 1..=lanes {
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    // One number beside a vector stands for each lane.
+    k.r.add(&s, a, if x <= 1 then 0 else lane, 1)
+    k.r.add(&s, b, if y <= 1 then 0 else lane, -1)
+    k.r.learn(&s)
+  }
+}
+
+// Has the product [v] of [a] and [b] be the number that a step before made of the same two. A number that is read from
+// memory twice is two values, so nobody saw that where the code was written.
+positional fn made_before(
+  k: &Proof.Knowledge,
+  own: Core.Step,
+  v: u32,
+  a: u32,
+  b: u32,
+  x: Bounds.Range,
+  y: Bounds.Range,
+) {
+  if x.is_one() or y.is_one() or Proof.row(&k, own.type).is.lanes > 1 { return }
+  let p = k.r.root(a)
+  let q = k.r.root(b)
+  for w in k.products.used() {
+    let it = k.body.maker(w)
+    if w == v or it.type != own.type or Proof.unit_of(&k, w) != Proof.unit_of(&k, v) { continue }
+    let c = k.r.root(k.body.read(it, 0))
+    let d = k.r.root(k.body.read(it, 1))
+    if (c != p or d != q) and (c != q or d != p) { continue }
+    k.r.join(v, w)
+    return
+  }
+  if k.products.count < 32 and not any(for had in k.products.used() { had == v }) { k.room.push(&k.products, v) }
+}
+
+// What a product of two numbers that are not below zero says of itself beside either.
+positional fn products(k: &Proof.Knowledge, v: u32, a: u32, b: u32, x: Bounds.Range, y: Bounds.Range) {
+  if x.is_one() or y.is_one() or x.low.near() < 0 or y.low.near() < 0 { return }
+  beside(&k, v, a, y)
+  if a != b { beside(&k, v, b, x) }
+}
+
+positional fn beside(k: &Proof.Knowledge, v: u32, a: u32, by: Bounds.Range) {
+  let s = stack(Relations.Sum)
+  if let high = Relations.counted(by.high) {
+    if high <= 1 << 64 {
+      Relations.clear(&s)
+      k.r.add(&s, v, 0, 1)
+      k.r.add(&s, a, 0, Proof.opposite(high))
+      k.r.learn(&s)
+    }
+  }
+  let low = Relations.counted(by.low) else { return }
+  if low < 1 or low > 1 << 64 { return }
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, low)
+  k.r.add(&s, v, 0, -1)
+  k.r.learn(&s)
+}
