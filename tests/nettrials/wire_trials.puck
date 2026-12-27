@@ -1,0 +1,66 @@
+/// What the client makes of the bytes of a response: whether it takes a body in chunks, and whether it keeps the
+/// connection behind it. A stand-in sends each response as it stands here.
+raw module WireTrials
+import Http
+import HttpRequests
+import TrialRuns
+
+// How the client leaves a response.
+enum Ends { refused closed kept }
+
+positional struct Wire { what: [u8] text: [u8] ends: Ends }
+
+const chunked: [u8] = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+const sized: [u8] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n"
+
+const in_chunks: [Wire] = [
+  ("a chunk and its end", "5\r\nabcde\r\n0\r\n\r\n", .kept),
+  ("two chunks", "2\r\nab\r\n03\r\ncde\r\n0\r\n\r\n", .kept),
+  ("blanks behind a size, and an extension", "5 \t; a=\"b\"\r\nabcde\r\n0;c\r\n\r\n", .kept),
+  ("fields behind the last chunk", "5\r\nabcde\r\n0\r\nX: y\r\nZ:\r\n\r\n", .kept),
+  ("a lone CR in an extension", "5;a\rb\r\nabcde\r\n0\r\n\r\n", .refused),
+  ("a NUL in an extension", "5;a\0b\r\nabcde\r\n0\r\n\r\n", .refused),
+  ("a lone LF behind a size", "5\nabcde\r\n0\r\n\r\n", .refused),
+  ("a blank and a CR before a size", " \r5\r\nabcde\r\n0\r\n\r\n", .refused),
+  ("a blank before a size", " 5\r\nabcde\r\n0\r\n\r\n", .refused),
+  ("no size", ";a\r\nabcde\r\n0\r\n\r\n", .refused),
+  ("a chunk that is longer than its size", "4\r\nabcde\r\n0\r\n\r\n", .refused),
+  ("no field behind the last chunk", "5\r\nabcde\r\n0\r\nno field\r\n\r\n", .refused),
+  ("a lone LF behind the last chunk", "5\r\nabcde\r\n0\r\nX: y\nZ: w\r\n\r\n", .refused),
+  ("a blank before the colon behind the last chunk", "5\r\nabcde\r\n0\r\nX : y\r\n\r\n", .refused)
+]
+
+const with_connection: [Wire] = [
+  ("no word of the connection", "\r\nabcde", .kept),
+  ("`close` alone", "Connection: close\r\n\r\nabcde", .closed),
+  ("`close` behind another option", "Connection: x, Close\r\n\r\nabcde", .closed),
+  ("`close` in a second field", "Connection: x\r\nConnection: close\r\n\r\nabcde", .closed),
+  ("an option that only looks like `close`", "Connection: closed\r\n\r\nabcde", .kept)
+]
+
+/// The trials of this module.
+export positional fn all(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "responses as they come over the wire")
+  for one in in_chunks { trial(&r, one.what, chunked, one, "0") }
+  // The end comes byte by byte, so each line behind the last chunk is there in part first.
+  trial(&r, "fields that come in pieces", chunked, in_chunks[3], "12")
+  for one in with_connection { trial(&r, one.what, sized, one, "0") }
+}
+
+positional fn trial(r: &TrialRuns.Run, what: [u8], front: [u8], one: Wire, slow: [u8]) {
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let url = j.room.joined([TrialRuns.origin(&r, .page), "/stand/wire?slow=", slow])
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "PUT", url = url, body = j.room.joined([front, one.text]), idle_timeout = 5000),
+  ))
+  // The second one goes over the connection of the first, if that was kept.
+  for _ in 0..2 {
+    let response = stack(HttpRequests.Response)
+    let is_taken = HttpRequests.send_once(&j, &request, &response)
+    let ends: Ends = if not is_taken then .refused else if j.connection.link != 0 then .kept else .closed
+    let why = Http.describe(j.connection.error)
+    let is_right = if is_taken then response.body == "abcde" else j.connection.error == .malformed_response
+    TrialRuns.hold(&r, what, ends == one.ends and is_right, j.room.joined([if is_taken then "taken, " else "", why]))
+  }
+  TrialRuns.end_job(&j)
+}
