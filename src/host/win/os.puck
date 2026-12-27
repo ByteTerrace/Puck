@@ -35,6 +35,7 @@ foreign win64 "kernel32.dll" {
   fn GetFileAttributesExW(path: ptr, level: i32, information: ptr) -> i32
   fn SetFileTime(file: ptr, creation: ptr, access: ptr, write: ptr) -> i32
   fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+  fn SetCurrentDirectoryW(path: ptr) -> i32
   fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
   fn CreateDirectoryW(path: ptr, security: ptr) -> i32
   fn RemoveDirectoryW(path: ptr) -> i32
@@ -362,6 +363,19 @@ export fn marked(path: ptr) -> u64? {
   return sat(time - 116444736000000000) / 10000000
 }
 
+/// Tells the versions of the file or folder at [path] apart: when it was written last, in the finest steps that the
+/// system has, and in the low 64 bits its size. It is `none` if there is none.
+export fn version(path: ptr) -> u128? {
+  let name = stack([u16; 1024])
+  if path_units(path, name) == 0 { return none }
+  let told = stack(40)
+  if GetFileAttributesExW(path = address(name), level = 0, information = told) == 0 { return none }
+  // The halves of the time and of the size, the high one of the size first.
+  let time = (u64(load(u32, told + 24)) << 32) | u64(load(u32, told + 20))
+  let bytes = (u64(load(u32, told + 28)) << 32) | u64(load(u32, told + 32))
+  return (u128(time) << 64) | u128(bytes)
+}
+
 /// Has the file at [path] count as written now. Its bytes stay.
 export fn mark(path: ptr) {
   let file = opened(path = path, access = 0x100, share = 7, disposition = 3)      // FILE_WRITE_ATTRIBUTES
@@ -575,6 +589,13 @@ export fn working_directory(to: &[u8; 1024]) -> [u8]? {
   if units == 0 or units >= 1024 { return none }
   for i in 0..1024 { if name[i] == '\\' { name[i] = '/' } }
   return narrow(address(name), &to)
+}
+
+/// Has this process, and those that it starts from now on, work in the directory at [path]. Returns `false` if there is
+/// none.
+export fn work_in(path: ptr) -> bool {
+  let name = stack([u16; 1024])
+  return path_units(path, name) != 0 and SetCurrentDirectoryW(path = address(name)) != 0
 }
 
 /// Writes the environment variable [name] to [to] and returns it, or `none` if there is none or [to] is too short. No

@@ -1,0 +1,14 @@
+// An edit checks the files that have the name, with the text that one of them holds beside it, and with the world that a
+// port hears. The check of this file alone does not have that world.
+// puckc rename Lamp.turned bent cases/edited-with/note.puck cases/edited-with/grid.puck
+// puckc change Lamp.bent "(k: u32, by: u32 = 2)" cases/edited-with/note.puck cases/edited-with/grid.puck
+module Lamp
+export state { light: u32 = 0 }
+export fn turned(k: u32) -> u32 { return k / 2 }
+tick { light = turned(k = light) }
+world lamp {
+  rate 60
+  port power from grid.power  // says N001
+  Lamp()
+  budget { cpu 64 KiB, gpu 0 }
+}

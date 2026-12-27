@@ -83,7 +83,7 @@ export positional fn height(seed: u32, x: i32 in 0..across, y: i32 in 0..across)
     let sign: fixed64 = if a < 0 then -1 else 1
     let gone: fixed64x2 = (a * sign - at.x, b * sign - at.y)
     let far = sqrt(gone.x * gone.x + gone.y * gone.y) + small * 0.4
-    let wide = 1.2 + part.x * part.y * 2.6
+    let wide = 2.2 + part.x * part.y * 2.2
     if far < wide and up == 0 { h = max(h, 8200 + part.y * 4200) }
   }
   return floor(clamp(h, 0, 32000))

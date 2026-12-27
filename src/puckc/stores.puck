@@ -88,21 +88,14 @@ import Sha256
 import Shell
 import Supplies
 import Systems
+import Terminal
 import Texts
 import Views
 
 // What a store has of the worlds that play there, and of the release that it runs.
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
 
-const world_files: [[u8]] = [
-  "/install-a",
-  "/install-b",
-  "/round",
-  state_name,
-  process_name,
-  "/sources",
-  "/console",
-]
+const world_files: [[u8]] = ["/install-a", "/install-b", "/round", state_name, process_name, "/sources", "/console"]
 
 /// The declaration [text] of the node of [system] with `Headless()` in place of its window, for a run without one.
 /// Says so if it has no line that is the window alone, and then the run has its window.
@@ -214,6 +207,22 @@ export positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
   return Texts.read_hex(text = all, to = to)
 }
 
+/// How many worlds play in the store with the path [root], as [store_of] names it.
+export positional fn worlds_in(root: [u8]) -> u64 {
+  let name = Paths.name_of(root)
+  let more = Texts.find(text = name, part = "+") else { return 1 }
+  if let end = Texts.find(text = name, part = "-") {
+    return sat(1 + (Texts.parse_u64(text = name[more + 1..end] else "") else 0))
+  }
+  return sat(1 + u64(count(for c in name where c == '+')))
+}
+
+example {
+  worlds_in("out/run/slice") == 1
+  worlds_in("a+b/run/boats+tide") == 2
+  worlds_in("out/run/lighthouse_of_+199-0123456789ab") == 200
+}
+
 /// Who looks at a run from outside, such as `puckc profile`, by the addresses of functions that all get [given]. Such a
 /// run takes no edits, since the code would be another one then.
 export struct Watcher {
@@ -239,6 +248,8 @@ export struct Flight {
   begun: u64 = 0           /// How much of the log there was when the host began,
   from: u64 = 0            /// and how much of it has been heard.
   follows: bool = false        /// Whether edits of the sources go to the worlds.
+  /// What the worlds said since the last edit. The caller of [launch] sets how many plans they begin with.
+  edited: Edited = Edited()
   is_told: bool = false
   is_hard: bool = false
   asked: u32 = 0
@@ -459,26 +470,104 @@ positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
 }
 
 // How many bytes the log of the store has.
-export positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.room.joined([root, log_name])) else "" }
+export positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] {
+  return m.read(m.room.joined([root, log_name])) else ""
+}
+
+// Where in the log a run begins whose host starts when that has [length] bytes: a host puts a long one aside and begins
+// it anew (`spec/release.md`).
+positional fn begins_at(length: u64) -> u64 { return if length > Terminal.log_aside then 0 else length }
+
+example {
+  begins_at(0) == 0
+  begins_at(131072) == 131072
+  begins_at(131073) == 0
+}
+
+/// What the log says since the last edit, whose plans are those of `known` from [first] on. A console answers with a
+/// plan before the log says that it was taken, so an edit can be made against the plan before. The node refuses it
+/// then.
+export struct Edited {
+  first: u64 = 0
+  is_moved: bool = false      // Whether a world took a plan of an earlier edit since then.
+  is_refused: bool = false    // Whether the node has no way from the plan that plays to one of this edit.
+}
+
+// Whether the edit has to be made once more, against the plan that plays.
+fn is_early(e: &Edited) -> bool { return e.is_moved and e.is_refused }
+
+// Notes what [line] of the log says of the plan [at] of [name], which begins with [digits]. Returns whether it was taken.
+positional fn note(e: &Edited, line: [u8], name: [u8], digits: [u8], at: u64) -> bool {
+  if at >= e.first and refused_in(line, name) == digits { e.is_refused = true }
+  if taken_in(line, name) != digits { return false }
+  if at < e.first { e.is_moved = true }
+  return true
+}
+
+example {
+  let e = stack(Edited(first = 2))
+  let before = "world aged 85050b3f: plan 591e3a56 accepted 130"
+  let given = "world aged 85050b3f: plan 61f943d3 refused prepare PLN10 the plan has no migration from the running arena"
+  note(&e, before, "aged", "591e3a56", 0)
+      and not is_early(e = &e)
+      and not note(&e, given, "aged", "61f943d3", 2)
+      and is_early(e = &e)
+}
+
+// Refused for another reason, or before anything else was taken, it would only be refused again.
+example {
+  let e = stack(Edited(first = 1))
+  let _ = note(&e, "world a 85050b3f: plan 591e3a56 accepted 130", "a", "591e3a56", 0)
+  let _ = note(&e, "world a 85050b3f: plan 61f943d3 refused prepare PLN05 it is too large", "a", "61f943d3", 1)
+  let other = stack(Edited(first = 1))
+  let _ = note(&other, "world a 85050b3f: plan 61f943d3 refused prepare PLN10 it has no way", "a", "61f943d3", 1)
+  not is_early(e = &e) and not is_early(e = &other)
+}
 
 // Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
-positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Made]) -> u64 {
+positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Made], e: &Edited) -> u64 {
   let log = heard(&m, root)
   let rest = stack(Texts.Cursor(rest = log[from..] else ""))
   while true bound greatest(u32) {
     let line = rest.read_until('\n') else { break }
-    for one in known {
-      let front = m.room.joined(["world ", one.name, " "])
-      if (line[0..length(front)] else "") != front { continue }
+    for at in 0..length(known) {
+      let one = known[at]
       let digest = m.room.hex(one.digest)
-      let said = m.room.joined([": plan ", (digest[0..8] else ""), " accepted "])
-      let at = sat(length(front) + 8)
-      if (line[at..sat(at + length(said))] else "") == said {
-        let _ = head(&m, root, one.name, one.digest)
-      }
+      if note(&e, line, one.name, digest[0..8] else "", at) { let _ = head(&m, root, one.name, one.digest) }
     }
   }
   return length(log) - min(length(rest.rest), length(log))
+}
+
+// The digest of the plan that the worlds of [family] played with last: the one that the last edit gave them if the [log]
+// of the run says that one took it, or else the last one that they took. Its file is one of [objects]. Returns nothing if there is none.
+positional fn plan_played(m: &Shell.Shell, p: &Play, log: [u8], objects: [Shell.Path], family: [u8]) -> [u8] {
+  var given: [u8] = ""
+  let named = stack(Texts.Cursor(rest = m.read(m.room.joined([p.root, plans_named])) else ""))
+  while length(named.rest) > 0 bound greatest(u32) {
+    let line = named.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) == family { given = Texts.nth_part(line, ' ', 1) }
+  }
+  // The log has the first digits.
+  var last: [u8] = ""
+  let said = stack(Texts.Cursor(rest = log))
+  while length(said.rest) > 0 bound greatest(u32) {
+    let taken = taken_in(said.read_part('\n'), family)
+    if taken == "" { continue }
+    last = taken
+    // Many worlds can be of one family, and one that wakes late says an older plan behind this one.
+    if Texts.starts_with(text = given, front = taken) { return named_in(objects, given) }
+  }
+  let digits = if last == "" then given else last
+  if digits == "" { return "" }
+  return named_in(objects, digits)
+}
+
+// The name of the file among [objects] that begins with [digits], or nothing.
+positional fn named_in(objects: [Shell.Path], digits: [u8]) -> [u8] {
+  return first(for it in objects where Texts.starts_with(text = Paths.name_of(it.text), front = digits) {
+    Paths.name_of(it.text)
+  }) else ""
 }
 
 // Says in [saved] of each world of [names] that plays in the page which plan that is, whatever its save has: the last one
@@ -491,22 +580,8 @@ export positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved:
   let objects = stack(Lists.List(Shell.Path))
   if not m.list(p.objects, false, &objects) { return false }
   for name in names {
-    // The log has the first digits.
-    var digits: [u8] = ""
-    let named = stack(Texts.Cursor(rest = m.read(m.room.joined([p.root, plans_named])) else ""))
-    while length(named.rest) > 0 bound greatest(u32) {
-      let line = named.read_part('\n')
-      if Texts.nth_part(line, ' ', 0) == name.text { digits = Texts.nth_part(line, ' ', 1) }
-    }
-    let said = stack(Texts.Cursor(rest = log))
-    while length(said.rest) > 0 bound greatest(u32) {
-      let taken = taken_in(said.read_part('\n'), name.text)
-      if taken != "" { digits = taken }
-    }
-    if digits == "" { continue }
-    let plan = first(for it in objects.used() where Texts.starts_with(text = Paths.name_of(it.text), front = digits) {
-      Paths.name_of(it.text)
-    }) else { continue }
+    let plan = plan_played(&m, &p, log, objects.used(), name.text)
+    if plan == "" { continue }
     let _ = saved.remove_where((one) { one.world == name.text })
     m.room.push(&saved, Saved(world = name.text, plan = plan, before = ""))
   }
@@ -517,6 +592,14 @@ export positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved:
 positional fn taken_in(line: [u8], name: [u8]) -> [u8] {
   if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 1) != name { return "" }
   if Texts.nth_part(line, ' ', 3) != "plan" or Texts.nth_part(line, ' ', 5) != "accepted" { return "" }
+  return Texts.nth_part(line, ' ', 4)
+}
+
+// The first digits of the plan that the world [name] cannot take from the one that it plays, if [line] of the log says
+// that (`PLN10`), or nothing.
+positional fn refused_in(line: [u8], name: [u8]) -> [u8] {
+  if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 1) != name { return "" }
+  if Texts.nth_part(line, ' ', 3) != "plan" or Texts.nth_part(line, ' ', 7) != "PLN10" { return "" }
   return Texts.nth_part(line, ' ', 4)
 }
 
@@ -618,6 +701,9 @@ export positional fn take_store(
   if o.seed != "" { let _ = read_seed(o.seed, &seed) }
   // The seed of a new world is chance, unless somebody says it.
   var has_seed = o.seed != "" or Os.random(to = &seed[0..4])
+  let log = heard(&m, p.root)
+  let objects = stack(Lists.List(Shell.Path))
+  let _ = m.list(p.objects, false, &objects)
   for name in names {
     let entry = stack(Installs.World)
     let is_there = entry_of(name.text, &entry) else {
@@ -651,7 +737,15 @@ export positional fn take_store(
     }
     seed = entry.identity.nonce
     has_seed = true
-    let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
+    let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else {
+      // This entry has no save, but worlds of its family that questions began can have some of their own. They wake with
+      // the plan that they were saved with, and come to that of now from the one that was played last.
+      let plan = plan_played(&m, &p, log, objects.used(), name.text)
+      if plan != "" and lacking(&m, plan, p.objects) == "" {
+        m.room.push(&saved, Saved(world = name.text, plan = plan, before = ""))
+      }
+      continue
+    }
     p.goes_on = true
     m.room.push(
       &saved,
@@ -760,7 +854,8 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if o.owner != 0 and not Os.follow_owner(bond = o.owner) {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  f.begun = length(heard(&m, p.root))
+  let there = length(heard(&m, p.root))
+  f.begun = if o.joins then there else begins_at(there)
   f.from = if o.joins then min(p.from, f.begun) else f.begun
   f.follows = o.ticks == 0 and o.frames == 0 and by.given == null
   f.wait = pause(spent = 0)
@@ -772,8 +867,8 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   return 0
 }
 
-/// Looks at the run of [p], behind the moment that the caller waited ([Flight.wait]). Returns whether an edit of
-/// the sources at [paths] is to be made for its worlds.
+/// Looks at the run of [p], behind the moment that the caller waited ([Flight.wait]). Returns whether an edit of the
+/// sources at [paths] is to be made for its worlds.
 export positional fn tend(
   m: &Shell.Shell,
   p: &Play,
@@ -803,13 +898,15 @@ export positional fn tend(
     Os.end_process(process = process)
   }
   let is_new = f.follows and f.asked_at == 0 and has_changed(&m, &w, paths)
-  f.from = hear(&m, p.root, f.from, known)
+  f.from = hear(&m, p.root, f.from, known, &f.edited)
   f.wait = pause(spent = sat(Shell.now() - began))
-  return is_new
+  if not is_new and not (is_early(e = &f.edited) and f.follows and f.asked_at == 0) { return false }
+  f.edited = Edited(first = length(known))
+  return true
 }
 
-/// Says what came of the run of [p], whose host has ended, and returns the exit code. It sets [Flight.ends_told]
-/// where a [Watcher] is to be told of the end.
+/// Says what came of the run of [p], whose host has ended, and returns the exit code. It sets [Flight.ends_told] where
+/// a [Watcher] is to be told of the end.
 export positional fn land(
   m: &Shell.Shell,
   o: &Options,
@@ -820,10 +917,12 @@ export positional fn land(
   keeps: bool,
 ) -> u32 {
   let by = f.by
-  let _ = hear(&m, p.root, f.from, known)
+  let _ = hear(&m, p.root, f.from, known, &f.edited)
   if p.said != 0 { Os.close(file = p.said) }
   let log = heard(&m, p.root)[f.begun..] else ""
-  let is_held = hold(&m, &p, log, o.quiet, &told)
+  // How many states the replay has to come to. A run that was told to end before it is not held to that.
+  let most = if o.ticks == 0 and f.asked_at == 0 and p.code == 0 then states_in(o.bytes) else 0
+  let is_held = hold(&m, &p, log, o.quiet, most, &told)
   // Nobody watches a run of so many ticks, so its code says that a world did not come to them.
   let stopped = if o.ticks == 0 then "" else stopped_in(log)
   if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
@@ -851,7 +950,12 @@ export positional fn land(
   return if is_whole then 0 else 1
 }
 
-export positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, paths: &Lists.List(Shell.Path)) -> bool {
+export positional fn read_options(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  to: &Options,
+  paths: &Lists.List(Shell.Path),
+) -> bool {
   var at: u64 = 0
   while at < length(words) bound 4096 {
     let word = words[at].text
@@ -1047,7 +1151,8 @@ export positional fn fits(
     ) == 0
   }
   for name in names {
-    if head.world_in(name.text) == none {
+    // Nobody plays in a world that only a question begins, so a replay need not name it.
+    if head.world_in(name.text) == none and not is_started(&m, &p, worlds, name.text) {
       return Checkouts.refuse(first = "the replay does not name the world `", second = name.text, third = "`") == 0
     }
   }
@@ -1066,12 +1171,31 @@ export positional fn fits(
   return true
 }
 
+// How many states the replay [text] says, which is 0 for one in bytes and for none.
+positional fn states_in(text: [u8]) -> u32 {
+  let r = stack(ReplayFiles.Reader)
+  let head = stack(ReplayFiles.Head)
+  if not ReplayFiles.is_text(text) { return 0 }
+  r.open(text)
+  if not r.read_head(&head) { return 0 }
+  let step = stack(ReplayFiles.Step)
+  var said: u32 = 0
+  while r.read_step(&step) bound greatest(u32) { if step.act == .holds { sat(said += 1) } }
+  return said
+}
+
+example {
+  states_in("world a\nseed 1\n5 holds a\n9 holds a 0123456789abcdef0123456789abcdef\n9 end\n") == 2
+  states_in("") == 0
+}
+
 // Says from the log of a run which states are not what its replay says, and what was recorded, and puts a line for each
-// behind [told]. Returns whether all states are as it says.
-positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lists.List(u8)) -> bool {
+// behind [told]. Returns whether all states are as it says, and whether the log has the [most] that it says.
+positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, most: u32, told: &Lists.List(u8)) -> bool {
   let rest = stack(Texts.Cursor(rest = log))
   var differ: u32 = 0
   var same: u32 = 0
+  var come: u32 = 0
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = rest.read_part('\n')
     if not Texts.starts_with(text = line, front = "world ") { continue }
@@ -1086,10 +1210,15 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lis
       if not quiet { Shell.say(m.room.joined(["recorded ", count, " ticks of ", name, " in ", file, "\n"])) }
       continue
     }
+    if Texts.starts_with(text = said, front = "it is not recorded: ") {
+      if not quiet { Shell.warn(m.room.joined(["puckc: ", line, "\n"])) }
+      continue
+    }
     if not Texts.starts_with(text = said, front = "after tick ") { continue }
     let tick = Texts.nth_part(said, ' ', 2)
     let now = Texts.nth_part(said, ' ', 8)[0..32] else { continue }
     m.room.push_all(&told, m.room.joined(["held ", name, " ", tick, " ", now, "\n"]))
+    sat(come += 1)
     if Texts.ends_with(text = said, end = "as that says") {
       wrap(same += 1)
       continue
@@ -1107,7 +1236,16 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lis
     }
     wrap(differ += 1)
   }
-  return differ == 0
+  if come < most {
+    Shell.warn(m.room.joined([
+      "puckc: the replay asks for ",
+      m.room.decimal(most),
+      " states, and the log of the run has ",
+      m.room.decimal(come),
+      "\n"
+    ]))
+  }
+  return differ == 0 and come >= most
 }
 
 // The digest of the last checkpoint of the world [name] that the log tells of, or nothing. The entries of the index name
@@ -1181,9 +1319,7 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
     m.room.push_all(&all, name)
     m.room.push_all(&all, " \n")
     if not makes_page {
-      Shell.say(m.room.joined([
-        "missing data for `", name, "`. Use `--data ", name, "=<file>`\n"
-      ]))
+      Shell.say(m.room.joined(["missing data for `", name, "`. Use `--data ", name, "=<file>`\n"]))
     }
   }
   return m.write(path, all.used(), false) or Checkouts.cannot(&m, "write", path) == 0
@@ -1252,7 +1388,8 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
   }
 }
 
-// Writes what each world holds in its last save to `state.txt`, and says it if [shows].
+// Writes what each world holds in its last save to `state.txt`, and says it if [shows]. One without a save of its own
+// `waits` in [told].
 positional fn say_all(
   m: &Shell.Shell,
   p: &Play,
@@ -1276,12 +1413,14 @@ positional fn say_all(
         else m.room.copy(entry.newer)
     let c = &checkpoint(&m, p.root, digest)[0] else {
       if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
+        m.room.push_all(&told, m.room.joined([name.text, " waits\n"]))
         if not shows { continue }
         Shell.say(name.text)
         Shell.say(" starts on request and has no save of its own\n")
         continue
       }
       if Views.is_zero(of = entry.newer) and never_ticked(&m, log, name.text) {
+        m.room.push_all(&told, m.room.joined([name.text, " waits\n"]))
         if not shows { continue }
         Shell.say(name.text)
         Shell.say(" has no save because it has never run a tick\n")

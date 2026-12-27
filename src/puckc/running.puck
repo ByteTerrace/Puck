@@ -6,30 +6,20 @@
 raw module Running
 import Arenas
 import Askings
-import Blueprints
 import Building
 import Builds
-import Bytes
 import CacheDigests
 import CardTimes
 import Checkouts
-import Consoles
 import Consoling
-import ContentStore
-import FileErrors
-import Holdings
-import Identities
 import Images
-import Installs
 import LineChannel
 import Linking
 import Lists
-import MachineNames
 import Messages
 import Os
 import Paths
 import Pens
-import PlanDigests
 import Processors
 import ReplayFiles
 import Resources
@@ -37,13 +27,11 @@ import SessionCache
 import SessionSources
 import Sessions
 import Shell
-import StorePaths
 import Stores
 import Supplies
 import Systems
 import Texts
 import Usage
-import Views
 import Workspace
 
 /// Where the sources in a page have its host, its node and the objects of that ([WebPages]), since they have not what
@@ -671,8 +659,8 @@ positional fn play_in(
     if o.replay == "" { o.ticks = Stores.no_end }
     o.headless = true
   }
-  // The answers have standard output for themselves.
-  if o.console { Shell.turn_aside() }
+  // The answers have standard output for themselves. Without lines there are none.
+  if o.console and reads { Shell.turn_aside() }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let p = stack(Stores.Play)
@@ -700,6 +688,7 @@ positional fn play_in(
   let known_made = stack(Lists.List(Stores.Made))
   // Copies, as [edit] makes them: the session and the build that these lie in are closed after the first edit.
   for one in worlds.used() { keep_made(&kept, &known_made, one) }
+  f.edited.first = known_made.count
   follow(&m, &watch, &s)
   // Read now, since an edit closes the session that the plans lie in.
   let drawn = stack(Lists.List(CardTimes.Known))
@@ -720,7 +709,7 @@ positional fn play_in(
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else f.wait)
     let mark = m.arena.mark()
     let process = atomic_add(u32, address(p.process), 0)
-    // [Stores.Watcher] is told here and in [tell_ended], since a call of foreign code in a callee would keep all it was given.
+    // [Stores.Watcher] is told here and not in a function of its own, since a call of foreign code in a callee would keep all it was given.
     if process != 0 and f.started_at == 0 and by.begun != null {
       watch_begun(at = by.begun, given = by.given, process = process)
     }

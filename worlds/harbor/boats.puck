@@ -12,6 +12,8 @@
 ///
 /// To see the scales tip: `boats.cat()` lets a cat into the harbor, `boats.hole(ship = 3, leaks = true)` makes a ship
 /// leak one fish on each voyage, and `tide.cast(size = 20)` is a stranger with a rod.
+///
+/// `balance` is what one sees of it, and draws each of the fish where these books say that it is.
 module Boats
 import Cellar
 import Tide
@@ -202,6 +204,8 @@ world boats {
   export told = Boats.told
   export ships = Boats.ships
   export book = Boats.book
+  export fleet = Boats.fleet
+  export inside = Boats.inside
   export sail = Boats.sail
   export hole = Boats.hole
   export cat = Boats.cat

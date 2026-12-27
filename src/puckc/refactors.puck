@@ -2,15 +2,25 @@
 /// collect edits, check those files again as they will be, and write them.
 raw module Refactors
 import Alterations
+import CarriedNames
 import Checkout
 import Checkouts
 import Commands
+import Crews
 import Files
 import Grammar
+import Growable
+import Indexes
+import KeptFiles
+import KeptPrograms
 import Lists
 import Mentions
 import Messages
+import Namings
+import Pages
 import Pir
+import Rewriting
+import Scopes
 import Sessions
 import Shell
 import Shifts
@@ -20,43 +30,97 @@ import Texts
 import TrialCrews
 import Tried
 import Views
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
+/// What a source will be: its text, and the address of the [Files.File] with the tree of that, or 0.
+export struct Next { text: [u8] = "" file: u64 = 0 is_kept: bool = false }
+
 /// It is large and stays where it is while it is open.
 export struct Work {
-  table: Symbols.Table
+  names: Namings.Namings           /// The programs, and what names something in them.
   after: Symbols.Table             /// The programs as they will be.
-  library: Workspace.Library
+  kept: ptr                        // The [KeptPrograms.Store], which can be [own].
+  own: KeptPrograms.Store
   edits: Alterations.Edits
+  places: Indexes.Index            // The edits by what they are.
   look: Lists.List(Shell.Path)     /// What the author should look at, a line each.
-  marks: &[bool]                   /// For each program, the sources that name what this is about.
-  next: &[Shell.Path]              /// The new text of each source that has one.
+  next: &[Next]                    /// The new text of each source that has one.
   errors: u32                      /// How many mistakes [recheck] said.
 }
 
-/// Reads the programs that [paths] name. Returns `false` once it said why not.
-export positional fn open(w: &Work, m: &Shell.Shell, paths: [Shell.Path]) -> bool {
-  Workspace.open_library(&m, &w.library)
-  return Checkout.open(&m, &w.library, &w.table, paths)
+/// Reads the programs that [scope] names. Returns `false` once it said why not.
+export positional fn open(w: &Work, m: &Shell.Shell, scope: &Scopes.Scope) -> bool {
+  if m.kept == null {
+    w.kept = address(w.own)
+    if not w.own.open(&m) { return no_memory() }
+  } else {
+    w.kept = m.kept
+  }
+  let kept = &kept_of(&w)[0]
+  kept.begin_round()
+  let programs = stack(Lists.List(u32))
+  if not Scopes.find(&m, &kept, &scope, &programs) { return false }
+  m.lap("finding the programs")
+  if not w.names.open(&m, &kept, programs.used()) { return no_memory() }
+  m.lap("listing their modules")
+  return true
 }
 
-positional fn page(w: &Work, at: u32) -> Symbols.Page { return w.table.pages.get(at) else Symbols.Page() }
+fn no_memory() -> bool {
+  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  return false
+}
+
+/// The programs that stay read and checked.
+export positional fn kept_of(w: &Work) -> &[KeptPrograms.Store] where length(result) == 1 {
+  return view_from_pointer(&[KeptPrograms.Store], w.kept, 1)
+}
+
+positional fn page(w: &Work, at: u32) -> Symbols.Page { return w.names.table.pages.get(at) else Symbols.Page() }
 
 /// The tree that has the page [at].
 export positional fn tree(w: &Work, at: u32) -> &[Files.File] where length(result) == 1 {
-  return w.table.tree(page(&w, at).source)
+  return w.names.table.tree(page(&w, at).source)
 }
 
 /// The bytes [start] to [end] of the source of the page [at].
 export positional fn slice(w: &Work, at: u32, start: u32, end: u32) -> [u8] {
-  return w.table.text_of(at)[start..end] else ""
+  return w.names.table.text_of(at)[start..end] else ""
 }
 
 /// Has the bytes [start] to [end] of the source of the page [at] become [text].
 export positional fn put(w: &Work, at: u32, start: u32, end: u32, text: [u8]) {
-  let _ = Alterations.put(&w.table, &w.edits, page(&w, at).source, start, end, text)
+  w.put_in(page(&w, at).source, start, end, text)
+}
+
+/// Does [put] for the source [at], once for each such edit.
+export positional fn put_in(w: &Work, at: u32, start: u32, end: u32, text: [u8]) {
+  let t = &w.names.table
+  let all = w.edits.list.used()
+  let key = t.room.joined([t.room.decimal(at), " ", t.room.decimal(start), " ", t.room.decimal(end), " ", text])
+  let next = w.edits.list.count
+  let had = Growable.find_or_insert_text(
+    into = &w.places,
+    text = key,
+    number = min(next, Indexes.most),
+    same = (k) {
+      let one = all[k] else Alterations.Edit()
+      one.source == at and one.start == start and one.end == end and one.text == text and not one.gone
+    },
+    from = &t.room.from,
+  ) else {
+    t.room.mark_short()
+    return
+  }
+  if had == next { t.room.push(&w.edits.list, Alterations.Edit(source = at, start = start, end = end, text = text)) }
+}
+
+/// Whether something of the source [at] is edited.
+export positional fn is_edited(w: &Work, at: u32) -> bool {
+  // Once the new texts are there nothing is added.
+  if let one = w.next[at] { return one.file != 0 }
+  return Alterations.is_edited(&w.edits, at)
 }
 
 /// Says [first], [second] and [third] in a line.
@@ -69,22 +133,22 @@ export positional fn say(first: [u8], second: [u8], third: [u8]) {
 
 /// Where the byte [at] of the page [of] stands, as `path:line`.
 export positional fn line(w: &Work, of: u32, at: u32) -> [u8] {
-  let from = w.table.sources.get(page(&w, of).source) else Symbols.Source()
-  return w.table.room.joined([from.path, ":", w.table.room.decimal(Texts.line_of(from.text, at))])
+  let from = w.names.table.sources.get(page(&w, of).source) else Symbols.Source()
+  return w.names.table.room.joined([from.path, ":", w.names.table.room.decimal(Texts.line_of(from.text, at))])
 }
 
 /// Notes that the author should look at the byte [at] of the page [of], and why.
 export positional fn look_at(w: &Work, of: u32, at: u32, why: [u8]) {
-  let text = w.table.room.joined([line(&w, of, at), ": ", why])
+  let text = w.names.table.room.joined([line(&w, of, at), ": ", why])
   if any(for one in w.look.used() { one.text == text }) { return }
-  w.table.room.push(&w.look, Shell.Path(text = text))
+  w.names.table.room.push(&w.look, Shell.Path(text = text))
 }
 
 /// The name of [n] with that of its module.
 export positional fn text_of(w: &Work, n: &Symbols.Name) -> [u8] {
   var made = page(&w, n.page).name
-  if n.of != "" { made = w.table.room.joined([made, ".", n.of]) }
-  return if n.member != "" then w.table.room.joined([made, ".", n.member]) else made
+  if n.of != "" { made = w.names.table.room.joined([made, ".", n.of]) }
+  return if n.member != "" then w.names.table.room.joined([made, ".", n.member]) else made
 }
 
 positional fn ends(text: [u8], asked: [u8]) -> bool {
@@ -116,7 +180,7 @@ export positional fn last_word(asked: [u8]) -> [u8] {
 /// Puts the one declaration of a module that [asked] names into [to]. Returns `false` once it said why there is none.
 export positional fn only(w: &Work, asked: [u8], to: &Symbols.Name) -> bool {
   let all = stack(Lists.List(Symbols.Name))
-  w.table.names(to = &all, parameters = false)
+  w.names.table.names(to = &all, parameters = false)
   var count: u32 = 0
   for one in all.used() {
     let n = stack(one)
@@ -172,10 +236,10 @@ export positional fn first_type(w: &Work, of: u32, item: u32) -> [u8] {
 export positional fn referred(w: &Work, from: u32, x: u32, type: [u8]) -> [u8] {
   let own = &tree(&w, from)[0].tree
   let span = own.span(x)
-  let text = Alterations.slice(&w.table, &w.edits, page(&w, from).source, span.start, span.end)
+  let text = Alterations.slice(&w.names.table, &w.edits, page(&w, from).source, span.start, span.end)
   let kind = own.kind(x)
   let is_place = kind == .Name or kind == .Select or kind == .Element or kind == .Part
-  return if is_place and (type[0] else ' ') == '&' then w.table.room.joined(["&", text]) else text
+  return if is_place and (type[0] else ' ') == '&' then w.names.table.room.joined(["&", text]) else text
 }
 
 /// Whether the function [item] of the page [of] takes its arguments without names.
@@ -195,11 +259,11 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
   let own = page(&w, at)
   if own.name == name or own.kind != .Module { return }
   let of = &tree(&w, at)[0].tree
-  let room = &w.table.room
+  let room = &w.names.table.room
   if Mentions.first_of(&of, own.node, name, &room) != nowhere { return }
   if of.child(own.node, .Import) == nowhere {
     let known = stack(Mentions.Known)
-    for one in w.table.pages.used() {
+    for one in w.names.table.pages.used() {
       if one.kind == .Module or one.kind == .Interface { known.add(one.name, &room) }
     }
     let named = stack(Lists.List(u32))
@@ -215,7 +279,7 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
     if other == name { return }
     if Views.is_less(a = name, b = other) {
       let start = of.span(one).start
-      put(&w, at, start, start, w.table.room.joined(["import ", name, "\n"]))
+      put(&w, at, start, start, w.names.table.room.joined(["import ", name, "\n"]))
       return
     }
     last = one
@@ -227,10 +291,10 @@ export positional fn import_into(w: &Work, at: u32, name: [u8]) {
   if last != nowhere { end = of.span(last).end }
   if (of.tokens.source[end] else ' ') == '\n' {
     // In front of the next line, since the last import may go with the end of its own.
-    put(&w, at, sat(end + 1), sat(end + 1), w.table.room.joined(["import ", name, "\n"]))
+    put(&w, at, sat(end + 1), sat(end + 1), w.names.table.room.joined(["import ", name, "\n"]))
     return
   }
-  put(&w, at, end, end, w.table.room.joined(["\nimport ", name]))
+  put(&w, at, end, end, w.names.table.room.joined(["\nimport ", name]))
 }
 
 // ---- Checking
@@ -266,8 +330,12 @@ export struct Said { was: [u8] now: [u8] }
 /// now on: in words and in the code that they show, what has both names is meant for sure, as `Texts.find`. A link has
 /// a reference of its own, and stays here.
 export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Said]) {
-  for k in 0..w.table.sources.count {
-    let tokens = &w.table.tree(k)[0].tree.tokens
+  let front = w.names.table.room.joined([module, "."])
+  for k in 0..w.names.table.sources.count {
+    let source = (w.names.table.sources.get(k) else Symbols.Source()).text
+    // Most say nothing of it.
+    if not any(for one in names { is_said(source, front, one.was) }) { continue }
+    let tokens = &w.names.table.tree(k)[0].tree.tokens
     for i in 0..length(tokens.kinds) {
       let text = tokens.trivia(sat(u32(i)))
       let from = tokens.gap(sat(u32(i)))
@@ -285,12 +353,23 @@ export positional fn put_comments(w: &Work, module: [u8], home: [u8], names: [Sa
         let name = word_at(text, sat(dot + 1))
         let one = first(for one in names where one.was == name) else { continue }
         let part = behind(start, length(module))
-        if home != module { let _ = Alterations.put(&w.table, &w.edits, k, start, part, home) }
+        if home != module { w.put_in(k, start, part, home) }
         if one.now == one.was { continue }
-        let _ = Alterations.put(&w.table, &w.edits, k, behind(part, 1), behind(part, sat(length(name) + 1)), one.now)
+        w.put_in(k, behind(part, 1), behind(part, sat(length(name) + 1)), one.now)
       }
     }
   }
+}
+
+// Whether [text] has [front] and right behind it [name].
+positional fn is_said(text: [u8], front: [u8], name: [u8]) -> bool {
+  var at: u64 = 0
+  while at < length(text) bound Views.most {
+    let next = Texts.find_word(text = text, word = name, from = at) else { return false }
+    if Texts.ends_with(text = text[0..next], end = front) { return true }
+    at = next + 1
+  }
+  return false
 }
 
 positional fn behind(at: u32, bytes: u64) -> u32 {
@@ -321,15 +400,199 @@ export positional fn look_at_comments(w: &Work, of: u32, names: [Said]) {
       for one in names {
         if not (is_code and says(words, one.was, " (&,![{")) and not says(words, one.was, "`") { continue }
         let place = behind(tokens.gap(sat(u32(i))), sat(from + at))
-        w.look_at(of, place, w.table.room.joined(["a comment names `", one.was, "`"]))
+        w.look_at(of, place, w.names.table.room.joined(["a comment names `", one.was, "`"]))
       }
     }
   }
 }
 
+/// Finds what all names stand for in the pages [also] and in those that have one of [words]. Each has to be right, with
+/// all that it needs, and the others may be as they are. Returns `false` once it said which is not.
+export positional fn check(w: &Work, m: &Shell.Shell, words: [Shell.Path], also: [u32]) -> bool {
+  if not w.names.gather_all(&m, also, words) { return no_memory() }
+  return w.are_exact(&m, w.names.asked_pages())
+}
+
+/// Whether the [pages] are right as they are now, which it checks where nobody knows. Else it says what is in the way.
+export positional fn are_exact(w: &Work, m: &Shell.Shell, pages: [u32]) -> bool {
+  if not w.names.settle(&m, pages) { return no_memory() }
+  var is_whole = true
+  for at in pages {
+    if (w.names.standing[at] else .wrong) == .exact or page(&w, at).kind != .Module { continue }
+    if is_whole {
+      say("No files changed: this has to know what every name stands for, and that nobody can say now of", "", "")
+    }
+    is_whole = false
+    say("  ", page(&w, at).name, why_not(&w, &m, at))
+  }
+  return is_whole
+}
+
+/// Why nobody can say for sure what the names in the page [at] stand for, behind its name.
+export positional fn why_not(w: &Work, m: &Shell.Shell, at: u32) -> [u8] {
+  let by = w.names.blocker(&m, at)
+  if by == nowhere { return "" }
+  let room = &w.names.table.room
+  if by == at { return ", which has a mistake" }
+  return room.joined([", which needs `", page(&w, by).name, "`, and that has a mistake"])
+}
+
+// A text to be laid out as it should be written, and the address of the [Files.File] of that.
+struct Layout { at: u64 text: [u8] by: u64 file: u64 = 0 }
+
+fn lay_out(given: ptr) -> u32 {
+  let l = &view_from_pointer(&[Layout], given, 1)[0]
+  let by = &Pages.System(ptr(l.by))
+  let made = Files.read(source = l.text, asked = .text, by = &by)
+  if u64(made) == 0 { return 0 }
+  let file = &view_from_pointer(&[Files.File], made, 1)[0]
+  // What cannot be read stays as the edits leave it.
+  let text = if length(file.mistakes) == 0 then file.text else l.text
+  l.file = u64(Files.read(source = text, asked = .tree, by = &by))
+  file.arena.close()
+  return 0
+}
+
+/// Makes the new text of each source with an edit, as it should be written if it can be read. Returns how many, or none
+/// if the system gives no memory.
+export positional fn finish(w: &Work, m: &Shell.Shell) -> u32? {
+  let t = &w.names.table
+  let is_one: &[bool] = m.room.zeros(t.sources.count)
+  for one in w.edits.list.used() { if not one.gone { is_one[one.source] = true else { continue } } }
+  let layouts = stack(Lists.List(Layout))
+  for k in 0..length(is_one) {
+    let at = wrap(u32(k))
+    if not is_one[k] { continue }
+    m.room.push(&layouts, Layout(at = k, text = Alterations.applied(&t, &w.edits, at), by = u64(address(m.system))))
+  }
+  let given = stack(Lists.List(u64))
+  for k in 0..layouts.count { if let one = &layouts.used()[k] { m.room.push(&given, u64(address(one))) } }
+  Crews.run(Commands.crew(&m), address(lay_out), given.used())
+  w.next = t.room.zeros(t.sources.count)
+  for one in layouts.used() {
+    let to = &w.next[one.at] else { break }
+    to = Next(text = KeptFiles.text_at(one.file), file = one.file)
+  }
+  if any(for one in layouts.used() { one.file == 0 }) or t.room.short {
+    let _ = no_memory()
+    return none
+  }
+  return layouts.count
+}
+
+// The source [at] as it will be: with another text and the tree of that, or as it is.
+positional fn put_after(w: &Work, m: &Shell.Shell, at: u32) -> bool {
+  let t = &w.names.table
+  let after = &w.after
+  var one = t.sources.get(at) else { return false }
+  let is_new = is_edited(&w, at)
+  let before = one.pages
+  if is_new {
+    let next = w.next[at] else Next()
+    one.text = next.text
+    one.file = next.file
+  }
+  let from = after.pages.count
+  if is_new {
+    let tree = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0].tree
+    var node: u32 = 1
+    while node < tree.node(0).next bound nowhere {
+      let kind = tree.kind(node)
+      if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
+        var page = Symbols.Page(name = tree.own_name(node, 1), source = at, node = node, kind = kind)
+        if tree.own_name(node, 2) == "implements" { page.implements = tree.own_name(node, 3) }
+        after.room.push(&after.pages, page)
+      }
+      node = tree.node(node).next
+    }
+  } else {
+    for k in before.at..before.end() {
+      var page = page(&w, k)
+      page.made = 0
+      after.room.push(&after.pages, page)
+    }
+  }
+  one.pages = Spans.since(at = from, end = after.pages.count)
+  after.room.push(&after.sources, one)
+  return not after.room.short
+}
+
+// Whether the source [at] has a module that was known to be right.
+positional fn was_right(w: &Work, at: u32) -> bool {
+  let pages = (w.names.table.sources.get(at) else Symbols.Source()).pages
+  return any(for k in pages.at..pages.end() { (w.names.standing[k] else .wrong) == .exact })
+}
+
+// Whether the source [at] is edited and has one of [pages], or any if these are none.
+positional fn is_asked(w: &Work, at: u32, pages: [u32]) -> bool {
+  return is_edited(&w, at) and (length(pages) == 0 or any(for one in pages { page(&w, one).source == at }))
+}
+
+/// Checks the programs that have an edited source as they will be, and says what is wrong. With [pages] it looks at the
+/// edited sources of these alone and at what they need. Returns `false` if anything is wrong, and [Work.errors] has how
+/// much.
+export positional fn recheck(w: &Work, m: &Shell.Shell, pages: [u32]) -> bool {
+  let t = &w.names.table
+  let after = &w.after
+  w.errors = 1
+  if not after.open(by = &m.system) { return no_memory() }
+  for at in 0..t.sources.count { if not put_after(&w, &m, at) { return no_memory() } }
+  for k in 0..t.pages.count {
+    let one = &t.pages.used()[k] else { break }
+    // What was made before a rename has the names of then.
+    let is_known = (w.names.standing[k] else .wrong) == .exact and not w.names.is_carried(k)
+    if is_known { one.made = w.names.made_of(k) }
+  }
+  w.errors = 0
+  for p in 0..t.programs.count {
+    let files = w.names.sources_in(&m, p)
+    after.begin_program()
+    after.room.push_all(&after.members, files)
+    if let program = &after.programs.used()[p] { program.files.count = clamp(length(files)) }
+    let marks: &[bool] = t.room.zeros(t.sources.count)
+    var has = false
+    for at in files {
+      if is_asked(&w, at, pages) {
+        has = true
+      } else if length(pages) != 0 or not w.names.is_marked(at) or not was_right(&w, at) {
+        // What was wrong before says nothing of these edits.
+        continue
+      }
+      marks[at] = true else { break }
+    }
+    if not has { continue }
+    spread(&w, files, &marks)
+    let made = Checkout.checked(&m, &after, p, marks, .signatures)
+    let s = &made[0] else {
+      w.errors = 1
+      return no_memory()
+    }
+    // The blocks of tests of what is edited have to be right too. Whoever tries them calls `check`.
+    let told = stack(Tried.Told)
+    let asked = stack(Lists.List(u32))
+    for k in 0..s.parts.count {
+      let part = s.parts.get(k) else { break }
+      let path = (s.sources.get(part.source) else Sessions.Source()).path
+      let is_one = any(for at in files {
+        is_asked(&w, at, pages) and (t.sources.get(at) else Symbols.Source()).path == path
+      })
+      if is_one { m.room.push(&asked, k) }
+    }
+    let _ = TrialCrews.run(&s, asked.used(), false, Commands.deep_crew(&m), &told, stack(Lists.List(Shifts.Share)))
+    if Symbols.is_wrong(&s) {
+      let _ = Messages.say(&m, &s)
+      for one in s.messages.used() { if not one.remark { sat(w.errors += 1) } }
+      if s.stops.count > 0 { sat(w.errors += 1) }
+    }
+    after.let_go(program = p)
+  }
+  return w.errors == 0
+}
+
 // Marks what the marked files of the program need: the files whose modules they name, and what the checker calls for
 // what is written without a name.
-positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
+positional fn spread(w: &Work, files: [u32], marks: &[bool]) {
+  let t = &w.after
   let open = stack(Lists.List(u32))
   for at in files {
     let one = t.sources.get(at) else { continue }
@@ -344,11 +607,17 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
     let at = open.pop() else { break }
     let tree = &t.tree(at)[0].tree
     let near = stack(Lists.List(Shell.Path))
-    for k in 0..wrap(u32(length(tree.tokens.kinds))) {
+    // Of what is as it was the store knows it. What is edited can need more now.
+    let is_known = not is_edited(&w, at)
+    if is_known { put_asked(&w, at, &near) }
+    let count = if is_known then 0 else wrap(u32(length(tree.tokens.kinds)))
+    for k in 0..count {
       if (tree.tokens.kinds[k] else .End) != .Name { continue }
       let text = tree.tokens.text(k)
       let first = text[0] else ' '
-      if first < 'A' or first > 'Z' or any(for had in near.used() { had.text == text }) { continue }
+      // A module is named with a capital. A world has a small letter, and only a port names one: `from grid.lamp`.
+      let is_module = first >= 'A' and first <= 'Z'
+      if (not is_module and not is_sender(&tree, k)) or any(for had in near.used() { had.text == text }) { continue }
       t.room.push(&near, Shell.Path(text = text))
     }
     for to in files {
@@ -365,152 +634,78 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
   }
 }
 
-positional fn is_among(all: [Shell.Path], name: [u8]) -> bool { return any(for one in all { one.text == name }) }
-
-positional fn marks_of(w: &Work, program: u32) -> &[bool] {
-  let count = u64(w.table.sources.count)
-  return &w.marks[count * program..count * program + count] else w.marks[0..0]
+// Puts the names of the modules that the source [at] needs, as it was read, behind [to].
+positional fn put_asked(w: &Work, at: u32, to: &Lists.List(Shell.Path)) {
+  let pages = (w.names.table.sources.get(at) else Symbols.Source()).pages
+  for k in pages.at..pages.end() {
+    w.after.room.push_all(&to, kept_of(&w)[0].module(w.names.modules.get(k) else nowhere).asks)
+  }
 }
 
-// Whether another program checks all that [program] would, so that it need not.
-positional fn is_within(w: &Work, program: u32) -> bool {
-  let own = marks_of(&w, program)
-  for k in 0..w.table.programs.count {
-    if k == program { continue }
-    let other = marks_of(&w, k)
-    if not all(for i in 0..length(own) { not own[i] or (other[i] else false) }) { continue }
-    if k < program or any(for i in 0..length(own) { (other[i] else false) and not own[i] }) { return true }
+// Whether the word at [k] may be the world of a port, which stands behind `from`, or behind `from new`.
+positional fn is_sender(tree: &Grammar.Tree, k: u32) -> bool {
+  if (tree.tokens.kinds[k + 1] else .End) != .Dot { return false }
+  let before = if k > 0 then tree.tokens.text(sat(k - 1)) else ""
+  return before == "from" or (before == "new" and k > 1 and tree.tokens.text(sat(k - 2)) == "from")
+}
+
+positional fn is_among(all: [Shell.Path], name: [u8]) -> bool { return any(for one in all { one.text == name }) }
+
+/// Writes the new texts, all of them or none. If these give [renamed] other names and change nothing else, what is
+/// known of the modules goes with them. Returns `false` once it said what is in the way: a file outside of where the
+/// command may write, or one that somebody wrote since it was read.
+export positional fn save(w: &Work, m: &Shell.Shell, renamed: [CarriedNames.Renamed]) -> bool {
+  let kept = &kept_of(&w)[0]
+  let all = stack(Lists.List(Rewriting.Rewrite))
+  var is_inside = true
+  for k in 0..w.names.table.sources.count {
+    if not is_edited(&w, k) { continue }
+    let one = w.names.table.sources.get(k) else { break }
+    let next = &w.next[k] else { break }
+    let file = w.names.files.get(k) else { break }
+    let known = (kept.files.files.get(file) else KeptFiles.Kept()).version
+    m.room.push(&all, Rewriting.Rewrite(path = one.path, was = one.text, now = next.text, known = known))
+    if m.may_write(one.path) { continue }
+    if is_inside { say("No files changed: these lie outside of `", m.within, "`, where alone this may write:") }
+    is_inside = false
+    say("  ", one.path, "")
+  }
+  if not is_inside { return false }
+  let came = Rewriting.write(&m, &all.used())
+  if came.wrong == "" {
+    keep(&w, &m, all.used(), renamed)
+    return true
+  }
+  if came.is_other {
+    say("No files changed: somebody wrote `", came.wrong, "` meanwhile. Say it again.")
+  } else {
+    let _ = Checkouts.cannot(&m, "write", came.wrong)
   }
   return false
 }
 
-/// Checks the files that name one of [words], and those of the pages [also], with what they need. Returns `false` once
-/// it said what is wrong.
-export positional fn check(w: &Work, m: &Shell.Shell, words: [Shell.Path], also: [u32]) -> bool {
-  let t = &w.table
-  w.marks = t.room.zeros(u64(t.sources.count) * t.programs.count)
-  let named: &[bool] = t.room.zeros(t.sources.count)
-  for k in 0..length(named) {
-    let at = wrap(u32(k))
-    let text = (t.sources.get(at) else Symbols.Source()).text
-    named[k] = has_word(&t.tree(at)[0].tree, words) or any(for one in words { says(text, one.text, "[.") })
-  }
-  for one in also { named[page(&w, one).source] = true else { continue } }
-  for p in 0..t.programs.count {
-    let files = Spans.each(span = (t.programs.get(p) else Symbols.Program()).files, items = t.members.used())
-    let marks = marks_of(&w, p)
-    var has = false
-    for at in files {
-      let is_one = named[at] else false
-      if not is_one { continue }
-      has = true
-      marks[at] = true else { break }
-    }
-    if has { spread(&t, files, &marks) }
-  }
-  for p in 0..t.programs.count {
-    let marks = marks_of(&w, p)
-    if not any(for one in marks { one }) or is_within(&w, p) { continue }
-    if not Checkout.check(&m, &t, p, marks, false) { return false }
-    t.let_go(program = p)
-  }
-  t.settle(links = true)
-  return true
-}
-
-/// Makes the new text of each source with an edit, as it should be written if it can be read. Returns how many.
-export positional fn finish(w: &Work, m: &Shell.Shell) -> u32 {
-  let t = &w.table
-  w.next = t.room.zeros(t.sources.count)
-  var count: u32 = 0
+// Has the store have the texts that were [written], in the order of the sources, so that the next command reads none of
+// them again.
+positional fn keep(w: &Work, m: &Shell.Shell, written: [Rewriting.Rewrite], renamed: [CarriedNames.Renamed]) {
+  let kept = &kept_of(&w)[0]
+  let before: [u32] = if length(renamed) == 0 then [] else kept.exact(&m, w.names.programs)
+  var nth: u64 = 0
   for k in 0..length(w.next) {
-    let at = wrap(u32(k))
-    if not Alterations.is_edited(&w.edits, at) { continue }
-    sat(count += 1)
-    var text = Alterations.applied(&t, &w.edits, at)
-    let made = Files.read(source = text, asked = .text, by = &m.system)
-    if u64(made) != 0 {
-      let file = &view_from_pointer(&[Files.File], made, 1)[0]
-      if length(file.mistakes) == 0 { text = w.table.room.joined([file.text]) }
-      file.arena.close()
-    }
-    if let to = &w.next[k] { to.text = text }
+    let one = &w.next[k] else { break }
+    if one.file == 0 { continue }
+    let file = w.names.files.get(wrap(u32(k))) else { break }
+    kept.files.put(file, (written[nth] else Rewriting.Rewrite()).written, one.file)
+    one.is_kept = true
+    nth += 1
   }
-  return count
-}
-
-/// Checks the programs that have an edited source as they will be, and says what is wrong. Returns `false` if anything
-/// is, and [Work.errors] has how much.
-export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
-  let t = &w.table
-  let after = &w.after
-  if not after.open(by = &m.system) {
-    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-    w.errors = 1
-    return false
-  }
-  for program in t.programs.used() {
-    after.begin_program()
-    for at in program.files.each(t.members.used()) {
-      let one = t.sources.get(at) else { continue }
-      let next = (w.next[at] else Shell.Path()).text
-      let text = if Alterations.is_edited(&w.edits, at) then next else one.text
-      let _ = after.give(path = one.path, text = text, standard = one.standard)
+  kept.carry(&m, before, renamed)
+  if not m.verifies_cache { return }
+  for program in w.names.programs {
+    let wrong = kept.verify(&m, program)
+    if wrong != "" {
+      say("--cache-verify: a check says something else of `", wrong, "` than what followed from the rename")
     }
   }
-  if after.read(Commands.crew(&m)) != none {
-    w.errors = 1
-    return Checkouts.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
-  }
-  for p in 0..t.programs.count {
-    let files = Spans.each(span = (t.programs.get(p) else Symbols.Program()).files, items = t.members.used())
-    let marks = marks_of(&w, p)
-    var has = false
-    for at in files {
-      if not Alterations.is_edited(&w.edits, at) { continue }
-      has = true
-      marks[at] = true else { break }
-    }
-    if not has or is_within(&w, p) { continue }
-    spread(&after, files, &marks)
-    let made = Checkout.checked(&m, &after, p, marks, .signatures)
-    if length(made) == 0 {
-      w.errors = 1
-      return Checkouts.refuse(first = "the system gives no memory to check this", second = "", third = "") == 0
-    }
-    // The blocks of tests of what is edited are tried too.
-    let told = stack(Tried.Told)
-    let asked = stack(Lists.List(u32))
-    for k in 0..made[0].parts.count {
-      let part = made[0].parts.get(k) else { break }
-      let path = (made[0].sources.get(part.source) else Sessions.Source()).path
-      let is_one = any(for at in files {
-        Alterations.is_edited(&w.edits, at) and (t.sources.get(at) else Symbols.Source()).path == path
-      })
-      if is_one { m.room.push(&asked, k) }
-    }
-    let shares = stack(Lists.List(Shifts.Share))
-    let _ = TrialCrews.run(&made[0], asked.used(), true, Commands.deep_crew(&m), &told, &shares)
-    if Symbols.is_wrong(&made[0]) {
-      let _ = Messages.say(&m, &made[0])
-      for one in made[0].messages.used() { if not one.remark { sat(w.errors += 1) } }
-      if made[0].stops.count > 0 { sat(w.errors += 1) }
-    }
-    after.let_go(program = p)
-  }
-  return w.errors == 0
-}
-
-/// Writes the new texts. Returns `false` once it said which one it cannot write.
-export positional fn save(w: &Work, m: &Shell.Shell) -> bool {
-  for k in 0..w.table.sources.count {
-    if not Alterations.is_edited(&w.edits, k) { continue }
-    let path = (w.table.sources.get(k) else Symbols.Source()).path
-    if m.write(path, (w.next[k] else Shell.Path()).text, false) { continue }
-    let _ = Checkouts.cannot(&m, "write", path)
-    return false
-  }
-  return true
 }
 
 /// Says what was done and which files have it, and then what to look at.
@@ -518,19 +713,23 @@ export positional fn say_done(w: &Work, what: [u8], end: [u8]) {
   Shell.say(what)
   Shell.say(": updated ")
   var is_first = true
-  for k in 0..w.table.sources.count {
-    if not Alterations.is_edited(&w.edits, k) { continue }
+  for k in 0..w.names.table.sources.count {
+    if not is_edited(&w, k) { continue }
     Shell.say(if is_first then "" else ", ")
     is_first = false
-    Shell.say((w.table.sources.get(k) else Symbols.Source()).path)
+    Shell.say((w.names.table.sources.get(k) else Symbols.Source()).path)
   }
   Shell.say(end)
   Shell.say("\n")
   for one in w.look.used() { say("  ", one.text, "") }
 }
 
-/// Gives back the memory of [w].
-export positional fn close(w: &Work) {
+/// Gives back the memory of [w]. What stays read and checked for the next command does so.
+export positional fn close(w: &Work, m: &Shell.Shell) {
+  // Of the trees some are the store's, and the others go here.
+  for k in 0..w.after.sources.count { if let one = &w.after.sources.used()[k] { one.file = 0 } }
+  for one in w.next { if one.file != 0 and not one.is_kept { KeptFiles.tree_at(one.file)[0].arena.close() } }
   w.after.close()
-  w.table.close()
+  w.names.close()
+  kept_of(&w)[0].end_round(&m)
 }

@@ -1,0 +1,1102 @@
+/// A night by the sea: smooth bodies, one lamp of amber, and water that shines by itself.
+module Night
+import DotLetters
+input game: Undertow
+
+const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+const none_at: float32x4 = (2, 2, 0, 1)
+const near: float32 = 0.05
+// Half of what the camera sees up and down, at the distance 1.
+const field: float32 = 0.6
+
+const amber: float32x3 = (1, 0.5, 0.1)
+const alarm: float32x3 = (1, 0.1, 0.04)
+const glow: float32x3 = (0.05, 0.95, 0.85)
+const cream: float32x3 = (1, 0.9, 0.76)
+const moon_at: float32x3 = (-0.3, -0.905, 0.302)
+
+positional fn dot3(a: float32x3, b: float32x3) -> float32 { return sum(a * b) }
+positional fn long2(a: float32x2) -> float32 { return sqrt(sum(a * a)) }
+positional fn unit3(a: float32x3) -> float32x3 { return a / max(sqrt(sum(a * a)), 0.00001) }
+positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
+  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+positional fn mix(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * clamp(t, 0, 1) }
+
+// A number from 0 to 1 for two whole ones.
+positional fn lot(x: i32, y: i32) -> float32 {
+  var h = wrap(u32(wrap(x)) * 374761393 + u32(wrap(y)) * 668265263)
+  h = wrap((h ^ (h >> 13)) * 1274126177)
+  h = h ^ (h >> 16)
+  return float32(h & 65535) / 65535
+}
+positional fn noise(p: float32x2) -> float32 {
+  let ix: i32 = sat(floor(p.x))
+  let iy: i32 = sat(floor(p.y))
+  let f = fract(p)
+  let s = f * f * (float32x2(3) - f * 2)
+  let a = lot(ix, iy)
+  let b = lot(wrap(ix + 1), iy)
+  let c = lot(ix, wrap(iy + 1))
+  let d = lot(wrap(ix + 1), wrap(iy + 1))
+  return (a + (b - a) * s.x) * (1 - s.y) + (c + (d - c) * s.x) * s.y
+}
+positional fn clouds(p: float32x2) -> float32 {
+  return noise(p) * 0.55 + noise(p * 2.1 + (7, 3)) * 0.3 + noise(p * 4.3 + (1, 9)) * 0.15
+}
+// How a film would take it: nothing is ever cut off at white.
+positional fn film(c: float32x3) -> float32x3 { return c / (float32x3(1) + c * 0.6) }
+
+// ---- What all passes share -------------------------------------------------------------------------------------------
+
+// 0 the eye and the clock. 1 where it looks and the height of the wall. 2 what is right of it and the front. 3 the
+// curl, the flood, the pull, how much shines. 4 where she stands, how much the threads hold, the shaking, the flash.
+// 5 how far she lies on her back, how far out they carried her, how bright her lamp is, and how long ago her wings beat.
+pass shared: compute(6) {
+  kernel(i: element_index) -> float32x4 {
+    let clock = float32(shown(game.ticks)) / 60
+    let mx = shown(game.x)
+    let pull = shown(game.pull)
+    let phase = latest(game.phase)
+    let since = float32(shown(game.since))
+    let shake = shown(game.shake)
+    let is_down = phase == .fall or phase == .drain
+    let back = if phase == .drain then clamp(1 - since / 60, 0, 1) else 1
+    let up = if is_down then shown(game.held) * back else pull
+    let jolt = (sin_turns(clock * 13.1) + sin_turns(clock * 7.7), sin_turns(clock * 11.3) + sin_turns(clock * 17.9))
+        * shake
+    let at = (mx * 0.8 + jolt.x * 0.05, 5.4 + up * 1.7, 1.75 - up * 0.45 + jolt.y * 0.05)
+    let look = (mx * 0.9 + jolt.x * 0.12, -14, 2.4 + up * 5.6 + jolt.y * 0.12)
+    let on = unit3(look - at)
+    if i == 0 { return (at, clock) }
+    if i == 1 { return (on, shown(game.height)) }
+    if i == 2 { return (unit3(cross3((0, 0, 1), on)), shown(game.front)) }
+    if i == 3 { return (shown(game.curl), shown(game.flood), pull, if is_down then shown(game.held) else pull) }
+    let holds = if phase == .haul then 1 else if phase == .hang then clamp(1 - since / 8, 0, 1) else 0
+    if i == 5 {
+      let beat = if latest(game.beat_at) == 0 then 1000 else float32(latest(game.ticks)) - float32(latest(game.beat_at))
+      if phase != .dark { return (0, 0, 1, beat) }
+      let flicker = if since < 40 and fract(since * 0.13) < 0.5 then 0.5 else 0
+      return (smoothstep(30, 110, since), shown(game.carried), flicker, 1000)
+    }
+    let flash = if phase == .drain then clamp(1 - since / 26, 0, 1) * shown(game.held) else 0
+    return (mx, holds, shake, flash)
+  }
+}
+
+struct Eye { at: float32x3 on: float32x3 right: float32x3 up: float32x3 zoom: float32x2 }
+
+positional fn eye_of(a: float32x4, b: float32x4, c: float32x4, size: float32x2) -> Eye {
+  let on: float32x3 = (b.x, b.y, b.z)
+  let right: float32x3 = (c.x, c.y, c.z)
+  return Eye(
+    at = (a.x, a.y, a.z),
+    on = on,
+    right = right,
+    up = cross3(on, right),
+    zoom = (size.y / max(size.x, 1) / field, -1 / field),
+  )
+}
+positional fn project(e: Eye, p: float32x3) -> float32x4 {
+  let d = p - e.at
+  return (dot3(d, e.right) * e.zoom.x, dot3(d, e.up) * e.zoom.y, near, dot3(d, e.on))
+}
+
+// ---- The sky ---------------------------------------------------------------------------------------------------------
+
+positional fn sky(d: float32x3, clock: float32) -> float32x3 {
+  let high = clamp(d.z, 0, 1)
+  var c = mix((0.34, 0.09, 0.22), (0.07, 0.035, 0.17), high * 4.5)
+  c = mix(c, (0.008, 0.012, 0.06), high * 1.7 - 0.25)
+  // A river of dust.
+  let across = d.x * 0.8 + d.z * 1.1 - 0.62
+  let dust = exp(-across * across * 14) * clouds((d.x * 5 + 3, d.z * 7))
+  c = c + (0.1, 0.05, 0.2) * dust * dust * 2.2
+  // Stars.
+  let q = (d.x / max(-d.y, 0.2), d.z / max(-d.y, 0.2)) * 46
+  let ix: i32 = sat(floor(q.x))
+  let iy: i32 = sat(floor(q.y))
+  let l = lot(ix, iy)
+  if l > 0.86 and high > 0.02 {
+    let off = (lot(iy, ix) * 0.6 + 0.2, lot(wrap(ix + 91), iy) * 0.6 + 0.2)
+    let far = long2(fract(q) - off)
+    let blink = 0.7 + 0.3 * sin_turns(clock * (0.2 + l) + l * 40)
+    c = c + cream * exp(-far * far * 260) * (l - 0.84) * 9 * blink
+  }
+  // The moon.
+  let m = dot3(d, moon_at)
+  c = c + (0.5, 0.36, 0.5) * exp((m - 1) * 26) * 0.55 + (0.9, 0.7, 0.62) * exp((m - 1) * 240) * 0.5
+  if m > 0.9925 {
+    let u = (d.x - moon_at.x) * 14
+    let v = (d.z - moon_at.z) * 14
+    let seas = smoothstep(0.42, 0.62, clouds((u + 4, v + 9)))
+    let edge = smoothstep(0.9925, 0.9934, m)
+    c = mix(c, mix((1.25, 1.12, 0.95), (0.86, 0.72, 0.72), seas), edge)
+  }
+  return c
+}
+
+pass heaven: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p: float32x2 = (if i == 1 then 3 else -1, if i == 2 then 3 else -1)
+    ((p, 0, 1), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let d = unit3(e.on + e.right * (p.x / e.zoom.x) + e.up * (p.y / e.zoom.y))
+    (film(sky(d, shared[0].w)), 1)
+  }
+  draw 3
+}
+
+// ---- The wall --------------------------------------------------------------------------------------------------------
+
+// How high it stands at [x], when it is [high] before her.
+positional fn high_at(x: float32, high: float32, mx: float32, clock: float32) -> float32 {
+  let off = (x - mx) / 44
+  let wave = noise((x * 0.16 + 5, clock * 0.25)) - 0.5
+  return high * (exp(-off * off * 1.6) * 0.92 + 0.08 + wave * 0.16)
+}
+
+// A point of the wall: how far before its foot, and how high, for [s] from the foot (0) over the crest (1) to the tip
+// of the claw (1.35).
+positional fn wall_at(s: float32, high: float32, curl: float32) -> float32x2 {
+  let up = min(s, 1)
+  let foot = (1 - up) * (1 - up)
+  let lean = max(up - 0.45, 0)
+  var f = high * (0.42 * foot - 0.2 * up + curl * 1.9 * lean * lean)
+  var z = high * (1 - (1 - up) * (1 - up) * 0.25 - (1 - up) * 0.75)
+  if s > 1 {
+    let over = (s - 1) / 0.35
+    f = f + high * (0.05 + curl * 0.5) * sin_turns(over * 0.25)
+    z = z - high * (0.03 + curl * 0.42) * (1 - cos_turns(over * 0.25))
+  }
+  return (f, z)
+}
+
+// The colour of the water at [x], for [s] from foot to claw, seen along [d]. `shine` says how it is stirred.
+positional fn water(
+  x: float32,
+  s: float32,
+  high: float32,
+  d: float32x3,
+  clock: float32,
+  shine: float32,
+  mx: float32,
+) -> float32x3 {
+  let tall = clamp(high / 30, 0, 1)
+  // The stripes run from the foot to the claw and bend as the face does.
+  let bend = noise((x * 0.05 + 3, s * 1.5 - clock * 0.12)) * 9
+  let flow = x * 0.42 + bend + s * s * 1.6
+  let band = fract(flow)
+  let wide = 0.5 + 0.22 * sin_turns(s * 0.8 + x * 0.01)
+  let is_light = smoothstep(wide - 0.04, wide, band) * (1 - smoothstep(0.96, 1, band))
+  var c = mix((0.006, 0.02, 0.085), (0.01, 0.12, 0.2), is_light)
+  c = mix(c, c * 2.6 + (0, 0.05, 0.06), smoothstep(0.35, 1, s) * tall)
+  // The moon stands behind it, and where the water is thin it comes through.
+  let m = dot3(d, moon_at)
+  let thin = 0.25 + 0.75 * smoothstep(0.2, 1, s)
+  c = c + (0.1, 0.62, 0.45) * exp((m - 1) * 34) * thin * 1.1 + (0.95, 0.95, 0.65) * exp((m - 1) * 260) * thin * 0.8
+  // What lives in it shines where it is torn: at the edge of each stripe, and it is drawn upward.
+  let edge = exp(-abs(band - wide) * 26) + exp(-min(band, 1 - band) * 30) * 0.5
+  let pulse = noise(((flow - band) * 3.7, s * 5 - clock * 1.6))
+  c = c + glow * edge * (0.12 + 1.5 * shine * pulse * pulse)
+  let grid = (x * 1.7, s * high * 1.1 - clock * (0.6 + 2.6 * shine))
+  let ix: i32 = sat(floor(grid.x))
+  let iy: i32 = sat(floor(grid.y))
+  let l = lot(ix, iy)
+  if l > 0.72 {
+    let far = long2(fract(grid) - (0.5, 0.5)) * 2
+    c = c + (0.25, 1, 0.8) * exp(-far * far * 14) * (l - 0.7) * 7 * (0.15 + shine)
+  }
+  // Something old swims in it.
+  if high > 9 {
+    let wx = mx + sin_turns(clock * 0.035) * 17
+    let way: float32 = if cos_turns(clock * 0.035) > 0 then 1 else -1
+    let size = 0.55 + high * 0.017
+    let p: float32x2 = ((x - wx) * way / size, (s - 0.5 - 0.05 * sin_turns(clock * 0.11)) * high / size)
+    let sway = sin_turns(clock * 0.5 - p.x * 0.05) * 0.06 * max(-p.x, 0)
+    let q: float32x2 = (p.x, p.y - sway)
+    let half = 2.3 * sqrt(clamp(1 - (q.x / 8.4) * (q.x / 8.4), 0, 1)) * (if q.x < 0 then 1 + q.x * 0.075 else 1)
+    let tail = q.x < -7 and q.x > -10.6 and abs(q.y) < (-7 - q.x) * 0.85 and abs(q.y) > (-8.8 - q.x) * 1.5
+    let fin = q.x > 0.4
+        and q.x < 3.4
+        and q.y < -0.9
+        and q.y > -4.6
+        and abs(q.x - 1.9 - (q.y + 1) * 0.7) < 0.75 + (q.y + 1) * 0.12
+    let is_body = abs(q.x) < 8.4 and abs(q.y + 0.2) < half
+    if is_body or tail or fin {
+      c = c * 0.16 + (0.004, 0.012, 0.05)
+      // A row of lights along its side, and an eye.
+      let row = (q.x * 0.9, (q.y - 0.35 + q.x * q.x * 0.012) * 2.2)
+      if is_body and abs(row.y) < 0.5 and q.x < 5 {
+        let far = long2((fract(row.x) - 0.5, row.y)) * 2
+        c = c
+            + (0.35, 1, 0.75)
+                * exp(-far * far * 9)
+                * (0.9 + 0.5 * sin_turns(clock * 0.4 + (row.x - fract(row.x)) * 0.12))
+      }
+      let eye = long2((q.x - 6.3, q.y + 0.1))
+      c = c + amber * exp(-eye * eye * 22) * 2.2
+      // Its throat is pleated.
+      if is_body and q.y < -0.55 and q.x > 0 and fract(q.y * 3.2) < 0.3 { c = c + (0.01, 0.07, 0.09) }
+    }
+  }
+  // Foam: along the crest and in the claw.
+  let froth = clouds((x * 0.8, s * high * 0.7 - clock * 1.2)) * 0.8
+      + noise((x * 3.1, s * high * 2.3 - clock * 2)) * 0.25
+  let foam = smoothstep(0.98 - 0.16 * tall, 1.22, s + froth * 0.42 - 0.18)
+  let low = smoothstep(0.86, 1.05, 1 - s * 7 + froth * 0.6)
+  c = mix(c, mix((0.3, 0.75, 0.8), (1, 1.02, 0.95), froth * 1.5 - 0.3), max(foam, low))
+  return c
+}
+
+const wall_across = 170
+const wall_up = 40
+
+pass wall: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x3, on: float32x2) {
+    let q = square[u32(i) % 6] * 0.5 + (0.5, 0.5)
+    let row = float32(u32(i) / 6) + q.y
+    let clock = shared[0].w
+    if shared[2].w > -1.5 { return (none_at, (0, 0, 0), (0, 0)) }
+    let x = shared[4].x + (float32(n) + q.x - wall_across / 2) * 0.9
+    let s = row / wall_up * 1.35
+    let high = max(high_at(x, shared[1].w, shared[4].x, clock), 0.02)
+    // The claw has fingers.
+    let finger = max(s - 1, 0) * (noise((x * 0.55, clock * 0.5)) - 0.35) * 2
+    let part = wall_at(s + finger * 0.4, high, shared[3].x)
+    let swell = (noise((x * 0.23, s * 3 - clock * 0.4)) - 0.5) * high * 0.07
+    // Before her it parts.
+    let aside = (x - shared[4].x) / 3
+    let back = exp(-aside * aside) * smoothstep(-9, 0, shared[2].w) * 7
+    let at: float32x3 = (x, shared[2].w + part.x + swell - back, max(part.y, 0) - finger * high * 0.2)
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    (project(e, at), at, (s, high))
+  }
+  fragment(p: float32x3, on: float32x2) -> color0 {
+    let d = unit3(p - (shared[0].x, shared[0].y, shared[0].z))
+    let c = water(p.x, on.x, on.y, d, shared[0].w, shared[3].w, shared[4].x)
+    let far = clamp((abs(p.x - shared[4].x) - 34) / 50, 0, 1)
+    (film(mix(c, (0.07, 0.035, 0.12), far * far)), 1)
+  }
+  draw 6 * wall_up, instances = wall_across
+}
+
+// ---- The sand --------------------------------------------------------------------------------------------------------
+
+pass sand: graphics(screen, depth) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let q = square[i]
+    let p = (q.x * 130, q.y * 60 - 50)
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    (project(e, (p.x, p.y, 0)), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let clock = shared[0].w
+    let mx = shared[4].x
+    let front = shared[2].w
+    let shine = shared[3].w
+    let eye: float32x3 = (shared[0].x, shared[0].y, shared[0].z)
+    let d = unit3((p.x, p.y, 0) - eye)
+    let far = p.y - eye.y
+    // Wet in the hollows, matt on the ribs that the tide left.
+    let hollow = smoothstep(0.38, 0.62, clouds((p.x * 0.32, p.y * 0.14)))
+    let ribs = sin_turns(p.y * 0.9 + noise((p.x * 0.5, p.y * 0.4)) * 2.2)
+    let still = 0.012 + (1 - hollow) * 0.05
+    let bump = (noise((p.x * 2.2, p.y * 1.1 + clock * 0.2)) - 0.5, ribs * 0.5) * still
+    let m = unit3((d.x + bump.x, d.y + bump.y * 0.6, -d.z + bump.x * 0.5))
+    // What it mirrors: the wall if it is hit, or the sky.
+    let t = (front - p.y) / min(m.y, -0.001)
+    let wx = p.x + m.x * t
+    let wz = m.z * t
+    let high = max(high_at(wx, shared[1].w, mx, clock), 0.02)
+    var seen = sky(m, clock)
+    if wz < high and t > 0 { seen = water(wx, sqrt(clamp(wz / high, 0, 1)) * 0.96, high, m, clock, shine, mx) }
+    let flat = 1 - clamp(-d.z, 0, 1)
+    let mirror = (0.16 + 0.84 * pow(flat, 6)) * (0.35 + 0.65 * hollow)
+    var c = mix((0.05, 0.022, 0.06), (0.018, 0.012, 0.045), hollow) + (0.03, 0.012, 0.03) * max(ribs, 0) * (1 - hollow)
+    c = c * 0.8 + seen * mirror * 0.85
+    // While she hauls, all that is wet runs to the sea.
+    let run = noise((p.x * 2.6, p.y * 0.16 + clock * (1 + 3 * shine)))
+    let thread = smoothstep(0.7, 0.86, run) * shared[4].y * shine
+    c = c + glow * thread * 0.55 * exp(far * 0.035)
+    // Her lamp lies warm on it.
+    let l = long2((p.x - mx, p.y * 0.8 - 0.4))
+    c = c
+        + amber
+            * shared[5].z
+            * (0.55 * exp(-l * l * 0.16) + 0.1 * exp(-l * 0.3))
+            * (0.35 + 0.4 * hollow + 0.25 * max(ribs, 0))
+    // A beat of her wings runs over the sand as a ring.
+    if shared[5].w < 34 {
+      let off = long2((p.x - mx, p.y)) - shared[5].w * 0.45
+      c = c + mix(cream, glow, 0.5) * exp(-off * off * 1.4) * (1 - shared[5].w / 34) * 0.9
+    }
+    // Foam as far as the flood stands.
+    let edge = shared[3].y + (noise((p.x * 0.5, clock * 0.4)) - 0.5) * 4 + (noise((p.x * 2, clock)) - 0.5) * 0.9
+    if p.y < edge and shared[3].y > shared[2].w - 60 {
+      let inside = edge - p.y
+      let lace = clouds((p.x * 0.9, p.y * 0.6 - clock * 0.8))
+      let hole = smoothstep(0.42, 0.56, lace + 0.3 * exp(-inside * 0.5))
+      let sea = mix((0.012, 0.06, 0.13), seen, mirror * 0.7) + glow * exp(-inside * 0.45) * 0.5
+      c = mix(sea + glow * 0.12 * shine, (0.75, 0.95, 0.92), hole * (0.25 + 0.75 * exp(-inside * 0.05)))
+    }
+    c = mix(c, (0.16, 0.05, 0.14), clamp((-far - 55) / 60, 0, 0.6))
+    (film(c), 1)
+  }
+  draw 6
+}
+
+// ---- Round bodies ----------------------------------------------------------------------------------------------------
+
+// Each part is an egg that a ray meets in the fragment, so that it is round from everywhere. [a], [b] and [c] are its
+// axes, each divided by how long it is.
+struct Egg { at: float32x3 a: float32x3 b: float32x3 c: float32x3 round: float32 }
+
+// An egg from [p] to [q], [wide] across.
+positional fn bone(p: float32x3, q: float32x3, wide: float32) -> Egg {
+  let along = q - p
+  let long = max(sqrt(sum(along * along)), 0.001)
+  let a = along / long
+  let other: float32x3 = if abs(a.z) > 0.8 then (1, 0, 0) else (0, 0, 1)
+  let b = unit3(cross3(a, other))
+  let half = long * 0.5 + wide * 0.7
+  return Egg(at = (p + q) * 0.5, a = a / half, b = b / wide, c = cross3(a, b) / wide, round = max(half, wide))
+}
+positional fn ball(at: float32x3, r: float32x3) -> Egg {
+  return Egg(at = at, a = (1 / r.x, 0, 0), b = (0, 1 / r.y, 0), c = (0, 0, 1 / r.z), round = max(r.x, max(r.y, r.z)))
+}
+
+// The corner of what is drawn for an egg: a square before it that covers it.
+positional fn corner_of(e: Eye, egg: Egg, q: float32x2) -> float32x3 {
+  let to = unit3(egg.at - e.at)
+  let side = unit3(cross3(to, e.up))
+  let over = cross3(side, to)
+  let r = egg.round * 1.02
+  return egg.at - to * r + (side * q.x + over * q.y) * r
+}
+
+// Where the ray [ray] from the eye meets it, as a part of the ray, or 0.
+positional fn hit(home: float32x3, ray: float32x3, a: float32x3, b: float32x3, c: float32x3) -> float32 {
+  let o = -(dot3(home, a), dot3(home, b), dot3(home, c))
+  let d = (dot3(ray, a), dot3(ray, b), dot3(ray, c))
+  let dd = sum(d * d)
+  let half = sum(o * d)
+  let under = half * half - dd * (sum(o * o) - 1)
+  if under < 0 { return 0 }
+  return (-half - sqrt(under)) / dd
+}
+
+// The light on a body: the moon from behind the sea, the sea itself, and the lamp on her back.
+positional fn lit(
+  ink: float32x3,
+  n: float32x3,
+  at: float32x3,
+  d: float32x3,
+  shine: float32,
+  mx: float32,
+  on: float32,
+) -> float32x3 {
+  let moon = clamp(dot3(n, (-0.42, -0.55, 0.72)), 0, 1)
+  let sea = clamp(-n.y * 0.6 + 0.4, 0, 1)
+  let rim = pow(1 - abs(dot3(n, d)), 3)
+  let to: float32x3 = (mx, 0.9, 1.5) - at
+  let far = sqrt(sum(to * to))
+  let lamp = clamp(dot3(n, to / far) * 0.7 + 0.3, 0, 1) / (0.5 + far * far * 0.35)
+  let steps = smoothstep(0.28, 0.36, moon) * 0.55 + smoothstep(0.62, 0.7, moon) * 0.45
+  return ink
+      * ((0.075, 0.05, 0.15)
+          + (0.62, 0.6, 0.85) * steps
+          + (0.02, 0.4, 0.42) * sea * (0.12 + shine * 0.8)
+          + amber * lamp * 1.5 * on)
+      + ((0.3, 0.3, 0.55) + glow * shine * 0.9) * rim * 0.7
+}
+
+// ---- The army --------------------------------------------------------------------------------------------------------
+
+const crab_parts = 15
+
+pass army: graphics(screen, depth) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, ray: float32x3, deep: float32, home: float32x3, a: float32x3, b: float32x3, c: float32x3, ink: float32x4) {
+    let k = min(u32(n) / crab_parts, Undertow.most - 1)
+    let part = u32(n) % crab_parts
+    let zero = float32x3(0)
+    let mood = latest(game.army[k].mood)
+    if mood == .gone { return (none_at, zero, 1, zero, zero, zero, zero, (0, 0, 0, 0)) }
+    let flat = shown(game.army[k].at)
+    let up = shown(game.army[k].up)
+    let since = float32(shown(game.army[k].since))
+    let clock = shared[0].w
+    let own = lot(i32(k), 3)
+    let size = 0.8 + own * 0.45
+    // It rolls about when the sea has it, and looks over its shoulder when it hears it.
+    var face: float32 = (own - 0.5) * 0.1
+    var roll: float32 = 0
+    if mood == .looks { face = 0.5 * smoothstep(2, 12, since) }
+    if mood == .swept {
+      face = own + since * 0.011 * (own - 0.4)
+      roll = since * (0.008 + 0.014 * own)
+    }
+    let step = clock * (if mood == .runs then 3.6 else 1.7) + own * 5
+    let walks: float32 = if mood == .marches or mood == .runs then 1 else if mood == .swept then 1.4 else 0
+    let bob = abs(sin_turns(step)) * 0.09 * walks
+    let hop = if mood == .looks then max(0, 0.5 - abs(since - 8) * 0.07) else 0
+    let cf = cos_turns(face)
+    let sf = sin_turns(face)
+    let cr = cos_turns(roll)
+    let sr = sin_turns(roll)
+    let ex: float32x3 = (cf, sf, 0)
+    let ey: float32x3 = (-sf * cr, cf * cr, sr)
+    let ez: float32x3 = (sf * sr, -cf * sr, cr)
+    let base: float32x3 = (flat.x, flat.y, up + 0.42 * size + bob + hop)
+    // Parts, with +y to where it goes.
+    var p: float32x3 = (0, 0, 0)
+    var q: float32x3 = (0, 0, 0)
+    var wide: float32 = 0.1
+    var ink: float32x4 = (0.3, 0.055, 0.1, 0)
+    let side: float32 = if part & 1 == 0 then -1 else 1
+    if part == 0 {
+      p = (-0.24, 0, 0.08)
+      q = (0.24, 0, 0.08)
+      wide = 0.36
+    } else if part == 1 {
+      // The helmet: a tin pot.
+      p = (-0.05, -0.04, 0.33)
+      q = (0.05, -0.04, 0.33)
+      wide = 0.25
+      ink = (0.42, 0.4, 0.52, 0)
+    } else if part < 4 {
+      p = (side * 0.17, 0.32, 0.2)
+      q = (side * 0.17, 0.34, 0.24)
+      wide = 0.075
+      ink = (1, 0.8, 0.5, 1)
+    } else if part < 10 {
+      let j = float32((part - 4) / 2)
+      let s = sin_turns(step + j * 0.33 + (if side > 0 then 0.5 else 0)) * walks
+      p = (side * 0.4, j * 0.2 - 0.24, 0.02)
+      q = (side * 0.72, j * 0.27 - 0.27 + s * 0.12, -0.36 + max(s, 0) * 0.12)
+      wide = 0.05
+    } else if part < 12 {
+      let raised: float32 = if mood == .runs or mood == .swept then 0.42 + 0.16 * sin_turns(step * 1.7 + side * 0.25)
+          else 0.12
+      p = (side * 0.5, 0.26, raised - 0.02)
+      q = (side * 0.56, 0.46, raised + 0.12)
+      wide = 0.15
+      ink = (0.5, 0.09, 0.09, 0)
+    } else if part == 12 {
+      p = (0.42, -0.1, 0.2)
+      q = (0.5, -0.12, 1.25)
+      wide = 0.028
+      ink = (0.12, 0.08, 0.1, 0)
+    } else if part == 13 {
+      p = (0.5, -0.05, 1.2)
+      q = (0.5, -0.05, 1.27)
+      wide = 0.11
+      ink = (1, 0.22, 0.06, 2.6)
+    } else {
+      p = (-0.03, -0.04, 0.55)
+      q = (0.03, -0.04, 0.62)
+      wide = 0.05
+      ink = (0.42, 0.4, 0.52, 0)
+    }
+    if mood == .swept and part > 11 and part < 14 { return (none_at, zero, 1, zero, zero, zero, zero, ink) }
+    let from = base + (ex * p.x + ey * p.y + ez * p.z) * size
+    let to = base + (ex * q.x + ey * q.y + ez * q.z) * size
+    let egg = bone(from, to, wide * size)
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let at = corner_of(e, egg, square[i])
+    let there = project(e, at)
+    if dot3(egg.at - e.at, e.on) < egg.round + 0.7 { return (none_at, zero, 1, zero, zero, zero, zero, ink) }
+    (there, at - e.at, there.w, egg.at - e.at, egg.a, egg.b, egg.c, ink)
+  }
+  fragment(
+    ray: float32x3,
+    deep: float32,
+    home: float32x3,
+    a: float32x3,
+    b: float32x3,
+    c: float32x3,
+    ink: float32x4,
+  ) -> (color0, position) {
+    let t = hit(home, ray, a, b, c)
+    if t <= 0 { discard }
+    let p = ray * t
+    let l = p - home
+    let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
+    let at = p + (shared[0].x, shared[0].y, shared[0].z)
+    let colour: float32x3 = (ink.x, ink.y, ink.z)
+    let seen = lit(colour, n, at, unit3(p), shared[3].w, shared[4].x, shared[5].z) + colour * ink.w
+    let far = clamp((-at.y - 12) / 70, 0, 0.7)
+    ((film(mix(seen, (0.12, 0.05, 0.15), if ink.w > 0 then 0 else far)), 1), (0, 0, near, t * deep))
+  }
+  draw 6, instances = Undertow.most * crab_parts
+}
+
+// ---- The whale -------------------------------------------------------------------------------------------------------
+
+const whale_parts = 30
+
+// Where its middle is, for a part of its leap: over the sea and across the moon.
+positional fn leap(t: float32) -> float32x3 {
+  return (8 - 62 * t, -50 + 4 * t, -9 + 35 * sin_turns(clamp(t, -0.2, 1.2) * 0.5))
+}
+
+// Whoever held nearly all of the sea sees who lives in it.
+pass whale: graphics(screen, depth) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, ray: float32x3, deep: float32, home: float32x3, a: float32x3, b: float32x3, c: float32x3, ink: float32x4) {
+    let zero = float32x3(0)
+    let since = float32(shown(game.since))
+    if latest(game.phase) != .drain or latest(game.held) < 0.85 {
+      return (none_at, zero, 1, zero, zero, zero, zero, (0, 0, 0, 0))
+    }
+    let t = (since - 12) / 140
+    let k = u32(n)
+    let side: float32 = if k & 1 == 0 then -1 else 1
+    var egg = ball((0, 0, -50), (1, 1, 1))
+    var ink: float32x4 = (0.09, 0.1, 0.26, 0)
+    if k < 11 {
+      // Its back, link by link along the leap, thick before and thin behind.
+      let j = float32(k)
+      let p = leap(t + 0.16 - j * 0.027)
+      let q = leap(t + 0.1 - j * 0.027)
+      egg = bone(p, q, 4 * sqrt(clamp(1.02 - (j - 2.6) * (j - 2.6) / (if j < 2.6 then 9 else 78), 0.02, 1)))
+    } else if k < 13 {
+      let p = leap(t - 0.165)
+      egg = bone(p, p + (3.4, side * 1.5, side * 3.4 + 0.8), 0.75)
+    } else if k < 15 {
+      let p = leap(t + 0.04) + (0, side * 2.8, -1.6)
+      egg = bone(p, p + (4.5, side * 4, -3.4 + 2 * sin_turns(t * 1.5)), 0.9)
+    } else if k == 15 {
+      egg = ball(leap(t + 0.115) + (-0.4, 3.55, 0.3), (0.42, 0.42, 0.42))
+      ink = (1, 0.6, 0.15, 2.2)
+    } else {
+      let j = float32(k - 16)
+      egg = ball(leap(t + 0.09 - j * 0.0165) + (0, 3.75 - j * j * 0.016, 1 - j * 0.02), (0.3, 0.3, 0.3))
+      ink = (0.15, 1, 0.8, 1.6)
+    }
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let at = corner_of(e, egg, square[i])
+    let there = project(e, at)
+    (there, at - e.at, there.w, egg.at - e.at, egg.a, egg.b, egg.c, ink)
+  }
+  fragment(
+    ray: float32x3,
+    deep: float32,
+    home: float32x3,
+    a: float32x3,
+    b: float32x3,
+    c: float32x3,
+    ink: float32x4,
+  ) -> (color0, position) {
+    let t = hit(home, ray, a, b, c)
+    if t <= 0 { discard }
+    let p = ray * t
+    let l = p - home
+    let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
+    let at = p + (shared[0].x, shared[0].y, shared[0].z)
+    if at.z < 0 { discard }
+    var colour: float32x3 = (ink.x, ink.y, ink.z)
+    // A pale throat with pleats.
+    if ink.w == 0 and n.z < -0.25 { colour = if fract(n.z * 9) < 0.3 then (0.16, 0.2, 0.36) else (0.5, 0.5, 0.62) }
+    ((film(lit(colour, n, at, unit3(p), 0.5, shared[4].x, 1) + colour * ink.w), 1), (0, 0, near, t * deep))
+  }
+  draw 6, instances = whale_parts
+}
+
+// ---- The moth --------------------------------------------------------------------------------------------------------
+
+const moth_parts = 44
+
+// Where her hands are, for a side. She reaches out, and pulls back over her shoulders.
+positional fn hand(side: float32, pull: float32, holds: float32, clock: float32, thrown: float32) -> float32x3 {
+  let rest: float32x3 = (side * 0.6, -0.05, 0.98)
+  let shiver = sin_turns(clock * 9 + side * 0.2) * 0.035 * pull * pull
+  let hauls: float32x3 = (side * (0.5 + 0.22 * pull), -0.75 + 1.25 * pull, 2.45 + 0.45 * pull + shiver)
+  let cast: float32x3 = (side * 0.95, -1, 2.35)
+  return rest + (hauls - rest) * smoothstep(0, 0.12, pull) * holds + (cast - rest) * thrown * (1 - holds)
+}
+
+// She lies back, for [lie] from 0 to 1.
+positional fn laid(p: float32x3, lie: float32) -> float32x3 {
+  let c = cos_turns(lie * 0.24)
+  let s = sin_turns(lie * 0.24)
+  return (p.x, p.y * c + p.z * s, p.z * c - p.y * s)
+}
+// Where they hold her, [out] towards the sea. They do not walk in step.
+positional fn borne(lie: float32, out: float32, clock: float32) -> float32x3 {
+  let hop = abs(sin_turns(clock * 1.7)) * 0.12 + sin_turns(clock * 0.85) * 0.04
+  return (0, out - 1.1 * lie, (1.32 + hop) * lie)
+}
+
+pass moth: graphics(screen, depth) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, ray: float32x3, deep: float32, home: float32x3, a: float32x3, b: float32x3, c: float32x3, ink: float32x4) {
+    let clock = shared[0].w
+    let pull = shared[3].z
+    let holds = shared[4].y
+    let thrown = if latest(game.phase) == .rest or latest(game.phase) == .haul then 0
+        else exp(-(if latest(game.phase) == .drain then float32(shown(game.since)) / 40 else 0))
+    let part = u32(n)
+    let side: float32 = if part & 1 == 0 then -1 else 1
+    let shell: float32x4 = (0.82, 0.74, 0.7, 0)
+    let steel: float32x4 = (0.2, 0.13, 0.3, 0)
+    let lean = pull * 0.34 * holds - thrown * 0.22
+    let drift = shown(game.drift)
+    let breath = sin_turns(clock * 0.35) * 0.015
+    let k = part / 2
+    var egg = ball((0, 0, -5), (0.1, 0.1, 0.1))
+    var ink = shell
+    let foot: float32x3 = (side * (0.3 + 0.16 * pull), side * 0.3 * pull, 0.1)
+    let knee: float32x3 = (side * (0.33 + 0.12 * pull), side * 0.2 * pull - 0.16 - 0.1 * pull, 0.62 - 0.05 * pull)
+    let hip: float32x3 = (side * 0.17, lean * 0.4 + 0.02, 1.06 - 0.12 * pull)
+    let shoulder: float32x3 = (side * 0.44, lean, 1.78 - 0.1 * pull + breath)
+    let palm = hand(side, pull, holds, clock, thrown) + (0, lean * 0.5, -0.06 * pull)
+    let elbow = (shoulder + palm) * 0.5 + (side * 0.22, 0.1, -0.12)
+    let head: float32x3 = (0, lean * 1.25 - 0.04, 2.2 - 0.1 * pull + breath)
+    if k == 0 {
+      if side < 0 {
+        egg = ball((0, lean * 0.4, 1.1 - 0.12 * pull), (0.27, 0.2, 0.2))
+      } else {
+        egg = ball((0, lean * 0.75, 1.5 - 0.11 * pull), (0.36, 0.27, 0.42))
+      }
+      ink = if side < 0 then steel else shell
+    } else if k == 1 {
+      // Fur around the neck.
+      if side < 0 {
+        egg = ball((0, lean, 1.88 - 0.1 * pull + breath), (0.4, 0.32, 0.17))
+      } else {
+        egg = ball(head, (0.25, 0.27, 0.28))
+      }
+      ink = if side < 0 then (1, 0.9, 0.78, 0) else shell
+    } else if k == 2 {
+      egg = ball(head + (side * 0.17, -0.17, 0.03), (0.1, 0.12, 0.13))
+      ink = (1, 0.55, 0.12, 1.6 * shared[5].z)
+    } else if k == 3 {
+      egg = bone(hip, knee, 0.155)
+    } else if k == 4 {
+      egg = bone(knee, foot + (0, 0.02, 0.08), 0.15)
+      ink = steel
+    } else if k == 5 {
+      egg = ball(foot + (0, -0.08, 0), (0.17, 0.3, 0.12))
+    } else if k == 6 {
+      egg = ball(knee + (0, -0.06, 0), (0.14, 0.14, 0.14))
+    } else if k == 7 {
+      egg = ball(shoulder + (side * 0.06, 0, 0.04), (0.25, 0.25, 0.22))
+    } else if k == 8 {
+      egg = bone(shoulder, elbow, 0.11)
+      ink = steel
+    } else if k == 9 {
+      egg = bone(elbow, palm, 0.15)
+    } else if k == 10 {
+      egg = ball(palm, (0.16, 0.16, 0.16))
+      ink = (0.2, 0.13, 0.3, 0)
+    } else if k == 11 {
+      // The knuckles shine as she holds more.
+      egg = ball(palm + (side * 0.05, 0.02, 0.1), (0.075, 0.075, 0.075))
+      ink = (0.2, 1, 0.85, 0.4 + 3 * pull * holds)
+    } else if k < 20 {
+      // Feelers, each of eight links.
+      let j = float32(k - 12)
+      let droop = pull * 0.12
+      let p = head
+          + (side * (0.09 + j * 0.055 + j * j * 0.008), -0.06 + droop * j * 0.35, 0.22 + j * 0.105 - j * j * 0.011)
+      let j2 = j + 1
+      let q = head
+          + (
+            side * (0.09 + j2 * 0.055 + j2 * j2 * 0.008),
+            -0.06 + droop * j2 * 0.35,
+            0.22 + j2 * 0.105 - j2 * j2 * 0.011
+          )
+      egg = bone(p, q, if k == 19 then 0.055 else 0.03)
+      ink = if k == 19 then (1, 0.6, 0.2, 1.4 * shared[5].z) else (0.95, 0.8, 0.62, 0)
+    } else if k == 20 {
+      // The lamp on her back, and the frame that holds it.
+      if side < 0 {
+        egg = ball((0, 0.33 + lean * 0.8, 1.5 - 0.1 * pull), (0.15, 0.13, 0.19))
+      } else {
+        egg = ball((0, 0.24 + lean * 0.8, 1.5 - 0.1 * pull), (0.23, 0.13, 0.27))
+      }
+      ink = if side < 0 then (1, 0.6, 0.18, (2.4 + 0.5 * sin_turns(clock * 0.8)) * shared[5].z) else steel
+    } else {
+      egg = ball((side * 0.2, 0.12 + lean * 0.5, 1.18 - 0.1 * pull), (0.09, 0.12, 0.16))
+      ink = shell
+    }
+    let lie = shared[5].x
+    egg.at = laid(egg.at, lie) + borne(lie, shared[5].y, clock) + (shared[4].x + drift * egg.at.z * 0.12, 0, 0)
+    egg.a = laid(egg.a, lie)
+    egg.b = laid(egg.b, lie)
+    egg.c = laid(egg.c, lie)
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let at = corner_of(e, egg, square[i])
+    let there = project(e, at)
+    (there, at - e.at, there.w, egg.at - e.at, egg.a, egg.b, egg.c, ink)
+  }
+  fragment(
+    ray: float32x3,
+    deep: float32,
+    home: float32x3,
+    a: float32x3,
+    b: float32x3,
+    c: float32x3,
+    ink: float32x4,
+  ) -> (color0, position) {
+    let t = hit(home, ray, a, b, c)
+    if t <= 0 { discard }
+    let p = ray * t
+    let l = p - home
+    let n = unit3(a * dot3(l, a) + b * dot3(l, b) + c * dot3(l, c))
+    let at = p + (shared[0].x, shared[0].y, shared[0].z)
+    let colour: float32x3 = (ink.x, ink.y, ink.z)
+    (
+      (film(lit(colour, n, at, unit3(p), shared[3].w, shared[4].x, shared[5].z) + colour * ink.w), 1),
+      (0, 0, near, t * deep)
+    )
+  }
+  draw 6, instances = moth_parts
+}
+
+// ---- Her wings -------------------------------------------------------------------------------------------------------
+
+const wing_out = 14
+const wing_around = 48
+
+// How far a wing goes at a turn: 0 is out to the side, and more is up.
+positional fn reach(turn: float32) -> float32 {
+  let fore = (turn - 0.085) / 0.085
+  let hind = (turn + 0.1) / 0.085
+  return 2.45 * exp(-fore * fore * fore * fore * 0.5) * (1 - 0.12 * abs(fore))
+      + 1.5 * exp(-hind * hind * hind * hind * 0.6)
+}
+
+pass wings: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, at: float32x3) {
+    let side: float32 = if n == 0 then -1 else 1
+    let cell = u32(i) / 6
+    let q = square[u32(i) % 6] * 0.5 + (0.5, 0.5)
+    let out = (float32(cell % wing_out) + q.x) / wing_out
+    let turn = -0.2 + 0.42 * (float32(cell / wing_out) + q.y) / wing_around
+    let clock = shared[0].w
+    let pull = shared[3].z
+    let holds = shared[4].y
+    let far = out * reach(turn)
+    // At rest they are half closed. They open with what she holds, and beat once when she lets go.
+    let phase = latest(game.phase)
+    let since = float32(shown(game.since))
+    let gust = shared[5].w
+    let beat = if gust < 26 then sin_turns(gust / 26) * 0.12
+        else if phase == .hang then sin_turns(min(since / 30, 1) * 0.5) * 0.16
+        else 0
+    let lie = shared[5].x
+    let spread = 0.13
+        - 0.075 * pull * holds
+        + beat
+        + sin_turns(clock * (0.3 + pull * 0.2)) * 0.012
+        + sin_turns(clock * 8) * 0.004 * pull
+    // Carried, they lie over the crowd as a blanket.
+    let open = spread * (1 - lie) - 0.02 * lie
+    let lift = turn * (1 + 0.25 * pull * holds)
+    let flat = cos_turns(lift) * far
+    let up = sin_turns(lift) * far
+    let lean = pull * 0.34 * holds
+    let stood: float32x3 = (
+      side * (0.14 + flat * cos_turns(open)) + shown(game.drift) * 0.2,
+      0.2 + lean * 0.9 + flat * sin_turns(open) + far * far * 0.05,
+      1.62 - 0.1 * pull + up
+    )
+    let at = laid(stood, lie) + borne(lie, shared[5].y, clock) + (shared[4].x, 0, 0) - (0, 0, lie * far * far * 0.12)
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    (project(e, at), (cos_turns(turn), sin_turns(turn)) * far, at)
+  }
+  fragment(p: float32x2, at: float32x3) -> color0 {
+    let far = long2(p)
+    let turn = angle_turns((p.x, p.y + 0.0001))
+    let t = if turn > 0.5 then turn - 1 else turn
+    let most = reach(t)
+    let part = far / max(most, 0.01)
+    if most < 0.45 { discard }
+    let shine = shared[3].w
+    let pull = shared[3].z
+    let dust = clouds(p * 9)
+    // Cream at the root, rose and then plum towards the edge, with a pale hem.
+    var ink = mix((0.95, 0.78, 0.6), (0.6, 0.24, 0.32), smoothstep(0.25, 0.62, part + dust * 0.12))
+    ink = mix(ink, (0.13, 0.05, 0.2), smoothstep(0.66, 0.74, part + dust * 0.08))
+    if part > 0.93 { ink = (0.9, 0.72, 0.55) }
+    // Bows across it, and veins.
+    let bow = abs(fract(part * 5 + dust * 0.1) - 0.5)
+    if part < 0.7 and bow > 0.46 { ink = ink * 0.6 }
+    let vein = abs(fract(t * 34) - 0.5)
+    if vein > 0.5 - 0.02 / max(far, 0.15) { ink = ink * 0.45 }
+    // Pearls in the dark edge.
+    let pearl = long2(((fract(t * 52) - 0.5) * far * 0.12, (part - 0.84) * most))
+    var fire: float32x3 = (0, 0, 0)
+    if pearl < 0.045 { fire = fire + glow * (0.25 + 1.2 * pull) }
+    // An eye on each wing, which opens as she pulls.
+    let one = p - (1.35, 0.72)
+    let two = p - (0.72, -0.5)
+    let is_fore = sum(one * one) < sum(two * two)
+    let r = if is_fore then long2(one) else long2(two) * 1.45
+    if r < 0.36 { ink = (0.1, 0.03, 0.15) }
+    if r < 0.31 and r > 0.25 { fire = fire + amber * (0.7 + 1.4 * pull) }
+    if r < 0.2 {
+      fire = fire + mix(glow, cream, 1 - r * 5) * (0.35 + 2.4 * pull * smoothstep(0.02, 0.2, 0.2 - r + pull * 0.2))
+    }
+    if r < 0.07 { fire = (0, 0, 0) }
+    let to: float32x3 = (shared[4].x, 0.6, 1.5) - at
+    let lamp = 1 / (0.35 + sum(to * to) * 0.9)
+    // The light of the moon and of the sea comes through them.
+    let c = ink * ((0.2, 0.15, 0.34) + (0.1, 0.55, 0.55) * shine * 0.6 + amber * lamp * 0.75 * shared[5].z)
+        + fire * (0.12 + 0.88 * shared[5].z)
+    (film(c), 1)
+  }
+  draw 6 * wing_out * wing_around, instances = 2
+}
+
+// ---- Light, silk and spray -------------------------------------------------------------------------------------------
+
+const strands = 26
+const links = 22
+
+pass silk: graphics(screen, depth, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32, ink: float32x3) {
+    let clock = shared[0].w
+    let pull = shared[3].z
+    let phase = latest(game.phase)
+    if phase != .haul and phase != .hang { return (none_at, 0, (0, 0, 0)) }
+    let side: float32 = if n & 1 == 0 then -1 else 1
+    let own = lot(n, 11)
+    let lean = pull * 0.34
+    let from = hand(side, pull, 1, clock, 0) + (shared[4].x, lean * 0.5, -0.06 * pull)
+    let x = shared[4].x + side * (1.5 + float32(n / 2) * 1.9 + own)
+    let high = high_at(x, shared[1].w, shared[4].x, clock)
+    let top = wall_at(1.02, high, shared[3].x)
+    let to: float32x3 = (x, shared[2].w + top.x, top.y)
+    let s = square[u32(i) % 6]
+    let t = (float32(u32(i) / 6) + s.x * 0.5 + 0.5) / links
+    // Slack at first, then as tight as a string that is about to go.
+    let slack = (1 - smoothstep(0, 0.3, pull)) * 4 + 0.5
+    let tremble = sin_turns(clock * (7 + own * 6) + t * 3) * 0.12 * pull
+    let bow = t * (1 - t) * 4
+    let whip = if phase == .hang then (1 - shared[4].y) * sin_turns(t * 4 + clock * 5 + own) * 3 * t else 0
+    let p = from + (to - from) * t + (tremble * bow + whip, 0, -slack * bow + tremble * bow + whip)
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let at = project(e, p)
+    if at.w < 0.2 { return (none_at, 0, (0, 0, 0)) }
+    let along = project(e, p + (to - from) * 0.01)
+    let way = (along.x / max(along.w, 0.2) - at.x / at.w, along.y / max(along.w, 0.2) - at.y / at.w) * screen_size
+    let turn: float32x2 = (-way.y, way.x) / max(long2(way), 0.0001)
+    let wide = 2.6 + 3 / at.w
+    let off = turn * s.y * wide / screen_size
+    // Light runs down them to her.
+    let bead = pow(0.5 + 0.5 * cos_turns(t * 2.5 + clock * 1.3 + own * 7), 12)
+    let ink = mix(glow, cream, 0.35 + 0.4 * bead)
+        * (0.2 + 0.5 * pull + bead * (0.4 + pull))
+        * shared[4].y
+        * smoothstep(0.02, 0.14, pull)
+    ((at.x + off.x * at.w, at.y + off.y * at.w, at.z, at.w), s.y, ink)
+  }
+  fragment(q: float32, ink: float32x3) -> color0 { (ink * exp(-q * q * 5), 0) }
+  draw 6 * links, instances = strands
+}
+
+// Halos: one for each lantern, with its image in the wet sand, and those of the moth.
+pass halos: graphics(screen, depth, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x3) {
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let s = square[i]
+    let clock = shared[0].w
+    if n >= Undertow.most * 2 {
+      let k = n - i32(Undertow.most * 2)
+      let side: float32 = if k & 1 == 0 then -1 else 1
+      let pull = shared[3].z
+      var at: float32x3 = (shared[4].x, 0.62 + pull * 0.27, 1.45)
+      var size: float32 = 1.1
+      var ink = amber * 0.42 * shared[5].z
+      if k > 0 and k < 3 {
+        at = hand(side, pull, shared[4].y, clock, 0) + (shared[4].x, 0.2, 0)
+        size = 0.4 + 0.9 * pull
+        ink = glow * pull * shared[4].y * 0.9
+      }
+      if k == 3 { ink = (0, 0, 0) }
+      return (project(e, at + (e.right * s.x + e.up * s.y) * size), s, ink)
+    }
+    let k = min(u32(n) % Undertow.most, Undertow.most - 1)
+    let mood = latest(game.army[k].mood)
+    if mood == .gone or mood == .swept { return (none_at, s, (0, 0, 0)) }
+    let flat = shown(game.army[k].at)
+    let own = lot(i32(k), 3)
+    let high = (0.42 + 1.23) * (0.8 + own * 0.45)
+    let flicker = 0.75 + 0.25 * sin_turns(clock * (2 + own * 3) + own * 9)
+    let side = flat.x + 0.5
+    if n < Undertow.most {
+      return (project(e, (side, flat.y + 0.2, high) + (e.right * s.x + e.up * s.y) * 0.75), s, alarm * 0.55 * flicker)
+    }
+    // In the sand it is long and thin.
+    let p = project(e, (side + s.x * 0.34, flat.y + 0.4, 0.02) + (0, 0, 0))
+    let low = project(e, (side + s.x * 0.34, flat.y + 0.4 + (s.y + 1) * 1.6, 0.02))
+    (if s.y < 0 then p else low, (s.x, s.y * 0.5 + 0.1), alarm * 0.42 * flicker)
+  }
+  fragment(q: float32x2, ink: float32x3) -> color0 {
+    let far = sum(q * q)
+    (ink * max(exp(-far * 5) - 0.0067, 0), 0)
+  }
+  draw 6, instances = Undertow.most * 2 + 4
+}
+
+const drops = 3600
+
+// What the wall throws: mist from the crest while it stands, and all there is when it breaks.
+pass spray: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x4) {
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let s = square[i]
+    let clock = shared[0].w
+    let own = lot(n, 21)
+    let two = lot(n, 57)
+    let three = lot(n, 83)
+    let phase = latest(game.phase)
+    let shine = shared[3].w
+    let front = shared[2].w
+    let is_down = phase == .fall or (phase == .drain and shown(game.since) < 70)
+    let life = 0.7 + own * 0.9
+    let t = fract(clock / life + two)
+    let x = shared[4].x + (three - 0.5) * 84
+    let high = high_at(x, shared[1].w, shared[4].x, clock)
+    var at: float32x3 = (0, 0, 0)
+    var size: float32 = 0.08
+    var ink: float32x4 = (0.75, 1, 0.95, 0.9)
+    if is_down and n % 3 != 0 {
+      // It bursts before the foot of the wall.
+      let power = 5 + 13 * shine
+      let out = 6 + 16 * own
+      at = (
+        x + (own - 0.5) * 6 * t,
+        front + 1 + out * t * (0.4 + 0.6 * two),
+        power * (0.4 + 0.6 * two) * t * 1.3 - 9.5 * t * t * 1.2
+      )
+      size = 0.06 + own * own * 0.4 * (1 - t)
+      let fade = if phase == .drain then clamp(1 - float32(shown(game.since)) / 70, 0, 1) else 1
+      ink = (0.8, 1.05, 1, 0.85 * (1 - t) * fade)
+      if n % 7 == 0 { ink = (0.1, 1.2, 0.95, 0.9 * (1 - t) * fade) }
+    } else {
+      if high < 3 { return (none_at, s, ink) }
+      let tip = wall_at(1.1 + 0.25 * own, high, shared[3].x)
+      at = (
+        x + (own - 0.5) * 3 + t * 2,
+        front + tip.x + t * (1 + 2 * two),
+        tip.y + (two * 3.4 * t - 2.6 * t * t) * (0.5 + high * 0.04)
+      )
+      size = (0.05 + 0.24 * own * own) * (1 - t * 0.6)
+      ink = (0.85, 1.05, 1, 0.75 * (1 - t))
+    }
+    if at.z < 0 { return (none_at, s, ink) }
+    let p = project(e, at + (e.right * s.x + e.up * s.y) * size)
+    if p.w < 0.8 { return (none_at, s, ink) }
+    (p, s, ink)
+  }
+  fragment(q: float32x2, ink: float32x4) -> color0 {
+    let far = sum(q * q)
+    if far > 1 { discard }
+    let much = ink.w * smoothstep(1, 0.55, far)
+    ((ink.x, ink.y, ink.z) * 0.72 * much, much)
+  }
+  draw 6, instances = drops
+}
+
+const motes = 260
+
+// Small lives that drift about, and go to the sea when it is called.
+pass life: graphics(screen, depth, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x3) {
+    let e = eye_of(shared[0], shared[1], shared[2], screen_size)
+    let s = square[i]
+    let clock = shared[0].w
+    let a = lot(n, 5)
+    let b = lot(n, 6)
+    let c = lot(n, 7)
+    let gone = fract(b + clock * (0.012 + a * 0.02))
+    let x = shared[4].x + (a - 0.5) * 34 + sin_turns(clock * 0.13 + b) * 0.8
+    let at: float32x3 = (x, 3 - gone * 40, 0.15 + c * c * 5 + sin_turns(clock * 0.21 + c * 3) * 0.3)
+    let blink = pow(0.5 + 0.5 * sin_turns(clock * (0.15 + 0.3 * c) + a * 9), 3)
+    let p = project(e, at + (e.right * s.x + e.up * s.y) * (0.05 + 0.07 * b))
+    if p.w < 1.2 { return (none_at, s, (0, 0, 0)) }
+    (p, s, (if n % 5 == 0 then amber else glow) * blink * (0.6 + shared[3].w))
+  }
+  fragment(q: float32x2, ink: float32x3) -> color0 { (ink * (exp(-sum(q * q) * 6) - 0.002), 0) }
+  draw 6, instances = motes
+}
+
+// ---- What is said ----------------------------------------------------------------------------------------------------
+
+// The whole screen answers when it lands: white, then it runs down the glass.
+pass answer: graphics(screen, blend = over) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p: float32x2 = (if i == 1 then 3 else -1, if i == 2 then 3 else -1)
+    ((p, 0, 1), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let flash = shared[4].w
+    let hurt = clamp(1 - (float32(latest(game.ticks)) - float32(latest(game.hurt_at))) / 24, 0, 1)
+        * (if latest(game.hurt_at) > 0 then 1 else 0)
+    let dark = clamp(sum(p * p) * 0.22 - 0.12, 0, 0.55) + shared[3].z * 0.12
+    let q: float32x2 = (p.x * 3.2, p.y * 0.9 + (1 - flash) * 1.8)
+    let sheet = smoothstep(0.62 - flash * 0.75, 0.7 - flash * 0.6, clouds(q * 2))
+    let white = sheet * smoothstep(0, 0.35, flash) * 0.9
+    let red = hurt * hurt * 0.5
+    let c = (0.86, 1, 0.97) * white + alarm * red
+    // It goes dark over her, and comes back for the next one.
+    let gone = if latest(game.phase) == .dark then smoothstep(400, 465, float32(shown(game.since))) else 0
+    (c * (1 - gone), clamp(max(max(white, gone), max(dark, red)), 0, 1))
+  }
+  draw 3
+}
+
+// How many it took, and her lights.
+pass count: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, bits: u32, ink: float32x3) {
+    let s = square[i]
+    let tall = screen_size.x / max(screen_size.y, 1)
+    if n < 5 {
+      let is_on = u32(n) < latest(game.lights)
+      let p: float32x2 = ((float32(n) - 2) * 0.075, 0.93)
+      return (
+        ((p.x + s.x * 0.022) / tall, p.y + s.y * 0.022, 0, 1),
+        s,
+        0,
+        if is_on then amber * 1.1 else (0.12, 0.08, 0.16)
+      )
+    }
+    let place = u32(n) - 5
+    let caught = latest(game.caught)
+    let phase = latest(game.phase)
+    if caught == 0 or (phase != .fall and phase != .drain) { return (none_at, s, 0, (0, 0, 0)) }
+    let bits = DotLetters.digit(value = caught, place = place, least = 1)
+    if bits == 0 { return (none_at, s, 0, (0, 0, 0)) }
+    let whole: float32 = if caught > 99 then 3 else if caught > 9 then 2 else 1
+    let jump = 1 + shared[4].z * 0.18
+    let p = ((whole - 1) * 0.5 - float32(place)) * 0.215
+    (
+      (((p + s.x * 0.092) * jump) / tall, -0.78 + s.y * 0.11 * jump, 0, 1),
+      (s.x * 0.5 + 0.5, 0.5 + s.y * 0.5),
+      bits,
+      cream
+    )
+  }
+  fragment(q: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if bits == 0 {
+      if sum(q * q) > 1 { discard }
+      return (ink, 1)
+    }
+    if not DotLetters.is_lit(dots = bits, at = q) { discard }
+    (ink, 1)
+  }
+  draw 6, instances = 8
+}

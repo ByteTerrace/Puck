@@ -1,0 +1,23 @@
+# She runs off the first ledge and presses five ticks too late, so the time goes back and a husk falls into the pit. Then
+# a hop that is pressed five ticks before she lands, and a duck in the light that passes. She stays so still that a beetle
+# sits down on her, and it flies away as she runs on.
+world undermoon
+seed 7
+
+1    size 1280 720
+1    gamepad 1 dualsense
+2    press 1 east
+6    release 1 east
+60   stick 1 left 1 0
+165  press 1 south
+167  holds undermoon 6342d374909b3cd5c1f14068a1b9abd6
+189  release 1 south
+195  press 1 south
+205  release 1 south
+240  stick 1 left 0 0
+242  press 1 east
+400  holds undermoon 8d0518c7a01e91cc4bfdcca2ecbc7bc3
+700  holds undermoon 961454845555c482a9692bf0a25ff738
+720  release 1 east
+740  stick 1 left 1 0
+780  end

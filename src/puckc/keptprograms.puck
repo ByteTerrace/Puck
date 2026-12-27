@@ -1,0 +1,864 @@
+/// Programs that stay read and checked from one command to the next of the same process. A program is either all
+/// sources of some paths, or a root file and the folders in which its modules are looked up. Of each module stays what
+/// its names stood for when it was right last, so a rename has them also while somebody writes elsewhere.
+///
+///     let at = kept.find(&m, words) else { return 1 }        // finds the files, and reads those that changed
+///     kept.settle(&m, at, [module])                          // checks what these need and nobody has checked yet
+///     let is_sure = kept.is_exact(at, module)
+///
+/// Only what changed is checked again, first by itself. What needs it follows if it shows something else then, so a
+/// mistake in a module that a hundred others need costs one check.
+///
+/// The module is raw because trees and checked modules lie at addresses.
+raw module KeptPrograms
+import Arenas
+import CachedModules
+import CarriedNames
+import Checkouts
+import Commands
+import Crews
+import Grammar
+import KeptFiles
+import Lists
+import Mentions
+import Names
+import Pages
+import Paths
+import SessionCache
+import SessionSources
+import Sessions
+import Shell
+import Spans
+import Supplies
+import Symbols
+import Texts
+import Views
+import Xxh128
+
+const nowhere: u32 = Grammar.nowhere
+
+/// A module, an interface, a world or a node of a file.
+export struct Module {
+  file: u32 = 0                /// In [KeptFiles.Store.files].
+  name: [u8] = ""
+  node: u32 = 0                /// In the tree of the file as it is now.
+  kind: Grammar.SyntaxKind = .Module
+  implements: [u8] = ""
+  asks: [Shell.Path] = []      /// The names of the modules that its code needs.
+  is_there: bool = false       /// Whether the file has it now.
+  // How it came out of its last check: the tree of that and the digest of what it saw ([seen_by]), whether it was right,
+  // and the digest of what it shows.
+  tree: u64 = 0
+  seen: u64 = 0
+  is_right: bool = false
+  face: u64 = 0
+  /// Whether all that is said here follows from a rename and not from a check: then [made] is of the text before.
+  is_carried: bool = false
+  needs_made: bool = false     // Whether it has to be checked for [made] alone ([forget_carried]).
+  made: u64 = 0                // The address of its [CachedModules.Made], for the next check of others, or 0.
+  /// What its names stood for when it was right last, as `References.write` has it, and the tree of that, or 0.
+  names: [u8] = ""
+  good: u64 = 0
+  memory: u64 = 0              // The arena of [names], by its address.
+}
+
+/// A program: its files, and by them where the modules lie that it has.
+export struct Program {
+  words: [u8] = ""             // What names it, each word with a NUL behind it.
+  files: Lists.List(u32)       /// In [KeptFiles.Store.files], first those that were asked for.
+  named: u32 = 0               /// How many those are.
+  modules: Lists.List(u32)     /// In [Store.modules].
+  missing: Lists.List(Missing)  /// What code asks for and nobody has.
+}
+
+/// A name of a module that is nowhere, and a file that asks for it.
+export struct Missing { name: [u8] = "" file: u32 = 0 }
+
+/// The files of all programs and their modules. It is large and stays where it is.
+export struct Store {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  files: KeptFiles.Store
+  modules: Lists.List(Module)
+  trees: Lists.List(u64)        // For each file the tree that its modules are of.
+  owned: Lists.List(Owned)      // The modules of each file.
+  programs: Lists.List(Program)
+  checked: u32                  /// How many modules were checked in this round, and not known.
+}
+export struct Owned { modules: Lists.List(u32) }
+
+/// Opens [s], which is empty. Returns `false` if the system gives no memory.
+export positional fn open(s: &Store, m: &Shell.Shell) -> bool {
+  if not s.arena.open(by = &m.system, first = 1 << 26) { return false }
+  s.room.open(&s.arena.source)
+  s.files.room.open(&s.arena.source)
+  return true
+}
+
+/// Begins a command: files are looked at again.
+export fn begin_round(s: &Store) {
+  s.files.begin_round()
+  s.checked = 0
+}
+
+/// The files of the program [program], and its modules, by their places in [KeptFiles.Store.files] and [Store.modules].
+export positional fn files_in(s: &Store, program: u32) -> [u32] {
+  let one = &s.programs.used()[program] else { return [] }
+  return one.files.used()
+}
+export positional fn modules_in(s: &Store, program: u32) -> [u32] {
+  let one = &s.programs.used()[program] else { return [] }
+  return one.modules.used()
+}
+
+/// The modules that the file [file] has or had, by their places in [Store.modules].
+export positional fn modules_of(s: &Store, file: u32) -> [u32] {
+  let own = &s.owned.used()[file] else { return [] }
+  return own.modules.used()
+}
+
+/// The module at [at] in [Store.modules].
+export positional fn module(s: &Store, at: u32) -> Module { return s.modules.get(at) else Module() }
+
+/// The address of the [Files.File] of the file [at], or 0.
+export positional fn tree(s: &Store, at: u32) -> u64 { return (s.files.files.get(at) else KeptFiles.Kept()).tree }
+
+/// Opens [t] and has it have the sources and the modules of the [programs], whose trees stay here: whoever closes [t]
+/// takes them out of [Symbols.Source.file] first. [files] gets for each source its place in [KeptFiles.Store.files],
+/// and [modules] for each page the one in [Store.modules]. Returns for each file its source, or [Grammar.nowhere], or
+/// nothing if the system gives no memory. The programs of [t] have no files yet.
+export positional fn list_in(
+  s: &Store,
+  m: &Shell.Shell,
+  programs: [u32],
+  t: &Symbols.Table,
+  files: &Lists.List(u32),
+  modules: &Lists.List(u32),
+) -> &[u32] {
+  if not t.open(by = &m.system) { return [] }
+  let sources: &[u32] = t.room.zeros(max(s.files.files.count, 1))
+  Views.fill(to = sources, value = nowhere)
+  for program in programs {
+    t.begin_program()
+    for file in files_in(&s, program) {
+      let had = sources[file] else { continue }
+      if had != nowhere { continue }
+      sources[file] = t.sources.count else { continue }
+      t.room.push(&files, file)
+      put_source(&s, &m, file, &t, &modules)
+    }
+  }
+  return sources
+}
+
+positional fn put_source(s: &Store, m: &Shell.Shell, file: u32, t: &Symbols.Table, modules: &Lists.List(u32)) {
+  let one = s.files.files.get(file) else { return }
+  let from = t.pages.count
+  for at in modules_of(&s, file) {
+    let module = s.module(at)
+    if not module.is_there { continue }
+    t.room.push(&modules, at)
+    t.room.push(
+      &t.pages,
+      Symbols.Page(
+        name = module.name,
+        source = t.sources.count,
+        node = module.node,
+        kind = module.kind,
+        implements = module.implements,
+      ),
+    )
+  }
+  t.room.push(
+    &t.sources,
+    Symbols.Source(
+      path = m.shown(one.path),
+      text = one.text,
+      standard = s.is_standard(&m, file),
+      file = one.tree,
+      pages = Spans.since(at = from, end = t.pages.count),
+    ),
+  )
+}
+
+// ---- What a file has
+
+positional fn is_capital(text: [u8]) -> bool {
+  let first = text[0] else ' '
+  return first >= 'A' and first <= 'Z'
+}
+
+positional fn put_name(room: &Supplies.Supply, to: &Lists.List(Shell.Path), name: [u8]) {
+  if name == "" or any(for one in to.used() { one.text == name }) { return }
+  room.push(&to, Shell.Path(text = room.copy(name)))
+}
+
+// The names that may be modules and that the page [node] of [tree] needs: what it imports and names, and what a world
+// plays. What a program `takes` is only what it may use.
+positional fn asks_of(s: &Store, m: &Shell.Shell, tree: &Grammar.Tree, node: u32) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  let whole = tree.node(node)
+  if tree.own_name(node, 2) == "implements" { put_name(&s.room, &all, tree.own_name(node, 3)) }
+  if tree.kind(node) == .World or tree.kind(node) == .Node {
+    for k in whole.first..max(whole.first, whole.end) {
+      if (tree.tokens.kinds[k] else .End) != .Name { continue }
+      // Only a port names another world, which has a small letter: `from grid.lamp`.
+      let is_sender = (tree.tokens.kinds[k + 1] else .End) == .Dot and k > 0 and tree.tokens.text(k - 1) == "from"
+      if is_capital(tree.tokens.text(k)) or is_sender { put_name(&s.room, &all, tree.tokens.text(k)) }
+    }
+    return all.used()
+  }
+  var at = wrap(node + 1)
+  while at < whole.next bound nowhere {
+    let kind = tree.kind(at)
+    let one = tree.node(at)
+    if kind == .Import { put_name(&s.room, &all, tree.own_name(at, 1)) }
+    if kind == .Input {
+      for k in one.first..max(one.first, one.end) {
+        if is_capital(tree.tokens.text(k)) { put_name(&s.room, &all, tree.tokens.text(k)) }
+      }
+    }
+    at = one.next
+  }
+  // What stands in front of a dot, unless the module gives that name to something of its own.
+  let known = stack(Mentions.Known)
+  var token = Mentions.next(&tree.tokens, whole.first, whole.end)
+  while token != nowhere bound nowhere {
+    if is_capital(tree.tokens.text(token)) { known.add(tree.tokens.text(token), &m.room) }
+    token = Mentions.next(&tree.tokens, wrap(token + 1), whole.end)
+  }
+  let named = stack(Lists.List(u32))
+  Mentions.list(&tree, node, &known, &named, &m.room)
+  for k in named.used() { put_name(&s.room, &all, tree.tokens.text(k)) }
+  return all.used()
+}
+
+// Finds the modules of the file [file], whose tree is there, if that is another one than the last time.
+positional fn read_modules(s: &Store, m: &Shell.Shell, file: u32) {
+  while s.trees.count <= file bound nowhere {
+    s.room.push(&s.trees, 0)
+    let made = stack(Owned)
+    s.room.push(&s.owned, made)
+  }
+  let at = s.tree(file)
+  if (s.trees.get(file) else 0) == at { return }
+  s.trees.used()[file] = at else { return }
+  let own = &s.owned.used()[file].modules else { return }
+  for k in own.used() { if let one = &s.modules.used()[k] { one.is_there = false } }
+  if at == 0 { return }
+  let tree = &KeptFiles.tree_at(at)[0].tree
+  let end = tree.node(0).next
+  var node: u32 = 1
+  while node < end bound nowhere {
+    let kind = tree.kind(node)
+    if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
+      let name = tree.own_name(node, 1)
+      let had = first(for k in own.used() where s.module(k).name == name and s.module(k).kind == kind { k })
+          else nowhere
+      let place = if had == nowhere then s.modules.count else had
+      if had == nowhere {
+        s.room.push(&s.modules, Module(file = file, name = s.room.copy(name), kind = kind, asks = []))
+        s.room.push(&own, place)
+      }
+      let asks = asks_of(&s, &m, &tree, node)
+      if let one = &s.modules.used()[place] {
+        one.node = node
+        one.is_there = true
+        one.asks = asks
+        one.implements = ""
+        if tree.own_name(node, 2) == "implements" { one.implements = s.room.copy(tree.own_name(node, 3)) }
+      }
+    }
+    node = tree.node(node).next
+  }
+}
+
+// ---- The files of a program
+
+// The files that have a module or an interface, by its name. The first one that has it counts.
+struct Homes { names: Names.Names files: Lists.List(u32) }
+
+positional fn put_homes(s: &Store, m: &Shell.Shell, to: &Homes, files: [u32]) {
+  s.files.look(&m, files)
+  for file in files {
+    for one in (s.files.files.get(file) else KeptFiles.Kept()).heads {
+      if to.names.find(one.name) != none { continue }
+      let _ = to.names.number(one.name, &m.room.from)
+      m.room.push(&to.files, file)
+    }
+  }
+}
+
+positional fn home_of(h: &Homes, name: [u8]) -> u32? { return h.files.get(h.names.find(name) else nowhere) }
+
+// The file of the first module that implements the interface [name].
+positional fn implementer(s: &Store, all: &Homes, name: [u8]) -> u32? {
+  for file in all.files.used() {
+    if any(for one in (s.files.files.get(file) else KeptFiles.Kept()).heads { one.implements == name }) { return file }
+  }
+  return none
+}
+
+/// Reads the files of [paths], of which others are programs, all at the same time. [find] finds out what it lacks and
+/// says what is wrong with a path.
+export positional fn read_ahead(s: &Store, m: &Shell.Shell, paths: [Shell.Path]) {
+  let all = stack(Lists.List(u32))
+  for one in paths {
+    let path = m.whole(one.text)
+    if Shell.is_folder(path) {
+      let _ = s.files.list(&m, path, &all)
+    } else if Shell.is_file(path) {
+      m.room.push(&all, s.files.number(path))
+    }
+  }
+  s.files.look(&m, all.used())
+  let _ = s.files.parse(&m, all.used())
+}
+
+/// Which words name the program: a root file and the folders for its modules, an earlier one first, or some paths.
+export struct Asked { root: [u8] = "" paths: [Shell.Path] }
+
+/// Finds the files of the program that [asked] names, reads those that are not as they were, and returns its number in
+/// [Store.programs], or `none` once it said why not.
+export positional fn find(s: &Store, m: &Shell.Shell, asked: Asked) -> u32? {
+  let words = stack(Lists.List(u8))
+  m.room.push_all(&words, m.room.joined([asked.root, "\0"]))
+  let paths = asked.paths
+  for one in paths { m.room.push_all(&words, m.room.joined([m.whole(one.text), "\0"])) }
+  let nothing = stack(Program)
+  var at = nowhere
+  for k in 0..s.programs.count { if (s.programs.get(k) else nothing).words == words.used() { at = k } }
+  if at == nowhere {
+    at = s.programs.count
+    let made = stack(Program)
+    made.words = s.room.copy(words.used())
+    s.room.push(&s.programs, made)
+  }
+  let first = stack(Lists.List(u32))
+  let others = stack(Lists.List(u32))
+  let is_rooted = asked.root != ""
+  if is_rooted {
+    let root = m.whole(asked.root)
+    if not Shell.is_file(root) { return missing(asked.root) }
+    m.room.push(&first, s.files.number(root))
+  }
+  for one in paths {
+    let path = m.whole(one.text)
+    let to = if is_rooted then &others else &first
+    if Shell.is_folder(path) {
+      if not s.files.list(&m, path, &to) { return none }
+    } else if Shell.is_file(path) {
+      m.room.push(&to, s.files.number(path))
+    } else {
+      return missing(one.text)
+    }
+  }
+  let own = stack(Homes)
+  put_homes(&s, &m, &own, first.used())
+  put_homes(&s, &m, &own, others.used())
+  let library = stack(Homes)
+  let std = stack(Lists.List(u32))
+  let home = Checkouts.home(&m)
+  if home != "" and not s.files.list(&m, m.room.joined([home, "/src/std"]), &std) { return none }
+  put_homes(&s, &m, &library, std.used())
+  if not follow(&s, &m, at, first.used(), &own, &library, is_rooted) {
+    let _ = Checkouts.refuse(first = "the system gives no memory to read the program", second = "", third = "")
+    return none
+  }
+  return at
+}
+
+positional fn missing(path: [u8]) -> u32? {
+  let _ = Checkouts.refuse(first = "path not found: `", second = path, third = "`")
+  return none
+}
+
+// Has the program [at] be the files [first] and all that these ask for.
+positional fn follow(
+  s: &Store,
+  m: &Shell.Shell,
+  at: u32,
+  first: [u32],
+  own: &Homes,
+  library: &Homes,
+  is_rooted: bool,
+) -> bool {
+  let files = stack(Lists.List(u32))
+  let missing = stack(Lists.List(Missing))
+  let is_in: &[bool] = m.room.zeros(s.files.files.count)
+  let done = stack(Names.Names)
+  for file in first {
+    let is_had = is_in[file] else true
+    if is_had { continue }
+    is_in[file] = true else { continue }
+    m.room.push(&files, file)
+  }
+  for name in Sessions.uncalled { ask_for(&s, &m, name, 0, &own, &library, is_rooted, &done, &is_in, &files, &missing) }
+  var next: u32 = 0
+  // All that came in since the last turn is read at the same time.
+  while next < files.count bound nowhere {
+    let some = files.used()[next..] else []
+    if not s.files.parse(&m, some) { return false }
+    let end = files.count
+    for k in next..end {
+      let file = files.get(k) else { break }
+      read_modules(&s, &m, file)
+      for one in modules_of(&s, file) {
+        let module = s.module(one)
+        if not module.is_there { continue }
+        for name in module.asks {
+          ask_for(&s, &m, name.text, file, &own, &library, is_rooted, &done, &is_in, &files, &missing)
+        }
+      }
+    }
+    next = end
+  }
+  let to = &s.programs.used()[at] else { return false }
+  to.files.clear()
+  to.modules.clear()
+  to.missing.clear()
+  to.named = clamp(length(first))
+  s.room.push_all(&to.files, files.used())
+  for one in missing.used() { s.room.push(&to.missing, Missing(name = s.room.copy(one.name), file = one.file)) }
+  for file in files.used() {
+    for one in modules_of(&s, file) {
+      if s.module(one).is_there { s.room.push(&to.modules, one) }
+    }
+  }
+  return not m.room.short and not s.room.short
+}
+
+positional fn ask_for(
+  s: &Store,
+  m: &Shell.Shell,
+  name: [u8],
+  by: u32,
+  own: &Homes,
+  library: &Homes,
+  is_rooted: bool,
+  done: &Names.Names,
+  is_in: &[bool],
+  files: &Lists.List(u32),
+  missing: &Lists.List(Missing),
+) {
+  if done.find(name) != none { return }
+  let _ = done.number(name, &m.room.from)
+  let there = home_of(&own, name) else {
+    let std = home_of(&library, name) else {
+      m.room.push(&missing, Missing(name = name, file = by))
+      return
+    }
+    bring(&m, std, &is_in, &files)
+    return
+  }
+  bring(&m, there, &is_in, &files)
+  let heads = (s.files.files.get(there) else KeptFiles.Kept()).heads
+  if is_rooted and any(for one in heads { one.is_interface and one.name == name }) {
+    if let other = implementer(&s, &own, name) { bring(&m, other, &is_in, &files) }
+  }
+}
+
+positional fn bring(m: &Shell.Shell, file: u32, is_in: &[bool], files: &Lists.List(u32)) {
+  let is_had = is_in[file] else true
+  if is_had { return }
+  is_in[file] = true else { return }
+  m.room.push(&files, file)
+}
+
+// ---- What is known of its modules
+
+/// How sure somebody can be of what the names of a module stand for.
+export enum Standing: u8 {
+  unknown = 0
+  exact = 1       /// It was checked as it is now, with all that it needs as that is now.
+  later = 2       /// It has to be checked again.
+  wrong = 3       /// It has a mistake,
+  waits = 4       /// or something that it needs has one.
+}
+
+/// The standing of each module of a program, by its place in [Store.modules], for one round.
+export struct Map { of: &[Standing] homes: Names.Names modules: Lists.List(u32) open: &[bool] }
+
+/// Finds how the modules of the program [program] stand.
+export positional fn map(s: &Store, m: &Shell.Shell, program: u32, to: &Map) {
+  let empty = stack(Map)
+  to = empty
+  to.of = m.room.zeros(s.modules.count)
+  to.open = m.room.zeros(s.modules.count)
+  for at in modules_in(&s, program) {
+    let one = s.module(at)
+    if (one.kind != .Module and one.kind != .Interface) or to.homes.find(one.name) != none { continue }
+    let _ = to.homes.number(one.name, &m.room.from)
+    m.room.push(&to.modules, at)
+  }
+  for at in modules_in(&s, program) { let _ = stand(&s, &to, at) }
+}
+
+/// The module [name] of the program that [map] is of, or `none`.
+export positional fn named(map: &Map, name: [u8]) -> u32? { return map.modules.get(map.homes.find(name) else nowhere) }
+
+positional fn stand(s: &Store, map: &Map, at: u32) -> Standing depth 4096 bound nowhere {
+  let known = map.of[at] else { return .wrong }
+  if known != .unknown { return known }
+  // Modules in a circle are wrong, which a check tells.
+  let is_open = map.open[at] else true
+  if is_open { return .wrong }
+  map.open[at] = true else { return .wrong }
+  let one = s.module(at)
+  let tree = s.tree(one.file)
+  var made: Standing = .exact
+  if tree == 0 or length(KeptFiles.tree_at(tree)[0].mistakes) != 0 { made = .wrong }
+  for name in one.asks {
+    if made == .wrong { break }
+    let other = named(&map, name.text) else { continue }
+    if other == at { continue }
+    let its = stand(&s, &map, other)
+    if its == .wrong or its == .waits {
+      made = .waits
+    } else if its == .later and made == .exact {
+      made = .later
+    }
+  }
+  if made == .exact and (one.tree != tree or one.needs_made or one.seen != seen_by(&s, &map, one)) { made = .later }
+  if made == .exact and not one.is_right { made = .wrong }
+  map.of[at] = made else { return made }
+  return made
+}
+
+// The digest of what the modules show that [one] asks for.
+positional fn seen_by(s: &Store, map: &Map, one: Module) -> u64 {
+  var all: u64 = 1
+  for name in one.asks {
+    let other = s.module(named(&map, name.text) else nowhere)
+    all = wrap((all ^ other.face ^ other.file) * 0x9E3779B97F4A7C15)
+    all = all ^ (all >> 29)
+  }
+  return all
+}
+
+positional fn digest(text: [u8]) -> u64 {
+  let made = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = text, out = made)
+  return load(u64, made[0..size(u64)])
+}
+
+// ---- Checking
+
+// How often [settle] goes on with what follows from the last check, before it checks all that is left at once.
+const most_rounds: u32 = 8
+
+/// Checks what is not known of the modules [wanted] of the program [program] and of all that these need, as far as
+/// nothing wrong is in the way. [map] says afterwards how they stand. Returns `false` if the system gives no memory.
+export positional fn settle(s: &Store, m: &Shell.Shell, program: u32, wanted: [u32], map: &Map) -> bool {
+  let near: &[bool] = m.room.zeros(s.modules.count)
+  let some: &[bool] = m.room.zeros(s.modules.count)
+  for turn in 0..=most_rounds {
+    s.map(&m, program, &map)
+    Views.fill(to = near, value = false)
+    for at in wanted { spread(&s, &m, &map, at, &near) }
+    // First what has another text itself, then what sees something else.
+    var count: u32 = 0
+    for others in 0..2 {
+      if count != 0 { break }
+      Views.fill(to = some, value = false)
+      for at in 0..s.modules.count {
+        let is_near = near[at] else false
+        let one = s.module(at)
+        if not is_near or (map.of[at] else .wrong) != .later { continue }
+        let is_ready = turn == most_rounds
+            or (if others == 0 then one.tree != s.tree(one.file) or one.needs_made
+                else all(for name in one.asks { is_known(&map, name.text, at) }))
+        if not is_ready { continue }
+        count += 1 else { break }
+        spread(&s, &m, &map, at, &some)
+      }
+    }
+    if count == 0 { return true }
+    if not check(&s, &m, program, some) { return false }
+  }
+  s.map(&m, program, &map)
+  return true
+}
+
+positional fn is_known(map: &Map, name: [u8], by: u32) -> bool {
+  let at = named(&map, name) else { return true }
+  return at == by or (map.of[at] else .wrong) == .exact
+}
+
+// Marks the module [at] and all that it needs.
+positional fn spread(s: &Store, m: &Shell.Shell, map: &Map, at: u32, marks: &[bool]) {
+  let open = stack(Lists.List(u32))
+  m.room.push(&open, at)
+  for name in Sessions.uncalled { if let one = named(&map, name) { m.room.push(&open, one) } }
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { break }
+    let is_had = marks[one] else true
+    if is_had { continue }
+    marks[one] = true else { continue }
+    for name in s.module(one).asks { if let other = named(&map, name.text) { m.room.push(&open, other) } }
+  }
+}
+
+// What a file is called in messages and keys.
+positional fn shown(s: &Store, m: &Shell.Shell, file: u32) -> [u8] {
+  return m.shown((s.files.files.get(file) else KeptFiles.Kept()).path)
+}
+
+/// Whether the file [file] is of the standard library.
+export positional fn is_standard(s: &Store, m: &Shell.Shell, file: u32) -> bool {
+  let front = m.room.joined([Checkouts.home(&m), "/src/std/"])
+  return Texts.starts_with(text = (s.files.files.get(file) else KeptFiles.Kept()).path, front = front)
+}
+
+/// Gives [to] those files of the program [program] that [marks] has, for a check. The trees stay here.
+export positional fn lend(s: &Store, m: &Shell.Shell, program: u32, marks: [bool], to: &Sessions.Session) {
+  for file in files_in(&s, program) {
+    let is_marked = marks[file] else false
+    if not is_marked { continue }
+    let one = s.files.files.get(file) else { break }
+    let is_standard = s.is_standard(&m, file)
+    to.lend_source(
+      path = s.shown(&m, file),
+      text = one.text,
+      standard = is_standard,
+      named = not is_standard,
+      file = one.tree,
+    )
+  }
+  SessionSources.lend_beside(&m, &to)
+}
+
+// Checks the modules of [program] that [marks] has, which need no others, and takes down what came of them.
+positional fn check(s: &Store, m: &Shell.Shell, program: u32, marks: [bool]) -> bool {
+  let session = stack(Sessions.Session)
+  if not session.open(by = &m.system) { return false }
+  session.asked = .signatures | .names
+  let files: &[bool] = m.room.zeros(s.files.files.count)
+  for k in 0..length(marks) { if marks[k] { files[s.module(wrap(u32(k))).file] = true else { break } } }
+  s.lend(&m, program, files, &session)
+  session.list()
+  let before = stack(Map)
+  s.map(&m, program, &before)
+  let places: &[u32] = m.room.zeros(session.parts.count)
+  for k in 0..length(places) {
+    let part = &session.parts.used()[k] else { break }
+    places[k] = nowhere
+    let path = (session.sources.get(part.source) else Sessions.Source()).file
+    for at in modules_in(&s, program) {
+      let one = &s.modules.used()[at] else { break }
+      if one.name != part.name or s.tree(one.file) != path or one.node != part.node { continue }
+      places[k] = at
+      part.offered = one.made
+      one.made = 0
+    }
+  }
+  if not SessionCache.check_here(&m, &session, false) {
+    session.close()
+    return false
+  }
+  sat(s.checked += session.anew)
+  for k in 0..length(places) {
+    let part = session.parts.get(k) else { break }
+    let one = &s.modules.used()[places[k]] else { continue }
+    // What failed for something that it needs is none the wiser.
+    if part.is_cut { continue }
+    if one.tree != s.tree(one.file) { one.needs_made = false }
+    one.tree = s.tree(one.file)
+    one.is_right = part.state == .checked and part.made != 0
+    if not one.is_right {
+      one.needs_made = false
+      continue
+    }
+    // For who sees it nothing changed if it was known before. After a rename the digest there is no true one.
+    let was_exact = (before.of[places[k]] else .wrong) == .exact or one.needs_made
+    if not was_exact { one.face = digest(part.shown) }
+    one.is_carried = false
+    one.needs_made = false
+    note_names(&m, &one, CachedModules.made_at(part.made)[0].names)
+    one.made = session.hand_made(wrap(u32(k)))
+  }
+  // Now that all show what they show.
+  let map = stack(Map)
+  s.map(&m, program, &map)
+  for k in 0..length(places) {
+    let part = session.parts.get(k) else { break }
+    let one = &s.modules.used()[places[k]] else { continue }
+    if not part.is_cut { one.seen = seen_by(&s, &map, one) }
+  }
+  session.close()
+  return not s.room.short
+}
+
+// Keeps [names], which the module [one] has as it is now.
+positional fn note_names(m: &Shell.Shell, one: &Module, names: [u8]) {
+  let at = names_arena(&m.system, length(names))
+  let own = if at == 0 then "" else copied(at, names)
+  put_names(&one, at, own)
+}
+
+// The address of an arena for the names of one module, or 0 if the system gives no memory.
+positional fn names_arena(by: &Pages.System, bytes: u64) -> u64 {
+  return u64(Arenas.root(by = &by, first = sat(bytes + Pages.step), bytes = size(Arenas.Arena)))
+}
+
+positional fn copied(arena: u64, text: [u8]) -> [u8] {
+  let room = stack(Supplies.Supply)
+  room.open(&arena_at(arena)[0].source)
+  return room.copy(text)
+}
+
+// Has [one] have [names], which lie in the arena [memory], as it is now.
+positional fn put_names(one: &Module, memory: u64, names: [u8]) {
+  if one.memory != 0 { arena_at(one.memory)[0].close() }
+  one.memory = memory
+  one.names = names
+  one.good = if memory == 0 then 0 else one.tree
+}
+
+// ---- After a rename
+
+/// By their places in [Store.modules] which modules were checked as they are now in the program that each names, by its
+/// place in [Store.programs] and one more. The others have 0.
+export positional fn exact(s: &Store, m: &Shell.Shell, programs: [u32]) -> [u32] {
+  let all: &[u32] = m.room.zeros(s.modules.count)
+  for program in programs {
+    let map = stack(Map)
+    s.map(&m, program, &map)
+    for at in modules_in(&s, program) {
+      let is_exact = (map.of[at] else .wrong) == .exact
+      if is_exact { all[at] = wrap(program + 1) else { continue } }
+    }
+  }
+  return all
+}
+
+// A module whose names go with a rename.
+struct Carry {
+  at: u32
+  by: u64                      // The [Pages.System].
+  name: [u8]
+  names: [u8]
+  all: u64                     // The addresses of the [CarriedNames.Renamed],
+  count: u32                   // and how many.
+  was: u64                     // The trees.
+  now: u64
+  memory: u64 = 0
+  carried: [u8] = ""
+}
+
+const most_renamed: u32 = 1 << 20
+
+fn carry_one(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Carry], given, 1)[0]
+  c.memory = names_arena(&Pages.System(ptr(c.by)), 4 * u64(length(c.names)))
+  if c.memory == 0 { return 0 }
+  let room = stack(Supplies.Supply)
+  room.open(&arena_at(c.memory)[0].source)
+  let all = view_from_pointer([CarriedNames.Renamed], ptr(c.all), min(c.count, most_renamed))
+  let was = &KeptFiles.tree_at(c.was)[0].tree
+  let now = &KeptFiles.tree_at(c.now)[0].tree
+  if let made = CarriedNames.carried(&room, c.name, c.names, all, &was, &now) {
+    if not room.short {
+      c.carried = made
+      return 0
+    }
+  }
+  arena_at(c.memory)[0].close()
+  c.memory = 0
+  return 0
+}
+
+/// Has what is known of the modules go with a rename that gave [all] their names and changed nothing else, now that the
+/// store has the new texts. [before] is what [exact] gave with the old ones. A module of which this cannot be said is
+/// checked again when somebody needs it.
+export positional fn carry(s: &Store, m: &Shell.Shell, before: [u32], all: [CarriedNames.Renamed]) {
+  if length(all) == 0 { return }
+  let carries = stack(Lists.List(Carry))
+  for at in 0..s.modules.count {
+    let one = s.module(at)
+    let tree = s.tree(one.file)
+    let was_exact = (before[at] else 0) != 0 and one.good == one.tree and one.good != 0
+    if not was_exact or tree == 0 { continue }
+    let is_touched = tree != one.tree
+        or any(for wish in all { Texts.find_word(text = one.names, word = wish.was, from = 0) != none })
+    if not is_touched { continue }
+    m.room.push(
+      &carries,
+      Carry(
+        at = at,
+        by = u64(address(m.system)),
+        name = one.name,
+        names = one.names,
+        all = u64(address(all)),
+        count = clamp(length(all)),
+        was = one.tree,
+        now = tree,
+      ),
+    )
+  }
+  let given = stack(Lists.List(u64))
+  for k in 0..carries.count { if let one = &carries.used()[k] { m.room.push(&given, u64(address(one))) } }
+  Crews.run(Commands.crew(&m), address(carry_one), given.used())
+  for file in 0..s.files.files.count { read_modules(&s, &m, file) }
+  for c in carries.used() {
+    let one = &s.modules.used()[c.at] else { break }
+    if c.memory == 0 { continue }
+    one.is_carried = true
+    // Nobody knows the digest of what it shows now, only that it is another one.
+    if one.tree != c.now { one.face = digest(m.room.joined([m.room.decimal(one.face), all[0].now])) }
+    one.tree = c.now
+    put_names(&one, c.memory, c.carried)
+  }
+  for program in 0..s.programs.count {
+    if not any(for one in before { one == program + 1 }) { continue }
+    let map = stack(Map)
+    s.map(&m, program, &map)
+    for at in 0..s.modules.count {
+      if (before[at] else 0) != program + 1 { continue }
+      if let one = &s.modules.used()[at] { one.seen = seen_by(&s, &map, one) }
+    }
+  }
+}
+
+// What [verify] compares.
+struct Said { at: u32 names: [u8] }
+
+/// Checks the modules of the program [program] that [carry] took along, and returns the name of one that a check says
+/// something else of, or nothing. Only `--cache-verify` asks for this.
+export positional fn verify(s: &Store, m: &Shell.Shell, program: u32) -> [u8] {
+  let said = stack(Lists.List(Said))
+  let all = stack(Lists.List(u32))
+  for at in modules_in(&s, program) {
+    let one = s.module(at)
+    if not one.is_carried { continue }
+    m.room.push(&all, at)
+    m.room.push(&said, Said(at = at, names = m.room.copy(one.names)))
+  }
+  s.forget_carried(&m, program, all.used())
+  let map = stack(Map)
+  if not s.settle(&m, program, all.used(), &map) { return "" }
+  for one in said.used() { if s.module(one.at).names != one.names { return s.module(one.at).name } }
+  return ""
+}
+
+/// Has the modules [wanted] of the program [program] count as not checked where what is known of them follows from a
+/// rename alone: for somebody who needs what a check makes of them.
+export positional fn forget_carried(s: &Store, m: &Shell.Shell, program: u32, wanted: [u32]) {
+  let map = stack(Map)
+  s.map(&m, program, &map)
+  for at in wanted {
+    if (map.of[at] else .wrong) != .exact { continue }
+    if let one = &s.modules.used()[at] { one.needs_made = one.is_carried }
+  }
+}
+
+positional fn arena_at(at: u64) -> &[Arenas.Arena] where length(result) == 1 {
+  return view_from_pointer(&[Arenas.Arena], ptr(at), 1)
+}
+
+/// Gives back the trees that nobody needs any more. It ends a round.
+export positional fn end_round(s: &Store, m: &Shell.Shell) {
+  let needed = stack(Lists.List(u64))
+  for one in s.modules.used() { if one.good != 0 { m.room.push(&needed, one.good) } }
+  s.files.settle(needed.used())
+}

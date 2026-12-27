@@ -482,8 +482,27 @@ With `--record` a recording has what the lines asked for, and a replay needs non
 
 ## Coding agents
 
-`puckc mcp` gives the same console to a coding agent, by the
-[Model Context Protocol](https://modelcontextprotocol.io) on standard input and output. It has seven tools, which never change:
+`puckc mcp` gives the commands of `puckc` and the same console to a coding agent, by the
+[Model Context Protocol](https://modelcontextprotocol.io) on standard input and output. Its tools never change. These are
+for code:
+
+| Tool | Arguments | |
+|---|---|---|
+| `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
+| `ask` | `folder`, `name`, `root`, `paths`, `wait_ms` | Tells what a name is, what uses it and what it costs. |
+| `check` | `folder`, `root`, `paths`, `fix`, `wait_ms` | Gives each mistake as data: `code`, `path`, `line`, `problem`, `fix`. |
+| `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
+
+Each call says the `folder` that it works in, so one server is enough for all worktrees. A [command](mcpcommands.puck)
+writes and removes nothing outside of that folder but what is cached, except that `worktree` makes its folder beside the
+checkout. `--in <dir>` and `--within <dir>` do both on a command line. With `root`, the paths are the folders in which
+modules are looked up. `wait` with `cancel` ends a command that writes no sources. Longer answers than 40,000 bytes name
+the file with the rest.
+
+`rename`, `change`, `move` and `ask` are done by a [process](mcpworkers.puck) that stays as long as the session, one for
+each of up to four folders. It keeps the programs that it has read, so only what changed is looked at again.
+
+And these are for worlds:
 
 | Tool | Arguments | |
 |---|---|---|
@@ -585,10 +604,16 @@ before a merge.
 
 `puckc hand <world>` writes what a random player does as a replay. Each `--seed` is one, and `--mood` says how wild it
 is: `calm`, `eager` or `frantic` ([Hands](../std/trials/hands.puck)). With `--watch <Module.field>` it plays the world
-with `--seeds` of them, from their reports through the drivers and the seat, and names each after which that field is
-not what it is without anybody. `--world a+b` names the worlds of a folder that has several, which `--watch` finds by
-itself. So give a world one field with its first fault. The replays of these stay in `out/hand`, and the command leaves
-with 1:
+with `--seeds` of them, from their reports through the drivers and the seat, and [reads](fieldtimes.puck) that field
+after each tick. Where it moves, the world plays once more with the same seed and without anybody. The command names each
+hand with which the field is something else after the same tick, and says the first such tick, what both hold there, and
+when a fault took itself back. So a clock is no find, and a fault of one tick is. A field of more than about 200 KiB is refused:
+name a part of it. `--world a+b` names the worlds of a folder that has several, which `--watch` finds by itself, and it
+looks at the field in each world that has it. The replays of these stay in `out/hand`, and the command leaves with 1.
+
+The devices go to the first world of a folder by its name, as in a window. The last lines say in how many ticks which
+world got something new from them, and where none did, the command says that nobody played and leaves with 2. A run that
+does not end, or whose log names no recording, is named too, and the command leaves with 1:
 
     puckc hand worlds/stroll --watch Stroll.fault --mood eager --seeds 40
     puckc run worlds/stroll --fresh --replay out/hand/stroll/eager-23.replay
@@ -819,7 +844,7 @@ that two ways part there, and never which of them is right.
 |---|---|
 | `why <path> --tick n --seed 7 --against 8`, or `--against <other sources>` | Two histories, up to the first tick at which any field differs |
 | `why <path> --replay <recording> --against <run>` | What the recording makes of the world, and the save in that run |
-| `why <path> --out <run> --against <other run>` | The last saves of two runs, which have to be of one tick |
+| `why <path> --out <run> --against <other run>` | The last saves of two runs, which have to be of one tick. If both were made with `--record`, also the first tick at which they differ |
 
 A save is all that a run keeps of its states, so between two saves the first tick is not known. `states` plays a recording
 with each code and has a digest of every tick, so there it goes to the first tick that differs and names the fields.
@@ -828,11 +853,21 @@ Prefix a directory named in hex with `./` to distinguish it from a seed.
 
 ## Renaming
 
-`rename`, `move` and `change` check the programs in scope before and after
-the edit. A rename or move must preserve function PIR,
-pass output and save compatibility up to names. This comparison excludes
-stop messages, links, test blocks and machine code. `change` deliberately
-rewrites calls and requires only a successful check. Review references
+`rename`, `move` and `change` take paths with `--and` between programs, or `--root <file>` and the folders in which
+its modules are looked up. Of two modules of one name the one in the earlier folder counts.
+
+They [keep](keptprograms.puck) what each name stood for when its module was right last. A mistake elsewhere stops no
+rename: it writes the places of which it is [sure](namings.puck), and lists those that it left because nobody can say
+now what they stand for. If nothing else in reach has the new name, only names can change, and nothing is checked
+again. Else those modules are checked in which the new name can mean something else, and the PIR of their functions has
+to be the same up to names, as for each move. That excludes stop messages, links, test blocks and machine code. `move`
+and `change` need the modules that name the declaration to be right, and `change` writes also what is not right
+afterwards.
+
+What is known of the names goes [along](carriednames.puck) with a rename, so the next one in the same process checks
+nothing again. `--cache-verify` compares that with a check.
+
+A file that somebody else wrote since it was read stops all three. They write all files or none. Review references
 outside `.puck` files separately.
 
 ## Native code

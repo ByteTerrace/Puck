@@ -1,6 +1,6 @@
-/// `puckc mcp`: the console of worlds that run, for a coding agent (`spec/console.md`). It reads messages of the [Mcp]
-/// from standard input and answers on standard output. What a line means, and what came of it, is [Consoling]'s, as for
-/// `puckc run`.
+/// `puckc mcp`: the commands of `puckc` and the console of worlds that run, for a coding agent (`spec/console.md`). It
+/// reads messages of the [Mcp] from standard input and answers on standard output. What a line means, and what came of
+/// it, is [Consoling]'s, as for `puckc run`. The commands are done by [McpCommands].
 ///
 /// One thread does all: it takes a message, starts what that asks for, and looks after the calls that wait. So a call
 /// that waits holds no other up. Whatever a call began goes on when it is over: the node keeps what an operation came
@@ -17,6 +17,8 @@ import JsonRooms
 import Letters
 import Lists
 import Mcp
+import McpCommands
+import McpWorkers
 import Nodes
 import Os
 import Paths
@@ -58,7 +60,7 @@ struct Run {
 }
 
 // A call that has no answer yet.
-enum Waits: u8 { nothing = 0 operation = 1 start = 2 stop = 3 }
+enum Waits: u8 { nothing = 0 operation = 1 start = 2 stop = 3 command = 4 }
 struct Call {
   waits: Waits = .nothing
   id: [u8; 256] = 0
@@ -68,7 +70,8 @@ struct Call {
   is_modern: bool = false
   tool: Mcp.Tool = .exec
   operation: [u8; Consoles.id_bytes] = 0
-  run: u32 = 0                         // The number of the run that it is about, or for a start or stop its place here.
+  // The number of the run that it is about, or for a start, a stop or a command its place here.
+  run: u32 = 0
   tells_run: bool = false              // Whether the answer says which run that was, since nobody named one.
   began: u64 = 0
   until: u64 = 0
@@ -88,6 +91,7 @@ struct Work {
   runs: [Run; runs_most]
   count: u32                           // How many runs there were.
   calls: [Call; calls_most]
+  commands: McpCommands.Table
 }
 
 /// `puckc mcp`.
@@ -121,6 +125,7 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   w.program = m.room.joined([m.own_path(), "\0"])
   w.written = Os.marked(path = address(w.program)) else 0
   let _ = Os.listen_quit()
+  McpWorkers.open(&w.commands.workers, &m)
   if not InputLines.begin(&w.lines, message_most, &m.system) { return 1 }
   while Os.times_asked() == 0 unbounded {
     let mark = m.arena.mark()
@@ -196,7 +201,58 @@ positional fn hear(m: &Shell.Shell, w: &Work, text: [u8]) {
     worlds { tell(&m, one, list(&m, &w), false) }
     start { start(&m, &w, one) }
     stop { stop(&m, &w, one) }
+    rename, ask, check, puckc { do_command(&m, &w, one, tool) }
   }
+}
+
+// ---- Commands
+
+// A place for a command, or none if as many run already. One that is over, and of which nobody waits to hear, makes room.
+positional fn place_for_command(w: &Work) -> u32 in 0..McpCommands.most_commands? {
+  let all = &w.commands.all
+  var oldest: u32 in 0..McpCommands.most_commands? = none
+  for k in 0..McpCommands.most_commands {
+    if not all[k].is_there { return k }
+    let is_awaited = any(for c in 0..calls_most { w.calls[c].waits == .command and w.calls[c].run == k })
+    if is_awaited or not McpCommands.is_over(&all[k]) { continue }
+    if let other = oldest { if all[other].nth < all[k].nth { continue } }
+    oldest = k
+  }
+  if let k = oldest { McpCommands.forget(&all[k]) }
+  return oldest
+}
+
+positional fn do_command(m: &Shell.Shell, w: &Work, of: Mcp.Message, tool: Mcp.Tool) {
+  let words = Mcp.words_of(&m.room, of, tool)
+  let asked = Mcp.text_given(&m.room, of, "folder")
+  let folder = m.whole(asked)
+  var why = McpCommands.unfit(words)
+  if not Shell.is_folder(folder) { why = m.room.joined(["there is no folder `", asked, "`; paths begin at ", m.here]) }
+  if why != "" {
+    refuse(&m, of, why)
+    return
+  }
+  let place = place_for_command(&w) else {
+    refuse(&m, of, "32 commands of this session run already; wait for one of them first")
+    return
+  }
+  let at = keep(&w, of, .command, tool) else {
+    refuse(&m, of, too_many)
+    return
+  }
+  w.calls[at].run = place
+  let wrong = McpCommands.begin(&w.commands, place, &m, tool, words, folder, w.folder, &w.lines.box)
+  if wrong == "" { return }
+  w.calls[at] = Call()
+  refuse(&m, of, wrong)
+}
+
+positional fn look_at_command(m: &Shell.Shell, w: &Work, c: &Call) {
+  let one = &w.commands.all[c.run % McpCommands.most_commands]
+  if not McpCommands.is_over(&one) and Os.now_ns() < c.until { return }
+  let told = McpCommands.told(&one, &m)
+  tell(&m, message_of(&c), told.value, told.is_error)
+  c = Call()
 }
 
 positional fn id_of(c: &Call) -> [u8] { return c.id[0..c.id_bytes] }
@@ -292,7 +348,7 @@ struct Listed {
   operations: [Consoling.Before] = []
   why: [u8] = ""             // Why nobody can ask it.
 }
-struct All { runs: [Listed] starting: [Consoling.Before] = [] }
+struct All { runs: [Listed] starting: [Consoling.Before] = [] commands: [Consoling.Before] = [] }
 
 positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
   let runs = stack(Lists.List(Listed))
@@ -349,8 +405,8 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
     let age = sat(Os.now_ns() - one.began) / second
     m.room.push(&starting, Consoling.Before(operation = m.room.hex(one.id), is_over = false, seconds = age))
   }
-  return JsonRooms.text_of(value = All(runs = runs.used(), starting = starting.used()), indent = 0, more = &m.room)
-      else "{}"
+  let all = All(runs = runs.used(), starting = starting.used(), commands = McpCommands.open(&w.commands, &m))
+  return JsonRooms.text_of(value = all, indent = 0, more = &m.room) else "{}"
 }
 
 // Finds the run [number]. Returns the address of its [Consoling.Place], or null once [why] says why there is
@@ -496,6 +552,19 @@ positional fn wait_for(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
     w.calls[at].run = k
     return
   }
+  if let k = McpCommands.find(&w.commands, id) {
+    let why = if cancels then McpCommands.end(&w.commands.all[k]) else ""
+    if why != "" {
+      refuse(&m, of, why)
+      return
+    }
+    let at = keep(&w, of, .command, .wait) else {
+      refuse(&m, of, too_many)
+      return
+    }
+    w.calls[at].run = k
+    return
+  }
   // Any node that can be reached may know it, also of a session that is gone.
   for root in roots(&m, &w) {
     let place = new_place(root.text)
@@ -524,7 +593,7 @@ positional fn wait_for(m: &Shell.Shell, w: &Work, of: Mcp.Message) {
       &m,
       Refusal(
         status = .unknown,
-        why = "no run that this session can reach knows this operation: its node has ended, or has forgotten it. Look at the state before you do it again",
+        why = "neither this session nor a run that it can reach knows this operation: it is forgotten, or its node has ended. Look at the state before you do it again",
       ),
     ),
     true,
@@ -768,6 +837,7 @@ positional fn look_after(m: &Shell.Shell, w: &Work) -> bool {
       operation { look_at(&m, &w, &c, if count == 1 then 20 else 2) }
       start { look_at_start(&m, &w, &c) }
       stop { look_at_stop(&m, &w, &c) }
+      command { look_at_command(&m, &w, &c) }
     }
   }
   return count != 0
@@ -866,6 +936,7 @@ positional fn look_at_stop(m: &Shell.Shell, w: &Work, c: &Call) {
 positional fn end_all(m: &Shell.Shell, w: &Work) {
   for k in 0..runs_most { if w.runs[k].is_there { end_run(&w.runs[k]) } }
   let until = sat(Os.now_ns() + end_patience)
+  McpCommands.end_all(&w.commands, until)
   for k in 0..runs_most {
     let r = &w.runs[k]
     if not r.is_there { continue }

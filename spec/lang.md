@@ -352,7 +352,8 @@ Callers know the latter on return, for `T?` only when present.
 `-> u32 in 0..n` means `result < n`.
 
 Compare linear combinations of integers or fixed-point values up to 64 bits
-and view lengths with `< <= == >= >`. Join facts with `and`. Use
+and view lengths with `< <= == >= >`. A number beside a fixed-point one counts wholes and
+not steps: `a + 1 <= b` holds for 1 and 2, and not for 1 and 1.5. Join facts with `and`. Use
 `all(least <= greatest)` for vectors. The checker rejects unsatisfiable
 clauses (`T047`). Facts belong to the signature, after any type constraints
 in a separate `where`. External, foreign and question entries exclude them.
@@ -363,7 +364,9 @@ lanes without `if length(a) != length(b) { return false }` in front. So it does 
 number, as `length(a) >= 200`. A sum of two parameters, a multiple or a struct's own `where` helps the checker alone.
 Whoever calls an `export` of an image from outside of Puck is trusted: nothing asks the `where` there.
 
-A struct's `where` follows `}`. Defaults (including zero in `stack`),
+A struct's `where` follows `}`. It speaks of the struct's own members, their lanes and
+lengths, and never of a member of a member (`T047`): whoever is lent that member alone can
+write it and knows nothing of the fact. Defaults (including zero in `stack`),
 constructors and member writes must preserve it (`R021`). For `where low <= high`,
 update coupled members together with `s = Span(low = a, high = b)`.
 Seats, ports, questions and answers check facts on arrival. Tightening

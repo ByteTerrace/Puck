@@ -5,7 +5,8 @@
 /// A press of a thumb is seldom on the tick that it meant. One that comes too early waits for the ground. One that
 /// comes too late takes the time back: she goes to her last tick on the ledge, jumps there, and lives the ticks since
 /// then once more, all in one. So a press early, late and on time is one and the same jump, and lands on the same place
-/// to the last bit. [Body.eased] hides from the eye that she was elsewhere.
+/// to the last bit. [Body.eased] hides from the eye that she was elsewhere. The self that had begun to fall is not
+/// taken back: it stays as an empty shell, [Body.husk], and falls on.
 ///
 /// Lengths are in meters, x to the right and y up, speeds in meters a second, and a tick is a 60th of one.
 module Hero
@@ -16,6 +17,15 @@ export const tall: fixed64 = 1.96
 export const low: fixed64 = 1
 /// By how many ticks a press can be too early or too late.
 export const grace: u32 = 6
+/// For how many ticks a husk is there, and from how many ticks of falling on one is left behind.
+export const husk_ticks: u32 = 150
+export const falls_first: u32 = 3
+/// How long one sees that she has landed.
+export const landed_ticks: u32 = 12
+/// After how many ticks of stillness a beetle sits on her head and glows there. It flies in during the second half of
+/// them, and is gone again much sooner once she moves.
+export const guest_ticks: u32 = 360
+const guest_flees: u32 = 6
 /// The highest that the feet come above the ground of a jump, where there is no wall.
 export const highest: fixed64 = 3.01
 
@@ -42,8 +52,14 @@ export const step: fixed64 = 0.35
 // A head that hits a corner by less than this slips past it.
 const graze: fixed64 = 0.25
 
-/// A box along the axes. A slat holds only who comes from above.
-export struct Block { lo: fixed64x2 = (0, 0) hi: fixed64x2 = (0, 0) is_slat: bool = false }
+/// A box along the axes. A slat holds only who comes from above. A raft moves, and whoever plays the tick takes along
+/// who stands on it.
+export struct Block {
+  lo: fixed64x2 = (0, 0)
+  hi: fixed64x2 = (0, 0)
+  is_slat: bool = false
+  is_raft: bool = false
+}
 
 /// What the player wants in a tick: [jump] is held, and [jumped] began in it.
 export struct Wish { way: fixed64 in -1..=1 = 0 jump: bool = false jumped: bool = false down: bool = false }
@@ -69,6 +85,10 @@ export struct Body {
   eased: fixed64x2 = (0, 0)
   /// For how many ticks she has stood quite still, or crouched.
   still: u32 = 0
+  /// Begins at [landed_ticks] as she lands from a fall, and is gone soon. No rule reads it.
+  landed: u32 in 0..=landed_ticks = 0
+  /// How near the beetle is, up to [guest_ticks], where it sits.
+  guest: u32 in 0..=guest_ticks = 0
   /// For how many ticks a press that came too early still counts.
   early: u32 in 0..=grace = 0
   /// As she was before the tick in which she left the ground or a wall without a jump, how many ticks ago that is, and
@@ -77,6 +97,9 @@ export struct Body {
   since: u32 in 0..=grace = 0
   ways: [fixed64 in -1..=1; grace] = 0
   downs: [bool; grace] = false
+  /// The self that fell before the time was taken back, and for how many ticks it is still there.
+  husk: Motion
+  shed: u32 in 0..=husk_ticks = 0
 }
 
 /// Puts her down at [at], where she stands and has forgotten what was.
@@ -84,8 +107,11 @@ export fn placed(own: &Body, at: fixed64x2) {
   own.now = Motion(at = at, stands = true)
   own.eased = (0, 0)
   own.still = 0
+  own.landed = 0
+  own.guest = 0
   own.early = 0
   own.since = 0
+  own.shed = 0
 }
 
 /// How tall she is now.
@@ -250,7 +276,7 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
   } else if wish.jumped {
     if own.since != 0 {
       // The time since the ledge once more, with the jump that was meant.
-      let was = own.now.at
+      let was = own.now
       own.now = own.left
       for k in 0..own.since {
         let _ = go(
@@ -262,7 +288,11 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
           blocks = blocks,
         )
       }
-      own.eased += was - own.now.at
+      own.eased += was.at - own.now.at
+      if own.since >= falls_first {
+        own.husk = was
+        own.shed = husk_ticks
+      }
       own.since = 0
     } else {
       own.early = grace
@@ -288,10 +318,18 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
     }
   }
 
+  if own.shed != 0 {
+    let _ = go(own = &own.husk, way = 0, down = false, holds = false, presses = false, blocks = blocks)
+    own.shed = sat(own.shed - 1)
+  }
+
   own.eased = (own.eased - leap) * 0.84375
   if all(abs(own.eased) < fixed64x2(0.01)) { own.eased = (0, 0) }
   let is_still = wish.way == 0 and own.now.stands and own.now.v == (0, 0) and own.now.at == before.at
+  let has_landed = own.now.stands and not before.stands and before.v.y < -9
+  own.landed = if has_landed then landed_ticks else sat(own.landed - 1)
   own.still = if is_still and own.now.is_low == before.is_low then sat(own.still + 1) else 0
+  own.guest = if own.still != 0 then min(own.guest + 1, guest_ticks) else sat(own.guest - guest_flees)
 }
 
 // ---- Tried
@@ -325,6 +363,9 @@ example {
       if t >= last + late { one.now == other.now }
     }
     one.now.stands and one.now.at.y == 1.2 and other.eased == (0, 0)
+    // The one who was late enough to fall has left a husk, which lies in the pit or falls yet.
+    (other.shed != 0) == (late >= falls_first) and one.shed == 0
+    if other.shed != 0 { other.husk.at.y < -3 and other.husk.at.x < other.now.at.x }
   }
   // One later than that falls.
   let far = stack(Body)
@@ -358,8 +399,7 @@ example {
 }
 
 // Whatever she wants, she is never inside of anything, and in the open she never comes higher than a held jump.
-property(seed: u64) {
-  let blocks = stack([Block; 14])
+fn carve(blocks: &[Block; 14], seed: u64) {
   for k in 0u32..14 {
     let r = hash((seed, k))
     let x = fixed64(u32(r % 97)) / 4 - 12
@@ -368,6 +408,11 @@ property(seed: u64) {
     let deep = fixed64(u32((r >> 24) % 17)) / 4 + 0.05
     blocks[k] = Block(lo = (x, y), hi = (x + wide, y + deep), is_slat = (r >> 32) % 4 == 0)
   }
+}
+
+property(seed: u64) {
+  let blocks = stack([Block; 14])
+  carve(blocks = &blocks, seed = seed)
   let own = stack(Body)
   own.now.at = (0, 12)
   var was_seen: fixed64x2 = (0, 12)
@@ -597,4 +642,74 @@ example {
   other.now.wall == 0
   jump(own = &other, ticks = 8, way = -1, blocks = wall)
   one.now == other.now and one.now.v.x == -pace
+}
+
+// A husk falls as she would have fallen, comes to lie, and is gone after a while.
+example {
+  let floors = stack([Block(lo = (-9, -2), hi = (0, 0)), Block(lo = (-9, -5), hi = (50, -4))])
+  let own = stack(Body)
+  let falls = stack(Body)
+  placed(own = &own, at = (-1, 0))
+  placed(own = &falls, at = (-1, 0))
+  while own.since < 5 bound 60 {
+    act(own = &own, ticks = 1, way = 1, blocks = floors)
+    act(own = &falls, ticks = 1, way = 1, blocks = floors)
+  }
+  jump(own = &own, ticks = 1, way = 1, blocks = floors)
+  act(own = &falls, ticks = 1, way = 0, blocks = floors)
+  own.shed == husk_ticks - 1 and own.husk == falls.now and own.now.v.y > 0
+  jump(own = &own, ticks = 60, way = 1, blocks = floors)
+  own.husk.stands and own.husk.v.x == 0 and own.husk.at.y == -4
+  act(own = &own, ticks = husk_ticks, way = 0, blocks = floors)
+  own.shed == 0
+}
+
+// In a random canyon too: wherever she leaves the ground or a wall without a jump, one that comes late ends where one in
+// time does.
+property(seed: u64) {
+  let blocks = stack([Block; 14])
+  carve(blocks = &blocks, seed = seed)
+  let own = stack(Body)
+  let before = stack(Body)
+  let one = stack(Body)
+  let other = stack(Body)
+  own.now.at = (0, 12)
+  var wish = Wish()
+  for t in 0u32..300 {
+    let r = hash((seed, t))
+    if r % 9 == 0 { wish.way = clamp(fixed64(u32((r >> 8) % 3)) - 1) }
+    before = own
+    moved(own = &own, wish = wish, blocks = blocks)
+    if own.now.at.y < -8 { placed(own = &own, at = (0, 12)) }
+    if own.since == 1 {
+      one = before
+      other = before
+      let late = 1 + u32((r >> 16) % grace)
+      var is_late = true
+      for k in 0..late + 9 {
+        // Whoever has come down again meanwhile is not late any more.
+        if k == late and other.since != late { is_late = false }
+        let way: fixed64 in -1..=1 = if k % 4 == 3 then -wish.way else wish.way
+        moved(own = &one, wish = Wish(way = way, jump = true, jumped = k == 0), blocks = blocks)
+        moved(own = &other, wish = Wish(way = way, jump = k >= late, jumped = k == late), blocks = blocks)
+      }
+      if is_late and one.now != other.now { return false }
+    }
+  }
+  true
+}
+
+// Stillness is no place to live in: a guest comes, and it glows.
+example {
+  let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
+  let own = stack(Body)
+  placed(own = &own, at = (0, 0))
+  duck(own = &own, ticks = guest_ticks, way = 0, blocks = floor)
+  own.guest == guest_ticks - 1
+  duck(own = &own, ticks = 9, way = 0, blocks = floor)
+  own.guest == guest_ticks
+  duck(own = &own, ticks = 1, way = 1, blocks = floor)
+  own.guest == guest_ticks - guest_flees
+  act(own = &own, ticks = guest_ticks / guest_flees, way = 1, blocks = floor)
+  own.guest == 0
 }

@@ -5,6 +5,10 @@
 /// halfway, if there is no word by then, the shepherd stands and waits. So a slow neighbour costs a wait, and a quick
 /// one nothing that anybody sees.
 ///
+/// The window shows what the first player sees, so nobody plays out of that one's sight. The camera draws back until it
+/// has all of them. Who falls far behind stands beside the first one again, and the first one takes everybody along
+/// through a pass. Who comes later begins in the first pasture as all do, and is passed on to where the others are.
+///
 /// There is no way back to the left: a seat has a place for each asker, so a second way in would need more places in
 /// each of the four than in the one before.
 module Dogs
@@ -20,8 +24,13 @@ const grip: fixed64 = 9           // by how much that can change in a second, on
 const float: fixed64 = 2.5        // and in the air
 const leap: fixed64 = 2.1         // how fast one leaves the ground, and how fast that ends
 const fall: fixed64 = 6
+const sink: fixed64 = 0.32        // how fast one with open wings comes down
+const lift: fixed64 = 1.25        // by how much faster than on foot they carry
 const patience: u32 = 3           // ticks that a shepherd waits for the gamepad of the player, which comes a little later
 const halfway: fixed64 = 18
+const porch: fixed64 = 17         // how far into the pass one gets whom the first one does not take along yet
+const leash: fixed64 = 6          // how far from the first one the camera still shows the others
+const lost_after: fixed64 = 1     // seconds out of sight after which one stands beside the first one again
 
 /// What the camera does.
 export const style: Cameras.Style = Cameras.Style(
@@ -42,7 +51,12 @@ export struct Body {
   up: fixed64 in 0..=4 = 0               /// above the grass
   rise: fixed64 in -16..=16 = 0          /// how far up in a second
   stride: fixed64 = 0                    /// how far this one ever ran, for the steps
+  opens: fixed64 in 0..=1 = 0            /// how far the cloak is open, which is a pair of wings then
   camera: Cameras.Camera
+  /// 1 for who came into the game first, whom the window follows, 2 for the next one, and 0 for nobody of these.
+  rank: u32 = 0
+  /// Of the first one: how far away the camera looks to have the others in the picture too.
+  apart: fixed64x2 in -32..=32 = (0, 0)
 }
 
 /// A crook in the air. It goes away from who threw it for half of its time, and then comes back.
@@ -53,7 +67,7 @@ export struct Crook {
 }
 
 const flight: fixed64 = 0.9
-const thrown: fixed64 = 6.5
+const thrown: fixed64 = 8
 
 input gamepads: [Gamepads.Gamepad?; most]
 input onward: [arrive; most]
@@ -66,7 +80,12 @@ export state {
   /// Where the crook of each player strikes in this tick.
   hit: [fixed64x2?; most] = none
   alone: [u32 in 0..=patience; most] = 0      // for how many ticks one has had no gamepad
+  rest: [fixed64 in 0..=60; most] = 0    // for how many seconds the hands of each player have done nothing
   waited: [u32; most] = 0                // for how many ticks one has asked to go over
+  lead: u32 in 0..most = 0               // who has the camera
+  joined: u32 = 0                        // who came into the game here
+  hidden: [fixed64 in 0..=4; most] = 0   // for how many seconds each was too far from who has the camera
+  fetched: u32 = 0                       // how often somebody was brought back for that
   slowest: u32 = 0                       // the longest that anybody did
   stood: u32 = 0                         // for how many ticks somebody stood in the pass, as no word had come
   came: u32 = 0                          // who came in from the pasture on the left
@@ -76,6 +95,51 @@ export state {
 // A shepherd at rest who looks at the pass.
 fn fresh(at: fixed64x2 in -4..=20) -> Body {
   return Body(at = at, camera = Cameras.begun(at = at, turn = 0.24, style = style))
+}
+
+// Where the shepherd at the place [who] stands beside another one.
+fn beside(at: fixed64x2 in -4..=21, who: u32 in 0..most) -> fixed64x2 in -4..=20 {
+  let off: fixed64x2 = match who { 0 { (-0.5, 0.6) } 1 { (0.1, 0.8) } 2 { (0.1, -0.8) } else { (-0.6, -0.5) } }
+  return Highland.kept(at = at + off)
+}
+
+// Whether the first player belongs to this pasture, also without a gamepad for now.
+fn is_home(own: &State) -> bool { return any(for one in own.bodies where one.rank == 1) }
+
+// Who has the camera: the one who came first of those that are here.
+fn leading(at: [fixed64x2?; most], bodies: [Body; most]) -> u32 in 0..most? {
+  var best: u32 in 0..most? = none
+  for k in 0..most {
+    if at[k] == none { continue }
+    if let one = best { if bodies[one].rank <= bodies[k].rank { continue } }
+    best = k
+  }
+  return best
+}
+
+// Brings back who is out of sight, and has the camera draw back for the others.
+fn gather(own: &State, lead: u32 in 0..most, rate: u32 in 1..=240) {
+  let home = own.bodies[lead].at
+  var far: fixed64x2 = (0, 0)
+  for k in 0..most {
+    if k == lead or own.at[k] == none { continue }
+    let off = own.bodies[k].at - home
+    let long = max(abs(off.x), abs(off.y))
+    own.hidden[k] = if long > leash then min(own.hidden[k] + 1 / fixed64(rate), 4) else 0
+    if own.hidden[k] > lost_after {
+      own.bodies[k].at = beside(at = home, who = k)
+      own.bodies[k].up = Highland.floor_at(at = own.bodies[k].at)
+      own.bodies[k].rise = 0
+      own.bodies[k].way = (0, 0)
+      own.at[k] = own.bodies[k].at
+      own.hidden[k] = 0
+      wrap(own.fetched += 1)
+      continue
+    }
+    if long <= leash and long > max(abs(far.x), abs(far.y)) { far = off }
+  }
+  let apart = own.bodies[lead].apart
+  own.bodies[lead].apart = clamp(apart + (far - apart) * min(4 / fixed64(rate), 1), -32, 32)
 }
 
 /// Takes a shepherd in with the player. The place stays that of the player for as long as they are here.
@@ -89,9 +153,20 @@ export fn arrive(own: &State, who: asker in 0..most, body: Body) -> bool {
   own.at[who] = there
   own.alone[who] = 0
   own.waited[who] = 0
+  own.rest[who] = 0
+  own.hidden[who] = 0
   wrap(own.came += 1)
   return true
 }
+
+/// Puts a shepherd and what the crook strikes there, for the examples of those who only read both.
+export fn put(own: &State, who: u32 in 0..most, at: fixed64x2 in -4..=20, hit: fixed64x2?) {
+  own.at[who] = at
+  own.hit[who] = hit
+}
+
+/// Has the player do nothing for so many [seconds], for the same.
+export fn wait_for(own: &State, who: u32 in 0..most, seconds: fixed64 in 0..=60) { own.rest[who] = seconds }
 
 // One tick of a body that is pushed to [push] and looks to [look]. Whoever [is_going] over is not steered.
 fn run(
@@ -99,13 +174,18 @@ fn run(
   push: fixed64x2 in -1..=1,
   look: fixed64x2 in -1..=1,
   leaps: bool,
+  holds: bool,
   is_going: bool,
   rate: u32 in 1..=240,
 ) -> Body {
   var b = body
   let is_down = body.up <= Highland.floor_at(at = body.at)
   let hard = max(sqrt(push.x * push.x + push.y * push.y), 1)
-  let wish = if is_going then body.way else Cameras.along(body.camera, clamp(push / hard, -1, 1)) * top
+  // The wings open once the leap is over its height, for whoever still holds on.
+  let is_open = holds and not is_down and body.rise <= 0.6
+  b.opens = clamp(body.opens + (if is_open then 7 else -7) / fixed64(rate), 0, 1)
+  let pace = if is_open then top * lift else top
+  let wish = if is_going then body.way else Cameras.along(body.camera, clamp(push / hard, -1, 1)) * pace
   let change: fixed64 = (if is_down then grip else float) / rate
   b.way = clamp(body.way + clamp(wish - body.way, -change, change), -8, 8)
   let speed = sqrt(b.way.x * b.way.x + b.way.y * b.way.y)
@@ -116,7 +196,11 @@ fn run(
   if is_down and (leaps or (soon > body.up and speed > top / 2)) { b.rise = leap }
   b.up = clamp(body.up + b.rise / rate, 0, 4)
 
-  let next = Highland.kept(at = body.at + b.way / rate)
+  let free = body.at + b.way / rate
+  let next = Highland.kept(at = free)
+  // The edge of the grass takes the pace that goes against it. The camera would look on into the rock else.
+  if next.x != free.x { b.way.x = 0 }
+  if next.y != free.y { b.way.y = 0 }
   if Highland.floor_at(at = next) <= b.up + 0.05 {
     b.at = next
   } else {
@@ -125,6 +209,8 @@ fn run(
     b.at = if Highland.floor_at(at = beside) <= b.up then beside
         else if Highland.floor_at(at = along) <= b.up then along
         else body.at
+    // Whoever glides into a wall kicks off its stones, and gets over it so.
+    if is_open { b.rise = leap * 0.7 }
   }
   if is_going { b.at.x = min(b.at.x, halfway) }
   let ground = Highland.floor_at(at = b.at)
@@ -132,7 +218,7 @@ fn run(
     b.up = ground
     b.rise = 0
   } else {
-    b.rise = clamp(b.rise - fall / rate, -16, 16)
+    b.rise = clamp(b.rise - fall / rate, if is_open then -sink else -16, 16)
   }
   b.stride = body.stride + speed / rate
   b.camera = Cameras.follow(
@@ -144,6 +230,21 @@ fn run(
     ticks_per_second = rate,
   )
   return b
+}
+
+// Where a throw goes: where the stick is pushed, or else straight into the picture.
+fn aimed(camera: Cameras.Camera, push: fixed64x2 in -1..=1) -> fixed64x2 in -1..=1 {
+  let is_pushed = abs(push.x) + abs(push.y) > 0.3
+  let way = Cameras.along(camera, if is_pushed then push else (0, -1))
+  return clamp(way / max(sqrt(way.x * way.x + way.y * way.y), 0.01), -1, 1)
+}
+
+example {
+  let camera = Cameras.begun(at = (4, 4), turn = 0, style = style)
+  let ahead = aimed(camera = camera, push = (0, 0))
+  let beside = aimed(camera = camera, push = (0.4, 0))
+  abs(ahead.x * ahead.x + ahead.y * ahead.y - 1) < 0.01
+  abs(ahead.x * beside.x + ahead.y * beside.y) < 0.01
 }
 
 // One tick of a crook, whose owner stands at [home].
@@ -168,10 +269,14 @@ example {
     one = fly(crook = one, home = (5, 5), rate = 60)
     far = max(far, one.at.x)
   }
-  far > 6.5 and far < 7 and one.left == 0
+  far > 7.2 and far < 7.8 and one.left == 0
 }
 
 tick {
+  // All steer by the picture that they see, which is that of the first one.
+  let first_one = leading(at = at, bodies = bodies) else 0
+  let eye = bodies[first_one].camera
+  let has_eye = at[first_one] != none
   for k in 0..most {
     if let taken = onward[k].answer {
       slowest = max(slowest, waited[k])
@@ -179,6 +284,7 @@ tick {
       if taken {
         at[k] = none
         hit[k] = none
+        bodies[k] = Body()
         crooks[k] = Crook()
         wrap(went += 1)
         continue
@@ -199,30 +305,67 @@ tick {
       alone[k] = 0
     }
     let gamepad = gamepads[k] else Gamepads.Gamepad()
-    if at[k] == none { bodies[k] = fresh(at = (4, 5)) }
+    if at[k] == none {
+      // Who had no gamepad for a while is the same one as before.
+      let rank = bodies[k].rank
+      if rank == 0 { sat(joined += 1) }
+      let start = if has_eye and k != first_one then beside(at = bodies[first_one].at, who = k) else (4, 5)
+      bodies[k] = fresh(at = start)
+      bodies[k].rank = if rank == 0 then joined else rank
+      rest[k] = 0
+      hidden[k] = 0
+    }
+    if has_eye and k != first_one { bodies[k].camera = eye }
+    let is_busy = abs(gamepad.push.x) + abs(gamepad.push.y) > 0.3 or gamepad.buttons != .none
+    // After a minute it goes back by twenty rounds of what the picture shows meanwhile (`Basin.wish_at`).
+    let longer = min(rest[k] + 1 / fixed64(rate), 60)
+    rest[k] = if is_busy then 0 else if longer >= 59.5 then longer - 56 else longer
     bodies[k] = run(
       body = bodies[k],
       push = gamepad.push,
       look = gamepad.right_stick,
       leaps = (gamepad.pressed & .south) != .none,
+      holds = (gamepad.buttons & .south) != .none,
       is_going = is_going,
       rate = rate,
     )
     at[k] = bodies[k].at
-    if crooks[k].left == 0 and not is_going and (gamepad.pressed & .west) != .none {
-      let face = bodies[k].face
-      let long = max(sqrt(face.x * face.x + face.y * face.y), 0.01)
-      crooks[k] = Crook(at = bodies[k].at, way = clamp(face / long * thrown, -16, 16), left = flight)
+    if crooks[k].left == 0 and not is_going and (gamepad.pressed & (.west | .east | .north)) != .none {
+      let aim = aimed(camera = bodies[k].camera, push = gamepad.push)
+      bodies[k].face = aim
+      crooks[k] = Crook(at = bodies[k].at, way = clamp(aim * thrown, -16, 16), left = flight)
     } else if crooks[k].left > 0 {
       crooks[k] = fly(crook = crooks[k], home = Highland.kept(at = bodies[k].at), rate = rate)
     }
+    if bodies[k].rank > 1 and not is_going { bodies[k].at.x = min(bodies[k].at.x, porch) }
+    at[k] = bodies[k].at
     hit[k] = if crooks[k].left > 0 then crooks[k].at else none
     if is_going {
       sat(waited[k] += 1)
       if bodies[k].at.x == halfway { sat(stood += 1) }
-      continue
     }
-    if bodies[k].at.x > Highland.size.x and bodies[k].way.x > 0 { let _ = onward[k].ask(body = bodies[k]) }
+  }
+
+  let now_first = leading(at = at, bodies = bodies) else { return }
+  lead = now_first
+  gather(own = &state, lead = lead, rate = rate)
+  let first_body = bodies[lead]
+  let is_at_home = is_home(own = &state)
+  let goes = first_body.rank <= 1
+      and not onward[lead].waits
+      and first_body.at.x > Highland.size.x
+      and first_body.way.x > 0
+  for k in 0..most {
+    if at[k] == none or onward[k].waits { continue }
+    if goes {
+      // All go in the same tick, so that they come in the same tick and keep their order.
+      if k != lead and bodies[k].at.x <= Highland.size.x { bodies[k].at = beside(at = first_body.at, who = k) }
+      let _ = onward[k].ask(body = bodies[k])
+    } else if bodies[k].rank > 1 and not is_at_home {
+      // The first one is in another pasture. Each passes the others on until they are there.
+      bodies[k].at = (porch, Highland.gate)
+      let _ = onward[k].ask(body = bodies[k])
+    }
   }
 }
 
@@ -244,8 +387,8 @@ example {
   var fast = fresh(at = (8.5, 4))
   var slow = fast
   for _ in 0..90 {
-    fast = run(body = fast, push = (0, -1), look = (0, 0), leaps = false, is_going = false, rate = 60)
-    slow = run(body = slow, push = (0, -0.3), look = (0, 0), leaps = false, is_going = false, rate = 60)
+    fast = run(body = fast, push = (0, -1), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 60)
+    slow = run(body = slow, push = (0, -0.3), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 60)
   }
   fast.at.x > 10.4 and slow.at.x < 10 and slow.up == 0
 }
@@ -253,6 +396,108 @@ example {
 // The same way over the wall at the pace of a slow pasture.
 example {
   var one = fresh(at = (8, 4))
-  for _ in 0..40 { one = run(body = one, push = (0, -1), look = (0, 0), leaps = false, is_going = false, rate = 20) }
+  for _ in 0..40 {
+    one = run(body = one, push = (0, -1), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 20)
+  }
   one.at.x > 11 and one.up == 0
+}
+
+// Whoever holds on after a leap comes down later and farther away, over the wall too, at the pace of each pasture, and folds
+// the wings.
+example {
+  for rate in stack([60u32, 20]) {
+    let runs = clamp(rate, 20, 60)
+    var falls = fresh(at = (4, 4))
+    var glides = falls
+    var later: u32 = 0
+    for nth in 0..runs * 3 {
+      let is_first = nth == runs / 2
+      let is_held = nth >= runs / 2 and nth < runs * 5 / 2
+      falls = run(
+        body = falls,
+        push = (0, -1),
+        look = (0, 0),
+        leaps = is_first,
+        holds = false,
+        is_going = false,
+        rate = runs,
+      )
+      glides = run(
+        body = glides,
+        push = (0, -1),
+        look = (0, 0),
+        leaps = is_first,
+        holds = is_held,
+        is_going = false,
+        rate = runs,
+      )
+      if glides.up > 0 and falls.up == 0 { later += 1 }
+    }
+    later > runs / 3 and glides.at.x > falls.at.x + 0.1
+    glides.up == 0 and glides.opens == 0
+  }
+}
+
+// At the edge of the grass the camera stays with the shepherd, who runs against the rock.
+example {
+  var one = fresh(at = (2, 7))
+  for _ in 0..240 {
+    one = run(body = one, push = (0, 1), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 60)
+  }
+  one.at.x == 0.15 and abs(one.camera.spot.position.x - 0.15) < 0.05
+}
+
+// The rest of a player goes on without an end, and any key ends it.
+example {
+  let own = stack(State)
+  let gates = stack([arrive; most])
+  let gamepads = stack([Gamepads.Gamepad?; most])
+  gamepads[0] = Gamepads.Gamepad()
+  for _ in 0..60 * 61 { tick(own = &own, gamepads = gamepads, onward = gates) }
+  own.rest[0] > 4 and own.rest[0] < 6
+  gamepads[0] = Gamepads.Gamepad(buttons = .east)
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  own.rest[0] == 0
+}
+
+// The second one waits in the pass for the first, who takes both along, from wherever the other is.
+example {
+  let own = stack(State)
+  let gates = stack([arrive; most])
+  let gamepads = stack([Gamepads.Gamepad?; most])
+  gamepads[0] = Gamepads.Gamepad()
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  gamepads[1] = Gamepads.Gamepad()
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  own.bodies[0].rank == 1 and own.bodies[1].rank == 2 and own.at[0] != own.at[1]
+  own.bodies[0].at = (12, 4.5)
+  own.bodies[1].at = (16.5, 4.5)
+  own.bodies[1].way = (2, 0)
+  for _ in 0..30 { tick(own = &own, gamepads = gamepads, onward = gates) }
+  not gates[1].waits and own.at[1] != none and own.bodies[0].apart.x > 2
+  own.bodies[0].at = (16.1, 4.5)
+  own.bodies[0].way = (2, 0)
+  own.bodies[1].at = (14, 7)
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  gates[0].waits and gates[1].waits and own.bodies[1].at.x > 16
+}
+
+// Who is out of sight for a while stands beside the first one again. Who comes when the first one is elsewhere goes on.
+example {
+  let own = stack(State)
+  let gates = stack([arrive; most])
+  let gamepads = stack([Gamepads.Gamepad?; most])
+  gamepads[0] = Gamepads.Gamepad()
+  gamepads[1] = Gamepads.Gamepad()
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  own.bodies[1].at = (14, 4)
+  for _ in 0..50 { tick(own = &own, gamepads = gamepads, onward = gates) }
+  own.fetched == 0 and own.bodies[1].at.x > 13
+  for _ in 0..20 { tick(own = &own, gamepads = gamepads, onward = gates) }
+  own.fetched == 1 and own.bodies[1].at.x < 5
+  own.at[0] = none
+  own.bodies[0] = Body()
+  gamepads[0] = none
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  gates[1].waits and not gates[0].waits
 }

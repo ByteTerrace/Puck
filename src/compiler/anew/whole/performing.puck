@@ -374,6 +374,7 @@ positional fn play_in(
   for one in made.worlds.used() {
     kept.push(&known, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
   }
+  f.edited.first = known.count
   let watch = stack(Stores.Watch)
   if not watch.arena.open(by = &m.system, first = 1 << 20) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
@@ -391,7 +392,7 @@ positional fn play_in(
       let edited = stack(Made)
       if worlds(&m, &s, paths.used(), &p, &edited) and Stores.publish(&m, p.root, edited.worlds.used()) {
         say_plans(&m, edited.worlds.used())
-        known.count = 0
+        // Those of earlier edits stay, since the log can still say that a world took one ([Stores.Edited]).
         for one in edited.worlds.used() {
           kept.push(&known, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
         }

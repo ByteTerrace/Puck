@@ -7,6 +7,9 @@ description: Use for work on the Puck compiler, engine, standard library, worlds
 
 ## Before editing
 
+With the [puck MCP tools](../../../src/puckc/README.md#coding-agents) use `rename`, `ask` and `check`, and `puckc` for any
+other command. Write no script around `puckc`. Without MCP the same commands work in a shell.
+
 - To rename a declaration, parameter or local, use `puckc rename`.
 - For a new parameter list, use `puckc change`. It can leave errors to fix.
 - To put a declaration in another module, use `puckc move`.
@@ -72,7 +75,8 @@ For pictures, start it with a window. Without MCP, send the same
 For a run that ends on its own, use `--ticks`. Use a separate `--out` to protect an existing save.
 
 Use [puckc why](../../../src/puckc/README.md#asking-why) for a stopped world or an unexpected
-field value. Add `--against` to find the first difference. For player input, give it the replay.
+field value. Add `--against` to find the first difference, and leave the field out to have every
+field that differs named. For player input, give it the replay.
 Use `puckc replay` to turn a run made with `--record` into a readable test.
 
 ## Performance
