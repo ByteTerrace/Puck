@@ -1834,7 +1834,8 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
   }
 }
 
-// Writes what each world holds in its last save to `state.txt`, and says it if [shows].
+// Writes what each world holds in its last save to `state.txt`, and says it if [shows]. One without a save of its own
+// `waits` in [told].
 positional fn say_all(
   m: &Shell.Shell,
   p: &Play,
@@ -1858,12 +1859,14 @@ positional fn say_all(
         else m.room.copy(entry.newer)
     let c = &checkpoint(&m, p.root, digest)[0] else {
       if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
+        m.room.push_all(&told, m.room.joined([name.text, " waits\n"]))
         if not shows { continue }
         Shell.say(name.text)
         Shell.say(" starts with a question, so it has no save of its own\n")
         continue
       }
       if Views.is_zero(of = entry.newer) and never_ticked(&m, log, name.text) {
+        m.room.push_all(&told, m.room.joined([name.text, " waits\n"]))
         if not shows { continue }
         Shell.say(name.text)
         Shell.say(" never ticked, so it has no save\n")

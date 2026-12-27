@@ -104,7 +104,8 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     let lines = stack(Texts.Cursor(rest = names.used()))
     while length(lines.rest) > 0 bound 4096 {
       let line = lines.read_part('\n')
-      if Texts.nth_part(line, ' ', 1) != "tick" or Texts.nth_part(line, ' ', 3) != "state" { continue }
+      let is_kept = Texts.nth_part(line, ' ', 1) == "tick" and Texts.nth_part(line, ' ', 3) == "state"
+      if not is_kept and Texts.nth_part(line, ' ', 1) != "waits" { continue }
       if all.count > 0 { m.room.push(&all, '+') }
       m.room.push_all(&all, Texts.nth_part(line, ' ', 0))
     }
