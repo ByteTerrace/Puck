@@ -59,15 +59,22 @@ export struct Bind {
   curve: fixed64 in 0..=1 = 0
 }
 
+/// No command goes farther than this in a tick.
+export const farthest = 256
+/// The longest tick, in microseconds.
+export const longest_tick = 100000000
+// When a command began is kept in so many steps of the tick.
+const began_steps = 256
+
 /// What a player wants in this tick.
 export struct Given {
   on: u32 = 0            /// A bit for each command that is on.
   began: u32 = 0         /// Those that began since the last tick, also if they are over again.
   ended: u32 = 0
-  way: fixed64x2 in -256..=256 = fixed64x2(0)            /// Where command 0 goes (+x right, +y down).
-  way_too: fixed64x2 in -256..=256 = fixed64x2(0)        /// Command 1,
-  way_third: fixed64x2 in -256..=256 = fixed64x2(0)      /// command 2,
-  way_last: fixed64x2 in -256..=256 = fixed64x2(0)       /// and command 3.
+  way: fixed64x2 in -farthest..=farthest = fixed64x2(0)            /// Where command 0 goes (+x right, +y down).
+  way_too: fixed64x2 in -farthest..=farthest = fixed64x2(0)        /// Command 1,
+  way_third: fixed64x2 in -farthest..=farthest = fixed64x2(0)      /// command 2,
+  way_last: fixed64x2 in -farthest..=farthest = fixed64x2(0)       /// and command 3.
   times: u64x4 = u64x4(0)          /// When each began. Read them with [began_at].
   touched: u16 = 0                 /// The control that went down last since the last tick, for who binds anew.
   took: GamepadModels.Family = .none  /// What the player took up since the last tick, if it is something else.
@@ -83,13 +90,13 @@ export fn has_begun(given: Given, command: u32 in 0..most) -> bool { return (giv
 /// Whether [command] ended since the last tick.
 export fn has_ended(given: Given, command: u32 in 0..most) -> bool { return (given.ended >> command) & 1 != 0 }
 
-/// Where in the tick [command] began, in steps of 1/256: 0 at its beginning. It is 0 too for one that did not begin.
+/// Where in the tick [command] began, in 1/256 of it: 0 at its beginning. It is 0 too for one that did not begin.
 export fn began_at(given: Given, command: u32 in 0..most) -> fixed64 in 0..1 {
-  return fixed64((given.times[command >> 3] >> ((command & 7) * 8)) & 0xFF) / 256
+  return fixed64((given.times[command >> 3] >> ((command & 7) * 8)) & (began_steps - 1)) / began_steps
 }
 
 /// Where one of the first commands goes.
-export fn way(given: Given, command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
+export fn way(given: Given, command: u32 in 0..ways) -> fixed64x2 in -farthest..=farthest {
   return match command { 0 { given.way } 1 { given.way_too } 2 { given.way_third } 3 { given.way_last } }
 }
 
@@ -120,7 +127,9 @@ const most_steps = 1000000
 // How long a tap is at most, how long a hold is at least, and how near two presses are, in milliseconds.
 const usual_after: [u16; 5] = [0, 250, 400, 300, 0]
 
-fn time_of(bind: Bind) -> u32 { return u32(if bind.after != 0 then bind.after else usual_after[u8(bind.how)]) * 1000 }
+fn time_of(bind: Bind) -> u32 {
+  return u32(if bind.after != 0 then bind.after else usual_after[u8(bind.how)]) * Controls.millisecond
+}
 
 fn is_down(r: &Reader, control: u32 in 0..Controls.most) -> bool {
   return (r.down[control >> 6] >> (control & 63)) & 1 != 0
@@ -354,7 +363,7 @@ export fn taken(r: &Reader, of: u32) -> u32 {
 
 /// Tells in [given] what came of all since the last call, for a tick that began at [from] and takes [span]
 /// microseconds, and begins anew. The members of [given] that no control has stay as they are.
-export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000, given: &Given) {
+export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=longest_tick, given: &Given) {
   r.come(binds = binds, now = wrap(from + span))
   given.on = r.on
   given.began = r.began
@@ -364,7 +373,7 @@ export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000,
     if (r.began >> c) & 1 == 0 { continue }
     let after = wrap(r.began_when[c] - from)
     // What came while the last tick was still at work belongs to its end, and so to the beginning of this one.
-    let part = if after >= Controls.half_round then 0 else min(u64(after) * 256 / span, 255)
+    let part = if after >= Controls.half_round then 0 else min(u64(after) * began_steps / span, began_steps - 1)
     bytes[c >> 3] = bytes[c >> 3] | (part << ((c & 7) * 8))
   }
   given.times = (bytes[0], bytes[1], bytes[2], bytes[3])
@@ -393,9 +402,9 @@ fn longest(r: &Reader, binds: [Bind], asked: &[u8; Controls.most]) {
 
 // Where a command goes by all its rows: sticks and keys together go no farther than the farthest of them alone can, and what
 // moved is added.
-fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
+fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fixed64x2 in -farthest..=farthest {
   var rests: fixed64x2 in -64..=64 = fixed64x2(0)
-  var moves: fixed64x2 in -256..=256 = fixed64x2(0)
+  var moves: fixed64x2 in -farthest..=farthest = fixed64x2(0)
   var most_far: fixed64 in 0..=64 = 0
   for i in 0..min(length(binds), binds_most) {
     let bind = binds[i]
@@ -413,9 +422,9 @@ fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fi
     } else if Controls.is_motion(control) and control >= Controls.mouse {
       let to = &r.moved[(control - Controls.mouse) & 3]
       let unit: fixed64 = if control == Controls.mouse then mouse_steps else way_steps
-      let x = clamp(fixed64(clamp(to[0], -most_steps, most_steps)) * bind.scale / unit, -256, 256)
-      let y = clamp(fixed64(clamp(to[1], -most_steps, most_steps)) * bind.scale / unit, -256, 256)
-      moves = clamp(moves + (x, y * turned), -256, 256)
+      let x = clamp(fixed64(clamp(to[0], -most_steps, most_steps)) * bind.scale / unit, -farthest, farthest)
+      let y = clamp(fixed64(clamp(to[1], -most_steps, most_steps)) * bind.scale / unit, -farthest, farthest)
+      moves = clamp(moves + (x, y * turned), -farthest, farthest)
     } else {
       let far: fixed64 in -64..=64 = if control == Controls.left_trigger or control == Controls.right_trigger
           then pulled(value = r.triggers[control & 1], dead = bind.dead, curve = bind.curve) * bind.scale
@@ -435,7 +444,7 @@ fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fi
   }
   let far = Vectors.magnitude(v = rests)
   let kept: fixed64x2 = if far > most_far and far > 0 then rests * (most_far / far) else rests
-  return clamp(kept + moves, -256, 256)
+  return clamp(kept + moves, -farthest, farthest)
 }
 
 // What is left of a push of [part] behind the first [dead] of it, bent by [curve].
@@ -499,7 +508,11 @@ const tried: [Bind; 13] = [
 
 // Lets a control go down or up, [at] milliseconds after the beginning.
 positional fn does(t: &Trial, control: u32 in 0..Controls.most, down: bool, at: u32) {
-  let change = Controls.Change(control = u16(control), value = if down then 1 else 0, time = wrap(at * 1000))
+  let change = Controls.Change(
+    control = u16(control),
+    value = if down then 1 else 0,
+    time = wrap(at * Controls.millisecond),
+  )
   t.r.hear(binds = t.binds, change = change)
 }
 // Goes over to the end of the next tick of 16 ms.
@@ -666,6 +679,9 @@ export fn write(to: &Texts.Writer, binds: [Bind], names: [[u8]]) {
 const hows: [[u8]; 5] = ["", "tap", "hold", "double", "toggle"]
 const towards: [[u8]; 5] = ["", "left", "right", "up", "down"]
 
+// No table has more lines.
+const most_lines = 4096
+
 /// Reads what somebody wrote for the commands with these [names], and lets it take the place of what [binds] has for
 /// each command that the text names. Others keep their rows. Returns the number of the first line that says nothing
 /// which can be read, or 0. Such a line changes nothing. What stands behind a `#` is a remark.
@@ -679,7 +695,7 @@ export fn read(binds: &[Bind], text: [u8], names: [[u8]]) -> u32 {
   var wrong: u32 = 0
   var number: u32 = 0
   let left = stack(Texts.Cursor(rest = text))
-  while length(left.rest) != 0 bound 4096 else { return number } {
+  while length(left.rest) != 0 bound most_lines else { return number } {
     number = number + 1
     let line = left.read_part('\n')
     let words = Texts.trimmed(line[0..Texts.end_of_part(line, '#')])
