@@ -146,7 +146,9 @@ property(cells: [u64], key: u64) {
 }
 
 // The place where the search for [key] begins, of [places], which is a power of two.
-fn home(key: u64, places: u64 in 2..) -> u64 { return wrap(key * Multipliers.golden) >> (lzcnt(places - 1) & (bits(u64) - 1)) }
+fn home(key: u64, places: u64 in 2..) -> u64 {
+  return wrap(key * Multipliers.golden) >> (lzcnt(places - 1) & (bits(u64) - 1))
+}
 
 // Enters the first place of each cell of [cells], which go up, into [table], and returns how many places of the table
 // that takes, or 0 if it has not so many. A place holds one more than the place in [cells], and 0 where it is free.
@@ -431,7 +433,13 @@ property(
 }
 
 // The table of cells changes nothing of what comes out.
-property(seed: u32, count: u32 in 0..=tried, spread: fixed64 in 0.25..=16, size: fixed64 in 0..=2, budget: u32 in 0..=8) {
+property(
+  seed: u32,
+  count: u32 in 0..=tried,
+  spread: fixed64 in 0.25..=16,
+  size: fixed64 in 0..=2,
+  budget: u32 in 0..=8,
+) {
   let balls = stack([BoundingSphere; tried])
   drawn(seed = seed, count = count, spread = spread, size = size, balls = balls)
   let plain = stack(Room)

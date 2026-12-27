@@ -172,7 +172,9 @@ positional fn put_text(t: &Tree, own: Json.Text, at: u64, digest: u16, more: &Su
   more.push(&t.nodes, node)
 }
 
-positional fn digest_of(name: [u8]) -> u16 { return u16(wrap(Json.word_of(name) * Multipliers.golden) >> (bits(u64) - bits(u16))) }
+positional fn digest_of(name: [u8]) -> u16 {
+  return u16(wrap(Json.word_of(name) * Multipliers.golden) >> (bits(u64) - bits(u16)))
+}
 
 positional fn read_single(t: &Tree, r: &Json.Reader, at: u64, more: &Supplies.Supply) -> u64 {
   let c = r.text[at] else 0

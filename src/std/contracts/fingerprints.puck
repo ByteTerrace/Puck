@@ -74,12 +74,6 @@ example {
   let wanted = stack([u8; Xxh128.digest_bytes])
   Xxh128.hash(data = all, out = wanted)
   let got = stack([u8; Xxh128.digest_bytes])
-  of_state(
-    world = world,
-    t = 7,
-    rules = rules,
-    arena = arena,
-    out = got,
-  )
+  of_state(world = world, t = 7, rules = rules, arena = arena, out = got)
   got == wanted
 }
