@@ -160,3 +160,22 @@ property(seed: u32, rough: u32 in 0..=16, wet: u32 in 0..=16, y: i32 in 0..acros
   s.water[y][5] = clamp(s.water[y][5] + 1)
   differs(y = y, ground = s.ground, water = s.water, was_ground = s.was_ground, was_water = s.was_water) != none
 }
+
+// A single high spring on the seam gives a quarter to each side, including
+// the two neighbours on the opposite edges. Check the amounts independently.
+example {
+  let s = stack(Grids)
+  s.was_water[0][0] = 4096
+  s.was_ground[0][0] = 4096
+  for y in 0..across {
+    step(ground = &s.ground[y], water = &s.water[y], y = y, was_ground = s.was_ground, was_water = s.was_water)
+    differs(y = y, ground = s.ground, water = s.water, was_ground = s.was_ground, was_water = s.was_water) == none
+  }
+  s.water[0][0] == 0 and s.ground[0][0] == 4064
+  for side in 0..2 {
+    let i = if side == 0 then 1 else last
+    s.water[i][0] == 1024 and s.water[0][i] == 1024
+    s.ground[i][0] == 8 and s.ground[0][i] == 8
+  }
+  whole_water(s.water) == 4096 and whole_ground(s.ground) == 4096
+}
