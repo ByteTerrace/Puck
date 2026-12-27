@@ -23,7 +23,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if paths.count == 0 { return Usage.tell("format") }
   let files = stack(Lists.List(Shell.Path))
-  let missing = Workspace.list(&m, paths.used(), &files)
+  let missing = Workspace.list(&m, paths.used(), &files) else { return 1 }
   if missing != "" {
     let _ = Workspace.refuse(first = "path not found: `", second = missing, third = "`")
     return 2

@@ -374,7 +374,7 @@ positional fn explain(
   }
   // The images of the node and of the worlds.
   let files = stack(Lists.List(Shell.Path))
-  m.list(r.objects, false, &files)
+  if not m.list(r.objects, false, &files) { return }
   let images = stack(Lists.List(Image))
   for one in files.used() {
     let bytes = m.read(one.text) else ""

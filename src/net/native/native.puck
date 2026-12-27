@@ -96,10 +96,10 @@ fn open_file(path: ptr, how: u32) -> u64 {
   return match use {
     reads { Os.open_read(path = path) }
     begins {
-      let _ = Os.remove(path = path)
-      Os.open_over(path = path)
+      // One that stays would keep what it has behind the new bytes.
+      if Os.remove(path = path) or Os.absent() then Os.open_over(path = path) else 0
     }
-    goes_on { Os.open_over(path = path) }
+    goes_on { Os.open_present(path = path) }
   }
 }
 
@@ -115,7 +115,18 @@ fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
 }
 fn close_file(number: u64) { Os.close(file = number) }
 fn remove_file(path: ptr) -> u32 { return if Os.remove(path = path) then 1 else 0 }
-fn move_file(from: ptr, to: ptr) -> u32 { return if Os.rename(from = from, to = to) then 1 else 0 }
+
+fn move_file(from: ptr, to: ptr) -> u32 {
+  // Where a rename flushes nothing, the bytes have to be on the disk before a name leads to them.
+  if not Os.flushes_moves() {
+    let file = Os.open_read(path = from)
+    if file == 0 { return 0 }
+    let is_there = Os.sync(file = file)
+    Os.close(file = file)
+    if not is_there { return 0 }
+  }
+  return if Os.rename(from = from, to = to) then 1 else 0
+}
 
 // A file for this user alone, written beside the one that it takes the place of.
 fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {

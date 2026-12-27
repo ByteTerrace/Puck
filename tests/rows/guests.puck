@@ -1,0 +1,72 @@
+/// `tests/rows`: worlds that share too few rows, for `tests/consoletrials`.
+///
+///     puckc run tests/rows/guests.puck --fresh --seed 7 --ticks 3000
+///
+/// Twelve guests ask two functions of one house at the same tick, each question the first of its ask, and each function
+/// has four rows. A row that holds an answer goes to the next guest, also while the same guest still waits for the
+/// other function. In the end `Street.done` is 12.
+module House
+export state { quick: u32 = 0 slow: u32 = 0 }
+
+export fn nod(own: &State, who: asker in 0..4, n: u32) -> u32 {
+  sat(own.quick += 1)
+  return n
+}
+
+export script brew(who: asker in 0..4, n: u32) -> u32 {
+  wait 2 seconds
+  sat(slow += 1)
+  return n
+}
+
+world house {
+  rate 60
+  House()
+  export nod = House.nod
+  export brew = House.brew
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Guest
+import House
+
+input nod: House.nod
+input brew: House.brew
+
+export script stay(who: asker in 0..1) -> bool {
+  let _ = nod.ask(n = 1)
+  let _ = brew.ask(n = 1)
+  wait until not nod.waits
+  wait until not brew.waits
+  return true
+}
+
+world guest {
+  rate 60
+  port nod from house.nod
+  port brew from house.brew
+  Guest(nod = nod, brew = brew)
+  export stay = Guest.stay
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+module Street
+import Guest
+
+const all: u32 = 12
+input guests: [Guest.stay; all]
+export state { asked: bool = false done: u32 = 0 }
+
+tick {
+  for i in 0..all { if guests[i].answer != none { sat(done += 1) } }
+  if asked { return }
+  for i in 0..all { let _ = guests[i].ask() }
+  asked = true
+}
+
+world street {
+  rate 60
+  port guests from new guest.stay
+  Street(guests = guests)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

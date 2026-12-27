@@ -111,7 +111,11 @@ positional fn told_touch(
   let at = if now.is_down then now else was
   let place = wrap(i32((u32(at.y) << 16) | at.x))
   let code = Devices.contact_code(sort = sort, id = id, phase = phase)
-  if at.force != 65535 and not t.put(&ring, .force, code, at.force, time) { return was }
+  if at.force != 65535 {
+    // Only this thread writes. Once there are two places the contact cannot fail behind its force.
+    if wrap(ring.written.value - ring.taken.read()) >= sat(ring.capacity - 1) { return was }
+    if not t.put(&ring, .force, code, at.force, time) { return was }
+  }
   if not t.put(&ring, .contact, code, place, time) { return was }
   return if now.is_down then now else Touch()
 }
@@ -292,4 +296,20 @@ export positional fn comes_and_goes(d: &Device, comes: bool) {
   }
   d.step = 0
   d.due = 0
+}
+
+// One free event cannot carry both pressure and position. The next report can have different pressure.
+example {
+  let t = stack(Teller(device = 1, is_here = true))
+  let ring = stack(Devices.Ring)
+  let state = stack(Devices.Connected)
+  ring.open(0)
+  state.entries[0].device = 1
+  state.entries[0].is_here = true
+  ring.written.value = Devices.events_most - 1
+  t.tell(&ring, Report(touch = Touch(is_down = true, force = 123)), 0)
+  not ring.take(&state)
+  t.tell(&ring, Report(touch = Touch(is_down = true)), 1)
+  not ring.take(&state)
+  state.entries[0].contacts.all[0].force == 65535
 }

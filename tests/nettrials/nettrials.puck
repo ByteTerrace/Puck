@@ -1,14 +1,12 @@
-/// The trials of `src/std/net`, `src/azure` and `src/aws` on this machine, against stand-ins that check what they get:
+/// The trials of `src/std/net` and `src/azure` on this machine, against stand-ins that check what they get:
 ///
 ///     nettrials <folder>              runs everything, with files in the folder
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
 ///                                     ends with the page, with 0 if all held
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-raw module NetTrials takes Arenas, AwsCredentials, AwsTrials, AzureBlobs, AzureSignatures, AzureTrials, BlobStand, Bytes, Ciphers, CloudStand, Cpu, Credentials, Entra, EntraApps, EntraDevice, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, S3, Secrets, SecretsManager, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials
-import AwsTrials
+raw module NetTrials takes Arenas, AzureBlobs, AzureSignatures, AzureTrials, BlobStand, Bytes, Ciphers, Cpu, Credentials, Entra, EntraApps, EntraDevice, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, Secrets, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns, VectorTrials
 import AzureTrials
 import BlobStand
-import CloudStand
 import EntraStand
 import Jobs
 import Lists
@@ -17,6 +15,7 @@ import Native
 import Os
 import PageStand
 import Stands
+import StorageTrials
 import Surroundings
 import Texts
 import ThingStand
@@ -30,9 +29,7 @@ fn serve(given: ptr) {
     entra { EntraStand.authority(&t) }
     blobs { BlobStand.blobs(&t) }
     vault { BlobStand.vault(&t) }
-    host { if not EntraStand.host(&t) { let _ = CloudStand.host(&t) } }
-    cloud { CloudStand.cloud(&t) }
-    buckets { CloudStand.buckets(&t) }
+    host { let _ = EntraStand.host(&t) }
     page { PageStand.page(&t) }
   }
 }
@@ -113,14 +110,12 @@ entry(start: ptr) -> u32 {
     LiveTrials.all(&live)
     return finish(&live, &side)
   }
-  let port = if is_kept then (u32(Texts.parse_u64(text = third) else 18500) else 18500) else 0
+  let port = if is_kept then (u32(Texts.parse_u64(text = third) else 18502) else 18502) else 0
   let s = &Stands.open(folder, min(port, 65000), address(serve), is_kept or second == "loud")[0] else {
     Surroundings.say("The doors of the stand-ins do not open.\n")
     return 2
   }
   ThingStand.open_box(&s, .vault, "vault")
-  ThingStand.open_box(&s, .cloud, "secrets")
-  ThingStand.open_box(&s, .buckets, "uploads")
   if is_kept {
     Surroundings.say("The stand-ins are open.\n")
     if Texts.trimmed(Os.argument(start = start, index = 4, to = &word) else "") == "once" {
@@ -135,13 +130,11 @@ entry(start: ptr) -> u32 {
     spoken = Lists.List(memory = []),
     names = Lists.List(memory = []),
   ))
-  for text in stack([
-    CloudStand.key_secret, BlobStand.account_key, "made/up+", "made-up-refresh-", EntraStand.word, CloudStand.word
-  ]) {
+  for text in stack([BlobStand.account_key, "made-up-refresh-", EntraStand.word]) {
     base.room.push(&r.spoken, text)
   }
   VectorTrials.all(&r)
+  StorageTrials.resumed(&r)
   AzureTrials.all(&r)
-  AwsTrials.all(&r)
   return finish(&r, &side)
 }

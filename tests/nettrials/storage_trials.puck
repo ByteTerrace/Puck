@@ -144,7 +144,6 @@ positional fn conditions(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
 
 positional fn fetch(j: &Jobs.Job, method: [u8], url: [u8], body: [u8], response: &HttpRequests.Response) -> bool {
   let headers = j.room.copy(stack([Http.Header(name = "x-ms-blob-type", value = "BlockBlob")]))
-  // S3 signs no other header into a link than the host, and does not mind this one.
   let request = stack(HttpRequests.Request(
     message = Http.Request(method = method, url = url, body = body, sends_zero_length = method != "GET"),
     headers = headers,
@@ -305,4 +304,86 @@ export positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64
   Surroundings.close_file(file)
   Sha256.finish(h = &h, out = &to)
   return place
+}
+
+// ---- A download that goes on
+
+const two_parts: u64 = 12 << 20      // One of 8 MiB, and the rest.
+
+// Whether the second part breaks off, and how often a part was asked for.
+struct Half { breaks: bool asked: u32 }
+cell half
+
+// A service with one thing in it, which gives the parts of it that [half] lets through.
+fn give_halves(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
+  let c = &Storage.call_at(call)[0]
+  let thing = &Storage.thing_of(&c)[0]
+  let now = &Half(address(half))
+  thing.etag = "\"one\""
+  thing.size = two_parts
+  if act != u32(Storage.Act.get) { return 1 }
+  if now.breaks and c.from != 0 {
+    let _ = Jobs.at_address(job)[0].fail(.failed, ["the service broke off"])
+    return 0
+  }
+  now.asked = sat(now.asked + 1)
+  TrialRuns.fill(&c.into, c.from)
+  c.got = length(c.into)
+  return 1
+}
+
+/// Has a download break off, and go on beside notes that do not fit what lies in the file any more. What comes out has
+/// to be the thing each time: the call says that it is.
+export positional fn resumed(r: &TrialRuns.Run) {
+  if r.folder == "" { return }
+  TrialRuns.begin(&r, "a download that goes on")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let box = stack(Storage.Box(name = "halves", does = u64(address(give_halves))))
+  let how = stack(Storage.How(lanes = 1))
+  let thing = stack(Storage.Thing)
+  let now = &Half(address(half))
+  let path = j.room.joined([r.folder, "/halves.bin"])
+  let part = j.room.joined([path, ".part\0"])
+  let notes = j.room.joined([path, ".parts\0"])
+  let h = stack(Sha256.Hasher(u8))
+  let some: &[u8] = j.room.zeros(1 << 20)
+  Sha256.begin(h = &h)
+  for k in 0..two_parts >> 20 {
+    TrialRuns.fill(&some, k << 20)
+    Sha256.update(h = &h, data = some)
+  }
+  let right = stack([u8; 32])
+  Sha256.finish(h = &h, out = &right)
+
+  now.breaks = true
+  let is_first = Storage.download_file(&j, &box, "one", path, &how, &thing)
+  let kept = j.file(j.room.joined([path, ".parts"]), 1 << 20) else ""
+  TrialRuns.hold(&r, "a download that breaks off leaves notes", not is_first and kept != "", "")
+  now.breaks = false
+  now.asked = 0
+  let is_on = Storage.download_file(&j, &box, "one", path, &how, &thing)
+  TrialRuns.works(&r, &j, "it goes on where it stopped", is_on and now.asked == 1 and is_right(&j, path, right))
+
+  // The program ended between the move of the file and the removal of its notes.
+  let _ = Surroundings.keep_file(notes, kept)
+  let is_again = Storage.download_file(&j, &box, "one", path, &how, &thing)
+  TrialRuns.works(&r, &j, "notes without their file are taken for nothing", is_again and is_right(&j, path, right))
+
+  // The power went, and the disk has the notes and the length of the file, but not the bytes.
+  now.breaks = true
+  let _ = Storage.download_file(&j, &box, "one", path, &how, &thing)
+  let file = Surroundings.open_file(part, .goes_on)
+  let _ = Surroundings.write_file(file, 0, j.room.zeros(8 << 20))
+  Surroundings.close_file(file)
+  now.breaks = false
+  let is_whole = Storage.download_file(&j, &box, "one", path, &how, &thing)
+  TrialRuns.works(&r, &j, "bytes that are not as noted are fetched again", is_whole and is_right(&j, path, right))
+
+  for name in stack([part, notes, j.room.joined([path, "\0"])]) { let _ = Surroundings.remove_file(name) }
+  TrialRuns.end_job(&j)
+}
+
+positional fn is_right(j: &Jobs.Job, path: [u8], right: [u8; 32]) -> bool {
+  let sum = stack([u8; 32])
+  return digest_file(&j, path, &sum) == two_parts and sum == right
 }

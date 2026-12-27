@@ -1,5 +1,5 @@
-/// What a service gave a program to be let in with, and where that is kept until it is over: a token, or a pair of
-/// keys. [Credentials] asks for one and hands it on. Whoever writes a credential of a new kind fills a [Grant].
+/// What a service gave a program to be let in with, and where that is kept until it is over. [Credentials] asks for one
+/// and hands it on. Whoever writes a credential of a new kind fills a [Grant].
 ///
 /// The memory of a kept grant belongs to a heap that all threads share, under the lock of [Jobs]. A new one is put in
 /// its place once it has come, and then the old one is wiped.
@@ -7,12 +7,9 @@ module Admissions
 import Lists
 import Secrets
 
-/// What a program is let in with. A token is [value] alone. Keys are [id], [value] and, if they are for a time, the
-/// text of the [session].
+/// What a program is let in with.
 export struct Grant {
-  value: Secrets.Secret      /// The token, or the secret key.
-  id: Secrets.Secret         /// The public name of the key.
-  session: Secrets.Secret
+  value: Secrets.Secret      /// The token, or a key.
   proof: Secrets.Secret      /// The token that says who signed in (OpenID Connect), if one came along.
   expires: u64 = 0           /// The second since 1970 at which it is over, or 0 if it never is.
   refresh_at: u64 = 0        /// When to get a new one ahead of that.

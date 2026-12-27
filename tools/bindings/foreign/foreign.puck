@@ -163,7 +163,7 @@ const system_insides: [[u8]] = ["/usr/include/x86_64-linux-gnu", "/usr/include"]
 // The newest version of a package that has [file], or an empty text.
 positional fn newest(m: &Shell.Shell, package: [u8], file: [u8]) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
-  m.list(package, true, &all)
+  if not m.list(package, true, &all) { return "" }
   var best: [u8] = ""
   var most: u64 = 0
   for one in all.used() {
@@ -223,7 +223,7 @@ positional fn vulkan_path(m: &Shell.Shell) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
   let sdk = m.variable("VULKAN_SDK")
   if sdk != "" { m.room.push(&all, Shell.Path(text = sdk)) }
-  if sdk == "" and Shell.system == "win" { m.list("C:/VulkanSDK", true, &all) }
+  if sdk == "" and Shell.system == "win" and not m.list("C:/VulkanSDK", true, &all) { return "" }
   var found: [u8] = ""
   for one in all.used() {
     for inside in insides {

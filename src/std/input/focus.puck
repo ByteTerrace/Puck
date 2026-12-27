@@ -269,6 +269,17 @@ export fn takes(p: &Router, player: u32 in 0..people, control: u32 in 0..Control
   return is_mine or was
 }
 
+/// The buttons of a disconnected gamepad disappear together. A synthetic release could complete a tap.
+export positional fn forget_pad(p: &Router, player: u32 in 0..people) {
+  let own = &p.own[player]
+  for control in Controls.first_button..Controls.first_button + 32 {
+    let keep = ~(1u64 << (control & 63))
+    own.down[control >> 6] = own.down[control >> 6] & keep
+    own.taken[control >> 6] = own.taken[control >> 6] & keep
+  }
+  own.reader.forget_pad(binds = p.binds)
+}
+
 positional fn has_down(own: &Own, control: u32 in 0..Controls.most) -> bool {
   return control == 0 or (own.down[control >> 6] >> (control & 63)) & 1 != 0
 }
@@ -378,7 +389,7 @@ export fn press(p: &Router, id: u32 in 0..=mouse, down: bool, window: fixed64x2,
     return false
   }
   if id == mouse and p.is_alone() { return false }
-  let found = under(p = &p, window = screen, point = point).part
+  let found = under(p = &p, window = window, point = point).part
   if found.of == .control {
     let command = found.number & 31
     p.held[id] = u8(command)
@@ -419,6 +430,13 @@ fn begin(p: &Router) {
   for i in 0..3 { all[i] = shown[i] }
   p.bind_as_usual()
   p.arrange(all)
+}
+
+example {
+  let p = stack(Router)
+  begin(p = &p)
+  not p.press(id = mouse, down = true, window = (1600, 800), point = (1400, 600))
+  p.holder(0).id == chat_id
 }
 
 fn hits(p: &Router, x: i32 in 0..=4000, y: i32 in 0..=4000) -> bool {

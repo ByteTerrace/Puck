@@ -67,7 +67,7 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   let folder = m.room.joined([root, "/worlds/", one.world])
   let files = stack(Lists.List(Shell.Path))
   let from = m.room.joined([home, "/worlds/", one.world])
-  m.list(from, false, &files)
+  if not m.list(from, false, &files) { return "its files cannot be listed" }
   for file in files.used() {
     let text = m.read(file.text) else {
       return m.room.joined(["cannot read `", file.text, "`: ", m.why()])
@@ -88,7 +88,7 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   c.said = m.room.joined([root, "/", one.world, ".txt"])
   // `--fresh` keeps the log of a store, and what is counted here is what this run says there.
   let stores = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([root, "/run"]), true, &stores)
+  if not m.list(m.room.joined([root, "/run"]), true, &stores) { return "its stores cannot be listed" }
   for store in stores.used() { Shell.remove(m.room.joined([store.text, "/log.txt"])) }
   if not begin(&m, &c, folder, root, ["--fresh"]) { return "cannot start it" }
   let store = saves(&m, &c, path, front, back)

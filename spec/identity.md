@@ -1,8 +1,7 @@
 # Credentials and storage
 
 What the modules of [`src/std/net`](../src/std/net) promise to a program, and what the section of a service has to give
-them. [Azure](../src/azure/README.md) and [AWS](../src/aws/README.md) are two such sections. No name of a vendor stands
-in the standard modules.
+them. [Azure](../src/azure/README.md) is such a section. No name of a vendor stands in the standard modules.
 
 None of it is for a world. What it does depends on the machine and on a service, so the checker refuses it in a
 simulation ([`E002`](../cases/refused/E002-net.puck)). What a world needs from outside comes to a tick as an input.
@@ -15,13 +14,14 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 |---|---|---|
 | `gives` | `(job, own, want, to) -> u32` | gets a grant for what is wanted, or notes in the job why not. 1 if it did. |
 | `applies` | `(job, own, want, request, grant) -> u32` | puts the grant on a request. 0 stands for `Authorization: Bearer`. |
-| `hears` | `(job, own, want, response) -> u32` | reads a refusal (400, 401 or 403). 1 if a changed want is worth one more request. |
+| `hears` | `(job, own, want, response) -> u32` | reads a refusal (401 or 403). 1 if a changed want is worth one more request. |
 
-- A grant is got for one `Want`: scope, origin, region, tenant and claims. It goes to `Want.origin` alone, compared by
+- A grant is got for one `Want`: scope, origin, tenant and claims. It goes to `Want.origin` alone, compared by
   scheme, host and port, on every try. No redirect is followed.
 - All jobs of a base share the kept grants, under the SHA-256 of the name and `key` of the credential and of scope,
-  region, tenant and claims. Explicit claims stay separate. A challenge replaces the refused grant.
-  The origin is checked for each request. Grants on behalf of a caller have the token of that caller in it.
+  tenant and claims. The origin is not in it, as it is checked for each request. A grant that a service turned down is
+  replaced by the new one. Grants on behalf of a caller have the token of that caller in the `key`.
+- A kept grant that is over gives its place to the next one. So the table has as many as are good at a time.
 - From `refresh_at` on one thread gets a new grant, and the others go on with the old one. Where a service names no such
   time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. If that
   fails, the old one holds, and the next try is 30 seconds later. A kept grant with 30 seconds or less left is not used again. A new one, and a token that the program
@@ -30,7 +30,7 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
   at most `tries` + 2 times.
 - A chain asks its members in their order. `unavailable` passes to the next one. Every other failure ends the chain. The
   member that gave a grant puts it on the request and hears the answer. The reason names each member asked.
-  With `sticks`, as the usual chains of Azure and AWS have it, the first member that gave a grant is the only one that is
+  With `sticks`, as the usual chain of Azure has it, the first member that gave a grant is the only one that is
   asked from then on.
 
 ## 2. A request
@@ -38,7 +38,7 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | Rule | Value |
 |---|---|
 | TLS | that of the system, with its checks, always. No option turns it off. |
-| Without TLS | only to loopback and to the fixed addresses of metadata services ([`Trusted`](../src/std/net/trusted.puck)) |
+| Without TLS | only to loopback and to the fixed address of a metadata service ([`Trusted`](../src/std/net/trusted.puck)) |
 | Tried again | no connection, a broken answer, silence, and 408, 429, 500, 502, 503, 504 |
 | Tries, pause | 4, and 0.8 s doubled each time, a fifth more or less; or `Retry-After` up to 60 s |
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
@@ -74,7 +74,6 @@ place at the end.
 | memory of a job | requests and answers | wiped by `begin` and `close` |
 | a file, if the program calls `keep_in` | grants of credentials with `lasts` | Windows: DPAPI for the user. Linux: AES-256-GCM with a key in the keyring of the desktop, else refused, or with the consent of the program a file of mode 0600 |
 | `sessionStorage` of a page, if it calls `keep_in` | the same | open to every script of that origin, and gone with the window |
-| `~/.aws/sso/cache`, `~/.aws/login/cache` | sign-ins that the tools of AWS share | in the form of those tools |
 
 ## 5. What it never does
 
@@ -84,7 +83,6 @@ place at the end.
   sign-in. A server that has to know its caller must check the signature itself, or let the authority do that, as on
   behalf of a caller.
 - In a page it takes no secret of an application, no certificate and no key of an account or a user.
-- It does not ask version 1 of the metadata service of AWS.
 
 ## 6. The system behind it
 

@@ -3,7 +3,6 @@ raw module AzureTrials
 import AzureBlobs
 import AzureChains
 import AzureSignatures
-import AwsTrials
 import Admissions
 import BlobStand
 import Credentials
@@ -14,6 +13,8 @@ import EntraStand
 import Http
 import HttpRequests
 import Jobs
+import JsonTrees
+import Jwts
 import KeyVaults
 import Lists
 import ManagedIdentities
@@ -822,7 +823,7 @@ positional fn refusals(r: &TrialRuns.Run) {
   make_app(&r, &j, &app)
   let _ = Entra.client_credentials(&j, &who, &app, &stack(Entra.Options))
   let elsewhere = stack(HttpRequests.Request(
-    message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .cloud), "/"])),
+    message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .vault), "/"])),
   ))
   let want = stack(Credentials.Want(scope = AzureBlobs.scope, origin = TrialRuns.origin(&r, .blobs)))
   let is_sent = Credentials.send(&j, &who, &want, &elsewhere, &response)
@@ -1033,8 +1034,12 @@ positional fn visitors(r: &TrialRuns.Run) {
     StorageTrials.large(&r, &j, &box, .blobs, 32 << 20)
   }
   TrialRuns.begin(&r, "with the sign-in of a visitor")
-  // The keys of a pool for the same visitor, by the token that says who they are.
-  AwsTrials.visitor(&r, &j, &who, AzureBlobs.scope)
+  // It says who they are, for a service that takes the word of the authority for that.
+  let claims = stack(JsonTrees.Tree)
+  let is_known = Credentials.get(&j, &who, &stack(Credentials.Want(scope = AzureBlobs.scope)), &grant)
+      and Jwts.claims(&j, Secrets.reveal(grant.proof), &claims)
+      and claims.text_of("kind") == "id"
+  TrialRuns.works(&r, &j, "the token that says who they are comes with the grant", is_known)
   TrialRuns.end_job(&j)
 }
 

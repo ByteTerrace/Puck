@@ -1,6 +1,6 @@
-/// Days and seconds since 1970 as text, and back: RFC 3339 (`2015-08-30T12:36:00Z`), the date of HTTP (RFC 9110,
-/// section 5.6.7, `Sun, 30 Aug 2015 12:36:00 GMT`), and the short form of ISO 8601 that the signatures of AWS have
-/// (`20150830T123600Z`). All are in UTC. Seconds go from the start of 1970 to the end of 9999.
+/// Days and seconds since 1970 as text, and back: RFC 3339 (`2015-08-30T12:36:00Z`), and the date of HTTP (RFC 9110,
+/// section 5.6.7, `Sun, 30 Aug 2015 12:36:00 GMT`). Both are in UTC. Seconds go from the start of 1970 to the end of
+/// 9999.
 ///
 /// Where the seconds come from is the business of the caller. A world has no clock.
 module Dates
@@ -91,21 +91,6 @@ export fn rfc3339(seconds: u64 in 0..seconds_end, to: &[u8; longest]) -> [u8] {
     w.write("--T::"[i..i + 1])
     w.write_padded(value = parts[i], least = 2)
   }
-  w.write("Z")
-  return w.shortened()
-}
-
-/// Returns [seconds] as AWS signs them, `20150830T123600Z`. The first eight letters are the day.
-export fn basic(seconds: u64 in 0..seconds_end, to: &[u8; longest]) -> [u8] {
-  let at = moment_of(seconds)
-  let w = stack(Texts.Writer(to = to))
-  w.write_padded(value = at.year, least = 4)
-  w.write_padded(value = at.month, least = 2)
-  w.write_padded(value = at.day, least = 2)
-  w.write("T")
-  w.write_padded(value = at.hour, least = 2)
-  w.write_padded(value = at.minute, least = 2)
-  w.write_padded(value = at.second, least = 2)
   w.write("Z")
   return w.shortened()
 }
@@ -203,12 +188,10 @@ export fn read_http(text: [u8]) -> u64? {
 property(seconds: u64 in 0..seconds_end) {
   read_rfc3339(text = rfc3339(seconds = seconds, to = &stack([u8; longest]))) == seconds
   read_http(text = http(seconds = seconds, to = &stack([u8; longest]))) == seconds
-  length(basic(seconds = seconds, to = &stack([u8; longest]))) == 16
 }
 
 example {
   rfc3339(seconds = 1440938160, to = &stack([u8; longest])) == "2015-08-30T12:36:00Z"
-  basic(seconds = 1440938160, to = &stack([u8; longest])) == "20150830T123600Z"
   http(seconds = 1440938160, to = &stack([u8; longest])) == "Sun, 30 Aug 2015 12:36:00 GMT"
   read_rfc3339(text = "2019-11-09T13:34:41.123Z") == 1573306481
   read_rfc3339(text = "2019-11-09T13:34:41+01:00") == 1573302881

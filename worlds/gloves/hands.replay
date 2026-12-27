@@ -33,6 +33,6 @@ seed 7
 220  touch 1 up 700 340
 230  key tab
 240  text Hello, # 1!
-260  holds gloves 85605be35bb277b15e52757138bf4f64
-300  holds gloves 2fefe98efc9f72fa96a5edb2a2a76fd5
+260  holds gloves 5d72251cb9c84ca765967868a3f25d88
+300  holds gloves f4c47ba7d022942c874c8c00cca1092d
 300  end
