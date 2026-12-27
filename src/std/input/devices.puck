@@ -146,7 +146,7 @@ export struct Contact {
 }
 
 /// Contacts, and how hard the next one of the stream presses.
-export struct Contacts { all: [Contact; contacts_most] force: u16 }
+export struct Contacts { all: [Contact; contacts_most] force: u16? }
 
 /// The input of one player. The first one has the keyboard, the mouse and the screen too ([Keys]).
 export struct Slot {
@@ -173,6 +173,7 @@ export struct Slot {
   motion: [i32; 5]
   is_moved: bool               // Whether the gamepad has told any motion.
   rest_turns: [i32; 2]
+  missed_touches: u32
   contacts: Contacts           /// Fingers on the touchpads of the gamepad.
   /// All that happened since the last [rest], in its order.
   changes: [Controls.Change; changes_most]
@@ -197,6 +198,8 @@ export struct Keys {
   tapped_at: u32
   taps: bool
   tap_pressed: bool
+  second: bool
+  second_with_mouse: bool
   /// What was typed and nobody took yet.
   waiting: [u32; waiting_most]
   first: u32
@@ -266,6 +269,7 @@ positional fn renew(state: &Connected) {
     let slot = &state.entries[k]
     if slot.turn == state.focus.turn_of(k) { continue }
     slot.turn = state.focus.turn_of(k)
+    slot.missed_touches = 0
     slot.buttons = .none
     slot.pressed = .none
     slot.turned = 0
@@ -289,6 +293,8 @@ positional fn renew(state: &Connected) {
     keys.clicked = 0
     keys.taps = false
     keys.tap_pressed = false
+    keys.second = false
+    keys.second_with_mouse = false
     keys.typed = 0
     keys.composed_count = 0
     for i in 0..contacts_most { keys.contacts.all[i] = Contact() }
@@ -386,6 +392,7 @@ positional fn goes(state: &Connected, player: u32 in 0..4, event: &Event) {
     let is_on = Controls.is_pushed(value = event.value, was = focus.is_down(player, control))
     if focus.takes(player = player, control = control, down = is_on, time = time) { return }
   }
+  if event.kind == .contact and not state.admits(player, &event) { return }
   slot.changed(&event)
 }
 
@@ -568,8 +575,8 @@ positional fn touched(c: &Contacts, event: &Event) -> u32 in 0..contacts_most? {
       else event.value & 0xFFFF)
   let y = i32(if sort == .finger or sort == .pen or sort == .mouse then i32(Controls.upper(event.value))
       else (event.value >> 16) & 0xFFFF)
-  let force = c.force
-  c.force = 65535
+  let force = c.force else 65535
+  c.force = none
   if phase == .begin and own == none {
     let free = first(for i in 0..contacts_most where c.all[i].sort == .none) else { return none }
     c.all[free] = Contact(
@@ -606,6 +613,36 @@ positional fn settle(c: &Contacts) {
   }
 }
 
+// Screen and pad share one list in a seat. Keep a place through the tick that tells of the lift.
+positional fn admits(state: &Connected, player: u32 in 0..4, event: &Event) -> bool {
+  if event.code >> 10 != u16(Phase.begin) { return true }
+  let slot = &state.entries[player]
+  var count: u32 = 0
+  for i in 0..contacts_most {
+    if slot.contacts.all[i].sort != .none { count += 1 }
+    if player == 0 and state.keys.contacts.all[i].sort != .none { count += 1 }
+  }
+  if count < contacts_most { return true }
+  sat(slot.missed_touches += 1)
+  if event.device == 0 { state.keys.contacts.force = none } else { slot.contacts.force = none }
+  return false
+}
+
+// Remember the transition even if one finger lifts again before the tick.
+positional fn began_touch(keys: &Keys, sort: PlayerDevices.Sort) {
+  if sort != .finger and sort != .mouse { return }
+  var fingers: u32 = 0
+  var mouse: u32 = 0
+  for i in 0..contacts_most {
+    let one = &keys.contacts.all[i]
+    if one.ended { continue }
+    if one.sort == .finger { fingers += 1 }
+    if one.sort == .mouse { mouse = 1 }
+  }
+  if sort == .finger and fingers == 2 { keys.second = true }
+  if fingers + mouse == 2 { keys.second_with_mouse = true }
+}
+
 // Takes a contact of the screen.
 positional fn touch(state: &Connected, event: &Event) {
   let keys = &state.keys
@@ -620,11 +657,16 @@ positional fn touch(state: &Connected, event: &Event) {
     let to: fixed64x2 = (Controls.lower(event.value), Controls.upper(event.value))
     let is_mine = state.focus.press(id = id, down = phase == 0, window = state.size_of(), point = to)
     state.renew()
-    if is_mine { return }
+    if is_mine {
+      keys.contacts.force = none
+      return
+    }
   }
+  if not state.admits(0, &event) { return }
   let at = keys.contacts.touched(&event) else { return }
   let one = &keys.contacts.all[at]
   keys.here = true
+  if phase == u16(Phase.begin) { keys.began_touch(one.sort) }
   if one.sort == .mouse { return }
   slot.uses(.touch)
   if one.began and not one.is_told and not one.ended {
@@ -745,7 +787,9 @@ positional fn drag(state: &Connected, phase: Phase, time: u32) {
     value = Controls.pair(keys.pointer[0], keys.pointer[1]),
     time = time,
   ))
-  let _ = keys.contacts.touched(&event)
+  if not state.admits(0, &event) { return }
+  let _ = keys.contacts.touched(&event) else { return }
+  if phase == .begin { keys.began_touch(.mouse) }
 }
 
 // The window has lost the keyboard: nothing on it is held any more.
@@ -861,7 +905,6 @@ fn by_finger(state: &Connected, now: u32, no_mouse: bool) -> Played {
     let one = &keys.contacts.all[i]
     if (one.sort != .finger and not (no_mouse and one.sort == .mouse)) or one.ended { continue }
     count = sat(count + 1)
-    if one.began and count > 1 { as.pressed = .east }
     if let was = oldest {
       if was < contacts_most and wrap(one.since - keys.contacts.all[was].since) < 0x80000000 { continue }
     }
@@ -875,6 +918,7 @@ fn by_finger(state: &Connected, now: u32, no_mouse: bool) -> Played {
     }
   }
   if count > 1 { as.buttons = .east }
+  if (if no_mouse then keys.second_with_mouse else keys.second) { as.pressed = .east }
   if keys.taps and wrap(now - keys.tapped_at) < tap_holds { as.buttons = as.buttons | .south }
   if keys.tap_pressed { as.pressed = as.pressed | .south }
   return as
@@ -928,6 +972,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
   var devices = PlayerDevices.State(
     gamepad = state.gamepad_of(player = player, now = now, all = false),
     took = slot.took,
+    missed_touches = slot.missed_touches,
   )
   if slot.is_here and (slot.power != .unknown) {
     devices.power = slot.power
@@ -1104,22 +1149,16 @@ export fn given_of(
   if slot.count >= changes_most { state.catch_up(&reader, binds, player, now) }
   // A finger stands for a gamepad, unless the table says itself what fingers do.
   let has_fingers = any(for it in binds where it.control >= Controls.first_finger and it.control <= Controls.pen)
-  if player == 0 and not has_fingers {
-    let finger = by_finger(state = &state, now = now, no_mouse = false)
-    let is_used = finger.x != 0 or finger.y != 0 or finger.buttons != .none or finger.pressed != .none
-    if is_used or state.keys.taps {
-      let to = Controls.pair(clamp(finger.x, -32767, 32767), clamp(finger.y, -32767, 32767))
-      reader.hear(binds = binds, change = Controls.Change(control = Controls.left_stick, value = to, time = now))
-      for nth in 0u32..2 {
-        let one = Gamepads.Buttons(1u32 << nth)
-        let control = Controls.first_button + nth
-        if finger.pressed & one != .none {
-          reader.hear(binds = binds, change = Controls.Change(control = control, value = 1, time = now))
-        }
-        if finger.buttons & one == .none and slot.buttons & one == .none {
-          reader.hear(binds = binds, change = Controls.Change(control = control, value = 0, time = now))
-        }
-      }
+  if player == 0 {
+    let finger = if has_fingers then Played() else by_finger(state = &state, now = now, no_mouse = false)
+    let to = if finger.x == 0 and finger.y == 0 then slot.sticks[0]
+        else Controls.pair(clamp(finger.x, -32767, 32767), clamp(finger.y, -32767, 32767))
+    if reader.sticks[0] != to { tells(&reader, binds, Controls.left_stick, to, now) }
+    for nth in 0u32..2 {
+      let one = Gamepads.Buttons(1u32 << nth)
+      let control = Controls.first_button + nth
+      if finger.pressed & one != .none { tells(&reader, binds, control, 1, now) }
+      if (finger.buttons | slot.buttons) & one == .none { tells(&reader, binds, control, 0, now) }
     }
   }
   reader.take(
@@ -1136,7 +1175,7 @@ export fn given_of(
 /// Puts what was typed into [words], as much as there is room for.
 export fn words_of(state: &Connected, words: &TextInput.Text) {
   let k = &state.keys
-  while k.typed != 0 bound 64 else { return } {
+  for i in 0..min(k.typed, TextInput.typed_most) {
     let scalar = k.waiting[k.first % waiting_most]
     if scalar < Utf8.scalar_end and not words.type(scalar) { break }
     let _ = k.type_from()
@@ -1154,7 +1193,11 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
 }
 
 /// Forgets what was typed, where nobody wrote.
-export fn forget_words(state: &Connected) { state.keys.typed = 0 }
+export fn forget_words(state: &Connected) {
+  state.keys.typed = 0
+  state.keys.composed_count = 0
+  state.keys.caret = 0
+}
 
 /// Ends a turn of [player] at [now]: whoever asks next gets what happens from here on.
 export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
@@ -1165,6 +1208,7 @@ export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
   slot.count = 0
   slot.rested_at = now
   slot.contacts.settle()
+  slot.missed_touches = 0
   if player != 0 { return }
   let keys = &state.keys
   keys.struck = 0
@@ -1172,6 +1216,8 @@ export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
   keys.wheels = 0
   keys.clicked = 0
   keys.tap_pressed = false
+  keys.second = false
+  keys.second_with_mouse = false
   if keys.taps and wrap(now - keys.tapped_at) >= tap_holds { keys.taps = false }
   keys.contacts.settle()
   if keys.told[0] != 0 {
@@ -1494,4 +1540,83 @@ example {
   t.state.gamepad_of(player = 0, now = 5000, all = false).buttons == .north
   t.state.entries[1].buttons == .none and t.state.entries[1].count == 0
   t.state.mine_of(player = 1, now = 5000) == Bindings.Given()
+}
+
+// Lifting a drag gives the stick back, even when the gamepad sends no new report.
+example {
+  let t = stack(Trial)
+  let reader = stack(Bindings.Reader)
+  let binds = stack([Bindings.Bind(control = Controls.left_stick)])
+  t.begins()
+  t.says(.gamepad, 5, 7, 1, 0)
+  t.says(.axis, 0, 7, -32767, 0)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .begin), 0, 0, 1)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .move), 0, 100, 2)
+  not t.takes()
+  t.state.given_of(reader = &reader, binds = binds, player = 0, now = 16000).way.x > 0
+  t.state.rest(player = 0, now = 16000)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .end), 0, 100, 20)
+  not t.takes()
+  t.state.given_of(reader = &reader, binds = binds, player = 0, now = 32000).way.x == -1
+}
+
+// A newly arriving pad finger cannot displace the end of an admitted screen stroke.
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.gamepad, 5, 7, 1, 0)
+  for i in 0u32..contacts_most { t.says(.contact, contact_code(sort = .finger, id = i, phase = .begin), 0, 0, 0) }
+  not t.takes()
+  t.state.rest(player = 0, now = 16000)
+  t.says(.contact, contact_code(sort = .right_touchpad, id = 0, phase = .begin), 7, 0, 17)
+  t.says(.contact, contact_code(sort = .finger, id = 11, phase = .end), 0, 100, 18)
+  not t.takes()
+  let now = t.state.devices_of(player = 0, now = 32000, moves = false)
+  let last = PlayerDevices.touch(devices = now, nth = 11) else { return false }
+  last.id == 11 and last.ended and now.missed_touches == 1
+  t.state.rest(player = 0, now = 32000)
+  t.says(.contact, contact_code(sort = .right_touchpad, id = 0, phase = .begin), 7, 0, 33)
+  not t.takes()
+  let next = t.state.devices_of(player = 0, now = 48000, moves = false)
+  let pad = PlayerDevices.touch(devices = next, nth = 0) else { return false }
+  pad.sort == .right_touchpad and pad.began and next.missed_touches == 0
+}
+
+// A new second finger can occupy a place before the surviving finger.
+example {
+  let t = stack(Trial)
+  t.begins()
+  let first_down = contact_code(sort = .finger, id = 1, phase = .begin)
+  t.says(.contact, first_down, 0, 0, 0)
+  t.says(.contact, contact_code(sort = .finger, id = 2, phase = .begin), 0, 0, 1)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .cancel), 0, 0, 2)
+  not t.takes()
+  t.state.gamepad_of(player = 0, now = 16000, all = false).pressed == .east
+  t.state.rest(player = 0, now = 16000)
+  t.says(.contact, first_down, 0, 0, 17)
+  not t.takes()
+  let pad = t.state.gamepad_of(player = 0, now = 32000, all = false)
+  pad.buttons == .east and pad.pressed == .east
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.contact, contact_code(sort = .finger, id = 0, phase = .begin), 0, 0, 0)
+  not t.takes()
+  t.state.keys.contacts.all[0].force == 65535
+}
+
+// A full field of single-byte letters still leaves the composition visible.
+example {
+  let t = stack(Trial)
+  t.begins()
+  for i in 0..=TextInput.typed_most { t.ring.put_scalar(kind = .text, scalar = 'a', time = 0) }
+  t.says(.composing, 0, 0, 1, 0)
+  t.ring.put_scalar(kind = .composing, scalar = 'b', time = 0)
+  not t.takes()
+  let words = stack(TextInput.Text)
+  t.state.words_of(words = &words)
+  words.typed_count == TextInput.typed_most and t.state.keys.typed == 1
+  TextInput.composed(text = words) == "b" and words.caret == 1
 }
