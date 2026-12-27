@@ -79,7 +79,9 @@ fn reaches(p: float32x2, depth: float32, light: float32, soft: float32) -> float
 }
 
 pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
-  vertex(i: vertex_index) -> (position, on: float32x2) { ((corners[i], 0, 1), corners[i]) }
+  vertex(i: vertex_index) -> (position, on: float32x2) {
+    ((if latest(game.is_rush) then float32x2(2) else corners[i], 0, 1), corners[i])
+  }
   fragment(on: float32x2) -> color0 {
     let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
     let light = float32(shown(game.now.light))
@@ -232,6 +234,7 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
 // The stones of the lane, warm and with the most contrast. The red light falls on them where nothing keeps it off.
 pass lane: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, lo: float32x2, hi: float32x2, slat: float32) {
+    if latest(game.is_rush) { return ((2, 2, 0, 1), (0, 0), (0, 0), (0, 0), 0) }
     let b = Canyon.blocks[n]
     let lo: float32x2 = (float32(b.lo.x), float32(b.lo.y))
     let hi: float32x2 = (float32(b.hi.x), float32(b.hi.y))
@@ -281,6 +284,7 @@ pass lane: graphics(screen) {
 // The shadows that hold: a slab of violet dark, torn where the light eats at it.
 pass rafts: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, left: float32, right: float32) {
+    if latest(game.is_rush) { return ((2, 2, 0, 1), (0, 0), 0, 0) }
     let c = Canyon.column(k = min(n, Canyon.columns - 1))
     let light = float32(shown(game.now.light))
     let grows = 1 / (1 - float32(Canyon.share))
@@ -325,6 +329,7 @@ const plants: u32 = 72
 // What lives here gives light, and shuts in the red. So the only place that is alive is the one in which one can hide.
 pass living: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: float32, alive: float32) {
+    if latest(game.is_rush) { return ((2, 2, 0, 1), (0, 0), 0, 0) }
     let k = float32(n)
     let x = -7 + k * 1.72 + rough(at = (k * 0.73 + 0.31, 0.5)) * 1.6
     let size = 0.55 + rough(at = (k * 1.91 + 0.17, 0.3)) * 0.5
@@ -380,6 +385,7 @@ fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
 // The egg, the husk of one who fell, the one who plays, and in her night the egg that the small one carries.
 pass figures: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, n: u32) {
+    if latest(game.is_rush) { return ((2, 2, 0, 1), (0, 0), 0) }
     let hero = (float32(shown(game.now.hero.now.at.x)), float32(shown(game.now.hero.now.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
     let shell: float32x2 = (float32(latest(game.now.hero.husk.at.x)), float32(latest(game.now.hero.husk.at.y)))
@@ -475,7 +481,9 @@ pass figures: graphics(screen, blend = over) {
 
 // What stands before the lane, nearly black.
 pass before: graphics(screen, blend = over) {
-  vertex(i: vertex_index) -> (position, on: float32x2) { ((corners[i], 0, 1), corners[i]) }
+  vertex(i: vertex_index) -> (position, on: float32x2) {
+    ((if latest(game.is_rush) then float32x2(2) else corners[i], 0, 1), corners[i])
+  }
   fragment(on: float32x2) -> color0 {
     let p = Layers.behind(
       view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y)))),

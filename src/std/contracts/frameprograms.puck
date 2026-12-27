@@ -30,7 +30,7 @@ export const tests_depth: u32 = 1
 export const is_kernel: u32 = 2
 /// What [Pass.shown] has for a pass that reads no field.
 export const nothing: u32 = greatest(u32)
-export const most_passes: u32 = 16
+export const most_passes: u32 = 32
 /// The elements in one group of a kernel.
 export const group_size: u32 = 64
 /// A kernel whose results take up to so many words is told with a picture of the console (`spec/console.md` §4), so
