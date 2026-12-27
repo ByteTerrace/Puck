@@ -1,0 +1,39 @@
+/// A word by which one thread tells another that something is there. Plain loads and stores of two threads have no
+/// order ([the language](../../../spec/lang.md#memory-and-processors)): a thread can see a new count and still find old
+/// data behind it, or give a place back before it is done reading there. So whoever hands something on writes that
+/// first and then the word with [publish], and whoever takes it reads the word with [read] and only then the rest.
+///
+///     struct Ring { written: SharedWords.Word taken: SharedWords.Word events: [Event; most] }
+///
+///     // The thread that writes:
+///     ring.events[ring.written.value % most] = event
+///     ring.written.publish(wrap(ring.written.value + 1))
+///
+///     // The thread that reads, and gives each place back when it is done with that:
+///     if ring.taken.value == ring.written.read() { return none }
+///     let event = ring.events[ring.taken.value % most]
+///     ring.taken.publish(wrap(ring.taken.value + 1))
+///
+/// These are for modules that are not `raw`: such a one has `load_acquire` and `store_release` by itself. On x86-64
+/// they are a plain `mov`.
+raw module SharedWords
+
+/// A word that one thread writes and others read. Zeros are a word of 0.
+export struct Word {
+  /// The number. Only the thread that writes it reads it like this.
+  value: u64 = 0
+}
+
+/// Returns the number of [word], which another thread writes. What that thread wrote before it published the number can
+/// be read now.
+export positional fn read(word: &Word) -> u64 { return load_acquire(u64, address(word.value)) }
+
+/// Writes [value] to [word]. Another thread that [read]s it finds all that this one wrote before, and this one is done
+/// with all that it read before.
+export positional fn publish(word: &Word, value: u64) { store_release(u64, address(word.value), value) }
+
+example {
+  let word = stack(Word)
+  word.publish(7)
+  word.read() == 7 and word.value == 7
+}

@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
+raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, SharedWords, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, Stills
 import AtomicBitSets
 import Boots
 import Bytes
@@ -243,7 +243,7 @@ state {
   unplayable: bool = false  // The node does not start for want of what a replay in text needs, which the player can give.
   ended: u32 = 0   // How many of the worker, platform, save and sound threads have exited or failed to start.
   saver: Saver
-  agreed: bool = false  // The resumed worlds are known to be of one instant; no world ticks before that.
+  agreed: u32 = 0       // The resumed worlds are known to be of one instant; no world ticks before that.
   unmade: bool = false  // A world's part of the edit under way could not be prepared.
   harmed: u32 = 0  // 1 + the place of a world whose code had a fault outside of a tick, until [mend].
   again: u32 = 0   // 1 once an edit left every plan as it is, so that only the stopped worlds have to try again.
@@ -407,7 +407,7 @@ positional fn become(node: &State, w: &World, state: WorldState) {
       let left = atomic_add(u32, address(node.worlds[by].children), 0xffffffff)
     }
   }
-  w.state = state
+  store_release(WorldState, address(w.state), state)
   // The place of a world that the index has stays its own.
   if state != .none or w.lost or w.refused { return }
   node.lasting.remove(i)
@@ -417,7 +417,34 @@ positional fn become(node: &State, w: &World, state: WorldState) {
 // Gives w's candidate its next state. That comes last too, so the thread that it goes to finds w in the set.
 positional fn hand(node: &State, w: &World, state: CandidateState) {
   node.switching.set(number = w.index, on = state == .made or state == .ready or state == .moved)
-  w.candidate.state = state
+  store_release(CandidateState, address(w.candidate.state), state)
+}
+
+// ---- Words between the threads
+
+// Plain loads and stores of two threads have no order, so a word that hands something on is written with `store_release`
+// behind what it stands for, or by an atomic step, and read with `load_acquire` in front of that. These read the words
+// that more than one thread asks for.
+
+// Where w stands ([become]).
+positional fn standing(w: &World) -> WorldState { return load_acquire(WorldState, address(w.state)) }
+
+// How far w's candidate is ([hand]).
+positional fn candidate_state(w: &World) -> CandidateState {
+  return load_acquire(CandidateState, address(w.candidate.state))
+}
+
+// Whether w has an offer that the worker has yet to take.
+positional fn has_offer(w: &World) -> bool {
+  return load_acquire(u32, address(w.offer.asked)) != load_acquire(u32, address(w.offer.taken))
+}
+
+// How many switches the boot schedule still has for w, with the one that lies in its offer ([queue_boot]).
+positional fn switches_left(w: &World) -> u32 { return load_acquire(u32, address(w.scheduled)) }
+
+// Whether frames may still show g, which its world has left ([leave_plan]).
+positional fn is_retiring(g: &Generation) -> bool {
+  return load_acquire(GenerationState, address(g.state)) == .retiring
 }
 // The replay that plays all worlds, and what its players do.
 struct Replaying {
@@ -1068,7 +1095,7 @@ positional fn is_there(state: WorldState) -> bool {
 positional fn has_state(w: &World) -> bool { return w.state.is_there() }
 
 // Returns true if w ticks when its time comes.
-positional fn runs(w: &World) -> bool { return w.state == .active and not w.done }
+positional fn runs(w: &World) -> bool { return w.standing() == .active and not w.done }
 
 // Returns true if a question of another world started w, which ends with the answer. In a replay of its own it plays alone.
 positional fn is_started(w: &World) -> bool {
@@ -1076,7 +1103,7 @@ positional fn is_started(w: &World) -> bool {
 }
 
 // Returns true if w ticks no more, whatever the author changes: its replay is over, or its state is lost.
-positional fn has_ended(w: &World) -> bool { return w.state == .dormant or w.damaged }
+positional fn has_ended(w: &World) -> bool { return w.standing() == .dormant or w.damaged }
 
 positional fn chain_first(w: &World, g: &Generation) {
   let h = stack(Sha256.Hasher(u8))
@@ -1116,7 +1143,7 @@ positional fn world_of(node: &State, source: [u8]) -> u32 in 0..worlds_most? {
     next = at + 1
     if node.families[at] != begins { continue }
     let w = &node.worlds[at]
-    if w.state != .none and w.family() == family { return at }
+    if w.standing() != .none and w.family() == family { return at }
   }
   return none
 }
@@ -1166,7 +1193,7 @@ positional fn seat(node: &State, w: &World, i: u32 in 0..worlds_most) {
 // not here.
 positional fn starter_of(node: &State, w: &World) -> u32 in 0..worlds_most? {
   let by = w.by else { return none }
-  return if node.worlds[by].state != .none and node.worlds[by].id == w.identity.maker then by else none
+  return if node.worlds[by].standing() != .none and node.worlds[by].id == w.identity.maker then by else none
 }
 
 // Returns the index of the world that source names in a port or ask of w. For a world that a question started, that is the
@@ -1259,7 +1286,7 @@ positional fn adopt(node: &State) {
 positional fn begun_by(node: &State, k: &Kit, slot: u64, number: u64) -> u32 in 0..worlds_most? {
   let held = &k.begun[slot] else { return none }
   let i = held.world
-  let there = held.number == number and node.ids[i] == held.id and node.worlds[i].state != .none
+  let there = held.number == number and node.ids[i] == held.id and node.worlds[i].standing() != .none
   return if there then i else none
 }
 
@@ -1330,7 +1357,7 @@ positional fn link(node: &State) {
     next = at + 1
     let w = &node.worlds[at]
     w.ask = Plans.none
-    if not w.is_started() or (not w.has_state() and w.state != .preparing) { continue }
+    if not w.is_started() or (not w.has_state() and w.standing() != .preparing) { continue }
     let by = node.starter_of(&w) else { continue }
     let x = &node.worlds[by]
     if not x.has_state() { continue }
@@ -1439,7 +1466,7 @@ positional fn show_first(node: &State) {
 // Returns true if the players of this machine can have places in w. A world that plays a replay of its own has
 // the players of that, whatever their marks say.
 positional fn has_devices(w: &World) -> bool {
-  return w.has_state() and w.state != .pattern and Views.is_zero(of = w.replay)
+  return w.has_state() and w.standing() != .pattern and Views.is_zero(of = w.replay)
 }
 
 // Returns true if the state of a world gives a player the place that the table has.
@@ -1599,7 +1626,7 @@ positional fn export_in(w: &World, port: &Plans.Port) -> u32? {
 
 // Returns the index of the function in w's plan that ask asks for, or none.
 positional fn answer_of(w: &World, p: &Plans.Plan, ask: &Plans.Ask) -> u32? {
-  if w.state == .none or w.generations[w.current].state == .free { return none }
+  if w.standing() == .none or w.generations[w.current].state == .free { return none }
   return view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.answered(
     key = export_of(ask.source),
     question = ask.question.name,
@@ -2143,8 +2170,8 @@ positional fn standings(node: &State, to: &[u8]) -> [u8] {
         plan = w.generations[w.current].plan,
         tick = w.tick,
         rate = w.rate_of(),
-        state = if w.state == .pattern then .pattern
-            else if w.state == .stopped then .stopped
+        state = if w.standing() == .pattern then .pattern
+            else if w.standing() == .stopped then .stopped
             else if w.runs() then .runs
             else .ended,
         is_shown = at == node.front,
@@ -2191,7 +2218,7 @@ positional fn asked_world(
   at: u32 in 0..worlds_most,
 ) -> u32 in 0..worlds_most? {
   let of = &node.worlds[at]
-  if step.key_bytes == 0 or of.state != .pattern { return at }
+  if step.key_bytes == 0 or of.standing() != .pattern { return at }
   let key = step.given[step.key_at..u64(step.key_at) + step.key_bytes] else { return none }
   let identity = stack(Identities.Identity)
   let id = stack([u8; 32])
@@ -2270,7 +2297,7 @@ positional fn serve_ask(
   if step.at != 0 and w.tick >= step.at { return answered(&node, &o, &room, step, own, "", "that tick is over") }
   if length(tape(&w)) != 0 { return answered(&node, &o, &room, step, own, "", "that world plays a recording") }
   if not w.runs() {
-    let why = if w.state == .pattern
+    let why = if w.standing() == .pattern
         then "a port starts worlds of this family for each question, and only that world can ask them"
         else "that world does not tick"
     return answered(&node, &o, &room, step, own, "", why)
@@ -2304,7 +2331,7 @@ positional fn ask_for_console(node: &State) {
       continue
     }
     var at = named
-    if step.key_bytes != 0 and node.worlds[named].state == .pattern {
+    if step.key_bytes != 0 and node.worlds[named].standing() == .pattern {
       let key = step.given[step.key_at..u64(step.key_at) + step.key_bytes] else { continue }
       at = node.keyed_place(&node.worlds[named], key) else { continue }
     }
@@ -2806,7 +2833,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
   let p = &k.plan
   w.input = Piece(at = 0, bytes = 0)
   let line = stack(Texts.Writer(to = w.around[g.around].input_of()))
-  Inputs.begin(w = &line, t = t, plan = g.plan[0..if w.candidate.state == .moved then 32 else 0])
+  Inputs.begin(w = &line, t = t, plan = g.plan[0..if w.candidate_state() == .moved then 32 else 0])
   let first = line.used
   let play = tape(&w)
   if length(play) != 0 {
@@ -2904,7 +2931,7 @@ positional fn keep_replay(host: Host, w: &World) {
     log_world(host, &w, "its replay could not be stored")
     return
   }
-  let failed = if w.state == .stopped and w.kept.ticks > w.tick then ", and the last one failed" else ""
+  let failed = if w.standing() == .stopped and w.kept.ticks > w.tick then ", and the last one failed" else ""
   let full = if w.kept.full then ", as many as a replay holds" else ""
   say(host, &w, "recorded # ticks as %$$", w.kept.ticks, 0, name, failed, full)
 }
@@ -2975,7 +3002,7 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   w.chain_next(&g, t, input)
   if slot != null {
     // Frames can blend the two halves only if the plan that they show has the same fields.
-    let shown = &w.generations[if w.candidate.state == .moved then w.candidate.left else w.current]
+    let shown = &w.generations[if w.candidate_state() == .moved then w.candidate.left else w.current]
     let flags: u32 = if shown.schema == g.schema then 1 else 0
     Plans.copies(list = p.shown, source = state, to = PresentBuffers.current_state(slot = slot, count = g.present))
     PresentBuffers.publish(region = g.region(), slot = slot, count = g.present, t = t, schema = g.schema, flags = flags)
@@ -3021,16 +3048,16 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   }
   node.due_at(i = i, at = w.time())
   if w.asks != node.asking.contains(i) { node.asking.set(number = i, on = w.asks) }
-  if node.held.contains(i) and w.scheduled == 0 { node.held.remove(i) }
+  if node.held.contains(i) and w.switches_left() == 0 { node.held.remove(i) }
   if length(w.begun_of()) != 0 { node.starting.add(i) }
   node.finished(&w)
   if i == node.front { stage_of(host, &node, &w) }
   request_of(host, &node, &w)
   // A world that replays alone says what each tick came to (`spec/input.md` §3).
   if length(tape(&w)) != 0 { say(host, &w, "tick # chain % state %", w.tick, 0, w.chain, w.hash, "") }
-  if w.candidate.state == .moved {
+  if w.candidate_state() == .moved {
     leave_plan(host, &node, &w)
-  } else if w.scheduled != 0 and (w.tick == w.offer.at or w.waits()) {
+  } else if w.switches_left() != 0 and (w.tick == w.offer.at or w.waits()) {
     call_worker(host, &node, &w)      // It waits for the worker now, or a switch that came too late is reported.
   }
 }
@@ -3252,7 +3279,7 @@ positional fn called_so(node: &State, name: [u8]) -> u32 in 0..worlds_most? {
     let at = node.lasting.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.state != .none and w.family() == name { return at }
+    if w.standing() != .none and w.family() == name { return at }
   }
   return none
 }
@@ -3317,7 +3344,7 @@ positional fn rests(w: &World) -> bool {
 
 // Lets w go on where it was, now that there is a question for it.
 positional fn rouse(node: &State, w: &World) {
-  if not w.keyed or not w.done or w.state != .active { return }
+  if not w.keyed or not w.done or w.standing() != .active { return }
   w.done = false
   w.heard = w.tick
   node.go_on(&w, node.after)
@@ -3355,7 +3382,7 @@ positional fn leave_plan(host: Host, node: &State, w: &World) {
   // Publish the new scene to the frame thread; the plan that was left is freed once frames release it.
   let was = atomic_exchange(u64, address(w.shown), (g.number << 2) | u64(w.current))
   let others = atomic_add(u32, address(node.retiring), 1)
-  a.state = .retiring
+  store_release(GenerationState, address(a.state), .retiring)
   w.behind = false
   w.candidate.at = w.tick
   node.hand(&w, .switched)
@@ -3367,7 +3394,7 @@ positional fn leave_plan(host: Host, node: &State, w: &World) {
 // the [begin] of a module that this plan added.
 positional fn fail_tick(host: Host, node: &State, w: &World) {
   w.failed = w.current
-  if w.candidate.state == .moved {
+  if w.candidate_state() == .moved {
     let due = w.time()
     w.current = w.candidate.left
     w.postpone(due)      // The plan before can have another rate.
@@ -3399,7 +3426,7 @@ positional fn report_stop(host: Host, node: &State, w: &World) {
   let form = if kept then "stopped after tick #: tick # of plan % failed: $; its input is %"
       else "stopped after tick #: tick # of plan % failed: $"
   say(host, &w, form, w.tick, wrap(w.tick + 1), w.generations[w.failed].plan[0..4], why, name)
-  if w.candidate.state == .moved {
+  if w.candidate_state() == .moved {
     // The tick thread has gone back to the plan before. Refuse this one, now that its input is stored.
     w.note("its first tick failed: $", why)
     refused(host, &node, &w)
@@ -3419,9 +3446,9 @@ positional fn try_again(node: &State) {
     let at = node.switching.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.candidate.state != .moved { continue }
+    if w.candidate_state() != .moved { continue }
     if w.waits_for_edit() { node.go_on(&w, node.after) }
-    if w.state == .active { after = max(after, sat(w.time() + 1)) }
+    if w.standing() == .active { after = max(after, sat(w.time() + 1)) }
   }
   next = 0
   for _ in 0..worlds_most {
@@ -3443,14 +3470,15 @@ positional fn go_on(node: &State, w: &World, time: u64) {
   node.become(&w, .active)
 }
 
-positional fn waits_for_edit(w: &World) -> bool { return w.state == .stopped and not w.damaged }
+positional fn waits_for_edit(w: &World) -> bool { return w.standing() == .stopped and not w.damaged }
 
 // Decides whether the node ends without being asked to, also after a world has stopped. Nothing else decides this.
 //
 // - A run of a fixed number of ticks, or of a replay as a text, ends once no world is left to take them. So does one of
 //   replays in bytes if a world of them was refused. Else the last tick stays in the window.
 // - An author who runs the worlds (`puckc run`) edits them: the node waits for the edit of a stopped world, even if no
-//   other world ticks.
+//   other world ticks. If a save could not be had, the window stays and its title says so. Without a window the node ends
+//   and tells it.
 // - A player cannot go on without the world in the window: the node saves every world and ends with a message.
 // - A server has no window: its other worlds go on.
 positional fn ends_by_itself(node: &State) -> bool {
@@ -3463,10 +3491,10 @@ positional fn ends_by_itself(node: &State) -> bool {
       next = at + 1
       if node.worlds[at].waits_for_edit() { return false }
     }
-    return true
+    return Os.headless() or not node.gave_up
   }
   let shown = &node.worlds[node.front]
-  if shown.state != .stopped or shown.watched == 0 { return false }
+  if shown.standing() != .stopped or shown.watched == 0 { return false }
   node.unshown = .world_failed
   return true
 }
@@ -3508,7 +3536,7 @@ positional fn restore_states(host: Host, node: &State, w: &World) {
       "",
       "",
     )
-    if x.state == .active { node.become(&x, .stopped) }
+    if x.standing() == .active { node.become(&x, .stopped) }
   }
 }
 
@@ -3517,7 +3545,7 @@ positional fn restore_states(host: Host, node: &State, w: &World) {
 
 // Returns true while w waits to switch together with the other worlds of an edit.
 positional fn edited(w: &World) -> bool {
-  return w.candidate.state == .ready and not w.candidate.exact and w.has_state()
+  return w.candidate_state() == .ready and not w.candidate.exact and w.has_state()
 }
 
 positional fn edits(node: &State) -> bool {
@@ -3539,7 +3567,7 @@ positional fn answers_wait(node: &State) -> bool {
     let at = node.asking.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.state != .active { continue }
+    if w.standing() != .active { continue }
     let q = stack(Question)
     let decided = stack(Decided)
     while next_question(w.asks_of(), w.state_of(), &q) bound 4294967295 {
@@ -3562,7 +3590,7 @@ positional fn switch_together(host: Host, node: &State) {
     let at = node.switching.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.candidate.state == .made or (w.edited() and w.state == .active and wrap(w.tick + 1) < w.candidate.at) {
+    if w.candidate_state() == .made or (w.edited() and w.standing() == .active and wrap(w.tick + 1) < w.candidate.at) {
       return
     }
   }
@@ -3594,7 +3622,7 @@ positional fn switch_together(host: Host, node: &State) {
     node.move(&w)
     node.finished(&w)
     // No tick of its own ends the switch.
-    if w.done or w.state == .pattern { leave_plan(host, &node, &w) }
+    if w.done or w.standing() == .pattern { leave_plan(host, &node, &w) }
   }
   if bad == none { node.try_again() }
 }
@@ -3602,7 +3630,7 @@ positional fn switch_together(host: Host, node: &State) {
 // Switches w before the tick that its boot schedule names (`spec/release.md` §4).
 positional fn switch_on_time(host: Host, node: &State, w: &World) {
   let t = wrap(w.tick + 1)
-  if w.candidate.state != .ready or not w.candidate.exact or t < w.candidate.at { return }
+  if w.candidate_state() != .ready or not w.candidate.exact or t < w.candidate.at { return }
   if t > w.candidate.at {
     // Only the tick thread transitions a ready candidate to missed.
     node.hand(&w, .missed)
@@ -3698,7 +3726,7 @@ positional fn mend(host: Host, node: &State) {
 }
 
 // Returns true if w is a pattern that has not ticked. The worker also asks before w is made one ([activate]).
-positional fn is_unbegun(w: &World) -> bool { return w.tick == 0 and (w.sleeps or w.state == .pattern) }
+positional fn is_unbegun(w: &World) -> bool { return w.tick == 0 and (w.sleeps or w.standing() == .pattern) }
 
 // Makes the candidate w's plan, once its arena is filled. Its next tick names the plan in its input.
 positional fn move(node: &State, w: &World) {
@@ -3776,7 +3804,7 @@ positional fn paced(node: &State, w: &World) {
 }
 
 // Returns true if w has its first plan and has not been activated yet.
-positional fn prepared(w: &World) -> bool { return w.state == .preparing and w.candidate.state == .ready }
+positional fn prepared(w: &World) -> bool { return w.standing() == .preparing and w.candidate_state() == .ready }
 
 // Returns true if w is a world of the boot that is prepared and is to tick.
 positional fn starts(w: &World) -> bool { return prepared(&w) and w.row != 0 and not w.sleeps }
@@ -3785,7 +3813,7 @@ positional fn starts(w: &World) -> bool { return prepared(&w) and w.row != 0 and
 // if it had not been closed. A world that retries a busy file and for which [agree] does not wait joins later. Returns
 // true while the first tick must wait.
 positional fn starts_together(host: Host, node: &State, now: u64) -> bool {
-  if not node.agreed { return true }
+  if load_acquire(u32, address(node.agreed)) == 0 { return true }
   var some = false
   var next: u32 = 0
   for _ in 0..worlds_most {
@@ -3802,7 +3830,7 @@ positional fn starts_together(host: Host, node: &State, now: u64) -> bool {
     let at = node.held.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.state == .active and w.waits() { return true }
+    if w.standing() == .active and w.waits() { return true }
   }
   return false
 }
@@ -3889,7 +3917,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
       let at = node.used.first_from(next) else { break }
       next = at + 1
       let w = &node.worlds[at]
-      if not w.is_started() or (w.state != .active and w.state != .stopped) { continue }
+      if not w.is_started() or (w.standing() != .active and w.standing() != .stopped) { continue }
       if not node.is_awaited(&w) { leave(host, &node, &w) }
     }
   }
@@ -3932,7 +3960,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     let at = node.going.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.state == .leaving or (w.state == .gone and (w.keyed or Views.is_zero(of = w.from))) { return false }
+    if w.standing() == .leaving or (w.standing() == .gone and (w.keyed or Views.is_zero(of = w.from))) { return false }
   }
   next = 0
   for _ in 0..worlds_most {
@@ -3954,15 +3982,15 @@ positional fn settle_patterns(host: Host, node: &State) {
     let at = node.lasting.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.sleeps and (w.state == .active or w.state == .stopped) and not w.damaged and not w.is_stuck() {
+    if w.sleeps and (w.standing() == .active or w.standing() == .stopped) and not w.damaged and not w.is_stuck() {
       if w.tick != 0 {
         log_world(host, &w, "it sleeps, because a port starts worlds of its own from its family now")
       }
       node.become(&w, .pattern)
       w.absent = true
-      if w.candidate.state == .moved { leave_plan(host, &node, &w) }
+      if w.candidate_state() == .moved { leave_plan(host, &node, &w) }
       node.rename()
-    } else if not w.sleeps and w.state == .pattern {
+    } else if not w.sleeps and w.standing() == .pattern {
       w.absent = false
       node.moving.add(at)
       node.go_on(&w, node.after)
@@ -3972,7 +4000,7 @@ positional fn settle_patterns(host: Host, node: &State) {
       homes[count] = at
       count += 1
     }
-    if played == none and w.has_state() and w.state != .pattern { played = at }
+    if played == none and w.has_state() and w.standing() != .pattern { played = at }
   }
   if count == 0 { homes[0] = played else { return } }
   node.homes = homes
@@ -4000,7 +4028,7 @@ positional fn let_go(host: Host, node: &State, x: &World) {
     let i = node.begun_by(&k, slot, k.begun[slot].number) else { continue }
     let w = &node.worlds[i]
     // One that is still being prepared is looked at once it is ready.
-    if (w.state == .active or w.state == .stopped) and not node.is_awaited(&w) { leave(host, &node, &w) }
+    if (w.standing() == .active or w.standing() == .stopped) and not node.is_awaited(&w) { leave(host, &node, &w) }
   }
 }
 
@@ -4010,7 +4038,7 @@ positional fn is_awaited(node: &State, w: &World) -> bool {
   if w.keyed { return true }
   let by = node.starter_of(&w) else { return false }
   let x = &node.worlds[by]
-  if not x.has_state() { return x.state == .preparing }
+  if not x.has_state() { return x.standing() == .preparing }
   let ask = &x.asks_of()[w.ask] else { return false }
   return open_question(record_of(&ask, w.place, x.state_of())) == w.number
 }
@@ -4030,7 +4058,7 @@ positional fn begin_asked(host: Host, node: &State, x: &World, now: u64) -> bool
     if not ask.begins() or ask.function == Plans.none { continue }
     let named: u32 in 0..worlds_most = ask.world else { continue }
     let of = &node.worlds[named]
-    if of.state != .pattern { continue }
+    if of.standing() != .pattern { continue }
     if let there = node.begun_by(&k, u64(ask.first) + q.place, q.number) {
       node.rouse(&node.worlds[there])
       continue
@@ -4141,7 +4169,7 @@ positional fn leave(host: Host, node: &State, w: &World) {
       let i = node.begun_by(&k, slot, k.begun[slot].number) else { continue }
       let one = &node.worlds[i]
       if one.keyed or count == worlds_most { continue }
-      if one.state != .active and one.state != .stopped { continue }
+      if one.standing() != .active and one.standing() != .stopped { continue }
       node.ticking[count] = i
       count += 1
     }
@@ -4187,7 +4215,7 @@ positional fn clear_out(host: Host, node: &State, w: &World) {
   for k in 0..3 { release(host, &node, &w.generations[k]) }
   for k in 0..2 { vacate(host, &node, .worlds, &w.around[k].memory) }
   node.hand(&w, .none)
-  w.offer.taken = w.offer.asked
+  store_release(u32, address(w.offer.taken), load_acquire(u32, address(w.offer.asked)))
   node.retry = 0
 }
 
@@ -4210,7 +4238,7 @@ positional fn free_gone(host: Host, node: &State) {
     let at = node.going.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.state != .gone or not (w.keyed or Views.is_zero(of = w.from)) { continue }
+    if w.standing() != .gone or not (w.keyed or Views.is_zero(of = w.from)) { continue }
     node.become(&w, .none)
     node.retry = 0
     ring_ticks(host, &node)
@@ -4345,7 +4373,7 @@ positional fn tell_times(host: Host, node: &State) {
     next = at + 1
     let w = &node.worlds[at]
     let ticks = sat(w.tick - w.resumed)
-    if w.state != .active or ticks == 0 { continue }
+    if w.standing() != .active or ticks == 0 { continue }
     let slowest = Texts.decimal(w.slowest, stack([u8; Texts.longest_number]))
     say(host, &w, "# ticks took # ns each, and the slowest $", ticks, w.spent / ticks, slowest, "", "")
   }
@@ -4357,7 +4385,7 @@ positional fn tell_times(host: Host, node: &State) {
 // Returns true if the next tick of w must wait for a switch of the boot schedule: the first tick of this run, and any of a
 // replay, because the plan before would come to other states.
 positional fn waits(w: &World) -> bool {
-  return w.scheduled != 0 and w.offer.at == wrap(w.tick + 1) and (w.tick == w.resumed or length(tape(&w)) != 0)
+  return w.switches_left() != 0 and w.offer.at == wrap(w.tick + 1) and (w.tick == w.resumed or length(tape(&w)) != 0)
 }
 
 // Returns true if w does not tick until the worker has brought it to another plan, so that the worker can read its state.
@@ -4381,13 +4409,13 @@ positional fn activate(host: Host, node: &State, w: &World, now: u64) {
   node.saver.at = min(node.saver.at, sat(now + save_every))
   w.done = w.has_answered() or w.rests()
   w.absent = w.sleeps or stopped
-  if w.scheduled != 0 { node.held.add(i) }
+  if w.switches_left() != 0 { node.held.add(i) }
   if w.is_asking() { node.asking.add(i) }
   node.moving.add(i)
   if length(w.begun_of()) != 0 { node.starting.add(i) }
   node.become(&w, if stopped then .stopped else if w.sleeps then .pattern else .active)
   if w.row != 0 { node.rename() } else { node.link_world(&w) }
-  if w.candidate.state == .moved {
+  if w.candidate_state() == .moved {
     if w.done or w.sleeps { leave_plan(host, &node, &w) }      // No tick of its own ends the switch.
     return
   }
@@ -4414,10 +4442,10 @@ positional fn call_worker(host: Host, node: &State, w: &World) {
 
 positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   let w = &node.worlds[i]
-  if w.state == .none or w.state == .gone { return }
-  if w.failure_length != 0 { report_stop(host, &node, &w) }
-  if w.state == .leaving {
-    if w.watched != 0 or (node.still_slot != 0 and node.still_world == i) { return }      // Frames show it until the next instant. Then [watch] calls the worker.
+  if w.standing() == .none or w.standing() == .gone { return }
+  if load_acquire(u32, address(w.failure_length)) != 0 { report_stop(host, &node, &w) }
+  if w.standing() == .leaving {
+    if load_acquire(u32, address(w.watched)) != 0 or (node.still_slot != 0 and node.still_world == i) { return }      // Frames show it until the next instant. Then [watch] calls the worker.
     clear_out(host, &node, &w)
     node.become(&w, .gone)
     ring_saver(host, &node)      // It frees the place in the table ([free_gone]).
@@ -4426,10 +4454,10 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   }
   let g = &w.generations[w.candidate.generation]
   // A world that has ended releases even a ready candidate of the boot schedule, because its tick will not come.
-  let never_due = (w.has_ended() or w.state == .stopped) and w.candidate.state == .ready and w.candidate.exact
-  if w.candidate.state == .missed or never_due {
+  let never_due = (w.has_ended() or w.standing() == .stopped) and w.candidate_state() == .ready and w.candidate.exact
+  if w.candidate_state() == .missed or never_due {
     turn_down(host, &node, &w, if never_due then .dormant else .missed)
-  } else if w.candidate.state == .refused {
+  } else if w.candidate_state() == .refused {
     if w.candidate.reason_length == 0 { w.note("its state could not be carried", "") }
     let reason = w.candidate.reason[0..min(w.candidate.reason_length, 256)]
     // A report is printable ASCII (`spec/input.md` §6).
@@ -4437,7 +4465,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
     report(host, &w, g.plan, "refused # $", w.candidate.at, reason)
     discard(host, &node, &w, &g)
     node.hand(&w, .none)
-  } else if w.candidate.state == .switched {
+  } else if w.candidate_state() == .switched {
     w.accepted = w.candidate.at
     // A start by a question is no news of a release.
     if w.row != 0 or w.accepted != w.resumed {
@@ -4449,8 +4477,8 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   }
   // Frees each retired generation once no reader holds an older scene.
   for k in 0..3 {
-    if w.generations[k].state == .retiring
-        and (w.watched == 0 or w.seen >= w.shown >> 2)
+    if is_retiring(&w.generations[k])
+        and (load_acquire(u32, address(w.watched)) == 0 or load_acquire(u64, address(w.seen)) >= w.shown >> 2)
         and not node.has_still_of(&w.generations[k]) {
       discard(host, &node, &w, &w.generations[k])
     }
@@ -4458,17 +4486,19 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
 }
 
 positional fn admit(host: Host, node: &State, w: &World, i: u32) {
-  if w.state == .none or w.state == .leaving or w.state == .gone or w.candidate.state != .none { return }
-  if w.state == .preparing {
+  if w.standing() == .none or w.standing() == .leaving or w.standing() == .gone or w.candidate_state() != .none {
+    return
+  }
+  if w.standing() == .preparing {
     first_plan(host, &node, &w)
-  } else if w.scheduled != 0 {
+  } else if w.switches_left() != 0 {
     if not consider(host, &node, &w) { return }
-    w.queue_boot(wrap(w.scheduled - 1))
+    w.queue_boot(wrap(w.switches_left() - 1))
     ring_ticks(host, &node)      // Wake the tick thread in case waits() is blocked on this offer.
-    if w.scheduled != 0 and w.candidate.state == .none { call_worker(host, &node, &w) }
-  } else if w.offer.asked != w.offer.taken {
+    if w.switches_left() != 0 and w.candidate_state() == .none { call_worker(host, &node, &w) }
+  } else if w.has_offer() {
     if not consider(host, &node, &w) { return }
-    w.offer.taken = w.offer.asked
+    store_release(u32, address(w.offer.taken), load_acquire(u32, address(w.offer.asked)))
   }
 }
 
@@ -4482,7 +4512,7 @@ positional fn join(host: Host, node: &State) {
     let at = node.switching.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    if w.candidate.state != .made { continue }
+    if w.candidate_state() != .made { continue }
     made = true
     if not node.unmade {
       node.hand(&w, .ready)
@@ -4497,7 +4527,7 @@ positional fn join(host: Host, node: &State) {
 // Says that the offer of w, which was refused, comes to nothing. If it is part of an edit, the others refuse that too, but
 // for a world that [is_behind].
 positional fn unfit(host: Host, node: &State, w: &World) {
-  if w.scheduled != 0 { return }
+  if w.switches_left() != 0 { return }
   if not node.is_behind(&w) { node.unmade = true }
 }
 
@@ -4516,22 +4546,22 @@ positional fn is_offered(node: &State, of: &AtomicBitSets.Set(worlds_most)) -> b
     let at = of.first_from(next) else { break }
     next = at + 1
     let w = &node.worlds[at]
-    let there = w.has_state() or w.state == .preparing
-    if there and w.scheduled == 0 and w.offer.asked != w.offer.taken { return true }
+    let there = w.has_state() or w.standing() == .preparing
+    if there and w.switches_left() == 0 and w.has_offer() { return true }
   }
   return false
 }
 
 // Returns true if the worker has something left to do for w, or waits for frames to release a plan of it.
 positional fn is_busy(w: &World) -> bool {
-  if w.state == .none or w.state == .gone { return false }
-  return w.failure_length != 0
-      or w.state == .leaving
-      or (w.state == .preparing and w.candidate.state == .none)
-      or u32(w.candidate.state) >= u32(CandidateState.switched)
-      or w.scheduled != 0
-      or w.offer.asked != w.offer.taken
-      or any(for k in 0..3 where w.generations[k].state == .retiring)
+  if w.standing() == .none or w.standing() == .gone { return false }
+  return load_acquire(u32, address(w.failure_length)) != 0
+      or w.standing() == .leaving
+      or (w.standing() == .preparing and w.candidate_state() == .none)
+      or u32(w.candidate_state()) >= u32(CandidateState.switched)
+      or w.switches_left() != 0
+      or w.has_offer()
+      or any(for k in 0..3 where is_retiring(&w.generations[k]))
 }
 
 // Advances the queued boot-schedule switches into w.offer, which the worker owns until the last of them is handled.
@@ -4543,7 +4573,7 @@ positional fn queue_boot(w: &World, remaining: u32) {
     w.offer.release = Boots.Boot(boot()).manifest
     w.offer.at = next.at
   }
-  w.scheduled = remaining
+  store_release(u32, address(w.scheduled), remaining)
 }
 
 // Returns the switches of plan that the boot record schedules for w.
@@ -4555,7 +4585,7 @@ positional fn switches_of(w: &World) -> &[Boots.Scheduled] {
 
 // Returns true once the offer has been handled or prepared; returns false to retry when a retirement slot frees up.
 positional fn consider(host: Host, node: &State, w: &World) -> bool {
-  if w.scheduled == 0 and w.offer.plan == w.generations[w.current].plan {
+  if w.switches_left() == 0 and w.offer.plan == w.generations[w.current].plan {
     // Unchanged plan in a new release: update release digest and report original activation without switching.
     if w.offer.release != w.release {
       w.release = w.offer.release
@@ -4565,14 +4595,14 @@ positional fn consider(host: Host, node: &State, w: &World) -> bool {
   }
   w.release = w.offer.release
   // What a replay comes to is known only once it is there, so each of its switches is prepared then ([catch_up]).
-  if w.scheduled != 0 and length(tape(&w)) != 0 and w.tick < w.offer.at and not w.waits() { return false }
+  if w.switches_left() != 0 and length(tape(&w)) != 0 and w.tick < w.offer.at and not w.waits() { return false }
   let busy = w.reserved or node.crowded()
   let late = w.tick >= w.offer.at or (busy and w.offer.at == wrap(w.resumed + 1) and length(tape(&w)) == 0)
-  if w.scheduled != 0 and late {
+  if w.switches_left() != 0 and late {
     refuse_prepare(host, &w, w.offer.plan, .missed)
     return true
   }
-  if w.has_ended() or (w.state == .stopped and w.scheduled != 0) {
+  if w.has_ended() or (w.standing() == .stopped and w.switches_left() != 0) {
     refuse_prepare(host, &w, w.offer.plan, .dormant)
     unfit(host, &node, &w)
     return true
@@ -4768,7 +4798,7 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   w.settle(&g, true)
   if not played and boot.record() { start_keeping(host, &node, &w, resumes) }
   w.queue_boot(count(for n in 0..u32(length(switches)) where switches[n].at > t))
-  w.behind = resumes and not played and w.scheduled == 0 and w.offer.plan != held.plan
+  w.behind = resumes and not played and w.switches_left() == 0 and w.offer.plan != held.plan
   w.candidate.brought = false
   w.candidate.reason_length = 0
   return .none
@@ -4911,7 +4941,7 @@ positional fn next_plan(host: Host, node: &State, w: &World, k: u32 in 0..3) {
     if why == .none and not acknowledge(host, &w, &g, w.generations[w.current].plan) { why = .unacknowledged }
   }
   // Fetching and the store can take a while, so a switch at a tick of its own can come too late by now.
-  if why == .none and w.scheduled != 0 and w.tick >= w.offer.at { why = .missed }
+  if why == .none and w.switches_left() != 0 and w.tick >= w.offer.at { why = .missed }
   if why != .none {
     drop_others(host, &node, &w)
     refuse_prepare(host, &w, name, why)
@@ -4920,9 +4950,9 @@ positional fn next_plan(host: Host, node: &State, w: &World, k: u32 in 0..3) {
   }
   w.reserved = true
   w.candidate.at = w.offer.at
-  w.candidate.exact = w.scheduled != 0
-  node.hand(&w, if w.scheduled != 0 then .ready else .made)      // [join] waits for the other worlds of the edit.
-  if w.scheduled != 0 { ring_ticks(host, &node) }
+  w.candidate.exact = w.switches_left() != 0
+  node.hand(&w, if w.switches_left() != 0 then .ready else .made)      // [join] waits for the other worlds of the edit.
+  if w.switches_left() != 0 { ring_ticks(host, &node) }
 }
 
 // Releases g and drops what its plan ran with, if the active generation has its own.
@@ -4956,11 +4986,11 @@ positional fn acknowledge(host: Host, w: &World, g: &Generation, before: [u8; 32
 export fn offer(host: Host, node: &State, i: u32, plan: [u8; 32], from_release: [u8; 32], at: u64) -> bool {
   if i >= worlds_most { return false }
   let w = &node.worlds[i]
-  if (w.state != .active and w.state != .stopped) or w.scheduled != 0 or w.offer.asked != w.offer.taken { return false }
+  if (w.standing() != .active and w.standing() != .stopped) or w.switches_left() != 0 or w.has_offer() { return false }
   w.offer.plan = plan
   w.offer.release = from_release
   w.offer.at = at
-  wrap(w.offer.asked += 1)
+  store_release(u32, address(w.offer.asked), wrap(w.offer.asked + 1))
   call_worker(host, &node, &w)
   return true
 }
@@ -5005,7 +5035,7 @@ export fn watch(node: &State, i: u32, on: bool) {
 /// number (`0` if none yet). Call [drawn] once frames in flight no longer reference older generations to free them.
 export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
   let w = &node.worlds[min(i, worlds_most - 1)]
-  let shown = w.shown
+  let shown = load_acquire(u64, address(w.shown))
   if shown == 0 { return 0 }
   let g = &w.generations[min(shown & 3, 2)]
   out.region = g.region()
@@ -5022,7 +5052,7 @@ export fn scene(node: &State, i: u32, out: &Scene) -> u64 {
 export fn drawn(host: Host, node: &State, i: u32, number: u64) {
   let w = &node.worlds[min(i, worlds_most - 1)]
   if w.seen == number { return }
-  w.seen = number
+  store_release(u64, address(w.seen), number)
   call_worker(host, &node, &w)
 }
 
@@ -5173,9 +5203,9 @@ positional fn judged(node: &State, count: u32, now: u64) -> u64 {
   var ticked = false
   for i in 0..min(count, worlds_most) {
     if node.worlds[i].sleeps or node.worlds[i].is_started() { continue }
-    let none = node.worlds[i].state == .none
+    let none = node.worlds[i].standing() == .none
     if none and node.worlds[i].lost { continue }
-    let runs = node.worlds[i].state == .active or node.worlds[i].state == .dormant
+    let runs = node.worlds[i].standing() == .active or node.worlds[i].standing() == .dormant
     if not runs or node.worlds[i].tick <= node.worlds[i].resumed {
       return never
     }
@@ -5201,8 +5231,8 @@ positional fn hear_people(node: &State, now: u32) {
 }
 
 /// Runs all worlds listed in [boot] until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
-/// failure, after the world in the window stopped or if the world of a replay in bytes was refused, or `5` on
-/// host-table mismatch (ABI01) or startup failure.
+/// failure, after the world in the window stopped, if the world of a replay in bytes was refused or if a world that an
+/// author runs could not have its save, or `5` on host-table mismatch (ABI01) or startup failure.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 5 }  // ABI01: host log is unusable.
   Shared(address(shared)).boot = boot
@@ -5221,7 +5251,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   var starting = min(Boots.Boot(boot).worlds, worlds_most)
   node.connected.focus.bind_as_usual()
   while node.control == .run unbounded {
-    let rung = node.bell
+    let rung = load_acquire(u32, address(node.bell))
     if atomic_add(u32, quit, 0) != 0 {
       stop(host = host, node = &node)
       break
@@ -5266,13 +5296,16 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   end_console(host, &node)
   close_datagrams(host)
   node.withdraw_saves()
-  while node.ended < 4 unbounded {
-    let rung = node.bell
-    if node.ended < 4 { let woken = host.wait(word = address(node.bell), expected = rung, timeout = never) }
+  while load_acquire(u32, address(node.ended)) < 4 unbounded {
+    let rung = load_acquire(u32, address(node.bell))
+    if load_acquire(u32, address(node.ended)) < 4 {
+      let woken = host.wait(word = address(node.bell), expected = rung, timeout = never)
+    }
   }
   save_last(host, &node)
   store(ptr, quit + 8, null)
   if node.unshown == .none { node.unshown = node.unplayed }
+  if node.unshown == .none and follows() and node.gave_up { node.unshown = node.waits_for }
   if node.unshown == .none { return 0 }
   // Log what the player is told last so the host can show it without a console.
   log(host, explained(node.unshown, stack([u8; 512])))
@@ -5309,7 +5342,7 @@ positional fn log_checkpoint(host: Host, w: &World, name: [u8; 32], more: [u8]) 
 
 // Returns true if w is over, or will be before its next tick.
 positional fn is_over(node: &State, w: &World) -> bool {
-  return w.state == .gone or (w.state == .leaving and node.control != .run)
+  return w.standing() == .gone or (w.standing() == .leaving and node.control != .run)
 }
 
 // Adds the worlds that are over to the save, so that each leaves the index together with the question that started it. The
@@ -5528,7 +5561,7 @@ positional fn agree(host: Host, node: &State) {
     let w = &node.worlds[at]
     // A world that retries a busy file delays the others only while one of them may have to go back with the other, and in
     // a run of a given number of ticks, which counts for all.
-    if w.candidate.state == .ready { continue }
+    if w.candidate_state() == .ready { continue }
     if w.until == 0 or counted() != 0 or node.has_started(&w) or w.may_go_back(fell != none) { return }
   }
   if let i = fell {
@@ -5586,7 +5619,7 @@ positional fn agree(host: Host, node: &State) {
     node.called.add(at)
   }
   node.find_patterns()
-  node.agreed = true
+  store_release(u32, address(node.agreed), 1)
   ring_ticks(host, &node)
   ring_worker(host, &node)
 }
@@ -5602,7 +5635,7 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
       else "it goes on from the one before, and what was played after that is lost"
   say(host, &w, "checkpoint % is newer than the save of world $; $", 0, 0, w.from, to.family(), after)
   node.hand(&w, .none)
-  w.scheduled = 0
+  store_release(u32, address(w.scheduled), 0)
   w.older = 1
   unprepare(host, &node, &w)
   call_worker(host, &node, &w)
@@ -5682,7 +5715,7 @@ positional fn follow(host: Host, node: &State) {
     switches = true
     w.offer.release = w.named
     w.offer.at = 0
-    wrap(w.offer.asked += 1)
+    store_release(u32, address(w.offer.asked), wrap(w.offer.asked + 1))
     node.busy.add(at)
   }
   if not switches {
@@ -5698,7 +5731,7 @@ positional fn pattern_of(node: &State, w: &World) -> u32 in 0..worlds_most? {
     let at = node.lasting.first_from(next) else { break }
     next = at + 1
     let of = &node.worlds[at]
-    if of.state == .pattern and of.identity.family == w.identity.family { return at }
+    if of.standing() == .pattern and of.identity.family == w.identity.family { return at }
   }
   return none
 }
@@ -5713,7 +5746,7 @@ positional fn is_behind(node: &State, w: &World) -> bool {
 
 // Returns true if w plays from devices, so that it takes edits.
 positional fn live_world(w: &World) -> bool {
-  return w.has_state() and w.scheduled == 0 and Views.is_zero(of = w.replay)
+  return w.has_state() and w.switches_left() == 0 and Views.is_zero(of = w.replay)
 }
 
 // Stores the digest of the plan that a line "<family> <plan>" of the edit names for w in out. Returns false without one.
@@ -5773,7 +5806,7 @@ positional fn log_unmet_of(host: Host, node: &State, k: u32 in 0..worlds_most, i
 positional fn named_from(node: &State, k: u32, i: u32 in 0..worlds_most, source: [u8]) -> u32 in 0..worlds_most? {
   if k != i and not names_family(source, &node.worlds[i]) { return none }
   let to = node.world_of(source) else { return none }
-  return if (to != i and k != i) or node.worlds[to].state == .preparing then none else to
+  return if (to != i and k != i) or node.worlds[to].standing() == .preparing then none else to
 }
 
 positional fn log_port(host: Host, w: &World, key: [u8], source: [u8]) {
@@ -5785,7 +5818,7 @@ positional fn log_port(host: Host, w: &World, key: [u8], source: [u8]) {
 /// prepares queued offers.
 export fn worker(host: Host, node: &State, argument: u64) -> u32 {
   while node.control == .run unbounded {
-    let rung = node.work
+    let rung = load_acquire(u32, address(node.work))
     collect_all(host, &node)
     if follows() { follow(host, &node) }
     // A frame releasing the last world can free a retirement slot for an earlier world's pending offer.
@@ -5797,7 +5830,7 @@ export fn worker(host: Host, node: &State, argument: u64) -> u32 {
       if not node.worlds[i].is_busy() { node.busy.remove(i) }
     }
     join(host, &node)
-    if not node.agreed { agree(host, &node) }
+    if node.agreed == 0 { agree(host, &node) }
     if node.control != .run { break }
     var pause = if follows() then follow_every else never
     next = 0

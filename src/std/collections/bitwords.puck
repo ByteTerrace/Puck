@@ -32,6 +32,7 @@
 /// Whole-set comparisons and updates can process several words at once. [last] scans backward one word at a time.
 /// [Grids] uses these sets to represent cells. For shared updates see [AtomicBitSets].
 module BitWords
+import Multipliers
 
 /// How many numbers a word has a bit for.
 export const word_bits = bits(u64)
@@ -39,16 +40,16 @@ const all_bits: u64 = greatest(u64)
 // The most numbers that a set can have, which are all of a `u32`, and the words that they take.
 const most_numbers: u64 = 1 << bits(u32)
 const most_words: u64 = most_numbers / word_bits
-const words_for_256 = words_for(count = 256)
 
-// Workload sizes in words. Game boards use up to six, while tracking changed table rows can take more.
+// Workload sizes in words, ascending. Game boards use up to six, while tracking changed table rows can take more.
 const sizes: [u32] = [1, 1, 2, 2, 4, 4, 6, 6, 6, 8, 12, 16, 24, 32, 48, 64]
-const most_usual = 64
+const most_usual = sizes[length(sizes) - 1]
+// Words of a long set, for the cost of each further word.
 const many = 1024
 
 // Sets roughly half the bits in each of the first [n] words.
 fn draw(to: &[u64], n: u32, seed: u64) {
-  for i in 0..min(length(to), n) { to[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) }
+  for i in 0..min(length(to), n) { to[i] = wrap(wrap(seed + i) * Multipliers.golden) }
 }
 
 /// Returns the number of words needed for all numbers below [count]. Use it in a constant to size an array.
@@ -132,7 +133,7 @@ export fn contains(of: [u64], number: u32) -> bool {
 }
 
 example {
-  let set = stack([u64; words_for_256])
+  let set = stack([u64; 4])
   add(to = set, number = 255) and add(to = set, number = 0) and not add(to = set, number = 255)
   contains(of = set, number = 255) and not contains(of = set, number = 254)
   // Four words have no bit for 256. It is never a member, and adding it takes the `else`.
@@ -871,7 +872,7 @@ property(numbers: [u64], others: [u64], number: u32) {
   // Vary the density: some sets are sparse, and some have a single member.
   for i in 0..n { one[i] = if number % 3 == 0 then numbers[i] else numbers[i] & (others[i] else 0) }
   for i in 0..m {
-    two[i] = if number % 2 == 0 then others[i] else if i == number % tried then 1 << (number % 64) else 0
+    two[i] = if number % 2 == 0 then others[i] else if i == number % tried then 1 << (number % word_bits) else 0
   }
   let a = &one[0..n]
   let b = &two[0..m]

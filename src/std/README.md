@@ -80,6 +80,8 @@ Which of two neighbours to take:
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
   [Spaces](memory/spaces.puck) are for a system whose memory only grows. Generic code takes any of them as a
   [source](memory/memory.puck), and one that frees the old block on a resize says so there.
+- Two threads hand something on by a [shared word](memory/sharedwords.puck), written behind what it stands for and read in
+  front of that. Plain loads and stores of two threads have no order.
 - [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
   `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
   gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.

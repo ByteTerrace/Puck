@@ -7,6 +7,7 @@
 module Stages
 import Datagrams
 import InputRequests
+import SharedWords
 import Udp
 
 /// One sample for the left and the right loudspeaker.
@@ -17,13 +18,14 @@ export const samples_most: u32 = 16384
 const rate_least: u64 = 8000
 const rate_most: u64 = 192000
 
-/// What the threads share. Whoever writes a word says so by the last one that it writes.
+/// What the threads share. The samples are a ring: a place belongs to the tick thread until [written] counts it, and to
+/// the sound thread until [taken] does, and both say so by [SharedWords].
 export struct Stage {
   bell: u32            /// wakes the sound thread
   rate: u32            /// samples per second, or 0 while there was no sound
   tick: u32            /// samples in a tick
-  written: u64         /// how many samples ever came,
-  read: u64            /// and how many were taken
+  written: SharedWords.Word  /// how many samples ever came,
+  taken: SharedWords.Word    /// and how many were taken
   samples: [i16x2; samples_most]
   /// The tick thread owns the socket and polls before the workers seal inputs. Only [unreached] goes to the platform
   /// thread for the title.
@@ -52,15 +54,16 @@ export fn give(s: &Stage, samples: [u8], rate: u32) {
   let count = length(samples) / sample_bytes
   let per_second = count * rate
   if count == 0 or count > samples_most / 4 or per_second < rate_least or per_second > rate_most { return }
-  if wrap(s.written - s.read) + count > samples_most { return }
+  let written = s.written.value
+  if wrap(written - s.taken.read()) + count > samples_most { return }
   for i in 0..count {
-    let at = wrap(s.written + i) % samples_most
+    let at = wrap(written + i) % samples_most
     let one = samples[i * 4..][0..4] else { return }
     s.samples[at] = (load(i16, one), load(i16, one[2..]))
   }
   s.tick = u32(count)
   s.rate = u32(per_second)
-  wrap(s.written += count)
+  s.written.publish(wrap(written + count))
 }
 
 // How fast the way goes through the samples, in 1/65,536 of one for each that is played.
@@ -68,23 +71,24 @@ const even: u32 = 65536
 const faster: u32 = 65536 + 327
 const slower: u32 = 65536 - 327
 
-// Whether the way goes on with [count] samples for a device that has room for [hungry], and how fast, or 0 for silence.
+// Whether the way goes on with [count] samples of the [written] ones for a device that has room for [hungry], and how
+// fast, or 0 for silence.
 //
 // A device takes much at once or little, and what it takes is no reserve. So what counts is how many are left once it
 // has all that it has room for. The fewest of these since a while say whether the next tick may come late: they are to
 // be `aim` to twice that, and by them the two clocks are brought together.
-fn pace(s: &Stage, way: &Way, count: u64, hungry: u64) -> u32 {
+fn pace(s: &Stage, way: &Way, written: u64, count: u64, hungry: u64) -> u32 {
   let tick = u64(clamp(s.tick, 1, samples_most / 4))
   let aim = u64(min(s.rate, 192000) / 128)
   let asked = i64(min(max(hungry, count), samples_most / 2))
-  var rest = i64(min(wrap(s.written - s.read), samples_most)) - asked
+  var rest = i64(min(wrap(written - s.taken.value), samples_most)) - asked
   // Just behind a tick a whole one more is left than just before the next.
   let begins = tick + aim
   if not way.begun and rest < i64(begins) { return 0 }
   // Far too many wait after a time in which nobody took any, and any too many before the first one is heard.
   if rest > i64(if way.begun then tick * 2 + aim * 4 else begins + aim) {
     let over = u64(max(rest - i64(begins + aim / 2), 0))
-    wrap(s.read += over)
+    s.taken.publish(wrap(s.taken.value + over))
     rest = clamp(rest - i64(over), 0, i64(samples_most))
   }
   let long = u32(max(u64(s.rate / 4), tick * 2))
@@ -113,22 +117,26 @@ fn pace(s: &Stage, way: &Way, count: u64, hungry: u64) -> u32 {
 /// silence.
 export fn take(s: &Stage, way: &Way, to: &[i16x2], hungry: u64, ahead: u64) -> u64 in 0..=length(to) {
   way.fetch = max(way.fetch, sat(way.level - ahead))
-  let step = s.pace(way = &way, count = length(to), hungry = hungry)
+  // Before anything else that the tick thread writes.
+  let written = s.written.read()
+  let step = s.pace(way = &way, written = written, count = length(to), hungry = hungry)
   var count: u64 = 0
   if step != 0 {
-    var waiting: u64 = min(wrap(s.written - s.read), samples_most)
+    var at = s.taken.value
+    var waiting: u64 = min(wrap(written - at), samples_most)
     for i in 0..length(to) {
       if waiting < 2 { break }
-      let a = s.samples[s.read % samples_most]
-      let b = s.samples[wrap(s.read + 1) % samples_most]
+      let a = s.samples[at % samples_most]
+      let b = s.samples[wrap(at + 1) % samples_most]
       to[i] = (between(a = a[0], b = b[0], part = way.part), between(a = a[1], b = b[1], part = way.part))
       let next = way.part + step
       let gone = next >> 16
       way.part = next & 65535
-      wrap(s.read += gone)
+      wrap(at += gone)
       waiting = sat(waiting - gone)
       count = i + 1
     }
+    s.taken.publish(at)
     // The sound thread looks every 5 ms.
     let needs = sat(max(way.fetch, way.fetched) + s.rate / 200)
     if count < length(to) and sat(ahead + count) < needs { way.begun = false }
@@ -159,17 +167,17 @@ example {
   let out = stack([i16x2; 200])
   s.take(way = &way, to = &out, hungry = 200, ahead = 0) == 200 and out[0] == (0, 0)
   s.give(samples = tick, rate = 60)
-  s.rate == 19200 and s.written == 320
+  s.rate == 19200 and s.written.value == 320
   s.take(way = &way, to = &out, hungry = 200, ahead = 0) == 200
   // One tick is too little to begin with.
-  s.read == 0
+  s.taken.value == 0
   s.give(samples = tick, rate = 60)
   // Two are enough for 200, but not if the device has room for 400.
   s.take(way = &way, to = &out, hungry = 400, ahead = 0) == 200
-  s.read == 0 and out[0] == (0, 0)
+  s.taken.value == 0 and out[0] == (0, 0)
   s.give(samples = tick, rate = 60)
   s.take(way = &way, to = &out, hungry = 200, ahead = 0) == 200
-  out[0] == (100, 0) and out[199] == (100, 0) and s.read >= 199
+  out[0] == (100, 0) and out[199] == (100, 0) and s.taken.value >= 199
   for i in 0..2 { let _ = s.take(way = &way, to = &out, hungry = 200, ahead = 0) }
   // Fewer than 200 wait now. A device that still has enough gets those, and one that has nothing gets silence behind.
   let some = s.take(way = &way, to = &out, hungry = 200, ahead = 600)
