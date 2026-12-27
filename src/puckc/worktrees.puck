@@ -101,7 +101,9 @@ positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 
   let program = m.find_program("git")
   if program == "" { return Workspace.refuse(first = "no folder of `PATH` has `git", second = Os.suffix, third = "`") }
   let path = m.room.joined([program, "\0"])
-  let code = Os.run_program(path = address(path), arguments = m.room.joined(["-C\0", home.top, "\0", words])) else {
+  // On Windows Git leaves half of a folder behind if a path in it has more than 259 characters, unless it is told.
+  let front = "-c\0core.longpaths=true\0-C\0"
+  let code = Os.run_program(path = address(path), arguments = m.room.joined([front, home.top, "\0", words])) else {
     return Workspace.refuse(first = "cannot start `", second = program, third = "`")
   }
   return code
