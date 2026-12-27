@@ -84,6 +84,15 @@ export struct Frame {
 /// What a cell was before a step.
 export struct Was { cell: u32 = 0 value: u32 = nowhere }
 
+/// The branch that was written last, which another one behind it may ask again ([threads]).
+export struct Joined {
+  item: u32 = nowhere
+  from: u32 = 0                /// The first node that can hang on what it gives.
+  id: u32 = 0                  /// The last of [Held.id] in it.
+  one: [Held] = []             /// What was known in memory at the end of its first side,
+  two: [Held] = []             /// and of its second one.
+}
+
 /// A buffer that is still one.
 export struct Kept { is_private: bool = false is_read: bool = false }
 
@@ -104,6 +113,7 @@ export struct Walker {
   buffers: Lists.List(Kept)
   loops: Lists.List(Ways)
   loop_writes: Lists.List(Scouting.Write)
+  joined: Joined
   is_node: bool
   size: u32                    /// How many steps were read, those of functions that went in too,
   taken: u64                   /// and how many bytes of buffers came with these.
@@ -126,6 +136,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.buffers = Lists.List(memory = [])
   w.loops = Lists.List(memory = [])
   w.loop_writes = Lists.List(memory = [])
+  w.joined = Joined()
   w.stamp = 0
   w.ids = 0
   w.still = 0
@@ -201,7 +212,7 @@ positional fn nodes(w: &Walker, g: &Frame, step: Pir.Step) -> &[u32] {
     let v = reads[k] else { break }
     let n = node_of(&g, v)
     if n == nowhere { w.fails = true }
-    all[k] = w.p.stand(if n == nowhere then 0 else n)
+    all[k] = w.p.known(if n == nowhere then 0 else n)
   }
   return all
 }
@@ -661,7 +672,7 @@ positional fn gives(w: &Walker, g: &Frame, step: Pir.Step, ends: Spans.Span) {
 }
 
 positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
-  let asks = w.p.stand(node_of(&g, Pir.reads(of = &g.body, step = step)[0] else 0))
+  let asks = w.p.known(node_of(&g, Pir.reads(of = &g.body, step = step)[0] else 0))
   if asks == nowhere {
     w.fails = true
     return
@@ -705,6 +716,7 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
     p.learns(asks, not holds)
     return side_of(&w, &g, rest)
   }
+  if let done = threads(&w, &g, step, asks) { return done }
   let start = p.nodes.count
   let mark = p.noted()
   let first = w.was.count
@@ -755,13 +767,242 @@ positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.S
     p.room.push(&to, w.cells.get(cell.cell) else 0)
     p.room.push(&cells, cell.cell)
   }
+  let no_held = w.p.room.copy(w.held.used())
   common(&w, yes_held)
-  let made = meet(&w, step, asks, one, two, from.used(), to.used(), start)
+  let made = meet(&w, step, asks, one, two, from.used(), to.used(), start, nowhere)
+  settles(&w, one, yes_held, no_held)
+  return parts(&w, step, made, cells.used())
+}
+
+// Has the cells [cells] be what a branch gives behind the results of [step], and returns those.
+positional fn parts(w: &Walker, step: Pir.Step, made: Spans.Span, cells: [u32]) -> Spans.Span {
   for k in step.results.count..made.count {
-    let n = p.listed(made)[k] else { break }
-    if let cell = cells.get(k - step.results.count) { set_cell(&w, cell, n) }
+    let n = w.p.listed(made)[k] else { break }
+    if let cell = cells[k - step.results.count] { set_cell(&w, cell, n) }
   }
   return Spans.Span(at = made.at, count = min(made.count, step.results.count))
+}
+
+// Notes what was known at the ends of the sides of the branch that was just written, of which [one] is the region of
+// the side that knew [yes].
+positional fn settles(w: &Walker, one: u32, yes: [Held], no: [Held]) {
+  let item = w.p.items.get(w.joined.item) else { return }
+  w.joined.id = w.ids
+  w.joined.one = if item.side == one then yes else no
+  w.joined.two = if item.side == one then no else yes
+}
+
+// ---- Branches that ask again
+
+// How many steps a way has at most that is written twice, since it is taken from one side at all times and from the
+// other one at some.
+const most_twice: u32 = 6
+// How many nodes are looked at for what hangs on a branch.
+const most_moved: u32 = 4096
+// How far what a branch asks is taken apart.
+const most_told: u32 = 4
+
+// What [n] is at the end of the side [r] of the branch [which], without the claims around it.
+positional fn at_end(w: &Walker, which: u32, r: u32, n: u32) -> u32 {
+  let p = &w.p
+  let own = p.bare(n)
+  if p.node(own).item != which { return own }
+  let nth = first_position(for one in p.listed((p.items.get(which) else Pools.Item()).gives) where one == own) else { return own }
+  return p.bare(p.listed(p.region(r).ends)[nth] else own)
+}
+
+// Whether the truth value [n0] holds at the end of the first side of the branch [which], or of its second one, if that
+// is known.
+positional fn told(w: &Walker, which: u32, is_first: bool, n0: u32, left: u32 in 0..=most_told) -> bool? depth left + 1 {
+  let p = &w.p
+  let of = p.items.get(which) else { return none }
+  let r = if is_first then of.side else of.other
+  let n = at_end(&w, which, r, n0)
+  if p.is_constant(n) { return p.is_truth(n, true) }
+  let asks = p.bare(p.listed(of.reads)[0] else nowhere)
+  if n == asks { return is_first }
+  if p.node(asks).op == .complement and p.bare(p.kid(asks, 0)) == n { return not is_first }
+  if left == 0 { return none }
+  let op = p.node(n).op
+  let a = p.kid(n, 0)
+  let b = p.kid(n, 1)
+  if p.type(n).lanes > 1 { return none }
+  if op == .complement {
+    let one = told(&w, which, is_first, a, left - 1) else { return none }
+    return not one
+  }
+  if (op == .bits_and or op == .bits_or) and p.type(n).kind == .bool {
+    // One of them says enough if it is the one that decides.
+    let decides = op == .bits_or
+    let one: bool? = told(&w, which, is_first, a, left - 1)
+    let other: bool? = told(&w, which, is_first, b, left - 1)
+    if let is = one { if is == decides { return decides } }
+    if let is = other { if is == decides { return decides } }
+    if one == none or other == none { return none }
+    return not decides
+  }
+  if op == .select {
+    let is = told(&w, which, is_first, a, left - 1) else { return none }
+    return told(&w, which, is_first, if is then b else p.kid(n, 2), left - 1)
+  }
+  if op == .equal {
+    let x = p.value(at_end(&w, which, r, a)) else { return none }
+    let y = p.value(at_end(&w, which, r, b)) else { return none }
+    return x == y
+  }
+  return none
+}
+
+// Whether the way through the region [r] of [g] can be written twice.
+positional fn is_short(g: &Frame, r: u32) -> bool {
+  if r == 0 { return true }
+  let region = g.body.regions[r] else { return false }
+  if region.end - region.first > most_twice { return false }
+  for k in region.first..region.end {
+    let op = (g.body.steps[k] else Pir.Step()).op
+    if op == .loop or op == .branch or op == .call or op == .call_pointer or op == .split or op == .stack { return false }
+  }
+  return true
+}
+
+// What the node [n], which was made behind the branch [which], is at the end of its side [r], where the nodes from
+// [from] up to it are [now]. [is_open] says whether it can be read behind that branch.
+positional fn there(w: &Walker, which: u32, r: u32, n: u32, is_open: bool, from: u32, now: [u32]) -> u32 {
+  let p = &w.p
+  let one = p.node(n)
+  if one.item == which {
+    let nth = first_position(for it in p.listed((p.items.get(which) else Pools.Item()).gives) where it == n) else { return n }
+    return p.listed(p.region(r).ends)[nth] else n
+  }
+  // What stands in a side that was left is read by nobody.
+  if one.op == .nothing or one.op == .constant or not is_open { return n }
+  let kids: &[u32] = p.room.copy(p.listed(one.kids))
+  var is_other = false
+  for k in 0..length(kids) {
+    let kid = kids[k]
+    let to = p.known(if kid >= from and kid < n then (now[kid - from] else kid) else kid)
+    if to == kid { continue }
+    kids[k] = to
+    is_other = true
+  }
+  if not is_other { return n }
+  if one.op == .prove { return kids[0] else n }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = one.op
+  like.mode = one.mode
+  like.traits = one.traits
+  like.type = one.type
+  like.number = one.number
+  like.symbol = one.symbol
+  like.shape = one.shape
+  like.holds = one.holds
+  like.root = one.root
+  return Folds.make(&p, &like, kids)
+}
+
+// Where the branch in front of this one decides what [step] asks, which is [asks], goes on in the sides of that one:
+//
+//     if c { a } else { b }  if c { d } else { e }     if c { a d } else { b e }
+//
+// What the first one gives is then what each side knows it to be, so a number that was read there needs no place to
+// wait in, nor one to stand for it on the other side. Behind both it gives what this one does too. Returns `none` where
+// that does not hold.
+positional fn threads(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.Span? depth 250 bound greatest(u32) {
+  let p = &w.p
+  let which = w.joined.item
+  if which == nowhere or p.region(p.here).last != which { return none }
+  let of = p.items.get(which) else { return none }
+  if of.side == nowhere or of.other == nowhere { return none }
+  let yes: bool? = told(&w, which, true, asks, most_told)
+  let no: bool? = told(&w, which, false, asks, most_told)
+  if yes == no {
+    // Both sides go the same way, which nobody saw before.
+    let is = yes else { return none }
+    return side_of(&w, &g, if is then step.region else step.other)
+  }
+  if yes == none or no == none {
+    // The way that one side always takes is one of two of the other.
+    var is = false
+    if let one = yes { is = one } else if let one = no { is = one } else { return none }
+    if not is_short(&g, if is then step.region else step.other) { return none }
+  }
+  let from = w.joined.from
+  let to = p.nodes.count
+  if to - from > most_moved { return none }
+  for n in from..to {
+    let one = p.node(n)
+    // The two answers of one step would have to be made anew together.
+    if (one.op.has_carry() or (one.op == .nothing and one.kids.count != 0)) and p.is_seen(n) { return none }
+  }
+  let is_open: &[bool] = p.room.zeros(sat(to - from))
+  for n in from..to { Pools.note(&is_open, sat(n - from), p.is_seen(n)) }
+  let was = w.joined
+  w.joined = Joined()
+  // What was read since then in front of a loop is known in both.
+  let newer = stack(Lists.List(Held))
+  for one in w.held.used() { if one.id > was.id { p.room.push(&newer, one) } }
+  let asked_first = p.listed(of.reads)[0] else { return none }
+  let first = w.was.count
+  let ends = stack([Lists.List(u32); 2])
+  let changed = stack([Lists.List(Was); 2])
+  let maps = stack([Lists.List(u32); 2])
+  let helds = stack([Lists.List(Held); 2])
+  for nth in 0..2 {
+    let r = if nth == 0 then of.side else of.other
+    let mark = p.noted()
+    p.opens_again(r)
+    p.learns(asked_first, nth == 0)
+    w.held.clear()
+    p.room.push_all(&w.held, if nth == 0 then was.one else was.two)
+    p.room.push_all(&w.held, newer.used())
+    wrap(w.still += 1)
+    let now: &[u32] = p.room.zeros(sat(to - from))
+    for n in from..to { Pools.note(&now, sat(n - from), there(&w, which, r, n, is_open[n - from] else false, from, now)) }
+    p.room.push(&p.moves, Pools.Moves(from = from, to = to, now = now))
+    let is: bool? = if nth == 0 then yes else no
+    var answer = p.known(asks)
+    if let one = is { answer = p.truth(one) }
+    let made = asked(&w, &g, step, answer)
+    for n in p.listed(made) { p.room.push(&ends[nth], p.stand(n)) }
+    undoes(&w, first, &changed[nth])
+    for k in 0..changed[nth].count {
+      if let one = &changed[nth].used()[k] { one.value = p.stand(one.value) }
+    }
+    let _ = p.moves.pop()
+    p.forgets(mark)
+    p.closes(r)
+    p.room.push_all(&maps[nth], now)
+    p.room.push_all(&helds[nth], w.held.used())
+    if w.fails { return Spans.Span() }
+  }
+  wrap(w.still += 1)
+  let lists = stack([Lists.List(u32); 2])
+  let cells = stack(Lists.List(u32))
+  for nth in 0..2 {
+    for k in 0..step.results.count { p.room.push(&lists[nth], ends[nth].get(k) else 0) }
+  }
+  wrap(w.stamp += 1)
+  for side in 0..2 {
+    for k in 0..changed[side].count {
+      let cell = (changed[side].get(k) else Was()).cell
+      if not is_new(&w, cell) { continue }
+      p.room.push(&cells, cell)
+      // In a side that leaves it alone it is what it was in front of this branch.
+      let before = p.stand(w.cells.get(cell) else 0)
+      for nth in 0..2 {
+        var value = if before >= from and before < to then (maps[nth].get(before - from) else before) else before
+        for one in changed[nth].used() { if one.cell == cell { value = one.value } }
+        p.room.push(&lists[nth], value)
+      }
+    }
+  }
+  common(&w, helds[0].used())
+  let start = p.nodes.count
+  let made = meet(&w, step, asked_first, of.side, of.other, lists[0].used(), lists[1].used(), start, which)
+  w.joined = Joined(item = which, from = from)
+  settles(&w, of.side, helds[0].used(), helds[1].used())
+  return parts(&w, step, made, cells.used())
 }
 
 // Leaves what is known behind a branch: what was so in front of both sides, of which the first one knew [yes] at its end
@@ -815,7 +1056,7 @@ positional fn is_outside(w: &Walker, n: u32, start: u32) -> bool {
 }
 
 // What a branch gives for [from] of its first side and [to] of its second one, as nodes in a list. The branch becomes
-// an item where one has to be.
+// an item where one has to be, or is the item [into], which gives these too then.
 positional fn meet(
   w: &Walker,
   step: Pir.Step,
@@ -825,13 +1066,14 @@ positional fn meet(
   from: [u32],
   to: [u32],
   start: u32,
+  into: u32,
 ) -> Spans.Span {
   let p = &w.p
   let made: &[u32] = p.room.zeros(length(from))
   let sides = stack(Lists.List(u32))
   let others = stack(Lists.List(u32))
   let places = stack(Lists.List(u64))
-  let is_empty = p.region(one).first == nowhere and p.region(two).first == nowhere
+  let is_empty = into == nowhere and p.region(one).first == nowhere and p.region(two).first == nowhere
   let is_foreseen = step.answers == .mostly or step.answers == .apart
   var open: u64 = 0
   for k in 0..length(made) {
@@ -862,14 +1104,15 @@ positional fn meet(
   }
   if is_empty and sides.count == 0 { return p.room.put_all(&p.kids, made) }
   // A side with nothing in it stands last.
-  let is_turned = p.region(one).first == nowhere and p.region(two).first != nowhere and sides.count == 0
+  let is_turned = into == nowhere and p.region(one).first == nowhere and p.region(two).first != nowhere and sides.count == 0
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)
   if is_turned { row.step.answers = .learnt }
   row.side = if is_turned then two else one
   row.other = if is_turned then one else two
   row.gives_only = not p.region(one).acts and not p.region(two).acts
-  let own = p.put(&row, [if is_turned then Folds.opposite(&p, asks) else asks], p.here)
+  let own = if into != nowhere then into else p.put(&row, [if is_turned then Folds.opposite(&p, asks) else asks], p.here)
+  if into == nowhere { w.joined = Joined(item = own, from = p.nodes.count) }
   let all: &[u32] = p.room.zeros(sides.count)
   for k in 0..length(all) {
     let a = sides.get(k) else { break }
@@ -888,10 +1131,22 @@ positional fn meet(
     let place = places.get(k) else { break }
     Pools.note(&made, place, n)
   }
-  if let item = &p.items.used()[own] { item.gives = p.room.put_all(&p.kids, all) }
-  if let region = &p.regions.used()[one] { region.ends = p.room.put_all(&p.kids, sides.used()) }
-  if let region = &p.regions.used()[two] { region.ends = p.room.put_all(&p.kids, others.used()) }
+  if let item = &p.items.used()[own] {
+    item.gives = longer(&p, item.gives, all)
+    item.gives_only = row.gives_only
+  }
+  if let region = &p.regions.used()[one] { region.ends = longer(&p, region.ends, sides.used()) }
+  if let region = &p.regions.used()[two] { region.ends = longer(&p, region.ends, others.used()) }
   return p.room.put_all(&p.kids, made)
+}
+
+// The list [had] with [more] behind it.
+positional fn longer(p: &Pools.Pool, had: Spans.Span, more: [u32]) -> Spans.Span {
+  if had.count == 0 { return p.room.put_all(&p.kids, more) }
+  let all = stack(Lists.List(u32))
+  p.room.push_all(&all, p.listed(had))
+  p.room.push_all(&all, more)
+  return p.room.put_all(&p.kids, all.used())
 }
 
 // ---- Loops
@@ -1065,7 +1320,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     p.limit(n, Pools.Range(is_known = true, low = low, high = high))
   }
   for cell in cells.used() {
-    let start = w.cells.get(cell) else 0
+    let start = p.stand(w.cells.get(cell) else 0)
     let n = p.given(w.types.get(cell) else Pir.Type(), made, nowhere)
     p.room.push(&params, n)
     p.room.push(&reads, start)
@@ -1090,7 +1345,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   }
   wrap(w.stamp += 1)
   for cell in cells.used() {
-    p.room.push(&next, first(for one in last.used() where one.cell == cell { one.value }) else (w.cells.get(cell) else 0))
+    p.room.push(&next, p.stand(first(for one in last.used() where one.cell == cell { one.value }) else (w.cells.get(cell) else 0)))
   }
   let row = stack(Pools.Item)
   row = Pools.Item(step = step)

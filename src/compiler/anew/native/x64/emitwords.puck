@@ -7,6 +7,7 @@ import Lir
 import Notes
 import Operands
 import Seats
+import Stays
 
 const no_register: u8 = Instructions.no_register
 
@@ -22,6 +23,7 @@ const the_mul: Instructions.Named = Seats.named("mul")
 const the_neg: Instructions.Named = Seats.named("neg")
 const the_rorx: Instructions.Named = Seats.named("rorx")
 const the_sar: Instructions.Named = Seats.named("sar")
+const the_test: Instructions.Named = Seats.named("test")
 const the_stc: Instructions.Named = Seats.named("stc")
 
 /// The row of the family of add with the member [member]: 0 add, 1 or, 2 adc, 3 sbb, 4 and, 5 sub, 6 xor, 7 cmp.
@@ -146,6 +148,25 @@ positional fn turns(w: &Seats.Work, d: Lir.Arg, a: Lir.Arg, b: Lir.Arg) -> bool 
   return not w.ends(a) and w.ends(b)
 }
 
+// Works on a value of the frame in its slot, where that gets the result and no register holds it.
+positional fn works_in_place(w: &Seats.Work, i: Lir.Ins, d: Lir.Arg, first: Lir.Arg, second: Lir.Arg) -> bool {
+  if d.what != .value or not w.stays.is_framed(d) or w.stays.kept_for(d.value) != Stays.nowhere { return false }
+  let at = w.spot(first)
+  let home = w.home(d.value)
+  if not Notes.is_slot(at) or not Notes.same(at, home) or is_near(&w, d) { return false }
+  let m = Seats.Mem(base = at.register, disp = at.disp)
+  let other = w.spot(second)
+  if other.at == .number and Seats.is_small(other.number, i.size) {
+    w.into_number(alu_row(i.member), i.size, m, wrap(other.number))
+  } else if Notes.is_general(other) {
+    w.into(alu_row(i.member), i.size, m, other.register)
+  } else {
+    return false
+  }
+  w.stays.made(d.value, Stays.nowhere)
+  return true
+}
+
 // The sum, difference, product and the bits of two words.
 positional fn two_operands(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
@@ -167,6 +188,7 @@ positional fn two_operands(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.put(d, to)
     return
   }
+  if not multiplies and i.size == 8 and works_in_place(&w, i, d, first, second) { return }
   w.get(to, first)
   let at = w.spot(second)
   if multiplies and at.at == .number {
@@ -257,7 +279,36 @@ positional fn flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let a = uses[0] else { return }
   let b = uses[1] else { return }
-  w.read(alu_row(7), i.size, w.held(a), b)
+  let at = w.spot(a)
+  if Notes.is_slot(at) and not is_near(&w, a) {
+    // It takes no register where it lies.
+    let m = Seats.Mem(base = at.register, disp = at.disp)
+    let other = w.spot(b)
+    if other.at == .number and Seats.is_small(other.number, i.size) {
+      w.into_number(alu_row(7), i.size, m, wrap(other.number))
+      return
+    }
+    if Notes.is_general(other) {
+      w.into(alu_row(7), i.size, m, other.register)
+      return
+    }
+  }
+  let register = w.held(a)
+  if b.what == .number and b.number == 0 {
+    // The same flags in a byte less.
+    w.pair(the_test, i.size, register, register)
+    return
+  }
+  w.read(alu_row(7), i.size, register, b)
+}
+
+// For how many instructions a value of the frame is worth a register once it is read.
+const soon: u32 = 4
+
+// Whether one of the next instructions reads the value of the frame [a] too.
+positional fn is_near(w: &Seats.Work, a: Lir.Arg) -> bool {
+  let next = w.stays.next_use(w.stays.whole(a.value)) else { return false }
+  return next - w.stays.number <= soon
 }
 
 positional fn choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {

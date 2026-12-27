@@ -115,6 +115,10 @@ export struct Item {
 /// What a condition changed, to take back.
 export struct Undone { node: u32 = 0 seen: Range = Range() truth: u8 = 0 stands: u32 = nowhere }
 
+/// What stands for the nodes from [from] up to [to] while the walk is in a side of a branch again that it had left:
+/// [now], by their distance from [from].
+export struct Moves { from: u32 = 0 to: u32 = 0 now: [u32] = [] }
+
 /// The rules of the operators, which `puckc proofs` proves for every input (`src/std/maths/operatorrules.puck`), and
 /// of each operation those that begin with it.
 export struct Table {
@@ -140,6 +144,7 @@ export struct Pool {
   heads: &[u32]                     // The first node of each place in the table, less one.
   held: u32                         // How many nodes are in it.
   undone: Lists.List(Undone)
+  moves: Lists.List(Moves)          /// The outermost first.
 }
 
 /// Has [p] hold the region of a function and nothing else, in memory of [p.room], which is open.
@@ -151,6 +156,7 @@ export positional fn begin(p: &Pool, m: &[Pir.Module], steps: u64) {
   p.regions = Lists.List(memory = [])
   p.items = Lists.List(memory = [])
   p.undone = Lists.List(memory = [])
+  p.moves = Lists.List(memory = [])
   p.around = Lists.List(memory = [])
   p.shown = Lists.List(memory = [])
   p.opened = Lists.List(memory = [])
@@ -396,9 +402,28 @@ export positional fn stand(p: &Pool, n: u32) -> u32 {
   while true bound 64 {
     let one = p.node(at)
     let to = if one.alias != nowhere then one.alias else one.stands
-    if to == nowhere { return at }
+    if to == nowhere {
+      let now = if p.moves.count == 0 then at else p.moved(at)
+      if now == at { return at }
+      at = now
+      continue
+    }
     at = to
   }
+  return at
+}
+
+/// The same, and for a truth value of which a condition says what it is that.
+export positional fn known(p: &Pool, n: u32) -> u32 {
+  let at = p.stand(n)
+  let truth = p.node(at).truth
+  return if truth == 0 then at else p.truth(truth == 1)
+}
+
+// What [n] is in the sides that the walk went back to.
+positional fn moved(p: &Pool, n: u32) -> u32 {
+  var at = n
+  for one in p.moves.used() { if at >= one.from and at < one.to { at = one.now[at - one.from] else at } }
   return at
 }
 
@@ -581,6 +606,13 @@ export positional fn opens(p: &Pool, is_loop: bool) -> u32 {
   let made = p.room.put(&p.regions, row)
   if made != nowhere { p.here = made }
   return made
+}
+
+/// Goes back to the region [r], which was closed last of those in the one that the walk is in.
+export positional fn opens_again(p: &Pool, r: u32) {
+  let one = &p.regions.used()[r] else { return }
+  one.is_open = true
+  p.here = r
 }
 
 /// Leaves the region [r] for the one around it.
