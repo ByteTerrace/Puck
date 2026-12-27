@@ -645,7 +645,7 @@ export positional fn bump(train: &Train) -> fixed64 in 0.. {
 /// So long the legs of a car push when it leaps.
 export const hop_ticks: u32 = 9
 /// Ticks between two cars of a strum.
-export const strum_step: u32 = 7
+export const strum_step: u32 = 6
 /// Has all cars leap one behind the other, from the head on. Says no while the last strum still runs through the train.
 export positional fn strum(train: &Train) -> bool {
   for i in 0..train.count { if train.cars[train.order[i]].hop_in > 0 { return false } }

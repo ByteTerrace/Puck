@@ -4,10 +4,13 @@
 /// of everybody who was woken. A tick is 400 pairs of samples at 24 kHz.
 module Musicbox
 import Cars
+import Tune
 
 input game: Millipede
 
 const samples: u32 = 400
+// What one hears comes back from the hills, first from the one side and then from the other.
+const echo_long: u32 = samples * Tune.echo_after
 const voices: u32 = 24
 // The step in phase for each sample of one hertz.
 const hertz: u32 = 178957
@@ -26,6 +29,9 @@ export struct Voice {
 export state {
   sound: [i16x2; samples] = i16x2(0)
   played: [Voice; voices]
+  echo: [i16x2; echo_long] = i16x2(0)
+  echo_at: u32 in 0..echo_long = 0
+  drone: u32 = 9843000                         // the step of the motors, which glides
   next: u32 in 0..voices = 0
   bits: u32 = 77
   slow: i32 in -40000..=40000 = 0
@@ -238,13 +244,17 @@ tick {
   let asked: i32 in 0..=4096 = clamp(round(abs(game.train.pull) * 4096))
   revs = clamp(revs + (asked - revs) / 12)
   let kettles = count(for i in 0..game.train.count where game.train.cars[game.train.order[i]].kind == .kettle)
-  let low = 34 + u32(pace) * 3 + min(kettles, 4) * 4
+  // The motors hum the ground note of the chord, or its fifth, or its octave: they have three gears.
+  let four = tunes[0]
+  let ground = (match chord { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }) * hertz / 2
+  let wants_drone: u32 = if pace < 4 then ground else if pace < 11 then ground / 2 * 3 else ground * 2
+  drone = wrap(drone + wants_drone / 24 - drone / 24)
   for i in 0..samples {
     bits = wrap(bits * 1664525 + 1013904223)
     let noise = i32(bits >> 19) - 4096
     slow = clamp(slow + (noise * 8 - slow) / 20)
-    hum = wrap(hum + low * hertz)
-    whine = wrap(whine + low * 6 * hertz)
+    hum = wrap(hum + drone)
+    whine = wrap(whine + drone * 4)
     metal = wrap(metal + 1900 * hertz)
     var left: i32 in -100000..=100000 = 0
     var right: i32 in -100000..=100000 = 0
@@ -262,14 +272,20 @@ tick {
       }
     }
     // The motors hum, louder the more is asked of them, and the wheels grind.
-    let motor = (wave(hum) + wave(wrap(hum * 3)) / 3) * (500 + revs / 4) / 4096 + wave(whine) * revs / 90000
+    let motor = (wave(hum) + wave(wrap(hum * 3)) / 3) * (260 + revs / 9 + i32(min(kettles, 4)) * 60) / 4096 + wave(whine) * revs / 60000
     let sand = slow * pace / 260
     let ring = (wave(metal) + wave(wrap(metal * 3 / 2 + metal / 7))) * clank / 12000
     let knock = slow * thud / 9000
     let air = noise * hiss / 14000
     let sticks = (noise - slow / 8) * shaker / 13000 + slow * snare / 11000 + noise * snare / 20000
     let under = motor + sand + ring + knock + air + sticks
-    sound[i] = (held(left * 3 / 4 + under * 3 / 2), held(right * 3 / 4 + under * 3 / 2))
+    let back = echo[echo_at]
+    echo[echo_at] = (clamp(i32(back.y) * 2 / 5 + left / 3), clamp(i32(back.x) * 2 / 5 + right / 5))
+    echo_at = (echo_at + 1) % echo_long
+    sound[i] = (
+      held(clamp(left * 7 / 5 + i32(back.x) + under * 3 / 2, -400000, 400000)),
+      held(clamp(right * 7 / 5 + i32(back.y) + under * 3 / 2, -400000, 400000))
+    )
     if i % 8 == 0 {
       clank = clamp(clank - clank / 120 - 1)
       thud = clamp(thud - thud / 160 - 1)
