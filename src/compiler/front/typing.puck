@@ -1386,8 +1386,9 @@ export positional fn number(c: &Checking.Checking, node: u32) -> Constant? {
   let text = c.word(node, 0)
   let r = &c.m.exacts
   if (text[0] else 0) == '\'' {
-    let value = c.tree.tokens.value(c.tree.node(node).first)
-    return Constant(number = r.whole(value[0] else 0), is_there = true)
+    // What a letter is worth stands there in decimal digits.
+    let made = r.decimal(c.tree.tokens.value(c.tree.node(node).first)) else { return none }
+    return Constant(number = made, is_there = true)
   }
   let split = suffix_of(text)
   let digits = text[0..split] else text
