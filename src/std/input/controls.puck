@@ -38,6 +38,12 @@ export const pen: u32 = 394
 /// Returns the number of the button [one] of a gamepad, which is a single one.
 export positional fn button(one: Gamepads.Buttons) -> u32 in 256..=320 { return first_button + tzcnt(u32(one)) }
 
+/// How far a stick or a trigger goes from where it rests.
+export const full = 32767
+
+/// A time that lies this far or farther behind another one comes before it, as the count begins again.
+export const half_round = 1 << 31
+
 /// Something that a control did at [time], which counts microseconds and begins again after 71 minutes. A button has 1
 /// for down and 0 for up. A stick has x in the lower and y in the upper half of [value], from -32767 to 32767 and +y
 /// down. What the mouse, a touchpad or a hand moved has its way there, and a trigger how far it is pulled.
