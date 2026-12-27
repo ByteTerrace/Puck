@@ -380,6 +380,7 @@ fn kind_at(name: ptr, follows: bool) -> Services.Answer {
     flags = if follows then folder_too else itself,
     security = null,
   )
+  if own.code == refuses or own.code == is_held { return kind_by_name(name = name, code = own.code, follows = follows) }
   if own.code != 0 { return own }
   let told_of = stack(Tagged)
   let code = told(GetFileInformationByHandleEx(
@@ -391,6 +392,23 @@ fn kind_at(name: ptr, follows: bool) -> Services.Answer {
   let _ = close(file = own.value)
   if code != 0 { return Services.Answer(code = code) }
   return Services.Answer(value = u32(kind_from(attributes = told_of.attributes, tag = told_of.tag)))
+}
+
+// What the folder says of a file that lets this user not even look at it, or that Windows holds itself. Of a link that is
+// closed nobody tells where it leads.
+fn kind_by_name(name: ptr, code: u32, follows: bool) -> Services.Answer {
+  let found = stack(FoundFile)
+  for i in 0..longest {
+    let c = load(u16, name + 2 * i)
+    if c == '\0' { break }
+    // The front `\\?\` has one that is no pattern.
+    if c == '*' or (c == '?' and i != 2) { return Services.Answer(code = no_name) }
+  }
+  let search = FindFirstFileExW(pattern = name, level = 1, found = address(found), search = 0, filter = null, flags = 0)
+  if u64(search) == greatest(u64) { return Services.Answer(code = code) }
+  let _ = FindClose(search = search)
+  let kind = kind_from(attributes = found.attributes, tag = found.tag)
+  return if follows and kind == .link then Services.Answer(code = code) else Services.Answer(value = u32(kind))
 }
 
 export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
@@ -560,7 +578,8 @@ fn searched(name: ptr, count: u64, at: ptr, heap: ptr) -> Services.Answer {
   let _ = HeapFree(heap = heap, flags = 0, at = at)
   let there = GetFileAttributesW(path = name)
   let is_file = code == no_folder and there != 0xFFFFFFFF and there & 0x10 == 0
-  return Services.Answer(code = if is_file then no_directory else meant(code = code, name = name, count = count))
+  if is_file { return Services.Answer(code = no_directory) }
+  return Services.Answer(code = if code == no_name then meant(code = code, name = name, count = count) else code)
 }
 
 export fn next_in(folder: u64, to: &[u8]) -> Services.Found {

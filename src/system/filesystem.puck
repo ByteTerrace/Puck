@@ -325,7 +325,8 @@ positional fn write_by(
     if nth != 0 or not is_gone(made.code) { break }
     if not make_all(folder, old_part, &why) { return false }
   }
-  if made.code != 0 { return refused(&why, made.code, folder) }
+  // What refuses a new file is its folder, or the file whose rights it is to have.
+  if made.code != 0 { return refused(&why, made.code, if like == "" then folder else like) }
   if not fill(made.value, bytes, lasts, path, &why) {
     let _ = Disk.remove(path = draft)
     return false

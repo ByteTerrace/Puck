@@ -181,11 +181,16 @@ positional fn add_services(
   let root = Workspace.home(&m)
   let files = stack(Lists.List(Shell.Path))
   // [Workspace.gather] says which path names nothing.
-  if root == "" or Workspace.list(&m, paths.used(), &files) != "" { return }
+  let missing = Workspace.list(&m, paths.used(), &files) else { return }
+  if root == "" or missing != "" { return }
   let there = stack(Lists.List(Shell.Path))
   Systems.services(&m, root, system, &there)
   let names = stack(Lists.List(Shell.Path))
-  for one in there.used() { m.room.push(&names, Shell.Path(text = word_behind(text_at(&m, &l, one), "raw module "))) }
+  for one in there.used() {
+    let text = text_at(&m, &l, one)
+    let name = word_behind(text, "raw module ")
+    m.room.push(&names, Shell.Path(text = if name == "" then word_behind(text, "module ") else name))
+  }
   var next: u32 = 0
   while next < files.count bound greatest(u32) {
     let lines = stack(Texts.Cursor(rest = text_at(&m, &l, files.get(next) else Shell.Path())))
