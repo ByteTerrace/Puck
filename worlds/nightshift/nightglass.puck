@@ -157,6 +157,12 @@ const ice: float32x3 = (0.12, 1, 0.74)
 const ruby: float32x3 = (1, 0.075, 0.13)
 const violet: float32x3 = (0.65, 0.29, 1)
 
+// Cross-fade at the connecting aisles, keeping the light under the keeper even at a threshold.
+positional fn focus(p: float32x2, hero: float32x2) -> float32 {
+  let d = abs(p - hero) / (7, 5.5)
+  return 1 - smoothstep(0.52, 1.3, max(d.x, d.y))
+}
+
 positional fn length2(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
 positional fn spot(p: float32x2, r: float32) -> float32 { return 1 - smoothstep(r - 0.035, r + 0.035, length2(p)) }
 positional fn grain(p: float32x2) -> float32 {
@@ -208,10 +214,12 @@ pass wicks: compute(banks) {
     if u32(n) >= shown(lights) { return (0, 0, 0, 0) }
     if n < 6 {
       let fuel = float32(shown(lamps.fuel[n]))
-      return (float32(n % 3 * 12) + 6.5, float32(n / 3 * 10) + 5.5, 0.18 + fuel * fuel * 0.54, 0)
+      let at = (float32(n % 3 * 12) + 6.5, float32(n / 3 * 10) + 5.5)
+      let dim = if shown(mode) == .play then 0.22 + 0.3 * focus(at, shown(keeper.pos)) else 1
+      return (at, (0.18 + fuel * fuel * 0.54) * dim, 0)
     }
-    if n == 6 { return (shown(keeper.pos), 1.2, 1) }
-    if n < 13 { return (shown(beetles.bugs[n - 7].pos), 0.24, 2) }
+    if n == 6 { return (shown(keeper.pos), if shown(mode) == .play then 2.04 else 1.2, 1) }
+    if n < 13 { return (shown(beetles.bugs[n - 7].pos), 0.32, 2) }
     let p = wings[min(u32(n) % max(shown(moths.active), 1), Moths.count - 1)]
     return (p.x, p.y, 0.032, 3)
   }
@@ -347,10 +355,12 @@ pass paving: graphics(screen, depth) {
     let beam = 1 - smoothstep(0.12, 0.38, abs(arch - 0.5))
     var c: float32x3 = (0.009, 0.028, 0.071) + (0.018, 0.035, 0.051) * beam
     c *= (0.78 + stone * 0.24 + rain * 0.12) * (1 - 0.4 * rim)
+    let here = if shown(mode) == .play then focus(p, shown(keeper.pos)) else 1
+    c *= 0.6 + 0.4 * here
     let inlay = (1 - smoothstep(0.01, 0.038, abs(seam - 0.37))) * (if field >= 6 then 0.11 else 0)
     c += lamp * (0.83 + 0.15 * rain - 0.34 * rim) + honey * inlay
     let ring = abs(length2(fract((p - (0.5, 0.5)) / (12, 10)) - (0.5, 0.5)) - 0.216)
-    c += (moon * 0.1 + lamp * 0.36) * (1 - smoothstep(0.001, 0.006, ring))
+    c += (moon * (0.015 + 0.032 * here) + lamp * 0.28) * (1 - smoothstep(0.001, 0.006, ring))
     let mode_now = shown(mode)
     let a = rays[k]
     if mode_now == .proof or mode_now == .blocker { c = c * 0.2 + (a.x, a.y, a.z) * 0.73 }
@@ -417,7 +427,7 @@ pass beds: graphics(screen, depth) {
     c += moon * (0.11 * (1 - smoothstep(0.02, 0.085, abs(r - 0.87))))
     if kind == 1 {
       let diamond = abs(abs(q.x) + abs(q.y) - 0.61)
-      c += moon * (0.22 * (1 - smoothstep(0.01, 0.12, diamond))) + honey * spot(q, 0.12)
+      c = c * 0.31 + moon * (0.05 * (1 - smoothstep(0.01, 0.12, diamond))) + honey * (0.16 * spot(q, 0.095))
     } else {
       let a = angle_turns(q) + seed * 0.187
       let leaf = abs(sin_turns(a * 3))
@@ -427,6 +437,7 @@ pass beds: graphics(screen, depth) {
       let bud = if fract(seed * 0.177) < 0.25 then (1, 0.27, 0.24) else (0.17, 0.35, 0.19)
       c += bud * spot(q, 0.15)
       c += ice * (smoothstep(0.94, 1, leaf) * 0.18 * v)
+      c *= 0.62
     }
     (c, 1)
   }
@@ -434,7 +445,10 @@ pass beds: graphics(screen, depth) {
 }
 
 pass sockets: graphics(screen, depth) {
-  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, kind: u32, level: float32, flash: float32) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, q: float32x2, kind: u32, level: float32, flash: float32, nearby: float32) {
     var at: float32x2 = (2.5, 15.5)
     var value: float32 = if shown(keeper.ready) then 1 else 0
     if n < 6 {
@@ -446,9 +460,9 @@ pass sockets: graphics(screen, depth) {
       value = float32(shown(stores.stock[n - 6]))
     }
     let flash: float32 = if u32(n) == shown(lamps.warning) and shown(shift.age) % 30 < 14 then 1 else 0
-    (place(at + square[i] * 0.68, screen_size, 0.53), square[i], u32(n), value, flash)
+    (place(at + square[i] * 0.68, screen_size, 0.53), square[i], u32(n), value, flash, focus(at, shown(keeper.pos)))
   }
-  fragment(q: float32x2, kind: u32, level: float32, flash: float32) -> color0 {
+  fragment(q: float32x2, kind: u32, level: float32, flash: float32, nearby: float32) -> color0 {
     let r = length2(q)
     if kind < 6 {
       if r > 0.96 { discard }
@@ -458,19 +472,31 @@ pass sockets: graphics(screen, depth) {
       var c = rim * (ring + 0.16) + (honey + (0.19, 0.11, 0.065)) * (core * (0.38 + level * 0.44))
       c += float32x3(level * spot(q, 0.3))
       if abs(q.x) < 0.08 and level == 0 { c *= 0.22 }
+      if shown(mode) == .play and flash == 0 {
+        c = min(c, (1.32, 0.89, 0.45)) * (0.49 + 0.24 * nearby)
+      }
       return (c, 1)
     }
     if kind < 9 {
-      let a = max(abs(q.x), abs(q.y))
-      if a > 0.83 { discard }
-      let row = (q.x + 0.76) * 3.3
-      let cell: float32 = if row < level and fract(row) < 0.62 and abs(q.y) < 0.46 then 1 else 0
-      return (violet * (0.16 + smoothstep(0.65, 0.79, a) + cell), 1)
+      // An open rack. The cells have the same little terminals as the pack gauge.
+      let x = abs(q.x)
+      let row = (q.x + 0.75) / 0.3
+      let dx = abs(fract(row) - 0.5)
+      let cell = (dx < 0.36 and abs(q.y) < 0.4) or (dx < 0.19 and q.y < -0.37 and q.y > -0.54)
+      if x < 0.75 and cell { return (violet * (if row < level then 0.91 else 0.105), 1) }
+      if x < 0.88 and q.y > 0.35 and q.y < 0.68 {
+        return (violet * (if q.y < 0.46 then 0.65 else 0.17), 1)
+      }
+      if x > 0.81 or abs(q.y) > 0.59 { discard }
+      return (violet * 0.041, 1)
     }
-    if r > 1 { discard }
-    let ink = if level > 0 then ice else ruby
-    let arrow = 1 - smoothstep(0.09, 0.19, abs(q.x + 0.34 - abs(q.y)))
-    (ink * (0.18 + arrow + smoothstep(0.82, 0.96, r)), 1)
+    let arch = length2((q.x, min(q.y + 0.16, 0)))
+    if arch > 0.79 or q.y > 0.87 { discard }
+    let ink = if level > 0 then ice else moon * 0.48
+    let arrow = abs(q.x + 0.47 - abs(q.y - 0.08)) < 0.135 and abs(q.y - 0.08) < 0.42
+    let shaft = abs(q.y - 0.08) < 0.088 and abs(q.x) < 0.41
+    let rim = arch > 0.65 or q.y > 0.71
+    (ink * (if arrow or shaft or rim then 1 else 0.08), 1)
   }
   draw 6, instances = 10
 }
@@ -479,7 +505,7 @@ pass walkers: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, bug: u32) {
     if n < 6 { return (place(shown(beetles.bugs[n].pos) + square[i] * 0.47, screen_size, 0.65), square[i], 1) }
     let tremor = (1 - smoothstep(0, 250, float32(shown(keeper.heat)))) * sin_turns(float32(shown(shift.age)) * 0.37)
-    (place(shown(keeper.pos) + (tremor * 0.054, 0) + square[i] * 0.6, screen_size, 0.8), square[i], 0)
+    (place(shown(keeper.pos) + (tremor * 0.054, 0) + square[i] * 0.72, screen_size, 0.8), square[i], 0)
   }
   fragment(q: float32x2, bug: u32) -> color0 {
     if bug != 0 {
@@ -492,7 +518,7 @@ pass walkers: graphics(screen, depth) {
     }
     let l = length2(q)
     if l > 0.98 { discard }
-    let rim = if shown(house.refused) then ruby else if shown(keeper.shield) then ice else moon
+    let rim = if shown(house.refused) then ruby else if shown(keeper.shield) then ice else moon + (0.29, 0.2, 0.08)
     let cold = 1 - smoothstep(0, 310, float32(shown(keeper.heat)))
     let eyes = spot((abs(q.x) - 0.18, (q.y + 0.04) * (1 + cold * 1.9)), 0.092)
     let coat = spot(q, 0.73) - spot(q + (0, 0.08), 0.47)
@@ -572,7 +598,7 @@ pass roof: graphics(screen, blend = over) {
   }
   fragment(q: float32x2) -> color0 {
     let d = abs(q.x + q.y * 0.57 + 0.21)
-    let opacity = 0.064 * (1 - smoothstep(0.12, 0.49, d)) + 0.09 * smoothstep(0.987, 1, abs(q.x))
+    let opacity = 0.032 * (1 - smoothstep(0.12, 0.49, d)) + 0.09 * smoothstep(0.987, 1, abs(q.x))
     (moon * opacity, opacity)
   }
   draw 6, instances = 12
