@@ -11,6 +11,7 @@ import Natives
 import Numbers
 import Operators
 import Pir
+import TellEffects
 import TellMath
 import Reasons
 import Reals
@@ -163,6 +164,7 @@ export positional fn direction(c: &Checking.Checking, of: Checking.Found, node: 
   // How long [of] is cancels out, so its steps stand for it.
   let steps = if one.kind == .unit64 then one else turned(&c, turned(&c, one, .i64, node), .unit64, node)
   let most = i256(1) << 62
+  c.outside(TellEffects.unit_vector)
   let what = Operators.Made(op = .direction, range = Bounds.between(0 - most, most))
   return Lanes.closed(&c, Operators.work(&c, what, steps, Checking.Found()))
 }

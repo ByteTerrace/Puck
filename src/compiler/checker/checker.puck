@@ -61,6 +61,7 @@ import Closed
 import Earlier
 import Heirs
 import Leads
+import ShaderSteps
 import TellEarlier
 import Claims
 import Conforms
@@ -1837,8 +1838,35 @@ positional fn shades(c: &Checking.Checking, own: Checking.Function) -> bool {
   return false
 }
 
+// Notes for each of the [count] functions of the module the first step that no shader has ([ShaderSteps]), if nothing
+// was noted yet. What reaches memory is no shader's for that alone.
+positional fn lacks(c: &Checking.Checking, count: u32) {
+  let body = stack(Pir.Body)
+  for k in 0..min(count, c.module.functions.count) {
+    let row = c.module.functions.get(k) else { break }
+    let own = &c.functions.used()[k] else { break }
+    if own.outside != "" or u8(own.effect) & ~u8(Pir.Effect.gpu) != 0 { continue }
+    if not Pir.show(of = &c.module, function = row, to = &body) { continue }
+    for step in body.steps {
+      let a = type_read(&body, step, 0)
+      let b = type_read(&body, step, 1)
+      let to = (body.values[step.results.at] else Pir.Value()).type
+      if ShaderSteps.does(step, a, if step.operands.count > 1 then b else a, to) != .nothing { continue }
+      own.outside = ShaderSteps.why(step, a.kind)
+      if own.outside_at == 0 { own.outside_at = step.mark }
+      break
+    }
+  }
+}
+
+positional fn type_read(body: &Pir.Body, step: Pir.Step, k: u32) -> Pir.Type {
+  let value = step.operands.get(body.operands, k) else { return Pir.Type() }
+  return (body.values[value] else Pir.Value()).type
+}
+
 // Adds to each of the [count] functions of the module what those that it calls do, and why no shader can run them.
 positional fn effects(c: &Checking.Checking, count: u32) {
+  lacks(&c, count)
   var changed = true
   while changed bound greatest(u32) {
     changed = false
@@ -1869,12 +1897,18 @@ positional fn effects(c: &Checking.Checking, count: u32) {
 positional fn add(c: &Checking.Checking, at: u32, first: u32, end: u32) -> bool {
   let own = &c.functions.used()[at] else { return false }
   let was = own
-  for to in c.calls_of(own.calls) {
+  let calls = own.calls
+  for nth in 0..calls.count {
+    let place: u32 = wrap(calls.at + nth)
+    let to = c.calls.get(place) else { break }
     if to < first or to >= end { continue }
     let callee = c.functions.get(to) else { continue }
     own.effect = Pir.Effect(u8(own.effect) | u8(callee.effect)) else .node
     if callee.needs_gpu or callee.effect == .gpu { own.needs_gpu = true }
-    if own.outside == "" { own.outside = callee.outside }
+    if own.outside == "" and callee.outside != "" {
+      own.outside = callee.outside
+      if own.outside_at == 0 { own.outside_at = c.called_at.get(place) else 0 }
+    }
   }
   return own.effect != was.effect or own.outside != was.outside or own.needs_gpu != was.needs_gpu
 }
