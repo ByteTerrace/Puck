@@ -110,8 +110,8 @@ export positional fn variable(
   })
 }
 
-/// Returns the value of the variable [name], or nothing if there is none or it cannot be read. Whoever has to tell these
-/// from an empty one asks [variable].
+/// Returns the value of the variable [name], or nothing if there is none or it cannot be read. Whoever has to tell
+/// these from an empty one asks [variable].
 export positional fn variable_or_empty(e: &Environment, name: [u8], room: &Supplies.Supply) -> [u8] {
   return variable(&e, name, &room, stack(SystemErrors.Failure)) else ""
 }

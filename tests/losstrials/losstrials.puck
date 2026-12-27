@@ -196,7 +196,12 @@ positional fn try_fresh(r: &Run) {
   link(&r, away, path(&r, "outside"))
   let fresh = play(&r, "--fresh")
   hold(&r, "`run --fresh` plays beside a link", fresh.code == 0, fresh.said)
-  hold(&r, "and takes nothing away behind it", (FileSystem.read_whole(path(&r, "outside/precious.txt"), &r.program.room, &r.why) else "") == "precious", "")
+  hold(
+    &r,
+    "and takes nothing away behind it",
+    (FileSystem.read_whole(path(&r, "outside/precious.txt"), &r.program.room, &r.why) else "") == "precious",
+    "",
+  )
   hold(&r, "and says that it met it", Texts.find(text = fresh.said, part = "/worlds/away`") != none, fresh.said)
 
   let closed = path(&r, m.room.joined([store, "/worlds/closed"]))
@@ -328,7 +333,12 @@ positional fn try_channel(r: &Run) {
   }
   try_heads(&r)
   try_reports(&r)
-  hold(&r, "the server is there until it is ended", Children.ended(&c, 0) == none, FileSystem.read_whole(path(&r, "server.txt"), &r.program.room, &r.why) else "")
+  hold(
+    &r,
+    "the server is there until it is ended",
+    Children.ended(&c, 0) == none,
+    FileSystem.read_whole(path(&r, "server.txt"), &r.program.room, &r.why) else "",
+  )
   Children.close(&c)
   let _ = FileSystem.close(&f, &r.why)
 }
@@ -390,5 +400,10 @@ positional fn try_reports(r: &Run) {
   status_is(&r, "none is taken while the others cannot be listed", other, 500)
   status_is(&r, "and nobody is told that there are none", ask(&r, "GET", "/r/trials", "", ""), 500)
   open_again(&r, folder, true)
-  hold(&r, "the first one is as it was", (FileSystem.read_whole(m.room.joined([folder, "/1"]), &r.program.room, &r.why) else "") == first, "")
+  hold(
+    &r,
+    "the first one is as it was",
+    (FileSystem.read_whole(m.room.joined([folder, "/1"]), &r.program.room, &r.why) else "") == first,
+    "",
+  )
 }

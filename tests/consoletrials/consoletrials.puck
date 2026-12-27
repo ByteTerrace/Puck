@@ -153,7 +153,8 @@ positional fn begin(m: &Program.Program, b: &Bench, t: &Talk, words: [u8]) -> bo
 
 // The errors of the program that was started last.
 positional fn errors(m: &Program.Program, b: &Bench) -> [u8] {
-  return FileSystem.read_whole(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]), &m.room, &b.why) else ""
+  return FileSystem.read_whole(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]), &m.room, &b.why)
+      else ""
 }
 
 positional fn put(m: &Program.Program, t: &Talk, line: [u8]) {
@@ -437,7 +438,9 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     for file in files.used() {
       if file.kind != .file { continue }
       let name: [u8] = file.path[length(from)..] else ""
-      if not write(&b, m.room.joined([folder, name]), FileSystem.read_whole(file.path, &m.room, &b.why) else "") { is_there = false }
+      if not write(&b, m.room.joined([folder, name]), FileSystem.read_whole(file.path, &m.room, &b.why) else "") {
+        is_there = false
+      }
     }
     let begins = m.room.joined(["run\0", folder, "\0--headless\0--out\0", b.folder, "/edits\0"])
     var goes_on: [u8] = "--fresh\0"
@@ -540,7 +543,12 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
     expect(&m, &b, m.room.joined(["late: a fault gives back what `begin` wrote ", (more[0..7] else "")]), is_right, end)
     put(&m, &t, "quit")
     let _ = close(&t)
-    let told = FileSystem.read_whole(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]), &m.room, &b.why) else ""
+    let told = FileSystem.read_whole(
+      m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+      &m.room,
+      &b.why,
+    )
+        else ""
     let is_quiet = has(told, "failed") and not has(told, "NOD31") and not has(told, "NOD39")
     expect(&m, &b, m.room.joined(["late: nobody else is blamed ", (more[0..7] else "")]), is_quiet, told)
   }
@@ -555,7 +563,12 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
     )
     while not t.is_over unbounded { let _ = line_of(&m, &t) }
     let code = close(&t)
-    let told = FileSystem.read_whole(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]), &m.room, &b.why) else ""
+    let told = FileSystem.read_whole(
+      m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+      &m.room,
+      &b.why,
+    )
+        else ""
     expect(&m, &b, m.room.joined(["late: each tick twice: ", one.says]), code == 0 and not has(told, "NOD39"), told)
   }
   // Its ticks run once, and nobody may take that for a proof.
@@ -567,7 +580,12 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
   let _ = line_of(&m, &t)
   put(&m, &t, "quit")
   let _ = close(&t)
-  let told = FileSystem.read_whole(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]), &m.room, &b.why) else ""
+  let told = FileSystem.read_whole(
+    m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+    &m.room,
+    &b.why,
+  )
+      else ""
   expect(&m, &b, "late: a world without room for that says so", has(told, "its ticks do not run twice"), told)
   // Its saves and its state take 500 MB.
   let is_gone = take_away(&m, &b, out)
@@ -760,7 +778,12 @@ positional fn replay(m: &Program.Program, b: &Bench, store: [u8], name: [u8], to
   }
   Children.close(&c)
   let said: [u8] = to[0..used] else ""
-  let told = FileSystem.read_whole(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]), &m.room, &b.why) else ""
+  let told = FileSystem.read_whole(
+    m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+    &m.room,
+    &b.why,
+  )
+      else ""
   return m.room.joined([said, told])
 }
 

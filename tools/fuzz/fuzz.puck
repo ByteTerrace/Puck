@@ -406,7 +406,10 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
     Verdicts.told(&m, text, &files)
     var refused: u32 = 0
     for file in files.used() {
-      if is_foreseen(FileSystem.read_whole(file.path, &m.room, stack(SystemErrors.Failure)) else "", Verdicts.word_of(Verdicts.told_of(text, file.path))) {
+      if is_foreseen(
+        FileSystem.read_whole(file.path, &m.room, stack(SystemErrors.Failure)) else "",
+        Verdicts.word_of(Verdicts.told_of(text, file.path)),
+      ) {
         refused = sat(refused + 1)
         continue
       }
@@ -428,7 +431,10 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
     if wish.kind.kind == .beliefs {
       for k in first..end {
         let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
-        if not has_to_fail(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "") or Verdicts.told_of(text, path) != "" { continue }
+        if not has_to_fail(FileSystem.read_whole(path, &m.room, stack(SystemErrors.Failure)) else "")
+            or Verdicts.told_of(text, path) != "" {
+          continue
+        }
         tell_taken(path)
         wrong = sat(wrong + 1)
       }
