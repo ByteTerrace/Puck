@@ -517,8 +517,8 @@ All of them read the one [skill](../../.claude/skills/puck-vnext/SKILL.md) of th
 Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.md) to read the skill directly.
 
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
-the library, [Shell](shell.puck), `src/host/faults.puck`, `src/host/gates.puck` and the folders `src/host/<system>` and
-`src/host/children/<system>`, and run it at the root.
+the library, [Shell](shell.puck), `src/system/*.puck`, `src/host/faults.puck`, `src/host/gates.puck` and the folders
+`src/system/<system>`, `src/host/<system>` and `src/host/children/<system>`, and run it at the root.
 
 ## A page of the web
 
@@ -757,8 +757,10 @@ save of a new process. Its counts say what a save did, and how much of that came
 repeats a run. A module that was cached has no types and no shown interfaces any more: take what a later step needs of
 these while it is checked.
 
-`puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
-WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
+`puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
+WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)), and as code for every x86-64
+while the node goes back every few ticks and plays them once more, as it does [after a
+fault](../../spec/plan.md#a-tick-that-fails). In the first three ways it plays
 each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
 data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
