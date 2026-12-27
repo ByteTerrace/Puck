@@ -93,7 +93,9 @@ tracked changes and untracked files, but **ignored files go with the worktree**.
 
 Claude Code calls `puckc worktree --hook` through its [settings](../../.claude/settings.json). It sends the name
 to create or the absolute path to remove on standard input. In the Codex app choose Settings > Worktrees >
-Worktree root to put managed worktrees in the same folder.
+Worktree root to put managed worktrees in the same folder. Antigravity keeps its own managed worktrees inside its
+app data directory with no setting to change that root, so create a worktree with `puckc worktree` and open it in
+Local mode.
 
 Give all of them one build cache, outside the worktrees: `PUCK_CACHE_AT=<dir>`, or `--cache-at <dir>` for one command. A build then takes what another tree made of the same sources, and after an
 edit checks and makes only what differs. Commands have to run from the root of their worktree, since the paths of the

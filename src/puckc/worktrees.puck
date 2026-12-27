@@ -32,7 +32,7 @@ export positional fn worktree(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 // Whether a worktree and its branch can be called [name]: parts of letters, digits, `.`, `_` and `-` with a `/`
 // between them, each of which is a name for Git and a folder on every system.
 positional fn is_name(name: [u8]) -> bool {
-  if name == "" or name == "HEAD" or name == "remove" or length(name) > 100 { return false }
+  if name == "" or Texts.is_same_word(a = name, b = "HEAD") or name == "remove" or length(name) > 100 { return false }
   let rest = stack(Texts.Cursor(rest = name))
   while true bound 101 {
     let part = rest.read_part('/')
@@ -73,6 +73,7 @@ example {
     "a.",
     "a.lock",
     "HEAD",
+    "head",
     "remove",
     "aux",
     "fix/CoN.txt",
@@ -130,12 +131,18 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
     return Workspace.refuse(first = "invalid worktree name ", second = name, third = " (see puckc help worktree)")
   }
   let home = home_of(&m) else { return 2 }
-  let path = m.room.joined([home.main, folder, name])
-  // Git for Windows can create the branch and only then discover that its private Git directory is too long.
+  let base = m.room.joined([home.main, "/.worktrees"])
+  let path = m.room.joined([base, "/", name])
+  // Git checks that `$GIT_DIR` leaves 40 bytes under `PATH_MAX` (`setup.c`), and creates the branch before checking.
   let limit = min(Shell.longest, Os.longest_path)
-  let private = m.room.joined([home.common, "/worktrees/", Paths.name_of(name), "/commondir"])
-  if length(path) + length("/.git") > limit or length(private) > limit {
+  let private = m.room.joined([home.common, "/worktrees/", Paths.name_of(name)])
+  if length(path) + length("/.git") > limit or length(private) + 40 > limit {
     return Workspace.refuse(first = "worktree path too long: ", second = path, third = "")
+  }
+  let dir_other = other_case(&m, base, name, true)
+  if dir_other != "" { return Workspace.refuse(first = "use the spelling of ", second = dir_other, third = "") }
+  if Shell.is_folder(path) or Shell.is_file(path) {
+    return Workspace.refuse(first = "worktree path already exists: ", second = path, third = "")
   }
   let heads = m.room.joined([home.common, "/refs/heads"])
   let other = other_case(&m, heads, name, false)
@@ -197,11 +204,27 @@ positional fn serve(m: &Shell.Shell) -> u32 {
   if wish.event == "WorktreeRemove" {
     let home = home_of(&m) else { return 2 }
     let base = m.room.joined([home.main, folder])
-    let path = stack(Texts.Cursor(rest = m.whole(wish.path)))
-    if not Paths.is_whole(wish.path) or not path.consume_prefix(base) {
+    let rest = if Paths.is_whole(wish.path) then name_under(base, m.whole(wish.path), Os.system == "win") else ""
+    if rest == "" {
       return Workspace.refuse(first = "expected a worktree path under ", second = base, third = "")
     }
-    return remove(&m, path.rest)
+    return remove(&m, rest)
   }
   return Workspace.refuse(first = "there is nothing to do for the hook `", second = wish.event, third = "`")
+}
+
+// The worktree name behind [base] in [whole], comparing the repository prefix case-insensitively on Windows.
+positional fn name_under(base: [u8], whole: [u8], fold_case: bool) -> [u8] {
+  let n = length(base)
+  if length(whole) <= n { return "" }
+  let head = whole[0..n]
+  let matches = if fold_case then Texts.is_same_word(a = head, b = base) else head == base
+  return if matches then whole[n..] else ""
+}
+
+example {
+  name_under("D:/repo/.worktrees/", "d:/repo/.worktrees/fix", true) == "fix"
+  name_under("D:/repo/.worktrees/", "d:/repo/.worktrees/fix", false) == ""
+  name_under("/repo/.worktrees/", "/repo/.worktrees/a/b", false) == "a/b"
+  name_under("/repo/.worktrees/", "/repo/.worktrees/", false) == ""
 }

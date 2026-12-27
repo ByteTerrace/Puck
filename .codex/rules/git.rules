@@ -35,12 +35,13 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["git", "push", "origin", ["main", "HEAD:main", "HEAD:refs/heads/main", "refs/heads/main"]],
+    pattern = ["git", "push", "origin", ["main", "HEAD:main", "HEAD:refs/heads/main", "refs/heads/main", ":main", ":refs/heads/main"]],
     decision = "forbidden",
     justification = "Nothing is pushed to main. Push another branch.",
     match = [
         "git push origin main",
         "git push origin HEAD:main",
+        "git push origin :main",
     ],
 )
 

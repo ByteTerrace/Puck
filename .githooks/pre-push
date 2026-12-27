@@ -8,7 +8,7 @@
 # Git uses an all-zero object name for a missing ref, with the width of the repository's hash.
 missing() {
     case "$1" in
-        *[!0]*) return 1 ;;
+        ""|*[!0]*) return 1 ;;
         *) return 0 ;;
     esac
 }

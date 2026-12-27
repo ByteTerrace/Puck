@@ -95,6 +95,7 @@ for is denied, the agent hears that, and the turn goes on.
   `~/.gemini/antigravity-cli/settings.json` hold, where on Windows a rule has to match the whole line of a command:
   `command(git reset)` does not stop `git reset --hard`, and `command(regex:(?i)git\s+reset.*)` does. A session begins
   in the mode that asks before each edit. Unless the settings chose another, it gets `auto`, as a headless run has.
+  In a linked worktree, its terminal sandbox cannot reach the repository's `.git` directory outside the worktree.
 
 ## What it cannot do
 
