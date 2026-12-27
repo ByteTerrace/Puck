@@ -148,19 +148,21 @@ positional fn since(c: &Circuit, from: u32) -> Spans.Span { return Spans.since(a
 /// The lowest [count] bits of [value].
 export positional fn number(c: &Circuit, value: u256, count: u32) -> Spans.Span {
   let from = c.bits.count
-  for k in 0..count { c.room.push(&c.bits, if k < 256 and (value >> (k & 255)) & 1 == 1 then yes else no) }
+  for k in 0..count {
+    c.room.push(&c.bits, if k < bits(u256) and (value >> (k & (bits(u256) - 1))) & 1 == 1 then yes else no)
+  }
   return since(&c, from)
 }
 
 /// The number that [word] is, if all its bits are known. One with more than 256 bits, as some vectors have, is no
 /// number here: ask for each lane.
 export positional fn known(c: &Circuit, word: Spans.Span) -> u256? {
-  if word.count > 256 { return none }
+  if word.count > bits(u256) { return none }
   var value: u256 = 0
   for k in 0..word.count {
     let one = at(&c, word, k)
     if one > yes { return none }
-    if one == yes { value = value | (1u256 << (k & 255)) }
+    if one == yes { value = value | (1u256 << (k & (bits(u256) - 1))) }
   }
   return value
 }
@@ -450,7 +452,7 @@ export positional fn is_set(gates: [bool], bit: u32) -> bool {
 /// The number that [word] is there.
 export positional fn number_in(c: &Circuit, gates: [bool], word: Spans.Span) -> u256 {
   var all: u256 = 0
-  for k in 0..min(word.count, 256) { if is_set(gates, at(&c, word, k)) { all = all | (1u256 << k) } }
+  for k in 0..min(word.count, bits(u256)) { if is_set(gates, at(&c, word, k)) { all = all | (1u256 << k) } }
   return all
 }
 
