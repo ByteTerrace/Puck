@@ -1,0 +1,5 @@
+module Lanes
+// A processor converts a stored number, so the sum has to fit the type that it is worked out in.
+export positional fn part(seg: u32, q: u32x2) -> float32 {
+  return float32(seg % 18 + q.x) // says R001 "u32"
+}

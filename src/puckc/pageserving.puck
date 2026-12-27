@@ -73,7 +73,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
     let _ = c.send_response_head(&m.room, 400, m.room.joined([common, "Connection: close\r\n"]), 0)
     return false
   }
-  let stays = not h.header_is("Connection", "close")
+  let stays = not h.ends_connection()
   if h.method != "GET" and h.method != "HEAD" {
     return c.send_response_head(&m.room, 405, m.room.joined([common, "Allow: GET, HEAD\r\n"]), 0) and stays
   }

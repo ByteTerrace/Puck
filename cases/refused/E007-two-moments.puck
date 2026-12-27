@@ -1,0 +1,9 @@
+module Moments
+export state { a: fixed64 = 0 b: fixed64 = 0 }
+tick { a = 1 }
+pass p: compute(1) {
+  kernel(i: element_index) -> float32 {
+    return shown(a - latest(b)) // says E007
+  }
+}
+world moments { rate 60 Moments() budget { cpu 1 MiB, gpu 1 MiB } }

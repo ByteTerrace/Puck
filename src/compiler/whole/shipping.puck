@@ -1,6 +1,6 @@
 /// `puckc link` on the new compiler: makes the program of some paths for a system and writes it to a file.
 ///
-///     puckc link <path>.. --platform windows|linux|web [--out-file <file>] [--subsystem gui|console] [--isa upper]
+///     puckc link <path>.. [--root <file>] --platform windows|linux|web [--out-file <file>] [--subsystem gui|console] [--isa upper]
 ///                [--reveals]
 ///                [--product <text>] [--company <text>] [--description <text>] [--version <text>]
 ///                [--version-text <text>]
@@ -15,6 +15,7 @@ import Examining
 import Lists
 import Making
 import Paths
+import Rooting
 import Shell
 import Systems
 import Targets
@@ -29,6 +30,7 @@ const most_words: u64 = 4096
 // What the words of the command ask.
 struct Asked {
   platform: [u8] = ""
+  root: [u8] = ""
   out: [u8] = ""
   window: bool = false
   upper: bool = false
@@ -70,6 +72,8 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
     at = sat(at + 1)
     if word == CommandLine.opt_platform.word {
       asked.platform = next
+    } else if word == CommandLine.opt_root.word {
+      asked.root = next
     } else if word == CommandLine.opt_out_file.word {
       asked.out = next
     } else if word == CommandLine.opt_isa.word {
@@ -92,6 +96,11 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   }
   let system = Systems.named(asked.platform) else {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
+  }
+  if asked.root != "" {
+    let files = Rooting.files(&m, asked.root, paths.used()) else { return wrong }
+    paths.count = 0
+    m.room.push_all(&paths, files)
   }
   if paths.count == 0 {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")

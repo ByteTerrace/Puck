@@ -5558,7 +5558,7 @@ positional fn plays(node: &State) -> bool { return not (node.awake.is_empty() an
 // Does what the players want by their own controls, whatever part has the focus. Whoever has it next says anew what it
 // asks for.
 positional fn hear_people(node: &State, now: u32) {
-  for k in 0u32..Players.people { let _ = node.connected.mine_of(player = k, now = now) }
+  node.connected.heed_people(now)
   if node.connected.focus.turn_of(0) == node.focus { return }
   node.focus = node.connected.focus.turn_of(0)
   if replays() { return }

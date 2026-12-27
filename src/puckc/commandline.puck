@@ -328,18 +328,10 @@ export const opt_unjudged: Option = Option(
   word = "--unjudged",
   says = "List the functions that the memory check left before their end, each with the module it is in.",
 )
-export const opt_passes: Option = Option(word = "--passes", says = "Check the results of compiler optimization passes.")
-export const opt_invited: Option = Option(
-  word = "--invited",
-  says = "Test with the calls inlined as in a linked program.",
-)
+export const opt_passes: Option = Option(word = "--passes", says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.")
 export const opt_scribble: Option = Option(
   word = "--scribble",
   says = "Overwrite memory below the stack after each instruction on the first test inputs.",
-)
-export const opt_trace: Option = Option(
-  word = "--trace",
-  says = "Repeat trials with the tracing interpreter used by why.",
 )
 export const opt_update_cases: Option = Option(
   word = "--update-cases",
@@ -348,7 +340,7 @@ export const opt_update_cases: Option = Option(
 export const opt_worker: Option = Option(
   word = "--worker",
   value = "<file>",
-  says = "Worker option. Write check records to this file and read the round's list beside it.",
+  says = "Worker option. Judge this one file as a program of its own.",
 )
 export const opt_check: Option = Option(word = "--check", says = "Check for discrepancies without writing files.")
 export const opt_serve: Option = Option(word = "--serve", says = "Serve the page on loopback until interrupted.")
@@ -429,13 +421,6 @@ export const opt_make: Option = Option(
   says = "Worker option. Write one generation of the compiler here.",
 )
 export const opt_hook: Option = Option(word = "--hook", says = "Read a worktree hook event from standard input.")
-export const opt_from: Option = Option(
-  word = "--from",
-  value = "<pipe>",
-  number = true,
-  low = 0,
-  says = "Read requests from this pipe instead of standard input.",
-)
 export const opt_tool_timeout: Option = Option(
   word = "--tool-timeout",
   value = "<seconds>",
@@ -525,7 +510,6 @@ export const verb_page: [u8] = "page"
 export const verb_link: [u8] = "link"
 export const verb_cache: [u8] = "cache"
 export const verb_states: [u8] = "states"
-export const verb_hashes: [u8] = "hashes"
 export const verb_proofs: [u8] = "proofs"
 export const verb_edits: [u8] = "edits"
 export const verb_ask: [u8] = "ask"
@@ -535,7 +519,6 @@ export const verb_move: [u8] = "move"
 export const verb_plant: [u8] = "plant"
 export const verb_seed: [u8] = "seed"
 export const verb_worktree: [u8] = "worktree"
-export const verb_attend: [u8] = "attend"
 export const verb_mcp: [u8] = "mcp"
 export const verb_measure: [u8] = "measure"
 
@@ -647,14 +630,6 @@ export const verbs: [Verb] = [
     compiler = true,
   ),
   Verb(
-    name = verb_hashes,
-    operands = "",
-    summary = "Check that hash table order cannot change a build.",
-    details = "Link the compiler and compose all worlds twice.",
-    compiler = true,
-    most_count = 0,
-  ),
-  Verb(
     name = verb_proofs,
     operands = "[<rule> or <path>...]",
     summary = "Prove simplification rules or check that optimization preserves results.",
@@ -707,7 +682,7 @@ export const verbs: [Verb] = [
     name = verb_seed,
     operands = "",
     summary = "Rebuild the Windows and Linux bootstrap compilers.",
-    details = "Replaces bootstrap/seed after the compiler reproduces itself. Run only on the designated machine.",
+    details = "Replaces bootstrap/seed after the compiler reproduces itself on one core and with other hash tables. Needs src and tools without changes. Run only on the designated machine.",
     compiler = true,
     most_count = 0,
   ),
@@ -717,14 +692,6 @@ export const verbs: [Verb] = [
     summary = "Create a checkout under .worktrees or remove a clean one.",
     details = "Use up to 100 portable ASCII characters. Removal deletes ignored files and keeps the branch. A hook takes no name.",
     most_count = 1,
-  ),
-  Verb(
-    name = verb_attend,
-    operands = "",
-    summary = "Handle successive requests from the MCP server.",
-    details = "The server starts this worker automatically.",
-    compiler = true,
-    most_count = 0,
   ),
   Verb(
     name = verb_mcp,
@@ -822,9 +789,7 @@ export const bindings: [Binding] = [
   (verb_check, opt_platform_web_check),
   (verb_check, opt_unjudged),
   (verb_check, opt_passes),
-  (verb_check, opt_invited),
   (verb_check, opt_scribble),
-  (verb_check, opt_trace),
   (verb_check, opt_update_cases),
   (verb_check, opt_worker),
   (verb_explain, opt_check),
@@ -876,7 +841,6 @@ export const bindings: [Binding] = [
   (verb_seed, opt_make),
   (verb_worktree, opt_remove),
   (verb_worktree, opt_hook),
-  (verb_attend, opt_from),
   (verb_mcp, opt_tool_timeout),
   (verb_measure, opt_compare_function),
   (verb_measure, opt_lines),
@@ -1142,17 +1106,15 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
   if name == verb_check {
     if has(words, opt_worker) {
       if n > 0 { return Problem(reason = "omit paths with", word = opt_worker.word) }
-      for o in stack([opt_root, opt_fix, opt_trace, opt_update_cases]) {
+      for o in stack([opt_root, opt_fix, opt_update_cases]) {
         if has(words, o) { return conflict(opt_worker, o) }
       }
     }
     if has(words, opt_each) {
       if has(words, opt_fix) { return conflict(opt_each, opt_fix) }
-      if has(words, opt_trace) { return conflict(opt_each, opt_trace) }
     }
     if has(words, opt_update_cases) {
       if has(words, opt_fix) { return conflict(opt_update_cases, opt_fix) }
-      if has(words, opt_trace) { return conflict(opt_update_cases, opt_trace) }
     }
     if n == 0 and not has(words, opt_root) and not has(words, opt_worker) {
       return Problem(reason = "supply paths or", word = opt_root.word)
@@ -1338,7 +1300,7 @@ example {
   accepts("replay", ["a.replay"])
   accepts("profile", ["a", "--", "--not-ours"])
   accepts("why", ["a", "A.x", "--tick", "2", "--compare-path", "abc"])
-  accepts("check", ["a", "--platform", "web", "--trace"])
+  accepts("check", ["a", "--platform", "web", "--passes"])
   accepts("explain", ["T011.stack"])
   accepts("format", ["a", "--check"])
   accepts("build", ["a"])
@@ -1352,7 +1314,6 @@ example {
   accepts("link", ["a", "--platform", "linux", "--out-file", "b"])
   accepts("cache", ["--remove", "--older", "7"])
   accepts("states", ["stroll"])
-  accepts("hashes", [])
   accepts("proofs", ["--passes", "--verbose"])
   accepts("edits", ["a", "--count", "8"])
   accepts("ask", ["A", "--root", "a"])
@@ -1362,7 +1323,6 @@ example {
   accepts("plant", ["a"])
   accepts("seed", [])
   accepts("worktree", ["a", "--remove"])
-  accepts("attend", [])
   accepts("mcp", ["--tool-timeout", "60"])
   accepts("measure", ["A.x", "--layouts", "1"])
 }
@@ -1456,7 +1416,6 @@ example {
   not accepts("why", ["a", "--seed", "7"])
   not accepts("check", ["a", "--each", "--fix"])
   not accepts("check", ["a", "--update-cases", "--fix"])
-  not accepts("check", ["a", "--each", "--trace"])
   not accepts("check", ["--worker", "pipe"])
   accepts("check", ["--each", "--worker", "pipe"])
   accepts("measure", ["--decisions", "a.json"])
