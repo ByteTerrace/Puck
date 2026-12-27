@@ -188,9 +188,9 @@ export fn cut(pane: &Pane, other: &Pane, from: i32x2 in -reach..=reach, to: i32x
   return Cut(how = .parted, dust = dust)
 }
 
-/// Whether [at] lies in [of], and so deep that no edge is nearer than [margin]. With a margin below zero also what lies
-/// so far outside of an edge.
+/// Strictly deeper than [margin], or with a negative margin inside or within that distance of the closed polygon.
 export fn holds(of: Pane, at: i32x2 in -reach..=reach, margin: i32 in -64..=64) -> bool {
+  var inside = true
   for i in 0..of.count {
     let a = corner(of, i)
     let b = next(of, i)
@@ -199,10 +199,22 @@ export fn holds(of: Pane, at: i32x2 in -reach..=reach, margin: i32 in -64..=64) 
     let y = i64(b.y) - a.y
     let limit = (x * x + y * y) * margin * margin
     let is_far = i128(side) * side > limit
-    let is_in = if margin >= 0 then side > 0 and is_far else side >= 0 or not is_far
-    if not is_in { return false }
+    if margin >= 0 {
+      if side <= 0 or not is_far { return false }
+    } else if side < 0 {
+      if is_far { return false }
+      inside = false
+      // Outside a corner, the closest point is an endpoint, not on the extension of either side.
+      let dx = i64(at.x) - a.x
+      let dy = i64(at.y) - a.y
+      let along = dx * x + dy * y
+      if along >= 0 and along <= x * x + y * y { return of.count >= 3 }
+      let px = if along < 0 then dx else dx - x
+      let py = if along < 0 then dy else dy - y
+      if px * px + py * py <= margin * margin { return of.count >= 3 }
+    }
   }
-  return of.count >= 3
+  return inside and of.count >= 3
 }
 
 // A cut through the middle, one through two corners, one along the rim and one that ends within.
@@ -281,4 +293,13 @@ example {
   // The first crossing is at y = 2999.75. The line starts inside, just short of it.
   cut(pane = &a, other = &b, from = (3000, 3000), to = (3000, 20000)).how == .missed
   cut(pane = &a, other = &b, from = (3000, 20000), to = (3000, 2999)).how == .parted
+}
+
+example {
+  let pane = stack(Pane)
+  make_whole(pane = &pane)
+  not holds(of = pane, at = (half - 8, 0), margin = 8)
+  holds(of = pane, at = (half - 9, 0), margin = 8)
+  holds(of = pane, at = (half + 8, 0), margin = -8)
+  not holds(of = pane, at = (half + 8, half + 8), margin = -8)
 }
