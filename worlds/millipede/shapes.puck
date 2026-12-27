@@ -1,0 +1,318 @@
+/// The few solids that everything here is built of, for vertex stages: a box with its corners cut off, a round thing, a
+/// wheel and a boulder. Each function gives one corner of one triangle.
+///
+/// A line of ink runs around every form. For that the passes draw each solid twice, the second time a little larger, in
+/// ink, and only those of its planes that look away from the eye ([is_kept]).
+module Shapes
+import Cars
+import Cameras
+
+export positional fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
+export positional fn cross3(a: float32x3, b: float32x3) -> float32x3 {
+  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+export positional fn long3(a: float32x3) -> float32 { return sqrt(dot3(a, a)) }
+export positional fn unit3(a: float32x3) -> float32x3 { return a / max(long3(a), 0.00001) }
+export positional fn long2(a: float32x2) -> float32 { return sqrt(a.x * a.x + a.y * a.y) }
+export positional fn unit2(a: float32x2) -> float32x2 { return a / max(long2(a), 0.00001) }
+export positional fn mix1(a: float32, b: float32, t: float32) -> float32 { return a + (b - a) * t }
+
+/// What a vertex stage returns for a triangle that is not to be seen.
+export const none_at: float32x4 = (2, 2, 0, 1)
+
+/// Where something is and how it stands: ahead, to its right, and up.
+export struct Pose { at: float32x3 on: float32x3 side: float32x3 up: float32x3 }
+export positional fn pose_of(a: float32x4, b: float32x4, c: float32x4) -> Pose {
+  let on: float32x3 = (b.x, b.y, b.z)
+  let up: float32x3 = (c.x, c.y, c.z)
+  return Pose(at = (a.x, a.y, a.z), on = on, side = cross3(up, on), up = up)
+}
+export positional fn placed(p: Pose, at: float32x3) -> float32x3 {
+  return p.at + p.on * at.x + p.side * at.y + p.up * at.z
+}
+export positional fn turned(p: Pose, way: float32x3) -> float32x3 {
+  return p.on * way.x + p.side * way.y + p.up * way.z
+}
+/// A place of the world as [p] has it.
+export positional fn within(p: Pose, at: float32x3) -> float32x3 {
+  let off = at - p.at
+  return (dot3(off, p.on), dot3(off, p.side), dot3(off, p.up))
+}
+
+/// A corner: where it is, and which way its plane looks.
+export struct Corner { at: float32x3 normal: float32x3 }
+
+/// Whether a plane belongs to the line of ink, or for the solid itself whether it can be seen.
+export positional fn is_kept(at: float32x3, normal: float32x3, eye: float32x3, is_ink: bool) -> bool {
+  return (dot3(normal, at - eye) > 0) == is_ink
+}
+/// How wide a line of ink is so far away.
+export positional fn ink_at(deep: float32) -> float32 { return clamp(deep * 0.0019, 0.022, 0.16) }
+
+// The two triangles of a square: how far along and how far up each corner is.
+positional fn square(i: u32) -> u32x2 in 0..=1 {
+  return match i { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
+}
+/// The corners of a plane before the eye, from -1 to 1.
+export positional fn flat(i: u32) -> float32x2 {
+  let q = square(i % 6)
+  return (float32(q.x) * 2 - 1, float32(q.y) * 2 - 1)
+}
+
+// ---- Boxes
+
+export const box_corners = 180
+
+positional fn box_point(half: float32x3, top: float32x2, cut: float32, seg: u32, ring: u32) -> float32x3 {
+  let is_in = ring == 0 or ring == 3
+  let high: float32 = if ring == 0 then -1 else if ring == 3 then 1 else 0
+  let z = if ring == 0 then -half.z else if ring == 1 then -half.z + cut else if ring == 2 then half.z - cut else half.z
+  let part = clamp((z / max(half.z, 0.001) + 1) * 0.5, 0, 1)
+  let less = if is_in then cut * 0.9 else 0
+  let x = max(half.x * mix1(1, top.x, part) - less, 0.001)
+  let y = max(half.y * mix1(1, top.y, part) - less, 0.001)
+  let c = min(cut * 1.3, min(x, y) * 0.9)
+  let k = seg % 8
+  let _ = high
+  let p: float32x2 = match k {
+    0 { (x, -y + c) }
+    1 { (x, y - c) }
+    2 { (x - c, y) }
+    3 { (-x + c, y) }
+    4 { (-x, y - c) }
+    5 { (-x, -y + c) }
+    6 { (-x + c, -y) }
+    else { (x - c, -y) }
+  }
+  return (p.x, p.y, z)
+}
+
+/// Corner [i] of [box_corners] of a box around (0, 0, 0).
+export positional fn box_corner(half: float32x3, top: float32x2, i: u32) -> Corner {
+  let cut = min(0.13, 0.35 * min(half.x, min(half.y, half.z)))
+  var a: float32x3 = (0, 0, 0)
+  var b: float32x3 = (0, 0, 0)
+  var c: float32x3 = (0, 0, 0)
+  if i < 144 {
+    let strip = i / 48
+    let seg = i % 48 / 6
+    let is_second = i % 6 >= 3
+    a = box_point(half, top, cut, seg, strip)
+    b = box_point(half, top, cut, seg + 1, if is_second then strip + 1 else strip)
+    c = box_point(half, top, cut, if is_second then seg else seg + 1, strip + 1)
+  } else {
+    let t = (i - 144) / 3
+    let is_top = t >= 6
+    let k = t % 6
+    let ring: u32 = if is_top then 3 else 0
+    a = box_point(half, top, cut, 0, ring)
+    b = box_point(half, top, cut, if is_top then k + 1 else k + 2, ring)
+    c = box_point(half, top, cut, if is_top then k + 2 else k + 1, ring)
+  }
+  let k = i % 3
+  return Corner(at = if k == 0 then a else if k == 1 then b else c, normal = unit3(cross3(b - a, c - a)))
+}
+
+// ---- Round things
+
+const round_sides = 14
+export const round_corners = 5 * round_sides * 6
+
+// How far along (-1 to 1) and how wide (0 to 1) the outline of a shape is at one of six places.
+positional fn outline(shape: u32, k: u32) -> float32x2 {
+  if shape == 1 {
+    return match k {
+      0 { (-1, 0) }
+      1 { (-0.88, 0.62) }
+      2 { (-0.55, 1) }
+      3 { (0.55, 1) }
+      4 { (0.88, 0.62) }
+      else { (1, 0) }
+    }
+  }
+  if shape == 2 {
+    return match k {
+      0 { (-1, 0) }
+      1 { (-0.809, 0.588) }
+      2 { (-0.309, 0.951) }
+      3 { (0.309, 0.951) }
+      4 { (0.809, 0.588) }
+      else { (1, 0) }
+    }
+  }
+  if shape == 3 {
+    return match k {
+      0 { (-1, 0) }
+      1 { (-0.55, 0.55) }
+      2 { (1, 1) }
+      3 { (1, 0.95) }
+      4 { (-0.4, 0.5) }
+      else { (-0.8, 0) }
+    }
+  }
+  return match k { 0 { (-1, 0) } 1 { (-1, 0.93) } 2 { (-0.93, 1) } 3 { (0.93, 1) } 4 { (1, 0.93) } else { (1, 0) } }
+}
+
+/// A corner of a bent surface. All corners of one flat piece have the same [middle], a place in that piece, and the
+/// same way [faces] that it looks, so that they agree on whether it is seen.
+export struct Bent { at: float32x3 normal: float32x3 middle: float32x3 faces: float32x3 skin: float32x3 }
+
+/// Corner [i] of [round_corners] of a round thing around (0, 0, 0).
+export positional fn round_corner(half: float32, radius: float32x2, along: u32, shape: u32, i: u32) -> Bent {
+  let strip = i / (round_sides * 6)
+  let seg = i % (round_sides * 6) / 6
+  let q = square(i % 6)
+  let from = outline(shape, strip)
+  let to = outline(shape, strip + 1)
+  let wide = (
+    from.y * (if shape == 3 then radius.y else mix1(radius.x, radius.y, from.x * 0.5 + 0.5)),
+    to.y * (if shape == 3 then radius.y else mix1(radius.x, radius.y, to.x * 0.5 + 0.5))
+  )
+  let turn = float32((seg + q.x) % round_sides) / float32(u32(round_sides))
+  let ring: float32x2 = (cos_turns(turn), sin_turns(turn))
+  let r = if q.y == 1 then wide.y else wide.x
+  let t = (if q.y == 1 then to.x else from.x) * half
+  let slope = unit2(((to.x - from.x) * half, wide.y - wide.x))
+  var p: float32x3 = (ring.x * r, ring.y * r, t)
+  var n: float32x3 = (ring.x * slope.x, ring.y * slope.x, -slope.y)
+  let mid = (float32(seg) + 0.5) / float32(u32(round_sides))
+  let ways: float32x2 = (cos_turns(mid), sin_turns(mid))
+  let thick = (wide.x + wide.y) * 0.5
+  var m: float32x3 = (ways.x * thick, ways.y * thick, (from.x + to.x) * 0.5 * half)
+  var f: float32x3 = (ways.x * slope.x, ways.y * slope.x, -slope.y)
+  // Along z it stands. Along x its first direction becomes up.
+  if along == 0 { p = (p.z, p.y, p.x) n = (n.z, n.y, n.x) m = (m.z, m.y, m.x) f = (f.z, f.y, f.x) }
+  if along == 1 { p = (p.x, p.z, p.y) n = (n.x, n.z, n.y) m = (m.x, m.z, m.y) f = (f.x, f.z, f.y) }
+  if shape == 1 and p.z < 0 { p.z = 0 }
+  return Bent(at = p, normal = n, middle = m, faces = f, skin = (0, 0, 0))
+}
+
+// ---- Wheels
+
+const wheel_sides = 18
+export const wheel_corners = 9 * wheel_sides * 6
+
+// The outline of a tyre with its hub, from the inside out to the outside: how far along the axle, and how far from it.
+positional fn tread(k: u32) -> float32x2 {
+  return match k {
+    0 { (-0.36, 0.0) }
+    1 { (-0.36, 0.72) }
+    2 { (-0.56, 0.86) }
+    3 { (-0.52, 1.28) }
+    4 { (-0.32, 1.5) }
+    5 { (0.32, 1.5) }
+    6 { (0.52, 1.28) }
+    7 { (0.56, 0.86) }
+    8 { (0.3, 0.72) }
+    else { (0.4, 0.0) }
+  }
+}
+/// Corner `i` of [wheel_corners] of a wheel whose axle lies along y. [Bent.skin] is how far round it is, how far along
+/// the axle, and how far from it.
+export positional fn wheel_corner(more: float32, spin: float32, outward: float32, i: u32) -> Bent {
+  let strip = i / (wheel_sides * 6)
+  let seg = i % (wheel_sides * 6) / 6
+  let q = square(i % 6)
+  let from = tread(strip)
+  let to = tread(strip + 1)
+  let slope = unit2(to - from)
+  let here = if q.y == 1 then to else from
+  let part = (float32(seg) + float32(q.x)) / float32(u32(wheel_sides))
+  let ring: float32x2 = (cos_turns(part - spin), sin_turns(part - spin))
+  let r = here.y + (if here.y > 0 then more else 0)
+  let y = (here.x + (if here.x > 0 then more else -more)) * outward
+  let mid = (float32(seg) + 0.5) / float32(u32(wheel_sides)) - spin
+  let thick = (from.y + to.y) * 0.5
+  return Bent(
+    at = (ring.x * r, y, ring.y * r),
+    normal = (ring.x * slope.x, -slope.y * outward, ring.y * slope.x),
+    middle = (cos_turns(mid) * thick, (from.x + to.x) * 0.5 * outward, sin_turns(mid) * thick),
+    faces = (cos_turns(mid) * slope.x, -slope.y * outward, sin_turns(mid) * slope.x),
+    skin = (part, here.x, here.y),
+  )
+}
+
+// ---- Bars from one place to another
+
+const bar_sides = 6
+export const bar_corners = bar_sides * 12
+
+/// Corner [i] of [bar_corners] of a bar with six sides.
+export positional fn bar_corner(a: float32x3, b: float32x3, radius: float32x2, i: u32) -> Corner {
+  let way = unit3(b - a)
+  let side = unit3(if abs(way.z) > 0.9 then cross3(way, (1, 0, 0)) else cross3(way, (0, 0, 1)))
+  let up = cross3(side, way)
+  if i < bar_sides * 6 {
+    let q = square(i % 6)
+    let middle = (float32(i / 6) + 0.5) / 6
+    let turn = float32((i / 6 + q.x) % bar_sides) / 6
+    let out = side * cos_turns(turn) + up * sin_turns(turn)
+    return Corner(
+      at = (if q.y == 1 then b else a) + out * (if q.y == 1 then radius.y else radius.x),
+      normal = side * cos_turns(middle) + up * sin_turns(middle),
+    )
+  }
+  let t = (i - bar_sides * 6) / 3
+  let is_end = t >= bar_sides
+  let k = i % 3
+  let middle = if is_end then b else a
+  let normal = if is_end then way else -way
+  if k == 0 { return Corner(at = middle, normal = normal) }
+  let turn = float32((t + k) % bar_sides) / 6
+  return Corner(
+    at = middle + (side * cos_turns(turn) + up * sin_turns(turn)) * (if is_end then radius.y else radius.x),
+    normal = normal,
+  )
+}
+
+// ---- Boulders
+
+export const stone_corners = 7 * 9
+/// Corner [i] of [stone_corners] of a boulder: its sides are steep and its top is nearly flat.
+export positional fn stone_corner(radius: float32, tall: float32, twist: float32, i: u32) -> Corner {
+  let t = i / 9
+  let k = i % 9
+  let a = stone_point(radius, tall, twist, if k < 3 then 2 else 1, t)
+  let b = stone_point(radius, tall, twist, if k < 3 then 1 else 0, t)
+  let c = stone_point(radius, tall, twist, if k < 3 then 1 else 0, t + 1)
+  let d = stone_point(radius, tall, twist, 1, t + 1)
+  let n = if k < 3 or k < 6 then unit3(cross3(b - a, c - a)) else unit3(cross3(c - a, d - a))
+  let out = if n.z < 0 then -n else n
+  let p = match k { 0 { a } 1 { b } 2 { c } 3 { a } 4 { b } 5 { c } 6 { a } 7 { c } else { d } }
+  return Corner(at = p, normal = out)
+}
+positional fn stone_point(radius: float32, tall: float32, twist: float32, ring: u32, k: u32) -> float32x3 {
+  if ring == 2 { return (0, 0, tall * 1.05) }
+  let j = k % 7
+  let rough = fract(float32(j) * 0.618 + twist * 7)
+  let turn = (float32(j) + rough * 0.35) / 7 + twist
+  let r = radius * (if ring == 1 then 0.55 + rough * 0.13 else 0.98 + rough * 0.1)
+  return (cos_turns(turn) * r, sin_turns(turn) * r, if ring == 1 then tall * (0.92 + rough * 0.1) else -0.35)
+}
+
+/// The colour of a paint of [Cars], for a car of the [kind].
+export positional fn paint_of(paint: u32, kind: u32) -> float32x3 {
+  return match paint {
+    0 { (0.82, 0.68, 0.43) }
+    1 { (0.3, 0.27, 0.36) }
+    2 { (0.075, 0.05, 0.12) }
+    3 { Cars.colour(kind) }
+    4 { (0.85, 0.43, 0.05) }
+    5 { (0.09, 0.36, 0.08) }
+    6 { (0.86, 0.13, 0.17) }
+    7 { (0.03, 0.2, 0.25) }
+    8 { (0.03, 0.36, 0.62) }
+    9 { (0.5, 0.75, 0.75) }
+    10 { Cars.colour(kind) }
+    else { (1.0, 0.66, 0.2) }
+  }
+}
+
+/// Where a point is on the screen, a little nearer than it is by [bias], for what lies on the ground.
+export positional fn nearer(p: float32x4, bias: float32) -> float32x4 {
+  return (p.x, p.y, p.z * (1 + bias + 0.03 / max(p.w, 0.5)), p.w)
+}
+/// The place of the camera and its view, as all passes have them.
+export positional fn view_of(a: float32x4, b: float32x4, screen: float32x2) -> Cameras.View {
+  return Cameras.view(spot = (a.x, a.y, a.z), turn = b.x, tilt = b.y, far = a.w, field = 0.5, screen = screen)
+}
