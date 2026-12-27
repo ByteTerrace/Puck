@@ -65,8 +65,8 @@ export positional fn end_of(tick: u64, rate: u32) -> u64 {
   return count / own * 1000000 + count % own * 1000000 / own
 }
 
-/// Takes into [state] through the private [ring] all that happens up to the end of [tick], which is one more than the last time, or later. What is
-/// not for a device then stands in [Replay.beside].
+/// Takes into [state] through the private [ring] all that happens up to the end of [tick], which is one more than the
+/// last time, or later. What is not for a device then stands in [Replay.beside].
 export positional fn play(r: &Replay, ring: &Devices.Ring, tick: u64, rate: u32, state: &Devices.Connected) {
   let ends = end_of(tick, rate)
   r.count = 0
@@ -81,8 +81,8 @@ export positional fn play(r: &Replay, ring: &Devices.Ring, tick: u64, rate: u32,
       }
     } else {
       r.report(&ring, at)
-      // A leave has no next report to retry it. The replay owns both ends of this ring.
-      if wrap(ring.written.value - ring.taken.value) >= ring.capacity { let _ = ring.take(&state) }
+      // The replay owns both ends. Give each line a whole ring, including both halves of a short press.
+      if ring.written.value != ring.taken.value { let _ = ring.take(&state) }
       r.does(&ring, s, at)
     }
     r.waits = r.reader.read_step(&r.step)
@@ -839,4 +839,19 @@ example {
   for i in 0..Devices.events_most { put(&t.ring, .pointer, 0, 0, 17000) }
   t.plays(2)
   not t.state.entries[0].is_here and t.state.entries[0].buttons == .none
+}
+
+// With just one event left a short press still has its release and pressure has its point.
+example {
+  let t = stack(Stand)
+  t.ring.open(0)
+  t.replay.begin("world a\nseed 1\n1 key w\n2 touch 0 down 1 1 0.5\n2 end\n")
+  t.ring.written.value = Devices.events_most - 1
+  t.plays(1)
+  let now = t.state.devices_of(player = 0, now = 16000, moves = false)
+  PlayerDevices.is_struck(devices = now, key = 17) and not PlayerDevices.is_down(devices = now, key = 17)
+  t.ring.written.value = wrap(t.ring.taken.value + Devices.events_most - 1)
+  t.plays(2)
+  let touch = &t.state.keys.contacts.all[0]
+  touch.began and touch.force == 32767
 }
