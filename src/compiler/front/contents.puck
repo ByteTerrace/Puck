@@ -347,7 +347,8 @@ export positional fn all_written(c: &Contents) {
   }
 }
 
-/// Forgets what lies behind an address that nobody follows to its root: what a call can reach through views.
+/// Forgets what somebody can write through a view that nobody follows to its root: what lies behind an address, in room
+/// that was lent, or in what the function was given itself.
 export positional fn reached(c: &Contents) {
   wrap(c.writes += 1)
   for k in 0..c.held.count {
@@ -356,7 +357,7 @@ export positional fn reached(c: &Contents) {
     let root = c.root(one.spot)
     let is = c.show(root).is
     let is_lent = is == .room and (c.lent.get(root) else true)
-    if is == .address or is == .unknown or is_lent { c.ends(k) }
+    if is == .address or is == .unknown or is == .param or is == .state or is_lent { c.ends(k) }
   }
 }
 

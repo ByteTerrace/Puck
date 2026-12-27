@@ -414,6 +414,7 @@ positional fn step(k: &Knowledge, at: u32) -> u32 depth most_deep bound greatest
       reach(&k, at)
       if is_end or not Core.takes_loose(own.op) { holds_types(&k, at, own) }
     }
+    if not Core.stays_here(own.op) { gives_away(&k, own) }
   }
   match own.op {
     branch { return branch(&k, at, own) else nowhere }
@@ -439,6 +440,32 @@ positional fn step(k: &Knowledge, at: u32) -> u32 depth most_deep bound greatest
     else { made_by(&k, own) }
   }
   return sat(at + 1)
+}
+
+// Notes that somebody else is given the places among the operands of the step [own]. Of a store that is what it stores.
+positional fn gives_away(k: &Knowledge, own: Core.Step) {
+  let from: u64 = if own.op == .store or own.op == .write then 1 else 0
+  let given = k.body.reads(own)[from..] else []
+  for v in given { lends(&k, v) }
+}
+
+// Notes it of the place that [v] is, or of each that a view in it shows.
+positional fn lends(k: &Knowledge, v: u32) {
+  if v == nowhere { return }
+  let type = k.body.value(v).type
+  let row = k.row(type)
+  if row.is.form == .reference {
+    k.c.lend(spot_of(&k, v))
+    return
+  }
+  if row.traits & .holds_view == .none { return }
+  let types = &k.types[0] else { return }
+  let atoms = types.atoms(type)
+  for nth in 0..u32(min(length(atoms), Types.most_atoms)) {
+    if k.row(atoms[nth]).is.form != .reference { continue }
+    let atom = atom_of(&k, v, nth)
+    if atom != nowhere { k.c.lend(spot_of(&k, atom)) }
+  }
 }
 
 positional fn reach(k: &Knowledge, at: u32) { k.reached[at] = true else { return } }
@@ -2530,9 +2557,13 @@ positional fn reaches(k: &Knowledge, own: Core.Step) {
     if is.form == .reference {
       let spot = spot_of(&k, v)
       k.c.lend(spot)
-      if is.marks & .one != .none { continue }
+      if is.marks & .one != .none {
+        // Who only reads a struct can still write what a view in it shows.
+        goes_on = goes_on or k.row(is.of).traits & .writes_through != .none
+        continue
+      }
       k.c.written(&k.r, spot)
-      goes_on = goes_on or k.row(is.of).traits & .holds_view != .none
+      goes_on = goes_on or k.row(is.of).traits & .writes_through != .none
     } else if is.form == .view {
       let address = atom_of(&k, v, 0)
       if address == nowhere {
@@ -2542,8 +2573,8 @@ positional fn reaches(k: &Knowledge, own: Core.Step) {
       let spot = spot_of(&k, address)
       k.c.lend(spot)
       if is.marks & .writes != .none { written(&k, spot, true) }
-      goes_on = goes_on or k.row(is.of).traits & .holds_view != .none
-    } else if k.row(type).traits & (.holds_view | .addressed | .open) != .none {
+      goes_on = goes_on or k.row(is.of).traits & .writes_through != .none
+    } else if k.row(type).traits & (.writes_through | .holds_address | .open) != .none {
       goes_on = true
     }
   }
@@ -3170,8 +3201,13 @@ positional fn in_turns(k: &Knowledge, own: Core.Step) -> bool {
   return k.r.proves(&s)
 }
 
-// Forgets what any step from [from] to before [end] can write.
+// Forgets what any step from [from] to before [end] can write. A place that a later one of them gives away is one that an
+// earlier one can write in the next turn.
 positional fn touched(k: &Knowledge, from: u32, end: u32) {
+  for at in from..max(from, end) {
+    let own = k.body.step(at)
+    if not Core.stays_here(own.op) { gives_away(&k, own) }
+  }
   for at in from..max(from, end) { effects(&k, k.body.step(at)) }
 }
 

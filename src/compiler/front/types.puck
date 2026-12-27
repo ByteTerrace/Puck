@@ -111,6 +111,7 @@ export flags Traits: u32 {
   entries = 4194304    /// It is a function in a constant or holds one, so that nothing else can be of it.
   hides = 8388608      /// Some number of it is a secret.
   leads = 16777216     /// It is or holds a view or a reference of what hides a secret.
+  writes_through = 33554432  /// It is or holds a view through which something can be written.
 }
 
 /// Which type it is. Two are the same if all of these are.
@@ -435,6 +436,7 @@ const of_any: Traits = .open
     | .entries
     | .hides
     | .leads
+    | .writes_through
 const of_all: Traits = .can_start | .has_zero | .begins | .total | .constant | .fits
 
 // What nothing keeps from being zero has a value to begin with.
@@ -655,6 +657,7 @@ positional fn know_view(t: &Table, row: &Row, of: Row) -> Traits {
       | (of.traits & (.open | .broken))
       | when(is_run, .run | .constant)
       | when(leads, .leads)
+      | when(marks & .writes != .none or of.has(.writes_through), .writes_through)
 }
 
 positional fn know_record(t: &Table, row: &Row) -> Traits {

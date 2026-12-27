@@ -256,6 +256,18 @@ export positional fn is_quiet(op: Op) -> bool {
   }
 }
 
+/// Whether a step that does [op] works with the places among its operands only where it stands: it reads and writes
+/// there, or finds another place behind one. Any other gives them to somebody, as a call does, or has another value
+/// lead there, as a way out of a choice. Then a write that nobody can follow may be a write to room of the function.
+export positional fn stays_here(op: Op) -> bool {
+  return match op {
+    load, copy, begin, fill, move_elements, is_same, pack, erase, sample { true }
+    member, element, whole, holding, holder, make { true }
+    equal, unequal, hash, note, check, assume, trust { true }
+    else { false }
+  }
+}
+
 /// What a check asks. The first operand is what it is about.
 export enum Check {
   none

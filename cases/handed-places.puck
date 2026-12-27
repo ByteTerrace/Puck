@@ -1,0 +1,143 @@
+/// A place that somebody else is given is written wherever that leads: within a struct, by a choice, from turn to turn,
+/// or as a result. What was known of it before is not known behind that.
+module HandedPlaces
+struct Borrow { items: &[u32] }
+struct Deep { inner: Borrow n: u32 = 0 }
+fn set_first(borrow: Borrow, item: u32) { if length(borrow.items) > 0 { borrow.items[0] = item } }
+fn set_deep(all: Deep, item: u32) { set_first(borrow = all.inner, item = item) }
+fn set_there(all: &Deep, item: u32) { set_first(borrow = all.inner, item = item) }
+fn by_value() -> bool {
+  let row = stack([5u32, 8])
+  set_first(borrow = Borrow(items = row), item = 21)
+  return row[0] == 21
+}
+
+fn by_depth() -> bool {
+  let row = stack([5u32, 8])
+  set_deep(all = Deep(inner = Borrow(items = row)), item = 21)
+  return row[0] == 21
+}
+
+fn by_place() -> bool {
+  let row = stack([5u32, 8])
+  let deep = stack(Deep(inner = Borrow(items = row)))
+  set_there(all = &deep, item = 21)
+  return row[0] == 21
+}
+
+fn by_choice(c: bool) -> bool {
+  let row = stack([5u32, 8])
+  let other = stack([6u32, 8])
+  let v = if c then row else other
+  v[0] = 9
+  return row[0] == 9 and other[0] == 6
+}
+
+fn by_choice_of_structs(c: bool) -> bool {
+  let row = stack([5u32, 8])
+  let other = stack([6u32, 8])
+  let b = if c then Borrow(items = row) else Borrow(items = other)
+  set_first(borrow = b, item = 9)
+  return row[0] == 9 and other[0] == 6
+}
+
+fn by_loop() -> bool {
+  let row = stack([5u32, 8])
+  let other = stack([6u32, 8])
+  var v = other[0..]
+  for i in 0..2 {
+    v[0] = 9
+    v = row[0..]
+  }
+  return row[0] == 9 and other[0] == 9
+}
+
+fn by_param(own: &[u32], b: Borrow) -> bool {
+  if length(own) == 0 { return true }
+  own[0] = 5
+  set_first(borrow = b, item = 21)
+  return own[0] == 21
+}
+
+fn pass(b: Borrow) -> Borrow { return b }
+fn by_result() -> bool {
+  let row = stack([5u32, 8])
+  let back = pass(b = Borrow(items = row))
+  back.items[0] = 21 else { return false }
+  return row[0] == 21
+}
+
+example { by_value() }
+example { by_depth() }
+example { by_place() }
+example { by_choice(c = true) }
+example { by_choice_of_structs(c = true) }
+example { by_loop() }
+example {
+  let row = stack([1u32, 2])
+  by_param(own = row, b = Borrow(items = row))
+}
+
+example { by_result() }
+struct Rows { items: [u32; 2] n: u32 = 0 }
+fn by_struct(a: &Rows, b: Borrow) -> bool {
+  a.items[0] = 5
+  set_first(borrow = b, item = 21)
+  return a.items[0] == 21
+}
+
+example {
+  let rows = stack(Rows)
+  by_struct(a = &rows, b = Borrow(items = rows.items))
+}
+
+state { all: [u32; 2] }
+fn by_state(own: &State, b: Borrow) -> bool {
+  own.all[0] = 5
+  set_first(borrow = b, item = 21)
+  return own.all[0] == 21
+}
+
+example {
+  let own = stack(State)
+  by_state(own = &own, b = Borrow(items = own.all))
+}
+
+fn by_member(c: bool) -> bool {
+  let row = stack([5u32, 8])
+  let other = stack([6u32, 8])
+  var b = Borrow(items = other)
+  if c { b.items = row }
+  b.items[0] = 9 else { return false }
+  return row[0] == 9 and other[0] == 6
+}
+
+example { by_member(c = true) }
+fn by_while(n: u32) -> bool {
+  let row = stack([5u32, 8])
+  let other = stack([6u32, 8])
+  let third = stack([7u32, 8])
+  var v = other[0..]
+  var w = row[0..]
+  var i: u32 = 0
+  while i < n bound 9 else { return false } {
+    v[0] = 9
+    v = w
+    w = third[0..]
+    i += 1
+  }
+  return row[0] == 9 and other[0] == 9 and third[0] == 9
+}
+
+example { by_while(n = 3) and by_while(n = 5) }
+fn by_nested(c: bool) -> bool {
+  let row = stack([5u32, 8])
+  let other = stack([6u32, 8])
+  let v = if c then (if row[1] == 8 then row else other) else other
+  let before = row[0]
+  let b = Borrow(items = v)
+  set_first(borrow = b, item = 1)
+  return row[0] != before
+}
+
+example { by_nested(c = true) }
