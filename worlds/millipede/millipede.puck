@@ -121,6 +121,7 @@ fn heel(own: &State) {
     let did = Convoy.heel(&own.train, c, calls)
     if did == .woke { own.say(what = .called, kind = kind) }
     if did == .coupled {
+      own.land.lonely = 0
       own.camera.shake = clamp(own.camera.shake + 0.2)
       own.say(what = .coupled, kind = kind)
     }
@@ -272,6 +273,7 @@ tick {
   land.heard = none
   Land.hum(&land, &train, ticks)
   if ticks % 16 == 1 { Land.sniff(&land, &train) }
+  Land.arrange(&land, &train)
   play(own = &state, leapt = leapt)
   if tune.sung != none { sound_out(own = &state) }
   write_down(own = &state)
@@ -307,6 +309,7 @@ fn sound_out(own: &State) {
   let c = own.tune.singer
   if let which = Land.listen(&own.land, &own.train, c) {
     let one = min(which, Land.sleepers_most - 1)
+    own.land.lonely = 0
     own.say(what = .woke, kind = Cars.Kind(own.land.sleepers[one].wants[0]))
     own.camera.shake = 1
     for k in 0..own.land.sleepers[one].count {

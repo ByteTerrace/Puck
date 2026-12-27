@@ -53,6 +53,7 @@ export struct Land {
   nearest: u32? = none
   fit: u32 = 0
   asks: Cars.Kind? = none
+  lonely: u32 = 0                                /// So long nobody came along or woke while the train was going.
   scented: Scented = .nothing
   scent: fixed64x2 = (0, 0)
   scent_kind: Cars.Kind = .kettle
@@ -254,6 +255,34 @@ export positional fn fits(land: &Land, train: &Convoy.Train, a: u32 in 0..sleepe
     if from + same == train.count and same > tail { tail = same }
   }
   return Match(tail = tail, is_whole = is_whole)
+}
+
+// After so many ticks without company the moon sees to it that there is some.
+const lonely_most: u32 = 20 * 60
+
+/// Has a lost car of the kind that is asked for stand in the way of a train that has met nobody for a while. It is one
+/// from far away, which nobody can see go.
+export positional fn arrange(land: &Land, train: &Convoy.Train) {
+  if abs(Convoy.pace(&train)) > 6 { sat(land.lonely += 1) }
+  if land.lonely < lonely_most or train.count >= Convoy.longest { return }
+  let kind = land.asks else { return }
+  let head = &train.cars[0]
+  var least: fixed64 = 100000
+  for c in 1..Convoy.most {
+    if train.cars[c].kind != kind or train.cars[c].mood == .coupled { continue }
+    least = min(least, Flat.long(train.cars[c].at - head.at))
+  }
+  land.lonely = 0
+  // One that is near enough is to be seen already.
+  if least < 220 { return }
+  for c in 1..Convoy.most {
+    let car = &train.cars[c]
+    if car.kind != kind or car.mood == .coupled { continue }
+    let side: fixed64 = if land.awake % 2 == 0 then 15 else -15
+    let place = head.at + head.way * 190 + Flat.right(head.way) * side
+    Convoy.put(&train, c, place, -head.way, kind)
+    return
+  }
 }
 
 /// Finds who sleeps nearest, which car that one wants next, and where such a car stands. One with an ear hears it from

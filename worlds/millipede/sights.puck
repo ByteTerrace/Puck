@@ -1521,6 +1521,45 @@ pass beams: graphics(screen, depth, blend = add) {
 
 // ---- What the head writes
 
+// Whom the train looks for: some dots of light go out from the head towards it, and before them the emblem of its kind.
+const dots: u32 = 5
+pass pointer: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: float32, is_dot: u32) {
+    let scented = latest(game.land.scented)
+    if scented == .nothing { return (Shapes.none_at, (0, 0), 0, 0) }
+    let to: float32x2 = (float32(latest(game.land.scent.x)), float32(latest(game.land.scent.y)))
+    let far = Shapes.long2(to)
+    if far < 30 { return (Shapes.none_at, (0, 0), 0, 0) }
+    let on = Shapes.unit2(to)
+    let is_dot = u32(n) + 1 < dots
+    let size = 1.9 + eye[0].w * 0.022
+    let out = 9 + size * (if is_dot then 0.9 + 1.5 * (float32(n) + fract(eye[1].z * 0.8)) else 8.6)
+    let v = Shapes.view_of(eye[0], eye[1], screen_size)
+    let q = Shapes.flat(u32(i))
+    // It lies on the ground and looks upright to whoever sees it.
+    let ahead: float32x2 = (v.right.y, -v.right.x)
+    let wide = size * (if is_dot then 0.22 else 1.25)
+    let across: float32x2 = (v.right.x, v.right.y)
+    let at = (bodies[0].x, bodies[0].y) + on * out + across * (q.x * wide) + ahead * (-q.y * wide * 1.7)
+    let high = Dunes.ground(latest(game.train.seed), at + (eye[3].x, eye[3].y)) + 0.2
+    let kind = if scented == .sleeper then 0 else u32(latest(game.land.scent_kind))
+    (
+      Shapes.nearer(Cameras.project(v, (at.x, at.y, high)), 0.02),
+      (q.x * 1.25, -q.y * 1.25),
+      float32(kind),
+      if is_dot then 1u32 else 0
+    )
+  }
+  fragment(p: float32x2, kind: float32, is_dot: u32) -> color0 {
+    let ink = Cars.colour(kind_of(kind)) * 1.15
+    let far = if is_dot == 1 then Shapes.long2(p) - 0.9 else emblem(kind_of(kind), p)
+    if far > 0.16 { discard }
+    if far > 0 { return (Paints.ink * 0.9, 0.9) }
+    (ink * 0.95, 0.95)
+  }
+  draw 6, instances = dots
+}
+
 // A few letters of light on the ground in front of the train, for as long as somebody can use them.
 pass writing: graphics(screen, depth, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, letter: u32) {
@@ -1535,7 +1574,7 @@ pass writing: graphics(screen, depth, blend = add) {
     let on: float32x2 = (v.right.y, -v.right.x)
     let size: float32 = 1.25 + eye[0].w * 0.012
     let across = (float32(k) - float32(Words.hint_letters - 1) * 0.5) * size * 1.5 + q.x * size * 0.62
-    let middle = (bodies[0].x, bodies[0].y) + on * (15 + size * 3)
+    let middle: float32x2 = on * (-6.5 - eye[0].w * 0.2) - (v.right.x, v.right.y) * 3
     let at = middle + v.right * across + on * (-q.y * size * 1.35)
     let high = Dunes.ground(latest(game.train.seed), at + (eye[3].x, eye[3].y)) + 0.15
     (Shapes.nearer(Cameras.project(v, (at.x, at.y, high)), 0.02), (q.x * 0.5 + 0.5, q.y * 0.5 + 0.5), letter)
