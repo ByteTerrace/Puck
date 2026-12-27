@@ -100,6 +100,15 @@ export const kept: u32 = 256
 export state {
   fault: Fault?
   faults: u32 = 0
+  /// The first fault of an earlier scene. A new scene opens a new book.
+  before: Fault?
+  /// What nobody looked at in this scene: ways for which there was no room. Each tick begins elsewhere among them.
+  unseen: u64 = 0
+  /// How often somebody edited the rules under a promise, and what the rules come to now ([Eclipse.rules]).
+  edits: u32 = 0
+  rules: u32 = 0
+  /// Where the body was whose promise was broken.
+  broken_at: fixed64x2 in -32..=32 = (0, 0)
   /// The last ticks.
   recent: Histories.History(Summary, 256)
   /// The deepest overlap in the last tick.
@@ -244,6 +253,14 @@ example {
 
 tick {
   let told = game.now.told
+  if rules == 0 { rules = Eclipse.rules() }
+  if generation != game.now.generation {
+    if fault != none { before = fault }
+    fault = none
+    faults = 0
+    unseen = 0
+    is_broken = false
+  }
 
   let sums = stack(Eclipse.Sums)
   game.now.sum_up(to = &sums)
@@ -258,23 +275,33 @@ tick {
   let slot = game.now.ticks % Eclipse.promised
   if game.promises[slot].tick == game.now.ticks and game.promises[slot].future == game.future {
     if let there = Eclipse.parting(a = game.promises[slot].sums, b = sums) {
-      is_broken = true
-      state.report(
-        tick = game.now.ticks,
-        check = .promise,
-        a = u32(there.part),
-        b = there.body,
-        measured = game.now.count,
-        allowed = 0,
-      )
-    } else {
+      // An edit of the rules makes the toy no liar.
+      let are = Eclipse.rules()
+      if are != rules {
+        rules = are
+        sat(edits += 1)
+      } else {
+        is_broken = true
+        broken_at = if there.body < game.now.count then clamp(game.now.bodies[there.body].p) else (0, 0)
+        state.report(
+          tick = game.now.ticks,
+          check = .promise,
+          a = u32(there.part),
+          b = there.body,
+          measured = game.now.count,
+          allowed = 0,
+        )
+      }
+    } else if not is_broken {
       sat(true_ones += 1)
     }
   }
 
   // Each way against each rail.
   var nearest: fixed64 = 1
-  for i in 0..min(game.now.told.legs, Eclipse.ways) {
+  let recorded = Eclipse.kept(told = told)
+  sat(unseen += sat(told.legs - recorded))
+  for i in 0..recorded {
     let leg = game.legs[i]
     if leg.since < leg.until {
       for j in 0..i {
@@ -407,7 +434,7 @@ tick {
       unsure = told.unsure,
       energy = energy,
       nearest = nearest,
-      omitted = max(told.legs - Eclipse.ways, 0),
+      omitted = sat(told.legs - recorded),
     ),
   )
 }

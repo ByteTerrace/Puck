@@ -9,18 +9,38 @@
 /// bit when the tick comes, or the umpire says so. [foresee] turns that up.
 module Eclipse
 import Field
-import Gamepads
+import Bindings
+import Controls
+import GamepadModels
 import Lattices
 import Random
 import Rates
 import Springs
 import Table
 import Vectors
-input gamepads: [Gamepads.Gamepad?; 1]
+input told: Bindings.Given
 random plunge
 
 /// Ticks for which the plunger can be pulled.
 export const pull = 60
+// The commands of a player.
+const pull_back = 0
+const swing_left = 1
+const swing_right = 2
+const usual: [Bindings.Bind] = [
+  Bindings.Bind(control = 256, command = pull_back),
+  Bindings.Bind(control = 57, command = pull_back),
+  Bindings.Bind(control = 108, command = pull_back),
+  Bindings.Bind(control = 264, command = swing_left),
+  Bindings.Bind(control = Controls.left_trigger, command = swing_left),
+  Bindings.Bind(control = 105, command = swing_left),
+  Bindings.Bind(control = 30, command = swing_left),
+  Bindings.Bind(control = 265, command = swing_right),
+  Bindings.Bind(control = Controls.right_trigger, command = swing_right),
+  Bindings.Bind(control = 106, command = swing_right),
+  Bindings.Bind(control = 32, command = swing_right)
+]
+
 const west = 64
 const east = 128
 const both = west + east
@@ -139,8 +159,13 @@ export const strings = 4
 /// A bead of the string that the toy shows stands for so many ticks.
 export const bead_every = 4
 
-/// Where the first balls would have been in a tick that will not come.
-export struct Dropped { balls: [fixed64x2 in -32..=32; strings] count: u32 in 0..=strings = 0 }
+/// Where the first balls are in a tick, for a bead on each string.
+export struct Beads {
+  balls: [fixed64x2 in -32..=32; strings]
+  count: u32 in 0..=strings = 0
+  /// A bit for each ball that is gold.
+  gold: u32 = 0
+}
 
 /// What of a game a word of [Sums] stands for.
 export enum Part: u32 { places = 0 speeds = 1 flippers = 2 score = 3 books = 4 }
@@ -159,9 +184,11 @@ export struct Promise {
   /// All of the game in a few words ([sum_up]).
   sums: Sums
   /// Where the first balls are then.
-  balls: [fixed64x2 in -32..=32; strings]
-  count: u32 in 0..=strings = 0
+  beads: Beads
 }
+
+/// How many ways of the last tick there was room for.
+export fn kept(told: Table.Report) -> u32 in 0..=ways { return min(sat(told.legs - told.passed), ways) }
 
 export state {
   now: Game
@@ -178,10 +205,10 @@ export state {
   parted: u32 = 0
   lost: u32 in 0..=farthest = 0
   /// The beads of that future.
-  dropped: [Dropped; farthest / bead_every]
+  dropped: [Beads; farthest / bead_every]
   /// Where the first balls are now, and where they were when that future was cut off.
-  here: Dropped
-  cut: Dropped
+  here: Beads
+  cut: Beads
   /// Whether somebody interfered between two ticks.
   is_touched: bool = false
   /// The dial of the toy: how many ticks it looks ahead, how many of them it works out in a tick at the most, and how
@@ -192,9 +219,16 @@ export state {
   /// How many events the toy took in the last tick.
   foreseen: u32 = 0
   manual: bool = false
+  /// What the player has in hand, to name the right button.
+  hand: GamepadModels.Family = .none
+  /// What a player's controls do. A world may change a row.
+  commands: [Bindings.Bind; 16]
+  /// Whether the toy had promised something else for this tick than what came.
+  is_broken: bool = false
 }
 
 begin {
+  for i in 0..length(usual) { commands[i] = usual[i] }
   now.seed = next_random(plunge)
   now.left = Field.flip(before = Springs.Spring(), right = false, down = false)
   now.right = Field.flip(before = Springs.Spring(), right = true, down = false)
@@ -529,7 +563,17 @@ fn play(own: &Game, legs: &[Table.Leg], roll: u32) {
   let all = stack([Table.Course; Table.most])
   let n = own.count
   for i in 0..n { all[i].body = own.bodies[i] }
-  own.told = Table.play(all = &all, count = n, left = own.left, right = own.right, budget = own.budget, legs = &legs)
+  // In a crowd there is no room for all ways. Begin elsewhere in each tick, so that those who look see all by turns.
+  let passed = if own.told.legs <= ways then 0 else wrap(own.ticks * ways) % own.told.legs
+  own.told = Table.play(
+    all = &all,
+    count = n,
+    left = own.left,
+    right = own.right,
+    budget = own.budget,
+    legs = &legs,
+    passed = passed,
+  )
   // The flippers share the clock of the discs. Never advance either past the point where play stopped.
   // If the pile stopped a stroke, or the budget ran out, play the tick against stationary rubber, with a budget of its
   // own. What that plays counts even if it runs out too, or the next tick would begin the same and nobody would ever
@@ -539,7 +583,15 @@ fn play(own: &Game, legs: &[Table.Leg], roll: u32) {
     own.left = own.left.brake()
     own.right = own.right.brake()
     for i in 0..n { all[i] = Table.Course(body = own.bodies[i]) }
-    own.told = Table.play(all = &all, count = n, left = own.left, right = own.right, budget = own.budget, legs = &legs)
+    own.told = Table.play(
+      all = &all,
+      count = n,
+      left = own.left,
+      right = own.right,
+      budget = own.budget,
+      legs = &legs,
+      passed = passed,
+    )
     sat(own.told.events += attempt.events)
     sat(own.told.jams += attempt.jams)
     sat(own.told.unsure += attempt.unsure)
@@ -678,14 +730,23 @@ example {
   there.part == .places and there.body == 5
 }
 
+fn string(own: &Game, to: &Beads) {
+  to = Beads()
+  for b in own.bodies[0..own.count] {
+    if not is_ball(kind = b.kind) or to.count == strings { continue }
+    to.balls[to.count] = b.p
+    if b.kind == .gold { to.gold = to.gold | (1u32 << to.count) }
+    to.count += 1
+  }
+}
+
 // Keeps what the toy had shown, for those who want to see it fall.
 fn drop_beads(own: &State) {
   for k in 0..farthest / bead_every {
     let at = wrap((own.now.ticks / bead_every + k + 1) * bead_every)
     own.dropped[k].count = 0
     if at > sat(own.now.ticks + own.lead) { continue }
-    own.dropped[k].count = own.promises[at % promised].count
-    for i in 0..strings { own.dropped[k].balls[i] = own.promises[at % promised].balls[i] }
+    own.dropped[k] = own.promises[at % promised].beads
   }
 }
 
@@ -703,28 +764,56 @@ fn foresee_more(own: &State) {
     promise.tick = own.far.ticks
     promise.future = own.future
     own.far.sum_up(to = &promise.sums)
-    promise.count = 0
-    for b in own.far.bodies[0..own.far.count] {
-      if not is_ball(kind = b.kind) or promise.count == strings { continue }
-      promise.balls[promise.count] = b.p
-      promise.count += 1
-    }
+    own.far.string(to = &promise.beads)
   }
 }
 
-tick {
-  if let gamepad = gamepads[0] { manual = true }
-  var buttons: u32 = 0
-  if let stick = gamepads[0] {
-    buttons = u32(stick.buttons)
-  } else if not manual {
-    buttons = now.script()
+// Whether the table is other than the toy had promised for this tick.
+fn is_other(own: &State) -> bool {
+  let there = &own.promises[own.now.ticks % promised]
+  if there.tick != own.now.ticks or there.future != own.future { return false }
+  let is = stack(Sums)
+  own.now.sum_up(to = &is)
+  return parting(a = there.sums, b = is) != none
+}
+
+/// What the rules come to: a scene that is always the same, played for a second. Whoever edits a rule while the game
+/// runs makes liars of all promises that the old rule gave. This tells such an edit from a toy that is wrong. It knows
+/// only what happens in that scene: shots, bumpers, both flippers, the hole, an eclipse and its end.
+export fn rules() -> u32 {
+  let own = stack(Game)
+  let legs = stack([Table.Leg; 1])
+  own.begin_scene(scene = .crush, seed = 3)
+  own.enter(Table.Body(p = (-4, 14), v = (0, 0.5)))
+  own.enter(Table.Body(p = (4, 14), v = (0, 0.5)))
+  own.enter(Table.Body(p = (0, -9), v = (0, 0.2)))
+  own.eclipse()
+  own.time_left = 40
+  var sum: u32 = 1
+  for t in 0..60 {
+    own.advance(legs = legs, buttons = if t % 20 < 8 then both else 0)
+    let is = stack(Sums)
+    own.sum_up(to = &is)
+    for part in is.of { sum = mixed(sum = sum, word = part) }
   }
-  buttons = buttons & (both + 1)
-  // A hand moved, so what comes is no longer what the toy shows.
-  if buttons != held or is_touched {
+  return sum
+}
+
+tick {
+  if told.on != 0 or told.began != 0 { manual = true }
+  if told.took != .none { hand = told.took }
+  var buttons: u32 = if manual then 0 else now.script()
+  if manual {
+    if told.is_on(pull_back) { buttons = 1 }
+    if told.is_on(swing_left) { buttons = buttons | west }
+    if told.is_on(swing_right) { buttons = buttons | east }
+  }
+  // A hand moved, so what comes is no longer what the toy shows. If its last word was not true, it begins again too:
+  // all that it said after that is as wrong.
+  if buttons != held or is_touched or is_broken {
     held = buttons
     is_touched = false
+    is_broken = false
     wrap(future += 1)
     parted = now.ticks
     lost = lead
@@ -734,20 +823,15 @@ tick {
   }
   now.advance(legs = legs, buttons = held)
   lead = max(lead - 1, 0)
+  is_broken = state.is_other()
   state.foresee_more()
-  here.count = 0
-  for b in now.bodies[0..now.count] {
-    if not is_ball(kind = b.kind) or here.count == strings { continue }
-    here.balls[here.count] = b.p
-    here.count += 1
-  }
+  now.string(to = &here)
 }
 
 example {
   let own = stack(State)
-  let pads = stack([Gamepads.Gamepad?; 1])
   own.stage(who = 0, scene = .hail, seed = 33)
-  tick(own = &own, gamepads = &pads)
+  tick(own = &own, told = Bindings.Given())
   let first = own.now.bodies[8]
   own.now.eclipse()
   own.now.time_left = 500
@@ -757,7 +841,7 @@ example {
   own.stage(who = 0, scene = .hail, seed = 33)
   own.now.time_left == 0 and own.now.stock == 3 and own.now.thrown[1] == none
   own.now.flash[1] == 0 and own.now.kicks == 0
-  tick(own = &own, gamepads = &pads)
+  tick(own = &own, told = Bindings.Given())
   own.now.bodies[8].p == first.p and own.now.bodies[8].v == first.v
 }
 
@@ -816,16 +900,15 @@ example {
 // Every promise comes true while no hand moves, through meteors, impacts and an eclipse that ends.
 example {
   let own = stack(State)
-  let pads = stack([Gamepads.Gamepad?; 1])
   own.stage(who = 0, scene = .crush, seed = 3)
   own.now.eclipse()
   own.now.time_left = 40
   own.manual = true
-  for t in 0..70 { tick(own = &own, gamepads = &pads) }
+  for t in 0..70 { tick(own = &own, told = Bindings.Given()) }
   own.lead == 60 and own.future == 1
   let at = own.now.ticks + 50
   let is = stack(Sums)
-  for t in 0..50 { tick(own = &own, gamepads = &pads) }
+  for t in 0..50 { tick(own = &own, told = Bindings.Given()) }
   own.now.sum_up(to = &is)
   own.now.ticks == at and parting(a = own.promises[at % promised].sums, b = is) == none and own.future == 1
 }
