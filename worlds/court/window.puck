@@ -2,7 +2,7 @@
 ///
 /// All of it follows from the state of one tick, so that time that goes back shows everything backwards: the shards of
 /// a brick fly home and join, and the tails of the balls lie before them.
-module Window
+module CourtWindow
 import Bounces
 import Lattices
 import DotLetters

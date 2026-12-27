@@ -2,7 +2,7 @@
 /// it.
 ///
 /// It reads the court and never writes to it, and does nothing at rest. So a round goes the same way with every view.
-module Lens
+module CourtLens
 import Bounces
 import Gamepads
 import Histories

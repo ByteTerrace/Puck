@@ -1,7 +1,7 @@
 /// A tick of stereo at 24 kHz. A brittle crack where the pane went, a low knock at the rim, a muffled thud on a miss.
 /// Gather the fragments backwards on return. At most one burst per tick, even when the whole bottom row breaks
 /// together.
-module Glass
+module CourtGlass
 import Bounces
 
 input court: Court
