@@ -1677,6 +1677,7 @@ export positional fn is_said_by_place(c: &Writing.Writer, at: u32, taken: [Writi
 // The same of the call [node], by its look alone.
 positional fn hangs_by_look(c: &Writing.Writer, node: u32) -> bool {
   if c.s.kind(node) != .Invoke { return false }
+  if is_open_of_numbers(&c, node) { return true }
   let callee = c.s.first(node)
   var at = nowhere
   if c.s.kind(callee) == .Name {
@@ -1695,6 +1696,26 @@ positional fn hangs_by_look(c: &Writing.Writer, node: u32) -> bool {
     if any_open(&c, f.gives, nth) and not is_named { return true }
   }
   return false
+}
+
+// Whether [node] makes a struct that leaves a type open, of numbers alone, as `Two(a = 0, b = 0)`: nothing but the
+// place, or the other way of a choice, says which.
+positional fn is_open_of_numbers(c: &Writing.Writer, node: u32) -> bool {
+  let callee = c.s.first(node)
+  let args = c.s.part(node, 1)
+  let words: u32 = if c.s.kind(callee) == .Name then 1 else if c.s.kind(callee) == .Select then 3 else 0
+  if words == 0 or (words == 1 and c.draft.find(c.s.name(callee, 0)) != nowhere) { return false }
+  let count = c.s.count(args)
+  for k in 0..count {
+    let one = c.s.part(args, k)
+    if not is_named_argument(&c, one) or (nested_bare(&c, c.s.first(one)) else .no) == .no { return false }
+  }
+  if count == 0 { return false }
+  let there = Typing.meant(&c.s, callee, words)
+  if there.means != .type { return false }
+  let m = &c.s.home_of(there.home)[0] else { return false }
+  let own = m.declared.get(there.at) else { return false }
+  return own.opens != 0
 }
 
 positional fn of_built_in(

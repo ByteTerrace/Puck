@@ -231,7 +231,10 @@ positional fn turned_number(c: &Writing.Writer, node: u32, x: u32) -> Writing.Fo
 
 /// The type as which the operand, which gave [found], is read once more, or 0 if it stands.
 export positional fn again_operand(c: &Writing.Writer, state: &Sign, found: Writing.Found) -> u32 {
-  let x = c.s.first(state.node)
+  // Beside `~` a choice of bare numbers stays waiting, which [unary] sees.
+  let around = c.s.kind(Typing.ungrouped(&c.s, c.s.first(state.node)))
+  let turns = c.s.own(state.node) == "~" and c.s.row(state.want).is.form == .plain
+  if turns and (around == .Conditional or around == .Match) { return 0 }
   let due = formula_in(&c, state.want)
   return beside_due(&c, found, Writing.Found(is = .nothing), state.want, due)
 }

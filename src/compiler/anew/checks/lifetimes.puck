@@ -71,7 +71,7 @@ export struct Fault {
 
 // A view that was stored through a reference, where a later step puts back what was there: what the places [to] hold
 // beside the rest. [at] is one more than the step of the store, or 0 for none.
-struct Held { at: u32 = 0 to: u64 = 0 what: u64 = 0 }
+export struct Held { at: u32 = 0 to: u64 = 0 what: u64 = 0 }
 
 // What holds at a point of the code. Without [is_reached] no way comes there. [written] are the places into which the
 // function put a view on every way there, so that nothing of before is left in them. [moved] are the places of blocks
@@ -132,23 +132,27 @@ positional fn either(a: Held, b: Held) -> Held {
   return Held(at = a.at, to = a.to | b.to, what = a.what | b.what)
 }
 
-// Takes [held] into one of the two that [s] has room for. Returns whether there was room.
-positional fn taken_in(s: &State, held: Held) -> bool {
-  if held.at == 0 { return true }
+// Whether one of the two that [s] has is free for [held], or is of the same store.
+positional fn has_room(s: State, held: Held) -> bool {
+  return held.at == 0 or s.first.at == 0 or s.second.at == 0 or s.first.at == held.at or s.second.at == held.at
+}
+
+// [s] with [held] in one of its two. With no room left the store is forgotten, which lets pass.
+positional fn taken_in(s: State, held: Held) -> State {
+  var made = s
+  if held.at == 0 { return made }
   if s.first.at == held.at or (s.first.at == 0 and s.second.at != held.at) {
-    s.first = either(s.first, held)
+    made.first = either(s.first, held)
   } else if s.second.at == held.at or s.second.at == 0 {
-    s.second = either(s.second, held)
-  } else {
-    return false
+    made.second = either(s.second, held)
   }
-  return true
+  return made
 }
 
 positional fn joined(a: State, b: State) -> State {
   if not a.is_reached { return b }
   if not b.is_reached { return a }
-  var made = State(
+  let made = State(
     dead = a.dead | b.dead,
     gone = a.gone | b.gone,
     written = a.written & b.written,
@@ -161,10 +165,7 @@ positional fn joined(a: State, b: State) -> State {
     ended = max(a.ended, b.ended),
     is_reached = true,
   )
-  // With no room left the store is forgotten, which lets pass.
-  let _ = taken_in(&made, b.first)
-  let _ = taken_in(&made, b.second)
-  return made
+  return taken_in(taken_in(made, b.first), b.second)
 }
 
 // Whether a turn ends as it began.
@@ -744,7 +745,10 @@ positional fn held_back(l: &Lifetimes, at: u32, step: Core.Step, into: u64, what
     }
   }
   if not is_taken_back { return false }
-  return taken_in(&l.now, Held(at = sat(at + 1), to = into, what = what))
+  let held = Held(at = sat(at + 1), to = into, what = what)
+  if not has_room(l.now, held) { return false }
+  l.now = taken_in(l.now, held)
+  return true
 }
 
 // Whether the store of [value] to the member [nth] of [base] takes back what [held] says.
@@ -1305,7 +1309,12 @@ positional fn calls(
       overwritten(&l, &types, row.is.of)
     }
     let what = leads(&l, v)
-    let said = Summaries.each(&m, others, step.number, n)
+    var said = Summaries.each(&m, others, step.number, n)
+    // What goes in as a bare address is checked by nobody (`spec/lang.md`, "Proofs and lifetimes").
+    if row.is.form == .plain and row.is.kind == .ptr {
+      said.into = 0
+      said.shown = 0
+    }
     if said.writes != 0 {
       fresh = fresh | written_by(&l, what, said.writes)
       filled = filled | under(&l, what, said.writes)
@@ -1342,6 +1351,24 @@ positional fn calls(
     made = made | Abodes.bit(own)
   }
   flow(&l, step.value, made, 0)
+}
+
+// The count that the value [v] is, where it is the length of a view that was put together here.
+positional fn count_of(l: &Lifetimes, v: u32) -> u32 {
+  let one = value_of(&l, v)
+  if one.is != .atom or one.nth != 1 { return v }
+  let step = l.body.maker(one.of)
+  return if step.op == .make then l.body.read(step, 1) else v
+}
+
+// Whether the count [count] is proved to be no smaller than [was], by how the two are made or by what the type of the
+// new one allows.
+positional fn is_no_smaller(l: &Lifetimes, types: &Types.Table, count: u32, was: u32) -> bool {
+  let known: [Nosmaller.Known] = l.known[0..l.knows] else []
+  let had = count_of(&l, was)
+  if Nosmaller.at_least(&l.body, known, count, was) or Nosmaller.at_least(&l.body, known, count, had) { return true }
+  let number = Nosmaller.number(&l.body, had) else { return false }
+  return Types.limits(&types, value_of(&l, index_of(&l, count)).type).low.near() >= number
 }
 
 // Room that a source gives.
@@ -1386,8 +1413,7 @@ positional fn take_room(l: &Lifetimes, types: &Types.Table, at: u32, step: Core.
     let before = l.now.moved
     let views = (had | earlier) & ~Abodes.bit(own)
     // A shorter block gives back its end, which any source gives to whoever asks next.
-    let known: [Nosmaller.Known] = l.known[0..l.knows] else []
-    if not Nosmaller.at_least(&l.body, known, l.body.read(step, 1), l.body.read(step, 3)) {
+    if not is_no_smaller(&l, &types, l.body.read(step, 1), l.body.read(step, 3)) {
       move_away(&l, at, views, 0, facts, true)
     } else {
       let found_out = decides(&l, &types, from, facts)
@@ -1522,9 +1548,15 @@ positional fn put_source(l: &Lifetimes, types: &Types.Table, at: u32, step: Core
   if Givers.says(&types, around, sat(target.number + 1)) != .frees { fault(&l, Fault(why = .silent_put, at = at)) }
 }
 
+// What goes along with the value [v] where it is stored or returned: nothing with a number, also one of a view, such
+// as its length.
+positional fn carried(l: &Lifetimes, types: &Types.Table, v: u32) -> u64 {
+  return if Summaries.leads(&types, value_of(&l, v).type) then leads(&l, v) else 0
+}
+
 // The function returns [v].
-positional fn returned(l: &Lifetimes, at: u32, v: u32) {
-  let what = deep(&l, leads(&l, v))
+positional fn returned(l: &Lifetimes, types: &Types.Table, at: u32, v: u32) {
+  let what = deep(&l, carried(&l, &types, v))
   if what & locals(&l) != 0 { fault(&l, Fault(why = .returned, at = at)) }
   let own = outside(&l, what) & Summaries.params
   if l.result | own != l.result {
@@ -1622,7 +1654,7 @@ positional fn plain(
       if gives_view { flow(&l, step.value, contents(&l, leads(&l, first)), 0) }
     }
     store, write, write_release, exchange {
-      let what = leads(&l, l.body.read(step, 1))
+      let what = carried(&l, &types, l.body.read(step, 1))
       let to = leads(&l, first)
       tells(&l, &types, to, what, &facts, &room)
       if step.op == .store {
@@ -1665,7 +1697,7 @@ positional fn plain(
       if step.to == nowhere {
         if first != nowhere and step.operands.count > 0 {
           use_of(&l, at, first, .given)
-          returned(&l, at, first)
+          returned(&l, &types, at, first)
         }
         leaves(&l)
       } else {
@@ -1710,7 +1742,8 @@ positional fn plain(
         for k in 0..step.operands.count {
           let v = l.body.read(step, k)
           if v == nowhere { continue }
-          all = all | leads(&l, v)
+          // A count that is the length of a view shows nothing of it.
+          all = all | carried(&l, &types, v)
           by = by | refs(&l, v)
         }
         flow(&l, step.value, all, by)

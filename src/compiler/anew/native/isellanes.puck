@@ -326,11 +326,12 @@ positional fn widens_by_lane(s: &Leaves.Work, value: u32, a: u32, narrow: u32 in
   let from = s.type_of(a)
   let words = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &words)
-  let holds: u32 in 4..=8 = if not Leaves.is_packed(from) and from.kind == .u64 then 8 else 4
+  // Of a vector each of these is a lane. One number holds the lanes side by side.
+  let holds: u32 in 4..=8 = if from.kind == .u64 then 8 else 4
   let out = stack(Lists.List(Lir.Arg))
   for k in 0..u32(min(s.type_of(value).lanes, 32)) {
-    let at = k * narrow
-    let word = words.get(at / holds) else (Lir.number(0))
+    let at = if from.lanes > 1 then 0 else k * narrow
+    let word = words.get(if from.lanes > 1 then k else at / holds) else (Lir.number(0))
     let moved = s.shifted(1, 8, word, Lir.number(u64(8 * (at % holds))))
     s.room.push(&out, s.extend(moved, narrow, signed, 8))
   }
@@ -347,7 +348,8 @@ positional fn widens(s: &Leaves.Work, value: u32, a: u32, signed: bool) {
     s.refuse(.kind)
     return
   }
-  if h.pieces != 1 {
+  // Only into one vector register, from one of the same or from a single number.
+  if h.pieces != 1 or not Leaves.is_packed(type) or (from.lanes > 1 and not Leaves.is_packed(from)) {
     widens_by_lane(&s, value, a, narrow, signed)
     return
   }
@@ -363,7 +365,7 @@ positional fn narrows(s: &Leaves.Work, value: u32, a: u32) {
   let each = max(Pir.narrow_bytes(s.type_of(a), type), 1)
   let x = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &x)
-  if Leaves.is_packed(type) {
+  if type.lanes > 1 {
     let out = stack(Lists.List(Lir.Arg))
     for one in x.used() { s.room.push(&out, s.extend(one, each, false, 4)) }
     build(&s, value, out.used())
@@ -550,8 +552,9 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
   if not is_out and not is_in { return false }
   let h = shape_of(&s, if is_out then gives else s.type_of(a))
   if op == .vector {
+    // An operand can be a vector itself, whose lanes all go in.
     let x = stack(Lists.List(Lir.Arg))
-    for v in reads { s.room.push(&x, s.leaf(v, 0)) }
+    for v in reads { lanes_of(&s, v, &x) }
     build(&s, value, x.used())
   } else if op == .extract {
     let whole = shape_of(&s, s.type_of(a))

@@ -98,6 +98,7 @@ export positional fn all_shown(c: &Writing.Writer, to: Target) -> Writing.Found 
 
 /// Has the variable, the member or the lane [to] stand for [made], which the assignment [node] says.
 export positional fn sets(c: &Writing.Writer, to: Target, made: u32, node: u32) {
+  if made == nowhere and not c.draft.is_dead { c.s.missed(node) }
   let value = if made == nowhere then c.draft.unknown_value(to.type) else made
   put_target(&c, to, value)
   if to.whole == 0 or not Keeping.names(&c, to.whole, to.nth, to.lane) { return }
@@ -136,7 +137,10 @@ positional fn put_target(c: &Writing.Writer, to: Target, made: u32) {
 
 /// Writes [made] into the lane [nth] of the vector at [to] for the assignment [node]. The others stay.
 export positional fn puts_lane(c: &Writing.Writer, to: Writing.Found, nth: u32, made: u32, node: u32) {
-  if made == nowhere { return }
+  if made == nowhere {
+    if not c.draft.is_dead { c.s.missed(node) }
+    return
+  }
   let d = &c.draft
   let was = d.work(Core.Step(op = .load, type = to.type), stack([to.value]))
   let now = d.pure(Core.Step(op = .insert, type = to.type, number = nth), stack([was, made]))
@@ -146,7 +150,10 @@ export positional fn puts_lane(c: &Writing.Writer, to: Writing.Found, nth: u32, 
 
 /// Stores [made] at the place [to], whose value was read since the step [since].
 export positional fn stores(c: &Writing.Writer, to: Writing.Found, made: u32, since: u32, node: u32) {
-  if made == nowhere { return }
+  if made == nowhere {
+    if not c.draft.is_dead { c.s.missed(node) }
+    return
+  }
   People.again(&c, to.value, since, node)
   let _ = c.draft.put(Core.Step(op = .store, type = to.type), stack([to.value, made]))
   Keeping.written(&c, to.value, nowhere, node)
@@ -216,7 +223,10 @@ export positional fn sense_of(becomes: Core.Op) -> Writing.Sense {
 
 /// Stores the sum [made] at the place [to], which was read since the step [since].
 export positional fn stores_sum(c: &Writing.Writer, to: Writing.Found, made: u32, since: u32, node: u32) {
-  if made == nowhere { return }
+  if made == nowhere {
+    if not c.draft.is_dead { c.s.missed(node) }
+    return
+  }
   People.again(&c, to.value, since, node)
   let _ = c.draft.put(Core.Step(op = .store, type = to.type), stack([to.value, made]))
   Keeping.written(&c, to.value, nowhere, node)

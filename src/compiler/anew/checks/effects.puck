@@ -48,20 +48,33 @@ export positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
   return (m.functions.get(at) else Modules.Function(effect = .node)).effect
 }
 
-// What does both.
+// What does both. A shader that reaches memory or counts with floating-point numbers is a shader still.
 positional fn both(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
-  return Pir.Effect(u8(a) | u8(b)) else .node
+  if a == b or b == .pure { return a }
+  if a == .pure { return b }
+  if a == .node or b == .node { return .node }
+  if a == .gpu or b == .gpu { return .gpu }
+  return .present
 }
 
-// What a value of [type] in a function makes of that: neither floating-point numbers nor bare addresses are the same
-// on all machines.
+// What a value of [type] in a function makes of that: floating-point numbers are not the same on all machines. An
+// address by itself only reaches memory; what tells one machine from another is a step.
 positional fn of_type(types: &Types.Table, type: u32) -> Pir.Effect {
   let row = types.row(type)
   var made: Pir.Effect = if row.traits & .floating != .none then .floats else .pure
-  // A reference has an address among its parts and is no bare one.
-  if row.traits & .holds_address != .none and row.is.form != .reference and row.is.form != .owner { return .node }
-  if row.traits & .addressed != .none { made = both(made, .sim) }
+  if row.traits & (.addressed | .holds_address) != .none { made = both(made, .sim) }
   return made
+}
+
+// Whether the step [step] makes an address of a number, which only a node may.
+positional fn makes_address(types: &Types.Table, b: &Core.Body, step: Core.Step) -> bool {
+  if step.op != .raw and step.op != .wrap and step.op != .saturate { return false }
+  let to = types.row(step.type)
+  if to.is.form != .plain or to.is.kind != .ptr { return false }
+  let v = b.read(step, 0)
+  if v == nowhere { return false }
+  let from = types.row((b.values[v] else Core.Value()).type)
+  return from.is.form != .plain or from.is.kind != .ptr
 }
 
 // What the step [step] does by itself. [in_table] says that what it reads lies in a constant, which is looked up.
@@ -137,6 +150,7 @@ positional fn walk_one(
       for n in 0..step.count { in_table[sat(step.value + n)] = true else { break } }
     }
     effect = both(effect, of_step(step, is_there))
+    if makes_address(&types, &body, step) { effect = .node }
     if step.op == .shade or step.op == .sample or step.op == .discard { is_shaded = true }
     if step.op == .loop and step.node != 0 and tree.kind(step.node) == .While and is_unbounded(&tree, step.node) {
       is_endless = true

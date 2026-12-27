@@ -4,6 +4,7 @@ module Invoking
 import Asked
 import Claiming
 import Core
+import Filling
 import Lists
 import Lowered
 import Modules
@@ -228,7 +229,7 @@ positional fn block_type(w: &Weaving.Loom, region: u32) -> u32 {
     let param = w.l.heads.params[i64(f.params.at) + k] else { break }
     if w.l.row(param.type).is.form != .behaviour { continue }
     if (w.l.body.handed[u64(call.extra) + nth] else Core.Handed()).number == region {
-      return Weaving.param_type(&w, param, call.other)
+      return Weaving.param_type(&w, param, Filling.closed_run(&w.desk, call.other, w.given))
     }
     wrap(nth += 1)
   }
@@ -279,6 +280,8 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   }
   var nth: u32 = 0
   var blocks: u32 = 0
+  // The types that the call puts into what [f] leaves open can name what the function here leaves open.
+  let given = Filling.closed_run(&w.desk, own.other, w.given)
   if is_played(f) {
     l.c.room.push(&operands, w.self)
     l.c.room.push(&operands, w.env)
@@ -298,7 +301,7 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
     }
     let v = l.body.read(own, nth)
     wrap(nth += 1)
-    if v != nowhere { Weaving.gives(&l, v, Weaving.param_type(&w, param, own.other), &operands) }
+    if v != nowhere { Weaving.gives(&l, v, Weaving.param_type(&w, param, given), &operands) }
   }
   let is_variadic = f.marks & .variadic != .none
   if is_variadic {
@@ -308,7 +311,7 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   // The head of the function that is called rests on what it says, and whoever calls shows it.
   if f.marks & .led == .none and not Claiming.is_bare(f, w.addressed[own.number] else false) {
     let types_ = stack(Lists.List(u32))
-    Weaving.param_types(&w, f, own.other, &types_)
+    Weaving.param_types(&w, f, given, &types_)
     let asked = stack(Lists.List(Claiming.Said))
     Claiming.list(&l, f, types_.used(), 0, false, &asked)
     Claiming.vouches(&l, asked.used(), &operands)

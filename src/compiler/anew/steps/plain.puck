@@ -161,7 +161,10 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     copy { Storing.copies(&l, l.place(a), l.place(b), l.row(own.type).bytes) }
     fill { Storing.fills(&l, l.place(a), own.type, b, l.body.read(own, 2)) }
     move_elements { Storing.moves(&l, l.place(a), l.place(b), own.type, l.body.read(own, 2)) }
-    is_same { l.set(own.value, same(&w, l.place(a), l.place(b), own.number, l.body.read(own, 2))) }
+    is_same {
+      let is_hidden = w.secrets.is_secret(&w.l.body, own.value)
+      l.set(own.value, same(&w, l.place(a), l.place(b), own.number, l.body.read(own, 2), is_hidden))
+    }
     pack {
       let chosen = l.as_type(l.body.read(own, 2), Pir.single(kind = .u64))
       let bytes = l.row(own.other).bytes
@@ -406,8 +409,16 @@ positional fn ranked(l: &Lowered.Lowered, v: u32, type: u32) -> u32 {
   return l.resized(l.both(.bits_xor, .proved, bits, top), word)
 }
 
-// Whether as many elements of [type] as [count] says are the same at two places.
-positional fn same(w: &Weaving.Loom, a: Lowered.Place, b: Lowered.Place, type: u32, count: u32) -> u32 {
+// Whether as many elements of [type] as [count] says are the same at two places. Where the answer is a secret, it
+// [is_hidden], all of them are looked at.
+positional fn same(
+  w: &Weaving.Loom,
+  a: Lowered.Place,
+  b: Lowered.Place,
+  type: u32,
+  count: u32,
+  is_hidden: bool,
+) -> u32 {
   let l = &w.l
   let own = l.plain(type)
   let word = Pir.single(kind = .u64)
@@ -419,7 +430,7 @@ positional fn same(w: &Weaving.Loom, a: Lowered.Place, b: Lowered.Place, type: u
   let is_one = is_plain and own.kind.bytes() < 32 and own.lanes == 1
   // Numbers without bytes between them are the same if their bytes are, and what holds an array is compared at all only
   // if it is made of such.
-  if not is_one and l.row(type).traits & .in_place == .none { return Storing.same(&l, a, b, type, count) }
+  if not is_one and l.row(type).traits & .in_place == .none { return Storing.same(&l, a, b, type, count, is_hidden) }
   let range = l.range(count)
   let bytes = l.both(.multiply, .proved, l.as_type(count, word), l.constant(word, max(l.row(type).bytes, 1)))
   let most = Bounds.Range(low = Edges.End(), high = range.high.times(Edges.of(max(l.row(type).bytes, 1))))
@@ -429,7 +440,8 @@ positional fn same(w: &Weaving.Loom, a: Lowered.Place, b: Lowered.Place, type: u
   let first = l.give(Pir.Step(op = .offset, holds = 1), stack([l.pointer(a), near]), pointer)
   let second = l.give(Pir.Step(op = .offset, holds = 1), stack([l.pointer(b), near]), pointer)
   let made = l.give(Pir.Step(op = .call), stack([first, near, second, near]), Pir.single(kind = .bool))
-  w.l.c.room.push(&w.links, Weaving.Link(row = l.c.maker(made), is = .relied, number = Weaving.equal_bytes))
+  let by = if is_hidden then Weaving.equal_secret_bytes else Weaving.equal_bytes
+  w.l.c.room.push(&w.links, Weaving.Link(row = l.c.maker(made), is = .relied, number = by))
   return made
 }
 

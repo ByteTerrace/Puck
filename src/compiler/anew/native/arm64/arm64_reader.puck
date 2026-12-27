@@ -240,7 +240,7 @@ positional fn class_of(row: u16) -> Does {
   let operands = Arm64Instructions.operands_of(row)
   if name == "cnt" { return .count_bits }
   if operands == "Vd.t,Vn.t,Vm.t" or operands == "Vd.b,Vn.b,Vm.b" {
-    return if lane_op(name) != 0 then .lanes_two else .unknown
+    return if lane_op(name) != 0 then .lanes_two else vector_class(name, operands)
   }
   if name == "shl" or name == "ushr" or name == "sshr" { return .lanes_shift }
   if name == "not" { return .lanes_not }

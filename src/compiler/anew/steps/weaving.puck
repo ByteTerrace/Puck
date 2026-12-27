@@ -124,6 +124,8 @@ export const folds_word: u32 = 0
 
 export const equal_bytes: u32 = 1
 
+export const equal_secret_bytes: u32 = 2
+
 export struct Loom {
   l: Lowered.Lowered
   desk: Desks.Desk           /// Room for types that something is put into.

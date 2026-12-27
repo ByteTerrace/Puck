@@ -418,7 +418,7 @@ positional fn unsaid(
   }
   if found.is == .constant { return same(&c, &own, found.at) }
   if found.is == .waiting { found = if c.s.kind(found.node) == .Group then Bodies.own_tuple(&c, found.node) else found }
-  found = Settling.settled(&c, found, 0, node)
+  found = Bodies.settled(&c, found, 0, node)
   if found.is == .exact {
     own.holds = .exact
     own.exact = found.exact

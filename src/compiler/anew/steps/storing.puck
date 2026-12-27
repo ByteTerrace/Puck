@@ -382,7 +382,15 @@ positional fn long(l: &Lowered.Lowered, number: Edges.End, to: Lowered.Place) {
 }
 
 /// Whether as many elements of [type] at the places [a] and [b] are the same as the number [count] says, one by one.
-export positional fn same(l: &Lowered.Lowered, a: Lowered.Place, b: Lowered.Place, type: u32, count: u32) -> u32 {
+/// Where [is_hidden] says that they are secrets, no element ends it early.
+export positional fn same(
+  l: &Lowered.Lowered,
+  a: Lowered.Place,
+  b: Lowered.Place,
+  type: u32,
+  count: u32,
+  is_hidden: bool,
+) -> u32 {
   let size = max(l.row(type).bytes, 1)
   let word = Pir.single(kind = .u64)
   let truth = Pir.single(kind = .bool)
@@ -420,7 +428,12 @@ export positional fn same(l: &Lowered.Lowered, a: Lowered.Place, b: Lowered.Plac
     is_so = if nth == 0 then one else l.both(.bits_and, .proved, is_so, one)
   }
   let next = l.both(.add, .proved, k, l.constant(word, 1))
-  let more = l.both(.bits_and, .proved, is_so, l.both(.less, .proved, next, n))
+  var more = l.both(.less, .proved, next, n)
+  if is_hidden {
+    is_so = l.both(.bits_and, .proved, before, is_so)
+  } else {
+    more = l.both(.bits_and, .proved, is_so, more)
+  }
   let _ = l.put(Pir.Step(op = .next, traits = .optional), stack([next, is_so, more]))
   let given = l.fresh(truth)
   l.c.set_gives(loop_, stack([l.fresh(word), given]))

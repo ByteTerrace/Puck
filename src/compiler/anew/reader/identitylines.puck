@@ -66,7 +66,9 @@ export positional fn check(c: &Writing.Writer, node: u32) {
   }
   let left = c.s.part(sides, 0)
   let right = c.s.part(sides, 1)
-  let own = c.test.of
+  // A line about a function with versions is read for each of them, and speaks of the name that they all have.
+  let tested = c.s.m.functions.get(c.test.of) else Modules.Function()
+  let own = if tested.whole != nowhere then tested.whole else c.test.of
   let speaks = calls(&c, left, own) > 0 or (sign == "==" and calls(&c, right, own) > 0)
   let called = c.s.text((c.s.m.functions.get(own) else Modules.Function()).name)
   if not speaks {

@@ -55,7 +55,7 @@ positional fn number(
   let from = c.draft.steps.count
   c.draft.rests()
   let found = Bodies.expression(&c, node, 0)
-  let settled_one = if found.is == .waiting then Settling.settled(&c, found, 0, node) else found
+  let settled_one = if found.is == .waiting then Bodies.settled(&c, found, 0, node) else found
   let own = if settled_one.is == .place then Settling.load(&c, settled_one, node) else settled_one
   var made = Subjects.Worked(node = node)
   if own.is == .exact {

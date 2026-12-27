@@ -139,6 +139,7 @@ export positional fn gives(c: &Writing.Writer, node: u32, made: u32) {
   let is_script = not c.is_constant
       and (c.s.m.functions.get(c.function) else Modules.Function()).role == .script
   if made == nowhere {
+    if not d.is_dead and not c.is_constant { c.s.missed(node) }
     d.is_dead = true
   } else if is_script {
     Launches.ends_script(&c, made)

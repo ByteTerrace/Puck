@@ -182,6 +182,10 @@ positional fn open(c: &Writing.Writer, m: &Marks, item: Item, to: &Lists.List(Op
 positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
   all.count = 0
   let kind = c.s.kind(node)
+  if kind == .Select {
+    method_of(&c, item, node, &all)
+    return
+  }
   if kind != .Name and kind != .NamedType { return }
   let text = c.s.word(node, 0)
   let what = c.s.declared(c.s.run(text))
@@ -225,6 +229,16 @@ positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
     all.put(Item(sort = if runs(&c, node) then .body else .head, at = what.at))
   }
   if what.means == .function and item.sort == .body { all.put(Item(sort = .body, at = what.at)) }
+}
+
+// What runs for a constant needs the body of each method that it calls, as in `loads[i].grown(5, 4)`. No type is known
+// here, so the function of this module with that name is meant, if there is one.
+positional fn method_of(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
+  if item.sort == .head { return }
+  let parent = c.s.tree.parent(node)
+  if c.s.kind(parent) != .Invoke or c.s.first(parent) != node { return }
+  let what = c.s.declared(c.s.run(c.s.tree.tokens.text(sat(c.s.tree.node(node).end - 1))))
+  if what.means == .function { all.put(Item(sort = .body, at = what.at)) }
 }
 
 // Whether the function that [node] names runs for what names it: it is called there, or handed to one that is. One that

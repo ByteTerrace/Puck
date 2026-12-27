@@ -295,6 +295,24 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(defs[1] else Lir.Arg(), Seats.rdx)
 }
 
+// Zeros over a whole buffer of the frame, whose bytes are a multiple of 16. The loop has the one form that both checks
+// of secrets know to leave nothing ([Lastcheck], [Leaks]): the two ends as addresses, 16 zeros, a step, a comparison
+// and the jump back.
+positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
+  let lea = name("lea")
+  w.three(name("xorps"), 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
+  w.memory(lea, 8, Seats.r10, m)
+  var end = m
+  end.disp = sat(m.disp + sat(i32(min(bytes, 1 << 30))))
+  w.memory(lea, 8, Seats.r11, end)
+  let again = w.n.new_label()
+  w.n.bind(again, 0)
+  w.into(name("movups"), 16, Seats.Mem(base = Seats.r10, buffer = m.buffer), Seats.xmm15)
+  w.with(EmitWords.alu_row(0), 8, Seats.r10, 16)
+  alu(&w, 7, Seats.r10, Seats.r11)
+  w.n.jump_if_so(.unequal, again)
+}
+
 // Zeros over the bytes, 8 at a time, from the end down. How many is no secret.
 positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
@@ -309,6 +327,10 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       one.disp = sat(m.disp + i32(8 * k))
       w.into_number(mov, 8, one, 0)
     }
+    return
+  }
+  if bytes.what == .number and from.what == .buffer {
+    zero_buffer(&w, m, bytes.number)
     return
   }
   w.get(Seats.r11, bytes)

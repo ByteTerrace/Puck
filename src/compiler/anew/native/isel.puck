@@ -321,7 +321,9 @@ positional fn constant(w: &Work, step: Pir.Step) {
 }
 
 positional fn pair(w: &Work, value: u32, lane: u32) -> IselWide.Pair {
-  return IselWide.Pair(low = w.s.leaf(value, sat(2 * lane)), high = w.s.leaf(value, sat(sat(2 * lane) + 1)))
+  // A single number stands for every lane, and both its words do.
+  let nth = if w.s.type_of(value).lanes > 1 then lane else 0
+  return IselWide.Pair(low = w.s.leaf(value, sat(2 * nth)), high = w.s.leaf(value, sat(sat(2 * nth) + 1)))
 }
 
 // An operator of two operands, lane by lane.
@@ -346,7 +348,7 @@ positional fn operator(w: &Work, step: Pir.Step) {
       s.room.push(&made, IselFloats.binary(&s, step.op, s.leaf(a, k), s.leaf(b, k)))
     } else {
       let x = s.leaf(a, k)
-      let y = s.leaf(b, k)
+      let y = s.leaf(b, if Leaves.is_pair(second) then sat(2 * k) else k)
       s.room.push(&made, IselWords.binary(&s, step.op, step.mode, type.kind, first, second, x, y))
     }
   }
@@ -361,13 +363,11 @@ positional fn operator_of_one(w: &Work, step: Pir.Step) {
   let from = s.type_of(a).kind
   let type = s.type_of(value)
   let made = stack(Lists.List(Lir.Arg))
-  if step.op == .root and from == .u128 {
-    let found = IselWide.root(&s, w.pair(a, 0))
-    s.set(value, [found])
-    return
-  }
   for k in 0..u32(max(type.lanes, 1)) {
-    if Leaves.is_pair(from) {
+    if step.op == .root and from == .u128 {
+      // The root of a number of two words is one word.
+      s.room.push(&made, IselWide.root(&s, w.pair(a, k)))
+    } else if Leaves.is_pair(from) {
       let found = IselWide.unary(&s, step.op, from, w.pair(a, k))
       s.room.push(&made, found.low)
       s.room.push(&made, found.high)
