@@ -141,5 +141,7 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
   let aside: fixed64 = Vectors.cross(a = out, b = chosen)
   let steer: fixed64 in -1..=1 = if Flat.dot(out, chosen) < -0.2 then (if aside >= 0 then 1 else -1)
       else clamp(aside * 3, -1, 1)
-  return Hand(push = (steer, if far < 60 then -0.45 else -0.8), strums = ticks % 700 == 350)
+  // For a deep sleeper it strums once per bar of 16 notes or so, and else for joy.
+  let is_deep = not is_car and far < 60 and land.sleepers[pilot.sleeper].is_deep
+  return Hand(push = (steer, if far < 60 then -0.45 else -0.8), strums = ticks % (if is_deep then 240 else 700) == 0)
 }

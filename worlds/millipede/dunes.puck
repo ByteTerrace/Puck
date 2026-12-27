@@ -71,7 +71,7 @@ export positional fn stone_word(seed: u32, x: i32, y: i32) -> u32 {
   // They lie in fields, with little between those.
   let field = Lattices.hash2(seed = on.seed ^ 0x5bd1e995, x = cx >> 3, y = cy >> 3)
   let word = Lattices.hash2(seed = on.seed, x = cx, y = cy)
-  let share: u32 = if field & 3 == 0 then 120 else 12
+  let share: u32 = if field & 7 == 0 then 110 else 3
   return if word & 255 < share then word | 1 else 0
 }
 /// Where the boulder of a [word] lies in its square, how wide it is, and how high.

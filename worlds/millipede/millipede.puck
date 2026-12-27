@@ -134,14 +134,19 @@ fn play(own: &State, leapt: u32?) { Tune.play(&own.tune, &own.train, leapt) }
 fn film(own: &State, stick: fixed64x2 in -1..=1) { Camera.film(&own.camera, &own.train, stick, own.quiet) }
 
 // Whether a hint is good for something now.
+// Whether the nearest sleeper is a deep one that hears the train, and that has all of its phrase.
+positional fn is_strum_due(own: &State) -> bool {
+  let one = &own.land.sleepers[min(own.land.nearest else 0, Land.sleepers_most - 1)]
+  return one.is_deep and one.is_near and own.land.fit == one.count
+}
 positional fn is_apt(own: &State, hint: Hint) -> bool {
   let count = own.train.count
   return match hint {
     nothing { false }
     drive { own.by_hand < 5 }
-    strum { own.by_hand > 40 and count > 1 }
-    part { count > 4 and own.land.awake > 1 }
-    back { count > 3 and own.land.awake > 1 }
+    strum { is_strum_due(&own) or (own.by_hand > 40 and count > 1) }
+    part { count > 4 and own.land.awake > 1 and own.by_hand > 40 }
+    back { count > 3 and own.land.awake > 1 and own.by_hand > 40 }
     view { own.by_hand > 700 }
   }
 }
@@ -150,6 +155,8 @@ const one_hint: u32 = 14 * rate
 // One hint at a time. If nobody follows it, the next one has its turn after a while.
 fn advise(own: &State) {
   sat(own.hinted += 1)
+  // Whoever strummed once may not know that it is what helps here.
+  if is_strum_due(&own) { own.knows[u32(Hint.strum)] = false }
   let now = own.hint
   if now != .nothing and not own.knows[u32(now)] and is_apt(&own, now) and own.hinted < one_hint { return }
   if now != .nothing { own.hint = .nothing own.hinted = 0 return }
@@ -188,7 +195,10 @@ tick {
   let is_somebody = quiet < patience
   if not is_somebody { hand = drive_itself(own = &state) }
   if hand.strums {
-    if Convoy.strum(&train) { say(own = &state, what = .strummed, kind = .head) }
+    if Convoy.strum(&train) {
+      say(own = &state, what = .strummed, kind = .head)
+      Land.conduct(&land, &train)
+    }
     if is_somebody { knows[u32(Hint.strum)] = true }
   }
   if hand.parts {
@@ -269,6 +279,13 @@ tick {
   if Land.board(&land, &train, ticks) { say(own = &state, what = .boarded, kind = .bunks) }
   Land.come_round(&land, &train, ticks)
   Land.walk(&land, &train, camera.side < 0)
+  // Where a sleeper comes down, its colour spreads.
+  if let which = land.lands {
+    let one = min(which, Land.sleepers_most - 1)
+    Trail.wake(&trail, land.sleepers[one].wants[one % 2], land.sleepers[one].at, 15, ticks)
+    camera.shake = clamp(camera.shake + 0.25)
+    say(own = &state, what = .landed, kind = .bunks)
+  }
   Land.light_up(&land)
   land.heard = none
   Land.hum(&land, &train, ticks)
@@ -308,7 +325,7 @@ fn write_down(own: &State) {
 // What comes of a note: the land hears it, and who sleeps there.
 fn sound_out(own: &State) {
   let c = own.tune.singer
-  if let which = Land.listen(&own.land, &own.train, c) {
+  if let which = Land.listen(&own.land, &own.train, c, own.tune.is_strum) {
     let one = min(which, Land.sleepers_most - 1)
     own.land.lonely = 0
     own.say(what = .woke, kind = Cars.Kind(own.land.sleepers[one].wants[0]))

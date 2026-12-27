@@ -359,7 +359,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       let hem = exp(-up * 14)
       let flat = (floor_of((fade * (0.35 + 0.65 * ray) + hem * 0.5) * 7) + 0.5) / 7
       let ends = clamp(from_end * 3, 0, 1)
-      c = c + ink * (flat * ends * (0.42 + shine * 1.5 + spread * 0.5) * (1 - depth * 0.6))
+      c = c + ink * (flat * ends * (0.27 + shine * 1.6 + spread * 0.55) * (1 - depth * 0.6))
     }
     // The sun.
     let near = Shapes.dot3(way, hour.sun)
@@ -405,7 +405,10 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
       let many = float32(latest(game.land.sleepers[g].count))
       let size = 0.0042 + 0.0036 * exp(-far / 350)
       let x = (fract(turn - angle_turns(off) + 0.5) - 0.5) / size
-      let y = (way.z - 0.052) / (size * 6.28)
+      // Those of a deep sleeper leap in turn, as the cars of a strum do.
+      let is_deep = latest(game.land.sleepers[g].is_deep)
+      let leap: float32 = if is_deep then max(sin_turns(fract(time * 0.6) - floor_of(x / 2.7 + many * 0.5) * 0.11), 0) * 1.5 else 0
+      let y = (way.z - 0.052) / (size * 6.28) - leap
       let place = x / 2.7 + many * 0.5
       if abs(y) < 1.6 and place >= 0 and place < many {
         let k: u32 = sat(floor(place))
@@ -428,7 +431,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
   draw 3
 }
 
-// Two for each: where it is and how far it is up, from 0 to 1; and where it looks and how it breathes.
+// Two for each: where it is and how high it leaps; and which way it goes, how it breathes and how far it looks aside.
 pass stirs: compute(Land.sleepers_most * 2) {
   kernel(i: element_index) -> float32x4 {
     let g = min(u32(i) / 2, Land.sleepers_most - 1)
@@ -441,11 +444,19 @@ pass stirs: compute(Land.sleepers_most * 2) {
     if i % 2 == 0 {
       let off = shown(game.land.sleepers[g].at - game.camera.focus)
       let sway = sin_turns(shown(game.land.sleepers[g].step) * 0.09) * 0.4 * up
-      return (off.x, off.y, shown(game.land.sleepers[g].high) - 1.6 + up * stands_at + sway, up)
+      let leaps = 1 - shown(game.land.sleepers[g].leaps) / float32(Land.leap_ticks)
+      // It ducks, leaps, and comes down with a little spring.
+      let hop: float32 = if leaps >= 1 then 0 else if leaps < 0.2 then -sin_turns(leaps * 2.5) * 3
+          else sin_turns((leaps - 0.2) / 0.8 * 0.5) * 9
+      return (off.x, off.y, shown(game.land.sleepers[g].high) - 1.6 + up * stands_at + sway + hop, hop)
     }
     let way = Shapes.unit2(shown(game.land.sleepers[g].way))
     let breath = if is_awake then eye[4].z else sin_turns(eye[1].z * 0.16 + float32(g) * 0.3) * 0.5 + got * 0.3
-    (way.x, way.y, breath, 0)
+    // It looks at the train.
+    let own_at = shown(game.land.sleepers[g].at - game.camera.focus)
+    let to: float32x2 = (bodies[6].x - own_at.x, bodies[6].y - own_at.y)
+    let aside = (to.y * way.x - to.x * way.y) / max(Shapes.long2(to), 1)
+    (way.x, way.y, breath, if is_awake then aside * (0.75 + eye[4].z * 0.25) else 0)
   }
 }
 positional fn sleeper_pose(a: float32x4, b: float32x4) -> Shapes.Pose {
@@ -1101,7 +1112,13 @@ const hide_corners: u32 = folds * (ribs + 2) * 6
 const hide_long: float32 = 17
 const stands_at: float32 = 15          // metres above the ground once it is up
 
-positional fn hide_point(which: u32, u: u32, v: u32, breath: float32) -> float32x3 {
+// So far a place on it goes aside as its head turns.
+positional fn turned_by(x: float32, looks: float32) -> float32 {
+  let much = max(x / hide_long - 0.2, 0)
+  return much * much * looks * 15
+}
+
+positional fn hide_point(which: u32, u: u32, v: u32, breath: float32, looks: float32) -> float32x3 {
   let t = float32(u) / float32(folds) * 2 - 1
   let draw = float32(Lattices.hash2(seed = which ^ 9, x = sat(i32(u)), y = 3) & 255) / 255
   let fold: float32 = if u % 2 == 0 then 1 else 0.74 - breath * 0.1
@@ -1111,7 +1128,8 @@ positional fn hide_point(which: u32, u: u32, v: u32, breath: float32) -> float32
   let wide = (round * 7.6 + 0.7) * (0.5 + 0.5 * fold)
   let turn = float32(v) / float32(ribs) * 0.5
   let bulge: float32 = if v == 1 or v + 1 == ribs then 1.12 else 1
-  return (t * hide_long * (1 + breath * 0.06), -cos_turns(turn) * wide * bulge, sin_turns(turn) * tall)
+  let x = t * hide_long * (1 + breath * 0.06)
+  return (x, turned_by(x, looks) - cos_turns(turn) * wide * bulge, sin_turns(turn) * tall)
 }
 
 pass sleepers: graphics(screen, depth) {
@@ -1122,6 +1140,7 @@ pass sleepers: graphics(screen, depth) {
     let ink = u32(n) >= Land.sleepers_most
     let g = u32(n) % Land.sleepers_most
     let breath = stirs[g * 2 + 1].z
+    let looks = stirs[g * 2 + 1].w
     let p = sleeper_pose(stirs[g * 2], stirs[g * 2 + 1])
     if abs(p.at.x) > 1100 or abs(p.at.y) > 1100 { return (Shapes.none_at, (0, 0, 0), (0, 0, 0), (0, 0, 0), 0, 0) }
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
@@ -1138,14 +1157,14 @@ pass sleepers: graphics(screen, depth) {
     var c: float32x3 = (0, 0, 0)
     var d: float32x3 = (0, 0, 0)
     if row_of < ribs {
-      a = hide_point(g, u, row_of, breath)
-      b = hide_point(g, u + 1, row_of, breath)
-      c = hide_point(g, u + 1, row_of + 1, breath)
-      d = hide_point(g, u, row_of + 1, breath)
+      a = hide_point(g, u, row_of, breath, looks)
+      b = hide_point(g, u + 1, row_of, breath, looks)
+      c = hide_point(g, u + 1, row_of + 1, breath, looks)
+      d = hide_point(g, u, row_of + 1, breath, looks)
     } else {
       let left = row_of == ribs
-      let l0 = hide_point(g, u, if left then 0 else ribs, breath)
-      let l1 = hide_point(g, u + 1, if left then 0 else ribs, breath)
+      let l0 = hide_point(g, u, if left then 0 else ribs, breath, looks)
+      let l1 = hide_point(g, u + 1, if left then 0 else ribs, breath, looks)
       let m0: float32x3 = (l0.x, 0, -1.6)
       let m1: float32x3 = (l1.x, 0, -1.6)
       if left { a = m0 b = m1 c = l1 d = l0 } else { a = l0 b = l1 c = m1 d = m0 }
@@ -1250,7 +1269,7 @@ pass legs: graphics(screen, depth) {
     let hip = Shapes.placed(p, (ahead, aside * 5.6, 0.2))
     let there = Shapes.placed(p, (ahead * 1.15 + swing * 3.2, aside * 8.6, 0))
     let ground = Dunes.ground(latest(game.train.seed), (there.x, there.y) + (eye[3].x, eye[3].y))
-    let foot: float32x3 = (there.x, there.y, ground + lift + 0.5)
+    let foot: float32x3 = (there.x, there.y, ground + max(lift, stirs[g * 2].w - 2) + 0.5)
     let long = hip.z - foot.z
     let knee = (hip + foot) * 0.5 + p.side * (aside * (2 + max(12 - long, 0) * 0.4)) + (0, 0, 1.6)
     let more = if ink then Shapes.ink_at(max(deep, 0)) * 1.6 else 0
@@ -1263,9 +1282,10 @@ pass legs: graphics(screen, depth) {
       let left: float32 = if of < 2 then 1 else -1
       // They turn a little after what they hear.
       let nods = sin_turns(eye[1].z * 0.21 + float32(g) * 0.3 + left * 0.12) * 0.5 + eye[4].z * 0.7
-      let root = Shapes.placed(p, (10.5, left * 1.6, 4.2))
-      let bow = Shapes.placed(p, (11 - nods * 0.4, left * 3, 8.4))
-      let end = Shapes.placed(p, (13.4 + nods * 0.5, left * 4.6, 11))
+      let looks = stirs[g * 2 + 1].w
+      let root = Shapes.placed(p, (10.5, left * 1.6 + turned_by(10.5, looks), 4.2))
+      let bow = Shapes.placed(p, (11 - nods * 0.4, left * 3 + turned_by(11, looks), 8.4))
+      let end = Shapes.placed(p, (13.4 + nods * 0.5, left * 4.6 + turned_by(13.4, looks), 11))
       c = if of % 2 == 0 then Shapes.bar_corner(root, bow, (0.45, 0.55) + float32x2(more), u32(i))
           else Shapes.bar_corner(bow, end, (0.55, 2.1 + nods * 0.3) + float32x2(more), u32(i))
     }

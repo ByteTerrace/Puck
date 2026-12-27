@@ -184,12 +184,20 @@ tick {
     }
     // A strum is loud and dry, one car right behind the other.
     let is_strum = game.tune.is_strum
+    // Each note begins with a tick, as from a plectrum.
+    shaker = max(shaker, if is_strum then 1500 else 800)
     sing(own = &state, kind = kind, pitch = pitch, pan = pan, is_loud = is_strum)
   }
   accompany(own = &state, game = game)
   // A sleeper hums low in its sleep, and answers when it hears a note of its own.
   if let kind = game.land.hummed {
     strike(own = &state, pitch = low_note(kind, chord), level = 1500, dies = 900, second = 500, times = 3, bend = 0, pan = 5)
+  }
+  if let kind = game.land.answers {
+    // An answer to a strum: deep and wide, with its fifth.
+    let deep = low_note(kind, chord)
+    strike(own = &state, pitch = deep, level = 3600, dies = 420, second = 2000, times = 2, bend = 0, pan = -4)
+    strike(own = &state, pitch = min(deep * 3 / 2, 4000), level = 2200, dies = 380, second = 1500, times = 3, bend = 0, pan = 6)
   }
   if let kind = game.land.rings {
     // A reed: a soft bell, high above.

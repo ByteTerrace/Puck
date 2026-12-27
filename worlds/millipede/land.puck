@@ -17,6 +17,9 @@ const lengths: [u32 in 2..=phrase_most; sleepers_most] = [2, 2, 3, 3, 3, 3, 4, 4
 
 /// Somebody large and very old, buried to the back. It hums a phrase, which shines on its back, and whoever plays it that
 /// wakes it.
+/// So long a leap of a sleeper lasts.
+export const leap_ticks: u32 = 42
+
 export struct Sleeper {
   at: fixed64x2 = (0, 0)
   high: fixed64 = 0                              /// Of the ground below it.
@@ -25,8 +28,11 @@ export struct Sleeper {
   count: u32 in 2..=phrase_most = 3
   got: u32 in 0..=phrase_most = 0                /// How many of them it heard.
   is_near: bool = false                          /// Whether it hears the train.
+  is_deep: bool = false                          /// Whether it sleeps so deeply that only a strum wakes it.
   is_awake: bool = false
   since: u32 = 0                                 /// So many ticks it is.
+  answers_in: u32 = 0                            /// In so many ticks it answers a strum with a leap,
+  leaps: u32 in 0..=leap_ticks = 0               /// which lasts so much longer.
   home: fixed64x2 = (0, 0)                       /// It walks around here.
   step: fixed64 = 0                              /// How far it has walked.
 }
@@ -61,23 +67,25 @@ export struct Land {
   heard: Cars.Kind? = none                       /// or answers to a note that it waited for.
   rung: u32? = none                              /// The reed that the head brushed last, out of all of them,
   rings: Cars.Kind? = none                       /// and what sounds if it did in this tick.
+  answers: Cars.Kind? = none                     /// What a sleeper sings in this tick as it leaps,
+  lands: u32? = none                             /// and which one comes down.
   // Once all sleepers are awake.
   since_all: u32 = 0                             /// So many ticks ago the last one woke.
   dark: fixed64 in 0..=1 = 0                     /// How much of the day gives way to the aurora,
   aurora: fixed64 in 0..=1 = 0                   /// and how far that has spread over the sky.
 }
 
-/// Around each sleeper grows a grove of reeds as tall as towers.
-export const reeds_each: u32 = 18
+/// On one side of each sleeper grows a crescent of tall reeds.
+export const reeds_each: u32 = 8
 /// Where reed [k] of the grove of a sleeper stands, seen from its middle, and how tall it is.
 export positional fn reed(a: u32 in 0..sleepers_most, k: u32 in 0..reeds_each) -> Tx3 where T in fixed64, float32 {
   let word = Lattices.hash2(seed = 400 + a, x = i32(k), y = 7)
-  let (x, y) = (T((word & 255)) / 255 * 2 - 1, T((word >> 8) & 255) / 255 * 2 - 1)
-  // None stands where the sleeper lies.
-  let out: T = 34 + T((word >> 16) & 63)
-  let far = max(sqrt(x * x + y * y), T(1) / 4)
-  let tall: T = 13 + T((word >> 22) & 31) * (if k % 5 == 0 then T(1) else T(1) / 2)
-  return (x / far * out, y / far * out, tall)
+  // The crescent goes from corner to corner of a square around the sleeper, and which side of that is free depends on
+  // the grove.
+  let along: T = T(i32(k * 2) - i32(reeds_each - 1)) / T(i32(reeds_each)) * 58 + T(word & 7) - 4
+  let out: T = 58 - along * along / 90 + T((word >> 8) & 7)
+  let tall: T = 9 + T((word >> 16) & 15)
+  return match a & 3 { 0 { (out, along, tall) } 1 { (-out, along, tall) } 2 { (along, out, tall) } else { (along, -out, tall) } }
 }
 
 /// A reed that the head comes by rings with a note of the phrase that wakes the sleeper there. So a grove tells what to
@@ -102,7 +110,7 @@ export positional fn ring(land: &Land, train: &Convoy.Train, ticks: u32) {
 export const earshot: fixed64 = 75
 
 /// The sleepers near the train listen to the note of the car [singer]. It says which one woke by that.
-export positional fn listen(land: &Land, train: &Convoy.Train, singer: u32 in 0..Convoy.most) -> u32? {
+export positional fn listen(land: &Land, train: &Convoy.Train, singer: u32 in 0..Convoy.most, is_strum: bool) -> u32? {
   let kind = u32(train.cars[singer].kind)
   land.heard = none
   let reach: fixed64 = if Convoy.how_many(&train, .pipes) > 0 then earshot * 2 else earshot
@@ -116,6 +124,11 @@ export positional fn listen(land: &Land, train: &Convoy.Train, singer: u32 in 0.
       land.heard = train.cars[singer].kind
     } else {
       one.got = if one.wants[0] == kind then 1 else 0
+    }
+    if one.got >= one.count and one.is_deep and not is_strum {
+      // It stirs, and that is all.
+      one.got = one.count - 1
+      continue
     }
     if one.got >= one.count {
       one.is_awake = true
@@ -150,8 +163,38 @@ const stands_after: u32 = 200          // ticks that it takes to stand up
 const marches: [fixed64x2; sleepers_most] =
   [(70, 34), (20, 48), (-35, 46), (-88, 52), (155, 16), (100, 78), (-60, 118), (30, 124)]
 
+/// The train strums, and those who are awake answer after its last car, one behind the other.
+export positional fn conduct(land: &Land, train: &Convoy.Train) {
+  for i in 0..sleepers_most {
+    let one = &land.sleepers[i]
+    if not one.is_awake or one.since < stands_after { continue }
+    let place: u32 = count(for k in 0..sleepers_most where land.sleepers[k].is_awake and land.sleepers[k].since > one.since)
+    one.answers_in = 1 + (train.count + place * 2) * Convoy.strum_step
+  }
+}
+
+// One tick of the answers.
+positional fn answer(land: &Land) {
+  land.answers = none
+  land.lands = none
+  for i in 0..sleepers_most {
+    let one = &land.sleepers[i]
+    if one.leaps > 0 {
+      one.leaps -= 1
+      if one.leaps == 0 { land.lands = i }
+    }
+    if one.answers_in == 0 { continue }
+    one.answers_in -= 1
+    if one.answers_in == 0 {
+      one.leaps = leap_ticks
+      land.answers = Cars.Kind(one.wants[i % 2])
+    }
+  }
+}
+
 /// Whoever is awake comes along on the far side of the train. To get there it steps over the cars.
 export positional fn walk(land: &Land, train: &Convoy.Train, is_seen_from_right: bool) {
+  answer(&land)
   for i in 0..sleepers_most {
     let one = &land.sleepers[i]
     if not one.is_awake { continue }
@@ -250,13 +293,13 @@ example {
   land.sleepers[0].wants[1] = u32(Cars.Kind.kettle)
   train.cars[1].kind = .kettle
   train.cars[2].kind = .pipes
-  let _ = listen(&land, &train, 1)
-  let _ = listen(&land, &train, 2)
-  let _ = listen(&land, &train, 0)
-  let _ = listen(&land, &train, 1)
+  let _ = listen(&land, &train, 1, false)
+  let _ = listen(&land, &train, 2, false)
+  let _ = listen(&land, &train, 0, false)
+  let _ = listen(&land, &train, 1, false)
   let before = land.awake
-  let _ = listen(&land, &train, 2)
-  let woke = listen(&land, &train, 1) else 99
+  let _ = listen(&land, &train, 2, false)
+  let woke = listen(&land, &train, 1, false) else 99
   before == 0 and land.awake == 1 and woke == 0 and land.sleepers[0].is_awake
 }
 
@@ -423,6 +466,7 @@ export positional fn make(land: &Land, train: &Convoy.Train, seed: u32) {
   for a in 0..sleepers_most {
     let one = &land.sleepers[a]
     one.count = lengths[a]
+    one.is_deep = a > 1 and a % 2 == 1
     if a > 1 {
       var calm: fixed64 = 1000
       var free: u32 = 0
