@@ -383,12 +383,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     if way.z > 0.02 and way.z < 0.4 {
       let from: float32x2 = (bodies[0].x, bodies[0].y)
       // Only the nearest one shows its colours. The others are faint, for later.
-      var near_one: u32 = Land.sleepers_most
-      var near_far: float32 = 100000
-      for g in 0..Land.sleepers_most {
-        let far = Shapes.long2(shown(game.land.sleepers[g].at - game.camera.focus) - from)
-        if not latest(game.land.sleepers[g].is_awake) and far < near_far { near_far = far near_one = g }
-      }
+      let near_one = latest(game.land.nearest) else Land.sleepers_most
       for g in 0..Land.sleepers_most {
         if latest(game.land.sleepers[g].is_awake) { continue }
         let off = shown(game.land.sleepers[g].at - game.camera.focus) - from
@@ -407,7 +402,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
         let k: u32 = sat(floor(place))
         let kind = latest(game.land.sleepers[g].wants[min(k, Land.phrase_most - 1)])
         let q: float32x2 = ((fract(place) - 0.5) * 2.7, y)
-        let has = latest(game.land.sleepers[g].got) > k
+        let has = latest(game.land.fit) > k
         let d = emblem(kind, q)
         if not is_next {
           if d < 0 { c = Cels.mix(c, (0.75, 0.7, 0.88), 0.55) }

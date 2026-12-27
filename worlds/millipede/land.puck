@@ -49,6 +49,10 @@ export struct Land {
   drifters: [Drifter; drifters_most]
   asleep: u32 = 0
   /// What was scented, how far it is and which way, and the kind of a car.
+  /// Who sleeps nearest, how much of its phrase the train has, and the kind of car that is missing.
+  nearest: u32? = none
+  fit: u32 = 0
+  asks: Cars.Kind? = none
   scented: Scented = .nothing
   scent: fixed64x2 = (0, 0)
   scent_kind: Cars.Kind = .kettle
@@ -229,32 +233,60 @@ example {
   before == 0 and land.awake == 1 and woke == 0 and land.sleepers[0].is_awake
 }
 
-/// Which lost car is nearest. Without an ear in the train nobody hears farther than a few hundred metres.
+/// How much of a phrase the tail of the train plays already, and whether the train has all of it in some place.
+export struct Match { tail: u32 is_whole: bool }
+/// Compares the train with the phrase of a sleeper.
+export positional fn fits(land: &Land, train: &Convoy.Train, a: u32 in 0..sleepers_most) -> Match {
+  let one = &land.sleepers[a]
+  var tail: u32 = 0
+  var is_whole = false
+  for from in 0..train.count {
+    var same: u32 = 0
+    for k in 0..one.count {
+      let place = from + k
+      if place >= train.count { break }
+      if u32(train.cars[train.order[min(place, Convoy.longest - 1)]].kind) != one.wants[min(k, phrase_most - 1)] { break }
+      same += 1
+    }
+    if same == one.count { is_whole = true }
+    if from + same == train.count and same > tail { tail = same }
+  }
+  return Match(tail = tail, is_whole = is_whole)
+}
+
+/// Finds who sleeps nearest, which car that one wants next, and where such a car stands. One with an ear hears it from
+/// everywhere.
 export positional fn sniff(land: &Land, train: &Convoy.Train) {
   let here = train.cars[0].at
-  let hears = Convoy.how_many(&train, .ear) > 0
-  var least: fixed64 = if hears then 6000 else 300
+  var least: fixed64 = 100000
+  land.nearest = none
+  for i in 0..sleepers_most {
+    let far = Flat.long(land.sleepers[i].at - here)
+    if not land.sleepers[i].is_awake and far < least { least = far land.nearest = i }
+  }
   land.scented = .nothing
+  land.asks = none
+  let which = land.nearest else { return }
+  let a = min(which, sleepers_most - 1)
+  let has = fits(&land, &train, a)
+  land.fit = if has.is_whole then land.sleepers[a].count else has.tail
+  if has.is_whole {
+    land.scent = land.sleepers[a].at - here
+    land.scented = .sleeper
+    return
+  }
+  let kind = Cars.Kind(land.sleepers[a].wants[min(has.tail, phrase_most - 1)])
+  land.asks = kind
+  least = if Convoy.how_many(&train, .ear) > 0 then 6000 else 420
   for c in 1..Convoy.most {
-    if train.cars[c].is_known or train.cars[c].mood == .coupled { continue }
+    if train.cars[c].kind != kind or train.cars[c].mood == .coupled { continue }
     let off = train.cars[c].at - here
-    if abs(off.x) >= least or abs(off.y) >= least { continue }
     let far = Flat.long(off)
     if far < least {
       least = far
       land.scent = off
       land.scented = .car
-      land.scent_kind = train.cars[c].kind
-    }
-  }
-  if land.scented != .nothing { return }
-  for i in 0..sleepers_most {
-    let a = &land.sleepers[i]
-    let far = Flat.long(a.at - here)
-    if not a.is_awake and far < least {
-      least = far
-      land.scent = a.at - here
-      land.scented = .sleeper
+      land.scent_kind = kind
     }
   }
 }

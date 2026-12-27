@@ -24,26 +24,6 @@ export struct Pilot {
   rests: u32 = 0                                 /// So long it waits until it lets go once more.
 }
 
-// How much of a phrase the tail of the train plays already, and whether the train has all of it in some place.
-struct Match { tail: u32 is_whole: bool }
-positional fn fits(land: &Land.Land, train: &Convoy.Train, a: u32 in 0..Land.sleepers_most) -> Match {
-  let one = &land.sleepers[a]
-  var tail: u32 = 0
-  var is_whole = false
-  for from in 0..train.count {
-    var same: u32 = 0
-    for k in 0..one.count {
-      let place = from + k
-      if place >= train.count { break }
-      if u32(train.cars[train.order[min(place, Convoy.longest - 1)]].kind) != one.wants[min(k, Land.phrase_most - 1)] { break }
-      same += 1
-    }
-    if same == one.count { is_whole = true }
-    if from + same == train.count and same > tail { tail = same }
-  }
-  return Match(tail = tail, is_whole = is_whole)
-}
-
 // The nearest car of a kind that would come, or 0 if there is none.
 positional fn nearest(train: &Convoy.Train, kind: u32) -> u32 in 0..Convoy.most {
   let here = train.cars[0].at
@@ -64,7 +44,7 @@ positional fn choose(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train) {
   for a in 0..Land.sleepers_most {
     let one = &land.sleepers[a]
     if one.is_awake { continue }
-    let has = fits(&land, &train, a)
+    let has = Land.fits(&land, &train, a)
     let far = Flat.long(one.at - here)
     if has.is_whole {
       if far < best { best = far pilot.goal = .sleeper pilot.sleeper = a }
@@ -92,7 +72,7 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
   }
   // A train that has no room for the rest of the phrase gets shorter first.
   let is_long = pilot.goal == .car
-      and train.count + land.sleepers[pilot.sleeper].count > Convoy.longest + fits(&land, &train, pilot.sleeper).tail
+      and train.count + land.sleepers[pilot.sleeper].count > Convoy.longest + Land.fits(&land, &train, pilot.sleeper).tail
   if is_long and pilot.rests == 0 {
     pilot.rests = 30
     return Hand(push = (0, -0.6), parts = true)
@@ -128,11 +108,11 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
   let side: fixed64 = if Vectors.cross(a = out, b = toward) > 0 then 1 else -1
   let to = at - Flat.right(toward) * (side * clear)
   let want = if not is_car and far < clear + 6 then -Flat.right(toward) * side else Flat.unit(to - here)
-  // Of some ways it takes the one that is near to where it wants, and not steep.
+  // Of some ways it takes the one that is near to where it wants, not steep, and free of sleepers.
   let level = Dunes.hills(train.seed, here)
   var best: fixed64 = -1000
   var chosen = want
-  if far > 70 {
+  if far > 45 {
     for i in 0..9 {
       let turn: fixed64 = (fixed64(i) - 4) * 0.35
       let way_on = Flat.unit(want + Flat.right(want) * turn)
@@ -140,7 +120,21 @@ export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train
         abs(Dunes.hills(train.seed, here + way_on * 22) - level) / 22,
         abs(Dunes.hills(train.seed, here + way_on * 48) - level) / 48,
       )
-      let good: fixed64 = -abs(turn) * 0.25 - max(climb - 0.16, 0) * 6
+      var good: fixed64 = -abs(turn) * 0.25 - max(climb - 0.16, 0) * 6
+      for a in 0..Land.sleepers_most {
+        let to_it = land.sleepers[a].at - here
+        let ahead = Flat.dot(to_it, way_on)
+        if land.sleepers[a].is_awake or ahead < -10 or ahead > 90 { continue }
+        if abs(Flat.dot(to_it, Flat.right(way_on))) < 26 { good = good - 3 }
+      }
+      // A car that nobody asked for would come along, too.
+      for c in 1..Convoy.most {
+        let mood = train.cars[c].mood
+        if (is_car and c == pilot.car) or mood == .coupled or mood == .sulks { continue }
+        let to_it = train.cars[c].at - here
+        let ahead = Flat.dot(to_it, way_on)
+        if ahead > 0 and ahead < 110 and abs(Flat.dot(to_it, Flat.right(way_on))) < 32 { good = good - 1 }
+      }
       if good > best { best = good chosen = way_on }
     }
   }

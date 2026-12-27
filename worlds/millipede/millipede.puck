@@ -84,9 +84,18 @@ fn meet(own: &State) {
   let e = if is_on then train.order[0] else Convoy.tail(&train)
   let out = Convoy.end_way(&train, is_on)
   let nose = train.cars[e].at + out * Cars.tip(train.cars[e].kind)
+  // The train may cross itself: whoever is in the way of another car leaps over it. That is no note of the tune.
   for i in 0..train.count {
-    let away: u32 = if is_on then i else sat(train.count - 1 - i)
-    if away >= 3 and Convoy.is_in(&train, train.order[i], nose + out * 0.6) { own.bump() return }
+    let c = train.order[i]
+    let end = train.cars[c].at + Convoy.way_on(&train, c) * Cars.tip(train.cars[c].kind)
+    for j in i + 3..train.count {
+      let other = train.order[j]
+      if train.cars[other].is_up or train.cars[other].hop_in > 0 { continue }
+      if Convoy.is_in(&train, other, end) or Convoy.is_in(&train, other, train.cars[c].at) {
+        train.cars[other].hop = Convoy.hop_ticks
+        train.cars[other].is_up = true
+      }
+    }
   }
   for i in 0..Land.sleepers_most {
     if own.land.sleepers[i].is_awake { continue }
@@ -106,8 +115,10 @@ fn heel(own: &State) {
   let ears = Convoy.how_many(&own.train, .ear)
   for c in 1..Convoy.most {
     if own.train.cars[c].mood == .coupled { continue }
-    let did = Convoy.heel(&own.train, c, 24 + fixed64(min(ears, 2)) * 24)
     let kind = own.train.cars[c].kind
+    // With an ear the train hears from afar whoever is missing in the tune.
+    let calls: fixed64 = if ears > 0 and own.land.asks == kind then 90 else 0
+    let did = Convoy.heel(&own.train, c, calls)
     if did == .woke { own.say(what = .called, kind = kind) }
     if did == .coupled {
       own.camera.shake = clamp(own.camera.shake + 0.2)
@@ -207,7 +218,7 @@ tick {
     if train.cars[c].hop_in > 0 {
       train.cars[c].hop_in -= 1
       if train.cars[c].hop_in == 0 {
-        train.cars[c].hop = 9
+        train.cars[c].hop = Convoy.hop_ticks
         train.cars[c].is_up = true
         leapt = c
       }

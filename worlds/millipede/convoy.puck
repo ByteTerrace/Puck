@@ -149,7 +149,7 @@ export positional fn tend(train: &Train) {
 /// Turns the path as the stick asks, from -1 to 1. The faster it goes, the wider the bend.
 export positional fn steer(train: &Train, stick: fixed64 in -1..=1) {
   let fast = pace(&train)
-  let asks: fixed64 = stick * min(sharpest, 7 / max(fast * fast, 1))
+  let asks: fixed64 = stick * min(sharpest, 10 / max(fast * fast, 1))
   train.bend = clamp(train.bend + clamp(asks - train.bend, -0.004, 0.004))
   // Backing up, the tail lays the path. It looks the other way than the camera, so its right is the left of the picture.
   let backs: fixed64 = if fast < -0.05 then -asks else 0
@@ -548,15 +548,15 @@ export positional fn how_many(train: &Train, kind: Cars.Kind) -> u32 {
 }
 
 // How strong the motors are together, for each car.
-positional fn strength(train: &Train) -> fixed64 in 0..=8 {
+positional fn strength(train: &Train) -> fixed64 in 0..=10 {
   var all: fixed64 = 3
   for i in 0..train.count {
-    all += if train.cars[train.order[i]].kind == .kettle then 3.6 else 0.6
+    all += if train.cars[train.order[i]].kind == .kettle then 5 else 1.2
   }
   return clamp(all * 5 / (train.count + 2))
 }
 positional fn top_speed(train: &Train) -> fixed64 in 16..=34 {
-  var top: fixed64 = 19
+  var top: fixed64 = 22
   for i in 0..train.count { if train.cars[train.order[i]].kind == .kettle { top += 3 } }
   return clamp(top)
 }
@@ -614,6 +614,11 @@ export positional fn roll_on(train: &Train, pull: fixed64 in -1..=1) {
   }
 }
 
+/// Which way a car goes when the head leads.
+export positional fn way_on(train: &Train, c: u32 in 0..most) -> fixed64x2 {
+  return train.cars[c].way * (if train.cars[c].is_turned then -1 else 1)
+}
+
 /// Whether a place is in a car, or next to it.
 export positional fn is_in(train: &Train, c: u32 in 0..most, at: fixed64x2) -> bool {
   // Half of this car and half of the one that comes.
@@ -635,6 +640,8 @@ export positional fn bump(train: &Train) -> fixed64 in 0.. {
   return if hard < 1 then 0 else hard
 }
 
+/// So long the legs of a car push when it leaps.
+export const hop_ticks: u32 = 9
 /// Ticks between two cars of a strum.
 export const strum_step: u32 = 7
 /// Has all cars leap one behind the other, from the head on. Says no while the last strum still runs through the train.
