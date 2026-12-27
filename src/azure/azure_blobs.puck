@@ -507,7 +507,7 @@ positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
 // The text of a name in a list. One that XML cannot hold stands there with percent signs, and says so.
 positional fn listed_name(j: &Jobs.Job, d: &Xml.Document, at: u32) -> [u8] {
   let node = d.nodes.get(d.child(at, "Name")) else Xml.Node()
-  if Texts.find(text = node.attributes, part = "Encoded=\"true\"") == none { return node.text }
+  if d.attribute(d.child(at, "Name"), "Encoded") != "true" { return node.text }
   let to: &[u8] = j.room.zeros(length(node.text))
   return Urls.decode(text = node.text, form = false, to = &to) else ""
 }
