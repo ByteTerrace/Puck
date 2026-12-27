@@ -382,8 +382,8 @@ positional fn try_edits(m: &Shell.Shell, b: &Bench) {
     let folder = m.room.joined([b.folder, "/edited/", one.folder])
     let from = m.room.joined(["tests/edits/", one.folder])
     let files = stack(Lists.List(Shell.Path))
-    m.list(from, false, &files)
-    var is_there = files.count != 0
+    let is_listed = m.list(from, false, &files)
+    var is_there = is_listed and files.count != 0
     for file in files.used() {
       let name: [u8] = file.text[length(from)..] else ""
       let to = m.room.joined([folder, name])
