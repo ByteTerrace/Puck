@@ -16,6 +16,7 @@ import Lists
 import Mentions
 import Spellings
 import Pir
+import Scopes
 import Sessions
 import Shell
 import Symbols
@@ -32,13 +33,19 @@ const most_told: u32 = 6
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let paths = stack(Lists.List(Shell.Path))
+  let scope = stack(Scopes.Scope)
   var asked: [u8] = ""
+  var is_root = false
   var is_listing = false
   var is_upper = false
   var is_called = false
   for one in words {
-    if one.text == "--code" {
+    if is_root {
+      scope.root = one.text
+      is_root = false
+    } else if one.text == "--root" {
+      is_root = true
+    } else if one.text == "--code" {
       is_listing = true
     } else if one.text == "--called" {
       is_called = true
@@ -49,22 +56,23 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     } else if one.text != "--and" and (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "ask", option = one.text)
     } else {
-      m.room.push(&paths, one)
+      m.room.push(&scope.paths, one)
     }
   }
-  if asked == "" { return Usage.tell("ask") }
+  if asked == "" or is_root { return Usage.tell("ask") }
   if is_called and not is_listing { return Usage.unknown(command = "ask", option = "--called") }
+  let paths = Scopes.paths(&m, &scope) else { return 1 }
   if is_listing {
     let all = stack(Lists.List(Shell.Path))
     m.room.push(&all, Shell.Path(text = asked))
-    m.room.push_all(&all, paths.used())
+    m.room.push_all(&all, paths)
     if is_called and Estimates.is_whole(asked) { return Estimates.called_all(&m, all.used(), is_upper) }
     let rule = stack(Lists.List(u8))
     let code = Estimates.listing(&m, all.used(), is_upper, is_called, &rule)
-    return if code != 0 or rule.count == 0 then code else say_callers(&m, paths.used(), asked)
+    return if code != 0 or rule.count == 0 then code else say_callers(&m, paths, asked)
   }
   let a = stack(Answers.Answer)
-  if not a.open(&m, paths.used()) { return 1 }
+  if not a.open(&m, paths) { return 1 }
   let code = answer(&a, &m, asked)
   a.flush()
   a.table.close()

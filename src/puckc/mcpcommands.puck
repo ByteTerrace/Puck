@@ -1,0 +1,286 @@
+/// The commands of `puckc` that a coding agent has done by [McpServing]: each is a `puckc` of its own, which works in
+/// the folder that was named, writes nothing outside of it and says what it does into a log. So a command that is stuck
+/// or stops holds nobody up, and one that outlasts its client goes on.
+///
+/// The module is raw because threads and other programs take addresses.
+raw module McpCommands
+import Consoles
+import Consoling
+import Json
+import JsonRooms
+import Letters
+import Lists
+import Mcp
+import Os
+import Shell
+import Texts
+
+/// How many commands a session knows, those that are over among them. What came of one can be asked until another needs
+/// its place.
+export const most_commands: u32 = 32
+// Where the words of one lie as long as it runs. Windows takes no longer line, and a list of names can be a file.
+const word_bytes: u64 = 32768
+// How much an answer has of what a command said, and of the diagnostics of a check. An agent reads all of it, and the
+// rest is in the log.
+const most_said: u64 = 40000
+const most_diagnostics: u32 = 200
+
+/// A command, on a thread that waits for it.
+export struct Command {
+  is_there: bool = false
+  nth: u32 = 0
+  id: [u8; Consoles.id_bytes] = 0    /// As the operation that it is.
+  tool: Mcp.Tool = .puckc
+  writes: bool = false           // Whether it can be writing sources, so that nobody ends it halfway.
+  program: [u8] = ""
+  arguments: [u8] = ""
+  log_path: [u8] = ""
+  log: u64 = 0
+  process: u32 = 0
+  is_cut: bool = false           // Whether [end] ended it.
+  done: u32 = 0                  // 1 once it has ended, with [code].
+  code: u32 = 0
+  began: u64 = 0
+  box: ptr = null                // The [Letters.Box] that hears of its end.
+}
+
+/// It stays where it is as long as one of them runs.
+export struct Table {
+  all: [Command; most_commands]
+  count: u32                     // How many there were.
+}
+
+/// Why no command with these [words] is done, or nothing.
+export positional fn unfit(words: [[u8]]) -> [u8] {
+  let first = words[0] else { return "`words` has no command" }
+  if first == "run" or first == "serve" { return "worlds are run by the tool `start`, and `stop` ends them" }
+  if first == "mcp" { return "this is `puckc mcp` already" }
+  // A NUL ends a word, so one inside would make two of it.
+  if any(for one in words { any(for c in one { c == '\0' }) }) { return "a word has a NUL in it" }
+  return ""
+}
+
+example {
+  unfit(["links"]) == "" and unfit([]) != "" and unfit(["run", "worlds"]) != "" and unfit(["ask", "a\0b"]) != ""
+}
+
+// Whether the command [words] can write sources. All others can be ended at any time.
+positional fn is_writer(words: [[u8]]) -> bool {
+  let writers: [[u8]] = ["rename", "change", "move", "format", "seed", "worktree"]
+  let first = words[0] else ""
+  return any(for one in writers { one == first }) or any(for one in words { one == "--fix" or one == "--say" })
+}
+
+/// Begins the command [words] of [tool] in the folder [folder], in the place [at], which is free. Its log goes into the
+/// folder [logs], and its end is told to [box]. Returns nothing, or why it did not begin.
+export positional fn begin(
+  t: &Table,
+  at: u32 in 0..most_commands,
+  m: &Shell.Shell,
+  tool: Mcp.Tool,
+  words: [[u8]],
+  folder: [u8],
+  logs: [u8],
+  box: &Letters.Box,
+) -> [u8] {
+  let c = &t.all[at]
+  c = Command()
+  if not Consoling.new_id(&c.id) { return "the system gives no random bytes" }
+  sat(t.count += 1)
+  c.nth = t.count
+  c.tool = tool
+  c.writes = is_writer(words)
+  c.began = Os.now_ns()
+  c.box = address(box)
+  let memory = Os.reserve(bytes = word_bytes)
+  if memory == null { return "the system gives no memory" }
+  let room = stack(Texts.Writer(to = view_from_pointer(&[u8], memory, word_bytes)))
+  c.program = kept(&room, m.room.joined([m.own_path(), "\0"]))
+  c.log_path = kept(&room, m.room.joined([logs, "/command", m.room.decimal(c.nth), ".txt"]))
+  c.arguments = kept(&room, arguments(&m, words, folder))
+  if room.missed == 0 { c.log = Os.open_append(path = address(m.room.joined([c.log_path, "\0"]))) }
+  c.is_there = c.log != 0 and Os.thread(start = address(live), given = address(c), stack = 1 << 20)
+  if c.is_there { return "" }
+  let is_long = room.missed != 0
+  if c.log != 0 { Os.close(file = c.log) }
+  Os.release(at = memory)
+  c = Command()
+  return if is_long then "the words are longer than 32 KiB; name a folder, or a file with a list"
+      else "the system does not let this start a program or write its log"
+}
+
+// The arguments of the `puckc` that does [words] in [folder]. Git makes a worktree beside the checkout, so that command
+// may write elsewhere.
+positional fn arguments(m: &Shell.Shell, words: [[u8]], folder: [u8]) -> [u8] {
+  let first = words[0] else ""
+  let all = stack(Lists.List(u8))
+  m.room.push_all(&all, m.room.joined([first, "\0--in\0", folder, "\0"]))
+  if first != "worktree" { m.room.push_all(&all, m.room.joined(["--within\0", folder, "\0"])) }
+  m.room.push_all(&all, m.held())
+  let others = words[1..] else []
+  for one in others { m.room.push_all(&all, m.room.joined([one, "\0"])) }
+  return all.used()
+}
+
+// Copies [text] behind what [to] has, and returns the copy.
+positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
+  let from = to.used
+  to.write(text)
+  return to.to[from..to.used] else ""
+}
+
+fn live(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Command], given, 1)[0]
+  c.code = Os.run_program_told(
+    path = address(c.program),
+    arguments = c.arguments,
+    to = c.log,
+    started = address(c.process),
+  )
+      else not_started
+  let box = c.box
+  atomic_exchange(u32, address(c.done), 1)
+  Letters.post(&view_from_pointer(&[Letters.Box], box, 1)[0], .bell, "")
+  return 0
+}
+
+// The [Command.code] of one that the system did not start.
+const not_started: u32 = greatest(u32)
+
+export positional fn is_over(c: &Command) -> bool { return atomic_add(u32, address(c.done), 0) != 0 }
+
+/// The command with the operation [id], or `none`.
+export positional fn find(t: &Table, id: [u8; Consoles.id_bytes]) -> u32 in 0..most_commands? {
+  return first(for k in 0..most_commands where t.all[k].is_there and t.all[k].id == id { k })
+}
+
+/// Ends [c] at once. Returns nothing, or why it goes on.
+export positional fn end(c: &Command) -> [u8] {
+  if is_over(&c) { return "" }
+  if c.writes { return "this command may be writing files, all or none, so it is not cut off: it ends by itself" }
+  c.is_cut = true
+  Os.end_process(process = atomic_add(u32, address(c.process), 0))
+  return ""
+}
+
+/// Gives back what [c] had, which is over.
+export positional fn forget(c: &Command) {
+  Os.close(file = c.log)
+  Shell.remove(c.log_path)
+  Os.release(at = address(c.program))
+  c = Command()
+}
+
+/// Ends all commands, but for those that write: for them it waits until the clock has [until].
+export positional fn end_all(t: &Table, until: u64) {
+  for k in 0..most_commands { if t.all[k].is_there { let _ = end(&t.all[k]) } }
+  for k in 0..most_commands {
+    let c = &t.all[k]
+    if not c.is_there { continue }
+    while not is_over(&c) and Os.now_ns() < until unbounded {
+      let _ = Os.wait_u32(at = address(c.done), expected = 0, timeout = 100000000)
+    }
+    if is_over(&c) { forget(&c) }
+  }
+}
+
+/// The commands that are not over.
+export positional fn open(t: &Table, m: &Shell.Shell) -> [Consoling.Before] {
+  let all = stack(Lists.List(Consoling.Before))
+  for k in 0..most_commands {
+    let c = &t.all[k]
+    if not c.is_there or is_over(&c) { continue }
+    m.room.push(&all, Consoling.Before(operation = m.room.hex(c.id), is_over = false, seconds = seconds_of(&c)))
+  }
+  return all.used()
+}
+
+positional fn seconds_of(c: &Command) -> u64 { return sat(Os.now_ns() - c.began) / 1000000000 }
+
+// ---- What it came to
+
+struct Came {
+  operation: [u8]
+  status: Consoles.Status
+  code: u32? = none
+  diagnostics: Json.Perhaps(Json.Value) = Json.Perhaps()
+  untold: u32? = none            // How many diagnostics are only in [log].
+  said: [u8] = ""
+  log: [u8] = ""                 // The file with all that it said, if [said] has not all.
+  why: [u8] = ""
+  seconds: u64? = none
+  next: [u8] = ""
+}
+
+/// The answer of a tool that asked for a command.
+export struct Told { value: [u8] is_error: bool }
+
+/// What [c] came to by now, as JSON.
+export positional fn told(c: &Command, m: &Shell.Shell) -> Told {
+  let came = stack(Came(operation = m.room.hex(c.id), status = .completed))
+  if not is_over(&c) {
+    came.status = .pending
+    came.seconds = seconds_of(&c)
+    came.next = "call `wait` with this operation; do not ask for it again"
+    return Told(value = json(&m, came), is_error = false)
+  }
+  if c.code == not_started {
+    came.status = .refused
+    came.why = "the system did not start `puckc`"
+    return Told(value = json(&m, came), is_error = true)
+  }
+  if c.is_cut {
+    came.status = .unknown
+    came.why = "it was cut off, and what it had done by then stays"
+    return Told(value = json(&m, came), is_error = true)
+  }
+  came.code = c.code
+  let all = m.read(c.log_path) else ""
+  let said = if c.tool == .check then put_diagnostics(&m, &came, all) else all
+  came.said = JsonRooms.as_text(front_of(said), &m.room)
+  if length(said) > most_said or came.untold != none { came.log = c.log_path }
+  // A check that finds a mistake did what it was asked for.
+  let is_answer = c.code == 0 or (c.tool == .check and c.code == 1)
+  return Told(value = json(&m, came), is_error = not is_answer)
+}
+
+positional fn json(m: &Shell.Shell, of: Came) -> [u8] {
+  return JsonRooms.text_of(value = of, indent = 0, more = &m.room) else "{}"
+}
+
+// The lines of [text] that an answer has.
+positional fn front_of(text: [u8]) -> [u8] {
+  if length(text) <= most_said { return text }
+  let end = Texts.line_start(text, most_said)
+  return text[0..if end == 0 then most_said else min(end, most_said)]
+}
+
+// Has [came] have the diagnostics among the lines of [text], and returns the other lines.
+positional fn put_diagnostics(m: &Shell.Shell, came: &Came, text: [u8]) -> [u8] {
+  // Each is a line of JSON, so they make a list as they are.
+  let found = stack(Lists.List(u8))
+  var count: u32 = 0
+  var untold: u32 = 0
+  m.room.push(&found, '[')
+  let others = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if not is_object(line) {
+      m.room.push_all(&others, m.room.joined([line, "\n"]))
+    } else if count < most_diagnostics {
+      m.room.push_all(&found, m.room.joined([if count == 0 then "" else ",", line]))
+      count += 1
+    } else {
+      sat(untold += 1)
+    }
+  }
+  m.room.push(&found, ']')
+  if untold != 0 { came.untold = untold }
+  came.diagnostics = JsonRooms.some(Json.look(found.used()), &m.room)
+  return others.used()
+}
+
+positional fn is_object(line: [u8]) -> bool {
+  return (line[0] else ' ') == '{' and Json.check(&stack(Json.Reader(text = line)))
+}

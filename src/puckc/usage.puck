@@ -271,7 +271,7 @@ const lines: [Line] = [
   (
     "check",
     false,
-    "puckc check <path>... [--fix] [--json] [--each] [--web] [--passes] [--invited] [--scribble] [--why] [--say] [--reference <dir>]"
+    "puckc check <path>... [--root <file>] [--fix] [--json] [--each] [--web] [--passes] [--invited] [--scribble] [--why] [--say] [--reference <dir>]"
   ),
   (
     "check",
@@ -734,6 +734,16 @@ const lines: [Line] = [
     false,
     "                                          new one from each line. Nothing is written if more than names would change."
   ),
+  (
+    "rename",
+    false,
+    "                                          --root <file> <folder>... in the place of paths names a program by its root"
+  ),
+  (
+    "rename",
+    false,
+    "                                          and the folders for its modules, an earlier one first, also for change, move, ask and check."
+  ),
   ("change", false, "puckc change <function> <parameters> [<path>... [--and <path>...]...]"),
   (
     "change",
@@ -982,19 +992,19 @@ const lines: [Line] = [
   (
     "mcp",
     false,
-    "                                          Serve worlds to a coding agent over standard input and output, by the Model"
+    "                                          Serve a coding agent over standard input and output, by the Model Context"
   ),
   (
     "mcp",
     false,
-    "                                          Context Protocol: start and stop worlds of its own, say lines to them and see"
+    "                                          Protocol: it has these commands as tools, and starts worlds of its own, says"
   ),
   (
     "mcp",
     false,
-    "                                          a picture. The agent starts this itself. --tool-timeout says for how long the"
+    "                                          lines to them and sees a picture. It starts this itself. --tool-timeout says"
   ),
-  ("mcp", false, "                                          client waits for a tool."),
+  ("mcp", false, "                                          for how long the client waits for a tool."),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
   ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (
@@ -1182,6 +1192,8 @@ Each command also takes
                                           not in the folder `cache` beside what is made. Several checkouts and
                                           commands can share it at the same time. PUCK_CACHE_AT=<dir> says so for
                                           every command.
+  --in <dir>                              Work in the folder <dir>, as if the command had been started there.
+  --within <dir>                          Write and remove nothing outside of <dir> but what is cached.
   --cache-report                          Say what was made and what the cache had, and how long each phase took.
   --cache-verify                          Make again what the cache has, compare, and stop where that differs. It says
                                           what --cache-report does too.

@@ -1,7 +1,7 @@
 /// The Model Context Protocol as `puckc mcp` speaks it: what a message of a client asks, the answers, and the list of
 /// tools (modelcontextprotocol.io). It is the revision 2026-07-28, in which each request says its version, and those
-/// before it that begin with a handshake, since that is how clients open today. Nothing here knows a world or a system
-/// ([McpServing]).
+/// before it that begin with a handshake, since that is how clients open today. Nothing here knows a world, a system
+/// ([McpServing]) or how a command is done ([McpCommands]).
 ///
 /// What a tool takes is declared once, in [tools_said]. The schema that a client is shown and the parser of its calls
 /// both come from there, so they cannot differ.
@@ -20,10 +20,13 @@ export const modern: [u8] = "2026-07-28"
 // and those with one, the newest first.
 const legacy: [[u8]] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 // How the server calls itself.
-const server: [u8] = "{\"name\":\"puck\",\"title\":\"Puck worlds\",\"version\":\"1\"}"
+const server: [u8] = "{\"name\":\"puck\",\"title\":\"Puck\",\"version\":\"2\"}"
 
-// Codexes read the first 512 bytes, so these have to do alone.
-const instructions: [u8] = "Runs and asks Puck worlds. `start` a world of your own (headless, away from the user's devices), `describe` what it exports, `exec` lines at it, `capture` a picture, `stop` it. A line is Puck: `Boats.hold` reads a field, `tide.cast(size = 20)` calls an export, `wait 10`, `at(600, <line>)`, `pause`, `resume`, `step(3)`, `log(20)`. Send a sequence in one `exec`: its lines run on successive ticks. An answer `pending` has an `operation`: call `wait` with it, never send the lines again."
+// Codexes read only so many bytes of the instructions, so these have to do alone.
+const instructions_heard: u64 = 512
+const instructions: [u8] = "Does what `puckc` does with Puck code, and runs Puck worlds. Code: `rename`, `ask` (what a name is and who uses it), `check` (diagnostics as data), and `puckc` for any other command. Each names the `folder` that it works in. Worlds: `start` your own (headless, away from the user's devices), `describe` what they export, `exec` lines at them, `capture` a picture, `stop`. An answer `pending` has an `operation`: call `wait` with it, never ask again. A line is Puck: `Boats.hold` reads a field, `tide.cast(size = 20)` calls an export, `wait 10`, `at(600, <line>)`, `pause`, `resume`, `step(3)`, `log(20)`. Send a sequence in one `exec`: its lines run on successive ticks."
+
+example { Texts.find(text = instructions[0..instructions_heard], part = "never ask again.") != none }
 
 /// What a message is.
 export enum Kind: u8 {
@@ -214,16 +217,21 @@ export positional fn progress(r: &Supplies.Supply, token: [u8], seconds: u64, sa
 
 /// The tools. The list is short and never changes: what a world exports is no tool, since that changes with each edit,
 /// and `describe` tells it.
-export enum Tool: u8 { exec = 0 wait = 1 capture = 2 worlds = 3 start = 4 stop = 5 describe = 6 }
+export enum Tool: u8 {
+  exec = 0 wait = 1 capture = 2 worlds = 3 start = 4 stop = 5 describe = 6 rename = 7 ask = 8 check = 9 puckc = 10
+}
 
 /// What the value of an argument is.
-export enum Takes: u8 { text = 0 number = 1 truth = 2 }
+export enum Takes: u8 { text = 0 number = 1 truth = 2 texts = 3 }
 
 positional struct Declared { tool: Tool name: [u8] title: [u8] reads: bool says: [u8] }
 positional struct Parameter { tool: Tool name: [u8] takes: Takes is_needed: bool says: [u8] }
 
 const run_says: [u8] = "Which run, by its number from `worlds` or `start`. Without it: the one that this session started last, else the only one that runs."
 const wait_says: [u8] = "The most milliseconds that this call waits, 0 to answer at once. The operation goes on."
+const folder_says: [u8] = "The folder that the command works in, such as your worktree: a whole path, or one from the folder of this server. Paths begin there, and no file outside of it is written."
+const root_says: [u8] = "The file with the entry or the world of the program. Then `paths` are the folders in which its modules are looked up, an earlier one first."
+const paths_says: [u8] = "The files and folders of the program, with `--and` between several programs. Without them: the engine and the worlds of the checkout."
 
 const tools_said: [Declared] = [
   (
@@ -274,6 +282,34 @@ const tools_said: [Declared] = [
     "Describe worlds",
     true,
     "Tells what the worlds of a run export, with types and comments, and the fields of their states: what `exec` can read and call."
+  ),
+  (
+    .rename,
+    "rename",
+    "Rename",
+    false,
+    "Gives a declaration, a member, a parameter, a variable or a module another name wherever the program has it, also in links of comments. Mistakes elsewhere are not in the way. All files are written or none. It says which files it wrote and what to look at."
+  ),
+  (
+    .ask,
+    "ask",
+    "Ask about a name",
+    true,
+    "Tells what a name of the library or of a program is: its declaration and comment, the exports of a module, what uses it, by line, and what a call costs."
+  ),
+  (
+    .check,
+    "check",
+    "Check code",
+    false,
+    "Checks sources and tries their examples and properties. `diagnostics` has each mistake with `code`, `path`, `line`, `column`, `problem`, `help` and the edits that mend it. Without any, all is well."
+  ),
+  (
+    .puckc,
+    "puckc",
+    "Do any command",
+    false,
+    "Does any other command of `puckc`, one word in each element of `words`: `move`, `change`, `format`, `links`, `explain`, `link`, `why`, `find`, `worktree`. `help` lists them all, and `help <command>` tells what one takes. Worlds are run by `start`."
   )
 ]
 
@@ -312,10 +348,45 @@ const parameters: [Parameter] = [
   (.start, "wait_ms", .number, false, wait_says),
   (.stop, "run", .number, true, "The number that `start` gave."),
   (.describe, "world", .text, false, "Only this world."),
-  (.describe, "run", .number, false, run_says)
+  (.describe, "run", .number, false, run_says),
+  (.rename, "folder", .text, true, folder_says),
+  (
+    .rename,
+    "name",
+    .text,
+    true,
+    "What gets another name: `Shop.price`, `Shop.Thing.cost`, `Shop.price.times` for a parameter, `Shop` for a module, or the place of a variable as `lib/shop.puck:12:7`."
+  ),
+  (.rename, "to", .text, true, "The new name, without its module."),
+  (.rename, "root", .text, false, root_says),
+  (.rename, "paths", .texts, false, paths_says),
+  (.rename, "wait_ms", .number, false, wait_says),
+  (.ask, "folder", .text, true, folder_says),
+  (.ask, "name", .text, true, "Such as `Lists`, `Lists.List.push` or a word of the language."),
+  (.ask, "root", .text, false, root_says),
+  (.ask, "paths", .texts, false, paths_says),
+  (.ask, "wait_ms", .number, false, wait_says),
+  (.check, "folder", .text, true, folder_says),
+  (.check, "root", .text, false, root_says),
+  (
+    .check,
+    "paths",
+    .texts,
+    false,
+    "The files and folders to check, with all that they need but the library. It can have options such as `--why`."
+  ),
+  (.check, "fix", .truth, false, "Whether to write the edits first that are marked as fixes."),
+  (.check, "wait_ms", .number, false, wait_says),
+  (.puckc, "folder", .text, true, folder_says),
+  (.puckc, "words", .texts, true, "The command and what follows it, such as [\"format\", \"src/shop\"]."),
+  (.puckc, "wait_ms", .number, false, wait_says)
 ]
 
-struct Property { type: [u8] description: [u8] minimum: u32? = none }
+// The most texts that an argument has: as many words as a command takes ([Shell]).
+const most_texts: u32 = 1023
+
+struct Element { type: [u8] }
+struct Property { type: [u8] description: [u8] minimum: u32? = none items: Json.Perhaps(Element) = Json.Perhaps() }
 struct Schema {
   type: [u8]
   properties: [Json.Entry(Property)]
@@ -337,12 +408,12 @@ positional fn tools(r: &Supplies.Supply) -> [u8] {
         text { "string" }
         number { "integer" }
         truth { "boolean" }
+        texts { "array" }
       }
-      let least: u32? = if p.takes == .number then 0 else none
-      r.push(
-        &properties,
-        Json.Entry(name = p.name, value = Property(type = type, description = p.says, minimum = least)),
-      )
+      var own = Property(type = type, description = p.says)
+      if p.takes == .number { own.minimum = 0 }
+      if p.takes == .texts { own.items = JsonRooms.some(Element(type = "string"), &r) }
+      r.push(&properties, Json.Entry(name = p.name, value = own))
       if p.is_needed { r.push(&needed, p.name) }
     }
     r.push(
@@ -391,12 +462,14 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
           text { kind == .text }
           number { kind == .number and number_in(all.value) != none }
           truth { kind == .truth }
+          texts { are_texts(all.value) }
         }
     if is_good { continue }
     let wants = match own {
       text { "a text" }
       number { "a whole number from 0 on" }
       truth { "`true` or `false`" }
+      texts { "a list of texts" }
     }
     return r.joined(["`", all.name, "` takes ", wants, ", not ", all.value.written_as()])
   }
@@ -406,6 +479,13 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
     if not one.is_there() or one.kind() == .empty { return r.joined(["`", p.name, "` is missing: ", p.says]) }
   }
   return ""
+}
+
+positional fn are_texts(of: Json.Value) -> bool {
+  if of.kind() != .list { return false }
+  let all = stack(of.items())
+  while all.next() bound most_texts else { return false } { if all.value.kind() != .text { return false } }
+  return true
 }
 
 positional fn number_in(of: Json.Value) -> u64? {
@@ -418,11 +498,43 @@ export positional fn text_given(r: &Supplies.Supply, m: Message, name: [u8]) -> 
   let one = m.params.member("arguments").member(name)
   return one.text_of(&r.zeros(length(one.written_as()))) else ""
 }
+/// The texts of the argument [name] of the call [m], or none without it.
+export positional fn texts_given(r: &Supplies.Supply, m: Message, name: [u8]) -> [[u8]] {
+  let given = stack(Lists.List([u8]))
+  let all = stack(m.params.member("arguments").member(name).items())
+  while all.next() bound most_texts {
+    r.push(&given, all.value.text_of(&r.zeros(length(all.value.written_as()))) else "")
+  }
+  return given.used()
+}
 export positional fn number_given(m: Message, name: [u8]) -> u64? {
   return number_in(m.params.member("arguments").member(name))
 }
 export positional fn truth_given(m: Message, name: [u8]) -> bool {
   return m.params.member("arguments").member(name).truth() else false
+}
+
+// ---- Commands
+
+/// The words of the command that the call [m] of [tool] asks for, or nothing for a tool that is about worlds.
+export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[u8]] {
+  let words = stack(Lists.List([u8]))
+  match tool {
+    rename {
+      for one in stack(["rename", text_given(&r, m, "name"), text_given(&r, m, "to")]) { r.push(&words, one) }
+    }
+    ask { for one in stack(["ask", text_given(&r, m, "name")]) { r.push(&words, one) } }
+    check {
+      for one in stack(["check", "--json"]) { r.push(&words, one) }
+      if truth_given(m, "fix") { r.push(&words, "--fix") }
+    }
+    puckc { return texts_given(&r, m, "words") }
+    else { return [] }
+  }
+  let root = text_given(&r, m, "root")
+  if root != "" { for one in stack(["--root", root]) { r.push(&words, one) } }
+  r.push_all(&words, texts_given(&r, m, "paths"))
+  return words.used()
 }
 
 // ---- How long a call may take
@@ -454,6 +566,9 @@ example {
 struct Bench { arena: Arenas.Arena r: Supplies.Supply }
 
 positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+// Each session reads the whole list, so it stays short.
+const most_listed: u64 = 14000
 
 const listing: [u8] = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}"
 
@@ -489,7 +604,7 @@ example {
   has(all, "\"resultType\":\"complete\"") and has(all, "\"ttlMs\"") and has(all, "\"cacheScope\":\"public\"")
   has(all, "\"required\":[\"lines\"]") and has(all, "\"additionalProperties\":false")
   Json.check(&stack(Json.Reader(text = all)))
-  length(all) < 8000
+  length(all) < most_listed
 }
 
 example {
@@ -546,7 +661,34 @@ example {
   has(wrong_with(&r, call(&r, "worlds", "{\"all\":true}"), .worlds), "takes none")
   wrong_with(&r, call(&r, "worlds", "null"), .worlds) == ""
   has(wrong_with(&r, call(&r, "start", "{\"path\":\"a\",\"window\":\"yes\"}"), .start), "`true` or `false`")
+  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":\"links\"}"), .puckc), "a list of texts")
+  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\".\",\"words\":[\"links\",7]}"), .puckc), "a list of texts")
   tool_of(&r, call(&r, "exce", "{}")) == none and has(no_tool(&r, call(&r, "exce", "{}")), "is it `exec`?")
+}
+
+positional fn words_said(r: &Supplies.Supply, tool: Tool, name: [u8], given: [u8]) -> [u8] {
+  let one = call(&r, name, given)
+  if wrong_with(&r, one, tool) != "" { return "refused" }
+  let all = stack(Lists.List(u8))
+  for word in words_of(&r, one, tool) { r.push_all(&all, r.joined([word, "|"])) }
+  return all.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  words_said(
+    &r,
+    .rename,
+    "rename",
+    "{\"folder\":\"a\",\"name\":\"Shop.price\",\"to\":\"fee\",\"root\":\"m.puck\",\"paths\":[\"lib\",\"my own\"]}",
+  ) == "rename|Shop.price|fee|--root|m.puck|lib|my own|"
+  words_said(&r, .ask, "ask", "{\"folder\":\"a\",\"name\":\"Lists\"}") == "ask|Lists|"
+  words_said(&r, .check, "check", "{\"folder\":\"a\",\"fix\":true,\"paths\":[\"b\"]}") == "check|--json|--fix|b|"
+  words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"links\"]}") == "links|"
+  words_said(&r, .puckc, "puckc", "{\"words\":[\"links\"]}") == "refused"
 }
 
 // A message that ends anywhere is refused and never half done.

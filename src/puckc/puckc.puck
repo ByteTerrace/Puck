@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Attacking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, FieldTimes, Files, Finding, Floats, Folders, FramePrograms, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, CacheFiles, CachedModules, CachedTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, ShaderLinks, Shell, SessionCache, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying, PresentBuffers, CodeMaps, CommandTimes, Profiling, Sampler, Watched, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, TrialPasses, Askings, Consoling, Descriptions, InputLines, LineChannel, McpServing, Nodes, Pictures, Stills, Letters, Worktrees, SharedWords, Wrongs, Partings, Takers
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Attacking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, FieldTimes, Files, Finding, Floats, Folders, FramePrograms, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, CacheFiles, CachedModules, CachedTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, ShaderLinks, Shell, SessionCache, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying, PresentBuffers, CodeMaps, CommandTimes, Profiling, Sampler, Watched, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, TrialPasses, Askings, Consoling, Descriptions, InputLines, LineChannel, McpServing, Nodes, Pictures, Stills, Letters, Worktrees, SharedWords, Wrongs, Partings, Takers, KeptFiles, KeptPrograms, Namings, McpCommands, Scopes
 import Attacking
 import Asking
 import Building
@@ -71,10 +71,14 @@ fn command(start: ptr) -> u32 {
   return if MemoryMap.say_full(&m) then max(code, 1) else code
 }
 
+// The options of every command that have a word behind them.
+const with_value: [[u8]] = ["--cores", "--cache-at", "--in", "--within"]
+
 // Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
-// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, and `--cache-report`,
-// `--cache-verify` and `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but [Cases] says
-// `--cache-read-only`. Returns `false` once it said what is wrong with one.
+// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the folder
+// to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
+// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but [Cases] says `--cache-read-only`. Returns
+// `false` once it said what is wrong with one.
 positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
   let number = m.variable("PUCK_CORES")
   if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
@@ -96,21 +100,26 @@ positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(She
       m.use_cache(one.text[length("--cache-")..] else "")
       continue
     }
-    if one.text != "--cores" and one.text != "--cache-at" {
+    if not any(for option in with_value { option == one.text }) {
       m.room.push(&rest, one)
       continue
     }
     let next = (all[at] else Shell.Path()).text
     at += 1
+    if one.text == "--in" {
+      if m.work_in(next) { continue }
+      let _ = Workspace.refuse(first = "`--in` takes a folder, and there is no `", second = next, third = "`")
+      return false
+    }
     if one.text == "--cores" {
       if not m.hold(next) { return is_no_number("--cores", next) }
       continue
     }
     if next == "" {
-      let _ = Workspace.refuse(first = "`--cache-at` takes a folder", second = "", third = "")
+      let _ = Workspace.refuse(first = "`", second = one.text, third = "` takes a folder")
       return false
     }
-    folder = next
+    if one.text == "--within" { m.within = m.whole(next) } else { folder = next }
   }
   if folder != "" {
     m.shared = m.whole(folder)
