@@ -6,11 +6,15 @@
 /// one runs in the interpreter before anybody is told of it, since the search can have taken a word for any number that
 /// is a certain one. What is not proved is tried with all inputs, where these are few.
 ///
+/// A line that could never change any code is refused before that ([Replacing]), and so is one that holds only for what
+/// the type of a parameter promises beside its numbers.
+///
 /// Every limit counts steps or gates and never time, so any number of cores gives the same answer. The cost is that of
 /// the proofs, most of which are some thousand gates.
 raw module Upholding
 import Arenas
 import BitProofs
+import Claiming
 import Crews
 import Domains
 import Enrolling
@@ -18,10 +22,12 @@ import Exhausting
 import Framing
 import Interpreter
 import Lists
+import Lowered
 import Merged
 import Modules
 import Pages
 import Pir
+import Replacing
 import ReportPlaces
 import Reserves
 import Sourcing
@@ -29,6 +35,7 @@ import Spans
 import Spelling
 import Steps
 import Supplies
+import Types
 import Versions
 import Views
 
@@ -54,6 +61,8 @@ export enum Verdict: u8 {
   proved = 1
   tried = 2     /// It holds for every input, and there are no others.
   wrong = 3     /// [Claim.input] is one for which it does not.
+  idle = 4      /// Its right side never takes the place of the left one, for the reason [Claim.fit].
+  promised = 5  /// It counts on what the type of the parameter [Claim.promised] says.
 }
 
 /// A line with `=>` in one version of its function.
@@ -68,6 +77,8 @@ export struct Claim {
   verdict: Verdict
   why: BitProofs.Line           /// What the search came to where that is open.
   is_slow: bool                 /// Whether all inputs were few enough and took too long.
+  fit: Replacing.Verdict
+  promised: u32                 // The name of that, as a run.
   input: Domains.Input
 }
 
@@ -84,6 +95,8 @@ positional fn list(
 ) -> bool {
   let rows = Merged.by_symbol(&room, &m)
   let types = Sourcing.table(&p)
+  let known = stack(Replacing.Known)
+  Replacing.begin(&known, &room, &m, rows)
   for one in v.all.used() {
     let own = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { continue }
     for test in own.tests.used() {
@@ -98,6 +111,12 @@ positional fn list(
       made.row = row - 1
       if Enrolling.list(&made.inputs, &room, types, &own, one.function, []) != "" { return lost(&p) }
       list_limits(&room, &made)
+      made.fit = Replacing.judge(&known, &room, made.row)
+      if made.fit.why != .none { made.verdict = .idle }
+      if let name = promised(&room, &p, &v, &m, made) {
+        made.verdict = .promised
+        made.promised = name
+      }
       room.push(&to, made)
     }
   }
@@ -110,6 +129,107 @@ const no_memory: [u8] = "out of memory proving the lines with `=>`"
 
 positional fn lost(p: &Sourcing.Program) -> bool {
   Sourcing.complain(&p, "puckc", "puckc bug finding the code of a line with `=>`. Report a minimal program")
+  return false
+}
+
+// ---- What a type promises
+
+// The name of a parameter of the line [c] whose type says more than a use can ask for, beside the ranges of its numbers:
+// the variants of an enum, what an optional holds, or the `where` of a struct. A line that rests on that is wrong for
+// the numbers of a caller that never had one. So the left side has to hand the value as it is to a function that takes
+// that type, or each member that says more.
+positional fn promised(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  c: Claim,
+) -> u32? {
+  let own = &(p.shown.get(c.home) else Modules.Shown(name = 0)).module[0] else { return none }
+  let f = own.functions.get(c.test.function) else { return none }
+  let body = stack(Pir.Body)
+  if c.fit.is_left_out or not Pir.show(of = &m, function = m.functions.get(c.row) else Pir.Function(), to = &body) {
+    return none
+  }
+  let l = stack(Lowered.Lowered)
+  l.types = Sourcing.table(&p)
+  l.c.room.open(&room.from)
+  var at: u32 = 0
+  for k in 0..max(f.params.count, 1) - 1 {
+    let param = own.params.get(wrap(f.params.at + k)) else { break }
+    let count = numbers_of(&l, param.type)
+    let from = at
+    at = sat(at + count)
+    // One that the line does not name counts for nothing.
+    let is_read = any(for value in body.operands { value >= from and value < at })
+    if not is_read { continue }
+    // What stands for something else that is drawn does not have all of its values.
+    let is_sure = param.fills == 0 and (is_kept(&l, &p, &v, &m, &body, c.fit.calls, param.type, from) else false)
+    if not is_sure { return param.name }
+  }
+  return none
+}
+
+// How many values one of the type [type] is where it is handed over.
+positional fn numbers_of(l: &Lowered.Lowered, type: u32) -> u32 {
+  let all = stack(Lists.List(Pir.Type))
+  Claiming.leaves(&l, type, &all)
+  return all.count
+}
+
+// Whether each use has values that keep to what [type] says. The value from [at] on among the parameters of the line is
+// one of it.
+positional fn is_kept(
+  l: &Lowered.Lowered,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  body: &Pir.Body,
+  calls: [u32],
+  type: u32,
+  at: u32,
+) -> bool depth Types.most_deep bound nowhere {
+  let is = Lowered.row(&l, type).is
+  if is.form == .plain or is.form == .view { return true }
+  let count = numbers_of(&l, type)
+  if any(for call in calls { is_handed(&l, &p, &v, &m, &body, call, type, at, count) }) { return true }
+  if is.form != .record or is.facts != 0 { return false }
+  let t = &Sourcing.table(&p)[0] else { return false }
+  var next = at
+  for part in t.parts(is.parts) {
+    let is_sure = is_kept(&l, &p, &v, &m, &body, calls, part.type, next) else false
+    if not is_sure { return false }
+    next = sat(next + numbers_of(&l, part.type))
+  }
+  return true
+}
+
+// Whether the step [call] hands the [count] values from [at] on to a parameter of the same [type].
+positional fn is_handed(
+  l: &Lowered.Lowered,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  m: &Pir.Module,
+  body: &Pir.Body,
+  call: u32,
+  type: u32,
+  at: u32,
+  count: u32,
+) -> bool {
+  let step = body.steps[call] else { return false }
+  let reads = Pir.reads(of = &body, step = step)
+  let symbol = Pir.find(of = &v.o.m, name = Pir.text(of = &m, symbol = step.symbol)) else { return false }
+  let one = first(for it in v.all.used() where it.symbol == symbol { it }) else { return false }
+  let own = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { return false }
+  let f = own.functions.get(one.function) else { return false }
+  var place: u32 = 0
+  for param in f.params.each(own.params.used()) {
+    let is_same = param.type == type and param.fills == 0 and count != 0
+    if is_same and all(for k in 0..count { Replacing.plain(&body, reads[sat(place + k)] else nowhere) == at + k }) {
+      return true
+    }
+    place = sat(place + numbers_of(&l, param.type))
+  }
   return false
 }
 
@@ -212,7 +332,7 @@ const most_claims: u32 = 1 << 20
 export positional fn key(home: u32, node: u32) -> u64 { return (u64(home) << 32) | u64(node) }
 
 /// How many lines with `=>` there are and what came of them, each once for all of its versions.
-export struct Found { proved: u32 = 0 tried: u32 = 0 wrong: u32 = 0 open: u32 = 0 }
+export struct Found { proved: u32 = 0 tried: u32 = 0 wrong: u32 = 0 open: u32 = 0 idle: u32 = 0 }
 
 /// Decides each line with `=>` of the modules of [p] that were asked, whose steps are [m], and tells of those that are
 /// wrong or that nothing shows to hold. Of a block that is one of [told_of] ([key]) it is told already what is wrong.
@@ -228,7 +348,7 @@ export positional fn uphold(
   let claims = stack(Lists.List(Claim))
   let found = stack(Found)
   if not list(&room, &p, &v, &m, &claims) or claims.count == 0 { return found }
-  let is_whole = decide(&room, &m, &claims.used(), crew, &by, () { tell(&room, &p, &claims.used(), told_of, &found) })
+  let is_whole = decide(&room, &m, &claims.used(), crew, &by, () { tell(&room, &p, &m, &claims.used(), told_of, &found) })
   if not is_whole { Sourcing.complain(&p, "puckc", no_memory) }
   return found
 }
@@ -298,6 +418,7 @@ const most_symbols: u32 = 1 << 26
 
 // Finds out what is so of [c]. Returns `false` if there was too little memory for an answer that is the same anywhere.
 positional fn settle(own: &Worker, m: &Pir.Module, rows: &[u32], c: &Claim) -> bool {
+  if c.verdict != .open { return true }
   own.work.reset(0)
   own.proof.reset()
   let work = stack(Supplies.Supply)
@@ -309,18 +430,24 @@ positional fn settle(own: &Worker, m: &Pir.Module, rows: &[u32], c: &Claim) -> b
   let lines = stack(Lists.List(BitProofs.Line))
   let numbers = stack(Lists.List(u256))
   let log = stack(Lists.List(u32))
-  BitProofs.judge(&work, &m, rows, c.row, c.limits, BitProofs.Most(), [], &keeps, &lines, &numbers, &log)
-  if work.short or keeps.short { return false }
-  if lines.count == 1 {
-    c.why = lines.get(0) else BitProofs.Line()
-    if c.why.outcome == .proved {
+  // Where the code is long both sides may still come to the same calls and loops.
+  for keeps_calls in stack([false, true]) {
+    let is_long = c.why.why == .gates or c.why.why == .turns
+    if keeps_calls and not is_long { break }
+    let most = BitProofs.Most(keeps_calls = keeps_calls)
+    let first = lines.count
+    BitProofs.judge(&work, &m, rows, c.row, c.limits, most, [], &keeps, &lines, &numbers, &log)
+    if work.short or keeps.short { return false }
+    let came = lines.get(first) else BitProofs.Line()
+    if came.outcome == .proved and lines.count == first + 1 {
       c.verdict = .proved
       return true
     }
+    if not keeps_calls { c.why = came }
+    // The gates are of no use any more.
+    own.work.reset(0)
+    work.open(&own.work.source)
   }
-  // The gates are of no use any more.
-  own.work.reset(0)
-  work.open(&own.work.source)
   let r = stack(Interpreter.Run)
   r.module = m
   r.memory = work.zeros(c.inputs.bytes)
@@ -438,8 +565,18 @@ positional fn put_input(c: &Claim, room: &Supplies.Supply, lanes: [u256]) {
 const wrong_line: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
 const open_line: [u8] = "Nothing shows that this `=>` holds for every input\nnote: {a}\nhelp: Write the line with `==`, which tries it and changes no code, or give the parameters ranges so small that every input is tried."
 
+const idle_line: [u8] = "The right side of this `=>` never takes the place of the left one\nnote: {a}\nhelp: Write `==`, which tries the line as well."
+const promised_line: [u8] = "The type of `{a}` says more than a use of this `=>` can ask\nnote: The right side takes the place of the left one wherever its numbers come from. Nothing says there that they are those of an enum, of an optional or of a struct with a `where`, unless the left side hands `{a}` as it is to a function that takes that type.\nhelp: Hand `{a}` over as it is, or give the line plain numbers and say behind `when` what has to hold. Or write `==`."
+
 // Tells once of each line of [all] what is wrong with it in any version, and counts them.
-positional fn tell(room: &Supplies.Supply, p: &Sourcing.Program, all: &[Claim], told_of: [u64], found: &Found) {
+positional fn tell(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  m: &Pir.Module,
+  all: &[Claim],
+  told_of: [u64],
+  found: &Found,
+) {
   for k in 0..length(all) {
     let own = all[k].test
     if any(for n in 0..k { is_one(&all[n], &all[k]) }) { continue }
@@ -451,13 +588,25 @@ positional fn tell(room: &Supplies.Supply, p: &Sourcing.Program, all: &[Claim], 
       tried { found.tried = sat(found.tried + 1) }
       wrong { found.wrong = sat(found.wrong + 1) }
       open { found.open = sat(found.open + 1) }
+      idle { found.idle = sat(found.idle + 1) }
+      promised { found.idle = sat(found.idle + 1) }
     }
     if rank(all[worst].verdict) < rank(.open) { continue }
     let one = &all[worst]
+    let is_told = any(for block in told_of { block == key(one.home, own.node) })
+    if is_told and (one.verdict == .wrong or one.verdict == .open) { continue }
     if one.verdict == .wrong {
-      if any(for block in told_of { block == key(one.home, own.node) }) { continue }
       let input = room.joined(["`", told_input(&room, &p, &one), "`"])
       Sourcing.failed(&p, one.home, own.line, 1, .X004, wrong_line, if input == "``" then "It has no inputs" else input)
+      continue
+    }
+    if one.verdict == .idle {
+      Sourcing.failed(&p, one.home, own.line, 1, .X011, idle_line, why_idle(&room, &m, one.fit))
+      continue
+    }
+    if one.verdict == .promised {
+      let t = &Sourcing.table(&p)[0] else { return }
+      Sourcing.failed(&p, one.home, own.line, 1, .X011, promised_line, t.run(one.promised))
       continue
     }
     let proved = versions(&room, &p, all, &one, true)
@@ -477,6 +626,8 @@ positional fn rank(of: Verdict) -> u32 {
     tried { 1 }
     open { 2 }
     wrong { 3 }
+    idle { 4 }
+    promised { 5 }
   }
 }
 
@@ -486,7 +637,7 @@ positional fn versions(room: &Supplies.Supply, p: &Sourcing.Program, all: &[Clai
   let text = stack(Lists.List(u8))
   for k in 0..length(all) {
     let one = &all[k]
-    if not is_one(&one, &of) or (one.verdict != .open) != holds { continue }
+    if not is_one(&one, &of) or (one.verdict != .open) != holds or one.fit.is_left_out { continue }
     let m = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { return "" }
     let own = m.functions.get(one.test.function) else { return "" }
     if own.given == 0 { return "" }
@@ -511,6 +662,42 @@ positional fn told_input(room: &Supplies.Supply, p: &Sourcing.Program, c: &Claim
   Spelling.write_input(&t, &m, &room, &text, &c.input, c.test.function)
   return text.used()
 }
+
+// Why the right side of a line never takes the place of the left one.
+positional fn why_idle(room: &Supplies.Supply, m: &Pir.Module, of: Replacing.Verdict) -> [u8] {
+  match of.why {
+    parts { return "Its left side is not all that one call or one operator gives." }
+    loose {
+      return "What has to hold for it asks about a number that its left side does not hand over, so nothing says there what that is."
+    }
+    chooses {
+      return "Its left side has a choice, a loop or a block in it, or its right one a loop without a limit. A function can have these."
+    }
+    types { return "Its sides are of different types." }
+    else { }
+  }
+  let does = match of.does {
+    memory { "` works with memory, so its calls stay where they are." }
+    stops {
+      "` can end the program, as a loop does that comes to its `bound`, and has to do so where it is called."
+    }
+    endless { "` has a loop without a limit, and nothing says that it ends." }
+    circles { "` calls itself, and nothing says that this ends." }
+    else { "` stands behind an interface or comes from outside, and nothing says what it does." }
+  }
+  return room.joined(["`", bare(Pir.text(of = &m, symbol = of.by)), does])
+}
+
+// What a source calls the function [name] of the steps: without its module, and the number of its version.
+positional fn bare(name: [u8]) -> [u8] {
+  let end = first_position(for it in name where it == '\'') else length(name)
+  let whole = name[0..min(end, length(name))]
+  var from: u64 = 0
+  for k in 0..length(whole) { if whole[k] == '.' { from = k + 1 } }
+  return whole[from..]
+}
+
+example { bare("Ways.over'f2") == "over" and bare("steps") == "steps" }
 
 // Why nobody knows whether [c] holds.
 positional fn why(room: &Supplies.Supply, c: &Claim) -> [u8] {
