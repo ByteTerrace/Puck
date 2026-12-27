@@ -30,3 +30,21 @@ const between = (start, end) => {
   for (const fire of [...timers]) fire();
   if (pulses !== 1) throw Error('renewed a pulse on a different pad');
 }
+
+// The last input can follow compositionend. A fresh keystroke can then type the very same letter.
+{
+  const events = new Map(), letters = [];
+  const writer = { value: '', addEventListener: (name, fn) => events.set(name, fn) };
+  const code = between('const write_text =', 'const write_at =');
+  Function('writer', 'tell', 'sorts', 'begins', 'moves', 'TextEncoder', code)(
+    writer, (sort, way, id) => { if (sort === 6) letters.push(id); }, { text: 6, compose: 7 }, 0, 1, TextEncoder);
+  events.get('compositionstart')();
+  writer.value = 'é';
+  events.get('input')({ data: 'é', isComposing: true });
+  events.get('compositionend')({ data: 'é' });
+  events.get('input')({ data: 'é', isComposing: false, inputType: 'insertText' });
+  if (String.fromCodePoint(...letters) !== 'é') throw Error('committed the composition twice');
+  writer.value = 'é';
+  events.get('input')({ data: 'é', inputType: 'insertText' });
+  if (String.fromCodePoint(...letters) !== 'éé') throw Error('lost a repeated letter');
+}

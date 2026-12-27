@@ -141,8 +141,8 @@ writer.addEventListener('compositionend', event => {
 });
 writer.addEventListener('input', event => {
   if (is_composing || event.isComposing) return;
-  if (event.data) write_text(event.data);
-  else if (event.inputType === 'insertFromPaste') write_text(writer.value);
+  // compositionend already committed and emptied the field. A trailing input can repeat its data.
+  if (writer.value && event.inputType !== 'insertFromComposition') write_text(writer.value);
   writer.value = '';
 });
 const write_at = (x, y, height) => {
