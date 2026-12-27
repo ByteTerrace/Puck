@@ -308,6 +308,20 @@ begin { make(own = &state, seed = random_at(draws, 0)) }
 
 // ---- One step of the land
 
+// A level dry bed for examples, in place of the island that begin made.
+positional fn flat(own: &State) {
+  for y in 0..across {
+    own.ground[y] = 0
+    own.water[y] = 0
+  }
+  own.was_ground = own.ground
+  own.was_water = own.water
+  own.made = own.ground
+  own.all_water = 0
+  own.all_soil = 0
+  own.boat = Boat()
+}
+
 // Keep the surface at or below highest, so even the lowest bed can hold the water.
 // Each higher neighbour can add at most 1/8 of the head difference in water and
 // 1/128 of that in soil. Together the four cannot raise the surface past the limit.
@@ -317,6 +331,7 @@ positional fn room(own: &State, x: i32 in 0..across, y: i32 in 0..across) -> i32
 
 example {
   let own = stack(State)
+  flat(&own)
   own.ground[last][last] = -highest
   own.water[last][last] = deepest - 1
   own.rain(who = 0, x = 0, y = 0)
@@ -449,6 +464,7 @@ positional fn judge(own: &State) {
 
 example {
   let own = stack(State)
+  flat(&own)
   own.steps = most_steps
   judge(&own)
   own.steps = most_steps * 2
@@ -586,6 +602,7 @@ positional fn steer(own: &State, pad: Gamepads.Gamepad) {
 
 example {
   let own = stack(State)
+  flat(&own)
   own.pace = 0
   steer(&own, Gamepads.Gamepad(pressed = .west))
   own.idle == 601
