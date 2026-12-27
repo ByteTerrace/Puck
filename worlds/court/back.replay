@@ -11,11 +11,11 @@ seed 9
 200  press 1 left_shoulder
 230  leave 2
 260  release 1 left_shoulder
-# A save here has five echoes. Pane 70 falls at court tick 100.
-261  holds court a5b2bea9f78614fafe8e56a91240406b
-279  holds court d948db7b6c8191cceaa22b5dbb249835
-280  holds court a6c0ed6076b711e35a19f00b836b8484
-321  holds court c1e88ad73bac624d04e4e10f92b84a59
+# A save here has nine panes that are still to break by themselves.
+261  holds court 7bbb8cd3b7464267eb691e78615f9ca3
+279  holds court 185044eb221fc77479db8c11a67a1900
+280  holds court eb7c02e7ab463396cc2a3bf506ab0958
+321  holds court 288b238b1d8712a3031a3fe5bc969494
 330  stick 1 left 0.8 0
 400  press 1 north
 402  release 1 north
@@ -28,12 +28,12 @@ seed 9
 480  stick 1 left 0 0
 500  press 1 right_shoulder
 515  leave 1
-516  holds court c9e2da3dbe614a8ed3a985864cc4e9a0
+516  holds court 55ddb1c963993f005e7c5f6e36f2fcca
 525  gamepad 1
 560  press 1 north
 562  release 1 north
 580  press 1 north
 582  release 1 north
-1500 holds court c0330691d8552c84c5f130b3a3d08433
-6000 holds court fd9a7cec7706c7cab48da7776d075a8b
+1500 holds court d355da819cf461c888ded7e1989c2fae
+6000 holds court ec968d9b57b1f2ebe8cd087b92ee63fd
 6000 end
