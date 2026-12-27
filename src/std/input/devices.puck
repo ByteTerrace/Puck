@@ -152,6 +152,8 @@ export struct Contacts { all: [Contact; contacts_most] force: u16? }
 export struct Slot {
   /// The gamepad, or the one that was here last: it gets its place back when it comes again.
   device: u32
+  left: bool                   // A pad left since the last turn, even if another has arrived.
+  crowded: bool
   is_here: bool                /// Whether that gamepad is there now.
   family: GamepadModels.Family      /// Of the gamepad.
   holds: GamepadModels.Family       /// What the player used last.
@@ -464,7 +466,7 @@ positional fn changed(s: &Slot, event: &Event) {
   match event.kind {
     gamepad {
       if event.value == 0 {
-        s.leave(time)
+        s.leave()
         return
       }
       s.family = GamepadModels.Family(event.code) else .gamepad
@@ -543,12 +545,22 @@ positional fn moves(s: &Slot, code: u32, value: i32, time: u32) {
 }
 
 // The gamepad has left: all that it held is let go. Its number stays, for it may come back.
-positional fn leave(s: &Slot, time: u32) {
-  for nth in 0u32..32 { s.set_button(nth, false, time) }
-  for nth in 0u32..2 {
-    if s.sticks[nth] != 0 { s.note(Controls.left_stick + nth, 0, time) }
-    if s.triggers[nth] != 0 { s.note(Controls.left_trigger + nth, 0, time) }
+positional fn leave(s: &Slot) {
+  s.left = true
+  s.crowded = s.crowded or s.count == changes_most
+  let count = s.count
+  s.count = 0
+  for i in 0..count {
+    let change = s.changes[i]
+    if Bindings.on_pad(change.control) or s.count >= changes_most { continue }
+    s.changes[s.count] = change
+    s.count += 1
   }
+  s.buttons = .none
+  s.pressed = .none
+  s.turned = 0
+  if s.took == s.family { s.took = .none }
+  if s.holds == s.family { s.holds = .none }
   s.sticks = 0
   s.lies = 0
   s.waits = 0
@@ -558,7 +570,8 @@ positional fn leave(s: &Slot, time: u32) {
   s.rest_turns = 0
   s.power = .unknown
   s.charge = 0
-  s.contacts.lift()
+  for i in 0..contacts_most { s.contacts.all[i] = Contact() }
+  s.contacts.force = none
   s.is_here = false
 }
 
@@ -1145,8 +1158,9 @@ export fn given_of(
 ) -> Bindings.Given {
   let slot = &state.entries[player]
   let given = stack(Bindings.Given)
+  if slot.left { reader.forget_pad(binds = binds) }
   for i in 0..slot.count { reader.hear(binds = binds, change = slot.changes[i]) }
-  if slot.count >= changes_most { state.catch_up(&reader, binds, player, now) }
+  if slot.crowded or slot.count >= changes_most { state.catch_up(&reader, binds, player, now) }
   // A finger stands for a gamepad, unless the table says itself what fingers do.
   let has_fingers = any(for it in binds where it.control >= Controls.first_finger and it.control <= Controls.pen)
   if player == 0 {
@@ -1206,6 +1220,8 @@ export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
   slot.took = .none
   slot.turned = 0
   slot.count = 0
+  slot.left = false
+  slot.crowded = false
   slot.rested_at = now
   slot.contacts.settle()
   slot.missed_touches = 0
@@ -1619,4 +1635,25 @@ example {
   t.state.words_of(words = &words)
   words.typed_count == TextInput.typed_most and t.state.keys.typed == 1
   TextInput.composed(text = words) == "b" and words.caret == 1
+}
+
+// A replacement can take the place before anyone reads the seat. Keyboard changes still belong to the player.
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.gamepad, 1, 5, 1, 0)
+  t.says(.button, 0, 5, 1, 1)
+  t.says(.key, 30, 0, 1, 2)
+  t.says(.axis, 3, 5, 32767, 3)
+  t.says(.gamepad, 1, 5, 0, 4)
+  t.says(.gamepad, 1, 6, 1, 5)
+  not t.takes()
+  let now = t.state.devices_of(player = 0, now = 16000, moves = false)
+  t.state.entries[0].device == 6 and now.gamepad == Gamepads.Gamepad()
+  let press = PlayerDevices.press(devices = now, nth = 0) else { return false }
+  press.control == 30 and PlayerDevices.press(devices = now, nth = 1) == none
+  let reader = stack(Bindings.Reader)
+  let binds = stack([Bindings.Bind(control = 256), Bindings.Bind(control = 357)])
+  let heard = t.state.given_of(reader = &reader, binds = binds, player = 0, now = 16000)
+  heard.began == 0 and heard.touched == 30
 }

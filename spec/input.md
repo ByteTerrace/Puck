@@ -390,7 +390,8 @@ The first three can also be `[T?; n]`, with one place for each of n players. A p
 no device, gives `none`. A connected gamepad at rest is present. Omit the command of a single record that is all zeros, and
 that of optional ones if all are `none`. What went down since the last tick that took it counts, also if it is up again.
 A place whose device has left hears the end of what that one held, and passes nothing on: what a gamepad did in the tick
-in which it left is no press of the next one there.
+in which it left is no press of the next one there, even if it arrives in the same tick. Keep the changes of the
+keyboard, mouse and screen. Forget unfinished pad gestures and end commands that depended on the old pad.
 
 A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 4,096 queued
 characters. The current composition has its own 128 bytes on every writing tick, even during a long paste.
