@@ -51,7 +51,7 @@ export positional fn sources(m: &Shell.Shell, path: [u8], to: &Lists.List(Shell.
   return to.count != 0
 }
 
-/// Reads the program of [paths] into [w], which is open and empty, with the text [more] as one more source. Returns
+/// Reads the program of [paths] into [w], which is open and empty, with the text `more` as one more source. Returns
 /// `false` if a file is missing or something is wrong with it, which the messages of [w] say.
 export positional fn read(m: &Shell.Shell, w: &Worldmaking.Maker, paths: [Shell.Path]) -> bool {
   let files = stack(Lists.List(Assembling.Source))

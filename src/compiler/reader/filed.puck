@@ -168,7 +168,7 @@ positional fn write(w: &JsonCode.Work, c: &Writing.Writer, node: u32) -> bool {
   return false
 }
 
-// How many elements an array has whose length is written at [node]: a number, or those of the enum whose names it has.
+// How many elements an array has whose length is written at `node`: a number, or those of the enum whose names it has.
 struct Length { count: u32 = 0 by: u32 = 0 }
 
 positional fn length_at(c: &Writing.Writer, node: u32) -> Length? {

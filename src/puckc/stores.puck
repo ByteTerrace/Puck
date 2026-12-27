@@ -229,7 +229,7 @@ export struct Watcher {
   given: ptr
   begun: ptr           /// A `fn(given: ptr, process: u32)` for when the host runs, with the number of its process,
   stopped: ptr         /// a `fn(given: ptr)` for when it is about to be ended, or has ended by itself,
-  ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the [Running.Run].
+  ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the run.
   seconds: u64         /// After how many seconds the run is ended, or 0 for one that ends by itself.
   /// Whether neither this command nor the host says anything of the run. `state.txt` has what the worlds held at its
   /// end.
@@ -616,7 +616,7 @@ export positional fn put_file(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], 
   m.room.push(&to, 0)
 }
 
-// The digest of the files that [w] follows, with their names, in the order in which [SessionSources.give] gives them.
+// The digest of the files that [w] follows, with their names, in the order in which they are given.
 positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Pens.digest_bytes]) {
   let mark = m.arena.mark()
   let files = stack(Lists.List(Shell.Path))

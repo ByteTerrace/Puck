@@ -886,7 +886,7 @@ positional fn masks(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b: u32)
   return false
 }
 
-// The vector that [v] is one lane of and which lane it is, for one that a step takes out of a vector of [type].
+// The vector that `v` is one lane of and which lane it is, for one that a step takes out of a vector of `type`.
 struct Taken { of: u32 lane: u32 in 0..4 }
 
 positional fn taken(s: &Leaves.Work, v: u32, type: Pir.Type) -> Taken? {

@@ -264,7 +264,7 @@ positional fn rotate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     return
   }
   // The table has no rotation by a count in a register, so both halves are shifted and put together. A shift takes its
-  // count modulo the size, so the negated count shifts by what is left, and a count of 0 gives [a] twice.
+  // count modulo the size, so the negated count shifts by what is left, and a count of 0 gives `a` twice.
   let near = if i.member == 0 then "shlx" else "shrx"
   let far = if i.member == 0 then "shrx" else "shlx"
   let count = w.held(by)

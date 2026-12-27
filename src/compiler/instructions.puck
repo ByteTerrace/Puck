@@ -28,7 +28,7 @@ import Views
 //   `b` for the four from rax to rbx, and `*` for all.
 // - Then comes what it does to the flags, if anything: with `=` they tell the sign of its first operand and whether that
 //   is zero, with `:` only the latter, with `!` nothing of it, and `~` leaves some of them as they were. `?` reads them.
-// - Behind `@` stands what the check of code that holds secrets asks ([Leaks]): how the instruction uses what it writes,
+// - Behind `@` stands what the check of code that holds secrets asks: how the instruction uses what it writes,
 //   and whether it takes the same time whatever its operands hold, with who says so ([Timing]). `w` says that it only
 //   writes the operands that it writes, as a move does. Without it the first operand is read too, but for one beside
 //   which VEX names a source of its own (`v`), which only a form without VEX reads; `u` says that it is read there as
@@ -1310,7 +1310,8 @@ positional fn has_source(r: Row) -> bool {
 
 /// Whether [of] takes the same time whatever its operands hold, and who says so. Of the shifts and rotations Intel's
 /// list has neither `rcl` nor `rcr`. A shift by `cl` is on it for what is shifted and not for the count: a count of
-/// zero may take another time (Intel, "USER_DOITM and SUP_DOITM Extensions", 3.1.3), which [Leaks] asks of rcx itself.
+/// zero may take another time (Intel, "USER_DOITM and SUP_DOITM Extensions", 3.1.3), which [Lastcheck] asks of rcx
+/// itself.
 export fn timing(of: Step) -> Timing {
   let r = rows[min(of.row, length(rows) - 1)]
   if r.name == shifts and (of.member == 2 or of.member == 3) { return .unlisted }

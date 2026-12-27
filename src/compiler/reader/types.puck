@@ -270,8 +270,9 @@ export positional fn plain(t: &Table, kind: Kinds.Kind) -> u32 {
 
 // Waits until no other thread enters something.
 positional fn hold(t: &Table) {
-  // Without an end: who gave up and went on would write beside the one that holds it.
-  while atomic_compare_exchange(u32, at = address(t.busy), expected = 0, value = 1) != 0 unbounded { }
+  // Who gave up and went on would write beside the one that holds it, so there are more turns than anybody lives to see.
+  // They have an end at all so that a test may call this.
+  while atomic_compare_exchange(u32, at = address(t.busy), expected = 0, value = 1) != 0 bound greatest(u64) { }
 }
 
 positional fn let_go(t: &Table) { let _ = atomic_exchange(u32, address(t.busy), 0) }
@@ -288,7 +289,7 @@ export positional fn run(t: &Table, number: u32) -> [u8] { return t.runs.memory[
 
 // ---- What a struct says of its numbers
 
-// A fact of a struct ([Row.facts]) is a run of numbers of 32 bytes each: the constant, and then for each term the
+// A fact of a struct is a run of numbers of 32 bytes each: the constant, and then for each term the
 // member, the atom in that, the lane and how often it counts. The sum of them is at most 0.
 const fact_bytes: u32 = 32
 const term_parts: u32 = 4

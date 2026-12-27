@@ -87,7 +87,7 @@ export struct Cases {
   /// How many cases were left out since a number in them was worked out from an address.
   unclear: u32
   /// Where the cases have the address of a function, by case. Whoever runs them has the functions elsewhere and puts
-  /// his own address there ([roots_of]).
+  /// his own address there (`roots_of`).
   pointed: Lists.List(Pointed)
   functions: Lists.List([u8])   /// Their names, each once.
   /// The constants of the module that the cases were drawn from: a case can have the address of one of them.

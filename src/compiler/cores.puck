@@ -99,7 +99,7 @@ export struct Ways {
 
 /// The same for both targets: a function has a table on both or on none, by the processor that has more to lose. The
 /// two numbers of a wrong guess that go with these are [Core.again] and [Core.wrong] of [low]. [Core.astray] and
-/// [Core.found] are for the price of the jump alone ([Pipelines.expect_way]).
+/// [Core.found] are for the price of the jump alone.
 export const ways: Ways = Ways(asking = 1.3, jumping = 6, later = 5)
 
 /// A processor.

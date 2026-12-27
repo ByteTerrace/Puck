@@ -130,10 +130,10 @@ positional fn spot(t: &Types.Table, type: u32, kind: Kinds.Kind, at: u32, tag: u
   )
 }
 
-// Notes in [Inputs.atoms] that the next number that a value is made of is the item [item].
+// Notes in [Domains.Inputs.atoms] that the next number that a value is made of is the item [item].
 positional fn atom(i: &Domains.Inputs, r: &Supplies.Supply, item: u32) { r.push(&i.atoms, item) }
 
-// Whether something is there, which [own] says of what lies behind it.
+// Whether something is there, which `own` says of what lies behind it.
 positional fn flag(type: u32, at: u32, tag: u32, named: u256) -> Domains.Item {
   return Domains.Item(type = type, kind = .bool, at = at, tag = tag, named = named, span = 1, chooses = true)
 }
@@ -342,7 +342,7 @@ positional fn fact(i: &Domains.Inputs, r: &Supplies.Supply, from: u32, plus: i25
 }
 
 // Notes what the struct whose facts are [facts] says of the items [to]. Its member `k` begins with the number at
-// [firsts] of it in [Inputs.atoms]. A fact is read as [Types.Type.facts] has it.
+// [firsts] of it in [Domains.Inputs.atoms]. A fact is read as [Types.Type.facts] has it.
 positional fn note(
   i: &Domains.Inputs,
   r: &Supplies.Supply,

@@ -45,7 +45,7 @@ struct Options {
   tape: [u8]
   world: [u8]
   out: [u8]
-  given: Lists.List(Shell.Path)      // The words that give data to a replay for people, for [Running.recorded].
+  given: Lists.List(Shell.Path)      // The words that give data to a replay for people.
 }
 
 // A world as it was composed: the program that has it, and its plan. It is large, and lies in the room of the command.

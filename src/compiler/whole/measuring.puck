@@ -1726,7 +1726,7 @@ positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
   Columns.put(&p.room, &p.text, text, width)
 }
 
-// Whether what is left of [loop] without [empty] is more than a quarter from [model], and would be in another run too.
+// Whether what is left of [loop] without [empty] is more than a quarter from `model`, and would be in another run too.
 // How far another run of [loop] may lie from this one, in millionths of what is left of it without [empty],
 // or of a cycle where that is less.
 positional fn reach_of(loop: Loop, empty: i64) -> i64 {

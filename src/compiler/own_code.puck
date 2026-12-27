@@ -37,7 +37,7 @@ import Texts
 /// What stands where a digest will be, in as many bytes.
 export const mark: [u8] = "puckc puts a digest here, for > "
 
-/// What proves a line with `=>` or tries it on every input ([Settled]).
+/// What proves a line with `=>` or tries it on every input.
 export const proof: [u8] = "puckc puts a digest here, for > Settled.decide"
 /// What works out the price of its two sides.
 export const price: [u8] = "puckc puts a digest here, for > Settled.weigh"
@@ -47,12 +47,12 @@ export const maker: [u8] = "puckc puts a digest here, for > Tried.make"
 export const trial: [u8] = "puckc puts a digest here, for > Tried.try_nth"
 /// What runs that machine code.
 export const host: [u8] = "puckc puts a digest here, for > Runs.host"
-/// What makes the WebAssembly of a trial, which [Tried.make] knows by its address alone,
+/// What makes the WebAssembly of a trial, which is known by its address alone,
 export const web: [u8] = "puckc puts a digest here, for > TrialWeb.make"
 /// what makes the steps for `check --passes`, in the same way,
 export const passes: [u8] = "puckc puts a digest here, for > TrialPasses.make"
 /// and what makes the code that both get: the versions, the lines with `=>`, small functions in those that call them,
-/// and blocks handed over ([Programs.weave_apart]). Of [Swaps] it is what reads a line, finds where it fits and puts
+/// and blocks handed over. Of the lines it is what reads one, finds where it fits and puts
 /// the other side there. Which of the two sides that takes hangs on their prices, and so on all that makes machine
 /// code: a change of that has only the other side of a trial made again.
 export const versions: [u8] = "puckc puts a digest here, for > Supplied.run"
@@ -62,7 +62,7 @@ export const lines: [u8] = "puckc puts a digest here, for > Swaps.read_lines"
 export const line_fits: [u8] = "puckc puts a digest here, for > Swaps.stands"
 export const line_put: [u8] = "puckc puts a digest here, for > Swaps.put"
 export const line_ends: [u8] = "puckc puts a digest here, for > Swaps.drop_unread"
-/// What says whether a call gets a copy of what it calls ([Invited]), and with it all that makes and prices code.
+/// What says whether a call gets a copy of what it calls, and with it all that makes and prices code.
 export const invited: [u8] = "puckc puts a digest here, for > Invited.run"
 /// What the blocks give in the interpreter.
 export const interpreter: [u8] = "puckc puts a digest here, for > Interpreter.go"

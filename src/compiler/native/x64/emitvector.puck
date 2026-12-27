@@ -11,7 +11,7 @@ import Notes
 import Pir
 import Seats
 
-// The instruction [name] by the bytes of a lane, of which an empty name is for a width that nobody asks.
+// The instruction `name` by the bytes of a lane, of which an empty name is for a width that nobody asks.
 positional fn by_width(width: i32, one: [u8], two: [u8], four: [u8], eight: [u8]) -> Instructions.Named {
   return Seats.named(if width == 1 then one else if width == 2 then two else if width == 4 then four else eight)
 }

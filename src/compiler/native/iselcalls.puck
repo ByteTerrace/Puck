@@ -82,7 +82,7 @@ export positional fn leave(s: &Leaves.Work, step: Pir.Step) {
   s.put(Lir.Ins(op = .leave, call = call), [], uses.used())
 }
 
-// Calls with the operands of [step] from [from] on, as [call] says whom. [pointer] is the address to call, which
+// Calls with the operands of [step] from [from] on, as `call` says whom. [pointer] is the address to call, which
 // goes last, or nothing.
 positional fn send(s: &Leaves.Work, step: Pir.Step, from: u32, to: Lir.Call, pointer: Lir.Arg) {
   let takes = stack(Lists.List(Kinds.Kind))
