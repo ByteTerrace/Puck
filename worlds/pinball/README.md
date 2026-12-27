@@ -27,7 +27,8 @@ ticks ahead of the table. The beads on its string are where the balls will
 be, one for every fourth tick. A string has the colour of its ball. Large and
 full is soon, small and pale is late.
 
-When a hand moves, that future is gone. The old way stays for ten ticks in one
+When a hand moves, that future is gone. A visible string longer than eight
+ticks stays for ten ticks in one
 piece and goes pale, then its beads fall, and the toy begins again from the
 table, eight ticks in each tick, until it is a second ahead. The key in its
 side whirls meanwhile. That tick had no promise, so `CAME TRUE` leaves it out.
@@ -69,7 +70,8 @@ began, with seed 7:
 It may be late, and it was never wrong. At rest the toy takes 2.5 times what the
 table does: over 7,200 ticks without a window, on a Windows desktop with little
 else to do, a tick took 48 µs without it, 170 µs with it, and 320 µs with the
-line above, whose slowest tick took 8 ms. `ahead = 0` turns it off.
+line above, whose slowest tick took 8 ms. `ahead = 0` stops prediction and mirrors the table.
+Turning the dial leaves outstanding promises due until the hand moves.
 
 ## Play without hands
 

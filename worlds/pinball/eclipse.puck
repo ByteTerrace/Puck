@@ -201,7 +201,7 @@ export state {
   /// The buttons as they are held, and how often that changed or somebody turned the game itself.
   held: u32 = 0
   future: u32 = 0
-  /// The tick in which the last future ended, and how far that one went.
+  /// When the last visible string was cut and how far it went.
   parted: u32 = 0
   lost: u32 in 0..=farthest = 0
   /// The beads of that future.
@@ -260,6 +260,7 @@ fn is_free(own: &Game, p: fixed64x2, radius: fixed64 in 0..=1) -> bool {
 /// Turns the dial: [count] meteors at a time, that come with [speed] and are at once replaced when they leave. Nobody
 /// has to play for it.
 export fn shower(own: &State, who: asker in 0..8, count: u32 in 0..=960, speed: fixed64 in 0..=Table.fastest) -> bool {
+  if own.now.meteors == count and own.now.speed == speed { return true }
   own.now.meteors = count
   own.now.speed = speed
   own.is_touched = true
@@ -269,6 +270,7 @@ export fn shower(own: &State, who: asker in 0..8, count: u32 in 0..=960, speed: 
 /// Lets a tick have at most [events] events. With too few of them the rest of a tick is not played, and the umpire says
 /// so.
 export fn allow(own: &State, who: asker in 0..8, events: u32 in 1..=65536) -> bool {
+  if own.now.budget == events { return true }
   own.now.budget = events
   own.is_touched = true
   return true
@@ -286,13 +288,17 @@ export fn foresee(
   own.ahead = ahead
   own.pace = pace
   own.thought = thought
-  own.is_touched = true
+  // The dial does not move a hand. Promises already made still fall due under the same buttons.
+  if own.lead > ahead { own.lead = 0 }
+  if ahead == 0 { own.lost = 0 }
   return true
 }
 
 /// Clears the table and begins [scene]. The same [seed] gives the same places and speeds.
 export fn stage(own: &State, who: asker in 0..8, scene: Scene, seed: u32) -> bool {
   own.is_touched = true
+  own.lead = 0
+  own.lost = 0
   own.now.begin_scene(scene = scene, seed = seed)
   return true
 }
@@ -791,6 +797,7 @@ fn drop_beads(own: &State) {
 fn foresee_more(own: &State) {
   let legs = stack([Table.Leg; ways])
   own.foreseen = 0
+  if own.ahead == 0 { own.far = own.now return }
   for i in 0..own.pace {
     if own.lead >= own.ahead or own.foreseen > own.thought { return }
     if own.lead == 0 { own.far = own.now }
@@ -877,14 +884,19 @@ tick {
   // A hand moved, so what comes is no longer what the toy shows. If its last word was not true, it begins again too:
   // all that it said after that is as wrong.
   if edited or buttons != held or is_touched or is_broken {
+    // A second tap must not erase the falling beads with a string that nobody saw.
+    if edited or is_touched or is_broken {
+      lost = 0
+    } else if here.count > 0 and lead > 2 * bead_every and (lost == 0 or sat(now.ticks - parted) >= 10) {
+      parted = now.ticks
+      lost = lead
+      state.drop_beads()
+      cut = here
+    }
     held = buttons
     is_touched = false
     is_broken = false
     wrap(future += 1)
-    parted = now.ticks
-    lost = lead
-    state.drop_beads()
-    cut = here
     lead = 0
   }
   now.advance(legs = legs, buttons = held)
@@ -961,6 +973,35 @@ example {
   own.budget = 4096
   own.play(legs = legs, roll = 1)
   own.told.left == 0 and own.ledger.drained == 1 and own.ledger.sunk == 1
+}
+
+// A tap and release between samples moves the flipper for one tick. The release keeps the old string.
+example {
+  let own = stack(State)
+  own.manual = true
+  own.stage(who = 0, scene = .crush, seed = 3)
+  for t in 0..10 { tick(own = &own, told = Bindings.Given()) }
+  tick(own = &own, told = Bindings.Given(began = 2, ended = 2))
+  own.held == west and own.parted == 10 and own.lost == 60
+  tick(own = &own, told = Bindings.Given())
+  own.held == 0 and own.parted == 10 and own.lost == 60
+  own.stage(who = 0, scene = .game, seed = 3)
+  tick(own = &own, told = Bindings.Given())
+  own.lost == 0 and not own.is_broken
+}
+
+// Even turning the toy off cannot pardon a lie. The stopped toy mirrors the table instead of showing stale play.
+example {
+  let own = stack(State)
+  own.manual = true
+  own.stage(who = 0, scene = .crush, seed = 7)
+  tick(own = &own, told = Bindings.Given())
+  own.promises[2].sums.of[3] = own.promises[2].sums.of[3] ^ 1
+  own.foresee(who = 0, ahead = 0, pace = 1, thought = 0)
+  own.allow(who = 0, events = own.now.budget)
+  own.shower(who = 0, count = own.now.meteors, speed = own.now.speed)
+  tick(own = &own, told = Bindings.Given())
+  own.is_broken and own.lead == 0 and own.far.ticks == own.now.ticks
 }
 
 // An edit voids even a promise the old sample scene could never test. A subsequent lie still counts.
