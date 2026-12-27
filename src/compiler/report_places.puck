@@ -1,0 +1,8 @@
+/// Where a test writes into its report what the line with `=>` that it is for claims. Whoever proves such a line reads
+/// it there, and nobody else needs to know the test ([BitProofs], [SameCode]).
+module ReportPlaces
+
+/// Whether both sides of the line are the same, where the right one can take the place of the left one,
+export const used_at: i64 = 24
+/// and before that whether all holds that has to.
+export const asks_at: i64 = 25
