@@ -33,6 +33,7 @@ export struct Request {
   /// Whether another try would meet what the first one did, as a write with a condition does. If its answer is lost it
   /// is not sent again then, but only after a 429 or a 503, with which a service says that it did not begin.
   is_once: bool = false
+  also: [u32] = []             /// Statuses that are tried again beside the usual ones, as an endpoint asks for it.
   delay: u32 = 800             /// The milliseconds before the second time.
 }
 
@@ -206,11 +207,16 @@ example {
   pause_of(800, 1, 0, 7000) == 7000 and pause_of(800, 20, 255, 0) == longest_pause and pause_of(1, 0, 0, 90000) == 90000
 }
 
+/// Whether [response], or none because of [why], brings another try of [request].
+export positional fn is_worth_it(request: &Request, response: &Response, why: Jobs.Why) -> bool {
+  return is_retryable(response.status, why) or any(for one in request.also { one == response.status })
+}
+
 /// Decides behind the try number [turn], from 0, whether there is another one, and waits for its time. There is none if
 /// the time of the job is over by then ([Jobs.limit]), and none without random numbers, as all who wait would come back
 /// at once. Then the response or the reason of the last try stays.
 export positional fn wait_to_retry(j: &Jobs.Job, request: &Request, response: &Response, turn: u32) -> bool {
-  if turn + 1 >= request.tries or not is_retryable(response.status, j.why) { return false }
+  if turn + 1 >= request.tries or not is_worth_it(&request, &response, j.why) { return false }
   if request.is_once and response.status != 429 and response.status != 503 { return false }
   let chance = stack([u8; 1])
   if not Surroundings.random(chance) { return false }
@@ -225,7 +231,7 @@ export positional fn send(j: &Jobs.Job, request: &Request, response: &Response) 
   request.message.headers = request.headers
   for turn in 0..max(request.tries, 1) bound 64 {
     let is_answered = send_once(&j, &request, &response)
-    if is_answered and not is_retryable(response.status, .nothing) { return true }
+    if is_answered and not is_worth_it(&request, &response, .nothing) { return true }
     if not wait_to_retry(&j, &request, &response, turn) { return is_answered }
     request.message.headers = request.headers
   }

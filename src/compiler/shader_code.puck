@@ -47,6 +47,7 @@ export positional struct Node {
   literal: u32? = none
   math: Spirv.Math = .none
   out: u32 = 0
+  mark: u32 = 0        /// The [Graph.mark] with which it was added.
 }
 
 /// A value that depends on the way by which its block was reached. Each block with a phi has two ways into it, and
@@ -83,7 +84,9 @@ export struct Graph {
   blocks: Lists.List(Block)
   current: u32         /// The block that nodes are added to.
   supply: Supplies.Supply     /// Where the lists get their memory.
+  mark: u32            /// The [Pir.Step.mark] of the step of the program that is worked on.
   refusal: [u8]        /// What shaders cannot do, as the first that was met says it, or nothing.
+  refused: u32         /// The mark of the step for which that is.
 }
 
 /// The types that the code of every shader has.
@@ -97,7 +100,11 @@ const float_type: Pir.Type = Pir.single(kind = .float32)
 // ---- the graph
 
 /// Says that shaders cannot do something, in words that go on from the name of the function. The first one stays.
-export positional fn refuse(g: &Graph, why: [u8]) { if length(g.refusal) == 0 { g.refusal = why } }
+export positional fn refuse(g: &Graph, why: [u8]) {
+  if length(g.refusal) != 0 { return }
+  g.refusal = why
+  g.refused = g.mark
+}
 
 /// Adds an empty block, and returns its number. It is not the current one yet.
 export positional fn new_block(g: &Graph) -> u32 {
@@ -215,7 +222,9 @@ export positional fn every(g: &Graph, type: Pir.Type, bits: u64) -> u32 { return
 /// Adds a node to the current block.
 export positional fn add_node(g: &Graph, node: Node) {
   let block = &g.blocks.used()[g.current] else { return }
-  g.supply.push(&g.nodes, node)
+  var own = node
+  own.mark = g.mark
+  g.supply.push(&g.nodes, own)
   block.nodes.count = sat(g.nodes.count - block.nodes.at)
 }
 
@@ -269,17 +278,15 @@ positional fn two(g: &Graph, type: Pir.Type, code: Spirv.Code, a: u32, b: u32) -
 /// The bits of a lane of [type].
 export positional fn width(type: Pir.Type) -> u32 in 0..=256 { return Kinds.bytes(of = type.kind) * 8 }
 
-/// Whether [type] holds whole numbers with a sign.
-export positional fn signed(type: Pir.Type) -> bool { return Kinds.is_signed(of = type.kind) }
+/// Whether [type] holds numbers on both sides of zero, in steps of any size: the bits of a fixed-point number are those
+/// of a whole one with a sign, and a value keeps its type where only that is said of it otherwise.
+export positional fn signed(type: Pir.Type) -> bool { return Kinds.is_signed(of = type.kind) or fixed(type) }
 
 /// Whether [type] holds fixed-point numbers.
 export positional fn fixed(type: Pir.Type) -> bool { return Kinds.is_fixed(of = type.kind) }
 
 /// Whether [type] holds floating-point numbers.
 export positional fn floating(type: Pir.Type) -> bool { return Kinds.is_float(of = type.kind) }
-
-// Whether [type] holds numbers on both sides of zero, in steps of any size.
-positional fn two_sided(type: Pir.Type) -> bool { return signed(type) or fixed(type) }
 
 // ---- the steps that are one instruction
 
@@ -365,7 +372,7 @@ export positional fn step(g: &Graph, type: Pir.Type, op: Pir.Op, count: u32 in 0
   for k in 0..length(functions) {
     let f = functions[k]
     if f.op == op {
-      let math = if floating(from) then f.float else if two_sided(from) then f.signed else f.unsigned
+      let math = if floating(from) then f.float else if signed(from) then f.signed else f.unsigned
       if math != .none { return give(&g, type, (.math, count, arguments, .none, none, math)) }
     }
   }
@@ -374,7 +381,7 @@ export positional fn step(g: &Graph, type: Pir.Type, op: Pir.Op, count: u32 in 0
     if c.op == op {
       let code = if from.kind == .bool then c.truth
           else if floating(from) then c.float
-          else if two_sided(from) then c.signed
+          else if signed(from) then c.signed
           else c.unsigned
       if code != .none { return give(&g, type, (.compute, count, arguments, code)) }
     }
@@ -431,7 +438,7 @@ export positional fn bits_as(g: &Graph, a: u32, type: Pir.Type) -> u32 {
   let from = whole.type
   if from == type { return a }
   if whole.constant { return constant(&g, type, whole.bits) }
-  let same = two_sided(from) == two_sided(type) and not floating(from) and not floating(type)
+  let same = signed(from) == signed(type) and not floating(from) and not floating(type)
   return if same and width(from) == width(type) then a else one(&g, type, .bitcast, a)
 }
 
@@ -510,7 +517,7 @@ export positional fn wide(g: &Graph, a: u32) -> u32 {
 export positional fn resized(g: &Graph, a: u32, type: Pir.Type) -> u32 {
   let from = type_of(&g, a)
   if width(from) == width(type) { return bits_as(&g, a, type) }
-  let has_sign = two_sided(from)
+  let has_sign = signed(from)
   var same = type
   same.kind = if width(type) == 64 then (if has_sign then .i64 else .u64) else if has_sign then .i32 else .u32
   return bits_as(&g, one(&g, same, if has_sign then .s_convert else .u_convert, a), type)
@@ -551,7 +558,7 @@ export positional fn changed(g: &Graph, a: u32, from: Pir.Type, to: Pir.Type, op
     return if to.kind == .fixed64 then larger(&g, bits, every(&g, to, 0x8000000000000001)) else bits
   }
   if floating(to) {
-    let whole = one(&g, to, if two_sided(from) then .signed_to_float else .unsigned_to_float, a)
+    let whole = one(&g, to, if signed(from) then .signed_to_float else .unsigned_to_float, a)
     if not fixed(from) { return whole }
     return by(&g, .multiply, whole, every(&g, to, u64(127 - Kinds.fraction(of = from.kind)) << 23))
   }

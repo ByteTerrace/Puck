@@ -1,5 +1,5 @@
-/// The table of [Surroundings] for a program on Windows or Linux: the clock, files, sockets, TLS and ciphers of the
-/// system.
+/// The table of [Surroundings] for a program on Windows or Linux: the clock, files, sockets, TLS and sealed bytes of
+/// the system.
 ///
 ///     Native.begin()
 ///
@@ -7,11 +7,10 @@
 /// The module is raw because the table has addresses.
 raw module Native
 import Bytes
-import Ciphers
 import Os
 import Pages
 import Surroundings
-import Processes
+import Seals
 import Sockets
 import Texts
 import Tls
@@ -51,13 +50,8 @@ export fn begin() {
   Surroundings.put(&t, .hang_up, address(hang_up))
   Surroundings.put(&t, .listen, address(listen))
   Surroundings.put(&t, .accept, address(accept))
-  Surroundings.put(&t, .sign, address(sign))
-  Surroundings.put(&t, .certificates, address(certificates))
   Surroundings.put(&t, .protect, address(protect))
-  Surroundings.put(&t, .run, address(run))
-  Surroundings.put(&t, .show, address(show))
   Surroundings.put(&t, .say, address(say))
-  Surroundings.put(&t, .prompt, address(prompt))
   Surroundings.take(at)
 }
 
@@ -108,11 +102,63 @@ fn size_of(file: u64) -> i64 {
   let count = Os.file_size(file = file) else { return -1 }
   return told(count)
 }
+
+foreign c {
+  fn move_overlapped(file: ptr, from: ptr, count: u32, written: ptr, place: ptr) -> i32
+  fn move_place(file: i32, bytes: ptr, count: u64, place: i64) -> i64
+}
+
+// Reads or writes [count] bytes at [place] of [file], without the place that the handle has of its own: several threads
+// work on one file. Returns how many, or -1.
+positional fn move_at(file: u64, place: u64, bytes: ptr, count: u64, writes: bool) -> i64 {
+  if Os.system == "win" {
+    let moves = Os.symbol(library = "kernel32.dll", name = if writes then "WriteFile" else "ReadFile")
+    if moves == null { return -1 }
+    var done: u64 = 0
+    while done < count bound greatest(u32) {
+      let some = u32(min(count - done, 1 << 24))
+      let at = wrap(place + done)
+      let overlapped = stack(32)
+      store(u64, overlapped + 16, at)
+      let got = stack(8)
+      let is_moved = move_overlapped(
+        at = moves,
+        file = ptr(file),
+        from = bytes + done,
+        count = some,
+        written = got,
+        place = overlapped,
+      ) != 0
+      let moved = load(u32, got)
+      if not is_moved or moved == 0 { return if writes then -1 else (i64(done) else -1) }
+      done = sat(done + moved)
+      if not writes { break }
+    }
+    return i64(done) else -1
+  }
+  let moves = Os.symbol(library = "libc.so.6", name = if writes then "pwrite" else "pread")
+  if moves == null { return -1 }
+  var done: u64 = 0
+  while done < count bound greatest(u32) {
+    let moved = move_place(
+      at = moves,
+      file = wrap(i32(wrap(u32(wrap(file - 1))))),
+      bytes = bytes + done,
+      count = min(count - done, 1 << 24),
+      place = i64(wrap(place + done) & 0x7FFFFFFFFFFFFFFF),
+    )
+    if moved <= 0 { return if writes or moved < 0 then -1 else (i64(done) else -1) }
+    done = sat(done + u64(moved))
+    if not writes { break }
+  }
+  return i64(done) else -1
+}
+
 fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
-  return Processes.move_at(file, place, bytes, count, false)
+  return move_at(file, place, bytes, count, false)
 }
 fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
-  return Processes.move_at(file, place, bytes, count, true)
+  return move_at(file, place, bytes, count, true)
 }
 fn close_file(number: u64) { Os.close(file = number) }
 fn remove_file(path: ptr) -> u32 { return if Os.remove(path = path) then 1 else 0 }
@@ -268,32 +314,12 @@ fn accept(door: u64, until: u64) -> u64 {
   return 0
 }
 
-// ---- Ciphers and programs
-
-fn sign(how: u32, key: ptr, to: ptr, space: u64) -> i64 {
-  let way = Surroundings.Way(how) else { return -1 }
-  return Ciphers.sign(way, &Surroundings.Key(key), to, u32(min(space, 65536)))
-}
-
-fn certificates(key: ptr, to: ptr, space: u64) -> i64 {
-  return Ciphers.certificates(&Surroundings.Key(key), &space_at(to, space))
-}
+// ---- Sealed bytes, and the console
 
 fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
-  return Ciphers.protect(opens != 0, text(bytes, count), &space_at(to, space))
-}
-
-fn run(line: ptr, to: ptr, space: u64, patience: u32, code: ptr) -> i64 {
-  return Processes.run(Bytes.borrow_c_string(p = line), &space_at(to, space), patience, code)
+  return Seals.protect(opens != 0, text(bytes, count), &space_at(to, space))
 }
 
 fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
   return if Os.warn(text = text(bytes, count)) then 1 else 0
 }
-
-fn prompt(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
-  let _ = Os.warn(text = text(bytes, count))
-  return Processes.read_line(&space_at(to, space))
-}
-
-fn show(url: ptr) -> u32 { return if Processes.show(Bytes.borrow_c_string(p = url)) then 1 else 0 }

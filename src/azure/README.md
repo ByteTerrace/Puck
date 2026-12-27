@@ -13,7 +13,7 @@ let is_done = AzureChains.usual(&j, &who, &stack(AzureChains.Options))
 
 Texts and lists that go into a call live in the memory of the job: `j.room.copy(stack([...]))`.
 
-Three whole programs: [a file from a desk or a server](../../examples/guide/upload/upload.puck),
+Three whole programs: [a file from a server](../../examples/guide/upload/upload.puck),
 [the same from a page](../../examples/guide/page/page_upload.puck), and
 [a server that reads for its caller](../../examples/guide/server/downstream.puck).
 
@@ -21,21 +21,29 @@ Three whole programs: [a file from a desk or a server](../../examples/guide/uplo
 
 | For | Take |
 |---|---|
-| a program that runs at a desk and on a server | `AzureChains.usual` |
-| a server on Azure | `ManagedIdentities.user_assigned`, by the client id |
-| a server that calls others for its caller | `AzureChains.app_with_machine` and `Entra.on_behalf_of` |
-| a page, or a program with a user | `Entra.browser` |
-| a program without a browser | `Entra.device_code` |
-| a job of Azure Pipelines | `AzureChains.pipelines` |
-| another cloud | `Entra.app_with_source` with a token from there |
-| an application outside of all these | `Entra.app_with_certificate`, or `app_with_secret` |
+| a server on Azure, as itself | `AzureChains.usual`, or `ManagedIdentities.user_assigned` with the client id |
+| a server on Azure, as an application | `EntraApps.with_managed_identity`, or `EntraApps.of_workload` in a pod, then `Entra.client_credentials` |
+| a server that calls others for its caller | the same application, then `Entra.on_behalf_of` |
+| a page | `Entra.browser` |
+| any other program with a user in front of it | `Entra.device_code` |
 
-The usual chain has the order of `DefaultAzureCredential`: environment, workload identity, managed identity, Visual
-Studio, Visual Studio Code, Azure CLI, Azure PowerShell, Azure Developer CLI, a browser if asked for, and the broker.
-`machine_last` puts the people first. `AZURE_TOKEN_CREDENTIALS` narrows it. Visual Studio Code and the broker need a
-library of the vendor's and say so.
+An application proves itself by a federated credential: it trusts the managed identity of a host or the workload identity
+of a pod. There is no secret and no certificate. So on behalf of a caller, and as an application, a program runs where
+one of the two is. Somebody at a desk takes a device code, or the stand-ins of the
+[trials](../../tests/nettrials/README.md).
 
-A token is wanted of the tenant of the credential. Another one that a service names has to be in `allowed_tenants`.
+`AzureChains.usual` asks the workload identity, then the managed identity, and last a user by a device code, if the
+program hands over a way to show it. One that the host does not have is passed over. Any other failure ends the search.
+The one that worked is the only one asked from then on. If none did, the failure says why, one after the other.
+
+- `Entra.Options.shows_code` is the address of a function that shows the code. It reads it with
+  `EntraDevice.prompt_at`. Without one the program says it on its console.
+- Each user has a credential of their own. `Entra.sign_out` forgets that one user. End their requests before.
+- `Entra.Options.lasts` with `Credentials.keep_in` keeps a user signed in for the next start of the program.
+- A service can name a tenant for its tokens. A credential with a tenant of its own asks another one only if
+  `allowed_tenants` has it.
+- Any `https` host can be the authority: `EntraTenants` has the names for the public cloud, the US government and
+  China. A proof goes to that host alone.
 
 ## An account under another name
 

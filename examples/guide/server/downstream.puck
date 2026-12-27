@@ -1,23 +1,24 @@
 /// A server that reads a blob for whoever calls it, with the rights of the caller and not with its own. It has no
-/// secret: the identity of the machine proves the application ([AzureChains.app_with_machine]).
+/// secret: the identity of the machine proves the application ([EntraApps.with_managed_identity]).
 ///
 ///     GET /<name>  with  Authorization: Bearer <a token for this application>
 ///
-/// It takes the token to Entra ID, which gives one for the storage service in its place only if the token is good, is
+/// It takes is, the token to Entra ID, which gives one for the storage service in its place only if the token is good
 /// for this application and is of a user. So nothing here has to believe what a token says. Whoever is let in then is a
 /// matter between the user and the container.
 ///
 /// It waits at 127.0.0.1, behind the proxy that has the certificate, and serves one caller after the other. The
 /// variables `TENANT`, `CLIENT` (the application), `IDENTITY` (the client id of the identity), `BLOBS` and `CONTAINER`
 /// say where it stands.
-raw module Downstream takes Arenas, AzureBlobs, AzureChains, AzureTools, BlobLinks, Bytes, Ciphers, Cpu, Credentials, Entra, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Processes, Secrets, Sockets, Storage, Surroundings, Tls
+raw module Downstream takes Arenas, AzureBlobs, BlobLinks, Bytes, Ciphers, Cpu, Credentials, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Processes, Secrets, Sockets, Storage, Surroundings, Tls
 import AzureBlobs
-import AzureChains
 import Credentials
 import Entra
+import EntraApps
 import HttpMessages
 import Jobs
 import Native
+import Secrets
 import Storage
 import Surroundings
 import Texts
@@ -26,15 +27,14 @@ entry(start: ptr) -> u32 {
   Native.begin()
   let base = &Jobs.open_base()[0] else { return 2 }
   let j = &Jobs.open(&base)[0] else { return 2 }
-  let app = stack(Entra.App)
-  let room = &base.room
-  let is_known = AzureChains.app_with_machine(
+  let app = stack(EntraApps.App)
+  let is_known = EntraApps.with_managed_identity(
     &j,
     &app,
-    room.copy(j.variable("TENANT")),
-    room.copy(j.variable("CLIENT")),
-    room.copy(j.variable("IDENTITY")),
-    &stack(Entra.Options),
+    j.variable("TENANT"),
+    j.variable("CLIENT"),
+    j.variable("IDENTITY"),
+    "",
   )
   let port = stack([u32; 1])
   let door = Surroundings.listen(8080, port)
@@ -54,7 +54,7 @@ entry(start: ptr) -> u32 {
   return 0
 }
 
-positional fn serve(j: &Jobs.Job, app: &Entra.App, link: u64, until: u64) {
+positional fn serve(j: &Jobs.Job, app: &EntraApps.App, link: u64, until: u64) {
   let head: &[u8] = j.room.zeros(16384)
   let asked = stack(HttpMessages.RequestHead)
   var count: u64 = 0
@@ -81,7 +81,9 @@ positional fn serve(j: &Jobs.Job, app: &Entra.App, link: u64, until: u64) {
   var status = if fault == .none then "401 Unauthorized" else "400 Bad Request"
   var body = ""
   // The grant is kept by the token of the caller, so nobody ever gets that of another one.
-  if fault == .none and token != "" and Entra.on_behalf_of(&j, &who, &app, token, &stack(Entra.Options)) {
+  if fault == .none
+      and token != ""
+      and Entra.on_behalf_of(&j, &who, &app, Secrets.lying(token), &stack(Entra.Options)) {
     let is_open = AzureBlobs.open(
       &j,
       &box,
@@ -100,14 +102,19 @@ positional fn serve(j: &Jobs.Job, app: &Entra.App, link: u64, until: u64) {
       status = if j.why == .refused then "403 Forbidden"
           else if j.why == .absent then "404 Not Found"
           else if j.why == .signed_out then "401 Unauthorized"
+          else if j.why == .wrong then "400 Bad Request"
           else "502 Bad Gateway"
       // The reason is for whoever runs this, and not for the caller.
       Surroundings.say(j.room.joined([j.reason(), "\n"]))
     }
   }
+  // What the next service wants of the user goes back to them.
+  let is_out = Texts.starts_with(text = status, front = "401")
   let answer = j.room.joined([
     "HTTP/1.1 ",
     status,
+    if is_out then "\r\nWWW-Authenticate: " else "",
+    if is_out then Entra.challenge_for_caller(&j) else "",
     "\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: ",
     j.room.decimal(length(body)),
     "\r\n\r\n",

@@ -1,0 +1,242 @@
+/// The visitor of a page who signs in: the grant of the authorization code with PKCE (RFC 7636), `state` and `nonce`.
+/// [Entra.browser] makes such a credential.
+///
+/// The page first asks in a frame that nobody sees, where the browser may know the visitor still. Then it asks in a
+/// window, or it leaves for the sign-in and goes on when it is opened again. The answer stands behind the `#` of an
+/// address, which no server gets to see, and [back.html](../net/web/back.html) takes it out of the bar.
+module EntraBrowser
+import Admissions
+import Credentials
+import EntraTokens
+import Jobs
+import JsonRooms
+import JsonTrees
+import Lists
+import Pkce
+import Secrets
+import Surroundings
+import Texts
+import Trusted
+import Urls
+
+const authorize_path: [u8] = "/oauth2/v2.0/authorize"
+const answer_bytes: u32 = 16 * 1024      // For the address that the page comes back with.
+const frame_ms: u32 = 10000              // A frame that shows something to the visitor never comes back.
+const kept_name: [u8] = "sign-in\0"
+
+struct Attempt { state: [u8] = "" nonce: [u8] = "" verifier: Secrets.Secret redirect: [u8] = "" tenant: [u8] = "" }
+
+// What stays in the store of the window while the page is away at the sign-in. Every script of its origin can read it.
+// The verifier is worth nothing without the code, which comes back to this origin alone.
+struct KeptAttempt { client: [u8] tenant: [u8] scope: [u8] state: [u8] nonce: [u8] verifier: [u8] }
+
+/// Returns whether a sign-in can come back to [redirect], which the application has to have registered.
+export positional fn can_come_back(redirect: [u8]) -> bool {
+  let at = stack(Urls.Url)
+  return Urls.read(text = redirect, to = &at) and Trusted.may_go(&at) and not any(for c in redirect { c == '#' })
+}
+
+positional fn begin(j: &Jobs.Job, s: &EntraTokens.Setup, want: &Credentials.Want, to: &Attempt) -> bool {
+  let tenant = EntraTokens.tenant_of(&j, &s, &want) else { return false }
+  let state = Pkce.new_secret(&j)
+  let nonce = Pkce.new_secret(&j)
+  let verifier = Pkce.new_secret(&j)
+  to = Attempt(state = state, nonce = nonce, verifier = Secrets.lying(verifier), redirect = s.redirect, tenant = tenant)
+  return state != "" and nonce != "" and verifier != ""
+}
+
+// Returns the address of a sign-in for [a] ("Request an authorization code"), or an empty text once the job says why
+// there is none.
+positional fn address_of(
+  j: &Jobs.Job,
+  s: &EntraTokens.Setup,
+  want: &Credentials.Want,
+  a: &Attempt,
+  prompt: [u8],
+) -> [u8] {
+  let query = stack(Lists.List(u8))
+  let challenge = stack([u8; 43])
+  Pkce.challenge(Secrets.reveal(a.verifier), &challenge)
+  let pairs: [[u8]] = stack([
+    "client_id",
+    s.app.client,
+    "response_type",
+    "code",
+    "redirect_uri",
+    a.redirect,
+    "response_mode",
+    "fragment",
+    "scope",
+    EntraTokens.user_scope(&j, want.scope),
+    "state",
+    a.state,
+    "nonce",
+    a.nonce,
+    "code_challenge",
+    challenge,
+    "code_challenge_method",
+    "S256",
+    "login_hint",
+    s.hint,
+    "prompt",
+    prompt
+  ])
+  for i in 0..length(pairs) / 2 {
+    if pairs[2 * i + 1] != "" { EntraTokens.put(&j, &query, pairs[2 * i], pairs[2 * i + 1]) }
+  }
+  if not EntraTokens.put_claims(&j, &s, &want, &query) { return "" }
+  if j.room.short {
+    let _ = j.short()
+    return ""
+  }
+  return j.room.joined([s.authority, "/", a.tenant, authorize_path, "?", query.used()])
+}
+
+positional fn decoded(j: &Jobs.Job, pairs: [u8], name: [u8]) -> [u8] {
+  let text = Urls.value_of(pairs = pairs, name = name) else ""
+  let to: &[u8] = j.room.zeros(length(text))
+  return Urls.decode(text = text, form = true, to = &to) else ""
+}
+
+// What came back in [url], if it is [redirect] and not another address that begins like it.
+positional fn answer_in(url: [u8], redirect: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = url))
+  return if r.consume_prefix(redirect) and r.consume_prefix("#") then r.rest else ""
+}
+
+example {
+  answer_in("https://a.example/back#code=1&state=2", "https://a.example/back") == "code=1&state=2"
+  answer_in("https://a.example/back.example#code=1", "https://a.example/back") == ""
+  answer_in("https://a.example/back?code=1", "https://a.example/back") == ""
+}
+
+// Takes the answer [pairs] of a sign-in, checks that it is that of [a], and exchanges its code.
+positional fn take_answer(
+  j: &Jobs.Job,
+  s: &EntraTokens.Setup,
+  want: &Credentials.Want,
+  a: &Attempt,
+  pairs: [u8],
+  to: &Admissions.Grant,
+) -> bool {
+  if a.state == "" or not Secrets.same(decoded(&j, pairs, "state"), a.state) {
+    return j.fail(.failed, [s.name, ": an answer came that belongs to another sign-in, and was thrown away"])
+  }
+  let mistake = decoded(&j, pairs, "error")
+  if mistake != "" {
+    let _ = j.fail(EntraTokens.why_of(mistake, .signed_out), [s.name, ": "])
+    j.add_foreign(mistake)
+    j.add(": ")
+    j.add_foreign(decoded(&j, pairs, "error_description"))
+    j.note(0, mistake)
+    return false
+  }
+  let code = decoded(&j, pairs, "code")
+  if code == "" { return j.fail(.failed, [s.name, ": the answer has no code in it"]) }
+  let form = stack(Lists.List(u8))
+  EntraTokens.put(&j, &form, "grant_type", "authorization_code")
+  EntraTokens.put(&j, &form, "code", code)
+  EntraTokens.put(&j, &form, "redirect_uri", a.redirect)
+  EntraTokens.put(&j, &form, "code_verifier", Secrets.reveal(a.verifier))
+  return EntraTokens.ask(&j, &s, &want, &form, EntraTokens.user_scope(&j, want.scope), a.nonce, &to)
+}
+
+/// Has the visitor sign in for [s].
+export positional fn sign_in(
+  j: &Jobs.Job,
+  s: &EntraTokens.Setup,
+  want: &Credentials.Want,
+  to: &Admissions.Grant,
+) -> bool {
+  let a = stack(Attempt)
+  let back: &[u8] = j.room.zeros(answer_bytes)
+  let patience = sat(s.patience * 1000)
+  // A page that leaves comes back to itself, and a frame would open all of it a second time.
+  if not s.by_redirect {
+    if not begin(&j, &s, &want, &a) { return false }
+    let quiet = address_of(&j, &s, &want, &a, "none")
+    if quiet == "" { return false }
+    let count = Surroundings.visit(.frame, quiet, s.redirect, &back, j.left(min(frame_ms, patience))) else 0
+    if count > 0 {
+      if take_answer(&j, &s, &want, &a, answer_in(back[0..count] else "", s.redirect), &to) { return true }
+      // A window helps only where the visitor has to do something.
+      let told = Jobs.code(&j)
+      if told != "login_required" and told != "interaction_required" and told != "consent_required" { return false }
+      j.clear()
+    }
+    if j.is_over() { return j.fail(.late, [s.name, ": there is no time left to ask the visitor"]) }
+  }
+  if not begin(&j, &s, &want, &a) { return false }
+  let address = address_of(&j, &s, &want, &a, "")
+  if address == "" { return false }
+  if s.by_redirect { return leave(&j, &s, &want, &a, address) }
+  let count = Surroundings.visit(.window, address, s.redirect, &back, j.left(patience)) else 0
+  if count == 0 {
+    if j.is_over() { return j.fail(.late, [s.name, ": nobody signed in in time"]) }
+    return j.fail(
+      .signed_out,
+      [s.name, ": the window was closed or never opened. A browser opens one only for a click, so ask behind one"],
+    )
+  }
+  return take_answer(&j, &s, &want, &a, answer_in(back[0..count] else "", s.redirect), &to)
+}
+
+// Leaves for the sign-in. The page ends, and when it is opened again [arrive] goes on.
+positional fn leave(j: &Jobs.Job, s: &EntraTokens.Setup, want: &Credentials.Want, a: &Attempt, address: [u8]) -> bool {
+  let kept: [u8] = JsonRooms.text_of(
+    value = KeptAttempt(
+      client = s.app.client,
+      tenant = a.tenant,
+      scope = want.scope,
+      state = a.state,
+      nonce = a.nonce,
+      verifier = Secrets.reveal(a.verifier),
+    ),
+    indent = 0,
+    more = &j.room,
+  )
+      else ""
+  if kept == "" or not Surroundings.keep_text(kept_name, kept) {
+    return j.fail(.unsupported, [s.name, ": the page has no place to keep the sign-in while it is away"])
+  }
+  let _ = Surroundings.visit(.leave, address, s.redirect, &j.room.zeros(1), 0)
+  return j.fail(.signed_out, [s.name, ": the page is on its way to the sign-in"])
+}
+
+/// Takes the answer that this page was opened with, or returns `none` if there is none for [s].
+export positional fn arrive(
+  j: &Jobs.Job,
+  s: &EntraTokens.Setup,
+  want: &Credentials.Want,
+  to: &Admissions.Grant,
+) -> bool? {
+  let kept: &[u8] = j.room.zeros(answer_bytes)
+  let size = Surroundings.kept_text(kept_name, &kept) else { return none }
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(kept[0..size] else "", &j.room) or d.text_of("client") != s.app.client { return none }
+  let back: &[u8] = j.room.zeros(answer_bytes)
+  let count = Surroundings.visit(.arrived, "", s.redirect, &back, 0) else 0
+  let pairs = answer_in(back[0..count] else "", s.redirect)
+  if pairs == "" { return none }
+  // It is good for one answer.
+  if not forget(&j, &s) { return false }
+  let a = stack(Attempt(
+    state = d.text_of("state"),
+    nonce = d.text_of("nonce"),
+    verifier = Secrets.lying(d.text_of("verifier")),
+    redirect = s.redirect,
+    tenant = d.text_of("tenant"),
+  ))
+  // The code is for the scope and the tenant that the page left with. For others there is the refresh token then.
+  let tenant = if a.tenant == s.app.tenant then "" else a.tenant
+  let first = stack(Credentials.Want(scope = d.text_of("scope"), tenant = tenant))
+  if not take_answer(&j, &s, &first, &a, pairs, &to) { return false }
+  if first.scope == want.scope and first.tenant == want.tenant and want.claims == "" { return true }
+  return EntraTokens.go_on(&j, &s, &want, &to)
+}
+
+/// Takes away what the page keeps of a sign-in that it has left for.
+export positional fn forget(j: &Jobs.Job, s: &EntraTokens.Setup) -> bool {
+  return Surroundings.keep_text(kept_name, "")
+      or j.fail(.failed, [s.name, ": the page cannot take away what it kept of the sign-in"])
+}

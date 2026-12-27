@@ -52,7 +52,7 @@ foreign puck {
 /// A shared access signature that somebody handed over: what stands behind the `?` of a link, with or without it. The
 /// service judges what it allows and for how long. Its parameters go with every request, so nothing foreign may stand
 /// among them. [user] goes along with it: the one that it is bound to ([Terms.delegated_user_object_id]), or
-/// [Credentials.anonymous] with any other.
+/// [Credentials.anonymous] with any other. The credential lies in the memory of the job.
 export positional fn sas(
   j: &Jobs.Job,
   to: &Credentials.Credential,
@@ -66,9 +66,8 @@ export positional fn sas(
   if not is_signature(r.rest) {
     return j.fail(.wrong, ["a link: behind its `?` there have to be a `sig` and nothing foreign"])
   }
-  let room = &j.base_of()[0].room
-  let own = room.copy(stack([Handed(signature = Secrets.kept(r.rest, &room), user = user)]))
-  if room.short { return j.short() }
+  let own = j.room.copy(stack([Handed(signature = Secrets.kept(r.rest, &j.room), user = user)]))
+  if j.room.short { return j.short() }
   to = Credentials.Credential(
     name = "a link",
     gives = u64(address(give_user)),

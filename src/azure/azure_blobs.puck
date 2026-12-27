@@ -16,6 +16,11 @@
 ///   Then, and for a container that everybody may read, take [Credentials.anonymous].
 /// - A signature in the address is made for the account and holds under the other name as well. In the rules of the
 ///   cache it needs "Use Query String", else whoever has none gets what somebody else has fetched.
+/// - With a rule for its cache Front Door keeps what was written with `Cache-Control: public`, which nothing here does.
+///   Whoever asks gets it then, also a private blob that was once read with a token, and an old one after a write.
+/// - Behind each change of its rules some machines of Front Door do not know them for 20 minutes and more. Every other
+///   request can end with a 404 of its own then, which is [Jobs.Why.unreachable] and says nothing about a blob, or with
+///   a 401 where Front Door was to sign in.
 /// - [Storage.link] has to know the account: say it in [Options.account].
 ///
 /// A write takes the place of a blob with its metadata and index tags, and a note that of its metadata alone. What a
@@ -173,6 +178,9 @@ export struct Options {
 /// Opens [container] at [endpoint] with [who]. The endpoint is an address with TLS, without the container. A path in it
 /// stands before that of the container. A stand-in on this machine, such as Azurite, can do without TLS and has the
 /// account in the path: `http://127.0.0.1:10000/<account>`.
+///
+/// It asks nobody and lies in the memory of the job, as a server opens one for each caller. So it is over with
+/// [Jobs.begin] and [Jobs.close].
 export positional fn open(
   j: &Jobs.Job,
   to: &Storage.Box,
@@ -205,7 +213,7 @@ export positional fn open(
   let account = if options.account != "" then options.account
       else if is_here(url.host) then Texts.nth_part(url.path, '/', 1)
       else known
-  let room = &j.base_of()[0].room
+  let room = &j.room
   let own: &[Service] = room.copy(stack([
     Service(
       endpoint = room.copy(base),
@@ -454,13 +462,25 @@ positional fn get(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let q = stack(Sent)
   prepare(&j, &q, "reading a blob", "GET", address_of(&j, &s, c.name, version_query(&j, &c.how)), "")
   let last: u64 = c.from + (length(c.into) - 1) else greatest(u64)
-  // And not `x-ms-range`, which a cache before the account does not know: that would answer with all of the blob.
+  // And not `x-ms-range`: Front Door with a rule for its cache answers that with all of the blob, or with a 502.
   put_header(&j, &q, "Range", j.room.joined(["bytes=", j.room.decimal(c.from), "-", j.room.decimal(last)]))
   put_conditions(&j, &q, &c.how)
   q.request.into = c.into
   let is_there = send(&j, &s, &q)
   if not Storage.take_range(&j, &c, &q.response, is_there, "reading a blob") { return false }
-  if is_there { describe(&j, &q.response, &Storage.thing_of(&c)[0]) }
+  if not is_there { return true }
+  describe(&j, &q.response, &Storage.thing_of(&c)[0])
+  return is_as_wanted(&j, &q, &c.how)
+}
+
+// Whether the blob that [q] was answered with is the one that the conditions of [how] want. Front Door with a rule for
+// its cache takes the conditions of a read away and says nothing of it, so a download could be made of two blobs.
+positional fn is_as_wanted(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
+  let tag = HttpRequests.header(&q.response, "ETag")
+  if how.if_match != "" and how.if_match != "*" and tag != how.if_match {
+    return j.fail(.unmet, [q.what, ": the blob is another one than the condition wants"])
+  }
+  if tag != "" and tag == how.if_none_match { return j.fail(.unchanged, [q.what, ": the blob is still the same"]) }
   return true
 }
 
@@ -476,7 +496,7 @@ positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   t.size = Texts.parse_u64(text = HttpRequests.header(&q.response, "Content-Length")) else {
     return j.fail(.failed, ["looking at a blob: the service does not say how large it is"])
   }
-  return true
+  return is_as_wanted(&j, &q, &c.how)
 }
 
 // The text of a name in a list. One that XML cannot hold stands there with percent signs, and says so.
@@ -724,11 +744,14 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> 
 // the clock of the service at most, and a second more has it refused, against its page not counted from the start. So
 // it is asked for an hour less, unless a link needs that hour.
 positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &BlobLinks.DelegationKey) -> bool {
-  // The settings of a credential tell it from every other one of this base. A chain has no key that does.
+  // The key of a credential tells whose it is. One without a key lives as long as the base, so its address does: a
+  // chain, and a token that the program got elsewhere.
+  let who = &s.who
+  let part = if who.key != "" then "" else j.room.joined([" ", j.room.decimal(who.gives), " ", j.room.decimal(who.own)])
   let name = Credentials.name_of(
-    &stack(Credentials.Credential(name = "the key of a delegation")),
-    &stack(Credentials.Want(scope = s.account)),
-    j.room.joined([s.origin, " ", j.room.decimal(s.who.gives), " ", j.room.decimal(s.who.own)]),
+    &who,
+    &stack(Credentials.Want(scope = "the key of a delegation")),
+    j.room.joined([s.origin, " ", s.account, part]),
   )
   let kept = stack(Admissions.Grant)
   let is_kept = Credentials.recall(&j, name, &kept) and kept.expires >= until
@@ -769,7 +792,12 @@ positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &Bl
   if not is_read or not Secrets.is_there(d.value) or (Dates.read_rfc3339(text = d.expiry) else 0) < until {
     return j.fail(.failed, ["the service gave no key of a user delegation that holds as long as the link"])
   }
-  if not is_kept { Credentials.remember(&j, name, &kept, false) }
+  if not is_kept {
+    // Not in a file, but gone with the sign-out of whoever it is of.
+    let own = stack(who)
+    own.lasts = false
+    Credentials.remember_for(&j, &own, name, &kept)
+  }
   return true
 }
 
@@ -788,7 +816,7 @@ positional fn learn_clock(j: &Jobs.Job, response: &HttpRequests.Response, least:
 /// Opens the container that [link] leads into, with what the link lets do. Returns the name of the blob or the folder
 /// that it is for, or an empty name if it is for all of the container, and `none` once the job says why not. A link to
 /// a version or a snapshot reads that one. [user] goes along: the one that the link is bound to, or
-/// [Credentials.anonymous] with any other link ([BlobLinks.sas]).
+/// [Credentials.anonymous] with any other link ([BlobLinks.sas]). It is over with the job, as with [open].
 export positional fn open_link(
   j: &Jobs.Job,
   to: &Storage.Box,

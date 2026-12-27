@@ -14,6 +14,7 @@
 raw module KeyVaults
 import Admissions
 import Credentials
+import EntraTenants
 import Http
 import HttpRequests
 import Jobs
@@ -24,7 +25,6 @@ import Secrets
 import Surroundings
 import Texts
 import Urls
-import Uuids
 
 // All that is asked for here is in every version since 7.0. This one is older than the newest, so that the vaults of
 // every cloud have it.
@@ -107,15 +107,13 @@ example {
 positional fn tenant_in(j: &Jobs.Job, response: &HttpRequests.Response, domain: [u8]) -> [u8] {
   var resource = Credentials.challenge(&response, "Bearer", "resource")
   if resource == "" { resource = Credentials.challenge(&response, "Bearer", "scope") }
-  var authority = Credentials.challenge(&response, "Bearer", "authorization")
-  if authority == "" { authority = Credentials.challenge(&response, "Bearer", "authorization_uri") }
   let at = stack(Urls.Url)
   if not Urls.read(text = resource, to = &at) or not Texts.is_same_word(a = at.host, b = domain) {
     let _ = j.fail(.refused, ["the vault does not want a token for `", domain, "`, where it lies, so it gets none"])
     return ""
   }
-  let tenant = if Urls.read(text = authority, to = &at) then Texts.nth_part(at.path, '/', 1) else ""
-  if Uuids.read(tenant) == none {
+  let tenant = EntraTenants.challenged_tenant(&response)
+  if tenant == "" {
     let _ = j.fail(.failed, ["the vault does not say which tenant its tokens come from"])
     return ""
   }

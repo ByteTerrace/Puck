@@ -54,7 +54,8 @@ interface Cards platform {
   fn begin_still(host: Host, card: ptr) -> bool
   /// On the frame thread, between two frames: draws the program [which] with what the pinned slot at [slot] of a
   /// `PresentBuffers.Region` holds after its tick, and waits until the card has. Returns 0 if it cannot be now, 1 once
-  /// the picture is there, and 2 if there will be none.
+  /// the picture is there, 2 if there will be none, and 3 if [begin_still] did not know yet what this program needs:
+  /// then [end_still] and [begin_still] have to follow before it is asked again.
   fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32
   /// On the swapchain thread: writes to [out] where the picture lies, how wide and how high it is, 1 if the blue of a
   /// pixel comes first of its 4 bytes, or 0 if the red does, and how many bytes with the results of small kernels stand

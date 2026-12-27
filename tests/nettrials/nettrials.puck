@@ -4,7 +4,7 @@
 ///     nettrials serve <folder> <port> keeps the stand-ins open for a page, from that port on. With `once` behind it, it
 ///                                     ends with the page, with 0 if all held
 ///     nettrials live <folder>         goes to the real accounts that the environment names ([LiveTrials])
-raw module NetTrials takes Arenas, AzureBlobs, AzureChains, AzureTools, AzureTrials, BlobLinks, BlobStand, Bytes, Ciphers, Cpu, Credentials, Entra, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Processes, Secrets, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns
+raw module NetTrials takes Arenas, AzureBlobs, AzureTrials, BlobLinks, BlobStand, Bytes, Cpu, Credentials, Entra, EntraApps, EntraDevice, EntraStand, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, KeyVaults, LiveTrials, ManagedIdentities, Memory, Native, Os, PageStand, Pages, Pkce, Seals, Secrets, Sockets, Stands, Storage, StorageTrials, Surroundings, ThingStand, Tls, TrialRuns
 import AzureTrials
 import BlobStand
 import EntraStand
@@ -129,9 +129,7 @@ entry(start: ptr) -> u32 {
     spoken = Lists.List(memory = []),
     names = Lists.List(memory = []),
   ))
-  for text in stack([
-    EntraStand.app_secret, "a wrong word that must not be shown", "made-up-refresh-", EntraStand.word
-  ]) {
+  for text in stack(["made-up-refresh-", EntraStand.word]) {
     base.room.push(&r.spoken, text)
   }
   StorageTrials.resumed(&r)

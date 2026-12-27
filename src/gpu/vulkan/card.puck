@@ -397,6 +397,8 @@ export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 {
   let g = &Block(card)
   if g.device.health == .lost { return 2 }
   if g.swapchains.turn == .worker or g.state != .submitted { return 0 }
+  // The room can be older than the first program that tests depth. Without the image nothing of it would be drawn.
+  if g.drawing.programs[which & 1].depth and g.still.depth.image == 0 { return 3 }
   let done = address(g.slots[g.slot & 1].done)
   if g.device.observed(g.device.vk.waitForFences(1, done, 1, Pacer.timeout)) != .success { return 0 }
   // What the last frame of this slot took is read before its queries are asked again.

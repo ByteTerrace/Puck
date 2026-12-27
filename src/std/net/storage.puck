@@ -30,7 +30,8 @@ import Texts
 import Views
 import Xxh128
 
-/// A container, and how to reach it. The section of a service fills it. It lives as long as the base.
+/// A container, and how to reach it. The section of a service fills it. It is over with the job that it was opened
+/// with, and other jobs can use it until then.
 export struct Box {
   name: [u8] = ""            /// The container.
   does: u64 = 0              /// The address of a `fn(job, own, act: u32, call: ptr) -> u32`.

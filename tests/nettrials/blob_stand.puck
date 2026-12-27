@@ -141,7 +141,9 @@ export positional fn blobs(t: &Stands.Talk) {
     let _ = Stands.refuse_xml(&t, 404, "BlobNotFound", "The specified blob does not exist.")
     return
   }
-  if not ThingStand.is_met(&t, own) {
+  // Front Door with a rule for its cache leaves the conditions of a read out.
+  let is_cached = Stands.text_of(&Stands.stand_of(&t)[0], "cache") != "" and t.method != "DELETE"
+  if not is_cached and not ThingStand.is_met(&t, own) {
     let is_same = Stands.header(&t, "If-None-Match") != ""
     let _ = Stands.refuse_xml(&t, if is_same then 304 else 412, "ConditionNotMet", "The condition is not met.")
     if is_same { t.out.clear() }
