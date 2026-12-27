@@ -169,7 +169,7 @@ positional fn enter(w: &ArmPlaces.Work) {
   let pointed = w.m.here()
   w.m.i(add_i, "fdn", [1, fp, sp])
   w.m.stands(pointed, 3, 0, false)
-  let kept = stack(Kept(registers = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], count = 0))
+  let kept = stack(Kept(count = 0))
   keeps(&kept, w.frame.saved)
   for k in 0..kept.count {
     let r = kept.registers[k]
@@ -183,7 +183,7 @@ positional fn enter(w: &ArmPlaces.Work) {
 
 // Gives the frame back, its last step first, and returns.
 positional fn give_back(w: &ArmPlaces.Work) {
-  let kept = stack(Kept(registers = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], count = 0))
+  let kept = stack(Kept(count = 0))
   keeps(&kept, w.frame.saved)
   for j in 0..kept.count {
     let k: u32 = sat(kept.count - 1 - j)

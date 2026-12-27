@@ -118,7 +118,7 @@ export positional fn bodies(
   let known: &[bool] = c.s.kept.zeros(count)
   if length(found) < count or length(hands) < many or length(known) < count { return false }
   // What the store has is put in place before any core begins.
-  for k in 0..count { if Proving.recalls(&c, cache, of, k) { known[k] = true else { break } } }
+  for k in 0..count { if Proving.recalls(&c, cache, of, k) { known[k] = true } }
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
@@ -137,8 +137,8 @@ export positional fn bodies(
   Crews.try_run(crew, address(prove_some), cores.used())
   var is_whole = true
   for k in 0..count {
-    let one = found[k] else { break }
-    let is_known = known[k] else false
+    let one = found[k]
+    let is_known = known[k]
     if is_known { continue }
     if not one.is_done {
       is_whole = false

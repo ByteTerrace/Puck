@@ -11,8 +11,6 @@ import Lists
 import Lowered
 import Modules
 import Pir
-import Showing
-import Staging
 import Storing
 import Surveying
 import Ticking
@@ -113,7 +111,6 @@ export positional fn faults(w: &Weaving.Loom, at: u32, own: Core.Step) {
 export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
   let l = &w.l
   l.at = at
-  if Showing.step(&w, own) { return }
   if Counting.step(&l, at, own) { return }
   let a = l.body.read(own, 0)
   let b = l.body.read(own, 1)
@@ -121,12 +118,6 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
   match own.op {
     // What a value is made of stands for its atoms, wherever somebody asks for one.
     nothing, check, assume, trust, note, make, variant { }
-    shade {
-      let args = stack(Lists.List(u32))
-      for k in 0..own.operands.count { l.c.room.push(&args, l.one(l.body.read(own, k))) }
-      l.set(own.value, Staging.math(&l, Pir.Op(u8(min(own.number, 255))) else .shade_root, args.used()))
-    }
-    discard { Staging.discards(&w) }
     member {
       let of = l.type_at(a)
       let offsets = types.types(l.row(of).offsets)

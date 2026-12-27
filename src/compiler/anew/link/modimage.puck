@@ -1,0 +1,324 @@
+/// Makes the image of a module (`spec/image.md`), which a node loads: the code of its exports with all that they call,
+/// once for every processor of the kind and once more for those with the upper instructions, if that code is another.
+///
+/// What goes in is the steps alone: one module of them with all that other modules give to be taken in, and the symbols
+/// of the exports in their order. It asks no checker and no source.
+///
+///     if not l.open(Linked.Goal(which = .x64, wide = .x64_wide, platform = .win64), &by) { return }
+///     if Modimage.make(&l, &m, roots, &face, &cache, &told, &by, &made) { ... made.low, made.wide ... }
+///
+/// An image is written in one walk over its functions, slots and places.
+module Modimage
+import Binaries
+import BuildCaches
+import Conventions
+import Crossing
+import Frametables
+import Integers
+import Linked
+import Lists
+import Pages
+import Pir
+import Placing
+import Sha256
+import Supplies
+import Targets
+import Texts
+import Unwinding
+
+const page: u32 = 4096
+const magic: [u8] = "PUCKPKM\u{2}"
+const header_bytes: u32 = 96
+const import_bytes: u32 = 80
+const digest_bytes: u64 = Sha256.digest_bytes
+
+/// The flag of an image of a module without the guards (`spec/image.md` §2). Those of a processor are in its row
+/// ([Binaries.Machine]).
+export const flag_raw: u32 = 1
+
+/// The kinds of a slot (`spec/image.md` §2).
+export const of_function: u32 = 1
+export const of_cell: u32 = 2
+export const of_platform: u32 = 3
+export const of_split: u32 = 4
+
+/// A function of another image that the code can call: its library, its name, the digest of its interface, and its
+/// number there.
+export struct Other { library: [u8] symbol: [u8] binding: [u8] ordinal: u32 }
+
+/// What an image takes from others and shows of itself beside its code.
+export struct Face {
+  binding: [u8]                 /// The digest of the interface by which others know its module.
+  is_raw: bool
+  others: [Other]
+}
+
+/// What fills one slot of an image, in the order of the slots.
+export struct Import { kind: u32 binding: [u8] ordinal: u32 }
+
+/// The images of a module.
+export struct Made {
+  low: [u8] = ""                /// The bytes of the image for every processor,
+  wide: [u8] = ""               /// and of that for the upper instructions, or nothing where the code is the same.
+  imports: Lists.List(Import)   /// What both take from others.
+  low_code: Linked.Program      /// What was linked for each, for the last check and for the counts.
+  wide_code: Linked.Program
+}
+
+/// Makes the images of the module whose steps [m] has, with the exports [roots], on the linker [l], which was opened
+/// for images. What [cache] has of the code is not made again. All that [made] shows lies in the memory of [l]. Returns
+/// `false`, and tells why in [told], where there is none.
+///
+/// The code of a function with secrets is not checked here: nothing goes out before the last check has read
+/// [Made.low_code] and [Made.wide_code].
+export positional fn make(
+  l: &Placing.Linker,
+  m: &Pir.Module,
+  roots: [u32],
+  face: &Face,
+  cache: &BuildCaches.Cache,
+  told: &Texts.Writer,
+  by: &Pages.System,
+  made: &Made,
+) -> bool {
+  Placing.prepare(&l, &m)
+  if not Placing.link(&l, &m, roots, false, &made.low_code, &cache, &told, &by) { return false }
+  let two = Placing.differs(&l)
+  if two and not Placing.link(&l, &m, roots, true, &made.wide_code, &cache, &told, &by) { return false }
+  made.low = encode(&l.room, &m, &made.low_code, roots, &face, &made.imports, &told)
+  if made.low == "" { return false }
+  made.wide = ""
+  if not two { return true }
+  // Both take the same from others.
+  let again = stack(Lists.List(Import))
+  made.wide = encode(&l.room, &m, &made.wide_code, roots, &face, &again, &told)
+  return made.wide != ""
+}
+
+positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), number: u64) {
+  let four = stack([u8; 4])
+  store(u32, four, wrap(number))
+  room.push_all(&to, four)
+}
+
+positional fn align(room: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
+  while to.count % max(by, 1) != 0 and not room.short bound 4096 { room.push(&to, 0) }
+}
+
+positional fn pages(bytes: u32) -> u32 { return Integers.align_up(x = bytes, to = page) else greatest(u32) }
+
+/// Writes the digest of [text] to a text of its own in [room].
+export positional fn digest(room: &Supplies.Supply, text: [u8]) -> [u8] {
+  let made: &[u8] = room.zeros(digest_bytes)
+  if let out = &made[0..digest_bytes] { Sha256.hash(data = text, out = out) }
+  return made
+}
+
+// The digest by which both sides of a call know its signature.
+positional fn signature(room: &Supplies.Supply, s: &Conventions.Signature) -> [u8] {
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, "puck.sig.v2\0")
+  Conventions.write_hashed(r = &room, to = &text, s = &s)
+  return digest(&room, text.used())
+}
+
+positional fn fail(told: &Texts.Writer, what: [u8]) -> [u8] {
+  told.write("room The image was not made: ")
+  told.write(what)
+  return ""
+}
+
+// Where the thunk [first] and [last] lies in the code, or 0.
+positional fn thunk_at(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  linked: &Linked.Program,
+  first: [u8],
+  last: [u8],
+) -> u32 {
+  let symbol = Pir.find(of = &m, name = room.joined([first, last])) else 0
+  return Linked.offset_of(&linked, symbol) else 0
+}
+
+// The bytes of the image of what was [linked], in memory of [room]. [imports] gets what it takes from others. Returns
+// nothing, and tells why, where the code names something that is not there.
+positional fn encode(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  linked: &Linked.Program,
+  roots: [u32],
+  face: &Face,
+  imports: &Lists.List(Import),
+  told: &Texts.Writer,
+) -> [u8] {
+  let target = Targets.row(linked.which)
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, linked.text.used())
+  let constants = stack(Lists.List(u8))
+  room.push_all(&constants, linked.tables.used())
+  align(&room, &constants, 4)
+  let constants_at = pages(text.count)
+  let rows = stack(Lists.List(Unwinding.Row))
+  let chains = stack(Lists.List(u32))
+  for k in 0..linked.functions.count {
+    let one = &linked.functions.used()[k] else { break }
+    if not one.stands { continue }
+    let origin = Unwinding.Origin(code = 0, data = constants_at)
+    if not Frametables.windows(target.chip, &room, &one.piece, one.offset, origin, &rows, &constants, &chains) {
+      return fail(&told, "a function is too large for the tables by which Windows unwinds it")
+    }
+  }
+  align(&room, &constants, 4)
+  let rows_at: u32 = if rows.count == 0 then 0 else sat(constants_at + constants.count)
+  for row in rows.used() {
+    put(&room, &constants, row.begin)
+    if Frametables.row_words(target.chip) == 3 { put(&room, &constants, row.end) }
+    put(&room, &constants, row.info)
+  }
+  let slots_at = sat(constants_at + pages(constants.count))
+  // The slots: functions of other modules, those of the system, the one that runs a loop on several cores, and cells.
+  // By symbol the number of its slot, counted from 1.
+  let slot_of: &[u32] = room.zeros(m.symbols.count)
+  let table = stack(Lists.List(u8))
+  let nothing: &[u8] = room.zeros(digest_bytes)
+  var count: u32 = 0
+  let others = face.others
+  for e in m.externals.used() {
+    if e.convention != .puck { continue }
+    let library = Pir.text(of = &m, symbol = e.library)
+    let symbol = Pir.text(of = &m, symbol = e.symbol)
+    let at = first_position(for it in others where it.library == library and it.symbol == symbol) else {
+      return fail(&told, "a function of another module has no interface")
+    }
+    let s = stack(Conventions.Signature)
+    let _ = Crossing.of_external(&room, &m, e, &s)
+    room.push_all(&table, others[at].binding)
+    room.push_all(&table, signature(&room, &s))
+    for n in stack([of_function, others[at].ordinal, 0, 0]) { put(&room, &table, n) }
+    room.push(&imports, Import(kind = of_function, binding = others[at].binding, ordinal = others[at].ordinal))
+    count = sat(count + 1)
+    slot_of[e.name] = count else { continue }
+  }
+  for k in 0..linked.platforms.count {
+    let symbol = linked.platforms.get(k) else { break }
+    let own = Pir.text(of = &m, symbol = symbol)
+    let s = stack(Conventions.Signature)
+    Crossing.read(&room, own, &s)
+    let rest = own[2..] else ""
+    let linux = thunk_at(&room, &m, &linked, "out sysv ", rest)
+    let windows = thunk_at(&room, &m, &linked, "out win64 ", rest)
+    room.push_all(&table, nothing)
+    room.push_all(&table, signature(&room, &s))
+    for n in stack([of_platform, linux, windows, 0]) { put(&room, &table, n) }
+    room.push(&imports, Import(kind = of_platform, binding = nothing, ordinal = linux))
+    count = sat(count + 1)
+    slot_of[symbol] = count else { continue }
+  }
+  var split_slot: u32 = 0
+  if linked.splits {
+    let s = stack(Conventions.Signature)
+    Crossing.read(&room, "fn(ptr,u32,u32,u32,ptr)->u32", &s)
+    room.push_all(&table, nothing)
+    room.push_all(&table, signature(&room, &s))
+    for n in stack([of_split, 0, 0, 0]) { put(&room, &table, n) }
+    room.push(&imports, Import(kind = of_split, binding = nothing, ordinal = 0))
+    count = sat(count + 1)
+    split_slot = count
+  }
+  for k in 0..m.cells.count {
+    let name = m.cells.get(k) else { break }
+    room.push_all(&table, nothing)
+    room.push_all(&table, nothing)
+    for n in stack([of_cell, 0, 0, 0]) { put(&room, &table, n) }
+    room.push(&imports, Import(kind = of_cell, binding = nothing, ordinal = 0))
+    count = sat(count + 1)
+    slot_of[name] = count else { continue }
+  }
+  for x in linked.fixups.used() {
+    var goal: i64 = 0
+    if x.sort == .table {
+      let begins = Linked.entry(&linked.tables_at, x.symbol)
+      if begins == 0 { return fail(&told, "a table is not there") }
+      goal = i64(constants_at) + begins - 1
+    } else {
+      var slot = slot_of[x.symbol] else 0
+      if slot == 0 and Texts.starts_with(text = Pir.text(of = &m, symbol = x.symbol), front = "split ") {
+        slot = split_slot
+      }
+      if slot == 0 { return fail(&told, "the code names something that no slot holds") }
+      goal = i64(slots_at) + 8 * i64(slot - 1)
+    }
+    let own = &text.used()[x.at..u64(x.at) + 4] else { return fail(&told, "a place lies outside of the code") }
+    // The text lies at the address 0 of the image, so its place there is its place in a page.
+    if not Targets.aim(x.kind, own, sat(sat(goal + x.past) - i64(x.next)), u64(x.next)) {
+      return fail(&told, "the code is further from what it reads than its instructions reach")
+    }
+  }
+  let out = stack(Lists.List(u8))
+  room.push_all(&out, magic)
+  let isa: u32 = if target.upper then 2 else 1
+  let flags: u32 = (if face.is_raw then flag_raw else 0) | Binaries.machine(target.chip).image
+  for n in stack([header_bytes, flags, isa, page]) { put(&room, &out, n) }
+  room.push_all(&out, face.binding)
+  for n in stack([
+    text.count, constants_at, constants.count, slots_at, count, wrap(u32(length(roots))), rows_at, rows.count, 0, 0
+  ]) {
+    put(&room, &out, n)
+  }
+  room.push_all(&out, table.used())
+  for k in 0..length(roots) {
+    let symbol = roots[k]
+    let place = Linked.entry(&linked.placed_at, symbol)
+    if place == 0 { return fail(&told, "an export has no code") }
+    let one = &linked.functions.used()[place - 1] else { return fail(&told, "an export has no code") }
+    let s = stack(Conventions.Signature)
+    let f = m.functions.used()[first_position(for it in m.functions.used() where it.name == symbol) else 0] else {
+      return fail(&told, "an export is no function")
+    }
+    let _ = Crossing.of_function(&room, &m, f, &s)
+    for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { put(&room, &out, n) }
+    room.push_all(&out, signature(&room, &s))
+  }
+  align(&room, &out, 16)
+  room.push_all(&out, text.used())
+  align(&room, &out, 16)
+  room.push_all(&out, constants.used())
+  if room.short { return fail(&told, "the system gives no memory") }
+  return out.used()
+}
+
+// ---- The stack that the functions take
+
+/// A call of a function of another image, with how much stack is in use when it is made.
+export struct Call { module: [u8] name: [u8] stack: u64 }
+
+/// A function of an image with the most stack that it takes with all that it calls here.
+export struct Counted { name: [u8] stack: u64 calls: [Call] }
+
+/// The functions of [linked], in memory of [to], for the budget of a plan.
+export positional fn counts(m: &Pir.Module, linked: &Linked.Program, to: &Supplies.Supply) -> [Counted] {
+  // By symbol the row of each function of another image and 1.
+  let rows: &[u32] = to.zeros(m.symbols.count)
+  for k in 0..m.externals.count {
+    let e = m.externals.get(k) else { break }
+    rows[e.name] = sat(k + 1) else { continue }
+  }
+  let all = stack(Lists.List(Counted))
+  for k in 0..linked.functions.count {
+    let one = &linked.functions.used()[k] else { break }
+    let calls = stack(Lists.List(Call))
+    for there in one.outside.each(linked.outside.used()) {
+      let row = rows[there.symbol] else 0
+      if row == 0 { continue }
+      let e = m.externals.get(row - 1) else { continue }
+      to.push(&calls, Call(
+        module = to.copy(Pir.text(of = &m, symbol = e.library)),
+        name = to.copy(Pir.text(of = &m, symbol = e.symbol)),
+        stack = there.stack,
+      ))
+    }
+    let name = to.copy(Pir.text(of = &m, symbol = one.piece.name))
+    to.push(&all, Counted(name = name, stack = one.stack, calls = calls.used()))
+  }
+  return all.used()
+}

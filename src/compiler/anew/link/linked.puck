@@ -5,7 +5,6 @@ module Linked
 import Depths
 import Emitted
 import Lists
-import Notes
 import Pir
 import Selection
 import Spans

@@ -45,7 +45,7 @@ export positional fn origins(o: &Origins, v: &Versions.Versions, room: &Supplies
   for k in 0..v.all.count {
     let one = all[k] else { break }
     if one.function == nowhere { continue }
-    if one.symbol < length(o.by_symbol) { o.by_symbol[one.symbol] = sat(k + 1) }
+    o.by_symbol[one.symbol] = sat(k + 1) else { continue }
   }
 }
 

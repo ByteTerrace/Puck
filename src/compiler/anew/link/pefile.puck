@@ -273,7 +273,8 @@ positional fn put_identity(f: &File, who: &Resources.Identity) {
   f.end()
 }
 
-// Writes a row that counts from the start of the code and of the unwind data as one that counts from that of the program.
+// Writes a row that counts from the start of the code and of the unwind data as one that counts from that of the
+// program.
 positional fn put_row(f: &File, code: u32, row: Unwinding.Row) {
   f.tape.put_low(u64(code) + row.begin, 4)
   // On ARM64 the data says where the function ends.
@@ -324,17 +325,18 @@ positional fn put_sections(f: &File, image: &Binaries.Image, slots: &Binaries.Sl
   f.put_identity(&who)
 }
 
-const manifest_amd: [u8] = "processorArchitecture=\"amd64\""
-const manifest_arm: [u8] = "processorArchitecture=\"arm64\""
+// What [Resources] writes into its manifest for the processor.
+const manifest: [u8] = "processorArchitecture=\"amd64\""
 
-// The manifest of [Resources] names the processor `amd64`. That of ARM64 is `arm64`, of the same length, so it is
-// written over where it stands.
+// The manifest names the processor `amd64`. Each other name is as long, so it is written over where that stands.
 positional fn name_processor(f: &File, file: &[u8]) {
-  if f.chip != .arm64 or f.resources == Directory() { return }
+  let name = Binaries.machine(f.chip).architecture
+  if name == "amd64" or f.resources == Directory() { return }
+  let before = length(manifest) - 6
   for at in 0..length(file) {
-    if (file[at..at + length(manifest_amd)] else "") != manifest_amd { continue }
-    let room = &file[at..at + length(manifest_arm)] else { return }
-    Views.copy(to = room, from = manifest_arm)
+    if (file[at..at + length(manifest)] else "") != manifest { continue }
+    let room = &file[at + before..at + before + length(name)] else { return }
+    Views.copy(to = room, from = name)
   }
 }
 

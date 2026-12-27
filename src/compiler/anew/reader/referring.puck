@@ -75,7 +75,10 @@ export positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32)
   let d = &c.draft
   match what.means {
     constant { return Constants.found(&c, nowhere, what.at) }
-    pass { if c.shades { return Shading.results(&c, node, what.at) } return no_value(&c, node, what) }
+    pass {
+      if c.shades { return Shading.results(&c, node, what.at) }
+      return no_value(&c, node, what)
+    }
     given {
       if Amounts.is_one(&c.s.desk, what.at) {
         let type = c.s.plain(.u64)

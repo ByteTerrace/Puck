@@ -70,9 +70,9 @@ export positional fn outermost(chip: Chips.Chip) -> [u8] {
 
 // ---- Windows
 
-/// Puts what Windows is to know of the function [piece], which lies at [offset] of the code, behind [rows], in the order
-/// of the code, and behind [data], whose length is a multiple of 4. Behind [chains] goes where in [data] a row lies that
-/// counts from [origin] too. Returns `false` for a function that the format cannot speak of.
+/// Puts what Windows is to know of the function [piece], which lies at [offset] of the code, behind [rows], in the
+/// order of the code, and behind [data], whose length is a multiple of 4. Behind [chains] goes where in [data] a row
+/// lies that counts from [origin] too. Returns `false` for a function that the format cannot speak of.
 export positional fn windows(
   chip: Chips.Chip,
   r: &Supplies.Supply,

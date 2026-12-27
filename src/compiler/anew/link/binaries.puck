@@ -1,7 +1,7 @@
 /// A program before it is a file, whichever system is to start it and whichever processor runs it: its code and
 /// constants, the functions of the system that it calls, and the places in its code that wait for an address. [Elffile]
-/// makes the file that Linux starts, and [Pefile] the one that Windows or the firmware of UEFI starts. What the files of
-/// the processors differ in is a row of numbers ([machine]).
+/// makes the file that Linux starts, and [Pefile] the one that Windows or the firmware of UEFI starts. What the files
+/// of the processors differ in is a row of numbers ([machine]).
 ///
 /// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which
 /// gives each function of the system one slot ([bind]). Then they write the whole file to a [Tape], twice: first to one
@@ -36,6 +36,8 @@ export struct Machine {
   slot: u64 = 0                /// The type of relocation that puts the address of a symbol in its slot.
   page: u64 = 4096             /// The most bytes that a page of Linux can have there.
   libc: [u8] = ""              /// The oldest version of `exit` of the C library.
+  architecture: [u8] = ""      /// What the manifest of a PE file calls it, in five letters.
+  image: u32 = 0               /// Its bits of the flags of an image (`spec/image.md` §2).
 }
 
 /// The rows by the number of their [Chips.Chip]: AMD64 psABI 1.0, and ELF for the Arm 64-bit Architecture (AAELF64),
@@ -48,6 +50,7 @@ export const machines: [Machine] = [
     slot = 6,
     page = 4096,
     libc = "GLIBC_2.2.5",
+    architecture = "amd64",
   ),
   Machine(
     pe = 0xAA64,
@@ -56,6 +59,8 @@ export const machines: [Machine] = [
     slot = 1025,
     page = 65536,
     libc = "GLIBC_2.17",
+    architecture = "arm64",
+    image = 2,
   )
 ]
 

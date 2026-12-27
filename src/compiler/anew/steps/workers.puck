@@ -24,7 +24,6 @@ import Relied
 import SecretShapes
 import Secrecies
 import Spans
-import Staging
 import Surveying
 import Tables
 import Types
@@ -435,13 +434,6 @@ positional fn lowers_as(
   t.w.inputs = m.inputs.used()
   t.w.scripts = m.scripts.used()
   t.w.module = t.o.text(t.o.name_of(one.home))
-  t.w.snapped = m.shown.used()
-  t.w.passes = m.passes.used()
-  t.w.of_pass = f.of_pass
-  t.w.shots.truncate(0)
-  if f.role == .pass {
-    t.w.pushed = Staging.frame(&t.o, any(for one_pass in m.passes.used() { one_pass.kernel != nowhere }))
-  }
   t.w.veiled = one.veiled
   let noted = (if one.function == nowhere then Noted() else k.noted[one.home]) else Noted()
   t.w.addressed = k.addressed[u64(noted.at)..][0..noted.count] else []

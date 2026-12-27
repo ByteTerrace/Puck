@@ -143,6 +143,6 @@ export positional fn all(
     room.push(&cores, u64(address(hand)))
   }
   Crews.try_run(crew, address(check_some), cores.used())
-  for k in 0..count { if not (found[k] else Found()).is_done { return false } }
+  for k in 0..count { if not found[k].is_done { return false } }
   return true
 }

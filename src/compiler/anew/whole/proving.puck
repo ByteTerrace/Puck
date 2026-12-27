@@ -2,7 +2,11 @@
 /// often a loop was proved to turn is noted in it, of which the count of calls is made ([Cycles]).
 ///
 /// Each function and each code of a constant is walked once, one after the other: a walk per function of the module.
-module Proving
+///
+/// The walk takes the code, the function, the heads, the types and whether the module is raw, and the results that are
+/// kept between builds ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does
+/// not ask about. So the walk gets them [bare]: of each nothing but its constants and their numbers.
+raw module Proving
 import BuildCaches
 import Core
 import Proven
@@ -17,11 +21,18 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
+// The most modules of a program that a walk can look into.
+const most_others: u32 = 1 << 16
+
 export struct Provers {
   proof: Proof.Knowledge
   is_open: bool
   asked: u32                /// How many of [Modules.Module.asked] are proved.
+  shows: [Modules.Shown] = []  /// The other modules as the walk may see them, once the first walk made them.
 }
+
+/// Has the next walk look at the other modules again, of which more are read by now.
+export positional fn anew(p: &Provers) { p.shows = [] }
 
 /// Returns `false` if the system gives no memory.
 export positional fn open(p: &Provers, by: &Pages.System) -> bool {
@@ -76,6 +87,33 @@ export positional fn tests(p: &Provers, c: &Writing.Writer) {
   for k in 0..c.s.m.functions.count { function(&p, &c, k, true) }
 }
 
+// The others of the module of [c], each with its constants and their numbers and with nothing else, so that no walk can
+// read what no stamp has. Returns nothing without memory, and then a constant of another module has no numbers.
+positional fn bare(c: &Writing.Writer) -> [Modules.Shown] {
+  let count = u32(min(length(c.s.others), most_others))
+  let made: &[Modules.Shown] = c.s.kept.zeros(count)
+  if length(made) < count { return [] }
+  let each: u64 = size(Modules.Module) / 8 + 1
+  for k in 0..count {
+    let from = c.s.others[k] else { break }
+    var one = Modules.Shown(name = from.name, own = from.own)
+    if let shown = &from.module[0] {
+      let words: &[u64] = c.s.kept.zeros(each)
+      if length(words) != 0 {
+        let view = view_from_pointer(&[Modules.Module], address(words), 1)
+        if let to = &view[0] {
+          to.name = shown.name
+          to.constants = shown.constants
+          to.numbers = shown.numbers
+        }
+        one.module = view
+      }
+    }
+    made[k] = one else { break }
+  }
+  return made
+}
+
 // Walks the code [code] of the function [f], which has the number [at], tells what is not proved, and notes in each
 // loop how often it turns. What the walk found lies in the memory of [p] until the next one, so all that reads it is
 // here.
@@ -83,7 +121,8 @@ positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.
   let body = stack(Core.Body)
   if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return }
   let facts = stack(Proven.Facts)
-  Prover.walk(&p.proof, body, f, c.s.m.heads(c.s.others), c.s.desk.types, c.s.m.is_raw, &facts)
+  if length(p.shows) == 0 { p.shows = bare(&c) }
+  Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, &facts)
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, &c.loose)
   if at == nowhere { return }
   let steps = c.s.m.core.steps.used()

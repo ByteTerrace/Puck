@@ -8,6 +8,7 @@ import Lists
 import Lowered
 import Output
 import Pir
+import Shots
 import Spans
 import Weaving
 
@@ -17,8 +18,8 @@ const fields: [[u8]] = ["now", "before", "between", "width", "height", "work"]
 
 /// The names of the block in [o], which gets the block itself once. [has_work] says whether a pass of the module
 /// computes. A word each, and the two offsets and `work` are whole numbers (`spec/frame.md` §3).
-export positional fn frame(o: &Output.Output, has_work: bool) -> Weaving.Pushed {
-  let made = Weaving.Pushed(
+export positional fn frame(o: &Output.Output, has_work: bool) -> Shots.Pushed {
+  let made = Shots.Pushed(
     block = o.symbol("frame"),
     now = o.symbol("now"),
     before = o.symbol("before"),
@@ -41,12 +42,12 @@ export positional fn frame(o: &Output.Output, has_work: bool) -> Weaving.Pushed 
 }
 
 /// What the member [member] of the pushed block holds, a number of [type].
-export positional fn pushed(l: &Lowered.Lowered, frame: Weaving.Pushed, member: u32, type: Pir.Type) -> u32 {
+export positional fn pushed(l: &Lowered.Lowered, frame: Shots.Pushed, member: u32, type: Pir.Type) -> u32 {
   return l.give(Pir.Step(op = .push, symbol = frame.block, member = member), [], type)
 }
 
 /// The width and height of the screen in pixels.
-export positional fn screen(l: &Lowered.Lowered, frame: Weaving.Pushed) -> u32 {
+export positional fn screen(l: &Lowered.Lowered, frame: Shots.Pushed) -> u32 {
   let real = Pir.single(kind = .float32)
   let width = pushed(&l, frame, frame.width, real)
   let height = pushed(&l, frame, frame.height, real)
@@ -115,7 +116,7 @@ export positional fn element(l: &Lowered.Lowered, id: u32) -> u32 {
 /// begins in front of this one, and [words] how many one element of it takes.
 export positional fn computed(
   l: &Lowered.Lowered,
-  frame: Weaving.Pushed,
+  frame: Shots.Pushed,
   nth: u32,
   back: u32,
   words: u32,

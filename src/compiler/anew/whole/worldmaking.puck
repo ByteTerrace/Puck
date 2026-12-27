@@ -9,10 +9,15 @@
 /// `Worlds` checks the declaration against them, `Composer` composes the plan out of a sheet for each module, and the
 /// image of a sheet is made here. An image holds all code that it calls, so it imports no other module.
 ///
-/// No image goes out before the last check for secrets ([Sealing]). What is not made yet is refused with words: passes,
-/// numbers that an instance gives, questions to other worlds, and code for a target whose code nobody places.
+/// An instance that its world gives a number gets a sheet of its own, whose code has that number for the one of the
+/// module. The proofs of a module hold for each number of the type of an input, so nothing is read or proved again.
+/// The values are worked out by reading the program once more, with a module that has each of them as a constant.
 ///
-/// It costs the reading of the program, and then for each module of the world one making of its code.
+/// No image goes out before the last check for secrets ([Sealing]). What is not made yet is refused with words: passes,
+/// questions to other worlds, and code for a target whose code nobody places.
+///
+/// It costs the reading of the program, a second time if an instance gives a number, and then one making of code for
+/// each module of the world and for each different row of numbers.
 raw module Worldmaking
 import Arenas
 import Blueprints
@@ -21,12 +26,15 @@ import Composer
 import Crews
 import Depths
 import Files
+import Edges
 import Grammar
 import Images
+import Interfaces
 import Linker
 import Lists
 import Modules
 import Pages
+import Pens
 import Pir
 import Planfaces
 import Processors
@@ -34,7 +42,9 @@ import Programs
 import Said
 import Sealing
 import Selection
+import Sha256
 import Sourcing
+import Spans
 import StackCounts
 import Subjects
 import Supplies
@@ -42,6 +52,8 @@ import Targets
 import Texts
 import Verifier
 import Versions
+import Views
+import Waiting
 import WebTarget
 import Worlds
 
@@ -59,8 +71,16 @@ export struct Order {
 /// An image of code, by its digest.
 export struct Image { digest: [u8] = [] bytes: [u8] = [] }
 
+// A file that was added, which the reading for the numbers takes again.
+struct Added { path: [u8] text: [u8] }
+
+// A number that an instance has in place of the one of its module: of the instance [instance] the input [input] of the
+// module, with the text [said] of a world and the text [type] of its type until [values] are worked out.
+struct Change { instance: u32 input: u32 name: [u8] said: [u8] type: [u8] values: [Edges.End] }
+
 export struct Maker {
   program: Sourcing.Program
+  added: Lists.List(Added)
   kept: Arenas.Arena
   room: Supplies.Supply
   homes: Lists.List(Worlds.Home)
@@ -94,6 +114,7 @@ positional fn system(w: &Maker) -> &[Pages.System] where length(result) == 1 {
 export positional fn add(w: &Maker, path: [u8], text: [u8], is_asked: bool) {
   let by = &system(&w)[0]
   Sourcing.add(&w.program, path, text, is_asked, &by)
+  w.room.push(&w.added, Added(path = path, text = text))
   // The modules of a file are all that `Sourcing` keeps, so what else it declares is found here.
   let at = Files.read(source = text, asked = .tree, by = &by)
   if u64(at) == 0 { return }
@@ -163,32 +184,58 @@ positional fn tell(w: &Maker, work: &Worlds.Work, name: [u8]) {
   }
 }
 
-// The sheets of the modules that the instances of [work] are of, and the plan out of them.
+// The sheets of the modules that the instances of [work] are of, then those of instances with numbers of their own,
+// and the plan out of them.
 positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) -> bool {
   let instances = work.world.instances.used()
+  let changes = stack(Lists.List(Change))
+  if not given_numbers(&w, &work, name, order, &changes) { return false }
   let modules = stack(Lists.List(u32))
   let chosen = stack(Lists.List(u32))
-  let sheets = stack(Lists.List(Composer.Sheet))
   for one in instances {
-    if gives_numbers(&w, &work, one) {
-      return refuse(&w, name, "an instance gives its module a number, which no image is made for yet")
-    }
     var at = first_position(for k in modules.used() where k == one.module) else length(modules.used())
-    if at == length(modules.used()) {
-      w.room.push(&modules, one.module)
+    if at == length(modules.used()) { w.room.push(&modules, one.module) }
+    w.room.push(&chosen, sat(u32(at)))
+  }
+  let sheets = stack(Lists.List(Composer.Sheet))
+  // Code is made of a module only if some instance has the numbers that it says itself.
+  for k in 0..modules.count {
+    let module = modules.get(k) else { break }
+    let sheet = stack(Composer.Sheet)
+    if not fill(&w, module, order, &sheet) { return false }
+    let is_used = any(for n in 0..length(instances) {
+      instances[n].module == module and length(changed(changes.used(), sat(u32(n)))) == 0
+    })
+    if is_used and not code(&w, module, order, &sheet) { return false }
+    w.room.push(&sheets, sheet)
+  }
+  // Instances of one module with the same numbers share a sheet.
+  let keys = stack(Lists.List([u8]))
+  // Which instance has which numbers, which the digests of the sources take in.
+  let said = stack(Lists.List([u8]))
+  for n in 0..length(instances) {
+    let own = changed(changes.used(), sat(u32(n)))
+    if length(own) == 0 { continue }
+    let module = instances[n].module
+    let key = key_of(&w, module, own)
+    w.room.push(&said, w.room.joined([instances[n].key, "\0", key]))
+    var at = first_position(for it in keys.used() where it == key) else length(keys.used())
+    if at == length(keys.used()) {
+      w.room.push(&keys, key)
       let sheet = stack(Composer.Sheet)
-      if not fill(&w, one.module, order, &sheet) { return false }
+      if not fill(&w, module, order, &sheet) { return false }
+      if not numbered(&w, module, order, own, &sheet) { return false }
       w.room.push(&sheets, sheet)
     }
-    w.room.push(&chosen, sat(u32(at)))
+    let _ = chosen.set(index = n, item = sat(sat(u64(modules.count)) + u32(at)))
   }
   let row = Targets.row(order.target)
   let asked = stack(Composer.Order)
   asked.modules = modules.count
   asked.sheets = sheets.used()
   asked.chosen = chosen.used()
-  asked.source = digest_of_sources(&w)
-  asked.pictures = asked.source
+  asked.source = digest_of_sources(&w, false, said.used())
+  asked.pictures = digest_of_sources(&w, true, said.used())
   asked.processor = if not row.registers then .web else if row.chip == .arm64 then .arm64 else .x86_64
   asked.graphics = if not row.registers then Composer.graphics_web else Composer.graphics_vulkan
   Composer.compose(of = &work, order = &asked, to = &w.made, from = &w.kept.source)
@@ -197,31 +244,214 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   return if w.made.stop == .wrong then false else refuse(&w, name, "the plan cannot be composed")
 }
 
-// Whether the instance [one] gives its module a number.
-positional fn gives_numbers(w: &Maker, work: &Worlds.Work, one: Worlds.Instance) -> bool {
-  let read = &Sourcing.read_of(&w.program, one.module)[0] else { return false }
-  let s = &read.writer.s
-  let tree = &work.tree
-  for arg in work.arguments(&tree, one.at) {
-    let said = tree.own_name(arg, 0)
-    if any(for input in s.m.inputs.used() where input.is_number { s.text(input.name) == said }) { return true }
-  }
-  return false
+// ---- The numbers of instances
+
+// Those of [all] that are of the instance [n]. They lie together.
+positional fn changed(all: [Change], n: u32) -> [Change] {
+  let first = first_position(for one in all where one.instance == n) else { return [] }
+  let count = count(for one in all where one.instance == n)
+  return all[first..][0..count] else []
 }
 
-// One digest over all sources. It says less than one over what speaks of the ticks alone, and changes more often.
-positional fn digest_of_sources(w: &Maker) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for k in 0..w.program.units.count {
-    let file = &Sourcing.file_of(&w.program, k)[0] else { continue }
-    w.room.push_all(&all, file.tree.tokens.source)
+// Puts into [to] what each instance of [work] has in place of the numbers of its module: the rate of the world for the
+// input that asks it, and what the world gives.
+positional fn given_numbers(
+  w: &Maker,
+  work: &Worlds.Work,
+  name: [u8],
+  order: Order,
+  to: &Lists.List(Change),
+) -> bool {
+  let instances = work.world.instances.used()
+  var is_said = false
+  for n in 0..length(instances) {
+    let one = instances[n]
+    let read = &Sourcing.read_of(&w.program, one.module)[0] else { continue }
+    let s = &read.writer.s
+    let known = work.known
+    let tree = &work.tree
+    for k in 0..s.m.inputs.count {
+      let input = s.m.inputs.get(k) else { break }
+      if not input.is_number { continue }
+      let own = s.text(input.name)
+      var change = Change(instance = sat(u32(n)), input = k, name = own, said = "", type = "", values = [])
+      if own == Waiting.rate {
+        let rate: &[Edges.End] = w.room.zeros(1)
+        if let place = &rate[0] { place = Edges.of(work.world.plan.rate) }
+        change.values = rate
+      } else {
+        for arg in work.arguments(&tree, one.at) {
+          if tree.own_name(arg, 0) != own { continue }
+          change.said = tree.text_of(wrap(arg + 1))
+          let face = &known[one.module].face else { continue }
+          let number = first_position(for it in face.numbers where it.name == own) else { continue }
+          let p = stack(Pens.Pen)
+          p.write(&w.room.from)
+          Interfaces.type_text(&p, face.types, face.numbers[number].type)
+          change.type = w.room.copy(p.text.used())
+          is_said = true
+          break
+        }
+        if change.said == "" { continue }
+      }
+      w.room.push(to, change)
+    }
   }
-  return Images.digest(&w.room, all.used())
+  if not is_said { return true }
+  return worked_out(&w, name, order, &to)
+}
+
+// Works out the values that a world says, each as a constant of a module that is there for nothing else and that names
+// the modules of the value and of its type. The whole program is read beside it, so that those names mean what they
+// mean in the program.
+positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.List(Change)) -> bool {
+  let text = stack(Lists.List(u8))
+  w.room.push_all(&text, "module _Number\n")
+  for n in 0..changes.count {
+    let one = changes.get(n) else { break }
+    if one.said == "" { continue }
+    w.room.push_all(&text, w.room.joined([
+      "export const n", w.room.decimal(n), ": ", one.type, " = ", one.said, "\n",
+    ]))
+  }
+  let by = &system(&w)[0]
+  let other = stack(Sourcing.Program)
+  if not Sourcing.open(&other, &by) { return refuse(&w, name, no_memory) }
+  for file in w.added.used() { Sourcing.add(&other, file.path, file.text, false, &by) }
+  let at = other.units.count
+  Sourcing.add(&other, name, text.used(), true, &by)
+  let is_right = Sourcing.read(&other, false, order.crew, &by) and other.wrong == 0
+  let read = &Sourcing.read_of(&other, at)[0]
+  var is_whole = is_right
+  if is_right {
+    if let own = &read {
+      let s = &own.writer.s
+      for n in 0..changes.count {
+        var one = changes.get(n) else { break }
+        if one.said == "" { continue }
+        let named = w.room.joined(["n", w.room.decimal(n)])
+        let found = first(for it in s.m.constants.used() where s.text(it.name) == named { it })
+        if let constant = found {
+          let values = constant.numbers.of(s.m.numbers.used()) else []
+          one.values = w.room.copy(values)
+          let _ = changes.set(index = n, item = one)
+        }
+        if length(one.values) == 0 { is_whole = false }
+      }
+    } else {
+      is_whole = false
+    }
+  }
+  if not is_right {
+    w.room.push_all(&w.program.messages, other.messages.used())
+  }
+  Sourcing.close(&other)
+  return is_whole or refuse(&w, name, "a number that the world gives an instance cannot be worked out")
+}
+
+// What tells a sheet with the numbers [own] of the module of the unit [k] from any other.
+positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
+  let key = stack(Lists.List(u8))
+  let t = &Sourcing.table(&w.program)[0] else { return "" }
+  let unit = w.program.units.get(k) else { return "" }
+  w.room.push_all(&key, t.run(unit.name))
+  for one in own {
+    w.room.push(&key, 0)
+    w.room.push_all(&key, one.name)
+    w.room.push(&key, 0)
+    for value in one.values {
+      let bits = value.bits()
+      w.room.push_number(&key, u64(wrap(bits)))
+      w.room.push_number(&key, u64(wrap(bits >> 64)))
+    }
+  }
+  return key.used()
+}
+
+// Makes the code of a sheet with the numbers [own]: for that long the inputs of the module have them.
+positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &Composer.Sheet) -> bool {
+  let read = &Sourcing.read_of(&w.program, k)[0] else { return refuse(&w, sheet.name, no_memory) }
+  let m = &read.writer.s.m
+  let constants = m.constants.count
+  let numbers = m.numbers.count
+  let was: &[u32] = w.room.zeros(length(own))
+  for n in 0..length(own) {
+    var input = m.inputs.get(own[n].input) else { continue }
+    var row = m.constants.get(input.constant) else { continue }
+    if let place = &was[n] { place = input.constant }
+    let from = m.numbers.count
+    for value in own[n].values { w.room.push(&m.numbers, value) }
+    row.numbers = Spans.since(at = from, end = m.numbers.count)
+    input.constant = w.room.put(&m.constants, row)
+    let _ = m.inputs.set(index = own[n].input, item = input)
+  }
+  let is_right = code(&w, k, order, sheet)
+  for n in 0..length(own) {
+    var input = m.inputs.get(own[n].input) else { continue }
+    input.constant = was[n] else continue
+    let _ = m.inputs.set(index = own[n].input, item = input)
+  }
+  m.constants.truncate(constants)
+  m.numbers.truncate(numbers)
+  return is_right
+}
+
+// ---- The digests of the sources
+
+// One digest over the tokens of all modules and over the numbers that instances have, which [numbers] says. The one
+// of the ticks leaves the
+// passes out, so that another picture is not another world. It says less than one over what speaks of the ticks alone,
+// and changes more often: comments and layout are all that it does not see.
+positional fn digest_of_sources(w: &Maker, with_passes: bool, numbers: [[u8]]) -> [u8] {
+  let all = stack(Lists.List([u8]))
+  for k in 0..w.program.units.count {
+    let unit = w.program.units.get(k) else { break }
+    let file = &Sourcing.file_of(&w.program, k)[0] else { continue }
+    let tree = &file.tree
+    let text = stack(Lists.List(u8))
+    let end = tree.node(unit.node).end
+    var at = tree.node(unit.node).first
+    var id = unit.node
+    let after = tree.node(unit.node).next
+    while at < end bound greatest(u32) {
+      // The next pass at or behind the token.
+      var skip = end
+      var resume = end
+      while id < after bound greatest(u32) {
+        if not with_passes and tree.kind(id) == .Pass and tree.node(id).first >= at {
+          skip = tree.node(id).first
+          resume = tree.node(id).end
+          id = max(tree.node(id).next, id + 1)
+          break
+        }
+        id += 1
+      }
+      for n in at..max(at, skip) {
+        w.room.push_all(&text, tree.tokens.text(n))
+        w.room.push(&text, 0)
+      }
+      at = max(resume, sat(at + 1))
+    }
+    // The order of the files says nothing.
+    w.room.push(&all, digest(&w, text.used()))
+  }
+  w.room.push_all(&all, numbers)
+  let sorted: &[[u8]] = w.room.copy(all.used())
+  w.room.sort(items = &sorted, less = (a, b) { Views.is_less(a = a, b = b) })
+  let joined = stack(Lists.List(u8))
+  for one in sorted { w.room.push_all(&joined, digest(&w, one)) }
+  return digest(&w, joined.used())
+}
+
+positional fn digest(w: &Maker, bytes: [u8]) -> [u8] {
+  let made: &[u8] = w.room.zeros(Pens.digest_bytes)
+  if let out = &made[0..Pens.digest_bytes] { Sha256.hash(data = bytes, out = out) }
+  return made
 }
 
 // ---- A sheet
 
-// Fills [sheet] with what is made of the module of the unit [k].
+// Fills [sheet] with what the module of the unit [k] says of itself, without its code.
 positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composer.Sheet) -> bool {
   let read = &Sourcing.read_of(&w.program, k)[0] else { return refuse(&w, "puckc", no_memory) }
   let s = &read.writer.s
@@ -232,7 +462,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composer.Sheet) -> b
   if not Planfaces.layout(&s, &state) { return refuse(&w, name, "no layout has the state of this module") }
   sheet.name = name
   sheet.implements = s.text(s.m.implements)
-  sheet.binding = Images.digest(&w.room, shown.used())
+  sheet.binding = digest(&w, shown.used())
   // Others import a module that implements an interface by that of the interface.
   if s.m.implements != 0 {
     for n in 0..w.program.units.count {
@@ -240,7 +470,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composer.Sheet) -> b
       if not unit.is_interface or unit.name != s.m.implements { continue }
       let face = &Sourcing.read_of(&w.program, n)[0] else { continue }
       let bytes = stack(Lists.List(u8))
-      if Planfaces.write(&face.writer.s, &bytes) { sheet.binding = Images.digest(&w.room, bytes.used()) }
+      if Planfaces.write(&face.writer.s, &bytes) { sheet.binding = digest(&w, bytes.used()) }
     }
   }
   sheet.raw = s.m.is_raw
@@ -248,13 +478,15 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composer.Sheet) -> b
   for one in s.m.sees.used() { if one.is_imported { w.room.push(&uses, s.text(one.name)) } }
   sheet.uses = uses.used()
   sheet.state = state.used()
+  sheet.tick = Blueprints.none
+  sheet.begin = Blueprints.none
   sheet.migrated = ""
   sheet.migrate = Blueprints.none
   if not passes(&w, &s, sheet) { return false }
   if any(for one in s.m.functions.used() { one.asker != 0 and one.marks & .imported == .none }) {
     return refuse(&w, name, "a question to another world has no code yet")
   }
-  return code(&w, k, order, sheet)
+  return true
 }
 
 // The passes of the module. They wait for the one layout of all that the passes of a module read, which the shaders
@@ -346,7 +578,7 @@ positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composer.
 
 positional fn keep_image(w: &Maker, bytes: [u8], sheet: &Composer.Sheet) {
   let own = w.room.copy(bytes)
-  sheet.image = Images.digest(&w.room, own)
+  sheet.image = digest(&w, own)
   sheet.upper = sheet.image
   w.room.push(&w.images, Image(digest = sheet.image, bytes = own))
 }

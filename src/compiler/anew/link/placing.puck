@@ -15,7 +15,6 @@ import CachedCode
 import Clocks
 import CodeKeys
 import Coding
-import Conventions
 import Crews
 import Depths
 import Emitted
@@ -68,8 +67,8 @@ export struct Linker {
   spent: u64                     /// How much of the time of [clock] the code of functions took.
 }
 
-/// Opens [l] for code of [goal]. Returns `false` if the system gives no memory. What [link] adds to the names of a module
-/// lies in the memory of [l], so the module lives no longer than [l].
+/// Opens [l] for code of [goal]. Returns `false` if the system gives no memory. What [link] adds to the names of a
+/// module lies in the memory of [l], so the module lives no longer than [l].
 export positional fn open(l: &Linker, goal: Linked.Goal, by: &Pages.System) -> bool {
   l.goal = goal
   if not l.arena.open(by = &by, first = first_bytes) { return false }
@@ -358,7 +357,7 @@ positional fn gather(
     var taken: u32 = 0
     for k in 0..length(wave) {
       var one = wave[k]
-      var made = stack(Linked.Piece)
+      var made = Linked.Piece()
       if one.row == nowhere {
         let there = if one.wide then l.wide_at.get(one.name) else 0 else l.low_at.get(one.name) else 0
         if one.wide {
@@ -597,8 +596,8 @@ positional fn put_veneer(
 }
 
 // Writes the code of all functions into the text, one after the other. Where the text is longer than a call reaches,
-// it is cut into stretches of a quarter of that, and behind each stretch stands a way in between for every function that
-// is called from it and lies too far off.
+// it is cut into stretches of a quarter of that, and behind each stretch stands a way in between for every function
+// that is called from it and lies too far off.
 positional fn lay_out(
   l: &Linker,
   m: &Pir.Module,
@@ -614,7 +613,7 @@ positional fn lay_out(
   for k in 0..count {
     let one = p.order[k] else { break }
     if (p.stand[k] else k) != k { continue }
-    total = up(total, one.line)
+    total = up(total, max(one.line, 16))
     guessed[k] = wrap(u32(total & 0xFFFFFFFF)) else { break }
     total = sat(total + length(one.bytes))
   }
@@ -633,7 +632,8 @@ positional fn lay_out(
   for k in 0..count {
     let one = p.order[k] else { break }
     if (p.stand[k] else k) != k { continue }
-    align(&l.room, &to.text, one.line, 0xCC)
+    // Each begins on a multiple of 16 at least, as an export of an image has to (`spec/image.md` §2).
+    align(&l.room, &to.text, max(one.line, 16), 0xCC)
     let offset = to.text.count
     p.offsets[k] = offset else { break }
     l.room.push_all(&to.text, one.bytes)
@@ -737,9 +737,9 @@ export positional fn prepare(l: &Linker, m: &Pir.Module) {
   l.keys.begin(&m, &l.room)
 }
 
-/// Makes and places the functions that [roots] reach, for the target [Linked.Goal.which] of the goal, or with [wide] for
-/// [Linked.Goal.wide], into [to], which is empty. What [cache] has of their code is not made again. The cores of [lend]
-/// take their memory from [by]. Returns `false` with what is wrong in [told], which begins with its code.
+/// Makes and places the functions that [roots] reach, for the target [Linked.Goal.which] of the goal, or with [wide]
+/// for [Linked.Goal.wide], into [to], which is empty. What [cache] has of their code is not made again. The cores of
+/// [lend] take their memory from [by]. Returns `false` with what is wrong in [told], which begins with its code.
 ///
 /// The code of a function with secrets is not checked here: nothing goes out before the last check has read [to].
 export positional fn link(

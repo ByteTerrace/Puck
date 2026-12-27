@@ -1,4 +1,5 @@
-/// The file of a program for Linux: ELF64 for x86-64 or ARM64, linked to the libraries that it names and loaded anywhere.
+/// The file of a program for Linux: ELF64 for x86-64 or ARM64, linked to the libraries that it names and loaded
+/// anywhere.
 ///
 /// Every byte that is loaded lies in memory where it lies in the file. The segments are the headers with all that is
 /// only read, the code, and what is written: the dynamic table and the slots of the imports, which the loader fills and
@@ -349,7 +350,8 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   t.skip(4 * (n + 2))
   f.next(.imports)
   t.skip(size(Symbol))
-  for name in f.symbol_at { Symbol(f.place(size(Symbol))) = Symbol(name = name, kind = 0x12) }      // STB_GLOBAL and STT_FUNC
+  // STB_GLOBAL and STT_FUNC.
+  for name in f.symbol_at { Symbol(f.place(size(Symbol))) = Symbol(name = name, kind = 0x12) }
 
   // The strings that the loader reads: a zero byte, the libraries, the functions, then the versions.
   f.next(.strings)
@@ -379,7 +381,8 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
   let places = slots.places
   for k in 0..length(places) {
     places[k] = f.at(.slots) + 8 * k
-    Relocation(f.place(size(Relocation))) = Relocation(place = places[k], kind = ((k + 1) << 32) | Binaries.machine(f.chip).slot)
+    let kind = ((k + 1) << 32) | Binaries.machine(f.chip).slot
+    Relocation(f.place(size(Relocation))) = Relocation(place = places[k], kind = kind)
   }
 
   // Call frames. Before the rows of their table stand its version and, in codes of DWARF, how it is written: the place

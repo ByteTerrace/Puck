@@ -416,7 +416,7 @@ positional fn settings(c: &Writing.Writer, at: u32, node: u32) {
     } else if name == "blend" and (option == "over" or option == "add") {
       row.blend = if option == "over" then .over else .add
     } else if name == "clear" and is_first {
-      cleared(&c, value, row)
+      cleared(&c, value, &row)
     } else {
       let say: [u8] = if name == "clear" then "Only the first graphics pass can clear the screen"
           else if name == "blend" then "Use `over` or `add` for blending"

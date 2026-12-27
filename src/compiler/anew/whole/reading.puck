@@ -303,6 +303,7 @@ export positional fn close(to: &Read) {
 export positional fn tests(to: &Read, others: &[Modules.Shown], by: &Pages.System) -> bool {
   let c = &to.writer
   c.s.see(others)
+  Proving.anew(&to.proving)
   // The numbers in the types of all tests are worked out before the first one is read.
   prepared(&c, &to.machine, c.s.node)
   Tests.all(&c, c.s.node)

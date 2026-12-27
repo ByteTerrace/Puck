@@ -1,0 +1,40 @@
+/// What the steps of a stage of a shader hold while they are written ([Showing], [Staging]).
+module Shots
+import Lists
+import Modules
+import Pir
+
+/// The names of the block that every pipeline of a module pushes, and of its members, by their numbers in the module's
+/// symbols. The last one, `work`, says where the results of a pass begin, and only a module with a kernel has it.
+export struct Pushed {
+  block: u32 = 0
+  now: u32 = 0
+  before: u32 = 0
+  between: u32 = 0
+  width: u32 = 0
+  height: u32 = 0
+  work: u32 = 0
+}
+
+/// What a shader makes of a value that stands for something of the snapshot: a place in it, one in the results of a
+/// kernel, or a number that was read out of it.
+export struct Shot {
+  value: u32 = Pir.nowhere
+  what: u8 = 0              /// 0 the whole state or input, 1 a place in it, 2 the results of a kernel, 3 a number read.
+  when: u8 = 0              /// As the [Core.Step.sort] of the `sample` says.
+  input: u32 = Pir.nowhere  /// The input, or none for the state.
+  offset: u32 = 0           /// Where it begins among the words that a snapshot has.
+  index: u32 = Pir.nowhere  /// The number of the member of an array, or of the element of a kernel,
+  stride: u32 = 0           /// the bytes from one to the next,
+  past: u32 = Pir.nowhere   /// and the bytes behind [offset] that indices in front say.
+  of_kernel: u32 = 0        /// The pass of a kernel.
+}
+
+/// All of the stage that is written.
+export struct Stage {
+  snapped: [Modules.Snapped]  /// The members of the state and the inputs that passes read,
+  passes: [Modules.Pass]      /// the passes of the module,
+  of_pass: u32                /// the one that the function is a stage of,
+  pushed: Pushed              /// and the names of what every pipeline pushes.
+  shots: Lists.List(Shot)     /// The values that stand for something of the snapshot.
+}

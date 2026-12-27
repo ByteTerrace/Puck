@@ -196,7 +196,7 @@ positional fn notes(v: &Versions) {
   v.seconds.truncate(0)
   for home in 0..u32(min(length(v.o.others), greatest(u32))) {
     let whole = is_sound(&v, home)
-    if u64(home) < length(v.is_whole_) { v.is_whole_[home] = whole }
+    v.is_whole_[home] = whole else { continue }
     let shown = v.o.others[home] else { continue }
     let m = &shown.module[0] else { continue }
     let count = m.functions.count
@@ -219,7 +219,7 @@ positional fn notes(v: &Versions) {
         if u64(which) < length(addressed) { addressed[which] = true }
       }
     }
-    if u64(home) < length(v.noted) { v.noted[home] = Workers.Noted(at = at, count = count) }
+    v.noted[home] = Workers.Noted(at = at, count = count) else { return }
   }
 }
 
@@ -228,13 +228,13 @@ export positional fn is_sound(v: &Versions, home: u32) -> bool depth 200 bound g
   let had = v.sound[home] else { return false }
   if had != .unasked { return had != .broken }
   let m = &(v.o.others[home] else Modules.Shown(name = 0)).module[0] else { return false }
-  if u64(home) < length(v.sound) { v.sound[home] = .asked }
+  v.sound[home] = .asked else { return false }
   var is_whole = not m.is_broken and m.stops == 0
   for one in m.sees.used() {
     let there = first_position(for it in v.o.others where it.name == one.name) else { continue }
     if not (is_sound(&v, u32(there)) else false) { is_whole = false }
   }
-  if u64(home) < length(v.sound) { v.sound[home] = if is_whole then .whole else .broken }
+  v.sound[home] = if is_whole then .whole else .broken else { return false }
   return is_whole
 }
 
@@ -328,7 +328,7 @@ positional fn round(v: &Versions, from: u32, end: u32) {
   }
   Crews.try_run(v.crew, address(work), all.used())
   // What no thread had memory to start for.
-  if r.next < end { let _ = work(ptr(v.workers.get(0) else 0)) }
+  if r.next < end { let _ = work(given = ptr(v.workers.get(0) else 0)) }
   merges(&v, from, end)
 }
 
@@ -511,7 +511,7 @@ positional fn orders(v: &Versions) {
   for k in 0..count {
     let from = ids[k]
     all[k] = had[from] else Pir.Function()
-    places_[k] = keys[k]
+    places_[k] = keys[k] else { break }
     let name = all[k].name
     let _ = v.rows.set(index = name, item = wrap(u32(k + 1)))
   }

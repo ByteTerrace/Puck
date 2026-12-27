@@ -7,7 +7,7 @@
 ///     if machine.runs(row) { machine.reads(type, &bytes) }
 ///
 /// What a function takes and gives goes as it lies in memory. So nobody else has to know of which pieces a value is in
-/// the code ([Weaving.handed_pieces]). The interpreter holds every claim in the code, so a run that goes against one
+/// the code ([Versions.handed_pieces]). The interpreter holds every claim in the code, so a run that goes against one
 /// ends without a result.
 module Machines
 import Arenas
@@ -21,7 +21,6 @@ import Supplies
 import Types
 import Versions
 import Views
-import Weaving
 
 const nowhere: u32 = greatest(u32)
 
@@ -62,8 +61,8 @@ export positional fn follows(m: &Machine) -> bool { return m.made.misses }
 /// The row of a function for [body], which takes nothing and gives a value of [type], or `none` if that has no code.
 export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
   let name = m.made.symbol("'made")
-  let before = m.made.m.functions.count
-  m.made.code(m.made.root, name, &body, type)
+  let before = m.made.o.m.functions.count
+  m.made.code(m.made.o.root, name, &body, type)
   let row = m.made.row_of(name) else { return none }
   if row < before { return none }
   m.made.makes_runs()
@@ -74,14 +73,14 @@ export positional fn code(m: &Machine, body: &Core.Body, type: u32) -> u32? {
 export positional fn text(m: &Machine, run: u32) -> u32 { return m.made.text_table(run) }
 
 /// The name of the table that the constant [row] of the module that is checked is.
-export positional fn table(m: &Machine, row: u32) -> u32 { return m.made.table(m.made.root, row, 0) }
+export positional fn table(m: &Machine, row: u32) -> u32 { return m.made.table(m.made.o.root, row, 0) }
 
 /// Has all functions and tables that were made by now be there for the next run, which takes nothing yet. Returns
 /// `false` if there is no memory.
 export positional fn readies(m: &Machine) -> bool {
   m.handed = Lists.List(memory = [])
   m.room.open(&m.arena.source)
-  let own = &m.made.m
+  let own = &m.made.o.m
   if m.functions == own.functions.count and m.tables == own.tables.count { return true }
   m.arena.reset(0)
   let empty = stack(Interpreter.Run)
@@ -107,8 +106,7 @@ export positional fn hands(m: &Machine, type: u32, bytes: [u8]) {
 }
 
 positional fn pieces(m: &Machine, type: u32) -> [Lowered.Piece] {
-  m.made.w.l.types = m.made.types
-  return Weaving.handed_pieces(&m.made.w.l, type)
+  return m.made.handed_pieces(type)
 }
 
 /// Runs the function in the row [row] with what it was handed, and returns whether it came to its end.

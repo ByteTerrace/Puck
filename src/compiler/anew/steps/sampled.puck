@@ -10,6 +10,7 @@ import Kinds
 import Lists
 import Lowered
 import Pir
+import Shots
 import Staging
 import Weaving
 
@@ -38,7 +39,7 @@ export struct Field {
 
 /// What all reads of a function share.
 export struct Frame {
-  push: Weaving.Pushed = Weaving.Pushed()
+  push: Shots.Pushed = Shots.Pushed()
 }
 
 positional fn word(l: &Lowered.Lowered, n: u32) -> u32 { return l.constant(Pir.single(kind = .u32), n) }
