@@ -8,12 +8,15 @@
 raw module Native
 import Bytes
 import Ciphers
+import Console
+import FileSystem
 import Os
 import Pages
-import Surroundings
 import Processes
+import Services
 import Sockets
-import Texts
+import Surroundings
+import SystemErrors
 import Tls
 
 struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
@@ -92,71 +95,56 @@ fn thread(start: ptr, given: ptr, stack: u64) -> u32 {
 
 // ---- Files
 
+// A file that was opened here, of which only the number goes over the table.
+positional fn file_of(number: u64) -> FileSystem.File { return FileSystem.File(number = number) }
+
 fn open_file(path: ptr, how: u32) -> u64 {
-  let use = Surroundings.Use(how) else .reads
-  return match use {
-    reads { Os.open_read(path = path) }
-    begins {
-      // One that stays would keep what it has behind the new bytes.
-      if Os.remove(path = path) or Os.absent() then Os.open_over(path = path) else 0
-    }
-    goes_on { Os.open_present(path = path) }
+  let own = Surroundings.Use(how) else .reads
+  let use: Services.Use = match own {
+    reads { .reads }
+    begins { .empties }
+    goes_on { .goes_on }
   }
+  let f = stack(FileSystem.File)
+  return if FileSystem.open(&f, Bytes.borrow_c_string(p = path), use, stack(SystemErrors.Failure)) then f.number else 0
 }
 
 fn size_of(file: u64) -> i64 {
-  let count = Os.file_size(file = file) else { return -1 }
-  return told(count)
+  let count = FileSystem.size_of(&stack(file_of(file)), stack(SystemErrors.Failure)) else { return -1 }
+  return i64(count) else -1
 }
+
 fn read_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
-  return Processes.move_at(file, place, bytes, count, false)
+  let to = &space_at(bytes, count)
+  let got = FileSystem.read_at(&stack(file_of(file)), place, &to, stack(SystemErrors.Failure)) else { return -1 }
+  return i64(got) else -1
 }
+
 fn write_at(file: u64, place: u64, bytes: ptr, count: u64) -> i64 {
-  return Processes.move_at(file, place, bytes, count, true)
+  let all = text(bytes, count)
+  if not FileSystem.write_at(&stack(file_of(file)), place, all, stack(SystemErrors.Failure)) { return -1 }
+  return i64(length(all))
 }
-fn close_file(number: u64) { Os.close(file = number) }
-fn remove_file(path: ptr) -> u32 { return if Os.remove(path = path) then 1 else 0 }
 
+fn close_file(number: u64) { let _ = FileSystem.close(&stack(file_of(number)), stack(SystemErrors.Failure)) }
+
+fn remove_file(path: ptr) -> u32 {
+  return if FileSystem.remove(Bytes.borrow_c_string(p = path), stack(SystemErrors.Failure)) then 1 else 0
+}
+
+// The bytes have to be on the disk before a name leads to them.
 fn move_file(from: ptr, to: ptr) -> u32 {
-  // Where a rename flushes nothing, the bytes have to be on the disk before a name leads to them.
-  if not Os.flushes_moves() {
-    let file = Os.open_read(path = from)
-    if file == 0 { return 0 }
-    let is_there = Os.sync(file = file)
-    Os.close(file = file)
-    if not is_there { return 0 }
-  }
-  return if Os.rename(from = from, to = to) then 1 else 0
+  let draft = Bytes.borrow_c_string(p = from)
+  let place = Bytes.borrow_c_string(p = to)
+  return if FileSystem.move(draft, place, .stored, .anything, stack(SystemErrors.Failure)) then 1 else 0
 }
 
-// A file for this user alone, written beside the one that it takes the place of.
+// It can be made again by another sign-in, and the notes of a download may not outlast the bytes that they are of. So
+// nobody waits for the disk.
 fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
+  let how = FileSystem.How(rights = .private)
   let own = Bytes.borrow_c_string(p = path)
-  let w = stack(Texts.Writer(to = stack([u8; 1024])))
-  w.write(own)
-  w.write(".")
-  let chance = stack([u8; 8])
-  if not Os.random(to = &chance) { return 0 }
-  w.write_hex(chance)
-  w.write("\0")
-  let _ = w.written() else { return 0 }
-  make_folders(own)
-  let file = Os.open_private(path = address(w.to))
-  if file == 0 { return 0 }
-  let is_written = Os.write(file = file, bytes = text(bytes, count))
-  Os.close(file = file)
-  if is_written and Os.replace(from = address(w.to), to = path) { return 1 }
-  let _ = Os.remove(path = address(w.to))
-  return 0
-}
-
-positional fn make_folders(path: [u8]) {
-  let own = stack([u8; 1024])
-  for i in 0..min(length(path), 1023) {
-    let c = path[i]
-    if (c == '/' or c == '\\') and i > 0 and path[i - 1] != ':' { let _ = Os.make_dir(path = address(own)) }
-    own[i] = c
-  }
+  return if FileSystem.write(own, text(bytes, count), .visible, how, stack(SystemErrors.Failure)) then 1 else 0
 }
 
 // ---- Connections
@@ -288,11 +276,11 @@ fn run(line: ptr, to: ptr, space: u64, patience: u32, code: ptr) -> i64 {
 }
 
 fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
-  return if Os.warn(text = text(bytes, count)) then 1 else 0
+  return if Console.write_error(text(bytes, count)) then 1 else 0
 }
 
 fn prompt(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
-  let _ = Os.warn(text = text(bytes, count))
+  Console.write_error(text(bytes, count))
   return Processes.read_line(&space_at(to, space))
 }
 
