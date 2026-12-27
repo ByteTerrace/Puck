@@ -30,6 +30,10 @@ export state {
 }
 
 fn compare(own: &State, number: u32, theirs: Orbit.Axis, ours: Orbit.Axis) {
+  // An extra whole unit carried as a remainder can leave the rational sum
+  // unchanged. The signs may legitimately differ across rates near a turn.
+  own.check_axis(number = number, axis = theirs, hz = 60)
+  own.check_axis(number = number, axis = ours, hz = 60 * parts)
   let a = Orbit.exact(of = theirs, hz = 60)
   let b = Orbit.exact(of = ours, hz = 60 * parts)
   own.report.wrong.compare(what = .velocity, at = own.ticks, number = number, expected = a.speed * parts, got = b.speed)
@@ -42,21 +46,42 @@ fn compare(own: &State, number: u32, theirs: Orbit.Axis, ours: Orbit.Axis) {
   )
 }
 
+fn check_axis(own: &State, number: u32, axis: Orbit.Axis, hz: i64 in 60..=240) {
+  let limit = 2 * hz * hz
+  let impulse = axis.pull.remainder
+  let distance = axis.travel.remainder
+  own.report.wrong.compare(
+    what = .impulse_remainder,
+    at = own.ticks,
+    number = number,
+    expected = clamp(impulse, 1 - hz, hz - 1),
+    got = impulse,
+  )
+  own.report.wrong.compare(
+    what = .distance_remainder,
+    at = own.ticks,
+    number = number,
+    expected = clamp(distance, 1 - limit, limit - 1),
+    got = distance,
+  )
+}
+
 fn follow(own: &State, their: Orbit.Beat, commands: [u8; Orbit.duration]) {
-  if their.era != own.era or their.age < own.flown {
+  if their.era != own.era or their.age < own.flown or (their.age == own.flown and own.part != 0) {
     own.era = their.era
     own.ship = Orbit.Ship()
     own.flown = 0
     own.part = 0
-    wrap(own.report.again += 1)
+    own.jets = 0
+    sat(own.report.again += 1)
   }
   let late = max(their.age, own.flown) - own.flown
   own.report.behind = max(own.report.behind, late)
-  if late == 0 { return }
-  // Who is behind flies all parts at once until one command is left, and that one part by part.
+  // Leaving the last command for four later ticks can keep us one quarter
+  // behind forever when the sender advances again after just three ticks.
   let hurries = late > 1
   for _ in 0..(if hurries then hurry * parts else 1) {
-    if own.flown >= Orbit.duration or (hurries and own.part == 0 and own.flown + 1 >= their.age) { break }
+    if own.flown >= Orbit.duration or own.flown >= their.age { break }
     // The first part pays for all four, and an empty tank gives none of them anything.
     if own.part == 0 { own.jets = if own.ship.fuel == 0 then 0 else commands[own.flown] }
     if not Orbit.part_of(ship = &own.ship, command = own.jets, parts = parts, is_first = own.part == 0) {
@@ -71,7 +96,8 @@ fn follow(own: &State, their: Orbit.Beat, commands: [u8; Orbit.duration]) {
   }
   if own.part != 0 { return }
   if own.flown != their.age { return }
-  wrap(own.report.checks += 1)
+  // A frozen beat can change under an edit. Check it, but count each arrival only once.
+  if late != 0 { sat(own.report.checks += 1) }
   own.compare(number = 0, theirs = their.ship.x, ours = own.ship.x)
   own.compare(number = 1, theirs = their.ship.y, ours = own.ship.y)
   own.report.wrong.compare(
@@ -111,6 +137,45 @@ example {
   // One flight later it has all three to fly at once, and comes to the last of them part by part.
   for _ in 0..parts + 1 { tick(own = &own, beat = Orbit.Beat(era = 2, age = 3, ship = theirs), tape = tape) }
   own.flown == 3 and own.report.checks == 4 and own.report.behind == 3
+}
+
+// The first two packets went missing. The next beat advances every four parts,
+// with neither a pause nor a touchdown to let the follower catch up.
+example {
+  let own = stack(State)
+  let commands = stack([u8; Orbit.duration])
+  let ship = stack(Orbit.Ship)
+  for i in 0..10 {
+    commands[i] = 5
+    ship.move(command = 5)
+    if i < 2 { continue }
+    for _ in 0..parts {
+      tick(own = &own, beat = Orbit.Beat(era = 1, age = i + 1, ship = ship), tape = commands)
+    }
+    own.report.checks == i - 1 and own.faults == 0
+  }
+  ship.fuel = 0
+  tick(own = &own, beat = Orbit.Beat(era = 1, age = 10, ship = ship), tape = commands)
+  own.report.wrong.what == .fuel
+}
+
+example {
+  let own = stack(State)
+  let tape = stack([u8; Orbit.duration])
+  tick(own = &own, beat = Orbit.Beat(era = 1, age = 1), tape = tape)
+  own.part == 1
+  tick(own = &own, beat = Orbit.Beat(era = 1), tape = tape)
+  own.part == 0 and own.ship == Orbit.Ship() and own.faults == 0
+  own.ship.x.pull.remainder = 240
+  own.ship.x.v -= from_raw(1)
+  tick(own = &own, beat = Orbit.Beat(era = 1), tape = tape)
+  own.report.wrong.what == .impulse_remainder and own.faults == 1
+  own.report = Report()
+  own.ship = Orbit.Ship()
+  own.ship.y.travel.remainder = 115200
+  own.ship.y.p -= from_raw(1)
+  tick(own = &own, beat = Orbit.Beat(era = 1), tape = tape)
+  own.report.wrong.what == .distance_remainder and own.faults == 1
 }
 
 world twin {
