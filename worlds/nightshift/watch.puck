@@ -13,6 +13,7 @@ input lamps: Lamps
 input light: Light
 input keeper: Keeper
 input moths: Moths
+input beetles: Beetle
 
 const w = Greenhouse.width
 const h = Greenhouse.height
@@ -30,6 +31,8 @@ export enum Kind {
   grid
   wall
   fuel       /// The cells in a socket, with the surge that was due.
+  patrol
+  bite
   warmth     /// The keeper's heat.
   motion     /// A moth that is not where its heading takes it.
   deaf       /// A moth that keeps its heading in the dark, turn after turn.
@@ -92,6 +95,10 @@ export state {
   was_broken: u32 = 0
   was_rounds: u32 = 0
   was_age: u32 = 0
+  track: [fixed64; 6]
+  down: [bool; 6]
+  carry: [i32 in -29..=29; 6]
+  stunned: u32 in 0..=30 = 0
   was_places: [Place; Moths.count]
   /// For each lamp a bit for each of the last twelve waves: whether it burned then.
   past: [u32; 6]
@@ -197,6 +204,68 @@ fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
   }
 }
 
+// Count raw travel independently of Rates and of the patrol's stored direction.
+fn patrol(own: &State, bugs: [Beetle.Patrol; 6], seed: u32, age: u32, from: fixed64x2, to: fixed64x2) -> bool {
+  var hit = false
+  for i in 0..6 {
+    let x: fixed64 = 10.5 + (i % 3) * 12
+    let low: fixed64 = if i < 3 then 1.5 else 11.5
+    if age <= 1 {
+      let draw = Lattices.hash2(seed = seed, x = i, y = 75)
+      own.track[i] = low + Random.below(draw = draw, n = 9)
+      own.down[i] = draw % 2 == 0
+      own.carry[i] = 0
+    }
+    let y = own.track[i]
+    let travel = own.carry[i] + (if own.down[i] then 131072 else -131072)
+    own.carry[i] = travel % 30
+    let end = clamp(y + from_raw(i64(travel / 30)), low, low + 8)
+    own.track[i] = end
+    if end == low or end == low + 8 { own.down[i] = end == low }
+    let b = bugs[i]
+    if b.was != (x, y) or b.pos != (x, end) or b.south != own.down[i] {
+      let wrong = if b.was != (x, y) then b.was else b.pos
+      own.report(
+        kind = .patrol,
+        a = i,
+        b = age,
+        got = raw(if wrong.x != x then wrong.x else wrong.y),
+        need = raw(if wrong.x != x then x else if b.was != (x, y) then y else end),
+      )
+    }
+    if abs(from.x - x) <= 1 and abs(from.y - y) <= 1 {
+      hit = hit or Greenhouse.bitten(at = clamp(from), to = clamp(to), bug = (x, clamp(end)), was = (x, clamp(y)))
+    }
+  }
+  return hit
+}
+
+example {
+  let own = stack(State)
+  let bugs = stack([Beetle.Patrol; 6])
+  not own.patrol(bugs = bugs, seed = 7, age = 1, from = (2, 5), to = (2, 5))
+  own.fault.kind == .patrol
+  let p: fixed64x2 = (10.5, own.track[0])
+  own.patrol(bugs = bugs, seed = 7, age = 2, from = p, to = p)
+}
+
+// A new bite cannot land while the keeper is stunned. The script resumes after the thirtieth tick.
+fn bitten(own: &State, hit: bool, shield: bool) -> bool {
+  if own.stunned > 0 { own.stunned -= 1 return false }
+  if not hit or shield { return false }
+  own.stunned = 30
+  return true
+}
+
+example {
+  let own = stack(State)
+  not own.bitten(hit = false, shield = false)
+  not own.bitten(hit = true, shield = true)
+  own.bitten(hit = true, shield = false)
+  for i in 0..30 { not own.bitten(hit = true, shield = false) }
+  own.bitten(hit = true, shield = false)
+}
+
 // A breadth-first walk from a socket, independent of Light's local recurrence.
 fn distances(walls: [[bool; w]; h], start: Greenhouse.Tile, out: &[u8; area]) {
   let queue = stack([Greenhouse.Tile; area])
@@ -289,6 +358,23 @@ tick {
   // The keeper can end a shift in a tick that all have played. The clock ends it before anybody has.
   let runs_out = was_age == 18000 and shift.age == 18000 and shift.rounds != was_rounds
   let is_played = not runs_out and (shift.phase == .working or shift.rounds != was_rounds)
+  var is_bitten = false
+  if begins { stunned = 0 }
+  if is_played {
+    let from: fixed64x2 = if begins or ticks == 0 then (2.5, 5.5) else last.pos
+    let hit = state.patrol(bugs = beetles.bugs[..], seed = shift.seed, age = shift.age, from = from, to = keeper.pos)
+    if not begins {
+      if keeper.from_pos != from or (stunned > 0 and keeper.pos != from) {
+        state.report(kind = .bite, a = shift.age, b = stunned, got = raw(keeper.pos.x), need = raw(from.x))
+      }
+      is_bitten = state.bitten(hit = hit, shield = keeper.shield)
+      let breaks = is_bitten and last.pack > (if keeper.used != was_used then 1 else 0)
+      let due: u32 = sat(was_broken + (if breaks then 1 else 0))
+      if keeper.broken != due {
+        state.report(kind = .bite, a = shift.age, b = stunned, got = keeper.broken, need = due)
+      }
+    }
+  }
   let every: u32 = if shift.scene == .blackout then 90 else Shift.interval
   let fuel = stack([u8 in 0..=2; 6])
   for i in 0..6 { fuel[i] = was_fuel[i] }
@@ -363,11 +449,8 @@ tick {
   if is_played and not begins {
     let glow = light.glow[feet.y][feet.x]
     let burned = keeper.used != was_used
-    // A bite that breaks no cell shows only in the heat.
-    let is_bitten = keeper.broken != was_broken
     let calm = warmed(heat = was_heat, burned = burned, bitten = is_bitten, glow = glow, guards = keeper.shield)
-    let hurt = warmed(heat = was_heat, burned = burned, bitten = true, glow = glow, guards = keeper.shield)
-    if keeper.heat != calm and (keeper.heat != hurt or keeper.shield) {
+    if keeper.heat != calm {
       state.report(kind = .warmth, a = feet.x, b = feet.y, got = keeper.heat, need = calm)
     }
     let due = outcome(
