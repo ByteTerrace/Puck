@@ -49,10 +49,11 @@ const paddle_speed: fixed64 = 0.2
 export const paddle_far: fixed64 = 12.5
 // How fast a ball begins, in a slice of a tick.
 const speed: fixed64 = 0.12 / Bounces.slices
-/// How far the energy may be from what it was, as a part of the most that the balls have had. A contact is off by a part
-/// of the energy that goes through it, and that stays in the book when the paddle takes nearly all of it from a ball.
-/// It is off by less than 0.05 in the worst of 800 rounds of one ball and 200 of two, with a hand that jerks at random
-/// and drives balls to seven times the speed of a serve. The size of a slice may be why, which nobody has proven.
+/// How far the energy may be from what it was, as a part of the most that the balls have had. A contact is off by a
+/// part of the energy that goes through it, and that stays in the book when the paddle takes nearly all of it from a
+/// ball. It is off by less than 0.05 in the worst of 800 rounds of one ball and 200 of two, with a hand that jerks at
+/// random and drives balls to seven times the speed of a serve. The size of a slice may be why, which nobody has
+/// proven.
 export const energy_slack: fixed64 = 0.06
 // A round that is over goes back this many ticks in one.
 const haste: u32 = 4
