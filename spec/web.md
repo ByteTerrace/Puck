@@ -134,7 +134,9 @@ a program of that form, which other browsers refuse.
 
 `puckc` reads its own modules back ([`WasmReader`](../src/compiler/wasm_reader.puck)): it checks them as a browser does
 and makes machine code of them. So `puckc check --web` runs every test as WebAssembly too, `puckc states` plays each
-world in both forms, and `puckc run` one with `--end web` or `--end wide`, all without a browser. What the
+world in both forms, and `puckc run` one with `--end web` or `--end wide`, all without a browser. This says what is
+right and never how long a page takes: that code works on the lanes of a `v128` in registers of 64 bits, where a
+browser has an instruction. Ask the profiler of a browser for a time. What the
 [lines](../src/compiler/wasm_helps.puck) for one instruction of x86 say is held against V8 by
 [`tries.mjs`](../src/host/web/tries.mjs), if somebody asks for it.
 
