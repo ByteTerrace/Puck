@@ -345,7 +345,26 @@ fn meet(run: &Run, i: u32 in 0..most, k: u32 in 0..most, now: unit64 in 0..=1) {
   let rest = 1 - now
   let by: fixed64x2 in -2 * fastest..=2 * fastest = clamp((a.body.v - b.body.v) * rest)
   let thick = radius(of = a.body.kind) + radius(of = b.body.kind)
-  if any(abs(d) > abs(by) + fixed64x2(thick)) or sum(d * by) >= 0 { return }
+  if any(abs(d) > abs(by) + fixed64x2(thick)) { return }
+  // The sweep allows three raw steps along a touching surface. In a packed bed those become another
+  // three steps every tick. Check the whole relative motion before rounding it down to the time left.
+  let apart = raw(d)
+  let motion = raw(a.body.v - b.body.v)
+  if sum(apart * motion) >= 0 { return }
+  // Use the same depth as knock's separation impulse. Calling every resting touch an event
+  // spends the entire patience of a pile on changes too small to round to one step.
+  let limit = raw(thick) - 12
+  if sum(apart * apart) < limit * limit {
+    let normal = Vectors.unit(v = d) else { return }
+    let n: unit64x2 in -1..=1 = clamp(normal)
+    let one = &run.all[i]
+    one.earlier(Event(at = now, what = .ball(k), normal = n))
+    let two = &run.all[k]
+    two.earlier(Event(at = now, what = .ball(i), normal = -n))
+    run.note(i)
+    run.note(k)
+    return
+  }
   let other = Cushions.Rail((0, 0), (0, 0), radius(of = b.body.kind))
   match other.cast(at = d, by = by, radius = radius(of = a.body.kind)) {
     clear { }
@@ -541,11 +560,13 @@ fn knock(run: &Run, i: u32 in 0..most, k: u32 in 0..most, event: Event) {
   let apart: fixed64 = if gap < from_raw(-12) then min(0.0002 - gap / 16, 0.005) else 0
   // Who is stuck is a wall for the others.
   if a.jammed {
-    run.turn(i = k, v = b.body.v + event.normal * into)
+    let v = b.body.v + event.normal * (into - apart)
+    run.turn(i = k, v = if is_still(v = v) then (0, 0) else v)
     return
   }
   if b.jammed {
-    run.turn(i = i, v = a.body.v - event.normal * into)
+    let v = a.body.v - event.normal * (into - apart)
+    run.turn(i = i, v = if is_still(v = v) then (0, 0) else v)
     return
   }
   if into > -slow {
@@ -963,4 +984,38 @@ example {
   run.start_pairs()
   run.report.is_blind
   run.all[130].next.what == .ball(131)
+}
+
+// Two meteors just beyond the separation threshold with only three raw steps of closing speed must not use another sweep skin.
+example {
+  let all = stack([Course; most])
+  all[0].body = Body(p = (0, 9), kind = .meteor)
+  all[1].body = Body(p = (0.5 - from_raw(13), 9), v = (from_raw(-3), 0), kind = .meteor)
+  let told = play(
+    all = &all,
+    count = 2,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 32,
+    legs = stack([Leg; 4]),
+  )
+  told.left == 0 and told.events == 1
+  all[1].body.p.x - all[0].body.p.x >= 0.5
+}
+
+// A second ball resting over the mouth gets the impulse. The server has not yet cleared the gate.
+example {
+  let all = stack([Course; most])
+  all[0].body = Body(p = (15, -15), v = (0, -4), serving = true)
+  all[1].body = Body(p = (15, -17.25))
+  let told = play(
+    all = &all,
+    count = 2,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 32,
+    legs = stack([Leg; 8]),
+  )
+  told.left == 0 and all[0].body.serving and not all[1].body.serving
+  all[1].body.p.y < -19 and all[0].body.p.y > Field.opening
 }
