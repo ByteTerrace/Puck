@@ -49,8 +49,9 @@ const paddle_speed: fixed64 = 0.2
 export const paddle_far: fixed64 = 12.5
 // How fast a ball begins, in a slice of a tick.
 const speed: fixed64 = 0.12 / Bounces.slices
-/// How far the energy may be from what it was, as a part of it. With 2,048 balls it is off by 0.009, and by 0.032 in
-/// the worst of 400 rounds with a hand that jerks at random and drives balls to seven times the speed of a serve.
+/// How far the energy may be from what it was, as a part of it. With 2,048 balls it is off by 0.009, and by 0.049 in
+/// the worst of 400 rounds with a hand that jerks at random and drives balls to seven times the speed of a serve. That
+/// one is a ball that rattles between panes. The size of a slice may be why, which nobody has proven.
 export const energy_slack: fixed64 = 0.06
 // A round that is over goes back this many ticks in one.
 const haste: u32 = 4
