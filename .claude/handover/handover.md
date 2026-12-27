@@ -44,6 +44,10 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    the governor back on `powersave` and the preference still on `performance`, 11 of 11 at 3.35 to 3.36 too.
    `steamosctl set-cpu-scaling-governor performance` needs no root and sets both, but `powersave` puts back the governor
    alone. So take what has to be as shipped before a comparison with `performance`, and restart after it.
+   After the restart of 17:23 all is as shipped again and the swap is empty.
+   `wilds` on the sources of ae5c37cc75, old cc5df420 against new 610142ed: 122.8 us a tick against 474.4. 91% of the
+   cycles between them are loops over lists that the old compiler ran eight numbers at a time (Abreast, which went in
+   f15366f288) and the new one runs one by one: all_flows, all_soils, all_on, and four sums in Wilds.tick.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
