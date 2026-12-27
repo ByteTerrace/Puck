@@ -16,6 +16,7 @@ import Expectations
 import Forwarding
 import Hosting
 import JsonRooms
+import LinkChecks
 import Lists
 import Making
 import Shell
@@ -42,6 +43,11 @@ struct Asked {
 
 /// Does `puckc check` with the words behind its name. Returns the exit code.
 export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  if any(for one in words { one.text == CommandLine.opt_links.word }) {
+    let places = stack(Lists.List(Shell.Path))
+    for one in words { if one.text != CommandLine.opt_links.word { m.room.push(&places, one) } }
+    return LinkChecks.links(&m, places.used())
+  }
   let paths = stack(Lists.List(Shell.Path))
   let asked = stack(Asked())
   for one in words {

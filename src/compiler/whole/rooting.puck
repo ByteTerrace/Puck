@@ -1,0 +1,150 @@
+/// The files of a program that `--root` names: the file where it begins and all that this needs, looked up in the
+/// folders of the paths, an earlier one first. What the standard library has is no file of these: whoever reads a
+/// program finds it there.
+///
+///     let paths = Rooting.files(&m, "src/compiler/whole/commanding.puck", folders) else { return 1 }
+raw module Rooting
+import Checkouts
+import Files
+import Grammar
+import Lists
+import Paths
+import Shell
+import Texts
+
+// A module or an interface in a file, and what it implements.
+struct Page { name: [u8] = "" implements: [u8] = "" is_interface: bool = false file: u32 = 0 }
+
+// The files that the folders have, what each asks for, and which of them the program has.
+struct Search {
+  files: Lists.List(Shell.Path)
+  pages: Lists.List(Page)
+  taken: Lists.List(u32)
+}
+
+/// The files of the program that begins in the file [root], with those of [folders] that it needs, or `none` once this
+/// said what is not there.
+export positional fn files(m: &Shell.Shell, root: [u8], folders: [Shell.Path]) -> [Shell.Path]? {
+  let s = stack(Search)
+  let first = m.whole(root)
+  if not Shell.is_file(first) { return missing(root) }
+  m.room.push(&s.files, Shell.Path(text = first))
+  let home = Checkouts.home(&m)
+  let library = m.room.joined([home, "/src/std/"])
+  for one in folders {
+    let path = m.whole(one.text)
+    let found = stack(Lists.List(Shell.Path))
+    if Shell.is_folder(path) {
+      if not m.list_all(path, ".puck", &found) { return none }
+    } else if Shell.is_file(path) {
+      m.room.push(&found, Shell.Path(text = path))
+    } else {
+      return missing(one.text)
+    }
+    for file in found.used() {
+      if home != "" and Texts.starts_with(text = file.text, front = library) { continue }
+      if any(for had in s.files.used() { had.text == file.text }) { continue }
+      m.room.push(&s.files, file)
+    }
+  }
+  for k in 0..s.files.count { put_pages(&m, &s, k) }
+  m.room.push(&s.taken, 0)
+  var next: u32 = 0
+  while next < s.taken.count bound greatest(u32) {
+    follow(&m, &s, s.taken.get(next) else 0)
+    sat(next += 1)
+  }
+  let all = stack(Lists.List(Shell.Path))
+  for file in s.taken.used() { m.room.push(&all, s.files.get(file) else Shell.Path()) }
+  return all.used()
+}
+
+positional fn missing(path: [u8]) -> [Shell.Path]? {
+  let _ = Checkouts.refuse(first = "file or directory not found: `", second = path, third = "`")
+  return none
+}
+
+// Puts the modules and interfaces of the file [nth] behind the others. One line says each, so no file is parsed that the
+// program does not need.
+positional fn put_pages(m: &Shell.Shell, s: &Search, nth: u32) {
+  let text = m.read((s.files.get(nth) else Shell.Path()).text) else { return }
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let words = stack(Texts.Cursor(rest = line))
+    let _ = words.consume_prefix("raw ")
+    let is_interface = words.consume_prefix("interface ")
+    if not is_interface and not words.consume_prefix("module ") { continue }
+    let name = front(words.rest)
+    if name == "" { continue }
+    let rest = words.rest[length(name)..] else ""
+    let sign: [u8] = " implements "
+    let implements = if Texts.starts_with(text = rest, front = sign) then front(rest[length(sign)..] else "") else ""
+    m.room.push(&s.pages, Page(
+      name = m.room.copy(name),
+      implements = m.room.copy(implements),
+      is_interface = is_interface,
+      file = nth,
+    ))
+  }
+}
+
+// The name that [text] begins with.
+positional fn front(text: [u8]) -> [u8] {
+  let end = first_position(for c in text where not Texts.is_name_byte(c = c)) else length(text)
+  return text[0..end] else ""
+}
+
+example { front("Lists implements A") == "Lists" and front("Lists") == "Lists" and front(" x") == "" }
+
+positional fn take(m: &Shell.Shell, s: &Search, file: u32) {
+  if any(for had in s.taken.used() { had == file }) { return }
+  m.room.push(&s.taken, file)
+}
+
+// Takes the file of the module [name], and with an interface the first one that implements it.
+positional fn ask(m: &Shell.Shell, s: &Search, name: [u8]) {
+  let one = first(for page in s.pages.used() where page.name == name { page }) else { return }
+  take(&m, &s, one.file)
+  if not one.is_interface { return }
+  if let other = first(for page in s.pages.used() where page.implements == name { page }) { take(&m, &s, other.file) }
+}
+
+positional fn is_capital(text: [u8]) -> bool {
+  let c = text[0] else ' '
+  return c >= 'A' and c <= 'Z'
+}
+
+// Takes what the file [nth] can name: each capital name in front of a dot and behind `import` or `implements`, and in a
+// world, a node or an input each capital name. A type that is called as a module takes that one along, which costs time
+// and changes nothing.
+positional fn follow(m: &Shell.Shell, s: &Search, nth: u32) {
+  let path = (s.files.get(nth) else Shell.Path()).text
+  let text = m.read(path) else { return }
+  let place = Files.read(source = text, asked = .tree, by = &m.system)
+  if place == null { return }
+  let file = &view_from_pointer(&[Files.File], place, 1)[0]
+  let tree = &file.tree
+  let names = stack(Lists.List([u8]))
+  let count = u32(min(length(tree.tokens.kinds), greatest(u32) - 1))
+  for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+    let kind = tree.kind(id)
+    let whole = tree.node(id)
+    if kind == .Module and tree.own_name(id, 2) == "implements" { m.room.push(&names, tree.own_name(id, 3)) }
+    if kind == .Import { m.room.push(&names, tree.own_name(id, 1)) }
+    if kind != .World and kind != .Node and kind != .Input { continue }
+    for k in whole.first..max(whole.first, whole.end) {
+      let word = tree.tokens.text(k)
+      // A port names another world, which has a small letter: `from grid.lamp`.
+      let is_sender = k != 0 and tree.tokens.text(k - 1) == "from"
+      if is_capital(word) or is_sender { m.room.push(&names, word) }
+    }
+  }
+  for k in 1..max(count, 1) {
+    if (tree.tokens.kinds[k] else .End) != .Dot { continue }
+    let word = tree.tokens.text(k - 1)
+    if is_capital(word) { m.room.push(&names, word) }
+  }
+  for name in names.used() { ask(&m, &s, name) }
+  file.arena.close()
+}

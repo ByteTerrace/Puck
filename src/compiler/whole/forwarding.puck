@@ -2,7 +2,6 @@
 /// checker: the commands that it has not, and those of its own with an option that it has not yet. That one gets the
 /// words as they were, and the streams, the folder and the end of this one are its.
 raw module Forwarding
-import CommandLine
 import Os
 import Lists
 import Paths
@@ -21,31 +20,29 @@ const longest_word: u64 = 4095
 positional struct Has { command: [u8] options: [u8] }
 
 const has: [Has] = [
-  ("check", "--each --fix --json --unjudged --cache-report --cache-verify --cache-fault"),
-  ("link", "--platform --isa --out-file --subsystem --reveals --product --company --version --version-text --description"),
+  ("help", ""),
+  ("cache", "--older --remove"),
+  ("worktree", "--remove --hook"),
+  ("seed", "--make"),
+  ("check", "--links --each --fix --json --unjudged"),
+  ("link", "--platform --isa --root --out-file --subsystem --reveals --product --company --version --version-text --description"),
   ("build", "--out --platform"),
   ("compose", "--out --platform"),
-  ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins --cache-report --cache-verify --cache-fault"),
+  ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins"),
   ("states", ""),
   ("explain", "")
 ]
 
 // The options of every command that this program takes itself ([Checkouts.put_rest]).
-const everywhere: [[u8]] = ["--cores", "--cache-at", "--in", "--within", "--cache-read-only"]
+const everywhere: [[u8]] = ["--cores", "--cache-at", "--in", "--within", "--cache-report", "--cache-verify", "--cache-fault", "--cache-read-only"]
 
 /// Whether the command [word] is one of this program.
 export positional fn is_own(word: [u8]) -> bool { return any(for one in has { one.command == word }) }
 
 /// The first word among [all], the command in front, that asks what this program cannot do yet, or nothing. A word
 /// behind `--` is for a program that the command starts.
-export positional fn wanting(m: &Shell.Shell, all: [Shell.Path]) -> [u8] {
+export positional fn wanting(all: [Shell.Path]) -> [u8] {
   let command = (all[0] else Shell.Path()).text
-  let asked = m.variable("PUCK_CACHE")
-  // Those that keep something for the next time have something to tell of that.
-  let keeps = command == CommandLine.verb_check or command == CommandLine.verb_run
-  if not keeps and any(for mode in CommandLine.cache_modes { mode == asked }) {
-    return "PUCK_CACHE"
-  }
   let row = first_position(for one in has where one.command == command) else { return "" }
   for one in all {
     let word = one.text
