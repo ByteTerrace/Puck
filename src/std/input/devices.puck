@@ -1230,7 +1230,12 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
   }
   for i in 0..count { words.composed_bytes[i] = k.composed[i] }
   words.composed_count = u8(count)
-  words.caret = u8(min(k.caret, count))
+  var caret = min(k.caret, count)
+  for i in 0..3 {
+    if caret == 0 or caret >= count or caret >= composed_most or not Utf8.is_tail(k.composed[caret]) { break }
+    caret -= 1
+  }
+  words.caret = u8(caret)
 }
 
 /// Forgets what was typed, where nobody wrote.
@@ -1794,4 +1799,15 @@ example {
   let binds = stack([Bindings.Bind(control = 256, command = 4), Bindings.Bind(control = 257, command = 5)])
   let given = t.state.given_of(reader = stack(Bindings.Reader), binds = binds, player = 0, now = 16000)
   Bindings.began_at(given = given, command = 4) == 0.5 and Bindings.began_at(given = given, command = 5) == 0.25
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.composing, 0, 0, 2, 0)
+  t.ring.put_scalar(kind = .composing, scalar = 0x1F41F, time = 0)
+  not t.takes()
+  let words = stack(TextInput.Text)
+  t.state.words_of(words = &words)
+  words.composed_count == 4 and words.caret == 0
 }

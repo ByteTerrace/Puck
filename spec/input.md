@@ -401,6 +401,7 @@ This cancellation applies to the player’s own controls too. Unplugging cannot 
 A tick takes up to 64 bytes of committed UTF-8, ending between characters. The rest waits, up to 8,192 queued
 characters. `TextInput.Text.missed` counts whole characters refused for lack of room since the previous delivery,
 saturating at the maximum u32. Leaving the writing field clears both queue and count. The current composition has its own 128 bytes on every writing tick, even during a long paste.
+The composition caret is a byte offset between characters. Round it back to the preceding boundary if necessary.
 Commit a composition once, even when a browser reports the same edit at both the end of composition and input.
 Losing keyboard focus cancels an unfinished dead key on Linux even if the world keeps writing.
 
