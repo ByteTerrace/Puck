@@ -18,6 +18,7 @@ import Seeding
 import Shell
 import Shipping
 import Usage
+import WebPages
 import Witnessing
 import Worktrees
 
@@ -65,6 +66,7 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "explain" { return Expounding.explain(&m, rest) }
   if word == "hand" { return Attacking.hand(&m, rest) }
   if word == "replay" { return Replaying.replay(&m, rest) }
+  if word == "page" { return WebPages.page(&m, rest) }
   if word == "mcp" { return McpServing.serve(&m, rest) }
   if word == "cache" { return CacheFiles.cache(&m, rest) }
   if word == "worktree" { return Worktrees.worktree(&m, rest) }

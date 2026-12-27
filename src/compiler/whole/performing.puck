@@ -100,26 +100,36 @@ positional fn play_reading(
 }
 
 // The sources of the node of the checkout at [home], without its window where the run has none.
-positional fn node_sources(m: &Shell.Shell, home: [u8], headless: bool, to: &Lists.List(Assembling.Source)) -> bool {
+positional fn node_sources(
+  m: &Shell.Shell,
+  home: [u8],
+  headless: bool,
+  system: Systems.System,
+  to: &Lists.List(Assembling.Source),
+) -> bool {
   let paths = stack(Lists.List(Shell.Path))
   Systems.node(&m, home, &paths)
   if not Assembling.gather(&m, paths.used(), &to) { return false }
-  if not headless or Systems.windows_of(Systems.own) == "" { return true }
-  let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(Systems.own)]))
+  if not headless or Systems.windows_of(system) == "" { return true }
+  let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(system)]))
   for k in 0..to.count {
     let one = &to.used()[k] else { break }
-    if one.path == declared { one.text = Stores.without_window(&m, one.text, Systems.own) }
+    if one.path == declared { one.text = Stores.without_window(&m, one.text, system) }
   }
   return true
 }
 
-// The host of the checkout at [home] as a program, or nothing once it said why there is none.
-positional fn host(m: &Shell.Shell, home: [u8], s: &Standing.Store) -> [u8] {
+/// The folder of a page that has the host and the node, which no page makes itself ([WebPages]).
+export const shipped: [u8] = "/web"
+
+/// The host of the checkout at [home] as a program of [system], or nothing once it said why there is none.
+export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s: &Standing.Store) -> [u8] {
+  if let there = m.read(m.room.joined([home, shipped, "/host", Systems.suffix_of(system)])) { return there }
   let paths = stack(Lists.List(Shell.Path))
-  Systems.host(&m, home, Systems.own, &paths)
+  Systems.host(&m, home, system, &paths)
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return "" }
-  let key = Standing.key(&m, "host", [Systems.word_of(Systems.own)], sources.used())
+  let key = Standing.key(&m, "host", [Systems.word_of(system)], sources.used())
   let had = Standing.recall(&s, key)
   if had != "" {
     let pen = stack(Pens.Pen)
@@ -138,8 +148,8 @@ positional fn host(m: &Shell.Shell, home: [u8], s: &Standing.Store) -> [u8] {
   }
   for one in sources.used() { Making.add(&h, one.path, one.text, one.is_asked) }
   let order = stack(Making.Order(
-    target = .x64,
-    windows = Systems.own == .windows,
+    target = if system == .web then .web else .x64,
+    windows = system == .windows,
     polishes = true,
     crew = Commands.deep_crew(&m),
   ))
@@ -257,7 +267,7 @@ positional fn planned(
 ) -> bool {
   let words = stack([
     one.name,
-    Systems.word_of(Systems.own),
+    if asked.is_web then "web" else if asked.is_windows then "windows" else "linux",
     if asked.through == .web then "web" else if asked.through == .wide then "wide" else "",
     asked.out,
   ])
@@ -286,6 +296,7 @@ positional fn worlds(
   m: &Shell.Shell,
   s: &Standing.Store,
   paths: [Shell.Path],
+  system: Systems.System,
   p: &Stores.Play,
   to: &Made,
 ) -> bool {
@@ -294,7 +305,12 @@ positional fn worlds(
   let names = stack(Lists.List(Assembling.Named))
   if not declared(&m, &s, sources.used(), &names) { return false }
   // The node keeps the code of this processor, as the old compiler builds it.
-  let asked = stack(Assembling.Asked(out = p.root, is_windows = Systems.own == .windows, is_store = true))
+  let asked = stack(Assembling.Asked(
+    out = p.root,
+    is_web = system == .web,
+    is_windows = system == .windows,
+    is_store = true,
+  ))
   asked.through = if p.through == .web then .web else if p.through == .wide then .wide else .nothing
   for one in names.used() {
     if one.is_node { continue }
@@ -316,21 +332,86 @@ positional fn asked_data(m: &Shell.Shell, bytes: [u8], to: &Lists.List([u8])) {
   for one in data { if not any(for had in to.used() { had == one.key }) { m.room.push(&to, m.room.copy(one.key)) } }
 }
 
-// Makes the plan of the node into the store of [p], and returns its digest, or nothing once it said why there is none.
-positional fn node(
+/// Makes the plan of the node for [system] into the store of [p], and returns its digest, or nothing once it said why
+/// there is none.
+export positional fn node(
   m: &Shell.Shell,
   s: &Standing.Store,
   home: [u8],
   headless: bool,
+  system: Systems.System,
   p: &Stores.Play,
 ) -> [u8] {
+  if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, p.objects) }
   let sources = stack(Lists.List(Assembling.Source))
-  if not node_sources(&m, home, headless, &sources) { return "" }
-  let asked = stack(Assembling.Asked(out = p.root, is_windows = Systems.own == .windows, is_store = true))
+  if not node_sources(&m, home, headless, system, &sources) { return "" }
+  let asked = stack(Assembling.Asked(
+    out = p.root,
+    is_web = system == .web,
+    is_windows = system == .windows,
+    is_store = true,
+  ))
   let made = stack(Assembling.Planned)
-  let one = stack(Assembling.Named(name = Systems.node_of(Systems.own), is_node = true))
+  let one = stack(Assembling.Named(name = Systems.node_of(system), is_node = true))
   if not planned(&m, &s, sources.used(), one, &asked, p.objects, &made) { return "" }
   return made.digest
+}
+
+// Copies the objects of the node that came along to [objects], and returns the digest of its plan, whose digits are
+// [plan].
+positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8]) -> [u8] {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([home, shipped, "/objects"]), false, &files) { return "" }
+  for one in files.used() {
+    let to = m.room.joined([objects, "/", Paths.name_of(one.text)])
+    if Shell.is_file(to) { continue }
+    if not m.write(to, m.read(one.text) else "", false) { return "" }
+  }
+  let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
+  if not Texts.read_hex(text = plan, to = &digest) { return "" }
+  // What leads from the plan to its code table lies beside the folder of the objects.
+  let text = m.read(m.room.joined([home, shipped, "/code"])) else ""
+  if not m.write(m.room.joined([Paths.folder_of(objects), "/code/web/", plan]), text, false) { return "" }
+  return digest
+}
+
+/// Makes the store in which [system] plays the world in [folder] from its beginning, under [out], and returns where
+/// that is, or `none` once it said why there is none.
+export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: Systems.System) -> [u8]? {
+  let s = stack(Standing.Store)
+  Standing.open(&m, out, &s)
+  let p = stack(Stores.Play)
+  let is_done = prepared(&m, &s, folder, out, system, &p)
+  Standing.close(&m, &s)
+  Stores.leave(&m)
+  if not is_done { return none }
+  return p.root
+}
+
+positional fn prepared(
+  m: &Shell.Shell,
+  s: &Standing.Store,
+  folder: [u8],
+  out: [u8],
+  system: Systems.System,
+  p: &Stores.Play,
+) -> bool {
+  // The seed of a new world is chance.
+  let o = stack(Stores.Options(out = out, fresh = true, headless = true))
+  let paths = stack([Shell.Path(text = folder)])
+  let names = stack(Lists.List(Shell.Path))
+  if not names_of(&m, &s, paths, &names) { return false }
+  if names.count == 0 {
+    return Checkouts.refuse(first = "no world declared in `", second = folder, third = "`") == 0
+  }
+  let saved = stack(Lists.List(Stores.Saved))
+  if Stores.take_inputs(&m, &o) != 0 or Stores.take_store(&m, &o, names.used(), &p, &saved) != 0 { return false }
+  let made = stack(Made)
+  if not worlds(&m, &s, paths, system, &p, &made) { return false }
+  let home = Checkouts.home(&m)
+  let plan = node(&m, &s, home, false, system, &p)
+  let program = if plan == "" then "" else host(&m, home, system, &s)
+  return program != "" and Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), system) == 0
 }
 
 // The names of the worlds of [paths] in order, which the store is called by.
@@ -431,12 +512,12 @@ positional fn play_in(
   if o.joins and not Stores.join(&m, &p, names.used(), &saved) { return 1 }
   if not takes_over(&m, p.root, saved.used()) { return 1 }
   let made = stack(Made)
-  if not worlds(&m, &s, paths.used(), &p, &made) { return 1 }
+  if not worlds(&m, &s, paths.used(), Systems.own, &p, &made) { return 1 }
   m.lap("the plans of the worlds")
-  let plan = node(&m, &s, home, o.headless, &p)
+  let plan = node(&m, &s, home, o.headless, Systems.own, &p)
   if plan == "" { return 1 }
   m.lap("the plan of the node")
-  let program = host(&m, home, &s)
+  let program = host(&m, home, Systems.own, &s)
   if program == "" { return 1 }
   Standing.put(&m, &s)
   m.lap("the host")
@@ -500,7 +581,7 @@ positional fn play_in(
     }
     if Stores.tend(&m, &p, &f, process, &watch, paths.used(), known.used()) {
       let edited = stack(Made)
-      if worlds(&m, &s, paths.used(), &p, &edited) and Stores.publish(&m, p.root, edited.worlds.used()) {
+      if worlds(&m, &s, paths.used(), Systems.own, &p, &edited) and Stores.publish(&m, p.root, edited.worlds.used()) {
         say_plans(&m, edited.worlds.used())
         // Those of earlier edits stay, since the log can still say that a world took one ([Stores.Edited]).
         for one in edited.worlds.used() {
