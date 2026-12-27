@@ -226,6 +226,12 @@ const keeping: [[u8]] = [
   "aesd",
 ]
 
+// `msr DIT, #1` and `msr DIT, #0`, whose operands are part of the opcode (Arm ARM C6.2, MSR (immediate)).
+const evens: u32 = 0xD503415F
+const evens_no_more: u32 = 0xD503405F
+// The number by which `mrs` and `msr` name DIT, S3_3_C4_C2_5.
+const even_time: u32 = 0x5A15
+
 // An instruction is a word of 4 bytes, and the field of a register in it has five bits.
 const word_bytes: u32 = 4
 const last_register: u32 = 31
@@ -382,6 +388,15 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   let bytes = code[at..sat(at + word_bytes)] else { return false }
   if length(bytes) < word_bytes { return false }
   let word = load(u32, bytes)
+  if word == evens or word == evens_no_more {
+    to.length = word_bytes
+    to.flows = .on
+    to.is_same_time = true
+    to.is_number = true
+    to.value = if word == evens then Lastcheck.is_even else 0
+    to.writes = Lastcheck.bit(Lastcheck.even_time)
+    return true
+  }
   let row = Arm64Instructions.read(word, true) else { return false }
   let name = Arm64Instructions.name_of(row)
   let operands = Arm64Instructions.operands_of(row)
@@ -494,6 +509,18 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   if line.sets_flags { to.writes = to.writes | Lastcheck.flag_bit }
   // A register of the system can be the one that has the flags.
   if line.reads_flags or name == "mrs" { to.reads = to.reads | Lastcheck.flag_bit }
+  if (name == "mrs" or name == "msr") and Arm64Instructions.field(row, word, 'i') == even_time {
+    let own = Lastcheck.bit(numbered(row, word, 'd'))
+    let mode = Lastcheck.bit(Lastcheck.even_time)
+    to.is_same_time = true
+    to.is_moving = true
+    to.has_base = true
+    to.reads = if name == "mrs" then mode else own
+    to.writes = if name == "mrs" then own else mode
+    to.base = wrap(u8(if name == "mrs" then Lastcheck.even_time else numbered(row, word, 'd')))
+    // The zero register switches it off.
+    return numbered(row, word, 'd') != zero
+  }
   let n = numbered(row, word, 'n')
   let m = numbered(row, word, 'm')
   let shift = Arm64Instructions.field(row, word, 's')

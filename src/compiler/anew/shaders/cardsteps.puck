@@ -110,10 +110,10 @@ export positional fn why(step: Pir.Step, kind: Kinds.Kind) -> [u8] {
       else if op == .rank then "`rank`"
       else if op == .lookup then "a table"
       else if op == .reveal then "`reveal`"
-      else if op == .deposit or op == .gather then "`deposit` and `extract` in the function body"
-      else if op.within(.convert, .raw) then "a conversion between numbers of its types in the function body"
-      else if kind.is_fixed() then "this operation on fixed-point numbers in the function body"
-      else "this operation on integers in the function body"
+      else if op == .deposit or op == .gather then "`deposit` or `extract`"
+      else if op.within(.convert, .raw) then "this numeric conversion"
+      else if kind.is_fixed() then "this fixed-point operation"
+      else "this integer operation"
 }
 
 example {

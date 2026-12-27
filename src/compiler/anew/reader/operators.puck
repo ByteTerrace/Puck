@@ -201,18 +201,18 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
     return
   }
   if found.is == .nothing {
-    c.s.tell(.T022, node, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
+    c.s.tell(.T022, node, "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
     return
   }
   if found.is == .exact {
     if to.form == .plain and to.kind == .bool {
-      c.s.tell(.T001, node, "This place needs `bool`, but `{}` is a number\nplaceholder: false", "", "")
+      c.s.tell(.T001, node, "A `bool` is required here, but `{}` is a number\nplaceholder: false", "", "")
       return
     }
     c.s.tell(
       .T001,
       node,
-      "This place needs `{a}`, but the value has type `{b}`",
+      "This value must have type `{a}` but has type `{b}`",
       Typing.told(&c.s, type),
       if c.s.m.exacts.is_whole(found.exact) then "integer" else "decimal",
     )
@@ -223,7 +223,7 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
     c.s.tell(
       .T032,
       node,
-      "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
       "",
       "",
     )
@@ -233,7 +233,7 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
     c.s.tell(
       .T001,
       node,
-      "This place takes another value that may be `none`\nhelp: Open this one with `if let`, and give what fits the place.\nplaceholder: none",
+      "These optional types differ\nhelp: Use `if let` and convert the value.\nplaceholder: none",
       "",
       "",
     )
@@ -241,13 +241,13 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
   }
   if tells_secrecy(&c, found.type, type, node) { return }
   if Typing.told(&c.s, type) == Typing.told(&c.s, found.type) {
-    c.s.tell(.T001, node, "The limits or arguments of `{a}` do not match this place", Typing.told(&c.s, type), "")
+    c.s.tell(.T001, node, "The bounds or type arguments of `{a}` differ", Typing.told(&c.s, type), "")
     return
   }
   c.s.tell(
     .T001,
     node,
-    "This place needs `{a}`, but the value has type `{b}`",
+    "This value must have type `{a}` but has type `{b}`",
     Typing.told(&c.s, type),
     Typing.told(&c.s, found.type),
   )
@@ -330,7 +330,7 @@ export positional fn is_too_long(c: &Writing.Writer, node: u32) -> bool {
     c.s.tell(
       .R016,
       at,
-      "Decimal literal `{}` has more than nine fractional digits\nhelp: Round it to at most nine places before using it in a formula.\nplaceholder: 0.0",
+      "`{}` has more than nine fractional digits\nhelp: Round to nine decimal places.\nplaceholder: 0.0",
       "",
       "",
     )
@@ -365,7 +365,7 @@ export positional fn constant_in(c: &Writing.Writer, number: Exacts.Number, type
     c.s.tell(
       .T003,
       node,
-      "`{a}` needs a whole number, but `{}` has a fractional part\nplaceholder: 0",
+      "`{a}` needs an integer, but `{}` has a fractional part\nplaceholder: 0",
       Typing.told(&c.s, type),
       "",
     )
@@ -496,8 +496,8 @@ export positional fn apart(c: &Writing.Writer, a: u32, b: u32, node: u32) {
     .T001,
     node,
     if is_number
-        then "The two sides have different types, `{a}` and `{b}`\nhelp: Convert one side to the type of the other."
-        else "The two sides have different types, `{a}` and `{b}`",
+        then "The operands have different types, `{a}` and `{b}`\nhelp: Convert one to match the other."
+        else "The operands have different types, `{a}` and `{b}`",
     x,
     y,
   )
@@ -518,7 +518,7 @@ positional fn called_for(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .N008,
     node,
-    "Expected a value, but `{a}` is a function\nhelp: Call it with arguments.\nplaceholder: 0",
+    "`{a}` is a function\nhelp: Call it with arguments to get a value.\nplaceholder: 0",
     c.s.tree.text_of(node),
     "",
   )
@@ -534,7 +534,7 @@ positional fn no_number(c: &Writing.Writer, found: Writing.Found, node: u32) {
     c.s.tell(
       .T001,
       node,
-      "A call that gives nothing cannot supply this operand\nhelp: Use a call that returns a value.",
+      "This call has no result\nhelp: Use a function that returns a value.",
       "",
       "",
     )
@@ -558,8 +558,8 @@ positional fn no_number(c: &Writing.Writer, found: Writing.Found, node: u32) {
     .T006,
     node,
     if is.kind == .bool and is.form == .plain
-        then "This operation needs numbers, but an operand has type `{a}`\nhelp: With `bool` use `and`, `or`, `not`, `==` and `!=`."
-        else "This operation needs numbers, but an operand has type `{a}`",
+        then "This operation needs numbers, but one operand is `{a}`\nhelp: For `bool`, use a logical operator."
+        else "This operation needs numbers, but one operand is `{a}`",
     Typing.told(&c.s, found.type),
     "",
   )
@@ -612,8 +612,8 @@ export positional fn arithmetic(
       .T001,
       node,
       if due.is_float()
-          then "This calculation combines an integer and a floating-point number\nhelp: Convert the integer to `float32` before calculating.\nplaceholder: 0"
-          else "This calculation combines an integer and a decimal\nhelp: Convert the integer to `fixed64` before calculating.\nplaceholder: 0",
+          then "This mixes an integer and a float\nhelp: Convert the integer to `float32` first.\nplaceholder: 0"
+          else "This mixes an integer and a decimal\nhelp: Convert the integer to `fixed64` first.\nplaceholder: 0",
       "",
       "",
     )
@@ -632,7 +632,7 @@ positional fn storage(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .T005,
     node,
-    "`fixed32` is for storage and has no arithmetic operators\nhelp: Convert it to `fixed64` before doing arithmetic.\nplaceholder: 0",
+    "`fixed32` is a storage type\nhelp: Convert it to `fixed64` before doing arithmetic.\nplaceholder: 0",
     "",
     "",
   )
@@ -654,7 +654,7 @@ export positional fn dropped(c: &Writing.Writer, found: Writing.Found, kind: Kin
   c.s.tell(
     .T001,
     node,
-    "Integer division dropped the fraction this expression needs\nhelp: Convert an operand to `{a}` before dividing.\nplaceholder: 0",
+    "Integer division drops the fraction\nhelp: Convert an operand to `{a}` before dividing.\nplaceholder: 0",
     kind.name(),
     "",
   )
@@ -749,7 +749,7 @@ export positional fn zero(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .R002,
     node,
-    "Cannot prove that the divisor is nonzero\nhelp: Use a divisor that is not zero.\nplaceholder: 1",
+    "The divisor may be zero\nhelp: Check for zero before dividing.\nplaceholder: 1",
     "",
     "",
   )
@@ -774,7 +774,7 @@ positional fn whole_only(c: &Writing.Writer, op: Core.Op, node: u32) {
   c.s.tell(
     .T006,
     node,
-    "This operator needs integer operands\nhelp: Multiply or divide instead, or convert to integers first.\nplaceholder: 0",
+    "This operator needs integers\nhelp: Convert the operands to integers first.\nplaceholder: 0",
     "",
     "",
   )
@@ -1190,7 +1190,7 @@ positional fn formula_of(c: &Writing.Writer, step: Core.Step, all: [u32], unit: 
     c.s.tell(
       .R016,
       d.node,
-      "Cannot fit the bounds of {a} in a 256-bit formula\nhelp: Narrow the inputs or round an intermediate result before the next operation.\nplaceholder: 0.0",
+      "The bounds of {a} exceed 256 bits\nhelp: Round an intermediate result first.\nplaceholder: 0.0",
       c.s.quoted(d.node, "this expression"),
       "",
     )
@@ -1308,7 +1308,7 @@ positional fn turned(c: &Writing.Writer, op: Core.Op, found: Writing.Found, node
     c.s.tell(
       .T005,
       node,
-      "`fixed32` is for storage and has no arithmetic operators\nhelp: Convert it to `fixed64` before doing arithmetic.\nplaceholder: 0",
+      "`fixed32` is a storage type\nhelp: Convert it to `fixed64` before doing arithmetic.\nplaceholder: 0",
       "",
       "",
     )
@@ -1339,7 +1339,7 @@ export positional fn complement(c: &Writing.Writer, found: Writing.Found, node: 
     c.s.tell(
       .T039,
       node,
-      "The number of bits to invert depends on the type of `{b}`\nhelp: Give it a width, as in `{a}({b})`.\nplaceholder: ~{a}({b})",
+      "The bit width of `{b}` is unknown\nhelp: Specify the type, as in `{a}({b})`.\nplaceholder: ~{a}({b})",
       "u32",
       c.s.tree.text_of(x),
     )

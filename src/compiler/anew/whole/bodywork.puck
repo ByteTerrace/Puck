@@ -60,7 +60,7 @@ export positional fn written(c: &Writing.Writer, at: u32) {
       c.s.tell_at(
         .A007,
         c.s.tree.node(f.node).first,
-        "A path through `{a}` ends without a result\nhelp: Return a value on every path.",
+        "`{a}` can end without a result\nhelp: Return a value on every path.",
         c.s.text(f.name),
         "",
       )

@@ -69,7 +69,7 @@ positional fn note(c: &Writing.Writer, all: &Lists.List(u32), name: [u8], node: 
       c.s.tell(
         .F002,
         node,
-        "Cannot retire `{a}` because it is already declared\nnote: Declaring a retired name again reuses its saved identity.\nhelp: Keep only one declaration for the saved name `{a}`.",
+        "`{a}` is still declared\nnote: Retirement reserves its name.\nhelp: Keep one declaration of `{a}`.",
         name,
         "",
       )
@@ -77,7 +77,7 @@ positional fn note(c: &Writing.Writer, all: &Lists.List(u32), name: [u8], node: 
       c.s.tell(
         .F001,
         node,
-        "`{a}` cannot be used in `from` because it is already declared\nnote: Saved identities cannot be reused.\nhelp: Remove `from {a}`, or replace the old declaration to rename it.",
+        "`{a}` is still declared\nnote: Saved names cannot be reused.\nhelp: Remove `from {a}`.",
         name,
         "",
       )

@@ -164,7 +164,7 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
   let t = &table(&p)[0] else { return }
   let at = Files.read(source = text, asked = .tree, by = &by)
   if u64(at) == 0 {
-    complain(&p, path, "the file cannot be read")
+    complain(&p, path, "cannot read this file")
     return
   }
   let file = &view_from_pointer(&[Files.File], at, 1)[0]
@@ -367,7 +367,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     p.faulty.truncate(faulty)
   }
   if p.again {
-    complain(&p, "puckc", "a fault of puckc: tests ask for more to be written each time they are read")
+    complain(&p, "puckc", "puckc bug reading tests. Report with the smallest failing program")
     return false
   }
   // What is known of where views lie, which the checks of every module read.
@@ -583,7 +583,7 @@ positional fn read_unit(
   while true bound most_readings {
     let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
     if u64(place) == 0 {
-      complain(&p, unit.path, "the system gives no memory for the module")
+      complain(&p, unit.path, "out of memory reading this module")
       return false
     }
     let to = &view_from_pointer(&[Reading.Read], place + 4096, 1)[0]
@@ -620,11 +620,11 @@ positional fn read_unit(
     unit.state = 2
     p.room.push(&p.order, k)
     shows(&p, k, &to)
-    if not is_whole { complain(&p, unit.path, "the system gives no memory for the module") }
+    if not is_whole { complain(&p, unit.path, "out of memory reading this module") }
     if not names.reads_tests { Reading.settle(&to) }
     return is_whole
   }
-  complain(&p, unit.path, "a fault of puckc: the module asks for more to be written each time it is read")
+  complain(&p, unit.path, "puckc bug reading module. Report with the smallest failing program")
   return false
 }
 
@@ -662,7 +662,7 @@ positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
   if made == null { return false }
   let parsed = &view_from_pointer(&[Grammar.Parsed], made, 1)[0]
   if not Grammar.read(source = joined, to = &parsed, from = &p.room.from) {
-    complain(&p, unit.path, "a fault of puckc: what it wrote for the module cannot be read")
+    complain(&p, unit.path, "puckc bug reading generated code. Report with the smallest failing program")
     return false
   }
   unit.parsed = u64(made)
@@ -733,7 +733,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
   let m = &c.s.m
   let count = min(m.functions.count, Vetting.most)
   if m.functions.count > Vetting.most {
-    complain(&p, unit.path, "a module has more functions than can be checked")
+    complain(&p, unit.path, "this module exceeds the function limit")
     return true
   }
   unit.secret = p.room.zeros(count)
@@ -811,7 +811,7 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   if m.stops != 0 {
     let at = tree.span(m.stops_at)
     place(&p, unit.path, tree.tokens.source, at.start)
-    p.room.push_all(&p.messages, "STOP: ")
+    p.room.push_all(&p.messages, "STOP: Report this puckc bug with the smallest failing program. ")
     p.room.push_all(&p.messages, t.run(m.stops))
     p.room.push(&p.messages, '\n')
     p.wrong = sat(p.wrong + 1)

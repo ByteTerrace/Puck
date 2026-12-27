@@ -52,7 +52,7 @@ positional fn counts_by_name(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .R013,
     node,
-    "A call gives a number for a type only by the name of a constant\nhelp: Name it in a `const`, and write that name here.\nplaceholder: 1",
+    "A numeric type argument needs a named constant\nhelp: Declare it with `const` and pass its name.\nplaceholder: 1",
     "",
     "",
   )

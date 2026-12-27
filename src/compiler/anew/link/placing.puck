@@ -220,9 +220,9 @@ positional fn make(
   }
   var f = m.functions.get(asked.row - 1) else { return false }
   if f.sound == .gone {
-    told.write("the code of `")
+    told.write("puckc bug generating code for `")
     told.write(text)
-    told.write("` is neither cached nor can it be made, which is a fault of puckc")
+    told.write("` after a cache miss. Report with the smallest failing program")
     return false
   }
   // Its code cannot follow from its name, nor from more of the other functions than callers may ask.
@@ -263,9 +263,9 @@ positional fn piece(
   if asked.key != "" {
     let text = Kept.written(&passing, &made)
     if asked.there != "" and asked.there != text {
-      told.write("the code of `")
+      told.write("puckc bug verifying cached code for `")
       told.write(Pir.text(of = &m, symbol = asked.name))
-      told.write("` that was cached is not what is made now. Something reads what its key leaves out")
+      told.write("`. A fresh build differs. Report with the smallest failing program")
       return none
     }
     if asked.there == "" and text != "" { cache.put(asked.key, text) }
@@ -607,7 +607,7 @@ positional fn put_veneer(
   l.bench.emitting.reset(0)
   Targets.veneer(to.which, 1, &l.bench.emitting.source, &out)
   if out.fault != .none {
-    told.write("room The program is larger than its calls reach: a fault of puckc for this target")
+    told.write("room puckc bug linking calls beyond this target's range. Report with a minimal program")
     return none
   }
   Pushes.fill_to(&l.room, &to.text, max(out.line, 1), 0xCC)
@@ -650,7 +650,7 @@ positional fn lay_out(
     total = sat(total + length(one.bytes))
   }
   if total >= 0x7FFFF000 {
-    told.write("EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
+    told.write("EXE09 Program size exceeds the limit of 2147479551 bytes")
     return false
   }
   let reach: u64 = clamp(Targets.reach(to.which))
@@ -708,7 +708,7 @@ positional fn lay_out(
   for x in inside.used() {
     let place = Linked.entry(&p.at, x.symbol)
     if place == 0 {
-      told.write("room A function that is called has no place: a fault of puckc")
+      told.write("room puckc bug linking a missing function. Report with a minimal program")
       return false
     }
     let offset = p.offsets[place - 1] else { return false }
@@ -723,7 +723,7 @@ positional fn lay_out(
       break
     }
     if not found {
-      told.write("room A call reaches further than the processor can: a fault of puckc")
+      told.write("room puckc bug linking an out-of-range call. Report with a minimal program")
       return false
     }
   }
@@ -791,7 +791,7 @@ export positional fn link(
   // A slot that only the other target calls has its thunks here too.
   for k in 0..l.platforms.count { l.slot(&m, &r, l.platforms.get(k) else 0) }
   if not l.gather(&m, &r, wide, &cache, &told, &by) {
-    if l.room.short { told.write("the system gives no memory for the code") }
+    if l.room.short { told.write("out of memory linking code") }
     return false
   }
   let p = stack(Plan)
@@ -810,12 +810,12 @@ export positional fn link(
     }
   }
   if not l.measure(&m, &p) {
-    told.write("the system gives no memory for the code")
+    told.write("out of memory linking code")
     return false
   }
   l.join(&m, &p)
   if not l.lay_out(&m, &p, &to, &told) {
-    if l.room.short { told.write("the system gives no memory for the code") }
+    if l.room.short { told.write("out of memory linking code") }
     return false
   }
   for one in l.platforms.used() { l.room.push(&to.platforms, one) }
@@ -833,7 +833,7 @@ export positional fn link(
     enter(&l.room, &to.placed_at, one.name, wrap(l.room.put(&to.functions, place) + 1))
   }
   l.lay_tables(&m, &p, &to)
-  if l.room.short { told.write("the system gives no memory for the code") }
+  if l.room.short { told.write("out of memory linking code") }
   return not l.room.short
 }
 

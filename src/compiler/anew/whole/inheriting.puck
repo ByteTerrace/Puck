@@ -75,7 +75,7 @@ positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
     s.tell(
       .A002,
       node,
-      "`migrate` does not cover {a}\nnote: No automatic migration derives this from the running state.\nhelp: Assign it in this `migrate` block.",
+      "`migrate` omits {a}\nnote: Automatic migration cannot supply it.\nhelp: Assign it in `migrate`.",
       names.used(),
       "",
     )
@@ -139,9 +139,9 @@ positional fn assigned(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool])
   let part = w.fields[nth] else { return }
   if s.row(part.type).traits & .in_place != .none { return }
   let was = given[nth] else false
-  let say: [u8] = if was then "`migrate` assigns state field `{a}` more than once\nhelp: Compute the final value in a local and assign it once."
-      else if w.looped then "`migrate` cannot assign state field `{a}` inside a loop\nhelp: Compute the final value in a local and assign it once."
-      else if root != target then "`migrate` must assign state field `{a}` whole, not in part\nhelp: Compute the final value in a local and assign it once."
+  let say: [u8] = if was then "`migrate` sets `{a}` twice\nhelp: Compute the value in a local and set it once."
+      else if w.looped then "`migrate` sets `{a}` inside a loop\nhelp: Assign the field once after the loop."
+      else if root != target then "`migrate` sets only part of `{a}`\nhelp: Assign the complete field once."
       else ""
   if say != "" {
     s.tell(.A002, target, say, s.word(root, 0), "")

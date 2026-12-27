@@ -35,7 +35,7 @@ export positional fn no_room_in(c: &Writing.Writer, node: u32) -> Writing.Found 
   c.s.tell(
     .T011,
     node,
-    "A writable view needs room to store changes, and a list provides none\nhelp: Pass a writable buffer.\nplaceholder: []",
+    "A list cannot supply writable storage\nhelp: Pass a writable buffer.\nplaceholder: []",
     "",
     "",
   )
@@ -117,7 +117,7 @@ export positional fn tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Found {
     c.s.tell(
       .T004,
       node,
-      "`{a}` needs {number} lanes\nhelp: Give one number per lane or repeat one number with the constructor.\nplaceholder: {a}(0)",
+      "`{a}` needs {number} lanes\nhelp: Supply one number per lane.\nplaceholder: {a}(0)",
       Typing.told(&c.s, type),
       "",
     )
@@ -172,7 +172,7 @@ export positional fn own_tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Fou
       c.s.tell(
         .T001,
         state.nodes.get(k) else node,
-        "A tuple holds numbers, but one part has type `{a}`\nhelp: Give each part a `let` of its own.",
+        "A tuple needs numbers, but one value has type `{a}`\nhelp: Bind each value with `let`.",
         Typing.told(&c.s, one.type),
         "",
       )
@@ -222,7 +222,7 @@ export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps
   state.keeps = keeps
   state.is_done = true
   if is.form != .view and is.form != .array {
-    c.s.tell(.T011, node, "Expected `{a}`, but found a list", Typing.told(&c.s, type), "")
+    c.s.tell(.T011, node, "This value must be `{a}`, but it is a list", Typing.told(&c.s, type), "")
     state.made = c.broken()
     return state
   }
@@ -231,7 +231,7 @@ export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps
     c.s.tell(
       .T011,
       node,
-      "A list built with `for` must be a constant table\nhelp: Give the table a name with `const` and pass its name.\nplaceholder: []",
+      "A list built with `for` needs a constant table\nhelp: Declare it with `const`.\nplaceholder: []",
       "",
       "",
     )

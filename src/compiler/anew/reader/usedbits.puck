@@ -33,7 +33,7 @@ export positional fn said(c: &Writing.Writer, node: u32, type: u32, member: bool
     c.s.tell(
       .T051,
       node,
-      "Only a member of a struct says how many of its bits are used\nhelp: Put the array into a struct, as in `struct Seats { taken: [u64; 2] bits 100 }`, and that into the state.",
+      "Only struct members can declare a bit count\nhelp: Put the array in a struct.",
       "",
       "",
     )
@@ -44,7 +44,7 @@ export positional fn said(c: &Writing.Writer, node: u32, type: u32, member: bool
     c.s.tell(
       .T051,
       node,
-      "`{}` counts the bits of an array of unsigned whole numbers without a range, and this is `{a}`\nhelp: Give the member such a type, as in `[u64; 2] bits 100`.",
+      "`{}` needs an unsigned array, but has `{a}`\nhelp: Use a type without a range like `[u64; 2]`.",
       Typing.told(&c.s, type),
       "",
     )
@@ -55,7 +55,7 @@ export positional fn said(c: &Writing.Writer, node: u32, type: u32, member: bool
     c.s.tell(
       .T051,
       one,
-      "`{}` is no constant whole number from 1 on, so it does not say how many bits are used\nhelp: Write a number, the name of a constant, or what is made of a number that the declaration leaves open.\nplaceholder: 1",
+      "`{}` must be a positive integer constant\nhelp: Specify a bit count of at least one.\nplaceholder: 1",
       "",
       "",
     )
@@ -105,8 +105,8 @@ positional fn is_exact(c: &Writing.Writer, node: u32, type: u32, bits: u32, widt
       .T051,
       node,
       if u64(used) > sat(u64(count) * width)
-          then "`{}` says {a} bits{b}, and the array has {c}\nhelp: Give it more elements: {d}."
-          else "`{}` says {a} bits{b}, and the array has {c}, so whole elements are not used\nhelp: Give it fewer elements: {d}.",
+          then "`{}` needs {a} bits{b} but the array holds {c}\nhelp: Increase its length to {d}."
+          else "`{}` uses {a} bits{b} but the array holds {c}\nhelp: Reduce its length to {d}.",
       c.s.kept.decimal(used),
       whose,
     )
@@ -174,7 +174,7 @@ positional fn unproved(c: &Writing.Writer, node: u32, bits: u32, width: u32) {
   c.s.tell(
     .T051,
     node,
-    "Cannot prove that the array has just the elements that `{}` takes, for all numbers that the declaration allows\nhelp: Write its length as `{a}`.",
+    "The array length may not match `{}` for every parameter\nhelp: Use length `{a}`.",
     length,
     "",
   )
@@ -227,7 +227,7 @@ export positional fn begins(c: &Writing.Writer, node: u32, own: Types.Part) {
     c.s.tell(
       .T051,
       node,
-      "The last element of `{}` has a bit that the member does not use\nhelp: Say more bits, or leave out the bits that are past those.",
+      "The last element of `{}` sets an unused bit\nhelp: Clear all bits past the declared count.",
       "",
       "",
     )

@@ -45,7 +45,7 @@ export positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
   let name = c.s.word(node, 2)
   let m = &c.s.home_of(at)[0] else { return c.broken() }
   if there.means == .type {
-    c.s.tell(.N008, node, "Expected a value, but `{a}` is a type\nplaceholder: 0", name, "")
+    c.s.tell(.N008, node, "`{a}` names a type where a value is needed\nplaceholder: 0", name, "")
     return c.broken()
   }
   let near = Naming.near_shown(&c.s, &m, .constant, name)
@@ -72,7 +72,7 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     c.s.tell(
       .N010,
       node,
-      "Module `{a}` does not export its state\nhelp: Call one of its functions, or add `export state` in `{a}`.\nplaceholder: 0",
+      "Module `{a}` keeps its state private\nhelp: Call an exported function in `{a}`.\nplaceholder: 0",
       c.s.text(is.home),
       "",
     )
@@ -104,7 +104,7 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
       .N010,
       node,
       if length(name) > 1
-          then "Vector `{a}` has no lane `{b}`\nhelp: Write several lanes in parentheses, as in `(v.y, v.x)`.\nplaceholder: x"
+          then "Vector `{a}` has no lane `{b}`\nhelp: Group lanes in parentheses, as in `(v.y, v.x)`.\nplaceholder: x"
           else "Vector `{a}` has no lane `{b}`\nplaceholder: x",
       Typing.told(&c.s, found.type),
       name,
@@ -115,7 +115,7 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     c.s.tell(
       .T032,
       c.s.first(node),
-      "This value may be `none`, which has no members\nhelp: Open it first, as in `if let one = {}`, and take the member of `one`.",
+      "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.",
       "",
       "",
     )
@@ -242,7 +242,7 @@ positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning) -> B
   let is = c.s.row(type).is
   if is.form == .choice { return Behind(made = Constructing.begins_variant(&c, node, nowhere, type).made) }
   if type == c.s.desk.unknown { return Behind(made = c.broken()) }
-  c.s.tell(.N008, c.s.first(node), "Expected a value, but `{a}` is a type\nplaceholder: 0", c.s.word(node, 0), "")
+  c.s.tell(.N008, c.s.first(node), "`{a}` names a type where a value is needed\nplaceholder: 0", c.s.word(node, 0), "")
   return Behind(made = c.broken())
 }
 
@@ -261,7 +261,7 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
         c.s.tell(
           .T037,
           base,
-          "Redundant enum qualifier `{}`\nhelp: This place already gives the enum type.\nfix: ",
+          "The enum qualifier `{}` is redundant\nhelp: Omit the type before the dot.\nfix: ",
           c.s.word(base, 0),
           "",
         )

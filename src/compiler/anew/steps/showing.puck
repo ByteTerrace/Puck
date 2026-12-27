@@ -31,6 +31,10 @@ const results: u8 = 2
 const number: u8 = 3
 const asked: u8 = 4
 const constants: u8 = 5
+const texts: u8 = 6
+
+// The most elements among which a card chooses by comparisons.
+const most_chosen: u32 = 1024
 
 positional fn shot_of(w: &Weaving.Loom, value: u32) -> Shots.Shot? {
   if let had = noted(&w, value) { return had }
@@ -116,11 +120,14 @@ positional fn replayed(w: &Weaving.Loom, v: u32) -> Shots.Shot? {
     at = w.l.body.read(w.l.body.maker(at), 0)
   }
   let root = w.l.body.maker(at)
-  if root.op != .table and root.op != .sample { return none }
-  var found = if root.op == .table then Shots.Shot(what = constants, of_kernel = root.number)
-      else if root.sort == u8(rank(Modules.Reads.computed)) then
-          Shots.Shot(what = results, when = root.sort, of_kernel = root.number)
-      else located(&w, w.l.body.read(root, 0), root.sort) else { return none }
+  var found = Shots.Shot(what = if root.op == .text then texts else constants, of_kernel = root.number)
+  if root.op == .sample and root.sort == u8(rank(Modules.Reads.computed)) {
+    found = Shots.Shot(what = results, when = root.sort, of_kernel = root.number)
+  } else if root.op == .sample {
+    found = located(&w, w.l.body.read(root, 0), root.sort) else { return none }
+  } else if root.op != .table and root.op != .text {
+    return none
+  }
   for k in 0..ways.count {
     let way = ways.get(ways.count - 1 - k) else { return none }
     let step = w.l.body.maker(way)
@@ -214,6 +221,11 @@ positional fn further(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot, base: 
   if own.op == .whole { return one }
   let by = l.body.read(own, 1)
   let nth = l.as_type(by, Pir.single(kind = .u32))
+  // A text is one row of bytes.
+  if from.what == texts {
+    one.index = nth
+    return one
+  }
   if from.what == constants {
     // The elements of a table of arrays lie one behind the other.
     let word = Pir.single(kind = .u32)
@@ -283,7 +295,7 @@ export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32)
   let atoms = types.atoms(type)
   var width: u32 = 0
   for one in atoms { width = sat(width + max(types.row(one).is.lanes, 1)) }
-  let count = u32(min(length(numbers) / max(width, 1), 1024))
+  let count = u32(min(length(numbers) / max(width, 1), u64(most_chosen)))
   if count == 0 {
     l.lack(l.at)
     return
@@ -323,6 +335,27 @@ export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32)
   if kind != .none and kind.bytes() < 32 { l.sets(v, made.get(0) else nowhere) } else { l.set_run(v, made.used()) }
 }
 
+// Has the value [v] be the byte at [index] of the text [run]: chosen among all of them, one comparison for each, as
+// an element of a constant table is ([tabled]). A card has no address of a text either.
+positional fn spelled(w: &Weaving.Loom, run: u32, index: u32, v: u32) {
+  let l = &w.l
+  let types = &l.types[0] else { return }
+  let bytes = types.run(run)
+  // As many as [tabled] chooses among.
+  if length(bytes) == 0 or length(bytes) > most_chosen {
+    l.lack(l.at)
+    return
+  }
+  let type = l.class(v)
+  var found = l.constant(type, u32(bytes[length(bytes) - 1] else 0))
+  for j in 1..length(bytes) {
+    let i = length(bytes) - 1 - j
+    let is_it = l.both(.equal, .proved, index, l.constant(l.c.type(index), u32(clamp(i, 0, most_chosen))))
+    found = l.chosen(is_it, l.constant(type, u32(bytes[i] else 0)), found)
+  }
+  l.set(v, found)
+}
+
 // Reads what lies at the place of [from].
 positional fn load(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
   if from.what == results {
@@ -331,6 +364,10 @@ positional fn load(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
   }
   if from.what == constants {
     if from.index == nowhere { w.l.lack(w.l.at) } else { tabled(&w, from.of_kernel, from.index, own.value) }
+    return
+  }
+  if from.what == texts {
+    if from.index == nowhere { w.l.lack(w.l.at) } else { spelled(&w, from.of_kernel, from.index, own.value) }
     return
   }
   let l = &w.l
@@ -395,6 +432,10 @@ export positional fn step(w: &Weaving.Loom, own: Core.Step) -> bool {
     notes(&w, own.value, Shots.Shot(what = constants, of_kernel = own.number))
     return true
   }
+  if own.op == .text {
+    notes(&w, own.value, Shots.Shot(what = texts, of_kernel = own.number))
+    return true
+  }
   if own.op == .input {
     let input = w.inputs[own.number] else { return false }
     return not input.is_number
@@ -407,7 +448,7 @@ export positional fn step(w: &Weaving.Loom, own: Core.Step) -> bool {
       return true
     }
     let root = begins(&w, a).op
-    return root == .state or root == .input
+    return root == .state or root == .input or root == .text
   }
   if own.op == .load {
     let from = shot_of(&w, a) else { return false }

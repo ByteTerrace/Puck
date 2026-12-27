@@ -35,7 +35,7 @@ export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.Buil
     c.s.tell(
       .T024,
       node,
-      if is_order then "`{a}` needs `u8`, `u16`, `u32`, `u64` or an enum or flags stored in one of them, but found `{}`"
+      if is_order then "`{a}` needs `u8`, `u16`, `u32`, `u64` or matching enum or flag storage, but has `{}`"
           else "`{a}` needs `u32` or `u64`, but found `{}`",
       c.s.word(around, 0),
       "",
@@ -49,7 +49,7 @@ export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.Buil
     c.s.tell(
       .T031,
       node,
-      "Some bit patterns are invalid for `{a}` with a range\nhelp: Read it without the range and compare it before use.",
+      "Some bit patterns fall outside the range of `{a}`\nhelp: Read an unrestricted integer and check it.",
       Typing.told(&c.s, type),
       "",
     )
@@ -68,7 +68,7 @@ export positional fn type_of(c: &Writing.Writer, around: u32, own: Builtins.Buil
   c.s.tell(
     .T031,
     node,
-    "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.",
+    "Some bit patterns do not represent `{a}`\nhelp: Read an integer and check it before conversion.",
     Typing.told(&c.s, type),
     "",
   )
@@ -154,7 +154,7 @@ export positional fn made(
       c.s.tell(
         .T031,
         node,
-        "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.",
+        "Some bit patterns do not represent `{a}`\nhelp: Read an integer and check it before conversion.",
         Typing.told(&c.s, type),
         "",
       )
@@ -302,7 +302,7 @@ export positional fn address(c: &Writing.Writer, node: u32, x: u32, found: Writi
   c.s.tell(
     .N008,
     x,
-    "Cannot take the address of this expression\nhelp: Pass a function, table, cell, or memory-backed place.\nplaceholder: null",
+    "This expression has no address\nhelp: Use a function, table, cell or value in memory.\nplaceholder: null",
     "",
     "",
   )

@@ -112,7 +112,7 @@ export positional fn block_begins(
     c.s.tell(
       .T018,
       node,
-      "This block has to name as many values as it is given, which is {a}\nhelp: Write `_` for one that it does not need.",
+      "This block needs {a} names\nhelp: Use `_` for each value you do not need.",
       c.s.kept.decimal(types.count),
       "",
     )

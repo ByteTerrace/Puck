@@ -247,7 +247,7 @@ positional fn kept_value(c: &Writing.Writer, keep: Writing.Keep, node: u32, over
     c.s.tell(
       .A013,
       one.node,
-      "Cannot keep `{a}` across a `wait`\nnote: Before the first wait, the saved fields would break the relation in their type.\nhelp: Give the fields valid defaults or create the value after the wait.\nplaceholder: ",
+      "`{a}` cannot survive `wait`\nnote: Its defaults fail a condition.\nhelp: Create it later.\nplaceholder: ",
       c.s.text(one.name),
       "",
     )

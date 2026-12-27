@@ -16,7 +16,7 @@ export struct Entry { outer: u64 = 0 rest: u64 = 0 }
 /// What a sentence says of its two entries, in the bits 12 to 15 of the first.
 export enum Verb: u32 {
   nothing = 0
-  read = 1      /// The code was read. Of a function without this one nothing is known.
+  read = 1      /// The code was read, all but the [Gaps] in the second. Of a function without this nothing is known.
   puts = 2      /// The second lies in the first from the call on, and with [sure] nothing else does.
   ends = 3      /// The memory that was taken from the first is given back, from the mark on that a parameter says.
   reads = 4     /// What lay there at the call is read,
@@ -26,7 +26,20 @@ export enum Verb: u32 {
   gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
   splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
   takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
+  sides = 12    /// What is put is said once more for either answer to that parameter, a `bool` ([side]).
   reveals = 9   /// The parameter is shown to all, for 1, or what it shows, for 2.
+}
+
+/// Why a function was not judged whole: behind each of these something was passed over that may be wrong. Nobody is told
+/// of it in a message, so whoever builds counts them ([gaps]).
+export flags Gaps: u8 {
+  none = 0
+  places = 1       /// It has to do with more places than are told apart,
+  sentences = 2    /// it does more for its callers than its summary holds,
+  references = 4   /// or has more references into optionals, enums and populations than are told apart.
+  turns = 8        /// A loop was still finding more when it was left.
+  members = 16     /// A struct has more members than are copied one by one,
+  deep = 32        /// or a caller cannot name what lies as deep as something that is read, put or given back.
 }
 
 /// What an entry says beside the parameter, which has the lowest four bits.
@@ -44,6 +57,9 @@ export const result: u64 = 0x400   /// What the function gives, in place of a pa
 export const own: u64 = 0x800      /// Of what ends: only what a block took.
 
 export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
+/// Of the second entry of what is put: that this is so only where the parameter of [Verb.sides] holds, or where it does
+/// not.
+export const side: u64 = 0x600
 /// In place of the parameter with [outside]: what a block gives that the function was handed,
 export const given: u64 = 0xF
 /// or memory that the function took, by the number [inner].
@@ -79,6 +95,18 @@ export positional fn on_param(on: u64) -> u32 { return u32((on >> 1) & 0x1F) - 1
 /// and whether that holds.
 export positional fn on_holds(on: u64) -> bool { return on & 1 != 0 }
 
+/// Which side [Entry.rest] of the second is said for where that parameter holds, or where it does not.
+export positional fn side_of(holds: bool) -> u64 { return if holds then 0x200 else 0x400 }
+
+/// Whether the sentence [of] says that nothing is put.
+export positional fn is_empty(of: Said) -> bool { return of.by.rest & ~side == 0 and of.by.outer == 0 }
+
+/// Which parameter [all] says two sides for, if it does for one.
+export positional fn sided(all: [Modules.Kept]) -> u32? {
+  for one in all { if verb(said(one).what) == u32(Verb.sides) { return param(said(one).what) } }
+  return none
+}
+
 /// Whether [of] says [flag].
 export positional fn has(of: Entry, flag: u64) -> bool { return of.rest & flag != 0 }
 
@@ -104,6 +132,13 @@ export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32)
     return its.keeps.of(there.kept.used()) else []
   }
   return []
+}
+
+/// Why the function that says [all] was not judged whole, or `.none`.
+export positional fn gaps(all: [Modules.Kept]) -> Gaps {
+  var made: Gaps = .none
+  for one in all { if verb(said(one).what) == u32(Verb.read) { made = made | Gaps(u8(said(one).by.rest & 0xFF)) } }
+  return made
 }
 
 /// Whether anybody read the code of what [all] says.

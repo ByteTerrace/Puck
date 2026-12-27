@@ -54,7 +54,7 @@ positional fn block_clashes(
     c.s.tell(
       .T036,
       node,
-      "This block adds or removes members of a population passed to the same call\nhelp: Make these changes after the call returns.",
+      "This block changes membership during the call\nhelp: Add or remove members after the call.",
       "",
       "",
     )
@@ -64,7 +64,7 @@ positional fn block_clashes(
     c.s.tell(
       .T036,
       node,
-      "A call cannot pass both the state and a block that could use it\nhelp: Split the work into separate calls.\nplaceholder: ",
+      "This call passes state twice, once through a block\nhelp: Split the call.\nplaceholder: ",
       "",
       "",
     )
@@ -74,7 +74,7 @@ positional fn block_clashes(
     c.s.tell(
       .T036,
       node,
-      "A call whose block changes a value must stand alone\nhelp: Save the result in a `let` before using it here.\nplaceholder: 0",
+      "A call whose block changes a value must stand alone\nhelp: Bind the result with `let`.\nplaceholder: 0",
       "",
       "",
     )
@@ -87,7 +87,7 @@ positional fn apart(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .T036,
     node,
-    "Pass the state directly to a function that takes `&State`\nhelp: Keep that call on a line of its own, or save its result in a `let`.\nplaceholder: 0",
+    "A call taking `&State` must stand alone\nhelp: Bind its result with `let`.\nplaceholder: 0",
     "",
     "",
   )

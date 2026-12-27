@@ -92,7 +92,7 @@ export positional fn check(s: &Subjects.Subject, f: Modules.Function) {
     s.tell(
       .T036,
       f.node,
-      "A function with `asker` must be exported and take `&State` first\nhelp: Use a named function without open types or a `where` condition.\nplaceholder: ",
+      "An `asker` needs an exported function with `&State` first\nhelp: Use a fixed signature.\nplaceholder: ",
       "",
       "",
     )
@@ -102,7 +102,7 @@ export positional fn check(s: &Subjects.Subject, f: Modules.Function) {
     s.tell(
       .T047,
       fact,
-      "The caller in another world cannot prove this condition\nhelp: Check the inputs in the body instead.",
+      "Other worlds cannot check this condition\nhelp: Check the inputs in the function.",
       "",
       "",
     )
@@ -125,7 +125,7 @@ export positional fn whole(s: &Subjects.Subject, f: Modules.Function, all: u32, 
       s.tell(
         .T035,
         type,
-        if nth + 1 != f.asker then "Only one parameter can say who asks\nplaceholder: u32"
+        if nth + 1 != f.asker then "Only one parameter can name the caller\nplaceholder: u32"
             else "An `asker` needs a range starting at zero\nplaceholder: asker in 0..1",
         "",
         "",

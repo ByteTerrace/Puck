@@ -18,6 +18,7 @@ import Effects
 import Grammar
 import LifetimeTells
 import Lifetimes
+import Lists
 import Memory
 import Modules
 import Revealed
@@ -105,7 +106,6 @@ positional fn publish(
   let f = m.functions.get(at) else { return false }
   let rows = stack([Modules.Kept; 64])
   let all = stack([Summaries.Said; 64])
-  all[0] = Summaries.Said(what = Summaries.as_said(Summaries.Entry(), .read))
   var count: u32 = 1
   for n in 0..min(f.params.count, 16) {
     let shows = ((reveals >> n) & 1) | (((reveals >> (n + 16)) & 1) << 1)
@@ -117,6 +117,9 @@ positional fn publish(
   // What is declared to end is over once all that it reads was read.
   let ends = stack([Summaries.Said; 16])
   let many = min(declared(&types, &m, f, ends), 16)
+  // What does not find room here is passed over by each caller.
+  let gaps = l.gaps | (if l.says + many + count > 64 then Summaries.Gaps.sentences else .none)
+  all[0] = Summaries.Said(what = Summaries.as_said(Summaries.Entry(), .read), by = Summaries.Entry(rest = u64(u8(gaps))))
   for k in 0..min(l.says, sat(64 - count - many)) {
     all[count] = l.said[k] else { break }
     wrap(count += 1)
@@ -207,6 +210,15 @@ export positional fn summaries(
   }
   effects.check(&types, &m, others, &tree, &book)
   return not keep.short
+}
+
+/// Puts the functions of [m] that were not judged whole into [to], by their numbers, in memory of [room].
+export positional fn halves(m: &Modules.Module, to: &Lists.List(u32), room: &Supplies.Supply) {
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.marks & .imported != .none { continue }
+    if Summaries.gaps(f.keeps.of(m.kept.used()) else []) != .none { room.push(&to, k) }
+  }
 }
 
 /// Holds the function [at] of [m] to the rules for lifetimes and for secrets, once all summaries are there. All comes

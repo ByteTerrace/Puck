@@ -6,6 +6,7 @@
 ///
 /// Each costs a few operations of a word or two. A common divisor is looked for only where no factor is 1 or -1.
 module Shorts
+import Bounds
 import Edges
 import Integers
 
@@ -16,13 +17,48 @@ export const most: u32 = 16
 /// 64 bits. A factor times an end takes 121 bits, so sixteen of them and the number fit in 128.
 export const widest: i64 = 1 << 40
 export const furthest: i128 = 1 << 80
-const farthest: i128 = 1 << 100
+export const farthest: i128 = 1 << 100
 
 export struct Short {
   atoms: [u32; most]
   times: [i64 in -widest..=widest; most]
   count: u32 in 0..=most
   plus: i128 in -farthest..=farthest
+}
+
+/// Whether an end fits: it is there, no number reaches it, or it is too long.
+export enum Side { held far unfit }
+
+/// The ends of a range, as far as they fit. Whoever keeps a range keeps these beside it, since a proof asks them for each
+/// atom of each sum.
+export struct Ends {
+  low: i128 in -furthest..=furthest = 0
+  high: i128 in -furthest..=furthest = 0
+  low_is: Side = .held
+  high_is: Side = .held
+}
+
+/// The ends of [range].
+export positional fn ends_of(range: Bounds.Range) -> Ends {
+  return Ends(
+    low = held(range.low) else 0,
+    high = held(range.high) else 0,
+    low_is = side_of(range.low),
+    high_is = side_of(range.high),
+  )
+}
+
+positional fn side_of(end: Edges.End) -> Side {
+  return if end.is_far() then .far else if held(end) == none then .unfit else .held
+}
+
+/// The atom [atom] of a short sum, so many [times], or of a fact where that has it [is_short].
+export struct Term { atom: u32 = 0 times: i64 in -widest..=widest = 0 is_short: bool = true }
+
+/// The atom [atom] so many [times], if that fits.
+export positional fn term(atom: u32, times: i256) -> Term {
+  let short = factor_of(times) else { return Term(atom = atom, is_short = false) }
+  return Term(atom = atom, times = short)
 }
 
 /// How great a sum is at most: [at], or nothing that anybody knows where it [is_open].

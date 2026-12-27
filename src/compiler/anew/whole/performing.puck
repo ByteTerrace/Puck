@@ -91,7 +91,7 @@ positional fn host(m: &Shell.Shell, home: [u8]) -> [u8] {
   if not Assembling.gather(&m, paths.used(), &sources) { return "" }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
-    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
     return ""
   }
   for one in sources.used() { Making.add(&h, one.path, one.text, one.is_asked) }
@@ -194,12 +194,12 @@ positional fn play_in(
   let paths = stack(Lists.List(Shell.Path))
   if not Stores.read_options(&m, words, &o, &paths) { return 2 }
   if o.console or o.json {
-    return Checkouts.refuse(first = "the new compiler has no console yet", second = "", third = "")
+    return Checkouts.refuse(first = "this build of `run` has no console", second = "", third = "")
   }
   let home = Checkouts.home(&m)
   if home == "" {
     return Checkouts.refuse(
-      first = "run needs the checkout, of which it makes the host and the node",
+      first = "`run` needs a checkout to build the host and node",
       second = "",
       third = "",
     )
@@ -207,7 +207,7 @@ positional fn play_in(
   let names = stack(Lists.List(Shell.Path))
   if not names_of(&m, paths.used(), &names) { return 2 }
   if names.count == 0 {
-    return Checkouts.refuse(first = "these paths declare no world", second = "", third = "")
+    return Checkouts.refuse(first = "no world declared in these paths", second = "", third = "")
   }
   let replay = stack(ReplayFiles.Head)
   if o.replay != "" and not Stores.read_replay(&m, &o, &replay) { return 2 }
@@ -229,7 +229,7 @@ positional fn play_in(
   let launched = Stores.launch(&m, &o, &p, &f)
   if launched != 0 { return launched }
   if not kept_arena.open(by = &m.system, first = 1 << 24) {
-    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   let kept = stack(Supplies.Supply)
   kept.open(&kept_arena.source)
@@ -239,7 +239,7 @@ positional fn play_in(
   }
   let watch = stack(Stores.Watch)
   if not watch.arena.open(by = &m.system, first = 1 << 20) {
-    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   // The first look sees what the files hold now.
   let _ = Stores.has_changed(&m, &watch, paths.used())
@@ -258,9 +258,9 @@ positional fn play_in(
         for one in edited.worlds.used() {
           kept.push(&known, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
         }
-        Shell.say("edit made\n")
+        Shell.say("edit applied\n")
       } else {
-        Shell.say("the worlds play on as they were\n")
+        Shell.say("worlds continue with the previous code\n")
       }
     }
     m.arena.reset(mark)

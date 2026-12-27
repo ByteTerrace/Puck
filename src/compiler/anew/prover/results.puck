@@ -477,7 +477,7 @@ positional fn below_both(k: &Proof.Knowledge, v: u32, a: u32) {
     let use = k.r.uses.get(at) else { return }
     at = use.next
     let fact = k.r.facts.get(use.fact) else { return }
-    if use.times != 1 { continue }
+    if k.r.times_of(use) != 1 { continue }
     // The fact is `a + rest <= 0`.
     let rest = stack(Relations.Sum)
     Relations.clear(&rest)

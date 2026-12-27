@@ -43,7 +43,7 @@ positional fn gather_all(
   let is_whole = all(for one in l.volumes.used() { any(for other in own.used() { other.name == one.name }) })
   let work = stack(Arenas.Arena)
   if not is_whole and not work.open(by = &m.system, first = 1 << 26) {
-    let _ = Checkouts.refuse(first = "the system gives no memory to read the program", second = "", third = "")
+    let _ = Checkouts.refuse(first = "out of memory reading the program", second = "", third = "")
     return none
   }
   let known = stack(Mentions.Known)
@@ -62,7 +62,7 @@ positional fn gather_all(
     work.reset(0)
     let read = stack(Words.Scanned)
     if not Words.scan(source = text, to = &read, from = &work.source) {
-      let _ = Checkouts.refuse(first = "the system gives no memory to read `", second = m.shown(path), third = "`")
+      let _ = Checkouts.refuse(first = "out of memory reading `", second = m.shown(path), third = "`")
       work.close()
       return none
     }
@@ -115,7 +115,7 @@ export positional fn give_files(
   }
   if let wrong = s.read_sources(Commands.crew(&m)) {
     let path = (s.sources.get(wrong) else Sessions.Source()).path
-    let _ = Checkouts.refuse(first = "the system gives no memory to read `", second = path, third = "`")
+    let _ = Checkouts.refuse(first = "out of memory reading `", second = path, third = "`")
     return false
   }
   give_others(&m, &l, &s, files, count)

@@ -93,7 +93,7 @@ export positional fn shown_slot(c: &Writing.Writer, at: Writing.Found, slot: u32
     c.s.tell(
       .E005,
       node,
-      "A shader cannot read `{a}` directly\nhelp: Read a snapshot with `shown` or `latest`.\nsuggestion: shown({a})",
+      "Shaders cannot read `{a}` directly\nhelp: Use `shown` or `latest`.\nsuggestion: shown({a})",
       c.s.tree.text_of(node),
       "",
     )
@@ -229,7 +229,7 @@ export positional fn may_be_gone(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .T048,
     node,
-    "The member `{}` may be gone\nhelp: Check the lookup with `if let` or give it an `else` branch.",
+    "Population member `{}` may be gone\nhelp: Check the lookup with `if let`.",
     "",
     "",
   )
@@ -241,7 +241,7 @@ export positional fn can_change(c: &Writing.Writer, at: Writing.Found, node: u32
   c.s.tell(
     .N011,
     node,
-    "Cannot change `{a}` here, because it is only read\nhelp: Take a writable reference with `&`.\nplaceholder: ",
+    "`{a}` is read-only\nhelp: Take a writable reference with `&`.\nplaceholder: ",
     c.s.tree.text_of(c.s.first(c.s.first(node))),
     "",
   )

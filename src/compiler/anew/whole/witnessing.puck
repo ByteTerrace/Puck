@@ -34,13 +34,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let names = stack(Lists.List(Shell.Path))
   for word in words {
     if Texts.starts_with(text = word.text, front = "-") {
-      return Checkouts.refuse(first = "the new compiler has no option `", second = word.text, third = "` of states")
+      return Checkouts.refuse(first = "unknown `states` option `", second = word.text, third = "`")
     }
     m.room.push(&names, Shell.Path(text = Paths.name_of(word.text)))
   }
   let home = Checkouts.home(&m)
   if home == "" {
-    return Checkouts.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
+    return Checkouts.refuse(first = "`states` needs a checkout to run the worlds", second = "", third = "")
   }
   let folders = stack(Lists.List(Shell.Path))
   let there = stack(Lists.List(Shell.Path))

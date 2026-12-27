@@ -61,7 +61,7 @@ positional fn on_card(type: Pir.Type) -> bool {
 
 // Says that the code lacks something that every function has which the verifier passed. A shader that went on without
 // it would give other numbers.
-positional fn lose(w: &Work) { w.graph.refuse("is not put together as its steps say. That is a fault of puckc.") }
+positional fn lose(w: &Work) { w.graph.refuse("hit a puckc bug building a shader. Report with a minimal program.") }
 
 // ---- the values of the function
 
@@ -142,7 +142,7 @@ positional fn divisor(w: &Work, step: Pir.Step, b: u32) -> u32 {
       }
     }
   }
-  g.refuse("divides by a number that is not proved to lie above 0 or below -1, as shaders need it. Prove it.")
+  g.refuse("needs a divisor above 0 or below -1. Check the divisor first.")
   return b
 }
 
@@ -174,7 +174,7 @@ positional fn made(w: &Work, step: Pir.Step) -> u32 {
   }
   let by_bits = op == .bits_and or op == .bits_or or op == .bits_xor or op == .complement
   if CardCode.width(from) == 128 and not by_bits {
-    g.refuse("takes a step on 128 bits that shaders do not have.")
+    g.refuse("uses an unsupported 128-bit operation.")
     return a
   }
   if op == .count_ones or op == .leading_zeros or op == .trailing_zeros { return g.counted(op, a) }
@@ -297,7 +297,7 @@ positional fn carry_signed(w: &Work, step: Pir.Step) {
 positional fn member(w: &Work, name: u32) -> u32 {
   let all = w.outside.members.used()
   let there = first_position(for it in all where it.name == name) else {
-    w.graph.refuse("reads a member that its push block does not have.")
+    w.graph.refuse("reads a missing push block member.")
     return 0
   }
   return there
@@ -428,14 +428,14 @@ positional fn about(w: &Work, first: [u8], step: Pir.Step, last: [u8]) -> [u8] {
 positional fn take(w: &Work, m: &Pir.Module, step: Pir.Step) {
   let does = w.does(step)
   if does == .nothing {
-    w.graph.refuse(w.about("takes the step `", step, "`, which shaders do not have."))
+    w.graph.refuse(w.about("uses `", step, "`, which shaders do not support."))
     return
   }
   if does == .math {
     if let function = w.lacking(&m, step) {
       w.enter_call(&m, function, step, 0, u32x4(0))
     } else {
-      w.graph.refuse(w.about("takes the step `", step, "`, for which ShaderMath has no function."))
+      w.graph.refuse(w.about("uses `", step, "`, which ShaderMath does not implement."))
     }
     return
   }
@@ -636,7 +636,7 @@ positional fn leave_call(w: &Work, m: &Pir.Module, left: Pir.Step) {
 positional fn are_on_card(w: &Work, step: Pir.Step) -> bool {
   for k in 0..step.results.count {
     if not on_card(w.result_type(step, k)) {
-      w.graph.refuse("gives a value of a type that shaders do not have.")
+      w.graph.refuse("returns a type that shaders do not support.")
       return false
     }
   }
@@ -659,7 +659,7 @@ positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
       w.leave_call(&m, step)
     } else if step.op == .call {
       let callee = m.function(step.symbol) else {
-        w.graph.refuse("calls a function that is not in the module.")
+        w.graph.refuse("calls a function outside the module.")
         break
       }
       w.enter_call(&m, callee, step, CardCode.nowhere, u32x4(0))
@@ -698,7 +698,7 @@ const built_ins: [BuiltIn] = [
 positional fn crosses(w: &Work, type: Pir.Type) {
   if type.kind != .i32 and type.kind != .u32 and type.kind != .float32 {
     w.graph.refuse(
-      "has an input, an output or a member of its push block that is no number of 32 bits. Pass a `u32` instead.",
+      "needs 32-bit inputs, outputs and push block members. Use `u32`.",
     )
   }
 }
@@ -707,7 +707,7 @@ positional fn port(w: &Work, m: &Pir.Module, type: Pir.Type, binding: Pir.Bindin
   if binding.numbered { return (type, CardCode.nowhere, binding.number) }
   let name = Pir.text(of = &m, symbol = binding.name)
   for k in 0..length(built_ins) { if built_ins[k].name == name { return (type, u32(built_ins[k].value)) } }
-  w.graph.refuse("has an input or an output with a binding that shaders do not have.")
+  w.graph.refuse("uses an unsupported input or output binding.")
   return (type, 0)
 }
 
@@ -757,7 +757,7 @@ positional fn begin_elements(w: &Work, m: &Pir.Module, f: Pir.Function) -> u32x2
     return (0, 0)
   }
   if index == CardCode.nowhere {
-    g.refuse("gives an element for each number, and does not take that by `@global_id`.")
+    g.refuse("needs `@global_id` for the element index.")
     return (0, 0)
   }
   let body = g.new_block()
@@ -797,7 +797,7 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
     if step.results.count > 0 {
       if let value = w.body.values[step.results.at] {
         if let own = value.name.of(w.body.names) {
-          CardRules.say(&told, ", where it gives `%")
+          CardRules.say(&told, ", at result `%")
           CardRules.say(&told, own)
           CardRules.say(&told, "`,")
         }
@@ -885,7 +885,7 @@ positional fn made_graph(
     return none
   }
   if f.stage == .none {
-    tell(&told, &w, entry, "PIR11", "is no stage of a shader: only a vertex, fragment or compute stage becomes one.")
+    tell(&told, &w, entry, "PIR11", "needs a vertex, fragment or compute stage.")
     return none
   }
   for p in of.pushes.used() {
@@ -895,7 +895,7 @@ positional fn made_graph(
         &w,
         entry,
         "FRM03",
-        "reads a push block of more than 128 bytes, which some devices do not take. Make it smaller.",
+        "reads more than 128 bytes of push data. Reduce the push block to 128 bytes.",
       )
       return none
     }

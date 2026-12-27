@@ -178,7 +178,7 @@ export positional fn of_address(
     c.s.tell(
       .T006,
       if is_one then c.s.part(node, 1) else node,
-      "An address moves by a whole number of bytes\nhelp: `u64(...)` gives the number of an address.\nplaceholder: null",
+      "An address moves by whole bytes\nhelp: Use an integer offset.\nplaceholder: null",
       "",
       "",
     )
@@ -323,7 +323,7 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
       c.s.tell(
         .N011,
         node,
-        "Cannot take writable reference to read-only view\nhelp: Pass the view without `&` to a read-only parameter, or supply writable storage.\nplaceholder: stack([{a}; {number}])",
+        "This view is read-only\nhelp: Pass a writable view.\nplaceholder: stack([{a}; {number}])",
         Typing.told(&c.s, c.s.row(found.type).is.of),
         "",
       )
@@ -424,10 +424,11 @@ export positional fn wants_right(c: &Writing.Writer, state: &Sum, first: Writing
   state.first = first
   let is_told = is_formula_type(&c, state.want)
   // `sat(floor(x))` gives the whole number that it stands beside, but not the one of what was cut to its width.
-  let says_width = (first.is == .value or first.is == .place) and not first.is_cut and not c.sense.cuts
-  if says_width and Operators.kind_of(&c, first.type).is_integer()
-      and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, y)) {
-    return Operators.bare(&c, first.type)
+  if Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, y)) {
+    if first.is_cut or c.sense.cuts { return c.s.plain(.i64) }
+    if (first.is == .value or first.is == .place) and Operators.kind_of(&c, first.type).is_integer() {
+      return Operators.bare(&c, first.type)
+    }
   }
   let due_y = if is_told and is_own_factor(&c, op, y, state.want) then 0
       else if is_told then state.want
@@ -663,6 +664,7 @@ export positional fn wants_second(c: &Writing.Writer, state: &Compared, first: W
   state.first = side(&c, first, state.x)
   let has = if state.first.is == .value or state.first.is == .place then Operators.bare(&c, state.first.type) else 0
   c.sense.exact_lanes = state.first.is == .value and state.first.is_formula and c.s.kind(state.y) == .Group
+  if state.first.is_cut and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, state.y)) { return c.s.plain(.i64) }
   // An enum is said to the other side also where that needs no word, so that a qualifier there is known to be one too
   // many.
   let says = Calling.waits(&c, state.y) or c.s.row(has).is.form == .choice

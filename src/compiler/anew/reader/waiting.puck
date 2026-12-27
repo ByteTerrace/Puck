@@ -112,7 +112,7 @@ export positional fn find(c: &Writing.Writer, nth: u32) {
     row.needs = Spans.since(at = needs, end = c.needs.count)
   }
   if count > most_waits {
-    c.s.tell(.R013, own.node, "A script has at most 254 waits\nhelp: Do a part of it in another script.", "", "")
+    c.s.tell(.R013, own.node, "A script allows at most 254 waits\nhelp: Move part to another script.", "", "")
   }
 }
 

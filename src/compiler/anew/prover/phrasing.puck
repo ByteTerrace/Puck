@@ -68,13 +68,13 @@ export positional fn kind_at(s: &Subjects.Subject, body: &Core.Body, v: u32) -> 
 }
 
 export positional fn needs(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, got: Bounds.Range, source: Kinds.Kind) {
-  s.tell(.R001, node, "Cannot prove that {a} fits `{b}`", s.quoted(node, "this value"), kind.name())
+  s.tell(.R001, node, "{a} may fall outside the range of `{b}`", s.quoted(node, "This value"), kind.name())
   let b = &s.book
   if not got.is_empty() and source != .none {
     b.c = shown(&s, source, got)
     b.more(0, 0, "\nnote: The inferred range is {c}.")
   }
-  b.more(0, 0, "\nhelp: Narrow the operands, use a wider type or decide how to handle overflow.")
+  b.more(0, 0, "\nhelp: Use a wider type or check the bounds first.")
   let is_call = s.kind(node) == .Invoke
   let is_conversion = kind.is_integer() and is_call and s.word(s.first(node), 0) == kind.name()
   let is_counted = node > 0 and is_compound(&s, node)
@@ -95,16 +95,16 @@ export positional fn is_compound(s: &Subjects.Subject, node: u32) -> bool { retu
 // A number of the right kind may lie outside of what its place declares.
 export positional fn ranged(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, got: Bounds.Range, want: Bounds.Range) {
   let is_outside = not got.is_empty() and (want.high.is_below(got.low) or got.high.is_below(want.low))
-  let value = s.quoted(node, if is_outside then "This value" else "this value")
+  let value = s.quoted(node, if is_outside then "This value" else "This value")
   let actual = shown(&s, kind, got)
   let expected = shown(&s, kind, want)
   let b = &s.book
   if is_outside {
     s.tell(.R015, node, "{a} is outside the range {b}", if got.is_one() then actual else value, expected)
-    b.more(0, 0, "\nhelp: Adjust the value or use `clamp(...)` to limit it to the declared range.")
+    b.more(0, 0, "\nhelp: Use a value in the declared range.")
   } else {
-    s.tell(.R015, node, "Cannot prove that {a} is in the range {b}", value, expected)
-    b.more(0, 0, "\nhelp: Narrow the value or use `clamp(...)` to limit it to the declared range.")
+    s.tell(.R015, node, "{a} may fall outside the range {b}", value, expected)
+    b.more(0, 0, "\nhelp: Check the range before using the value.")
   }
   b.c = actual
   if not is_outside or not got.is_one() { b.more(0, 0, "\nnote: The inferred range is {c}.") }

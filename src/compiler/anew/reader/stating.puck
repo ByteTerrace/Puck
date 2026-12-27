@@ -121,7 +121,7 @@ positional fn read(
       c.s.tell(
         .T007,
         one,
-        "`all` needs a comparison of vectors in a `where`\nhelp: Write each comparison in an `all` of its own.\nplaceholder: true",
+        "`all` needs a vector comparison in `where`\nhelp: Use one `all` per comparison.\nplaceholder: true",
         "",
         "",
       )
@@ -134,7 +134,7 @@ positional fn read(
   if is_one {
     compared(&c, one, one, whose, count, false)
   } else if c.s.kind(one) == .Number {
-    c.s.tell(.T001, one, "A `where` needs a comparison, and `{}` is a number\nplaceholder: true", "", "")
+    c.s.tell(.T001, one, "`where` needs a comparison, but `{}` is a number\nplaceholder: true", "", "")
   } else {
     no_fact(&c, one)
   }
@@ -303,7 +303,7 @@ positional fn refuse(c: &Writing.Writer, value: u32, ask: u32, whose: Whose) {
     refused(
       &c,
       ask,
-      "A fact speaks of whole and fixed-point numbers up to 64 bits, and {a} names another\nhelp: Compare the numbers that it is made from.",
+      "The type of {a} is wider than 64 bits\nhelp: Compare smaller integers or fixed-point values.",
     )
     return
   }
@@ -311,7 +311,7 @@ positional fn refuse(c: &Writing.Writer, value: u32, ask: u32, whose: Whose) {
 }
 
 positional fn refused(c: &Writing.Writer, node: u32, say: [u8]) {
-  c.s.tell(.T047, node, say, c.s.quoted(node, "this"), "")
+  c.s.tell(.T047, node, say, c.s.quoted(node, "this value"), "")
   Naming.instead(&c.s, node, "\nplaceholder: true")
 }
 
@@ -319,19 +319,19 @@ positional fn no_fact(c: &Writing.Writer, node: u32) {
   refused(
     &c,
     node,
-    "A fact compares sums of names and numbers, and {a} is something else\nhelp: Write a comparison such as `taken <= bag`, `start + count <= length(v)` or `result < n`. Join several with `and`.",
+    "This condition cannot use {a}\nhelp: Compare sums, as in `start + count <= length(v)`.",
   )
 }
 
 positional fn far(c: &Writing.Writer, node: u32) {
-  refused(&c, node, "{a} counts too far for a fact\nnote: A fact has up to 4 names, each times at most 2147483647.")
+  refused(&c, node, "The condition at {a} is too large\nnote: At most 4 names and factors up to 2147483647.")
 }
 
 positional fn memory_fact(c: &Writing.Writer, node: u32) {
   refused(
     &c,
     node,
-    "A fact speaks of what a call hands over, and {a} reads memory\nhelp: Compare parameters, members of a struct that is passed by value, lengths of views, or `result`.",
+    "Reading {a} accesses memory\nhelp: Compare parameters, view lengths or `result`.",
   )
 }
 
@@ -339,7 +339,7 @@ positional fn inner_fact(c: &Writing.Writer, node: u32) {
   refused(
     &c,
     node,
-    "A struct's fact speaks of its own members, and {a} names a member of a member\nnote: Whoever writes the inner struct alone could not know of it.\nhelp: Say it in the inner struct, or keep the number here.",
+    "A condition uses {a}\nnote: The inner member can change separately.\nhelp: Move `where` to its struct.",
   )
 }
 
@@ -398,7 +398,7 @@ export positional fn depth(c: &Writing.Writer, f: &Modules.Function, node: u32) 
       c.s.tell(
         .E017,
         part,
-        "Cannot use {a} as a depth\nhelp: Add or subtract whole parameters and constants, or give a fixed depth.\nplaceholder: 64",
+        "The depth cannot use {a}\nhelp: Add or subtract integer parameters and constants.\nplaceholder: 64",
         c.s.quoted(part, "this expression"),
         "",
       )
@@ -410,7 +410,7 @@ export positional fn depth(c: &Writing.Writer, f: &Modules.Function, node: u32) 
     range = Bounds.result(.add, range, Bounds.result(.multiply, limits, Bounds.exactly(own.times)))
   }
   if sum.is_far {
-    c.s.tell(.E017, part, "The numbers of a depth must fit `i256` together.", "", "")
+    c.s.tell(.E017, part, "The depth calculation must fit in `i256`", "", "")
     return
   }
   f.falls = Spans.since(at = from, end = c.s.m.terms.count)
@@ -424,7 +424,7 @@ positional fn deep(c: &Writing.Writer, f: &Modules.Function, part: u32, range: B
     c.s.tell(
       .E017,
       part,
-      "Expected a depth in `1..=65536`, found {a}\nnote: The first call counts towards the depth.\nhelp: Limit the arguments or give a fixed depth.\nplaceholder: 64",
+      "Depth {a} must fit `1..=65536`\nnote: The first call counts.\nhelp: Limit the arguments.\nplaceholder: 64",
       Typing.shown_range(&c.s, .i256, range),
       "",
     )
@@ -441,8 +441,8 @@ export positional fn total(c: &Writing.Writer, f: &Modules.Function, node: u32) 
     c.s.tell(
       .R008,
       part,
-      "Expected a constant count in `1..=4294967295`, found {a}\nhelp: Use a positive whole number within the limit.\nplaceholder: 1",
-      c.s.quoted(part, "a value outside that requirement"),
+      "Count {a} must fit `1..=4294967295`\nhelp: Use a constant in range.\nplaceholder: 1",
+      c.s.quoted(part, "here"),
       "",
     )
     return
@@ -515,7 +515,7 @@ positional fn names_a_part(c: &Writing.Writer, from: u32, parts: [Types.Part]) -
     c.s.tell(
       .T047,
       one.node,
-      "The state says something of whole fields that are numbers, and `{a}` names a part of one\nhelp: Say it of a struct's members after the struct, or keep the numbers as fields of their own.\nplaceholder: ",
+      "State conditions need numeric fields, but `{a}` names a part\nhelp: Use a struct condition.\nplaceholder: ",
       c.s.text(one.said),
       "",
     )
@@ -539,7 +539,7 @@ export positional fn starts(c: &Writing.Writer, node: u32, parts: [Types.Part], 
       c.s.tell(
         .R021,
         clause,
-        "The start values of the state do not satisfy `{a}`\nhelp: Give the fields start values that do.\nplaceholder: ",
+        "The initial state violates `{a}`\nhelp: Adjust the field defaults.\nplaceholder: ",
         c.s.text(one.name),
         "",
       )

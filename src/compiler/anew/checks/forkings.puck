@@ -28,7 +28,7 @@ export struct Question { op: Core.Op = .nothing a: u32 = nowhere b: u32 = nowher
 
 /// One that is asked, of the steps from [first] to before [end], which both stand in the region [region].
 export struct Parting {
-  asks: Question = Question()
+  asks: Question = Question()   /// Never with [Question.is_not]: each step that asks says that for itself.
   region: u32 = 0
   first: u32 = nowhere
   end: u32 = 0
@@ -208,7 +208,8 @@ export positional fn work(to: &Forkings, types: &Types.Table, body: &Core.Body, 
     let is_new = nth == 0
     if is_new {
       if to.all.count >= most { continue }
-      room.push(&to.all, Parting(asks = asks, region = own, first = at, end = at, next = heads[asks.a]))
+      let plain = Question(op = asks.op, a = asks.a, b = asks.b)
+      room.push(&to.all, Parting(asks = plain, region = own, first = at, end = at, next = heads[asks.a]))
       nth = to.all.count
       heads[asks.a] = nth else { return false }
     }

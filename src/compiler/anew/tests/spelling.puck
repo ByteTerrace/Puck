@@ -67,7 +67,7 @@ positional fn write_value(
         return
       }
       r.push_all(&to, t.run(is.name))
-      r.push_all(&to, " of place ")
+      r.push_all(&to, " in slot ")
       write_number(&r, &to, .u32, place)
       return
     }

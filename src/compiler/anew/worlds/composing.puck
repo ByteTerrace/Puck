@@ -248,7 +248,7 @@ positional fn instances(w: &Work) -> [Worlds.Instance] { return w.world.world.in
 // The number of the instance [key].
 positional fn instance_of(w: &Work, key: [u8]) -> u32 {
   let found = first_position(for one in w.instances() where one.key == key) else {
-    w.halt(.order, w.supply.joined(["no instance is called `", key, "`"]))
+    w.halt(.order, w.supply.joined(["no instance named `", key, "`"]))
     return Blueprints.none
   }
   return found
@@ -289,7 +289,7 @@ positional fn permit(w: &Work) {
     let at = w.world.name_span(all[i].at)
     if length(sheet.passes) == 0 and sheet.begin == Blueprints.none { continue }
     let what = if length(sheet.passes) != 0 then "a graphics pass" else "a `begin` block"
-    let say = "Module `{a}` defines {b}, which is allowed only in a world\nhelp: Instantiate this module in a `world` instead of a `node`."
+    let say = "Module `{a}` defines {b}\nhelp: Create its instance in a `world` instead of a `node`."
     if w.refuse(.W010, at, say, [sheet.name, what]) {
       w.world.more(w.world.tree.span(all[i].at), "\nplaceholder: ")
     }
@@ -302,7 +302,7 @@ positional fn matches(w: &Work) {
   let opened = stack(Layouts.Layout)
   let types: &[Layouts.Type] = w.supply.zeros(length(entry.state) / 4)
   if opened.open(types = types, text = entry.state) != .none {
-    w.halt(.order, "the state of the entry of the node has no layout")
+    w.halt(.order, "the node entry lacks a state layout")
   }
   let type = opened.type_of(key = "worlds") else { return }
   let of = types[type] else { return }
@@ -310,7 +310,7 @@ positional fn matches(w: &Work) {
   let c = &w.world
   let limits = c.parts(&c.tree, c.at, .Limit)
   let limit = first(for l in limits where c.tree.own_name(l, 0) == "worlds") else c.at
-  let say = "`worlds` limit ({c}) does not match the {b} places of `worlds` in the state of `{a}`\nhelp: Set `worlds {b}`, or resize the array in `{a}`.\nsuggestion: worlds {b}"
+  let say = "`worlds` is {c} for {b} slots in `{a}`\nhelp: Set `worlds {b}` for `{a}`.\nsuggestion: worlds {b}"
   let _ = w.refuse(.W011, c.tree.span(limit), say, [entry.name, c.number_text(of.count), c.number_text(w.plan.worlds)])
 }
 
@@ -330,7 +330,7 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
     if found != Blueprints.none {
       let first = modules[found].name else ""
       let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
-      let say = "Two implementations of interface `{a}` have an instance here\nnote: Module `{b}` binds ambiguously between `{c}` and `{d}`.\nhelp: Keep only one implementation of `{a}`."
+      let say = "Two modules implement `{a}` here\nnote: `{b}` sees `{c}` and `{d}`.\nhelp: Choose one for `{a}`."
       let importer = w.sheets[by].name else ""
       if w.refuse(.W012, w.world.own_name(), say, [one.implements, importer, first, one.name]) {
         w.world.more(place, "\nplace: conflicting `{d}` instance")
@@ -353,7 +353,7 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
     w.world.open(i)
     if w.world.is_unreadable {
       let unread: [u8] = known[i].name
-      w.halt(.order, w.supply.joined(["the interface of `", unread, "` cannot be read"]))
+      w.halt(.order, w.supply.joined(["cannot read the interface of `", unread, "`"]))
     }
     let one = &known[i]
     if one.bytes != "" and w.digest(one.bytes) == binding { name = one.face.module }
@@ -364,10 +364,10 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
     if one.name != name and one.face.module == name { w.supply.push(&could, one.name) }
   }
   let first = could.used()[0] else {
-    w.halt(.order, w.supply.joined(["no module has the interface by which `", by, "` is named: `", name, "`"]))
+    w.halt(.order, w.supply.joined(["`", by, "` needs interface `", name, "`"]))
     return
   }
-  let say = "No implementation of interface `{a}` has an instance here\nnote: Module `{b}` imports `{a}` (available: {c}).\nhelp: Instantiate one of the listed implementations."
+  let say = "No instance implements `{a}`\nnote: `{b}` imports `{a}`. Choices include {c}.\nhelp: Add one instance."
   if w.refuse(.W012, w.world.own_name(), say, [name, by, w.world.list_text(could.used()), first]) {
     let one = if could.count == 1 then "\nfix: \n  {d}()" else "\nsuggestion: \n  {d}()"
     w.world.more(w.world.inside(), one)
@@ -385,7 +385,7 @@ positional fn link(w: &Work, number: u32) {
   let one = w.sheets[number] else { return }
   if Views.is_zero(of = one.image) {
     let at = w.instances()[w.placed].at else w.world.at
-    let say = "Module `{a}` calls functions outside of Puck, which only a linked executable can\nhelp: Move the calls to a platform module of the node, which finds the functions with `host.sym`."
+    let say = "`{a}` calls a foreign function\nhelp: Use `host.sym` in the node's platform module."
     if w.refuse(.W008, w.world.name_span(at), say, [one.name]) {
       w.world.more(w.world.tree.span(at), "\nplaceholder: ")
     }
@@ -484,7 +484,7 @@ positional fn called(w: &Work, call: Modimage.Call, by: u32, high: bool, first: 
       or (m.implements != "" and m.implements == call.module)) else { return Linked.foreign_stack }
   let to = w.target(modules[named].binding, by)
   let at = first_position(for f in w.functions_of(to, high) where f.name == call.name) else {
-    w.halt(.order, w.supply.joined(["`", call.module, "` has no code for `", call.name, "`, which is called"]))
+    w.halt(.order, w.supply.joined(["`", call.module, "` has no code for `", call.name, "`"]))
     return 0
   }
   return deep[wrap((first[to] else 0) + at)] else 0
@@ -521,14 +521,14 @@ positional fn layout_of(w: &Work, name: [u8]) -> Laid {
   for all in stack([w.layouts.used(), w.theirs.used()]) {
     if let found = first(for it in all where it.name == name) { return found }
   }
-  w.halt(.order, "a layout is named that was never made")
+  w.halt(.order, "a required layout is missing")
   return Laid(name = name, text = "", bytes = 0)
 }
 
 // Writes the layout that a draft says.
 positional fn drafted(w: &Work, d: &Drafts.Draft) -> [u8] {
   if not d.is_whole() {
-    w.halt(if d.pen.short then .room else .order, "a layout cannot be written whole")
+    w.halt(if d.pen.short then .room else .order, "cannot write the complete layout")
     return ""
   }
   return w.layout(d.pen.text.used(), d.count)
@@ -637,7 +637,7 @@ positional fn data(w: &Work, o: &Own, it: Worlds.Data) {
 positional fn enter_by(w: &Work, o: &Own, seat: &Blueprints.Seat, door: [u8]) {
   if door == "" { return }
   let from = first_position(for a in o.answers.used() where a.key == door) else {
-    w.halt(.order, w.supply.joined(["no export `", door, "` answers, which takes players in at a seat"]))
+    w.halt(.order, w.supply.joined(["no seat export named `", door, "` accepts players"]))
     return
   }
   seat.from = from
@@ -897,7 +897,7 @@ positional fn exports(w: &Work) {
 // Where in the arena lies what has this name.
 positional fn place_of(w: &Work, name: [u8]) -> u32 {
   let found = first(for it in w.places.used() where it.name == name) else {
-    w.halt(.order, w.supply.joined(["nothing in the arena is called `", name, "`"]))
+    w.halt(.order, w.supply.joined(["no arena entry named `", name, "`"]))
     return 0
   }
   return found.at
@@ -972,11 +972,11 @@ positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
   let why = opened.open(types = types, text = layout)
   let at = opened.offset_of(member = member) else {
     w.halt(.order, w.supply.joined([
-      "a layout of ", w.supply.decimal(length(layout)), " bytes has no member ", w.supply.decimal(member),
+      "the ", w.supply.decimal(length(layout)), "-byte layout has no member ", w.supply.decimal(member),
     ]))
     return 0
   }
-  if why != .none { w.halt(.order, "a layout cannot be read") }
+  if why != .none { w.halt(.order, "cannot read the layout") }
   return at
 }
 
@@ -1144,7 +1144,7 @@ positional fn renamed(w: &Work) {
       could,
       length(one.was) != 0,
       [
-        "Instance `{a}` is new while `{b}` was removed\nnote: Removing `{b}` discards its saved state.\nhelp: Add `from {b}` if this is a rename; otherwise save once without `{b}` first.",
+        "Instance `{a}` may replace `{b}`\nnote: `{b}` loses state.\nhelp: Use `from {b}` to rename `{b}`.",
         one.key, key
       ],
     )
@@ -1169,7 +1169,7 @@ positional fn renamed(w: &Work) {
       gone.count,
       length(one.was) != 0,
       [
-        "Export `{a}` is new while `{b}` was removed\nnote: The askers of `{b}` would lose their numbers and an answer on its way.\nhelp: Add `from {b}` if this is a rename. Otherwise save once without `{b}` first.",
+        "Export `{a}` may replace `{b}`\nnote: `{b}` loses replies.\nhelp: Use `from {b}` to rename `{b}`.",
         one.name, key
       ],
     )
@@ -1343,22 +1343,22 @@ positional fn afford(w: &Work, switches: bool) {
     let need = if is_gpu then plan.gpu_need else plan.cpu_need
     if (not is_gpu and what != "cpu") or need <= (if is_gpu then plan.gpu else plan.cpu) { continue }
     let terms = if is_gpu
-        then c.text(["Two frames of each of two programs hold ", c.number_text(plan.present), " bytes twice"])
+        then c.text(["Each of four frames stores two copies of ", c.number_text(plan.present), " bytes"])
         else c.text([
-          "The arena has ",
+          "The arena uses ",
           c.number_text(plan.arena),
-          " bytes, once more for the last completed state, and ",
+          " bytes, the last state uses as much, and its digests use ",
           c.number_text(digests(&plan)),
-          " for the digests of that. What is shown takes ",
+          " bytes. Snapshots use ",
           c.number_text(shown(&plan)),
-          ", and the input of a tick up to ",
+          " bytes and the tick input limit in bytes is ",
           c.number_text(w.running(&plan)),
-          if switches then ". The program that runs now keeps " else "",
+          if switches then ". The running plan keeps " else "",
           if switches then c.number_text(w.beside()) else "",
-          if switches then " until this one takes its place" else ""
+          if switches then " more bytes until the switch" else ""
         ])
     let fit = Integers.align_up(x = need, to = 1024) else need
-    let say = "World `{a}` needs {number} bytes for `{b}` but declares fewer\nnote: {c}.\nhelp: Lower a capacity, or raise the budget.\nsuggestion: {b} {d} KiB"
+    let say = "`{a}` needs {number} bytes for `{b}`\nnote: {c}.\nhelp: Raise the budget.\nsuggestion: {b} {d} KiB"
     c.book.number = clamp(need)
     let _ = w.refuse(
       if is_gpu then .BUD02 else .BUD01,
@@ -1379,10 +1379,10 @@ export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.
     let told = w.world.book.supply.run(from = &w.world.from, work = () { w.compose_all(&order) })
     if not told { w.supply.mark_short() }
   })
-  if not fits { w.halt(.room, "the memory of the composer ran out") }
+  if not fits { w.halt(.room, "out of memory composing the plan") }
   if w.supply.short and w.to.stop == .none {
     w.to.stop = .room
-    w.to.about = "a supply of the composer is short"
+    w.to.about = "out of memory composing the plan"
   }
   of.book = w.world.book
   to = w.to
@@ -1434,8 +1434,8 @@ positional fn stand(w: &Work) {
   let is_ours = counted <= Processors.counted_most
   c.book.number = clamp(if is_ours then taken else counted)
   let say = if is_ours
-      then "The code of world `{a}` takes {number} bytes of stack, and a thread has {b}\nnote: The compiler counted {c} bytes for it, so this is a mistake of its own.\nhelp: Report it. Until then a smaller buffer of `stack(...)` can help."
-      else "World `{a}` is counted with {number} bytes of stack, and it may have {d}\nhelp: Keep a large buffer in the state, or hand over a part of it at a time."
+      then "`{a}` stack use {number} exceeds {b}\nnote: puckc bug in estimate {c}.\nhelp: Report a minimal program."
+      else "`{a}` needs {number} stack bytes but allows {d}\nhelp: Move large buffers into state."
   let _ = w.refuse(
     .BUD07,
     c.own_name(),
@@ -1464,7 +1464,7 @@ positional fn compose_all(w: &Work, order: &Order) {
     let p = stack(Pens.Pen)
     p.read(w.text, &w.supply.from)
     if not Blueprints.pass(&p, &w.before) {
-      w.halt(if p.short then .room else .order, "the running plan cannot be read")
+      w.halt(if p.short then .room else .order, "cannot read the running plan")
     }
   }
   w.code = w.supply.zeros(length(w.sheets))

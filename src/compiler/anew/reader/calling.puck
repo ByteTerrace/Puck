@@ -301,7 +301,7 @@ export positional fn members_given(
     c.s.tell(
       .T049,
       node,
-      "How the arrays of this struct begin depends on a type left open\nhelp: Set its members one by one, or make the struct in the caller.",
+      "Array defaults depend on a type parameter\nhelp: Initialize the members separately.",
       "",
       "",
     )
@@ -392,10 +392,10 @@ positional fn named(c: &Writing.Writer, one: u32, name: [u8]) {
     c.s.tell(.T033, one, "This call takes its arguments by position", "", "")
     c.s.book.more(at.start, c.s.tree.span(c.s.first(one)).start, "\nsuggestion: ")
   } else if not is_named_argument(&c, one) {
-    c.s.tell(.T033, one, "Name the argument `{a}`", name, "")
+    c.s.tell(.T033, one, "This argument needs the name `{a}`", name, "")
     c.s.book.more(at.start, at.start, "\nfix: {a} = ")
   } else {
-    c.s.tell(.T033, one, "The parameter here is `{a}`", name, "")
+    c.s.tell(.T033, one, "This argument belongs to parameter `{a}`", name, "")
     Naming.at_token(&c.s, c.s.tree.node(one).first, "\nsuggestion: {a}")
   }
 }
@@ -408,7 +408,7 @@ positional fn needs_names(c: &Writing.Writer, args: u32, names: [u32]) {
     .T033,
     c.s.part(args, one),
     if is_sure then "This call needs argument names"
-        else "This call needs argument names\nhelp: Check that each value goes where it is meant.",
+        else "This call needs named arguments\nhelp: Match each value to its parameter.",
     "",
     "",
   )
@@ -433,7 +433,7 @@ positional fn without_names(c: &Writing.Writer, node: u32, args: u32) {
 // Tells that the values in [args] belong to [places], which are in another order.
 positional fn order(c: &Writing.Writer, args: u32, places: [u32], is_struct: bool) {
   let _ = is_struct
-  c.s.tell(.T033, args, "These values are out of order\nhelp: Write them in the order of the declaration.", "", "")
+  c.s.tell(.T033, args, "These values are out of order\nhelp: Use the declaration order.", "", "")
   // The values as they have to stand, one for each place that is written.
   var nth: u32 = 0
   for place in 0..256u32 {
@@ -461,8 +461,8 @@ positional fn too_many_or_few(c: &Writing.Writer, args: u32, names: [u32]) {
   c.s.tell(
     .T018,
     args,
-    if length(names) == 1 then "This call needs {a} argument and has {b}\nplaceholder: ()"
-        else "This call needs {a} arguments and has {b}\nplaceholder: ()",
+    if length(names) == 1 then "This call needs {a} argument but has {b}\nplaceholder: ()"
+        else "This call needs {a} arguments but has {b}\nplaceholder: ()",
     c.s.kept.decimal(length(names)),
     c.s.kept.decimal(has),
   )
@@ -472,7 +472,7 @@ positional fn given_count(c: &Writing.Writer, args: u32, need: u64) {
   c.s.tell(
     .T018,
     args,
-    if need == 1 then "This call needs {a} argument and has {b}" else "This call needs {a} arguments and has {b}",
+    if need == 1 then "This call needs {a} argument but has {b}" else "This call needs {a} arguments but has {b}",
     c.s.kept.decimal(need),
     c.s.kept.decimal(c.s.count(args)),
   )
@@ -492,7 +492,7 @@ export positional fn has_count(c: &Writing.Writer, node: u32, args: u32, need: u
   c.s.tell(
     .T018,
     args,
-    if need == 1 then "`{a}` needs {b} argument and has {number}" else "`{a}` needs {b} arguments and has {number}",
+    if need == 1 then "`{a}` takes {b} argument but has {number}" else "`{a}` takes {b} arguments but has {number}",
     name,
     c.s.kept.decimal(need),
   )
@@ -517,7 +517,7 @@ export positional fn wrong_count(c: &Writing.Writer, node: u32, args: u32, own: 
   }
   c.s.book.number = c.s.count(args)
   let need = if own.does == .clamp then "1 or 3" else if own.takes == 1 then "1 or more" else "2 or more"
-  c.s.tell(.T018, args, "`{a}` needs {b} arguments and has {number}", name, need)
+  c.s.tell(.T018, args, "`{a}` needs {b} arguments but this call has {number}", name, need)
 }
 
 /// Tells that a conversion to [type] takes one number, which the call [node] does not give.
@@ -532,7 +532,7 @@ export positional fn one_argument(c: &Writing.Writer, node: u32, args: u32, type
     c.s.tell(
       .T018,
       args,
-      "`{a}` repeats one number and has {number}\nhelp: Lanes stand in parentheses where the type is known, as in `let v: {a} = (...)`.",
+      "`{a}` repeats one number but has {number}\nhelp: For separate lanes, use `let v: {a} = (...)`.",
       type,
       "",
     )
@@ -548,7 +548,7 @@ positional fn missing_member(c: &Writing.Writer, args: u32, type: u32, name: u32
   let end = sat(c.s.tree.span(args).end - 1)
   c.s.tell(.T021, args, "`{a}` needs an initial value for `{b}`", Typing.told(&c.s, type), c.s.text(name))
   if c.s.row(type).is.marks & .positional != .none {
-    c.s.book.more(end, end, "\nhelp: Give the remaining members in this order, starting with `{b}`.\nplaceholder: , 0")
+    c.s.book.more(end, end, "\nhelp: List the remaining members in order, starting with `{b}`.\nplaceholder: , 0")
     return
   }
   let to = stack(Lists.List(u8))
@@ -602,7 +602,7 @@ positional fn positional_record(c: &Writing.Writer, node: u32, args: u32, type: 
     c.s.kept.push_all(&to, c.s.tree.text_of(c.s.first(c.s.part(args, from))))
   }
   c.s.kept.push(&to, ')')
-  c.s.tell(.T033, node, "Give the members of `{a}` in order, without names", Typing.told(&c.s, type), "")
+  c.s.tell(.T033, node, "`{a}` takes unnamed members in declaration order", Typing.told(&c.s, type), "")
   c.s.book.c = to.used()
   if is_whole {
     Naming.instead(&c.s, args, "\nfix: {c}")
@@ -951,12 +951,12 @@ positional fn unsettled(c: &Writing.Writer, node: u32, at: u32, first: u32, left
   c.s.tell(
     .T041,
     node,
-    if is_ambiguous then "More than one signature of `{a}` fits this call"
-        else "No remaining signature of `{a}` accepts these argument types",
+    if is_ambiguous then "Several signatures of `{a}` match this call"
+        else "No signature of `{a}` accepts these argument types",
     c.s.tree.text_of(c.s.first(node)),
     "",
   )
-  if is_unit { c.s.book.more(0, 0, "\nhelp: It takes no `unit64` here. Convert that argument, as in `fixed64(v)`.") }
+  if is_unit { c.s.book.more(0, 0, "\nhelp: Convert the `unit64` argument, as in `fixed64(v)`.") }
   for k in 0..length(taken) {
     let one = taken[k].node
     if one == nowhere or not differs(&c, f, k) { continue }
@@ -964,7 +964,7 @@ positional fn unsettled(c: &Writing.Writer, node: u32, at: u32, first: u32, left
     c.s.book.c = Typing.told(&c.s, type)
     c.s.book.d = c.s.tree.text_of(one)
     if is_ambiguous {
-      Naming.instead(&c.s, one, "\nhelp: Choose a type for this argument, for example `{c}({d})`.\nplaceholder: {c}({d})")
+      Naming.instead(&c.s, one, "\nhelp: Give this argument a type, as in `{c}({d})`.\nplaceholder: {c}({d})")
       return
     }
     let converts = is_unit and c.s.row(type).is.kind == .fixed64
@@ -1031,7 +1031,7 @@ export positional fn decided(
   c.s.tell(
     .T040,
     node,
-    "`{a}` leaves a type or a number open in a `raw` module, so only a `raw` module can call it\nnote: Whoever calls such a function gets a version of its code.\nhelp: Call it in a `raw` module that exports a function with fixed types.\nplaceholder: 0",
+    "`{a}` needs a `raw` caller\nnote: Its types are open.\nhelp: Export a wrapper with fixed types.\nplaceholder: 0",
     c.s.text(f.name),
     "",
   )
@@ -1058,7 +1058,7 @@ positional fn disagree(
   c.s.tell(
     .T001,
     at,
-    "Another argument says that `{c}` is `{a}`, but this one gives `{b}`",
+    "Another argument sets `{c}` to `{a}`, but this one uses `{b}`",
     Typing.told(&c.s, first),
     Typing.told(&c.s, t.other),
   )
@@ -1073,7 +1073,7 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
     if Amounts.ends(&c.s.desk, given).within(ends) { return true }
     c.s.book.c = Amounts.told(&c.s.desk, given)
     c.s.book.d = Typing.shown_range(&c.s, .u32, ends)
-    c.s.tell(.R015, node, "`{a}` cannot be {c}: its declaration allows {d}", name, "")
+    c.s.tell(.R015, node, "`{a}` may be {c} but must fit {d}", name, "")
     return false
   }
   // Which types are data is what writes their JSON says ([JsonCode.stand_in]).
@@ -1083,7 +1083,7 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
     c.s.tell(
       .T011,
       node,
-      "`{a}` cannot stand for `{b}` here\nhelp: Give a type whose values can be copied, without an array or a reference.",
+      "`{a}` cannot replace `{b}`\nhelp: Use a copyable type without arrays or references.",
       Typing.told(&c.s, given),
       name,
     )
@@ -1093,7 +1093,7 @@ export positional fn fits_open(c: &Writing.Writer, open: u32, given: u32, node: 
     c.s.tell(
       .T011,
       node,
-      "For `{a}`, all-zero bytes are a value, but they are not a value of `{b}`\nhelp: Use a type that permits a zero start.\nplaceholder: false",
+      "`{a}` allows all zero bytes but `{b}` does not\nhelp: Use a type that does.\nplaceholder: false",
       name,
       Typing.told(&c.s, given),
     )
@@ -1108,7 +1108,7 @@ positional fn no_place(c: &Writing.Writer, node: u32, open: u32, gives: u32, tak
     c.s.tell(
       .T041,
       node,
-      "Nothing here says which number `{a}` is\nhelp: Hand over a value whose type says it, or give the place of the result such a type.\nplaceholder: 0",
+      "This call leaves `{a}` unknown\nhelp: Specify the number in an argument or result type.\nplaceholder: 0",
       name,
       "",
     )
@@ -1118,7 +1118,7 @@ positional fn no_place(c: &Writing.Writer, node: u32, open: u32, gives: u32, tak
     c.s.tell(
       .T041,
       node,
-      "Nothing here says which type `{a}` is, since a number alone has none\nhelp: Give a number its type, for example `1u32`.",
+      "This call leaves type `{a}` open\nhelp: Give the argument a type, as in `1u32`.",
       name,
       "",
     )
@@ -1137,7 +1137,7 @@ positional fn no_place(c: &Writing.Writer, node: u32, open: u32, gives: u32, tak
     c.s.tell(
       .T041,
       node,
-      "Only the result says `{a}`, and this place gives it no type\nhelp: Give the result a type, for example `let x: u32? = ...`.",
+      "Only the result determines `{a}`\nhelp: Give it a type, as in `let x: u32? = ...`.",
       name,
       "",
     )
@@ -1153,7 +1153,7 @@ positional fn no_place(c: &Writing.Writer, node: u32, open: u32, gives: u32, tak
   c.s.tell(
     .T041,
     node,
-    "Only the result says `{a}`, and this place gives it no type\nhelp: Give the result a type, for example `let x: [u32] = ...`.\nplaceholder: stack([u32; 1])",
+    "Only the result determines `{a}`\nhelp: Give it a type, as in `let x: [u8] = ...`.\nplaceholder: stack([u32; 1])",
     name,
     "",
   )
@@ -1397,7 +1397,7 @@ export positional fn no_stand(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .T046,
     node,
-    "`{}` does not take all that this call gives it, or gives something else\nhelp: Hand over a block that calls it with what it needs.\nplaceholder: () { }",
+    "`{}` has a different signature\nhelp: Pass a block that adapts the call.\nplaceholder: () { }",
     "",
     "",
   )
@@ -1408,7 +1408,7 @@ export positional fn no_entry(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .T046,
     node,
-    "`{}` is no name of a function\nhelp: Name a function here. Where nothing is to happen, name one that does nothing.\nplaceholder: 0",
+    "`{}` is not a function name\nhelp: Name a function with the required signature.\nplaceholder: 0",
     "",
     "",
   )

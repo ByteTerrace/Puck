@@ -68,8 +68,8 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
       .X001,
       node,
       if word == "workload"
-          then "`{a}` needs a preceding function\nhelp: Place `{a}` immediately after what it times.\nplaceholder: "
-          else "`{a}` needs a preceding function, constant, `script`, `tick` or `begin`\nhelp: Place `{a}` immediately after what it tests.\nplaceholder: ",
+          then "`{a}` needs a function to time\nhelp: Put `{a}` directly after the function.\nplaceholder: "
+          else "`{a}` needs a declaration to test\nhelp: Put `{a}` directly after that declaration.\nplaceholder: ",
       word,
       "",
     )
@@ -85,7 +85,7 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
     c.s.tell_at(
       .X001,
       c.s.tree.node(node).first,
-      "`{a}` cannot follow `workload`\nhelp: Move this `{a}` block before the first `workload` block of the function.",
+      "`{a}` cannot follow `workload`\nhelp: Move `{a}` before the first `workload`.",
       word,
       "",
     )
@@ -154,7 +154,7 @@ positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Tri
     }
     // Nobody calls the block, so nothing is left out of what it takes.
     if c.s.count(one) > 1 {
-      c.s.tell(.T033, one, "No call leaves out a parameter of a block of tests\nhelp: Remove the default value.", "", "")
+      c.s.tell(.T033, one, "Test parameters cannot have defaults\nhelp: Remove the default value.", "", "")
     }
     c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.name(one, 0), type = type, node = one))
     one = c.s.after(list, one)
@@ -215,7 +215,7 @@ positional fn body(c: &Writing.Writer, own: Owner, at: u32, row: Modules.Functio
       c.s.tell(
         .X008,
         line,
-        "This `workload` must end with a call to `{a}`\nnote: Only that call is timed. The lines in front of it prepare its arguments.\nhelp: Make the call the last line of the block.\nplaceholder: ",
+        "`workload` must end with `{a}`\nnote: Only that call is timed.\nhelp: Move it last.\nplaceholder: ",
         name,
         "",
       )
@@ -286,10 +286,10 @@ positional fn undrawable(c: &Writing.Writer, node: u32, one: u32, type: u32, sor
     if sort == .workload then .X007 else .X003,
     c.s.tree.node(one).first,
     if sort == .workload
-        then "`workload` cannot draw `{a}` values for parameter `{b}`\nnote: It draws numbers, `bool` and vectors of them.\nhelp: Draw numbers, and make the value of them with `let` in the block."
+        then "No `{a}` inputs for `{b}`\nnote: `workload` draws numbers and booleans.\nhelp: Build the value here."
         else if is_state
-        then "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Draw the members that the block needs as parameters, and set them on `let {b} = stack(State)` in the block; or write an `example`."
-        else "`property` cannot generate `{a}` values for parameter `{b}`\nnote: It draws whole and fixed-point numbers, `bool`, enums, vectors, structs, optional values of these, read-only views of them, and populations by their name, as in `of: flock`.\nhelp: Use an explicit `example` block for this case.",
+        then "No `{a}` inputs for `{b}`\nnote: Tests cannot draw state.\nhelp: Use `let {b} = stack(State)`."
+        else "No `{a}` inputs for `{b}`\nnote: `property` cannot draw this type.\nhelp: Write an `example`.",
     Typing.told(&c.s, type),
     c.s.word(one, 0),
   )

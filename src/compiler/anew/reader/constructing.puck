@@ -170,7 +170,7 @@ export positional fn cut(
       c.s.tell(
         .T019,
         node,
-        "`wrap` and `sat` need a whole number here\nhelp: Convert it first, or give the place a range that it fits.\nplaceholder: 0",
+        "`wrap` and `sat` need an integer here\nhelp: Convert to an integer first.\nplaceholder: 0",
         "",
         "",
       )
@@ -240,8 +240,8 @@ export positional fn cut_fixed(
       .T019,
       node,
       if op == .wrap
-          then "`wrap` and `sat` need a whole number here\nhelp: Convert it first, or give the place a range that it fits.\nplaceholder: 0"
-          else "`sat` goes around one operation that can leave its type\nhelp: Put it around the sum, the product or the conversion itself.\nplaceholder: 0",
+          then "`wrap` and `sat` need an integer here\nhelp: Convert to an integer first.\nplaceholder: 0"
+          else "`sat` needs one operation that can overflow\nhelp: Apply it to that operation.\nplaceholder: 0",
       "",
       "",
     )
@@ -365,7 +365,7 @@ export positional fn fill(
       c.s.tell(
         .T048,
         node,
-        "A value that contains a population is not copied whole\nhelp: Work with its members where they are stored.",
+        "A value containing a population cannot be copied\nhelp: Access the members in place.",
         "",
         "",
       )
@@ -379,7 +379,7 @@ export positional fn fill(
     c.s.tell(
       .T011,
       node,
-      "This place holds `{a}`, and `{b}` contains an array that cannot be passed by value\nplaceholder: {a}()",
+      "This value must be `{a}`, but `{b}` contains an array and cannot pass by value\nplaceholder: {a}()",
       Typing.told(&c.s, to.type),
       Typing.told(&c.s, found.type),
     )
@@ -425,7 +425,7 @@ export positional fn array_from(
     c.s.tell(
       .T001,
       node,
-      "The array has a different element type or length from its destination\nhelp: Supply the declared number of elements of the declared type.\nplaceholder: 0",
+      "The array has a different element type or length\nhelp: Match both to the declaration.\nplaceholder: 0",
       "",
       "",
     )
@@ -639,7 +639,7 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
       c.s.tell(
         .T041,
         node,
-        "Nothing here says which number of lanes `{a}` has\nhelp: Hand over a value whose type says it, or give the place of the result such a type.\nplaceholder: 0",
+        "The lane count of `{a}` is unknown\nhelp: Specify it in an argument or result type.\nplaceholder: 0",
         c.s.word(c.s.first(node), 0),
         "",
       )
@@ -664,7 +664,7 @@ export positional fn at_address(c: &Writing.Writer, node: u32, type: u32, given:
     c.s.tell(
       .T031,
       node,
-      "`{a}` contains a view, so it cannot be read directly at an address\nhelp: Pass the struct itself.\nplaceholder: stack({a})",
+      "`{a}` contains a view\nhelp: Pass the struct instead of its address.\nplaceholder: stack({a})",
       Typing.told(&c.s, type),
       "",
     )

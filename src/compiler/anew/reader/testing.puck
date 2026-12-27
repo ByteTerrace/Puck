@@ -65,7 +65,7 @@ export positional fn on_its_own(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .X001,
     node,
-    "Multiple statements on one line in `example` or `property`\nhelp: Put each statement on its own line.",
+    "This test has several statements on one line\nhelp: Put each on its own line.",
     "",
     "",
   )

@@ -353,7 +353,7 @@ export positional fn release(w: &Work, k: u32) {
 /// Gives the value [v] locals of its own.
 export positional fn own(w: &Work, v: u32) {
   let type = (w.body.values[v] else Pir.Value()).type
-  if type.is_broad() or type.is_mask() { w.refuse("has vectors of 64 bytes, which only code for the upper target has") }
+  if type.is_broad() or type.is_mask() { w.refuse("WebAssembly does not support 64-byte vectors") }
   let of = number_of(type)
   put_at(w.at, v, w.slots.count)
   w.owned[v] = true else { return }

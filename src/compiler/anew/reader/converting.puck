@@ -132,7 +132,7 @@ positional fn single(c: &Writing.Writer, found: Writing.Found, type: u32, x: u32
     c.s.tell(
       .T001,
       x,
-      "A number with a point has to say how it becomes a whole one\nhelp: Write `round({})` or `floor({})`.\nplaceholder: round({})",
+      "This decimal needs an integer conversion\nhelp: Use `round({})` or `floor({})`.\nplaceholder: round({})",
       "",
       "",
     )
@@ -148,7 +148,7 @@ positional fn single(c: &Writing.Writer, found: Writing.Found, type: u32, x: u32
     c.s.tell(
       .T001,
       x,
-      "No fixed-point number is made of a floating-point one, which differs from machine to machine\nhelp: Calculate with fixed-point numbers from the start.",
+      "Floating-point results vary by machine\nhelp: Use fixed-point arithmetic throughout.",
       "",
       "",
     )

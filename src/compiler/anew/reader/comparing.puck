@@ -47,7 +47,7 @@ export positional fn compared(
       c.s.tell(
         .T032,
         node,
-        "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+        "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
         "",
         "",
       )
@@ -75,7 +75,7 @@ export positional fn compared(
     c.s.tell(
       if from.traits & .open != .none then .T049 else .T011,
       node,
-      "These values of `{a}` cannot be compared as a whole\nhelp: Compare the members that matter here.\nplaceholder: false",
+      "Values of `{a}` cannot be compared as a whole\nhelp: Compare individual members.\nplaceholder: false",
       Typing.told(&c.s, a.type),
       "",
     )
@@ -215,7 +215,7 @@ positional fn numbers(
       c.s.tell(
         .T039,
         node,
-        "Neither side gives the comparison a number type\nhelp: Give one operand a type.\nplaceholder: fixed64({})",
+        "Neither operand has a numeric type yet\nhelp: Give one operand a type.\nplaceholder: fixed64({})",
         "",
         "",
       )
@@ -236,7 +236,7 @@ positional fn numbers(
     c.s.tell(
       .T007,
       node,
-      "Vectors cannot be ordered as a whole\nhelp: Write each comparison of lanes in an `all(...)` or `any(...)` of its own.\nplaceholder: false",
+      "Vectors have no overall order\nhelp: Compare lanes with `all(...)` or `any(...)`.\nplaceholder: false",
       "",
       "",
     )
@@ -259,7 +259,7 @@ positional fn numbers(
     c.s.tell(
       .T001,
       if a.is == .exact then x else y,
-      "Whole numbers are compared here, and `{}` is none\nplaceholder: 0",
+      "This comparison needs integers, but `{}` is not an integer\nplaceholder: 0",
       "",
       "",
     )
@@ -341,7 +341,7 @@ positional fn side_of(
     c.s.tell(
       .T003,
       node,
-      "`{a}` needs a whole number, but `{}` has a fractional part\nplaceholder: 0",
+      "`{a}` needs an integer, but `{}` has a fractional part\nplaceholder: 0",
       Typing.told(&c.s, base),
       "",
     )
@@ -482,7 +482,7 @@ positional fn views(
     c.s.tell(
       if c.s.row(one.of).traits & .open != .none then .T049 else .T011,
       node,
-      "These values of `{a}` cannot be compared as a whole\nhelp: Compare the members that matter here.\nplaceholder: false",
+      "Values of `{a}` cannot be compared as a whole\nhelp: Compare individual members.\nplaceholder: false",
       Typing.told(&c.s, a.type),
       "",
     )
@@ -499,7 +499,7 @@ positional fn views(
         c.s.tell(
           .R011,
           node,
-          "A view of {a} elements never equals one of {number}\nhelp: Compare the part you mean.",
+          "Views of lengths {a} and {number} cannot be equal\nhelp: Compare slices of equal length.",
           c.s.kept.decimal(clamp(p.near(), 0, greatest(u32))),
           "",
         )

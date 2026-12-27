@@ -251,7 +251,7 @@ export positional fn value_of(c: &Writing.Writer, found: Writing.Found, node: u3
   c.s.tell(
     .T011,
     node,
-    "The table `{}` cannot be shown as a view\nhelp: Only one whose elements are single numbers can. Go over this one with `for`.\nplaceholder: []",
+    "Table `{}` cannot form a view\nhelp: Use `for` to read its elements.\nplaceholder: []",
     "",
     "",
   )

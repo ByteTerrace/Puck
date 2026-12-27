@@ -87,7 +87,7 @@ export positional fn lanes_of(s: &Subjects.Subject, part: u32) -> Lanes? {
   let end = number(&s, s.part(part, 1))
   let high = if s.tree.tokens.text(s.tree.node(first).end) == ".." then sat(end - 1) else end
   if low >= 1 and high <= most and low <= high { return Lanes(low = low, high = high) }
-  s.tell(.T040, part, "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.", "", "")
+  s.tell(.T040, part, "Lane counts must fit `1..=4`\nhelp: Use a nonempty range.", "", "")
   s.book.more(s.tree.span(first).start, s.tree.span(part).end, "\nplaceholder: 2..=3")
   return none
 }
@@ -109,7 +109,7 @@ export positional fn enter(s: &Subjects.Subject, node: u32) {
     s.tell(
       .T040,
       part,
-      "No member of this struct uses the parameter\nhelp: Use it in a member type or remove the clause.\nplaceholder: ",
+      "No member uses this parameter\nhelp: Use it in a member type or remove it.\nplaceholder: ",
       "",
       "",
     )

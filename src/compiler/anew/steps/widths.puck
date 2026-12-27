@@ -58,7 +58,8 @@ export struct Reach { value: u32 = nowhere low: Long = Long() high: Long = Long(
 export struct Counter { value: u32 = nowhere kind: Kinds.Kind = .u64 }
 
 export struct Widths {
-  facts: Proven.Facts        /// What was proved of the steps. Whoever calls [begin] puts it here first.
+  facts: Proven.Facts        /// What was proved of the steps. Whoever calls [begin] puts it here first,
+  result: u32               /// and the type of what the function gives, or 0 for none.
   room: Supplies.Supply
   types: &[Types.Table]
   body: Core.Body
@@ -100,7 +101,8 @@ positional fn is_said_already(w: &Widths, at: u64) -> bool {
   if w.facts.outcome(u32(clamp(at, 0, greatest(u32)))) != .proved { return false }
   let asked = w.body.reads(step)[0] else { return false }
   let read = w.reads[asked] else { return false }
-  return read.is_whole or read.low != .none
+  // It fits the type of the check, so who reads those low bits alone has all of it. For fewer bytes it need not.
+  return read.is_whole or read.low == w.plain(step.type).kind
 }
 
 // `for i in n..=n` makes the number behind `n` before it asks whether that turn comes, also where `n` is the greatest
@@ -193,7 +195,8 @@ positional fn reads_of(w: &Widths, own: Core.Step) {
     let is_test = own.op == .select and k == 0
     let one = &w.reads[all[k]] else { continue }
     one.is_long = one.is_long or is_long
-    let needs = if is_handed(&w, own, k) then handed_low(&w, all[k]) else low
+    let place = handed_low(&w, own, k)
+    let needs = if place != .none then place else low
     if needs == .none or is_count or is_test {
       one.is_whole = true
     } else if one.low == .none or one.low.bytes() < needs.bytes() {
@@ -202,20 +205,24 @@ positional fn reads_of(w: &Widths, own: Core.Step) {
   }
 }
 
-// Whether the step [own] stores its operand [nth] or hands it over. Such a number never lies outside of its type
-// ([Core.Value.is_loose]), so the low bits that its type has are all of it, and the sum that made it is worked out in
-// these: the low bits of a sum, a difference, a product, `and`, `or` and `xor` do not hang on the higher ones.
-positional fn is_handed(w: &Widths, own: Core.Step, nth: u64) -> bool {
-  if own.op == .store { return nth == 1 }
-  return own.op == .call or (own.op == .leave and own.to == nowhere)
-}
-
-// The kind of the number [v] where it is stored or handed over, or `none` where that says nothing.
-positional fn handed_low(w: &Widths, v: u32) -> Kinds.Kind {
-  let value = w.body.value(v)
-  let kind = w.plain(value.type).kind
+// The kind of the place that the step [own] puts its operand [nth] into, where that operand is a number that may lie
+// outside of its own type ([Core.Value.is_loose]), or `none`. The place has all of it: that was proved or asked. So the
+// low bits that the place has are all that is read, and a sum that goes there is worked out in these, since the low bits
+// of a sum, a difference, a product, `and`, `or` and `xor` do not hang on the higher ones. The type of the sum itself
+// says nothing here: the place may be wider.
+positional fn handed_low(w: &Widths, own: Core.Step, nth: u64) -> Kinds.Kind {
+  var type: u32 = 0
+  if own.op == .store and nth == 1 {
+    type = own.type
+  } else if own.op == .leave and own.to == nowhere and own.operands.count == 1 {
+    type = w.result
+  }
+  if type == 0 { return .none }
+  let place = w.plain(type)
+  let value = w.body.value(w.body.reads(own)[nth] else nowhere)
   // One of 256 bits stands as words, and one that counts steps of a unit is not stored as it is.
-  return if value.unit == 0 and kind.is_integer() and kind.bytes() < 32 then kind else .none
+  if value.unit != 0 or not place.kind.is_integer() or place.kind.bytes() >= 32 { return .none }
+  return if w.plain(value.type).kind.is_integer() then place.kind else .none
 }
 
 // The kind whose low bits are all that the step [own] needs of its operands, or `none` where it needs the whole numbers.

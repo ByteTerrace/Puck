@@ -35,12 +35,12 @@ export positional fn list(
   named: [u256],
 ) -> [u8] {
   i.bytes = Domains.data_at
-  let t = &types[0] else { return "there are no types" }
+  let t = &types[0] else { return "missing type information" }
   // What the steps say of a value that is handed over is asked of them.
   let l = stack(Lowered.Lowered)
   l.types = types
   l.c.room.open(&r.from)
-  let own = m.functions.get(f) else { return "there is no such test" }
+  let own = m.functions.get(f) else { return "missing test function" }
   let count: u32 = max(own.params.count, 1) - 1
   let firsts: &[u32] = if own.claims.count == 0 then [] else r.zeros(u64(count))
   Emptied.empty(&i.atoms, true)
@@ -49,7 +49,7 @@ export positional fn list(
     let param = m.params.get(wrap(own.params.at + k)) else { break }
     if k < length(firsts) { firsts[k] = i.atoms.count }
     let is = t.row(param.type).is
-    if is.form == .behaviour { return "a function cannot be drawn" }
+    if is.form == .behaviour { return "tests cannot generate functions" }
     let before = i.items.count
     let at = take_room(&i, t.row(param.type).bytes)
     // A population is drawn as a list with an element for each place.
@@ -59,7 +59,7 @@ export positional fn list(
     }
     spots(&i, &r, &t, &i.items, param.type, at, Domains.nowhere, 0)
     i.most = 0
-    if not hand_over(&i, &r, &l, &t, param.type, at, before) { return "a parameter cannot be handed over" }
+    if not hand_over(&i, &r, &l, &t, param.type, at, before) { return "unsupported parameter type" }
     for nth in before..i.items.count { if let one = &i.items.used()[nth] { one.owner = k } }
   }
   // What the test itself asks of them.

@@ -378,7 +378,7 @@ positional fn simulation(
         .E002,
         span.start,
         span.end,
-        "The simulation runs no loop without a bound\nhelp: Name the most turns that the loop can take.\nplaceholder: bound 64",
+        "Simulation loops need a bound\nhelp: Set a limit on iterations.\nplaceholder: bound 64",
         "",
         "",
       )
@@ -394,7 +394,7 @@ positional fn simulation(
       code,
       span.start,
       span.end,
-      "The simulation cannot call `{}`\nnote: What it does depends on the machine: it reads an address, calls the system or counts with floating-point numbers.",
+      "Simulation cannot call `{}`\nnote: The result or effects can vary by machine.",
       "",
       "",
     )
@@ -405,7 +405,7 @@ positional fn simulation(
     code,
     span.start,
     span.end,
-    "The simulation cannot run `{a}`\nnote: A calculation or a call here depends on the machine.\nhelp: Keep addresses, system calls and floating-point arithmetic out of the simulation.\nplaceholder: ",
+    "Simulation cannot run `{a}`\nnote: It depends on the machine.\nhelp: Move it outside simulation.\nplaceholder: ",
     types.run(f.name),
     "",
   )
@@ -417,15 +417,15 @@ positional fn reason(lack: Lack) -> [u8] {
     hashes { "`hash`" }
     ranks { "`rank`" }
     reveals { "`reveal`" }
-    picks_bits { "`deposit` and `extract` in the function body" }
-    unit_vector { "`unit_vector` in the function body" }
-    long_product { "`sat` around a product of 128 bits in the function body" }
-    integers { "this operation on integers in the function body" }
+    picks_bits { "`deposit` or `extract`" }
+    unit_vector { "`unit_vector`" }
+    long_product { "`sat` on a product of 128 bits" }
+    integers { "this integer operation" }
     recursion { "recursion" }
-    wide_lanes { "a vector of numbers of 128 bits" }
+    wide_lanes { "a vector with 128 bits per lane" }
     long_table { "a table of more than 256 elements" }
-    memory { "a view that the function is handed" }
-    imported { "something that the function of another module does" }
+    memory { "a view passed as an argument" }
+    imported { "this operation in an imported function" }
   }
 }
 
@@ -441,7 +441,7 @@ positional fn shader(e: &Effects, at: u32, f: Modules.Function, tree: &Grammar.T
     span.start,
     span.end,
     if is_recursive then "\nhelp: Use a bounded loop instead of a recursive call.\nplaceholder: 0"
-        else "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0",
+        else "\nhelp: Compute the value outside the shader.\nplaceholder: 0",
   )
 }
 
@@ -470,7 +470,7 @@ positional fn idle(m: &Modules.Module, tree: &Grammar.Tree, book: &Said.Book) {
     }
     if is_started { continue }
     let span = tree.tokens.token(token)
-    let say = "Nothing starts script `{a}`\nnote: A script waits for a call before its first turn."
+    let say = "Nothing starts script `{a}`\nnote: Scripts run only after a call."
     book.tell(.E018, span.start, span.end, say, name, "")
     book.more(span.start, span.end, "\nhelp: Start it from `begin` or in `tick` with `if not {a}.running { {a}() }`.")
   }
@@ -497,9 +497,9 @@ positional fn beyond_interface(
       let most: Pir.Effect = if want.effect == .sim and takes_floats(&types, &there, want) then .present
           else want.effect
       if u8(f.effect) & ~u8(most) == 0 { break }
-      let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "reaches the system"
-          else if u8(most) & u8(Pir.Effect.floats) == 0 then "works with floating-point numbers"
-          else "reaches memory"
+      let what = if u8(f.effect) & ~u8(Pir.Effect.present) != 0 then "uses system services"
+          else if u8(most) & u8(Pir.Effect.floats) == 0 then "uses floating-point numbers"
+          else "accesses memory"
       // It is told at the header of the module, by its name, since the interface is what says the limit.
       let first = tree.node(0).first
       let name = tree.tokens.token(sat(first + (if tree.tokens.text(first) == "raw" then 2 else 1)))
@@ -528,8 +528,8 @@ export positional fn isolated(types: &Types.Table, m: &Modules.Module, tree: &Gr
       let whole = tree.span(f.node)
       let is_timed = tree.tokens.text(tree.node(f.node).first) == "workload"
       let say = if is_timed
-          then "`workload` block cannot call `{a}` because it cannot run in isolation\nnote: `workload` blocks run in isolation like `example` blocks.\nhelp: Call only pure simulation functions inside a `workload` block."
-          else "Example cannot run `{a}` because it cannot run in isolation\nnote: Examples run in isolation.\nhelp: Test pure simulation logic separately from host, foreign, or hardware-specific code."
+          then "`workload` cannot call `{a}`\nnote: It runs in isolation.\nhelp: Call a pure function."
+          else "This test cannot call `{a}`\nnote: Tests run in isolation.\nhelp: Test the pure logic separately."
       book.tell(.X002, span.start, span.end, say, types.run(to.name), "")
       book.more(whole.start, whole.end, "\nplaceholder: ")
       break
@@ -559,7 +559,7 @@ export positional fn check(
       // What only a shader can run is told at the call that would run it.
       let site = call_beyond(&e, &m, &body, true)
       let span = tree.span(if site == 0 then f.node else site)
-      let say = "Cannot run `{}` here\nhelp: Move the calculation into a shader.\nplaceholder: 0"
+      let say = "`{}` needs a shader\nhelp: Move the calculation into a shader.\nplaceholder: 0"
       book.tell(.E003, span.start, span.end, say, "", "")
     }
     if is_played(f) and u8(f.effect) & ~u8(Pir.Effect.sim) != 0 and not is_shaded {

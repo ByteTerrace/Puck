@@ -308,7 +308,7 @@ positional fn nothing_silent(s: &Subjects.Subject) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }
   }
-  let say = "something is wrong here, and nobody said what"
+  let say = "Checking this declaration failed without a diagnostic"
   for one in s.m.declared.used() { if one.state == .broken { s.stop(one.node, say) } }
   for one in s.m.constants.used() { if one.state == .broken { s.stop(one.node, say) } }
   for one in s.m.functions.used() { if one.state == .broken { s.stop(one.node, say) } }

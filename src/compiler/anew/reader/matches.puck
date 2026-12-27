@@ -102,7 +102,7 @@ export positional fn arm_begins(c: &Writing.Writer, m: &Asked, arm: u32, all: &L
     c.s.tell(
       .A012,
       arm,
-      "An arm stands behind the `else`\nhelp: Put the `else` last, as it takes what no arm names.\nplaceholder: ",
+      "This arm follows `else`\nhelp: Move `else` to the end of the match.\nplaceholder: ",
       "",
       "",
     )
@@ -150,7 +150,7 @@ export positional fn ends(c: &Writing.Writer, m: &Asked, all: [Core.Way], ways: 
   }
   if length(ways) > 0 and all_leave(ways) {
     let _ = d.close(m.at, [])
-    c.s.tell(.T022, m.node, "Every arm leaves, so this match cannot give a value\nplaceholder: 0", "", "")
+    c.s.tell(.T022, m.node, "Every arm exits, so this `match` has no result\nplaceholder: 0", "", "")
     return c.broken()
   }
   let made = Choosing.met(&c, m.at, ways, m.due, m.node)
@@ -198,7 +198,7 @@ positional fn not_asked(c: &Writing.Writer, found: Writing.Found, test: u32) {
   c.s.tell(
     .T030,
     test,
-    "`match` needs an enum or a whole number, but this value has type `{a}`\nhelp: Test it with `if` instead.\nplaceholder: ",
+    "`match` needs an enum or integer but has `{a}`\nhelp: Test it with `if`.\nplaceholder: ",
     if found.is == .exact then "integer" else Typing.told(&c.s, found.type),
     "",
   )
@@ -315,7 +315,7 @@ positional fn whole_match(c: &Writing.Writer, node: u32, type: u32, named: [u32]
     c.s.tell(
       .A012,
       rest,
-      "This `else` takes nothing, as the arms name all that can come here\nhelp: Remove it.\nfix: ",
+      "The other arms cover every possible value\nhelp: Remove `else`.\nfix: ",
       "",
       "",
     )
@@ -348,7 +348,7 @@ positional fn numbered_arm(
   var one = c.s.first(arm)
   while one != nowhere and c.s.kind(one) != .Block bound nowhere {
     if c.s.kind(one) == .Bindings {
-      c.s.tell(.T030, one, "A number holds nothing that a name could stand for\nhelp: Leave the brackets out.", "", "")
+      c.s.tell(.T030, one, "Numbers have no payload\nhelp: Remove the parentheses.", "", "")
       broken_arm(&c, arm)
     } else if c.s.kind(one) == .Between {
       if let ends = Typing.ends_of(&c.s, one, kind) {

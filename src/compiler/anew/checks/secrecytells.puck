@@ -551,7 +551,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC01,
         at.start,
         at.end,
-        "This {a} asks a secret\nnote: Code that holds a secret takes the same time whatever the secret is, so no secret decides what runs. A variable that a loop makes a secret is one from its first turn on.\nhelp: Work out both and take one: `if c then a else b` as a value runs both sides for a secret `c` and has no jump. If all may know what is asked, say `reveal(...)`.",
+        "A secret controls this {a}\nnote: The branch can reveal it.\nhelp: Select a value with `if c then a else b`.",
         what,
         "",
       )
@@ -571,7 +571,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC03,
         at.start,
         at.end,
-        "An operation here takes a time that depends on its numbers, and one of them is a secret\nnote: These are `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt` and `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` and products of vectors.\nhelp: Use `+ - * & | ^ ~`, shifts by a number that all may know, `wrap(...)`, comparisons and `if ... then ... else`.",
+        "This operation uses a secret\nnote: Timing may reveal it.\nhelp: Use constant-time operations.",
         "",
         "",
       )
@@ -582,7 +582,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC04,
         at.start,
         at.end,
-        "A secret goes into {a} that is public\nnote: What is worked out of a secret is a secret, and stays one until the code says otherwise.\nhelp: Say `secret` in the type of that place. If all may know the value, as the answer of a comparison of two tags, say `reveal(...)`.",
+        "A secret flows into {a}\nnote: The destination is public.\nhelp: Mark its type `secret`.",
         if why == .handed then "an argument" else if why == .returned then "a result" else "memory",
         "",
       )
@@ -612,7 +612,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC06,
         at.start,
         at.end,
-        "A choice by a secret runs both sides, and this side cannot always run\nnote: It writes to memory, calls what does, or can fail where the other side would have been taken.\nhelp: Do that before the choice, with a value for the case that it is not meant, and choose between the results.",
+        "This branch may fail or write memory\nnote: Both branches run.\nhelp: Select between two safe results.",
         "",
         "",
       )
@@ -622,7 +622,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC04,
         at.start,
         at.end,
-        "A secret is written into memory that `reveal` has given out to all\nnote: The view that `reveal` gave shows what is written there from then on, and `reveal` is the one way for a secret to become public.\nhelp: Write the secret into another buffer, or reveal behind the last secret that goes into this one.",
+        "This buffer is public\nnote: `reveal` exposes later writes.\nhelp: Store secrets in a separate buffer.",
         "",
         "",
       )
@@ -632,7 +632,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC07,
         at.start,
         at.end,
-        "This function decides by `==`, `rank` or `hash` of a type that it leaves open, and the call gives it a secret for that type\nnote: It was checked once for all types, and would ask the secret.\nhelp: Call it with a public type, or write the function for `secret` numbers.",
+        "This call uses a secret type\nnote: The function may expose it.\nhelp: Use a function for `secret` values.",
         "",
         "",
       )
@@ -642,7 +642,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC05,
         at.start,
         at.end,
-        "A source of memory gives no room for secrets\nhelp: Keep secrets in a buffer of `stack(...)` or in memory that the caller hands in: what a source gives may still be read by another name.",
+        "`room` cannot store secrets\nhelp: Use a stack buffer or a buffer from the caller.",
         "",
         "",
       )
@@ -652,7 +652,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         .SEC09,
         at.start,
         at.end,
-        "A function that holds a secret calls another by its address here\nnote: Nobody can say of such a call what it does with the secret, or how long it takes.\nhelp: Call the function by its name, or do the work with the secret in a function of its own.",
+        "A function with a secret calls by address\nnote: The target is unknown.\nhelp: Call it by name.",
         "",
         "",
       )

@@ -103,7 +103,7 @@ export positional fn one_form(c: &Writing.Writer, source: u32, node: u32, has_in
     c.s.tell(
       .T042,
       node,
-      "`{a}` is drawn from both with and without an index\nhelp: Use one form per source, or declare a second source.",
+      "`{a}` mixes indexed and unindexed draws\nhelp: Use a separate source for each.",
       c.s.text(own.name),
       "",
     )

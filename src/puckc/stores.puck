@@ -564,9 +564,9 @@ export positional fn take_store(
   p.through = o.through
   if length(p.root) + Installs.deepest > Os.longest_path {
     return Checkouts.refuse(
-      first = "the paths of the files in `",
+      first = "paths under `",
       second = p.root,
-      third = "` are longer than the system takes; `--out` names a folder with a shorter one",
+      third = "` exceed the system limit. Use `--out` with a shorter path",
     )
   }
   // [ContentStore.enter] does the same for the name of the store.
@@ -575,7 +575,7 @@ export positional fn take_store(
   let running = ended(&m, m.room.joined([p.root, "/running"]))
   m.running = Os.lock_file(path = running)
   if m.running == 0 {
-    if Os.in_use() { return Checkouts.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
+    if Os.in_use() { return Checkouts.refuse(first = "worlds already running from `", second = p.root, third = "`") }
     let _ = FileErrors.note(what = "lock", path = running)
     return Checkouts.refuse(first = "cannot ", second = failure(), third = "")
   }
@@ -583,9 +583,9 @@ export positional fn take_store(
   StorePaths.set_root(at = ended(&m, p.root))
   if ContentStore.enter(create = true) != .good {
     return Checkouts.refuse(
-      first = "the disk of `",
+      first = "the file system at `",
       second = p.root,
-      third = "` cannot lock files or write them through",
+      third = "` cannot lock files or guarantee writes reach disk",
     )
   }
   let _ = Installs.finish_round(keeps = false)
@@ -598,31 +598,31 @@ export positional fn take_store(
     let entry = stack(Installs.World)
     let is_there = entry_of(name.text, &entry) else {
       return Checkouts.refuse(
-        first = m.room.joined(["the entries of the worlds in `", p.root, "` cannot be read or are damaged"]),
+        first = m.room.joined(["cannot read world entries in `", p.root, "`"]),
         second = if failure() == "" then "" else m.room.joined([": ", failure()]),
-        third = ". Nothing was changed; `--fresh` takes these worlds away and begins new ones",
+        third = ". Check your backups before using `--fresh`, which deletes these worlds",
       )
     }
     if not is_there {
       if not has_seed {
         return Checkouts.refuse(
-          first = "the system gives no random numbers for the seed of the world `",
+          first = "cannot generate a random seed for world `",
           second = name.text,
-          third = "`; `--seed` says one",
+          third = "`. Supply one with `--seed`",
         )
       }
       if begin(name.text, seed) { continue }
       return Checkouts.refuse(
-        first = m.room.joined(["cannot write the entry of the world `", name.text, "`"]),
+        first = m.room.joined(["cannot write the entry for world `", name.text, "`"]),
         second = if failure() == "" then "" else ": ",
         third = failure(),
       )
     }
     if o.seed != "" and entry.identity.nonce != seed {
       return Checkouts.refuse(
-        first = "the world has another seed; `--fresh --seed ",
+        first = "the saved world has a different seed. `--fresh --seed ",
         second = o.seed,
-        third = "` begins a new one",
+        third = "` replaces the saved world",
       )
     }
     seed = entry.identity.nonce
@@ -660,7 +660,7 @@ export positional fn release(
   if not publish(&m, p.root, worlds) { return Checkouts.cannot(&m, "write", m.room.joined([p.root, plans_named])) }
   for host in o.hosts.used() {
     let address = MachineNames.address_of(&m, host.text)
-    if address == "" { return Checkouts.refuse(first = "no machine is called `", second = host.text, third = "`") }
+    if address == "" { return Checkouts.refuse(first = "unknown host `", second = host.text, third = "`") }
     for i in 0..o.given.count {
       let one = &o.given.used()[i] else { break }
       if not one.is_file { one.text = MachineNames.put(&m, one.text, host.text, address) }
@@ -692,7 +692,7 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
     Shell.say(p.made_of)
     Shell.say(", store ")
     Shell.say(p.root)
-    Shell.say(if p.goes_on then " (goes on from its save; --fresh begins again)\n" else "\n")
+    Shell.say(if p.goes_on then " (resuming from save, --fresh discards it)\n" else "\n")
   }
   add(&m, &p, "run")
   add(&m, &p, p.root)
@@ -704,7 +704,7 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if o.console { add(&m, &p, "--console") }
   if o.paused { add(&m, &p, "--paused") }
   if o.no_gamepads and not Os.set_variable(name = "PUCK_DEVICES", value = "none") {
-    return Checkouts.refuse(first = "the system does not let a program have no gamepads", second = "", third = "")
+    return Checkouts.refuse(first = "cannot disable gamepad input", second = "", third = "")
   }
   // What a console needs beside the worlds. A notice of a run that was ended leads nowhere.
   Shell.remove(m.room.joined([p.root, Consoles.notice_name]))
@@ -729,7 +729,7 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   // The host saves the worlds and ends once its end of the bond is closed, which it also is if this program is killed.
   // Of a Ctrl+C it hears itself as well. This program waits for that.
   p.bond = Os.bond() else {
-    return Checkouts.refuse(first = "the system gives no pipe to the host", second = "", third = "")
+    return Checkouts.refuse(first = "cannot open a pipe to the host", second = "", third = "")
   }
   add_number(&m, &p, "--owner", p.bond.given)
   let _ = Os.listen_quit()
@@ -811,11 +811,11 @@ export positional fn land(
     return Checkouts.refuse(first = "cannot start `", second = Bytes.borrow_c_string(p = address(p.host)), third = "`")
   }
   if p.code != 0 and f.is_hard {
-    Shell.warn("puckc: ended at once, as asked; the last save of the worlds may be the one before\n")
+    Shell.warn("puckc: stopped on request. The latest changes may be unsaved\n")
     return ended_hard
   }
   if p.code > 255 {
-    Shell.warn("puckc: something ended the node; the last save of the worlds may be the one before\n")
+    Shell.warn("puckc: the node stopped unexpectedly. The latest changes may be unsaved\n")
   }
   if by.ended != null {
     f.ends_told = true
@@ -879,7 +879,7 @@ export positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Opt
     } else if word == "--seed" and next != "" {
       // Before `--fresh` takes the saves away.
       if not read_seed(next, &stack([u8; 16])) {
-        let _ = Checkouts.refuse(first = "a seed has 1 to 32 hexadecimal digits, not `", second = next, third = "`")
+        let _ = Checkouts.refuse(first = "a seed needs 1 to 32 hexadecimal digits, got `", second = next, third = "`")
         return false
       }
       to.seed = next
@@ -897,7 +897,7 @@ export positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Opt
     } else if word == "--data" or word == "--text" or word == "--keep" {
       let cut = first_position(for c in next where c == '=') else 0
       if cut == 0 or cut > 64 {
-        let _ = Checkouts.refuse(first = "`", second = word, third = "` takes a name, `=` and what it stands for")
+        let _ = Checkouts.refuse(first = "`", second = word, third = "` needs a `name=value` pair")
         return false
       }
       let one = Given(name = next[0..cut] else "", text = next[cut + 1..] else "", is_file = word == "--data")
@@ -910,7 +910,7 @@ export positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Opt
       to.through = .wide
     } else {
       let _ = Checkouts.refuse(
-        first = "cannot take the option `",
+        first = "unsupported option or value `",
         second = m.room.joined([word, " ", next]),
         third = "`",
       )
@@ -918,7 +918,7 @@ export positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Opt
     }
   }
   if paths.count > 0 { return true }
-  let _ = Checkouts.refuse(first = "name a file or a folder with a world", second = "", third = "")
+  let _ = Checkouts.refuse(first = "specify a file or directory containing a world", second = "", third = "")
   return false
 }
 
@@ -975,9 +975,9 @@ export positional fn read_replay(m: &Shell.Shell, o: &Options, head: &ReplayFile
   let _ = read_seed(head.seed, &own)
   if o.seed != "" and read_seed(o.seed, &given) and given != own {
     return Checkouts.refuse(
-      first = "the replay has the seed ",
+      first = "replay seed ",
       second = head.seed,
-      third = ", so `--seed` cannot say another one",
+      third = " differs from `--seed`. Omit `--seed` to use the replay seed",
     ) == 0
   }
   o.seed = head.seed
@@ -988,7 +988,7 @@ export positional fn read_replay(m: &Shell.Shell, o: &Options, head: &ReplayFile
 export positional fn is_right(m: &Shell.Shell, path: [u8], text: [u8], head: &ReplayFiles.Head) -> bool {
   let r = stack(ReplayFiles.Reader)
   if not ReplayFiles.is_text(text) {
-    return Checkouts.refuse(first = "`", second = path, third = "` is no replay") == 0
+    return Checkouts.refuse(first = "`", second = path, third = "` is not a replay") == 0
   }
   if r.check(text, &head) { return true }
   let line = m.room.decimal(r.wrong_line)
@@ -1017,7 +1017,7 @@ export positional fn fits(
 ) -> bool {
   if p.goes_on {
     return Checkouts.refuse(
-      first = "a replay begins with the first tick, and the worlds go on from their save: `--fresh` begins again",
+      first = "replays start at the first tick. Back up saved worlds before using `--fresh`",
       second = "",
       third = "",
     ) == 0
@@ -1030,13 +1030,13 @@ export positional fn fits(
   for i in 0..head.count {
     let name = head.worlds[i]
     if not any(for one in names { one.text == name }) {
-      return Checkouts.refuse(first = "the replay is of a world `", second = name, third = "`, which is not here") == 0
+      return Checkouts.refuse(first = "replay needs world `", second = name, third = "`, which is missing") == 0
     }
     let made = head.rules[i]
     if made == "" or any(for one in worlds { one.name == name and m.room.hex(one.rules) == made }) { continue }
     if o.quiet { continue }
     Shell.say(m.room.joined([
-      "the replay was made with other rules of `", name, "`, and this is what comes of it now\n"
+      "the rules for `", name, "` have changed since recording. Replaying with current rules\n"
     ]))
   }
   return true
@@ -1077,9 +1077,9 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lis
     }
     if differ == 0 {
       Shell.warn(m.room.joined([
-        "puckc: after tick ", tick, " of the replay `", name, "` holds ", now, " and not what that says"
+        "puckc: after tick ", tick, ", `", name, "` holds ", now, " but the replay expects a different state"
       ]))
-      Shell.warn(if same == 0 then "\n" else "; until then all was as it says\n")
+      Shell.warn(if same == 0 then "\n" else ". Earlier checks matched\n")
     }
     wrap(differ += 1)
   }
@@ -1158,7 +1158,7 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
     m.room.push_all(&all, " \n")
     if not makes_page {
       Shell.say(m.room.joined([
-        "the worlds ask for `", name, "`, which has nothing: `--data ", name, "=<file>` gives it\n"
+        "missing data for `", name, "`. Use `--data ", name, "=<file>`\n"
       ]))
     }
   }
@@ -1243,7 +1243,7 @@ positional fn say_all(
   for name in names {
     let entry = stack(Installs.World)
     let is_there = entry_of(name.text, &entry) else {
-      Shell.warn(m.room.joined(["puckc: the entry of `", name.text, "` in `", p.root, "` cannot be read\n"]))
+      Shell.warn(m.room.joined(["puckc: cannot read the entry for `", name.text, "` in `", p.root, "`\n"]))
       is_good = false
       continue
     }
@@ -1254,13 +1254,13 @@ positional fn say_all(
       if Views.is_zero(of = entry.newer) and is_started(&m, &p, worlds, name.text) {
         if not shows { continue }
         Shell.say(name.text)
-        Shell.say(" starts with a question, so it has no save of its own\n")
+        Shell.say(" starts on request and has no save of its own\n")
         continue
       }
       if Views.is_zero(of = entry.newer) and never_ticked(&m, log, name.text) {
         if not shows { continue }
         Shell.say(name.text)
-        Shell.say(" never ticked, so it has no save\n")
+        Shell.say(" has no save because it has never run a tick\n")
         continue
       }
       Shell.warn("puckc: `")
@@ -1299,7 +1299,7 @@ positional fn say_all(
     PlanDigests.rules(plan = text, out = rules)
     let is_true = Holdings.fingerprint(&m, id, c.tick, rules, arena) == c.state
     if shows or not is_true {
-      Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
+      Shell.say(if is_true then ", matches the checkpoint\n" else ", checkpoint mismatch\n")
     }
     if not is_true { is_good = false }
   }

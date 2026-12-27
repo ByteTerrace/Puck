@@ -37,7 +37,7 @@ struct Asked {
 export positional fn link(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
-    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   let code = linked(&m, &h, words)
   Making.close(&h)
@@ -87,14 +87,14 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
     } else if word == "--version-text" {
       h.who.text = next
     } else {
-      return misuse("the new compiler has no option `", word, "` of link")
+      return misuse("unknown `link` option `", word, "`")
     }
   }
   let system = Systems.named(asked.platform) else {
-    return misuse("link takes a path and --platform windows, --platform linux or --platform web", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
   }
   if paths.count == 0 {
-    return misuse("link takes a path and --platform windows, --platform linux or --platform web", "", "")
+    return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
   }
   Checkouts.add_services(&m, system, &paths)
   let sources = stack(Lists.List(Assembling.Source))
@@ -121,10 +121,10 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   if asked.reveals {
     // Each call that makes a secret public, so that whoever answers for the program can read them all.
     let all = Making.reveals(&h)
-    Shell.say(if length(all) == 0 then "No secret becomes public in this program.\n"
-        else "A secret becomes public in:\n")
+    Shell.say(if length(all) == 0 then "This program has no calls to `reveal`.\n"
+        else "This program reveals secrets here:\n")
     Shell.say(all)
   }
-  if out == "" { return misuse("name the file to write with `--out`", "", "") }
+  if out == "" { return misuse("specify an output file with `--out`", "", "") }
   return Checkouts.put_program(&m, out, h.image)
 }

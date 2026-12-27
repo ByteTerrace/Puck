@@ -92,7 +92,7 @@ positional fn number(s: &Subjects.Subject, part: u32, nth: u32) -> u32 {
     s.tell(
       .T040,
       part,
-      "The numbers that a type takes go from a constant to one that is no less, at most 4294967295\nhelp: Write `1..=64`, or a constant for an end.",
+      "A numeric parameter needs constant bounds up to 4294967295\nhelp: Use a range like `1..=64`.",
       "",
       "",
     )
@@ -175,7 +175,7 @@ positional fn twice(s: &Subjects.Subject, part: u32, say: [u8]) {
 positional fn is_used(s: &Subjects.Subject, node: u32, part: u32) {
   let word = Families.word_of(&s, part)
   if is_said(&s, node, word) { return }
-  s.tell(.T040, part, "Neither a parameter nor the result of `{a}` says what `{b}` is", s.tree.declared(node), word)
+  s.tell(.T040, part, "Neither the parameters nor the result of `{a}` determine `{b}`", s.tree.declared(node), word)
   let after = s.after(node, part)
   let at = s.tree.span(part)
   if s.word(part, 0) == "where" and after != nowhere and s.kind(after) == .Where {
@@ -237,7 +237,7 @@ positional fn listed(s: &Subjects.Subject, node: u32, part: u32, group: [u8], to
         part,
         if is_twice then "A type occurs twice in the same `where` clause"
             else if s.count(part) > 1 then "A type group must stand alone in `where`"
-            else "`{a}` is neither a numeric type nor a group of them\nhelp: The groups are `integer`, `signed`, `unsigned`, `fractional` and `number`. For a type of any kind, write `any` or `zeroed` alone.",
+            else "`{a}` is not a numeric type or group\nhelp: Use a group such as `integer` or `fractional`.",
         s.tree.text_of(one),
         "",
       )

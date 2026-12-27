@@ -18,13 +18,19 @@ import BitWords
 import Memory
 import Supplies
 
-/// The words of the frame that are followed: so many below the stack pointer of the entry, and as many above.
-export const half_words: u32 = 2048
-export const most_words: u32 = 2 * half_words
+/// The words of the frame that are followed, and how many of them lie above the stack pointer of the entry: there are
+/// only operands and results, [most_slots] at most, and where the function returns to. What goes to or comes from any
+/// other place of the stack is refused (`Why.far`). A state of the check has this many bytes for each block of the
+/// code, so it is no more than the frames of functions with secrets need.
+export const most_words: u32 = 4096
+export const words_above: u32 = 2 * most_slots
+export const words_below: u32 = most_words - words_above
 /// The bytes of a word, and how many things a row of bits says.
 export const word_bytes: u32 = 8
 export const row_bits: u32 = 64
 const most_bytes: u32 = word_bytes * most_words
+/// The rows of bits that say something of each word of the frame.
+export const word_rows: u32 = most_words / row_bits
 
 /// How many registers a set has a bit for, the flags among them.
 export const registers: u32 = 128
@@ -37,6 +43,12 @@ const flags: u32 = registers - 1
 
 /// The bit of the flags.
 export const flag_bit: u128 = 1u128 << flags
+
+/// The register in front of them is the mode in which a processor promises the same time for all operands, where it has
+/// such a mode: PSTATE.DIT of ARM64 (Arm ARM, FEAT_DIT). It holds the number [is_even] while the mode is on. A caller
+/// finds it again as it was.
+export const even_time: u32 = flags - 1
+export const is_even: i64 = 1
 
 /// The shape of one of several addresses, of which one may lead to secret memory. Those below it, but 0, are of memory
 /// that a declared type hides, and 0 is of all else.
@@ -185,6 +197,9 @@ export struct Promise {
   homes: [Home] = []
   link: u128 = 0          /// The register that has where the function returns to, or none if that lies on the stack.
   stale: Stale = .nothing  /// What counts as a secret in the frame before the function writes there.
+  /// Whether the processor promises the same time only in the mode [even_time], so that no secret is worked on before
+  /// it is on.
+  asks_even_time: bool = false
   is_unknown: bool = false  /// Whether the code does not go by the declared types, so that nothing holds.
   junk: u128 = 0          /// The registers in which a caller may have left anything.
   slot_end: u32 = most_slots      /// How many words above the return address are operands and results.
@@ -212,6 +227,7 @@ export enum Why: u8 {
   stored = 7      /// A secret is written to memory that is public.
   kept = 8        /// A buffer of the frame holds a secret at a return.
   unknown = 9     /// The bytes are no instruction, or a call that nothing is declared of.
+  far = 10        /// It works in the frame farther away than anybody follows.
 }
 
 export struct Finding { at: u32 = 0 why: Why = .nothing }
@@ -292,7 +308,7 @@ struct State {
   open: [u64; most_words / row_bits]
   kept: [Kept; most_kept]
   stray: u8 = 0           // The shape of an address that lies at a place of the frame that nobody knows, or 0.
-  has_far: bool = false   // Whether a secret may lie in the frame farther away than [bytes] reach.
+  has_far: bool = false   // Whether something goes farther away in the frame than [bytes] reach.
   is_reached: bool = false
 }
 
@@ -311,10 +327,6 @@ positional fn joined(promise: &Promise, to: &State, from: &State) -> bool {
   to.wide = to.wide | from.wide
   to.short = to.short | from.short
   let stray = if to.stray == 0 then from.stray else if from.stray == 0 then to.stray else met(to.stray, from.stray)
-  if from.has_far and not to.has_far {
-    to.has_far = true
-    is_more = true
-  }
   if stray != to.stray {
     to.stray = stray
     is_more = true
@@ -401,8 +413,8 @@ positional fn joined(promise: &Promise, to: &State, from: &State) -> bool {
   return is_more
 }
 
-// Whether an address of the shape [shape] leads to nothing in the frame but what was revealed: [is_open] says that of one
-// that does lead there.
+// Whether an address of the shape [shape] leads to nothing in the frame but what was revealed: [is_open] says that of
+// one that does lead there.
 positional fn is_opened(shape: u8, is_open: bool) -> bool { return is_open or not is_local(shape) }
 
 // What lies in a word that holds [a] on one way and [b] on another, or none that was put away.
@@ -692,8 +704,8 @@ positional fn covered(of: [Stretch], shape: u8, from: i64, to: i64) -> Covered {
 
 // Whether a secret of [count] bytes that goes behind an address of the shape [shape] by an index stays among secrets.
 // The index is none of a type here, so what is asked is where it begins to count, at [at]: what lies there is a member
-// that it stays in (`spec/secrets.md` §3.2). Of many things one behind the other any of them may be meant. A number that
-// is one too small, as of `b[i - 1]`, has it begin right in front of a member that has more than one of them.
+// that it stays in (`spec/secrets.md` §3.2). Of many things one behind the other any of them may be meant. A number
+// that is one too small, as of `b[i - 1]`, has it begin right in front of a member that has more than one of them.
 positional fn is_among_secrets(of: [Stretch], shape: u8, at: i64, count: u32) -> bool {
   var every: i64 = 0
   for one in of { if one.shape == shape and one.every != 0 { every = one.every } }
@@ -709,13 +721,13 @@ positional fn within(at: i64, every: i64) -> i64 { return if every > 0 then (at 
 
 // Which byte of those that are followed the address [at] of the frame is, or none for one that lies farther away.
 positional fn byte_of(at: i64) -> u32 in 0..most_bytes? {
-  let from: i64 = sat(at + i64(half_words) * word_bytes)
+  let from: i64 = sat(at + i64(words_below) * word_bytes)
   if from < 0 or from >= i64(most_bytes) { return none }
   return u32(from)
 }
 
 // The address of the word [word] of those that are followed.
-positional fn at_of(word: u32) -> i64 { return sat((i64(word) - i64(half_words)) * word_bytes) }
+positional fn at_of(word: u32) -> i64 { return sat((i64(word) - i64(words_below)) * word_bytes) }
 
 // Whether one of the [count] bytes from [from] on may be secret. Past the end a byte counts as a secret, which is the
 // careful side. For an address that `reveal` gave, which [is_open] says, what was revealed is none.
@@ -761,7 +773,7 @@ positional fn bytes_of(words: u64) -> u64 {
 positional fn spoil(promise: &Promise, s: &State) -> bool {
   var is_one = false
   for k in 0..length(promise.buffers) {
-    if k >= 64 { break }
+    if k >= word_rows { break }
     let one = promise.buffers[k] else { break }
     is_one = is_one or one != 0
     s.open[k] = s.open[k] & ~one
@@ -775,9 +787,8 @@ positional fn spoil(promise: &Promise, s: &State) -> bool {
 
 // Whether a byte of a buffer may hold a secret, but for what was revealed if [is_open].
 positional fn is_kept(promise: &Promise, s: &State, is_open: bool) -> bool {
-  if s.has_far { return true }
   for k in 0..length(promise.buffers) {
-    if k >= 64 { break }
+    if k >= word_rows { break }
     let held = promise.buffers[k] else { break }
     let one = if is_open then held & ~s.open[k] else held
     for j in 0..8 {
@@ -1106,10 +1117,10 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
   let named: u32 in 0..most_bytes? = byte_of(to.at)
   let known: u32 in 0..most_bytes? = if to.is_loose or to.shape == either then none else named
   let first = known else {
-    // Farther away than the frame is followed.
+    // Farther away than the frame is followed nothing is known, neither what lies there nor who reads it.
     let is_far = to.shape == framed and named == none
-    if is_secret and is_far {
-      s.has_far = true
+    if is_far {
+      if is_secret or i.loads { s.has_far = true }
     } else if is_secret and to.is_own {
       if not may_hide_some(&promise, to.at) or not spoil_hidden(&promise, &s, to.at, count, is_same_member) {
         found = Finding(at = at, why = .stored)
@@ -1137,7 +1148,6 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
     }
     if i.loads {
       made = anywhere(&promise, &s, count, to.at, to.is_own, to.is_open)
-      if is_far { made.secret = s.has_far }
       if made.secret and to.is_own and i.is_copy and not shows_secret(&promise, &s, to.at) {
         made.copied = Copied(shape = framed, bytes = count, at = to.at)
       }
@@ -1145,7 +1155,7 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
     return made
   }
   // What lies above the operands and the results is the caller's own, and it takes that for what it was.
-  if is_secret and first >= sat(sat(sat(half_words + promise.slot_base) + promise.slot_end) * word_bytes) {
+  if is_secret and first >= sat(sat(sat(words_below + promise.slot_base) + promise.slot_end) * word_bytes) {
     found = Finding(at = at, why = .stored)
   }
   let had_secret = any_secret(&s, first, count, to.is_open)
@@ -1263,7 +1273,7 @@ const old_vector: u64 = 0xFFFF
 
 // Writes zeros over the bytes `from..to` of the frame.
 positional fn wipe(s: &State, from: i64, to: i64) {
-  let lowest = i64(half_words) * 8
+  let lowest = i64(words_below) * 8
   let end = min(sat(to + lowest), i64(most_bytes))
   var at = max(sat(from + lowest), 0)
   while at < end bound greatest(u32) {
@@ -1534,9 +1544,9 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
   }
 }
 
-// Notes that `reveal` made public what lies behind the address [one] of the frame. How much of it nobody says here, so all
-// from there to the end of the buffer counts, or all of the buffer where nobody knows from where on: but only for who
-// comes by the address that `reveal` gave ([State.opened]). Returns `false` where no buffer is there.
+// Notes that `reveal` made public what lies behind the address [one] of the frame. How much of it nobody says here, so
+// all from there to the end of the buffer counts, or all of the buffer where nobody knows from where on: but only for
+// who comes by the address that `reveal` gave ([State.opened]). Returns `false` where no buffer is there.
 positional fn reveal_there(promise: &Promise, s: &State, one: Kept) -> bool {
   let from = byte_of(one.at) else { return false }
   let first = first_word(&promise, from / word_bytes) else { return false }
@@ -1558,11 +1568,12 @@ positional fn put_word(s: &State, word: u32, secret: bool) {
   mark(&s, sat(word * 8), 8, secret)
 }
 
-// Takes [s] behind the instruction [i] at [at]. A pair is two copies, one behind the other in memory. Of a load the one
-// into the register that makes the address comes last.
+// Takes [s] behind the instruction [i] at [at], and says where that goes too far away. A pair is two copies, one behind
+// the other in memory. Of a load the one into the register that makes the address comes last.
 positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: u32) {
   if i.second == 0 {
     take(&promise, &s, &i, &found, at)
+    if s.has_far { found = Finding(at = at, why = .far) }
     return
   }
   let half = i.bytes / 2
@@ -1580,6 +1591,7 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     if k == 0 { one.has_bump = false }
     take(&promise, &s, &one, &found, at)
   }
+  if s.has_far { found = Finding(at = at, why = .far) }
 }
 
 positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: u32) {
@@ -1588,6 +1600,10 @@ positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
   let seen = (if i.is_low then s.secret else had) | (if i.is_wide then s.wide else 0)
   let reads = i.reads & seen != 0 and not i.is_number
   if (reads and not i.is_same_time) or i.counts & had != 0 { found = Finding(at = at, why = .timing) }
+  // What the caller left is put away before the mode is on and taken back behind it. A secret there came there in it.
+  let is_even_now = not promise.asks_even_time or (s.shape[even_time] == number and s.at[even_time] == is_even)
+  let is_put_away = (i.is_copy or i.is_moving) and i.reads == lent_in(&s, i.reads)
+  if reads and not is_even_now and not is_put_away { found = Finding(at = at, why = .timing) }
   if i.flows == .branch and reads { found = Finding(at = at, why = .jump) }
   if i.flows == .away { found = Finding(at = at, why = .through) }
   if i.flows == .unknown { found = Finding(at = at, why = .unknown) }
@@ -1609,8 +1625,11 @@ positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     // A register that the caller takes for its own again holds what it held, and nothing secret of here.
     for k in 0..flags {
       let is_back = s.shape[k] == lent and s.at[k] == i64(k)
-      if had & promise.survive & bit(k) != 0 and not is_back { found = Finding(at = at, why = .returned) }
+      if had & kept_by(&promise) & bit(k) != 0 and not is_back { found = Finding(at = at, why = .returned) }
     }
+    // The caller works on in the mode that it was in.
+    let is_mode_back = s.shape[even_time] == lent and s.at[even_time] == even_time
+    if not is_mode_back and not is_even_now { found = Finding(at = at, why = .returned) }
     if is_kept(&promise, &s, false) { found = Finding(at = at, why = .kept) }
     // A result that is not declared to lead to secret memory holds no address of it, and none of the frame.
     for k in 0..flags {
@@ -1619,7 +1638,7 @@ positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     }
     for k in 0..most_slots {
       if promise.answers & (1u64 << k) == 0 { continue }
-      let word = sat(sat(half_words + promise.slot_base) + k)
+      let word = sat(sat(words_below + promise.slot_base) + k)
       if word < most_words and any_secret(&s, sat(word * 8), 8, false) { found = Finding(at = at, why = .returned) }
     }
     return
@@ -1627,7 +1646,10 @@ positional fn take(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
   var loaded = Loaded()
   if i.loads or i.stores { loaded = touch(&promise, &s, &i, reads, &found, at) }
   // What it computes with can come from memory.
-  if loaded.secret and not i.is_same_time { found = Finding(at = at, why = .timing) }
+  let is_taken_back = i.is_copy and loaded.shape == lent
+  if loaded.secret and (not i.is_same_time or not (is_even_now or is_taken_back)) {
+    found = Finding(at = at, why = .timing)
+  }
   // What an address is moved or worked out of may lead where it did.
   var shape: u8 = 0
   var from: i64 = 0
@@ -1942,6 +1964,11 @@ export positional fn check(
   return true
 }
 
+// The registers that the caller finds as it left them, that of the mode among them where there is one.
+positional fn kept_by(promise: &Promise) -> u128 {
+  return promise.survive | (if promise.asks_even_time then bit(even_time) else 0)
+}
+
 // Has [s] be what a function finds when it is called.
 positional fn enter(promise: &Promise, s: &State) {
   // What a caller left in a register that it does not hand over may be a secret of its own.
@@ -1950,8 +1977,9 @@ positional fn enter(promise: &Promise, s: &State) {
   s.short = greatest(u128)
   s.shape = promise.shapes
   // And what it finds again may be one too.
+  let survive = kept_by(&promise)
   for k in 0..flags {
-    if promise.survive & ~promise.secret & bit(k) == 0 or s.shape[k] != 0 { continue }
+    if survive & ~promise.secret & bit(k) == 0 or s.shape[k] != 0 { continue }
     s.secret = s.secret | bit(k)
     s.shape[k] = lent
     s.at[k] = i64(k)
@@ -1962,9 +1990,9 @@ positional fn enter(promise: &Promise, s: &State) {
   s.shape[stack_register] = framed else { return }
   s.at[stack_register] = 0 else { return }
   if promise.stale != .nothing {
-    for word in 0..half_words { if promise.stale == .all or not is_buffer(&promise, word) { let _ = lose(&s, word) } }
+    for word in 0..words_below { if promise.stale == .all or not is_buffer(&promise, word) { let _ = lose(&s, word) } }
   }
-  let above = sat(half_words + promise.slot_base)
+  let above = sat(words_below + promise.slot_base)
   // Behind the operands that lie above the return address begins the frame of the caller.
   for word in min(sat(above + promise.slot_end), most_words)..most_words { let _ = lose(&s, word) }
   for k: u32 in 0..most_slots {

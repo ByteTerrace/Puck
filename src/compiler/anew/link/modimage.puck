@@ -114,7 +114,7 @@ positional fn signature(room: &Supplies.Supply, s: &Conventions.Signature) -> [u
 }
 
 positional fn fail(told: &Texts.Writer, what: [u8]) -> [u8] {
-  told.write("room The image was not made: ")
+  told.write("room Cannot build the module image: ")
   told.write(what)
   return ""
 }
@@ -156,7 +156,7 @@ positional fn encode(
     if not one.stands { continue }
     let origin = Unwinding.Origin(code = 0, data = constants_at)
     if not Frametables.windows(target.chip, &room, &one.piece, one.offset, origin, &rows, &constants, &chains) {
-      return fail(&told, "a function is too large for the tables by which Windows unwinds it")
+      return fail(&told, "a function exceeds the size limit for Windows unwind tables")
     }
   }
   Pushes.fill_to(&room, &constants, 4, 0)
@@ -179,7 +179,7 @@ positional fn encode(
     let library = Pir.text(of = &m, symbol = e.library)
     let symbol = Pir.text(of = &m, symbol = e.symbol)
     let at = first_position(for it in others where it.library == library and it.symbol == symbol) else {
-      return fail(&told, "a function of another module has no interface")
+      return fail(&told, "an imported function lacks an interface")
     }
     let s = stack(Conventions.Signature)
     let _ = Crossing.of_external(&room, &m, e, &s)
@@ -229,20 +229,20 @@ positional fn encode(
     var goal: i64 = 0
     if x.sort == .table {
       let begins = Linked.entry(&linked.tables_at, x.symbol)
-      if begins == 0 { return fail(&told, "a table is not there") }
+      if begins == 0 { return fail(&told, "a required table is missing") }
       goal = i64(constants_at) + begins - 1
     } else {
       var slot = slot_of[x.symbol] else 0
       if slot == 0 and Texts.starts_with(text = Pir.text(of = &m, symbol = x.symbol), front = "split ") {
         slot = split_slot
       }
-      if slot == 0 { return fail(&told, "the code names something that no slot holds") }
+      if slot == 0 { return fail(&told, "a symbol has no entry in the image") }
       goal = i64(slots_at) + 8 * i64(slot - 1)
     }
-    let own = &text.used()[x.at..u64(x.at) + 4] else { return fail(&told, "a place lies outside of the code") }
+    let own = &text.used()[x.at..u64(x.at) + 4] else { return fail(&told, "a patch lies outside the code") }
     // The text lies at the address 0 of the image, so its place there is its place in a page.
     if not Targets.aim(x.kind, own, sat(sat(goal + x.past) - i64(x.next)), u64(x.next)) {
-      return fail(&told, "the code is further from what it reads than its instructions reach")
+      return fail(&told, "the data is out of reach of the instruction that reads it")
     }
   }
   let out = stack(Lists.List(u8))
@@ -265,9 +265,9 @@ positional fn encode(
     let one = &linked.functions.used()[place - 1] else { return fail(&told, "an export has no code") }
     let s = stack(Conventions.Signature)
     let row = first_position(for it in m.functions.used() where it.name == symbol) else {
-      return fail(&told, "an export is no function")
+      return fail(&told, "an export does not name a function")
     }
-    let f = m.functions.used()[row] else { return fail(&told, "an export is no function") }
+    let f = m.functions.used()[row] else { return fail(&told, "an export does not name a function") }
     let _ = Crossing.of_function(&room, &m, f, &s)
     for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { Pushes.number(&room, &out, n) }
     room.push_all(&out, signature(&room, &s))
@@ -276,7 +276,7 @@ positional fn encode(
   room.push_all(&out, text.used())
   Pushes.fill_to(&room, &out, 16, 0)
   room.push_all(&out, constants.used())
-  if room.short { return fail(&told, "the system gives no memory") }
+  if room.short { return fail(&told, "out of memory") }
   return out.used()
 }
 

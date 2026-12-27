@@ -221,7 +221,7 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
     c.s.tell(
       .N008,
       node,
-      "Expected a value, but `{a}` is a function\nhelp: Call it with arguments.\nplaceholder: 0",
+      "`{a}` is a function\nhelp: Call it with arguments to get a value.\nplaceholder: 0",
       text,
       "",
     )
@@ -233,14 +233,14 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
   }
   let parent = c.s.tree.parent(node)
   if text == "own" and c.plays and c.s.kind(parent) == .Assign {
-    c.s.tell(.N001, node, "Cannot find `own` in this scope\nhelp: Write `state = State()`.\nplaceholder: state", "", "")
+    c.s.tell(.N001, node, "Unknown name `own`\nhelp: Write `state = State()`.\nplaceholder: state", "", "")
     return
   }
   if text == "old" {
     c.s.tell(
       .N007,
       node,
-      "Cannot use `old` outside a `migrate` block\nhelp: Remove `old` or move this logic into a `migrate` block.\nplaceholder: 0",
+      "`old` is available only in `migrate`\nhelp: Move this code into a `migrate` block.\nplaceholder: 0",
       "",
       "",
     )
@@ -251,7 +251,7 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
     c.s.tell(
       .N001,
       node,
-      "Cannot find `{a}` in this scope\nname: {a}\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
+      "Unknown name `{a}`\nname: {a}\nnote: `{a}` is a variant of `{b}`.\nhelp: Write `.{a}`.\nsuggestion: .{a}",
       text,
       Typing.told(&c.s, choice),
     )
@@ -266,7 +266,7 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
     c.s.tell(
       .N001,
       node,
-      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      "Unknown name `{a}`\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
       text,
       near,
     )
@@ -275,7 +275,7 @@ export positional fn unknown_name(c: &Writing.Writer, node: u32, text: [u8]) {
   c.s.tell(
     .N001,
     node,
-    "Cannot find `{a}` in this scope\nname: {a}\nhelp: Check the spelling and where the name is declared.\nplaceholder: 0",
+    "Unknown name `{a}`\nname: {a}\nhelp: Check the spelling and the scope of the declaration.\nplaceholder: 0",
     text,
     "",
   )
@@ -301,7 +301,7 @@ export positional fn no_state(s: &Subjects.Subject, node: u32) {
     s.tell(
       .N001,
       node,
-      "Cannot find `state` in this scope\nhelp: The fields of the state go by their own names here. Leave out `state.`.\nplaceholder: 0",
+      "State fields need no prefix here\nhelp: Remove `state.`.\nplaceholder: 0",
       "",
       "",
     )
@@ -310,7 +310,7 @@ export positional fn no_state(s: &Subjects.Subject, node: u32) {
   s.tell(
     .N001,
     node,
-    "Cannot find `state` in this scope\nhelp: The fields of the state go by their own names here. Leave out `state.`.",
+    "State fields need no prefix here\nhelp: Remove `state.`.",
     "",
     "",
   )
@@ -325,7 +325,7 @@ export positional fn no_module(c: &Writing.Writer, node: u32, text: [u8]) {
     c.s.tell(
       .N001,
       node,
-      "Module `{a}` implements an interface, and others call it by that\nhelp: Name `{b}` in its place.\nsuggestion: {b}",
+      "Calls to `{a}` go through its interface\nhelp: Use `{b}` here.\nsuggestion: {b}",
       text,
       hidden,
     )
@@ -339,7 +339,7 @@ export positional fn no_module(c: &Writing.Writer, node: u32, text: [u8]) {
     c.s.tell(
       .N001,
       node,
-      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      "Unknown name `{a}`\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
       text,
       best.name,
     )
@@ -348,7 +348,7 @@ export positional fn no_module(c: &Writing.Writer, node: u32, text: [u8]) {
   c.s.tell(
     .N001,
     node,
-    "Cannot find `{a}` in this scope\nname: {a}\nnote: No module among the sources has this name either.\nhelp: Check the spelling, or pass the file or directory of the module on the command line (for example `puckc check mine src/std`).\nplaceholder: 0",
+    "Unknown name `{a}`\nname: {a}\nnote: No source module has this name.\nhelp: Check the spelling.\nplaceholder: 0",
     text,
     "",
   )
@@ -379,7 +379,7 @@ export positional fn no_owner(s: &Subjects.Subject, node: u32) {
   s.tell(
     .N004,
     node,
-    "Unknown module `{a}`\nnote: An unqualified input type can name a local type or an owner module.\nhelp: Pass the folder containing that module.\nplaceholder: u32",
+    "Unknown module `{a}`\nnote: An input can name an owner module.\nhelp: Include its directory.\nplaceholder: u32",
     name,
     "",
   )
@@ -392,7 +392,7 @@ export positional fn relies_on(s: &Subjects.Subject, name: [u8], node: u32) -> b
   s.tell(
     .N004,
     node,
-    "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
+    "Unknown module `{a}`\nhelp: Include its file or directory in the command.",
     name,
     "",
   )
@@ -409,17 +409,17 @@ export positional fn missing_import(s: &Subjects.Subject, node: u32) {
     s.tell_at(
       .N004,
       token,
-      "Module `{a}` implements an interface, and others call it by that\nhelp: Import `{b}` in its place.\nsuggestion: {b}",
+      "Other modules use the interface of `{a}`\nhelp: Import `{b}`.\nsuggestion: {b}",
       name,
       hidden,
     )
   } else if near != "" {
-    s.tell_at(.N004, token, "Cannot find module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
+    s.tell_at(.N004, token, "Unknown module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
   } else {
     s.tell_at(
       .N004,
       token,
-      "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
+      "Unknown module `{a}`\nhelp: Include its file or directory in the command.",
       name,
       "",
     )
@@ -432,7 +432,7 @@ export positional fn left_out(c: &Writing.Writer, node: u32, own: Draft.Local) {
   c.s.tell(
     .N001,
     node,
-    "A call can leave `{a}` out, and then there is none here\nhelp: Open it with `if let`, and use the name from there in the part behind it.\nplaceholder: 0",
+    "The caller may omit `{a}`\nhelp: Use `if let` and call the block through its new name.\nplaceholder: 0",
     c.s.text(own.name),
     "",
   )
@@ -466,7 +466,7 @@ export positional fn taken(s: &Subjects.Subject, token: u32, text: [u8], what: [
   s.tell_at(
     .N002,
     token,
-    "Name `{a}` is already declared\nnote: `{a}` already names {b} in this scope.\nhelp: Rename one of the declarations.",
+    "`{a}` is already declared\nnote: `{a}` names {b} in this scope.\nhelp: Rename one declaration.",
     text,
     what,
   )
@@ -497,7 +497,7 @@ export positional fn means_word(what: Modules.Means) -> [u8] {
     script { "a script" }
     pass { "a pass" }
     module { "a module" }
-    built_in { "a function of the language" }
+    built_in { "a built-in function" }
     nothing { "something" }
   }
 }
@@ -511,8 +511,8 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
       .N009,
       node,
       if what.means == .input
-          then "Cannot use module number input `{a}` here\nnote: Lengths, ranges, and constants must be shared across all instances.\nhelp: Use a constant upper bound here, and branch on `{a}` in `begin` or `tick`.\nplaceholder: 1"
-          else "Cannot use state field `{a}` here\nnote: Lengths, ranges, and constants must be shared across all instances.\nhelp: Use a constant upper bound here, and branch on `{a}` in `begin` or `tick`.\nplaceholder: 1",
+          then "Input `{a}` can vary\nnote: This must be constant.\nhelp: Use `{a}` in `tick`.\nplaceholder: 1"
+          else "Field `{a}` can vary\nnote: This must be constant.\nhelp: Use `{a}` in `tick`.\nplaceholder: 1",
       text,
       "",
     )
@@ -523,7 +523,7 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
     c.s.tell(
       .N009,
       node,
-      "Function cannot access input `{a}` directly\nhelp: Add the parameter `{a}: {b}` and pass `{a} = {a}`.\nplaceholder: 0",
+      "This function cannot read `{a}` directly\nhelp: Add `{a}: {b}` and pass `{a} = {a}`.\nplaceholder: 0",
       text,
       Typing.told(&c.s, own.type),
     )
@@ -536,7 +536,7 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
     return
   }
   if own != "" {
-    c.s.tell(.N009, node, "Function cannot access state field `{a}` directly\nhelp: Write `{b}.{a}`.", text, own)
+    c.s.tell(.N009, node, "This function cannot read `{a}` directly\nhelp: Write `{b}.{a}`.", text, own)
     before(&c.s, node, "\nsuggestion: {b}.")
     return
   }
@@ -546,7 +546,7 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
     c.s.tell(
       .N009,
       node,
-      "Function cannot access state field `{a}` directly\nhelp: Take the parameter `own: &State` and write `own.{a}`. Callers in `tick` pass `own = &state`.\nplaceholder: 0",
+      "This function cannot read `{a}` directly\nhelp: Take `own: &State` and read `own.{a}`.\nplaceholder: 0",
       text,
       "",
     )
@@ -555,7 +555,7 @@ export positional fn unreachable(c: &Writing.Writer, node: u32, text: [u8], what
   c.s.tell(
     .N009,
     node,
-    "Function cannot access state field `{a}` directly\nhelp: Add the parameter `{a}: {b}` and pass `{a} = {a}`. To change the field, return its new value.\nplaceholder: 0",
+    "This function cannot read `{a}` directly\nhelp: Add `{a}: {b}` and pass `{a} = {a}`.\nplaceholder: 0",
     text,
     Typing.told(&c.s, type),
   )
@@ -576,7 +576,7 @@ positional fn unassignable_field(s: &Subjects.Subject, node: u32, text: [u8], ow
     s.tell(
       .N011,
       node,
-      "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Write `{b}.{a}`.",
+      "This function cannot set `{a}` directly\nnote: It needs a state reference.\nhelp: Write `{b}.{a}`.",
       text,
       own,
     )
@@ -586,7 +586,7 @@ positional fn unassignable_field(s: &Subjects.Subject, node: u32, text: [u8], ow
   s.tell(
     .N011,
     node,
-    "Cannot assign to state field `{a}` here\nnote: State fields can only be assigned in `begin`, `tick` or `migrate`.\nhelp: Return the new value, or take the parameter `own: &State` and assign `own.{a}`.",
+    "`{a}` needs a state reference\nnote: It belongs to state.\nhelp: Take `own: &State` and set `own.{a}`.",
     text,
     "",
   )
@@ -614,7 +614,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
       c.s.tell(
         .N011,
         root,
-        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Copy `{a}` into a `var`, change that, and assign it to `{b}`.",
+        "`{a}` is a copy of `{b}`\nhelp: Copy `{a}` into a `var`, edit it and write it back to `{b}`.",
         name,
         text,
       )
@@ -622,7 +622,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
       c.s.tell(
         .N011,
         root,
-        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Write `let {a} = &{b}` to change it in place.",
+        "`{a}` is a copy of `{b}`\nhelp: Write `let {a} = &{b}` to edit it in place.",
         name,
         text,
       )
@@ -633,7 +633,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
       c.s.tell(
         .N011,
         root,
-        "Cannot assign to `{a}`, a copy of `{b}`\nhelp: Assign `{b}{c}` to change it there.",
+        "`{a}` is a copy of `{b}`\nhelp: Assign to `{b}{c}` to change the original.",
         name,
         text,
       )
@@ -641,7 +641,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
       c.s.tell(
         .N011,
         root,
-        "Cannot reassign immutable `let` binding `{a}`\nhelp: Use `var` for a mutable local variable.",
+        "`let` binds `{a}` once\nhelp: Use `var` to allow reassignment.",
         name,
         "",
       )
@@ -654,7 +654,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
     c.s.tell(
       .N011,
       root,
-      "`{a}` views as many elements as its caller says, and is not written as a whole\nhelp: Write each element, as in `for i in 0..length({a}) { {a}[i] = 0 }`.",
+      "`{a}` cannot be reassigned\nhelp: Set elements with `for i in 0..length({a}) { {a}[i] = 0 }`.",
       name,
       "",
     )
@@ -662,7 +662,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
     c.s.tell(
       .N011,
       root,
-      "Cannot assign to `{a}`\nhelp: Give `{a}` the type `&{b}` to change what the caller has.",
+      "`{a}` is read-only\nhelp: Give `{a}` the type `&{b}` to change the caller's value.",
       name,
       Typing.told(&c.s, own.type),
     )
@@ -670,7 +670,7 @@ export positional fn cannot_assign(c: &Writing.Writer, node: u32, own: Draft.Loc
     c.s.tell(
       .N011,
       root,
-      "Cannot assign to read-only target `{a}`\nhelp: Use a writable view (`&[...]`) or `&T` to modify its contents.",
+      "`{a}` is read-only\nhelp: Use a writable view (`&[...]`) or a reference (`&T`).",
       name,
       "",
     )
@@ -685,7 +685,7 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
     c.s.tell(
       .N011,
       root,
-      "Cannot assign to `{a}`, the counter of a `for` loop\nhelp: Use a separate `var` if you need a mutable copy.",
+      "Loop counter `{a}` is read-only\nhelp: Copy it into a `var`.",
       name,
       "",
     )
@@ -705,7 +705,7 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
     c.s.tell(
       .N011,
       root,
-      "Cannot assign to `{a}`, a copy of a member of `{b}`\nhelp: Write `for {a} in &{b}` to change the members.",
+      "`{a}` is a copy of a member of `{b}`\nhelp: Use `for {a} in &{b}` to change members in place.",
       name,
       text,
     )
@@ -717,7 +717,7 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
     c.s.tell(
       .N011,
       root,
-      "Cannot assign to `{a}`, a copy of an element of `{b}`\nhelp: `{b}` is only read here. Give it the type `&[{c}]`.",
+      "`{a}` is a copy of an element of `{b}`\nhelp: Give `{b}` the type `&[{c}]`.",
       name,
       text,
     )
@@ -725,7 +725,7 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
     c.s.tell(
       .N011,
       root,
-      "Cannot assign to `{a}`, a copy of a member of `{b}`\nhelp: Write `for (id, {a}) in {b}` and assign `{b}[id] = ... else { continue }`.",
+      "`{a}` copies a member of `{b}`\nhelp: Use `for (id, {a}) in {b}` and set `{b}[id] = ... else { continue }`.",
       name,
       text,
     )
@@ -733,7 +733,7 @@ positional fn copied_by_loop(c: &Writing.Writer, root: u32, own: Draft.Local, na
     c.s.tell(
       .N011,
       root,
-      "Cannot assign to `{a}`, a copy of an element of `{b}`\nhelp: Assign through an index or take a writable reference.",
+      "`{a}` is a copy of an element of `{b}`\nhelp: Assign by index or take a writable reference.",
       name,
       text,
     )
@@ -754,7 +754,7 @@ export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.
       .N011,
       if found.is == .place then root else node,
       if own.is_owner
-          then "Cannot assign to owner input `{a}`\nnote: Only its own module can modify this state.\nhelp: Call an exported function on `{a}` instead."
+          then "`{a}` is read-only\nnote: Only its owner can write it.\nhelp: Call an exported function on `{a}`."
           else if own.is_number then "Cannot assign to module number input `{a}`\nnote: Inputs are read-only."
           else "Cannot assign to input `{a}`\nnote: Inputs are read-only.",
       name,
@@ -767,7 +767,7 @@ export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.
     c.s.tell(
       .N011,
       node,
-      "Cannot assign to `{a}`, which is only read here\nhelp: Take `{b}` with `&` to modify it.",
+      "`{a}` is read-only\nhelp: Use `&` with `{b}` to allow changes.",
       c.s.tree.text_of(node),
       name,
     )
@@ -775,7 +775,7 @@ export positional fn cannot_write(c: &Writing.Writer, node: u32, found: Writing.
     c.s.tell(
       .N011,
       node,
-      "Cannot assign to `{a}` through a read-only view\nhelp: Use a writable view (`&[T]`) to modify this value.",
+      "This view gives read-only access to `{a}`\nhelp: Use a writable view (`&[T]`).",
       c.s.tree.text_of(node),
       "",
     )
@@ -793,7 +793,7 @@ export positional fn cannot_borrow(s: &Subjects.Subject, node: u32, around: u32)
   s.tell(
     .N011,
     around,
-    "Cannot take writable reference to `{a}` through a read-only view\nhelp: Use a writable view (`&[T]`) to obtain a mutable reference.\nplaceholder: {a}",
+    "This view gives read-only access to `{a}`\nhelp: Use a writable view (`&[T]`).\nplaceholder: {a}",
     s.tree.text_of(node),
     "",
   )
@@ -809,7 +809,7 @@ export positional fn no_member(s: &Subjects.Subject, node: u32, type: u32, name:
     s.tell_at(
       .T049,
       token,
-      "`{a}` stands for every type here, so nothing says that it has a member `{b}`\nhelp: Take what you need of it as a parameter, or a block that gives it.",
+      "Type `{a}` may lack member `{b}`\nhelp: Pass the member as a separate argument.",
       Typing.told(&s, type),
       name,
     )
@@ -856,7 +856,7 @@ export positional fn first_member(s: &Subjects.Subject, type: u32) -> [u8] {
 export positional fn wrong_member(s: &Subjects.Subject, type: u32, part: u32) {
   let owner = Typing.told(&s, type)
   if s.tree.own_token(part) == none {
-    s.tell(.T033, part, "`{a}` takes its members by name", owner, "")
+    s.tell(.T033, part, "`{a}` requires named members", owner, "")
     s.book.c = first_member(&s, type)
     if s.book.c != "" { before(&s, part, "\nplaceholder: {c} = ") }
     return
@@ -864,7 +864,7 @@ export positional fn wrong_member(s: &Subjects.Subject, type: u32, part: u32) {
   let name = s.word(part, 0)
   let run = s.run(name)
   if any(for one in s.parts(type) { one.name == run }) {
-    s.tell(.T021, part, "`{b}` of `{a}` has a value already\nhelp: Keep one of the two.", owner, name)
+    s.tell(.T021, part, "Member `{b}` of `{a}` already has a value\nhelp: Keep only one value.", owner, name)
     return
   }
   let token = s.tree.node(part).first
@@ -895,8 +895,8 @@ export positional fn no_enum(s: &Subjects.Subject, node: u32, type: u32) {
     .T001,
     node,
     if counts
-        then "This place needs `{a}`, and `.{b}` is a variant of `{c}`\nhelp: Convert it.\nsuggestion: {a}({c}.{b})"
-        else "This place needs `{a}`, and `.{b}` is a variant of an enum\nplaceholder: 0",
+        then "This needs `{a}`, but `.{b}` belongs to `{c}`\nhelp: Check the enum type.\nsuggestion: {a}({c}.{b})"
+        else "This value must be `{a}`, but `.{b}` is an enum variant\nplaceholder: 0",
     Typing.told(&s, type),
     name,
   )
@@ -921,7 +921,7 @@ export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [
     s.tell(
       .N001,
       callee,
-      "Cannot find function `State`\nhelp: The start value of a state can only be assigned to it. Write `state = State()`.",
+      "`State` can only initialize state\nhelp: Write `state = State()`.",
       "",
       "",
     )
@@ -943,7 +943,7 @@ export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [
     s.tell(
       .N001,
       call,
-      "`layout` gives a value only to a constant of its own\nhelp: Declare `const seat: [u8; 32] = {}` and use that.",
+      "`layout` needs its own constant\nhelp: Declare `const seat: [u8; 32] = {}` and use `seat`.",
       "",
       "",
     )
@@ -956,7 +956,7 @@ export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [
     s.tell(
       .N001,
       callee,
-      "Cannot find function `{a}`\nnote: A number at random is drawn from a source that the module declares, so that a replay draws the same.\nhelp: `{b}` gives any `u32`, and `Random.below(draw = {b}, n = {c})` one below `{c}`, from the standard module `Random`.",
+      "Unknown `{a}`\nnote: Draws use a source.\nhelp: Use `{b}` or `Random.below(draw = {b}, n = {c})` for `0..{c}`.",
       name,
       s.kept.joined(["next_random(", sea, ")"]),
     )
@@ -969,13 +969,13 @@ export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [
   }
   let near = near_function(&s, name)
   if near != "" {
-    s.tell(.N001, callee, "Cannot find function `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
+    s.tell(.N001, callee, "Unknown function `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", name, near)
     return
   }
   s.tell(
     .N001,
     callee,
-    "Cannot find function `{a}`\nhelp: Check the function name and qualify imported functions with their module.",
+    "Unknown function `{a}`\nhelp: Check the spelling and include the module name for an imported function.",
     name,
     "",
   )
@@ -992,7 +992,7 @@ positional fn no_position(s: &Subjects.Subject, callee: u32, name: [u8]) {
   s.tell(
     .N001,
     callee,
-    "Cannot find function `{a}`\nhelp: `first_position(for it in items where it == one)` gives the place of the first match, or `none`.",
+    "Unknown function `{a}`\nhelp: Use `first_position(for it in items where it == one)` to find the first match.",
     name,
     "",
   )
@@ -1044,7 +1044,7 @@ export positional fn no_method(c: &Writing.Writer, callee: u32, found: Writing.F
     c.s.tell(
       .T032,
       base,
-      "`{a}` may be `none`, which has no functions\nhelp: Open it first, as in `if let one = &{a}`, and make the call on `one`.",
+      "`{a}` may be `none`\nhelp: Use `if let one = &{a}` and call the function on `one`.",
       c.s.tree.text_of(base),
       "",
     )
@@ -1057,7 +1057,7 @@ export positional fn no_method(c: &Writing.Writer, callee: u32, found: Writing.F
     c.s.tell_at(
       .N010,
       token,
-      "`{a}` has no function `{b}`\nname: {b}\nhelp: `{b}` is a block, not a function. Call it as `{b}(own = &{c})`.",
+      "`{a}` has no function `{b}`\nname: {b}\nhelp: Call the block `{b}` as `{b}(own = &{c})`.",
       type,
       name,
     )
@@ -1112,7 +1112,7 @@ export positional fn no_method(c: &Writing.Writer, callee: u32, found: Writing.F
   c.s.tell_at(
     .N010,
     token,
-    "`{a}` has no function `{b}`\nname: {b}\nhelp: After a dot stands an exported function of `{c}` that takes one first.",
+    "`{a}` has no function `{b}`\nname: {b}\nhelp: Export a function in `{c}` with this type as its first parameter.",
     type,
     name,
   )

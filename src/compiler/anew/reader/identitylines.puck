@@ -59,7 +59,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
     tell(
       &c,
       node,
-      "A line of an `identity` has two sides\nhelp: Write `left == right`, or `left => right` where the right side can take the place of the left one. Put a condition behind `when`, and anything else into a `property`.\nplaceholder: ",
+      "An `identity` needs two sides\nhelp: Write `left == right` or `left => right`.\nplaceholder: ",
       "",
     )
     return
@@ -75,7 +75,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
     tell(
       &c,
       node,
-      "This line does not call `{a}` on its left side\nhelp: Place an `identity` immediately after a function that it speaks of.\nplaceholder: ",
+      "The left side needs a call to `{a}`\nhelp: Put the `identity` after the function it tests.\nplaceholder: ",
       called,
     )
     return
@@ -84,7 +84,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
     tell(
       &c,
       node,
-      "`via` belongs to a round trip\nnote: It says another way to the value in the middle of `g(f(x))`, which is what `f(x)` gives.\nhelp: Have the left side call a function with what another one gives, and nothing else, and write on the right side what that one takes.\nplaceholder: ",
+      "`via` needs a round trip\nnote: It describes `f(x)` in `g(f(x))`.\nhelp: Write `g(f(x)) == x`.\nplaceholder: ",
       "",
     )
     return
@@ -95,7 +95,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
     tell(
       &c,
       node,
-      "`{a}` leaves a type open, so nothing takes the place of a call of it\nhelp: Write `==`. That is tried as well.\nplaceholder: ",
+      "Calls to `{a}` have an open type\nhelp: Use `==` to test equality.\nplaceholder: ",
       called,
     )
     return
@@ -106,7 +106,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
     tell(
       &c,
       node,
-      "The right side of `=>` must call fewer functions than the left one\nnote: The right side takes the place of the left one. If it calls as many functions, that ends only if `{a}` goes and each function that comes stands above `{a}` in this module.\nhelp: Write `==` if both sides are the same and neither is simpler.\nplaceholder: ",
+      "`=>` must simplify\nnote: Ties must replace `{a}` with calls before `{a}`.\nhelp: Use `==`.\nplaceholder: ",
       called,
     )
     return
@@ -125,7 +125,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
         tell(
           &c,
           node,
-          "`{a}` stands behind `when` and not on the left side of `=>`\nnote: Where the left side stands, nothing says what `{a}` is.\nhelp: Ask only for what the left side has, or write `==`.\nplaceholder: ",
+          "`when` uses `{a}`\nnote: The left side lacks `{a}`.\nhelp: Use names from the left side.\nplaceholder: ",
           named(&c, other),
         )
         return
@@ -143,7 +143,7 @@ positional fn more_often(c: &Writing.Writer, node: u32, name: [u8]) {
   tell(
     &c,
     node,
-    "`{a}` stands more often on the right side of `=>` than on the left one\nnote: The right side takes the place of the left one, and what `{a}` stands for would be there once more.\nhelp: Write `==` if both sides are the same and neither is simpler.\nplaceholder: ",
+    "`=>` repeats `{a}`\nnote: The right side uses `{a}` more often.\nhelp: Test equality with `==`.\nplaceholder: ",
     name,
   )
 }

@@ -86,9 +86,6 @@ export struct Met { proof: u64 = 0 hash: u64 = 0 steps: u32 = 0 count: u32 = 0 m
 /// The same of a short sum, whose terms lie among [Relations.short_terms].
 export struct ShortMet { proof: u64 = 0 hash: u64 = 0 steps: u32 = 0 count: u32 = 0 most: Shorts.Top = Shorts.Top() }
 
-/// The atom [atom] of a short sum, so many [times].
-export struct ShortTerm { atom: u32 = 0 times: i64 = 0 }
-
 // How many sums that are not 0 a new fact is held against, the last ones that were learned. One that is not looked at
 // says less.
 const most_unlike: u32 = 16
@@ -109,11 +106,18 @@ export struct Sum {
   is_far: bool
 }
 
-/// That its terms and [plus] are at most 0 together.
-export struct Fact { terms: Spans.Span = Spans.Span() plus: i256 = 0 }
+/// That its terms and [plus] are at most 0 together. Its terms lie among [Relations.terms], and as short ones among
+/// [Relations.short_facts]. If it [is_short] its number is [short] too.
+export struct Fact {
+  terms: Spans.Span = Spans.Span()
+  plus: i256 = 0
+  short: i128 in -Shorts.farthest..=Shorts.farthest = 0
+  is_short: bool = false
+}
 
-/// That the fact [fact] has some atom, so many [times], and the use of that before it.
-export struct Use { fact: u32 = 0 next: u32 = nowhere times: i256 = 0 }
+/// That the fact [fact] has some atom as its term [term] among [Relations.terms], which counts above zero if it [is_up],
+/// and the use of that atom before it.
+export struct Use { fact: u32 = 0 next: u32 = nowhere term: u32 = 0 is_up: bool = false }
 
 /// What changed.
 export enum What { range same use lanes }
@@ -142,11 +146,13 @@ export struct Relations {
   types: &[Types.Table]
   /// Of each atom between which numbers it lies. Those of the values of the function come first, by their numbers.
   ranges: Lists.List(Bounds.Range)
+  ends: Lists.List(Shorts.Ends)  // The same as short numbers. [lies] writes both.
   same: Lists.List(u32)     /// Of each atom the one that is the same number, or itself.
   uses_of: Lists.List(u32)  /// The last use of each atom.
   lanes: Lists.List(u32)    /// Of each value the first of four atoms for its lanes, or [Core.nowhere].
   facts: Lists.List(Fact)
   terms: Lists.List(Term)
+  short_facts: Lists.List(Shorts.Term)  // The same as short ones. [keeps] writes both.
   uses: Lists.List(Use)
   unlike: Lists.List(Fact)  // Sums that are not 0. What is at most 0 beside that is at most -1.
   log: Lists.List(Undo)
@@ -157,7 +163,7 @@ export struct Relations {
   met: &[Met]               // The sums that the proof asked already,
   met_terms: &[Term]        // the terms of each,
   short_met: &[ShortMet]    // the short ones,
-  short_terms: &[ShortTerm]  // with theirs,
+  short_terms: &[Shorts.Term]  // with theirs,
   proof: u64                // and the number of that proof.
   /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
   is_checked: bool
@@ -184,6 +190,7 @@ export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Bod
 /// Another atom, which lies in [range].
 export positional fn new_atom(r: &Relations, range: Bounds.Range) -> u32 {
   let at = r.room.put(&r.ranges, range.sure())
+  r.room.push(&r.ends, Shorts.ends_of(range.sure()))
   r.room.push(&r.same, at)
   r.room.push(&r.uses_of, nowhere)
   r.room.push(&r.lanes, nowhere)
@@ -222,7 +229,7 @@ positional fn digest(r: &Relations, atoms: u32) -> u64 {
   for one in r.facts.used() { all = stirred(stirred(stirred(all, one.terms.at), one.terms.count), one.plus) }
   for one in r.unlike.used() { all = stirred(stirred(stirred(all, one.terms.at), one.terms.count), one.plus) }
   for one in r.terms.used() { all = stirred(stirred(all, one.atom), one.times) }
-  for one in r.uses.used() { all = stirred(stirred(stirred(all, one.fact), one.next), one.times) }
+  for one in r.uses.used() { all = stirred(stirred(stirred(all, one.fact), one.next), one.term) }
   return stirred(all, r.changed.count)
 }
 
@@ -245,7 +252,7 @@ export positional fn go_back(r: &Relations, to: Mark) {
   while r.log.count > to.log bound greatest(u32) {
     let one = r.log.pop() else { break }
     match one.what {
-      range { let _ = r.ranges.set(index = one.atom, item = one.range) }
+      range { r.lies(one.atom, one.range) }
       same { let _ = r.same.set(index = one.atom, item = one.other) }
       use { let _ = r.uses_of.set(index = one.atom, item = one.other) }
       lanes { let _ = r.lanes.set(index = one.atom, item = one.other) }
@@ -253,6 +260,7 @@ export positional fn go_back(r: &Relations, to: Mark) {
   }
   r.facts.truncate(to.facts)
   r.terms.truncate(to.terms)
+  r.short_facts.truncate(to.terms)
   r.uses.truncate(to.uses)
   r.unlike.truncate(to.unlike)
   r.is_idle = to.is_idle
@@ -262,7 +270,7 @@ export positional fn go_back(r: &Relations, to: Mark) {
 /// Has [atom] be one that lies in [range] and of which nothing else is known: a walk makes its value anew.
 export positional fn renew(r: &Relations, atom: u32, range: Bounds.Range) {
   r.room.push(&r.log, Undo(what = .range, atom = atom, range = r.ranges.get(atom) else Bounds.any))
-  let _ = r.ranges.set(index = atom, item = range.sure())
+  r.lies(atom, range.sure())
   let same = r.same.get(atom) else atom
   if same != atom {
     r.room.push(&r.log, Undo(what = .same, atom = atom, other = same))
@@ -274,6 +282,28 @@ export positional fn renew(r: &Relations, atom: u32, range: Bounds.Range) {
   r.room.push(&r.log, Undo(what = .use, atom = atom, other = had))
   let _ = r.uses_of.set(index = atom, item = nowhere)
 }
+
+// Has the atom [atom] lie in [range], and nothing else.
+positional fn lies(r: &Relations, atom: u32, range: Bounds.Range) {
+  let _ = r.ranges.set(index = atom, item = range)
+  let _ = r.ends.set(index = atom, item = Shorts.ends_of(range))
+}
+
+// Keeps [terms] for a fact, and returns where they lie.
+positional fn keeps(r: &Relations, terms: [Term]) -> Spans.Span {
+  for one in terms { r.room.push(&r.short_facts, Shorts.term(one.atom, one.times)) }
+  return r.room.put_all(&r.terms, terms)
+}
+
+// The fact that [s] is at most 0.
+positional fn fact_of(r: &Relations, s: &Sum) -> Fact {
+  let terms = r.keeps(s.used())
+  let number = Shorts.number_of(s.plus) else { return Fact(terms = terms, plus = s.plus) }
+  return Fact(terms = terms, plus = s.plus, short = number, is_short = true)
+}
+
+/// How often the fact of [use] counts its atom.
+export positional fn times_of(r: &Relations, use: Use) -> i256 { return (r.terms.get(use.term) else Term()).times }
 
 /// Has the lanes of [atom] be the four atoms from [first] on.
 export positional fn set_lanes(r: &Relations, atom: u32, first: u32) {
@@ -346,7 +376,7 @@ export positional fn lane_of(r: &Relations, value: u32, lane: u32) -> u32 {
   let now = was.meet(r.ranges.get(own) else Bounds.any)
   if now != was and not r.is_idle {
     r.room.push(&r.log, Undo(what = .range, atom = at, range = was))
-    let _ = r.ranges.set(index = at, item = now)
+    r.lies(at, now)
   }
   return atom
 }
@@ -365,7 +395,7 @@ positional fn closer(r: &Relations, atom: u32, to: Bounds.Range) {
   let now = was.meet(to.sure())
   if now == was { return }
   r.room.push(&r.log, Undo(what = .range, atom = at, range = was))
-  let _ = r.ranges.set(index = at, item = now)
+  r.lies(at, now)
   if now.is_empty() { r.is_idle = true }
   // Two facts can narrow each other's atoms by one again and again, so only so many are told.
   if r.changed.count < most_told { r.room.push(&r.changed, at) }
@@ -771,7 +801,7 @@ export positional fn learn(r: &Relations, s: &Sum) {
   own = s
   divide(&own)
   if is_unlike(&r, &own) { own.more(1) }
-  let fact = Fact(terms = r.room.put_all(&r.terms, own.used()), plus = own.plus)
+  let fact = fact_of(&r, &own)
   if own.count == 1 {
     r.follow(fact, nowhere)
     r.settle()
@@ -779,12 +809,13 @@ export positional fn learn(r: &Relations, s: &Sum) {
   }
   // One that the ranges say already is no news, but between two atoms it can lead from one to the other.
   let at = r.room.put(&r.facts, fact)
-  for one in own.used() {
+  for nth in 0..own.count {
+    let one = own.terms[nth]
     let before = r.uses_of.get(one.atom) else nowhere
     r.room.push(&r.log, Undo(what = .use, atom = one.atom, other = before))
     let _ = r.uses_of.set(
       index = one.atom,
-      item = r.room.put(&r.uses, Use(fact = at, next = before, times = one.times)),
+      item = r.room.put(&r.uses, Use(fact = at, next = before, term = sat(fact.terms.at + nth), is_up = one.times > 0)),
     )
   }
   r.follow(fact, nowhere)
@@ -794,8 +825,7 @@ export positional fn learn(r: &Relations, s: &Sum) {
 /// Notes that [s] is not 0.
 export positional fn learn_unlike(r: &Relations, s: &Sum) {
   if r.is_idle or s.is_far or s.count < 2 { return }
-  let terms = r.room.put_all(&r.terms, s.used())
-  r.room.push(&r.unlike, Fact(terms = terms, plus = s.plus))
+  r.room.push(&r.unlike, fact_of(&r, &s))
 }
 
 // Whether [s], or what it is turned around, is known not to be 0.
@@ -999,7 +1029,7 @@ positional fn goes(
     while at != nowhere and r.left > 0 bound greatest(u32) {
       let one = r.uses.get(at) else { break }
       at = one.next
-      if (one.times > 0) != (own.times > 0) { continue }
+      if one.is_up != (own.times > 0) { continue }
       let next = stack(Sum)
       let of_s = without(&r, &s, own, one, &next) else { continue }
       best = best.lesser(after(&r, &next, of_s, steps - 1, goal))
@@ -1041,7 +1071,8 @@ positional fn as_many(found: Edges.End, g: i256, plus: Edges.End) -> Edges.End {
 positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> i256 in 1..? {
   let fact = r.facts.get(by.fact) else { return none }
   let a = if own.times < 0 then opposite(own.times) else own.times
-  let b = if by.times < 0 then opposite(by.times) else by.times
+  let of_atom = r.times_of(by)
+  let b = if of_atom < 0 then opposite(of_atom) else of_atom
   let both = if a == 1 or b == 1 then 1 else max(common(a, b), 1)
   clear(&to)
   // b * s - a * fact, where a of the one is as much as b of the other.
@@ -1193,18 +1224,15 @@ positional fn short_top(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
   var is_open = false
   for k in 0..s.count {
     let times = s.times[k]
-    if let range = &r.ranges.used()[r.root(s.atoms[k])] {
-      let end = if times > 0 then range.high else range.low
-      if end.is_far() {
-        is_open = true
-        continue
+    let ends = r.ends.get(r.root(s.atoms[k])) else Shorts.Ends(low_is = .far, high_is = .far)
+    match if times > 0 then ends.high_is else ends.low_is {
+      far { is_open = true }
+      unfit { return none }
+      held {
+        let made = (if times > 0 then ends.high else ends.low) * times
+        let sum = all + made else { return none }
+        all = sum
       }
-      let at = Shorts.held(end) else { return none }
-      let made = at * times
-      let sum = all + made else { return none }
-      all = sum
-    } else {
-      is_open = true
     }
   }
   return Shorts.Top(at = all, is_open = is_open)
@@ -1213,7 +1241,8 @@ positional fn short_top(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
 // [hash_of] of a short sum.
 positional fn short_hash(s: &Shorts.Short) -> u64 {
   var all: u64 = 0
-  for k in 0..s.count { all = wrap(all + hash(wrap(u64(s.times[k])), hash(s.atoms[k]))) }
+  // Both numbers go into one word: a factor has 41 bits with its sign, and few functions have 2^23 atoms.
+  for k in 0..s.count { all = wrap(all + hash((u64(s.atoms[k]) << 41) ^ wrap(u64(s.times[k])))) }
   return all
 }
 
@@ -1224,6 +1253,9 @@ positional fn short_before(r: &Relations, s: &Shorts.Short, hash_: u64, steps: u
   if had.proof != r.proof or had.hash != hash_ or had.steps != steps or had.count != s.count { return none }
   let terms = r.short_terms[row * most..][0..s.count] else { return none }
   for k in 0..s.count {
+    // Nearly always they stand in the same order.
+    let one = terms[k] else { return none }
+    if one.atom == s.atoms[k] and one.times == s.times[k] { continue }
     if not any(for it in terms { it.atom == s.atoms[k] and it.times == s.times[k] }) { return none }
   }
   return had.most
@@ -1233,7 +1265,7 @@ positional fn short_before(r: &Relations, s: &Shorts.Short, hash_: u64, steps: u
 positional fn short_answers(r: &Relations, s: &Shorts.Short, hash_: u64, steps: u32, found: Shorts.Top) {
   let row = row_of(hash_, steps)
   let to = &r.short_terms[row * most..][0..s.count] else { return }
-  for k in 0..s.count { to[k] = ShortTerm(atom = s.atoms[k], times = s.times[k]) }
+  for k in 0..s.count { to[k] = Shorts.Term(atom = s.atoms[k], times = s.times[k]) }
   if let one = &r.short_met[row..][0..1] {
     one[0] = ShortMet(proof = r.proof, hash = hash_, steps = steps, count = s.count, most = found)
   }
@@ -1250,17 +1282,23 @@ positional fn short_without(
   of_s: &[i64; 1],
 ) -> Left {
   let fact = r.facts.get(by.fact) else { return .far }
-  let other = Shorts.factor_of(by.times) else { return .unfit }
+  let other = r.short_facts.get(by.term) else { return .far }
+  if not other.is_short { return .unfit }
   let a = Shorts.size(s.times[nth])
-  let b = Shorts.size(other)
+  let b = Shorts.size(other.times)
   let both = if a == 1 or b == 1 then 1 else max(Shorts.common(a, b), 1)
   let times_s = b / both
   let times_fact = a / both
   if times_s < 1 { return .far }
   of_s[0] = times_s
-  let number = Shorts.number_of(fact.plus) else { return .unfit }
-  let left = i256(s.plus) * times_s - i256(number) * times_fact
-  to.plus = Shorts.number_of(left) else { return .unfit }
+  if not fact.is_short { return .unfit }
+  if times_s == 1 and times_fact == 1 {
+    let left = s.plus - fact.short
+    if left < -Shorts.farthest or left > Shorts.farthest { return .unfit }
+    to.plus = left
+  } else {
+    to.plus = Shorts.number_of(i256(s.plus) * times_s - i256(fact.short) * times_fact) else { return .unfit }
+  }
   // All terms of [s] are there once, so nothing has to be looked for.
   for k in 0..s.count {
     to.atoms[k] = s.atoms[k]
@@ -1269,9 +1307,9 @@ positional fn short_without(
     }
   }
   to.count = s.count
-  for one in fact.terms.each(r.terms.used()) {
-    let times = Shorts.factor_of(one.times) else { return .unfit }
-    let made = Shorts.factor_of(i256(times) * times_fact) else { return .unfit }
+  for one in fact.terms.each(r.short_facts.used()) {
+    if not one.is_short { return .unfit }
+    let made = if times_fact == 1 then one.times else Shorts.factor_of(i256(one.times) * times_fact) else { return .unfit }
     match to.put(r.root(one.atom), -made) {
       done { }
       full { return .far }
@@ -1306,7 +1344,7 @@ positional fn short_goes(
     while at != nowhere and r.left > 0 bound greatest(u32) {
       let one = r.uses.get(at) else { break }
       at = one.next
-      if (one.times > 0) != is_up { continue }
+      if one.is_up != is_up { continue }
       let left = short_without(&r, &s, k, one, &next, &of_s)
       if left == .unfit { return none }
       if left == .far { continue }

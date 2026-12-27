@@ -47,7 +47,7 @@ export positional fn unset(c: &Writing.Writer, node: u32, type: u32) {
     c.s.tell(
       .A008,
       node,
-      "Binding `{a}` needs a type or an initial value\nhelp: Give it a value when you declare it.",
+      "`{a}` needs a type or initial value\nhelp: Assign a value in the declaration.",
       c.s.tree.tokens.text(token),
       "",
     )
@@ -149,7 +149,7 @@ export positional fn names(
     c.s.tell(
       .T045,
       part,
-      "A function stands only in a constant, or is handed over\nhelp: List the functions in a constant table, and keep the number of the element here.\nplaceholder: u32",
+      "Only constants can store functions\nhelp: Store an index into a constant table of functions.\nplaceholder: u32",
       "",
       "",
     )
@@ -180,7 +180,7 @@ export positional fn names(
       c.s.tell(
         .T026,
         node,
-        "A binding of type `{a}` must keep the same place",
+        "A reference of type `{a}` cannot be reassigned",
         c.s.kept.joined(["&", Typing.told(&c.s, own.type)]),
         "",
       )
@@ -215,7 +215,7 @@ export positional fn names(
     c.s.tell(
       .T032,
       part,
-      "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
       "",
       "",
     )
@@ -255,7 +255,7 @@ export positional fn splits(
     c.s.tell(
       .T004,
       bindings,
-      "`{a}` cannot be split into several values\nhelp: Use one name, or give one value per name.\nplaceholder: {b}",
+      "`{a}` cannot be split into several values\nhelp: Use a single name.\nplaceholder: {b}",
       if own.is == .value then Typing.told(&c.s, own.type) else "a number",
       c.s.word(bindings, 1),
     )

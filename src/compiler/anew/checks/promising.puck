@@ -37,9 +37,6 @@ struct Word {
 const most_shapes: u32 = Lastcheck.mixed - 2
 const most_each: u32 = 64
 
-// The rows of bits that say something of each word of the frame.
-const word_rows: u32 = Lastcheck.most_words / Lastcheck.row_bits
-
 /// A buffer of the frame, from the stack pointer of the entry on. [is_typed] says that its type hides some of it.
 export struct Laying { at: i64 = 0 bytes: i64 = 0 is_typed: bool = false }
 
@@ -80,8 +77,8 @@ export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) 
   p.homes = Lists.List(memory = [])
   p.shown = []
   p.cpu = Chips.row(chip)
-  p.buffered = p.room.zeros(word_rows)
-  p.started = p.room.zeros(word_rows)
+  p.buffered = p.room.zeros(Lastcheck.word_rows)
+  p.started = p.room.zeros(Lastcheck.word_rows)
   p.frozen = 0
   p.all_takes = not_counted
   p.all_gives = not_counted
@@ -650,7 +647,7 @@ export positional fn routine(p: &Maker, name: [u8], next: u32) -> bool {
 /// Where the buffers lie only whoever laid the frame out knows; nothing of secrets is taken from that.
 export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   p.room.push(&p.laid, Laying(at = at, bytes = bytes))
-  var from = sat(at + i64(Lastcheck.half_words) * 8)
+  var from = sat(at + i64(Lastcheck.words_below) * 8)
   let end = sat(from + bytes)
   let first = from / 8
   if first >= 0 and first < i64(Lastcheck.most_words) {
@@ -693,7 +690,7 @@ export positional fn hidden(p: &Maker, nth: u32, from: i64, to: i64) {
 const byte_rows: u32 = Lastcheck.most_words * Lastcheck.word_bytes / Lastcheck.row_bits
 
 positional fn say(p: &Maker, at: i64, bytes: i64, shown: bool) {
-  let from = sat(at + i64(Lastcheck.half_words) * 8)
+  let from = sat(at + i64(Lastcheck.words_below) * 8)
   for k in 0..clamp(bytes, 0, i64(greatest(i32))) {
     let byte = sat(from + k)
     let word = byte / Lastcheck.row_bits

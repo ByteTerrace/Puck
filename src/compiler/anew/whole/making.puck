@@ -12,6 +12,9 @@
 /// all modules that were asked and returns 0 if they all hold, and else 1.
 ///
 /// Bytes come out only behind the last check for secrets: [Inspecting] stands between each target and [Making.image].
+///
+/// With a [Making.cache] that is open, a second [make] of the same files and order gives back the bytes and messages of
+/// the first one and reads no module: it costs one digest of the sources.
 raw module Making
 import Arenas
 import Binaries
@@ -26,6 +29,7 @@ import Linked
 import Lists
 import Modules
 import Pages
+import Pens
 import Pir
 import PirText
 import Polishing
@@ -78,7 +82,8 @@ export struct Making {
   who: Resources.Identity
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
-  texts: Lists.List(u8)            // All sources that were added, one behind the other.
+  texts: Lists.List(u8)            // All files that were added, each behind its names and how it was added.
+  recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
   begun: bool
   pressed: bool
 }
@@ -98,14 +103,24 @@ positional fn system(h: &Making) -> &[Pages.System] where length(result) == 1 {
 /// Takes the file [path] with its [text], whose modules are compiled if [is_asked] and else only known by name. The
 /// text has to stay until [close].
 export positional fn add(h: &Making, path: [u8], text: [u8], is_asked: bool) {
-  h.room.push_all(&h.texts, text)
+  note(&h, path, "", u8(is_asked), text)
   Sourcing.add(&h.program, path, text, is_asked, &system(&h)[0])
+}
+
+// Puts a file behind [Making.texts] with all of it that a result can hang on. Each part has its length in front.
+positional fn note(h: &Making, path: [u8], name: [u8], how: u8, text: [u8]) {
+  h.room.push(&h.texts, how)
+  for part in stack([path, name, text]) {
+    h.room.push_number(&h.texts, length(part))
+    h.room.push(&h.texts, ' ')
+    h.room.push_all(&h.texts, part)
+  }
 }
 
 /// Takes a file that lies beside the source at [path], which a constant of that can name. Its [text] has to stay until
 /// [close].
 export positional fn add_beside(h: &Making, path: [u8], name: [u8], text: [u8], is_there: bool) {
-  h.room.push_all(&h.texts, text)
+  note(&h, path, name, u8(is_there) + 2, text)
   Sourcing.put_beside(&h.program, path, name, text, is_there)
 }
 
@@ -121,7 +136,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if p.wrong > 0 and not order.keeps_on { return false }
   let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
-    return if p.wrong > 0 then false else refuse(&h, "no module was asked for")
+    return if p.wrong > 0 then false else refuse(&h, "no source module selected")
   }
   asked.root = root
   let types = Sourcing.table(&p)
@@ -130,7 +145,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.versions.crew = order.crew
   asks(&h, order, &asked)
   if Targets.is_above(order.target) and (asked.older == 0 or asked.newer == 0) {
-    return refuse(&h, "a program for ISA 2 asks `src/std/cpu.puck` what it lacks, which is not among the sources")
+    return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
   }
   h.versions.make()
   for one in h.versions.all.used() {
@@ -139,12 +154,12 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     let at = Sourcing.place_of(&h.program, one.home, one.node, 0)
     let op = h.room.decimal(one.op)
     let line = h.room.joined(
-      ["a fault of puckc: the function `", name, "` has a step that has no code: op ", op, " at ", at],
+      ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", at],
     )
     return refuse(&h, line)
   }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
-    return said(&h, "a fault of puckc: its steps are wrong: ", &told)
+    return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
   // The shaders of all stages that were asked go into the steps as tables, before anything is linked.
   if order.shaders
@@ -166,7 +181,19 @@ export positional fn steps(h: &Making, order: Order) -> bool {
   if put_behind(&h, order, asked, &told) { return true }
   // What [Trying] could not draw it has told already.
   if h.program.wrong > before { return false }
-  return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
+  return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
+}
+
+// Holds the steps to their rules behind a pass.
+positional fn verified(h: &Making, told: &Texts.Writer) -> bool {
+  if Verifier.verify(of = &h.steps, told = &told, from = &h.room.from) { return true }
+  return said(h, "puckc bug optimizing code. Report with the smallest failing program. ", &told)
+}
+
+// Makes one step of the branches that ask one number ([Polishing.ways]), behind all that changes steps.
+positional fn branched(h: &Making, told: &Texts.Writer) -> bool {
+  if not Polishing.ways(&h.steps, &h.room, &system(h)[0]) { return refuse(h, "out of memory") }
+  return verified(h, &told)
 }
 
 // Has large structs go by their address (`spec/abi.md` §1), where the program has [calls] called from outside.
@@ -180,6 +207,73 @@ positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.
 /// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
 /// [Making.program], where there is nothing.
 export positional fn make(h: &Making, order: Order) -> bool {
+  let key = whole_key(&h, order)
+  if length(key) != 0 and recalls(&h, key) { return true }
+  if not made(&h, order) { return false }
+  if length(key) != 0 { keeps(&h, key) }
+  return true
+}
+
+// The key of all that [make] gives for [order], or nothing where the cache does not serve. The cache itself takes only
+// what this build of the compiler wrote. A `migrate` reads a state that no file here holds.
+positional fn whole_key(h: &Making, order: Order) -> [u8] {
+  if not h.cache.is_open or h.cache.verifies or h.program.befores.count != 0 { return "" }
+  let all = stack(Lists.List(u8))
+  let digest = stack([u8; 32])
+  Sha256.hash(data = h.texts.used(), out = &digest)
+  h.room.push_all(&all, digest)
+  h.room.push(&all, u8(order.target))
+  for one in stack([
+    order.windows,
+    order.polishes,
+    order.window,
+    order.examples,
+    order.is_library,
+    order.shaders,
+    order.keeps_on,
+    order.wider,
+  ]) {
+    h.room.push(&all, u8(one))
+  }
+  let who = h.who
+  for part in stack([who.product, who.company, who.description, who.file, who.version, who.text]) {
+    h.room.push_number(&all, length(part))
+    h.room.push(&all, ' ')
+    h.room.push_all(&all, part)
+  }
+  Sha256.hash(data = all.used(), out = &digest)
+  let key = stack(Lists.List(u8))
+  h.room.push_all(&key, "made:")
+  h.room.push_all(&key, digest)
+  return key.used()
+}
+
+// Takes what an earlier [make] left under [key]: the messages, what is revealed, and the bytes.
+positional fn recalls(h: &Making, key: [u8]) -> bool {
+  let had = h.cache.find(key)
+  if length(had) == 0 { return false }
+  let p = stack(Pens.Pen)
+  p.read(had, &h.room.from)
+  let messages = p.long_text("")
+  let reveals = p.long_text("")
+  let image = p.long_text("")
+  if not p.is_whole() { return false }
+  h.program.room.push_all(&h.program.messages, messages)
+  h.recalled = reveals
+  h.image = image
+  return true
+}
+
+positional fn keeps(h: &Making, key: [u8]) {
+  let p = stack(Pens.Pen)
+  p.write(&h.room.from)
+  let _ = p.long_text(h.program.messages.used())
+  let _ = p.long_text(reveals(&h))
+  let _ = p.long_text(h.image)
+  if p.is_whole() and not h.room.short { h.cache.put(key, p.text.used()) }
+}
+
+positional fn made(h: &Making, order: Order) -> bool {
   let by = &system(&h)[0]
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   let asked = stack(Asked)
@@ -189,28 +283,29 @@ export positional fn make(h: &Making, order: Order) -> bool {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
-      return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
+      return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
     }
   }
   if order.polishes {
     let did = stack(Polishing.Polish)
     if not Polishing.run(&h.steps, &h.room, &by, Polishing.Order(), &did) { return refuse(&h, no_memory) }
-    if not Verifier.verify(of = &h.steps, told = &told, from = &h.room.from) {
-      return said(&h, "a fault of puckc: its passes are wrong: ", &told)
-    }
+    if not verified(&h, &told) { return false }
+    // The web takes its structs as they are, so what comes behind that for a processor comes here.
+    if row.way == .module and not branched(&h, &told) { return false }
   }
   let origins = stack(Inspecting.Origins)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
-  if row.way == .none { return refuse(&h, "the target has no code") }
+  if row.way == .none { return refuse(&h, "this target does not support code generation") }
   if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
-    return refuse(&h, "no module has a function `entry`, where a program begins")
+    return refuse(&h, "no module declares an `entry` function")
   }
   if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
   let calls = if deepens(order) then Deepening.first else begins(order)
   if not by_block(&h, calls, &by, &told) { return said(&h, "", &told) }
+  if order.polishes and not branched(&h, &told) { return false }
   let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
     return said(&h, "", &told)
   }
@@ -226,7 +321,7 @@ export struct Entry { offset: u32 stack: u64 }
 export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -> bool {
   let by = &system(&h)[0]
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
-  if h.pressed { return refuse(&h, "a fault of puckc: a program is linked twice") }
+  if h.pressed { return refuse(&h, "puckc bug linking twice. Report with a minimal program") }
   let origins = stack(Inspecting.Origins)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
@@ -301,7 +396,7 @@ positional fn deepens(order: Order) -> bool {
   return not order.windows and Targets.row(order.target).way != .module
 }
 
-const no_memory: [u8] = "the system gives no memory"
+const no_memory: [u8] = "out of memory"
 
 positional fn refuse(h: &Making, what: [u8]) -> bool {
   Sourcing.complain(&h.program, "puckc", what)
@@ -533,7 +628,7 @@ positional fn web(
 /// Each place where the program that was made turns a secret into a public value, a line for each, which `puckc link`
 /// lists. Nothing before [make].
 export positional fn reveals(h: &Making) -> [u8] {
-  if not h.pressed { return "" }
+  if not h.pressed { return h.recalled }
   return h.press.linked.reveals.used()
 }
 

@@ -131,12 +131,15 @@ positional fn hides(p: &Sourcing.Program, from: Origin) -> bool {
   let f = m.functions.get(at) else { return false }
   if f.marks & .imported != .none {
     let found = first_position(for one in p.shown.used() where one.own == f.home or one.name == f.home) else {
-      return false
+      // Nobody can say what it holds.
+      return true
     }
     home = u32(found)
     at = f.there
   }
-  let unit = p.units.get(home) else { return false }
+  let unit = p.units.get(home) else { return true }
+  // The rules were asked only of the modules that were given to be compiled. Of the others the steps say it, whose
+  // marks [linked] takes too.
   return unit.secret[at] else false
 }
 
@@ -178,8 +181,7 @@ export positional fn takes(
 positional fn takes_nothing(m: &Pir.Module, symbol: u32) -> bool {
   for f in m.functions.used() {
     if f.name != symbol { continue }
-    return f.params.count == 0
-        and not any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
+    return f.params.count == 0 and not any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
   }
   return false
 }
@@ -226,6 +228,7 @@ positional fn tell(p: &Sourcing.Program, name: [u8], found: Lastcheck.Finding) -
     stored { " writes a secret into memory that is public" }
     kept { " returns while a buffer of the frame still holds a secret" }
     unknown { " is no instruction that the check knows, or calls what nothing is declared of" }
+    far { " works in a frame of more than 31 KB, farther away than the check follows it" }
     nothing { " could not be checked, for want of memory" }
   }
   let text = stack(Lists.List(u8))
