@@ -8,7 +8,7 @@ seed 9
 150  stick 1 left 0 0
 200  press 1 left_shoulder
 320  release 1 left_shoulder
-321  holds court
+321  holds court f5511174624d167fa2d0a31343cc9e9b
 330  stick 1 left 0.8 0
 400  press 1 north
 402  release 1 north
@@ -25,6 +25,6 @@ seed 9
 580  press 1 north
 582  release 1 north
 1100 release 1 right_shoulder
-1500 holds court
-6000 holds court
+1500 holds court aaefa605aa5a688e72ca92bff7beb94c
+6000 holds court 2dbbf30e3881a8484ae49a90a91d5cc4
 6000 end
