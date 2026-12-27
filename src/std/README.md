@@ -90,7 +90,8 @@ Which of two neighbours to take:
   are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
   worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
 - [Samples](maths/samples.puck) for what somebody measured several times: the middle, between which two numbers it
-  lies, whether two rows of numbers are apart by more than chance, and which of many such answers count.
+  lies, whether two rows of numbers are apart by more than chance, also from their sums alone, and which of many such
+  answers count.
   [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
