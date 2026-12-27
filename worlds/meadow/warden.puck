@@ -10,6 +10,9 @@
 ///   `come` less that of `gone`. The same must be so of the sums of the weights, which finds two that changed places.
 /// - No pasture disagrees with itself (`astray`).
 ///
+/// It once said `fine` while sheep waited for ever at a gate that an edit had taken from them: none was lost and none
+/// was there twice. So [Meadow] itself compares those who wait with the questions that are open.
+///
 /// The module changes nothing, and nobody asks it anything that a pasture could hear of. In its world there is also the
 /// `Shepherd`, who gives orders.
 module Warden

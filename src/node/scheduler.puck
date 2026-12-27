@@ -3675,7 +3675,8 @@ positional fn restore_states(host: Host, node: &State, w: &World) {
     let x = &node.worlds[at]
     if not x.has_state() { continue }
     let g = &x.generations[x.current]
-    let is_late = x.late.count != 0
+    let ticks = x.late.count
+    let is_late = ticks != 0
     let before = stack([u8; 16])
     if is_late { Fingerprints.of_state(world = x.id, t = x.tick, rules = g.rules, arena = arena(&g), out = before) }
     var back: u32? = States.restore(arena = arena(&g), last = last_state(&g), digests = page_digests(&g))
@@ -3693,8 +3694,10 @@ positional fn restore_states(host: Host, node: &State, w: &World) {
       say(
         host,
         &x,
-        "NOD31 its state was restored: the code of world $ wrote to it. A proof of the compiler does not hold; report this log and the sources of $",
-        0,
+        if is_late
+            then "NOD31 its state was restored: it was not what its last # ticks come to. Either the memory of this machine failed, or the code of world $ wrote to it and a proof of the compiler does not hold; report this log and the sources of $"
+            else "NOD31 its state was restored: the code of world $ wrote to it. A proof of the compiler does not hold; report this log and the sources of $",
+        ticks,
         0,
         w.family(),
         w.family(),
