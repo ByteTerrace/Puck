@@ -1,0 +1,29 @@
+/// Past 256 bits a formula is not cut without a word: where its exact value is not worked out it is refused, and what
+/// is compared is the exact value.
+module IndexBehindAProduct
+// With 16 and four times `1 << 63` the product is `1 << 256`, whose lowest 256 bits are 0.
+fn h(a: u64, b: u64, c: u64, d: u64, e: u64) -> u32 {
+  let v = stack([u32; 4])
+  if b > 0 and c > 0 and d > 0 and e > 0 and a * b * c * d * e < 4 {
+    return v[a]  // says R011
+  }
+  return 7
+}
+
+module HalfOfASum
+fn f(x: u256, y: u256) -> u256 { return (x + y) / 2 }  // says R001
+
+module RestOfASum
+fn f(x: u256, y: u256) -> u256 { return (x + y) % 7 }  // says R001
+
+module SumShiftedDown
+fn f(x: u256, y: u256) -> u256 { return (x + y) >> 1 }  // says R001
+
+module QuotientStopped
+fn f(x: u256, y: u256) -> u256 { return sat((x * y) / 3) }  // says R001
+
+module QuotientCompared
+fn f(x: u256, y: u256) -> bool { return (x + y) / 2 < 5 }  // says R001
+
+module Past512
+fn f(x: u256, y: u256, z: u256) -> bool { return x * y * z < 5 }  // says R001

@@ -141,6 +141,11 @@ const lines: [Line] = [
     "                                          field is not what it is without anybody, such as `Stroll.fault`."
   ),
   (
+    "hand",
+    false,
+    "                                          It looks after the last tick, so the field has to keep the first fault."
+  ),
+  (
     "replay",
     false,
     "puckc replay <file> [--out <file>]        Check a replay, or write one in bytes as the text that people read:"

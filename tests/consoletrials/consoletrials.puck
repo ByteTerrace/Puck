@@ -318,7 +318,7 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "stop", is_done(stopped) and member(stopped, "/code") == "0", stopped)
   let pastures = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\"")
   // All rows of this function belong to places of the pasture on the left.
-  let full = lines(&m, &t, "west.arrive(height = 4.0) warden.wrongs")
+  let full = lines(&m, &t, "west.arrive(body = Dogs.Body(at = (20.5, 4.0))) warden.wrongs")
   let is_in = is_done(full) and member(full, "/lines/0/value") == "true"
   expect(&m, &b, "a function whose askers are all taken", is_in, m.room.joined([pastures, full]))
   let sheep = "west.enter(sheep = Meadow.Sheep(at = (1.0, 4.0), pace = (0.5, 0.0), mark = 7, hop = 0))"
