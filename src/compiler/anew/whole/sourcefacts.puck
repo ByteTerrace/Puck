@@ -1,0 +1,178 @@
+/// What the text of a source says by itself of what a check of it can hang on, for whoever keeps results between
+/// commands ([Verdicts]): the modules that it has, the names in it that can be those of others, and digests that stay
+/// the same where a change says nothing to who uses it.
+///
+/// It is read off the tokens and the tree and asks nobody what a name means, so it can name too many modules and never
+/// too few. It costs one walk over the tokens of the source.
+raw module SourceFacts
+import Arenas
+import CacheDigests
+import Files
+import Grammar
+import Lists
+import Pens
+import Supplies
+
+/// A module or an interface, or for [is_plan] a world or a node.
+export struct Page { name: [u8] = "" implements: [u8] = "" is_interface: bool = false is_plan: bool = false }
+
+export struct Facts {
+  pages: [Page] = []
+  /// The names in its code that can be modules. Those that only its tests have stand in [tests], and those in the
+  /// links of its comments in [links].
+  names: [[u8]] = []
+  tests: [[u8]] = []
+  links: [[u8]] = []
+  beside: [[u8]] = []      /// The files beside it that its constants name.
+  code: [u8] = ""          /// The digest of its code without comments, tests and blanks,
+  heads: [u8] = ""         /// and of that without the bodies of its functions.
+}
+
+positional fn is_capital(text: [u8]) -> bool {
+  let first = text[0] else ' '
+  return first >= 'A' and first <= 'Z'
+}
+
+positional fn put_name(room: &Supplies.Supply, to: &Lists.List([u8]), name: [u8]) {
+  if name == "" or any(for had in to.used() { had == name }) { return }
+  room.push(&to, room.copy(name))
+}
+
+positional fn mark(sorts: &[u8], whole: Grammar.Node, sort: u8) {
+  for k in whole.first..max(whole.first, whole.end) { sorts[k] = sort else { return } }
+}
+
+/// The facts of the [Files.File] at the address [at], in memory of [room].
+export positional fn of_file(at: u64, room: &Supplies.Supply) -> Facts {
+  let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
+  return of_tree(&file.tree, &room)
+}
+
+positional fn of_tree(tree: &Grammar.Tree, room: &Supplies.Supply) -> Facts {
+  let count = u32(min(length(tree.tokens.kinds), greatest(u32) - 1))
+  // What a token stands in: 0 for the code of a head, 1 for the body of a function, 2 for a test.
+  let sorts: &[u8] = room.zeros(count)
+  let pages = stack(Lists.List(Page))
+  for id in 1..max(u32(min(length(tree.kinds), greatest(u32))), 1) {
+    let kind = tree.kind(id)
+    let whole = tree.node(id)
+    if kind == .Module or kind == .Interface or kind == .World or kind == .Node {
+      let implements = if tree.own_name(id, 2) == "implements" then tree.own_name(id, 3) else ""
+      room.push(&pages, Page(
+        name = room.copy(tree.own_name(id, 1)),
+        implements = room.copy(implements),
+        is_interface = kind == .Interface,
+        is_plan = kind == .World or kind == .Node,
+      ))
+    }
+    if kind == .Example { mark(sorts, whole, 2) }
+    if kind == .Function {
+      let body = tree.child(id, .Block)
+      if body != Grammar.nowhere { mark(sorts, tree.node(body), 1) }
+    }
+  }
+  let names = stack(Lists.List([u8]))
+  let tests = stack(Lists.List([u8]))
+  let links = stack(Lists.List([u8]))
+  let beside = stack(Lists.List([u8]))
+  let code = stack(Lists.List(u8))
+  let heads = stack(Lists.List(u8))
+  for k in 0..count {
+    put_links(&room, tree.tokens.trivia(k), &links)
+    let sort = sorts[k] else 0
+    let text = tree.tokens.text(k)
+    if (tree.tokens.kinds[k] else .End) == .Name {
+      if is_capital(text) { if sort == 2 { put_name(&room, &tests, text) } else { put_name(&room, &names, text) } }
+    }
+    let is_file = (tree.tokens.kinds[k] else .End) == .String and k >= 2 and tree.tokens.text(sat(k - 2)) == "file"
+    if is_file { put_name(&room, &beside, tree.tokens.value(k)) }
+    if sort == 2 { continue }
+    // Whether a token begins a line can say how it is read.
+    let front: u8 = if k == 0 or tree.tokens.begins_line(k) then '\n' else ' '
+    room.push(&code, front)
+    room.push_all(&code, text)
+    if sort == 1 { continue }
+    room.push(&heads, front)
+    room.push_all(&heads, text)
+  }
+  return Facts(
+    pages = pages.used(),
+    names = names.used(),
+    tests = tests.used(),
+    links = links.used(),
+    beside = beside.used(),
+    code = CacheDigests.digest(&room, code.used()),
+    heads = CacheDigests.digest(&room, heads.used()),
+  )
+}
+
+// Puts the first names of the links in the comment [text] behind [to]: `Lists` of `[Lists.List]`.
+positional fn put_links(room: &Supplies.Supply, text: [u8], to: &Lists.List([u8])) {
+  for k in 0..length(text) {
+    if text[k] != '[' { continue }
+    let rest = text[k + 1..]
+    if not is_capital(rest) { continue }
+    let end = first_position(for c in rest where not is_part(c)) else length(rest)
+    put_name(&room, &to, rest[0..end] else "")
+  }
+}
+
+positional fn is_part(c: u8) -> bool {
+  return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or c == '_'
+}
+
+/// Writes [facts] with [p], or reads them into it.
+export positional fn go(p: &Pens.Pen, facts: &Facts) {
+  facts.pages = p.list(items = facts.pages, each = (one) {
+    var made = one
+    made.name = p.string(one.name)
+    made.implements = p.string(one.implements)
+    made.is_interface = p.flag(one.is_interface)
+    made.is_plan = p.flag(one.is_plan)
+    made
+  })
+  facts.names = p.strings(facts.names)
+  facts.tests = p.strings(facts.tests)
+  facts.links = p.strings(facts.links)
+  facts.beside = p.strings(facts.beside)
+  facts.code = p.digest(facts.code)
+  facts.heads = p.digest(facts.heads)
+}
+
+positional fn facts_of(source: [u8], room: &Supplies.Supply) -> Facts {
+  let parsed = stack(Grammar.Parsed)
+  if not Grammar.read(source = source, to = &parsed, from = &room.from) { return Facts() }
+  return of_tree(&parsed.tree, &room)
+}
+
+const text_of_example: [u8] = """
+  /// It leads to [Linked.there].
+  raw module Named implements Faces
+  import Near
+  const page: [u8] = file("page.txt")
+  fn own(a: Types.One) -> u32 { return Far.far(a) }
+  example { Tried.it() }
+  """
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = facts_of(text_of_example, &room)
+  length(one.pages) == 1 and one.pages[0].name == "Named" and one.pages[0].implements == "Faces"
+  for name in stack(["Near", "Types", "Far", "Faces"]) { any(for had in one.names { had == name }) }
+  length(one.tests) == 1 and one.tests[0] == "Tried"
+  length(one.links) == 1 and one.links[0] == "Linked"
+  length(one.beside) == 1 and one.beside[0] == "page.txt"
+  not any(for had in one.names { had == "Tried" or had == "Linked" })
+  // A body belongs to the code and not to the heads.
+  let first = facts_of("module A\nfn a() -> u32 { return 1 }", &room)
+  let body = facts_of("module A\nfn a() -> u32 { return 2 }", &room)
+  first.code != body.code and first.heads == body.heads
+  let head = facts_of("module A\nfn a() -> u64 { return 1 }", &room)
+  first.code != head.code and first.heads != head.heads
+  // Comments, blanks and tests belong to neither.
+  let more = facts_of("// A comment.\nmodule  A\n\nfn a() -> u32 { return 1 } // One.\nexample { a() == 1 }", &room)
+  first.code == more.code and first.heads == more.heads
+}

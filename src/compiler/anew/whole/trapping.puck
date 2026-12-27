@@ -9,6 +9,7 @@
 /// enters once. The cost of a call beside its own is that of a new stack.
 raw module Trapping
 import Bytes
+import Cpu
 import Faults
 import Hosting
 import Os
@@ -83,6 +84,40 @@ export positional fn open(to: &Hosting.Host) -> bool {
     windows = Os.system == "win",
   )
   return true
+}
+
+// What of the leaf 1 is the number of the core that answers, another one each time that the system moves the thread
+// (Intel SDM, Volume 2, CPUID).
+const core_bits: u32 = 0xFF000000
+
+/// How many words [words] has: whether code runs here and for which system, four for each leaf that is asked, and the
+/// two of the registers that the system saves.
+export const answers: u32 = 2 + 4 * asked_leaves + 2
+const asked_leaves: u32 = 5
+
+/// All of the processor and the system that a block can hang on, for who keeps what came of one: whether code runs here
+/// at all, and what the processor answers to code that asks which it is.
+export positional fn words(host: &Hosting.Host, to: &[u32; answers]) {
+  to[0] = if Hosting.is_there(host) then 1 else 0
+  to[1] = if host.windows then 1 else 0
+  if not Cpu.is_there() { return }
+  let first = cpuid(leaf = 0, subleaf = 0)
+  var one = cpuid(leaf = 1, subleaf = 0)
+  one = (one.x, one.y & ~core_bits, one.z, one.w)
+  let extended = cpuid(leaf = 0x80000000, subleaf = 0)
+  let seven = if first.x >= 7 then cpuid(leaf = 7, subleaf = 0) else u32x4(0)
+  let more = if extended.x >= 0x80000001 then cpuid(leaf = 0x80000001, subleaf = 0) else u32x4(0)
+  var at: u32 = 2
+  for leaf in stack([first, one, extended, seven, more]) {
+    for word in stack([leaf.x, leaf.y, leaf.z, leaf.w]) {
+      to[at] = word else { return }
+      wrap(at += 1)
+    }
+  }
+  // Which registers the system saves.
+  let saved = xcr0()
+  to[at] = wrap(u32(saved)) else { return }
+  to[wrap(at + 1)] = wrap(u32(saved >> 32)) else { return }
 }
 
 fn place(bytes: ptr, count: u64, executable: u64) -> ptr {

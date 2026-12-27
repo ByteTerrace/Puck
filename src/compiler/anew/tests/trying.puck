@@ -1,7 +1,7 @@
 /// Asks each block of a program that runs its examples. Every `example`, `property` and `identity` gets a function
 /// `'asks.N` that runs it and keeps what came of it in cells of its own, and returns 1 if it did not hold and else 0.
-/// So every block runs, and nothing in the program prints: whoever ran it reads the cells ([cell_names], [read])
-/// and has [told] say which input failed.
+/// So every block runs, and nothing in the program prints: whoever ran it reads the cells ([cell_names], [read]) and
+/// has [told] say which input failed.
 ///
 /// A `property` or an `identity` has a table of the frames of its inputs, and its function copies one after the other,
 /// calls the block with it and stops at the first input that does not hold. The inputs are drawn while the program is
@@ -36,6 +36,8 @@ const most_words: u32 = 1 << 19
 // How many inputs have to be made, unless all that there are were tried, and have to meet each condition of an
 // `identity`.
 const enough: u32 = 32
+// Up to so many inputs are all tried for an `identity` with a condition, which drawn ones may never meet.
+const few_for_conditions: u64 = 1 << 16
 // For a condition of an `identity`, which few inputs may meet, so many more are drawn.
 const more: u64 = 4 * u64(Domains.cases)
 // The conditions of an `identity` lie in the report, a byte each.
@@ -59,7 +61,16 @@ export struct Block { version: Workers.Version = Workers.Version() test: Modules
 /// What the program kept of a block: with [what] 0 it held. Else [input] is the number of the input that failed, and
 /// [what] what the block gave for it, the number of a line counted from 1 at the beginning of the block. An `example`
 /// has no input. With [input] none of a `property`, [what] says which of the two went wrong.
-export struct Kept { input: u32 = greatest(u32) what: u32 = 0 }
+export struct Kept {
+  input: u32 = greatest(u32)
+  what: u32 = 0
+  /// Where too few inputs were made, or met a condition: how many did, of how many, how many it takes, and the line of
+  /// that condition.
+  met: u32 = 0
+  of: u32 = 0
+  need: u32 = 0
+  line: u32 = 0
+}
 
 /// Lists behind [to] the blocks of the program of [v] in the order of their functions.
 export positional fn blocks(
@@ -84,7 +95,14 @@ export positional fn cell_names(room: &Supplies.Supply, nth: u32, to: &Lists.Lis
 
 /// What the bytes [cells] of the cell of a block say.
 export positional fn read(cells: [u8]) -> Kept {
-  return Kept(input = Views.read_number(cells, 0, 4, 0u32), what = Views.read_number(cells, 4, 4, 0u32))
+  return Kept(
+    input = Views.read_number(cells, 0, 4, 0u32),
+    what = Views.read_number(cells, 4, 4, 0u32),
+    met = Views.read_number(cells, 8, 4, 0u32),
+    of = Views.read_number(cells, 12, 4, 0u32),
+    need = Views.read_number(cells, 16, 4, 0u32),
+    line = Views.read_number(cells, 20, 4, 0u32),
+  )
 }
 
 /// Puts behind [text], which has the steps of the program of [v], the functions of all blocks of the modules of [p],
@@ -217,10 +235,49 @@ positional fn say(room: &Supplies.Supply, to: &Lists.List(u8), parts: [[u8]]) {
   for part in parts { room.push_all(&to, part) }
 }
 
-// The numbers that the code of the function [at] of [m] names, behind those in [to].
-positional fn numbers_of(room: &Supplies.Supply, m: &Modules.Module, at: u32, to: &Lists.List(u256)) {
-  let f = m.functions.get(at) else { return }
-  for number in f.code.numbers.each(m.core.numbers.used()) { room.push(&to, number.bits()) }
+// How many numbers of the code the inputs are made from at most. Later ones are left to chance.
+const most_numbers: u32 = 256
+
+// The whole numbers in the steps of the function of [symbol] and of all that it calls, each once, in the order in which
+// they are met.
+positional fn numbers_of(room: &Supplies.Supply, v: &Versions.Versions, symbol: u32) -> [u256] {
+  let m = &v.o.m
+  let met: &[bool] = room.zeros(m.functions.count)
+  let open = stack(Lists.List(u32))
+  let made = stack(Lists.List(u256))
+  if let first = v.row_of(symbol) {
+    room.push(&open, first)
+    met[first] = true else { return [] }
+  }
+  let body = stack(Pir.Body)
+  while open.count > 0 unbounded {
+    let at = open.pop() else { break }
+    let f = m.functions.get(at) else { break }
+    if not Pir.show(of = &m, function = f, to = &body) { break }
+    for step in body.steps {
+      if step.op == .call {
+        let row = v.row_of(step.symbol) else { continue }
+        let was = met[row] else true
+        if was { continue }
+        met[row] = true else { continue }
+        room.push(&open, row)
+      }
+      if step.op != .constant { continue }
+      let type = (body.values[step.results.at] else Pir.Value()).type
+      if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
+      let bits = u32(8 * type.kind.bytes())
+      for n in step.extra.each(body.numbers) {
+        var number: u256 = n
+        // The sign goes on in the higher bits.
+        let is_low = not type.kind.is_integer() or type.kind.is_signed()
+        if is_low and bits > 0 and (number >> min(bits - min(bits, 1), 255)) & 1 != 0 {
+          number = number | (~0u256 << min(bits, 255))
+        }
+        if made.count < most_numbers and not any(for one in made.used() { one == number }) { room.push(&made, number) }
+      }
+    }
+  }
+  return made.used()
 }
 
 // ---- The inputs
@@ -235,18 +292,16 @@ positional fn listed(
 ) -> [u8] {
   let types = Sourcing.table(&p)
   let m = &(p.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else { return "missing module" }
-  // The numbers of what is tested come first, since only the first few count.
-  let named = stack(Lists.List(u256))
-  numbers_of(&room, &m, one.test.of, &named)
-  numbers_of(&room, &m, one.version.function, &named)
-  return Enrolling.list(&i, &room, types, &m, one.version.function, named.used())
+  let named = numbers_of(&room, &v, one.version.symbol)
+  return Enrolling.list(&i, &room, types, &m, one.version.function, named)
 }
 
 // Which inputs a block has: all that there are, or [count] that are drawn.
 struct Drawing { count: u64 = 0 is_all: bool = false }
 
-positional fn drawing_of(i: &Domains.Inputs, sort: Modules.Trial) -> Drawing {
-  let few = Exhausting.whole(&i, Domains.cases)
+positional fn drawing_of(i: &Domains.Inputs, sort: Modules.Trial, has_condition: bool) -> Drawing {
+  let most: u64 = if has_condition then few_for_conditions else u64(Domains.cases)
+  let few = Exhausting.whole(&i, most)
   if few != 0 { return Drawing(count = few, is_all = true) }
   return Drawing(count = sat(Corners.draws(&i) + (if sort == .identity then more else 0)))
 }
@@ -273,7 +328,7 @@ positional fn draw_again(
 ) -> bool {
   if one.test.sort == .example or input == no_input { return false }
   if listed(&room, &p, &v, one, &i) != "" { return false }
-  let drawing = drawing_of(&i, one.test.sort)
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
   var made: u32 = 0
   let turns: u32 = u32(min(drawing.count, u64(greatest(u32))))
   for place in 0..turns {
@@ -325,7 +380,7 @@ positional fn put_example(
   say(&room, &text, ["  %what = call @", callee.name, "("])
   for k in 0..callee.takes { say(&room, &text, [if k == 0 then "%frame" else ", %frame"]) }
   say(&room, &text, [") -> (u32)\n  %none = const u32 0\n  %number = const u32 4294967295\n"])
-  put_keeping(&room, &text, name)
+  put_keeping(&room, &text, name, [])
   return true
 }
 
@@ -358,13 +413,9 @@ positional fn put_property(
   }
   let is_identity = one.test.sort == .identity
   if is_identity and never_anywhere(&m, one.test) != 0 {
-    return refuse(&p, &room, [
-      "no input satisfies the `identity` for `",
-      about,
-      "` in any version"
-    ])
+    return refuse(&p, &room, ["no input satisfies the `identity` for `", about, "` in any version"])
   }
-  let drawing = drawing_of(&i, one.test.sort)
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
   let words: u32 = (max(i.bytes, Domains.data_at) - Domains.data_at) / 8
   // The frames, one behind the other: how many words of each are not zero, and then where each of these lies and what
   // it is. A frame has one such word at least.
@@ -389,7 +440,8 @@ positional fn put_property(
     say(&room, &text, ["  %frame = stack ", room.decimal(Domains.report_bytes), "\n"])
     say(&room, &text, ["  %none = const u32 0\n  %number = const u32 4294967295\n"])
     say(&room, &text, ["  %what = const u32 ", room.decimal(too_few), "\n"])
-    put_keeping(&room, &text, name)
+    put_scarce(&room, &text, made, turns)
+    put_keeping(&room, &text, name, ["%met", "%of", "%takes", "%line"])
     return true
   }
   put_one(&room, &v, &text, &i, callee.name, name)
@@ -431,10 +483,18 @@ positional fn put_property(
   say(&room, &text, ["  %nothing = const u32 4294967295\n  %number = select %failed, %ran, %nothing\n"])
   let is_scarce = not drawing.is_all and made < u64(enough)
   say(&room, &text, ["  %scarce = const u32 ", if is_scarce then room.decimal(too_few) else "0", "\n"])
+  put_scarce(&room, &text, made, turns)
   var other: [u8] = "%scarce"
+  var met: [u8] = "%met"
+  var of: [u8] = "%of"
+  var needed: [u8] = "%takes"
+  var line: [u8] = "%line"
   if is_identity {
     let left = never_met(&m, one.version.function)
     let need: u64 = if drawing.is_all then 1 else u64(enough)
+    let lines: &[u32] = room.zeros(most_conditions)
+    condition_lines(&m, one.version.function, lines)
+    say(&room, &text, ["  %made = const u32 ", room.decimal(made), "\n"])
     say(&room, &text, ["  %need = const u32 ", room.decimal(need), "\n"])
     say(&room, &text, ["  %short = const u32 ", room.decimal(rarely_met), "\n"])
     for k in 0..most_conditions {
@@ -449,10 +509,15 @@ positional fn put_property(
       let next: [u8] = room.joined(["%so.", n])
       say(&room, &text, ["  ", next, " = select %lack.", n, ", %short, ", other, "\n"])
       other = next
+      say(&room, &text, ["  %at.", n, " = const u32 ", room.decimal(lines[k] else 0), "\n"])
+      met = put_picked(&room, &text, "%met.", n, "%c.", n, met)
+      of = put_picked(&room, &text, "%of.", n, "%made", "", of)
+      needed = put_picked(&room, &text, "%takes.", n, "%need", "", needed)
+      line = put_picked(&room, &text, "%line.", n, "%at.", n, line)
     }
   }
   say(&room, &text, ["  %what = select %failed, %bad, ", other, "\n"])
-  put_keeping(&room, &text, name)
+  put_keeping(&room, &text, name, [met, of, needed, line])
   return true
 }
 
@@ -489,10 +554,36 @@ positional fn put_one(
   say(&room, &text, ["%frame) -> (u32)\n  return %got\n}\n"])
 }
 
-// Ends the function `'asks.N`: keeps %number and %what, and returns whether %what is not 0.
-positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8]) {
+// Names what a block with too few inputs keeps: how many of [turns] draws gave one, and how many it takes.
+positional fn put_scarce(room: &Supplies.Supply, text: &Lists.List(u8), made: u64, turns: u32) {
+  say(&room, &text, ["  %met = const u32 ", room.decimal(made), "\n  %of = const u32 ", room.decimal(turns), "\n"])
+  say(&room, &text, ["  %takes = const u32 ", room.decimal(enough), "\n  %line = const u32 0\n"])
+}
+
+// Names [to] and [n] as [one] and [m] where the condition [n] is lacking, and else as [was], and returns that name.
+positional fn put_picked(
+  room: &Supplies.Supply,
+  text: &Lists.List(u8),
+  to: [u8],
+  n: [u8],
+  one: [u8],
+  m: [u8],
+  was: [u8],
+) -> [u8] {
+  let name: [u8] = room.joined([to, "so.", n])
+  say(&room, &text, ["  ", name, " = select %lack.", n, ", ", one, m, ", ", was, "\n"])
+  return name
+}
+
+// Ends the function `'asks.N`: keeps %number and %what, and behind them the numbers that [counted] names, in the order
+// of [Kept], and returns whether %what is not 0.
+positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8], counted: [[u8]]) {
   say(&room, &text, ["  %kept = address @", name, "'kept\n"])
   say(&room, &text, ["  store %number, %kept + 0\n  store %what, %kept + 4\n"])
+  for k in 0..wrap(u32(length(counted))) {
+    let value = counted[k] else { break }
+    say(&room, &text, ["  store ", value, ", %kept + ", room.decimal(8 + 4 * k), "\n"])
+  }
   say(&room, &text, ["  %wrong = ne %what, %none\n  %failure = const u32 1\n"])
   say(&room, &text, ["  %code = select %wrong, %failure, %none\n  return %code\n}\n"])
 }
@@ -636,19 +727,50 @@ positional fn never_met(m: &Modules.Module, function: u32) -> u32 {
   var all: u32 = 0
   for k in 0..wrap(u32(length(body.steps))) {
     let step = body.step(k)
-    if step.op != .write { continue }
-    // The report is written at so many bytes behind its beginning.
-    let place = body.maker(body.read(step, 0))
-    if place.op != .offset { continue }
-    let at = body.value(body.read(place, 1))
-    if at.is != .constant { continue }
-    let number = body.numbers[at.of] else Edges.End()
+    let at = reported_at(&body, step) else { continue }
     for nth in 0..most_conditions {
-      if number != Edges.of(sat(conditions_at + nth)) { continue }
+      if at != conditions_at + nth { continue }
       if (constant_of(&body, body.read(step, 1)) else .unknown) == .false_ { all = all | (1u32 << nth) }
     }
   }
   return all
+}
+
+// Puts into [lines] the line of the block on which each condition of the `identity` of [function] stands: the line that
+// was written last in front of it ([Testing.begin]).
+positional fn condition_lines(m: &Modules.Module, function: u32, lines: &[u32]) {
+  let f = m.functions.get(function) else { return }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return }
+  var line: u32 = 0
+  for k in 0..wrap(u32(length(body.steps))) {
+    let step = body.step(k)
+    let at = reported_at(&body, step) else { continue }
+    let value = body.value(body.read(step, 1))
+    if at == 0 and value.is == .constant { line = wrap(u32((body.numbers[value.of] else Edges.End()).near())) }
+    if at >= conditions_at and at < conditions_at + most_conditions {
+      lines[at - conditions_at] = line else { continue }
+    }
+  }
+}
+
+// Whether a line of the `identity` [one] has a `when`.
+positional fn has_condition(p: &Sourcing.Program, one: Block) -> bool {
+  if one.test.sort != .identity { return false }
+  let m = &(p.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else { return false }
+  let lines = stack([u32; most_conditions])
+  condition_lines(&m, one.version.function, lines)
+  return any(for line in lines { line != 0 })
+}
+
+// How many bytes behind the beginning of the report the step [step] writes, if it writes there.
+positional fn reported_at(body: &Core.Body, step: Core.Step) -> u32? {
+  if step.op != .write { return none }
+  let place = body.maker(body.read(step, 0))
+  if place.op != .offset { return none }
+  let at = body.value(body.read(place, 1))
+  if at.is != .constant { return none }
+  return clamp((body.numbers[at.of] else Edges.End()).near())
 }
 
 // The conditions that every version of the block [test] of [m] leaves out, so that nobody ever tries them.

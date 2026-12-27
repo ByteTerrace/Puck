@@ -8,9 +8,9 @@
 ///
 /// Fixed-point numbers are whole numbers of steps, of which [Lowered.unit] are the number 1. The operands of a sum, a
 /// comparison and a choice count the same steps already: the reader wrote a `scale` where they did not. So only a step
-/// that gives other steps than it takes asks how many are the number 1. A formula of them is
-/// worked out in up to 256 bits and rounded once, to the nearest step and of two to the even one. A single product, sum
-/// or quotient of stored numbers is one step of a processor with the same answer.
+/// that gives other steps than it takes asks how many are the number 1. A formula of them is worked out in up to 256
+/// bits and rounded once, to the nearest step and of two to the even one. A single product, sum or quotient of stored
+/// numbers is one step of a processor with the same answer.
 ///
 /// [Widths] says how wide each number is worked out. A step that finds none for one of its own has no code
 /// ([Lowered.lack]): the check of the source should have refused it.
@@ -640,8 +640,7 @@ positional fn extreme(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
 positional fn is_stored(l: &Lowered.Lowered, own: Core.Step, type: Pir.Type) -> bool {
   if not type.kind.is_fixed() { return false }
   return all(for v in l.body.reads(own) {
-    l.class(v).kind == type.kind
-        or (l.body.value(v).is == .constant and l.range(v).within(Bounds.full(type.kind)))
+    l.class(v).kind == type.kind or (l.body.value(v).is == .constant and l.range(v).within(Bounds.full(type.kind)))
   })
 }
 

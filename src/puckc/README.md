@@ -544,7 +544,7 @@ Another process takes the modules from [files](sessioncache.puck) in `<out>/cach
 wherever they run. The file of a module is
 [the memory that it lies in](../compiler/cache/cached_modules.puck), with a digest of the compiler, the text and
 all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
-that `check` was asked for is checked once more with them, unless its [texts are known](#what-a-check-does-again).
+that a command was asked for is checked once more with them.
 `check --each` caches only what the cases import or name, and `seed` takes nothing.
 
 That a line with `=>` holds is cached by itself, in the file `lines` for all modules and commands. Its
@@ -558,23 +558,23 @@ too much is not cached: each check judges the price that it finds.
 
 ### What a check does again
 
-That the blocks of a module passed is cached the same way, with the counts that the last line of `check` needs. It is
-cached twice. `check` looks into the file `wholes` first, by [the texts](../compiler/cache/cached_wholes.puck) of the module
-and of all that it leads to: what these import or name, what the language calls by itself, whose code they call, and who
-implements an interface. The key also has the names of all modules that the command sees, the whole puckc and the processor. A module that
-is found there is not checked with its blocks, not put together with what it calls, and not tried. Only one that passed
-without a remark is there, so nothing that a full run says is lost. The names of the functions that the memory check
-does not follow come with the module itself, which every command has in any case. So `link` and the lines with
-`=>` find the same modules as before.
+`check` caches for each file that nothing is wrong with it, with its blocks counted and what was remarked on it, in the
+file `verdicts`. The next one looks at the texts first. A file whose [stamp](../compiler/anew/whole/verdicts.puck) is there is not
+read, not proved and not tried, and what is said of it is said again. With nothing changed no file is read at all.
 
-An edit of any text below a module, a comment too, or one module more in the program asks the second file, `trials`.
-For its key the module is checked with its blocks and put together with all that it calls, and it is tried only if that
-is something else. A module whose [key](../compiler/cache/cached_trials.puck) is there is not tried again: the last line is the
-one of a run that tries all. The key covers the text of the module, all code that its blocks reach, their inputs, the
-code of puckc that tries them, and the processor. A block that fails is never cached. A module whose blocks reach a step
-that asks for the time, or for something of the processor that the key does not have, has no key and is tried each time,
-and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
-there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
+A stamp covers the whole puckc, the processor, the text of the file itself, and the code of all that it leads to: what its code
+and its tests name, what the language calls by itself, and who implements an interface. A comment or a test of
+another file asks nothing again. Of what its comments link to it covers the heads. A file with a world hangs on every
+other world of the command. What the check really looked into is held against that each time, and where it is more nothing is
+cached and `check` says so.
+
+A module can put into a struct of another module what ends with a part of that struct. So a new line there can make a
+file wrong that does not name it. Each file has what it learned of the types of others beside its verdict, and a
+verdict holds only among the same ones.
+
+A file with something wrong is never cached, and one whose blocks read the counter of the processor is checked each time, as
+are cases. `--cache-report` names the files that have to be checked. `--cache-verify` checks all of them, and ends with 1 where the
+cache says something else.
 
 With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
 asks first whether they are there runs as machine code, and one that runs them all the same is left to the interpreter. Their results are
@@ -595,7 +595,7 @@ and `check --each` does not start. What it links knows itself.
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.
 
-`lines`, `trials` and `wholes` hold [32768 results](../compiler/cache/result_caches.puck) each. With more, those go
+`lines`, `trials`, `wholes` and `verdicts` hold [32768 results](../compiler/cache/result_caches.puck) each. With more, those go
 that no command has used for the longest time, and none that the command which writes has used or made;
 `--cache-report` says so. Two commands that end together write one after the other and lose nothing of each other. A
 file that is damaged counts as empty.

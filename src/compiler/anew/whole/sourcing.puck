@@ -72,6 +72,8 @@ export struct Unit {
   parsed: u64 = 0         /// The tree with what was written behind the module ([JsonCode]), or 0 for that of the file.
   path: [u8] = ""
   is_asked: bool = false  /// Whether it was given to be compiled, and not only to be named.
+  is_known: bool = false  /// Whether an earlier command compiled it and found nothing wrong ([Verdicts]),
+  is_along: bool = false  /// and whether it is read all the same, for what it learns of the types of others.
   is_interface: bool = false
   /// By the number of a function whether a value in its code is a secret, as the checks of secrets find it over core.
   secret: &[bool] = []
@@ -83,6 +85,8 @@ export struct Unit {
   types: [u32] = []
   filed: [u8] = ""
   told: [Summaries.Lies] = []   /// What its reading learned of where views lie, which those that name it see.
+  job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
+  asides: [u32] = []      /// The units that its tests alone name.
 }
 
 // The descriptor of the state of the module [name] as a running world has it.
@@ -207,13 +211,18 @@ export positional fn file_of(p: &Program, k: u32) -> &[Files.File] {
 /// Takes the file [path] with the [text], whose modules are compiled if [is_asked] and else only known by name. The
 /// text has to stay as long as the program.
 export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by: &Pages.System) {
+  add_read(&p, path, u64(Files.read(source = text, asked = .tree, by = &by)), is_asked)
+}
+
+/// Does [add] for a file that was read into the [Files.File] at the address [at], which goes with the program from here
+/// on.
+export positional fn add_read(p: &Program, path: [u8], at: u64, is_asked: bool) {
   let t = &table(&p)[0] else { return }
-  let at = Files.read(source = text, asked = .tree, by = &by)
-  if u64(at) == 0 {
+  if at == 0 {
     complain(&p, path, "cannot read this file")
     return
   }
-  let file = &view_from_pointer(&[Files.File], at, 1)[0]
+  let file = &view_from_pointer(&[Files.File], ptr(at), 1)[0]
   let tree = &file.tree
   for one in file.mistakes { say(&p, path, tree.tokens.source, one, file.edits, file.words) }
   var end = tree.node(0).next
@@ -223,7 +232,7 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
     if kind == .Module or kind == .Interface {
       let token = tree.name_token(id) else tree.node(id).first
       p.room.push(&p.units, Unit(
-        file = u64(at),
+        file = at,
         node = id,
         name = t.enter_run(tree.tokens.text(token)),
         path = p.room.copy(path),
@@ -233,6 +242,13 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
     }
     id = max(tree.node(id).next, id + 1)
   }
+}
+
+/// Has the program know that there is a module or an interface [name] somewhere, which nothing that is compiled leads
+/// to: a message can propose it for a word that is not there.
+export positional fn add_name(p: &Program, name: [u8], is_interface: bool) {
+  let t = &table(&p)[0] else { return }
+  p.room.push(&p.units, Unit(name = t.enter_run(name), is_interface = is_interface))
 }
 
 /// Lists behind [to] the names of the files that the modules of the source at [path] take with `file("..")`, which
@@ -411,7 +427,8 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   // Once more for what tests ask to be written, and once more for what that asks in turn.
   for round in 0..most_again {
     for k in 0..p.units.count {
-      if (p.units.get(k) else Unit()).is_asked and not plan(&p, &names, k, 0) { return false }
+      let one = p.units.get(k) else Unit()
+      if (one.is_asked or one.is_along) and not plan(&p, &names, k, 0) { return false }
     }
     if not run(&p, &names, crew, &by) { return false }
     if tests {
@@ -453,15 +470,7 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
 positional fn lies_said(p: &Program) -> [u8] {
   let all = stack(Lists.List([u8]))
   let t = &table(&p)[0] else { return "" }
-  for one in p.lies.rows.used() {
-    let said = stack(Lists.List(u8))
-    p.room.push_all(&said, t.run(t.row(one.type).is.name))
-    p.room.push(&said, u8(one.how))
-    for number in stack([one.view, one.source]) {
-      for byte in 0..8u32 { p.room.push(&said, wrap(u8((number >> (8 * byte)) & 0xFF))) }
-    }
-    p.room.push(&all, said.used())
-  }
+  for one in p.lies.rows.used() { p.room.push(&all, lie_said(&t, &p.room, one)) }
   let rows = &all.used()
   p.room.sort(items = &rows, less = (a, b) { Views.is_less(a = a, b = b) })
   let joined = stack(Lists.List(u8))
@@ -471,6 +480,52 @@ positional fn lies_said(p: &Program) -> [u8] {
     p.room.push_all(&joined, one)
   }
   return joined.used()
+}
+
+// What [one] says, with the type by its module and its name, so that it is the same in every program.
+positional fn lie_said(t: &Types.Table, room: &Supplies.Supply, one: Summaries.Lies) -> [u8] {
+  let said = stack(Lists.List(u8))
+  let is = t.row(one.type).is
+  room.push_all(&said, t.run(is.home))
+  room.push(&said, '.')
+  room.push_all(&said, t.run(is.name))
+  room.push(&said, u8(one.how))
+  // Both are ways of 128 bits.
+  for number in stack([one.view, one.source]) {
+    for byte in 0..u32(size(u128)) { room.push(&said, wrap(u8((number >> (8 * byte)) & 0xFF))) }
+  }
+  return said.used()
+}
+
+/// What a module learned of a struct of another one, whose name is [home] ([Summaries.Lies]).
+export struct Foreign { home: [u8] = "" said: [u8] = "" }
+
+/// Lists behind [to], in memory of [room], what the unit [k] learned of the types of others.
+export positional fn learned_of_others(p: &Program, k: u32, room: &Supplies.Supply, to: &Lists.List(Foreign)) {
+  let t = &table(&p)[0] else { return }
+  let unit = p.units.get(k) else { return }
+  for one in unit.told {
+    let home = t.row(one.type).is.home
+    if home != unit.name { room.push(&to, Foreign(home = room.copy(t.run(home)), said = lie_said(&t, &room, one))) }
+  }
+}
+
+/// Marks by their units all modules that the reading of the unit [k] could see: those that it names, those that its
+/// tests name, and those that these see.
+export positional fn looked_into(p: &Program, k: u32, marks: &[bool]) {
+  let unit = p.units.get(k) else { return }
+  marks[k] = true else { return }
+  mark_seen(&p, k, marks)
+  for at in unit.asides {
+    marks[at] = true else { continue }
+    mark_seen(&p, at, marks)
+  }
+}
+
+positional fn mark_seen(p: &Program, k: u32, marks: &[bool]) {
+  let job = p.jobs.get(i64((p.units.get(k) else Unit()).job) - 1) else { return }
+  if job.unit != k { return }
+  for n in 0..min(length(job.sees), length(marks)) { if job.sees[n] { marks[n] = true } }
 }
 
 // Tells what is wrong with the comments of each file that was given to be compiled. A link can name any module of the
@@ -587,10 +642,27 @@ positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   return seen
 }
 
+/// How many modules the language calls by itself ([Relied]), and the name of each. One that is asked has them read in
+/// front of it, whether it names them or not.
+export const relied_count: u32 = 4
+export positional fn relied(nth: u32 in 0..relied_count) -> [u8] {
+  return match nth {
+    0 { Relied.populations }
+    1 { Relied.hashes }
+    2 { Relied.views }
+    3 { Relied.memory }
+  }
+}
+
 // Puts the unit [k] among the jobs, behind all that it names, and tells of cycles. It walks the trees and reads nothing.
 positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 200 bound greatest(u32) {
   let unit = &p.units.used()[k] else { return true }
   if unit.state != 0 { return true }
+  // Of one that is known by its name alone nobody has a tree.
+  if unit.file == 0 {
+    unit.state = 3
+    return true
+  }
   unit.state = 1
   let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
   let tree = &file.tree
@@ -598,8 +670,8 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   let t = &table(&p)[0] else { return false }
   let needs = stack(Lists.List(u32))
   if unit.is_asked {
-    for name in stack([Relied.populations, Relied.hashes, Relied.views, Relied.memory]) {
-      let at = names.modules.get(t.enter_run(name)) else { continue }
+    for nth in 0..relied_count {
+      let at = names.modules.get(t.enter_run(relied(nth))) else { continue }
       if at == k { continue }
       // One that is made of this module, as the primes are of what hashes, or of one that waits for it, is not taken
       // in: it would be read before what it names.
@@ -610,7 +682,7 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
       need(&p, &needs, at)
     }
   }
-  let relied = needs.count
+  let called = needs.count
   let declared = stack(Maps.Map(u32, u32))
   declarations(&p, &t, &tree, unit.node, &declared)
   // What tests alone name can use this module, so it is read later.
@@ -645,10 +717,11 @@ positional fn plan(p: &Program, names: &Names, k: u32, deep: u32) -> bool depth 
   p.room.push(&p.jobs, Job(
     unit = k,
     needs = needs.used(),
-    relied = relied,
+    relied = called,
     sees = sees,
     size = sat(end - unit.node),
   ))
+  unit.job = p.jobs.count
   return not p.room.short
 }
 
@@ -665,10 +738,7 @@ positional fn seen_by(p: &Program, needs: [u32]) -> [bool] {
   let sees: &[bool] = p.room.zeros(p.units.count)
   for one in needs {
     sees[one] = true else { continue }
-    for job in p.jobs.used() {
-      if job.unit != one { continue }
-      for j in 0..length(job.sees) { if job.sees[j] { sees[j] = true else { break } } }
-    }
+    mark_seen(&p, one, sees)
   }
   return sees
 }
@@ -930,6 +1000,7 @@ positional fn forget(p: &Program) {
     if unit.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
     unit.read = 0
     unit.state = 0
+    unit.job = 0
     unit.stamp = ""
     unit.whole = ""
     unit.secret = []
@@ -965,10 +1036,14 @@ positional fn read_tests(
   let t = &table(&p)[0] else { return false }
   let own = stack(Maps.Map(u32, u32))
   declarations(&p, &t, &tree, one.node, &own)
+  let asides = stack(Lists.List(u32))
   for id in one.node..max(one.node, tree.node(one.node).next) {
     let at = named(&names, &own, &t, &tree, id)
-    if at != nowhere and at != k and not plan(&p, &names, at, 0) { return false }
+    if at == nowhere or at == k { continue }
+    if not plan(&p, &names, at, 0) { return false }
+    if not any(for had in asides.used() { had == at }) { p.room.push(&asides, at) }
   }
+  if let unit = &p.units.used()[k] { unit.asides = asides.used() }
   if not run(&p, &names, crew, &by) { return false }
   let to = &view_from_pointer(&[Reading.Read], ptr(one.read), 1)[0]
   if not Reading.tests(&to, p.shown.used(), &by) { return false }
@@ -1103,9 +1178,9 @@ export positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistak
   p.room.push(&p.faulty, path)
 }
 
-// Whether [code] is only remarked on: what [Said.is_remark] names, and where `///` may stand, which the check of the
-// comments tells.
-positional fn is_remark(one: Said.Mistake) -> bool { return Said.remarks(one) or one.code == .D001 }
+/// Whether [one] is only remarked on: what [Said.remarks] names, and where `///` may stand, which the check of the
+/// comments tells.
+export positional fn is_remark(one: Said.Mistake) -> bool { return Said.remarks(one) or one.code == .D001 }
 
 // Puts the messages that are not yet there behind the others, as `puckc` shows them: each once, by path and place, those of a module that
 // imports one with a mistake behind all others, since they may go with that, the remarks behind the mistakes, and

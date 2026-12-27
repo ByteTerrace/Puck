@@ -84,8 +84,13 @@ export positional fn add(m: &Shell.Shell, h: &Making.Making, path: [u8], text: [
 /// Checks all asked modules of [h] and runs their blocks. Returns `false`, with what is wrong in the messages of
 /// [Making.program], if something does not hold.
 export positional fn check(h: &Making.Making, crew: Crews.Crew, told: &Told, by: &Pages.System) -> bool {
-  return check_coded(&h, crew, &told, Hosting.Host(place = null, release = null, call = null, enter = null,
-      windows = false), &by)
+  return check_coded(
+    &h,
+    crew,
+    &told,
+    Hosting.Host(place = null, release = null, call = null, enter = null, windows = false),
+    &by,
+  )
 }
 
 /// Does what [check] does, and runs the blocks as machine code with [host] too, where that can run code.
@@ -277,7 +282,7 @@ positional fn run_all(
       example { told.examples = sat(told.examples + 1) }
       property { told.properties = sat(told.properties + 1) }
       identity { told.identities = sat(told.identities + 1) }
-      else {}
+      else { }
     }
     let out = outcomes[k] else { break }
     if out.stop == .none {
@@ -294,7 +299,7 @@ positional fn run_all(
     failed[k] = true else { break }
     told.failed = sat(told.failed + 1)
     let how: [u8] = if is_done then "" else " stopped early in the interpreter"
-    tell(&h, &room, one, out.kept, how, "")
+    tell(&h, &room, one, k, out.kept, how, "")
   }
 }
 
@@ -418,7 +423,10 @@ positional fn run_coded(
   let words: &[u64] = room.zeros((size(Runs) + size(Hosting.Host)) / 8 + 2)
   let held: &[u64] = room.zeros(u64(many) * (size(Runner) / 8 + 1))
   let lies: &[u64] = room.zeros(u64(many) * (size(Hosting.Spot) / 8 + 1))
-  if room.short or many == 0 or length(words) == 0 or u64(length(held)) * 8 < u64(many) * size(Runner)
+  if room.short
+      or many == 0
+      or length(words) == 0
+      or u64(length(held)) * 8 < u64(many) * size(Runner)
       or u64(length(lies)) * 8 < u64(many) * size(Hosting.Spot) {
     return
   }
@@ -466,7 +474,7 @@ positional fn run_coded(
         fault { room.joined([" failed in native code: ", said]) }
         endless { room.joined([" timed out in native code: ", said]) }
       }
-      tell(&h, &room, one, got.kept, how, " in native code")
+      tell(&h, &room, one, k, got.kept, how, " in native code")
     }
   }
   for k in 0..laid {
@@ -496,13 +504,7 @@ positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32) -> Inte
 
 // What the block at [nth] kept, of all the cells [memory], or `none` where its cell is not to be found, which is no
 // sign that it held.
-positional fn kept_of(
-  room: &Supplies.Supply,
-  m: &Pir.Module,
-  cells: [u32],
-  nth: u32,
-  memory: [u8],
-) -> Trying.Kept? {
+positional fn kept_of(room: &Supplies.Supply, m: &Pir.Module, cells: [u32], nth: u32, memory: [u8]) -> Trying.Kept? {
   let names = stack(Lists.List([u8]))
   Trying.cell_names(&room, nth, &names)
   let name = names.get(0) else { return none }
@@ -521,12 +523,51 @@ const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a
 const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
 const scarce_inputs: [u8] = "Too few inputs were found that these types allow\nnote: {a}\nhelp: Take the numbers by themselves and make the struct of them in the block. With `else { return true }` it passes over those that the `where` refuses."
 
-// Says which block did not hold, and for which input. [how] says how it did not come to its end, or nothing, and
-// [where_] by what it was run, or nothing for the interpreter.
+// Puts behind [to] the input for which the block [one], the one at [nth], failed, made as small as the interpreter
+// still finds it to fail. One that it cannot say anything of stays as it is. Returns `false` if there is no such input.
+positional fn put_smallest(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  one: Trying.Block,
+  nth: u32,
+  input: u32,
+  to: &Lists.List(u8),
+) -> bool {
+  let n = stack(Trying.Narrowing)
+  if not Trying.narrow(&room, &h.program, &h.versions, one, input, &n) { return false }
+  let m = &h.steps
+  let name: [u8] = room.joined([asking(&room, nth), "'one"])
+  let symbol = Pir.find(of = &m, name = name) else {
+    return Trying.told(&room, &h.program, &h.versions, one, input, &to)
+  }
+  var row: u32 = 0
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.name == symbol { row = k }
+  }
+  let bytes = Trying.frame_bytes(&room, &h.program, &h.versions, one)
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = room.zeros(max(bytes, report_bytes))
+  r.base = report_at
+  r.weight = 1
+  if room.short or not r.open(from = &room.from) { return false }
+  let frame: &[u8] = r.memory
+  while Trying.next_smaller(&room, &n, frame) unbounded {
+    if run(&r, &room, row) != .done { Interpreter.unwind(&r, 0) continue }
+    if (Interpreter.handed(&r)[0] else 0) != 0 { Trying.still_fails(&room, &n) }
+  }
+  Trying.told_narrowed(&room, &h.program, one, &n, &to)
+  return true
+}
+
+// Says which block did not hold, the one at [nth], and for which input. [how] says how it did not come to its end, or
+// nothing, and [where_] by what it was run, or nothing for the interpreter.
 positional fn tell(
   h: &Making.Making,
   room: &Supplies.Supply,
   one: Trying.Block,
+  nth: u32,
   kept: Trying.Kept,
   how: [u8],
   where_: [u8],
@@ -542,23 +583,27 @@ positional fn tell(
     room.push_all(&note, "The block")
     room.push_all(&note, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {
-    text = if one.test.sort == .identity then idle_identity else scarce_inputs
-    room.push_all(&note, if kept.what == Trying.too_few
-      then "fewer inputs were drawn than it takes"
-      else "too few of the inputs satisfy its conditions")
+    let is_scarce = kept.what == Trying.too_few
+    text = if is_scarce then scarce_inputs else idle_identity
+    if not is_scarce { line = max(kept.line, 1) }
+    room.push_all(&note, room.decimal(kept.met))
+    room.push_all(&note, " of ")
+    room.push_all(&note, room.decimal(kept.of))
+    room.push_all(&note, if is_scarce then " draws gave one, and it takes " else " inputs meet it, and it takes ")
+    room.push_all(&note, room.decimal(kept.need))
+    room.push(&note, '.')
   } else {
     line = kept.what
     if kept.input != Trying.no_input {
-      room.push(&note, '`')
-      let _ = Trying.told(&room, &h.program, &h.versions, one, kept.input, &note)
-      room.push(&note, '`')
+      room.push_all(&note, "Failing input: `")
+      let _ = put_smallest(&h, &room, one, nth, kept.input, &note)
+      room.push_all(&note, "`.")
     }
     if where_ != "" {
-      room.push_all(&note, if note.count == 0 then "It fails" else ",")
+      room.push_all(&note, if note.count == 0 then "It fails" else " It fails")
       room.push_all(&note, where_)
     }
   }
   if one.test.sort == .example and note.count != 0 { text = noted_example }
   Sourcing.failed(&h.program, one.version.home, one.test.node, line, .X004, text, note.used())
 }
-

@@ -21,7 +21,7 @@ const longest_word: u64 = 4095
 positional struct Has { command: [u8] options: [u8] }
 
 const has: [Has] = [
-  ("check", "--each --fix --json --unjudged"),
+  ("check", "--each --fix --json --unjudged --cache-report --cache-verify --cache-fault"),
   ("link", "--platform --isa --out-file --subsystem --reveals --product --company --version --version-text --description"),
   ("build", "--out --platform"),
   ("compose", "--out --platform"),
@@ -30,8 +30,7 @@ const has: [Has] = [
   ("explain", "")
 ]
 
-// The options of every command that this program takes itself ([Checkouts.put_rest]). What is kept is another matter:
-// only `run` keeps what it made for the next time, so only it has something to tell of that.
+// The options of every command that this program takes itself ([Checkouts.put_rest]).
 const everywhere: [[u8]] = ["--cores", "--cache-at", "--in", "--within", "--cache-read-only"]
 
 /// Whether the command [word] is one of this program.
@@ -42,7 +41,9 @@ export positional fn is_own(word: [u8]) -> bool { return any(for one in has { on
 export positional fn wanting(m: &Shell.Shell, all: [Shell.Path]) -> [u8] {
   let command = (all[0] else Shell.Path()).text
   let asked = m.variable("PUCK_CACHE")
-  if command != CommandLine.verb_run and any(for mode in CommandLine.cache_modes { mode == asked }) {
+  // Those that keep something for the next time have something to tell of that.
+  let keeps = command == CommandLine.verb_check or command == CommandLine.verb_run
+  if not keeps and any(for mode in CommandLine.cache_modes { mode == asked }) {
     return "PUCK_CACHE"
   }
   let row = first_position(for one in has where one.command == command) else { return "" }

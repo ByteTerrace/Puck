@@ -90,8 +90,9 @@ positional fn write_value(
   }
   if is.form == .maybe {
     let there = read(&from, &at) != 0
+    if shows { r.push_all(&to, if there then ".some(" else "none") }
     write_value(&t, &r, &to, &from, &at, is.of, shows and there)
-    if shows and not there { r.push_all(&to, "none") }
+    if shows and there { r.push(&to, ')') }
     return
   }
   if is.form == .reference {
