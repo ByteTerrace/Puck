@@ -392,6 +392,10 @@ that of optional ones if all are `none`. What went down since the last tick that
 A place whose device has left hears the end of what that one held, and passes nothing on: what a gamepad did in the tick
 in which it left is no press of the next one there.
 
+Unless the table binds fingers or pen, a screen drag stands for the left stick in `Given`. When the drag returns to
+its origin or ends, the actual stick takes over immediately, even if it has not moved. A tap stands for south and
+a second finger for east.
+
 A binding acts by [`How`](../src/std/input/bindings.puck): at once and as long as the control is down, as a tap, once it was
 down for some time, with a second press, or as a switch. Of the rows for a control those act that ask for the most others
 to be down, so Ctrl+S is no S. These times count in microseconds of the stream and not in ticks. When a world changes its

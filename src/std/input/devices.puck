@@ -1104,22 +1104,16 @@ export fn given_of(
   if slot.count >= changes_most { state.catch_up(&reader, binds, player, now) }
   // A finger stands for a gamepad, unless the table says itself what fingers do.
   let has_fingers = any(for it in binds where it.control >= Controls.first_finger and it.control <= Controls.pen)
-  if player == 0 and not has_fingers {
-    let finger = by_finger(state = &state, now = now, no_mouse = false)
-    let is_used = finger.x != 0 or finger.y != 0 or finger.buttons != .none or finger.pressed != .none
-    if is_used or state.keys.taps {
-      let to = Controls.pair(clamp(finger.x, -32767, 32767), clamp(finger.y, -32767, 32767))
-      reader.hear(binds = binds, change = Controls.Change(control = Controls.left_stick, value = to, time = now))
-      for nth in 0u32..2 {
-        let one = Gamepads.Buttons(1u32 << nth)
-        let control = Controls.first_button + nth
-        if finger.pressed & one != .none {
-          reader.hear(binds = binds, change = Controls.Change(control = control, value = 1, time = now))
-        }
-        if finger.buttons & one == .none and slot.buttons & one == .none {
-          reader.hear(binds = binds, change = Controls.Change(control = control, value = 0, time = now))
-        }
-      }
+  if player == 0 {
+    let finger = if has_fingers then Played() else by_finger(state = &state, now = now, no_mouse = false)
+    let to = if finger.x == 0 and finger.y == 0 then slot.sticks[0]
+        else Controls.pair(clamp(finger.x, -32767, 32767), clamp(finger.y, -32767, 32767))
+    if reader.sticks[0] != to { tells(&reader, binds, Controls.left_stick, to, now) }
+    for nth in 0u32..2 {
+      let one = Gamepads.Buttons(1u32 << nth)
+      let control = Controls.first_button + nth
+      if finger.pressed & one != .none { tells(&reader, binds, control, 1, now) }
+      if (finger.buttons | slot.buttons) & one == .none { tells(&reader, binds, control, 0, now) }
     }
   }
   reader.take(
@@ -1494,4 +1488,22 @@ example {
   t.state.gamepad_of(player = 0, now = 5000, all = false).buttons == .north
   t.state.entries[1].buttons == .none and t.state.entries[1].count == 0
   t.state.mine_of(player = 1, now = 5000) == Bindings.Given()
+}
+
+// Lifting a drag gives the stick back, even when the gamepad sends no new report.
+example {
+  let t = stack(Trial)
+  let reader = stack(Bindings.Reader)
+  let binds = stack([Bindings.Bind(control = Controls.left_stick)])
+  t.begins()
+  t.says(.gamepad, 5, 7, 1, 0)
+  t.says(.axis, 0, 7, -32767, 0)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .begin), 0, 0, 1)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .move), 0, 100, 2)
+  not t.takes()
+  t.state.given_of(reader = &reader, binds = binds, player = 0, now = 16000).way.x > 0
+  t.state.rest(player = 0, now = 16000)
+  t.says(.contact, contact_code(sort = .finger, id = 1, phase = .end), 0, 100, 20)
+  not t.takes()
+  t.state.given_of(reader = &reader, binds = binds, player = 0, now = 32000).way.x == -1
 }
