@@ -514,6 +514,17 @@ export positional fn check(r: &Reader, text: [u8], head: &Head) -> bool {
 export positional fn last_tick(r: &Reader) -> u64 { return r.tick }
 export positional fn has_end(r: &Reader) -> bool { return r.ended }
 
+/// Whether [text] is right and has no `end`. Nobody who plays it can know when it is over, so a test has to refuse it.
+export positional fn goes_on(text: [u8]) -> bool {
+  let r = stack(Reader)
+  return r.check(text, stack(Head)) and not r.has_end()
+}
+example {
+  goes_on("world stroll\nseed 7\n\n1    gamepad 1\n")
+      and not goes_on("world stroll\nseed 7\n\n1    gamepad 1\n2    end\n")
+  not goes_on("no replay")
+}
+
 // ---- Tried
 
 fn wrong_at(text: [u8], line: u32, column: u32) -> bool {
