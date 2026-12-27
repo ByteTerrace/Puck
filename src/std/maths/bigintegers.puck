@@ -12,6 +12,7 @@
 /// numbers, but [subtract] from zero gives the two's complement in as many words as the result has.
 module BigIntegers
 import AsciiWords
+import Multipliers
 import Primes
 import SplitMix64
 import Texts
@@ -946,7 +947,7 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
 // Numbers of a few words.
 workload short(seed: u64, by: u64 in 1..=greatest(u64), n: u32 in 1..=8) {
   let a = stack([u64; 8])
-  for i in 0..n { a[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) }
+  for i in 0..n { a[i] = wrap(wrap(seed + i) * Multipliers.golden) }
   divide_word(a = a[0..n], by = by, quotient = stack([u64; 8])[0..n])
 }
 

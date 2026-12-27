@@ -489,7 +489,7 @@ export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) ->
 
 export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(window))
-  let before = Devices.Ring(ring).written
+  let before = Devices.Ring(ring).written.value
   w.ring = ring
   w.now = host.now_ns()
   w.time = Devices.Ring(ring).time_at(w.now)
@@ -514,7 +514,7 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
     host.log(text = address(line), length = length(line))
   }
   gamepads.said_count = 0
-  return Devices.Ring(ring).written != before
+  return Devices.Ring(ring).written.value != before
 }
 
 fn pump_window(host: Host, w: &Block) {

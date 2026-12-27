@@ -235,7 +235,7 @@ rest on are not the same code: `Merged` and what is kept of a function take it a
 
 `atomic.exchange`, `atomic.add` (mod `2^w`), `atomic.and`, `atomic.or`, `atomic.xor` and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on x86-64).
 The three on bits are a `lock and`, `lock or` or `lock xor` where nothing reads the old value. No instruction of x86-64 gives it, so where something does they are a `lock cmpxchg` that begins anew if another thread wrote the word in between. In WebAssembly they are the `atomic.rmw.and`, `or` and `xor` of their width.
-In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
+Aligned 1/2/4/8-byte plain `load`/`store` are never torn, and have no order for another thread, also where a processor would keep one: two stores can be seen in either order, and two loads can be done in either order. A pass may count on that. An atomic step is a full barrier: each load and store of its thread in front of it comes before it for all threads, and each behind it after it.
 
 Two more steps read and write a naturally aligned `u8`, `u16`, `u32` or `u64` and say which order counts:
 

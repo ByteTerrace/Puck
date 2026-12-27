@@ -33,6 +33,7 @@
 /// lookups.
 module Grids
 import BitWords
+import Multipliers
 import SplitMix64
 
 const word = bits(u64)
@@ -291,7 +292,7 @@ const small_side: u32 = 22
 const small_words: u32 = BitWords.words_for(count = small_side * small_side)
 
 // Set roughly half the bits.
-fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) } }
+fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * Multipliers.golden) } }
 
 fn is_set(of: [u64], cell: u32) -> bool { return ((of[cell / word] else 0) >> (cell % word)) % 2 == 1 }
 

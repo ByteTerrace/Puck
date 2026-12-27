@@ -411,7 +411,7 @@ export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) ->
 
 export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let s = &Block(address(window))
-  let before = Devices.Ring(ring).written
+  let before = Devices.Ring(ring).written.value
   s.ring = ring
   s.requests = requests
   s.pumped = milliseconds(at = s.fn_milliseconds)
@@ -451,7 +451,7 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
   }
   gamepads.said_count = 0
   s.ring = null
-  return Devices.Ring(ring).written != before
+  return Devices.Ring(ring).written.value != before
 }
 
 /// Requests a 4 ms wait between polls of the window and gamepads.

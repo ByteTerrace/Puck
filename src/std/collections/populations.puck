@@ -8,6 +8,7 @@
 /// low bit of the first word. Keep unused bits clear. Extra words waste work and exceeding 2^26 words can exhaust the
 /// loop bound in [clear] or [snapshot_ids].
 module Populations
+import Multipliers
 import Views
 
 // Retire exhausted slots permanently. Wrapping the generation to zero would eventually revive stale IDs.
@@ -103,7 +104,7 @@ export fn count(occupancy: [u64]) -> u32 { return wrap(sum(for word in occupancy
 // The slots of a small population.
 workload(seed: u64, n: u32 in 1..=8) {
   let occupancy = stack([u64; 8])
-  for i in 0..n { occupancy[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) }
+  for i in 0..n { occupancy[i] = wrap(wrap(seed + i) * Multipliers.golden) }
   count(occupancy = occupancy[0..n])
 }
 

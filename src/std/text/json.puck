@@ -32,6 +32,7 @@ import AsciiWords
 import ByteWords
 import Decimals
 import Lists
+import Multipliers
 import Sorts
 import Spellings
 import SplitMix64
@@ -679,7 +680,7 @@ export positional fn word_of(name: [u8]) -> u64 {
 
 // That of a name of [n] bytes, more than eight, from the first eight and the last.
 positional fn word_of_ends(first: u64, last: u64, n: u64) -> u64 {
-  return rotl(first, 5) ^ wrap(last * 0x9E3779B97F4A7C15) ^ n
+  return rotl(first, 5) ^ wrap(last * Multipliers.golden) ^ n
 }
 
 // ---- Numbers
@@ -978,7 +979,7 @@ const high_half: u64 = u64(greatest(u32)) << 32
 /// made of the name, so few that differ have the same one, and the low half is the number.
 export positional fn numbered(name: [u8], number: u32) -> u64 { return marked(word_of(name), number) }
 
-positional fn marked(word: u64, number: u32) -> u64 { return (wrap(word * 0x9E3779B97F4A7C15) & high_half) | number }
+positional fn marked(word: u64, number: u32) -> u64 { return (wrap(word * Multipliers.golden) & high_half) | number }
 
 /// Calls [twice] with the numbers of each two of [all] that are the same name and have no other one of it between them,
 /// the lower one first. [all] has a word of [numbered] for each name, in any order, and is in no order of use then.

@@ -1,0 +1,154 @@
+/// The two rings of the node with a thread on each side: the events of the devices ([Devices]) and the samples of a
+/// world ([Stages]). The one that writes gives numbers that go up, so the one that reads finds an old one behind a new
+/// count, or one that was written over while it was read. A count that comes too early shows at once among the events,
+/// and among the samples in some runs only, as these are written faster than another thread hears of them. The module
+/// is `raw` because the rings lie in memory that threads share.
+raw module RingTrials
+import Crews
+import Devices
+import Os
+import Stages
+
+/// What the two threads did. The space keeps that of one in other cache lines than that of the other.
+export struct Counts { written: u64 taken: u64 looks: u64 apart: [u64; 13] }
+
+/// What the threads of this trial share.
+export struct Trial {
+  crew: Crews.Crew
+  events: Devices.Ring
+  stage: Stages.Stage
+  state: Devices.Connected
+  counts: [Counts; 2]
+}
+
+// Every so many steps the thread that writes looks at the clock.
+const between_clocks: u64 = 1024
+
+/// Starts the two threads. The trial begins as zeros.
+export fn begin(t: &Trial, sound: bool, milliseconds: u32) -> bool {
+  t.events.open(Os.now_ns())
+  return Crews.begin(
+    crew = &t.crew,
+    size = 2,
+    shared = address(t),
+    work = if sound then address(hear) else address(play),
+    milliseconds = milliseconds,
+  )
+}
+
+/// Waits for the end and returns what was wrong, or an empty text. [all] gets what the threads did together.
+export fn end(t: &Trial, all: &Counts) -> [u8] {
+  let wrong = Crews.wait(crew = &t.crew)
+  all.written = t.counts[0].written
+  all.taken = t.counts[1].taken
+  all.looks = t.counts[1].looks
+  return wrong
+}
+
+// ---- Events
+
+fn play(given: ptr) -> u32 {
+  let seat = &Crews.Seat(given)
+  let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
+  let mine = &t.counts[seat.place % 2]
+  Crews.meet(crew = &t.crew)
+  if seat.place == 0 { put(t = &t, mine = &mine) } else { take(t = &t, mine = &mine) }
+  Crews.leave(crew = &t.crew)
+  return 0
+}
+
+// The event with the number n says that the window is n wide and n high, by the last 16 bits of n. For some time the ring is
+// kept full, so that each place is written as soon as it is given back, and for some time empty, so that each event is
+// read as soon as it is counted.
+fn put(t: &Trial, mine: &Counts) {
+  var steps: u64 = 0
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    wrap(steps += 1)
+    if steps % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
+    if (steps >> 16) & 1 == 0 and t.events.taken.read() != mine.written { continue }
+    let n = u32(mine.written & 0xFFFF)
+    let both = wrap(i32((n << 16) | n))
+    if t.events.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = both, time = n) {
+      wrap(mine.written += 1)
+    }
+  }
+}
+
+fn take(t: &Trial, mine: &Counts) {
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    let _ = t.events.take(&t.state)
+    let taken = t.events.taken.value
+    if taken == mine.taken { continue }
+    mine.taken = taken
+    wrap(mine.looks += 1)
+    // The last event that was taken has the number before the count.
+    let n = u32(wrap(taken - 1) & 0xFFFF)
+    if t.state.width != n or t.state.height != n {
+      Crews.wrong(&t.crew, "a thread finds a new count of events, and an old event behind it")
+    }
+  }
+}
+
+// ---- Samples
+
+const samples_each: u32 = 320
+const taken_at_once: u32 = 64
+const ticks_each_second: u32 = 60
+// The samples of a tick are all one number, which goes up to this and begins at 1 again.
+const highest: u32 = 30000
+// More ticks than the ring holds.
+const turn: i32 = 200
+
+fn hear(given: ptr) -> u32 {
+  let seat = &Crews.Seat(given)
+  let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
+  let mine = &t.counts[seat.place % 2]
+  Crews.meet(crew = &t.crew)
+  if seat.place == 0 { give(t = &t, mine = &mine) } else { listen(t = &t, mine = &mine) }
+  Crews.leave(crew = &t.crew)
+  return 0
+}
+
+fn give(t: &Trial, mine: &Counts) {
+  let tick = stack([u8; samples_each * Stages.sample_bytes])
+  var number: u32 in 1..=highest = 1
+  var steps: u64 = 0
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    wrap(steps += 1)
+    if steps % between_clocks == 0 { Crews.watch_clock(crew = &t.crew) }
+    // Full at first, since the way begins only with some reserve, and then with nothing left that could be heard.
+    if (mine.written >> 20) & 1 == 1 and wrap(t.stage.written.value - t.stage.taken.read()) > 1 { continue }
+    for i in 0..samples_each * 2 { store(i16, tick[i * 2..][0..2], i16(number)) }
+    let before = t.stage.written.value
+    t.stage.give(samples = tick, rate = ticks_each_second)
+    if t.stage.written.value != before {
+      wrap(mine.written += samples_each)
+      number = if number < highest then number + 1 else 1
+    }
+  }
+}
+
+fn listen(t: &Trial, mine: &Counts) {
+  let way = stack(Stages.Way)
+  let out = stack([i16x2; taken_at_once])
+  var last: i32 = 0
+  var turns = false
+  while not Crews.is_over(crew = &t.crew) unbounded {
+    // The device has much to play still, so the way does not begin anew.
+    let count = t.stage.take(way = &way, to = &out, hungry = length(out), ahead = 1 << 20)
+    if count == 0 or not way.begun { continue }
+    wrap(mine.taken += count)
+    wrap(mine.looks += 1)
+    for i in 0..count {
+      let left = i32(out[i][0])
+      if left != i32(out[i][1]) { Crews.wrong(&t.crew, "the two sides of a sample are of two ticks") }
+      // It goes down only once behind the highest number, over what lies between two samples, until it is low again.
+      if last > i32(highest) - turn { turns = true }
+      if not turns and left < last and last <= i32(highest) - turn {
+        Crews.wrong(&t.crew, "a thread finds a new count of samples, and old samples behind it")
+      }
+      if left < turn { turns = false }
+      last = left
+    }
+  }
+}
