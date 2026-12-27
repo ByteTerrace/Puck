@@ -8,8 +8,8 @@
 /// first:
 ///
 /// - Twice the area of all panes and the dust of rounding is that of the sheet, to the last unit.
-/// - One pane per tick is checked for convexity, minimum area, exact area and bounds. One point of the sheet must
-///   be within eight units of a pane, and strictly deeper than eight units in at most one pane.
+/// - One pane per tick is checked for convexity, minimum area, exact area and bounds. One point of the sheet must be
+///   within eight units of a pane, and strictly deeper than eight units in at most one pane.
 /// - A touch that did not begin now was there in the tick before.
 ///
 /// The dial is [storm]: so many panes, and so many strokes in each tick. [look] lays views over the picture, and
@@ -96,6 +96,7 @@ export state {
   strokes: u32 = 0                                 /// How many lines were drawn over this sheet.
   cuts: u32 = 0                                    /// How many panes parted since the world began.
   refused: u32 = 0                                 /// How many did not, though a line went across them.
+  missed_touches: u32 = 0                          /// Contact starts refused upstream.
   lost: u32 = 0                                    /// How many lines ended because their touch was gone.
   spread: fixed64 in 0..=1 = 0                     /// How far the panes lie apart.
   settles: u32 in 0..=120 = 0                      /// For how many ticks the panes still move.
@@ -193,42 +194,61 @@ fn place(x: fixed64 in -1..=1, y: fixed64 in -1..=1) -> i32x2 in -units..=units 
 
 // Follows the touches of [player], and returns whether there is one.
 fn follow(own: &State, player: u32 in 0..4, devices: PlayerDevices.State) -> bool {
-  var is_any = false
-  for nth in 0..PlayerDevices.touches_most {
-    let touch = PlayerDevices.touch(devices = devices, nth = nth) else { break }
-    is_any = true
-    let at = place(x = touch.x * 2 - 1, y = touch.y * 2 - 1)
-    let first = player * PlayerDevices.touches_most
-    let known: u32 in 0..tracks_most? = first(for t in first..first
-        + PlayerDevices.touches_most where own.tracks[t].is_on
-        and not own.tracks[t].is_seen
-        and own.tracks[t].sort == touch.sort
-        and own.tracks[t].id == touch.id
-        and not touch.began)
-    var t: u32 in 0..tracks_most = 0
-    if let is = known {
-      t = is
-    } else {
-      if not touch.began {
-        own.blame(rule = .touch, at = player, is = i64(touch.id), due = nth)
-        continue
+  sat(own.missed_touches += devices.missed_touches)
+  if PlayerDevices.touch(devices = devices, nth = 0) == none { return false }
+  // Retire the previous lifetimes before assigning a free track, even when an id is reused in a lower slot.
+  let first = player * PlayerDevices.touches_most
+  for pass_number in 0..2 {
+    if pass_number == 1 {
+      for i in first..first + PlayerDevices.touches_most {
+        if own.tracks[i].is_on and not own.tracks[i].is_seen {
+          own.tracks[i] = Track()
+          wrap(own.lost += 1)
+        }
       }
-      let free = first(for slot in first..first + PlayerDevices.touches_most where not own.tracks[slot].is_on) else {
-        continue
-      }
-      t = free
-      own.tracks[t] = Track(is_on = true, armed = own.phase == .cutting, sort = touch.sort, id = touch.id, from = at, to = at)
     }
-    own.tracks[t].is_seen = true
-    own.tracks[t].to = at
-    if touch.cancelled {
-      own.tracks[t] = Track()
-      wrap(own.lost += 1)
-    } else if touch.ended {
-      own.finish(t)
+    for nth in 0..PlayerDevices.touches_most {
+      let touch = PlayerDevices.touch(devices = devices, nth = nth) else { break }
+      if touch.began != (pass_number == 1) { continue }
+      let at = place(x = touch.x * 2 - 1, y = touch.y * 2 - 1)
+      let known: u32 in 0..tracks_most? = first(for t in first..first
+          + PlayerDevices.touches_most where own.tracks[t].is_on
+          and not own.tracks[t].is_seen
+          and own.tracks[t].sort == touch.sort
+          and own.tracks[t].id == touch.id
+          and not touch.began)
+      var t: u32 in 0..tracks_most = 0
+      if let is = known {
+        t = is
+      } else {
+        if not touch.began {
+          own.blame(rule = .touch, at = player, is = i64(touch.id), due = nth)
+          continue
+        }
+        let free = first(for slot in first..first + PlayerDevices.touches_most where not own.tracks[slot].is_on) else {
+          continue
+        }
+        t = free
+        own.tracks[t] = Track(
+          is_on = true,
+          armed = own.phase == .cutting,
+          sort = touch.sort,
+          id = touch.id,
+          from = at,
+          to = at,
+        )
+      }
+      own.tracks[t].is_seen = true
+      own.tracks[t].to = at
+      if touch.cancelled {
+        own.tracks[t] = Track()
+        wrap(own.lost += 1)
+      } else if touch.ended {
+        own.finish(t)
+      }
     }
   }
-  return is_any
+  return true
 }
 
 // The cursor draws as long as the button is down.
@@ -436,7 +456,16 @@ example {
 }
 
 positional fn finger(y: u16, begins: bool, lifts: bool, cancelled: bool) -> u64 {
-  return PlayerDevices.packed(sort = .finger, id = 1, begins = begins, ends = lifts, x = 32768, y = y, force = 65535, cancelled = cancelled)
+  return PlayerDevices.packed(
+    sort = .finger,
+    id = 1,
+    begins = begins,
+    ends = lifts,
+    x = 32768,
+    y = y,
+    force = 65535,
+    cancelled = cancelled,
+  )
 }
 
 example {
@@ -457,6 +486,22 @@ example {
   own.tracks[36].is_seen = false
   own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0)))
   own.count == 1 and own.fault == Fault()
+}
+
+// A new controller can fill a place whose old contact vanished between samples.
+example {
+  let own = stack(State)
+  for i in 0..PlayerDevices.touches_most { own.tracks[i] = Track(is_on = true, sort = .pen, id = u8(i)) }
+  own.follow(
+    player = 0,
+    devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0), missed_touches = 2),
+  )
+  own.let_go()
+  own.tracks[0].is_on and own.lost == 12 and own.missed_touches == 2
+  own.tracks[0].is_seen = false
+  let both = PlayerDevices.State(touches = (finger(65535, true, false, false), finger(65535, false, true, false), 0, 0))
+  own.follow(player = 0, devices = both)
+  own.count == 2 and own.fault == Fault()
 }
 
 // ---- Hands on the world
