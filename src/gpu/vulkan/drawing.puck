@@ -656,9 +656,10 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   return world
 }
 
-/// Has what the kernels of the program [which] gave for the frame [frame] be copied behind [at] in the buffer [to],
-/// which lies at [bytes], if they are small enough to be [told](FramePrograms.is_told): each behind a
-/// `FramePrograms.Told`. Returns how many bytes that are. [execute] has recorded that frame before.
+/// Puts a `FramePrograms.Told` for each kernel of the program [which] behind [at] in the buffer [to], which lies at
+/// [bytes], and has what it gave for the frame [frame] be copied behind that, if it is small enough to be
+/// [told](FramePrograms.is_told) and [has_run]. Returns how many bytes that are. [execute] has recorded that frame
+/// before.
 export fn tell_results(
   d: &Device.Block,
   w: &Block,
@@ -668,6 +669,7 @@ export fn tell_results(
   to: u64,
   at: u64,
   bytes: ptr,
+  has_run: bool,
 ) -> u32 {
   let s = &w.programs[which & 1]
   if s.program == null or s.work.handle == 0 { return 0 }
@@ -684,13 +686,14 @@ export fn tell_results(
     let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = s.program, i = i))
     if pass.mode != FramePrograms.is_kernel { continue }
     let words = wrap(pass.vertices * pass.instances)
-    if FramePrograms.is_told(pass = &pass) {
-      let head = &FramePrograms.Told(bytes + at + used)
-      head = FramePrograms.Told(pass = i, elements = pass.vertices, words = pass.instances)
-      wrap(used += size(FramePrograms.Told))
-      let part = Vk.BufferCopy(u64(from) * 4, wrap(at + used), u64(words) * 4)
+    let follow = if has_run and FramePrograms.is_told(pass = &pass) then words else 0
+    let head = &FramePrograms.Told(bytes + at + used)
+    head = FramePrograms.Told(pass = i, elements = pass.vertices, words = pass.instances, follow = follow)
+    wrap(used += size(FramePrograms.Told))
+    if follow != 0 {
+      let part = Vk.BufferCopy(u64(from) * 4, wrap(at + used), u64(follow) * 4)
       d.vk.cmdCopyBuffer(commands, s.work.handle, to, part)
-      wrap(used += words * 4)
+      wrap(used += follow * 4)
     }
     wrap(from += words)
   }

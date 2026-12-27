@@ -9,9 +9,9 @@ import Pngs
 import Readers
 import Shell
 
-/// What a compute pass gave for a picture: the number of the pass among all that the world draws with, how many words
-/// each of its elements takes, and all of these words.
-export struct Result { pass: u32 words: u32 values: [u32] }
+/// What a compute pass gave for a picture: the number of the pass among all that the world draws with, how many
+/// elements it has, how many words each of them takes, and all of these words. There are none if [why] says why not.
+export struct Result { pass: u32 elements: u32 words: u32 values: [u32] why: [u8] }
 
 /// What [keep] made of a picture: the path of its file, or nothing if that cannot be, and the results.
 export struct Kept { file: [u8] = "" results: [Result] = [] }
@@ -30,13 +30,16 @@ export positional fn keep(m: &Shell.Shell, root: [u8], family: [u8], tick: u64, 
   let r = stack(Readers.Reader)
   r.open(all[length(pixels)..])
   while r.rest != "" bound FramePrograms.most_passes {
-    let one = stack(Result(pass = r.word(), words = 0, values = []))
+    let pass = r.word()
     let elements = r.word()
-    one.words = r.word()
-    let count = min(u64(elements) * one.words, FramePrograms.told_most)
-    let values: &[u32] = m.room.zeros(count)
-    for k in 0..count { values[k] = r.word() else { break } }
-    one.values = values
+    let words = r.word()
+    let follow = min(r.word(), FramePrograms.told_most)
+    let values: &[u32] = m.room.zeros(follow)
+    for k in 0..follow { values[k] = r.word() else { break } }
+    let why = if follow != 0 then ""
+        else if u64(elements) * words > FramePrograms.told_most then "too large to be told"
+        else "the card did not run it for this picture"
+    let one = Result(pass = pass, elements = elements, words = words, values = values, why = why)
     if r.cut { return Kept() }
     m.room.push(&results, one)
   }

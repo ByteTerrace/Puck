@@ -19,7 +19,7 @@ const far: fixed64 = 1 << 30
 const edge = (1 << 30) / across
 const most_tiles = 1 << 20
 // The least step of a place.
-const grain: fixed64 = fixed64(1) / 65536
+const grain: fixed64 = 1.0 / 65536
 
 // What the tests ask for: a square of so many cells.
 const tried = 20
