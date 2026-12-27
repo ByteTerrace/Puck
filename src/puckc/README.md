@@ -482,8 +482,22 @@ With `--record` a recording has what the lines asked for, and a replay needs non
 
 ## Coding agents
 
-`puckc mcp` gives the same console to a coding agent, by the
-[Model Context Protocol](https://modelcontextprotocol.io) on standard input and output. It has seven tools, which never change:
+`puckc mcp` gives the commands of `puckc` and the same console to a coding agent, by the
+[Model Context Protocol](https://modelcontextprotocol.io) on standard input and output. Its tools never change. These are
+for code:
+
+| Tool | Arguments | |
+|---|---|---|
+| `rename` | `folder`, `name`, `to`, `root`, `paths`, `wait_ms` | [Renames](#renaming) in all files or none. |
+| `ask` | `folder`, `name`, `root`, `paths`, `wait_ms` | Tells what a name is, what uses it and what it costs. |
+| `check` | `folder`, `root`, `paths`, `fix`, `wait_ms` | Gives each mistake as data: `code`, `path`, `line`, `problem`, `fix`. |
+| `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
+
+Each call says the `folder` that it works in, so one server is enough for all worktrees. A [command](mcpcommands.puck)
+writes and removes nothing outside of that folder but what is cached, except that `worktree` makes its folder beside the
+checkout. `--in <dir>` and `--within <dir>` do both on a command line. With `root`, the paths are the folders in which
+modules are looked up. `wait` with `cancel` ends a command that writes no sources. Longer answers than 40,000 bytes name
+the file with the rest. And these are for worlds:
 
 | Tool | Arguments | |
 |---|---|---|

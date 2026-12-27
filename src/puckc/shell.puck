@@ -80,6 +80,15 @@ export fn open(m: &Shell, start: ptr) -> bool {
   return true
 }
 
+/// Has the command work in the folder [path] from here on, as if it had been started there. Returns `false` if there is
+/// none.
+export positional fn work_in(m: &Shell, path: [u8]) -> bool {
+  let whole = m.whole(path)
+  if not is_folder(whole) or not Os.work_in(path = ended(whole, stack([u8; 1024]))) { return false }
+  m.here = whole
+  return true
+}
+
 // The most arguments that a command takes.
 const most_arguments: u32 = 1023
 
@@ -127,11 +136,12 @@ export positional fn use_cache(m: &Shell, word: [u8]) {
   m.reports_cache = m.reports_cache or m.verifies_cache or word == "report"
 }
 
-/// The arguments with which another `puckc` has the same cores as this one and does the same with the same cache, each
-/// with a NUL behind it.
+/// The arguments with which another `puckc` has the same cores as this one, writes where this one may and does the same
+/// with the same cache, each with a NUL behind it.
 export positional fn held(m: &Shell) -> [u8] {
   let cores = if m.most == 0 then "" else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
-  return m.room.joined([cores, m.held_cache()])
+  let within = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
+  return m.room.joined([cores, within, m.held_cache()])
 }
 
 /// Those of them that are of the cache.
@@ -437,13 +447,28 @@ positional fn moved(m: &Shell, from: ptr, to: ptr, lasts: bool, waits: u64) -> b
 
 /// Whether the command may write to [path] ([Shell.within]).
 export positional fn may_write(m: &Shell, path: [u8]) -> bool {
-  if m.within == "" { return true }
-  let whole = m.whole(path)
-  let n = length(m.within)
+  return m.within == "" or is_under(m.whole(path), m.within)
+}
+
+// Whether the command may take away what lies at [path]. The cache that several checkouts share is nobody's own.
+positional fn may_remove(m: &Shell, path: [u8]) -> bool {
+  if m.may_write(path) or (m.shared != "" and is_under(m.whole(path), m.shared)) { return true }
+  warn(m.room.joined(["cannot remove `", path, "`: it lies outside of `", m.within, "`, where alone this may write\n"]))
+  return false
+}
+
+// Whether [path] is [folder] or lies in it, both from the root on.
+positional fn is_under(path: [u8], folder: [u8]) -> bool {
+  let n = length(folder)
   // Windows takes `d:` for `D:`, and names in any case.
-  let front = whole[0..n] else ""
-  let is_front = if Os.system == "win" then Texts.is_same_word(a = front, b = m.within) else front == m.within
-  return is_front and (whole[n] else '/') == '/'
+  let front = path[0..n] else ""
+  let is_front = if Os.system == "win" then Texts.is_same_word(a = front, b = folder) else front == folder
+  return is_front and (path[n] else '/') == '/'
+}
+
+example {
+  is_under("/a/b", "/a/b") and is_under("/a/b/c", "/a/b")
+  not is_under("/a/bc", "/a/b") and not is_under("/a", "/a/b")
 }
 
 /// A file that is to have another text: [was] is what it has as far as the caller knows.
@@ -495,6 +520,7 @@ export positional fn remove(path: [u8]) { let _ = Os.remove(path = ended(path, s
 /// once it said which one stays, and then those behind it stay too.
 export positional fn remove_files(m: &Shell, files: [Path]) -> bool {
   for one in files {
+    if not m.may_remove(one.text) { return false }
     let at = ended(one.text, stack([u8; 1024]))
     let until = sat(Os.now_ns() + patience)
     while not Os.remove(path = at) and not Os.absent() unbounded {
@@ -636,8 +662,9 @@ export positional fn clear(m: &Shell, folder: [u8]) -> bool {
   return m.list_to_remove(folder, &files) and m.remove_files(files.used())
 }
 
-// Whether [folder] is no link. Else this says what it is.
+// Whether [folder] is no link, and one where the command may take something away. Else this says why not.
 positional fn is_own(m: &Shell, folder: [u8]) -> bool {
+  if not m.may_remove(folder) { return false }
   let is_link = Os.is_link(path = ended(folder, stack([u8; 1024]))) else {
     m.heed()
     m.say_listed("cannot look at the folder `", folder, m.room.joined(["`: ", m.why()]))

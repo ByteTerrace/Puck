@@ -12,6 +12,7 @@ import Mentions
 import Messages
 import Namings
 import Pir
+import Scopes
 import Sessions
 import Shell
 import Shifts
@@ -20,7 +21,6 @@ import Symbols
 import Texts
 import TrialCrews
 import Tried
-import Usage
 import Views
 import Workspace
 
@@ -38,32 +38,8 @@ export struct Work {
   errors: u32                      /// How many mistakes [recheck] said.
 }
 
-/// Which programs a command is about, and where it may write.
-export struct Scope { root: [u8] = "" paths: Lists.List(Shell.Path) }
-
-/// Takes the words of the command [command] apart: `--root` with a file, and paths with `--and` between programs.
-/// Returns `false` once it said which option there is not.
-export positional fn read_scope(m: &Shell.Shell, command: [u8], words: [Shell.Path], to: &Scope) -> bool {
-  var at: u64 = 0
-  while at < length(words) bound Views.most {
-    let word = words[at].text
-    at += 1
-    if word == "--root" {
-      to.root = (words[at] else Shell.Path()).text
-      at = sat(at + 1)
-      if to.root != "" { continue }
-    } else if word == "--and" or (word[0..2] else "") != "--" {
-      m.room.push(&to.paths, Shell.Path(text = word))
-      continue
-    }
-    let _ = Usage.unknown(command = command, option = word)
-    return false
-  }
-  return true
-}
-
 /// Reads the programs that [scope] names. Returns `false` once it said why not.
-export positional fn open(w: &Work, m: &Shell.Shell, scope: &Scope) -> bool {
+export positional fn open(w: &Work, m: &Shell.Shell, scope: &Scopes.Scope) -> bool {
   if m.kept == null {
     w.kept = address(w.own)
     if not w.own.open(&m) { return no_memory() }

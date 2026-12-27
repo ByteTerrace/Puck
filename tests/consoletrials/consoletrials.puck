@@ -245,7 +245,19 @@ positional fn is_done(of: [u8]) -> bool { return member(of, "/status") == "\"com
 
 // ---- Trials
 
-const tools: [[u8]] = ["exec", "wait", "capture", "worlds", "start", "stop", "describe"]
+const tools: [[u8]] = [
+  "exec",
+  "wait",
+  "capture",
+  "worlds",
+  "start",
+  "stop",
+  "describe",
+  "rename",
+  "ask",
+  "check",
+  "puckc",
+]
 
 // Whatever a client sends, it gets an answer, and the next message is served.
 positional fn try_messages(m: &Program.Program, b: &Bench) {
@@ -253,7 +265,7 @@ positional fn try_messages(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "mcp: the handshake of 2025", client(&m, &b, &t), errors(&m, &b))
   let all = ask(&m, &t, "tools/list", "{}")
   let are_there = all(for one in tools { has(all, m.room.joined(["{\"name\":\"", one, "\""])) })
-  expect(&m, &b, "mcp: seven tools", are_there, all)
+  expect(&m, &b, "mcp: all tools", are_there, all)
   put(
     &m,
     &t,

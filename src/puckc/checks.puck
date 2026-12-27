@@ -10,6 +10,7 @@ import Lists
 import Messages
 import PageBuilds
 import Paths
+import Scopes
 import SessionCache
 import Sessions
 import Shell
@@ -153,18 +154,24 @@ example {
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let paths = stack(Lists.List(Shell.Path))
+  let scope = stack(Scopes.Scope)
   let options = stack(Options)
+  var is_root = false
   var is_folder = false
   var is_worker = false
   for one in words {
     let word = one.text
-    if is_folder {
+    if is_root {
+      scope.root = word
+      is_root = false
+    } else if is_folder {
       options.pages = word
       is_folder = false
     } else if is_worker {
       options.worker = word
       is_worker = false
+    } else if word == "--root" {
+      is_root = true
     } else if word == "--reference" {
       is_folder = true
     } else if word == "--worker" {
@@ -190,11 +197,11 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     } else if (word[0..2] else "") == "--" {
       return Usage.unknown(command = "check", option = word)
     } else {
-      m.room.push(&paths, one)
+      m.room.push(&scope.paths, one)
     }
   }
   // A worker has its files from the run that started it.
-  if options.worker != "" and options.each and paths.count == 0 and not is_folder and not options.say {
+  if options.worker != "" and options.each and scope.paths.count == 0 and not is_folder and not options.say {
     return Each.work(&m, options.worker, options.json)
   }
   let why = unmatched(options)
@@ -202,16 +209,17 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let _ = Workspace.refuse(first = why, second = "", third = "")
     return 2
   }
-  if paths.count == 0 or is_folder or is_worker or options.worker != "" {
+  if (scope.paths.count == 0 and scope.root == "") or is_root or is_folder or is_worker or options.worker != "" {
     return Usage.tell("check")
   }
+  let paths = Scopes.paths(&m, &scope) else { return 2 }
   // The workers read the library, each for itself.
-  if options.each and not options.say { return Each.check(&m, paths.used(), options.json) }
+  if options.each and not options.say { return Each.check(&m, paths, options.json) }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
-  if options.say { return Cases.say_each(&m, &library, paths.used(), options.json) }
-  if options.fix and not fix_all(&m, &library, options, paths.used()) { return 2 }
-  return check_together(&m, &library, options, paths.used())
+  if options.say { return Cases.say_each(&m, &library, paths, options.json) }
+  if options.fix and not fix_all(&m, &library, options, paths) { return 2 }
+  return check_together(&m, &library, options, paths)
 }
 
 // Writes what the fixes make of the files until they change nothing more: one can show the next mistake.

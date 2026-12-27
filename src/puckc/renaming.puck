@@ -11,6 +11,7 @@ import Namings
 import Paths
 import Pir
 import Refactors
+import Scopes
 import Shell
 import Symbols
 import Texts
@@ -30,8 +31,8 @@ export positional fn rename(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let asked = (words[0] else Shell.Path()).text
   let now = (words[1] else Shell.Path()).text
   if asked == "" or now == "" { return Usage.tell("rename") }
-  let scope = stack(Refactors.Scope)
-  if not Refactors.read_scope(&m, "rename", words[2..] else [], &scope) { return 2 }
+  let scope = stack(Scopes.Scope)
+  if not Scopes.read(&m, "rename", words[2..] else [], &scope) { return 2 }
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = renamed(&w, &m, asked, now)

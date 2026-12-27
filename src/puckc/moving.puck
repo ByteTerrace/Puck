@@ -7,6 +7,7 @@ import Grammar
 import Lists
 import Pir
 import Refactors
+import Scopes
 import Shell
 import Symbols
 import Texts
@@ -28,8 +29,8 @@ export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     names += 1
   }
   if names < 2 { return Usage.tell("move") }
-  let scope = stack(Refactors.Scope)
-  if not Refactors.read_scope(&m, "move", words[names..], &scope) { return 2 }
+  let scope = stack(Scopes.Scope)
+  if not Scopes.read(&m, "move", words[names..], &scope) { return 2 }
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = moved(&w, &m, words[0..names - 1], words[names - 1].text)
