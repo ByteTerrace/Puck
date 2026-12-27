@@ -11,7 +11,7 @@ seed 9
 200  press 1 left_shoulder
 230  leave 2
 260  release 1 left_shoulder
-321  holds court ae305dde1e1a7eb51bc04090126ca9ef
+321  holds court 577bec55e764ee9cf75064685763de69
 330  stick 1 left 0.8 0
 400  press 1 north
 402  release 1 north
@@ -24,12 +24,12 @@ seed 9
 480  stick 1 left 0 0
 500  press 1 right_shoulder
 515  leave 1
-516  holds court 6dfc713163dc756b53640857f4a488a9
+516  holds court 580b31869b11465303ca60712e05f959
 525  gamepad 1
 560  press 1 north
 562  release 1 north
 580  press 1 north
 582  release 1 north
-1500 holds court 576734792f3b5a2e1e47a71ed600349e
-6000 holds court 99f01c1e55b3526f829658e5e769ae73
+1500 holds court c1feba0a835123a091b65fa8dd72bf38
+6000 holds court ae1ea1e5308d5695e0b2d41b33928945
 6000 end

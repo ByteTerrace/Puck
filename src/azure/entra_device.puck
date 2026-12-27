@@ -1,0 +1,125 @@
+/// A user who signs in on any device with a code that this program shows (RFC 8628). [Entra.device_code] makes such a
+/// credential. A program that shows the code in a way of its own reads it with [prompt_at].
+///
+/// The module is raw because the function that shows the code goes by its address.
+raw module EntraDevice
+import Admissions
+import Credentials
+import EntraTokens
+import HttpRequests
+import Jobs
+import JsonTrees
+import Lists
+import Secrets
+import Surroundings
+import Trusted
+import Urls
+
+/// What to show the user: where to go with any browser, and the code to type there. It is for that user alone, since
+/// whoever types it lets this program in as themselves. It holds for [seconds].
+export struct Prompt { address: [u8] code: [u8] seconds: u64 }
+
+foreign puck { fn shows(prompt: ptr) -> u32 }
+
+/// The prompt at [at], for the function of [Entra.Options.shows_code]. It holds during that call.
+export positional fn prompt_at(at: ptr) -> Prompt { return view_from_pointer([Prompt], at, 1)[0] }
+
+const device_path: [u8] = "/oauth2/v2.0/devicecode"
+const usual_interval: u64 = 5      // Seconds, where the service names none (section 3.2), and more for `slow_down` (3.5).
+const longest_code: u64 = 64
+const usual_tries: u32 = 4         // For the one request that gets the code. A poll goes once.
+
+// Returns the seconds to wait after a poll that came too early, or that nobody answered (section 3.5).
+positional fn next_interval(interval: u64, is_told: bool) -> u64 {
+  return if is_told then sat(interval + usual_interval) else sat(interval * 2)
+}
+
+example { next_interval(5, true) == 10 and next_interval(10, true) == 15 and next_interval(15, false) == 30 }
+
+// Whether [address] and [code] can be shown: an address that a browser opens safely, and nothing in either that changes
+// what stands on a console.
+positional fn can_show(address: [u8], code: [u8]) -> bool {
+  let at = stack(Urls.Url)
+  return Urls.read(text = address, to = &at)
+      and Trusted.may_go(&at)
+      and code != ""
+      and length(code) <= longest_code
+      and all(for c in code { c > ' ' and c < 127 })
+}
+
+example {
+  can_show("https://login.microsoft.com/device", "ABCD-1234") and can_show("https://microsoft.com/devicelogin", "A")
+  not can_show("http://microsoft.com/devicelogin", "A") and not can_show("https://microsoft.com/\u{1b}[2J", "A")
+  not can_show("https://microsoft.com/devicelogin", "\u{1b}[2J") and not can_show("https://a.example/", "")
+}
+
+/// Has the user of [s] sign in: shows the code and polls as slowly as the service wants, until they are in, say no, or
+/// the time of the code or of the job is over.
+export positional fn sign_in(
+  j: &Jobs.Job,
+  s: &EntraTokens.Setup,
+  want: &Credentials.Want,
+  to: &Admissions.Grant,
+) -> bool {
+  let tenant = EntraTokens.tenant_of(&j, &s, &want) else { return false }
+  let form = stack(Lists.List(u8))
+  EntraTokens.put(&j, &form, "client_id", s.app.client)
+  EntraTokens.put(&j, &form, "scope", EntraTokens.user_scope(&j, want.scope))
+  if not EntraTokens.put_claims(&j, &s, &want, &form) { return false }
+  let response = stack(HttpRequests.Response)
+  if not EntraTokens.post(&j, j.room.joined([s.authority, "/", tenant, device_path]), &form, usual_tries, &response) {
+    return false
+  }
+  if response.status != 200 { return EntraTokens.refuse(&j, &s, &response) }
+  let from = Surroundings.now()
+  let d = stack(JsonTrees.Tree)
+  let is_read = d.read_from(response.body, &j.room)
+  let code = Secrets.lying(d.text_of("device_code"))
+  let seconds = d.amount_of("expires_in") else 0
+  let prompt = stack(Prompt(address = d.text_of("verification_uri"), code = d.text_of("user_code"), seconds = seconds))
+  if not is_read or not Secrets.is_there(code) or seconds == 0 or not can_show(prompt.address, prompt.code) {
+    return j.fail(.failed, [s.name, ": the authority answered without a code that can be shown"])
+  }
+  if s.shows_code == 0 {
+    Surroundings.say(j.room.joined(["To sign in, open ", prompt.address, " and type the code ", prompt.code, "\n"]))
+  } else if shows(at = ptr(s.shows_code), prompt = address(prompt)) != 1 {
+    return j.fail(.signed_out, [s.name, ": the program did not show the code"])
+  }
+  let until = sat(from + min(seconds, s.patience) * 1000000000)
+  let previous = j.until
+  j.until = if previous == 0 then until else min(previous, until)
+  let interval = d.amount_of("interval") else 0
+  let is_in = poll(&j, &s, &want, code, if interval == 0 then usual_interval else interval, &to)
+  j.until = previous
+  return is_in
+}
+
+positional fn poll(
+  j: &Jobs.Job,
+  s: &EntraTokens.Setup,
+  want: &Credentials.Want,
+  code: Secrets.Secret,
+  first: u64,
+  to: &Admissions.Grant,
+) -> bool {
+  var interval = first
+  while true unbounded {
+    let pause = sat(interval * 1000)
+    if pause >= j.left(greatest(u32)) { break }
+    Surroundings.sleep(u32(pause))
+    let form = stack(Lists.List(u8))
+    EntraTokens.put(&j, &form, "grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+    EntraTokens.put(&j, &form, "device_code", Secrets.reveal(code))
+    j.clear()
+    // The scopes and claims went with the first request.
+    if EntraTokens.ask_at_most(&j, &s, &want, &form, "", "", 1, &to) { return true }
+    let told = Jobs.code(&j)
+    if told == "slow_down" {
+      interval = next_interval(interval, true)
+    } else if told != "authorization_pending" {
+      if not HttpRequests.is_retryable(j.status, j.why) { return false }
+      interval = next_interval(interval, false)
+    }
+  }
+  return j.fail(.late, [s.name, ": nobody typed the code in time. Start again"])
+}

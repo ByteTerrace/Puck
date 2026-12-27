@@ -36,6 +36,11 @@ const lines: [Line] = [
     false,
     "                                          16 lines of each array, and all of it in state.txt beside the save."
   ),
+  (
+    "run",
+    false,
+    "                                          A world that a fault stops before that makes the exit code 1."
+  ),
   ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
   ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
   (
@@ -223,6 +228,11 @@ const lines: [Line] = [
   (
     "why",
     false,
+    "puckc why <path> --against <seed|path|run> [--tick n] [--seed s] [--replay <file>] [--world <name>] [--out <dir>]"
+  ),
+  (
+    "why",
+    false,
     "                                          Explain the last assignment and the values that led to it."
   ),
   (
@@ -235,6 +245,17 @@ const lines: [Line] = [
     false,
     "                                          --against finds the first difference in that field through tick n."
   ),
+  (
+    "why",
+    false,
+    "                                          Without a field it names every field that differs: at the first tick of two"
+  ),
+  (
+    "why",
+    false,
+    "                                          histories, between a replay in bytes and the save of a run, or between the"
+  ),
+  ("why", false, "                                          saves of the runs in --out and --against."),
   (
     "why",
     false,
@@ -468,8 +489,9 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "                                          Then the same as both forms of WebAssembly, and saves into worlds that `run` plays."
+    "                                          Then the same as both forms of WebAssembly and with each tick played twice, and"
   ),
+  ("states", true, "                                          saves into worlds that `run` plays."),
   (
     "states",
     true,

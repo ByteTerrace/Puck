@@ -1,0 +1,111 @@
+/// Who played before time went back. The balls of the last time fly along as rings, exactly where they were, and each
+/// pane that they broke wears a frame until it falls again: [Court.State.echo].
+///
+/// It is only looked at, and writes nothing into the court. A ball that goes the same way as its ghost covers it, so
+/// what one sees is what one does in another way.
+module CourtGhosts
+import Bounces
+
+input court: Court
+
+/// So many balls have a ghost, and one can wind back by so many ticks before the first of them is forgotten.
+export const most: u32 = 32
+const rows: u32 = 256
+const nowhere: fixed64x2 = (100, 100)
+
+export state {
+  places: [[fixed64x2; most]; rows] = nowhere   /// where the balls were at each tick, at `tick % rows`
+  now: [fixed64x2; most] = nowhere              /// the ghosts of this tick
+  clock: u32 = 0
+  round: u32 = 0
+  until: u32 = 0                                /// the last tick that any past of this round came to
+}
+
+fn follow(own: &State, now: u32, round: u32, at: [fixed64x2; Court.most], n: u32 in 0..=Court.most) {
+  let is_new = round != own.round
+  if is_new { own.until = 0 } else { own.until = max(own.until, own.clock) }
+  let is_on = is_new or now > own.clock
+  own.round = round
+  own.clock = now
+  let row = now % rows
+  // While time runs back the balls themselves are on the way that the ghosts will take.
+  let has_ghosts = is_on and now < own.until and own.until - now < rows
+  for i in 0..most {
+    own.now[i] = if has_ghosts and i < n then own.places[row][i] else nowhere
+    if is_on { own.places[row][i] = if i < n then at[i] else nowhere }
+  }
+}
+
+tick {
+  if court.clock == clock and court.round == round { return }
+  state.follow(now = court.clock, round = court.round, at = court.at, n = court.balls)
+}
+
+example {
+  let own = stack(State)
+  let at = stack([fixed64x2; Court.most])
+  for t in 0u32..=40 {
+    at[3] = (t, 1)
+    own.follow(now = t, round = 1, at = at, n = 4)
+    own.now[3] == nowhere
+  }
+  for n in 1u32..=10 {
+    at[3] = (40 - n, 1)
+    own.follow(now = 40 - n, round = 1, at = at, n = 4)
+    own.now[3] == nowhere
+  }
+  // The ball goes down now, and its ghost goes on to where it was.
+  for t in 31u32..=39 {
+    at[3] = (30, t)
+    own.follow(now = t, round = 1, at = at, n = 4)
+    own.now[3] == (t, 1)
+  }
+  own.now[4] == nowhere
+  // No past came further, and another round has none.
+  own.follow(now = 40, round = 1, at = at, n = 4)
+  own.now[3] == nowhere
+  own.follow(now = 5, round = 2, at = at, n = 4)
+  own.now[3] == nowhere
+}
+
+const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+
+fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
+  return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1)
+}
+
+// The frames of the panes that will fall by themselves, brighter in their last second.
+pass frames: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, much: float32) {
+    let k = min(u32(n), Court.bricks - 1)
+    let clock = latest(court.clock)
+    let when = latest(court.echo[k])
+    if when <= clock or latest(court.gone[k]) != 0 or latest(court.is_back) { return ((2, 2, 0, 1), (0, 0), 0) }
+    let middle = (float32(k % Court.columns) * 1.9 - 14.25, float32(k / Court.columns) * 0.9 - 7.6)
+    let p = square[i] * (0.95, 0.45)
+    let near = 1 - clamp(float32(when - clock) / 60, 0, 1)
+    return (on_screen(p = middle + p, size = screen_size), p, 0.6 + 0.4 * near)
+  }
+  fragment(p: float32x2, much: float32) -> color0 {
+    let edge = max(abs(p.x) - 0.87, abs(p.y) - 0.37)
+    let line = exp(-abs(edge) * 15)
+    ((0.3, 1, 0.78) * line * much, 1)
+  }
+  draw 6, instances = Court.bricks
+}
+
+pass rings: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2) {
+    let k = min(u32(n), most - 1)
+    let spot = shown(now[k])
+    if spot.x > 50 { return ((2, 2, 0, 1), (0, 0)) }
+    let p = square[i] * 0.6
+    return (on_screen(p = spot + p, size = screen_size), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let r = sqrt(sum(p * p))
+    let ring = exp(-abs(r - 0.24) * 30) + exp(-r * r * 12) * 0.12
+    ((0.3, 1, 0.78) * ring, 1)
+  }
+  draw 6, instances = most
+}

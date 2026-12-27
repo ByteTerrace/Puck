@@ -2,6 +2,11 @@
 ///
 /// A bed for sweeps and their order in time: up to 1,024 discs on one table, each impact at its own time. [shower],
 /// [allow] and [stage] turn it up. The README says where it gives in.
+///
+/// Beside the table stands a toy of it, and what happens in the toy is the next second. It is no guess: a game is one
+/// value ([Game]), and the toy plays a copy of it on, by the same code, as if no hand moved any more. When a hand does,
+/// that future is gone and another one grows from there. What the toy promised for a tick has to be true to the last
+/// bit when the tick comes, or the umpire says so. [foresee] turns that up.
 module Eclipse
 import Field
 import Gamepads
@@ -13,7 +18,6 @@ import Table
 import Vectors
 input gamepads: [Gamepads.Gamepad?; 1]
 random plunge
-random sky
 
 /// Ticks for which the plunger can be pulled.
 export const pull = 60
@@ -81,15 +85,18 @@ export enum Scene {
   crush          /// Four balls thrown at one post at once.
 }
 
-export state {
+/// All that the game is. What comes next follows from this and the buttons, and from nothing else: no clock, no script
+/// and no draw from outside. So a copy of it that is played on is what will be.
+export struct Game {
   left: Field.Bat
   right: Field.Bat
   /// Everybody on the table: the first [count] of these.
   bodies: [Table.Body; Table.most]
   count: u32 in 0..=Table.most = 0
-  thrown: [Throw?; 2]
+  // Four silver balls in crush, and a possible gold ball.
+  thrown: [Throw?; 5]
+  waiting: fixed64 in 0..=4 = 0
   live: bool = false
-  manual: bool = false
   charge: u32 in 0..=pull = 0
   aim: u32 in 0..=pull = 0
   score: u32 = 0
@@ -109,31 +116,105 @@ export state {
   kicks: u32 = 0
   /// What the last tick was like, and the ways in it.
   told: Table.Report
-  legs: [Table.Leg; ways]
+  /// All draws of the game follow from this and [elapsed].
+  seed: u32 = 0
+  elapsed: u32 = 0
+  generation: u32 = 0
   ticks: u32 = 0
   /// Ticks that the eclipse still lasts, or 0 without one.
-  time_left: u32 = 0
+  time_left: u32 in 0..=duration = 0
+  /// Ticks until the next ball can be played, or 0 if it can.
+  pause: u32 in 0..=long_pause = 0
+}
+
+// How long it takes until the next ball lies ready, and until the next player's round begins.
+const short_pause = 24
+const long_pause = 120
+
+/// How many ticks of what was promised are kept, and how far the toy can look.
+export const promised = 128
+export const farthest = 120
+/// How many balls the toy keeps the way of.
+export const strings = 4
+/// A bead of the string that the toy shows stands for so many ticks.
+export const bead_every = 4
+
+/// Where the first balls would have been in a tick that will not come.
+export struct Dropped { balls: [fixed64x2 in -32..=32; strings] count: u32 in 0..=strings = 0 }
+
+/// What of a game a word of [Sums] stands for.
+export enum Part: u32 { places = 0 speeds = 1 flippers = 2 score = 3 books = 4 }
+export const parts = 5
+/// How many bodies have a word of their own. The next ones share it.
+export const told_apart = 32
+
+/// A game after a tick in a few words, to compare two of them and to say where they part.
+export struct Sums { of: [u32; parts] bodies: [u32; told_apart] }
+
+/// What the toy showed for a tick that had not come yet.
+export struct Promise {
+  tick: u32 = 0
+  /// In which future it was. A hand ends one and begins the next.
+  future: u32 = 0
+  /// All of the game in a few words ([sum_up]).
+  sums: Sums
+  /// Where the first balls are then.
+  balls: [fixed64x2 in -32..=32; strings]
+  count: u32 in 0..=strings = 0
+}
+
+export state {
+  now: Game
+  /// The ways of the last tick.
+  legs: [Table.Leg; ways]
+  /// The game as it will be after [lead] more ticks, if no hand moves.
+  far: Game
+  lead: u32 in 0..=farthest = 0
+  promises: [Promise; promised]
+  /// The buttons as they are held, and how often that changed or somebody turned the game itself.
+  held: u32 = 0
+  future: u32 = 0
+  /// The tick in which the last future ended, and how far that one went.
+  parted: u32 = 0
+  lost: u32 in 0..=farthest = 0
+  /// The beads of that future.
+  dropped: [Dropped; farthest / bead_every]
+  /// Where the first balls are now, and where they were when that future was cut off.
+  here: Dropped
+  cut: Dropped
+  /// Whether somebody interfered between two ticks.
+  is_touched: bool = false
+  /// The dial of the toy: how many ticks it looks ahead, how many of them it works out in a tick at the most, and how
+  /// many events of the table that may take before it stops for this tick.
+  ahead: u32 in 0..=farthest = 60
+  pace: u32 in 1..=farthest = 8
+  thought: u32 in 0..=65536 = 2048
+  /// How many events the toy took in the last tick.
+  foreseen: u32 = 0
+  manual: bool = false
 }
 
 begin {
-  left = Field.flip(before = Springs.Spring(), right = false, down = false)
-  right = Field.flip(before = Springs.Spring(), right = true, down = false)
-  state.pour(few_moons)
+  now.seed = next_random(plunge)
+  now.left = Field.flip(before = Springs.Spring(), right = false, down = false)
+  now.right = Field.flip(before = Springs.Spring(), right = true, down = false)
+  now.pour(few_moons)
 }
 
-fn enter(own: &State, body: Table.Body) {
+fn enter(own: &Game, body: Table.Body) {
   if own.count == Table.most { return }
   own.bodies[own.count] = body
+  own.bodies[own.count].number = sat(own.ledger.came + 1)
   own.count += 1
   sat(own.ledger.came += 1)
 }
 
-fn pour(own: &State, count: u32 in 0..=most_moons) {
+fn pour(own: &Game, count: u32 in 0..=most_moons) {
   for side in 0..2 { for i in 0..count { own.enter(Table.poured(side = side, i = i)) } }
 }
 
 // Whether a disc has room at [p].
-fn is_free(own: &State, p: fixed64x2, radius: fixed64 in 0..=1) -> bool {
+fn is_free(own: &Game, p: fixed64x2, radius: fixed64 in 0..=1) -> bool {
   return not any(for b in own.bodies[0..own.count] {
     Vectors.within_distance(a = b.p, b = p, radius = radius + Table.radius(of = b.kind) + 0.01)
   })
@@ -142,32 +223,56 @@ fn is_free(own: &State, p: fixed64x2, radius: fixed64 in 0..=1) -> bool {
 /// Turns the dial: [count] meteors at a time, that come with [speed] and are at once replaced when they leave. Nobody
 /// has to play for it.
 export fn shower(own: &State, who: asker in 0..8, count: u32 in 0..=960, speed: fixed64 in 0..=Table.fastest) -> bool {
-  own.meteors = count
-  own.speed = speed
+  own.now.meteors = count
+  own.now.speed = speed
+  own.is_touched = true
   return true
 }
 
 /// Lets a tick have at most [events] events. With too few of them the rest of a tick is not played, and the umpire says
 /// so.
 export fn allow(own: &State, who: asker in 0..8, events: u32 in 1..=65536) -> bool {
-  own.budget = events
+  own.now.budget = events
+  own.is_touched = true
+  return true
+}
+
+/// Turns the dial of the toy: how many ticks it looks ahead, how many of them it works out in a tick, and how many
+/// events it may take for that. With too few events for the crowd on the table its future gets shorter.
+export fn foresee(
+  own: &State,
+  who: asker in 0..8,
+  ahead: u32 in 0..=farthest,
+  pace: u32 in 1..=farthest,
+  thought: u32 in 0..=65536,
+) -> bool {
+  own.ahead = ahead
+  own.pace = pace
+  own.thought = thought
+  own.is_touched = true
   return true
 }
 
 /// Clears the table and begins [scene]. The same [seed] gives the same places and speeds.
 export fn stage(own: &State, who: asker in 0..8, scene: Scene, seed: u32) -> bool {
+  own.is_touched = true
+  own.now.begin_scene(scene = scene, seed = seed)
+  return true
+}
+
+fn begin_scene(own: &Game, scene: Scene, seed: u32) {
   sat(own.ledger.cleared += own.count)
-  own.count = 0
-  for i in 0..2 { own.thrown[i] = none }
-  own.multiball.stop()
-  own.serve.stop()
-  own.live = false
-  own.age = 0
-  own.charge = 0
-  own.aim = 0
-  own.lamps = 0
-  own.meteors = 0
-  own.speed = gently
+  own = Game(
+    ticks = own.ticks,
+    generation = wrap(own.generation + 1),
+    seed = seed,
+    budget = own.budget,
+    ledger = own.ledger,
+    best = own.best,
+    totals = own.totals,
+    left = Field.flip(before = Springs.Spring(), right = false, down = false),
+    right = Field.flip(before = Springs.Spring(), right = true, down = false),
+  )
   match scene {
     game {
       own.score = 0
@@ -197,7 +302,6 @@ export fn stage(own: &State, who: asker in 0..8, scene: Scene, seed: u32) -> boo
       }
     }
   }
-  return true
 }
 
 // The patient player watches the approach to each rubber and lets the spring return between shots.
@@ -231,12 +335,12 @@ example {
 export fn is_ball(kind: Table.Kind) -> bool { return kind == .silver or kind == .gold }
 
 // The balls of the game, with those that the scoop still holds.
-fn balls(own: &State) -> u32 {
+fn balls(own: &Game) -> u32 {
   return wrap(count(for b in own.bodies[0..own.count] where is_ball(kind = b.kind))
       + count(for t in own.thrown where t != none))
 }
 
-fn script(own: &State) -> u16 {
+fn script(own: &Game) -> u16 {
   if not own.live { return if own.charge < own.aim then 1 else 0 }
   if own.player == 1 { return if own.age % 24 < 8 then both else 0 }
   var held: u16 = 0
@@ -255,10 +359,10 @@ fn eject(throw: Throw) -> Table.Body {
 }
 
 // What a course that ended this tick is worth.
-fn collect(own: &State, course: Table.Course) {
+fn collect(own: &Game, course: Table.Course) {
   let t = &own.totals[own.player]
   if course.struck { sat(t.strokes += 1) }
-  let paired = own.multiball.running
+  let paired = own.time_left > 0
   var award: u32 = 0
   for i in 0..Field.bumpers {
     let bit = 1u32 << i
@@ -281,7 +385,7 @@ fn collect(own: &State, course: Table.Course) {
       award += eclipse_points
       if all(for b in own.bodies[0..own.count] { b.kind != .moon or b.v == 0 }) { award += still_points }
       own.lamps = 0
-      own.multiball()
+      own.eclipse()
       sat(t.eclipses += 1)
     } else {
       award += scoop_points
@@ -291,14 +395,14 @@ fn collect(own: &State, course: Table.Course) {
 }
 
 example {
-  let own = stack(State)
+  let own = stack(Game)
   let silver = Table.Body()
   own.collect(Table.Course(body = silver, hits = 1))
   own.collect(Table.Course(body = silver, hits = 2))
   own.lamps == 3 and own.score == 200 and own.kicks == 3
   // Nothing stirs in the glasses, which are empty here.
   own.collect(Table.Course(body = silver, exit = .sunk))
-  own.multiball.running and own.lamps == 0 and own.score == 4200
+  own.time_left > 0 and own.lamps == 0 and own.score == 4200
   own.collect(Table.Course(body = silver, exit = .sunk, hits = 4))
   own.score == 9950
   own.totals[0].eclipses == 1 and own.totals[0].jackpots == 1 and own.totals[0].scoops == 2
@@ -306,16 +410,16 @@ example {
 }
 
 example {
-  let own = stack(State)
+  let own = stack(Game)
   own.collect(Table.Course(body = Table.Body(), exit = .sunk, hits = 4, struck = true))
   own.score == 400 and own.lamps == 0 and own.flash[2] == 12
   own.totals[0].strokes == 1 and own.totals[0].switches == 1
-  own.multiball()
+  own.eclipse()
   own.collect(Table.Course(body = Table.Body(), exit = .sunk, hits = 3))
   own.score == 6000 and own.lamps == 0 and own.totals[0].scoops == 2
 }
 
-fn drain(own: &State) {
+fn drain(own: &Game) {
   let t = &own.totals[own.player]
   sat(t.balls += 1)
   sat(t.ticks += own.age)
@@ -330,18 +434,18 @@ fn drain(own: &State) {
     sat(t.rounds += 1)
     sat(t.points += own.score)
   }
-  own.serve()
+  own.pause = if own.stock > 0 then short_pause else long_pause
 }
 
 // The gold ball leaves the scoop, and both play until the time is over or one is lost.
-script multiball() {
-  thrown[1] = Throw(gold = true, speed = 0.8)
-  wait duration
-  state.settle()
+fn eclipse(own: &Game) {
+  own.thrown[1] = Throw(gold = true, speed = 0.8)
+  own.time_left = duration
 }
 
 // The gold ball goes. If it is the only one left, it plays on as an ordinary ball.
-fn settle(own: &State) {
+fn settle(own: &Game) {
+  own.time_left = 0
   let alone = own.balls() < 2
   var kept: u32 in 0..=Table.most = 0
   for i in 0..own.count {
@@ -359,27 +463,31 @@ fn settle(own: &State) {
     }
   }
   own.count = kept
-  for i in 0..2 {
-    if let t = own.thrown[i] {
-      if t.gold { own.thrown[i] = if alone then Throw(gold = false, speed = t.speed) else none }
-    }
+  if let t = own.thrown[1] {
+    own.thrown[1] = none
+    if alone { own.thrown[0] = Throw(gold = false, speed = t.speed, aside = t.aside) }
   }
 }
 
 // The next ball, or after the last one the next player's round.
-script serve() {
-  wait 0.4 seconds
-  if stock > 0 { return }
-  wait 1.6 seconds
-  score = 0
-  stock = 3
-  lamps = 0
-  player = 1 - player
+fn serve(own: &Game) {
+  if own.pause == 0 { return }
+  own.pause -= 1
+  if own.pause > 0 or own.stock > 0 { return }
+  own.score = 0
+  own.stock = 3
+  own.lamps = 0
+  own.player = 1 - own.player
 }
 
 // Lets in who waits: thrown balls once their place is free, and meteors side by side below the top wall.
-fn let_in(own: &State, roll: u32) {
-  for i in 0..2 {
+fn let_in(own: &Game, roll: u32) {
+  if own.waiting > 0 and own.count < Table.most and own.is_free(p = (15, 22), radius = 0.75) {
+    own.enter(Table.Body(v = (0, -own.waiting), serving = true))
+    own.waiting = 0
+  }
+  for i in 0..length(own.thrown) {
+    if own.count == Table.most { return }
     let t = own.thrown[i] else { continue }
     let body = eject(throw = t)
     if own.is_free(p = body.p, radius = 0.75) {
@@ -387,7 +495,7 @@ fn let_in(own: &State, roll: u32) {
       own.thrown[i] = none
     }
   }
-  let wanted = max(own.meteors, if own.multiball.running then drizzle else 0)
+  let wanted = max(own.meteors, if own.time_left > 0 then drizzle else 0)
   var there: u32 = wrap(count(for b in own.bodies[0..own.count] where b.kind == .meteor))
   if there >= wanted { return }
   for i in 0..abreast {
@@ -402,7 +510,7 @@ fn let_in(own: &State, roll: u32) {
 }
 
 // The lowest moon of each glass that was hit gets a push from below.
-fn kick(own: &State) {
+fn kick(own: &Game) {
   for side in 0..2 {
     if (own.kicks >> side) & 1 == 0 { continue }
     let lowest = max(for b in own.bodies[0..own.count] where b.kind == .moon and (b.p.x > 0) == (side == 1) {
@@ -417,18 +525,27 @@ fn kick(own: &State) {
 }
 
 // Plays the table for a tick and settles what came of everybody.
-fn play(own: &State, roll: u32) {
+fn play(own: &Game, legs: &[Table.Leg], roll: u32) {
   let all = stack([Table.Course; Table.most])
   let n = own.count
   for i in 0..n { all[i].body = own.bodies[i] }
-  own.told = Table.play(
-    all = &all,
-    count = n,
-    left = own.left,
-    right = own.right,
-    budget = own.budget,
-    legs = &own.legs,
-  )
+  own.told = Table.play(all = &all, count = n, left = own.left, right = own.right, budget = own.budget, legs = &legs)
+  // The flippers share the clock of the discs. Never advance either past the point where play stopped.
+  // If the pile stopped a stroke, or the budget ran out, play the tick against stationary rubber, with a budget of its
+  // own. What that plays counts even if it runs out too, or the next tick would begin the same and nobody would ever
+  // move again.
+  if own.told.left > 0 {
+    let attempt = own.told
+    own.left = own.left.brake()
+    own.right = own.right.brake()
+    for i in 0..n { all[i] = Table.Course(body = own.bodies[i]) }
+    own.told = Table.play(all = &all, count = n, left = own.left, right = own.right, budget = own.budget, legs = &legs)
+    sat(own.told.events += attempt.events)
+    sat(own.told.jams += attempt.jams)
+    sat(own.told.unsure += attempt.unsure)
+    own.told.is_blind = own.told.is_blind or attempt.is_blind
+    own.told.stalled = true
+  }
   // Who is still there moves up, in the same order.
   var kept: u32 in 0..=Table.most = 0
   for i in 0..n {
@@ -441,14 +558,23 @@ fn play(own: &State, roll: u32) {
     } else {
       if c.exit == .sunk { sat(own.ledger.sunk += 1) } else { sat(own.ledger.drained += 1) }
     }
+  }
+  own.count = kept
+  // Score only after all moons are in their final places.
+  for i in 0..n {
+    let c = all[i]
     if c.body.kind == .meteor {
-      if c.exit == .sunk and own.multiball.running { sat(own.score += meteor_points) }
+      if c.exit == .sunk and own.time_left > 0 { sat(own.score += meteor_points) }
     } else if is_ball(kind = c.body.kind) {
       own.collect(c)
       // The scoop never throws twice alike, or who plays like a clock would keep the ball for ever.
       if c.exit == .sunk {
         let gold = c.body.kind == .gold
-        own.thrown[if gold then 1 else 0] = Throw(
+        var slot: u32 in 0..5 = 1
+        if not gold {
+          for j in 0..5 { if j != 1 and own.thrown[j] == none { slot = j break } }
+        }
+        own.thrown[slot] = Throw(
           gold = gold,
           speed = clamp(0.8 + abs(c.body.v.y) * 0.125),
           aside = Random.below(draw = roll, n = 9) * 0.01 - 0.04,
@@ -456,44 +582,250 @@ fn play(own: &State, roll: u32) {
       }
     }
   }
-  own.count = kept
+}
+
+// Plays the game for a tick with [buttons] held, and says in [legs] who went where.
+fn advance(own: &Game, legs: &[Table.Leg], buttons: u32) {
+  sat(own.ticks += 1)
+  wrap(own.elapsed += 1)
+  for i in 0..3 { own.flash[i] = max(own.flash[i] - 1, 0) }
+  let turn = wrap(i32(own.elapsed))
+  if own.aim == 0 { own.aim = 10 + Random.below(draw = Lattices.hash2(seed = own.seed, x = turn, y = 1), n = 51) }
+  own.left = Field.flip(before = own.left.spring, right = false, down = (buttons & west) != 0)
+  own.right = Field.flip(before = own.right.spring, right = true, down = (buttons & east) != 0)
+  if not own.live and own.pause == 0 {
+    if (buttons & 1) != 0 {
+      own.charge = clamp(own.charge + 1)
+    } else if own.charge > 0 {
+      own.waiting = 2.1 + own.charge * 0.03
+      own.charge = 0
+      own.live = true
+    }
+  }
+  own.serve()
+  if own.live and own.waiting == 0 { sat(own.age += 1) }
+  if own.time_left > 0 {
+    own.time_left -= 1
+    if own.time_left == 0 { own.settle() }
+  }
+  let pair = own.time_left > 0
+  own.let_in(Lattices.hash2(seed = own.seed, x = turn, y = 2))
+  own.kick()
+  own.play(legs = &legs, roll = Lattices.hash2(seed = own.seed, x = turn, y = 3))
+  if not own.live or own.waiting > 0 { return }
+  let there = own.balls()
+  if pair and there < 2 { own.settle() }
+  if there > 0 { return }
+  // Who loses the ball at once gets it back.
+  if own.age < 90 { own.waiting = 3 } else { own.drain() }
+}
+
+const least_step: fixed64 = from_raw(1)
+
+fn mixed(sum: u32, word: i64) -> u32 {
+  let lane: u64 = wrap(word)
+  let x: u64 = wrap((lane ^ sum) * 0x9E3779B97F4A7C15)
+  return u32(x >> 32)
+}
+
+/// Works out the words of a game: who is where and how fast, the flippers, the score and the books.
+export fn sum_up(own: Game, to: &Sums) {
+  to = Sums()
+  for i in 0..own.count {
+    let b = own.bodies[i]
+    let place = mixed(sum = mixed(sum = b.number, word = raw(b.p.x)), word = raw(b.p.y))
+    let speed = mixed(sum = mixed(sum = b.number, word = raw(b.v.x)), word = raw(b.v.y))
+    to.of[0] = mixed(sum = to.of[0], word = place)
+    to.of[1] = mixed(sum = to.of[1], word = speed)
+    to.bodies[i % told_apart] = mixed(sum = mixed(sum = to.bodies[i % told_apart], word = place), word = speed)
+  }
+  to.of[2] = mixed(sum = mixed(sum = 1, word = raw(own.left.spring.position)), word = raw(own.right.spring.position))
+  to.of[3] = mixed(sum = mixed(sum = mixed(sum = 1, word = own.score), word = own.lamps), word = own.stock)
+  let clocks = mixed(sum = mixed(sum = mixed(sum = 1, word = own.time_left), word = own.pause), word = own.age)
+  to.of[4] = mixed(
+    sum = mixed(sum = mixed(sum = clocks, word = own.ledger.came), word = own.ledger.sunk),
+    word = own.count,
+  )
+}
+
+/// Where two games part: what differs, and which body.
+export struct Parting { part: Part body: u32 }
+
+/// Where two games part first, and which body it is about: its place on the table, or [told_apart] if it is none of
+/// them. Returns `none` if they are one.
+export fn parting(a: Sums, b: Sums) -> Parting? {
+  for i in 0..parts {
+    if a.of[i] == b.of[i] { continue }
+    var body: u32 = told_apart
+    if i < 2 { for k in 0..told_apart { if a.bodies[k] != b.bodies[k] { body = k break } } }
+    return Parting(part = Part(i), body = body)
+  }
+  return none
+}
+
+example {
+  let own = stack(Game)
+  own.pour(few_moons)
+  let a = stack(Sums)
+  let b = stack(Sums)
+  own.sum_up(to = &a)
+  own.sum_up(to = &b)
+  parting(a = a, b = b) == none
+  // The least step there is, of one moon.
+  own.bodies[5].p.x = clamp(own.bodies[5].p.x + least_step)
+  own.sum_up(to = &b)
+  let there = parting(a = a, b = b) else { return false }
+  there.part == .places and there.body == 5
+}
+
+// Keeps what the toy had shown, for those who want to see it fall.
+fn drop_beads(own: &State) {
+  for k in 0..farthest / bead_every {
+    let at = wrap((own.now.ticks / bead_every + k + 1) * bead_every)
+    own.dropped[k].count = 0
+    if at > sat(own.now.ticks + own.lead) { continue }
+    own.dropped[k].count = own.promises[at % promised].count
+    for i in 0..strings { own.dropped[k].balls[i] = own.promises[at % promised].balls[i] }
+  }
+}
+
+// Lets the toy go on until it is [State.ahead] ticks ahead of the table, or has thought enough for this tick.
+fn foresee_more(own: &State) {
+  let legs = stack([Table.Leg; ways])
+  own.foreseen = 0
+  for i in 0..own.pace {
+    if own.lead >= own.ahead or own.foreseen > own.thought { return }
+    if own.lead == 0 { own.far = own.now }
+    own.far.advance(legs = legs, buttons = own.held)
+    sat(own.foreseen += own.far.told.events)
+    own.lead = clamp(own.lead + 1)
+    let promise = &own.promises[own.far.ticks % promised]
+    promise.tick = own.far.ticks
+    promise.future = own.future
+    own.far.sum_up(to = &promise.sums)
+    promise.count = 0
+    for b in own.far.bodies[0..own.far.count] {
+      if not is_ball(kind = b.kind) or promise.count == strings { continue }
+      promise.balls[promise.count] = b.p
+      promise.count += 1
+    }
+  }
 }
 
 tick {
-  sat(ticks += 1)
   if let gamepad = gamepads[0] { manual = true }
-  for i in 0..3 { flash[i] = max(flash[i] - 1, 0) }
-  if aim == 0 { aim = 10 + Random.below(draw = next_random(plunge), n = 51) }
   var buttons: u32 = 0
   if let stick = gamepads[0] {
     buttons = u32(stick.buttons)
   } else if not manual {
-    buttons = state.script()
+    buttons = now.script()
   }
-  left = Field.flip(before = left.spring, right = false, down = (buttons & west) != 0)
-  right = Field.flip(before = right.spring, right = true, down = (buttons & east) != 0)
-  if not live and not serve.running {
-    if (buttons & 1) != 0 {
-      charge = clamp(charge + 1)
-    } else if charge > 0 {
-      state.enter(Table.Body(v = (0, -2.1 - charge * 0.03), serving = true))
-      charge = 0
-      live = true
-    }
+  buttons = buttons & (both + 1)
+  // A hand moved, so what comes is no longer what the toy shows.
+  if buttons != held or is_touched {
+    held = buttons
+    is_touched = false
+    wrap(future += 1)
+    parted = now.ticks
+    lost = lead
+    state.drop_beads()
+    cut = here
+    lead = 0
   }
-  if live { sat(age += 1) }
-  let pair = multiball.running
-  time_left = clamp(if pair then multiball.ticks_left else 0)
-  state.let_in(next_random(sky))
-  state.kick()
-  state.play(next_random(plunge))
-  if not live { return }
-  let there = state.balls()
-  if pair and there < 2 {
-    multiball.stop()
-    state.settle()
+  now.advance(legs = legs, buttons = held)
+  lead = max(lead - 1, 0)
+  state.foresee_more()
+  here.count = 0
+  for b in now.bodies[0..now.count] {
+    if not is_ball(kind = b.kind) or here.count == strings { continue }
+    here.balls[here.count] = b.p
+    here.count += 1
   }
-  if there > 0 { return }
-  // Who loses the ball at once gets it back.
-  if age < 90 { state.enter(Table.Body(v = (0, -3), serving = true)) } else { state.drain() }
+}
+
+example {
+  let own = stack(State)
+  let pads = stack([Gamepads.Gamepad?; 1])
+  own.stage(who = 0, scene = .hail, seed = 33)
+  tick(own = &own, gamepads = &pads)
+  let first = own.now.bodies[8]
+  own.now.eclipse()
+  own.now.time_left = 500
+  own.now.kicks = 3
+  own.now.stock = 0
+  own.now.flash[1] = glow
+  own.stage(who = 0, scene = .hail, seed = 33)
+  own.now.time_left == 0 and own.now.stock == 3 and own.now.thrown[1] == none
+  own.now.flash[1] == 0 and own.now.kicks == 0
+  tick(own = &own, gamepads = &pads)
+  own.now.bodies[8].p == first.p and own.now.bodies[8].v == first.v
+}
+
+// A served ball and two simultaneous returns must wait without being counted or lost.
+example {
+  let own = stack(Game)
+  let legs = stack([Table.Leg; ways])
+  own.count = 0
+  own.waiting = 3
+  own.enter(Table.Body())
+  own.enter(Table.Body(p = (-10.25, -18), kind = .meteor))
+  own.enter(Table.Body(p = (-1, -6)))
+  own.enter(Table.Body(p = (1, -6)))
+  own.play(legs = legs, roll = 7)
+  own.balls() == 3 and own.ledger.sunk == 2
+  own.let_in(0)
+  own.count == 2 and own.waiting == 3
+  own.bodies[0].p.y = 18
+  own.bodies[1].p.x = -8
+  own.let_in(0)
+  own.count == 4 and own.waiting == 0 and own.balls() == 4
+  own.bodies[2].serving and own.bodies[3].p == (-10.25, -18)
+  own.bodies[3].p.y = -15
+  own.let_in(0)
+  own.count == 5 and own.balls() == 4
+}
+
+// A full event budget in the glasses used to leave the flippers one tick ahead of the rest of the table. What was
+// played before the budget ran out has to count, or a table that is too full once would stand still for good.
+example {
+  let own = stack(Game)
+  let legs = stack([Table.Leg; ways])
+  own.begin_scene(scene = .avalanche, seed = 5)
+  own.budget = 1
+  let tip = own.left.rail.b
+  own.left = Field.flip(before = own.left.spring, right = false, down = true)
+  own.enter(Table.Body(p = (-4, 18.2)))
+  own.enter(Table.Body(p = (0, -6)))
+  own.enter(Table.Body(p = (2, 25)))
+  own.play(legs = legs, roll = 1)
+  own.told.stalled and own.told.left > 0
+  own.left.rail.b == tip and own.ledger.came == 63
+  // Too few for the whole tick, but not for nothing.
+  var gets_on = false
+  for k in 1..=30 {
+    own.budget = k * 20
+    own.play(legs = legs, roll = 1)
+    if own.told.stalled and own.told.left > 0 and own.told.left < 1 { gets_on = true }
+  }
+  gets_on
+  own.budget = 4096
+  own.play(legs = legs, roll = 1)
+  own.told.left == 0 and own.ledger.drained == 1 and own.ledger.sunk == 1
+}
+
+// Every promise comes true while no hand moves, through meteors, impacts and an eclipse that ends.
+example {
+  let own = stack(State)
+  let pads = stack([Gamepads.Gamepad?; 1])
+  own.stage(who = 0, scene = .crush, seed = 3)
+  own.now.eclipse()
+  own.now.time_left = 40
+  own.manual = true
+  for t in 0..70 { tick(own = &own, gamepads = &pads) }
+  own.lead == 60 and own.future == 1
+  let at = own.now.ticks + 50
+  let is = stack(Sums)
+  for t in 0..50 { tick(own = &own, gamepads = &pads) }
+  own.now.sum_up(to = &is)
+  own.now.ticks == at and parting(a = own.promises[at % promised].sums, b = is) == none and own.future == 1
 }
