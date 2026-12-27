@@ -58,7 +58,7 @@ export enum Fault: u8 {
 export enum Scene: u8 {
   serve = 0           /// All balls fly up in their own directions.
   seam = 1            /// One ball flies into the seam between four bricks, and the others beside it at both sides.
-  rack = 2            /// All balls rest in a triangle but for one that comes from below.
+  rack = 2            /// One fast ball strikes a bank of resting balls from below.
   rain = 3            /// All balls fly down side by side, as fast as each other.
 }
 
@@ -370,13 +370,16 @@ fn start(scene: Scene, i: u32 in 0..most, n: u32 in 1..=most, draw: u32x2) -> St
       return Start(at = place, way = (to.x * speed, -to.y * speed))
     }
     seam {
-      let side = i32(i % 2) * 2 - 1
-      let off = fixed64(i / 2 + i % 2) * side
-      return Start(at = (off * 0.5, fixed64(i / 64) * 0.5), way = (0, -speed))
+      // Start each row at the seam, then alternate left and right. At capacity the
+      // outermost centre is 15.62, and the bottom row clears even a centred paddle.
+      let slot = i % per_row
+      let side = i32(slot % 2) * 2 - 1
+      let off = fixed64(slot / 2 + slot % 2) * side
+      return Start(at = (off * 0.355, place.y), way = (0, -speed))
     }
     rack {
-      if i == 0 { return Start(at = (0.05, 7), way = (0, -speed * 4)) }
-      return Start(at = place - (0, 0.4), way = (0, 0))
+      if i == 0 { return Start(at = (0.05, 7.35), way = (0, -speed * 4)) }
+      return Start(at = place - (0, 0.1), way = (0, 0))
     }
     rain { return Start(at = place, way = (0, speed)) }
   }
@@ -526,6 +529,21 @@ example {
   tick(own = &plain)
   tick(own = &looking, player = Gamepads.Gamepad(buttons = .north))
   plain.paddle == looking.paddle and plain.idle == looking.idle
+}
+
+// A serve must begin at rest with respect to every spring. No contact energy was charged at launch.
+example {
+  let own = stack(State)
+  own.asked = most
+  let push = stack([fixed64x2; most])
+  let scenes: [Scene] = [.seam, .rack, .serve, .rain]
+  for scene in scenes {
+    own.scene = scene
+    own.launch(seed = (1, 2))
+    let forces = own.push_all(clock = 0, paddle = 0, push = &push, touched = stack([bool; bricks]))
+    all(for p in own.at { not is_lost(at = p) })
+    forces.stored == 0 and forces.touches == 0
+  }
 }
 
 world court {
