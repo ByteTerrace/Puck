@@ -453,6 +453,8 @@ world moon {
   Flight(pad = gamepad)
   port twin from twin.verified
   Look(flight = Flight, pad_input = gamepad, twin = twin)
+  Regolith(flight = Flight)
+  export sound = Regolith.sound
   export launch = Flight.launch
   export dial = Flight.dial
   export show = Look.show
