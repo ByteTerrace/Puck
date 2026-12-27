@@ -6,6 +6,7 @@ import Chances
 import Constants
 import Core
 import Draft
+import Edges
 import Indexing
 import Lists
 import Operators
@@ -21,7 +22,13 @@ import Writing
 const nowhere: u32 = Core.nowhere
 
 /// How often a loop may turn, as its head says it.
-export struct Limit { count: u32 = 0 is_free: bool = false other: u32 = nowhere is_there: bool = false }
+export struct Limit {
+  count: u32 = 0
+  is_free: bool = false
+  other: u32 = nowhere
+  is_there: bool = false
+  node: u32 = nowhere       /// Where the number stands.
+}
 
 /// What stands around a loop whose `bound` has an `else`: that is behind [past], and [around] both.
 export struct Past { around: u32 = nowhere past: u32 = nowhere }
@@ -38,7 +45,8 @@ export positional fn limit(c: &Writing.Writer, node: u32, other: u32) -> Limit {
     Rooms.no_bound(&c, node)
     return Limit(count = 1, is_there = true)
   }
-  return Limit(count = clamp(end.near(), 1, greatest(u32)), other = other, is_there = true)
+  let count: u32 = clamp(end.near(), 1, greatest(u32))
+  return Limit(count = count, other = other, is_there = true, node = node)
 }
 
 /// Begins what stands around a loop with the limit [own]. Past the last turn that is allowed the `else` runs, which finds
@@ -367,6 +375,26 @@ positional fn counted(c: &Writing.Writer, over: Range, parts: Each) {
   let _ = c.draft.check(.trips, stack([trips]), 0, if parts.until == nowhere then parts.from else parts.until, nowhere)
 }
 
+// Tells a `bound` without an `else` that a range between two known numbers takes more turns than. In a script one that
+// waits can stop in every turn, so it may be right to take fewer.
+positional fn too_short(c: &Writing.Writer, over: Range, own: Limit, node: u32) {
+  if own.node == nowhere or own.other != nowhere { return }
+  let d = &c.draft
+  let from = d.constant(over.from) else { return }
+  let until = d.constant(over.until) else { return }
+  let turns = Edges.minus(until, from)
+  if turns.near() <= own.count { return }
+  if any(for at in node..max(node, c.s.tree.node(node).next) { c.s.kind(at) == .Wait }) { return }
+  c.s.book.number = u32(clamp(turns.near(), 1, greatest(u32)))
+  c.s.tell(
+    .R009,
+    own.node,
+    "This loop takes {number} turns, more than its bound\nhelp: Raise the bound, or leave it out.\nplaceholder: {number}",
+    "",
+    "",
+  )
+}
+
 /// Begins the turns of the `for` [node] over [over] with the limit [own], which carry [changed], and gives the names of a
 /// turn what that has. The body is read behind this.
 export positional fn each_opens(
@@ -392,6 +420,7 @@ export positional fn each_opens(
     if not over.is_right and not d.is_dead { c.s.missed(node) }
     let until = if over.is_right then over.until else d.unknown_value(type)
     if not own.is_there and over.is_right { counted(&c, over, parts) }
+    if over.is_right and over.over == .numbers { too_short(&c, over, own, node) }
     let flags: Core.Traits = if own.is_there then .counts | .limited else .counts
     let step = Core.Step(op = .loop, flags = flags, type = type, node = node, number = own.count)
     let at = d.begin_loop(step, stack([from, until]), type, changed)

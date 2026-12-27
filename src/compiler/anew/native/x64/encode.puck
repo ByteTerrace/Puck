@@ -150,6 +150,8 @@ positional fn enter(w: &Seats.Work, steps: &Lists.List(Unwinding.Step)) {
 }
 
 positional fn exit(w: &Seats.Work) {
+  // What an instruction borrowed can be a register of the caller, and behind the return nobody gives it back.
+  if w.borrowed != 0 { w.owes = true }
   if not w.frame.framed { return }
   // What stands: rbp and what it is, the registers, and the room.
   var stands: u32 = sat(sat(2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
@@ -163,6 +165,8 @@ positional fn exit(w: &Seats.Work) {
     framing(&w, on_register("pop", r), stands, sat(stands - 1))
     stands = sat(stands - 1)
   }
+  // Only rbp and what it is still stand, so rsp is where the function got it.
+  if stands != 2 { w.owes = true }
   framing(&w, on_register("pop", Seats.rbp), stands, 0)
 }
 
@@ -742,6 +746,7 @@ positional fn attempt(
   if w.stuck { return false }
   w.n.aside = false
   if w.differs { s.differs = true }
+  if w.owes { out.fault = .owes }
   if out.fault == .none { finish(&w, &s, &homes, first, &steps, &out) }
   return true
 }

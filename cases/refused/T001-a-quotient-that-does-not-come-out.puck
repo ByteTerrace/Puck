@@ -1,0 +1,8 @@
+// What is left of the fraction is gone before the quotient is a `fixed64`.
+module AQuotientThatDoesNotComeOut
+
+const across = 8
+
+fn placed(n: i32 in 8..100) -> fixed64 {
+  return n / across // says T001
+}

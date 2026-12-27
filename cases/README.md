@@ -59,7 +59,7 @@ fn left(bag: u32, taken: u32) -> u32 {
   `// says X010 by measure` weighs the blocks of `workload` as `puckc measure`
   does before it times them.
 - `// edits mend it` applies edits in rounds. Any remaining diagnostics fail
-  the case. Review `--say` output before keeping it; it records current
+  the case. Review `--update-cases` output before keeping it; it records current
   behaviour, including mistakes.
 
 ## A state from before
@@ -75,9 +75,9 @@ A line such as `// puckc rename Near.closer is_closer` makes that edit in a
 copy of `NAME.puck` in the folder of the run, without these lines. After all of
 them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
 `change` work. Without that file any command that takes a path last does,
-such as `// puckc find "y << n"`: it has to end without an error and leave
+such as `// puckc ask Boat.tick --code`: it has to end without an error and leave
 the program as it is. A command that has to fail says so behind it, with a
-text that it has to say, as in `// puckc link --out src fails "it is a folder"`.
+text that it has to say, as in `// puckc link --platform windows --out-file out/each fails "it is a folder"`.
 A command that writes has `--out out/own`: that stands for a folder which no other
 run of the cases has.
 

@@ -93,6 +93,11 @@ positional fn tell_fault(
     told.write(letters[0..count])
     return begins(&told, "` on ", target, ". Report with the smallest failing program")
   }
+  if made == .owes {
+    told.write("room puckc bug: `")
+    told.write(name)
+    return begins(&told, "` returns with a register or the stack of its caller lent on ", target, ". Report with the smallest failing program")
+  }
   if chosen == .shader {
     return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")
   }

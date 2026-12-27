@@ -24,6 +24,7 @@ export enum Fault: u8 {
   room = 1             /// The source had no room.
   instruction = 2      /// A note fits no instruction of the processor.
   frame = 3            /// The frame is too large for the processor.
+  owes = 5             /// It would return without what the registers or the stack pointer of its caller held.
   lacks = 4            /// An instruction was to be written that the target does not have ([Code.missing]).
 }
 
