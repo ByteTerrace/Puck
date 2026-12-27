@@ -378,12 +378,18 @@ fn blame(own: &State, rule: Rule, at: u32, is: i64, due: i64) {
 fn audit(own: &State) {
   var twice: i64 = own.dust
   for i in 0..own.count { sat(twice += own.pieces[i].pane.twice) }
-  if twice != Glass.sheet { own.blame(rule = .area, at = own.count, is = twice, due = Glass.sheet) }
   let nth = own.ticks % own.count
   own.audited = nth
   let pane = &own.pieces[nth].pane
-  let anew = Glass.twice_area(of = pane)
+  // Sum signed trapezoids independently of the shoelace sum used to make a pane.
+  var anew: i64 = 0
+  for i in 0..pane.count {
+    let a = pane.corners[i]
+    let b = if i + 1 < pane.count then pane.corners[i + 1] else pane.corners[0]
+    anew += (i64(a.x) + b.x) * (i64(b.y) - a.y)
+  }
   if anew != pane.twice { own.blame(rule = .kept, at = nth, is = pane.twice, due = anew) }
+  if twice != Glass.sheet { own.blame(rule = .area, at = own.count, is = twice, due = Glass.sheet) }
   if not Glass.is_convex(of = pane) { own.blame(rule = .shape, at = nth, is = pane.count, due = 0) }
   // The multiples of the plastic number's powers lie evenly over the sheet.
   let across = (i64(wrap(own.ticks * 3242174889)) * (2 * Glass.half)) >> 32
@@ -400,6 +406,13 @@ fn audit(own: &State) {
   }
   if deep > 1 { own.blame(rule = .twice, at = nth, is = deep, due = 1) }
   if near == 0 { own.blame(rule = .hole, at = nth, is = 0, due = 1) }
+}
+
+example {
+  let own = stack(State)
+  own.pieces[0].pane.twice = 1
+  own.audit()
+  own.fault.rule == .kept and own.fault.due == Glass.sheet
 }
 
 // ---- Hands on the world
