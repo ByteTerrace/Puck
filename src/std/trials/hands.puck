@@ -4,28 +4,18 @@
 /// the way of real devices: the reports of a real gamepad, its driver, [Devices], and the record that the node gives to
 /// a seat. A pad leaves in the middle of a press, and another comes.
 ///
-///     property(seed: u64) {
-///       let own = stack(Court.State)
-///       let text = stack([u8; Hands.room])
-///       let hand = stack(Hands.Hand)
-///       hand.take(&text, Hands.Plan(world = "court", seed = seed, mood = .eager))
-///       for _ in 0..900 {
-///         hand.next()
-///         Court.tick(&own, player = hand.gamepad(player = 0))
-///         own.wrong.what == .none
-///       }
-///     }
+///     puckc hand worlds/stroll --watch Stroll.fault --seeds 40 --mood eager
 ///
-/// Put that into a file of its own beside the world. [Devices] is raw, and what a world runs may not use it.
+/// plays a world with forty of them and keeps the replay of each after which that field is another one. The replay says
+/// the seed, and `puckc run <world> --fresh --replay <file>` shows in a window what it found.
 ///
-/// `puckc hand <world> --seed <n>` writes the same text, so a seed that a property names can be watched in a window. A
-/// world has its own draws besides, which a replay repeats by its `seed` and a property begins at zero: only what the
-/// hand does is the same in both.
+/// The world plays with the seed of the hand too, so each hand meets another one.
+///
+/// A module that judges devices, and is no part of a world, can hold a hand itself: [take] it, and call [next] for each
+/// tick. A world cannot, not even in its tests, as [Devices] is raw.
 module Hands
-import Bindings
 import Devices
 import Gamepads
-import PlayerDevices
 import ReplayFiles
 import ReplayedDevices
 import SplitMix64
@@ -114,17 +104,37 @@ positional fn some_bit(all: u32, from: u32) -> u32 in 0..32 {
   return 0
 }
 
+/// The seed that the world plays with, as a replay has it: that of the hand in base 16, so that another hand meets
+/// another world. [digits] has room for it.
+export positional fn seed_of(seed: u64, digits: &[u8; 16]) -> [u8] {
+  for i in 0u32..16 {
+    let one = u8((seed >> ((15 - i) * 4)) & 15)
+    digits[i] = if one < 10 then '0' + one else 'a' + (one - 10)
+  }
+  let first = first_position(for c in digits where c != '0') else 15
+  return digits[first..]
+}
+
+example {
+  let digits = stack([u8; 16])
+  seed_of(23, digits) == "17"
+  seed_of(0, digits) == "0"
+  seed_of(greatest(u64), digits) == "ffffffffffffffff"
+}
+
 /// Writes the replay of [plan].
 export positional fn write(to: &Texts.Writer, plan: Plan) {
   let mood = u32(plan.mood)
   let habit = habits[mood]
-  to.write("# A ")
+  to.write(if mood == 1 then "# An " else "# A ")
   to.write(moods[mood])
   to.write(" hand with the seed ")
   to.write_number(plan.seed)
   to.write(".\nworld ")
   to.write(plan.world)
-  to.write("\nseed 7\n\n1 size 1280 720\n")
+  to.write("\nseed ")
+  to.write(seed_of(plan.seed, stack([u8; 16])))
+  to.write("\n\n1 size 1280 720\n")
   var here: u32 = 0
   let held = stack([u32; 4])
   var keys_down: u32 = 0
@@ -240,18 +250,6 @@ export fn has(own: &Hand, player: u32 in 0..4) -> bool { return own.devices.has(
 export fn gamepad(own: &Hand, player: u32 in 0..4) -> Gamepads.Gamepad {
   if not own.devices.has(player = player) { return Gamepads.Gamepad() }
   return own.devices.gamepad_of(player = player, now = own.now(), all = true)
-}
-
-/// What a seat for a `PlayerDevices.State` gets.
-export fn all_of(own: &Hand, player: u32 in 0..4) -> PlayerDevices.State {
-  if not own.devices.has(player = player) { return PlayerDevices.State() }
-  return own.devices.devices_of(player = player, now = own.now(), moves = true)
-}
-
-/// What a seat for a `Bindings.Given` gets by the table [binds]. [reader] is of this player and this table.
-export fn given(own: &Hand, reader: &Bindings.Reader, binds: [Bindings.Bind], player: u32 in 0..4) -> Bindings.Given {
-  if not own.devices.has(player = player) { return Bindings.Given() }
-  return own.devices.given_of(reader = &reader, binds = binds, player = player, now = own.now())
 }
 
 // Each mood writes a replay that can be read, whatever the seed is, and two hands with one seed do the same.

@@ -88,18 +88,21 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   let folder = if o.out != "" then o.out else m.room.joined(["out/hand/", o.world])
   let still = m.room.joined([folder, "/still"])
   // Nobody is there in this one. What the field is then is what it has to stay.
-  let quiet = held(&m, o, still, ["--ticks", "2"]) else {
+  let quiet = held(&m, o, still, "7", ["--ticks", "2"]) else {
     let _ = refuse("this has not played, or its state has no", o.watch)
     return 2
   }
   var found: u32 = 0
   let first_seed = o.plan.seed
+  let digits = stack([u8; 16])
   for nth in 0..o.seeds {
     o.plan.seed = wrap(first_seed + nth)
     let text = written(&m, &room, o.plan) else { return too_long() }
     let name = m.room.joined([folder, "/", Hands.name_of(o.plan.mood), "-", m.room.decimal(o.plan.seed), ".replay"])
     if not m.write(name, text, false) { return Workspace.cannot(&m, "write", name) }
-    let ends = held(&m, o, m.room.joined([folder, "/run"]), ["--replay", name]) else "  It did not come to its end.\n"
+    let seed = m.room.copy(Hands.seed_of(o.plan.seed, digits))
+    let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, ["--replay", name])
+        else "  It did not come to its end.\n"
     if ends == quiet {
       Shell.remove(name)
       continue
@@ -130,14 +133,22 @@ positional fn written(m: &Shell.Shell, room: &[u8], plan: Hands.Plan) -> [u8]? {
 
 // Plays the world from its first tick, and returns the lines of its last state that begin with the field, or `none` if
 // it did not end or has none.
-positional fn held(m: &Shell.Shell, o: Asked, out: [u8], how: [[u8]]) -> [u8]? {
+positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]]) -> [u8]? {
   let words = stack(Lists.List(Shell.Path))
-  for one in stack([o.path, "--fresh", "--headless", "--seed", "7", "--out", out]) {
+  for one in stack([o.path, "--fresh", "--headless", "--seed", seed, "--out", out]) {
     m.room.push(&words, Shell.Path(text = one))
   }
   for one in how { m.room.push(&words, Shell.Path(text = one)) }
   let told = stack(Lists.List(u8))
-  if Running.play_with(&m, words.used(), &told) != 0 { return none }
+  let silent = stack(Running.Watcher(
+    given = null,
+    begun = null,
+    stopped = null,
+    ended = null,
+    seconds = 0,
+    quiet = true,
+  ))
+  if Running.play_watched(&m, words.used(), &told, address(silent)) != 0 { return none }
   let all = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([out, "/run"]), true, &all) { return none }
   let store = all.get(0) else { return none }

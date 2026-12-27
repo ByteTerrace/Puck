@@ -137,6 +137,7 @@ Which of two neighbours to take:
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
+  [Hands](trials/hands.puck) are random players, each a replay by its seed; `puckc hand` plays a world with many of them.
   [Findings](trials/findings.puck) is what a compute pass found that checked a tick, for `capture` to tell.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
