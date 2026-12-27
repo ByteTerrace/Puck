@@ -142,7 +142,7 @@ tick {
     let track = &tracks[cursor_track]
     let space = PlayerDevices.is_down(devices = devices, key = 57)
     if track.is_on and track.id == k {
-      if not by_key and devices.pad_left {
+      if (by_key and devices.blurred) or (not by_key and devices.pad_left) {
         track = Track()
         wrap(lost += 1)
       } else {
@@ -679,6 +679,18 @@ example {
   own.pos = (0, -1)
   tick(own = &own, players = seats)
   seats[0] = PlayerDevices.State(pad_left = true)
+  own.pos = (0, 1)
+  tick(own = &own, players = seats)
+  own.count == 1 and own.lost == 1
+}
+
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(down = (1u64 << 57, 0, 0, 0))
+  own.pos = (0, -1)
+  tick(own = &own, players = seats)
+  seats[0] = PlayerDevices.State(blurred = true)
   own.pos = (0, 1)
   tick(own = &own, players = seats)
   own.count == 1 and own.lost == 1

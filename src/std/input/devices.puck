@@ -193,6 +193,7 @@ export struct Keys {
   buttons: u16
   clicked: u16
   here: bool                   /// Whether somebody used one of them.
+  blurred: bool
   is_over: bool                /// Whether the pointer was seen, which is at [pointer] in pixels.
   pointer: [i32; 2]
   /// Fingers and pens on the screen, in pixels, and the mouse while its left button is down.
@@ -290,6 +291,7 @@ positional fn renew(state: &Connected) {
     if k != 0 { continue }
     let keys = &state.keys
     keys.down = 0
+    keys.blurred = false
     keys.struck = 0
     keys.moved = 0
     keys.wheels = 0
@@ -834,6 +836,7 @@ positional fn let_go(state: &Connected, time: u32) {
     one.is_told = false
   }
   keys.contacts.lift()
+  keys.blurred = true
   keys.down = 0
   keys.buttons = 0
   keys.composed_count = 0
@@ -995,6 +998,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
     gamepad = state.gamepad_of(player = player, now = now, all = false),
     took = slot.took,
     pad_left = slot.left,
+    blurred = player == 0 and state.keys.blurred,
     missed_touches = slot.missed_touches,
   )
   if slot.is_here and (slot.power != .unknown) {
@@ -1243,6 +1247,7 @@ export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
   if player != 0 { return }
   let keys = &state.keys
   keys.struck = 0
+  keys.blurred = false
   keys.moved = 0
   keys.wheels = 0
   keys.clicked = 0
@@ -1754,4 +1759,18 @@ example {
   after.pad_left and after != ordinary.devices_of(player = 0, now = 32000, moves = false)
   t.state.rest(player = 0, now = 32000)
   not t.state.devices_of(player = 0, now = 48000, moves = false).pad_left
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.key, 57, 0, 1, 1)
+  not t.takes()
+  t.state.rest(player = 0, now = 16000)
+  t.says(.window, u16(Told.blur), 0, 0, 17)
+  not t.takes()
+  let after = t.state.devices_of(player = 0, now = 32000, moves = false)
+  after.blurred and after.down == 0
+  t.state.rest(player = 0, now = 32000)
+  not t.state.devices_of(player = 0, now = 48000, moves = false).blurred
 }

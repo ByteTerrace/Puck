@@ -29,6 +29,7 @@ export struct State {
   power: GamepadModels.Power = .unknown
   charge: u8 in 0..=100 = 0        /// What the battery of the gamepad has, in percent, if its [State.power] is known.
   pad_left: bool = false           /// The gamepad left, even if another one is here already.
+  blurred: bool = false            /// The window lost keyboard focus since the last tick.
   missed_touches: u32 = 0          /// New contacts that found all [touches_most] places taken since the last tick.
 }
 
