@@ -5,6 +5,7 @@
 module Lens
 import Bounces
 import Gamepads
+import Histories
 import Letters
 
 input court: Court
@@ -41,7 +42,7 @@ export state {
   contacts: [Contact; most_drawn]
   drawn: u32 in 0..=most_drawn = 0
   crowd: [[u32; across]; down] = 0
-  history: [Past; past]
+  history: Histories.History(Past, past)
   traces: [[fixed64x2; steps]; traced] = fixed64x2(100)
   pair: Pair
   says: u32x3 = (0, 0, 0)                       /// the numbers beside the words of a view
@@ -92,7 +93,7 @@ tick {
   was_down = is_down
   if view == .none { return }
   wrap(ticks += 1)
-  history[ticks % past] = Past(off = court.off, pairs = court.pairs, is_back = court.is_back)
+  history.add(tick = court.clock, entry = Past(off = court.off, pairs = court.pairs, is_back = court.is_back))
   for i in 0..traced { traces[i][ticks % steps] = if i < court.balls then court.at[i] else fixed64x2(100) }
   match view {
     none { }
@@ -162,7 +163,7 @@ pass marks: graphics(screen, blend = over) {
       let part = k / past
       let x = (float32(k % past) - 128) * 0.12
       // The oldest tick stands on the left.
-      let it = latest(history[(latest(ticks) + 1 + k % past) % past])
+      let it = latest(history.entries[(latest(history.next) + k % past) % past])
       let ink: float32x4 = if it.is_back then (1, 0.5, 0.25, 0.95) else (0.35, 0.8, 1, 0.95)
       if part == 0 {
         let high = clamp(float32(it.off) / float32(Court.energy_slack), -1.2, 1.2) * -2.5

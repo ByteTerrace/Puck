@@ -223,7 +223,8 @@ fn pair_up(
 export fn digest(own: &State) -> u64 {
   var all: u64 = hash(own.balls, own.clock)
   for i in 0..own.balls { wrap(all += hash((own.at[i].x, own.at[i].y, own.way[i].x, own.way[i].y), i)) }
-  for k in 0..bricks { wrap(all += hash((own.met[k], own.gone[k]), k + most)) }
+  // No capacity has a part in it: an edit that raises one leaves a round as it is.
+  for k in 0..bricks { wrap(all += hash((own.met[k], own.gone[k]), k + (1 << 24))) }
   return all
 }
 
@@ -344,6 +345,9 @@ fn behind(own: &State) {
 
 // Holds the state against what the way there wrote down for this tick.
 fn compare(own: &State) {
+  // On the way back the bricks are counted one by one, and here all at once.
+  let standing = count(for g in own.gone where g == 0)
+  if standing != own.left { own.note(what = .bricks, number = own.left) }
   if own.clock % stride != 0 { return }
   wrap(own.undone += 1)
   if own.marks[own.clock / stride] != own.digest() { own.note(what = .back, number = own.clock / stride) }
@@ -521,5 +525,6 @@ world court {
   export sum_up = Court.sum_up
   export show = Lens.show
   export deepest = Lens.deepest
-  budget { cpu 2 MiB, gpu 2 MiB }
+  // An edit needs room for the program before it and the one after it at once.
+  budget { cpu 4 MiB, gpu 2 MiB }
 }
