@@ -20,12 +20,15 @@ import Core
 import Draft
 import Edges
 import Exacts
+import Gathering
 import Grammar
 import Kinds
 import Lists
 import Modules
+import Naming
 import Opens
 import Operators
+import Rooms
 import Said
 import Spans
 import Types
@@ -745,7 +748,7 @@ positional fn no_value(c: &Checking.Checking, node: u32, what: Modules.Meaning) 
     }
     built_in {
       if text == "print" or c.kind(c.tree.parent(node)) == .Invoke { return c.broken() }
-      Calling.unknown_name(&c, node, text)
+      Naming.unknown_name(&c, node, text)
     }
     cell {
       c.tell(
@@ -757,7 +760,7 @@ positional fn no_value(c: &Checking.Checking, node: u32, what: Modules.Meaning) 
         "",
       )
     }
-    field, input { Calling.unreachable(&c, node, text, what) }
+    field, input { Naming.unreachable(&c, node, text, what) }
     module { c.tell(.N008, node, "Expected a value, but `{a}` is a module\nplaceholder: 0", text, "") }
     script {
       c.tell(
@@ -768,7 +771,7 @@ positional fn no_value(c: &Checking.Checking, node: u32, what: Modules.Meaning) 
         "",
       )
     }
-    else { Calling.unknown_name(&c, node, text) }
+    else { Naming.unknown_name(&c, node, text) }
   }
   return c.broken()
 }
@@ -822,7 +825,7 @@ positional fn of_module(c: &Checking.Checking, node: u32) -> Checking.Found {
   let base = c.first(node)
   let at = c.module_named(c.name(base, 0))
   if at == nowhere {
-    Calling.unknown_name(&c, base, c.word(base, 0))
+    Naming.unknown_name(&c, base, c.word(base, 0))
     return c.broken()
   }
   let there = Typing.meant(&c, node, 3)
@@ -835,7 +838,7 @@ positional fn of_module(c: &Checking.Checking, node: u32) -> Checking.Found {
     c.tell(.N008, node, "Expected a value, but `{a}` is a type\nplaceholder: 0", name, "")
     return c.broken()
   }
-  let near = Calling.nearest_shown(&c, &m, .constant, name)
+  let near = Naming.near_shown(&c, &m, .constant, name)
   c.tell_at(
     .N010,
     c.tree.node(node).end - 1,
@@ -923,7 +926,7 @@ positional fn no_member(c: &Checking.Checking, node: u32, found: Checking.Found)
     c.tell(.N010, node, "`{a}` has no member `{b}`", "integer", name)
     return c.broken()
   }
-  Calling.no_member(&c, last_token(&c, node), found.type, name)
+  Naming.no_member(&c, node, found.type, name)
   return c.broken()
 }
 
@@ -1097,7 +1100,7 @@ positional fn borrowed(c: &Checking.Checking, node: u32, around: u32) -> Checkin
   if found.is == .broken { return found }
   if found.is == .place {
     if not found.writes {
-      Calling.cannot_borrow(&c, node, around)
+      Naming.cannot_borrow(&c, node, around)
       return c.broken()
     }
     return found
@@ -1660,7 +1663,7 @@ export positional fn statement(c: &Checking.Checking, node: u32) depth most_deep
         c.draft.stop(Core.Step(op = .discard), [])
       }
     }
-    Wait, Until { Calling.no_script(&c, node) }
+    Wait, Until { Rooms.no_script(&c, node) }
     else { }
   }
 }
@@ -1671,7 +1674,7 @@ export positional fn statement(c: &Checking.Checking, node: u32) depth most_deep
 export positional fn declare(c: &Checking.Checking, local: Draft.Local, token: u32) -> u32 {
   var own = local
   own.name = c.run(c.tree.tokens.text(token))
-  Calling.is_free(&c, own.name, token)
+  Naming.is_free(&c, own.name, token)
   // The place that assigns to its members takes it apart.
   let is_split = own.changes
       and own.stands == .value
@@ -1703,7 +1706,7 @@ positional fn bind(c: &Checking.Checking, node: u32) {
   let token = c.tree.node(node).first + 1
   if Typing.is_type(c.kind(part)) {
     if changes and Typing.is_population(&c, part) {
-      Calling.local_population(&c, node, part)
+      Rooms.no_local_population(&c, node, part)
       return
     }
     type = Typing.said(&c, part, .local)
@@ -2050,7 +2053,7 @@ positional fn assign_there(c: &Checking.Checking, node: u32, one: u32) {
   if to.is_there {
     let own = c.draft.locals.get(to.local) else Draft.Local()
     if not own.changes {
-      Calling.cannot_assign(&c, one, own)
+      Naming.cannot_assign(&c, one, own)
       let _ = value(&c, from, to.type)
       return
     }
@@ -2060,12 +2063,12 @@ positional fn assign_there(c: &Checking.Checking, node: u32, one: u32) {
   }
   let found = expression(&c, one, 0)
   if found.is != .place {
-    if found.is != .broken { Calling.cannot_write(&c, one, found) }
+    if found.is != .broken { Naming.cannot_write(&c, one, found) }
     let _ = value(&c, from, 0)
     return
   }
   if not found.writes {
-    Calling.cannot_write(&c, one, found)
+    Naming.cannot_write(&c, one, found)
     let _ = value(&c, from, found.type)
     return
   }
@@ -2177,7 +2180,7 @@ positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around
   if to.is_there {
     let own = d.locals.get(to.local) else Draft.Local()
     if not own.changes {
-      Calling.cannot_assign(&c, x, own)
+      Naming.cannot_assign(&c, x, own)
       let _ = value(&c, y, to.type)
       return
     }
@@ -2188,7 +2191,7 @@ positional fn step_by(c: &Checking.Checking, node: u32, becomes: Core.Op, around
   }
   let found = expression(&c, x, 0)
   if found.is != .place or not found.writes {
-    if found.is != .broken { Calling.cannot_write(&c, x, found) }
+    if found.is != .broken { Naming.cannot_write(&c, x, found) }
     let _ = value(&c, y, 0)
     return
   }
@@ -2458,7 +2461,7 @@ positional fn limit(c: &Checking.Checking, node: u32, other: u32) -> Limit {
   let r = &c.m.exacts
   let end = r.end(made.number)
   if not made.is_there or not r.is_whole(made.number) or end.near() < 1 or end.near() > greatest(u32) {
-    Calling.no_bound(&c, node, made)
+    Rooms.no_bound(&c, node)
     return Limit(count = 1, is_there = true)
   }
   return Limit(count = clamp(end.near(), 1, greatest(u32)), other = other, is_there = true)
@@ -2472,8 +2475,8 @@ positional fn turn(c: &Checking.Checking, node: u32) {
   let second = c.part(node, 1)
   let third = c.part(node, 2)
   let own = if second == body then Limit() else limit(&c, second, if third == body then nowhere else third)
-  if not own.is_there { Calling.unlimited(&c, node) }
-  if own.is_free { Calling.free_loop(&c, second) }
+  if not own.is_there { Rooms.unlimited(&c, node) }
+  if own.is_free { Rooms.loops(&c) }
   let fails = c.fails
   let around = if own.other == nowhere then nowhere else d.begin_way(Core.Step(op = .attempt, node = node, flags = .made), [])
   if around != nowhere { let _ = d.enter(around) }
@@ -3047,7 +3050,7 @@ positional fn named_arm(
     let run = c.run(name)
     let nth = first_position(for part in parts where part.name == run) else nowhere
     if nth == nowhere or c.kind(one) != .Name {
-      Calling.no_variant(&c, one, found.type, name)
+      Naming.no_variant(&c, one, found.type, name)
     } else {
       if (named[nth] else 0) != 0 {
         c.tell(
@@ -3071,7 +3074,7 @@ positional fn named_arm(
   let token = c.tree.node(names).first + 1
   if last == nowhere { return broken_arm(&c, arm) }
   if part.type == 0 {
-    Calling.holds_nothing(&c, names, found.type, c.text(part.name))
+    Rooms.holds_nothing(&c, names, c.text(part.name))
     return broken_arm(&c, arm)
   }
   if c.tree.tokens.text(token) == "_" { return }
@@ -3160,7 +3163,7 @@ positional fn numbered_arm(
           d.room.push(&to, Core.Way(region = region, low = end, high = end, node = one))
         }
       } else if not made.is_broken {
-        Calling.no_arm_number(&c, one)
+        Rooms.no_arm_number(&c, one)
       }
     }
     one = c.after(arm, one)
@@ -3292,7 +3295,7 @@ positional fn called(c: &Checking.Checking, node: u32, callee: u32, args: u32, w
     return c.broken()
   }
   if what.means != .nothing { return no_value(&c, callee, what) }
-  Calling.unknown_function(&c, callee, c.word(callee, 0))
+  Naming.unknown_function(&c, callee, c.word(callee, 0))
   all_of(&c, args)
   return c.broken()
 }
@@ -3365,7 +3368,7 @@ positional fn called_there(c: &Checking.Checking, node: u32, callee: u32, args: 
   if there.means == .constant {
     c.tell(.N008, callee, "Cannot call constant `{a}` as a function\nhelp: Remove the parentheses.", name, "")
   } else {
-    Calling.no_function(&c, callee, at, name)
+    Naming.no_function(&c, callee, at, name)
   }
   all_of(&c, args)
   return c.broken()
@@ -3440,7 +3443,8 @@ export positional fn call(
     all_of(&c, args)
     return c.broken()
   }
-  return Calls.made(&c, node, at, nodes, led, led_node, want)
+  if leads == 1 { nodes[0] = led_node else { } }
+  return call_made(&c, node, at, nodes, led, led_node, want)
 }
 
 // The call [node] of the function [at], whose arguments stand at [nodes] for each parameter.
@@ -3528,7 +3532,6 @@ positional fn call_made(
   }
   if not is_right { return c.broken() }
   Calling.claims(&c, own, of, values, node)
-  Calling.follows(&c, own, of, values, node)
   let type = Opens.closed(&c, own.gives, t.given, node)
   let made = hand_over(&c, node, Core.Step(op = .call, type = type, node = node, number = of, other = given), own, values, nodes, t.given)
   if type == 0 { return Checking.Found(is = .nothing) }
@@ -3559,7 +3562,6 @@ positional fn hand_over(
   }
   if blocks.count == 0 {
     let at = d.put(step, operands.used())
-    Calling.does(&c, step.number, node)
     return if step.type == 0 then nowhere else d.give(at, step.type)
   }
   // The variables that any of the blocks changes go through all of them.
@@ -3575,7 +3577,6 @@ positional fn hand_over(
   own.extra = d.handed.count
   for _ in blocks.used() { d.room.push(&d.handed, Core.Handed()) }
   let at = d.begin_way(own, operands.used())
-  Calling.does(&c, step.number, node)
   let fails = c.fails
   c.fails = nowhere
   var is_right = true
@@ -3603,7 +3604,7 @@ positional fn handed_for(c: &Checking.Checking, at: u32, node: u32, type: u32, c
     if found.is == .handed {
       let own = d.locals.get(found.at) else Draft.Local()
       if own.can_miss {
-        Calling.left_out(&c, node, own)
+        Naming.left_out(&c, node, own)
         return Core.Handed()
       }
       if not Calling.stands_for(&c, own.type, type) {
@@ -3612,7 +3613,7 @@ positional fn handed_for(c: &Checking.Checking, at: u32, node: u32, type: u32, c
       }
       return Core.Handed(is = .param, number = own.number)
     }
-    if found.is == .function { return Calling.by_name(&c, found.at, type, node) }
+    if found.is == .function { return Calling.by_its_name(&c, found.at, type, node) }
     if found.is != .broken { Calling.no_entry(&c, node) }
     return Core.Handed()
   }
@@ -3751,7 +3752,7 @@ positional fn read_blocks(c: &Checking.Checking, f: Modules.Function, nodes: [u3
 positional fn handed(c: &Checking.Checking, node: u32, own: Draft.Local, args: u32) -> Checking.Found {
   let d = &c.draft
   if own.can_miss {
-    Calling.left_out(&c, c.first(node), own)
+    Naming.left_out(&c, c.first(node), own)
     all_of(&c, args)
     return c.broken()
   }
@@ -3773,7 +3774,6 @@ positional fn chosen(c: &Checking.Checking, node: u32, found: Checking.Found, ar
   d.room.push(&values, found.value)
   if not take_all(&c, node, parts, args, "", &values) { return c.broken() }
   let made = d.put(step, values.used())
-  Calling.does(&c, at, node)
   if is.of == 0 { return Checking.Found(is = .nothing) }
   return Operators.value(&c, d.give(made, is.of), is.of)
 }
@@ -3805,7 +3805,7 @@ positional fn take_all(
   values: &Lists.List(u32),
 ) -> bool {
   let nodes: &[u32] = c.work.zeros(length(parts))
-  if not Calling.matched_parts(&c, node, parts, args, name, nodes) {
+  if not Calling.matched_parts(&c, node, parts, args, nodes) {
     all_of(&c, args)
     return false
   }
@@ -3855,7 +3855,7 @@ positional fn at_address(c: &Checking.Checking, node: u32, type: u32, one: u32) 
     Calling.unnamed_members(&c, node, type)
     return c.broken()
   }
-  Calling.needs_raw(&c, node, c.kept.joined(["`", Typing.told(&c, type), "(...)`"]))
+  Rooms.needs_raw(&c, node, c.kept.joined(["`", Typing.told(&c, type), "(...)`"]))
   let step = Core.Step(op = .place_at, type = d.place_type(type, true))
   return place(&c, d.pure(step, stack([found.value])), type, true)
 }
@@ -3973,14 +3973,14 @@ positional fn variant(c: &Checking.Checking, node: u32, args: u32, type: u32) ->
   let is = c.row(type).is
   let name = c.tree.tokens.text(last_token(&c, node))
   if is.form != .choice {
-    if c.is_known(type) { Calling.no_enum(&c, node, type) }
+    if c.is_known(type) { Naming.no_enum(&c, node, type) }
     if args != nowhere { all_of(&c, args) }
     return c.broken()
   }
   let run = c.run(name)
   let parts = c.parts(type)
   let nth = first_position(for one in parts where one.name == run) else {
-    Calling.no_variant(&c, node, type, name)
+    Naming.no_variant(&c, node, type, name)
     if args != nowhere { all_of(&c, args) }
     return c.broken()
   }
@@ -3989,20 +3989,20 @@ positional fn variant(c: &Checking.Checking, node: u32, args: u32, type: u32) ->
   if length(atoms) == 1 {
     // It is a number alone.
     if args != nowhere {
-      Calling.holds_nothing(&c, args, type, name)
+      Rooms.holds_nothing(&c, args, name)
       return c.broken()
     }
     return Operators.value(&c, d.number_in(type, number_of(&c, type, nth), 0), type)
   }
   if part.type == 0 {
     if args != nowhere {
-      Calling.holds_nothing(&c, args, type, name)
+      Rooms.holds_nothing(&c, args, name)
       return c.broken()
     }
     return Operators.value(&c, d.variant(type, nth, []), type)
   }
   if args == nowhere or c.count(args) != 1 or Calling.is_named_argument(&c, c.first(args)) {
-    Calling.payload(&c, node, args, type, name)
+    Rooms.payload(&c, node, args)
     if args != nowhere { all_of(&c, args) }
     return c.broken()
   }
@@ -4039,7 +4039,7 @@ positional fn numbered(c: &Checking.Checking, node: u32, type: u32, args: u32) -
   let made = placed(&c, one, kind)
   if made == nowhere { return c.broken() }
   if let number = d.constant(made) {
-    if is.marks & .set != .none or Calling.has_number(&c, type, number) {
+    if is.marks & .set != .none or Rooms.has_number(&c, type, number) {
       return Operators.value(&c, d.number_in(type, number, 0), type)
     }
   }
@@ -4069,7 +4069,7 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
   let own = Builtins.row(at)
   let one = c.first(c.first(args))
   if own.does == .query { return queried(&c, node, own, args, want) }
-  if own.is_raw { Calling.needs_raw(&c, node, c.kept.joined(["`", c.word(node, 0), "`"])) }
+  if own.is_raw { Rooms.needs_raw(&c, node, c.kept.joined(["`", c.word(node, 0), "`"])) }
   match own.does {
     stack { return room_here(&c, node, args) }
     grant { return granted(&c, node, args, want) }
@@ -4081,7 +4081,7 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
         if own.does == .bits { return Operators.exact(made.number) }
         return Operators.value(&c, Operators.constant(&c, made.number, made.type), made.type)
       }
-      if own.does == .bits or own.does == .end { return Calling.no_type_there(&c, node, one) }
+      if own.does == .bits or own.does == .end { return Rooms.no_type_there(&c, node, one) }
     }
     wrap, sat {
       if not Calling.has_count(&c, node, args, 1) { return c.broken() }
@@ -4163,7 +4163,7 @@ positional fn size_of(c: &Checking.Checking, node: u32, args: u32) -> Checking.F
   if own.is == .value or own.is == .place {
     return Operators.value(&c, d.pure(Core.Step(op = .bytes_of, type = own.type, other = long), []), long)
   }
-  return Calling.no_type_there(&c, node, one)
+  return Rooms.no_type_there(&c, node, one)
 }
 
 // `stack(..)`: room in the frame, which begins as its type says or with what is written.
@@ -4186,7 +4186,7 @@ positional fn room_here(c: &Checking.Checking, node: u32, args: u32) -> Checking
     }
     return list_here(&c, one)
   }
-  if kind == .Number and not c.m.is_raw { return Calling.no_type_there(&c, node, one) }
+  if kind == .Number and not c.m.is_raw { return Rooms.no_type_there(&c, node, one) }
   if kind == .Number {
     let bytes = Typing.counted(&c, one, 1 << 20)
     let type = c.typed(Types.Type(form = .array, of = c.plain(.u8), count = max(c.row(bytes).is.count, 1)))
@@ -4195,7 +4195,7 @@ positional fn room_here(c: &Checking.Checking, node: u32, args: u32) -> Checking
     return Operators.value(&c, d.pure(Core.Step(op = .address, type = pointer), stack([at])), pointer)
   }
   let is_name = kind == .Name and d.find(c.name(one, 0)) != nowhere
-  var type = if is_name then 0 else Calling.type_to_make(&c, one)
+  var type = if is_name then 0 else Rooms.type_to_make(&c, one)
   if type == c.unknown { return c.broken() }
   let is_call = kind == .Invoke and Calling.makes(&c, one) != 0
   if is_call { type = Calling.makes(&c, one) }
@@ -4213,7 +4213,7 @@ positional fn room_here(c: &Checking.Checking, node: u32, args: u32) -> Checking
       let _ = d.put(Core.Step(op = .store, type = type), stack([at, own]))
       return made
     }
-    if not Calling.can_begin(&c, type, one) { return c.broken() }
+    if not Rooms.can_begin(&c, type, one) { return c.broken() }
     let _ = d.put(Core.Step(op = .begin, type = type, flags = .made), stack([at]))
     Playing.begin(&c, at, type)
     return made
@@ -4239,7 +4239,7 @@ positional fn elements_here(c: &Checking.Checking, node: u32, type: u32) -> Chec
     let _ = index(&c, size)
     return c.broken()
   }
-  if not Calling.can_begin(&c, of, c.first(type)) { return c.broken() }
+  if not Rooms.can_begin(&c, of, c.first(type)) { return c.broken() }
   let view = c.typed(Types.Type(form = .view, marks = .writes, of = of))
   if Typing.names_open(&c, size) or Typing.constant(&c, size, .u64) != none {
     let count = Typing.counted(&c, size, Typing.most_of(&c, of))
@@ -4294,8 +4294,8 @@ positional fn granted(c: &Checking.Checking, node: u32, args: u32, want: u32) ->
   let from = c.first(c.part(args, 1))
   let source = expression(&c, from, 0)
   if not c.is_known(of) or many == nowhere or source.is == .broken { return c.broken() }
-  if not Calling.is_source(&c, source, from) { return c.broken() }
-  if not Calling.begins_as_zeros(&c, of, c.first(type)) { return c.broken() }
+  if not Rooms.is_source(&c, source, from) { return c.broken() }
+  if not Rooms.begins_as_zeros(&c, of, c.first(type)) { return c.broken() }
   let operands = stack(Lists.List(u32))
   d.room.push(&operands, source.value)
   d.room.push(&operands, many)
@@ -4406,7 +4406,7 @@ positional fn secretly(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, 
   if own.does == .erase {
     let all = shown(&c, found, one)
     let is_struct = found.is == .place and c.row(found.type).is.form == .record
-    if (not all.is_there or not all.writes) and not (is_struct and found.writes) or not Calling.can_erase(&c, if all.is_there then all.of else found.type) {
+    if (not all.is_there or not all.writes) and not (is_struct and found.writes) or not Rooms.can_erase(&c, if all.is_there then all.of else found.type) {
       c.tell(
         .SEC08,
         one,
@@ -4423,7 +4423,7 @@ positional fn secretly(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, 
     )
     return Checking.Found(is = .nothing)
   }
-  return Calling.revealed(&c, node, one, found)
+  return Rooms.revealed(&c, node, one, found)
 }
 
 // `pack(to, from, chosen)`.
@@ -4438,7 +4438,7 @@ positional fn packed(c: &Checking.Checking, node: u32, args: u32) -> Checking.Fo
   let count = d.constant(to.count) else Edges.of(0)
   let other = d.constant(from.count) else Edges.of(-1)
   let is = c.row(from.of).is
-  let is_block = count == other and Calling.is_block(count)
+  let is_block = count == other and Gathering.bits_of(count) != 0
   let is_whole = is.form == .plain and is.lanes == 1 and is.kind.is_integer() and is.kind.bytes() <= 8 and is.low == 0
   if not is_block or not is_whole or c.row(to.of).same != c.row(from.of).same {
     c.tell(
@@ -4460,7 +4460,7 @@ positional fn packed(c: &Checking.Checking, node: u32, args: u32) -> Checking.Fo
     )
     return c.broken()
   }
-  let bits = Calling.block_type(&c, count)
+  let bits = Gathering.set_type(&c, Gathering.bits_of(count))
   let mask = stored(&c, chosen, bits, nodes[2])
   if mask == nowhere { return c.broken() }
   let word = c.plain(.u32)
@@ -4475,9 +4475,9 @@ positional fn queried(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, a
   if not Calling.has_count(&c, node, args, if own.does == .extreme then c.count(args) else 1) { return c.broken() }
   let one = c.first(c.first(args))
   if c.kind(one) != .For { return of_lanes(&c, node, own, one, want) }
-  if c.is_constant or c.shades { Calling.no_query(&c, node) }
+  if c.is_constant or c.shades { Gathering.no_query(&c, node) }
   let parts = parts_of(&c, one)
-  if not Calling.query_parts(&c, node, own.way, parts.where_, parts.body, one, parts.until != nowhere) {
+  if not Gathering.has_parts(&c, node, own.way, parts.where_, parts.body, one) {
     return c.broken()
   }
   let d = &c.draft
@@ -4486,7 +4486,7 @@ positional fn queried(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, a
   c.fails = nowhere
   let over = gone_over(&c, parts, one)
   if own.way == .position and over.is_right and (over.over == .people or over.over == .numbers) {
-    Calling.no_position(&c, one, over.over == .people, c.tree.text_of(parts.from))
+    Gathering.no_position(&c, one, over.over == .people, c.tree.text_of(parts.from))
     c.fails = fails
     return c.broken()
   }
@@ -4526,7 +4526,7 @@ positional fn queried(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, a
   let _ = d.close(at, [])
   c.fails = fails
   if not over.is_right or not state.is_right { return c.broken() }
-  return Calling.query_result(&c, node, own.way, state.type, d.standing(result), d.standing(there), over.until, over.from)
+  return Gathering.comes_to(&c, node, own.way, state.type, d.standing(result), d.standing(there))
 }
 
 // What one turn of a query does, and the type of what that comes to.
@@ -4545,7 +4545,7 @@ positional fn gather_turn(
   let result = state.result
   let i = d.counter(state.at)
   if way == .count or way == .position or way == .positions {
-    let made = Calling.counted_turn(&c, node, way, d.standing(result), i, over.from, over.until, want)
+    let made = Gathering.counted(&c, node, way, d.standing(result), i, over.from, over.until, want)
     if made == nowhere { state.is_right = false } else {
       d.assign(result, made)
       state.type = d.type_of(made)
@@ -4559,7 +4559,7 @@ positional fn gather_turn(
   }
   // The block says what a turn gives, or it is the item itself.
   var found = c.broken()
-  let due = if way == .any or way == .all then c.plain(.bool) else if way == .sum then want else c.row(want).inner(want)
+  let due = Gathering.due(&c, way, want)
   if parts.body != nowhere {
     let made = query_value(&c, parts.body, due)
     found = made
@@ -4571,7 +4571,7 @@ positional fn gather_turn(
     state.is_right = false
     return
   }
-  let made = Calling.gathered(&c, node, way, found, d.standing(result), d.standing(state.there), due, parts.body)
+  let made = Gathering.gathered(&c, node, way, found, d.standing(result), d.standing(state.there), due, parts.body)
   if made.is != .value {
     state.is_right = false
     return
@@ -4616,7 +4616,7 @@ positional fn query_value(c: &Checking.Checking, node: u32, want: u32) -> Checki
 positional fn of_lanes(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, one: u32, want: u32) -> Checking.Found {
   let d = &c.draft
   if own.way != .sum and own.way != .any and own.way != .all {
-    Calling.no_loop(&c, node, one)
+    Gathering.no_loop(&c, node, one)
     let _ = expression(&c, one, 0)
     return c.broken()
   }

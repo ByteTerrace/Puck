@@ -247,7 +247,13 @@ export struct Module {
 }
 
 /// Another module as this one sees it. Without a [module] only its name is known: something in it is wrong.
-export struct Shown { name: u32 module: &[Module] = [] is_interface: bool = false is_raw: bool = false }
+export struct Shown {
+  name: u32                 /// The name by which others call it: that of the interface that it implements, if it does,
+  own: u32 = 0              /// and the one that it has itself.
+  module: &[Module] = []
+  is_interface: bool = false
+  is_raw: bool = false
+}
 
 /// The meaning that the module [m] exports by the name [name].
 export positional fn shown(m: &Module, name: u32) -> Meaning? {
