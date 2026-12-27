@@ -70,7 +70,7 @@ positional fn captured(w: &Weaving.Loom, own: Core.Region, v: u32, to: &Lists.Li
     return
   }
   if maker.op == .make or maker.op == .variant {
-    for one in w.l.body.reads(maker) { captured(&w, own, one, &to) }
+    for one in w.l.body.reads(maker) { captured(&w, own, holder(&w, v, one), &to) }
     return
   }
   // Where it is made is within the region, or its value was handed to the block.
@@ -82,6 +82,17 @@ positional fn captured(w: &Weaving.Loom, own: Core.Region, v: u32, to: &Lists.Li
     inner = around.parent
   }
   if not any(for had in to.used() { had == v }) { w.l.c.room.push(&to, v) }
+}
+
+// The value that has to be there where [made] is put together of [part] among others. The words of an enum with a payload
+// lie in one value, so of an atom that is part of such an enum that is the value it is an atom of: the atoms alone do
+// not have the words ([Lowered.all_of]).
+//
+//     fn all(a: S) -> u32 { return h(f = () { num(x = a.m) }) }      // `a.m` is an enum, so the block takes all of `a`
+positional fn holder(w: &Weaving.Loom, made: u32, part: u32) -> u32 {
+  let value = w.l.body.value(part)
+  if value.is != .atom or not Weaving.is_whole(&w, made) { return part }
+  return if w.l.spot(w.l.body.value(value.of).type, value.nth).in_words then value.of else part
 }
 
 // Whether something in the region [region] reads what the node says of the tick.
