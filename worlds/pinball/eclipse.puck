@@ -521,29 +521,19 @@ fn play(own: &Game, legs: &[Table.Leg], roll: u32) {
   for i in 0..n { all[i].body = own.bodies[i] }
   own.told = Table.play(all = &all, count = n, left = own.left, right = own.right, budget = own.budget, legs = &legs)
   // The flippers share the clock of the discs. Never advance either past the point where play stopped.
-  // If the pile stopped a stroke, try the tick against stationary rubber. Charge both attempts.
+  // If the pile stopped a stroke, or the budget ran out, play the tick against stationary rubber, with a budget of its
+  // own. What that plays counts even if it runs out too, or the next tick would begin the same and nobody would ever
+  // move again.
   if own.told.left > 0 {
     let attempt = own.told
     own.left = own.left.brake()
     own.right = own.right.brake()
     for i in 0..n { all[i] = Table.Course(body = own.bodies[i]) }
-    if attempt.events < own.budget {
-      own.told = Table.play(
-        all = &all,
-        count = n,
-        left = own.left,
-        right = own.right,
-        budget = clamp(own.budget - attempt.events),
-        legs = &legs,
-      )
-      sat(own.told.events += attempt.events)
-      sat(own.told.jams += attempt.jams)
-      sat(own.told.unsure += attempt.unsure)
-      own.told.is_blind = own.told.is_blind or attempt.is_blind
-    } else {
-      own.told.legs = 0
-      own.told.left = 1
-    }
+    own.told = Table.play(all = &all, count = n, left = own.left, right = own.right, budget = own.budget, legs = &legs)
+    sat(own.told.events += attempt.events)
+    sat(own.told.jams += attempt.jams)
+    sat(own.told.unsure += attempt.unsure)
+    own.told.is_blind = own.told.is_blind or attempt.is_blind
     own.told.stalled = true
   }
   // Who is still there moves up, in the same order.
@@ -766,7 +756,8 @@ example {
   own.count == 5 and own.balls() == 4
 }
 
-// A full event budget in the glasses used to leave the flippers one tick ahead of the rest of the table.
+// A full event budget in the glasses used to leave the flippers one tick ahead of the rest of the table. What was
+// played before the budget ran out has to count, or a table that is too full once would stand still for good.
 example {
   let own = stack(Game)
   let legs = stack([Table.Leg; ways])
@@ -778,8 +769,16 @@ example {
   own.enter(Table.Body(p = (0, -6)))
   own.enter(Table.Body(p = (2, 25)))
   own.play(legs = legs, roll = 1)
-  own.told.stalled and own.told.left == 1 and own.told.legs == 0
-  own.left.rail.b == tip and own.count == 63 and own.bodies[60].p == (-4, 18.2)
+  own.told.stalled and own.told.left > 0
+  own.left.rail.b == tip and own.ledger.came == 63
+  // Too few for the whole tick, but not for nothing.
+  var gets_on = false
+  for k in 1..=30 {
+    own.budget = k * 20
+    own.play(legs = legs, roll = 1)
+    if own.told.stalled and own.told.left > 0 and own.told.left < 1 { gets_on = true }
+  }
+  gets_on
   own.budget = 4096
   own.play(legs = legs, roll = 1)
   own.told.left == 0 and own.ledger.drained == 1 and own.ledger.sunk == 1

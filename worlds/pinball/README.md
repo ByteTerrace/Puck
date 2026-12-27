@@ -87,9 +87,9 @@ flippers, bumpers, joining a support, separating sunk discs, speed cuts
 and jams can all change total momentum. After 48 contacts a body can
 stand still for the tick. A moving bat can free it. Beyond 192 contacts
 a bat can stall. The stroke is cancelled and the tick plays against
-stationary rubber with the remaining budget. When the first attempt spends
-the entire budget and cannot finish, the table rolls back the motion.
-If a retry runs short, play stops at its last event. Check `left`, `stalled`,
+stationary rubber. That second attempt has a budget of its own, so a tick
+costs at most twice what `allow` says. If it runs short too, play stops at
+its last event and the rest of the tick is lost. Check `left`, `stalled`,
 `jams`, `cut` and `unsure` in `Eclipse.told`.
 
 [Umpire](umpire.puck) latches the first fault and counts all reports in
