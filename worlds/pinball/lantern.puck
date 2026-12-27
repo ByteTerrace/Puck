@@ -971,5 +971,5 @@ world pinball {
   export look = Lantern.look
   export shine = Lantern.shine
   export faults = Umpire.faults
-  budget { cpu 8 MiB, gpu 10 MiB }
+  budget { cpu 16 MiB, gpu 10 MiB }
 }
