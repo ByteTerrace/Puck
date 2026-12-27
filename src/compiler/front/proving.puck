@@ -26,7 +26,6 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   c.draft.show(&body)
   c.proof.walk(body, f, c.m.heads(c.others), c.types, c.m.is_raw)
   tell(&c, &c.proof)
-  widths(&c, &c.proof)
 }
 
 /// Asks the same of what a constant is made with, the default of a member or an input, or a number in a type, and tells
@@ -40,7 +39,6 @@ export positional fn constants(c: &Checking.Checking) -> bool {
   let told = c.book.mistakes.count
   c.proof.walk(body, Modules.Function(), c.m.heads(c.others), c.types, c.m.is_raw)
   tell(&c, &c.proof)
-  widths(&c, &c.proof)
   return c.book.mistakes.count == told
 }
 
@@ -50,6 +48,8 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
     let whose = if k.r.differs then "of the relations" else if k.c.differs then "of the memory" else "of a trial"
     c.stop(k.f.node, c.kept.joined(["a walk went back and did not find all rows ", whose, " as they were"]))
   }
+  // Of a formula that would take too many bits nobody knows how far it reaches, so that is told first.
+  widths(&c, &k)
   for one in k.fails.used() {
     let own = k.body.step(one.step)
     if one.is_hole or follows(&c, &k, own, one) { continue }

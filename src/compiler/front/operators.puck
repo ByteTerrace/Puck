@@ -799,16 +799,7 @@ export positional fn with_kind(c: &Checking.Checking, type: u32, kind: Kinds.Kin
 /// The least number that both [a] and [b] divide.
 export positional fn common(a: Edges.End, b: Edges.End) -> Edges.End {
   if a == b { return a }
-  if a.rest(b) == Edges.End() { return a }
-  if b.rest(a) == Edges.End() { return b }
-  var x = a
-  var y = b
-  while y != Edges.End() bound 1024 {
-    let rest = x.rest(y)
-    x = y
-    y = rest
-  }
-  return a.quotient(x).times(b)
+  return a.quotient(Edges.common_divisor(a, b)).times(b)
 }
 
 // The step [op] of a formula whose numbers count [unit] steps to 1.

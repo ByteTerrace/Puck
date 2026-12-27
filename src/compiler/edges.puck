@@ -162,6 +162,29 @@ export positional fn rest(a: End, b: End) -> End {
   return a.minus(a.quotient(b).times(b))
 }
 
+/// The greatest number that divides both [a] and [b], which are above zero.
+export positional fn common_divisor(a: End, b: End) -> End {
+  var x = a
+  var y = b
+  while y != End() bound 1024 {
+    let left = x.rest(y)
+    x = y
+    y = left
+  }
+  return x
+}
+
+/// Whether [a] over [p] is at most [b] over [q], for a [p] and a [q] above zero. Two products that go past the last end
+/// are not the same number, so it is `false` where nobody knows it.
+export positional fn is_ratio_within(a: End, p: End, b: End, q: End) -> bool {
+  if p.is_far() or q.is_far() { return false }
+  let by = common_divisor(p, q)
+  let x = a.times(q.quotient(by))
+  let y = b.times(p.quotient(by))
+  if (x.is_far() and x.near() > 0) or (y.is_far() and y.near() < 0) { return false }
+  return x.is_within(y)
+}
+
 /// [a] divided by 2 to the power of [by], and rounded down.
 export positional fn shifted(a: End, by: u32 in 0..256) -> End {
   if by == 0 or a.is_far() { return a }
@@ -256,6 +279,23 @@ property(a: i256, b: i256) {
   let y = of(b)
   x.plus(y).minus(y) == x and x.minus(y) == y.minus(x).turned() and x.plus(y).is_below(x) == (b < 0)
   x.plus(x) == x.times(of(2)) and x.plus(x).shifted(1) == x
+}
+
+example {
+  let far = power(250)
+  not of(3).is_ratio_within(of(1), of(2), of(1)) and of(3).is_ratio_within(of(2), of(3), of(2))
+  // Both sides go past the last end here, and either could be the greater one.
+  not far.is_ratio_within(of(1), far, of(4099)) and not far.is_ratio_within(of(3), far.more(1), of(8191))
+  far.turned().is_ratio_within(of(1), far, of(8191)) and far.is_ratio_within(far, of(1), of(1))
+  common_divisor(power(240), of(3000)) == of(8) and common_divisor(of(7), of(1)) == of(1)
+}
+
+property(a: i64, p: u32 in 1.., b: i64, q: u32 in 1.., up: u32 in 0..=200) {
+  let is_so = i128(a) * q <= i128(b) * p
+  of(a).is_ratio_within(of(p), of(b), of(q)) == is_so
+  // The steps of a formula can be as fine as they like.
+  let by = power(up)
+  of(a).is_ratio_within(of(p).times(by), of(b), of(q).times(by)) == is_so
 }
 
 property(a: u256, b: u256 in 1..) {

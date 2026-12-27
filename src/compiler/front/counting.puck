@@ -414,7 +414,7 @@ positional fn held_long(l: &Lowered.Lowered, x: [u32], range: Bounds.Range, all:
 // The nearest whole number to [x] times [unit] over [has], of two the even one.
 positional fn nearest_long(l: &Lowered.Lowered, x: [u32], has: Edges.End, unit: Edges.End) -> [u32] {
   if has == unit { return x }
-  let g = Widths.common(has, unit)
+  let g = Edges.common_divisor(has, unit)
   let down = has.quotient(g)
   let n = times_long(&l, x, unit.quotient(g))
   if down == Edges.of(1) { return n }
@@ -834,7 +834,7 @@ positional fn divided_nearest(
   unit: Edges.End,
 ) -> u32 {
   if has == unit { return x }
-  let g = Widths.common(has, unit)
+  let g = Edges.common_divisor(has, unit)
   let up = unit.quotient(g)
   let down = has.quotient(g)
   let type = Pir.single(kind = l.kind_in(Widths.rounding(range, has, unit), .i64))
@@ -946,7 +946,7 @@ positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, 
   let unit = l.unit(own.value)
   let p = l.unit(a)
   let q = l.unit(b).times(unit)
-  let g = Widths.common(p, q)
+  let g = Edges.common_divisor(p, q)
   let n = times_long(&l, l.long_lane(a, lane, 4), q.quotient(g))
   let made = quotient_long(&l, n, times_long(&l, l.long_lane(b, lane, 4), p.quotient(g)))
   return l.narrowed(held_long(&l, made, Bounds.any, limits(&l, own.type)), type)
@@ -975,7 +975,7 @@ positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, t
   let unit = l.unit(own.value)
   let square = unit.times(unit)
   let p = l.unit(a)
-  let g = Widths.common(square, p)
+  let g = Edges.common_divisor(square, p)
   let down = p.quotient(g)
   let long = Pir.single(kind = .u128)
   let half = Pir.single(kind = .i64)

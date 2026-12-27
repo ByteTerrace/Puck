@@ -662,8 +662,12 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
     wrap { return if x.within(limits) or fits(&k, a, limits) then x else limits }
     saturate { return Bounds.saturate(x, limits) }
     round, round_wrap {
+      // What both kinds of steps have in common goes away first, so that the product stays short.
       let from = unit_of(&k, a)
-      let near = Bounds.Range(low = nearest(x.low.times(unit), from), high = nearest(x.high.times(unit), from))
+      let by = Edges.common_divisor(unit, from)
+      let up = unit.quotient(by)
+      let down = from.quotient(by)
+      let near = Bounds.Range(low = nearest(x.low.times(up), down), high = nearest(x.high.times(up), down))
       return if own.op == .round_wrap and not near.within(limits) then limits else Bounds.saturate(near, limits)
     }
     raw { return if is_number(&k, k.body.value(a).type) and x.within(limits) then x else limits }
@@ -701,9 +705,13 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       if kind_of(&k, own.type).is_float() { return Bounds.any }
       // The root of a / p, in steps of its own: that of a * t * t / p.
       let from = unit_of(&k, a)
-      let high = floor(x.high.times(unit).times(unit), from).more(1)
+      let square = unit.times(unit)
+      let by = Edges.common_divisor(square, from)
+      let up = square.quotient(by)
+      let down = from.quotient(by)
+      let high = floor(x.high.times(up), down).more(1)
       if high.is_far() { return limits }
-      let low = floor(x.low.greater(Edges.End()).times(unit).times(unit), from)
+      let low = floor(x.low.greater(Edges.End()).times(up), down)
       let near = Bounds.Range(low = root_of(low), high = root_of(high).more(1))
       return if kind_of(&k, own.type) == .unit64 then near else Bounds.saturate(near, limits)
     }
@@ -757,8 +765,11 @@ positional fn range_in_steps(k: &Knowledge, v: u32, unit: Edges.End) -> Bounds.R
 /// The numbers of [range], of whose steps [from] are the number 1, in steps of which [to] are, rounded outward.
 export positional fn in_steps(range: Bounds.Range, from: Edges.End, to: Edges.End) -> Bounds.Range {
   if from == to or range.is_empty() { return range }
-  let low = floor(range.low.times(to), from)
-  let high = floor(range.high.times(to).turned(), from).turned()
+  let by = Edges.common_divisor(from, to)
+  let up = to.quotient(by)
+  let down = from.quotient(by)
+  let low = floor(range.low.times(up), down)
+  let high = floor(range.high.times(up).turned(), down).turned()
   return Bounds.Range(low = low, high = high, nonzero = range.nonzero)
 }
 
@@ -796,7 +807,12 @@ positional fn root_of(n: Edges.End) -> Edges.End {
 // which [unit] are. Nothing is divided by zero.
 positional fn quotients(x: Bounds.Range, y: Bounds.Range, p: Edges.End, q: Edges.End, unit: Edges.End) -> Bounds.Range {
   var all = Bounds.nothing
-  let times = q.times(unit)
+  // a / p over b / q, in steps of which [unit] are 1: a * times over b * down.
+  let by = Edges.common_divisor(q, p)
+  let left = p.quotient(by)
+  let more = Edges.common_divisor(unit, left)
+  let times = q.quotient(by).times(unit.quotient(more))
+  let down = left.quotient(more)
   // Below zero and above it the ends of the divisor say where the ends lie.
   for side in 0..2 {
     let part = if side == 0 then y.meet(Bounds.from(Edges.of(1))) else y.meet(Bounds.up_to(Edges.of(-1)))
@@ -805,7 +821,7 @@ positional fn quotients(x: Bounds.Range, y: Bounds.Range, p: Edges.End, q: Edges
       for b in stack([part.low, part.high]) {
         if a.is_far() or b.is_far() { return Bounds.any }
         let over = (if side == 0 then a else a.turned()).times(times)
-        let under = b.size().times(p)
+        let under = b.size().times(down)
         if over.is_far() or under.is_far() { return Bounds.any }
         let low = floor(over, under)
         let high = floor(over.turned(), under).turned()
@@ -2868,7 +2884,7 @@ positional fn at_most(k: &Knowledge, a: u32, b: u32) -> bool {
   let p = unit_of(&k, a)
   let q = unit_of(&k, b)
   if p == q { return k.r.is_less(a, 0, b) }
-  return range_of(&k, a).high.times(q).is_within(range_of(&k, b).low.times(p))
+  return range_of(&k, a).high.is_ratio_within(p, range_of(&k, b).low, q)
 }
 
 positional fn is_least(k: &Knowledge, v: u32, low: i256) -> bool {
@@ -2927,7 +2943,7 @@ positional fn fits_type(k: &Knowledge, v: u32, type: u32) -> bool {
   let due = if kind.is_fixed() then Edges.power(kind.fraction()) else Edges.of(1)
   // A formula counts other steps than the type that it goes to.
   if has != due {
-    return limits.low.times(has).is_within(x.low.times(due)) and x.high.times(due).is_within(limits.high.times(has))
+    return limits.low.is_ratio_within(due, x.low, has) and x.high.is_ratio_within(has, limits.high, due)
   }
   if not is_open and x.within(limits) { return true }
   for side in 0..2 {
