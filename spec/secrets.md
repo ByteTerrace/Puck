@@ -28,6 +28,8 @@ fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
 - `reveal(x)` gives a secret as a public value: a whole number of up to 64 bits,
   a truth value, or a view of whole numbers. It is the one way, and it is a call
   that is never put into its caller, so each one stands in the machine code.
+  The view that it gives shows what lies there from then on: as long as the view
+  is still read, no secret is written into that memory (`SEC04`).
 - `if c then a else b` as a value runs both sides for a secret `c` and has no jump.
   `c and d` and `c or d` ask both. Each side can run where the other is meant:
   it reads no memory, writes nothing, calls nothing and cannot fail.
