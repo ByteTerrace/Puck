@@ -10,6 +10,7 @@ fell tick 12000 holds 911738b8703425869c7b254c671262dc
 gloves tick 36000 holds 5b74d2c839819abc64bb22bd24749eac
 marks tick 36000 holds e9df07a3c7fa66440962878a82ab74ab
 moon tick 9000 holds 1d75b39d54550a50d03ea475193f35d8
+moonbreaker tick 36000 holds 886d6ac3a24434142c5f88e22ebf5013
 moor tick 18000 holds a085924e0829367f8a5a3ba1d7cc95b0
 nightshift tick 36000 holds 27ee41689bea86ec1555da1b8d3ed4dd
 pinball tick 36000 holds 03c64af7bfa90e227f16a422bcf4cc46
@@ -20,8 +21,10 @@ slice tick 36000 holds 1e1fa95d1314d341786258788b0a89cc
 stroll tick 36000 holds ba5e9112d02905383ad757afc99a2fe4
 tide tick 18000 holds f884bb337b451e952487e860133e5aa6
 twin tick 36000 holds ecb5c66b5e8cdc7c31d6d39878793d81
-undermoon tick 36000 holds bd619c3feba7be419a9fcd6fdfb257cc
+undermoon tick 36000 holds 858cbbeb05c22cd7d96e968d977a3133
+undertow tick 36000 holds d23391dcc8d2e18e4c029c0cdd7d8fc0
 voyage tick 24 holds 6285482da6d0a1854cc0791e090fd1d4
 warden tick 6000 holds 344a1132f2dec97a3f5b757417d37df5
 west tick 36000 holds 08223e9ed5367b83f1c68780439ed3c8
 wilds tick 36000 holds 8e3f2eb6def5245c53ff992410f0da07
+wolf tick 36000 holds 62e4e9defee86422f650752043a1b8c6

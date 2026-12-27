@@ -479,7 +479,7 @@ world wolf {
   rate 60
   seat gamepad
   Wolf(gamepad = gamepad)
-  Night(wolf = Wolf)
+  WolfNight(wolf = Wolf)
   Howls(wolf = Wolf)
   export sound = Howls.sound
   budget { cpu 4 MiB, gpu 16 MiB }

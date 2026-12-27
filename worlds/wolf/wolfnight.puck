@@ -1,6 +1,6 @@
 /// The picture of the night. All light in it comes from the flock, from the moon behind the wolf, and from what burns
 /// inside of the wolf.
-module Night
+module WolfNight
 input wolf: Wolf
 
 const cells: u32 = 64
