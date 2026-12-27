@@ -1,23 +1,32 @@
-/// An island world that a seed makes, and rain, rivers and a boat on it. Clouds fill up over the sea and rain out over
-/// the hills, the water finds its way down and takes soil along, and the boat looks for the chests, by itself until
-/// somebody takes a gamepad or the keyboard. It digs a canal where there is no way.
+/// An island world that a seed makes, with rain, rivers and a boat, in which the time of the land can be held back: the
+/// rivers run up, the rain goes back into the clouds, dams come down, and the shadows of all trees turn the other way.
+/// The boat stays in its own time.
 ///
 /// Play it: the stick steers, the lowest button brings rain, the right one digs in front of the boat, the upper one
-/// heaps up a dam, and the left one shows the next view.
+/// heaps up a dam, the left one shows the next view, and the left trigger holds back the time. The ring of beads is the
+/// past that is left. After ten seconds without a hand the boat looks for the 24 chests by itself.
 ///
-/// What it is a test bed of: that a tick and a shader work out the same on every card and driver. The card makes the
-/// last step of the water again from what was before it, bit for bit, and asks for the land and for the noise of 64
-/// places once more in floats. The pass `verdict` says what differs and by how much ([Verdict]), and a capture tells
-/// it. The ticks hold themselves to that no water and no soil is ever lost, and to a second, plain way for a row of
-/// each step: `health` has the first fault.
+/// What it is a test bed of:
+/// - That a simulation can be turned back without a state that was kept. Each phase remembers only what it lost, half a
+///   bit for a pair of cells in which water moves ([Rivers], [Skies], [Pasts]): some 350 bytes a phase, where a copy of
+///   the land takes 128 KiB. Every 64 phases the digest of the land is written down, and on the way back it has to be
+///   the same ([Proof]). The price is what the land cannot tell: the hands of a player, and a cloud that ran empty.
+/// - That a tick and a shader work out the same on every card and driver. The card makes the last phase of the water
+///   again, bit for bit and whichever way the time went, and asks for the land and for the noise of 64 places once more
+///   in floats. The pass `verdict` says what differs and by how much ([Verdict]), and a capture tells it.
+/// - That no water and no soil is ever lost. The ticks hold themselves to that, and to a second, plain way for a row of
+///   each phase. `health` keeps the first fault with its seed until `forgive`.
 ///
-/// The dial is `turn(pace)`: 64 is a step of the water in each tick, and 16 at rest. A step of the 16,384 cells takes
-/// about 40 us with twelve threads of a Steam Machine, so what gives in is the tick, at about 400 steps, and at 150 on
-/// one core. The picture goes on at its own pace then. `spoil(what)` breaks one thing, to see it found, and `show`,
-/// `draw_graph` and `recent` say what goes on. None of them is a part of `digest`.
+/// Three lessons are built in. Rain that fell on a full cell was once taken from the sky and thrown away, so each
+/// amount is what arrived and not what was sent. A check that compared nothing held always, so checks count what they
+/// looked at. And a view that showed each thing for one tick showed nothing, so what is wrong stays.
+///
+/// The dial is `turn(pace)`: 64 is a phase of the water in each tick, and that at rest. `spoil(what)` breaks one thing,
+/// to see it found, and `show`, `draw_graph` and `recent` say what goes on. None of these is a part of `digest`.
 module Wilds
 import Angles
 import BlueNoise
+import Findings
 import Flows
 import Gamepads
 import Histories
@@ -1207,32 +1216,15 @@ pass again_made: compute(across * across) {
   }
 }
 
-// Count matches too. A row that never ran must not look like 128 matches.
-positional fn compare(cells: u32x4, x: u32, same_ground: bool, same_water: bool) -> u32x4 {
-  if same_ground and same_water { return (wrap(cells.x + 1), cells.y, cells.z, cells.w) }
-  return (
-    cells.x,
-    wrap(cells.y + 1),
-    min(cells.z, x),
-    cells.w | (if same_ground then 0 else 1) | (if same_water then 0 else 2)
-  )
-}
-
-example {
-  let row: u32x4 = (0, 0, no_cell, 0)
-  let one = compare(row, 0, true, false)
-  one == (0, 1, 0, 2)
-  compare(compare(one, 1, true, true), last, false, true) == (1, 2, 0, 3)
-}
-
 pass rows: compute(across) {
   kernel(y: element_index) -> u32x4 {
-    var row: u32x4 = (0, 0, no_cell, 0)
+    var row = Findings.unseen
     for x in 0..across {
       let it = again_made[(y & last) * across + x]
       let ground = if latest(is_back) then latest(was_ground[y & last][x]) else latest(ground[y & last][x])
       let water = if latest(is_back) then latest(was_water[y & last][x]) else latest(water[y & last][x])
-      row = compare(row, u32(x), it.x == ground, it.y == water)
+      let kinds: u32 = (if it.x == ground then 0 else 1) | (if it.y == water then 0 else 2)
+      row = Findings.seen(row, u32((y & last) * across) + u32(x), kinds)
     }
     return row
   }
@@ -1284,17 +1276,9 @@ pass verdict: compute(17) {
     var worst: float32 = 0
     if i == 0 { return latest(ticks) }
     if i <= 3 or i == 16 {
-      var checked: u32 = 0
-      var fields: u32 = 0
-      for y in 0..across {
-        let row = rows[y]
-        checked = wrap(checked + row.x + row.y)
-        if row.y == 0 { continue }
-        if first == no_cell { first = wrap(u32(y * across) + row.z) }
-        count = wrap(count + row.y)
-        fields = fields | row.w
-      }
-      return if i == 1 then checked else if i == 2 then count else if i == 3 then first else fields
+      var all = Findings.unseen
+      for y in 0..across { all = Findings.joined(all, rows[y]) }
+      return if i == 1 then all.x else if i == 2 then all.y else if i == 3 then all.z else all.w
     }
     if i <= 5 {
       for k in 0..most_probes {
@@ -1795,7 +1779,8 @@ pass sky_seen: graphics(screen, blend = over) {
 //
 // A chest for each that there is to find, which opens in what it held. While the time goes back, a ring of beads around the
 // boat, one for each [stride] of the past that is left; and two quilts, which are the digest of the land that the way there
-// had at the last bead, and that of the way back. They have the same pattern, or a frame of red.
+// had at the last bead, and that of the way back. They have the same pattern, or a frame of
+// red and red patches.
 const beads = most_stops
 pass told: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
@@ -1834,7 +1819,9 @@ pass told: graphics(screen) {
     let is_back = k >= 65
     let patch = if is_back then k - 65 else k
     let is_same = latest(proof.there) == latest(proof.back)
-    let middle: float32x2 = (if is_back then 0.17 else -0.17, 0.8)
+    // Nobody can compare two carpets by eye, so those that are the same are sewn together.
+    let apart: float32 = if is_same then 0.138 else 0.19
+    let middle: float32x2 = (if is_back then apart else -apart, 0.8)
     if patch == 0 {
       let ink = if is_same then (0.98, 0.95, 0.87) else (0.85, 0.1, 0.1)
       return (((middle + corner * 0.145) * narrow, 0, 1), ink)
@@ -1843,8 +1830,15 @@ pass told: graphics(screen) {
     let all = if is_back then latest(proof.back) else latest(proof.there)
     let is_set = (all >> u32(bit & 63)) & 1 != 0
     let at: float32x2 = (float32(bit & 7) - 3.5, float32(bit >> 3) - 3.5)
-    let ink = if is_set then (0.74, 0.43, 0.29) else (0.16, 0.46, 0.5)
-    return (((middle + at * 0.033 + corner * 0.0145) * narrow, 0, 1), ink)
+    // A patch that differs is red on the way back, and the first of them is large and red on both.
+    let off = latest(proof.there) ^ latest(proof.back)
+    let is_off = (off >> u32(bit & 63)) & 1 != 0
+    let is_first = is_off and off & (wrap(1u64 << u32(bit & 63)) - 1) == 0
+    let ink = if is_first or (is_off and is_back) then (0.85, 0.1, 0.1)
+        else if is_set then (0.74, 0.43, 0.29)
+        else (0.16, 0.46, 0.5)
+    let size: float32 = if is_first then 0.026 else 0.0145
+    return (((middle + at * 0.033 + corner * size) * narrow, 0, 1), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 6, instances = most_chests + beads + 130
@@ -1870,5 +1864,5 @@ world wilds {
   export dam = Wilds.dam
   export spoil = Wilds.spoil
   export digest = Wilds.digest
-  budget { cpu 16 MiB, gpu 12 MiB }
+  budget { cpu 20 MiB, gpu 12 MiB }
 }
