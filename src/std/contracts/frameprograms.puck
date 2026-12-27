@@ -33,6 +33,19 @@ export const nothing: u32 = greatest(u32)
 export const most_passes: u32 = 16
 /// The elements in one group of a kernel.
 export const group_size: u32 = 64
+/// A kernel whose results take up to so many words is told with a picture of the console (`spec/console.md` §4), so
+/// that a world can say in numbers what a shader found.
+export const told_most: u32 = 256
+/// What stands in front of the results of each such kernel, behind the pixels: the number of its pass, how many
+/// elements it has, and how many words each of them takes.
+export struct Told { pass: u32 elements: u32 words: u32 }
+/// The most bytes behind the pixels.
+export const told_bytes: u32 = most_passes * (3 * 4 + told_most * 4)
+
+/// Whether the results of [pass] are told.
+export fn is_told(pass: &Pass) -> bool {
+  return pass.mode == is_kernel and u64(pass.vertices) * pass.instances <= told_most
+}
 
 /// What a pass gets of the frame beside the buffers (`spec/frame.md` §3): the words where its fields begin at the last
 /// tick and at the one before, how far the frame is between the two, the size of the picture, and where the results of

@@ -95,6 +95,11 @@ A picture shows one tick: the frame is drawn from the scenes after that, with no
 without what a device would add. The card draws it beside the frames of the window, at the size of that, so nobody waits for it. It
 lies as `captures/<world>-<tick>-<digest>.png` in the store. Without a window nothing draws, and the line is refused.
 
+With it come the `results` of each [compute pass](lang.md#passes) that gives at most 256 words of 32 bits, as the card has
+them for that picture: the name of the pass, such as `Wilds.verdict`, how many words an element takes, the low one first,
+and the words as whole numbers. No tick ever sees what a card worked out, so this is how a world tells whether its shaders
+come to the same as its ticks: a small pass counts where they differ, and says where. Larger passes are not told.
+
 ## 5. The endpoint
 
 The host opens the [console](../src/host/endpoint.puck) only if somebody asks: with `--console`, or with the byte `c`
