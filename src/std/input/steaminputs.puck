@@ -29,19 +29,23 @@ export struct Said {
   has_list: bool               /// Whether there is a file that says who is behind the gamepads.
 }
 
+// How many steps the lists of Steam and its file of settings can take at most.
+const longest_text = 65536
+const longest_file = 4194304
+
 /// Reads a list of controllers, `0x045e/0x0b13,0x28de/0x1205`: each two numbers with `0x` are one. Returns how many.
 export fn read_list(to: &[u32; named_most], text: [u8]) -> u32 in 0..=named_most {
   var count: u32 in 0..=named_most = 0
   var vendor: u32? = none
   let rest = stack(Texts.Cursor(rest = text))
-  while count < named_most bound 65536 else { return count } {
+  while count < named_most bound longest_text else { return count } {
     let at = Texts.find(text = rest.rest, part = "0x") else { break }
     var value: u32 = 0
     var digits: u64 = 0
     let from = rest.rest[at + 2..] else { break }
-    while digits < length(from) bound 65536 else { break } {
+    while digits < length(from) bound longest_text else { break } {
       let one = Texts.parse_hexadecimal(text = from[digits..digits + 1]) else { break }
-      value = ((value << 4) | u32(one & 15)) & 0xFFFF
+      value = ((value << 4) | u32(one & 15)) & greatest(u16)
       digits += 1
     }
     rest.rest = from[digits..]
@@ -68,7 +72,7 @@ export fn read_behind(s: &Said, text: [u8]) {
   s.has_list = length(text) != 0
   var slot: u32 = slots_most
   let rest = stack(Texts.Cursor(rest = text))
-  while length(rest.rest) != 0 bound 65536 else { return } {
+  while length(rest.rest) != 0 bound longest_text else { return } {
     let line = Texts.trimmed(rest.read_part('\n'))
     let words = stack(Texts.Cursor(rest = line))
     if words.consume_prefix("[slot ") {
@@ -78,8 +82,8 @@ export fn read_behind(s: &Said, text: [u8]) {
     let one = &s.behind[slot] else { continue }
     let key = words.read_part('=')
     let value = words.rest
-    if key == "VID" { one.vendor = u16(number(value) & 0xFFFF) }
-    if key == "PID" { one.product = u16(number(value) & 0xFFFF) }
+    if key == "VID" { one.vendor = u16(number(value) & greatest(u16)) }
+    if key == "PID" { one.product = u16(number(value) & greatest(u16)) }
     if key == "handle" { one.handle = number(value) }
     if key == "type" { one.type = type_of(word = value) }
   }
@@ -131,7 +135,7 @@ export fn is_turned_off(text: [u8], app: [u8]) -> bool {
   var matched: u32 in 0..=3 = 0
   var key: [u8] = ""
   var has_key = false
-  while length(rest.rest) != 0 bound 4194304 else { return false } {
+  while length(rest.rest) != 0 bound longest_file else { return false } {
     let c = rest.rest[0]
     if c != '"' and c != '{' and c != '}' {
       rest.rest = rest.rest[1..]
@@ -169,12 +173,13 @@ example {
   let s = stack(Said)
   s.ignored_count = read_list(to = &s.ignored, text = "0x045e/0x0b13,0x28de/0x1205, 0x54c/0x0ce6")
   s.ignored_count == 3
-      and s.withholds(vendor = 0x28DE, product = 0x1205)
-      and not s.withholds(vendor = 0x28DE, product = 0x1102)
+      and s.withholds(vendor = GamepadModels.valve, product = GamepadModels.deck)
+      and not s.withholds(vendor = GamepadModels.valve, product = GamepadModels.steam)
   s.only_count = read_list(to = &s.only, text = "0x28de/0x11ff")
-  s.withholds(vendor = 0x28DE, product = 0x1102) and not s.withholds(vendor = 0x28DE, product = 0x11FF)
+  s.withholds(vendor = GamepadModels.valve, product = GamepadModels.steam)
+      and not s.withholds(vendor = GamepadModels.valve, product = GamepadModels.steam_virtual)
   s.is_off = true
-  not s.withholds(vendor = 0x28DE, product = 0x1102)
+  not s.withholds(vendor = GamepadModels.valve, product = GamepadModels.steam)
   s.read_behind("[slot 0]\nname=Steam Deck Controller\nVID=0x28de\nPID=0x1205\ntype=neptune\nhandle=0x9a\n[slot 1]\nVID=0x054c\nPID=0x05c4\ntype=ps4\n")
   s.family_behind(slot = 0) == .deck and s.behind[0].handle == 0x9A and s.family_behind(slot = 1) == .dualsense
   s.family_behind(slot = 2) == .xbox and is_yes("1") and not is_yes("0") and not is_yes("False") and not is_yes("")
@@ -320,8 +325,8 @@ fn on_deck(to: &[Node; 6], has_gamepads: bool, may: bool) {
   to[0] = Node(
     is_there = true,
     is_hid = true,
-    vendor = 0x28DE,
-    product = 0x1205,
+    vendor = GamepadModels.valve,
+    product = GamepadModels.deck,
     is_gamepad = true,
     can_read = may,
     can_write = may,
@@ -329,8 +334,8 @@ fn on_deck(to: &[Node; 6], has_gamepads: bool, may: bool) {
   )
   to[1] = Node(
     is_there = true,
-    vendor = 0x28DE,
-    product = 0x1205,
+    vendor = GamepadModels.valve,
+    product = GamepadModels.deck,
     is_gamepad = true,
     can_read = true,
     can_write = true,
@@ -338,8 +343,8 @@ fn on_deck(to: &[Node; 6], has_gamepads: bool, may: bool) {
   )
   to[2] = Node(
     is_there = has_gamepads,
-    vendor = 0x28DE,
-    product = 0x11FF,
+    vendor = GamepadModels.valve,
+    product = GamepadModels.steam_virtual,
     is_gamepad = true,
     can_read = true,
     can_write = true,
@@ -348,8 +353,8 @@ fn on_deck(to: &[Node; 6], has_gamepads: bool, may: bool) {
   to[3] = Node(
     is_there = true,
     is_hid = true,
-    vendor = 0x054C,
-    product = 0x0CE6,
+    vendor = GamepadModels.sony,
+    product = GamepadModels.dualsense,
     is_bluetooth = true,
     is_gamepad = true,
     can_read = may,
@@ -359,8 +364,8 @@ fn on_deck(to: &[Node; 6], has_gamepads: bool, may: bool) {
   )
   to[4] = Node(
     is_there = true,
-    vendor = 0x054C,
-    product = 0x0CE6,
+    vendor = GamepadModels.sony,
+    product = GamepadModels.dualsense,
     is_bluetooth = true,
     is_gamepad = true,
     can_read = true,
