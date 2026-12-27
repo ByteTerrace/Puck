@@ -260,6 +260,8 @@ fn serve_still(host: Host, a: &Area) {
       and a.scene.refused != still.number
       and a.scene.number <= still.number
   if step == .asked {
+    // Room that lacked something for the program is given back first.
+    Cards.end_still(host = host, card = card(&a))
     let is_made = is_there and Cards.begin_still(host = host, card = card(&a))
     atomic_exchange(u32, address(still.step), u32(if is_made then Step.roomy else .failed))
   } else if step == .roomy and not is_there {
@@ -300,7 +302,11 @@ fn draw_still(host: Host, a: &Area) {
     return
   }
   let done = Cards.still(host = host, card = card(&a), which = a.scene.drawing, slot = still.slot)
-  let next = if done == 0 then Step.roomy else .drawn
+  let next = match done {
+    0 { Step.roomy }
+    3 { Step.asked }
+    else { Step.drawn }
+  }
   if done == 2 { still.slot = null }
   atomic_exchange(u32, address(still.step), u32(next))
   if done != 0 { a.ask(host) }

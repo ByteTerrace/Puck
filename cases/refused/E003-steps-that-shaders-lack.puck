@@ -1,0 +1,34 @@
+// A step that no shader has, and for which `ShaderMath` has no function either, is refused where it stands. Each module
+// is a program of its own.
+module LackedSteps1
+state { v: fixed64x3 = (1, 2, 3) }
+pass ways: compute(7) {
+  // says E003 placeholder "unit_vector" "`sqrt`"
+  kernel(i: element_index) -> fixed64 { let way = unit_vector(latest(v)) return fixed64(way.x) }
+}
+
+module LackedSteps2
+state { n: i64 = 5 }
+pass cubes: compute(7) {
+  // says E003 placeholder "128 bits" "`clamp`"
+  kernel(i: element_index) -> i64 { let a = i128(latest(n)) let b: i128 = sat(a * a * a) return wrap(i64(b >> 9)) }
+}
+
+module LackedSteps3
+state { n: u64 = 5 }
+pass spread: compute(7) {
+  // says E003 placeholder "`deposit`"
+  kernel(i: element_index) -> u64 { deposit(latest(n), 0xF0F0) }
+}
+
+// What a function that is called does is told at the call.
+module LackedSteps4
+state { n: u64 = 5 }
+fn spread(n: u64) -> u64 { return deposit(n, 0xF0F0) }
+pass spreads: compute(7) {
+  kernel(i: element_index) -> u64 {
+    let there = latest(n)
+    // says E003 placeholder "`deposit`"
+    return spread(n = there)
+  }
+}

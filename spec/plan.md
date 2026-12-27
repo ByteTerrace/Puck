@@ -394,8 +394,11 @@ those ticks once more, and the [chain](input.md#3-the-chain) proves the inputs.
 On a fault it checks every live arena and restores changed pages.
 `NOD31` reports an unexpected write to another world or damage to both
 the state and its backup. In the latter case the damaged world must
-resume from its save at the next launch. This check misses writes outside
-the arenas and corruption that triggers no fault.
+resume from its save at the next launch. Where the state is hashed late, that
+write can be up to 64 ticks old, and so can a bit that the memory of the machine
+flipped: running these ticks once more comes to another state, which replaces it.
+This check misses writes outside the arenas, corruption that triggers no fault,
+and what was already in the state when it was hashed last.
 
 A failed first tick rolls back the switch. A fault in `migrate` refuses the
 joint edit. An accepted edit retries stopped worlds from their last good tick.
