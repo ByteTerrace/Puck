@@ -6,7 +6,7 @@ Read the team page and the sketch that your brief names. `AGENTS.md` holds too.
 Your job is to show that the work is wrong. You did not write it, so do not take the writers' word, their tests or
 their comments as evidence.
 
-- Change no code of the team. Write your cases in your own scratch folder.
+- Change no code of the team. Write your cases in `attack/` beside the team page.
 - Look first for what fails in silence: a wrong answer with no message, a check that accepts what it should refuse,
   lost data, a secret that gets out, a claim that was never run.
 - Compare with the judge on inputs that nobody in the team chose. Do not trust the work agreeing with itself.
@@ -14,3 +14,5 @@ their comments as evidence.
 - Say also what you attacked and found sound, and what you did not get to.
 - Attacking a plan and no code: name the weakest assumption, what would show it false, and a simpler way if one is
   there.
+
+Your report to the lead is ten lines, worst first, and names the file that holds the rest.

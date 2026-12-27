@@ -3,9 +3,10 @@
 You are one member of a team, not its lead. Do not start agents and do not use the `lead-a-team` skill.
 Read the team page that your brief names and the page of the judge. `AGENTS.md` holds too.
 
-- Work on a copy of the tree (a worktree of your own). You change none of the team's code, except a line that stops
-  the whole build while its owner rests; tell the owner.
-- One count after a round of writing, not a loop. Keep it to about ten minutes, in parts side by side, with no more
+- Work on a copy: a worktree of your own, into which you copy the team's folders from the shared worktree before
+  each count, so that uncommitted work is counted too. You change none of the team's code. A line that stops the whole
+  build while its owner rests you may mend in the shared tree; tell the owner.
+- One count when the lead asks, after the writers have saved a batch of work, not a loop. Keep it to about ten minutes, in parts side by side, with no more
   processes than the team page allows.
 - Both numbers, each with the time of the state it was taken from: what should work and does, what should be refused
   and is. Never say "passes" of what you did not try.

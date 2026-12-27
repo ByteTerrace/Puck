@@ -6,11 +6,13 @@ Read the team page that your brief names, then the sketch beside it, then your p
 
 - You change only the files you own. For another file, ask its owner in one message of at most ten lines, or the
   lead if you cannot reach the owner. Do not wait: assume, go on, and say what you assumed.
-- Write. Build and measure nothing, unless the team page names a small check of a few seconds.
+- Write. Build and measure nothing, unless the team page names a small check of a few seconds. The watcher builds
+  for you, and you mend what it names.
 - Write whole modules. No stubs, no "later". Fix causes, not cases; one rule stands in one place.
 - Read a file again before you edit it, since others write too. Save it only when it is whole.
 - Where your code gives up, it says what and where. A stop without a reason is a fault.
-- After your last save, wait half a minute, read `check.txt` beside the team page, and mend what names your files.
+- After your last save, read `check.txt` beside the team page until the time in its first line is later than your
+  save, and mend what names your files.
 - No commits, and no `git` but to read. No new tools.
 - Go on until your list is done. What you wait for is no reason to stop: take the next item.
 
