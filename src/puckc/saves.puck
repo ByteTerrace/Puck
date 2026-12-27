@@ -7,6 +7,7 @@ import Images
 import Installs
 import Lists
 import Shell
+import Texts
 import Views
 
 const folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b"]
@@ -97,4 +98,27 @@ export positional fn arena_of(m: &Shell.Shell, root: [u8], of: &Identities.Check
   Identities.write_snapshot_head(to = head, of = &of)
   if (bytes[0..length(head)] else "") != head { return none }
   return Holdings.arena_of(bytes)
+}
+
+/// A replay in bytes that a store has: its world, its digest and how many ticks it has.
+export struct Recorded { family: [u8] = "" digest: [u8] = "" ticks: [u8] = "" }
+
+/// The replays that the log of [store] says were recorded, the oldest first.
+export positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
+  let all = stack(Lists.List(Recorded))
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    // `world <name> <id>: recorded <n> ticks as <digest>`
+    if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 3) != "recorded" { continue }
+    m.room.push(
+      &all,
+      Recorded(
+        family = Texts.nth_part(line, ' ', 1),
+        digest = Texts.nth_part(line, ' ', 7)[0..64] else "",
+        ticks = Texts.nth_part(line, ' ', 4),
+      ),
+    )
+  }
+  return all.used()
 }

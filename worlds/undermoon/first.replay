@@ -1,0 +1,13 @@
+# Whoever runs is seen. A jump over the first gap that comes a little late and is forgiven, caught in the air, a duck,
+# and then a stand in the middle of the red, which is taken for a stone and not caught again.
+world undermoon
+seed 7
+10 key d down
+113 key space down
+115 holds undermoon fdb1ea30e503bd416b039cfe93ebc9a4
+124 key space up
+175 key d up
+200 key s down
+230 key s up
+420 holds undermoon a651e14d1c580c196b6c926a9272b77d
+500 end
