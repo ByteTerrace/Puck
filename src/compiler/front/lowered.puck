@@ -70,6 +70,7 @@ export struct Lowered {
   whole: &[bool]            /// Of each whether somebody needs all of it.
   low: &[Kinds.Kind]        /// Of each number whose low bits alone are read those of which kind, or `none`.
   lacks: u32                /// The first step for which nothing here has code, or [nowhere].
+  at: u32                   /// The step of the core that is written.
 }
 
 /// Begins with the function [f], whose code is [body], in memory of [l.c.room]. Its first region is there, with nothing
@@ -89,6 +90,7 @@ export positional fn begin(
   l.pieces = Lists.List(memory = [])
   l.undone = Lists.List(memory = [])
   l.lacks = nowhere
+  l.at = 0
   l.now = l.c.room.zeros(length(body.values))
   Views.fill(to = l.now, value = nowhere)
   l.runs = l.c.room.zeros(length(body.values))
@@ -182,9 +184,12 @@ export positional fn unit(l: &Lowered, v: u32) -> Edges.End {
   return l.proof.unit_of(v)
 }
 
-/// The type of the lanes of a whole number that lies in [range], for one that was meant as [kind].
-export positional fn kind_for(range: Bounds.Range, kind: Kinds.Kind) -> Kinds.Kind {
+/// The type of the lanes of a whole number that lies in [range], for one that was meant as [kind], or `none` where no
+/// type has all of that range.
+positional fn kind_for(range: Bounds.Range, kind: Kinds.Kind) -> Kinds.Kind? {
   let has_sign = range.low.near() < 0
+  let longest: Kinds.Kind = if has_sign or kind.is_fixed() then .i256 else .u256
+  if not range.within(Bounds.full(longest)) { return none }
   if kind.is_fixed() {
     if range.within(Bounds.full(.i64)) { return .i64 }
     return if range.within(Bounds.full(.i128)) then .i128 else .i256
@@ -202,6 +207,14 @@ export positional fn kind_for(range: Bounds.Range, kind: Kinds.Kind) -> Kinds.Ki
   return if range.within(Bounds.full(.u128)) then .u128 else .u256
 }
 
+/// The same for the step that is written. Where no type has the whole range there is no code for it: whoever takes the
+/// longest type then cuts numbers, and nobody hears of it.
+export positional fn kind_in(l: &Lowered, range: Bounds.Range, kind: Kinds.Kind) -> Kinds.Kind {
+  if let made = kind_for(range, kind) { return made }
+  l.lack(l.at)
+  return .i256
+}
+
 /// The type that the number [v] has in the code. One with several lanes that are wider than those of its type stands as
 /// one piece for each.
 export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
@@ -211,7 +224,7 @@ export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
   if value.is == .constant {
     let at = l.range(v)
     return if value.unit == 0 and at.within(Bounds.full(own.kind)) then own
-        else Pir.vector(kind = kind_for(at, own.kind), lanes = own.lanes)
+        else Pir.vector(kind = l.kind_in(at, own.kind), lanes = own.lanes)
   }
   if value.unit == 0 and not value.is_loose { return own }
   let low = l.low[v] else .none
@@ -219,7 +232,7 @@ export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
   let range = l.range(v)
   // A number that is stored counts the steps of its type.
   if value.unit == 0 and not own.kind.is_fixed() and range.within(Bounds.full(own.kind)) { return own }
-  return Pir.vector(kind = kind_for(range, own.kind), lanes = own.lanes)
+  return Pir.vector(kind = l.kind_in(range, own.kind), lanes = own.lanes)
 }
 
 /// Whether the number [v] stands as one piece for each lane: a vector whose numbers its type does not hold.

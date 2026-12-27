@@ -1742,6 +1742,7 @@ positional fn is_alike(w: &Lowering, own: Join, other: u32, nth: u32, k: u32) ->
 // Whether what the check [own] asks holds, worked out where it runs.
 positional fn tested(w: &Lowering, at: u32, own: Core.Step) -> u32 {
   let l = &w.l
+  l.at = at
   let a = l.body.read(own, 0)
   let b = l.body.read(own, 1)
   let word = Pir.single(kind = .u64)
@@ -1850,6 +1851,7 @@ positional fn faults(w: &Lowering, at: u32, own: Core.Step) {
 
 positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
   let l = &w.l
+  l.at = at
   if Counting.step(&l, at, own) { return }
   let a = l.body.read(own, 0)
   let b = l.body.read(own, 1)

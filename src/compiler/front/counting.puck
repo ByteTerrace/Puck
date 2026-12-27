@@ -98,7 +98,7 @@ positional fn hull(l: &Lowered.Lowered, a: u32, b: u32) -> Bounds.Range { return
 // The least type that has every number of [range], beside those of [like].
 positional fn holding(l: &Lowered.Lowered, range: Bounds.Range, like: u32) -> Pir.Type {
   let own = l.plain(l.body.value(like).type)
-  return Pir.vector(kind = Lowered.kind_for(range, own.kind), lanes = max(own.lanes, 1))
+  return Pir.vector(kind = l.kind_in(range, own.kind), lanes = max(own.lanes, 1))
 }
 
 positional fn is_long(type: Pir.Type) -> bool { return type.kind.bytes() == 32 }
@@ -155,7 +155,7 @@ positional fn takes_long(l: &Lowered.Lowered, own: Core.Step) -> bool {
     }
     round, round_wrap, to_nearest {
       let unit = if own.op == .to_nearest then Edges.of(1) else l.unit(own.value)
-      return not l.class(a).kind.is_float() and is_long(Pir.single(kind = nearest_kind(l.range(a), l.unit(a), unit)))
+      return not l.class(a).kind.is_float() and is_long(Pir.single(kind = nearest_kind(&l, l.range(a), l.unit(a), unit)))
     }
     else { return false }
   }
@@ -168,13 +168,13 @@ positional fn is_number(l: &Lowered.Lowered, v: u32) -> bool {
 
 // The least type that has what is worked out to round a number of [range], which counts steps of which [has] are 1, to
 // those of which [unit] are.
-positional fn nearest_kind(range: Bounds.Range, has: Edges.End, unit: Edges.End) -> Kinds.Kind {
-  if has == unit { return Lowered.kind_for(range, .i64) }
+positional fn nearest_kind(l: &Lowered.Lowered, range: Bounds.Range, has: Edges.End, unit: Edges.End) -> Kinds.Kind {
+  if has == unit { return l.kind_in(range, .i64) }
   let g = common(has, unit)
   let up = unit.quotient(g)
   let down = has.quotient(g)
   let far = Bounds.Range(low = range.low.times(up).minus(down), high = range.high.times(up).plus(down))
-  return Lowered.kind_for(far, .i64)
+  return l.kind_in(far, .i64)
 }
 
 // The four words of [v] in steps of which [unit] are the number 1.
@@ -795,7 +795,7 @@ positional fn divided_nearest(
   let up = unit.quotient(g)
   let down = has.quotient(g)
   let far = Bounds.Range(low = range.low.times(up).minus(down), high = range.high.times(up).plus(down))
-  let type = Pir.single(kind = Lowered.kind_for(far, .i64))
+  let type = Pir.single(kind = l.kind_in(far, .i64))
   if is_long(type) {
     l.lack(0)
     return l.zero(Pir.single(kind = .i64))
@@ -1071,7 +1071,7 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   // Both in steps that either has.
   let unit = p.quotient(common(p, q)).times(q)
   let range = spread(&l, a, unit).join(spread(&l, b, unit))
-  let kind = Lowered.kind_for(range, if x.kind.is_fixed() then .i64 else x.kind)
+  let kind = l.kind_in(range, if x.kind.is_fixed() then .i64 else x.kind)
   if kind.bytes() == 32 {
     let is_signed = range.low.near() < 0
     return Quads.compared(&l, op, words_in(&l, a, unit), words_in(&l, b, unit), is_signed)
