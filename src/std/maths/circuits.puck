@@ -143,7 +143,7 @@ export positional fn part(word: Spans.Span, from: u32, count: u32) -> Spans.Span
 }
 
 // The word of what was put behind the first [from] bits.
-positional fn since(c: &Circuit, from: u32) -> Spans.Span { return Spans.since(at = from, end = c.bits.count) }
+positional fn since(c: &Circuit, from: u32) -> Spans.Span { return Spans.between(at = from, end = c.bits.count) }
 
 /// The lowest [count] bits of [value].
 export positional fn number(c: &Circuit, value: u256, count: u32) -> Spans.Span {

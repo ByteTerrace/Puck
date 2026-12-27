@@ -209,8 +209,8 @@ positional fn begins(t: &Worker, nth: u32) {
 
 positional fn ends(t: &Worker) {
   let unit = &t.units.used()[t.current] else { return }
-  unit.functions = Spans.since(at = unit.functions.at, end = t.o.m.functions.count)
-  unit.externals = Spans.since(at = unit.externals.at, end = t.o.m.externals.count)
+  unit.functions = Spans.between(at = unit.functions.at, end = t.o.m.functions.count)
+  unit.externals = Spans.between(at = unit.externals.at, end = t.o.m.externals.count)
 }
 
 positional fn lacking(t: &Worker, step: u32, op: u32, node: u32) {
@@ -291,7 +291,7 @@ positional fn wants(
   for one in handed {
     var row = one
     // What it takes lasts as long as the worker from here on.
-    row.taken = t.o.room.put_all(&t.types, one.taken.each(t.w.types.used()))
+    row.taken = t.o.room.put_all(&t.types, one.taken.view(t.w.types.used()) else [])
     t.o.room.push(&t.handed, row)
   }
   t.o.room.push(
@@ -300,7 +300,7 @@ positional fn wants(
       home = there,
       function = at,
       given = given,
-      handed = Spans.since(at = from, end = t.handed.count),
+      handed = Spans.between(at = from, end = t.handed.count),
       threads = t.o.room.put_all(&t.types, threads),
       counts = how,
       is_bare = is_bare,
@@ -347,7 +347,7 @@ positional fn resolved(t: &Worker, k: &Known, one: Version, own: u32, link: Weav
     function {
       let handed = stack(Lists.List(Weaving.Handing))
       let threads = stack(Lists.List(Pir.Type))
-      for had in link.handed.each(t.w.handed.used()) {
+      for had in (link.handed.view(t.w.handed.used()) else []) {
         var row = had
         if row.region != 0 { row.symbol = block_name(&t, own, row.region) }
         if row.function != nowhere {
@@ -409,7 +409,7 @@ positional fn outside(t: &Worker, k: &Known, one: Version, f: Modules.Function, 
   let types = stack(Lists.List(Pir.Type))
   let params = stack(Lists.List(Pir.Param))
   var hides = false
-  for param in f.params.each(m.params.used()) {
+  for param in (f.params.view(m.params.used()) else []) {
     let before = types.count
     Claiming.leaves(&t.w.l, param.type, &types)
     hides = says_secrets(&t, param.type, sat(types.count - before), &params) or hides
@@ -511,11 +511,11 @@ positional fn lowers_as(
   for n in 0..u32(min(length(handings), greatest(u32))) {
     var row = k.handings[u64(one.handed.at) + u64(n)] else { break }
     row.symbol = t.o.symbol(program_name(&k, row.symbol))
-    row.taken = t.o.now.put_all(&taken, row.taken.each(k.lists))
+    row.taken = t.o.now.put_all(&taken, row.taken.view(k.lists) else [])
     handings[n] = row else { break }
   }
   let threads = stack(Lists.List(Pir.Type))
-  t.o.now.push_all(&threads, one.threads.each(k.lists))
+  t.o.now.push_all(&threads, one.threads.view(k.lists) else [])
   if not is_whole_one {
     stands_for(&t, &k, one, own, body, f, heads, handings, taken.used(), threads.used())
     return
@@ -590,7 +590,7 @@ positional fn stands_for(
   let on = stack(Lists.List(Weaving.Handing))
   for had in handings {
     var row = had
-    row.taken = t.o.now.put_all(&t.w.types, had.taken.each(taken))
+    row.taken = t.o.now.put_all(&t.w.types, had.taken.view(taken) else [])
     t.o.now.push(&on, row)
   }
   // Who calls this one without showing anything has it show nothing to the other either.
@@ -695,8 +695,8 @@ positional fn puts(
       Pir.Outcome(type = type, secret = veiled or (not is_changed and is_secret), hides = if n == 0 then hidden else 0),
     )
   }
-  made.params = Spans.since(at = made.params.at, end = t.o.m.params.count)
-  made.gives = Spans.since(at = made.gives.at, end = t.o.m.outcomes.count)
+  made.params = Spans.between(at = made.params.at, end = t.o.m.params.count)
+  made.gives = Spans.between(at = made.gives.at, end = t.o.m.outcomes.count)
   if f.cycle != 0 and region == 0 and (is_on or not Modules.is_counted(cycle)) {
     made.depth = f.most_open
     made.counted = Modules.counts(f)

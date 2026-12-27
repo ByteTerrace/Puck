@@ -65,6 +65,7 @@ positional fn split_names(c: &Writing.Writer, block: u32) {
 /// Keeps the code that is written as that of the function [at], and tells what it asks and nobody proves.
 export positional fn keep(c: &Writing.Writer, at: u32) {
   let d = &c.draft
+  Writing.asks_ways(&c)
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
   let to = &c.s.m.core
   let code = Core.Code(

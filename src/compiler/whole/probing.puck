@@ -197,7 +197,7 @@ positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.
 positional fn is_waited_for(m: &Pir.Module, f: Pir.Function, gives: [Pir.Type]) -> bool {
   return length(gives) > 0
       and all(for one in gives { is_plain(one) })
-      and not any(for one in f.gives.each(m.outcomes.used()) { one.secret })
+      and not any(for one in (f.gives.view(m.outcomes.used()) else []) { one.secret })
 }
 
 example {
@@ -383,7 +383,7 @@ export positional fn begin(
       return false
     }
     let types = stack(Lists.List(Pir.Type))
-    for one in (f.values.each(to.values.used())[0..f.params.count] else []) { room.push(&types, one.type) }
+    for one in ((f.values.view(to.values.used()) else [])[0..f.params.count] else []) { room.push(&types, one.type) }
     if k == 0 { room.push_all(&b.takes, types.used()) }
     let is_same = types.count == b.takes.count
         and all(for j in 0..types.count { (types.get(j) else Pir.Type()) == (b.takes.get(j) else Pir.Type()) })
@@ -399,8 +399,8 @@ export positional fn begin(
       return false
     }
     let from = gives.count
-    for one in f.gives.each(to.outcomes.used()) { room.push(&gives, one.type) }
-    room.push(&given, Spans.since(at = from, end = gives.count))
+    for one in (f.gives.view(to.outcomes.used()) else []) { room.push(&gives, one.type) }
+    room.push(&given, Spans.between(at = from, end = gives.count))
     room.push(&b.sides, Side(name = names[k]))
   }
   b.asked = wrap(u32(length(names)))
@@ -435,10 +435,10 @@ export positional fn begin(
   if links { put_empty(&b, &t, link, true) }
   let word = stack([Pir.single(kind = .u64)])
   for k in 0..b.asked {
-    let own = (given.get(k) else Spans.Span()).each(gives.used())
+    let own = (given.get(k) else Spans.Span()).view(gives.used()) else { continue }
     let side = &b.sides.used()[k] else { break }
     let f = Pir.function(of = &to, symbol = Pir.find(of = &to, name = side.name) else 0) else Pir.Function()
-    let params = f.params.each(to.params.used())
+    let params = f.params.view(to.params.used()) else { continue }
     side.flood = room.joined([front, "flood", room.decimal(k)])
     put_loop(&b, &t, side.flood, side.name, params, own, false, b.is_counted, false)
     if links and is_waited_for(&to, f, own) {
@@ -639,7 +639,7 @@ export positional fn lay_out(b: &Bench, cases: &Workloading.Cases, told: &Texts.
     }
     if let into = &record[b.stack_at..] { if length(open) <= length(into) { Views.copy(to = &into, from = open) } }
     // Of an address that leads to a buffer which is no longer open nobody reads anything.
-    for word in (cases.held.get(k) else Spans.Span()).each(cases.places.used()) {
+    for word in ((cases.held.get(k) else Spans.Span()).view(cases.places.used()) else []) {
       let place = sat(b.stack_at + word)
       let value: u64 = Views.read_number(record, place, 8, 0u64)
       let there = b.moved(value, length(open)) else { continue }
@@ -655,7 +655,7 @@ export positional fn lay_out(b: &Bench, cases: &Workloading.Cases, told: &Texts.
       let own = if one.is_given then b.place_of(one.at) else u32(sat(b.stack_at + one.at))
       room.push(&b.led, Led(at = sat(begins + own), name = name))
     }
-    b.fixed[k] = Spans.since(at = first, end = b.fixes.count) else { break }
+    b.fixed[k] = Spans.between(at = first, end = b.fixes.count) else { break }
   }
   if room.short { told.write("the system gives no memory for the records of the cases") }
   return not room.short
@@ -696,7 +696,7 @@ export positional fn fill(b: &Bench, order: [u32], to: &[u8]) {
     let record = &to[at..sat(at + stride)] else { break }
     if length(from) > length(record) { break }
     Views.copy(to = &record, from = from)
-    for place in (b.fixed[k] else Spans.Span()).each(b.fixes.used()) {
+    for place in ((b.fixed[k] else Spans.Span()).view(b.fixes.used()) else []) {
       let there: u64 = Views.read_number(record, place, 8, 0u64)
       Views.write_number(&record, place, 8, wrap(wrap(base + at) + there))
     }

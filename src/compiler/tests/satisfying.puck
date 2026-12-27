@@ -50,7 +50,7 @@ positional fn room_of(
     nth = name.next
     let fact = i.facts.get(name.fact) else { break }
     var rest = fact.plus
-    for other in fact.names.each(i.names.used()) {
+    for other in (fact.names.view(i.names.used()) else []) {
       if other.item == at { continue }
       let times = i128(other.times)
       var n: i128 = 0
@@ -88,7 +88,7 @@ export positional fn tighten(i: &Domains.Inputs, all: &[Domains.Item]) {
 
 positional fn is_met(i: &Domains.Inputs, values: [u256], from: u32, fact: Domains.Fact) -> bool {
   var sum = fact.plus
-  for name in fact.names.each(i.names.used()) {
+  for name in (fact.names.view(i.names.used()) else []) {
     sum = sat(sum + sat(name.times * Domains.number_in(values[sat(name.item - from)] else 0)))
   }
   return sum <= 0
@@ -224,7 +224,7 @@ export positional fn put_values(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dea
       let part = i.inner.get(i64(one.element.at) + n % max(one.element.count, 1)) else { break }
       r.push(&made.numbers, Dealing.draw(&i, &r, &d, part))
     }
-    r.push(&made.runs, Spans.since(at = at, end = made.numbers.count))
+    r.push(&made.runs, Spans.between(at = at, end = made.numbers.count))
   }
   Domains.copy(&r, &made, &to)
 }

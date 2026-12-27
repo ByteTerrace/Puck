@@ -1,0 +1,397 @@
+/// A train without rails on a small moon. Each car has a motor in every wheel, and each wheel steers for itself, so all
+/// cars go exactly where the first one went. Out in the dunes stand cars that somebody lost. Touch the coupler of one
+/// with either end of the train and it goes along.
+///
+/// The stick steers and drives: up is on, down is back. The lowest button (Space) has the train hop, car by car. The
+/// right one (Enter) hands the wheel to the other end of the train. The shoulders (Shift) choose a coupler, and the
+/// left button (Q) lets go there. The upper one (E) changes the view. The triggers (Z, C) crouch, and stand on tiptoe.
+/// The screen says each of these once it is good for something, until somebody did it.
+///
+/// The train is an instrument: see [Tune]. The arches in the desert know three notes each: have those three cars pass
+/// below, one right behind the other, and the arch opens. Once all are open, an aurora comes in the colours that they
+/// wanted. Whoever does nothing for a while sees it played.
+///
+/// [Convoy] has the cars and how they move, [Land] what they find, [Trail] what they leave, and [Pilot] who drives if
+/// nobody does. Here all of that comes together in a tick.
+module Millipede
+import Camera
+import Cars
+import Convoy
+import Flat
+import Gamepads
+import Land
+import Pcg32
+import Pilot
+import Trail
+import Tune
+
+input pad: Gamepads.Gamepad
+
+random land_seed timeless
+
+const rate = 60
+/// So many ticks without a touch, and the train drives itself: 45 seconds, in which somebody can look around.
+export const patience: u32 = 45 * rate
+
+export enum Said: u32 { nothing = 0 coupled = 1 parted = 2 bumped = 3 opened = 4 hopped = 5 turned = 6 boarded = 7 }
+/// What happened, and in which tick. [kind] is that of a car that was coupled.
+export struct Event { what: Said = .nothing kind: Cars.Kind = .head at: u32 = 0 }
+/// A tick can hop, part, turn, meet something, open an arch and take somebody aboard. So none of its events is lost.
+export const events_most: u32 = 8
+
+/// What the screen says about the controls. The first ones say what to look for, and the others each a button.
+export enum Hint: u32 {
+  nothing = 0
+  itself = 1
+  find = 2
+  arch = 3
+  hop = 4
+  view = 5
+  turn = 6
+  choose = 7
+  part = 8
+  stand = 9
+}
+const hints: u32 = 10
+
+export state {
+  ticks: u32 = 0
+  train: Convoy.Train
+  land: Land.Land
+  trail: Trail.Trail
+  tune: Tune.Tune
+  camera: Camera.Camera
+  pilot: Pilot.Pilot
+  /// So long nobody touched anything. It begins as a train that drives itself.
+  quiet: u32 = patience
+  events: [Event; events_most]
+  event: u32 in 0..events_most = 0               /// Where the next one goes.
+  odometer: fixed64 = 0
+  by_hand: fixed64 = 0                           /// How much of that somebody drove.
+  hint: Hint = .nothing
+  hinted: u32 = 0                                /// How long that stands there.
+  knows: [bool; hints]                           /// What was done once needs no hint again.
+}
+
+fn say(own: &State, what: Said, kind: Cars.Kind) {
+  own.events[own.event] = Event(what = what, kind = kind, at = own.ticks)
+  own.event = (own.event + 1) % events_most
+}
+
+fn bump(own: &State) {
+  let hard = Convoy.bump(&own.train)
+  if hard == 0 { return }
+  own.camera.shake = clamp(own.camera.shake + hard * 0.05)
+  own.say(what = .bumped, kind = .head)
+}
+
+// What the end meets that goes ahead now: a coupler, a side, or a pillar.
+fn meet(own: &State) {
+  let train = &own.train
+  let speed = train.cars[train.order[0]].speed
+  if abs(speed) < 0.05 { return }
+  let at_front = speed > 0
+  let e = Convoy.end_car(&train, at_front)
+  let out = Convoy.out_of(&train, at_front)
+  let nose = train.cars[e].at + out * Cars.tip(train.cars[e].kind)
+  for c in 0..Convoy.most {
+    let off = train.cars[c].at - nose
+    if abs(off.x) > 12 or abs(off.y) > 12 { continue }
+    if train.cars[c].is_coupled {
+      // The train can run into its own side, but its neighbours are no obstacle.
+      var place: u32 = 0
+      for i in 0..train.count { if train.order[i] == c { place = i } }
+      let away = if at_front then place else train.count - 1 - min(place, train.count - 1)
+      if away >= 3 and Convoy.is_in(&train, c, nose + out * 0.6) { own.bump() return }
+      continue
+    }
+    let straight = Flat.dot(train.cars[c].way, out)
+    let near = train.cars[c].at - train.cars[c].way * (if straight >= 0 then 1 else -1) * Cars.tip(train.cars[c].kind)
+    if abs(straight) > 0.76 and Flat.long(near - nose) < 1.9 and not train.cars[c].is_shy {
+      if Convoy.couple(&train, c, at_front) {
+        own.camera.shake = clamp(own.camera.shake + 0.3)
+        own.say(what = .coupled, kind = own.train.cars[c].kind)
+        return
+      }
+    }
+    if Convoy.is_in(&train, c, nose + out * 0.6) and Flat.dot(off, out) > 0 { own.bump() return }
+  }
+  for i in 0..Land.arches_most {
+    for side in 0..2 {
+      let foot = own.land.arches[i].at + Flat.right(own.land.arches[i].way) * (if side == 0 then 8 else -8)
+      let off = foot - nose
+      if abs(off.x) < 6 and abs(off.y) < 6 and Flat.long(off) < 4.2 and Flat.dot(off, out) > 0 { own.bump() return }
+    }
+  }
+}
+
+fn part(own: &State) -> bool {
+  let is_done = Convoy.part(&own.train, own.train.pick)
+  if is_done { own.say(what = .parted, kind = .head) }
+  return is_done
+}
+fn turn_about(own: &State) {
+  own.train.is_ahead = not own.train.is_ahead
+  own.train.bend = 0
+  own.trail.is_rut_new = true
+  own.say(what = .turned, kind = .head)
+}
+
+// The state keeps the pilot, the tune and the camera apart in its columns, so only what has all of it can refer to them.
+fn drive_itself(own: &State) -> Pilot.Hand { return Pilot.drive(&own.pilot, &own.land, &own.train, own.ticks) }
+fn play(own: &State) { Tune.play(&own.tune, &own.train) }
+fn film(own: &State, stick: fixed64x2 in -1..=1) { Camera.film(&own.camera, &own.train, stick) }
+
+// Whether a hint is good for something now.
+positional fn is_apt(own: &State, hint: Hint) -> bool {
+  let open = own.land.open
+  let count = own.train.count
+  return match hint {
+    nothing { false }
+    itself { false }
+    find { count == 1 }
+    arch { count >= 3 and open < Land.arches_most }
+    hop { own.by_hand > 15 }
+    view { own.by_hand > 60 }
+    turn { count > 1 and open > 0 }
+    choose { count > 2 and open > 0 }
+    // Not before the first arch: that wants the cars together.
+    part { count > 1 and open > 0 and (own.knows[u32(Hint.choose)] or count == 2) }
+    stand { open > 0 and own.by_hand > 200 }
+  }
+}
+
+const one_hint: u32 = 12 * rate
+// One hint at a time. If nobody follows it, the next one has its turn after a while.
+fn advise(own: &State) {
+  if own.quiet >= patience {
+    own.hint = .itself
+    own.hinted = 0
+    return
+  }
+  sat(own.hinted += 1)
+  let now = own.hint
+  if not own.knows[u32(now)] and is_apt(&own, now) and own.hinted < one_hint { return }
+  own.hint = .nothing
+  own.hinted = 0
+  for k in 1..=hints {
+    let next = Hint((u32(now) + k) % hints)
+    if not own.knows[u32(next)] and is_apt(&own, next) {
+      own.hint = next
+      return
+    }
+  }
+}
+
+begin {
+  let seed = random_at(land_seed, 0)
+  trail.dice[0] = Pcg32.stream(seed = seed, id = 3)
+  Land.make(&land, &train, seed)
+  camera.focus = train.cars[0].at
+  camera.focus_high = train.cars[0].high
+}
+
+tick {
+  sat(ticks += 1)
+  if train.picked > 0 { train.picked -= 1 }
+  let is_touched = pad.push != (0, 0)
+      or pad.pressed != .none
+      or pad.left_trigger > 0.1
+      or pad.right_trigger > 0.1
+      or pad.right_stick != (0, 0)
+  quiet = if is_touched then 0 else sat(quiet + 1)
+  var hand = Pilot.Hand(
+    push = pad.push,
+    turns = Gamepads.is_pressed(gamepad = pad, some = .east),
+    hops = Gamepads.is_pressed(gamepad = pad, some = .south),
+    parts = Gamepads.is_pressed(gamepad = pad, some = .west),
+  )
+  let is_somebody = quiet < patience
+  if not is_somebody { hand = drive_itself(own = &state) }
+  if hand.turns {
+    turn_about(own = &state)
+    if is_somebody { knows[u32(Hint.turn)] = true }
+  }
+  if hand.hops {
+    if Convoy.hop(&train) { say(own = &state, what = .hopped, kind = .head) }
+    if is_somebody { knows[u32(Hint.hop)] = true }
+  }
+  if hand.parts {
+    let is_done = part(own = &state)
+    if is_somebody and is_done { knows[u32(Hint.part)] = true }
+  }
+  if Gamepads.is_pressed(gamepad = pad, some = .north) {
+    camera.view = (camera.view + 1) % Camera.views_most
+    knows[u32(Hint.view)] = true
+  }
+  let to_right = Gamepads.is_pressed(gamepad = pad, some = .right_shoulder)
+  if to_right or Gamepads.is_pressed(gamepad = pad, some = .left_shoulder) {
+    Convoy.choose(&train, to_right)
+    knows[u32(Hint.choose)] = true
+  }
+  if pad.left_trigger > 0.5 or pad.right_trigger > 0.5 { knows[u32(Hint.stand)] = true }
+  if land.open > 0 { knows[u32(Hint.arch)] = true }
+  if train.count > 1 { knows[u32(Hint.find)] = true }
+
+  train.pull = if abs(hand.push.y) < 0.12 then 0 else clamp(-hand.push.y, -1, 1)
+  train.stance = clamp(train.stance + (pad.right_trigger - pad.left_trigger - train.stance) * 0.12)
+  Convoy.roll_on(&train, train.pull)
+  meet(own = &state)
+  Convoy.steer(&train, hand.push.x)
+  Convoy.tend(&train)
+  let fleas = Convoy.how_many(&train, .flea)
+  let pull = train.pull
+  let is_ahead = train.is_ahead
+  for i in 0..train.count {
+    let c = train.order[i]
+    let car = &train.cars[c]
+    let was = car.at
+    let was_way = car.way
+    Convoy.seat(&train, c)
+    if let which = Land.listen(&land, &train, c, was) {
+      let a = min(which, Land.arches_most - 1)
+      say(own = &state, what = .opened, kind = .head)
+      camera.shake = 1
+      Trail.sparkle(&trail, (land.arches[a].at.x, land.arches[a].at.y, land.arches[a].high + 11), ticks)
+    }
+    if train.cars[c].hop_in > 0 {
+      train.cars[c].hop_in -= 1
+      if train.cars[c].hop_in == 0 { train.cars[c].hop = 9 }
+    }
+    let near_flea = fleas > 0
+        and ((i > 0 and train.cars[train.order[i - 1]].kind == .flea)
+            or train.cars[c].kind == .flea
+            or (i + 1 < train.count and train.cars[train.order[min(i + 1, Convoy.longest - 1)]].kind == .flea))
+    // What the bend that it is in does: it leans out of it.
+    let turned: fixed64 = cross(was_way, train.cars[c].way) * rate
+    // Whether its own front looks where the train leads, and how fast it goes there.
+    let along: fixed64 = if train.cars[c].is_turned == is_ahead then -1 else 1
+    let own_speed: fixed64 = train.cars[c].speed * (if train.cars[c].is_turned then -1 else 1)
+    let sideways: fixed64 in -9..=9 = clamp(turned * own_speed)
+    let seed = train.seed
+    let stance = train.stance
+    Convoy.ride(
+      car = &train.cars[c],
+      seed = seed,
+      stance = stance,
+      leap = if near_flea then 3.6 else 2.4,
+      lean = sideways * 0.9,
+      nod = pull * along * 0.35,
+    )
+    // The water leans back when the car speeds up, and out of the bend.
+    let before = train.cars[c].swashes
+    let push: fixed64x2 = (
+      (if pull == 0 then own_speed * 0.4 else -pull * along * 3) - train.cars[c].pitch * 8,
+      -sideways * 1.2 - train.cars[c].roll * 8
+    )
+    let goes: fixed64x2 = clamp(before + (push - train.cars[c].swash * 26 - before * 0.9) / rate, -20, 20)
+    train.cars[c].swashes = goes
+    train.cars[c].swash = clamp(train.cars[c].swash + goes / rate, -0.6, 0.6)
+    train.cars[c].awake = 240
+  }
+  for c in 0..Convoy.most {
+    train.cars[c].lit = clamp(train.cars[c].lit * 0.9)
+    if train.cars[c].is_coupled or train.cars[c].awake == 0 { continue }
+    train.cars[c].awake -= 1
+    let seed = train.seed
+    Convoy.ride(car = &train.cars[c], seed = seed, stance = 0, leap = 0, lean = 0, nod = 0)
+    for k in 0..6 { train.cars[c].wheels[k].spins = 0 }
+  }
+  // Who was let go can be coupled again once the train is away.
+  let front = train.cars[train.order[0]].at
+  let back = train.cars[train.order[train.count - 1]].at
+  for c in 1..Convoy.most {
+    if not train.cars[c].is_shy { continue }
+    if Flat.long(train.cars[c].at - front) > 19 and Flat.long(train.cars[c].at - back) > 19 {
+      train.cars[c].is_shy = false
+    }
+  }
+
+  let went = abs(train.cars[train.order[0]].speed) / rate
+  odometer = odometer + went
+  if is_somebody { by_hand = by_hand + went }
+  if Land.board(&land, &train, ticks) { say(own = &state, what = .boarded, kind = .bunks) }
+  Land.come_round(&land, &train, ticks)
+  Land.light_up(&land)
+  if ticks % 16 == 1 { Land.sniff(&land, &train) }
+  play(own = &state)
+  Trail.garden(&trail, &train, ticks)
+  Trail.smoke(&trail, &train, ticks)
+  Trail.track(&trail, &train)
+  film(own = &state, stick = pad.right_stick)
+  advise(own = &state)
+}
+
+positional fn cross(a: fixed64x2, b: fixed64x2) -> fixed64 { return a.x * b.y - a.y * b.x }
+
+// ---- For the console
+
+/// How things are, in a few numbers.
+export struct Report {
+  count: u32
+  open: u32
+  asleep: u32
+  known: u32
+  pace: fixed64
+  way: fixed64
+  hint: Hint
+  near: fixed64x2
+}
+export fn report(own: &State, who: asker in 0..2) -> Report {
+  let _ = who
+  return Report(
+    count = own.train.count,
+    open = own.land.open,
+    asleep = own.land.asleep,
+    known = count(for c in 0..Convoy.most where own.train.cars[c].is_known),
+    pace = Convoy.pace(&own.train),
+    way = own.odometer,
+    hint = own.hint,
+    near = own.land.scent,
+  )
+}
+
+/// Chooses a view, and looks so many turns past it for a moment.
+export fn show(own: &State, who: asker in 0..2, view: u32 in 0..Camera.views_most, look: fixed64 in -0.5..=0.5) {
+  let _ = who
+  own.camera.view = view
+  own.camera.turn = own.camera.turn + look - own.camera.look
+  own.camera.look = look
+}
+
+/// Puts a car of this kind behind the train and couples it, for whoever wants to see one at once.
+export fn give(own: &State, who: asker in 0..2, kind: u32 in 1..=8) -> bool {
+  let _ = who
+  let train = &own.train
+  for c in 1..Convoy.most {
+    if u32(train.cars[c].kind) != kind or train.cars[c].is_coupled or train.count >= Convoy.longest { continue }
+    let e = Convoy.end_car(&train, false)
+    let out = Convoy.end_way(&train, false)
+    let k = train.cars[c].kind
+    Convoy.put(&train, c, train.cars[e].at + out * Convoy.between_cars(train.cars[e].kind, k), -out, k)
+    return Convoy.couple(&train, c, false)
+  }
+  return false
+}
+
+/// Opens all arches, for whoever wants to see the aurora at once.
+export fn open_all(own: &State, who: asker in 0..2) {
+  let _ = who
+  for i in 0..Land.arches_most { own.land.arches[i].is_open = true }
+  own.land.open = Land.arches_most
+}
+
+world millipede {
+  rate 60
+  seat gamepad
+  Millipede(pad = gamepad)
+  Sights(game = Millipede)
+  Signs(game = Millipede)
+  Musicbox(game = Millipede)
+  export sound = Musicbox.sound
+  export report = Millipede.report
+  export show = Millipede.show
+  export give = Millipede.give
+  export open_all = Millipede.open_all
+  budget { cpu 8 MiB, gpu 32 MiB }
+}

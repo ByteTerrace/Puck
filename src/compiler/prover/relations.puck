@@ -117,8 +117,8 @@ export struct Fact {
   is_short: bool = false
 }
 
-/// That the fact [fact] has some atom as its term [term] among [Relations.terms], which counts above zero if it [is_up],
-/// and the use of that atom before it.
+/// That the fact [fact] has some atom as its term [term] among [Relations.terms], which counts above zero if it
+/// [is_up], and the use of that atom before it.
 export struct Use { fact: u32 = 0 next: u32 = nowhere term: u32 = 0 is_up: bool = false }
 
 /// What changed.
@@ -447,7 +447,7 @@ positional fn tells(r: &Relations, atom: u32) {
 
 // Narrows the ranges of the atoms in [fact], but that of [but], by those of the others.
 positional fn follow(r: &Relations, fact: Fact, but: u32) {
-  let terms = fact.terms.of(r.terms.used()) else []
+  let terms = fact.terms.view(r.terms.used()) else []
   for k in 0..length(terms) {
     if r.is_idle { return }
     let own = (r.terms.used()[u64(fact.terms.at) + k] else Term())
@@ -863,7 +863,7 @@ positional fn said_before(r: &Relations, s: &Sum) -> Fact? {
     at = use.next
     let fact = r.facts.get(use.fact) else { return none }
     if fact.terms.count != s.count or fact.plus < s.plus or r.times_of(use) != s.terms[0].times { continue }
-    let terms = fact.terms.of(r.terms.used()) else []
+    let terms = fact.terms.view(r.terms.used()) else []
     if all(for it in s.used() { any(for had in terms { r.root(had.atom) == it.atom and had.times == it.times }) }) {
       return fact
     }
@@ -883,7 +883,7 @@ positional fn is_unlike(r: &Relations, s: &Sum) -> bool {
   for nth in 0..min(last, most_unlike) {
     let one = r.unlike.get(i64(last) - 1 - nth) else { break }
     if one.terms.count != s.count { continue }
-    let terms = one.terms.of(r.terms.used()) else { break }
+    let terms = one.terms.view(r.terms.used()) else { break }
     for by: i256 in 0..2 {
       let side: i256 = 1 - 2 * by
       let is_it = all(for it in s.used() {
@@ -1147,7 +1147,7 @@ positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> i
   let plus = fact.plus * of_fact else { return none }
   let left = to.plus - plus else { return none }
   to.plus = left
-  for one in fact.terms.each(r.terms.used()) {
+  for one in (fact.terms.view(r.terms.used()) else []) {
     let times = one.times * of_fact else { return none }
     let atom = r.root(one.atom)
     to.put(atom, opposite(times))
@@ -1411,9 +1411,11 @@ positional fn short_without(
     }
   }
   to.count = s.count
-  for one in fact.terms.each(r.short_facts.used()) {
+  for one in (fact.terms.view(r.short_facts.used()) else []) {
     if not one.is_short { return .unfit }
-    let made = if times_fact == 1 then one.times else Shorts.factor_of(i256(one.times) * times_fact) else { return .unfit }
+    let made = if times_fact == 1 then one.times else Shorts.factor_of(i256(one.times) * times_fact) else {
+      return .unfit
+    }
     match to.put(r.root(one.atom), -made) {
       done { }
       full { return .far }

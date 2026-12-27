@@ -99,7 +99,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
       for at in one.known.facts..max(one.known.facts, k.r.facts.count) {
         if k.facts.count - way.facts.at >= most_kept { break }
         let fact = k.r.facts.get(at) else { break }
-        let terms = fact.terms.of(k.r.terms.used()) else []
+        let terms = fact.terms.view(k.r.terms.used()) else []
         if all(for it in terms { Proof.was_there(&k, it.atom, one) }) != (pass == 0) { continue }
         k.room.push(&k.facts, Proof.Kept(terms = k.room.put_all(&k.terms, terms), plus = fact.plus))
       }
@@ -115,7 +115,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
       for at in one.known.facts..max(one.known.facts, k.r.facts.count) {
         if k.facts.count - way.inner.at >= most_kept { break }
         let fact = k.r.facts.get(at) else { break }
-        let terms = fact.terms.of(k.r.terms.used()) else []
+        let terms = fact.terms.view(k.r.terms.used()) else []
         k.room.push(&k.facts, Proof.Kept(terms = k.room.put_all(&k.terms, terms), plus = fact.plus))
       }
       way.inner.count = sat(k.facts.count - way.inner.at)
@@ -127,7 +127,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
       let s = stack(Relations.Sum)
       Relations.clear(&s)
       s.more(fact.plus)
-      for it in fact.terms.each(k.terms.used()) { s.put(k.r.root(it.atom), it.times) }
+      for it in (fact.terms.view(k.terms.used()) else []) { s.put(k.r.root(it.atom), it.times) }
       if k.r.proves_in(&s, asked_again) { continue }
       if let row = &k.facts.used()[at] { row.stays = false }
     }
@@ -154,7 +154,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
         )
       }
     }
-    let row = Spans.since(at = from, end = k.ranges.count)
+    let row = Spans.between(at = from, end = k.ranges.count)
     if pass == 0 { way.ranges = row } else { way.news = row }
   }
   if not is_failure {
@@ -176,13 +176,13 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
     handed(&k, one, it.atom, is_only_)
   }
   way.held.count = sat(k.held.count - way.held.at)
-  way.given = Spans.since(at = own, end = k.ranges.count)
+  way.given = Spans.between(at = own, end = k.ranges.count)
   way.gaps.count = sat(k.gaps.count - way.gaps.at)
   way.still = holds_still(&k)
   way.unlike.at = k.facts.count
   for at in one.known.unlike..max(one.known.unlike, k.r.unlike.count) {
     let fact = k.r.unlike.get(at) else { break }
-    let terms = k.room.put_all(&k.terms, fact.terms.of(k.r.terms.used()) else [])
+    let terms = k.room.put_all(&k.terms, fact.terms.view(k.r.terms.used()) else [])
     k.room.push(&k.facts, Proof.Kept(terms = terms, plus = fact.plus))
   }
   way.unlike.count = sat(k.facts.count - way.unlike.at)
@@ -256,7 +256,9 @@ positional fn sums_of(k: &Proof.Knowledge, one: Proof.Open, step: u32) -> Spans.
       let use = k.r.uses.get(at) else { break }
       at = use.next
       let fact = k.r.facts.get(use.fact) else { break }
-      if fact.terms.count < 3 or fact.terms.count > Proof.most_together or k.facts.count - from >= most_sums { continue }
+      if fact.terms.count < 3 or fact.terms.count > Proof.most_together or k.facts.count - from >= most_sums {
+        continue
+      }
       Relations.clear(&s)
       s.more(fact.plus)
       let times = k.r.times_of(use)
@@ -264,7 +266,7 @@ positional fn sums_of(k: &Proof.Knowledge, one: Proof.Open, step: u32) -> Spans.
       let turned = times * more else { continue }
       s.more(Relations.opposite(turned))
       var are_there = true
-      for term in fact.terms.each(k.r.terms.used()) {
+      for term in (fact.terms.view(k.r.terms.used()) else []) {
         if term.atom == atom { continue }
         are_there = are_there and Proof.was_there(&k, term.atom, one)
         s.put(term.atom, term.times)
@@ -273,7 +275,7 @@ positional fn sums_of(k: &Proof.Knowledge, one: Proof.Open, step: u32) -> Spans.
       k.room.push(&k.facts, Proof.Kept(terms = k.room.put_all(&k.terms, s.used()), plus = s.plus))
     }
   }
-  return Spans.since(at = from, end = k.facts.count)
+  return Spans.between(at = from, end = k.facts.count)
 }
 
 // Drops each of [sums] that is not known here of what the step [step] hands on to the construct [one].
@@ -286,7 +288,7 @@ positional fn keeps_sums(k: &Proof.Knowledge, one: Proof.Open, step: u32, sums: 
     if not fact.stays { continue }
     Relations.clear(&s)
     s.more(fact.plus)
-    for term in fact.terms.each(k.terms.used()) {
+    for term in (fact.terms.view(k.terms.used()) else []) {
       let is_given = term.atom >= to.value and term.atom - to.value < to.count
       let given = if is_given then k.body.read(own, term.atom - to.value) else term.atom
       let is_alike = given != nowhere and (not is_given or Proof.unit_of(&k, given) == Proof.unit_of(&k, term.atom))
@@ -366,7 +368,7 @@ positional fn paired(k: &Proof.Knowledge, at: u32, one: Proof.Open) {
     var high = it.high
     for way in ways_since(&k, from) {
       if not is_way(way, at, false) { continue }
-      high = high.greater(first(for had in way.gaps.each(k.gaps.used()) where had.own == it.own
+      high = high.greater(first(for had in (way.gaps.view(k.gaps.used()) else []) where had.own == it.own
           and had.other == it.other {
         had.high
       })
@@ -532,7 +534,7 @@ positional fn puts_kept(k: &Proof.Knowledge, at: u32, s: &Relations.Sum) -> bool
   let it = k.facts.get(at) else { return false }
   Relations.clear(&s)
   s.more(it.plus)
-  for term in it.terms.each(k.terms.used()) { s.put(k.r.root(term.atom), term.times) }
+  for term in (it.terms.view(k.terms.used()) else []) { s.put(k.r.root(term.atom), term.times) }
   return true
 }
 
@@ -628,8 +630,11 @@ positional fn goes_on_with(k: &Proof.Knowledge, way: Proof.Way) {
 
 // Between which numbers the way [way] has the atom [atom].
 positional fn range_in(k: &Proof.Knowledge, way: Proof.Way, atom: u32) -> Bounds.Range {
-  if let one = first(for it in way.given.each(k.ranges.used()) where it.atom == atom { it.range }) { return one }
-  return first(for it in way.ranges.each(k.ranges.used()) where it.atom == atom { it.range }) else k.r.range(atom)
+  if let one = first(for it in (way.given.view(k.ranges.used()) else []) where it.atom == atom { it.range }) {
+    return one
+  }
+  return first(for it in (way.ranges.view(k.ranges.used()) else []) where it.atom == atom { it.range })
+      else k.r.range(atom)
 }
 
 // What lies at [spot] where the way [way] leaves.
@@ -637,7 +642,7 @@ positional fn range_in(k: &Proof.Knowledge, way: Proof.Way, atom: u32) -> Bounds
 // Every way has the rows in one order but for what it wrote, and they are asked for in that order. So the search goes on
 // where the last one ended, and comes round.
 positional fn lies(k: &Proof.Knowledge, way: Proof.Way, spot: u32) -> u32 {
-  let all = way.held.of(k.held.used()) else []
+  let all = way.held.view(k.held.used()) else []
   let from = min(k.held_next, length(all))
   for n in from..length(all) {
     if all[n].spot != spot { continue }
@@ -691,7 +696,7 @@ positional fn merged(
 
 // Puts behind [to] the numbers beside which the way [way] knows the number [own].
 positional fn others_of(k: &Proof.Knowledge, to: &Lists.List(u32), way: Proof.Way, own: u32) {
-  for one in way.gaps.each(k.gaps.used()) {
+  for one in (way.gaps.view(k.gaps.used()) else []) {
     if one.own != own or to.count >= 6 or any(for had in to.used() { had == one.other }) { continue }
     k.room.push(&to, one.other)
   }
@@ -699,7 +704,7 @@ positional fn others_of(k: &Proof.Knowledge, to: &Lists.List(u32), way: Proof.Wa
 
 // How the number [own] is to the atom [other], if the way [way] noted that.
 positional fn noted_gap(k: &Proof.Knowledge, way: Proof.Way, own: u32, other: u32) -> Proof.Gap? {
-  for one in way.gaps.each(k.gaps.used()) { if one.own == own and one.other == other { return one } }
+  for one in (way.gaps.view(k.gaps.used()) else []) { if one.own == own and one.other == other { return one } }
   return none
 }
 

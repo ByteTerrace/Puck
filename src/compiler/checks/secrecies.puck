@@ -307,7 +307,7 @@ export positional fn handed_for(
 ) -> u32 {
   let f = m.functions.get(call.number) else { return 0 }
   var nth: u32 = 0
-  for param in f.params.each(m.params.used()) {
+  for param in (f.params.view(m.params.used()) else []) {
     if types.row(param.type).is.form != .behaviour { continue }
     let one = b.handed[sat(call.extra + nth)] else Core.Handed()
     wrap(nth += 1)
@@ -539,7 +539,7 @@ export positional fn work(
   if not leaving(&body, &supply, &s.exits) { return false }
   for k in 0..length(body.values) { s.counts[k] = is_count(&types, &body, wrap(k)) else { break } }
   let f = m.functions.get(of) else { return true }
-  let params = f.params.each(m.params.used())
+  let params = f.params.view(m.params.used()) else []
   for k in 0..length(body.values) {
     let value = body.values[k] else { continue }
     if value.is != .param { continue }

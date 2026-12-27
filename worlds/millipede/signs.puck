@@ -1,0 +1,184 @@
+/// What is laid over the picture: the train as a strip of tiles that jump with their notes, an arrow to what was
+/// scented, a dot for each arch, a word for what happened, and a line with what can be done now.
+module Signs
+import Cars
+import Convoy
+import DotLetters
+import Land
+import Paints
+import Shapes
+import Words
+
+input game: Millipede
+
+const float_rate: float32 = 60
+const tile: float32 = 0.088            // from one car to the next
+const events: u32 = Millipede.events_most
+const finale_ticks: u32 = 600         // and so long the line that all arches are open
+const word_ticks: u32 = 132           // so long a word stands
+
+// What a sign is, for the fragment stage. A letter is [letter_from] or [plate_from] and its code.
+const head_tile: u32 = 1
+const tile_of: u32 = 2
+const mark: u32 = 3
+const arrow: u32 = 4
+const dot_of: u32 = 5
+const letter_from: u32 = 1000
+const plate_from: u32 = 2000          // the same on a dark plate, as the sand is as bright as small letters
+const plate_wide: float32 = 0.0205
+
+const mark_from: u32 = Convoy.longest
+const arrow_from = mark_from + 1
+const word_from = arrow_from + 1
+const dots_from = word_from + Words.event_letters
+const hint_from = dots_from + Land.arches_most
+const signs: u32 = hint_from + Words.hint_letters
+
+pass signs_over: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, what: u32) {
+    let q = Shapes.flat(u32(i))
+    let shape = screen_size.y / max(screen_size.x, 1)
+    let count = latest(game.train.count)
+    let is_ahead = latest(game.train.is_ahead)
+    let k = u32(n)
+    var at: float32x2 = (0, 0)
+    var half: float32x2 = (0.03, 0.03)
+    var ink: float32x3 = (0, 0, 0)
+    var what: u32 = 0
+    if k < mark_from {
+      if k >= count { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
+      let c = latest(game.train.order[min(k, Convoy.longest - 1)])
+      let kind = u32(latest(game.train.cars[c].kind))
+      let shine = shown(game.train.cars[c].lit)
+      at = (along(2 * k + 1, count, is_ahead), 0.9 - shine * 0.03)
+      half = (0.036, 0.027 + shine * 0.012)
+      ink = Cars.colour(kind) * (0.85 + shine) + float32x3(shine * 0.35)
+      what = if kind == 0 then head_tile else tile_of
+    } else if k < arrow_from {
+      // Which coupler is chosen.
+      let pick = latest(game.train.pick)
+      if pick == 0 or latest(game.train.picked) == 0 { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
+      at = (along(2 * pick, count, is_ahead), 0.845)
+      half = (0.014, 0.018)
+      ink = (1, 0.85, 0.45)
+      what = mark
+    } else if k < word_from {
+      let scented = latest(game.land.scented)
+      if scented == .nothing { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
+      let turn = shown(game.camera.turn)
+      let right: float32x2 = (cos_turns(turn), sin_turns(turn))
+      let way = Shapes.unit2((float32(latest(game.land.scent.x)), float32(latest(game.land.scent.y))))
+      let on = way.x * right.y - way.y * right.x
+      let across = way.x * right.x + way.y * right.y
+      let ink_of = if scented == .arch then (0.95, 0.85, 0.55) else Cars.colour(u32(latest(game.land.scent_kind))) * 1.2
+      let r: float32x2 = (q.x * 0.045, q.y * 0.045)
+      let turned: float32x2 = (across * r.y + on * r.x, on * r.y - across * r.x)
+      return (((turned.x) * shape, -0.86 - turned.y, 0, 1), q, ink_of, arrow)
+    } else if k < dots_from {
+      let nth = k - word_from
+      // An arch has the word before all others, else what came last. A hop needs none.
+      let now = latest(game.ticks)
+      var e: u32 in 0..=events = events
+      var least = word_ticks
+      for other in 0..events {
+        let what_else = latest(game.events[other].what)
+        if what_else == .nothing or what_else == .hopped { continue }
+        let since: u32 = sat(now - latest(game.events[other].at))
+        let rank = if what_else == .opened then since / 8 else since
+        if since < word_ticks and rank < least { least = rank e = other }
+      }
+      if e == events { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
+      let said = latest(game.events[e].what)
+      let kind = u32(latest(game.events[e].kind))
+      let age = float32(sat(latest(game.ticks) - latest(game.events[e].at))) / float_rate
+      // The name of a car stands in the middle of its letters.
+      let letter: u32 = if said == .coupled
+          then (if nth >= 2 and nth < 2 + Words.name_letters
+              then u32(shown(Words.kinds[min(kind, Cars.kinds - 1)][(nth - 2) & 7]))
+              else ' ')
+          else u32(shown(Words.events[u32(said) & 7][min(nth, Words.event_letters - 1)]))
+      if letter == ' ' { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
+      let jump = max(1 - age * 5 + float32(nth) * 0.2, 0)
+      at = ((float32(nth) - float32(Words.event_letters - 1) / 2) * 0.085, 0.72 + jump * 0.06)
+      half = (0.036, 0.043)
+      ink = if said == .coupled then Cars.colour(kind) * 1.5 + (0.1, 0.1, 0.1) else Paints.cream
+      what = letter_from + (letter & 255)
+    } else if k < hint_from {
+      let nth = k - dots_from
+      at = (float32(nth) * 0.05 - 0.175, -0.955)
+      half = (0.016, 0.016)
+      ink = if nth < latest(game.land.open) then (1, 0.78, 0.3) else (0.16, 0.1, 0.2)
+      what = dot_of
+    } else {
+      let nth = min(k - hint_from, Words.hint_letters - 1)
+      let hint = latest(game.hint)
+      let since = latest(game.land.since_all)
+      let is_finale = since > 0 and since < finale_ticks
+      if hint == .nothing and not is_finale { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
+      let row = u32(hint)
+      // The letter itself and the two beside it: a space has its plate too where a letter stands beside it.
+      var letter: u32 = ' '
+      var is_plate = false
+      for near in 0..3u32 {
+        let there = min(sat(nth + near - 1), Words.hint_letters - 1)
+        let one: u32 = if is_finale then u32(shown(Words.finale[there]))
+            else if row < Words.hints_each then u32(shown(Words.first_hints[min(row, Words.hints_each - 1)][there]))
+            else u32(shown(Words.last_hints[min(sat(row - Words.hints_each), Words.hints_each - 1)][there]))
+        if one != ' ' { is_plate = true }
+        if near == 1 { letter = one }
+      }
+      if not is_plate { return (Shapes.none_at, (0, 0), (0, 0, 0), 0) }
+      at = ((float32(nth) - float32(Words.hint_letters - 1) / 2) * plate_wide * 2, -0.7)
+      half = (plate_wide, 0.034)
+      ink = if is_finale then (1, 0.85, 0.45) else Paints.cream
+      what = plate_from + (letter & 255)
+    }
+    (((at.x + q.x * half.x) * shape, at.y + q.y * half.y, 0, 1), q, ink, what)
+  }
+  fragment(p: float32x2, ink: float32x3, what: u32) -> color0 {
+    if what >= plate_from {
+      let at: float32x2 = (p.x * 0.62 + 0.5, p.y * 0.79 + 0.5)
+      let is_in = at.x > 0 and at.x < 1 and at.y > 0 and at.y < 1
+      let is_lit = is_in and DotLetters.is_lit(dots = DotLetters.dots(code = what - plate_from), at = at)
+      return if is_lit then (ink, 1) else (Paints.ink, 0.85)
+    }
+    if what >= letter_from {
+      let at = (p + (1, 1)) * 0.5
+      let dots = DotLetters.dots(code = what - letter_from)
+      if DotLetters.is_lit(dots = dots, at = at) { return (ink, 1) }
+      // A dark rim, as the sand is as bright as the letters.
+      for side in 0..4u32 {
+        let off: float32x2 = (if side % 2 == 0 then 0.09 else -0.09, if side < 2 then 0.09 else -0.09)
+        if DotLetters.is_lit(dots = dots, at = at - off) { return (Paints.ink, 1) }
+      }
+      discard
+    }
+    if what == arrow {
+      // Up is on.
+      if p.y < -0.8 + abs(p.x) * 0.5 or abs(p.x) > (1 - p.y) * 0.42 { discard }
+      let is_rim = p.y < -0.62 + abs(p.x) * 0.5 or abs(p.x) > (1 - p.y) * 0.42 - 0.13
+      return (if is_rim then Paints.ink else ink, 1)
+    }
+    if what == mark {
+      if abs(p.x) > (1 - p.y) * 0.5 { discard }
+      return (ink, 1)
+    }
+    if what == dot_of {
+      let r = Shapes.long2(p)
+      if r > 1 { discard }
+      return (if r > 0.7 then Paints.ink else ink, 1)
+    }
+    // A tile with its corners cut off. That of the head has a nose.
+    let q = abs(p)
+    if q.x + q.y > 1.72 or (what == head_tile and p.x + q.y * 0.45 > 1) { discard }
+    let is_rim = max(q.x, q.y) > 0.83 or q.x + q.y > 1.55 or (what == head_tile and p.x + q.y * 0.45 > 0.83)
+    (if is_rim then Paints.ink else ink, 1)
+  }
+  draw 6, instances = signs
+}
+
+// Where on the screen a place on the strip is: see [Convoy.on_strip].
+positional fn along(half: u32, count: u32, is_ahead: bool) -> float32 {
+  let place = Convoy.on_strip(min(half, 2 * Convoy.longest), clamp(count, 1, Convoy.longest), is_ahead)
+  return (float32(place) - float32(count)) * 0.5 * tile
+}

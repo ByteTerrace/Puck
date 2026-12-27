@@ -147,7 +147,7 @@ export positional fn settled_word(p: &Way, c: &Circuits.Circuit, word: Spans.Spa
   }
   let from = c.bits.count
   for k in 0..word.count { c.room.push(&c.bits, settled(&p, Circuits.at(&c, word, k))) }
-  return Spans.since(at = from, end = c.bits.count)
+  return Spans.between(at = from, end = c.bits.count)
 }
 
 /// The bit that is set for the inputs that come here.

@@ -168,10 +168,10 @@ export positional fn number_of_signature(s: &Signatures, takes: [u8], gives: [u8
 
 /// What the signature number [k] takes, and what it gives.
 export positional fn takes_of(s: &Signatures, k: u32) -> [u8] {
-  return (s.list.get(k) else Signature()).takes.each(s.types.used())
+  return (s.list.get(k) else Signature()).takes.view(s.types.used()) else []
 }
 export positional fn gives_of(s: &Signatures, k: u32) -> [u8] {
-  return (s.list.get(k) else Signature()).gives.each(s.types.used())
+  return (s.list.get(k) else Signature()).gives.view(s.types.used()) else []
 }
 
 // ---- instructions

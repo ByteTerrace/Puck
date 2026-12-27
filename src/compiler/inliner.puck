@@ -309,7 +309,7 @@ positional fn list(
         }
         continue
       }
-      let steps = f.steps.of(m.steps.used()) else { break }
+      let steps = f.steps.view(m.steps.used()) else { break }
       for i in 0..length(steps) {
         let step = steps[length(steps) - 1 - i]
         if step.op == .call { open_one(&c, &all, step.symbol, &open, all_of_them) }
@@ -647,7 +647,7 @@ positional fn is_wide(body: &Pir.Body) -> bool {
   let params = (body.regions[0] else Pir.Region()).params
   let last = body.steps[wrap(length(body.steps) - 1)] else { return false }
   let word = Pir.vector(kind = .u64, lanes = 4)
-  let given = params.of(body.values) else { return false }
+  let given = params.view(body.values) else { return false }
   return any(for v in given { v.type == word })
       or any(for v in Pir.reads(of = &body, step = last) { (body.values[v] else Pir.Value()).type == word })
 }
@@ -710,7 +710,7 @@ positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
 // goes away unless it is kept, are counted already.
 positional fn count_copies(m: &Pir.Module, all: &[Own], own: Own, f: Pir.Function, calls: [u32]) {
   let more = if own.kept then own.calls else sat(own.calls - 1)
-  for step in f.steps.each(m.steps.used()) { if step.op == .call { count_copy(&all, step.symbol, more) } }
+  for step in (f.steps.view(m.steps.used()) else []) { if step.op == .call { count_copy(&all, step.symbol, more) } }
   for call in calls { if call % 2 == 0 { count_copy(&all, call / 2, more) } }
 }
 
@@ -747,7 +747,7 @@ positional fn make(
         let one = numbers.get(k) else { break }
         c.rows.push(&w.eager, wrap(4 * keys.symbol_at(one / 4)) | (one % 4))
       }
-      own.eager = Spans.since(at = from, end = w.eager.count)
+      own.eager = Spans.between(at = from, end = w.eager.count)
       w.asked[symbol] = Asked(
         symbols = c.rows.copy(keys.names.met.used()),
         answers = c.rows.copy(w.answers.used()),
@@ -771,7 +771,9 @@ positional fn make(
   if not keys.caches { return }
   let numbers = stack(Lists.List(u32))
   c.rows.push_all(&numbers, stack([own.size, bit(own.leaf), bit(own.hands_on), bit(done.everywhere)]))
-  for one in own.eager.each(w.eager.used()) { c.rows.push(&numbers, wrap(4 * keys.place(one / 4)) | (one % 4)) }
+  for one in (own.eager.view(w.eager.used()) else []) {
+    c.rows.push(&numbers, wrap(4 * keys.place(one / 4)) | (one % 4))
+  }
   keys.give(&cache, &m, row, numbers.used(), done.changed)
 }
 
@@ -923,14 +925,14 @@ positional fn written(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> P
   made = Pir.begin(of = &m)
   for v in to.values.used() {
     var value = v
-    value.name = c.rows.put_all(&m.names, v.name.of(c.names.used()) else "")
+    value.name = c.rows.put_all(&m.names, v.name.view(c.names.used()) else "")
     wrap(value.name.at -= made.names.at)
     c.rows.push(&m.values, value)
   }
   for s in to.steps.used() {
     var step = s
     if s.op == .constant or s.op == .prove {
-      step.extra = c.rows.put_all(&m.numbers, s.extra.of(c.numbers.used()) else [])
+      step.extra = c.rows.put_all(&m.numbers, s.extra.view(c.numbers.used()) else [])
       wrap(step.extra.at -= made.numbers.at)
     }
     c.rows.push(&m.steps, step)
@@ -1149,8 +1151,8 @@ const is_laden: u32 = 2
 // copy in their place often pays. A function with neither has no row there.
 positional fn note_eager(c: &Edited.Code, m: &Pir.Module, w: &Work, own: &Own, f: Pir.Function) {
   let from = w.eager.count
-  let steps = f.steps.each(m.steps.used())
-  let regions = f.regions.each(m.regions.used())
+  let steps = f.steps.view(m.steps.used()) else []
+  let regions = f.regions.view(m.regions.used()) else []
   // The last step of the loop that stands around all others which go on.
   var end: u32 = 0
   for k in 0..length(steps) {
@@ -1168,7 +1170,7 @@ positional fn note_eager(c: &Edited.Code, m: &Pir.Module, w: &Work, own: &Own, f
     }
     if not is_there { c.rows.push(&w.eager, wrap(4 * step.symbol) | traits) }
   }
-  own.eager = Spans.since(at = from, end = w.eager.count)
+  own.eager = Spans.between(at = from, end = w.eager.count)
 }
 
 // Calls in a loop, with many arguments, both, and neither.
@@ -1196,7 +1198,7 @@ fn @main(%n: u32) -> () effect node {
 /// in a loop, and twice that where the call hands over a lot.
 export positional fn eagerness(w: &Work, caller: u32, callee: u32) -> u32 in 1..=4 {
   let own = w.all[caller] else { return 1 }
-  for one in own.eager.each(w.eager.used()) {
+  for one in (own.eager.view(w.eager.used()) else []) {
     if one / 4 != callee { continue }
     let turned: u32 in 1..=2 = if one & is_turned != 0 then 2 else 1
     return if one & is_laden != 0 then 2 * turned else turned
@@ -1460,8 +1462,8 @@ example {
   let quiet = stack([bool; 2])
   for k in 0..2 {
     let f = m.functions.get(u32(k)) else Pir.Function()
-    quiet[k] = any(for s in f.steps.each(m.steps.used()) { s.op == .loop and s.traits & .quiet == .quiet })
-    any(for s in f.steps.each(m.steps.used()) { s.op == .loop })
+    quiet[k] = any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .loop and s.traits & .quiet == .quiet })
+    any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .loop })
   }
   quiet[0] and not quiet[1]
   keys.wrong == 0

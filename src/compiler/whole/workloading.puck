@@ -57,9 +57,9 @@ positional fn draw(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dice, to: &Domai
     }
     let count = u32(min(length, u256(Domains.most_places)))
     for _ in 0..count {
-      for each in one.element.each(i.inner.used()) { r.push(&to.numbers, drawn(&d, each)) }
+      for each in (one.element.view(i.inner.used()) else []) { r.push(&to.numbers, drawn(&d, each)) }
     }
-    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
+    r.push(&to.runs, Spans.between(at = at, end = to.numbers.count))
   }
 }
 
@@ -258,7 +258,7 @@ export positional fn gather(
   to.data = r.copy(m.data.used())
   let types = stack(Lists.List(Pir.Type))
   let asked = m.functions.get(copy) else Pir.Function()
-  for one in (asked.values.each(m.values.used())[0..asked.params.count] else []) {
+  for one in ((asked.values.view(m.values.used()) else [])[0..asked.params.count] else []) {
     for _ in 0..one.type.lanes { r.push(&types, one.type) }
   }
   let d = stack(Dice)
@@ -299,7 +299,7 @@ export positional fn gather(
         for k in 0..length(open) { open[k] = from[k] else { break } }
         find_functions(&r, &m, to.stacks.count, given, open, &to)
         r.push(&to.stacks, open)
-        r.push(&to.held, Spans.since(at = first, end = to.places.count))
+        r.push(&to.held, Spans.between(at = first, end = to.places.count))
       } else {
         to.places.truncate(first)
         sat(to.unclear += 1)

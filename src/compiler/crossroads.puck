@@ -464,7 +464,7 @@ positional fn owners(c: &Edited.Code, w: &Work, s: &Search, starts: [u64]) -> [u
     }
     // The last one that is put there goes on first.
     c.room.push(&tasks, Task(to = if side then node.no else node.yes, pieces = task.pieces))
-    let own = Spans.since(at = from, end = pieces.count)
+    let own = Spans.between(at = from, end = pieces.count)
     if own.count != 0 { c.room.push(&tasks, Task(to = if side then node.yes else node.no, pieces = own)) }
   }
   return owner
@@ -541,7 +541,7 @@ positional fn told_by_table(c: &Edited.Code, w: &Work, value: u32) -> Bounds.Ran
 positional fn table_of(c: &Edited.Code, w: &Work, value: u32) -> [u128] {
   let step = c.step(c.maker(value))
   if step.op != .lookup or step.member == 0 { return [] }
-  return (w.tables[step.member - 1] else Spans.Span()).each(c.numbers.used())
+  return (w.tables[step.member - 1] else Spans.Span()).view(c.numbers.used()) else []
 }
 
 // ---- Two in a row

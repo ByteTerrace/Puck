@@ -1020,7 +1020,7 @@ positional fn lane(r: &Interpreter.Run, value: u32) -> u64 {
 
 // The address that the operand [nth] of the step [at] says, with what the step adds.
 positional fn address_of(r: &Interpreter.Run, step: Pir.Step, nth: u32) -> u64 {
-  let value = step.operands.each(r.body.operands)[nth] else { return 0 }
+  let value = (step.operands.view(r.body.operands) else [])[nth] else { return 0 }
   return wrap(lane(&r, value) + wrap(u64(step.number)))
 }
 
@@ -1077,7 +1077,7 @@ positional fn look(h: &History, c: &Code, step: Pir.Step, at: u32) {
   let r = &c.run
   let open = stack(Lists.List(u32))
   let seen = stack(Lists.List(u32))
-  let own = step.operands.each(r.body.operands)
+  let own = (step.operands.view(r.body.operands) else [])
   if step.op == .erase { return }
   let is_exchange = u8(step.op) >= u8(Pir.Op.exchange) and u8(step.op) <= u8(Pir.Op.exchange_if)
       and step.op != .store_release
@@ -1107,11 +1107,11 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
       return
     }
     if owner.op != .loop { return }
-    for one in owner.operands.each(r.body.operands) { h.room.push(&open, one) }
+    for one in (owner.operands.view(r.body.operands) else []) { h.room.push(&open, one) }
     return
   }
   let step = r.body.steps[is.step] else { return }
-  let operands = step.operands.each(r.body.operands)
+  let operands = (step.operands.view(r.body.operands) else [])
   if step.op == .load or step.op == .load_lanes or step.op == .load_acquire {
     let at = address_of(&r, step, 0)
     let bytes = bytes_of_step(&r, is.step)
@@ -1125,7 +1125,7 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
       if one.at > at or at >= one.at + bytes_or_one(one.bytes) or bytes == 0 { continue }
       if one.function != r.now.function { continue }
       let store = r.body.steps[one.step] else { continue }
-      h.room.push(&open, store.operands.each(r.body.operands)[0] else nowhere)
+      h.room.push(&open, (store.operands.view(r.body.operands) else [])[0] else nowhere)
     }
     return
   }
@@ -1146,7 +1146,7 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
     let holds = lane(&r, operands[0] else 0) & 1 != 0
     let region = r.body.regions[if holds then step.region else step.other] else { return }
     let last = r.body.steps[sat(region.end - 1)] else { return }
-    for one in last.operands.each(r.body.operands) { h.room.push(&open, one) }
+    for one in (last.operands.view(r.body.operands) else []) { h.room.push(&open, one) }
   }
   for one in operands { h.room.push(&open, one) }
 }

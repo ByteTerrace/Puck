@@ -202,7 +202,7 @@ positional fn number_code(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) {
     let takes = stack(Lists.List(u8))
     let gives = stack(Lists.List(u8))
     for v in 0..f.params.count { WebDesk.put_types(&room, &takes, (body.values[v] else Pir.Value()).type) }
-    for one in f.gives.each(m.outcomes.used()) { WebDesk.put_types(&room, &gives, one.type) }
+    for one in (f.gives.view(m.outcomes.used()) else []) { WebDesk.put_types(&room, &gives, one.type) }
     let _ = d.signatures.add(&room, takes.used(), gives.used())
     for step in body.steps {
       if step.op == .call_pointer { number_pointer(&p, &room, &body, step) }
@@ -356,7 +356,7 @@ const split_takes: [u8] = "liiil"
 // What an external takes or gives, with a byte for each number.
 positional fn types_of(room: &Supplies.Supply, m: &Pir.Module, span: Spans.Span) -> [u8] {
   let all = stack(Lists.List(u8))
-  for one in span.each(m.types.used()) { WebDesk.put_types(&room, &all, one) }
+  for one in (span.view(m.types.used()) else []) { WebDesk.put_types(&room, &all, one) }
   return all.used()
 }
 
@@ -432,11 +432,11 @@ positional fn effects_of(p: &Plan, room: &Supplies.Supply, m: &Pir.Module) -> &[
   }
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
-    let values = f.values.each(m.values.used())
+    let values = f.values.view(m.values.used()) else []
     var takes: u32 = 0
     var gives: u32 = 0
     for v in 0..f.params.count { takes = sat(takes + WebDesk.count_of((values[v] else Pir.Value()).type)) }
-    for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + WebDesk.count_of(one.type)) }
+    for one in (f.gives.view(m.outcomes.used()) else []) { gives = sat(gives + WebDesk.count_of(one.type)) }
     put_effect(all, u64(c.first_function) + k, takes, gives)
   }
   let helps = c.helps
@@ -476,9 +476,9 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
     }
     let takes = stack(Lists.List(u8))
     let gives = stack(Lists.List(u8))
-    let values = f.values.each(m.values.used())
+    let values = f.values.view(m.values.used()) else []
     for v in 0..f.params.count { WebDesk.put_types(&room, &takes, (values[v] else Pir.Value()).type) }
-    for one in f.gives.each(m.outcomes.used()) { WebDesk.put_types(&room, &gives, one.type) }
+    for one in (f.gives.view(m.outcomes.used()) else []) { WebDesk.put_types(&room, &gives, one.type) }
     let signature = WebDesk.number_of_signature(&d.signatures, takes.used(), gives.used()) else 0
     room.push_leb(&w.functions, signature)
     room.push_all(&w.codes, part.code)
@@ -504,7 +504,7 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
 positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Function, part: Part, numbers: u64) {
   let d = &p.desk
   var unknown: u64 = 0
-  for step in f.steps.each(m.steps.used()) {
+  for step in (f.steps.view(m.steps.used()) else []) {
     if step.op == .call_pointer { unknown = behind_pointer }
     if step.op != .call and step.op != .split { continue }
     let to = d.names[step.symbol] else Selection.Entry()

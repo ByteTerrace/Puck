@@ -798,7 +798,7 @@ positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.Li
         if one.said == "" { continue }
         let named = w.room.joined(["n", w.room.decimal(n)])
         if let constant = first(for it in s.m.constants.used() where s.text(it.name) == named { it }) {
-          let values = constant.numbers.of(s.m.numbers.used()) else []
+          let values = constant.numbers.view(s.m.numbers.used()) else []
           one.values = w.room.copy(values)
           let _ = changes.set(index = n, item = one)
         }
@@ -864,7 +864,7 @@ positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &C
     w.room.push(&was, input.constant)
     let from = m.numbers.count
     for value in own[n].values { w.room.push(&m.numbers, value) }
-    row.numbers = Spans.since(at = from, end = m.numbers.count)
+    row.numbers = Spans.between(at = from, end = m.numbers.count)
     input.constant = w.room.put(&m.constants, row)
     let _ = m.inputs.set(index = own[n].input, item = input)
   }
@@ -1298,7 +1298,7 @@ positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composing
     // What it calls in other images, each with what lies above that call.
     let calls = stack(Lists.List(Modimage.Call))
     let span = d.outside[n] else Spans.Span()
-    for there in span.each(d.all_outside.used()) {
+    for there in (span.view(d.all_outside.used()) else []) {
       let e = first(for one in m.externals.used() where one.name == there.symbol { one }) else { continue }
       w.room.push(
         &calls,

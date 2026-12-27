@@ -1,0 +1,155 @@
+/// Whoever drives if nobody does. It looks for the cars that the first closed arch wants, in the order in which they
+/// have to couple, and drives through that. It sees the same train as a player, and gives the same commands.
+module Pilot
+import Cars
+import Convoy
+import Dunes
+import Flat
+import Land
+import Vectors
+
+/// What a player can ask for in a tick.
+export struct Hand { push: fixed64x2 in -1..=1 = (0, 0) turns: bool = false hops: bool = false parts: bool = false }
+
+export enum Goal: u32 { nothing = 0 car = 1 arch = 2 }
+
+export struct Pilot {
+  goal: Goal = .nothing
+  car: u32 in 0..Convoy.most = 0                 /// The car or the arch that it drives to.
+  arch: u32 in 0..Land.arches_most = 0
+  goal_ticks: u32 = 0                            /// How long it does.
+  stuck: u32 = 0                                 /// So many ticks it did not get on,
+  backs: u32 = 0                                 /// and so many it still backs off.
+}
+
+// Whether three cars in a row are what an arch wants, as they come from the one end or the other.
+positional fn fits(land: &Land.Land, train: &Convoy.Train, a: u32 in 0..Land.arches_most, at_front: bool) -> bool {
+  for i in 0..train.count {
+    var same: u32 = 0
+    for k in 0..3u32 {
+      let n = i + k
+      if n >= train.count { break }
+      let place: u32 = if at_front then n else sat(train.count - 1 - n)
+      if u32(train.cars[train.order[min(place, Convoy.longest - 1)]].kind) == land.arches[a].wants[k] { same += 1 }
+    }
+    if same == 3 { return true }
+  }
+  return false
+}
+
+// Which kind has to come to the end that leads, for the first arch that is closed. A car that is coupled goes in front of
+// the others, so the last one that an arch wants has to be found first.
+positional fn lacking(land: &Land.Land, train: &Convoy.Train) -> u32 {
+  let lead = u32(train.cars[Convoy.end_car(&train, train.is_ahead)].kind)
+  let place: u32 in 0..Convoy.longest = if train.is_ahead then min(1, train.count - 1)
+      else train.count - 1 - min(1, train.count - 1)
+  let second = u32(train.cars[train.order[place]].kind)
+  for a in 0..Land.arches_most {
+    if land.arches[a].is_open { continue }
+    let wants = &land.arches[a].wants
+    if lead == wants[1] and second == wants[2] { return wants[0] }
+    return if lead == wants[2] then wants[1] else wants[2]
+  }
+  return 0
+}
+
+/// Looks for the cars that an arch wants, drives through that, and lets go of some when the train gets long.
+export positional fn drive(pilot: &Pilot, land: &Land.Land, train: &Convoy.Train, ticks: u32) -> Hand {
+  let e = Convoy.end_car(&train, train.is_ahead)
+  let here = train.cars[e].at
+  let out: fixed64x2 = train.cars[e].way * (if train.cars[e].is_turned == train.is_ahead then -1 else 1)
+  sat(pilot.goal_ticks += 1)
+  // An arch that wants just what comes: that first. If it wants that from behind, the other end leads.
+  for a in 0..Land.arches_most {
+    if land.arches[a].is_open or pilot.goal == .arch { continue }
+    let along = fits(&land, &train, a, train.is_ahead)
+    let against = fits(&land, &train, a, not train.is_ahead)
+    if along or against {
+      pilot.goal = .arch
+      pilot.arch = a
+      pilot.goal_ticks = 0
+      return Hand(turns = not along)
+    }
+  }
+  let is_done = pilot.goal_ticks > 9000 or (match pilot.goal {
+        nothing { true }
+        car { train.cars[pilot.car].is_coupled }
+        arch { land.arches[pilot.arch].is_open }
+      })
+  if is_done {
+    let was = pilot.car
+    pilot.goal = .nothing
+    pilot.goal_ticks = 0
+    if train.count > 10 { return Hand(parts = true) }
+    // It wants the next car for the first arch that is closed. Without one, any car is good.
+    let kind = lacking(&land, &train)
+    var least: fixed64 = 100000
+    for c in 1..Convoy.most {
+      if train.cars[c].is_coupled or train.cars[c].is_shy or c == was { continue }
+      let far = Flat.long(train.cars[c].at - here) + (if u32(train.cars[c].kind) == kind then 0 else 9000)
+      if far < least { least = far pilot.goal = .car pilot.car = c }
+    }
+  }
+  if pilot.goal == .nothing { return Hand(push = (0.3, -0.6)) }
+
+  // Backs off for a while where it does not get on.
+  pilot.stuck = if abs(Convoy.pace(&train)) < 0.7 then sat(pilot.stuck + 1) else 0
+  if pilot.stuck > 150 { pilot.stuck = 0 pilot.backs = 170 }
+  if pilot.backs > 0 {
+    pilot.backs -= 1
+    return Hand(push = (0.8, 1), hops = pilot.backs == 60)
+  }
+
+  // Whoever circles around a car in too narrow a bend drives away from it for a while, and comes anew.
+  if pilot.goal_ticks % 1800 > 1500 { return Hand(push = (0, -0.6)) }
+
+  // It comes to a car along the line of that car, and to an arch along the way through.
+  var at: fixed64x2 = (0, 0)
+  var way: fixed64x2 = (1, 0)
+  var reach: fixed64 = 0
+  if pilot.goal == .car {
+    let c = pilot.car
+    at = train.cars[c].at
+    way = train.cars[c].way
+    reach = Cars.tip(train.cars[c].kind)
+  } else {
+    let a = pilot.arch
+    at = land.arches[a].at
+    way = land.arches[a].way
+    // On through it, until the last car is out.
+    if Flat.dot(at - here, out) < 0 and Flat.long(at - here) < 130 and pilot.goal_ticks > 200 {
+      if Flat.long(at - here) < 12 { return Hand(push = (0, -0.7)) }
+      if Flat.long(at - here) > 120 { pilot.goal_ticks = 10000 }
+      return Hand(push = (0, -0.8))
+    }
+  }
+  let toward = if Flat.dot(way, at - here) >= 0 then way else -way
+  let far = Flat.long(at - here)
+  let gate = at - toward * reach
+  let to_gate = Flat.long(gate - here)
+  let to = gate - toward * min(to_gate * 0.6, 60)
+  // Of some ways it takes the one that is near to where it wants, and not steep.
+  let want = Flat.unit(to - here)
+  let level = Dunes.hills(train.seed, here)
+  var best: fixed64 = -1000
+  var chosen = want
+  if far > 45 {
+    for i in 0..9 {
+      let turn: fixed64 = (fixed64(i) - 4) * 0.35
+      let way_on = Flat.unit(want + Flat.right(want) * turn)
+      let climb = max(
+        abs(Dunes.hills(train.seed, here + way_on * 22) - level) / 22,
+        abs(Dunes.hills(train.seed, here + way_on * 48) - level) / 48,
+      )
+      let good: fixed64 = -abs(turn) * 0.25 - max(climb - 0.16, 0) * 6
+      if good > best { best = good chosen = way_on }
+    }
+  }
+  let side: fixed64 = Vectors.cross(a = out, b = chosen)
+  let steer: fixed64 in -1..=1 = if Flat.dot(out, chosen) < -0.2 then (if side >= 0 then 1 else -1)
+      else clamp(side * 3, -1, 1)
+  let fast: fixed64 = if far < 40 then 0.35 else 0.62
+  // A coupler wants to be met slowly.
+  let brakes = pilot.goal == .car and to_gate < 26 and Convoy.pace(&train) > 6
+  return Hand(push = (steer, if brakes then 0.4 else -fast), hops = ticks % 1500 == 700)
+}

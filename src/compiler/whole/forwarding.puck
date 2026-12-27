@@ -37,7 +37,12 @@ const has: [Has] = [
   ("compose", "--out --platform"),
   ("run", "--out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --no-gamepads --owner --joins --console --paused --json"),
   ("states", ""),
-  ("explain", "--check")
+  ("explain", "--check"),
+  ("ask", "--root --and"),
+  ("rename", "--root --and"),
+  ("change", "--root --and"),
+  ("move", "--root --and"),
+  ("format", "--check")
 ]
 
 // The options of every command that this program takes itself ([Checkouts.put_rest]).
@@ -69,7 +74,7 @@ positional fn is_among(all: [u8], word: [u8]) -> bool {
 
 example {
   is_among("--out --fresh", "--fresh") and not is_among("--out --fresh", "--out --fresh") and not is_among("", "--fix")
-  is_own("check") and not is_own("rename")
+  is_own("check") and not is_own("measure")
 }
 
 /// Says in one line that the command goes by the old checker for [why], and has the other program do it. Returns its

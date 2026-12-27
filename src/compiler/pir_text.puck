@@ -475,7 +475,7 @@ positional fn holds(s: &Scribe, bytes: u32) -> u32 {
 positional fn name_of(s: &Scribe, number: u32) -> [u8] {
   let span = s.value_at(number).name
   let own = Spans.Span(at = wrap(s.function.names.at + span.at), count = span.count)
-  return own.of(s.module.names.used()) else ""
+  return own.view(s.module.names.used()) else ""
 }
 
 // Whether [number] is a value of this function, and has the name [name].
@@ -637,7 +637,7 @@ positional fn loop_head(s: &Scribe, step: &Pir.Step, own: u32) {
   }
   let _ = s.marks(&step, " quiet", .quiet)
   let counters: u32 = if is_indexed then 1 else 0
-  let rest = params.after(counters)
+  let rest = params.drop_first(counters)
   if s.has(" carry(", params.count > counters) {
     let _ = s.list(span = rest, do = (at) { s.carried(at, region) })
   }
@@ -1206,8 +1206,8 @@ positional fn external(s: &Scribe, at: u32) {
     let says = any(for one in (s.module.params.used()[first..] else []) { one.secret or one.hides != 0 })
         or any(for one in (s.module.outcomes.used()[given..] else []) { one.secret or one.hides != 0 })
     if says {
-      e.params = Spans.since(at = first, end = s.module.params.count)
-      e.outcomes = Spans.since(at = given, end = s.module.outcomes.count)
+      e.params = Spans.between(at = first, end = s.module.params.count)
+      e.outcomes = Spans.between(at = given, end = s.module.outcomes.count)
     } else {
       s.module.params.truncate(first)
       s.module.outcomes.truncate(given)

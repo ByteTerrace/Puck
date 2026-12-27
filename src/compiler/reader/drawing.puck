@@ -1,5 +1,5 @@
-/// The passes of a module: the rows of their stages, what each stage takes and gives, and what a pass says of how it
-/// is drawn. Behind all bodies, what the stages read of the state and the inputs gets one layout.
+/// The passes of a module: the rows of their stages, what each stage takes and gives, and what a pass says of how it is
+/// drawn. Behind all bodies, what the stages read of the state and the inputs gets one layout.
 ///
 ///     pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
 ///       vertex(i: vertex_index) -> (position, ink: float32x3) { ((corner(i), 0, 1), (1, 0, 0)) }
@@ -124,7 +124,7 @@ export positional fn head(c: &Writing.Writer, at: u32, f: Modules.Function) {
     fragment { fragment_head(&c, &own) }
     none { }
   }
-  own.params = Spans.since(at = from, end = c.s.m.params.count)
+  own.params = Spans.between(at = from, end = c.s.m.params.count)
   let _ = c.s.m.functions.set(index = at, item = own)
 }
 
@@ -240,8 +240,7 @@ positional fn passed(c: &Writing.Writer, node: u32) -> u32 {
   let said = c.s.first(node)
   let type = Typing.said(&c.s, said, .parameter)
   let is = c.s.row(type).is
-  if c.s.is_known(type)
-      and (is.form != .plain or (is.kind != .float32 and is.kind != .i32 and is.kind != .u32)) {
+  if c.s.is_known(type) and (is.form != .plain or (is.kind != .float32 and is.kind != .i32 and is.kind != .u32)) {
     c.s.tell(
       .E003,
       said,
@@ -280,13 +279,7 @@ positional fn outputs(c: &Writing.Writer, node: u32) -> u32 {
 }
 
 positional fn binding(c: &Writing.Writer, node: u32, expected: [u8]) {
-  c.s.tell(
-    .N005,
-    node,
-    "This stage needs a different output binding\nhelp: Use `{a}`.\nplaceholder: {a}",
-    expected,
-    "",
-  )
+  c.s.tell(.N005, node, "This stage needs a different output binding\nhelp: Use `{a}`.\nplaceholder: {a}", expected, "")
 }
 
 positional fn vertex_head(c: &Writing.Writer, f: &Modules.Function) {
@@ -341,14 +334,10 @@ positional fn fragment_head(c: &Writing.Writer, f: &Modules.Function) {
       )
       f.state = .broken
     } else {
-      f.gives = made_of(
-        &c,
-        "a fragment's values",
-        [
+      f.gives = made_of(&c, "a fragment's values", [
           Types.Part(name = c.s.run("color0"), type = one_colour),
-          Types.Part(name = c.s.run("position"), type = one_colour),
-        ],
-      )
+          Types.Part(name = c.s.run("position"), type = one_colour)
+        ])
     }
   }
   if before.state == .broken { f.state = .broken }
@@ -395,13 +384,7 @@ positional fn settings(c: &Writing.Writer, at: u32, node: u32) {
   let args = c.s.child(node, .Arguments)
   let screen = if args == nowhere then nowhere else c.s.first(args)
   if screen == nowhere or c.s.own(screen) != "" or word(&c, c.s.first(screen)) != "screen" {
-    c.s.tell(
-      .T018,
-      if args == nowhere then node else args,
-      "A graphics pass must start with `screen`",
-      "",
-      "",
-    )
+    c.s.tell(.T018, if args == nowhere then node else args, "A graphics pass must start with `screen`", "", "")
   }
   // Only the first graphics pass may clear, since a later one would wipe what that drew.
   let passes = c.s.m.passes.used()
@@ -565,7 +548,9 @@ positional fn bare(c: &Writing.Writer, node: u32, other: u32) {
       c.s.word(node, 0),
       "",
     )
-  } else if is.form == .choice and is.marks & .set == .none and c.s.kind(other) == .Invoke
+  } else if is.form == .choice
+      and is.marks & .set == .none
+      and c.s.kind(other) == .Invoke
       and c.s.word(other, 0) == "shown" {
     c.s.tell(
       .T001,
@@ -580,7 +565,10 @@ positional fn bare(c: &Writing.Writer, node: u32, other: u32) {
 // The step that makes the place from which all members and elements on the way are taken, through a snapshot.
 positional fn root(b: &Core.Body, at: u32) -> Core.Step {
   var step = b.maker(at)
-  while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole
+  while step.op == .member
+      or step.op == .element
+      or step.op == .holding
+      or step.op == .whole
       or step.op == .sample bound nowhere {
     if step.op == .sample and step.sort == u8(Modules.Reads.computed) { break }
     step = b.maker(b.read(step, 0))
@@ -619,8 +607,12 @@ positional fn walk(c: &Writing.Writer, at: u32, read: &Lists.List(Modules.Snappe
       continue
     }
     let reads = step.op == .load
-    let writes = step.op == .store or step.op == .copy or step.op == .fill or step.op == .move_elements
-        or step.op == .erase or step.op == .begin
+    let writes = step.op == .store
+        or step.op == .copy
+        or step.op == .fill
+        or step.op == .move_elements
+        or step.op == .erase
+        or step.op == .begin
     if not reads and not writes { continue }
     let from = root(&body, body.read(step, 0))
     if from.op != .state and from.op != .input { continue }
@@ -637,13 +629,7 @@ positional fn walk(c: &Writing.Writer, at: u32, read: &Lists.List(Modules.Snappe
   return frame
 }
 
-positional fn note(
-  c: &Writing.Writer,
-  from: Core.Step,
-  member: u32,
-  node: u32,
-  read: &Lists.List(Modules.Snapped),
-) {
+positional fn note(c: &Writing.Writer, from: Core.Step, member: u32, node: u32, read: &Lists.List(Modules.Snapped)) {
   var input: u32 = nowhere
   var state = c.s.m.state
   if from.op == .input {
@@ -653,13 +639,7 @@ positional fn note(
   }
   let part = c.s.parts(state)[member] else Types.Part()
   if state == 0 or member == nowhere {
-    c.s.tell(
-      .E001,
-      node,
-      "A snapshot needs a state field from this module or its owner\nhelp: Select a field.",
-      "",
-      "",
-    )
+    c.s.tell(.E001, node, "A snapshot needs a state field from this module or its owner\nhelp: Select a field.", "", "")
     return
   }
   let type = part.type

@@ -203,7 +203,7 @@ positional fn plan(c: &Solver.Clauses, w: &Walk, order: [u32]) {
 
 // Ends the cut [open], and begins the next one with [input].
 positional fn end(c: &Solver.Clauses, w: &Walk, open: &Cut, input: u32) {
-  open.steps = Spans.since(at = open.steps.at, end = w.steps.count)
+  open.steps = Spans.between(at = open.steps.at, end = w.steps.count)
   c.room.push(&w.cuts, open)
   open.input = input
   open.steps = Spans.Span(at = w.steps.count, count = 0)
@@ -238,10 +238,10 @@ positional fn climb(c: &Solver.Clauses, w: &Walk, most: u64) -> Solver.Answer {
   for k in 0..w.cuts.count {
     let cut = &w.cuts.used()[k] else { return .unknown }
     let next = w.choices.count
-    cut.choices = Spans.since(at = now, end = next)
+    cut.choices = Spans.between(at = now, end = next)
     let first = w.live.count
     for at in w.counts.used() { c.room.push(&w.live, Live(row = at, slot = of(w.slots, at))) }
-    cut.live = Spans.since(at = first, end = w.live.count)
+    cut.live = Spans.between(at = first, end = w.live.count)
     if not places(&c, &w, &cut) { return .unknown }
     let stays = ~w.free
     for nth in now..next {
@@ -317,7 +317,7 @@ positional fn done(w: &Walk, cut: Cut, own: u64, side: u32) -> u64? {
     if is_wrong(&w, cut.input, side) { return none }
     now = with(now, of(w.slots, cut.input), side)
   }
-  for step in cut.steps.each(w.steps.used()) {
+  for step in (cut.steps.view(w.steps.used()) else []) {
     let is = gives(step, now)
     if is_wrong(&w, step.row, is) or not is_so(step, now, is) { return none }
     now = with(now, step.to, is)
@@ -405,7 +405,7 @@ positional fn write(c: &Solver.Clauses, w: &Walk, proof: &Lists.List(u32)) {
 
 // Puts the bits behind [proof] of which one has to be set where the bits that count are not [own].
 positional fn deny(c: &Solver.Clauses, w: &Walk, cut: Cut, own: u64, proof: &Lists.List(u32)) {
-  for one in cut.live.each(w.live.used()) {
+  for one in (cut.live.view(w.live.used()) else []) {
     c.room.push(&proof, wrap(2 * one.row + bit_in(own, wrap(2 * one.slot))))
   }
 }
@@ -429,7 +429,7 @@ positional fn follow(
     }
     now = with(now, of(w.slots, cut.input), side)
   }
-  for step in cut.steps.each(w.steps.used()) {
+  for step in (cut.steps.view(w.steps.used()) else []) {
     let a = bit_in(now, step.a)
     let b = bit_in(now, step.b)
     let is = gives(step, now)

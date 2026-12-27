@@ -151,7 +151,7 @@ export positional fn begins_script(c: &Writing.Writer, at: u32, node: u32) -> bo
   if c.can_restart { Scripting.mark(&c, there) }
   // Its start proved what the `where` says. Only code that was changed since can say something else, and then the
   // script does not begin.
-  for claim in f.claims.each(c.s.m.claims.used()) {
+  for claim in (f.claims.view(c.s.m.claims.used()) else []) {
     let holds = claim_holds(&c, f, claim, held)
     let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = own.node), stack([holds]))
     let _ = d.enter(way)
@@ -178,7 +178,7 @@ positional fn claim_holds(c: &Writing.Writer, f: Modules.Function, claim: Module
   let d = &c.draft
   let type = c.s.plain(.i64)
   var sum = d.number(type, claim.plus)
-  for term in claim.terms.each(c.s.m.terms.used()) {
+  for term in (claim.terms.view(c.s.m.terms.used()) else []) {
     let param = c.s.param_of(f, term.of)
     var one = d.atom(d.part(held, term.of, param.type), term.atom)
     if term.lane != 0 {
