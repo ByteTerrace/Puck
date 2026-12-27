@@ -560,6 +560,21 @@ example {
   own.count == 3
 }
 
+// The order of two exact crossing strokes changes the numbering but leaves the same four rectangles.
+example {
+  let one = stack(State)
+  let two = stack(State)
+  one.cut_all(from = (3072, -units), to = (3072, units))
+  one.cut_all(from = (-units, -3000), to = (units, -3000))
+  two.cut_all(from = (-units, -3000), to = (units, -3000))
+  two.cut_all(from = (3072, -units), to = (3072, units))
+  one.count == 4 and two.count == 4 and one.dust == 0 and two.dust == 0
+  for i in 0..4 {
+    let a = &one.pieces[i].pane
+    first(for j in 0..4 where two.pieces[j].pane.low == a.low and two.pieces[j].pane.high == a.high) != none
+  }
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
@@ -664,13 +679,21 @@ property(seed: u64, at: Look) {
     let line = across(one = wrap(u32(drawn)), two = wrap(u32(drawn >> 32)))
     one.cut_all(from = line.from, to = line.to)
     two.cut_all(from = line.from, to = line.to)
-    one.settle()
-    two.settle()
-    one.audit()
-    two.audit()
+    let seats = stack([PlayerDevices.State?; 4])
+    tick(own = &one, players = seats)
+    tick(own = &two, players = seats)
+    one.phase == two.phase and one.fair == two.fair and one.won == two.won
+    one.fault == two.fault and one.probe == two.probe and one.audited == two.audited
+    one.past_count[i + 1] == two.past_count[i + 1] and one.past_dust[i + 1] == two.past_dust[i + 1]
   }
   one.fault == Fault() and one.count == two.count and one.dust == two.dust and one.cuts == two.cuts
-  for i in 0..one.count { one.pieces[i].at == two.pieces[i].at }
+  for i in 0..one.count {
+    one.pieces[i].at == two.pieces[i].at
+    let a = &one.pieces[i].pane
+    let b = &two.pieces[i].pane
+    a.twice == b.twice and a.count == b.count
+    for j in 0..a.count { a.corners[j] == b.corners[j] }
+  }
 }
 
 // ---- The picture

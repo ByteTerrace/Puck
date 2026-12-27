@@ -303,3 +303,52 @@ example {
   holds(of = pane, at = (half + 8, 0), margin = -8)
   not holds(of = pane, at = (half + 8, half + 8), margin = -8)
 }
+
+// Reversing a line exchanges the halves. A second pass along the rounded seam cannot cut a usable sliver.
+property(a: i32x2 in -reach..=reach, b: i32x2 in -reach..=reach) {
+  let left = stack(Pane)
+  let right = stack(Pane)
+  let back = stack(Pane)
+  let rest = stack(Pane)
+  left.make_whole()
+  back.make_whole()
+  let how = left.cut(other = &right, from = a, to = b)
+  how == back.cut(other = &rest, from = b, to = a)
+  if how.how == .parted {
+    left.count == rest.count and right.count == back.count and left.twice == rest.twice and right.twice == back.twice
+    for i in 0..left.count { left.corners[i] == rest.corners[i] }
+    for i in 0..right.count { right.corners[i] == back.corners[i] }
+    left.cut(other = &rest, from = a, to = b).how != .parted
+    right.cut(other = &rest, from = b, to = a).how != .parted
+  }
+}
+
+example {
+  let a = stack(Pane)
+  let b = stack(Pane)
+  a.make_whole()
+  a.cut(other = &b, from = (0, 0), to = (0, 0)).how == .missed
+  a.cut(other = &b, from = (-half + 1, -half), to = (-half + 2, half)).how == .parted
+  a.twice == least and b.twice == sheet - least
+}
+
+// Clip one tip off a decagon. The larger half would need an eleventh corner.
+example {
+  let a = stack(Pane)
+  let b = stack(Pane)
+  a.count = corners_most
+  a.corners[0] = (0, -10000)
+  a.corners[1] = (6000, -8000)
+  a.corners[2] = (9500, -3000)
+  a.corners[3] = (9500, 3000)
+  a.corners[4] = (6000, 8000)
+  a.corners[5] = (0, 10000)
+  a.corners[6] = (-6000, 8000)
+  a.corners[7] = (-9500, 3000)
+  a.corners[8] = (-9500, -3000)
+  a.corners[9] = (-6000, -8000)
+  a.settle()
+  let before = a.twice
+  a.cut(other = &b, from = (-half, -9000), to = (half, -9000)).how == .crowded
+  a.twice == before and a.count == corners_most
+}
