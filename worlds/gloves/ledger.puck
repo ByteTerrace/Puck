@@ -29,6 +29,7 @@ export struct Book {
   down: u64x4 = u64x4(0)
   buttons: u32 = 0
   mouse: u16 = 0
+  screen: u32 = 0
   active: [u64; 6]
 }
 
@@ -90,7 +91,8 @@ export fn read(book: &Book, now: PlayerDevices.State) -> Fault {
   let pad = now.gamepad
   let held = u32(pad.buttons)
   let pressed = u32(pad.pressed)
-  let before = if now.pad_left then 0u32 else book.buttons
+  // Unplugging drops the physical pad alone. A short tap can still hold south for another tick.
+  let before = if now.pad_left then book.screen else book.buttons
   let new = held & ~before
   if new & ~pressed != 0 { return wrong(.edge, pressed, new) }
   let clicks = now.buttons & ~book.mouse
@@ -144,14 +146,20 @@ export fn read(book: &Book, now: PlayerDevices.State) -> Fault {
       return wrong(.mask, id, 0)
     }
   }
-  if not full {
-    // The screen makes south on a short lift, east when two fingers meet. They have no physical button time.
-    var fingers: u32 = 0
-    for i in 0..PlayerDevices.touches_most {
-      let t = PlayerDevices.touch(devices = now, nth = i) else { break }
-      if t.sort == .finger { fingers += 1 }
-      if t.ended and not t.cancelled and (t.sort == .finger or t.sort == .pen) { need = need & ~1u32 }
+  // A screen button has no separate timed entry. Only a lift or a pair can account for one.
+  var fingers: u32 = 0
+  var live: u32 = 0
+  var lift = false
+  for i in 0..PlayerDevices.touches_most {
+    let t = PlayerDevices.touch(devices = now, nth = i) else { break }
+    if t.sort == .finger {
+      fingers += 1
+      if not t.ended { live += 1 }
     }
+    if t.ended and not t.cancelled and (t.sort == .finger or t.sort == .pen) { lift = true }
+  }
+  if not full {
+    if lift { need = need & ~1u32 }
     if fingers >= 2 { need = need & ~2u32 }
     if need != 0 { return wrong(.missing, 256 + tzcnt(need), 0) }
     if need_click != 0 { return wrong(.missing, 320 + tzcnt(need_click), 0) }
@@ -160,6 +168,7 @@ export fn read(book: &Book, now: PlayerDevices.State) -> Fault {
     }
   }
   book.down = now.down
+  book.screen = held & ((if lift and pressed & 1 != 0 then 1u32 else book.screen & 1) | (if live >= 2 then 2u32 else 0))
   book.buttons = held
   book.mouse = now.buttons
   return book.contacts(now = now)
@@ -196,4 +205,15 @@ example {
   words.composed_bytes[1] = 0xa9
   words.caret = 1
   writing(words = words, on = true).rule == .caret
+}
+
+example {
+  let b = stack(Book)
+  let tap = Gamepads.Gamepad(buttons = .south, pressed = .south)
+  b.read(now = PlayerDevices.State(gamepad = tap, touches = (0xc002, 0, 0, 0))) == Fault()
+  let held = PlayerDevices.State(gamepad = Gamepads.Gamepad(buttons = .south), pad_left = true)
+  b.read(now = held) == Fault()
+  b.read(now = PlayerDevices.State()) == Fault()
+  b.read(now = PlayerDevices.State(gamepad = tap, presses = (256, 0, 0, 0))) == Fault()
+  b.read(now = held).rule == .edge
 }
