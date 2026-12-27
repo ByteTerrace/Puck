@@ -7,6 +7,7 @@
 /// **Where a value stands**: in the innermost region that holds all of its uses, right in front of the first. If a loop
 /// is between that and the operands it goes in front of the loop (Click, Global Code Motion and Global Value Numbering,
 /// 1995). So it is worked out where it is needed and no more often, and holds a register for as short as that goes.
+/// A buffer of the frame is such a value too, so its room is cleared on the way that uses it alone.
 /// Who made a value stands in front of who reads it in the list of nodes, so one way from the last to the first knows
 /// all uses of each.
 ///
@@ -288,7 +289,7 @@ positional fn puts(p: &Pools.Pool, q: &Pour) {
     let n = count - 1 - back
     if not (q.is_live[n] else false) { continue }
     let one = p.node(n)
-    if one.op == .constant or (one.op == .nothing and one.kids.count == 0) { continue }
+    if one.op == .constant or (one.op == .nothing and one.kids.count == 0 and not is_buffer(&p, one)) { continue }
     let need = q.needs[n] else { break }
     if need.region == nowhere or need.first == 0 { continue }
     // In front of the loops that do not change it, and else as near to its uses as it can.
@@ -322,7 +323,7 @@ positional fn puts(p: &Pools.Pool, q: &Pour) {
   for n in 0..count {
     if not (q.is_live[n] else false) { continue }
     let one = p.node(n)
-    if one.op == .constant or one.op == .nothing { continue }
+    if one.op == .constant or (one.op == .nothing and not is_buffer(&p, one)) { continue }
     let at = (q.needs[n] else Need()).first
     let last = q.tails[at] else { continue }
     if last == 0 {
@@ -332,6 +333,11 @@ positional fn puts(p: &Pools.Pool, q: &Pour) {
     }
     Pools.note(&q.tails, at, wrap(n + 1))
   }
+}
+
+// Whether the node [one] is the address of a buffer that a step gives.
+positional fn is_buffer(p: &Pools.Pool, one: Pools.Node) -> bool {
+  return one.root == .buffer and (p.items.get(one.item) else Pools.Item()).step.op == .stack
 }
 
 // Whether what [item] gives at [k] is written.
@@ -431,7 +437,12 @@ positional fn fits(p: &Pools.Pool, one: Pools.Node) -> bool {
 positional fn in_front(p: &Pools.Pool, q: &Pour, to: &Rows, at: u32, r: u32) {
   var n = q.heads[at] else 0
   while n != 0 bound greatest(u32) {
-    node(&p, &q, &to, n - 1, r)
+    let one = p.node(n - 1)
+    if is_buffer(&p, one) {
+      let _ = plain(&p, &q, &to, p.items.get(one.item) else Pools.Item(), r)
+    } else {
+      node(&p, &q, &to, n - 1, r)
+    }
     n = q.next[n - 1] else 0
   }
 }
@@ -469,7 +480,8 @@ positional fn writes(
     let one = p.items.get(at) else { return }
     if one.is_live {
       in_front(&p, &q, &to, q.order[at] else 0, mine)
-      item(&p, &q, &body, &to, one, mine) else { q.is_lost = true }
+      // A buffer stands in front of who needs it first.
+      if one.step.op != .stack { item(&p, &q, &body, &to, one, mine) else { q.is_lost = true } }
     }
     at = one.next
   }
@@ -500,6 +512,23 @@ positional fn item(
   one: Pools.Item,
   r: u32,
 ) depth 250 bound greatest(u32) {
+  let here = plain(&p, &q, &to, one, r)
+  if one.side == nowhere { return }
+  let first = to.regions.count
+  writes(&p, &q, &body, &to, one.side, here, r) else { q.is_lost = true }
+  var second: u32 = 0
+  if one.other != nowhere and ((to.steps.get(here) else Pir.Step()).results.count != 0 or p.region(one.other).first != nowhere) {
+    second = to.regions.count
+    writes(&p, &q, &body, &to, one.other, here, r) else { q.is_lost = true }
+  }
+  if let made = &to.steps.used()[here] {
+    made.region = first
+    made.other = second
+  }
+}
+
+// Writes the step of [one] without its regions, and returns its number.
+positional fn plain(p: &Pools.Pool, q: &Pour, to: &Rows, one: Pools.Item, r: u32) -> u32 {
   let here = to.steps.count
   let row = stack(Pir.Step)
   row = one.step
@@ -525,16 +554,5 @@ positional fn item(
     if not (q.is_live[counter] else false) { row.traits = row.traits & ~.indexed }
   }
   p.room.push(&to.steps, row)
-  if is_plain { return }
-  let first = to.regions.count
-  writes(&p, &q, &body, &to, one.side, here, r) else { q.is_lost = true }
-  var second: u32 = 0
-  if one.other != nowhere and (row.results.count != 0 or p.region(one.other).first != nowhere) {
-    second = to.regions.count
-    writes(&p, &q, &body, &to, one.other, here, r) else { q.is_lost = true }
-  }
-  if let made = &to.steps.used()[here] {
-    made.region = first
-    made.other = second
-  }
+  return here
 }

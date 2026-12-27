@@ -320,8 +320,8 @@ positional fn flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   let register = w.held(a)
   if b.what == .number and b.number == 0 {
-    // The same flags in a byte less.
-    w.pair(the_test, i.size, register, register)
+    // The same flags in a byte less, or for nothing.
+    if not w.tells_zero(register, i.size) { w.pair(the_test, i.size, register, register) }
     return
   }
   w.read(alu_row(7), i.size, register, b)

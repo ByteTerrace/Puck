@@ -252,7 +252,8 @@ const r10_and_r11: u64 = 0xC00
 /// two rounds in xmm0, which is named nowhere.
 export const by_themselves: [Own] = [
   Own(op = .divide, registers = 5),
-  Own(op = .wide, registers = 5),
+  Own(op = .wide, sign = .signed, registers = 5),
+  Own(op = .wide, sign = .unsigned, registers = 4),
   Own(op = .fixed_multiply, registers = 5 | r10_and_r11),
   Own(op = .shift_pair, registers = 5 | r10_and_r11),
   Own(op = .fixed_divide, registers = 7 | r10_and_r11),

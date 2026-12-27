@@ -84,7 +84,10 @@ export positional fn named(name: [u8]) -> Instructions.Named {
 }
 
 // The rows of the instructions that are asked for by name, each found once.
+const the_and: Instructions.Named = named("and")
 const the_lea: Instructions.Named = named("lea")
+const the_or: Instructions.Named = named("or")
+const the_xor: Instructions.Named = named("xor")
 
 /// Whether [value] is a number that an instruction on [size] bytes can hold.
 export positional fn is_small(value: u64, size: u8) -> bool { return size <= 4 or Notes.is_small(value) }
@@ -315,6 +318,16 @@ export positional fn vector_target(w: &Work, d: Lir.Arg) -> u8 {
   return if own != Instructions.no_register and own >= Assembler.first_vector then own else w.vector_scratch(xmm15)
 }
 
+/// Whether the flags tell of the [size] bytes of [register] what a comparison with zero would: the last instruction gave
+/// it as the bits of two others.
+export positional fn tells_zero(w: &Work, register: u8, size: u8) -> bool {
+  let notes = if w.n.aside then w.n.cold.used() else w.n.body.used()
+  let last = notes[sat(length(notes) - 1)] else { return false }
+  let is_bits = last.row == the_or.row and (last.member == the_or.member or last.member == the_and.member
+      or last.member == the_xor.member)
+  return last.what == .instruction and is_bits and last.count > 0 and last.a == register and last.size == size
+}
+
 /// Notes the instruction [row] on two registers.
 export positional fn pair(w: &Work, row: Instructions.Named, size: u8, a: u8, b: u8) {
   w.n.add(Assembler.Note(row = row.row, member = row.member, size = size, a = a, b = b, count = 2))
@@ -335,10 +348,17 @@ export positional fn bare(w: &Work, row: Instructions.Named) {
   w.n.add(Assembler.Note(row = row.row, member = row.member, size = 4))
 }
 
+// [number] as an instruction on [size] bytes holds it: in four bytes one that has bit 31 set is less than nothing, and
+// may take one byte then.
+positional fn held_number(size: u8, number: i64) -> i64 {
+  let low: i32 = wrap(number)
+  return if size == 4 then i64(low) else number
+}
+
 /// On a register and a number.
 export positional fn with(w: &Work, row: Instructions.Named, size: u8, a: u8, number: i64) {
   w.n.add(Assembler.Note(
-    number = number,
+    number = held_number(size, number),
     row = row.row,
     member = row.member,
     size = size,
@@ -412,7 +432,7 @@ export positional fn into(w: &Work, row: Instructions.Named, size: u8, m: Mem, b
 /// The same from a number.
 export positional fn into_number(w: &Work, row: Instructions.Named, size: u8, m: Mem, number: i64) {
   let note = Assembler.Note(
-    number = number,
+    number = held_number(size, number),
     row = row.row,
     member = row.member,
     size = size,
