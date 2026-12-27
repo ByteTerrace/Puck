@@ -107,3 +107,43 @@ example {
   // Eight windows and one beside them take two stamps.
   best(offers = offers, row = 0, wanted = 0x1ff << 20, deep = true).worth == 9
 }
+
+// A second search on the actual lamps. Enumerate unordered pairs once:
+// XOR commutes, so the lower slot must win any tie with the reverse order.
+// Count missing windows and stray lights instead of scoring hits.
+fn value_of(lamps: u64, wanted: u64) -> i32 in -128..=64 {
+  let misses = popcount(wanted & ~lamps)
+  let stray = popcount(lamps & ~wanted)
+  return clamp(i32(popcount(wanted)) - i32(misses) - 2 * i32(stray))
+}
+
+export fn witness(offers: [u32 in 0..kinds; 3], lit: [bool; wide], wanted: u64) -> Best {
+  var lamps: u64 = 0
+  for x in 0..wide { if lit[x] { lamps = lamps | (1u64 << x) } }
+  var answer = Best()
+  for x in 0..wide {
+    for a in 0..3 {
+      let one = lamps ^ windows(kind = offers[a], at = x)
+      var score = value_of(lamps = one, wanted = wanted)
+      for b in a + 1..3 {
+        for y in 0..wide {
+          let both = one ^ windows(kind = offers[b], at = y)
+          score = max(score, value_of(lamps = both, wanted = wanted))
+        }
+      }
+      let earlier = a < answer.slot or (a == answer.slot and x < answer.at)
+      if score > answer.worth or (score == answer.worth and earlier) {
+        answer = Best(slot = a, at = x, worth = score)
+      }
+    }
+  }
+  return answer
+}
+
+example {
+  let strips = stack([u32 in 0..kinds; 3])
+  let goal = (1u64 << 63) | 1
+  let tied = Best(slot = 0, at = 0, worth = 2)
+  best(offers = strips, row = 0, wanted = goal, deep = true) == tied
+  witness(offers = strips, lit = stack([bool; wide]), wanted = goal) == tied
+}
